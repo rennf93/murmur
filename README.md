@@ -122,7 +122,7 @@ What a session sees for every message, on every path (a session without murmur t
 
 ## Tools and commands
 
-MCP tools (Claude, Codex, Gemini, zcode): `murmur_send`, `murmur_reply`, `murmur_ack`, `murmur_thread`, `murmur_search`, `murmur_wait`, `murmur_groups`, `murmur_status`, `murmur_name`. The opencode plugin and the Hummin extension register the same tools minus `murmur_ack`.
+MCP tools (Claude, Codex, Gemini, zcode): `murmur_send`, `murmur_reply`, `murmur_ack`, `murmur_thread`, `murmur_search`, `murmur_wait`, `murmur_groups`, `murmur_status`, `murmur_name`. The opencode plugin and the Hummin extension register the same tools.
 
 The human surface, as the owner:
 

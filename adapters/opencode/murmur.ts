@@ -271,6 +271,8 @@ const plugin: Plugin = async ({ client, directory }) => {
 
   const s = tool.schema;
   const refs = s.array(s.string()).optional();
+  // The same tools and fields as the MCP server (src/mcp.ts), so an opencode session can do what a Claude one can.
+  const kind = s.enum(['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi']);
   const ctxCall = (msg: Record<string, unknown>, ctx: { sessionID: string; directory: string }, t?: number) =>
     call(ctx.sessionID, ctx.directory, msg, t);
 
@@ -337,16 +339,28 @@ const plugin: Plugin = async ({ client, directory }) => {
     },
     tool: {
       murmur_send: tool({
-        description: 'Send a message to murmur peers or groups, optionally into an existing thread.',
+        description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call.',
         args: {
           to: s.array(s.string()),
           body: s.string(),
           threadId: s.number().optional(),
           references: refs,
           mode: s.enum(['push', 'notify', 'silent']).optional(),
+          kind: kind.optional(),
+          supersedes: s.number().optional(),
+          wait: s.enum(['all_replied', 'any_replied']).optional(),
+          timeoutMs: s.number().optional(),
         },
-        execute: (a, ctx) =>
-          ctxCall({ type: 'send', threadId: a.threadId ?? null, to: a.to, body: a.body, references: a.references, mode: a.mode }, ctx),
+        execute: async (a, ctx) => {
+          const msg = { type: 'send', threadId: a.threadId ?? null, to: a.to, body: a.body, references: a.references, mode: a.mode, kind: a.kind, supersedes: a.supersedes };
+          if (!a.wait) return ctxCall(msg, ctx);
+          const sentText = await ctxCall(msg, ctx);
+          const sent = JSON.parse(sentText) as { threadId?: number; error?: string };
+          if (sent.threadId === undefined) return sentText;
+          const timeoutMs = Math.min(Math.max(a.timeoutMs ?? 110000, 0), 300000);
+          const wait = JSON.parse(await ctxCall({ type: 'wait', threadId: sent.threadId, until: a.wait, timeoutMs }, ctx, timeoutMs + 10000));
+          return JSON.stringify({ sent, wait });
+        },
       }),
       murmur_reply: tool({
         description: 'Reply to a murmur message; it goes to whoever is waiting for it and anyone in the thread can read it, so start the body with AGREE, DISAGREE, CHOICE <option> (picking one of the options offered) or INFO.',
@@ -355,17 +369,44 @@ const plugin: Plugin = async ({ client, directory }) => {
           body: s.string(),
           verdict: s.enum(['agree', 'disagree', 'info', 'choice']).optional(),
           references: refs,
+          kind: kind.optional(),
         },
         execute: (a, ctx) =>
-          ctxCall({ type: 'reply', messageId: a.messageId, body: a.body, verdict: a.verdict, references: a.references }, ctx),
+          ctxCall({ type: 'reply', messageId: a.messageId, body: a.body, verdict: a.verdict, references: a.references, kind: a.kind }, ctx),
+      }),
+      murmur_ack: tool({
+        description: 'Tell senders you saw these messages and will answer later.',
+        args: { ids: s.array(s.number()) },
+        execute: (a, ctx) => ctxCall({ type: 'ack', ids: a.ids }, ctx),
+      }),
+      murmur_search: tool({
+        description: 'Search every message (words or exact ids like m5936, ports, paths; word* for prefix). Filter by kinds, sender, threadId; current drops superseded decisions. Zoom into a hit with murmur_thread threadId around <seq>.',
+        args: {
+          query: s.string(),
+          kinds: s.array(kind).optional(),
+          sender: s.string().optional(),
+          threadId: s.number().optional(),
+          current: s.boolean().optional(),
+          limit: s.number().optional(),
+        },
+        execute: (a, ctx) =>
+          ctxCall({ type: 'search', query: a.query, kinds: a.kinds, sender: a.sender, threadId: a.threadId, current: a.current, limit: a.limit }, ctx),
       }),
       murmur_thread: tool({
-        description: 'Without threadId, list the newest murmur threads (limit, max 50). Else read a thread, optionally only messages after a sequence number.',
-        args: { threadId: s.number().optional(), limit: s.number().optional(), sinceSeq: s.number().optional(), full: s.boolean().optional() },
+        description: 'Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it.',
+        args: {
+          threadId: s.number().optional(),
+          limit: s.number().optional(),
+          sinceSeq: s.number().optional(),
+          full: s.boolean().optional(),
+          messageId: s.number().optional(),
+          around: s.number().optional(),
+          radius: s.number().optional(),
+        },
         execute: (a, ctx) =>
           a.threadId === undefined
             ? ctxCall({ type: 'threads', ...(a.limit !== undefined ? { limit: a.limit } : {}) }, ctx)
-            : ctxCall({ type: 'thread', threadId: a.threadId, sinceSeq: a.sinceSeq ?? null, full: a.full ?? false }, ctx),
+            : ctxCall({ type: 'thread', threadId: a.threadId, sinceSeq: a.sinceSeq ?? null, full: a.full ?? false, messageId: a.messageId, around: a.around, radius: a.radius }, ctx),
       }),
       murmur_wait: tool({
         description: 'Wait until all or any recipients of a murmur thread have replied.',

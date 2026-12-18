@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- The hummin extension and the opencode plugin lacked `murmur_ack` and `murmur_search`, and their `murmur_send`, `murmur_reply` and `murmur_thread` lacked the fields 0.3.0 added (`kind`, `supersedes`, send's `wait`, thread's `messageId`, `around` and `radius`). Both now register the same nine tools with the same fields as the MCP server, and a test fails when the lists differ. Re-run `murmur install hummin` (or `opencode`) and restart the client to get them.
+
 ## [0.4.0] - 2026-12-18
 
 ### Changed
