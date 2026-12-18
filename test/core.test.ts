@@ -911,7 +911,7 @@ describe('pendingCards', () => {
 
 describe('search', () => {
   it.each([
-    ['plain words are ANDed', 'model server', '"model" AND "server"'],
+    ['plain words are joined with AND', 'model server', '"model" AND "server"'],
     ['a trailing star is a prefix term', 'restart*', '"restart"*'],
     ['inner quotes are doubled', 'say "hi"', '"say" AND """hi"""'],
     ['operators stay inside quotes', 'a OR b NOT c NEAR(x y)', '"a" AND "OR" AND "b" AND "NOT" AND "c" AND "NEAR(x" AND "y)"'],

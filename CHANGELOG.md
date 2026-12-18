@@ -19,7 +19,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 **Measured on a copy of a real bus** (5,937 messages, 6,827 push deliveries, 2026-12-18): the shorter footer cuts pushed text by 2.4%. In a hand-labelled random sample of 60 opening messages, 15 were fyi or status, so cards would cut roughly another 9% and avoid about 10% of wakes. Recall over 20 real questions with known answers: the right message is in the top 5 for 18 of 20 keyword queries and 18 of 20 plain-words questions (13 of 20 before stemming and the any-word top-up), at about 2 ms per search.
 
-**Upgrade steps**
+### Upgrade steps
 
 - Rebuild and restart the broker; the first open adds the columns and builds the index (168 ms for the 5,937-message bus above; later opens 7 ms). Messages still queued in `notify` mode from before the upgrade are handed over as cards at their recipients' next prompt, 20 at a time.
 
