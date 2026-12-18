@@ -1258,8 +1258,10 @@ export class MurmurCore {
   // holder has ended or is a process of this machine that the process table,
   // read without error, no longer shows. A session of another machine that has
   // not ended may only be quiet.
-  // A failed ps reads as an empty table, so the read only counts when it also
-  // shows the asker, whose process just sent this event.
+  // A failed ps reads as a missing process, so a read only counts when it also
+  // shows the asker, whose process just sent this event, and the holder must be
+  // missing from claimable's read and two more: ps runs once per pid for a few
+  // pids, and one of those runs can fail alone.
   private provablyFree(handle: string, exceptId: number, asker: HostRef): boolean {
     if (!this.claimable(handle, exceptId)) {
       return false;
@@ -1271,8 +1273,11 @@ export class MurmurCore {
     if (this.machineKey(asker) !== null || holders.some((r) => r.hostMachine !== null || this.hostConnected(r))) {
       return false;
     }
-    const table = this.safeProcTable([asker.hostPid, ...holders.map((r) => r.hostPid)]);
-    return isAlive(table, asker.hostPid, asker.hostStart) && !holders.some((r) => isAlive(table, r.hostPid, r.hostStart));
+    const goneIn = (): boolean => {
+      const table = this.safeProcTable([asker.hostPid, ...holders.map((r) => r.hostPid)]);
+      return isAlive(table, asker.hostPid, asker.hostStart) && !holders.some((r) => isAlive(table, r.hostPid, r.hostStart));
+    };
+    return goneIn() && goneIn();
   }
 
   // <client>-<cwd basename>, then -2, -3, ... until no live session holds

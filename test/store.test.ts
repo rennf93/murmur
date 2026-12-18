@@ -574,6 +574,12 @@ describe('Store', () => {
     const other = appendMessage(tid, { sender: 'x' });
     store.addDeliveries(other.id, ['q'], 1);
     expect(store.peerHasHistory('q')).toBe(true);
+    // A session a message was typed in, and a thread's opener, are history too.
+    appendMessage(tid, { sender: 'x', via: 'v' });
+    expect(store.peerHasHistory('v')).toBe(true);
+    expect(store.peerHasHistory('x')).toBe(true);
+    store.createThread('opener', 2);
+    expect(store.peerHasHistory('opener')).toBe(true);
     store.upsertNativeTransport('p', '/s', 't', 1);
     store.deletePeer('p');
     expect(store.getPeer('p')).toBeNull();

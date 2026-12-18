@@ -631,6 +631,16 @@ describe('a session that comes back after another took its handle', () => {
   it.each([
     ['ps fails and the table comes back empty', () => liveTable([], () => { throw new Error('ps failed'); }, () => { throw new Error('ps failed'); })],
     ['the table read throws', () => { throw new Error('ps failed'); }],
+    // claimable and the first reclaim read both miss the taker; only the third read sees it.
+    ['ps fails twice in a row for the taker alone', (() => {
+      let reads = 0;
+      return (pids: number[]) => liveTable(pids, (pid) => {
+        if (pid === 200 && ++reads <= 2) {
+          throw new Error('fork: EAGAIN');
+        }
+        return String(pid) + ' 1 ' + ('S' + String(pid)).padEnd(24) + ' claude\n';
+      });
+    })()],
   ])('does not reclaim from a live taker when %s', (_name, table) => {
     displace();
     const blind = new MurmurCore(store, { onAppend: () => {}, onStateChange: () => {} }, () => now, table, OMEN);

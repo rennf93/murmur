@@ -946,10 +946,11 @@ export class Store {
   // sessions: messages, deliveries or group membership.
   peerHasHistory(handle: string): boolean {
     const rec = this.stmt(
-      `SELECT (SELECT COUNT(*) FROM messages WHERE sender = ?)
+      `SELECT (SELECT COUNT(*) FROM messages WHERE sender = ? OR via = ?)
+            + (SELECT COUNT(*) FROM threads WHERE created_by = ?)
             + (SELECT COUNT(*) FROM deliveries WHERE recipient = ?)
             + (SELECT COUNT(*) FROM group_members WHERE handle = ?) AS n`,
-    ).get(handle, handle, handle) as CountRecord;
+    ).get(handle, handle, handle, handle, handle) as CountRecord;
     return rec.n > 0;
   }
 
