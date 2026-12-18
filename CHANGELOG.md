@@ -4,6 +4,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
 ### Changed
 
 - `murmur dashboard` is rebuilt as an owner console with a calm, dense admin design: a "Waiting on you" view, live people grouped by presence (offline folded away), threads with subject, participants, relative time, kinds and a pending count, paged past 50; each message as a card with its kind, verdict and delivery state per recipient, long bodies folded; search with a jump to the context; a recipient picker and inline replies; a command palette (Cmd or Ctrl K) and keyboard navigation; light and dark themes. The owner can act like an agent from it: approve, reject or answer a message (the reply also marks it done), mark messages or threads done, reply from a composer docked under the thread, send with a delivery mode, references and the decision it replaces, manage groups and clean up stale peers. The page uses murmur's logo as its mark and favicon. The page is now three static files (`dashboard/` in the package) served under a strict Content-Security-Policy with no inline script or style. The command opens the browser; `--no-open` skips that.
@@ -15,6 +17,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 ### Fixed
 
 - A session that came back while another live session held its handle got the next free one (`-2`) and kept it, so messages sent to its old name stranded on a dead identity. It now remembers the handle it lost (a nullable `displaced_from` column, added on open) and takes it back at its first event once every other holder has ended or is a process of this machine that a process-table read no longer shows; the read only counts when it also shows the asking process, so a failed `ps` never makes a live session look gone, and a session of another machine that has not ended never counts as gone. The stand-in is always a name nobody used before (`-2`, else `-3`, ...). The stand-in identity folds into it: messages sent as `-2`, deliveries to it and its group memberships all move to the old name. A name it chooses meanwhile (`murmur_name`, a title) ends that claim.
+
+### Upgrade steps
+
+- Rebuild and restart the broker before running the new `murmur dashboard`: the page asks for `threads` with `pending`/`before` and `thread` with `deliveries`, which an older broker does not answer. The first open adds the nullable `sessions.displaced_from` column.
 
 ## [0.3.0] - 2026-12-18
 
@@ -260,7 +266,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/rennf93/murmur/releases/tag/v0.4.0
 [0.3.0]: https://github.com/rennf93/murmur/releases/tag/v0.3.0
 [0.2.11]: https://github.com/rennf93/murmur/releases/tag/v0.2.11
 [0.2.10]: https://github.com/rennf93/murmur/releases/tag/v0.2.10
