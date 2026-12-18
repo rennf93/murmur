@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- A hummin or opencode session on another machine whose process was killed (a restart, a crash) never sent its goodbye, so the broker kept it alive for the 12 hour lease and the restarted session came back as `<name>-2` while mail to the old name went nowhere. An adapter holds its connection for its session's whole life, so the broker now ends the session when that connection closes and no other connection of the same process is open; a reconnect with the same session id revives it under its name.
+
 ## [0.4.1] - 2026-12-18
 
 ### Fixed

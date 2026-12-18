@@ -2605,6 +2605,80 @@ describe('session handler', () => {
   });
 });
 
+describe('an adapter connection that closes', () => {
+  // A hummin on the laptop: the broker cannot see its process, so only the connection tells it went away.
+  const laptop = (pid: number): Record<string, unknown> => ({
+    hostPid: pid,
+    hostStart: HOST_START,
+    machine: '0a000000-0000-4000-8000-000000000009',
+    machineName: 'laptop',
+  });
+  const start = (cli: string, pid: number): Record<string, unknown> => ({
+    type: 'session',
+    event: 'session-start',
+    client: 'hummin',
+    cliSessionId: cli,
+    host: laptop(pid),
+    cwd: '/home/r',
+    listen: true,
+  });
+
+  it('ends its session, so the next session takes the name instead of a -2', async () => {
+    const stack = await buildStack();
+    const old = await connectPeer(stack);
+    expect((await req<SessionResult>(old.client, start('s-old', 7001))).handle).toBe('hummin-r');
+    old.client.close();
+    await settle(() => stack.store.sessionByCliId('hummin', 's-old')?.state === 'ended', 'old session ended');
+    const fresh = await connectPeer(stack);
+    expect((await req<SessionResult>(fresh.client, start('s-new', 7002))).handle).toBe('hummin-r');
+  });
+
+  it('keeps the session while another connection of its process is still open, and a reconnect revives it', async () => {
+    const stack = await buildStack();
+    const a = await connectPeer(stack);
+    const b = await connectPeer(stack);
+    await req<SessionResult>(a.client, start('s-keep', 7003));
+    await req<SessionResult>(b.client, start('s-keep', 7003));
+    a.client.close();
+    await settle(() => a.client.closed, 'a closed');
+    expect(stack.store.sessionByCliId('hummin', 's-keep')?.state).not.toBe('ended');
+    b.client.close();
+    await settle(() => stack.store.sessionByCliId('hummin', 's-keep')?.state === 'ended', 'ended once both closed');
+    const back = await connectPeer(stack);
+    expect((await req<SessionResult>(back.client, start('s-keep', 7003))).handle).toBe('hummin-r');
+    expect(stack.store.sessionByCliId('hummin', 's-keep')?.state).toBe('idle');
+  });
+
+  it("leaves a session alone when only an MCP server's listening connection closes: it reconnects by registering", async () => {
+    const stack = await buildStack();
+    const hook = await connectPeer(stack);
+    await req<SessionResult>(hook.client, { type: 'session', event: 'prompt', client: 'claude', cliSessionId: 'c-remote', host: laptop(7004), cwd: '/home/r' });
+    const mcp = await connectPeer(stack);
+    await req<RegisterResult>(mcp.client, { type: 'register', clientKind: 'mcp', host: laptop(7004), listen: true });
+    mcp.client.close();
+    await settle(() => mcp.client.closed, 'mcp closed');
+    await settle(() => !stack.broker['presence'].has('claude-r'), 'presence dropped');
+    expect(stack.store.sessionByCliId('claude', 'c-remote')?.state).not.toBe('ended');
+  });
+
+  it('keeps the broker up when ending the session fails', async () => {
+    const stack = await buildStack();
+    const a = await connectPeer(stack);
+    await req<SessionResult>(a.client, start('s-fail', 7005));
+    const real = stack.core.sessionEvent.bind(stack.core);
+    vi.spyOn(stack.core, 'sessionEvent').mockImplementation((arg) => {
+      if (arg.event === 'session-end') {
+        throw new Error('disk full');
+      }
+      return real(arg);
+    });
+    a.client.close();
+    await settle(() => a.client.closed, 'a closed');
+    const b = await connectPeer(stack);
+    expect((await req<SessionResult>(b.client, start('s-after', 7006))).handle).toBe('hummin-r-2');
+  });
+});
+
 describe('delivered acks', () => {
   it('ends a reply acknowledged when the adapter confirms it, and keeps an ask delivered', async () => {
     fakeWaitWindow();
