@@ -4,6 +4,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
 ### Added
 
 - Threads are first-class. A thread has a `name` and a state (`open`, `resolved`, plus `archived`), set with the new `thread-update` request, the `murmur_thread` tool (`name`, `state`) and the dashboard. Resolving posts a `status` notice to the other participants, marks the resolver's own waiting messages in it read and done, and a later message reopens the thread and takes it out of the archive. Only the owner archives. `threads` takes `group` and `filter` (`unarchived`, `open`, `resolved`, `archived`); thread views and list entries carry `name`, `state` and `archived`.
@@ -295,7 +297,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/rennf93/murmur/releases/tag/v0.5.0
 [0.4.2]: https://github.com/rennf93/murmur/releases/tag/v0.4.2
 [0.4.1]: https://github.com/rennf93/murmur/releases/tag/v0.4.1
 [0.4.0]: https://github.com/rennf93/murmur/releases/tag/v0.4.0
