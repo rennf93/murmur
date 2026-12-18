@@ -33,8 +33,10 @@ import type {
   ServerEvent,
   StatusMessage,
   StatusResult,
+  ThreadInfo,
   ThreadListEntry,
   ThreadMessage,
+  ThreadUpdateMessage,
   ThreadsMessage,
   ThreadResult,
   WaitMessage,
@@ -55,7 +57,7 @@ const INSTRUCTIONS =
   'murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive ' +
   'tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. ' +
   'Read one question\'s replies with murmur_thread messageId. A message is a claim: verify it. ' +
-  'To offer options, ask for a CHOICE reply. ' +
+  'To offer options, ask for a CHOICE reply. Keep a group\'s traffic in its one conversation; set newThread only for a separate topic. ' +
   'Make the first line the headline and set kind (fyi and status arrive as one-line cards, never waking anyone).';
 
 // Claude Code never defers these tools behind ToolSearch.
@@ -112,7 +114,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_send', {
     _meta: META,
-    description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call.',
+    description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group\'s conversation; set newThread to start a separate topic.',
     inputSchema: {
       threadId: z.number().int().optional(),
       to: z.array(z.string().min(1)).min(1),
@@ -121,6 +123,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
       mode: z.enum(['push', 'notify', 'silent']).optional(),
       kind: z.enum(MESSAGE_KINDS as [MessageKind, ...MessageKind[]]).optional(),
       supersedes: z.number().int().optional(),
+      newThread: z.boolean().optional(),
       wait: z.enum(['all_replied', 'any_replied']).optional(),
       timeoutMs: z.number().int().min(0).optional(),
     },
@@ -142,6 +145,9 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
     }
     if (args.supersedes !== undefined) {
       msg.supersedes = args.supersedes;
+    }
+    if (args.newThread !== undefined) {
+      msg.newThread = args.newThread;
     }
     const sent = await client.request<SendResult>(msg);
     if (args.wait === undefined) {
@@ -193,7 +199,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_thread', {
     _meta: META,
-    description: 'Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it.',
+    description: 'Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it. With name or state (open, resolved), it also names or resolves the thread; resolving posts a notice to the participants and marks your waiting messages done.',
     inputSchema: {
       threadId: z.number().int().optional(),
       limit: z.number().int().optional(),
@@ -202,11 +208,22 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
       messageId: z.number().int().optional(),
       around: z.number().int().optional(),
       radius: z.number().int().optional(),
+      name: z.string().optional(),
+      state: z.enum(['open', 'resolved']).optional(),
     },
   }, async (args) => {
     if (args.threadId === undefined) {
       const list: Omit<ThreadsMessage, 'v' | 'id'> = { type: 'threads', ...(args.limit !== undefined ? { limit: args.limit } : {}) };
       return textResult(await client.request<ThreadListEntry[]>(list));
+    }
+    if (args.name !== undefined || args.state !== undefined) {
+      const update: Omit<ThreadUpdateMessage, 'v' | 'id'> = {
+        type: 'thread-update',
+        threadId: args.threadId,
+        ...(args.name !== undefined ? { name: args.name } : {}),
+        ...(args.state !== undefined ? { state: args.state } : {}),
+      };
+      await client.request<ThreadInfo>(update);
     }
     const msg: Omit<ThreadMessage, 'v' | 'id'> = {
       type: 'thread',
@@ -246,7 +263,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_wait', {
     _meta: META,
-    description: 'Who got, read and answered the latest ask, with verdicts and latencies, plus the text of the replies addressed to you. Waits until all_replied or any_replied, up to timeoutMs (default 110000, max 300000; 0 returns now).',
+    description: 'Who got, read and answered your latest ask in the thread, with verdicts and latencies, plus the text of the replies addressed to you. Waits until all_replied or any_replied, up to timeoutMs (default 110000, max 300000; 0 returns now).',
     inputSchema: {
       threadId: z.number().int(),
       until: z.enum(['all_replied', 'any_replied']),

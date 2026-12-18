@@ -1100,7 +1100,7 @@ describe('slash input forms', () => {
     const row = store.messageById(Number(/^message (\d+)/.exec(lines[1] ?? '')?.[1]));
     // Owner identity even though the host is a live session.
     expect(row).toMatchObject({ sender: 'renn', body: "hello 'quoted' $(not run)\nsecond line" });
-    expect(store.getPeer('renn')?.display).toBe('renn (owner)');
+    expect(store.getPeer('renn')?.isOwner).toBe(true);
   });
 
   it('--claude-escaped undoes Claude\'s "\\!" before a word-initial "!" and leaves other backslashes', async () => {

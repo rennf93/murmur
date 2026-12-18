@@ -305,7 +305,8 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(instructions).toContain('plain text never reaches the sender');
     expect(instructions).toContain('To offer options, ask for a CHOICE reply.');
     expect(instructions).toContain('set kind');
-    expect(instructions.length).toBeLessThan(600);
+    expect(instructions).toContain('newThread');
+    expect(instructions.length).toBeLessThan(680);
     const listed = await sdk.listTools();
     expect(listed.tools.map((t) => t.name).sort()).toEqual([...TOOL_NAMES].sort());
     expect(listed.tools).toHaveLength(9);
@@ -407,6 +408,23 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect((await call<SearchResult>(sdk, 'murmur_search', { query: 'port' })).hits).toHaveLength(2);
     const fyi = await call<SendResult>(sdk, 'murmur_send', { to: ['peerone'], body: 'heads up', kind: 'fyi' });
     expect(stack.store.messageById(fyi.messageId)?.mode).toBe('notify');
+  });
+
+  it('names or resolves a thread through murmur_thread, and newThread splits a group send', async () => {
+    const stack = await buildStack();
+    const { sdk } = await pair(stack);
+    await connectRaw(stack, 'peerone');
+    await call<RegisterResult>(sdk, 'murmur_name', { handle: 'mcpagent' });
+    const sent = await call<SendResult>(sdk, 'murmur_send', { to: ['peerone'], body: 'plan?' });
+    const named = await call<ThreadResult>(sdk, 'murmur_thread', { threadId: sent.threadId, name: 'Plan', state: 'resolved' });
+    expect(named).toMatchObject({ name: 'Plan', state: 'resolved', stateBy: 'mcpagent' });
+    expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: sent.threadId, state: 'open' })).toMatchObject({ name: 'Plan', state: 'open' });
+    expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: sent.threadId, name: '' })).toMatchObject({ name: null });
+    await call<GroupsResult[]>(sdk, 'murmur_groups', { action: 'create', name: 'mcpcrew' });
+    await call<GroupsResult[]>(sdk, 'murmur_groups', { action: 'add', name: 'mcpcrew', members: ['peerone', 'mcpagent'] });
+    const first = await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'one' });
+    expect((await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'two' })).threadId).toBe(first.threadId);
+    expect((await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'three', newThread: true })).threadId).not.toBe(first.threadId);
   });
 
   it('exercises reply, ack, thread digest vs full, groups, status and a default-timeout wait', async () => {

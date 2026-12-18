@@ -92,7 +92,12 @@ describe('dashboard routes', () => {
       undefined,
       { type: 'threads', limit: 30, pending: true, before: { lastAt: 1700, threadId: 12 } },
     ],
+    ['GET', '/api/threads?group=crew&filter=open', undefined, { type: 'threads', limit: 30, pending: true, group: 'crew', filter: 'open' }],
+    ['GET', '/api/threads?group=%20&filter=', undefined, { type: 'threads', limit: 30, pending: true }],
     ['GET', '/api/inbox', undefined, { type: 'inbox', unreadOnly: true }],
+    ['POST', '/api/thread-update', { threadId: 4, name: 'Plan', state: 'resolved', archived: true, stray: 1 }, { type: 'thread-update', threadId: 4, name: 'Plan', state: 'resolved', archived: true }],
+    ['POST', '/api/thread-update', { threadId: 4, name: null }, { type: 'thread-update', threadId: 4, name: null }],
+    ['POST', '/api/send', { to: ['crew'], body: 'side', newThread: true }, { type: 'send', threadId: null, to: ['crew'], body: 'side', newThread: true }],
     ['GET', '/api/thread?threadId=4', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false, deliveries: true }],
     [
       'GET',
@@ -165,6 +170,11 @@ describe('dashboard routes', () => {
     ['DELETE', '/api/status', undefined, 404],
     ['GET', '/api/thread', undefined, 400],
     ['GET', '/api/thread?threadId=abc', undefined, 400],
+    ['GET', '/api/threads?filter=weird', undefined, 400],
+    ['POST', '/api/settings', JSON.stringify({ display: '   ' }), 400],
+    ['POST', '/api/settings', JSON.stringify({ display: 'x'.repeat(61) }), 400],
+    ['POST', '/api/settings', JSON.stringify({ display: 5 }), 400],
+    ['POST', '/api/settings', JSON.stringify({ role: 'r'.repeat(61) }), 400],
     ['GET', '/api/threads?beforeAt=1', undefined, 400],
     ['GET', '/api/threads?beforeId=1', undefined, 400],
     ['POST', '/', undefined, 404],
@@ -181,6 +191,34 @@ describe('dashboard routes', () => {
     const res = await fetch(base + path, { method, headers: auth, ...(body === undefined ? {} : { body }) });
     expect(res.status).toBe(status);
     expect(((await res.json()) as { error: { code: string } }).error.code).toEqual(expect.any(String));
+  });
+
+  it('reads and sets the owner settings through the owner register path', async () => {
+    let owner = { handle: 'renn', display: null as string | null, role: null as string | null, isOwner: true };
+    responder = (msg) => {
+      if (msg.type === 'register') {
+        owner = { ...owner, ...(msg.display === undefined ? {} : { display: msg.display as string }), ...(msg.role === undefined ? {} : { role: msg.role as string }) };
+        return { handle: 'renn', owner: true };
+      }
+      return { peers: [{ handle: 'bob', display: null, role: null, isOwner: false }, owner] };
+    };
+    const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+    const get = async (): Promise<unknown> => (await fetch(base + '/api/settings', { headers: auth })).json();
+    expect(await get()).toEqual({ handle: 'renn', display: '', role: '', version });
+    const post = await fetch(base + '/api/settings', { method: 'POST', headers: auth, body: JSON.stringify({ display: '  Renn F  ', role: 'lead' }) });
+    expect(await post.json()).toEqual({ handle: 'renn', display: 'Renn F', role: 'lead', version });
+    expect(fake.request.mock.calls.map((c) => c[0])).toContainEqual({ type: 'register', clientKind: 'cli', owner: true, display: 'Renn F', role: 'lead' });
+    await fetch(base + '/api/settings', { method: 'POST', headers: auth, body: JSON.stringify({ role: '' }) });
+    expect(owner).toMatchObject({ display: 'Renn F', role: '' });
+    expect(await get()).toMatchObject({ role: '' });
+    await fetch(base + '/api/settings', { method: 'POST', headers: auth, body: JSON.stringify({ display: 'Only' }) });
+    expect(owner).toMatchObject({ display: 'Only', role: '' });
+  });
+
+  it('answers settings with a 400 when no owner exists', async () => {
+    responder = () => ({ peers: [] });
+    const res = await fetch(base + '/api/settings', { headers: auth });
+    expect(res.status).toBe(400);
   });
 
   it('maps a broker MurmurError to 400 with code and message', async () => {

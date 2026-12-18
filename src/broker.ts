@@ -19,6 +19,7 @@ import {
   NOTIFY_BATCH_MS,
   PROTOCOL_VERSION,
   THREADS_DEFAULT,
+  THREAD_FILTERS,
   THREADS_MAX,
   WAIT_MAX_MS,
   encodeLine,
@@ -55,8 +56,11 @@ import type {
   SessionResult,
   StatusResult,
   TailResult,
+  ThreadFilter,
+  ThreadInfo,
   ThreadListEntry,
   ThreadResult,
+  ThreadState,
   Verdict,
   WaitReply,
   WaitUntil,
@@ -131,6 +135,7 @@ const CLIENT_KINDS: readonly ClientKind[] = ['mcp', 'cli', 'hook', 'adapter'];
 const HOOK_EVENTS: readonly HookEvent[] = ['session-start', 'prompt', 'stop', 'session-end'];
 const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'opencode', 'hummin', 'other'];
 const DELIVERY_MODES: readonly DeliveryMode[] = ['push', 'notify', 'silent'];
+const THREAD_STATES: readonly ThreadState[] = ['open', 'resolved'];
 const VERDICTS: readonly Verdict[] = ['agree', 'disagree', 'info', 'choice'];
 const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete'];
 const WAIT_UNTILS: readonly WaitUntil[] = ['all_replied', 'any_replied'];
@@ -578,6 +583,11 @@ export class Broker {
       case 'thread':
         this.replyOk(conn.socket, id, this.handleThread(rec));
         return;
+      case 'thread-update': {
+        const result = await this.handleThreadUpdate(conn, rec);
+        this.replyOk(conn.socket, id, result);
+        return;
+      }
       case 'search':
         this.replyOk(conn.socket, id, this.handleSearch(rec));
         return;
@@ -585,7 +595,7 @@ export class Broker {
         this.replyOk(conn.socket, id, this.handleTail(rec));
         return;
       case 'collect':
-        this.replyOk(conn.socket, id, this.handleCollect(rec));
+        this.replyOk(conn.socket, id, this.handleCollect(conn, rec));
         return;
       case 'wait':
         // Replies itself: immediately when met, otherwise from a timer.
@@ -787,6 +797,7 @@ export class Broker {
     const mode = optEnum<DeliveryMode>(rec, 'mode', DELIVERY_MODES);
     const kind = optEnum<MessageKind>(rec, 'kind', MESSAGE_KINDS);
     const supersedes = optNumber(rec, 'supersedes');
+    const newThread = optBool(rec, 'newThread');
     const arg: {
       threadId: number | null;
       to: string[];
@@ -795,6 +806,7 @@ export class Broker {
       mode?: DeliveryMode;
       kind?: MessageKind;
       supersedes?: number;
+      newThread?: boolean;
       via: string | null;
     } = {
       threadId,
@@ -813,6 +825,9 @@ export class Broker {
     }
     if (supersedes !== undefined) {
       arg.supersedes = supersedes;
+    }
+    if (newThread !== undefined) {
+      arg.newThread = newThread;
     }
     const { result, pushes } = this.core.send(sender, arg);
     // Pushes run before the reply so the sender sees the states they left.
@@ -903,6 +918,26 @@ export class Broker {
     return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(view) : view;
   }
 
+  private async handleThreadUpdate(conn: ConnState, rec: Record<string, unknown>): Promise<ThreadInfo> {
+    const caller = this.requireBoundHandle(conn);
+    const threadId = reqNumber(rec, 'threadId');
+    const state = optEnum<ThreadState>(rec, 'state', THREAD_STATES);
+    const archived = optBool(rec, 'archived');
+    if (rec.name !== undefined && rec.name !== null && typeof rec.name !== 'string') {
+      throw badRequest('name must be a string or null');
+    }
+    const { info, pushes } = this.core.updateThread(caller, {
+      threadId,
+      via: conn.via,
+      ...(rec.name === undefined ? {} : { name: rec.name as string | null }),
+      ...(state === undefined ? {} : { state }),
+      ...(archived === undefined ? {} : { archived }),
+    });
+    await this.executePushes(pushes);
+    this.checkWaiters(threadId);
+    return info;
+  }
+
   private handleSearch(rec: Record<string, unknown>): SearchResult {
     const kinds = optStringArray(rec, 'kinds');
     if (kinds !== undefined && kinds.some((k) => !MESSAGE_KINDS.includes(k as MessageKind))) {
@@ -953,12 +988,17 @@ export class Broker {
       before = { lastAt: reqNumber(b, 'lastAt'), threadId: reqNumber(b, 'threadId') };
     }
     const pendingFor = optBool(rec, 'pending') === true ? this.requireBoundHandle(conn) : undefined;
-    return this.core.threadList(Math.min(limit, THREADS_MAX), before, pendingFor);
+    const group = optString(rec, 'group');
+    const filter = optEnum<ThreadFilter>(rec, 'filter', THREAD_FILTERS);
+    return this.core.threadList(Math.min(limit, THREADS_MAX), before, pendingFor, {
+      ...(group === undefined ? {} : { group }),
+      ...(filter === undefined ? {} : { filter }),
+    });
   }
 
-  private handleCollect(rec: Record<string, unknown>): CollectResult {
+  private handleCollect(conn: ConnState, rec: Record<string, unknown>): CollectResult {
     const threadId = reqNumber(rec, 'threadId');
-    return this.core.collect(threadId);
+    return this.core.collect(threadId, conn.handle);
   }
 
   private handleGroups(rec: Record<string, unknown>): GroupsResult[] {
@@ -1047,7 +1087,7 @@ export class Broker {
   // murmur_wait open on that thread, stays queued; the wait result carries it
   // (takeReplies applies the same rule). Any other reply is pushed as normal.
   private heldForWait(message: { id: number; isReply: boolean; threadId: number; inReplyTo: number | null }, recipient: string): boolean {
-    if (!message.isReply || message.inReplyTo === null || this.store.latestAsk(message.threadId)?.id !== message.inReplyTo) {
+    if (!message.isReply || message.inReplyTo === null || this.store.latestAsk(message.threadId, recipient)?.id !== message.inReplyTo) {
       return false;
     }
     let held = false;
@@ -1251,12 +1291,12 @@ export class Broker {
       throw badRequest('timeoutMs exceeds the cap of ' + String(WAIT_MAX_MS) + 'ms');
     }
     const threadId = reqNumber(rec, 'threadId');
-    if (this.conditionHolds(threadId, until)) {
+    if (this.conditionHolds(threadId, until, conn.handle)) {
       this.replyOk(conn.socket, id, {
         threadId,
         conditionMet: true,
         timedOut: false,
-        matrix: this.matrixFor(threadId),
+        matrix: this.matrixFor(threadId, conn.handle),
         replies: this.takeReplies(threadId, conn.handle),
       });
       return;
@@ -1282,8 +1322,8 @@ export class Broker {
   // The condition is evaluated against the thread's latest ask: all_replied
   // wants every recipient delivery replied, any_replied wants at least one.
   // An ask with no recipients (or no ask at all) never holds.
-  private conditionHolds(threadId: number, until: WaitUntil): boolean {
-    const ask = this.store.latestAsk(threadId);
+  private conditionHolds(threadId: number, until: WaitUntil, by: string | null): boolean {
+    const ask = this.store.latestAsk(threadId, by);
     if (ask === null) {
       return false;
     }
@@ -1301,7 +1341,7 @@ export class Broker {
   // wait result and marked delivered (the wait result is the receiving-side proof).
   private takeReplies(threadId: number, handle: string | null, held?: Set<number>): WaitReply[] {
     const replies: WaitReply[] = [];
-    const ask = this.store.latestAsk(threadId);
+    const ask = this.store.latestAsk(threadId, handle);
     for (const row of this.store.threadMessages(threadId, null)) {
       const delivery = this.store.getDeliveries(row.id).find((d) => d.recipient === handle);
       if (((ask !== null && row.inReplyTo === ask.id) || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.inFlight.has(String(row.id) + ':' + delivery.recipient)) {
@@ -1316,9 +1356,9 @@ export class Broker {
 
   // The collect matrix for a WaitResult. A thread without messages or without
   // an ask collects nothing, which degrades to an empty matrix.
-  private matrixFor(threadId: number): RecipientMatrix[] {
+  private matrixFor(threadId: number, by: string | null): RecipientMatrix[] {
     try {
-      return this.core.collect(threadId).recipients;
+      return this.core.collect(threadId, by).recipients;
     } catch (err) {
       if (err instanceof MurmurError) {
         return [];
@@ -1341,7 +1381,7 @@ export class Broker {
         return;
       }
       // A handover below re-enters checkWaiters and may already have answered this waiter.
-      if (!set.has(waiter) || !this.conditionHolds(threadId, waiter.until)) {
+      if (!set.has(waiter) || !this.conditionHolds(threadId, waiter.until, waiter.conn.handle)) {
         continue;
       }
       this.removeWaiter(waiter);
@@ -1350,7 +1390,7 @@ export class Broker {
         threadId,
         conditionMet: true,
         timedOut: false,
-        matrix: this.matrixFor(threadId),
+        matrix: this.matrixFor(threadId, waiter.conn.handle),
         replies: this.takeReplies(threadId, waiter.conn.handle, waiter.held),
       });
     }
@@ -1362,7 +1402,7 @@ export class Broker {
       return;
     }
     try {
-      const matrix = this.matrixFor(waiter.threadId);
+      const matrix = this.matrixFor(waiter.threadId, waiter.conn.handle);
       const note = waiter.snapshot ? null : timeoutNote(matrix);
       this.replyOk(waiter.conn.socket, waiter.id, {
         threadId: waiter.threadId,

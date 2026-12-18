@@ -1,9 +1,10 @@
+import { hostname } from 'node:os';
 import { basename } from 'node:path';
 import { thisMachine } from './machine.js';
 import { isAlive, liveTable } from './proc.js';
 import type { ProcTable } from './proc.js';
 import { Store } from './store.js';
-import type { DeliveryRow, MessageRow, PeerRow, SessionRow } from './store.js';
+import type { DeliveryRow, MessageRow, PeerRow, SessionRow, ThreadMeta } from './store.js';
 import {
   DUP_WINDOW_MS,
   CARD_KINDS,
@@ -53,8 +54,11 @@ import type {
   SendResult,
   StatusResult,
   TailResult,
+  ThreadFilter,
+  ThreadInfo,
   ThreadListEntry,
   ThreadResult,
+  ThreadState,
   Verdict,
 } from './protocol.js';
 
@@ -97,6 +101,8 @@ const UNREAD_STATES: string[] = ['queued', 'sent', 'delivered'];
 // delivered message is in the session, and counting it would let replies that
 // are never acked fill the cap and block every later reply to the asker.
 const BACKLOG_STATES: string[] = ['queued', 'sent'];
+// Longest thread name, in characters.
+const THREAD_NAME_MAX = 120;
 const OFFLINE_AFTER_MS = 5 * 60 * 1000;
 // A session of another machine counts as alive this long after its last event
 // (its hooks only fire on a prompt or a stop, so an idle session is quiet).
@@ -218,6 +224,7 @@ function summaryOf(row: MessageRow): MessageSummary {
     via: row.via,
     kind: parseKind(row.kind),
     supersedes: row.supersedes,
+    groups: row.groupsJson === null ? [] : parseRefs(row.groupsJson),
     createdAt: row.createdAt,
   };
 }
@@ -393,11 +400,13 @@ export class MurmurCore {
     return { handle: arg.handle, owner: false };
   }
 
-  // Expands groups to their members, validates every handle, dedups while
-  // preserving order, and rejects an empty result. @name is always a group;
-  // a bare name is a handle, or a group when no peer has that handle.
-  resolveRecipients(to: string[]): string[] {
+  // Expands groups to their members (never the sender, unless named directly),
+  // validates every handle, dedups while preserving order, and rejects an empty
+  // result. @name is always a group; a bare name is a handle, or a group when
+  // no peer has that handle. groups lists the entries that resolved as groups.
+  resolveRecipients(to: string[], sender?: string): { recipients: string[]; groups: string[] } {
     const out: string[] = [];
+    const groups: string[] = [];
     const seen = new Set<string>();
     const add = (handle: string): void => {
       if (this.store.getPeer(handle) === null) {
@@ -418,14 +427,19 @@ export class MurmurCore {
       if (group === undefined) {
         throw new MurmurError('unknown_group', 'unknown group: ' + stripped);
       }
+      if (!groups.includes(stripped)) {
+        groups.push(stripped);
+      }
       for (const member of group.members) {
-        add(member);
+        if (member !== sender) {
+          add(member);
+        }
       }
     }
     if (out.length === 0) {
       throw new MurmurError('bad_request', 'no recipients resolved');
     }
-    return out;
+    return { recipients: out, groups };
   }
 
   // A bare name that is no handle: a session's display name (case-insensitive)
@@ -491,6 +505,7 @@ export class MurmurCore {
       mode?: DeliveryMode;
       kind?: MessageKind;
       supersedes?: number;
+      newThread?: boolean;
       via?: string | null;
     },
   ): { result: SendResult; pushes: PushTarget[] } {
@@ -504,17 +519,20 @@ export class MurmurCore {
       }
     }
     const mode: DeliveryMode = arg.mode ?? (arg.kind !== undefined && CARD_KINDS.includes(arg.kind) ? 'notify' : 'push');
-    const recipients = this.resolveRecipients(arg.to);
-    this.checkLimits(sender, arg.body, recipients, arg.threadId);
+    const { recipients, groups } = this.resolveRecipients(arg.to, sender);
+    // A send to one group, with no thread named, continues that group's conversation.
+    const group = arg.threadId === null && arg.newThread !== true && groups.length === 1 ? (groups[0] as string) : null;
+    const existing = arg.threadId ?? (group === null ? null : this.openGroupThread(group));
+    this.checkLimits(sender, arg.body, recipients, existing);
     const ts = this.nowMs();
     let threadId: number;
-    if (arg.threadId === null) {
+    if (existing === null) {
       threadId = this.store.createThread(sender, ts);
     } else {
-      if (this.store.messageCount(arg.threadId) === 0) {
-        throw new MurmurError('unknown_thread', 'unknown thread: ' + String(arg.threadId));
+      if (this.store.messageCount(existing) === 0) {
+        throw new MurmurError('unknown_thread', 'unknown thread: ' + String(existing));
       }
-      threadId = arg.threadId;
+      threadId = existing;
     }
     const truncation = truncateForDelivery(arg.body);
     const appended = this.store.appendMessage({
@@ -531,8 +549,15 @@ export class MurmurCore {
       via: arg.via ?? null,
       kind: arg.kind ?? null,
       supersedes: arg.supersedes ?? null,
+      groups,
       createdAt: ts,
     });
+    if (existing !== null) {
+      this.reopen(threadId, sender, ts);
+    } else if (group !== null) {
+      // Only once the message is stored, so the pointer never names an empty thread.
+      this.store.setGroupThread(group, threadId);
+    }
     this.store.addDeliveries(appended.id, recipients, ts);
     this.events.onAppend({ threadId, messageId: appended.id, isReply: false, sender });
     const row = this.store.messageById(appended.id);
@@ -544,6 +569,22 @@ export class MurmurCore {
       result: { messageId: appended.id, threadId, seq: appended.seq, via: row.via, deliveries },
       pushes: this.pushesFor(row, recipients, mode),
     };
+  }
+
+  // The group's conversation thread when a send may still continue it: it holds
+  // room, is not resolved and not archived.
+  private openGroupThread(group: string): number | null {
+    const id = (this.store.listGroups().find((g) => g.name === group) as { threadId: number | null }).threadId;
+    const meta = id === null ? null : this.store.threadMeta(id);
+    return meta !== null && meta.state === 'open' && !meta.archived && this.store.messageCount(id as number) < THREAD_CAP ? (id as number) : null;
+  }
+
+  // A new message brings a resolved or archived thread back.
+  private reopen(threadId: number, by: string, ts: number): void {
+    const meta = this.store.threadMeta(threadId) as ThreadMeta;
+    if (meta.state !== 'open' || meta.archived) {
+      this.store.updateThread(threadId, { state: null, stateAt: ts, stateBy: by, archivedAt: null });
+    }
   }
 
   private checkKind(kind: MessageKind | undefined): void {
@@ -626,6 +667,7 @@ export class MurmurCore {
       supersedes: null,
       createdAt: ts,
     });
+    this.reopen(parent.threadId, sender, ts);
     // The sender's own delivery row on the parent message closes the loop:
     // replied, with latency measured from the parent's creation.
     const latencyMs = ts - parent.createdAt;
@@ -733,10 +775,12 @@ export class MurmurCore {
   }
 
   // With pendingFor, each thread also counts what waits on that handle and lists its kinds.
-  threadList(limit: number, before?: { lastAt: number; threadId: number }, pendingFor?: string): ThreadListEntry[] {
-    return this.store.threadList(limit, before).map(({ firstBody, ...t }) => ({
+  threadList(limit: number, before?: { lastAt: number; threadId: number }, pendingFor?: string, opts: { group?: string; filter?: ThreadFilter } = {}): ThreadListEntry[] {
+    return this.store.threadList(limit, before, { ...opts, ...(opts.group === undefined ? {} : { group: stripGroupPrefix(opts.group) }) }).map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
       ...t,
       first: firstLine(firstBody).slice(0, 100),
+      latest: { sender: latestSender, firstLine: firstLine(latestBody).slice(0, 100) },
+      groups: firstGroups,
       ...(pendingFor === undefined
         ? {}
         : {
@@ -744,6 +788,10 @@ export class MurmurCore {
           kinds: MESSAGE_KINDS.filter((k) => this.store.threadKinds(t.threadId).includes(k)),
         }),
     }));
+  }
+
+  threadInfo(threadId: number): ThreadInfo {
+    return { threadId, ...(this.store.threadMeta(threadId) as ThreadMeta) };
   }
 
   withDeliveries(view: ThreadResult): ThreadResult {
@@ -772,19 +820,19 @@ export class MurmurCore {
       if (!asked.some((row) => row.id === messageId)) {
         throw new MurmurError('bad_request', 'message ' + String(messageId) + ' is not in thread ' + String(threadId));
       }
-      return { threadId, latestSeq, messages: asked.map((row) => ({ ...summaryOf(row), body: row.deliveredBody })) };
+      return { ...this.threadInfo(threadId), latestSeq, messages: asked.map((row) => ({ ...summaryOf(row), body: row.deliveredBody })) };
     }
     const render = full ? fullOf : summaryOf;
     if (around !== undefined) {
       const r = Math.min(Math.max(Math.trunc(radius), 0), RADIUS_MAX);
-      return { threadId, latestSeq, messages: this.store.threadRange(threadId, around - r, around + r).map(render) };
+      return { ...this.threadInfo(threadId), latestSeq, messages: this.store.threadRange(threadId, around - r, around + r).map(render) };
     }
     if (sinceSeq !== null) {
-      return { threadId, latestSeq, messages: this.store.threadMessages(threadId, sinceSeq).map(render) };
+      return { ...this.threadInfo(threadId), latestSeq, messages: this.store.threadMessages(threadId, sinceSeq).map(render) };
     }
     const rows = this.store.threadTail(threadId, THREAD_WINDOW_DEFAULT);
     const omitted = this.store.messageCount(threadId) - rows.length;
-    return { threadId, latestSeq, messages: rows.map(render), ...(omitted > 0 ? { omitted } : {}) };
+    return { ...this.threadInfo(threadId), latestSeq, messages: rows.map(render), ...(omitted > 0 ? { omitted } : {}) };
   }
 
   search(arg: {
@@ -820,12 +868,12 @@ export class MurmurCore {
   // Matrix for the thread's latest ask: each recipient's delivery state,
   // their verdict and reply latency when they answered the ask in the
   // thread, and their all-time reply latency percentiles.
-  collect(threadId: number): CollectResult {
+  collect(threadId: number, by: string | null = null): CollectResult {
     const all = this.store.threadMessages(threadId, null);
     if (all.length === 0) {
       throw new MurmurError('unknown_thread', 'unknown thread: ' + String(threadId));
     }
-    const ask = this.store.latestAsk(threadId);
+    const ask = this.store.latestAsk(threadId, by);
     if (ask === null) {
       throw new MurmurError('bad_request', 'thread ' + String(threadId) + ' has no ask yet');
     }
@@ -892,6 +940,7 @@ export class MurmurCore {
       const hookAt = override !== undefined ? override.at : peer.lastHookActivityAt;
       const sessions = byHandle.get(peer.handle) ?? [];
       const session = sessions.find((row) => row.state !== 'ended' && this.alive(table, row));
+      const shown = sessions.find((row) => row.state !== 'ended') ?? sessions[0];
       let presence: PresenceKind;
       let busySince: number | null = null;
       let idleSince: number | null = null;
@@ -926,13 +975,94 @@ export class MurmurCore {
         idleSince,
         lastActivityAgeMs: lastActivity === null ? null : ts - lastActivity,
         unread: this.store.deliveryStatesForRecipient(peer.handle, UNREAD_STATES),
+        cwd: shown?.cwd ?? null,
+        // A session of the broker's own machine keeps no label: it is this host.
+        machine: shown === undefined ? null : (shown.hostLabel ?? (shown.hostMachine === null ? hostname() : null)),
       });
     }
     return { now: ts, peers };
   }
 
-  // Group membership only. Threads and message history never reference
-  // groups, so deleting one touches neither.
+  // Names, resolves, reopens or archives a thread. Resolving first tells the
+  // other participants (a status notice that does not reopen the thread), then
+  // marks the caller's own waiting deliveries in it read and acknowledged.
+  updateThread(
+    caller: string,
+    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; via?: string | null },
+  ): { info: ThreadInfo; pushes: PushTarget[] } {
+    const meta = this.store.threadMeta(arg.threadId);
+    if (meta === null) {
+      throw new MurmurError('unknown_thread', 'unknown thread: ' + String(arg.threadId));
+    }
+    const name = arg.name === undefined ? undefined : (arg.name ?? '').trim();
+    if (name !== undefined && (name.length > THREAD_NAME_MAX || /[\u0000-\u001f\u007f]/.test(name))) {
+      throw new MurmurError('bad_request', 'name must be 1 to ' + String(THREAD_NAME_MAX) + ' characters without control characters');
+    }
+    const owner = this.store.getPeer(caller)?.isOwner === true;
+    if (arg.archived !== undefined && !owner) {
+      throw new MurmurError('bad_request', 'only the owner archives threads');
+    }
+    if ((name !== undefined || arg.state !== undefined) && !owner && !this.store.threadParticipants(arg.threadId).includes(caller)) {
+      throw new MurmurError('bad_request', 'only the thread\'s participants or the owner name, resolve or reopen it');
+    }
+    const ts = this.nowMs();
+    let pushes: PushTarget[] = [];
+    if (name !== undefined) {
+      this.store.updateThread(arg.threadId, { name: name === '' ? null : name });
+    }
+    if (arg.state === 'resolved') {
+      if (meta.state !== 'resolved') {
+        pushes = this.postResolveNotice(caller, arg.threadId, arg.via ?? null, ts);
+      }
+      this.store.updateThread(arg.threadId, { state: 'resolved', stateAt: ts, stateBy: caller });
+      const ids = this.store.threadUnreadIds(arg.threadId, caller);
+      this.read(caller, ids);
+      this.ack(caller, ids);
+    } else if (arg.state === 'open') {
+      this.store.updateThread(arg.threadId, { state: null, stateAt: ts, stateBy: caller });
+    }
+    if (arg.archived !== undefined) {
+      this.store.updateThread(arg.threadId, { archivedAt: arg.archived ? ts : null });
+    }
+    return { info: this.threadInfo(arg.threadId), pushes };
+  }
+
+  private postResolveNotice(caller: string, threadId: number, via: string | null, ts: number): PushTarget[] {
+    const recipients = this.store.threadParticipants(threadId).filter((h) => h !== caller && this.store.getPeer(h) !== null);
+    if (recipients.length === 0) {
+      return [];
+    }
+    const body = 'Resolved this thread.';
+    // Rate, duplicate and inbox limits apply (not the thread cap: a full thread can still be resolved);
+    // over a limit the thread is still resolved, only without the notice.
+    try {
+      this.checkLimits(caller, body, recipients, null);
+    } catch {
+      return [];
+    }
+    const appended = this.store.appendMessage({
+      threadId,
+      sender: caller,
+      body,
+      deliveredBody: body,
+      truncated: false,
+      refs: [],
+      mode: 'notify',
+      isReply: false,
+      inReplyTo: null,
+      verdict: null,
+      via,
+      kind: 'status',
+      supersedes: null,
+      createdAt: ts,
+    });
+    this.store.addDeliveries(appended.id, recipients, ts);
+    this.events.onAppend({ threadId, messageId: appended.id, isReply: false, sender: caller });
+    return this.pushesFor(this.store.messageById(appended.id) as MessageRow, recipients, 'notify');
+  }
+
+  // Group membership and each group's conversation pointer; deleting one
+  // touches neither threads nor message history.
   groups(action: GroupAction, name?: string, members?: string[]): GroupsResult[] {
     const ts = this.nowMs();
     switch (action) {
@@ -984,6 +1114,7 @@ export class MurmurCore {
       name: g.name,
       members: [...g.members].sort(),
       createdAt: g.createdAt,
+      threadId: g.threadId,
     }));
   }
 

@@ -339,7 +339,7 @@ const plugin: Plugin = async ({ client, directory }) => {
     },
     tool: {
       murmur_send: tool({
-        description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call.',
+        description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group\'s conversation; set newThread to start a separate topic.',
         args: {
           to: s.array(s.string()),
           body: s.string(),
@@ -348,11 +348,12 @@ const plugin: Plugin = async ({ client, directory }) => {
           mode: s.enum(['push', 'notify', 'silent']).optional(),
           kind: kind.optional(),
           supersedes: s.number().optional(),
+          newThread: s.boolean().optional(),
           wait: s.enum(['all_replied', 'any_replied']).optional(),
           timeoutMs: s.number().optional(),
         },
         execute: async (a, ctx) => {
-          const msg = { type: 'send', threadId: a.threadId ?? null, to: a.to, body: a.body, references: a.references, mode: a.mode, kind: a.kind, supersedes: a.supersedes };
+          const msg = { type: 'send', threadId: a.threadId ?? null, to: a.to, body: a.body, references: a.references, mode: a.mode, kind: a.kind, supersedes: a.supersedes, newThread: a.newThread };
           if (!a.wait) return ctxCall(msg, ctx);
           const sentText = await ctxCall(msg, ctx);
           const sent = JSON.parse(sentText) as { threadId?: number; error?: string };
@@ -393,7 +394,7 @@ const plugin: Plugin = async ({ client, directory }) => {
           ctxCall({ type: 'search', query: a.query, kinds: a.kinds, sender: a.sender, threadId: a.threadId, current: a.current, limit: a.limit }, ctx),
       }),
       murmur_thread: tool({
-        description: 'Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it.',
+        description: 'Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it. With name or state (open, resolved), it also names or resolves the thread; resolving posts a notice to the participants and marks your waiting messages done.',
         args: {
           threadId: s.number().optional(),
           limit: s.number().optional(),
@@ -402,11 +403,17 @@ const plugin: Plugin = async ({ client, directory }) => {
           messageId: s.number().optional(),
           around: s.number().optional(),
           radius: s.number().optional(),
+          name: s.string().optional(),
+          state: s.enum(['open', 'resolved']).optional(),
         },
-        execute: (a, ctx) =>
-          a.threadId === undefined
-            ? ctxCall({ type: 'threads', ...(a.limit !== undefined ? { limit: a.limit } : {}) }, ctx)
-            : ctxCall({ type: 'thread', threadId: a.threadId, sinceSeq: a.sinceSeq ?? null, full: a.full ?? false, messageId: a.messageId, around: a.around, radius: a.radius }, ctx),
+        execute: async (a, ctx) => {
+          if (a.threadId === undefined) return ctxCall({ type: 'threads', ...(a.limit !== undefined ? { limit: a.limit } : {}) }, ctx);
+          if (a.name !== undefined || a.state !== undefined) {
+            const updated = await ctxCall({ type: 'thread-update', threadId: a.threadId, name: a.name, state: a.state }, ctx);
+            if ((JSON.parse(updated) as { error?: string }).error !== undefined) return updated;
+          }
+          return ctxCall({ type: 'thread', threadId: a.threadId, sinceSeq: a.sinceSeq ?? null, full: a.full ?? false, messageId: a.messageId, around: a.around, radius: a.radius }, ctx);
+        },
       }),
       murmur_wait: tool({
         description: 'Wait until all or any recipients of a murmur thread have replied.',
