@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- A session that came back while another live session held its handle got the next free one (`-2`) and kept it, so messages sent to its old name stranded on a dead identity. It now remembers the handle it lost (a nullable `displaced_from` column, added on open) and takes it back, with that handle's queue, groups and native transport, at its first event after no live session holds it. A name it chooses meanwhile (`murmur_name`, a title) ends that claim.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

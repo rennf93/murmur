@@ -1030,6 +1030,11 @@ export class MurmurCore {
         const handle = this.allocateHandle(arg.client, arg.cwd ?? row.cwd ?? undefined);
         this.ensurePeer(handle);
         this.store.reassignSession(row.id, row.handle, handle, false);
+        this.store.updateSession(row.id, { displacedFrom: row.displacedFrom ?? row.handle });
+        row = this.store.sessionById(row.id) as SessionRow;
+      } else if (row.displacedFrom !== null && arg.event !== 'session-end' && this.claimable(row.displacedFrom, row.id)) {
+        // Its senders still write to the old name, so it goes back as soon as the taker is gone.
+        this.moveSession(row, row.displacedFrom);
         row = this.store.sessionById(row.id) as SessionRow;
       }
       this.store.updateSession(row.id, {
@@ -1164,6 +1169,10 @@ export class MurmurCore {
     }
     if (!this.claimable(handle, row.id)) {
       throw new MurmurError('bad_request', 'handle ' + handle + ' is taken by a live session or the owner');
+    }
+    // A handle the session moves to on purpose (or back to) ends any claim on the one it lost.
+    if (row.displacedFrom !== null) {
+      this.store.updateSession(row.id, { displacedFrom: null });
     }
     // A handle can still be held by several sessions at once (a client that
     // sends no machine id looks dead to this broker when it runs elsewhere).

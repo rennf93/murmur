@@ -591,6 +591,41 @@ describe('a session that comes back after another took its handle', () => {
     expect(store.getNativeTransport('claude-guard-2')).toBeNull();
   });
 
+  // A restarted hummin resumed its session nine seconds after a throwaway one took its handle.
+  const displace = () => {
+    const first = open('a', local(100), '/Users/renzof/work/guard');
+    core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'a', host: local(100) });
+    procs.delete(100);
+    const taker = open('t', local(200), '/Users/renzof/work/guard');
+    const back = open('a', local(300), '/Users/renzof/work/guard');
+    expect([taker.handle, back.handle]).toEqual(['claude-guard', 'claude-guard-2']);
+    return { first, back };
+  };
+
+  it('takes its handle back once the session that took it is gone, with the queue and transport', () => {
+    const { first } = displace();
+    store.createGroup('crew', now);
+    store.addMember('crew', 'claude-guard', now);
+    // While the taker lives, the session keeps its new name.
+    expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) }).handle).toBe('claude-guard-2');
+    // The taker exits without a goodbye; neither a late goodbye of the returner nor nothing at all moves it.
+    procs.delete(200);
+    expect(core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'a', host: local(300) }).handle).toBe('claude-guard-2');
+    core.registerNative({ handle: 'claude-guard-2', socketPath: '/tmp/a.sock', token: 'ta' });
+    const home = core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) });
+    expect(home).toMatchObject({ id: first.id, handle: 'claude-guard', displacedFrom: null });
+    expect(store.getNativeTransport('claude-guard')?.socketPath).toBe('/tmp/a.sock');
+    expect(store.getPeer('claude-guard-2')).toBeNull();
+    expect(store.listGroups().find((g) => g.name === 'crew')?.members).toEqual(['claude-guard']);
+  });
+
+  it('keeps a name it chose after it was displaced', () => {
+    const { back } = displace();
+    expect(core.renameSession(back, 'mine')).toBe('mine');
+    procs.delete(200);
+    expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) })).toMatchObject({ handle: 'mine', displacedFrom: null });
+  });
+
   it('leaves a session that comes back to a free handle where it was', () => {
     const host = remote();
     const first = open('mac', host, '/Users/renzof/work/guard');

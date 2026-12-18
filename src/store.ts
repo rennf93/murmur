@@ -38,6 +38,8 @@ export interface SessionRow {
   stateAt: number | null;
   // True once the session was named explicitly; a pinned handle ignores the CLI's title.
   pinned: boolean;
+  // The handle a live session took while this one was away; it goes back to it once that name is free.
+  displacedFrom: string | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -144,6 +146,7 @@ interface SessionRecord {
   state: string | null;
   state_at: number | null;
   pinned: number;
+  displaced_from: string | null;
   started_at: number;
   updated_at: number;
 }
@@ -268,6 +271,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['sessions', 'host_machine', 'TEXT'],
   ['sessions', 'host_label', 'TEXT'],
   ['sessions', 'host_fingerprint', 'TEXT'],
+  ['sessions', 'displaced_from', 'TEXT'],
 ];
 
 // External-content index over messages. Messages are never deleted or have
@@ -315,6 +319,7 @@ function toSessionRow(r: SessionRecord): SessionRow {
     state: r.state,
     stateAt: r.state_at,
     pinned: r.pinned === 1,
+    displacedFrom: r.displaced_from,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
   };
@@ -988,6 +993,7 @@ export class Store {
       state?: string;
       stateAt?: number;
       pinned?: 0 | 1;
+      displacedFrom?: string | null;
       updatedAt?: number;
     },
   ): void {
@@ -1004,6 +1010,7 @@ export class Store {
       ['state', 'state'],
       ['stateAt', 'state_at'],
       ['pinned', 'pinned'],
+      ['displacedFrom', 'displaced_from'],
       ['updatedAt', 'updated_at'],
     ];
     const sets: string[] = [];
