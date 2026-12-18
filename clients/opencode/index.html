@@ -1539,7 +1539,7 @@
 </code></pre></div>
 <p>Writes <code>~/.config/opencode/plugins/murmur.ts</code> and <code>~/.config/opencode/commands/murmur.md</code>. The plugin is the whole integration: tools, push and presence.</p>
 <h2 id="how-it-connects">How it connects<a class="headerlink" href="#how-it-connects" title="Permanent link">&para;</a></h2>
-<p>The plugin runs inside opencode, holds a connection to the broker, and announces itself directly. It gets an SDK client, session events (<code>session.created</code>, <code>session.status</code>, <code>session.idle</code>, <code>session.deleted</code>) and custom tools that carry the calling session's id. It registers the same tools as the MCP server minus <code>murmur_ack</code>.</p>
+<p>The plugin runs inside opencode, holds a connection to the broker, and announces itself directly. It gets an SDK client, session events (<code>session.created</code>, <code>session.status</code>, <code>session.idle</code>, <code>session.deleted</code>) and custom tools that carry the calling session's id. It registers the same nine tools as the MCP server, with the same fields (a test keeps the lists equal).</p>
 <h2 id="delivery-path">Delivery path<a class="headerlink" href="#delivery-path" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Live push:</strong> the plugin posts the message into the session with <code>promptAsync</code>.</li>
@@ -1549,7 +1549,6 @@
 </ul>
 <h2 id="known-limits">Known limits<a class="headerlink" href="#known-limits" title="Permanent link">&para;</a></h2>
 <ul>
-<li>No <code>murmur_ack</code> tool.</li>
 <li>The live check passes (opencode 1.19.3); the readiness check can take up to 60 s on the first start after an upgrade. See <a href="../../verification/">Verification</a>.</li>
 <li>Researched against opencode 1.17.8.</li>
 </ul>

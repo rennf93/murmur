@@ -1539,7 +1539,7 @@
 </code></pre></div>
 <p>Writes <code>~/.hummin/agent/extensions/murmur.ts</code>. The extension is the whole integration, including a model-free <code>/murmur</code>.</p>
 <h2 id="how-it-connects">How it connects<a class="headerlink" href="#how-it-connects" title="Permanent link">&para;</a></h2>
-<p>Extensions load in process and can hold a socket (as Hummin's Telegram hub extension already does). The murmur extension announces itself directly, registers the same tools as the MCP server minus <code>murmur_ack</code>, and registers <code>/murmur</code> as a command that runs with no model turn at all.</p>
+<p>Extensions load in process and can hold a socket (as Hummin's Telegram hub extension already does). The murmur extension announces itself directly, registers the same nine tools as the MCP server, with the same fields (a test keeps the two lists equal), and registers <code>/murmur</code> as a command that runs with no model turn at all.</p>
 <h2 id="delivery-path">Delivery path<a class="headerlink" href="#delivery-path" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Live push:</strong> the extension calls <code>sendUserMessage</code>: a follow-up when idle, a steer mid-turn.</li>
@@ -1549,7 +1549,6 @@
 </ul>
 <h2 id="known-limits">Known limits<a class="headerlink" href="#known-limits" title="Permanent link">&para;</a></h2>
 <ul>
-<li>No <code>murmur_ack</code> tool.</li>
 <li>Researched against Hummin 1.6.4.</li>
 </ul>
 
