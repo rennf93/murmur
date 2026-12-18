@@ -4,6 +4,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-18
+
 ### Fixed
 
 - A hummin or opencode session on another machine whose process was killed (a restart, a crash) never sent its goodbye, so the broker kept it alive for the 12 hour lease and the restarted session came back as `<name>-2` while mail to the old name went nowhere. An adapter holds its connection for its session's whole life, so the broker now ends the session when that connection closes and no other connection of the same process is open; a reconnect with the same session id revives it under its name.
@@ -276,7 +278,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/rennf93/murmur/releases/tag/v0.4.2
 [0.4.1]: https://github.com/rennf93/murmur/releases/tag/v0.4.1
 [0.4.0]: https://github.com/rennf93/murmur/releases/tag/v0.4.0
 [0.3.0]: https://github.com/rennf93/murmur/releases/tag/v0.3.0
