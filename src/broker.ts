@@ -555,7 +555,7 @@ export class Broker {
         this.replyOk(conn.socket, id, this.handleInbox(conn, rec));
         return;
       case 'threads':
-        this.replyOk(conn.socket, id, this.handleThreads(rec));
+        this.replyOk(conn.socket, id, this.handleThreads(conn, rec));
         return;
       case 'thread':
         this.replyOk(conn.socket, id, this.handleThread(rec));
@@ -880,7 +880,8 @@ export class Broker {
     const threadId = reqNumber(rec, 'threadId');
     const sinceSeq = reqNumberOrNull(rec, 'sinceSeq');
     const messageId = optNumber(rec, 'messageId');
-    return this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, optNumber(rec, 'around'), optNumber(rec, 'radius'));
+    const view = this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, optNumber(rec, 'around'), optNumber(rec, 'radius'));
+    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(view) : view;
   }
 
   private handleSearch(rec: Record<string, unknown>): SearchResult {
@@ -919,12 +920,21 @@ export class Broker {
     return this.core.tail(reqNumber(rec, 'afterId'), optNumber(rec, 'limit'));
   }
 
-  private handleThreads(rec: Record<string, unknown>): ThreadListEntry[] {
+  private handleThreads(conn: ConnState, rec: Record<string, unknown>): ThreadListEntry[] {
     const limit = rec.limit === undefined ? THREADS_DEFAULT : reqNumber(rec, 'limit');
     if (!Number.isInteger(limit) || limit < 1) {
       throw badRequest('limit must be a positive integer');
     }
-    return this.core.threadList(Math.min(limit, THREADS_MAX));
+    let before: { lastAt: number; threadId: number } | undefined;
+    if (rec.before !== undefined) {
+      if (typeof rec.before !== 'object' || rec.before === null) {
+        throw badRequest('before must be an object with lastAt and threadId');
+      }
+      const b = rec.before as Record<string, unknown>;
+      before = { lastAt: reqNumber(b, 'lastAt'), threadId: reqNumber(b, 'threadId') };
+    }
+    const pendingFor = optBool(rec, 'pending') === true ? this.requireBoundHandle(conn) : undefined;
+    return this.core.threadList(Math.min(limit, THREADS_MAX), before, pendingFor);
   }
 
   private handleCollect(rec: Record<string, unknown>): CollectResult {

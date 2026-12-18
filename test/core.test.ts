@@ -18,7 +18,7 @@ import {
   THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
 } from '../src/protocol.js';
-import type { MessageKind, Verdict } from '../src/protocol.js';
+import type { MessageKind, ThreadListEntry, Verdict } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import type { DeliveryRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
@@ -1634,6 +1634,44 @@ describe('threadList', () => {
     expect(list[1]).toMatchObject({ participants: ['alpha', 'beta'], messages: 1, first: 'other' });
     expect(core.threadList(1).map((t) => t.threadId)).toEqual([t1]);
     expect(core.threadList(0)).toEqual([]);
+  });
+
+  it('pages by (lastAt, threadId), ties included, and counts what waits on a handle with the kinds used', () => {
+    register('alpha', 'beta');
+    const a = core.send('alpha', { threadId: null, to: ['beta'], body: 'a', kind: 'question' }).result.threadId;
+    const b = core.send('alpha', { threadId: null, to: ['beta'], body: 'b' }).result.threadId;
+    advance(10);
+    const c = core.send('beta', { threadId: null, to: ['alpha'], body: 'c', kind: 'blocker' }).result;
+    core.send('alpha', { threadId: c.threadId, to: ['beta'], body: 'c2', kind: 'decision' });
+    const first = core.threadList(1);
+    expect(first.map((t) => t.threadId)).toEqual([c.threadId]);
+    const last = first[0] as ThreadListEntry;
+    // a and b share lastAt; the id breaks the tie, newest first, and nothing repeats.
+    const rest = core.threadList(10, { lastAt: last.lastAt, threadId: last.threadId });
+    expect(rest.map((t) => t.threadId)).toEqual([b, a]);
+    expect(core.threadList(10, { lastAt: (rest[0] as ThreadListEntry).lastAt, threadId: b }).map((t) => t.threadId)).toEqual([a]);
+    expect(core.threadList(10)[0]).not.toHaveProperty('pending');
+    // beta has both of a and b waiting, and c's reply; once one is answered it stops counting.
+    store.updateDelivery(c.messageId + 1, 'beta', { state: 'replied' });
+    const forBeta = core.threadList(10, undefined, 'beta');
+    expect(forBeta.map((t) => [t.threadId, t.pending, t.kinds])).toEqual([
+      [c.threadId, 0, ['decision', 'blocker']],
+      [b, 1, []],
+      [a, 1, ['question']],
+    ]);
+  });
+});
+
+describe('withDeliveries', () => {
+  it('adds each message recipient and delivery state to a thread view', () => {
+    register('alpha', 'beta', 'gamma');
+    const sent = core.send('alpha', { threadId: null, to: ['gamma', 'beta'], body: 'hi' }).result;
+    store.updateDelivery(sent.messageId, 'beta', { state: 'acknowledged' });
+    const view = core.withDeliveries(core.threadView(sent.threadId, null, true));
+    expect(view.messages[0]?.deliveries).toEqual([
+      { recipient: 'beta', state: 'acknowledged' },
+      { recipient: 'gamma', state: 'queued' },
+    ]);
   });
 });
 

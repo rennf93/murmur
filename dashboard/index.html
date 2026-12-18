@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>murmur</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131519'/%3E%3Cpath d='M9 22V11l7 8 7-8v11' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#threadlist">Skip to threads</a>
+
+<div class="app" id="app" data-pane="list">
+  <nav class="side" id="side" aria-label="People">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">m</span>
+      <span class="wordmark">murmur</span>
+      <span class="conn" id="conn" data-state="connecting" role="status"><i class="dot"></i><span id="conn-text">Connecting</span></span>
+    </div>
+    <div class="side-search">
+      <span data-icon="search" class="i-s" aria-hidden="true"></span>
+      <input id="peer-filter" type="search" placeholder="Filter people" aria-label="Filter people" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="side-scroll" id="people"></div>
+    <div class="side-foot" id="side-foot"></div>
+  </nav>
+  <div class="scrim" id="scrim"></div>
+
+  <div class="main">
+    <header class="top">
+      <button class="icon-btn only-narrow" id="menu-btn" type="button" aria-label="Open people" aria-expanded="false" aria-controls="side"><span data-icon="menu"></span></button>
+      <h1 id="page-title">Waiting on you</h1>
+      <button class="cmdk" id="cmdk-btn" type="button"><span data-icon="search" class="i-s"></span><span class="cmdk-text">Search messages</span><kbd id="cmdk-kbd" aria-hidden="true">Ctrl K</kbd></button>
+      <button class="icon-btn" id="theme-btn" type="button" aria-label="Switch theme"><span data-icon="moon"></span></button>
+      <button class="btn btn-primary" id="new-btn" type="button"><span data-icon="plus" class="i-s"></span><span class="btn-text">New message</span></button>
+    </header>
+
+    <main class="panes" id="main">
+      <section class="list-pane" aria-label="Threads">
+        <div class="list-head">
+          <div class="seg" role="group" aria-label="Thread view">
+            <button type="button" id="seg-waiting" aria-pressed="true">Waiting on you <span class="seg-n" id="seg-waiting-n"></span></button>
+            <button type="button" id="seg-all" aria-pressed="false">All threads</button>
+          </div>
+          <div class="chips" id="chips"></div>
+        </div>
+        <div class="list-body" id="threadlist-wrap"><div id="list-state"></div><div id="threadlist" role="listbox" aria-label="Threads"></div><div id="list-more"></div></div>
+      </section>
+      <section class="view-pane" id="view-pane" aria-label="Thread"><div class="tv-host" id="view"></div></section>
+    </main>
+  </div>
+</div>
+
+<div class="layer" id="palette-layer" hidden>
+  <div class="layer-scrim" data-close></div>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="pal-input">
+      <span data-icon="search" class="i-s"></span>
+      <input id="pal-input" type="text" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" aria-label="Search threads, people and messages" placeholder="Search threads, people and messages" autocomplete="off" spellcheck="false">
+      <kbd>esc</kbd>
+    </div>
+    <div class="pal-list" id="pal-list" role="listbox" aria-label="Results"></div>
+    <div class="pal-foot"><span><kbd>up</kbd><kbd>down</kbd> move</span><span><kbd>enter</kbd> open</span><span><kbd>esc</kbd> close</span></div>
+  </div>
+</div>
+
+<div class="layer sheet-layer" id="sheet-layer" hidden>
+  <div class="layer-scrim" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-head">
+      <h2 id="sheet-title">New message</h2>
+      <button class="icon-btn" id="sheet-close" type="button" aria-label="Close"><span data-icon="x"></span></button>
+    </div>
+    <div class="sheet-body">
+      <p class="sheet-ctx" id="sheet-ctx" hidden></p>
+      <div class="field">
+        <label for="to-input">To</label>
+        <div class="to-box" id="to-box">
+          <span class="to-chips" id="to-chips"></span>
+          <input id="to-input" type="text" role="combobox" aria-expanded="false" aria-controls="to-suggest" aria-autocomplete="list" placeholder="Type a name" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="suggest" id="to-suggest" role="listbox" aria-label="People" hidden></div>
+        <p class="err" id="to-err" role="alert"></p>
+      </div>
+      <div class="field">
+        <span class="label" id="kind-label">Kind</span>
+        <div class="pills" id="kind-group" role="radiogroup" aria-labelledby="kind-label"></div>
+      </div>
+      <div class="field">
+        <label for="body-input">Message</label>
+        <textarea id="body-input" rows="5" placeholder="Write plainly. Blank lines make paragraphs."></textarea>
+        <p class="err" id="body-err" role="alert"></p>
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <span class="hint"><kbd id="send-kbd">Ctrl Enter</kbd> to send</span>
+      <button class="btn btn-outline" id="sheet-cancel" type="button">Cancel</button>
+      <button class="btn btn-primary" id="send-btn" type="button" disabled>Send</button>
+    </div>
+  </div>
+</div>
+
+<div class="layer" id="keys-layer" hidden>
+  <div class="layer-scrim" data-close></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="keys-title">
+    <div class="sheet-head">
+      <h2 id="keys-title">Keyboard shortcuts</h2>
+      <button class="icon-btn" id="keys-close" type="button" aria-label="Close"><span data-icon="x"></span></button>
+    </div>
+    <dl class="keys" id="keys-list"></dl>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<div class="sr-only" id="live" aria-live="polite"></div>
+
+<div class="expired" id="expired" role="dialog" aria-modal="true" aria-labelledby="expired-title" hidden>
+  <div class="expired-card">
+    <span class="empty-ic" data-icon="alert"></span>
+    <h2 id="expired-title">This link expired</h2>
+    <p>Run <code>murmur dashboard</code> again to get a fresh one.</p>
+  </div>
+</div>
+</body>
+</html>

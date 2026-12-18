@@ -732,8 +732,25 @@ export class MurmurCore {
     return { handle, unreadTotal, threads };
   }
 
-  threadList(limit: number): ThreadListEntry[] {
-    return this.store.threadList(limit).map(({ firstBody, ...t }) => ({ ...t, first: firstLine(firstBody).slice(0, 100) }));
+  // With pendingFor, each thread also counts what waits on that handle and lists its kinds.
+  threadList(limit: number, before?: { lastAt: number; threadId: number }, pendingFor?: string): ThreadListEntry[] {
+    return this.store.threadList(limit, before).map(({ firstBody, ...t }) => ({
+      ...t,
+      first: firstLine(firstBody).slice(0, 100),
+      ...(pendingFor === undefined
+        ? {}
+        : {
+          pending: this.store.threadDeliveryCount(t.threadId, pendingFor, UNREAD_STATES),
+          kinds: MESSAGE_KINDS.filter((k) => this.store.threadKinds(t.threadId).includes(k)),
+        }),
+    }));
+  }
+
+  withDeliveries(view: ThreadResult): ThreadResult {
+    return {
+      ...view,
+      messages: view.messages.map((m) => ({ ...m, deliveries: this.store.getDeliveries(m.id).map((d) => ({ recipient: d.recipient, state: d.state as DeliveryState })) })),
+    };
   }
 
   // Without sinceSeq, messageId or around, only the newest THREAD_WINDOW_DEFAULT

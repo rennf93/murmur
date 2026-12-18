@@ -1,4 +1,8 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../src/cli.js';
 import { startDashboard } from '../src/dashboard.js';
@@ -14,13 +18,20 @@ const fake = { request: vi.fn(async (msg: object) => responder(msg as Record<str
 let dash: Dashboard;
 let base: string;
 const auth = { authorization: 'Bearer ' + TOKEN };
+// Stand-in page files, so these tests do not depend on the real page's content.
+const assetsPath = mkdtempSync(join(tmpdir(), 'murmur-dash-assets-'));
+for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.css', 'p{}'], ['app.js', 'void 0;']]) {
+  writeFileSync(join(assetsPath, file as string), text as string);
+}
+const assetsDir = pathToFileURL(assetsPath + '/');
 
 beforeAll(async () => {
-  dash = await startDashboard(fake as never, { port: 0, token: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000 });
+  dash = await startDashboard(fake as never, { port: 0, token: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir });
   base = 'http://127.0.0.1:' + String(dash.port);
 });
 afterAll(async () => {
   await dash.close();
+  rmSync(assetsPath, { recursive: true, force: true });
 });
 beforeEach(() => {
   fake.request.mockClear();
@@ -73,14 +84,21 @@ describe('dashboard auth', () => {
 
 describe('dashboard routes', () => {
   it.each([
-    ['GET', '/api/threads', undefined, { type: 'threads' }],
-    ['GET', '/api/threads?limit=7', undefined, { type: 'threads', limit: 7 }],
-    ['GET', '/api/thread?threadId=4', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false }],
+    ['GET', '/api/threads', undefined, { type: 'threads', limit: 30, pending: true }],
+    ['GET', '/api/threads?limit=7', undefined, { type: 'threads', limit: 7, pending: true }],
+    [
+      'GET',
+      '/api/threads?beforeAt=1700&beforeId=12',
+      undefined,
+      { type: 'threads', limit: 30, pending: true, before: { lastAt: 1700, threadId: 12 } },
+    ],
+    ['GET', '/api/inbox', undefined, { type: 'inbox', unreadOnly: true }],
+    ['GET', '/api/thread?threadId=4', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false, deliveries: true }],
     [
       'GET',
       '/api/thread?threadId=4&around=30&radius=10&full=1',
       undefined,
-      { type: 'thread', threadId: 4, sinceSeq: null, full: true, around: 30, radius: 10 },
+      { type: 'thread', threadId: 4, sinceSeq: null, full: true, deliveries: true, around: 30, radius: 10 },
     ],
     ['GET', '/api/status', undefined, { type: 'status' }],
     [
@@ -128,6 +146,9 @@ describe('dashboard routes', () => {
     ['DELETE', '/api/status', undefined, 404],
     ['GET', '/api/thread', undefined, 400],
     ['GET', '/api/thread?threadId=abc', undefined, 400],
+    ['GET', '/api/threads?beforeAt=1', undefined, 400],
+    ['GET', '/api/threads?beforeId=1', undefined, 400],
+    ['POST', '/', undefined, 404],
     ['POST', '/api/send', '{not json', 400],
     ['POST', '/api/send', '[]', 400],
     ['POST', '/api/send', JSON.stringify({ to: [], body: 'x' }), 400],
@@ -160,16 +181,37 @@ describe('dashboard routes', () => {
 });
 
 describe('dashboard page', () => {
-  it('serves HTML without auth, never uses innerHTML, and sets a CSP', async () => {
-    const res = await fetch(base + '/');
-    const html = await res.text();
+  it.each([
+    ['/', 'text/html', '<!doctype html><p>page</p>'],
+    ['/app.css', 'text/css', 'p{}'],
+    ['/app.js', 'text/javascript', 'void 0;'],
+  ])('serves %s without auth, with the strict CSP', async (path, type, body) => {
+    const res = await fetch(base + path);
     expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toContain('text/html');
-    expect(res.headers.get('content-security-policy')).toContain("default-src 'none'");
-    expect(html).toContain('createTextNode');
-    expect(html).not.toContain('innerHTML');
-    expect(html).not.toMatch(/https?:\/\/(?!127\.0\.0\.1)/);
-    expect(html).toContain('"decision"');
+    expect(res.headers.get('content-type')).toContain(type);
+    expect(res.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    );
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(await res.text()).toBe(body);
+  });
+
+  // The real page, as shipped: agent text must only ever become text, and nothing loads from elsewhere.
+  it('ships a page with no inline script or style, no HTML sinks and no outside URLs', () => {
+    const read = (file: string): string => readFileSync(new URL('../dashboard/' + file, import.meta.url), 'utf8');
+    const html = read('index.html');
+    const js = read('app.js');
+    const css = read('app.css');
+    expect(html).toMatch(/<script src="\/app\.js"( defer)?><\/script>/);
+    expect(html).toContain('<link rel="stylesheet" href="/app.css">');
+    expect(html).not.toMatch(/<script>|<script(?![^>]*\bsrc=)[^>]*>|<style|\sstyle=|\son[a-z]+=/i);
+    expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
+    expect(js).toContain('createTextNode');
+    for (const text of [html, js, css]) {
+      expect(text).not.toMatch(/https?:\/\/(?!www\.w3\.org\/)/);
+      expect(text).not.toMatch(/[\u2013\u2014]/);
+      expect(text).not.toMatch(/store-?stack|gestionale/i);
+    }
   });
 });
 
@@ -227,7 +269,7 @@ describe('dashboard poller and ping', () => {
           return { messages: [] };
         },
       },
-      { port: 0 },
+      { port: 0, assetsDir },
     );
     const first = solo.poll();
     await solo.poll();
@@ -240,7 +282,7 @@ describe('dashboard poller and ping', () => {
 
   it('writes a ping comment to every open stream on the ping interval', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const pinger = await startDashboard(fake as never, { port: 0, token: TOKEN, pollMs: 50, pingMs: 50 });
+    const pinger = await startDashboard(fake as never, { port: 0, token: TOKEN, pollMs: 50, pingMs: 50, assetsDir });
     try {
       const streamUrl = 'http://127.0.0.1:' + String(pinger.port) + '/api/stream';
       // The first stream authenticates with ?t=, the second with the bearer header.
@@ -270,7 +312,7 @@ describe('dashboard poller and ping', () => {
 });
 
 describe('murmur dashboard command', () => {
-  it.each([[['--port', 'abc']], [['--port', '70000']], [['--port']]])('rejects %j before connecting', async (args) => {
+  it.each([[['--port', 'abc']], [['--port', '70000']], [['--port']], [['--open-wide']]])('rejects %j before connecting', async (args) => {
     const err: string[] = [];
     expect(await runCli(['dashboard', ...args], { out: () => undefined, err: (s) => err.push(s) })).toBe(1);
     expect(err.join('')).toContain('murmur dashboard');

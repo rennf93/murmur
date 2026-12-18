@@ -124,7 +124,7 @@ export interface InboxResult {
 export interface ThreadResult {
   threadId: number;
   latestSeq: number;
-  messages: Array<MessageSummary & { body?: string }>;
+  messages: Array<MessageSummary & { body?: string; deliveries?: Array<{ recipient: string; state: DeliveryState }> }>;
   // Default view only: how many older rows were left out.
   omitted?: number;
 }
@@ -149,6 +149,10 @@ export interface ThreadListEntry {
   participants: string[];
   messages: number;
   first: string;
+  // With pending: messages here delivered to the caller and not yet
+  // acknowledged or replied to, and the kinds used in the thread.
+  pending?: number;
+  kinds?: MessageKind[];
 }
 
 export const THREADS_DEFAULT = 10;
@@ -408,6 +412,8 @@ export interface ThreadMessage {
   // A window of seqs around this one, radius each side.
   around?: number;
   radius?: number;
+  // Each message also lists its recipients and their delivery states.
+  deliveries?: boolean;
 }
 
 export interface SearchMessage {
@@ -438,6 +444,9 @@ export interface ThreadsMessage {
   id: number;
   type: 'threads';
   limit?: number;
+  // Keyset page: only threads older than this one in the list order.
+  before?: { lastAt: number; threadId: number };
+  pending?: boolean;
 }
 
 export interface CollectMessage {

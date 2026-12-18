@@ -80,16 +80,22 @@ vi.mock('node:os', async (importOriginal) => {
 interface Capture {
   out: string[];
   err: string[];
+  opened: string[];
   io: CliIo;
 }
 
 function capture(): Capture {
   const out: string[] = [];
   const err: string[] = [];
+  const opened: string[] = [];
   return {
     out,
     err,
+    opened,
     io: {
+      openUrl: (url: string) => {
+        opened.push(url);
+      },
       out: (s: string) => {
         out.push(s);
       },
@@ -1219,8 +1225,15 @@ describe('dashboard command', () => {
     return handlers;
   }
   // The command prints its URL once listening; yield to I/O until it does.
-  async function urlOf(cap: Capture): Promise<URL> {
+  async function urlOf(cap: Capture, run: Promise<number>): Promise<URL> {
+    let exited = false;
+    void run.then(() => {
+      exited = true;
+    });
     while (!cap.out.join('').includes('http://')) {
+      if (exited) {
+        throw new Error('dashboard exited before printing its URL: ' + cap.err.join(''));
+      }
       await new Promise((resolve) => setImmediate(resolve));
     }
     return new URL(cap.out.join('').trim().split(' ').pop() as string);
@@ -1230,16 +1243,27 @@ describe('dashboard command', () => {
     const handlers = trapSignals();
     const cap = capture();
     const run = runCli(['dashboard', '--port', '0'], cap.io);
-    const url = await urlOf(cap);
+    const url = await urlOf(cap, run);
     const token = url.hash.slice(1);
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect((await fetch(url.origin + '/')).status).toBe(200);
     const status = await fetch(url.origin + '/api/status', { headers: { authorization: 'Bearer ' + token } });
     expect(((await status.json()) as { peers: Array<{ handle: string }> }).peers.map((p) => p.handle)).toContain('renn');
+    expect(cap.opened).toEqual([url.href]);
     handlers.get(signal)?.();
     handlers.get(signal)?.();
     expect(await run).toBe(0);
     expect(cap.err).toEqual([]);
+  });
+
+  it('does not open a browser with --no-open', async () => {
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', '0', '--no-open'], cap.io);
+    await urlOf(cap, run);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+    expect(cap.opened).toEqual([]);
   });
 
   it('exits 1 with a line when the broker connection drops', async () => {
@@ -1257,7 +1281,7 @@ describe('dashboard command', () => {
     trapSignals();
     const cap = capture();
     const run = runCli(['dashboard', '--port', '0'], cap.io);
-    await urlOf(cap);
+    await urlOf(cap, run);
     await dropBroker.stop();
     expect(await run).toBe(1);
     expect(cap.err.join('')).toBe('murmur dashboard: lost the broker connection\n');

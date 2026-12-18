@@ -3416,6 +3416,25 @@ describe('threads over the wire', () => {
       await expect(req(alice.client, { type: 'threads', limit })).rejects.toMatchObject({ code: 'bad_request' });
     }
   });
+
+  it('pages with before, counts what waits on the caller with pending, and shows delivery states on a thread', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const first = await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'one', kind: 'question' });
+    await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'two' });
+    const top = (await req<ThreadListEntry[]>(alice.client, { type: 'threads', limit: 1, pending: true }))[0] as ThreadListEntry;
+    expect(top).toMatchObject({ first: 'two', pending: 1, kinds: [] });
+    const older = await req<ThreadListEntry[]>(alice.client, { type: 'threads', pending: true, before: { lastAt: top.lastAt, threadId: top.threadId } });
+    expect(older.map((t) => [t.threadId, t.pending, t.kinds])).toEqual([[first.threadId, 1, ['question']]]);
+    for (const before of ['x', null, { lastAt: 1 }, { threadId: 1 }]) {
+      await expect(req(alice.client, { type: 'threads', before })).rejects.toMatchObject({ code: 'bad_request' });
+    }
+    const view = await req<ThreadResult>(alice.client, { type: 'thread', threadId: first.threadId, sinceSeq: null, full: true, deliveries: true });
+    expect(view.messages[0]?.deliveries).toEqual([{ recipient: 'alice', state: expect.any(String) }]);
+    const plain = await req<ThreadResult>(alice.client, { type: 'thread', threadId: first.threadId, sinceSeq: null, full: true });
+    expect(plain.messages[0]).not.toHaveProperty('deliveries');
+  });
 });
 
 describe('kinds, cards, search and tail over the wire', () => {

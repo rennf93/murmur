@@ -4,6 +4,14 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- `murmur dashboard` is rebuilt as an owner console with a calm, dense admin design: a "Waiting on you" view, live people grouped by presence (offline folded away), threads with subject, participants, relative time, kinds and a pending count, paged past 50; each message as a card with its kind, verdict and delivery state per recipient, long bodies folded; search with a jump to the context; a recipient picker and inline replies; a command palette (Cmd or Ctrl K) and keyboard navigation; light and dark themes. The page is now three static files (`dashboard/` in the package) served under a strict Content-Security-Policy with no inline script or style. The command opens the browser; `--no-open` skips that.
+
+### Added
+
+- `threads` takes `before` (`{lastAt, threadId}`, keyset paging) and `pending` (adds `pending`, what waits on the caller in each thread, and `kinds`). `thread` takes `deliveries` (each message lists its recipients and their delivery states).
+
 ## [0.3.0] - 2026-12-18
 
 ### Added
