@@ -67,6 +67,8 @@ export interface MessageRow {
   inReplyTo: number | null;
   verdict: string | null;
   via: string | null;
+  kind: string | null;
+  supersedes: number | null;
   createdAt: number;
 }
 
@@ -105,6 +107,8 @@ interface MessageRecord {
   in_reply_to: number | null;
   verdict: string | null;
   via: string | null;
+  kind: string | null;
+  supersedes: number | null;
   created_at: number;
 }
 
@@ -168,6 +172,8 @@ interface AppendMessageArgs {
   inReplyTo: number | null;
   verdict: string | null;
   via: string | null;
+  kind: string | null;
+  supersedes: number | null;
   createdAt: number;
 }
 
@@ -256,11 +262,26 @@ CREATE INDEX IF NOT EXISTS idx_sessions_host ON sessions (host_pid, host_start, 
 // database as it was, so each one is added when PRAGMA table_info lacks it.
 const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['messages', 'via', 'TEXT'],
+  ['messages', 'kind', 'TEXT'],
+  ['messages', 'supersedes', 'INTEGER'],
   ['sessions', 'pinned', 'INTEGER NOT NULL DEFAULT 0'],
   ['sessions', 'host_machine', 'TEXT'],
   ['sessions', 'host_label', 'TEXT'],
   ['sessions', 'host_fingerprint', 'TEXT'],
 ];
+
+// External-content index over messages. Messages are never deleted or have
+// body or refs rewritten (renames touch sender and via only), so insert and
+// delete triggers keep it whole; 'rebuild' backfills a database that predates it.
+const FTS_SQL = `
+CREATE VIRTUAL TABLE messages_fts USING fts5(body, refs_json, content='messages', content_rowid='id', tokenize='porter unicode61');
+CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, body, refs_json) VALUES (new.id, new.body, new.refs_json);
+END;
+CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, body, refs_json) VALUES ('delete', old.id, old.body, old.refs_json);
+END;
+`;
 
 // Delivery states that still count as unread for inbox purposes.
 const UNREAD_STATES_SQL = "('queued','sent','delivered')";
@@ -314,6 +335,8 @@ function toMessageRow(r: MessageRecord): MessageRow {
     inReplyTo: r.in_reply_to,
     verdict: r.verdict,
     via: r.via,
+    kind: r.kind,
+    supersedes: r.supersedes,
     createdAt: r.created_at,
   };
 }
@@ -383,6 +406,11 @@ export class Store {
         if (!columns.some((c) => c.name === column)) {
           db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + ddl);
         }
+      }
+      const hasFts = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'").get() !== undefined;
+      if (!hasFts) {
+        db.exec(FTS_SQL);
+        db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')");
       }
       // Replies an older version left at delivered count as read. Idempotent.
       db.exec(
@@ -503,6 +531,8 @@ export class Store {
     inReplyTo: number | null;
     verdict: string | null;
     via: string | null;
+    kind: string | null;
+    supersedes: number | null;
     createdAt: number;
   }): { id: number; seq: number } {
     return this.appendMessageTx(arg);
@@ -513,8 +543,8 @@ export class Store {
       .get(arg.threadId) as NextSeqRecord | undefined;
     const seq = seqRec === undefined ? 0 : seqRec.next_seq;
     const info = this.stmt(
-      `INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, verdict, via, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, verdict, via, kind, supersedes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       arg.threadId,
       seq,
@@ -528,6 +558,8 @@ export class Store {
       arg.inReplyTo,
       arg.verdict,
       arg.via,
+      arg.kind,
+      arg.supersedes,
       arg.createdAt,
     );
     return { id: Number(info.lastInsertRowid), seq };
@@ -601,6 +633,84 @@ export class Store {
     const stmt = this.stmt(sql);
     const recs = (sinceSeq === null ? stmt.all(threadId) : stmt.all(threadId, sinceSeq)) as MessageRecord[];
     return recs.map(toMessageRow);
+  }
+
+  // The newest `limit` rows, oldest first.
+  threadTail(threadId: number, limit: number): MessageRow[] {
+    const recs = this.stmt(
+      'SELECT * FROM (SELECT * FROM messages WHERE thread_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq ASC',
+    ).all(threadId, limit) as MessageRecord[];
+    return recs.map(toMessageRow);
+  }
+
+  threadRange(threadId: number, fromSeq: number, toSeq: number): MessageRow[] {
+    const recs = this.stmt('SELECT * FROM messages WHERE thread_id = ? AND seq BETWEEN ? AND ? ORDER BY seq ASC')
+      .all(threadId, fromSeq, toSeq) as MessageRecord[];
+    return recs.map(toMessageRow);
+  }
+
+  // Null for a thread with no messages.
+  threadLatestSeq(threadId: number): number | null {
+    const rec = this.stmt('SELECT MAX(seq) AS s FROM messages WHERE thread_id = ?').get(threadId) as { s: number | null };
+    return rec.s;
+  }
+
+  // Whether the message sits in the thread, and the rows that are it or reply to it.
+  messageAndReplies(threadId: number, messageId: number): MessageRow[] {
+    const recs = this.stmt('SELECT * FROM messages WHERE thread_id = ? AND (id = ? OR in_reply_to = ?) ORDER BY seq ASC')
+      .all(threadId, messageId, messageId) as MessageRecord[];
+    return recs.map(toMessageRow);
+  }
+
+  // match is an FTS5 expression the caller has already quoted; it is bound as a
+  // parameter, never spliced into the SQL.
+  search(arg: {
+    match: string;
+    kinds?: string[];
+    sender?: string;
+    threadId?: number;
+    sinceMs?: number;
+    current: boolean;
+    limit: number;
+  }): Array<{ message: MessageRow; snippet: string }> {
+    const where: string[] = ['messages_fts MATCH ?'];
+    const params: (string | number)[] = [arg.match];
+    if (arg.kinds !== undefined && arg.kinds.length > 0) {
+      where.push('m.kind IN (' + placeholders(arg.kinds.length) + ')');
+      params.push(...arg.kinds);
+    }
+    if (arg.sender !== undefined) {
+      where.push('m.sender = ?');
+      params.push(arg.sender);
+    }
+    if (arg.threadId !== undefined) {
+      where.push('m.thread_id = ?');
+      params.push(arg.threadId);
+    }
+    if (arg.sinceMs !== undefined) {
+      where.push('m.created_at >= ?');
+      params.push(arg.sinceMs);
+    }
+    if (arg.current) {
+      where.push('NOT EXISTS (SELECT 1 FROM messages s WHERE s.supersedes = m.id)');
+    }
+    params.push(arg.limit);
+    const recs = this.db.prepare(
+      "SELECT m.*, snippet(messages_fts, 0, '[', ']', '...', 16) AS snippet FROM messages_fts " +
+      'JOIN messages m ON m.id = messages_fts.rowid WHERE ' + where.join(' AND ') +
+      ' ORDER BY bm25(messages_fts) ASC, m.created_at DESC, m.id DESC LIMIT ?',
+    ).all(...params) as Array<MessageRecord & { snippet: string }>;
+    return recs.map((r) => ({ message: toMessageRow(r), snippet: r.snippet }));
+  }
+
+  // Messages with an id above afterId, oldest first, each with its recipients.
+  messagesAfter(afterId: number, limit: number): Array<{ message: MessageRow; recipients: string[] }> {
+    const recs = this.stmt('SELECT * FROM messages WHERE id > ? ORDER BY id ASC LIMIT ?')
+      .all(afterId, limit) as MessageRecord[];
+    return recs.map((r) => ({
+      message: toMessageRow(r),
+      recipients: this.getDeliveries(r.id).map((d) => d.recipient),
+    }));
   }
 
   latestAsk(threadId: number): MessageRow | null {
@@ -717,6 +827,16 @@ export class Store {
       'ORDER BY m.created_at DESC, m.id DESC LIMIT ?',
     ).all(handle, limit) as MessageRecord[];
     return recs.map((r) => ({ message: toMessageRow(r) }));
+  }
+
+  // Queued notify-mode messages for this recipient created at or after sinceMs, oldest first.
+  pendingNotifyFor(handle: string, limit: number, sinceMs: number): MessageRow[] {
+    const recs = this.stmt(
+      "SELECT m.* FROM messages m JOIN deliveries d ON d.message_id = m.id " +
+      "WHERE d.recipient = ? AND d.state = 'queued' AND m.mode = 'notify' AND m.created_at >= ? " +
+      'ORDER BY m.created_at ASC, m.id ASC LIMIT ?',
+    ).all(handle, sinceMs, limit) as MessageRecord[];
+    return recs.map(toMessageRow);
   }
 
   deliveryStatesForRecipient(recipient: string, states: string[]): number {

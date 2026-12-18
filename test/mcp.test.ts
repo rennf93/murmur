@@ -20,6 +20,7 @@ import type {
   GroupsResult,
   RegisterResult,
   ReplyResult,
+  SearchResult,
   SendResult,
   ServerEvent,
   StatusResult,
@@ -73,6 +74,7 @@ const TOOL_NAMES = [
   'murmur_reply',
   'murmur_ack',
   'murmur_thread',
+  'murmur_search',
   'murmur_wait',
   'murmur_groups',
   'murmur_status',
@@ -291,7 +293,7 @@ describe('identity helpers', () => {
 });
 
 describe('SDK conformance over InMemoryTransport', () => {
-  it('completes initialize and lists exactly the 8 murmur tools with instructions', async () => {
+  it('completes initialize and lists exactly the 9 murmur tools with instructions', async () => {
     const stack = await buildStack();
     const { sdk } = await pair(stack);
     const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
@@ -302,10 +304,11 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(instructions).toContain('SendMessage');
     expect(instructions).toContain('plain text never reaches the sender');
     expect(instructions).toContain('To offer options, ask for a CHOICE reply.');
-    expect(instructions.length).toBeLessThan(450);
+    expect(instructions).toContain('set kind');
+    expect(instructions.length).toBeLessThan(600);
     const listed = await sdk.listTools();
     expect(listed.tools.map((t) => t.name).sort()).toEqual([...TOOL_NAMES].sort());
-    expect(listed.tools).toHaveLength(8);
+    expect(listed.tools).toHaveLength(9);
     const replyTool = listed.tools.find((t) => t.name === 'murmur_reply');
     expect(replyTool?.description).toContain('CHOICE <option>');
     expect((replyTool?.inputSchema.properties?.verdict as { enum?: string[] } | undefined)?.enum).toEqual(['agree', 'disagree', 'info', 'choice']);
@@ -340,7 +343,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(stack.store.getPeer('before-name')).toBeNull();
   });
 
-  it('sends with options, and wait with timeoutMs 0 returns at once while one second times out', async () => {
+  it('sends with options, and wait with timeoutMs 0 returns at once while a short wait times out', async () => {
     const stack = await buildStack();
     const { sdk } = await pair(stack);
     await connectRaw(stack, 'peerone');
@@ -363,8 +366,8 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect('note' in instant).toBe(false);
     expect(instant.matrix[0]).toMatchObject({ recipient: 'peerone', verdict: null });
     const started = Date.now();
-    const waited = await call<WaitResult>(sdk, 'murmur_wait', { threadId: sent.threadId, until: 'all_replied', timeoutMs: 1000 });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+    const waited = await call<WaitResult>(sdk, 'murmur_wait', { threadId: sent.threadId, until: 'all_replied', timeoutMs: 50 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(40);
     expect(waited).toMatchObject({ conditionMet: false, timedOut: true });
     expect(waited.note).toContain('Do not start work that could overlap theirs: ask the user, or murmur_wait again.');
   });
@@ -384,6 +387,26 @@ describe('SDK conformance over InMemoryTransport', () => {
     await vi.waitFor(() => expect(stack.store.messageById(both.sent.messageId + 1)).not.toBeNull());
     await req(peer.client, { type: 'reply', messageId: both.sent.messageId + 1, body: 'AGREE ok', verdict: 'agree' });
     expect((await dflt).wait).toMatchObject({ conditionMet: true, timedOut: false });
+  });
+
+  it('passes kind, supersedes, around, radius and search filters through to the broker', async () => {
+    const stack = await buildStack();
+    const { sdk } = await pair(stack);
+    const peer = await connectRaw(stack, 'peerone');
+    await call<RegisterResult>(sdk, 'murmur_name', { handle: 'mcpagent' });
+    const d1 = await call<SendResult>(sdk, 'murmur_send', { to: ['peerone'], body: 'use port 9975', kind: 'decision' });
+    const d2 = await call<SendResult>(sdk, 'murmur_send', {
+      to: ['peerone'], threadId: d1.threadId, body: 'use port 9980', kind: 'pivot', supersedes: d1.messageId,
+    });
+    await req(peer.client, { type: 'reply', messageId: d2.messageId, body: 'ok' });
+    await call<ReplyResult>(sdk, 'murmur_reply', { messageId: d2.messageId, body: 'noted', kind: 'answer' });
+    const near = await call<ThreadResult>(sdk, 'murmur_thread', { threadId: d1.threadId, around: 1, radius: 0 });
+    expect(near.messages.map((m) => [m.seq, m.kind, m.supersedes])).toEqual([[1, 'pivot', d1.messageId]]);
+    const found = await call<SearchResult>(sdk, 'murmur_search', { query: 'port', kinds: ['decision', 'pivot'], sender: 'mcpagent', threadId: d1.threadId, current: true, limit: 5 });
+    expect(found.hits.map((h) => h.id)).toEqual([d2.messageId]);
+    expect((await call<SearchResult>(sdk, 'murmur_search', { query: 'port' })).hits).toHaveLength(2);
+    const fyi = await call<SendResult>(sdk, 'murmur_send', { to: ['peerone'], body: 'heads up', kind: 'fyi' });
+    expect(stack.store.messageById(fyi.messageId)?.mode).toBe('notify');
   });
 
   it('exercises reply, ack, thread digest vs full, groups, status and a default-timeout wait', async () => {

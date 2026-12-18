@@ -16,6 +16,7 @@ Extensions load in process and can hold a socket (as Hummin's Telegram hub exten
 
 - **Live push:** the extension calls `sendUserMessage`: a follow-up when idle, a steer mid-turn.
 - **Waiting messages:** when the extension (re)connects.
+- **Notify-mode cards:** when a turn starts (`before_agent_start`) the extension pulls them and adds them to that turn as a hidden custom message; no turn of their own.
 - **Evidence for `delivered`:** the extension confirms its session accepted it; the tag in the session file too.
 
 ## Known limits

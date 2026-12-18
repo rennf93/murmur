@@ -302,6 +302,48 @@ describe('output dialects', () => {
   });
 });
 
+describe('cards', () => {
+  async function queueCard(stack: Stack, to: string, body: string): Promise<SendResult> {
+    const sender = await connectPeer(stack, 'card-' + String(Math.random()).slice(2, 8));
+    return req<SendResult>(sender, { type: 'send', threadId: null, to: [to], body, kind: 'fyi' });
+  }
+
+  it.each(['session-start', 'prompt'] as const)('%s appends queued cards after the pushes and marks them delivered', async (event) => {
+    const stack = await buildStack();
+    const env = envFor(stack, { MURMUR_HANDLE: 'agent-c' });
+    await runHook('stop', '{}', env, CLIENT_OPT('claude'));
+    const push = await queueFor(stack, 'agent-c', 'wake body');
+    const card = await queueCard(stack, 'agent-c', 'deploy done\nlong detail');
+    const outcome = await runHook(event, '{}', env, CLIENT_OPT('claude'));
+    const context = (JSON.parse(outcome.stdout) as HookOutput).hookSpecificOutput.additionalContext;
+    const cardLine = '[murmur m' + String(card.messageId) + ' t' + String(card.threadId) + ' FYI from ';
+    expect(context.indexOf('wake body')).toBeGreaterThan(-1);
+    expect(context.indexOf('murmur: 1 card(s) for agent-c\n' + cardLine)).toBeGreaterThan(context.indexOf('wake body'));
+    expect(context).toContain('] deploy done  (full: murmur_thread ' + String(card.threadId) + ' messageId ' + String(card.messageId) + ')');
+    expect(context).not.toContain('long detail');
+    expect(stack.store.getDeliveries(push.messageId)[0]?.state).toBe('delivered');
+    expect(stack.store.getDeliveries(card.messageId)[0]?.state).toBe('delivered');
+  });
+
+  it('prints cards alone when there is no push', async () => {
+    const stack = await buildStack();
+    const env = envFor(stack, { MURMUR_HANDLE: 'agent-d' });
+    await runHook('stop', '{}', env, CLIENT_OPT('claude'));
+    await queueCard(stack, 'agent-d', 'only a card');
+    const context = (JSON.parse((await runHook('prompt', '{}', env, CLIENT_OPT('claude'))).stdout) as HookOutput).hookSpecificOutput.additionalContext;
+    expect(context.startsWith('murmur: 1 card(s) for agent-d\n[murmur m')).toBe(true);
+  });
+
+  it('stop hands over no cards, because a stop-hook block forces a new turn', async () => {
+    const stack = await buildStack();
+    const env = envFor(stack, { MURMUR_HANDLE: 'agent-e' });
+    await runHook('stop', '{}', env, CLIENT_OPT('claude'));
+    const card = await queueCard(stack, 'agent-e', 'later');
+    expect(await runHook('stop', '{}', env, CLIENT_OPT('claude'))).toEqual({ exitCode: 0, stdout: '' });
+    expect(stack.store.getDeliveries(card.messageId)[0]?.state).toBe('queued');
+  });
+});
+
 describe('host resolution', () => {
   it('exits silently without creating anything when the host is null', async () => {
     const stack = await buildStack();
@@ -397,15 +439,16 @@ describe('failure tolerance', () => {
   });
 
   it('gives up on the watchdog when the broker authenticates but stops replying', async () => {
-    // The hook must unblock itself after HOOK_DEADLINE_MS (10s) with exit 0
-    // and empty stdout instead of hanging forever.
+    // The hook must unblock itself after its deadline (HOOK_DEADLINE_MS, 10s
+    // in production; shortened here) with exit 0 and empty stdout instead of
+    // hanging forever.
     const dir = freshHome();
     ensureHome(getPaths(dir));
     const close = await fakeBroker(dir, () => {});
     try {
       const started = Date.now();
-      const outcome = await runHook('prompt', '{}', { MURMUR_HOME: dir }, CLIENT_OPT('claude'));
-      expect(Date.now() - started).toBeGreaterThanOrEqual(9900);
+      const outcome = await runHook('prompt', '{}', { MURMUR_HOME: dir }, { ...CLIENT_OPT('claude'), deadlineMs: 100 });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(90);
       expect(outcome).toEqual({ exitCode: 0, stdout: '' });
     } finally {
       await close();

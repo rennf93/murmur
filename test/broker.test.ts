@@ -29,6 +29,8 @@ import type {
   ClientMessage,
   CollectResult,
   FetchPushResult,
+  SearchResult,
+  TailResult,
   GroupsResult,
   InboxResult,
   NotificationEvent,
@@ -1493,29 +1495,24 @@ describe('ordering under concurrent replies', () => {
 });
 
 describe('notifications', () => {
-  it('batches notify-mode messages into one flushed notification event', async () => {
+  it('queues no notice for notify-mode sends to a listening adapter, which pulls them as cards', async () => {
     fakeWaitWindow();
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectAdapter(stack, 'bob', 4002);
-    await req<SendResult>(alice.client, {
-      type: 'send',
-      threadId: null,
-      to: ['bob', 'alice'],
-      body: 'note one',
-      mode: 'notify',
-    });
-    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'note two', mode: 'notify' });
+    const one = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob', 'alice'], body: 'note one', mode: 'notify' });
+    const two = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'note two', mode: 'notify' });
+    await vi.advanceTimersByTimeAsync(NOTIFY_BATCH_MS * 2);
     expect(notificationsOf(bob)).toHaveLength(0);
-    await advanceUntil(() => notificationsOf(bob).length > 0, 'batched notification');
-    const batches = notificationsOf(bob);
-    expect(batches).toHaveLength(1);
-    const payloads = batches[0]?.payload ?? [];
-    expect(payloads).toHaveLength(2);
-    expect(payloads[0]).toMatchObject({ kind: 'reply_arrived', fromHandle: 'alice' });
-    expect(payloads[1]).toMatchObject({ kind: 'reply_arrived', fromHandle: 'alice' });
-    // The sender is excluded from its own notify fan-out.
     expect(notificationsOf(alice)).toHaveLength(0);
+    expect(pushesOf(bob)).toHaveLength(0);
+    const pulled = await req<FetchPushResult>(bob.client, { type: 'fetch-push', handle: 'bob', limit: 0, cards: 20 });
+    expect(pulled.messages).toEqual([]);
+    expect(pulled.cards?.map((c) => c.slice(0, c.indexOf(']')))).toEqual([
+      '[murmur m' + String(one.messageId) + ' t' + String(one.threadId) + ' FYI from alice',
+      '[murmur m' + String(two.messageId) + ' t' + String(two.threadId) + ' FYI from alice',
+    ]);
+    expect((await req<FetchPushResult>(bob.client, { type: 'fetch-push', handle: 'bob', limit: 0, cards: 20 })).cards).toEqual([]);
   });
 
   it('sends nothing for silent mode even after the notify window', async () => {
@@ -1531,31 +1528,27 @@ describe('notifications', () => {
     expect(inbox.unreadTotal).toBe(1);
   });
 
-  it('notifies the asker when a reply arrives, and no other thread recipient', async () => {
+  it('queues no notice for a notify-mode reply, which the asker pulls as a card', async () => {
     fakeWaitWindow();
     const stack = await buildStack();
     const alice = await connectAdapter(stack, 'alice', 4002);
     const bob = await connectPeer(stack, { handle: 'bob' });
     const carol = await connectAdapter(stack, 'carol', 4003);
-    const ask = await req<SendResult>(alice.client, {
-      type: 'send',
-      threadId: null,
-      to: ['bob', 'carol'],
-      body: 'who agrees',
-      mode: 'notify',
-    });
-    await req<ReplyResult>(bob.client, { type: 'reply', messageId: ask.messageId, body: 'me', verdict: 'agree' });
-    await advanceUntil(() => notificationsOf(alice).length > 0, 'reply_arrived for alice');
-    const payloads: NotificationPayload[] = notificationsOf(alice).flatMap((ev) => ev.payload);
-    expect(payloads.map((p) => p.detail)).toEqual(['reply from bob in thread ' + String(ask.threadId)]);
-    expect(payloads[0]).toMatchObject({ kind: 'reply_arrived', threadId: ask.threadId, fromHandle: 'bob' });
-    // carol got the notify-mode ask note only, not a note for a reply that is not for her.
-    expect(notificationsOf(carol).flatMap((ev) => ev.payload).map((p) => p.detail)).toEqual([
-      'new message from alice in thread ' + String(ask.threadId),
-    ]);
+    const ask = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob', 'carol'], body: 'who agrees', mode: 'notify' });
+    const reply = await req<ReplyResult>(bob.client, { type: 'reply', messageId: ask.messageId, body: 'me', verdict: 'agree' });
+    await vi.advanceTimersByTimeAsync(NOTIFY_BATCH_MS * 2);
+    for (const peer of [alice, bob, carol]) {
+      expect(notificationsOf(peer)).toHaveLength(0);
+    }
     expect(pushesOf(carol)).toHaveLength(0);
-    // bob, as the replier, gets nothing for his own reply.
-    expect(notificationsOf(bob)).toHaveLength(0);
+    const pulled = await req<FetchPushResult>(alice.client, { type: 'fetch-push', handle: 'alice', limit: 0, cards: 20 });
+    expect(pulled.messages).toEqual([]);
+    expect(pulled.cards).toHaveLength(1);
+    expect(pulled.cards?.[0]).toContain('m' + String(reply.messageId) + ' t' + String(ask.threadId));
+    // carol pulls the ask card only, not a card for a reply that is not for her.
+    const carolCards = await req<FetchPushResult>(carol.client, { type: 'fetch-push', handle: 'carol', limit: 0, cards: 20 });
+    expect(carolCards.cards).toHaveLength(1);
+    expect(carolCards.cards?.[0]).toContain('m' + String(ask.messageId) + ' ');
   });
 
   it('notifies the sender when a peer goes offline with pending deliveries, deduped per thread and sender', async () => {
@@ -1594,31 +1587,37 @@ describe('notifications', () => {
     const fake = fakeNative();
     fakeWaitWindow();
     const stack = await buildStack(fake.fn);
-    const alice = await connectPeer(stack, { handle: 'alice' });
     const carol = await connectPeer(stack, { handle: 'carol' });
     const dave = await connectPeer(stack, { handle: 'dave' });
     await req(carol.client, { type: 'native-register', handle: 'carol', socketPath: '/tmp/carol.sock', token: 'ct' });
-    const ask = await req<SendResult>(alice.client, {
-      type: 'send',
-      threadId: null,
-      to: ['carol', 'dave'],
-      body: 'notice me',
-      mode: 'notify',
-    });
-    await req<ReplyResult>(alice.client, { type: 'reply', messageId: ask.messageId, body: 'second thought' });
+    const first = await req<SendResult>(carol.client, { type: 'send', threadId: null, to: ['dave'], body: 'one' });
+    const second = await req<SendResult>(carol.client, { type: 'send', threadId: null, to: ['dave'], body: 'two' });
+    await req<FetchPushResult>(dave.client, { type: 'fetch-push', handle: 'dave', limit: 5 });
     expect(fake.calls).toHaveLength(0);
     await advanceUntil(() => fake.calls.length > 0, 'native notification fallback');
-    // carol has a native transport: one plain text with both notices joined.
-    // dave has none: his batch is dropped silently.
+    // carol has a native transport and no listener: one plain text with both notices joined.
     expect(fake.calls).toHaveLength(1);
     expect(fake.calls[0]?.socketPath).toBe('/tmp/carol.sock');
     expect(fake.calls[0]?.token).toBe('ct');
-    expect(fake.calls[0]?.text).toBe(
-      '[murmur notice] new message from alice in thread ' + String(ask.threadId) +
-        '; reply from alice in thread ' + String(ask.threadId),
+    expect(fake.calls[0]?.text).toMatch(
+      new RegExp('^\\[murmur notice\\] queued message (' + String(first.messageId) + '|' + String(second.messageId) + ') in thread .* was delivered to dave; queued message '),
     );
     expect(pushesOf(carol)).toHaveLength(0);
-    expect(notificationsOf(dave)).toHaveLength(0);
+  });
+
+  it('sends no native notice for a notify message to a recipient without a listening adapter', async () => {
+    const fake = fakeNative();
+    fakeWaitWindow();
+    const stack = await buildStack(fake.fn);
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    await req(bob.client, { type: 'native-register', handle: 'bob', socketPath: '/tmp/bob.sock', token: 'bt' });
+    const ask = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'ping', mode: 'notify' });
+    await req<ReplyResult>(alice.client, { type: 'reply', messageId: ask.messageId, body: 'again' });
+    await vi.advanceTimersByTimeAsync(NOTIFY_BATCH_MS);
+    await yieldTurn();
+    expect(fake.calls).toHaveLength(0);
+    expect(stack.store.getDeliveries(ask.messageId)[0]?.state).toBe('queued');
   });
 
   it('drops a notification batch when the recipient has no listener and no native transport', async () => {
@@ -1627,13 +1626,12 @@ describe('notifications', () => {
     const stack = await buildStack(fake.fn);
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectPeer(stack, { handle: 'bob' });
-    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'unheard', mode: 'notify' });
+    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'unheard' });
+    await req<FetchPushResult>(bob.client, { type: 'fetch-push', handle: 'bob', limit: 5 });
     await vi.advanceTimersByTimeAsync(NOTIFY_BATCH_MS);
     await yieldTurn();
-    expect(bob.events).toHaveLength(0);
+    expect(alice.events).toHaveLength(0);
     expect(fake.calls).toHaveLength(0);
-    const inbox = await req<InboxResult>(bob.client, { type: 'inbox', unreadOnly: true });
-    expect(inbox.unreadTotal).toBe(1);
   });
 
   it('swallows a rejecting native transport when flushing notifications', async () => {
@@ -1643,14 +1641,9 @@ describe('notifications', () => {
     const stack = await buildStack(fake.fn);
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectPeer(stack, { handle: 'bob' });
-    await req(bob.client, { type: 'native-register', handle: 'bob', socketPath: '/tmp/bob.sock', token: 't' });
-    await req<SendResult>(alice.client, {
-      type: 'send',
-      threadId: null,
-      to: ['bob'],
-      body: 'then vanish',
-      mode: 'notify',
-    });
+    await req(alice.client, { type: 'native-register', handle: 'alice', socketPath: '/tmp/alice.sock', token: 't' });
+    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'then vanish' });
+    await req<FetchPushResult>(bob.client, { type: 'fetch-push', handle: 'bob', limit: 5 });
     await vi.advanceTimersByTimeAsync(NOTIFY_BATCH_MS);
     expect(fake.calls).toHaveLength(1);
     // No unhandled rejection: the broker still serves.
@@ -2916,23 +2909,14 @@ describe('push routing', () => {
     expect(rows.map((d) => [d.recipient, d.state])).toEqual([['alice', 'sent']]);
   });
 
-  it('notify-mode replies leave a note, not a push', async () => {
-    fakeWaitWindow();
+  it('a limit 0 pull with cards hands over no pushes and is accepted', async () => {
     const stack = await buildStack();
     const alice = await connectAdapter(stack, 'alice', 5083);
     const bob = await connectPeer(stack, { handle: 'bob' });
-    const ask = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'fyi', mode: 'notify' });
-    await req<ReplyResult>(bob.client, { type: 'reply', messageId: ask.messageId, body: 'noted' });
-    await advanceUntil(() => notificationsOf(alice).length > 0, 'reply note for alice');
-    expect(notificationsOf(alice).flatMap((ev) => ev.payload)).toEqual([
-      {
-        kind: 'reply_arrived',
-        threadId: ask.threadId,
-        fromHandle: 'bob',
-        detail: 'reply from bob in thread ' + String(ask.threadId),
-      },
-    ]);
-    expect(pushesOf(alice)).toHaveLength(0);
+    await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'queued push', mode: 'silent' });
+    const pulled = await req<FetchPushResult>(alice.client, { type: 'fetch-push', handle: 'alice', limit: 0, cards: 20 });
+    expect(pulled.messages).toEqual([]);
+    expect(pulled.cards).toEqual([]);
   });
 });
 
@@ -2956,7 +2940,7 @@ describe('fetch-push texts', () => {
     expect(text.startsWith(deliveryTag(sent.messageId) + 't' + String(sent.threadId) + ' s0 from alice to bob, carol]\n')).toBe(true);
     expect(text).toContain('[truncated: full body stored, read it with murmur_thread full: true]');
     expect(text).toContain('\nrefs: x, y\n');
-    expect(text.endsWith('murmur_thread ' + String(sent.threadId) + ' messageId ' + String(sent.messageId) + ')')).toBe(true);
+    expect(text.endsWith('plain text never reaches the sender)')).toBe(true);
   });
 
   it('tolerates a delivery that vanishes between listing and snapshot', async () => {
@@ -3155,7 +3139,9 @@ describe('via, titles and prune', () => {
     const adapter = await connectPeer(stack);
     const base = { type: 'session', client: 'claude', cliSessionId: 'c-6031', host: hostRef(stack, 6031) };
     const first = await req<SessionResult>(adapter.client, { ...base, event: 'session-start', cwd: '/w/note', listen: true });
-    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: [first.handle], body: 'fyi', mode: 'notify' });
+    // alice's pull of a queued message from the adapter queues a queued_delivered notice for it.
+    await req<SendResult>(adapter.client, { type: 'send', threadId: null, to: ['alice'], body: 'hello' });
+    await req<FetchPushResult>(alice.client, { type: 'fetch-push', handle: 'alice', limit: 5 });
     const renamed = await req<SessionResult>(adapter.client, { ...base, event: 'prompt', title: 'Note Renamed', listen: true });
     expect(renamed.handle).toBe('note-renamed');
     await advanceUntil(() => notificationsOf(adapter).length > 0, 'notification after rename');
@@ -3429,5 +3415,82 @@ describe('threads over the wire', () => {
     for (const limit of ['x', 0, 1.5, -1]) {
       await expect(req(alice.client, { type: 'threads', limit })).rejects.toMatchObject({ code: 'bad_request' });
     }
+  });
+});
+
+describe('kinds, cards, search and tail over the wire', () => {
+  it.each([
+    ['an unknown kind', { kind: 'gossip' }],
+    ['a non-numeric supersedes', { kind: 'decision', supersedes: 'x' }],
+    ['supersedes without a decision kind', { kind: 'fyi', supersedes: 1 }],
+  ])('send rejects %s', async (_name, extra) => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    await expect(req(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'x', ...extra })).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
+  it('serves a card for a fyi send on the next pull, without a push, a notice or a queued_delivered note', async () => {
+    const fake = fakeNative();
+    fakeWaitWindow();
+    const stack = await buildStack(fake.fn);
+    const alice = await connectAdapter(stack, 'alice', 4101);
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    await req(bob.client, { type: 'native-register', handle: 'bob', socketPath: '/tmp/bob.sock', token: 'bt' });
+    const sent = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'build is green\nlog attached', kind: 'fyi' });
+    expect(pushesOf(bob)).toHaveLength(0);
+    const none = await req<FetchPushResult>(bob.client, { type: 'fetch-push', handle: 'bob', limit: 10 });
+    expect(none.cards).toBeUndefined();
+    const pulled = await req<FetchPushResult>(bob.client, { type: 'fetch-push', handle: 'bob', limit: 10, cards: 20 });
+    expect(pulled.messages).toEqual([]);
+    expect(pulled.cards).toEqual([
+      '[murmur m' + String(sent.messageId) + ' t' + String(sent.threadId) + ' FYI from alice] build is green  (full: murmur_thread ' + String(sent.threadId) + ' messageId ' + String(sent.messageId) + ')',
+    ]);
+    expect(stack.store.getDeliveries(sent.messageId)[0]?.state).toBe('delivered');
+    expect((await req<FetchPushResult>(bob.client, { type: 'fetch-push', handle: 'bob', limit: 10, cards: 20 })).cards).toEqual([]);
+    await vi.advanceTimersByTimeAsync(NOTIFY_BATCH_MS * 2);
+    expect(fake.calls).toHaveLength(0);
+    expect(notificationsOf(alice)).toHaveLength(0);
+  });
+
+  it('validates cards and sends a listening adapter no notice for a notify message', async () => {
+    fakeWaitWindow();
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectAdapter(stack, 'bob', 4102);
+    await expect(req(alice.client, { type: 'fetch-push', handle: 'alice', limit: 1, cards: -1 })).rejects.toMatchObject({ code: 'bad_request' });
+    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'status ping', kind: 'status' });
+    await vi.advanceTimersByTimeAsync(NOTIFY_BATCH_MS * 2);
+    expect(notificationsOf(bob)).toHaveLength(0);
+  });
+
+  it('searches over the wire with filters and rejects bad input', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const d1 = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'port 9975 for m5936', kind: 'decision' });
+    const d2 = await req<SendResult>(alice.client, { type: 'send', threadId: d1.threadId, to: ['bob'], body: 'port 9980 for m5936', kind: 'decision', supersedes: d1.messageId });
+    await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'unrelated "quoted" (text)' });
+    const found = await req<SearchResult>(bob.client, { type: 'search', query: 'm5936', current: true, kinds: ['decision'], sender: 'alice', threadId: d1.threadId, sinceMs: 0, limit: 5 });
+    expect(found.hits.map((h) => h.id)).toEqual([d2.messageId]);
+    expect(found.hits[0]).toMatchObject({ kind: 'decision', supersedes: d1.messageId, snippet: 'port 9980 for [m5936]' });
+    expect((await req<SearchResult>(bob.client, { type: 'search', query: '"quoted" (' })).hits).toHaveLength(1);
+    for (const bad of [{ query: 5 }, { query: '  ' }, { query: 'x', kinds: ['gossip'] }, { query: 'x', limit: 'a' }, { query: 'x', current: 1 }]) {
+      await expect(req(bob.client, { type: 'search', ...bad })).rejects.toMatchObject({ code: 'bad_request' });
+    }
+  });
+
+  it('serves a thread window around a seq and a tail of new messages with recipients', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const first = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'm0' });
+    for (let i = 1; i < 6; i += 1) {
+      await req<SendResult>(alice.client, { type: 'send', threadId: first.threadId, to: ['bob'], body: 'm' + String(i) });
+    }
+    const window = await req<ThreadResult>(bob.client, { type: 'thread', threadId: first.threadId, sinceSeq: null, full: false, around: 3, radius: 1 });
+    expect(window.messages.map((m) => m.seq)).toEqual([2, 3, 4]);
+    const tail = await req<TailResult>(bob.client, { type: 'tail', afterId: first.messageId, limit: 2 });
+    expect(tail.messages.map((m) => [m.seq, m.recipients, m.body])).toEqual([[1, ['bob'], 'm1'], [2, ['bob'], 'm2']]);
+    await expect(req(bob.client, { type: 'tail' })).rejects.toMatchObject({ code: 'bad_request' });
   });
 });

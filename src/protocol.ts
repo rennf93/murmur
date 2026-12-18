@@ -26,6 +26,20 @@ export type CliName = 'claude' | 'codex' | 'gemini' | 'zcode' | 'opencode' | 'hu
 export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'session-end';
 export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete';
 export type WaitUntil = 'all_replied' | 'any_replied';
+export type MessageKind = 'decision' | 'pivot' | 'action' | 'question' | 'answer' | 'status' | 'blocker' | 'fyi';
+export const MESSAGE_KINDS: readonly MessageKind[] = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
+// Kinds that default to notify mode: delivered as a one-line card on the next prompt, never a wake.
+export const CARD_KINDS: readonly MessageKind[] = ['fyi', 'status'];
+export const CARDS_PER_PULL = 20;
+export const SEARCH_DEFAULT = 10;
+export const SEARCH_MAX = 50;
+export const SEARCH_MAX_TERMS = 32;
+// Older queued notify messages stay readable in the thread but never become cards.
+export const CARD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const THREAD_WINDOW_DEFAULT = 50;
+export const RADIUS_DEFAULT = 10;
+export const RADIUS_MAX = 50;
+export const TAIL_MAX = 200;
 
 export type ErrorCode =
   | 'auth_required'
@@ -59,6 +73,9 @@ export interface MessageSummary {
   verdict: Verdict | null;
   // The session the owner typed this in (a /murmur message), else null.
   via: string | null;
+  kind: MessageKind | null;
+  // The earlier decision or pivot this message replaces.
+  supersedes: number | null;
   createdAt: number;
 }
 
@@ -108,6 +125,20 @@ export interface ThreadResult {
   threadId: number;
   latestSeq: number;
   messages: Array<MessageSummary & { body?: string }>;
+  // Default view only: how many older rows were left out.
+  omitted?: number;
+}
+
+export interface SearchHit extends MessageSummary {
+  snippet: string;
+}
+
+export interface SearchResult {
+  hits: SearchHit[];
+}
+
+export interface TailResult {
+  messages: Array<MessageFull & { recipients: string[] }>;
 }
 
 // One line per thread for murmur_thread without a threadId; lastAt is epoch ms.
@@ -175,6 +206,8 @@ export interface FetchPushResult {
   messages: MessageFull[];
   // The rendered delivery text per message, same order.
   texts?: string[];
+  // One line per queued notify-mode message, oldest first.
+  cards?: string[];
 }
 
 export interface RegisterResult {
@@ -327,6 +360,8 @@ export interface SendMessage {
   body: string;
   references?: string[];
   mode?: DeliveryMode;
+  kind?: MessageKind;
+  supersedes?: number;
 }
 
 export interface ReplyMessage {
@@ -337,6 +372,7 @@ export interface ReplyMessage {
   body: string;
   verdict?: Verdict;
   references?: string[];
+  kind?: MessageKind;
 }
 
 export interface AckMessage {
@@ -369,6 +405,32 @@ export interface ThreadMessage {
   full: boolean;
   // Only this message and the replies to it, full delivered bodies.
   messageId?: number;
+  // A window of seqs around this one, radius each side.
+  around?: number;
+  radius?: number;
+}
+
+export interface SearchMessage {
+  v: number;
+  id: number;
+  type: 'search';
+  query: string;
+  kinds?: MessageKind[];
+  sender?: string;
+  threadId?: number;
+  sinceMs?: number;
+  // Drop messages a later message supersedes.
+  current?: boolean;
+  limit?: number;
+}
+
+// Every message with an id above afterId, oldest first (the dashboard's feed).
+export interface TailMessage {
+  v: number;
+  id: number;
+  type: 'tail';
+  afterId: number;
+  limit?: number;
 }
 
 export interface ThreadsMessage {
@@ -439,6 +501,8 @@ export interface FetchPushMessage {
   type: 'fetch-push';
   handle: string;
   limit: number;
+  // How many notify-mode cards to hand over; absent or 0 means none.
+  cards?: number;
 }
 
 export type ClientMessage =
@@ -453,6 +517,8 @@ export type ClientMessage =
   | InboxMessage
   | ThreadMessage
   | ThreadsMessage
+  | SearchMessage
+  | TailMessage
   | CollectMessage
   | WaitMessage
   | GroupsMessage
@@ -566,8 +632,17 @@ export function deliveryTag(messageId: number): string {
 // socket the shell route needs, so it only offers the tools.
 export function replyFooter(m: { id: number; threadId: number }, shell = true): string {
   return (
-    '(answer with murmur_reply messageId ' + String(m.id) + ', plain text never reaches the sender; ' +
-    (shell ? 'from a shell: murmur reply ' + String(m.id) + ' <text>; ' : '') + 'its replies: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
+    '(answer only with murmur_reply messageId ' + String(m.id) +
+    (shell ? ', or from a shell: murmur reply ' + String(m.id) + ' <text>' : '') + '; plain text never reaches the sender)'
+  );
+}
+
+// One line for a notify-mode message that rides along on the next prompt
+// instead of waking anyone.
+export function renderCard(m: MessageSummary): string {
+  return (
+    '[murmur m' + String(m.id) + ' t' + String(m.threadId) + ' ' + (m.kind === null ? 'FYI' : m.kind.toUpperCase()) +
+    ' from ' + m.sender + '] ' + m.firstLine + '  (full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
   );
 }
 
@@ -581,6 +656,9 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, recipie
   }
   if (m.inReplyTo !== null) {
     head += ' re m' + String(m.inReplyTo);
+  }
+  if (m.kind !== null) {
+    head += ' ' + m.kind.toUpperCase();
   }
   if (m.verdict !== null) {
     head += ' ' + m.verdict.toUpperCase();

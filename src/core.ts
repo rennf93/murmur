@@ -6,13 +6,24 @@ import { Store } from './store.js';
 import type { DeliveryRow, MessageRow, PeerRow, SessionRow } from './store.js';
 import {
   DUP_WINDOW_MS,
+  CARD_KINDS,
   HANDLE_RE,
+  MESSAGE_KINDS,
   MurmurError,
+  RADIUS_DEFAULT,
+  RADIUS_MAX,
   RATE_MAX_SENDS,
   RATE_WINDOW_MS,
+  SEARCH_DEFAULT,
+  SEARCH_MAX,
+  SEARCH_MAX_TERMS,
+  CARD_MAX_AGE_MS,
+  TAIL_MAX,
   THREAD_CAP,
+  THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
   firstLine,
+  renderCard,
   renderDelivery,
   replyFooter,
   truncateForDelivery,
@@ -31,14 +42,17 @@ import type {
   InboxResult,
   InboxThread,
   MessageFull,
+  MessageKind,
   MessageSummary,
   PeerStatus,
   PresenceKind,
   RecipientMatrix,
   RegisterResult,
   ReplyResult,
+  SearchResult,
   SendResult,
   StatusResult,
+  TailResult,
   ThreadListEntry,
   ThreadResult,
   Verdict,
@@ -140,6 +154,34 @@ function parseVerdict(value: string | null): Verdict | null {
   return value !== null && VERDICTS.includes(value) ? (value as Verdict) : null;
 }
 
+function parseKind(value: string | null): MessageKind | null {
+  return value !== null && (MESSAGE_KINDS as readonly string[]).includes(value) ? (value as MessageKind) : null;
+}
+
+// Every term is a double-quoted FTS5 string (inner quotes doubled), so no FTS
+// operator, column filter or NEAR can come from user text. A trailing * makes a prefix term.
+export function ftsMatch(query: string, op: 'AND' | 'OR' = 'AND'): string {
+  const terms = new Map<string, string>();
+  // A NUL ends an SQLite string early, so control characters never reach MATCH.
+  for (const raw of query.replace(/\p{Cc}/gu, ' ').split(/\s+/)) {
+    const stem = raw.replace(/\*+$/, '');
+    // A term with no letter or digit tokenizes to nothing, and an empty phrase would match no row.
+    if (!/[\p{L}\p{N}]/u.test(stem)) {
+      continue;
+    }
+    const term = '"' + stem.replace(/"/g, '""') + '"' + (stem.length < raw.length ? '*' : '');
+    // Repeated terms make FTS5 cost grow fast (160 copies of one word took 3 s), so each counts once, up to a cap.
+    terms.set(term.toLowerCase(), term);
+    if (terms.size === SEARCH_MAX_TERMS) {
+      break;
+    }
+  }
+  if (terms.size === 0) {
+    throw new MurmurError('bad_request', 'query must contain a search term');
+  }
+  return [...terms.values()].join(' ' + op + ' ');
+}
+
 function normalizeHookState(value: string | null): 'busy' | 'idle' | null {
   if (value === 'busy' || value === 'idle') {
     return value;
@@ -174,6 +216,8 @@ function summaryOf(row: MessageRow): MessageSummary {
     inReplyTo: row.inReplyTo,
     verdict: parseVerdict(row.verdict),
     via: row.via,
+    kind: parseKind(row.kind),
+    supersedes: row.supersedes,
     createdAt: row.createdAt,
   };
 }
@@ -439,9 +483,27 @@ export class MurmurCore {
 
   send(
     sender: string,
-    arg: { threadId: number | null; to: string[]; body: string; references?: string[]; mode?: DeliveryMode; via?: string | null },
+    arg: {
+      threadId: number | null;
+      to: string[];
+      body: string;
+      references?: string[];
+      mode?: DeliveryMode;
+      kind?: MessageKind;
+      supersedes?: number;
+      via?: string | null;
+    },
   ): { result: SendResult; pushes: PushTarget[] } {
-    const mode: DeliveryMode = arg.mode ?? 'push';
+    this.checkKind(arg.kind);
+    if (arg.supersedes !== undefined) {
+      if (arg.kind !== 'decision' && arg.kind !== 'pivot') {
+        throw new MurmurError('bad_request', 'supersedes needs kind decision or pivot');
+      }
+      if (this.store.messageById(arg.supersedes) === null) {
+        throw new MurmurError('bad_request', 'supersedes names an unknown message: ' + String(arg.supersedes));
+      }
+    }
+    const mode: DeliveryMode = arg.mode ?? (arg.kind !== undefined && CARD_KINDS.includes(arg.kind) ? 'notify' : 'push');
     const recipients = this.resolveRecipients(arg.to);
     this.checkLimits(sender, arg.body, recipients, arg.threadId);
     const ts = this.nowMs();
@@ -467,6 +529,8 @@ export class MurmurCore {
       inReplyTo: null,
       verdict: null,
       via: arg.via ?? null,
+      kind: arg.kind ?? null,
+      supersedes: arg.supersedes ?? null,
       createdAt: ts,
     });
     this.store.addDeliveries(appended.id, recipients, ts);
@@ -480,6 +544,12 @@ export class MurmurCore {
       result: { messageId: appended.id, threadId, seq: appended.seq, via: row.via, deliveries },
       pushes: this.pushesFor(row, recipients, mode),
     };
+  }
+
+  private checkKind(kind: MessageKind | undefined): void {
+    if (kind !== undefined && !MESSAGE_KINDS.includes(kind)) {
+      throw new MurmurError('bad_request', 'invalid kind: ' + String(kind));
+    }
   }
 
   deliveriesOf(messageId: number): DeliveryInfo[] {
@@ -516,8 +586,9 @@ export class MurmurCore {
   // reads it with the thread view.
   reply(
     sender: string,
-    arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; via?: string | null },
+    arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via?: string | null },
   ): { result: ReplyResult; pushes: PushTarget[] } {
+    this.checkKind(arg.kind);
     if (arg.verdict !== undefined && !VERDICTS.includes(arg.verdict)) {
       throw new MurmurError('bad_request', 'invalid verdict: ' + arg.verdict);
     }
@@ -551,6 +622,8 @@ export class MurmurCore {
       inReplyTo: parent.id,
       verdict: arg.verdict ?? null,
       via: arg.via ?? null,
+      kind: arg.kind ?? null,
+      supersedes: null,
       createdAt: ts,
     });
     // The sender's own delivery row on the parent message closes the loop:
@@ -663,22 +736,68 @@ export class MurmurCore {
     return this.store.threadList(limit).map(({ firstBody, ...t }) => ({ ...t, first: firstLine(firstBody).slice(0, 100) }));
   }
 
-  threadView(threadId: number, sinceSeq: number | null, full = true, messageId?: number): ThreadResult {
-    const all = this.store.threadMessages(threadId, null);
-    if (all.length === 0) {
+  // Without sinceSeq, messageId or around, only the newest THREAD_WINDOW_DEFAULT
+  // rows come back and omitted counts the older ones; around is a seq, with radius rows each side.
+  threadView(
+    threadId: number,
+    sinceSeq: number | null,
+    full = true,
+    messageId?: number,
+    around?: number,
+    radius = RADIUS_DEFAULT,
+  ): ThreadResult {
+    const latestSeq = this.store.threadLatestSeq(threadId);
+    if (latestSeq === null) {
       throw new MurmurError('unknown_thread', 'unknown thread: ' + String(threadId));
     }
-    const last = all[all.length - 1];
-    const latestSeq = last === undefined ? 0 : last.seq;
     if (messageId !== undefined) {
-      if (!all.some((row) => row.id === messageId)) {
+      const asked = this.store.messageAndReplies(threadId, messageId);
+      if (!asked.some((row) => row.id === messageId)) {
         throw new MurmurError('bad_request', 'message ' + String(messageId) + ' is not in thread ' + String(threadId));
       }
-      const asked = all.filter((row) => row.id === messageId || row.inReplyTo === messageId);
       return { threadId, latestSeq, messages: asked.map((row) => ({ ...summaryOf(row), body: row.deliveredBody })) };
     }
-    const rows = sinceSeq === null ? all : this.store.threadMessages(threadId, sinceSeq);
-    return { threadId, latestSeq, messages: rows.map(full ? fullOf : summaryOf) };
+    const render = full ? fullOf : summaryOf;
+    if (around !== undefined) {
+      const r = Math.min(Math.max(Math.trunc(radius), 0), RADIUS_MAX);
+      return { threadId, latestSeq, messages: this.store.threadRange(threadId, around - r, around + r).map(render) };
+    }
+    if (sinceSeq !== null) {
+      return { threadId, latestSeq, messages: this.store.threadMessages(threadId, sinceSeq).map(render) };
+    }
+    const rows = this.store.threadTail(threadId, THREAD_WINDOW_DEFAULT);
+    const omitted = this.store.messageCount(threadId) - rows.length;
+    return { threadId, latestSeq, messages: rows.map(render), ...(omitted > 0 ? { omitted } : {}) };
+  }
+
+  search(arg: {
+    query: string;
+    kinds?: MessageKind[];
+    sender?: string;
+    threadId?: number;
+    sinceMs?: number;
+    current?: boolean;
+    limit?: number;
+  }): SearchResult {
+    const kinds = arg.kinds;
+    if (kinds !== undefined) {
+      kinds.forEach((k) => this.checkKind(k));
+    }
+    const limit = Math.min(Math.max(Math.trunc(arg.limit ?? SEARCH_DEFAULT), 1), SEARCH_MAX);
+    const query = { ...arg, current: arg.current === true, limit };
+    const hits = this.store.search({ ...query, match: ftsMatch(arg.query) });
+    // A question in plain words rarely has every word in the answer: top up with any-word matches.
+    if (hits.length < limit) {
+      const seen = new Set(hits.map((h) => h.message.id));
+      hits.push(...this.store.search({ ...query, match: ftsMatch(arg.query, 'OR') }).filter((h) => !seen.has(h.message.id)).slice(0, limit - hits.length));
+    }
+    return { hits: hits.map(({ message, snippet }) => ({ ...summaryOf(message), snippet })) };
+  }
+
+  // The dashboard feed: every message above afterId, oldest first, with who it went to.
+  tail(afterId: number, limit = TAIL_MAX): TailResult {
+    const rows = this.store.messagesAfter(afterId, Math.min(Math.max(Math.trunc(limit), 1), TAIL_MAX));
+    return { messages: rows.map(({ message, recipients }) => ({ ...fullOf(message), body: message.deliveredBody, recipients })) };
   }
 
   // Matrix for the thread's latest ask: each recipient's delivery state,
@@ -1188,6 +1307,17 @@ export class MurmurCore {
       texts.push(renderDelivery(message, row.deliveredBody, this.store.getDeliveries(row.id).map((d) => d.recipient), !this.hasTools(handle)));
     }
     return { messages, texts };
+  }
+
+  // One line per queued notify-mode message, oldest first. The pull is the
+  // delivery proof, as for pushes; the sender is not told (cards never wake anyone).
+  pendingCards(handle: string, limit: number): string[] {
+    const ts = this.nowMs();
+    return this.store.pendingNotifyFor(handle, limit, ts - CARD_MAX_AGE_MS).map((row) => {
+      this.store.markDelivered(row.id, handle, ts);
+      this.events.onStateChange({ threadId: row.threadId, recipient: handle, from: 'queued', to: 'delivered' });
+      return renderCard(summaryOf(row));
+    });
   }
 
   // Stamps last_seen_at on authenticated activity. upsertPeer refreshes

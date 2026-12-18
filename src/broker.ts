@@ -14,6 +14,7 @@ import { defaultWake } from './wake.js';
 import type { WakeFn } from './wake.js';
 import {
   LineReader,
+  MESSAGE_KINDS,
   MurmurError,
   NOTIFY_BATCH_MS,
   PROTOCOL_VERSION,
@@ -39,6 +40,7 @@ import type {
   HookEvent,
   HostRef,
   InboxResult,
+  MessageKind,
   NotificationEvent,
   NotificationPayload,
   PushEvent,
@@ -48,9 +50,11 @@ import type {
   RecipientMatrix,
   RegisterResult,
   ReplyResult,
+  SearchResult,
   SendResult,
   SessionResult,
   StatusResult,
+  TailResult,
   ThreadListEntry,
   ThreadResult,
   Verdict,
@@ -156,6 +160,13 @@ function reqNumber(rec: Record<string, unknown>, key: string): number {
     throw badRequest(key + ' must be a number');
   }
   return value;
+}
+
+function optNumber(rec: Record<string, unknown>, key: string): number | undefined {
+  if (rec[key] === undefined) {
+    return undefined;
+  }
+  return reqNumber(rec, key);
 }
 
 function reqNumberOrNull(rec: Record<string, unknown>, key: string): number | null {
@@ -549,6 +560,12 @@ export class Broker {
       case 'thread':
         this.replyOk(conn.socket, id, this.handleThread(rec));
         return;
+      case 'search':
+        this.replyOk(conn.socket, id, this.handleSearch(rec));
+        return;
+      case 'tail':
+        this.replyOk(conn.socket, id, this.handleTail(rec));
+        return;
       case 'collect':
         this.replyOk(conn.socket, id, this.handleCollect(rec));
         return;
@@ -749,7 +766,18 @@ export class Broker {
     const body = reqString(rec, 'body');
     const references = optStringArray(rec, 'references');
     const mode = optEnum<DeliveryMode>(rec, 'mode', DELIVERY_MODES);
-    const arg: { threadId: number | null; to: string[]; body: string; references?: string[]; mode?: DeliveryMode; via: string | null } = {
+    const kind = optEnum<MessageKind>(rec, 'kind', MESSAGE_KINDS);
+    const supersedes = optNumber(rec, 'supersedes');
+    const arg: {
+      threadId: number | null;
+      to: string[];
+      body: string;
+      references?: string[];
+      mode?: DeliveryMode;
+      kind?: MessageKind;
+      supersedes?: number;
+      via: string | null;
+    } = {
       threadId,
       to,
       body,
@@ -761,23 +789,18 @@ export class Broker {
     if (mode !== undefined) {
       arg.mode = mode;
     }
+    if (kind !== undefined) {
+      arg.kind = kind;
+    }
+    if (supersedes !== undefined) {
+      arg.supersedes = supersedes;
+    }
     const { result, pushes } = this.core.send(sender, arg);
     // Pushes run before the reply so the sender sees the states they left.
     await this.executePushes(pushes);
     result.deliveries = this.core.deliveriesOf(result.messageId);
-    if (mode === 'notify') {
-      for (const delivery of result.deliveries) {
-        if (delivery.recipient === sender) {
-          continue;
-        }
-        this.enqueueNotification(delivery.recipient, {
-          kind: 'reply_arrived',
-          threadId: result.threadId,
-          fromHandle: sender,
-          detail: 'new message from ' + sender + ' in thread ' + String(result.threadId),
-        });
-      }
-    }
+    // Notify mode (kind fyi or status defaults to it) sends no notice to anyone: a notice
+    // would start a model turn, so the message waits as a card for the next prompt.
     this.checkWaiters(result.threadId);
     return result;
   }
@@ -788,11 +811,15 @@ export class Broker {
     const body = reqString(rec, 'body');
     const verdict = optEnum<Verdict>(rec, 'verdict', VERDICTS);
     const references = optStringArray(rec, 'references');
-    const arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; via: string | null } = {
+    const kind = optEnum<MessageKind>(rec, 'kind', MESSAGE_KINDS);
+    const arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via: string | null } = {
       messageId,
       body,
       via: conn.via,
     };
+    if (kind !== undefined) {
+      arg.kind = kind;
+    }
     if (verdict !== undefined) {
       arg.verdict = verdict;
     }
@@ -800,18 +827,8 @@ export class Broker {
       arg.references = references;
     }
     const { result, pushes } = this.core.reply(sender, arg);
-    // The reply itself travels to every participant; notify mode leaves
-    // them a small note instead.
+    // Notify-mode replies wait as cards for the next prompt, with no notice.
     await this.executePushes(pushes);
-    const notify = this.store.messageById(result.messageId)?.mode === 'notify';
-    for (const target of notify ? pushes : []) {
-      this.enqueueNotification(target.recipient, {
-        kind: 'reply_arrived',
-        threadId: result.threadId,
-        fromHandle: sender,
-        detail: 'reply from ' + sender + ' in thread ' + String(result.threadId),
-      });
-    }
     this.checkWaiters(result.threadId);
     return result;
   }
@@ -862,8 +879,44 @@ export class Broker {
   private handleThread(rec: Record<string, unknown>): ThreadResult {
     const threadId = reqNumber(rec, 'threadId');
     const sinceSeq = reqNumberOrNull(rec, 'sinceSeq');
-    const messageId = rec.messageId === undefined ? undefined : reqNumber(rec, 'messageId');
-    return this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId);
+    const messageId = optNumber(rec, 'messageId');
+    return this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, optNumber(rec, 'around'), optNumber(rec, 'radius'));
+  }
+
+  private handleSearch(rec: Record<string, unknown>): SearchResult {
+    const kinds = optStringArray(rec, 'kinds');
+    if (kinds !== undefined && kinds.some((k) => !MESSAGE_KINDS.includes(k as MessageKind))) {
+      throw badRequest('kinds must be among: ' + MESSAGE_KINDS.join(', '));
+    }
+    const arg: Parameters<MurmurCore['search']>[0] = { query: reqString(rec, 'query') };
+    if (kinds !== undefined) {
+      arg.kinds = kinds as MessageKind[];
+    }
+    const sender = optString(rec, 'sender');
+    if (sender !== undefined) {
+      arg.sender = sender;
+    }
+    const threadId = optNumber(rec, 'threadId');
+    if (threadId !== undefined) {
+      arg.threadId = threadId;
+    }
+    const sinceMs = optNumber(rec, 'sinceMs');
+    if (sinceMs !== undefined) {
+      arg.sinceMs = sinceMs;
+    }
+    const current = optBool(rec, 'current');
+    if (current !== undefined) {
+      arg.current = current;
+    }
+    const limit = optNumber(rec, 'limit');
+    if (limit !== undefined) {
+      arg.limit = limit;
+    }
+    return this.core.search(arg);
+  }
+
+  private handleTail(rec: Record<string, unknown>): TailResult {
+    return this.core.tail(reqNumber(rec, 'afterId'), optNumber(rec, 'limit'));
   }
 
   private handleThreads(rec: Record<string, unknown>): ThreadListEntry[] {
@@ -916,7 +969,14 @@ export class Broker {
     }
     // Everything the pull hands out was queued, so each one tells its
     // sender it finally arrived.
+    const cards = optNumber(rec, 'cards') ?? 0;
+    if (!Number.isInteger(cards) || cards < 0) {
+      throw badRequest('cards must be a non-negative integer');
+    }
     const result = this.core.pendingPush(handle, limit, (id) => this.inFlight.has(String(id) + ':' + handle));
+    if (cards > 0) {
+      result.cards = this.core.pendingCards(handle, cards);
+    }
     for (const message of result.messages) {
       this.enqueueNotification(message.sender, {
         kind: 'queued_delivered',

@@ -101,28 +101,28 @@ Delivery states, per recipient: `queued` (stored, nothing left the broker), `sen
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | None: Gemini has no inbound channel | At SessionStart, each prompt (BeforeAgent), and at turn end (AfterAgent continues the turn) | Handed over by the hook |
 | [zcode](https://zcode.z.ai) | None found | At SessionStart, each prompt, and at turn end (Stop continues the turn) | Handed over by the hook (zcode's hook `transcript_path` is a temporary copy, so it cannot serve as proof) |
 
-Delivery modes: `push` (default) uses every path above; `notify` stores the message and sends a small batched note; `silent` only stores. A message for a session that is down stays `queued`; when that session comes back its queued messages are pushed (or handed over at its next hook) and the sender gets a `queued_delivered` note (not for a reply held for the asker's open `murmur_wait`: the wait result is its delivery, and the replier is not woken for it). A session that ends with messages still unconsumed triggers a `peer_offline` note to their senders.
+Delivery modes: `push` (default) uses every path above; `notify` stores the message and hands it over as a one-line card at the recipient's next SessionStart or prompt hook, never waking it (a listening adapter, Hummin or opencode, gets the cards at the start of its next turn, inside that turn); `silent` only stores. A send with `kind` `fyi` or `status` and no `mode` is `notify`. Kinds: `decision`, `pivot`, `action`, `question`, `answer`, `status`, `blocker`, `fyi`; a `decision` or `pivot` may name the message it replaces with `supersedes`. A message for a session that is down stays `queued`; when that session comes back its queued messages are pushed (or handed over at its next hook) and the sender gets a `queued_delivered` note (not for a reply held for the asker's open `murmur_wait`: the wait result is its delivery, and the replier is not woken for it). A session that ends with messages still unconsumed triggers a `peer_offline` note to their senders.
 
-What a session sees for every message, on every path (a session without murmur tools, such as one reached only by hooks, also gets `from a shell: murmur reply 42 <text>; ` before `its replies`, since a shell is its only route):
+What a session sees for every message, on every path (a session without murmur tools, such as one reached only by hooks, also gets `, or from a shell: murmur reply 42 <text>` after the message id, since a shell is its only route; a `notify` message arrives instead as one line, `[murmur m42 t7 FYI from ledger-3] <first line>  (full: murmur_thread 7 messageId 42)`):
 
 ```
 [murmur m42 t7 s0 from ledger-3 to archify-2, prs-5]
 <body, cut at 4000 characters with a pointer to the full text>
-(answer with murmur_reply messageId 42, plain text never reaches the sender; its replies: murmur_thread 7 messageId 42)
+(answer only with murmur_reply messageId 42; plain text never reaches the sender)
 ```
 
 ## Threads, groups, verdicts
 
 - One message, one id, fanned out. Targets are handles and groups: `@name` is always a group; a bare name is a handle, or the group of that name when no peer has that handle. Overlapping groups dedupe.
 - A reply is stored once in the thread and goes only to whoever is waiting for it (the author of the message it answers and the session an owner message was typed in), in the parent's mode; everyone in the thread can read it with `murmur_thread` / `murmur thread`, and `murmur_wait` returns the replies' text. `murmur_thread` with `messageId` (`murmur thread <id> --message <m>`) returns one question and its replies, not the whole thread. To consult several sessions, send once to all of them.
-- Every message has a per-thread monotonic `seq`. `murmur_thread` returns first lines by default, full bodies with `full`, and only newer messages with `sinceSeq`; without `threadId` it lists the newest threads (`limit`, default 10, max 50) with participants, message count and the opening first line.
+- Every message has a per-thread monotonic `seq`. `murmur_thread` returns first lines of the newest 50 messages by default (`omitted` counts the older ones), full bodies with `full`, only newer messages with `sinceSeq`, and the messages near one seq with `around` and `radius` (default 10, max 50); without `threadId` it lists the newest threads (`limit`, default 10, max 50) with participants, message count and the opening first line.
 - Verdicts: `agree`, `disagree`, `info` and `choice`, with the body starting `AGREE`, `DISAGREE`, `INFO` or `CHOICE <option>`. `choice` answers a question that offers options, so picking one does not read as a disagreement. `murmur_wait` returns, for the thread's latest ask, each recipient's state, verdict and reply latency plus their historical p50 and p95, plus the text of the replies addressed to the waiter, either when everyone (or anyone) replied or at the timeout (`timeoutMs: 0` returns now).
 - `references` carries pointers (paths, commits, URLs) so artifacts stay in their repos.
 - Groups: create, list, add, remove, delete. Deleting a group never touches sessions, threads or history.
 
 ## Tools and commands
 
-MCP tools (Claude, Codex, Gemini, zcode): `murmur_send`, `murmur_reply`, `murmur_ack`, `murmur_thread`, `murmur_wait`, `murmur_groups`, `murmur_status`, `murmur_name`. The opencode plugin and the Hummin extension register the same tools minus `murmur_ack`.
+MCP tools (Claude, Codex, Gemini, zcode): `murmur_send`, `murmur_reply`, `murmur_ack`, `murmur_thread`, `murmur_search`, `murmur_wait`, `murmur_groups`, `murmur_status`, `murmur_name`. The opencode plugin and the Hummin extension register the same tools minus `murmur_ack`.
 
 The human surface, as the owner:
 

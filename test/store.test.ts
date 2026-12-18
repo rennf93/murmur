@@ -29,6 +29,8 @@ interface AppendOpts {
   inReplyTo?: number | null;
   verdict?: string | null;
   via?: string | null;
+  kind?: string | null;
+  supersedes?: number | null;
   truncated?: boolean;
   createdAt?: number;
 }
@@ -46,6 +48,8 @@ function appendMessage(threadId: number, opts: AppendOpts = {}): { id: number; s
     inReplyTo: opts.inReplyTo ?? null,
     verdict: opts.verdict ?? null,
     via: opts.via ?? null,
+    kind: opts.kind ?? null,
+    supersedes: opts.supersedes ?? null,
     createdAt: opts.createdAt ?? 1,
   });
 }
@@ -201,6 +205,8 @@ describe('Store', () => {
       inReplyTo: 42,
       verdict: 'agree',
       via: null,
+      kind: null,
+      supersedes: null,
       createdAt: 7,
     });
     expect(store.messageById(99999)).toBeNull();
@@ -596,6 +602,98 @@ describe('Store', () => {
       expect(scans, name).toEqual([]);
     }
   });
+  it('adds the kind, supersedes and full-text index to an old database and backfills its rows', () => {
+    store.close();
+    rmSync(dbPath);
+    const old = new Database(dbPath);
+    old.exec(`
+      CREATE TABLE messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id INTEGER NOT NULL, seq INTEGER NOT NULL, sender TEXT NOT NULL,
+        body TEXT NOT NULL, delivered_body TEXT NOT NULL, truncated INTEGER NOT NULL, refs_json TEXT NOT NULL,
+        mode TEXT NOT NULL, is_reply INTEGER NOT NULL, in_reply_to INTEGER, verdict TEXT, via TEXT, created_at INTEGER NOT NULL,
+        UNIQUE (thread_id, seq)
+      );
+      INSERT INTO messages VALUES (1, 1, 0, 'alice', 'port 9975 stopped', 'x', 0, '["fleet-stop.sh"]', 'push', 0, NULL, NULL, NULL, 5);
+    `);
+    old.close();
+    // Opening twice proves the index is created once.
+    Store.open(dbPath).close();
+    store = Store.open(dbPath);
+    expect(store.messageById(1)).toMatchObject({ kind: null, supersedes: null });
+    expect(store.search({ match: '"9975"', current: false, limit: 5 }).map((h) => h.message.id)).toEqual([1]);
+    expect(store.search({ match: '"fleet"', current: false, limit: 5 }).map((h) => h.message.id)).toEqual([1]);
+    const { id } = appendMessage(1, { body: 'new 9975 note' });
+    expect(store.search({ match: '"9975"', current: false, limit: 5 }).map((h) => h.message.id).sort()).toEqual([1, id]);
+  });
+
+  describe('search', () => {
+    // m1 old decision, m2 pivot superseding it, m3 a status by another sender in thread 2.
+    function seed(): { d1: number; d2: number; st: number } {
+      const t1 = store.createThread('alice', 1);
+      const t2 = store.createThread('bob', 1);
+      const d1 = appendMessage(t1, { sender: 'alice', body: 'use port 9975 for the model server', kind: 'decision', createdAt: 10 }).id;
+      const d2 = appendMessage(t1, { sender: 'alice', body: 'move the model server to port 9980', kind: 'pivot', supersedes: d1, createdAt: 20 }).id;
+      const st = appendMessage(t2, { sender: 'bob', body: 'model server restarted, path /srv/model/run.sh', kind: 'status', createdAt: 30 }).id;
+      return { d1, d2, st };
+    }
+    const ids = (match: string, extra: Partial<Parameters<Store['search']>[0]> = {}): number[] =>
+      store.search({ match, current: false, limit: 10, ...extra }).map((h) => h.message.id);
+
+    it('matches words, numbers, prefixes and refs, newest first on equal rank, with a bracketed snippet', () => {
+      const { d1, d2, st } = seed();
+      expect(ids('"model"')).toEqual([st, d2, d1]);
+      expect(ids('"9975"')).toEqual([d1]);
+      expect(ids('"restart"*')).toEqual([st]);
+      expect(store.search({ match: '"9975"', current: false, limit: 1 })[0]?.snippet).toContain('[9975]');
+    });
+
+    it.each([
+      ['kinds', { kinds: ['status'] }, 'st'],
+      ['sender', { sender: 'alice' }, 'd2,d1'],
+      ['threadId', { threadId: 2 }, 'st'],
+      ['sinceMs', { sinceMs: 20 }, 'st,d2'],
+      ['current', { current: true }, 'st,d2'],
+      ['limit', { limit: 1 }, 'st'],
+    ])('filters by %s', (_name, extra, expected) => {
+      const found = seed();
+      const want = expected.split(',').map((k) => found[k as keyof typeof found]);
+      expect(ids('"model"', extra)).toEqual(want);
+    });
+  });
+
+  it('threadTail, threadRange and threadLatestSeq read only the rows asked for', () => {
+    const t = store.createThread('a', 1);
+    const all = Array.from({ length: 8 }, () => appendMessage(t, {}).seq);
+    expect(store.threadTail(t, 3).map((m) => m.seq)).toEqual([5, 6, 7]);
+    expect(store.threadRange(t, 2, 4).map((m) => m.seq)).toEqual([2, 3, 4]);
+    expect(store.threadRange(t, -5, 1).map((m) => m.seq)).toEqual([0, 1]);
+    expect(store.threadLatestSeq(t)).toBe(all.length - 1);
+    expect(store.threadLatestSeq(999)).toBeNull();
+  });
+
+  it('messagesAfter lists messages above an id, oldest first, with their recipients', () => {
+    const t = store.createThread('a', 1);
+    const m1 = appendMessage(t, {}).id;
+    const m2 = appendMessage(t, {}).id;
+    store.addDeliveries(m2, ['zed', 'bob'], 1);
+    const rows = store.messagesAfter(m1, 10);
+    expect(rows.map((r) => [r.message.id, r.recipients])).toEqual([[m2, ['bob', 'zed']]]);
+    expect(store.messagesAfter(0, 1).map((r) => r.message.id)).toEqual([m1]);
+  });
+
+  it('pendingNotifyFor lists queued notify messages oldest first and skips pushes and delivered ones', () => {
+    const t = store.createThread('a', 1);
+    const n1 = appendMessage(t, { mode: 'notify', createdAt: 1 }).id;
+    const n2 = appendMessage(t, { mode: 'notify', createdAt: 2 }).id;
+    const p = appendMessage(t, { mode: 'push', createdAt: 3 }).id;
+    for (const id of [n1, n2, p]) {
+      store.addDeliveries(id, ['bob'], 1);
+    }
+    store.markDelivered(n1, 'bob', 5);
+    expect(store.pendingNotifyFor('bob', 10, 0).map((m) => m.id)).toEqual([n2]);
+    expect(store.pendingNotifyFor('bob', 10, 3)).toEqual([]);
+  });
+
   it('migrates a 0.2.1 database by adding the via and pinned columns', () => {
     store.close();
     rmSync(dbPath);

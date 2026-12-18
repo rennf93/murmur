@@ -11,6 +11,8 @@
  *   agent_start/end   -> prompt / stop lifecycle events (busy / idle)
  *   push event        -> sendUserMessage(payload.text verbatim, steer when
  *                        busy, followUp when idle) then a `delivered` frame
+ *   before_agent_start-> fetch-push cards (notify-mode messages) join the turn
+ *                        that is starting as a custom message: no extra turn
  *   notification evt  -> one "[murmur notice]" line, only when idle
  *   murmur_* tools    -> one request each on the same connection
  *   /murmur           -> model-free: short cli connection that sends, or
@@ -40,6 +42,9 @@ const TOKEN_FILE = join(HOME, "token");
 const PROTOCOL = 2;
 const RECONNECT_MS = 5000;
 const REQUEST_TIMEOUT_MS = 30_000;
+const CARDS_TIMEOUT_MS = 3000; // a slow broker must not hold a turn back
+// Mirrors CARDS_PER_PULL in murmur's src/protocol.ts (adapters cannot import src).
+const CARDS_PER_PULL = 20;
 
 type Json = Record<string, unknown>;
 interface Host { hostPid: number; hostStart: string; machine?: string; machineName?: string; machineFingerprint?: string; readonly machineUptime?: number }
@@ -373,6 +378,21 @@ export default function murmur(pi: ExtensionAPI): void {
 		sessionId = ctx.sessionManager.getSessionId();
 		host = readHost();
 		void connectBus();
+	});
+
+	// Notify-mode messages wait as one-line cards. A before_agent_start result's
+	// `message` is added to the turn that is starting (types.d.ts BeforeAgentStartEventResult),
+	// so cards never cost a turn of their own.
+	pi.on("before_agent_start", async () => {
+		if (!client || !handle) return;
+		try {
+			const r = (await client.request({ type: "fetch-push", handle, limit: 0, cards: CARDS_PER_PULL }, CARDS_TIMEOUT_MS)) as { cards?: unknown } | null;
+			const cards = Array.isArray(r?.cards) ? r.cards.filter((c): c is string => typeof c === "string") : [];
+			if (cards.length === 0) return;
+			return { message: { customType: "murmur-cards", content: "[murmur cards]\n" + cards.join("\n"), display: false } };
+		} catch {
+			// cards stay queued on the broker for the next turn
+		}
 	});
 
 	pi.on("agent_start", () => {

@@ -218,7 +218,7 @@ export function isBrokerDown(e: unknown): boolean {
 // sets MURMUR_AUTOSTART=1; tests and library callers never do), starts one
 // detached broker and retries for up to three seconds. A remote hub home's
 // broker lives on another machine, so it is never started here.
-export async function connectBroker(opts: MurmurClientOptions): Promise<MurmurClient> {
+export async function connectBroker(opts: MurmurClientOptions, retryDelayMs = 100): Promise<MurmurClient> {
   try {
     return await MurmurClient.connect(opts);
   } catch (err) {
@@ -232,7 +232,7 @@ export async function connectBroker(opts: MurmurClientOptions): Promise<MurmurCl
     }
     spawn(process.execPath, [process.argv[1] ?? '', 'serve'], { detached: true, stdio: 'ignore' }).unref();
     for (let attempt = 0; attempt < 30; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       try {
         return await MurmurClient.connect(opts);
       } catch {
