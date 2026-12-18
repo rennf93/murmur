@@ -10,7 +10,7 @@ Writes `~/.config/opencode/plugins/murmur.ts` and `~/.config/opencode/commands/m
 
 ## How it connects
 
-The plugin runs inside opencode, holds a connection to the broker, and announces itself directly. It gets an SDK client, session events (`session.created`, `session.status`, `session.idle`, `session.deleted`) and custom tools that carry the calling session's id. It registers the same tools as the MCP server minus `murmur_ack`.
+The plugin runs inside opencode, holds a connection to the broker, and announces itself directly. It gets an SDK client, session events (`session.created`, `session.status`, `session.idle`, `session.deleted`) and custom tools that carry the calling session's id. It registers the same nine tools as the MCP server, with the same fields (a test keeps the lists equal).
 
 ## Delivery path
 
@@ -21,6 +21,5 @@ The plugin runs inside opencode, holds a connection to the broker, and announces
 
 ## Known limits
 
-- No `murmur_ack` tool.
 - The live check passes (opencode 1.19.3); the readiness check can take up to 60 s on the first start after an upgrade. See [Verification](../verification.md).
 - Researched against opencode 1.17.8.

@@ -10,7 +10,7 @@ Writes `~/.hummin/agent/extensions/murmur.ts`. The extension is the whole integr
 
 ## How it connects
 
-Extensions load in process and can hold a socket (as Hummin's Telegram hub extension already does). The murmur extension announces itself directly, registers the same tools as the MCP server minus `murmur_ack`, and registers `/murmur` as a command that runs with no model turn at all.
+Extensions load in process and can hold a socket (as Hummin's Telegram hub extension already does). The murmur extension announces itself directly, registers the same nine tools as the MCP server, with the same fields (a test keeps the two lists equal), and registers `/murmur` as a command that runs with no model turn at all.
 
 ## Delivery path
 
@@ -21,5 +21,4 @@ Extensions load in process and can hold a socket (as Hummin's Telegram hub exten
 
 ## Known limits
 
-- No `murmur_ack` tool.
 - Researched against Hummin 1.6.4.

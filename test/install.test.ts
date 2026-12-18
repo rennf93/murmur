@@ -338,6 +338,17 @@ describe('adapters', () => {
     expect(readText(target)).toBe(readText(join(REPO, 'adapters', client, 'murmur.ts')));
   });
 
+  // hummin and opencode do not load the MCP server, so their adapters carry the tools themselves and must not fall behind.
+  it.each([
+    ['hummin', /name: "(murmur_\w+)"/g],
+    ['opencode', /^\s+(murmur_\w+): tool\(/gm],
+  ] as const)('%s offers every murmur tool the MCP server does', (client, re) => {
+    const names = (file: string, pattern: RegExp): string[] => [...readText(join(REPO, file)).matchAll(pattern)].map((m) => m[1] as string).sort();
+    const mcp = names('src/mcp.ts', /registerTool\('(murmur_\w+)'/g);
+    expect(mcp).toContain('murmur_ack');
+    expect(names('adapters/' + client + '/murmur.ts', re)).toEqual(mcp);
+  });
+
   it('opencode also writes the model-run command; reruns refresh and back up the old file once', async () => {
     const files = await installClient('opencode', { home });
     const pluginPath = join(home, '.config', 'opencode', 'plugins', 'murmur.ts');

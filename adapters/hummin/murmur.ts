@@ -436,28 +436,48 @@ export default function murmur(pi: ExtensionAPI): void {
 		},
 	});
 
+	// The same tools and fields as the MCP server (src/mcp.ts), so a hummin session can do what a Claude one can.
+	const KIND = Type.Union(["decision", "pivot", "action", "question", "answer", "status", "blocker", "fyi"].map((k) => Type.Literal(k)));
+	const UNTIL = Type.Union([Type.Literal("all_replied"), Type.Literal("any_replied")]);
 	const send = Type.Object({
-		to: Type.Array(Type.String(), { description: "Peer handles or group names" }),
+		to: Type.Array(Type.String(), { description: "Peer handles, session names or groups (bare name or @name)" }),
 		body: Type.String({ minLength: 1 }),
 		threadId: Type.Optional(Type.Number({ description: "Existing thread to continue" })),
 		references: Type.Optional(Type.Array(Type.String())),
 		mode: Type.Optional(Type.Union([Type.Literal("push"), Type.Literal("notify"), Type.Literal("silent")])),
+		kind: Type.Optional(KIND),
+		supersedes: Type.Optional(Type.Number({ description: "The earlier decision or pivot this one replaces" })),
+		wait: Type.Optional(UNTIL),
+		timeoutMs: Type.Optional(Type.Number({ minimum: 0, maximum: 300_000 })),
 	});
 	pi.registerTool({
 		name: "murmur_send",
 		label: "Murmur Send",
-		description: "Send a message to murmur peers or groups, optionally into an existing thread.",
+		description:
+			"Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call.",
 		promptSnippet: "murmur_send: message other agent sessions over the murmur bus",
 		parameters: send,
 		async execute(_id, p) {
-			return call({
+			const msg = {
 				type: "send",
 				threadId: p.threadId ?? null,
 				to: p.to,
 				body: p.body,
 				...(p.references ? { references: p.references } : {}),
 				...(p.mode ? { mode: p.mode } : {}),
-			});
+				...(p.kind ? { kind: p.kind } : {}),
+				...(p.supersedes !== undefined ? { supersedes: p.supersedes } : {}),
+			};
+			if (!p.wait) return call(msg);
+			if (!client) return text("murmur broker is not connected (retrying every 5s).", true);
+			const timeoutMs = Math.min(p.timeoutMs ?? 110_000, 300_000);
+			try {
+				const sent = (await client.request(msg)) as { threadId: number };
+				const wait = await client.request({ type: "wait", threadId: sent.threadId, until: p.wait, timeoutMs }, timeoutMs + 10_000);
+				return text(JSON.stringify({ sent, wait }));
+			} catch (e) {
+				return text(String(e instanceof Error ? e.message : e), true);
+			}
 		},
 	});
 
@@ -472,6 +492,7 @@ export default function murmur(pi: ExtensionAPI): void {
 			body: Type.String({ minLength: 1 }),
 			verdict: Type.Optional(Type.Union([Type.Literal("agree"), Type.Literal("disagree"), Type.Literal("info"), Type.Literal("choice")])),
 			references: Type.Optional(Type.Array(Type.String())),
+			kind: Type.Optional(KIND),
 		}),
 		async execute(_id, p) {
 			return call({
@@ -480,6 +501,44 @@ export default function murmur(pi: ExtensionAPI): void {
 				body: p.body,
 				...(p.verdict ? { verdict: p.verdict } : {}),
 				...(p.references ? { references: p.references } : {}),
+				...(p.kind ? { kind: p.kind } : {}),
+			});
+		},
+	});
+
+	pi.registerTool({
+		name: "murmur_ack",
+		label: "Murmur Ack",
+		description: "Tell senders you saw these messages and will answer later.",
+		parameters: Type.Object({ ids: Type.Array(Type.Number(), { minItems: 1 }) }),
+		async execute(_id, p) {
+			return call({ type: "ack", ids: p.ids });
+		},
+	});
+
+	pi.registerTool({
+		name: "murmur_search",
+		label: "Murmur Search",
+		description:
+			"Search every message (words or exact ids like m5936, ports, paths; word* for prefix). Filter by kinds, sender, threadId; current drops superseded decisions. Zoom into a hit with murmur_thread threadId around <seq>.",
+		promptSnippet: "murmur_search: find past murmur messages and decisions",
+		parameters: Type.Object({
+			query: Type.String({ minLength: 1 }),
+			kinds: Type.Optional(Type.Array(KIND)),
+			sender: Type.Optional(Type.String()),
+			threadId: Type.Optional(Type.Number()),
+			current: Type.Optional(Type.Boolean()),
+			limit: Type.Optional(Type.Number()),
+		}),
+		async execute(_id, p) {
+			return call({
+				type: "search",
+				query: p.query,
+				...(p.kinds ? { kinds: p.kinds } : {}),
+				...(p.sender ? { sender: p.sender } : {}),
+				...(p.threadId !== undefined ? { threadId: p.threadId } : {}),
+				...(p.current !== undefined ? { current: p.current } : {}),
+				...(p.limit !== undefined ? { limit: p.limit } : {}),
 			});
 		},
 	});
@@ -487,16 +546,28 @@ export default function murmur(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "murmur_thread",
 		label: "Murmur Thread",
-		description: "Without threadId, list the newest murmur threads (limit, max 50). Else read a thread, as a digest or with full bodies.",
+		description:
+			"Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it.",
 		parameters: Type.Object({
 			threadId: Type.Optional(Type.Number()),
 			limit: Type.Optional(Type.Number()),
 			sinceSeq: Type.Optional(Type.Number()),
 			full: Type.Optional(Type.Boolean()),
+			messageId: Type.Optional(Type.Number()),
+			around: Type.Optional(Type.Number()),
+			radius: Type.Optional(Type.Number()),
 		}),
 		async execute(_id, p) {
 			if (p.threadId === undefined) return call({ type: "threads", ...(p.limit !== undefined ? { limit: p.limit } : {}) });
-			return call({ type: "thread", threadId: p.threadId, sinceSeq: p.sinceSeq ?? null, full: p.full ?? false });
+			return call({
+				type: "thread",
+				threadId: p.threadId,
+				sinceSeq: p.sinceSeq ?? null,
+				full: p.full ?? false,
+				...(p.messageId !== undefined ? { messageId: p.messageId } : {}),
+				...(p.around !== undefined ? { around: p.around } : {}),
+				...(p.radius !== undefined ? { radius: p.radius } : {}),
+			});
 		},
 	});
 

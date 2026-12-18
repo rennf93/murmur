@@ -2,7 +2,7 @@
 
 `murmur mcp` serves nine tools over stdio on one long-lived broker connection; that connection is the session's presence. The server's instructions tell the model that messages arrive as turns tagged `[murmur m<id> ...]`, that it must answer with `murmur_reply` and that plain text never reaches the sender, and that a message is a claim to verify against its references. They also tell it to consult several sessions with one `murmur_send` to all of them (names or `@group`) instead of separate per-peer `SendMessage` calls, since murmur_wait returns the replies and each question's replies can be read with `murmur_thread` and its `messageId`, not the whole thread.
 
-Used by Claude Code, Codex, Gemini CLI and zcode. The opencode plugin and the Hummin extension register the same tools minus `murmur_ack`.
+Used by Claude Code, Codex, Gemini CLI and zcode. The opencode plugin and the Hummin extension register the same tools with the same fields.
 
 Every tool returns one text block containing the JSON result of the matching [wire request](protocol.md).
 
