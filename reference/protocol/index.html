@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -53,7 +53,7 @@
       
     
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1608,12 +1608,12 @@
 </tr>
 <tr>
 <td><code>send</code></td>
-<td><code>threadId</code> (or null), <code>to</code>, <code>body</code>, <code>references?</code>, <code>mode?</code></td>
+<td><code>threadId</code> (or null), <code>to</code>, <code>body</code>, <code>references?</code>, <code>mode?</code> (default <code>notify</code> when <code>kind</code> is <code>fyi</code> or <code>status</code>, else <code>push</code>), <code>kind?</code>, <code>supersedes?</code> (an existing message id; only with kind <code>decision</code> or <code>pivot</code>)</td>
 <td><code>{messageId, threadId, seq, via, deliveries}</code></td>
 </tr>
 <tr>
 <td><code>reply</code></td>
-<td><code>messageId</code>, <code>body</code>, <code>verdict?</code>, <code>references?</code></td>
+<td><code>messageId</code>, <code>body</code>, <code>verdict?</code>, <code>references?</code>, <code>kind?</code></td>
 <td><code>{messageId, threadId, seq}</code></td>
 </tr>
 <tr>
@@ -1633,8 +1633,18 @@
 </tr>
 <tr>
 <td><code>thread</code></td>
-<td><code>threadId</code>, <code>sinceSeq</code> (or null), <code>full</code>, <code>messageId?</code> (only that message and its replies, full bodies; <code>bad_request</code> if not in the thread)</td>
-<td><code>{threadId, latestSeq, messages}</code></td>
+<td><code>threadId</code>, <code>sinceSeq</code> (or null), <code>full</code>, <code>messageId?</code> (only that message and its replies, full bodies; <code>bad_request</code> if not in the thread), <code>around?</code> (a seq) and <code>radius?</code> (default 10, max 50): the rows with seq within radius of it. With none of <code>sinceSeq</code>, <code>messageId</code>, <code>around</code>: the newest 50 rows</td>
+<td><code>{threadId, latestSeq, messages, omitted?}</code> (<code>omitted</code>: older rows left out of the default view)</td>
+</tr>
+<tr>
+<td><code>search</code></td>
+<td><code>query</code> (each word quoted, <code>word*</code> a prefix; all-word matches first, topped up with any-word matches; porter stemming), <code>kinds?</code>, <code>sender?</code>, <code>threadId?</code>, <code>sinceMs?</code>, <code>current?</code> (drop messages another message supersedes), <code>limit?</code> (default 10, max 50)</td>
+<td><code>{hits}</code>: message summaries with <code>snippet</code> (matched words in <code>[</code> <code>]</code>), best match first; <code>bad_request</code> for a query with no letter or digit</td>
+</tr>
+<tr>
+<td><code>tail</code></td>
+<td><code>afterId</code>, <code>limit?</code> (default and max 200)</td>
+<td><code>{messages}</code>: every message with an id above <code>afterId</code>, oldest first, delivered body and <code>recipients</code></td>
 </tr>
 <tr>
 <td><code>threads</code></td>
@@ -1678,25 +1688,26 @@
 </tr>
 <tr>
 <td><code>fetch-push</code></td>
-<td><code>handle</code>, <code>limit</code></td>
-<td><code>{messages, texts?}</code></td>
+<td><code>handle</code>, <code>limit</code>, <code>cards?</code> (how many notify-mode messages to hand over as cards; the hooks and the Hummin and opencode adapters ask for 20 at SessionStart and prompt or turn start, none at stop; <code>limit</code> 0 hands over cards only)</td>
+<td><code>{messages, texts?, cards?}</code> (each card is one line, <code>[murmur m&lt;id&gt; t&lt;thread&gt; &lt;KIND&gt; from &lt;sender&gt;] &lt;first line&gt;  (full: murmur_thread &lt;thread&gt; messageId &lt;id&gt;)</code>, and is marked delivered)</td>
 </tr>
 </tbody>
 </table>
 <p><code>session</code> finds or creates the session, keeps its handle across resume and clear, and binds the connection to that handle. With <code>listen: true</code>, push events for the handle arrive on this connection (adapters only). <code>register</code> takes <code>listen</code> too, for <code>mcp</code> and <code>adapter</code> connections (ignored for the others): the MCP server sets it in a remote hub home and hands pushes to its session itself, and queued push messages are pushed as soon as it registers. An open <code>mcp</code> or <code>adapter</code> connection that registered with a <code>host</code> keeps the session on that host alive, so a session on another machine, which has no process on the hub, counts as alive while it is connected. <code>title</code> is the name the user gave the session in its CLI (Claude's <code>/rename</code>): the session's display becomes the title, and its handle becomes the title's slug (lowercase, runs of other characters as one hyphen, at most 48 characters) while the handle is automatic and the slug is free; connections bound to the old handle follow a rename. <code>delivered</code> is how an adapter confirms its session accepted pushed messages.</p>
 <p><code>register</code> with <code>owner: true</code> may carry <code>ancestors</code>: the broker resolves the nearest live session among them as the connection's <code>via</code>, and every <code>send</code> and <code>reply</code> on that connection stores it on the message. Message summaries (thread views, push payloads) expose <code>via</code> (a handle or null), <code>send</code> returns it, and the delivery tag reads <code>from renn via &lt;handle&gt;</code>. A reply goes to every sender, every recipient and every <code>via</code> of the thread, minus the replier. <code>prune</code> deletes peers that are not the owner and have no session, sent message, delivery, group membership or live connection.</p>
-<p>Handles match <code>^[a-z0-9][a-z0-9-]{1,47}$</code>. The database adds <code>messages.via</code> and <code>sessions.pinned</code> to an existing file on open when <code>PRAGMA table_info</code> lacks them.</p>
+<p>Handles match <code>^[a-z0-9][a-z0-9-]{1,47}$</code>. The database adds <code>messages.via</code>, <code>messages.kind</code>, <code>messages.supersedes</code> and <code>sessions.pinned</code> to an existing file on open when <code>PRAGMA table_info</code> lacks them, and creates and backfills the <code>messages_fts</code> full-text index when it is missing.</p>
 <h2 id="server-events">Server events<a class="headerlink" href="#server-events" title="Permanent link">&para;</a></h2>
 <p>Pushed on a listening connection, no <code>id</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span><span class="nt">"v"</span><span class="p">:</span><span class="mi">2</span><span class="p">,</span><span class="nt">"type"</span><span class="p">:</span><span class="s2">"event"</span><span class="p">,</span><span class="nt">"event"</span><span class="p">:</span><span class="s2">"push"</span><span class="p">,</span><span class="nt">"payload"</span><span class="p">:{</span><span class="nt">"message"</span><span class="p">:{},</span><span class="nt">"mode"</span><span class="p">:</span><span class="s2">"push"</span><span class="p">,</span><span class="nt">"footer"</span><span class="p">:</span><span class="s2">"..."</span><span class="p">,</span><span class="nt">"text"</span><span class="p">:</span><span class="s2">"..."</span><span class="p">}}</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="p">{</span><span class="nt">"v"</span><span class="p">:</span><span class="mi">2</span><span class="p">,</span><span class="nt">"type"</span><span class="p">:</span><span class="s2">"event"</span><span class="p">,</span><span class="nt">"event"</span><span class="p">:</span><span class="s2">"notification"</span><span class="p">,</span><span class="nt">"payload"</span><span class="p">:[{</span><span class="nt">"kind"</span><span class="p">:</span><span class="s2">"reply_arrived"</span><span class="p">,</span><span class="nt">"threadId"</span><span class="p">:</span><span class="mi">7</span><span class="p">,</span><span class="nt">"fromHandle"</span><span class="p">:</span><span class="s2">"x"</span><span class="p">}]}</span>
 </code></pre></div>
-<p><code>text</code> is the exact text a session should see (tag line, body, reply footer); the tag <code>[murmur m&lt;id&gt;</code> is what delivery proof searches for. Notification kinds: <code>reply_arrived</code>, <code>queued_delivered</code>, <code>peer_offline</code>.</p>
+<p><code>text</code> is the exact text a session should see (tag line, body, reply footer); the tag <code>[murmur m&lt;id&gt;</code> is what delivery proof searches for. Notification kinds: <code>queued_delivered</code>, <code>peer_offline</code> (<code>reply_arrived</code> is still accepted but the broker no longer sends it: <code>notify</code> messages are cards).</p>
 <h2 id="types">Types<a class="headerlink" href="#types" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Delivery state: <code>queued</code>, <code>sent</code>, <code>delivered</code>, <code>acknowledged</code>, <code>replied</code>. Unread counts <code>queued</code>, <code>sent</code> and <code>delivered</code>; a reply delivery ends <code>acknowledged</code> once delivered, so it is not unread.</li>
 <li>Verdict: <code>agree</code>, <code>disagree</code>, <code>info</code>, <code>choice</code>.</li>
 <li>Delivery mode: <code>push</code>, <code>notify</code>, <code>silent</code>.</li>
+<li>Message kind: <code>decision</code>, <code>pivot</code>, <code>action</code>, <code>question</code>, <code>answer</code>, <code>status</code>, <code>blocker</code>, <code>fyi</code> (<code>kind</code> and <code>supersedes</code> on every message summary, null when unset).</li>
 <li>Presence: <code>online</code>, <code>busy</code>, <code>idle</code>, <code>offline</code>, <code>presumed-offline</code>.</li>
 <li>CLI name: <code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>zcode</code>, <code>opencode</code>, <code>hummin</code>, <code>other</code>.</li>
 </ul>
