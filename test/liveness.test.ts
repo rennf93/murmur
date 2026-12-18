@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MurmurCore } from '../src/core.js';
+import { liveTable } from '../src/proc.js';
 import type { ProcInfo } from '../src/proc.js';
 import { Store } from '../src/store.js';
 
@@ -627,18 +628,42 @@ describe('a session that comes back after another took its handle', () => {
     expect(store.getDeliveries(inbound.messageId).map((d) => d.recipient)).toEqual(['claude-guard']);
   });
 
-  it('does not reclaim while it cannot prove the taker gone: an unreadable process table, a session of another machine', () => {
+  it.each([
+    ['ps fails and the table comes back empty', () => liveTable([], () => { throw new Error('ps failed'); }, () => { throw new Error('ps failed'); })],
+    ['the table read throws', () => { throw new Error('ps failed'); }],
+  ])('does not reclaim from a live taker when %s', (_name, table) => {
+    displace();
+    const blind = new MurmurCore(store, { onAppend: () => {}, onStateChange: () => {} }, () => now, table, OMEN);
+    expect(blind.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) }).handle).toBe('claude-guard-2');
+    expect(store.sessionByCliId('claude', 't')?.handle).toBe('claude-guard');
+  });
+
+  it('does not reclaim from a quiet session of another machine, nor for an asker of another machine', () => {
     const { first } = displace();
     procs.delete(200);
-    const blind = new MurmurCore(store, { onAppend: () => {}, onStateChange: () => {} }, () => now, () => { throw new Error('ps failed'); }, OMEN);
-    expect(blind.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) }).handle).toBe('claude-guard-2');
-    // A quiet session of the Mac past its lease holds the name: it may only be idle.
     store.updateSession(store.sessionByCliId('claude', 't')!.id, { hostMachine: MAC });
     now += LEASE + 1;
     expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) })).toMatchObject({ id: first.id, handle: 'claude-guard-2' });
-    // Once it ends, the name comes back.
+    store.updateSession(store.sessionByCliId('claude', 't')!.id, { hostMachine: null });
+    expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: remote(300) }).handle).toBe('claude-guard-2');
+    // Once the taker ends, the name comes back whoever asks.
     store.updateSession(store.sessionByCliId('claude', 't')!.id, { state: 'ended' });
-    expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) }).handle).toBe('claude-guard');
+    expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: remote(300) }).handle).toBe('claude-guard');
+  });
+
+  it('reclaims on the first event of a new process, and stands in under a name nobody used before', () => {
+    // An older session once went by claude-guard-2 and left history there.
+    store.upsertPeer('claude-guard-2', null, null, false, now);
+    core.register({ handle: 'ledger' });
+    core.send('claude-guard-2', { threadId: null, to: ['ledger'], body: 'old history' });
+    open('a', local(100), '/Users/renzof/work/guard');
+    core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'a', host: local(100) });
+    open('t', local(200), '/Users/renzof/work/guard');
+    expect(open('a', local(300), '/Users/renzof/work/guard').handle).toBe('claude-guard-3');
+    procs.delete(200);
+    procs.delete(300);
+    expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(400) }).handle).toBe('claude-guard');
+    expect(store.getPeer('claude-guard-2')).not.toBeNull();
   });
 
   it('leaves the stand-in identity alone while another session row still holds it', () => {

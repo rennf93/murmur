@@ -1027,12 +1027,12 @@ export class MurmurCore {
     } else {
       // A session that comes back after another took its handle must not share it.
       if (row.state === 'ended' && arg.event !== 'session-end' && this.liveHolders(row.handle, row.id).length > 0) {
-        const handle = this.allocateHandle(arg.client, arg.cwd ?? row.cwd ?? undefined);
+        const handle = this.allocateHandle(arg.client, arg.cwd ?? row.cwd ?? undefined, true);
         this.ensurePeer(handle);
         this.store.reassignSession(row.id, row.handle, handle, false);
         this.store.updateSession(row.id, { displacedFrom: row.displacedFrom ?? row.handle });
         row = this.store.sessionById(row.id) as SessionRow;
-      } else if (row.displacedFrom !== null && arg.event !== 'session-end' && this.provablyFree(row.displacedFrom, row.id)) {
+      } else if (row.displacedFrom !== null && arg.event !== 'session-end' && this.provablyFree(row.displacedFrom, row.id, arg.host)) {
         // Its senders still write to the old name, so it goes back as soon as the taker is gone,
         // and the stand-in name was this session all along: what reached it or left from it goes too.
         const standIn = row.handle;
@@ -1258,30 +1258,34 @@ export class MurmurCore {
   // holder has ended or is a process of this machine that the process table,
   // read without error, no longer shows. A session of another machine that has
   // not ended may only be quiet.
-  private provablyFree(handle: string, exceptId: number): boolean {
+  // A failed ps reads as an empty table, so the read only counts when it also
+  // shows the asker, whose process just sent this event.
+  private provablyFree(handle: string, exceptId: number, asker: HostRef): boolean {
     if (!this.claimable(handle, exceptId)) {
       return false;
     }
     const holders = this.store.sessionsForHandle(handle).filter((r) => r.id !== exceptId && r.state !== 'ended');
-    if (holders.some((r) => r.hostMachine !== null)) {
+    if (holders.length === 0) {
+      return true;
+    }
+    if (this.machineKey(asker) !== null || holders.some((r) => r.hostMachine !== null || this.hostConnected(r))) {
       return false;
     }
-    try {
-      const table = this.procTable(holders.map((r) => r.hostPid));
-      return !holders.some((r) => isAlive(table, r.hostPid, r.hostStart));
-    } catch {
-      return false;
-    }
+    const table = this.safeProcTable([asker.hostPid, ...holders.map((r) => r.hostPid)]);
+    return isAlive(table, asker.hostPid, asker.hostStart) && !holders.some((r) => isAlive(table, r.hostPid, r.hostStart));
   }
 
   // <client>-<cwd basename>, then -2, -3, ... until no live session holds
   // it. A handle whose sessions are all gone is reused, so a restarted
-  // session in the same folder rejoins its groups.
-  private allocateHandle(client: CliName, cwd: string | undefined): string {
+  // session in the same folder rejoins its groups. A fresh handle has never
+  // been used at all: a stand-in that is later folded back must carry
+  // nothing of anyone else's.
+  private allocateHandle(client: CliName, cwd: string | undefined, fresh = false): string {
     const folder = cwd === undefined ? '' : basename(cwd).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
     const base = (folder.length > 0 ? client + '-' + folder : client).slice(0, 28).replace(/-+$/, '');
+    const usable = (h: string): boolean => this.claimable(h, null) && (!fresh || (this.store.getPeer(h) === null && this.store.sessionsForHandle(h).length === 0));
     let handle = base;
-    for (let n = 2; !this.claimable(handle, null); n += 1) {
+    for (let n = 2; !usable(handle); n += 1) {
       handle = base + '-' + String(n);
     }
     return handle;
