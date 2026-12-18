@@ -14,6 +14,7 @@ import {
   WAIT_MAX_MS,
   deliveryTag,
   replyFooter,
+  renderCard,
   renderDelivery,
   type MessageSummary,
   truncateForDelivery,
@@ -132,7 +133,7 @@ describe('v0.2 helpers', () => {
 
   it('replyFooter drops the shell route for a recipient with tools', () => {
     expect(replyFooter({ id: 7, threadId: 3 }, false)).toBe(
-      '(answer with murmur_reply messageId 7, plain text never reaches the sender; its replies: murmur_thread 3 messageId 7)',
+      '(answer only with murmur_reply messageId 7; plain text never reaches the sender)',
     );
   });
 
@@ -143,13 +144,13 @@ describe('v0.2 helpers', () => {
 
   it('replyFooter names the reply and thread commands', () => {
     expect(replyFooter({ id: 7, threadId: 3 })).toBe(
-      '(answer with murmur_reply messageId 7, plain text never reaches the sender; from a shell: murmur reply 7 <text>; its replies: murmur_thread 3 messageId 7)',
+      '(answer only with murmur_reply messageId 7, or from a shell: murmur reply 7 <text>; plain text never reaches the sender)',
     );
   });
 
   const base: MessageSummary = {
     id: 5, threadId: 2, seq: 1, sender: 'alice', firstLine: 'x', truncated: false,
-    references: [], isReply: false, inReplyTo: null, verdict: null, via: null, createdAt: 0,
+    references: [], isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: 0,
   };
 
   it('renderDelivery renders the minimal form', () => {
@@ -162,6 +163,21 @@ describe('v0.2 helpers', () => {
     const m = { ...base, inReplyTo: 4, verdict: 'agree' as const, references: ['a.ts', 'b.ts'] };
     expect(renderDelivery(m, 'body', ['bob', 'carol'])).toBe(
       '[murmur m5 t2 s1 from alice re m4 AGREE to bob, carol]\nbody\nrefs: a.ts, b.ts\n' + replyFooter(m),
+    );
+  });
+
+  it('renderDelivery puts the kind after the sender and before the verdict, behind the delivery tag', () => {
+    const text = renderDelivery({ ...base, kind: 'decision', verdict: 'agree' }, 'body', ['bob']);
+    expect(text.startsWith(deliveryTag(5))).toBe(true);
+    expect(text.split('\n')[0]).toBe('[murmur m5 t2 s1 from alice DECISION AGREE to bob]');
+  });
+
+  it.each([
+    [null, 'FYI'],
+    ['blocker' as const, 'BLOCKER'],
+  ])('renderCard of kind %s is one line headed %s', (kind, label) => {
+    expect(renderCard({ ...base, kind, firstLine: 'build is red' })).toBe(
+      '[murmur m5 t2 ' + label + ' from alice] build is red  (full: murmur_thread 2 messageId 5)',
     );
   });
 });

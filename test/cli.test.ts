@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -1203,5 +1204,81 @@ describe('broker down', () => {
     expect(status.err.join('')).toBe(
       'murmur hub is unreachable; ' + downHome + ' is a remote hub home, so check its tunnel instead of starting a broker\n',
     );
+  });
+});
+
+describe('dashboard command', () => {
+  type Handler = () => void;
+  // Captures the signal handlers cmdDashboard registers instead of installing them on the test process.
+  function trapSignals(): Map<string, Handler> {
+    const handlers = new Map<string, Handler>();
+    vi.spyOn(process, 'once').mockImplementation(((ev: string, fn: Handler) => {
+      handlers.set(ev, fn);
+      return process;
+    }) as never);
+    return handlers;
+  }
+  // The command prints its URL once listening; yield to I/O until it does.
+  async function urlOf(cap: Capture): Promise<URL> {
+    while (!cap.out.join('').includes('http://')) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return new URL(cap.out.join('').trim().split(' ').pop() as string);
+  }
+
+  it.each(['SIGINT', 'SIGTERM'])('serves the page and the owner API until %s, then exits 0', async (signal) => {
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', '0'], cap.io);
+    const url = await urlOf(cap);
+    const token = url.hash.slice(1);
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect((await fetch(url.origin + '/')).status).toBe(200);
+    const status = await fetch(url.origin + '/api/status', { headers: { authorization: 'Bearer ' + token } });
+    expect(((await status.json()) as { peers: Array<{ handle: string }> }).peers.map((p) => p.handle)).toContain('renn');
+    handlers.get(signal)?.();
+    handlers.get(signal)?.();
+    expect(await run).toBe(0);
+    expect(cap.err).toEqual([]);
+  });
+
+  it('exits 1 with a line when the broker connection drops', async () => {
+    const dropHome = mkdtempSync(join(tmpdir(), 'murmur-cli-drop-'));
+    extraHomes.push(dropHome);
+    process.env.MURMUR_HOME = dropHome;
+    expect(await runCli(['init'], capture().io)).toBe(0);
+    const dropPaths = getPaths(dropHome);
+    const dropStore = Store.open(dropPaths.dbPath);
+    const dropBroker = await Broker.start({
+      paths: dropPaths,
+      store: dropStore,
+      core: new MurmurCore(dropStore, { onAppend: () => {}, onStateChange: () => {} }, undefined, () => FAKE_TABLE),
+    });
+    trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', '0'], cap.io);
+    await urlOf(cap);
+    await dropBroker.stop();
+    expect(await run).toBe(1);
+    expect(cap.err.join('')).toBe('murmur dashboard: lost the broker connection\n');
+    dropStore.close();
+  });
+
+  it('fails cleanly when the default port is taken', async () => {
+    const squatter = createServer();
+    // If something else already holds 7787 the command fails the same way.
+    await new Promise<void>((resolve) => {
+      squatter.once('error', () => {
+        resolve();
+      });
+      squatter.listen(7787, '127.0.0.1', resolve);
+    });
+    const cap = capture();
+    try {
+      expect(await runCli(['dashboard'], cap.io)).toBe(1);
+      expect(cap.err.join('')).toContain('EADDRINUSE');
+    } finally {
+      squatter.close();
+    }
   });
 });

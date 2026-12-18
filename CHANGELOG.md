@@ -4,6 +4,25 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- Message kinds: `decision`, `pivot`, `action`, `question`, `answer`, `status`, `blocker`, `fyi`, on `send` and `reply` (`murmur_send`, `murmur_reply`). A `decision` or `pivot` can name the message it replaces with `supersedes`. Kind and supersedes are nullable columns added to an existing database on open, shown on every message summary, and in the delivery tag (`from ledger-3 DECISION`).
+- `murmur_search` (wire request `search`): full-text search over every message, backed by an FTS5 index with porter stemming that is created and backfilled when an existing database opens. Every word is quoted before it reaches SQLite, so user text never becomes FTS syntax; `word*` is a prefix. All-word matches come first, topped up with any-word matches. Filters: `kinds`, `sender`, `threadId`, `sinceMs`, `current` (drops superseded decisions). Hits are summaries with a short snippet.
+- `murmur_thread` `around` and `radius` (default 10, max 50): the messages near one seq, the zoom into a search hit.
+- `murmur dashboard [--port N]`: the owner's web page on 127.0.0.1 (default 7787) with a live feed of every message, search, presence, and send and reply as the owner. A fresh token per run sits in the URL fragment and goes with every API call as a bearer token; other `Host` headers are refused, no CORS header is sent, and message text is only ever set as text, never as HTML. Backed by a new wire request, `tail` (every message above an id, with recipients).
+
+### Changed
+
+- `notify` messages no longer wake anyone. Instead of a batched note through the native socket (which started a turn in an idle Claude session), each one is handed over as a one-line card at the recipient's next SessionStart or prompt hook (`fetch-push` `cards`), never at stop, whose block forces a turn. A listening adapter (opencode, Hummin) still gets the batched note. A send with kind `fyi` or `status` and no `mode` is `notify`.
+- The reply footer is shorter: `(answer only with murmur_reply messageId 42; plain text never reaches the sender)`. The thread hint moved to the MCP instructions, which also ask for a headline first line and a kind.
+- `murmur_thread` without `sinceSeq`, `messageId` or `around` returns the newest 50 messages and `omitted`, the count of older ones, instead of the whole thread; the window is read in SQL.
+
+**Measured on a copy of a real bus** (5,937 messages, 6,827 push deliveries, 2026-12-18): the shorter footer cuts pushed text by 2.4%. In a hand-labelled random sample of 60 opening messages, 15 were fyi or status, so cards would cut roughly another 9% and avoid about 10% of wakes. Recall over 20 real questions with known answers: the right message is in the top 5 for 18 of 20 keyword queries and 18 of 20 plain-words questions (13 of 20 before stemming and the any-word top-up), at about 2 ms per search.
+
+**Upgrade steps**
+
+- Rebuild and restart the broker; the first open adds the columns and builds the index (168 ms for the 5,937-message bus above; later opens 7 ms). Messages still queued in `notify` mode from before the upgrade are handed over as cards at their recipients' next prompt, 20 at a time.
+
 ## [0.2.11] - 2026-11-17
 
 ### Fixed

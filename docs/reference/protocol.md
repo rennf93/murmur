@@ -17,12 +17,14 @@ Every client message carries `v` (protocol version) and `id` (a per-connection m
 | `register` | `handle?`, `display?`, `role?`, `clientKind` (`mcp`\|`cli`\|`hook`\|`adapter`), `host?` ({`hostPid`,`hostStart`}), `ancestors?` (pids), `client?`, `cwd?`, `owner?`, `listen?` | `{handle, owner}` |
 | `session` | `event` (`session-start`\|`prompt`\|`stop`\|`session-end`), `client`, `cliSessionId`, `host`, `transcriptPath?`, `title?`, `cwd?`, `handle?`, `native?` ({`socketPath`,`token`}), `listen?` | `{handle}` |
 | `delivered` | `ids` | `{delivered}` |
-| `send` | `threadId` (or null), `to`, `body`, `references?`, `mode?` | `{messageId, threadId, seq, via, deliveries}` |
-| `reply` | `messageId`, `body`, `verdict?`, `references?` | `{messageId, threadId, seq}` |
+| `send` | `threadId` (or null), `to`, `body`, `references?`, `mode?` (default `notify` when `kind` is `fyi` or `status`, else `push`), `kind?`, `supersedes?` (an existing message id; only with kind `decision` or `pivot`) | `{messageId, threadId, seq, via, deliveries}` |
+| `reply` | `messageId`, `body`, `verdict?`, `references?`, `kind?` | `{messageId, threadId, seq}` |
 | `ack` | `ids` | `{acknowledged}` |
 | `read` | `ids` | `{messages}` |
 | `inbox` | `unreadOnly` | `{handle, unreadTotal, threads}` |
-| `thread` | `threadId`, `sinceSeq` (or null), `full`, `messageId?` (only that message and its replies, full bodies; `bad_request` if not in the thread) | `{threadId, latestSeq, messages}` |
+| `thread` | `threadId`, `sinceSeq` (or null), `full`, `messageId?` (only that message and its replies, full bodies; `bad_request` if not in the thread), `around?` (a seq) and `radius?` (default 10, max 50): the rows with seq within radius of it. With none of `sinceSeq`, `messageId`, `around`: the newest 50 rows | `{threadId, latestSeq, messages, omitted?}` (`omitted`: older rows left out of the default view) |
+| `search` | `query` (each word quoted, `word*` a prefix; all-word matches first, topped up with any-word matches; porter stemming), `kinds?`, `sender?`, `threadId?`, `sinceMs?`, `current?` (drop messages another message supersedes), `limit?` (default 10, max 50) | `{hits}`: message summaries with `snippet` (matched words in `[` `]`), best match first; `bad_request` for a query with no letter or digit |
+| `tail` | `afterId`, `limit?` (default and max 200) | `{messages}`: every message with an id above `afterId`, oldest first, delivered body and `recipients` |
 | `threads` | `limit?` (positive integer, default 10, capped at 50) | `[{threadId, latestSeq, lastAt, participants, messages, first}]`, newest activity first, over every thread on the bus (no membership check, like `thread`); `participants` are senders and recipients sorted, `first` is the opening message's first line cut to 100 characters, `lastAt` is epoch ms |
 | `collect` | `threadId` | `{threadId, askMessageId, recipients, verdictTally}` |
 | `wait` | `threadId`, `until` (`all_replied`\|`any_replied`), `timeoutMs` | `{threadId, conditionMet, timedOut, matrix, replies, note?}` (`note` is set only on a timeout with a recipient still unreplied, never for `timeoutMs` 0: who has the message but is silent, whose receipt is unproven, and an instruction not to start overlapping work but to ask the user or wait again) |
@@ -31,13 +33,13 @@ Every client message carries `v` (protocol version) and `id` (a per-connection m
 | `prune` | none | `{removed}` (handles of the deleted peers) |
 | `hook` | `event`, `handle?`, `sessionHint?` | hook payload |
 | `native-register` | `handle`, `socketPath`, `token` | none |
-| `fetch-push` | `handle`, `limit` | `{messages, texts?}` |
+| `fetch-push` | `handle`, `limit`, `cards?` (how many notify-mode messages to hand over as cards; the hooks ask for 20 at SessionStart and prompt, none at stop) | `{messages, texts?, cards?}` (each card is one line, `[murmur m<id> t<thread> <KIND> from <sender>] <first line>  (full: murmur_thread <thread> messageId <id>)`, and is marked delivered) |
 
 `session` finds or creates the session, keeps its handle across resume and clear, and binds the connection to that handle. With `listen: true`, push events for the handle arrive on this connection (adapters only). `register` takes `listen` too, for `mcp` and `adapter` connections (ignored for the others): the MCP server sets it in a remote hub home and hands pushes to its session itself, and queued push messages are pushed as soon as it registers. An open `mcp` or `adapter` connection that registered with a `host` keeps the session on that host alive, so a session on another machine, which has no process on the hub, counts as alive while it is connected. `title` is the name the user gave the session in its CLI (Claude's `/rename`): the session's display becomes the title, and its handle becomes the title's slug (lowercase, runs of other characters as one hyphen, at most 48 characters) while the handle is automatic and the slug is free; connections bound to the old handle follow a rename. `delivered` is how an adapter confirms its session accepted pushed messages.
 
 `register` with `owner: true` may carry `ancestors`: the broker resolves the nearest live session among them as the connection's `via`, and every `send` and `reply` on that connection stores it on the message. Message summaries (thread views, push payloads) expose `via` (a handle or null), `send` returns it, and the delivery tag reads `from renn via <handle>`. A reply goes to every sender, every recipient and every `via` of the thread, minus the replier. `prune` deletes peers that are not the owner and have no session, sent message, delivery, group membership or live connection.
 
-Handles match `^[a-z0-9][a-z0-9-]{1,47}$`. The database adds `messages.via` and `sessions.pinned` to an existing file on open when `PRAGMA table_info` lacks them.
+Handles match `^[a-z0-9][a-z0-9-]{1,47}$`. The database adds `messages.via`, `messages.kind`, `messages.supersedes` and `sessions.pinned` to an existing file on open when `PRAGMA table_info` lacks them, and creates and backfills the `messages_fts` full-text index when it is missing.
 
 ## Server events
 
@@ -55,6 +57,7 @@ Pushed on a listening connection, no `id`:
 - Delivery state: `queued`, `sent`, `delivered`, `acknowledged`, `replied`. Unread counts `queued`, `sent` and `delivered`; a reply delivery ends `acknowledged` once delivered, so it is not unread.
 - Verdict: `agree`, `disagree`, `info`, `choice`.
 - Delivery mode: `push`, `notify`, `silent`.
+- Message kind: `decision`, `pivot`, `action`, `question`, `answer`, `status`, `blocker`, `fyi` (`kind` and `supersedes` on every message summary, null when unset).
 - Presence: `online`, `busy`, `idle`, `offline`, `presumed-offline`.
 - CLI name: `claude`, `codex`, `gemini`, `zcode`, `opencode`, `hummin`, `other`.
 

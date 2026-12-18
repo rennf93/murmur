@@ -5,6 +5,7 @@ import { readUptime, thisMachineRef } from './machine.js';
 import type { MachineRef } from './machine.js';
 import { currentHost } from './proc.js';
 import type { HostInfo } from './proc.js';
+import { CARDS_PER_PULL } from './protocol.js';
 import type { FetchPushMessage, FetchPushResult, HookEvent, SessionMessage, SessionResult } from './protocol.js';
 
 export interface HookOutcome {
@@ -67,12 +68,24 @@ export async function runHook(
         return { exitCode: 0, stdout: '' };
       }
       const msg: Omit<FetchPushMessage, 'v' | 'id'> = { type: 'fetch-push', handle, limit: FETCH_PUSH_LIMIT };
+      // A stop-hook block forces a new turn, so cards (which never wake anyone) wait for the next prompt.
+      if (event !== 'stop') {
+        msg.cards = CARDS_PER_PULL;
+      }
       const result = await conn.request<FetchPushResult>(msg);
       const texts = result.texts ?? [];
-      if (texts.length === 0) {
+      const cards = result.cards ?? [];
+      if (texts.length === 0 && cards.length === 0) {
         return { exitCode: 0, stdout: '' };
       }
-      const text = 'murmur: ' + String(texts.length) + ' message(s) for ' + handle + '\n\n' + texts.join('\n\n');
+      const parts: string[] = [];
+      if (texts.length > 0) {
+        parts.push('murmur: ' + String(texts.length) + ' message(s) for ' + handle + '\n\n' + texts.join('\n\n'));
+      }
+      if (cards.length > 0) {
+        parts.push('murmur: ' + String(cards.length) + ' card(s) for ' + handle + '\n' + cards.join('\n'));
+      }
+      const text = parts.join('\n\n');
       return { exitCode: 0, stdout: JSON.stringify(outputFor(client, event, text)) };
     } finally {
       clearTimeout(watchdog);

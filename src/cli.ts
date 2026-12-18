@@ -51,6 +51,7 @@ const NAME_USAGE = 'usage: murmur name <handle>   (renames the agent session thi
 const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads)';
 const GROUPS_USAGE =
   'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name>';
+const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>]';
 const SLASH_USAGE =
   '/murmur <group | handle[,more]> <message>   (sent as renn, via the session you type it in; run bare like this for peers and groups)';
 
@@ -119,6 +120,8 @@ async function dispatch(argv: string[], out: Sink, err: Sink): Promise<number> {
       return cmdGroups(argv.slice(1), out, err);
     case 'install':
       return cmdInstall(argv.slice(1), out, err);
+    case 'dashboard':
+      return cmdDashboard(argv.slice(1), out, err);
     default:
       err('murmur: unknown command: ' + command + '\n');
       printUsage(err);
@@ -144,6 +147,7 @@ function printUsage(err: Sink): void {
     '  thread [<id> [--since <n>] [--full] [--message <id>]]  no id lists recent threads',
     '  groups [list] | groups create <name> | groups add <name> <members...>',
     '         | groups remove <name> <members...> | groups delete <name>',
+    '  dashboard [--port N]     local web dashboard (127.0.0.1, default 7787) to watch and join the bus as the owner',
     '  install <' + INSTALL_CLIENTS.join('|') + '>',
   ];
   err(lines.join('\n') + '\n');
@@ -445,6 +449,56 @@ async function cmdName(args: string[], out: Sink, err: Sink): Promise<number> {
 }
 
 // Auth-only connection; each command registers the identity it needs.
+async function cmdDashboard(args: string[], out: Sink, err: Sink): Promise<number> {
+  const parsed = parseFlags(args, ['--port'], DASHBOARD_USAGE, 'dashboard', err);
+  if (parsed === null) {
+    return 1;
+  }
+  const port = Number(parsed.values.get('--port') ?? '7787');
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    err('murmur dashboard: --port needs an integer from 0 to 65535\n' + DASHBOARD_USAGE + '\n');
+    return 1;
+  }
+  const client = await connectCli();
+  const { startDashboard } = await import('./dashboard.js');
+  let dash: Awaited<ReturnType<typeof startDashboard>>;
+  try {
+    await client.request<RegisterResult>(identityMessage(null, 'owner'));
+    dash = await startDashboard(client, { port });
+  } catch (e) {
+    client.close();
+    throw e;
+  }
+  out('murmur dashboard: http://127.0.0.1:' + String(dash.port) + '/#' + dash.token + '\n');
+  return new Promise<number>((resolve) => {
+    let done = false;
+    const finish = (code: number): void => {
+      if (done) {
+        return;
+      }
+      done = true;
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+      client.close();
+      void dash.close().then(() => {
+        resolve(code);
+      });
+    };
+    const onSignal = (): void => {
+      finish(0);
+    };
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
+    client.onClosed = () => {
+      if (done) {
+        return;
+      }
+      err('murmur dashboard: lost the broker connection\n');
+      finish(1);
+    };
+  });
+}
+
 async function connectCli(): Promise<MurmurClient> {
   const paths = getPaths();
   const token = readToken(paths);
@@ -559,7 +613,8 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
   }
   const client = await connectCli();
   try {
-    const msg: Omit<ThreadMessage, 'v' | 'id'> = { type: 'thread', threadId, sinceSeq, full, ...(messageId !== undefined ? { messageId } : {}) };
+    // A person reading a thread gets all of it; the newest-50 default is for agents.
+    const msg: Omit<ThreadMessage, 'v' | 'id'> = { type: 'thread', threadId, sinceSeq: sinceSeq ?? -1, full, ...(messageId !== undefined ? { messageId } : {}) };
     const result = await client.request<ThreadResult>(msg);
     for (const message of result.messages) {
       const text = full || messageId !== undefined ? (message.body as string) : message.firstLine;

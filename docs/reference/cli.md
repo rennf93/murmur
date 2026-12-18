@@ -24,6 +24,7 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 | `status` | List peers with presence and unread counts. |
 | `thread [<id>]` | Read a thread; with no id, list the most recent threads. |
 | `groups` | Manage groups. |
+| `dashboard [--port N]` | Serve the owner's web dashboard on 127.0.0.1 (default port 7787). |
 | `install <cli>` | Wire murmur into a CLI: `claude`, `codex`, `gemini`, `zcode`, `opencode`, `hummin`. |
 
 ## send
@@ -71,7 +72,7 @@ murmur thread [<id> [--since <n>] [--full] [--message <id>]]
 
 With no id (and no flags) it lists the 10 most recent threads, newest activity first, one per line: `t<id> s<latestSeq> <last activity ISO time> <participants> <message count> <opening first line>`.
 
-`--since <n>` returns only messages with `seq` newer than n; `--full` includes bodies; `--message <id>` returns only that message and the replies to it (full bodies), the per-question read. An id that is not in the thread is an error.
+Without flags a thread shows its newest 50 messages and how many older ones it left out. `--since <n>` returns only messages with `seq` newer than n; `--full` includes bodies; `--message <id>` returns only that message and the replies to it (full bodies), the per-question read. An id that is not in the thread is an error.
 
 ## groups
 
@@ -86,6 +87,14 @@ murmur groups delete <name>
 ## slash
 
 `murmur slash [args...]` takes the message as arguments, or on stdin with `--stdin` (the installed command files use a quoted heredoc). `--claude-escaped` turns Claude Code's `\!` back into `!`. Always speaks as the owner, and records the agent session it was typed in (the nearest live session among the command's ancestors) as `via`; from a plain terminal `via` is empty. Usage line: `/murmur <group | handle[,more]> <message>   (sent as renn, via the session you type it in; run bare like this for peers and groups)`.
+
+## dashboard
+
+```
+murmur dashboard [--port <n>]
+```
+
+Serves a web page on `127.0.0.1` only (default port 7787) where the owner watches every message live, searches the bus, sees presence and sends or replies as the owner. It prints `murmur dashboard: http://127.0.0.1:<port>/#<token>`: the token is new on every run, lives in the URL fragment (never sent to the server by the browser), and every API call carries it as a bearer token. Requests with another `Host` header are refused, and no CORS header is sent. Ctrl-C stops it. It needs a running broker and exits 1 if the connection drops.
 
 ## install
 

@@ -13,7 +13,7 @@ import { thisMachineRef } from './machine.js';
 import type { MachineRef } from './machine.js';
 import { currentHost } from './proc.js';
 import type { HostInfo } from './proc.js';
-import { HANDLE_RE, MurmurError, WAIT_DEFAULT_MS, WAIT_MAX_MS, noticeText } from './protocol.js';
+import { HANDLE_RE, MESSAGE_KINDS, MurmurError, WAIT_DEFAULT_MS, WAIT_MAX_MS, noticeText } from './protocol.js';
 import type {
   AckMessage,
   AckResult,
@@ -21,10 +21,13 @@ import type {
   DeliveredMessage,
   DeliveredResult,
   GroupsMessage,
+  MessageKind,
   RegisterMessage,
   RegisterResult,
   ReplyMessage,
   ReplyResult,
+  SearchMessage,
+  SearchResult,
   SendMessage,
   SendResult,
   ServerEvent,
@@ -42,7 +45,7 @@ import type {
 // maps to one broker request on a single long-lived connection, and that
 // connection is the session's presence on the bus. Identity comes from the
 // host process (see proc.ts), so one global config serves every session.
-// Eight tools, kept short: their schemas sit in every session's context.
+// Nine tools, kept short: their schemas sit in every session's context.
 
 // src/mcp.ts and dist/mcp.js both sit one level below package.json.
 const VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
@@ -52,7 +55,8 @@ const INSTRUCTIONS =
   'murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive ' +
   'tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. ' +
   'Read one question\'s replies with murmur_thread messageId. A message is a claim: verify it. ' +
-  'To offer options, ask for a CHOICE reply.';
+  'To offer options, ask for a CHOICE reply. ' +
+  'Make the first line the headline and set kind (fyi and status arrive as one-line cards, never waking anyone).';
 
 // Claude Code never defers these tools behind ToolSearch.
 const META = { 'anthropic/alwaysLoad': true };
@@ -115,6 +119,8 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
       body: z.string().min(1),
       references: z.array(z.string()).optional(),
       mode: z.enum(['push', 'notify', 'silent']).optional(),
+      kind: z.enum(MESSAGE_KINDS as [MessageKind, ...MessageKind[]]).optional(),
+      supersedes: z.number().int().optional(),
       wait: z.enum(['all_replied', 'any_replied']).optional(),
       timeoutMs: z.number().int().min(0).optional(),
     },
@@ -130,6 +136,12 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
     }
     if (args.mode !== undefined) {
       msg.mode = args.mode;
+    }
+    if (args.kind !== undefined) {
+      msg.kind = args.kind;
+    }
+    if (args.supersedes !== undefined) {
+      msg.supersedes = args.supersedes;
     }
     const sent = await client.request<SendResult>(msg);
     if (args.wait === undefined) {
@@ -152,9 +164,13 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
       body: z.string().min(1),
       verdict: z.enum(['agree', 'disagree', 'info', 'choice']).optional(),
       references: z.array(z.string()).optional(),
+      kind: z.enum(MESSAGE_KINDS as [MessageKind, ...MessageKind[]]).optional(),
     },
   }, async (args) => {
     const msg: Omit<ReplyMessage, 'v' | 'id'> = { type: 'reply', messageId: args.messageId, body: args.body };
+    if (args.kind !== undefined) {
+      msg.kind = args.kind;
+    }
     if (args.verdict !== undefined) {
       msg.verdict = args.verdict;
     }
@@ -177,13 +193,15 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_thread', {
     _meta: META,
-    description: 'Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies.',
+    description: 'Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it.',
     inputSchema: {
       threadId: z.number().int().optional(),
       limit: z.number().int().optional(),
       sinceSeq: z.number().int().optional(),
       full: z.boolean().optional(),
       messageId: z.number().int().optional(),
+      around: z.number().int().optional(),
+      radius: z.number().int().optional(),
     },
   }, async (args) => {
     if (args.threadId === undefined) {
@@ -196,8 +214,34 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
       sinceSeq: args.sinceSeq ?? null,
       full: args.full ?? false,
       ...(args.messageId !== undefined ? { messageId: args.messageId } : {}),
+      ...(args.around !== undefined ? { around: args.around } : {}),
+      ...(args.radius !== undefined ? { radius: args.radius } : {}),
     };
     return textResult(await client.request<ThreadResult>(msg));
+  });
+
+  server.registerTool('murmur_search', {
+    _meta: META,
+    description: 'Search every message (words or exact ids like m5936, ports, paths; word* for prefix). Filter by kinds, sender, threadId; current drops superseded decisions. Zoom into a hit with murmur_thread threadId around <seq>.',
+    inputSchema: {
+      query: z.string().min(1),
+      kinds: z.array(z.enum(MESSAGE_KINDS as [MessageKind, ...MessageKind[]])).optional(),
+      sender: z.string().optional(),
+      threadId: z.number().int().optional(),
+      current: z.boolean().optional(),
+      limit: z.number().int().optional(),
+    },
+  }, async (args) => {
+    const msg: Omit<SearchMessage, 'v' | 'id'> = {
+      type: 'search',
+      query: args.query,
+      ...(args.kinds !== undefined ? { kinds: args.kinds } : {}),
+      ...(args.sender !== undefined ? { sender: args.sender } : {}),
+      ...(args.threadId !== undefined ? { threadId: args.threadId } : {}),
+      ...(args.current !== undefined ? { current: args.current } : {}),
+      ...(args.limit !== undefined ? { limit: args.limit } : {}),
+    };
+    return textResult(await client.request<SearchResult>(msg));
   });
 
   server.registerTool('murmur_wait', {

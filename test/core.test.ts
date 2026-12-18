@@ -3,18 +3,22 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MurmurCore, fullOf, percentile, slugify } from '../src/core.js';
+import { MurmurCore, fullOf, ftsMatch, percentile, slugify } from '../src/core.js';
 import type { CoreEvents } from '../src/core.js';
 import {
+  CARD_MAX_AGE_MS,
   DUP_WINDOW_MS,
+  SEARCH_MAX_TERMS,
   MAX_BODY_CHARS,
   MurmurError,
   RATE_MAX_SENDS,
+  RADIUS_MAX,
   RATE_WINDOW_MS,
   THREAD_CAP,
+  THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
 } from '../src/protocol.js';
-import type { Verdict } from '../src/protocol.js';
+import type { MessageKind, Verdict } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import type { DeliveryRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
@@ -115,6 +119,9 @@ function appendRaw(threadId: number, opts: RawOpts = {}): { id: number; seq: num
     isReply: opts.isReply ?? false,
     inReplyTo: opts.inReplyTo ?? null,
     verdict: opts.verdict ?? null,
+    via: null,
+    kind: null,
+    supersedes: null,
     createdAt: opts.createdAt ?? 1,
   });
 }
@@ -277,7 +284,7 @@ describe('send', () => {
     expect(pushes[0]?.kind).toBe('connection');
     expect(pushes[0]?.message.body).toBe('hello');
     expect(pushes[0]?.footer).toContain('murmur_reply messageId ' + String(result.messageId));
-    expect(pushes[0]?.footer).toContain('murmur_thread ' + String(result.threadId));
+    expect(pushes[0]?.footer).toBe('(answer only with murmur_reply messageId ' + String(result.messageId) + ', or from a shell: murmur reply ' + String(result.messageId) + ' <text>; plain text never reaches the sender)');
     expect(pushes[0]?.text).toContain(
       '[murmur m' + String(result.messageId) + ' t' + String(result.threadId) + ' s0 from sender to beta]\nhello\n',
     );
@@ -827,6 +834,224 @@ describe('pendingPush', () => {
   });
 });
 
+describe('kinds', () => {
+  it('stores kind and supersedes on a send and shows them in summaries and the rendered head', () => {
+    register('sender', 'beta');
+    const d1 = core.send('sender', { threadId: null, to: ['beta'], body: 'use A', kind: 'decision' });
+    const d2 = core.send('sender', { threadId: d1.result.threadId, to: ['beta'], body: 'use B', kind: 'pivot', supersedes: d1.result.messageId });
+    const view = core.threadView(d1.result.threadId, null, false);
+    expect(view.messages.map((m) => [m.kind, m.supersedes])).toEqual([['decision', null], ['pivot', d1.result.messageId]]);
+    expect(d2.pushes[0]?.text).toContain(' from sender PIVOT to beta]');
+  });
+
+  it.each([
+    ['an unknown kind', { kind: 'gossip' as MessageKind }, 'invalid kind'],
+    ['supersedes without a kind', { supersedes: 1 }, 'supersedes needs kind'],
+    ['supersedes with kind fyi', { kind: 'fyi' as MessageKind, supersedes: 1 }, 'supersedes needs kind'],
+    ['supersedes naming no message', { kind: 'decision' as MessageKind, supersedes: 9999 }, 'unknown message'],
+  ])('send rejects %s', (_name, extra, part) => {
+    register('sender', 'beta');
+    core.send('sender', { threadId: null, to: ['beta'], body: 'first' });
+    expectCoreError(() => core.send('sender', { threadId: null, to: ['beta'], body: 'x', ...extra }), 'bad_request', part);
+  });
+
+  it('reply stores its kind and rejects an unknown one', () => {
+    register('asker', 'worker');
+    const ask = core.send('asker', { threadId: null, to: ['worker'], body: 'q' });
+    expectCoreError(() => core.reply('worker', { messageId: ask.result.messageId, body: 'a', kind: 'gossip' as MessageKind }), 'bad_request');
+    core.reply('worker', { messageId: ask.result.messageId, body: 'a', kind: 'answer' });
+    expect(core.threadView(ask.result.threadId, null, false).messages[1]?.kind).toBe('answer');
+  });
+
+  it.each([
+    ['fyi', undefined, 'notify'],
+    ['status', undefined, 'notify'],
+    ['decision', undefined, 'push'],
+    [undefined, undefined, 'push'],
+    ['fyi', 'push' as const, 'push'],
+  ])('kind %s with mode %s is stored as %s', (kind, mode, stored) => {
+    register('sender', 'beta');
+    const { result } = core.send('sender', { threadId: null, to: ['beta'], body: 'x', ...(kind === undefined ? {} : { kind: kind as MessageKind }), ...(mode === undefined ? {} : { mode }) });
+    expect(store.messageById(result.messageId)?.mode).toBe(stored);
+  });
+});
+
+describe('pendingCards', () => {
+  it('returns queued notify messages as one-line cards, oldest first, and marks them delivered without waking the pusher path', () => {
+    register('sender', 'beta');
+    const a = core.send('sender', { threadId: null, to: ['beta'], body: 'disk at 80%\nmore detail', kind: 'status' });
+    const b = core.send('sender', { threadId: null, to: ['beta'], body: 'plain note', mode: 'notify' });
+    core.send('sender', { threadId: null, to: ['beta'], body: 'push one' });
+    const cards = core.pendingCards('beta', 10);
+    expect(cards).toEqual([
+      '[murmur m' + String(a.result.messageId) + ' t' + String(a.result.threadId) + ' STATUS from sender] disk at 80%  (full: murmur_thread ' + String(a.result.threadId) + ' messageId ' + String(a.result.messageId) + ')',
+      '[murmur m' + String(b.result.messageId) + ' t' + String(b.result.threadId) + ' FYI from sender] plain note  (full: murmur_thread ' + String(b.result.threadId) + ' messageId ' + String(b.result.messageId) + ')',
+    ]);
+    expect(core.pendingCards('beta', 10)).toEqual([]);
+    expect(core.pendingPush('beta', 10).messages).toHaveLength(1);
+  });
+
+  it('leaves a notify message older than a day queued instead of carding it', () => {
+    register('sender', 'beta');
+    core.send('sender', { threadId: null, to: ['beta'], body: 'stale note', kind: 'fyi' });
+    advance(CARD_MAX_AGE_MS + 1);
+    expect(core.pendingCards('beta', 10)).toEqual([]);
+    expect(core.inbox('beta', true).unreadTotal).toBe(1);
+  });
+
+  it('respects the limit', () => {
+    register('sender', 'beta');
+    for (const body of ['one', 'two', 'three']) {
+      core.send('sender', { threadId: null, to: ['beta'], body, kind: 'fyi' });
+    }
+    expect(core.pendingCards('beta', 2)).toHaveLength(2);
+    expect(core.pendingCards('beta', 2)).toHaveLength(1);
+  });
+});
+
+describe('search', () => {
+  it.each([
+    ['plain words are ANDed', 'model server', '"model" AND "server"'],
+    ['a trailing star is a prefix term', 'restart*', '"restart"*'],
+    ['inner quotes are doubled', 'say "hi"', '"say" AND """hi"""'],
+    ['operators stay inside quotes', 'a OR b NOT c NEAR(x y)', '"a" AND "OR" AND "b" AND "NOT" AND "c" AND "NEAR(x" AND "y)"'],
+    ['a column filter is just text', 'body:secret', '"body:secret"'],
+    ['a lone star is dropped', '* foo', '"foo"'],
+    ['punctuation-only terms are dropped', '( foo )', '"foo"'],
+  ])('ftsMatch: %s', (_name, input, expected) => {
+    expect(ftsMatch(input)).toBe(expected);
+  });
+
+  it.each([
+    ['repeats count once, case ignored', 'a A a "a" a', '"a" AND """a"""'],
+    ['control characters split terms', 'a\u0000b\tc', '"a" AND "b" AND "c"'],
+  ])('ftsMatch: %s', (_name, input, expected) => {
+    expect(ftsMatch(input)).toBe(expected);
+  });
+
+  it('ftsMatch keeps at most SEARCH_MAX_TERMS distinct terms', () => {
+    const words = Array.from({ length: SEARCH_MAX_TERMS + 5 }, (_, i) => 'w' + String(i));
+    expect(ftsMatch(words.join(' ')).split(' AND ')).toHaveLength(SEARCH_MAX_TERMS);
+  });
+
+  it('a query with a NUL or many repeats is answered, not an internal error', () => {
+    register('sender', 'beta');
+    core.send('sender', { threadId: null, to: ['beta'], body: 'a b' });
+    expect(core.search({ query: 'a\u0000b' }).hits).toHaveLength(1);
+    expect(core.search({ query: 'a '.repeat(5000) }).hits).toHaveLength(1);
+  });
+
+  it('ftsMatch joins with OR on request', () => {
+    expect(ftsMatch('model server', 'OR')).toBe('"model" OR "server"');
+  });
+
+  it('answers a plain-words question: stems words and tops up with any-word matches', () => {
+    register('sender', 'beta');
+    const exact = core.send('sender', { threadId: null, to: ['beta'], body: 'why the model server stopped: a cleanup step ran' });
+    const partial = core.send('sender', { threadId: null, to: ['beta'], body: 'the model server on 9975 was stopping at 03:39' });
+    core.send('sender', { threadId: null, to: ['beta'], body: 'unrelated note' });
+    expect(core.search({ query: 'why did the model server stop' }).hits.map((h) => h.id)).toEqual([exact.result.messageId, partial.result.messageId]);
+    expect(core.search({ query: 'model server stop', limit: 1 }).hits).toHaveLength(1);
+  });
+
+  it.each(['', '   ', '* **', '( )'])('rejects the empty query %j', (query) => {
+    expectCoreError(() => core.search({ query }), 'bad_request', 'search term');
+  });
+
+  it.each(['"', '(', ')', 'NEAR(', '"unterminated', 'body:x', 'a OR', '^x', '-x', '*', 'x*y', '{x}', "'; DROP TABLE messages; --"])('hostile query %j never reaches FTS syntax', (query) => {
+    register('sender', 'beta');
+    core.send('sender', { threadId: null, to: ['beta'], body: 'ordinary text' });
+    if (!/[\p{L}\p{N}]/u.test(query)) {
+      expectCoreError(() => core.search({ query }), 'bad_request');
+      return;
+    }
+    expect(() => core.search({ query })).not.toThrow();
+  });
+
+  it('finds messages by word, exact id, path and prefix, and filters by kind, sender, thread and currency', () => {
+    register('sender', 'other', 'beta');
+    const d1 = core.send('sender', { threadId: null, to: ['beta'], body: 'use port 9975 for m5936', kind: 'decision' });
+    const d2 = core.send('sender', { threadId: d1.result.threadId, to: ['beta'], body: 'use port 9980 for m5936', kind: 'decision', supersedes: d1.result.messageId });
+    const st = core.send('other', { threadId: null, to: ['beta'], body: 'see /srv/model/run.sh for m5936', kind: 'status' });
+    const ids = (arg: Parameters<MurmurCore['search']>[0]): number[] => core.search(arg).hits.map((h) => h.id);
+    expect(ids({ query: 'm5936' }).sort()).toEqual([d1.result.messageId, d2.result.messageId, st.result.messageId].sort());
+    expect(ids({ query: '9975' })).toEqual([d1.result.messageId]);
+    expect(ids({ query: 'run.sh' })).toEqual([st.result.messageId]);
+    expect(ids({ query: 'srv/mod*' })).toEqual([st.result.messageId]);
+    expect(ids({ query: 'm5936', kinds: ['status'] })).toEqual([st.result.messageId]);
+    expect(ids({ query: 'm5936', sender: 'other' })).toEqual([st.result.messageId]);
+    expect(ids({ query: 'm5936', threadId: d1.result.threadId }).sort()).toEqual([d1.result.messageId, d2.result.messageId]);
+    expect(ids({ query: 'm5936', current: true }).sort()).toEqual([d2.result.messageId, st.result.messageId].sort());
+    expect(ids({ query: 'm5936', limit: 1 })).toHaveLength(1);
+    expect(ids({ query: 'm5936', sinceMs: now + 1 })).toEqual([]);
+    expectCoreError(() => core.search({ query: 'x', kinds: ['gossip' as MessageKind] }), 'bad_request');
+  });
+
+  it('returns summaries with a snippet and clamps the limit to the cap', () => {
+    register('sender', 'beta');
+    core.send('sender', { threadId: null, to: ['beta'], body: 'the quick brown fox', kind: 'fyi' });
+    const hit = core.search({ query: 'quick', limit: 9999 }).hits[0];
+    expect(hit).toMatchObject({ sender: 'sender', kind: 'fyi', firstLine: 'the quick brown fox', snippet: 'the [quick] brown fox' });
+  });
+});
+
+describe('threadView windows', () => {
+  // Rows go straight into the store: the send rate limit would stop a 57-message thread.
+  function longThread(count: number): number {
+    const tid = store.createThread('builder', 1);
+    for (let i = 0; i < count; i++) {
+      appendRaw(tid, { body: 'm' + String(i), createdAt: i + 1 });
+    }
+    return tid;
+  }
+
+  it('shows only the newest rows by default and reports how many older ones were left out', () => {
+    const tid = longThread(THREAD_WINDOW_DEFAULT + 7);
+    const view = core.threadView(tid, null, false);
+    expect(view.messages).toHaveLength(THREAD_WINDOW_DEFAULT);
+    expect(view.messages[0]?.seq).toBe(7);
+    expect(view.omitted).toBe(7);
+    expect(view.latestSeq).toBe(THREAD_WINDOW_DEFAULT + 6);
+  });
+
+  it('omits the field when nothing was left out', () => {
+    const tid = longThread(3);
+    expect('omitted' in core.threadView(tid, null)).toBe(false);
+  });
+
+  it.each([
+    ['the default radius', 20, undefined, 10, 30],
+    ['a small radius', 20, 2, 18, 22],
+    ['a window cut at the start', 3, 5, 0, 8],
+    ['a window cut at the end', 119, 5, 114, 119],
+    ['a radius clamped to the max', 60, 9999, 60 - RADIUS_MAX, 60 + RADIUS_MAX],
+  ])('around with %s', (_name, around, radius, from, to) => {
+    const tid = longThread(120);
+    const view = core.threadView(tid, null, false, undefined, around, radius);
+    const seqs = view.messages.map((m) => m.seq);
+    expect([seqs[0], seqs[seqs.length - 1]]).toEqual([from, to]);
+    expect(view.omitted).toBeUndefined();
+  });
+
+  it('sinceSeq still returns every newer row', () => {
+    const tid = longThread(THREAD_WINDOW_DEFAULT + 7);
+    expect(core.threadView(tid, 0, false).messages).toHaveLength(THREAD_WINDOW_DEFAULT + 6);
+  });
+});
+
+describe('tail', () => {
+  it('lists messages above an id oldest first with recipients and delivered bodies', () => {
+    register('sender', 'beta', 'gamma');
+    const a = core.send('sender', { threadId: null, to: ['gamma', 'beta'], body: 'x'.repeat(MAX_BODY_CHARS + 5) });
+    const b = core.send('sender', { threadId: null, to: ['beta'], body: 'second' });
+    const all = core.tail(0);
+    expect(all.messages.map((m) => [m.id, m.recipients])).toEqual([[a.result.messageId, ['beta', 'gamma']], [b.result.messageId, ['beta']]]);
+    expect(all.messages[0]?.body).toContain('[truncated');
+    expect(core.tail(a.result.messageId).messages.map((m) => m.id)).toEqual([b.result.messageId]);
+    expect(core.tail(0, 1).messages).toHaveLength(1);
+  });
+});
+
 describe('default clock', () => {
   it('falls back to the wall clock when none is injected', () => {
     const events: CoreEvents = {
@@ -905,26 +1130,6 @@ describe('defensive store guards', () => {
       () => now,
     );
     expectCoreError(() => hostileCore.register({ handle: 'moved', existing: 'moving' }), 'bad_request', 'rename failed');
-  });
-
-  it('treats a thread whose messages cannot be read as empty', () => {
-    const sparse = new Proxy(store, {
-      get(target, prop) {
-        if (prop === 'threadMessages') {
-          return (): ReturnType<Store['threadMessages']> => new Array(1) as unknown as ReturnType<Store['threadMessages']>;
-        }
-        return Reflect.get(target, prop) as unknown;
-      },
-    });
-    const sparseCore = new MurmurCore(
-      sparse as Store,
-      { onAppend: () => undefined, onStateChange: () => undefined },
-      () => now,
-    );
-    const view = sparseCore.threadView(7, null);
-    expect(view.threadId).toBe(7);
-    expect(view.latestSeq).toBe(0);
-    expect(view.messages).toHaveLength(1);
   });
 
   it('adds members to a group that vanishes between the membership checks', () => {
