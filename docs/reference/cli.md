@@ -24,7 +24,7 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 | `status` | List peers with presence and unread counts. |
 | `thread [<id>]` | Read a thread; with no id, list the most recent threads. |
 | `groups` | Manage groups. |
-| `dashboard [--port N]` | Serve the owner's web dashboard on 127.0.0.1 (default port 7787). |
+| `dashboard [--port N] [--no-open]` | Serve the owner's web dashboard on 127.0.0.1 (default port 7787) and open it in the browser. |
 | `install <cli>` | Wire murmur into a CLI: `claude`, `codex`, `gemini`, `zcode`, `opencode`, `hummin`. |
 
 ## send
@@ -91,10 +91,10 @@ murmur groups delete <name>
 ## dashboard
 
 ```
-murmur dashboard [--port <n>]
+murmur dashboard [--port <n>] [--no-open]
 ```
 
-Serves a web page on `127.0.0.1` only (default port 7787) where the owner watches every message live, searches the bus, sees presence and sends or replies as the owner. It prints `murmur dashboard: http://127.0.0.1:<port>/#<token>`: the token is new on every run, lives in the URL fragment (never sent to the server by the browser), and every API call carries it as a bearer token. Requests with another `Host` header are refused, and no CORS header is sent. Ctrl-C stops it. It needs a running broker and exits 1 if the connection drops.
+Serves a web page on `127.0.0.1` only (default port 7787) where the owner watches every message live, searches the bus, sees presence and sends or replies as the owner. It prints `murmur dashboard: http://127.0.0.1:<port>/#<token>`: the token is new on every run, lives in the URL fragment (never sent to the server by the browser), and every API call carries it as a bearer token. Requests with another `Host` header are refused, and no CORS header is sent. It opens the URL in your default browser unless `--no-open` is given; on a machine other people log in to, pass `--no-open` and paste the URL yourself, since the opener's command line (which other users can list) carries the token. The page moves the token out of the address bar on load, so it stays out of browser history; a reload in the same tab keeps working. The page is an owner console: what waits on you, live people grouped by presence, threads with their kinds and pending counts, each message with its delivery state per recipient, search with a jump to the context, a command palette (Cmd or Ctrl K) and keyboard navigation (`j`/`k`, `r` to reply, `c` to compose, `e` to mark done, `?` for the list). The owner acts on the bus like an agent: approve, reject or answer a message (a reply with its verdict, which also marks it done), mark messages or whole threads done (`ack`), reply in a thread from a composer docked under it, send with a kind, a delivery mode (push, notify or silent), references and the decision it replaces, manage groups (create, add and remove members, message, delete) and remove peers nothing refers to (`prune`). It follows the system light or dark theme, with a toggle. Its HTML, CSS and script are static files served with a strict Content-Security-Policy (`'self'` only, no inline code), and agent text only ever becomes text in the page. Ctrl-C stops it. It needs a running broker and exits 1 if the connection drops.
 
 ## install
 

@@ -746,7 +746,7 @@ export class Store {
 
   // Most recently active threads first. Participants are every sender and
   // every recipient; first is the body of the opening message.
-  threadList(limit: number): Array<{
+  threadList(limit: number, before?: { lastAt: number; threadId: number }): Array<{
     threadId: number;
     latestSeq: number;
     lastAt: number;
@@ -754,10 +754,18 @@ export class Store {
     participants: string[];
     firstBody: string;
   }> {
-    const recs = this.stmt(
-      'SELECT thread_id, MAX(seq) AS latest_seq, MAX(created_at) AS last_at, COUNT(*) AS n ' +
-      'FROM messages GROUP BY thread_id ORDER BY last_at DESC, thread_id DESC LIMIT ?',
-    ).all(limit) as Array<{ thread_id: number; latest_seq: number; last_at: number; n: number }>;
+    const recs = (
+      before === undefined
+        ? this.stmt(
+          'SELECT thread_id, MAX(seq) AS latest_seq, MAX(created_at) AS last_at, COUNT(*) AS n ' +
+          'FROM messages GROUP BY thread_id ORDER BY last_at DESC, thread_id DESC LIMIT ?',
+        ).all(limit)
+        : this.stmt(
+          'SELECT thread_id, MAX(seq) AS latest_seq, MAX(created_at) AS last_at, COUNT(*) AS n ' +
+          'FROM messages GROUP BY thread_id HAVING last_at < ? OR (last_at = ? AND thread_id < ?) ' +
+          'ORDER BY last_at DESC, thread_id DESC LIMIT ?',
+        ).all(before.lastAt, before.lastAt, before.threadId, limit)
+    ) as Array<{ thread_id: number; latest_seq: number; last_at: number; n: number }>;
     return recs.map((r) => {
       const people = this.stmt(
         'SELECT sender AS handle FROM messages WHERE thread_id = ? UNION ' +
@@ -775,6 +783,20 @@ export class Store {
         firstBody: opening.body,
       };
     });
+  }
+
+  // How many messages of the thread reached the handle in one of these states.
+  threadDeliveryCount(threadId: number, handle: string, states: string[]): number {
+    const rec = this.stmt(
+      'SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id ' +
+      'WHERE m.thread_id = ? AND d.recipient = ? AND d.state IN (SELECT value FROM json_each(?))',
+    ).get(threadId, handle, JSON.stringify(states)) as CountRecord;
+    return rec.n;
+  }
+
+  threadKinds(threadId: number): string[] {
+    const recs = this.stmt('SELECT DISTINCT kind FROM messages WHERE thread_id = ? AND kind IS NOT NULL').all(threadId) as Array<{ kind: string }>;
+    return recs.map((r) => r.kind);
   }
 
   messageById(id: number): MessageRow | null {

@@ -8,6 +8,7 @@ import { HOOK_CLIENTS, runHook } from './hooks.js';
 import type { HookClient } from './hooks.js';
 import { INSTALL_CLIENTS, installClient } from './install.js';
 import type { InstallClient } from './install.js';
+import { openUrl } from './open.js';
 import { OWNER_DISPLAY, identityMessage, nameMessage } from './cli-identity.js';
 import { currentHost } from './proc.js';
 import { HANDLE_RE, MurmurError } from './protocol.js';
@@ -38,6 +39,7 @@ import type {
 export interface CliIo {
   out?: (s: string) => void;
   err?: (s: string) => void;
+  openUrl?: (url: string) => void;
 }
 
 type Sink = (s: string) => void;
@@ -51,7 +53,7 @@ const NAME_USAGE = 'usage: murmur name <handle>   (renames the agent session thi
 const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads)';
 const GROUPS_USAGE =
   'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name>';
-const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>]';
+const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>] [--no-open]';
 const SLASH_USAGE =
   '/murmur <group | handle[,more]> <message>   (sent as renn, via the session you type it in; run bare like this for peers and groups)';
 
@@ -61,7 +63,7 @@ export async function runCli(argv: string[], io?: CliIo): Promise<number> {
   const out: Sink = io?.out ?? ((s: string) => { process.stdout.write(s); });
   const err: Sink = io?.err ?? ((s: string) => { process.stderr.write(s); });
   try {
-    return await dispatch(argv, out, err);
+    return await dispatch(argv, out, err, io?.openUrl ?? openUrl);
   } catch (e) {
     if (isBrokerDown(e)) {
       const home = getPaths().home;
@@ -84,7 +86,7 @@ export async function runCli(argv: string[], io?: CliIo): Promise<number> {
   }
 }
 
-async function dispatch(argv: string[], out: Sink, err: Sink): Promise<number> {
+async function dispatch(argv: string[], out: Sink, err: Sink, open: (url: string) => void): Promise<number> {
   const command = argv[0];
   if (command === undefined) {
     printUsage(err);
@@ -121,7 +123,7 @@ async function dispatch(argv: string[], out: Sink, err: Sink): Promise<number> {
     case 'install':
       return cmdInstall(argv.slice(1), out, err);
     case 'dashboard':
-      return cmdDashboard(argv.slice(1), out, err);
+      return cmdDashboard(argv.slice(1), out, err, open);
     default:
       err('murmur: unknown command: ' + command + '\n');
       printUsage(err);
@@ -147,7 +149,7 @@ function printUsage(err: Sink): void {
     '  thread [<id> [--since <n>] [--full] [--message <id>]]  no id lists recent threads',
     '  groups [list] | groups create <name> | groups add <name> <members...>',
     '         | groups remove <name> <members...> | groups delete <name>',
-    '  dashboard [--port N]     local web dashboard (127.0.0.1, default 7787) to watch and join the bus as the owner',
+    '  dashboard [--port N] [--no-open]  local web dashboard (127.0.0.1, default 7787) to watch and join the bus as the owner; opens your browser',
     '  install <' + INSTALL_CLIENTS.join('|') + '>',
   ];
   err(lines.join('\n') + '\n');
@@ -449,9 +451,14 @@ async function cmdName(args: string[], out: Sink, err: Sink): Promise<number> {
 }
 
 // Auth-only connection; each command registers the identity it needs.
-async function cmdDashboard(args: string[], out: Sink, err: Sink): Promise<number> {
+async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: string) => void): Promise<number> {
   const parsed = parseFlags(args, ['--port'], DASHBOARD_USAGE, 'dashboard', err);
   if (parsed === null) {
+    return 1;
+  }
+  const extra = parsed.positionals.filter((p) => p !== '--no-open');
+  if (extra.length > 0) {
+    err('murmur dashboard: unknown argument ' + (extra[0] as string) + '\n' + DASHBOARD_USAGE + '\n');
     return 1;
   }
   const port = Number(parsed.values.get('--port') ?? '7787');
@@ -469,7 +476,11 @@ async function cmdDashboard(args: string[], out: Sink, err: Sink): Promise<numbe
     client.close();
     throw e;
   }
-  out('murmur dashboard: http://127.0.0.1:' + String(dash.port) + '/#' + dash.token + '\n');
+  const url = 'http://127.0.0.1:' + String(dash.port) + '/#' + dash.token;
+  out('murmur dashboard: ' + url + '\n');
+  if (!parsed.positionals.includes('--no-open')) {
+    open(url);
+  }
   return new Promise<number>((resolve) => {
     let done = false;
     const finish = (code: number): void => {

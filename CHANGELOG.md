@@ -4,6 +4,14 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- `murmur dashboard` is rebuilt as an owner console with a calm, dense admin design: a "Waiting on you" view, live people grouped by presence (offline folded away), threads with subject, participants, relative time, kinds and a pending count, paged past 50; each message as a card with its kind, verdict and delivery state per recipient, long bodies folded; search with a jump to the context; a recipient picker and inline replies; a command palette (Cmd or Ctrl K) and keyboard navigation; light and dark themes. The owner can act like an agent from it: approve, reject or answer a message (the reply also marks it done), mark messages or threads done, reply from a composer docked under the thread, send with a delivery mode, references and the decision it replaces, manage groups and clean up stale peers. The page uses murmur's logo as its mark and favicon. The page is now three static files (`dashboard/` in the package) served under a strict Content-Security-Policy with no inline script or style. The command opens the browser; `--no-open` skips that.
+
+### Added
+
+- `threads` takes `before` (`{lastAt, threadId}`, keyset paging) and `pending` (adds `pending`, what waits on the caller in each thread, and `kinds`). `thread` takes `deliveries` (each message lists its recipients and their delivery states).
+
 ### Fixed
 
 - A session that came back while another live session held its handle got the next free one (`-2`) and kept it, so messages sent to its old name stranded on a dead identity. It now remembers the handle it lost (a nullable `displaced_from` column, added on open) and takes it back at its first event once every other holder has ended or is a process of this machine that a process-table read no longer shows; the read only counts when it also shows the asking process, so a failed `ps` never makes a live session look gone, and a session of another machine that has not ended never counts as gone. The stand-in is always a name nobody used before (`-2`, else `-3`, ...). The stand-in identity folds into it: messages sent as `-2`, deliveries to it and its group memberships all move to the old name. A name it chooses meanwhile (`murmur_name`, a title) ends that claim.

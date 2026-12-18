@@ -1,8 +1,9 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { MESSAGE_KINDS, MurmurError } from './protocol.js';
+import { MurmurError } from './protocol.js';
 import type { MessageFull, ThreadListEntry, ThreadResult } from './protocol.js';
 
 // The local web dashboard: a node:http server on 127.0.0.1 in front of one
@@ -17,6 +18,8 @@ export interface DashboardClient {
 
 export interface DashboardOptions {
   port: number;
+  // Default: the dashboard/ folder of the package.
+  assetsDir?: URL;
   // Default: a fresh random 32-byte hex token.
   token?: string;
   pollMs?: number;
@@ -33,7 +36,24 @@ export interface Dashboard {
 }
 
 const BODY_LIMIT = 64 * 1024;
+const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/prune']);
+const GROUP_WRITES = ['create', 'add', 'remove', 'delete'];
 const BACKFILL = 200;
+const THREAD_PAGE = 30;
+
+// The page is three static files next to dist/ (and src/), shipped in the package.
+// They hold no data, so they are served without the token.
+const ASSETS: ReadonlyMap<string, { type: string; file: string }> = new Map([
+  ['/', { type: 'text/html; charset=utf-8', file: 'index.html' }],
+  ['/app.css', { type: 'text/css; charset=utf-8', file: 'app.css' }],
+  ['/app.js', { type: 'text/javascript; charset=utf-8', file: 'app.js' }],
+  ['/logo.svg', { type: 'image/svg+xml', file: 'logo.svg' }],
+]);
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+function loadAssets(dir: URL): Map<string, Buffer> {
+  return new Map([...ASSETS].map(([path, a]) => [path, readFileSync(new URL(a.file, dir))]));
+}
 
 class HttpError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -106,6 +126,7 @@ function str(v: unknown, name: string): string {
 
 export async function startDashboard(client: DashboardClient, opts: DashboardOptions): Promise<Dashboard> {
   const token = opts.token ?? randomBytes(32).toString('hex');
+  const assets = loadAssets(opts.assetsDir ?? new URL('../dashboard/', import.meta.url));
   const pollMs = opts.pollMs ?? 1000;
   const pingMs = opts.pingMs ?? 15_000;
   let port = opts.port;
@@ -185,9 +206,21 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     if (method === 'GET') {
       switch (path) {
         case '/api/threads': {
-          const limit = int(q, 'limit');
-          return client.request({ type: 'threads', ...(limit === undefined ? {} : { limit }) });
+          const limit = int(q, 'limit') ?? THREAD_PAGE;
+          const beforeAt = int(q, 'beforeAt');
+          const beforeId = int(q, 'beforeId');
+          if ((beforeAt === undefined) !== (beforeId === undefined)) {
+            throw new MurmurError('bad_request', 'beforeAt and beforeId go together');
+          }
+          return client.request({
+            type: 'threads',
+            limit,
+            pending: true,
+            ...(beforeAt === undefined ? {} : { before: { lastAt: beforeAt, threadId: beforeId } }),
+          });
         }
+        case '/api/inbox':
+          return client.request({ type: 'inbox', unreadOnly: true });
         case '/api/thread': {
           const threadId = int(q, 'threadId');
           if (threadId === undefined) {
@@ -200,6 +233,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             threadId,
             sinceSeq: null,
             full: flag(q, 'full'),
+            deliveries: true,
             ...(around === undefined ? {} : { around }),
             ...(radius === undefined ? {} : { radius }),
           });
@@ -225,25 +259,48 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         }
         case '/api/status':
           return client.request({ type: 'status' });
+        case '/api/groups':
+          return client.request({ type: 'groups', action: 'list' });
         default:
           break;
       }
-    } else if (method === 'POST' && (path === '/api/send' || path === '/api/reply')) {
+    } else if (method === 'POST' && POSTS.has(path)) {
+      // Field types are the broker's to check; these routes only shape the request.
       const b = await readJson(req);
-      const optional = (name: string): Record<string, unknown> => (b[name] === undefined ? {} : { [name]: b[name] });
-      if (path === '/api/reply') {
-        return client.request({ type: 'reply', messageId: b.messageId, body: str(b.body, 'body'), ...optional('verdict') });
+      const optional = (...names: string[]): Record<string, unknown> =>
+        Object.fromEntries(names.filter((n) => b[n] !== undefined).map((n) => [n, b[n]]));
+      switch (path) {
+        case '/api/reply':
+          return client.request({ type: 'reply', messageId: b.messageId, body: str(b.body, 'body'), ...optional('verdict', 'kind', 'references') });
+        case '/api/ack':
+        {
+          // Nothing pulls the owner's mail, so it waits queued and ack would skip it:
+          // the owner has it on screen, which read records as its delivery first.
+          // A delivered reply is acknowledged on the spot, so ack does not list it.
+          const read = await client.request<{ messages: MessageFull[] }>({ type: 'read', ids: b.ids });
+          const acked = await client.request<{ acknowledged: number[] }>({ type: 'ack', ids: b.ids });
+          const done = new Set([...acked.acknowledged, ...read.messages.filter((m) => m.isReply).map((m) => m.id)]);
+          return { acknowledged: (b.ids as number[]).filter((id) => done.has(id)) };
+        }
+        case '/api/groups':
+          if (!GROUP_WRITES.includes(b.action as string)) {
+            throw new MurmurError('bad_request', 'action must be one of ' + GROUP_WRITES.join(', '));
+          }
+          return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members') });
+        case '/api/prune':
+          return client.request({ type: 'prune' });
+        default:
+          if (!Array.isArray(b.to) || b.to.length === 0 || !b.to.every((t) => typeof t === 'string')) {
+            throw new MurmurError('bad_request', 'to must be a non-empty array of strings');
+          }
+          return client.request({
+            type: 'send',
+            threadId: typeof b.threadId === 'number' ? b.threadId : null,
+            to: b.to,
+            body: str(b.body, 'body'),
+            ...optional('kind', 'mode', 'references', 'supersedes'),
+          });
       }
-      if (!Array.isArray(b.to) || b.to.length === 0 || !b.to.every((t) => typeof t === 'string')) {
-        throw new MurmurError('bad_request', 'to must be a non-empty array of strings');
-      }
-      return client.request({
-        type: 'send',
-        threadId: typeof b.threadId === 'number' ? b.threadId : null,
-        to: b.to,
-        body: str(b.body, 'body'),
-        ...optional('kind'),
-      });
     }
     throw new HttpError(404, 'not_found', 'no such route');
   };
@@ -256,15 +313,16 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     const url = new URL(req.url as string, 'http://localhost');
     const method = req.method as string;
-    if (method === 'GET' && url.pathname === '/') {
+    const asset = method === 'GET' ? ASSETS.get(url.pathname) : undefined;
+    if (asset !== undefined) {
       res.writeHead(200, {
-        'content-type': 'text/html; charset=utf-8',
+        'content-type': asset.type,
         'cache-control': 'no-store',
         'referrer-policy': 'no-referrer',
         'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
+        'content-security-policy': CSP,
       });
-      res.end(PAGE);
+      res.end(assets.get(url.pathname));
       return;
     }
     // EventSource cannot set headers, so the stream also takes ?t=.
@@ -321,198 +379,3 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     },
   };
 }
-
-// Page text is built with the DOM only (el() and textContent): agent text is untrusted.
-const PAGE_TEMPLATE = String.raw`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>murmur</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;height:100vh;display:flex;flex-direction:column;background:#14161a;color:#d8dce2;font:13px system-ui,sans-serif}
-#presence{display:flex;gap:6px;flex-wrap:wrap;padding:6px 10px;background:#1b1e24;border-bottom:1px solid #2a2e36}
-.peer{padding:2px 8px;border-radius:10px;background:#242831;font-size:12px}
-.peer.busy{border:1px solid #d9a441}.peer.idle,.peer.online{border:1px solid #4caf7d}.peer.offline,.peer.presumed-offline{border:1px solid #555;color:#888}
-#cols{flex:1;display:flex;min-height:0}
-#left{width:300px;border-right:1px solid #2a2e36;display:flex;flex-direction:column;min-height:0}
-#search{display:flex;gap:4px;padding:6px}
-#search input{flex:1}
-#lists{flex:1;overflow:auto}
-#center{flex:1;display:flex;flex-direction:column;min-width:0}
-#messages{flex:1;overflow:auto;padding:8px 12px}
-input,select,textarea,button{background:#20242c;color:#d8dce2;border:1px solid #333944;border-radius:4px;padding:4px 6px;font:inherit}
-button{cursor:pointer}button:hover{background:#2b303a}
-.row{padding:6px 10px;border-bottom:1px solid #22262d;cursor:pointer}
-.row:hover{background:#1d2128}.row.sel{background:#232a36}
-.row .meta{color:#8b93a1;font-size:11px}
-h4{margin:8px 10px 2px;color:#8b93a1;font-weight:600;font-size:11px;text-transform:uppercase}
-.msg{margin-bottom:10px;padding:6px 8px;background:#1b1e24;border-left:3px solid #333944;border-radius:3px}
-.msg.hit{border-left-color:#d9a441}
-.msg .head{display:flex;gap:8px;align-items:baseline;color:#8b93a1;font-size:11px}
-.msg .who{color:#7cb7ff;font-weight:600}
-.kind{padding:0 5px;border-radius:3px;background:#2d3340;color:#c9b6ff}
-.msg pre{margin:4px 0 0;white-space:pre-wrap;word-break:break-word;font:12px ui-monospace,Menlo,monospace}
-#compose{display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start;padding:8px;border-top:1px solid #2a2e36;background:#1b1e24}
-#compose textarea{flex:1 1 300px;min-height:54px;font-family:ui-monospace,Menlo,monospace}
-#replying{color:#d9a441;font-size:12px}
-</style></head><body>
-<div id="presence"></div>
-<div id="cols">
- <div id="left">
-  <form id="search"><input id="q" placeholder="search messages" autocomplete="off"><button>go</button></form>
-  <div id="lists"><div id="results"></div><h4>threads</h4><div id="threads"></div></div>
- </div>
- <div id="center">
-  <div id="messages"></div>
-  <form id="compose">
-   <input id="to" placeholder="to (handles, comma separated)" size="24">
-   <select id="kind"><option value="">kind</option></select>
-   <select id="verdict"><option value="">verdict</option><option>agree</option><option>disagree</option><option>info</option><option>choice</option></select>
-   <label><input type="checkbox" id="inthread" checked> in this thread</label>
-   <span id="replying"></span><button type="button" id="cancel" hidden>cancel reply</button>
-   <textarea id="body" placeholder="message as the owner"></textarea>
-   <button>send</button>
-  </form>
- </div>
-</div>
-<script>
-"use strict";
-var KINDS = __KINDS__;
-var T = location.hash.slice(1);
-var $ = function (id) { return document.getElementById(id); };
-var cur = { threadId: null, ids: {} };
-var replyTo = null;
-var threads = [];
-
-function el(tag, cls, text) {
-  var e = document.createElement(tag);
-  if (cls) { e.className = cls; }
-  if (text !== undefined && text !== null) { e.appendChild(document.createTextNode(String(text))); }
-  return e;
-}
-function clear(e) { while (e.firstChild) { e.removeChild(e.firstChild); } }
-function api(path, body) {
-  var opts = { headers: { Authorization: 'Bearer ' + T } };
-  if (body) { opts.method = 'POST'; opts.body = JSON.stringify(body); }
-  return fetch(path, opts).then(function (r) {
-    return r.json().then(function (j) {
-      if (!r.ok) { throw new Error(j.error ? j.error.code + ': ' + j.error.message : 'http ' + r.status); }
-      return j;
-    });
-  });
-}
-function fail(e) { var n = el('div', 'meta', 'error: ' + e.message); $('results').prepend(n); setTimeout(function () { n.remove(); }, 6000); }
-function when(ms) { return new Date(ms).toLocaleTimeString(); }
-
-KINDS.forEach(function (k) { var o = el('option', null, k); o.value = k; $('kind').appendChild(o); });
-
-function renderPresence(s) {
-  var box = $('presence'); clear(box);
-  s.peers.forEach(function (p) {
-    box.appendChild(el('span', 'peer ' + p.presence, p.handle + ' ' + p.presence + (p.unread ? ' (' + p.unread + ' unread)' : '')));
-  });
-}
-function loadPresence() { api('/api/status').then(renderPresence).catch(fail); }
-
-function renderThreads() {
-  var box = $('threads'); clear(box);
-  threads.forEach(function (t) {
-    var r = el('div', 'row' + (t.threadId === cur.threadId ? ' sel' : ''));
-    r.appendChild(el('div', null, 't' + t.threadId + ' ' + t.first));
-    r.appendChild(el('div', 'meta', t.participants.join(', ') + ' | ' + t.messages + ' msgs | ' + when(t.lastAt)));
-    r.onclick = function () { openThread(t.threadId); };
-    box.appendChild(r);
-  });
-}
-function loadThreads() {
-  api('/api/threads?limit=50').then(function (l) { threads = l; renderThreads(); if (cur.threadId === null && l.length) { openThread(l[0].threadId); } }).catch(fail);
-}
-
-function addMessage(m, hit) {
-  if (cur.ids[m.id]) { return; }
-  cur.ids[m.id] = true;
-  var d = el('div', 'msg' + (hit ? ' hit' : ''));
-  var h = el('div', 'head');
-  h.appendChild(el('span', 'who', m.sender));
-  if (m.kind) { h.appendChild(el('span', 'kind', m.kind)); }
-  if (m.verdict) { h.appendChild(el('span', null, m.verdict)); }
-  h.appendChild(el('span', null, 'm' + m.id + ' seq ' + m.seq + ' ' + when(m.createdAt)));
-  var rb = el('button', null, 'reply');
-  rb.type = 'button';
-  rb.onclick = function () { replyTo = m.id; $('replying').textContent = 'replying to m' + m.id; $('cancel').hidden = false; $('body').focus(); };
-  h.appendChild(rb);
-  d.appendChild(h);
-  d.appendChild(el('pre', null, m.body !== undefined ? m.body : m.firstLine));
-  $('messages').appendChild(d);
-  return d;
-}
-function openThread(id, around) {
-  var url = '/api/thread?threadId=' + id + '&full=1' + (around !== undefined ? '&around=' + around + '&radius=10' : '');
-  api(url).then(function (r) {
-    cur = { threadId: id, ids: {} };
-    clear($('messages'));
-    if (r.omitted) { $('messages').appendChild(el('div', 'meta', r.omitted + ' older messages omitted')); }
-    var target = null;
-    r.messages.forEach(function (m) { var d = addMessage(m, m.seq === around); if (m.seq === around) { target = d; } });
-    if (target) { target.scrollIntoView({ block: 'center' }); } else { $('messages').scrollTop = $('messages').scrollHeight; }
-    renderThreads();
-  }).catch(fail);
-}
-
-function onLive(m) {
-  var i = threads.findIndex(function (t) { return t.threadId === m.threadId; });
-  if (i < 0) { loadThreads(); } else {
-    var t = threads.splice(i, 1)[0];
-    if (m.seq > t.latestSeq) { t.messages += 1; t.latestSeq = m.seq; t.lastAt = m.createdAt; }
-    if (t.participants.indexOf(m.sender) < 0) { t.participants.push(m.sender); }
-    threads.unshift(t); renderThreads();
-  }
-  if (m.threadId === cur.threadId) {
-    var box = $('messages');
-    var stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
-    addMessage(m, false);
-    if (stick) { box.scrollTop = box.scrollHeight; }
-  }
-}
-
-$('search').onsubmit = function (ev) {
-  ev.preventDefault();
-  var q = $('q').value.trim(), box = $('results'); clear(box);
-  if (!q) { return; }
-  api('/api/search?q=' + encodeURIComponent(q) + '&limit=20').then(function (r) {
-    box.appendChild(el('h4', null, r.hits.length + ' hits'));
-    r.hits.forEach(function (h) {
-      var row = el('div', 'row');
-      row.appendChild(el('div', null, h.snippet));
-      row.appendChild(el('div', 'meta', 't' + h.threadId + ' seq ' + h.seq + ' ' + h.sender + (h.kind ? ' [' + h.kind + ']' : '') + ' ' + when(h.createdAt)));
-      row.onclick = function () { openThread(h.threadId, h.seq); };
-      box.appendChild(row);
-    });
-  }).catch(fail);
-};
-$('cancel').onclick = function () { replyTo = null; $('replying').textContent = ''; $('cancel').hidden = true; };
-$('compose').onsubmit = function (ev) {
-  ev.preventDefault();
-  var body = $('body').value;
-  if (!body.trim()) { return; }
-  var p;
-  if (replyTo !== null) {
-    var r = { messageId: replyTo, body: body };
-    if ($('verdict').value) { r.verdict = $('verdict').value; }
-    p = api('/api/reply', r);
-  } else {
-    var to = $('to').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-    var s = { to: to, body: body };
-    if ($('kind').value) { s.kind = $('kind').value; }
-    if ($('inthread').checked && cur.threadId !== null) { s.threadId = cur.threadId; }
-    p = api('/api/send', s);
-  }
-  p.then(function () { $('body').value = ''; $('cancel').onclick(); }).catch(fail);
-};
-
-loadPresence(); setInterval(loadPresence, 10000);
-loadThreads();
-var es = new EventSource('/api/stream?t=' + encodeURIComponent(T));
-es.addEventListener('message', function (e) { onLive(JSON.parse(e.data)); });
-</script></body></html>
-`;
-
-const PAGE = PAGE_TEMPLATE.replace('__KINDS__', JSON.stringify(MESSAGE_KINDS));
