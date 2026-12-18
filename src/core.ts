@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { thisMachine } from './machine.js';
 import { isAlive, liveTable } from './proc.js';
 import type { ProcTable } from './proc.js';
-import { Store } from './store.js';
+import { Store, groupOfMembers } from './store.js';
 import type { DeliveryRow, MessageRow, PeerRow, SessionRow, ThreadMeta } from './store.js';
 import {
   DUP_WINDOW_MS,
@@ -107,6 +107,8 @@ const OFFLINE_AFTER_MS = 5 * 60 * 1000;
 // A session of another machine counts as alive this long after its last event
 // (its hooks only fire on a prompt or a stop, so an idle session is quiet).
 const REMOTE_LEASE_MS = 12 * 60 * 60 * 1000;
+// Clients that reach the broker only through an adapter's long-lived connection.
+const ADAPTER_CLIENTS: readonly string[] = ['hummin', 'opencode'];
 // After a broker start the connections that kept sessions of other machines
 // alive are gone until their MCP servers reconnect, which they do within 5
 // seconds (20 attempts, 250 ms apart); a minute covers that twelve times over
@@ -519,7 +521,11 @@ export class MurmurCore {
       }
     }
     const mode: DeliveryMode = arg.mode ?? (arg.kind !== undefined && CARD_KINDS.includes(arg.kind) ? 'notify' : 'push');
-    const { recipients, groups } = this.resolveRecipients(arg.to, sender);
+    const resolved = this.resolveRecipients(arg.to, sender);
+    const { recipients } = resolved;
+    // Naming exactly one group's members, with no thread named, is a send to that group.
+    const named = arg.threadId === null && arg.newThread !== true && resolved.groups.length === 0 ? groupOfMembers(this.store.listGroups(), recipients, sender) : null;
+    const groups = named === null ? resolved.groups : [named];
     // A send to one group, with no thread named, continues that group's conversation.
     const group = arg.threadId === null && arg.newThread !== true && groups.length === 1 ? (groups[0] as string) : null;
     const existing = arg.threadId ?? (group === null ? null : this.openGroupThread(group));
@@ -1447,7 +1453,9 @@ export class MurmurCore {
   // A session of this machine is alive while its process is, as the process
   // table shows it. This broker cannot see the process of another machine's
   // session, so that one is alive while a connection of its host is open or for
-  // a lease after its last event. Callers pass sessions that have not ended.
+  // a lease after its last event; an adapter client holds its connection for its
+  // whole life, so without one it is gone and gets no lease. Callers pass
+  // sessions that have not ended.
   private alive(table: ProcTable, row: SessionRow): boolean {
     if (this.hostConnected(row)) {
       return true;
@@ -1457,7 +1465,8 @@ export class MurmurCore {
     }
     // Right after this broker starts no connection has come back yet, so every
     // session of another machine counts as alive until they have had time to.
-    return this.nowMs() - row.updatedAt <= REMOTE_LEASE_MS || this.nowMs() - this.startedAt <= STARTUP_GRACE_MS;
+    const lease = ADAPTER_CLIENTS.includes(row.client) ? 0 : REMOTE_LEASE_MS;
+    return this.nowMs() - row.updatedAt <= lease || this.nowMs() - this.startedAt <= STARTUP_GRACE_MS;
   }
 
   private safeProcTable(pids: number[]): ProcTable {

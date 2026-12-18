@@ -639,6 +639,47 @@ describe('Store', () => {
       expect(scans, name).toEqual([]);
     }
   });
+  it('marks older messages a group\'s members got as sent to that group, once, and points the group at the earliest', () => {
+    store.createGroup('team', 10);
+    for (const h of ['a', 'b', 'c']) {
+      store.addMember('team', h, 10);
+    }
+    store.createGroup('pair', 10);
+    store.addMember('pair', 'a', 10);
+    store.addMember('pair', 'b', 10);
+    const sent = (thread: number, sender: string, to: string[], createdAt: number, isReply = false): number => {
+      const { id } = appendMessage(thread, { sender, createdAt, isReply });
+      store.addDeliveries(id, to, createdAt);
+      return id;
+    };
+    const before = sent(store.createThread('renn', 5), 'renn', ['a', 'b', 'c'], 5);
+    const t1 = store.createThread('renn', 20);
+    const owner = sent(t1, 'renn', ['a', 'b', 'c'], 20);
+    const reply = sent(t1, 'a', ['renn'], 21, true);
+    const member = sent(store.createThread('a', 30), 'a', ['b', 'c'], 30);
+    const withSelf = sent(store.createThread('b', 31), 'b', ['a', 'b', 'c'], 31);
+    const dm = sent(store.createThread('a', 40), 'a', ['b'], 40);
+    const toPair = sent(store.createThread('renn', 41), 'renn', ['a', 'b'], 41);
+    store.close();
+    const reset = (): void => {
+      const raw = new Database(dbPath);
+      raw.exec('UPDATE messages SET groups_json = NULL; UPDATE groups SET thread_id = NULL; PRAGMA user_version = 0;');
+      raw.close();
+    };
+    reset();
+    store = Store.open(dbPath);
+    const groupsOf = (id: number): string[] => JSON.parse(store.messageById(id)?.groupsJson ?? '[]') as string[];
+    expect([before, owner, reply, member, withSelf, dm, toPair].map(groupsOf)).toEqual([[], ['team'], [], ['team'], ['team'], [], ['pair']]);
+    expect(store.listGroups().map((g) => [g.name, g.threadId])).toEqual([['pair', store.messageById(toPair)?.threadId], ['team', t1]]);
+    // It runs once: a database already at version 1 is left alone.
+    store.close();
+    const raw = new Database(dbPath);
+    raw.exec('UPDATE messages SET groups_json = NULL');
+    raw.close();
+    store = Store.open(dbPath);
+    expect(groupsOf(owner)).toEqual([]);
+  });
+
   it('adds the kind, supersedes and full-text index to an old database and backfills its rows', () => {
     store.close();
     rmSync(dbPath);

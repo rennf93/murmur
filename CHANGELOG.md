@@ -4,6 +4,12 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- Groups showed no conversation after the upgrade: messages from before 0.5.0 never recorded their group. On first open the database now marks each older message a group's members got, sent after the group existed, as sent to that group, and points the group at the earliest such thread.
+- Agents that list a group's members by name instead of `@group` kept opening new threads. A send with no thread that names exactly one group's members (two or more) now counts as a send to that group.
+- A hummin or opencode session on another machine whose process died before its connection could be closed cleanly kept its name for the 12 hour lease. These clients always hold a connection, so without one (after the minute of grace when the broker starts) such a session is gone.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added
