@@ -4,6 +4,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 ### Added
 
 - Message kinds: `decision`, `pivot`, `action`, `question`, `answer`, `status`, `blocker`, `fyi`, on `send` and `reply` (`murmur_send`, `murmur_reply`). A `decision` or `pivot` can name the message it replaces with `supersedes`. Kind and supersedes are nullable columns added to an existing database on open, shown on every message summary, and in the delivery tag (`from ledger-3 DECISION`).
@@ -246,7 +248,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.2.11...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/rennf93/murmur/releases/tag/v0.3.0
 [0.2.11]: https://github.com/rennf93/murmur/releases/tag/v0.2.11
 [0.2.10]: https://github.com/rennf93/murmur/releases/tag/v0.2.10
 [0.2.9]: https://github.com/rennf93/murmur/releases/tag/v0.2.9
