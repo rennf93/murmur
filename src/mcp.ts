@@ -376,9 +376,10 @@ async function reconnect(
   identity: Identity,
   target: PushTarget,
   stopping: () => boolean,
+  delayMs: number,
 ): Promise<MurmurClient | null> {
   for (let attempt = 0; attempt < RECONNECT_ATTEMPTS; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
     if (stopping()) {
       return null;
     }
@@ -394,7 +395,7 @@ async function reconnect(
   return null;
 }
 
-export async function runMcpServer(stdin: Readable = process.stdin): Promise<void> {
+export async function runMcpServer(stdin: Readable = process.stdin, reconnectDelayMs = RECONNECT_DELAY_MS): Promise<void> {
   const paths = getPaths();
   const identity = identityFor(currentHost(undefined, false), process.env, process.cwd());
   const target = pushTarget(process.env, paths.home);
@@ -446,7 +447,7 @@ export async function runMcpServer(stdin: Readable = process.stdin): Promise<voi
         client.onClosed = resolve;
       }),
     ]);
-    next = stopping ? null : await reconnect(paths, identity, target, () => stopping);
+    next = stopping ? null : await reconnect(paths, identity, target, () => stopping, reconnectDelayMs);
   }
   client.close();
 }

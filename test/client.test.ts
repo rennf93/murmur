@@ -543,11 +543,11 @@ describe('connectBroker', () => {
     process.env.MURMUR_AUTOSTART = '1';
     const at = downPath();
     const started = Date.now();
-    await expect(connectBroker({ socketPath: at.socketPath, token: 'tok' })).rejects.toMatchObject({
+    await expect(connectBroker({ socketPath: at.socketPath, token: 'tok' }, 1)).rejects.toMatchObject({
       code: 'broker_down',
       message: expect.stringContaining(at.socketPath),
     });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(2900);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(25);
     expect(spawnState.calls).toHaveLength(1);
     rmSync(at.dir, { recursive: true, force: true });
   });

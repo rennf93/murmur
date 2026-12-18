@@ -46,7 +46,7 @@ export async function runHook(
   event: HookEvent,
   stdinText: string,
   env: NodeJS.ProcessEnv,
-  opts?: { client?: HookClient; host?: HostInfo | null; machine?: MachineRef; uptime?: number },
+  opts?: { client?: HookClient; host?: HostInfo | null; machine?: MachineRef; uptime?: number; deadlineMs?: number },
 ): Promise<HookOutcome> {
   try {
     const client = opts?.client ?? 'claude';
@@ -61,7 +61,7 @@ export async function runHook(
     const conn = await connectBroker({ socketPath: paths.socketPath, token });
     const watchdog = setTimeout(() => {
       conn.close();
-    }, HOOK_DEADLINE_MS);
+    }, opts?.deadlineMs ?? HOOK_DEADLINE_MS);
     try {
       const { handle } = await conn.request<SessionResult>(sessionMessage(event, client, input, host, env, opts?.machine ?? thisMachineRef(), opts?.uptime ?? readUptime()));
       if (event === 'session-end') {

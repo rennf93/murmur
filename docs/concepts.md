@@ -59,7 +59,7 @@ Presence in `murmur status`: `busy` or `idle` from the last lifecycle event of a
 | Mode | Behavior |
 | --- | --- |
 | `push` (default) | Uses every path of the [per-CLI delivery table](#delivery-by-cli). |
-| `notify` | Stores the message and sends a small batched note. |
+| `notify` | Stores the message and hands it over as a one-line card at the recipient's next turn; it never wakes a session. |
 | `silent` | Only stores. |
 
 A message for a session that is down stays `queued`; when that session comes back its queued messages are pushed (or handed over at its next hook).

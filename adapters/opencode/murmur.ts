@@ -1,5 +1,6 @@
 // murmur adapter for opencode: joins each opencode session to the murmur bus.
 // One long-lived socket per session, push events become promptAsync calls,
+// notify-mode cards ride along on the next user message (chat.message hook),
 // and the murmur_* tools talk over the calling session's connection.
 import { tool, type Plugin } from '@opencode-ai/plugin';
 import { execFileSync } from 'node:child_process';
@@ -11,6 +12,9 @@ import { join } from 'node:path';
 
 const HOME = process.env.MURMUR_HOME || join(homedir(), '.murmur');
 const RETRY_MS = 5000;
+const CARDS_TIMEOUT_MS = 3000; // a slow broker must not hold a turn back
+// Mirrors CARDS_PER_PULL in murmur's src/protocol.ts (adapters cannot import src).
+const CARDS_PER_PULL = 20;
 
 let hostStart = '';
 try {
@@ -303,11 +307,32 @@ const plugin: Plugin = async ({ client, directory }) => {
         // never throw out of a hook
       }
     },
-    'chat.message': async ({ sessionID }) => {
+    // Notify-mode messages wait as one-line cards. chat.message runs before the user message is
+    // saved and sent (@opencode-ai/plugin dist/index.d.ts, Hooks['chat.message'], output.parts), so a
+    // synthetic text part joins the turn that is starting; promptAsync would start a turn of its own.
+    'chat.message': async ({ sessionID }, output) => {
       try {
         setBusy(sessionID);
+        const c = ensure(sessionID);
+        await c.ready;
+        if (!c.handle) return;
+        const r = await rpc(c, { type: 'fetch-push', handle: c.handle, limit: 0, cards: CARDS_PER_PULL }, CARDS_TIMEOUT_MS);
+        const cards = Array.isArray(r?.cards) ? r.cards.filter((x: unknown) => typeof x === 'string') : [];
+        if (cards.length === 0) return;
+        // Parts sort by id; 0xfff is the highest same-millisecond counter, so this part comes last.
+        // opencode keeps the low 48 bits of now * 4096 as 12 hex digits (its Identifier.create).
+        const stamp = ((BigInt(Date.now()) * 0x1000n + 0xfffn) & 0xffffffffffffn).toString(16).padStart(12, '0');
+        const rand = Array.from({ length: 14 }, () => 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'[Math.floor(Math.random() * 62)]).join('');
+        output.parts.push({
+          id: 'prt_' + stamp + rand,
+          sessionID,
+          messageID: output.message.id,
+          type: 'text',
+          text: '[murmur cards]\n' + cards.join('\n'),
+          synthetic: true,
+        } as any);
       } catch {
-        // never throw out of a hook
+        // never throw out of a hook; cards stay queued on the broker for the next turn
       }
     },
     tool: {

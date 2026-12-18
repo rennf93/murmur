@@ -33,7 +33,7 @@ Every client message carries `v` (protocol version) and `id` (a per-connection m
 | `prune` | none | `{removed}` (handles of the deleted peers) |
 | `hook` | `event`, `handle?`, `sessionHint?` | hook payload |
 | `native-register` | `handle`, `socketPath`, `token` | none |
-| `fetch-push` | `handle`, `limit`, `cards?` (how many notify-mode messages to hand over as cards; the hooks ask for 20 at SessionStart and prompt, none at stop) | `{messages, texts?, cards?}` (each card is one line, `[murmur m<id> t<thread> <KIND> from <sender>] <first line>  (full: murmur_thread <thread> messageId <id>)`, and is marked delivered) |
+| `fetch-push` | `handle`, `limit`, `cards?` (how many notify-mode messages to hand over as cards; the hooks and the Hummin and opencode adapters ask for 20 at SessionStart and prompt or turn start, none at stop; `limit` 0 hands over cards only) | `{messages, texts?, cards?}` (each card is one line, `[murmur m<id> t<thread> <KIND> from <sender>] <first line>  (full: murmur_thread <thread> messageId <id>)`, and is marked delivered) |
 
 `session` finds or creates the session, keeps its handle across resume and clear, and binds the connection to that handle. With `listen: true`, push events for the handle arrive on this connection (adapters only). `register` takes `listen` too, for `mcp` and `adapter` connections (ignored for the others): the MCP server sets it in a remote hub home and hands pushes to its session itself, and queued push messages are pushed as soon as it registers. An open `mcp` or `adapter` connection that registered with a `host` keeps the session on that host alive, so a session on another machine, which has no process on the hub, counts as alive while it is connected. `title` is the name the user gave the session in its CLI (Claude's `/rename`): the session's display becomes the title, and its handle becomes the title's slug (lowercase, runs of other characters as one hyphen, at most 48 characters) while the handle is automatic and the slug is free; connections bound to the old handle follow a rename. `delivered` is how an adapter confirms its session accepted pushed messages.
 
@@ -50,7 +50,7 @@ Pushed on a listening connection, no `id`:
 {"v":2,"type":"event","event":"notification","payload":[{"kind":"reply_arrived","threadId":7,"fromHandle":"x"}]}
 ```
 
-`text` is the exact text a session should see (tag line, body, reply footer); the tag `[murmur m<id> ` is what delivery proof searches for. Notification kinds: `reply_arrived`, `queued_delivered`, `peer_offline`.
+`text` is the exact text a session should see (tag line, body, reply footer); the tag `[murmur m<id> ` is what delivery proof searches for. Notification kinds: `queued_delivered`, `peer_offline` (`reply_arrived` is still accepted but the broker no longer sends it: `notify` messages are cards).
 
 ## Types
 

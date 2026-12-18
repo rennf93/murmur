@@ -13,7 +13,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ### Changed
 
-- `notify` messages no longer wake anyone. Instead of a batched note through the native socket (which started a turn in an idle Claude session), each one is handed over as a one-line card at the recipient's next SessionStart or prompt hook (`fetch-push` `cards`), never at stop, whose block forces a turn. A listening adapter (opencode, Hummin) still gets the batched note. A send with kind `fyi` or `status` and no `mode` is `notify`.
+- `notify` messages no longer wake anyone. Instead of a batched note through the native socket (which started a turn in an idle Claude session), each one is handed over as a one-line card at the recipient's next SessionStart or prompt hook (`fetch-push` `cards`), never at stop, whose block forces a turn. A listening adapter gets no note either: Hummin (`before_agent_start`) and opencode (`chat.message`) pull the cards with `fetch-push` (`limit: 0`, `cards: 20`) when a turn starts and add them to that turn, so no adapter session starts a turn for a `notify` message. A send with kind `fyi` or `status` and no `mode` is `notify`.
 - The reply footer is shorter: `(answer only with murmur_reply messageId 42; plain text never reaches the sender)`. The thread hint moved to the MCP instructions, which also ask for a headline first line and a kind.
 - `murmur_thread` without `sinceSeq`, `messageId` or `around` returns the newest 50 messages and `omitted`, the count of older ones, instead of the whole thread; the window is read in SQL.
 

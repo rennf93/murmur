@@ -206,7 +206,7 @@ describe('runMcpServer fault tolerance', () => {
     const exitSpy = vi.spyOn(process, 'exit');
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
-      const up = runMcpServer(new PassThrough());
+      const up = runMcpServer(new PassThrough(), 5);
       // The server registered and parked on the broker connection.
       const deadline = Date.now() + 5000;
       while (fakeStdio.started === 0 && Date.now() < deadline) {
@@ -225,7 +225,7 @@ describe('runMcpServer fault tolerance', () => {
         },
       );
       await Promise.race([raced, new Promise((resolve) => {
-        setTimeout(resolve, 300);
+        setTimeout(resolve, 50);
       })]);
       expect(outcome).toBe('pending');
       // With no broker to reconnect to (autostart is off here), dropping the
@@ -251,12 +251,12 @@ describe('runMcpServer fault tolerance', () => {
     const stdin = new PassThrough();
     const before = fakeStdio.started;
     try {
-      const up = runMcpServer(stdin);
+      const up = runMcpServer(stdin, 10);
       await until(() => fakeStdio.started > before, 'server started');
       // No broker comes back, so the server is in its reconnect attempts.
       await stack.broker.stop();
       await new Promise((resolve) => {
-        setTimeout(resolve, 600);
+        setTimeout(resolve, 60);
       });
       const attemptsAtClose = connectSpy.mock.calls.length;
       expect(attemptsAtClose).toBeGreaterThan(0);
@@ -281,7 +281,7 @@ describe('runMcpServer fault tolerance', () => {
     const stdin = new PassThrough();
     const before = fakeStdio.started;
     try {
-      const up = runMcpServer(stdin);
+      const up = runMcpServer(stdin, 10);
       await until(() => fakeStdio.started > before, 'server started');
       await stack.broker.stop();
       stack.broker = await Broker.start({

@@ -799,22 +799,8 @@ export class Broker {
     // Pushes run before the reply so the sender sees the states they left.
     await this.executePushes(pushes);
     result.deliveries = this.core.deliveriesOf(result.messageId);
-    // The stored mode, since kind fyi or status defaults to notify. Only a recipient
-    // with a listening adapter gets a notice: the native-socket one wakes an idle
-    // session, and the message rides along as a card on its next prompt anyway.
-    if (this.store.messageById(result.messageId)?.mode === 'notify') {
-      for (const delivery of result.deliveries) {
-        if (delivery.recipient === sender || !this.isListening(delivery.recipient)) {
-          continue;
-        }
-        this.enqueueNotification(delivery.recipient, {
-          kind: 'reply_arrived',
-          threadId: result.threadId,
-          fromHandle: sender,
-          detail: 'new message from ' + sender + ' in thread ' + String(result.threadId),
-        });
-      }
-    }
+    // Notify mode (kind fyi or status defaults to it) sends no notice to anyone: a notice
+    // would start a model turn, so the message waits as a card for the next prompt.
     this.checkWaiters(result.threadId);
     return result;
   }
@@ -841,18 +827,8 @@ export class Broker {
       arg.references = references;
     }
     const { result, pushes } = this.core.reply(sender, arg);
-    // The reply itself travels to every participant; notify mode leaves
-    // them a small note instead.
+    // Notify-mode replies wait as cards for the next prompt, with no notice.
     await this.executePushes(pushes);
-    const notify = this.store.messageById(result.messageId)?.mode === 'notify';
-    for (const target of notify ? pushes.filter((t) => this.isListening(t.recipient)) : []) {
-      this.enqueueNotification(target.recipient, {
-        kind: 'reply_arrived',
-        threadId: result.threadId,
-        fromHandle: sender,
-        detail: 'reply from ' + sender + ' in thread ' + String(result.threadId),
-      });
-    }
     this.checkWaiters(result.threadId);
     return result;
   }
@@ -1159,11 +1135,6 @@ export class Broker {
   }
 
   // Notifications.
-
-  private isListening(handle: string): boolean {
-    const peer = this.presence.get(handle);
-    return peer !== undefined && peer.listening && !peer.socket.destroyed;
-  }
 
   private enqueueNotification(recipient: string, payload: NotificationPayload): void {
     if (this.stopped) {

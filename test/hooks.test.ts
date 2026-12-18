@@ -439,15 +439,16 @@ describe('failure tolerance', () => {
   });
 
   it('gives up on the watchdog when the broker authenticates but stops replying', async () => {
-    // The hook must unblock itself after HOOK_DEADLINE_MS (10s) with exit 0
-    // and empty stdout instead of hanging forever.
+    // The hook must unblock itself after its deadline (HOOK_DEADLINE_MS, 10s
+    // in production; shortened here) with exit 0 and empty stdout instead of
+    // hanging forever.
     const dir = freshHome();
     ensureHome(getPaths(dir));
     const close = await fakeBroker(dir, () => {});
     try {
       const started = Date.now();
-      const outcome = await runHook('prompt', '{}', { MURMUR_HOME: dir }, CLIENT_OPT('claude'));
-      expect(Date.now() - started).toBeGreaterThanOrEqual(9900);
+      const outcome = await runHook('prompt', '{}', { MURMUR_HOME: dir }, { ...CLIENT_OPT('claude'), deadlineMs: 100 });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(90);
       expect(outcome).toEqual({ exitCode: 0, stdout: '' });
     } finally {
       await close();

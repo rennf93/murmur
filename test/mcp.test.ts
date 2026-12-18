@@ -343,7 +343,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(stack.store.getPeer('before-name')).toBeNull();
   });
 
-  it('sends with options, and wait with timeoutMs 0 returns at once while one second times out', async () => {
+  it('sends with options, and wait with timeoutMs 0 returns at once while a short wait times out', async () => {
     const stack = await buildStack();
     const { sdk } = await pair(stack);
     await connectRaw(stack, 'peerone');
@@ -366,8 +366,8 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect('note' in instant).toBe(false);
     expect(instant.matrix[0]).toMatchObject({ recipient: 'peerone', verdict: null });
     const started = Date.now();
-    const waited = await call<WaitResult>(sdk, 'murmur_wait', { threadId: sent.threadId, until: 'all_replied', timeoutMs: 1000 });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+    const waited = await call<WaitResult>(sdk, 'murmur_wait', { threadId: sent.threadId, until: 'all_replied', timeoutMs: 50 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(40);
     expect(waited).toMatchObject({ conditionMet: false, timedOut: true });
     expect(waited.note).toContain('Do not start work that could overlap theirs: ask the user, or murmur_wait again.');
   });
