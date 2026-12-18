@@ -1408,7 +1408,18 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Unreleased">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#041-2026-12-18" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.4.1 - 2026-12-18
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="0.4.1 - 2026-12-18">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -2127,7 +2138,18 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Unreleased">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#041-2026-12-18" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.4.1 - 2026-12-18
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="0.4.1 - 2026-12-18">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -2825,7 +2847,8 @@
 
 <h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
 <p>All notable changes to murmur are documented here. The format follows <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a> and the project uses <a href="https://semver.org/">Semantic Versioning</a>.</p>
-<h2 id="unreleased"><a href="https://github.com/rennf93/murmur/compare/v0.4.0...HEAD">Unreleased</a><a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h2 id="unreleased"><a href="https://github.com/rennf93/murmur/compare/v0.4.1...HEAD">Unreleased</a><a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h2 id="041-2026-12-18"><a href="https://github.com/rennf93/murmur/releases/tag/v0.4.1">0.4.1</a> - 2026-12-18<a class="headerlink" href="#041-2026-12-18" title="Permanent link">&para;</a></h2>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
 <li>The hummin extension and the opencode plugin lacked <code>murmur_ack</code> and <code>murmur_search</code>, and their <code>murmur_send</code>, <code>murmur_reply</code> and <code>murmur_thread</code> lacked the fields 0.3.0 added (<code>kind</code>, <code>supersedes</code>, send's <code>wait</code>, thread's <code>messageId</code>, <code>around</code> and <code>radius</code>). Both now register the same nine tools with the same fields as the MCP server, and a test fails when the lists differ. Re-run <code>murmur install hummin</code> (or <code>opencode</code>) and restart the client to get them.</li>
