@@ -101,6 +101,17 @@ describe('two machines, one broker', () => {
     expect(core.claimable('claude-guard', null)).toBe(false);
   });
 
+  it.each(['hummin', 'opencode'] as const)('gives a %s session of another machine no lease: it lives while its adapter connection is open', (client) => {
+    core.sessionEvent({ event: 'session-start', client, cliSessionId: 'adapter', host: remote(), cwd: '/home/renzof' });
+    const handle = client + '-renzof';
+    // The startup grace still covers the minute before adapters reconnect.
+    expect(core.claimable(handle, null)).toBe(false);
+    now += 61_000;
+    expect(core.claimable(handle, null)).toBe(true);
+    core.hostConnected = (h) => h.hostPid === 51234 && h.hostStart === 'T51234';
+    expect(core.claimable(handle, null)).toBe(false);
+  });
+
   it('keeps a session of another machine alive past the lease while a connection of its host is open', () => {
     open('mac', remote(), '/Users/renzof/work/guard');
     core.hostConnected = (h) => h.hostPid === 51234 && h.hostStart === 'T51234';

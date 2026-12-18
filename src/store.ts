@@ -412,6 +412,54 @@ function placeholders(n: number): string {
   return Array.from({ length: n }, () => '?').join(', ');
 }
 
+// The one group whose members are exactly these recipients (two or more), the
+// sender counted when it is a member: naming a group's members is talking to it.
+export function groupOfMembers(groups: Array<{ name: string; members: string[] }>, recipients: string[], sender: string): string | null {
+  if (recipients.length < 2) {
+    return null;
+  }
+  const hits = groups.filter((g) => {
+    const all = new Set(recipients);
+    if (g.members.includes(sender)) {
+      all.add(sender);
+    }
+    return all.size === g.members.length && g.members.every((m) => all.has(m));
+  });
+  return hits.length === 1 ? (hits[0] as { name: string }).name : null;
+}
+
+// Messages from before sends recorded their group: one a group's members got,
+// sent after the group existed, counts as sent to it, and the group's
+// conversation is the earliest such thread.
+function backfillGroups(db: Database.Database): void {
+  const groups = (db.prepare('SELECT name, created_at, thread_id FROM groups').all() as GroupRecord[]).map((g) => ({
+    ...g,
+    members: (db.prepare('SELECT handle FROM group_members WHERE group_name = ?').all(g.name) as HandleRecord[]).map((m) => m.handle),
+  }));
+  const rows = db.prepare('SELECT id, thread_id, sender, created_at FROM messages WHERE is_reply = 0 AND groups_json IS NULL ORDER BY id').all() as Array<{
+    id: number; thread_id: number; sender: string; created_at: number;
+  }>;
+  const recipientsOf = db.prepare('SELECT recipient FROM deliveries WHERE message_id = ?');
+  const tag = db.prepare('UPDATE messages SET groups_json = ? WHERE id = ?');
+  const first = new Map<string, number>();
+  for (const row of rows) {
+    const recipients = (recipientsOf.all(row.id) as Array<{ recipient: string }>).map((r) => r.recipient);
+    const name = groupOfMembers(groups.filter((g) => g.created_at <= row.created_at), recipients, row.sender);
+    if (name !== null) {
+      tag.run(JSON.stringify([name]), row.id);
+      if (!first.has(name)) {
+        first.set(name, row.thread_id);
+      }
+    }
+  }
+  for (const g of groups) {
+    const thread = first.get(g.name);
+    if (g.thread_id === null && thread !== undefined) {
+      db.prepare('UPDATE groups SET thread_id = ? WHERE name = ?').run(thread, g.name);
+    }
+  }
+}
+
 export class Store {
   private readonly db: Database.Database;
   // Serialized once in the constructor: appendMessage runs inside a
@@ -463,6 +511,10 @@ export class Store {
       if (!hasFts) {
         db.exec(FTS_SQL);
         db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')");
+      }
+      if ((db.pragma('user_version', { simple: true }) as number) < 1) {
+        backfillGroups(db);
+        db.pragma('user_version = 1');
       }
       // Replies an older version left at delivered count as read. Idempotent.
       db.exec(

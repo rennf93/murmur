@@ -1871,6 +1871,25 @@ describe('groups on messages and group conversations', () => {
     core.groups('add', 'team', ['alpha', 'beta', 'gamma']);
   }
 
+  it('treats naming exactly one group\'s members as a send to that group', () => {
+    team();
+    const first = core.send('alpha', { threadId: null, to: ['@team'], body: 'kickoff' }).result.threadId;
+    const byName = core.send('beta', { threadId: null, to: ['alpha', 'gamma'], body: 'members by name' }).result;
+    expect(byName.threadId).toBe(first);
+    expect(core.threadView(first, null).messages.find((m) => m.id === byName.messageId)?.groups).toEqual(['team']);
+    register('renn');
+    expect(core.send('renn', { threadId: null, to: ['alpha', 'beta', 'gamma'], body: 'owner names them all' }).result.threadId).toBe(first);
+    // One member, a stranger along, or newThread: not the group.
+    expect(core.send('beta', { threadId: null, to: ['gamma'], body: 'dm' }).result.threadId).not.toBe(first);
+    register('delta');
+    expect(core.send('beta', { threadId: null, to: ['alpha', 'gamma', 'delta'], body: 'plus one' }).result.threadId).not.toBe(first);
+    expect(core.send('beta', { threadId: null, to: ['alpha', 'gamma'], body: 'side topic', newThread: true }).result.threadId).not.toBe(first);
+    // Two groups with the same members: ambiguous, so neither.
+    core.groups('create', 'twin');
+    core.groups('add', 'twin', ['alpha', 'beta', 'gamma']);
+    expect(core.send('beta', { threadId: null, to: ['alpha', 'gamma'], body: 'which one' }).result.threadId).not.toBe(first);
+  });
+
   it('records the groups a send went to and none for plain handles or replies', () => {
     team();
     register('delta');
