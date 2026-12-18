@@ -4,6 +4,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-18
+
 ### Fixed
 
 - Groups showed no conversation after the upgrade: messages from before 0.5.0 never recorded their group. On first open the database now marks each older message a group's members got, sent after the group existed, as sent to that group, and points the group at the earliest such thread.
@@ -303,7 +305,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/rennf93/murmur/releases/tag/v0.5.1
 [0.5.0]: https://github.com/rennf93/murmur/releases/tag/v0.5.0
 [0.4.2]: https://github.com/rennf93/murmur/releases/tag/v0.4.2
 [0.4.1]: https://github.com/rennf93/murmur/releases/tag/v0.4.1
