@@ -602,10 +602,16 @@ describe('a session that comes back after another took its handle', () => {
     return { first, back };
   };
 
-  it('takes its handle back once the session that took it is gone, with the queue and transport', () => {
+  it('takes its handle back once the session that took it is gone, and folds the stand-in name into it', () => {
     const { first } = displace();
     store.createGroup('crew', now);
     store.addMember('crew', 'claude-guard', now);
+    // While it went by -2 it joined a group, sent, and was written to.
+    store.createGroup('pair', now);
+    store.addMember('pair', 'claude-guard-2', now);
+    core.register({ handle: 'ledger' });
+    const out = core.send('claude-guard-2', { threadId: null, to: ['ledger'], body: 'from the stand-in' }).result;
+    const inbound = core.send('ledger', { threadId: null, to: ['claude-guard-2'], body: 'to the stand-in' }).result;
     // While the taker lives, the session keeps its new name.
     expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) }).handle).toBe('claude-guard-2');
     // The taker exits without a goodbye; neither a late goodbye of the returner nor nothing at all moves it.
@@ -616,7 +622,34 @@ describe('a session that comes back after another took its handle', () => {
     expect(home).toMatchObject({ id: first.id, handle: 'claude-guard', displacedFrom: null });
     expect(store.getNativeTransport('claude-guard')?.socketPath).toBe('/tmp/a.sock');
     expect(store.getPeer('claude-guard-2')).toBeNull();
-    expect(store.listGroups().find((g) => g.name === 'crew')?.members).toEqual(['claude-guard']);
+    expect(store.listGroups().filter((g) => g.members.includes('claude-guard')).map((g) => g.name).sort()).toEqual(['crew', 'pair']);
+    expect(store.messageById(out.messageId)?.sender).toBe('claude-guard');
+    expect(store.getDeliveries(inbound.messageId).map((d) => d.recipient)).toEqual(['claude-guard']);
+  });
+
+  it('does not reclaim while it cannot prove the taker gone: an unreadable process table, a session of another machine', () => {
+    const { first } = displace();
+    procs.delete(200);
+    const blind = new MurmurCore(store, { onAppend: () => {}, onStateChange: () => {} }, () => now, () => { throw new Error('ps failed'); }, OMEN);
+    expect(blind.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) }).handle).toBe('claude-guard-2');
+    // A quiet session of the Mac past its lease holds the name: it may only be idle.
+    store.updateSession(store.sessionByCliId('claude', 't')!.id, { hostMachine: MAC });
+    now += LEASE + 1;
+    expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) })).toMatchObject({ id: first.id, handle: 'claude-guard-2' });
+    // Once it ends, the name comes back.
+    store.updateSession(store.sessionByCliId('claude', 't')!.id, { state: 'ended' });
+    expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) }).handle).toBe('claude-guard');
+  });
+
+  it('leaves the stand-in identity alone while another session row still holds it', () => {
+    displace();
+    const other = open('o', local(400), '/Users/renzof/work/guard');
+    store.reassignSession(other.id, other.handle, 'claude-guard-2', false);
+    core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'o', host: local(400) });
+    procs.delete(200);
+    expect(core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'a', host: local(300) }).handle).toBe('claude-guard');
+    expect(store.getPeer('claude-guard-2')).not.toBeNull();
+    expect(store.sessionById(other.id)?.handle).toBe('claude-guard-2');
   });
 
   it('keeps a name it chose after it was displaced', () => {

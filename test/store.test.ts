@@ -131,6 +131,29 @@ describe('Store', () => {
     expect(store.getNativeTransport('new')).toEqual({ owner: 'new', socketPath: '/tmp/native.sock', token: 'tok' });
   });
 
+  it('merges one peer into another, keeping the target row where both hold the same thing', () => {
+    store.upsertPeer('home', null, null, false, 1);
+    store.upsertPeer('standin', null, null, false, 2);
+    store.upsertNativeTransport('home', '/home.sock', 'th', 3);
+    store.upsertNativeTransport('standin', '/standin.sock', 'ts', 4);
+    store.createGroup('both', 5);
+    store.addMember('both', 'home', 5);
+    store.addMember('both', 'standin', 5);
+    const thread = store.createThread('standin', 6);
+    const sent = appendMessage(thread, { sender: 'standin', via: 'standin' });
+    store.addDeliveries(sent.id, ['home', 'standin'], 7);
+    store.mergePeer('standin', 'home');
+    expect(store.getPeer('standin')).toBeNull();
+    expect(store.getNativeTransport('home')?.socketPath).toBe('/standin.sock');
+    expect(store.listGroups().find((g) => g.name === 'both')?.members).toEqual(['home']);
+    expect(store.messageById(sent.id)).toMatchObject({ sender: 'home', via: 'home' });
+    expect(store.getDeliveries(sent.id).map((d) => d.recipient)).toEqual(['home']);
+    // A stand-in without a transport leaves the target's in place.
+    store.upsertPeer('bare', null, null, false, 8);
+    store.mergePeer('bare', 'home');
+    expect(store.getNativeTransport('home')?.socketPath).toBe('/standin.sock');
+  });
+
   it('refuses to rename onto an occupied handle and allows a same-handle rename', () => {
     store.upsertPeer('a', null, null, false, 1);
     store.upsertPeer('b', null, null, false, 2);

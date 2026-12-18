@@ -1032,9 +1032,14 @@ export class MurmurCore {
         this.store.reassignSession(row.id, row.handle, handle, false);
         this.store.updateSession(row.id, { displacedFrom: row.displacedFrom ?? row.handle });
         row = this.store.sessionById(row.id) as SessionRow;
-      } else if (row.displacedFrom !== null && arg.event !== 'session-end' && this.claimable(row.displacedFrom, row.id)) {
-        // Its senders still write to the old name, so it goes back as soon as the taker is gone.
+      } else if (row.displacedFrom !== null && arg.event !== 'session-end' && this.provablyFree(row.displacedFrom, row.id)) {
+        // Its senders still write to the old name, so it goes back as soon as the taker is gone,
+        // and the stand-in name was this session all along: what reached it or left from it goes too.
+        const standIn = row.handle;
         this.moveSession(row, row.displacedFrom);
+        if (this.store.sessionsForHandle(standIn).length === 0) {
+          this.store.mergePeer(standIn, row.displacedFrom);
+        }
         row = this.store.sessionById(row.id) as SessionRow;
       }
       this.store.updateSession(row.id, {
@@ -1247,6 +1252,26 @@ export class MurmurCore {
     const holders = this.store.sessionsForHandle(handle).filter((r) => r.id !== exceptId && r.state !== 'ended');
     const table = this.safeProcTable(holders.map((r) => r.hostPid));
     return !holders.some((r) => this.alive(table, r));
+  }
+
+  // Stricter than claimable, since it is asked on every event: every other
+  // holder has ended or is a process of this machine that the process table,
+  // read without error, no longer shows. A session of another machine that has
+  // not ended may only be quiet.
+  private provablyFree(handle: string, exceptId: number): boolean {
+    if (!this.claimable(handle, exceptId)) {
+      return false;
+    }
+    const holders = this.store.sessionsForHandle(handle).filter((r) => r.id !== exceptId && r.state !== 'ended');
+    if (holders.some((r) => r.hostMachine !== null)) {
+      return false;
+    }
+    try {
+      const table = this.procTable(holders.map((r) => r.hostPid));
+      return !holders.some((r) => isAlive(table, r.hostPid, r.hostStart));
+    } catch {
+      return false;
+    }
   }
 
   // <client>-<cwd basename>, then -2, -3, ... until no live session holds

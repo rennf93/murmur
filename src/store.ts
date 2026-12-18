@@ -476,6 +476,26 @@ export class Store {
     move();
   }
 
+  // Folds one identity into another that already exists: everything addressed
+  // to, sent by or held by `from` becomes `into`'s, and `from` is deleted. Where
+  // both hold the same delivery or membership, `into`'s row is kept.
+  mergePeer(from: string, into: string): void {
+    const merge = this.db.transaction(() => {
+      this.stmt('DELETE FROM native_transports WHERE owner = ? AND EXISTS (SELECT 1 FROM native_transports WHERE owner = ?)').run(into, from);
+      this.stmt('UPDATE native_transports SET owner = ? WHERE owner = ?').run(into, from);
+      this.stmt('UPDATE sessions SET handle = ? WHERE handle = ?').run(into, from);
+      this.stmt('UPDATE OR IGNORE group_members SET handle = ? WHERE handle = ?').run(into, from);
+      this.stmt('DELETE FROM group_members WHERE handle = ?').run(from);
+      this.stmt('UPDATE OR IGNORE deliveries SET recipient = ? WHERE recipient = ?').run(into, from);
+      this.stmt('DELETE FROM deliveries WHERE recipient = ?').run(from);
+      this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(into, from);
+      this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(into, from);
+      this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(into, from);
+      this.stmt('DELETE FROM peers WHERE handle = ?').run(from);
+    });
+    merge();
+  }
+
   getPeer(handle: string): PeerRow | null {
     const rec = this.stmt('SELECT * FROM peers WHERE handle = ?').get(handle) as PeerRecord | undefined;
     return rec === undefined ? null : toPeerRow(rec);
