@@ -20,7 +20,7 @@ let base: string;
 const auth = { authorization: 'Bearer ' + TOKEN };
 // Stand-in page files, so these tests do not depend on the real page's content.
 const assetsPath = mkdtempSync(join(tmpdir(), 'murmur-dash-assets-'));
-for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.css', 'p{}'], ['app.js', 'void 0;']]) {
+for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.css', 'p{}'], ['app.js', 'void 0;'], ['logo.svg', '<svg/>']]) {
   writeFileSync(join(assetsPath, file as string), text as string);
 }
 const assetsDir = pathToFileURL(assetsPath + '/');
@@ -117,6 +117,17 @@ describe('dashboard routes', () => {
     ['POST', '/api/send', { to: ['a'], body: 'hi' }, { type: 'send', threadId: null, to: ['a'], body: 'hi' }],
     [
       'POST',
+      '/api/send',
+      { to: ['crew'], body: 'fyi', mode: 'notify', references: ['src/a.ts'], supersedes: 7, stray: 1 },
+      { type: 'send', threadId: null, to: ['crew'], body: 'fyi', mode: 'notify', references: ['src/a.ts'], supersedes: 7 },
+    ],
+    ['POST', '/api/reply', { messageId: 9, body: 'go', kind: 'decision', references: ['m3'] }, { type: 'reply', messageId: 9, body: 'go', kind: 'decision', references: ['m3'] }],
+    ['GET', '/api/groups', undefined, { type: 'groups', action: 'list' }],
+    ['POST', '/api/groups', { action: 'create', name: 'crew', members: ['a', 'b'] }, { type: 'groups', action: 'create', name: 'crew', members: ['a', 'b'] }],
+    ['POST', '/api/groups', { action: 'delete', name: 'crew' }, { type: 'groups', action: 'delete', name: 'crew' }],
+    ['POST', '/api/prune', {}, { type: 'prune' }],
+    [
+      'POST',
       '/api/reply',
       { messageId: 9, body: 'ok', verdict: 'agree' },
       { type: 'reply', messageId: 9, body: 'ok', verdict: 'agree' },
@@ -132,6 +143,14 @@ describe('dashboard routes', () => {
     expect(await res.json()).toEqual({ marker: 1 });
     expect(fake.request).toHaveBeenCalledTimes(1);
     expect(fake.request.mock.calls[0]?.[0]).toEqual(expected);
+  });
+
+  it('marks done by reading first, so mail still queued for the owner is acknowledged too', async () => {
+    // 6 is a reply, which the read already acknowledged; 7 is not the owner's.
+    responder = (msg) => (msg.type === 'ack' ? { acknowledged: [4, 5] } : { messages: [{ id: 6, isReply: true }, { id: 4, isReply: false }] });
+    const res = await fetch(base + '/api/ack', { method: 'POST', headers: auth, body: JSON.stringify({ ids: [4, 5, 6, 7] }) });
+    expect(await res.json()).toEqual({ acknowledged: [4, 5, 6] });
+    expect(fake.request.mock.calls.map((c) => c[0])).toEqual([{ type: 'read', ids: [4, 5, 6, 7] }, { type: 'ack', ids: [4, 5, 6, 7] }]);
   });
 
   it.each([['/api/search?q=%20'], ['/api/search']])('an empty search %s answers without asking the broker', async (path) => {
@@ -154,6 +173,9 @@ describe('dashboard routes', () => {
     ['POST', '/api/send', JSON.stringify({ to: [], body: 'x' }), 400],
     ['POST', '/api/send', JSON.stringify({ to: ['a'], body: '' }), 400],
     ['POST', '/api/reply', JSON.stringify({ messageId: 1 }), 400],
+    ['POST', '/api/groups', JSON.stringify({ action: 'list', name: 'x' }), 400],
+    ['POST', '/api/groups', JSON.stringify({ action: 'create' }), 400],
+    ['POST', '/api/status', '{}', 404],
     ['POST', '/api/send', JSON.stringify({ to: ['a'], body: 'x'.repeat(70 * 1024) }), 413],
   ])('%s %s with body %#: status %i', async (method, path, body, status) => {
     const res = await fetch(base + path, { method, headers: auth, ...(body === undefined ? {} : { body }) });
@@ -185,6 +207,7 @@ describe('dashboard page', () => {
     ['/', 'text/html', '<!doctype html><p>page</p>'],
     ['/app.css', 'text/css', 'p{}'],
     ['/app.js', 'text/javascript', 'void 0;'],
+    ['/logo.svg', 'image/svg+xml', '<svg/>'],
   ])('serves %s without auth, with the strict CSP', async (path, type, body) => {
     const res = await fetch(base + path);
     expect(res.status).toBe(200);

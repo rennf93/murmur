@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>murmur</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131519'/%3E%3Cpath d='M9 22V11l7 8 7-8v11' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js"></script>
 </head>
@@ -15,7 +15,7 @@
 <div class="app" id="app" data-pane="list">
   <nav class="side" id="side" aria-label="People">
     <div class="brand">
-      <span class="mark" aria-hidden="true">m</span>
+      <img class="mark" src="/logo.svg" alt="" width="24" height="24">
       <span class="wordmark">murmur</span>
       <span class="conn" id="conn" data-state="connecting" role="status"><i class="dot"></i><span id="conn-text">Connecting</span></span>
     </div>
@@ -46,7 +46,7 @@
           </div>
           <div class="chips" id="chips"></div>
         </div>
-        <div class="list-body" id="threadlist-wrap"><div id="list-state"></div><div id="threadlist" role="listbox" aria-label="Threads"></div><div id="list-more"></div></div>
+        <div class="list-body" id="threadlist-wrap"><div id="list-state"></div><div id="threadlist" role="listbox" aria-label="Threads"></div><button class="row-act" id="row-act" type="button" hidden><span data-icon="check2" class="i-s"></span><span>Mark done</span></button><div id="list-more"></div></div>
       </section>
       <section class="view-pane" id="view-pane" aria-label="Thread"><div class="tv-host" id="view"></div></section>
     </main>
@@ -61,6 +61,7 @@
       <input id="pal-input" type="text" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" aria-label="Search threads, people and messages" placeholder="Search threads, people and messages" autocomplete="off" spellcheck="false">
       <kbd>esc</kbd>
     </div>
+    <div class="pal-filters" id="pal-filters" hidden></div>
     <div class="pal-list" id="pal-list" role="listbox" aria-label="Results"></div>
     <div class="pal-foot"><span><kbd>up</kbd><kbd>down</kbd> move</span><span><kbd>enter</kbd> open</span><span><kbd>esc</kbd> close</span></div>
   </div>
@@ -73,31 +74,38 @@
       <h2 id="sheet-title">New message</h2>
       <button class="icon-btn" id="sheet-close" type="button" aria-label="Close"><span data-icon="x"></span></button>
     </div>
-    <div class="sheet-body">
-      <p class="sheet-ctx" id="sheet-ctx" hidden></p>
-      <div class="field">
-        <label for="to-input">To</label>
-        <div class="to-box" id="to-box">
-          <span class="to-chips" id="to-chips"></span>
-          <input id="to-input" type="text" role="combobox" aria-expanded="false" aria-controls="to-suggest" aria-autocomplete="list" placeholder="Type a name" autocomplete="off" spellcheck="false">
-        </div>
-        <div class="suggest" id="to-suggest" role="listbox" aria-label="People" hidden></div>
-        <p class="err" id="to-err" role="alert"></p>
-      </div>
-      <div class="field">
-        <span class="label" id="kind-label">Kind</span>
-        <div class="pills" id="kind-group" role="radiogroup" aria-labelledby="kind-label"></div>
-      </div>
-      <div class="field">
-        <label for="body-input">Message</label>
-        <textarea id="body-input" rows="5" placeholder="Write plainly. Blank lines make paragraphs."></textarea>
-        <p class="err" id="body-err" role="alert"></p>
-      </div>
-    </div>
+    <div class="sheet-body" id="sheet-body"></div>
     <div class="sheet-foot">
       <span class="hint"><kbd id="send-kbd">Ctrl Enter</kbd> to send</span>
       <button class="btn btn-outline" id="sheet-cancel" type="button">Cancel</button>
       <button class="btn btn-primary" id="send-btn" type="button" disabled>Send</button>
+    </div>
+  </div>
+</div>
+
+<div class="layer sheet-layer" id="panel-layer" hidden>
+  <div class="layer-scrim" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="panel-title">
+    <div class="sheet-head">
+      <h2 id="panel-title">Details</h2>
+      <button class="icon-btn" id="panel-close" type="button" aria-label="Close"><span data-icon="x"></span></button>
+    </div>
+    <div class="sheet-body" id="panel-body"></div>
+    <div class="sheet-foot" id="panel-foot"></div>
+  </div>
+</div>
+
+<div class="layer" id="confirm-layer" hidden>
+  <div class="layer-scrim" data-close></div>
+  <div class="dialog confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <div class="confirm-body">
+      <h2 id="confirm-title">Are you sure?</h2>
+      <p id="confirm-text"></p>
+    </div>
+    <div class="sheet-foot">
+      <span class="spacer"></span>
+      <button class="btn btn-outline" id="confirm-cancel" type="button">Cancel</button>
+      <button class="btn btn-danger" id="confirm-ok" type="button">Confirm</button>
     </div>
   </div>
 </div>

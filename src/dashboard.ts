@@ -36,6 +36,8 @@ export interface Dashboard {
 }
 
 const BODY_LIMIT = 64 * 1024;
+const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/prune']);
+const GROUP_WRITES = ['create', 'add', 'remove', 'delete'];
 const BACKFILL = 200;
 const THREAD_PAGE = 30;
 
@@ -45,6 +47,7 @@ const ASSETS: ReadonlyMap<string, { type: string; file: string }> = new Map([
   ['/', { type: 'text/html; charset=utf-8', file: 'index.html' }],
   ['/app.css', { type: 'text/css; charset=utf-8', file: 'app.css' }],
   ['/app.js', { type: 'text/javascript; charset=utf-8', file: 'app.js' }],
+  ['/logo.svg', { type: 'image/svg+xml', file: 'logo.svg' }],
 ]);
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -256,25 +259,48 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         }
         case '/api/status':
           return client.request({ type: 'status' });
+        case '/api/groups':
+          return client.request({ type: 'groups', action: 'list' });
         default:
           break;
       }
-    } else if (method === 'POST' && (path === '/api/send' || path === '/api/reply')) {
+    } else if (method === 'POST' && POSTS.has(path)) {
+      // Field types are the broker's to check; these routes only shape the request.
       const b = await readJson(req);
-      const optional = (name: string): Record<string, unknown> => (b[name] === undefined ? {} : { [name]: b[name] });
-      if (path === '/api/reply') {
-        return client.request({ type: 'reply', messageId: b.messageId, body: str(b.body, 'body'), ...optional('verdict') });
+      const optional = (...names: string[]): Record<string, unknown> =>
+        Object.fromEntries(names.filter((n) => b[n] !== undefined).map((n) => [n, b[n]]));
+      switch (path) {
+        case '/api/reply':
+          return client.request({ type: 'reply', messageId: b.messageId, body: str(b.body, 'body'), ...optional('verdict', 'kind', 'references') });
+        case '/api/ack':
+        {
+          // Nothing pulls the owner's mail, so it waits queued and ack would skip it:
+          // the owner has it on screen, which read records as its delivery first.
+          // A delivered reply is acknowledged on the spot, so ack does not list it.
+          const read = await client.request<{ messages: MessageFull[] }>({ type: 'read', ids: b.ids });
+          const acked = await client.request<{ acknowledged: number[] }>({ type: 'ack', ids: b.ids });
+          const done = new Set([...acked.acknowledged, ...read.messages.filter((m) => m.isReply).map((m) => m.id)]);
+          return { acknowledged: (b.ids as number[]).filter((id) => done.has(id)) };
+        }
+        case '/api/groups':
+          if (!GROUP_WRITES.includes(b.action as string)) {
+            throw new MurmurError('bad_request', 'action must be one of ' + GROUP_WRITES.join(', '));
+          }
+          return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members') });
+        case '/api/prune':
+          return client.request({ type: 'prune' });
+        default:
+          if (!Array.isArray(b.to) || b.to.length === 0 || !b.to.every((t) => typeof t === 'string')) {
+            throw new MurmurError('bad_request', 'to must be a non-empty array of strings');
+          }
+          return client.request({
+            type: 'send',
+            threadId: typeof b.threadId === 'number' ? b.threadId : null,
+            to: b.to,
+            body: str(b.body, 'body'),
+            ...optional('kind', 'mode', 'references', 'supersedes'),
+          });
       }
-      if (!Array.isArray(b.to) || b.to.length === 0 || !b.to.every((t) => typeof t === 'string')) {
-        throw new MurmurError('bad_request', 'to must be a non-empty array of strings');
-      }
-      return client.request({
-        type: 'send',
-        threadId: typeof b.threadId === 'number' ? b.threadId : null,
-        to: b.to,
-        body: str(b.body, 'body'),
-        ...optional('kind'),
-      });
     }
     throw new HttpError(404, 'not_found', 'no such route');
   };
