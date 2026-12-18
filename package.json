@@ -1,6 +1,6 @@
 {
   "name": "murmur-it",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Local, client-agnostic message bus for AI CLI sessions with group threads",
   "license": "MIT",
   "author": "Renn F",
