@@ -30,7 +30,7 @@ Every hook, MCP server and CLI command walks up its process ancestors and takes 
 
 ## Groups
 
-Targets are handles and groups. `@name` is always a group; a bare name is a handle, or the group of that name when no peer has that handle. Overlapping groups dedupe. Groups can be created, listed, added to, removed from and deleted. Deleting a group never touches sessions, threads or history.
+Targets are handles and groups. `@name` is always a group; a bare name is a handle, or the group of that name when no peer has that handle. Overlapping groups dedupe. Groups can be created, listed, added to, removed from and deleted. A group is one conversation: a send to just that group, with no `threadId`, continues the group's current thread unless it is resolved, archived or full, and `newThread` starts a separate topic; each message records the groups it went to, and the dashboard lists a group's threads. A group send never delivers to its own sender. Deleting a group never touches sessions, threads or history.
 
 ## Verdicts
 

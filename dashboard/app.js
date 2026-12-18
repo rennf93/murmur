@@ -10,7 +10,17 @@
   const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
   let storedTheme = null;
   try { storedTheme = localStorage.getItem('murmur-theme'); } catch (_) { /* private mode */ }
-  root.dataset.theme = storedTheme || (mqDark.matches ? 'dark' : 'light');
+  root.dataset.theme = storedTheme === 'light' || storedTheme === 'dark' ? storedTheme : (mqDark.matches ? 'dark' : 'light');
+  const lsGet = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+  const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (_) { /* private mode */ } };
+  // Local preferences: density, composer defaults, sidebar. Theme keeps its own key above.
+  const prefs = {
+    density: lsGet('murmur-density') === 'compact' ? 'compact' : 'comfortable',
+    mode: ['push', 'notify', 'silent'].includes(lsGet('murmur-mode')) ? lsGet('murmur-mode') : 'push',
+    send: lsGet('murmur-send') === 'enter' ? 'enter' : 'mod',
+    offline: lsGet('murmur-offline') === '1',
+  };
+  root.dataset.density = prefs.density;
 
   /* ---------- util ---------- */
   const $ = (s, r = document) => r.querySelector(s);
@@ -32,6 +42,7 @@
         if (k === 'class') node.className = v;
         else if (k === 'text') node.textContent = v;
         else if (k === 'style') Object.assign(node.style, v);
+        else if (k === 'tip') node.dataset.tip = v;
         else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
         else node.setAttribute(k, v === true ? '' : String(v));
       }
@@ -78,6 +89,19 @@
     sliders: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
     send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
     broom: 'M19 3 11 11M14 8l2 2M3 21l4-9 5 5-9 4zM7 12l5 5',
+    pencil: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+    gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+    dots: 'M5 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM19 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',
+    bolt: 'M13 2 3 14h9l-1 8 10-12h-9z',
+    bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
+    belloff: 'M13.7 21a2 2 0 0 1-3.4 0M18.6 13A17 17 0 0 1 18 8a6 6 0 0 0-9.3-5M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M2 2l20 20',
+    link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
+    tag: 'M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8zM7 7h.01',
+    filter: 'M3 5h18l-7 8v6l-4 2v-8z',
+    archive: 'M21 8v13H3V8M1 3h22v5H1zM10 12h4',
+    folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    undo: 'M3 7v6h6M3 13a9 9 0 1 0 3-7.7L3 8',
+    ccheck: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6',
   };
   const SVGNS = 'http://www.w3.org/2000/svg';
   function icon(name, cls) {
@@ -118,6 +142,8 @@
     sel: null, thread: null, pane: 'list',
     loading: { peers: true, list: true }, offline: false,
     stale: false, openReply: null, loadSeq: 0, themeDark: false,
+    tfilter: 'unarchived', picked: new Set(), anchorPick: null,
+    latest: new Map(), tgroups: new Map(), settings: null, enter: true, seen: new Set(), fresh: new Set(),
   };
   const el = {};
   let es = null;
@@ -177,6 +203,25 @@
   function refreshTimes() {
     document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = rel(Number(n.dataset.t), n.dataset.s === '1'); });
   }
+  /** "2h ago", "just now", "yesterday", "on Dec 3". */
+  function ago(ts) {
+    const r = rel(ts);
+    if (r === 'now') return 'just now';
+    if (r === 'yesterday') return r;
+    return /^\d+[mhd]$/.test(r) ? r + ' ago' : 'on ' + r;
+  }
+  const folderOf = (cwd) => (cwd ? (String(cwd).split(/[\\/]/).filter(Boolean).pop() || '/') : '');
+  const machineOf = (m) => (m ? String(m).replace(/\.(lan|local)$/i, '') : '');
+  const shortPath = (p) => { const seg = p.split('/').filter(Boolean); return seg.length > 2 ? '\u2026/' + seg.slice(-2).join('/') : p; };
+  /** A thread's name, or its opening line with a leading label split off into a chip: "INFO: x" -> [INFO] x. */
+  const LABEL = /^(?:(INFO|AGREE|DISAGREE|CHOICE(?: [^\s:,-]+)?)(?:\s*[:,-]\s*|\s+)|([A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+){0,2}):\s+|(QUEUE \d+\/\d+(?: \([^)]*\))?)\s*[:,-]\s*)(?=\S)/;
+  function subjectParts(name, first) {
+    if (name) return { prefix: null, text: name, full: name };
+    const raw = String(first || '').trim();
+    const m = LABEL.exec(raw);
+    const rest = (m ? raw.slice(m[0].length) : raw).replace(/(?:~|\/)[\w.@+~-]+(?:\/[\w.@+~-]+)+/g, shortPath);
+    return { prefix: m ? (m[1] || m[2] || m[3]) : null, text: rest, full: raw };
+  }
   const peerOf = (handle) => state.peerMap.get(handle);
   function nameOf(handle) {
     const p = peerOf(handle);
@@ -193,7 +238,7 @@
     const p = peerOf(handle);
     const you = p && p.isOwner;
     return h('span', { class: 'av' + (size ? ' ' + size : '') + (you ? ' you' : ''), 'aria-hidden': 'true' },
-      you ? 'Me' : initials(handle),
+      you && !(p.display) ? 'Me' : initials(handle),
       presence ? h('i', { class: 'pd ' + presence }) : null);
   }
   function stack(handles, max) {
@@ -328,8 +373,15 @@
     state.loading.peers = false;
     renderPeers();
   }
+  /** Remember what the live feed and the inbox tell us about threads: the latest line and the groups addressed. */
+  function noteMessage(m) {
+    const cur = state.latest.get(m.threadId);
+    if (!cur || m.createdAt >= cur.at) state.latest.set(m.threadId, { sender: m.sender, text: m.firstLine || '', at: m.createdAt });
+    if (m.groups && m.groups.length && m.seq === 0) state.tgroups.set(m.threadId, m.groups.slice());
+  }
   async function loadInbox() {
     state.inbox = await api('/api/inbox');
+    state.inbox.threads.forEach((t) => (t.messages || []).forEach(noteMessage));
     renderPeers();
     renderList();
     if (state.thread) paintHead();
@@ -337,11 +389,19 @@
   async function loadGroups() {
     state.groups = await api('/api/groups');
     renderPeers();
+    if (state.thread) repaintHeadFull();
   }
+  async function loadSettings() {
+    state.settings = await api('/api/settings');
+    return state.settings;
+  }
+  const filterQS = () => (state.tfilter === 'all' ? '' : '&filter=' + state.tfilter);
   const cmpOlder = (a, b) => a.lastAt < b.lastAt || (a.lastAt === b.lastAt && a.threadId < b.threadId);
   const PAGE = 30;
   async function loadThreads() {
-    const fp = await api('/api/threads?limit=' + PAGE);
+    const want = state.tfilter;
+    const fp = await api('/api/threads?limit=' + PAGE + filterQS());
+    if (want !== state.tfilter) return;
     let tail = [];
     let more = fp.length === PAGE;
     if (fp.length === PAGE) {
@@ -364,7 +424,7 @@
     const btn = $('button', el.listMore);
     if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
     try {
-      const page = await api('/api/threads?limit=' + PAGE + '&beforeAt=' + last.lastAt + '&beforeId=' + last.threadId);
+      const page = await api('/api/threads?limit=' + PAGE + filterQS() + '&beforeAt=' + last.lastAt + '&beforeId=' + last.threadId);
       const seen = new Set(state.threads.map((t) => t.threadId));
       for (const t of page) if (!seen.has(t.threadId)) { state.threads.push(t); state.index.set(t.threadId, t); }
       state.hasMore = page.length === PAGE;
@@ -395,23 +455,27 @@
     const you = p.isOwner;
     const unread = you && state.inbox ? state.inbox.unreadTotal : p.unread;
     const since = peerSince(p);
-    const full = you ? 'You (' + p.handle + ')' : (p.display ? p.display + ' (' + p.handle + ')' : p.handle);
-    const sub = you ? h('span', { class: 'peer-sub', text: 'Owner' }) : h('span', { class: 'peer-sub' },
-      p.client ? p.client + ' \u00b7 ' : '',
-      PRES_WORD[p.presence] || p.presence,
-      since != null ? [' ', timeEl(since, '', true)] : null);
+    const place = [folderOf(p.cwd), machineOf(p.machine)].filter(Boolean).join(' \u00b7 ');
+    const full = (you ? 'You (' + p.handle + ')' : (p.display ? p.display + ' (' + p.handle + ')' : p.handle)) + (p.cwd ? '\n' + p.cwd : '') + (p.machine ? '\n' + p.machine : '');
+    const subTxt = you ? (p.display || 'Owner') : (place || p.client || PRES_WORD[p.presence] || p.presence);
     const tip = you ? plural(unread, 'message', 'messages') + ' waiting on you' : plural(unread, 'message', 'messages') + ' they have not answered';
     return h('button', { type: 'button', class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''), title: full, 'data-handle': p.handle, 'aria-haspopup': you ? null : 'dialog', onclick: () => (you ? goWaiting() : openPeerPanel(p.handle)) },
       avatar(p.handle, '', p.presence),
-      h('span', { class: 'peer-text' }, h('span', { class: 'peer-name', text: you ? 'You' : (p.display || p.handle) }), sub),
-      unread > 0 ? h('span', { class: 'count num' + (you ? ' you' : ''), title: tip, text: fmtN(unread) }, h('span', { class: 'sr-only', text: you ? ' waiting on you' : ' unanswered' })) : null);
+      h('span', { class: 'peer-text' },
+        h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: you ? 'You' : (p.display || p.handle) }), !you && since != null ? timeEl(since, 'peer-time', true) : null),
+        h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub', text: subTxt }),
+          unread > 0 ? h('span', { class: 'count num' + (you ? ' you' : ''), title: tip, text: fmtN(unread) }, h('span', { class: 'sr-only', text: you ? ' waiting on you' : ' unanswered' })) : null)),
+      h('span', { class: 'sr-only', text: you ? '' : PRES_WORD[p.presence] || p.presence }));
   }
   function groupRow(g) {
     const n = g.members.length;
-    return h('button', { type: 'button', class: 'peer grp', title: g.name + ' (' + plural(n, 'member', 'members') + ')', 'data-group': g.name, 'aria-haspopup': 'dialog', onclick: () => openGroupPanel(g.name) },
-      h('span', { class: 'av gi', 'aria-hidden': 'true' }, icon('users', 's')),
-      h('span', { class: 'peer-text' }, h('span', { class: 'peer-name', text: g.name }), h('span', { class: 'peer-sub num', text: plural(n, 'member', 'members') })),
-      h('span', { class: 'stack mini', 'aria-hidden': 'true' }, g.members.slice(0, 3).map((x) => avatar(x))));
+    return h('div', { class: 'peer-wrap' },
+      h('button', { type: 'button', class: 'peer grp', title: g.name + ' (' + plural(n, 'member', 'members') + '). Opens the conversation.', 'data-group': g.name, onclick: () => openConversation(g.name) },
+        h('span', { class: 'av gi', 'aria-hidden': 'true' }, icon('users', 's')),
+        h('span', { class: 'peer-text' },
+          h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: g.name })),
+          h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub num', text: plural(n, 'member', 'members') }), h('span', { class: 'stack mini', 'aria-hidden': 'true' }, g.members.slice(0, 3).map((x) => avatar(x)))))),
+      h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Group details for ' + g.name, 'aria-haspopup': 'dialog', onclick: () => openGroupPanel(g.name) }, icon('dots', 's')));
   }
   function renderPeers() {
     const host = el.people;
@@ -435,13 +499,13 @@
       group('Waiting', waiting),
       h('div', { class: 'group', role: 'group', 'aria-label': 'Groups' },
         h('div', { class: 'group-label' }, 'Groups', h('span', { class: 'num', text: fmtN(gs.length) }),
-          h('button', { type: 'button', class: 'mini-btn', id: 'new-group-btn', 'aria-label': 'New group', title: 'New group', 'aria-haspopup': 'dialog', onclick: () => openGroupPanel(null) }, icon('plus', 'xs'))),
+          h('button', { type: 'button', class: 'mini-btn', id: 'new-group-btn', 'aria-label': 'New group', tip: 'New group', 'aria-haspopup': 'dialog', onclick: () => openGroupPanel(null) }, icon('plus', 'xs'))),
         gs.length ? gs.map(groupRow) : h('p', { class: 'group-empty', text: q ? 'No group matches.' : 'No groups yet. Make one to message several people at once.' })),
       off.length ? h('div', { class: 'group' },
         h('div', { class: 'disclose-row' },
           h('button', { type: 'button', class: 'disclose', 'aria-expanded': String(!!offOpen), 'aria-controls': 'offline-list', onclick: () => { state.offlineOpen = !state.offlineOpen; renderPeers(); } },
             icon('right', 'xs'), 'Offline (' + fmtN(off.length) + ')'),
-          h('button', { type: 'button', class: 'text-btn', id: 'cleanup-btn', title: 'Remove peers nothing refers to', onclick: cleanUp, text: 'Clean up' })),
+          h('button', { type: 'button', class: 'text-btn', id: 'cleanup-btn', tip: 'Remove peers nothing refers to', onclick: cleanUp, text: 'Clean up' })),
         h('div', { id: 'offline-list', class: 'fade-in', hidden: !offOpen }, offOpen ? off.map(peerRow) : null)) : null,
       !ps.length && !gs.length ? h('p', { class: 'empty-l', style: { padding: '24px 10px', textAlign: 'center', margin: '0 auto' }, text: state.peerQ.trim() ? 'Nobody matches "' + state.peerQ.trim() + '".' : 'No one to show yet.' }) : null,
     ];
@@ -454,10 +518,13 @@
     }
     const live = state.peers.filter(isLive).length;
     const busy = state.peers.filter((p) => p.presence === 'busy').length;
+    const footKeep = document.activeElement && el.sideFoot.contains(document.activeElement) ? (document.activeElement.id || 'k') : null;
     el.sideFoot.replaceChildren(
       h('span', null, h('b', { class: 'num', text: fmtN(live) }), ' live'),
       h('span', null, h('b', { class: 'num', text: fmtN(busy) }), ' working'),
-      h('button', { type: 'button', title: 'Keyboard shortcuts', onclick: openKeys }, icon('keyboard', 'xs'), h('span', { text: 'Shortcuts' })));
+      h('button', { type: 'button', class: 'foot-btn', onclick: openKeys }, icon('keyboard', 'xs'), h('span', { text: 'Shortcuts' })),
+      h('button', { type: 'button', class: 'icon-btn sm', id: 'settings-btn', 'aria-label': 'Settings', 'aria-haspopup': 'dialog', onclick: openSettings }, icon('gear', 's')));
+    if (footKeep) { const f = footKeep === 'k' ? $('.foot-btn', el.sideFoot) : document.getElementById(footKeep); if (f) f.focus({ preventScroll: true }); }
   }
   function goWaiting() {
     state.person = null; state.kinds.clear();
@@ -469,6 +536,12 @@
     renderPeers(); renderList();
     if (handle && state.view === 'waiting') setView('all');
     if (mqNarrow.matches) closeNav();
+  }
+  function openConversation(name) {
+    const g = state.groups.find((x) => x.name === name);
+    if (mqNarrow.matches) closeNav();
+    if (g && g.threadId) { openThread(g.threadId); return; }
+    openComposer({ to: ['@' + name], ctx: '@' + name + ' has no conversation yet. Your first message starts it.' });
   }
   async function cleanUp() {
     const ok = await confirmDialog({ title: 'Clean up offline peers?', text: 'Remove peers nothing refers to: no session, message, delivery or group. Everyone else stays.', confirmLabel: 'Remove' });
@@ -483,6 +556,12 @@
   }
 
   /* ---------- thread list ---------- */
+  const metaOf = (t) => ({ name: (t && t.name) || null, tstate: t && t.state === 'resolved' ? 'resolved' : 'open', archived: !!(t && t.archived) });
+  function previewOf(id, count) {
+    const e = state.index.get(id);
+    const l = e && e.latest ? { sender: e.latest.sender, text: e.latest.firstLine } : state.latest.get(id);
+    return l && count > 1 && l.text ? nameOf(l.sender) + ': ' + l.text : '';
+  }
   function waitingRows() {
     if (!state.inbox) return [];
     return state.inbox.threads.map((t) => {
@@ -491,18 +570,22 @@
       const last = msgs.reduce((a, m) => Math.max(a, m.createdAt), 0);
       const senders = [...new Set(msgs.map((m) => m.sender))];
       const oldest = msgs.slice().sort((a, b) => a.seq - b.seq)[0];
-      return {
+      const count = known ? known.messages : msgs.length;
+      return Object.assign({
         id: t.threadId,
         subject: known ? known.first : (oldest ? oldest.firstLine : ''),
         participants: known ? known.participants : senders,
-        count: known ? known.messages : msgs.length,
+        count,
         lastAt: known ? Math.max(known.lastAt, last) : last,
         kinds: known ? known.kinds : [...new Set(msgs.map((m) => m.kind).filter(Boolean))],
         pending: t.unread,
-      };
+        preview: previewOf(t.threadId, count),
+        groups: (known && known.groups && known.groups.length ? known.groups : state.tgroups.get(t.threadId)) || [],
+      }, metaOf(known));
     }).sort((a, b) => b.lastAt - a.lastAt);
   }
-  const allRows = () => state.threads.map((t) => ({ id: t.threadId, subject: t.first, participants: t.participants, count: t.messages, lastAt: t.lastAt, kinds: t.kinds, pending: t.pending }));
+  const passes = (r) => { const f = state.tfilter; return f === 'all' || (f === 'archived' ? r.archived : f === 'unarchived' ? !r.archived : !r.archived && r.tstate === f); };
+  const allRows = () => state.threads.map((t) => Object.assign({ id: t.threadId, subject: t.first, participants: t.participants, count: t.messages, lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: previewOf(t.threadId, t.messages), groups: (t.groups && t.groups.length ? t.groups : state.tgroups.get(t.threadId)) || [] }, metaOf(t))).filter(passes);
   function baseRows() {
     const rows = state.view === 'waiting' ? waitingRows() : allRows();
     return state.person ? rows.filter((r) => r.participants.includes(state.person)) : rows;
@@ -511,16 +594,30 @@
     const rows = baseRows();
     return state.kinds.size ? rows.filter((r) => r.kinds.some((k) => state.kinds.has(k))) : rows;
   }
-  function rowEl(r, tabbable) {
-    const sel = r.id === state.sel;
-    const shown = r.kinds.slice(0, 2);
-    return h('div', { class: 'row' + (r.pending ? ' pend' : ''), role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(sel), 'data-id': r.id, onclick: () => openThread(r.id), onmouseenter: () => showRowAct(r.id), onfocus: () => showRowAct(r.id) },
-      h('div', { class: 'row-top' }, h('span', { class: 'row-subject', title: r.subject, text: r.subject || '(no subject)' }), timeEl(r.lastAt, 'row-time')),
+  function rowEl(r, tabbable, idx) {
+    const picked = state.picked.has(r.id);
+    const sp = subjectParts(r.name, r.subject);
+    const extra = (r.groups.length ? 1 : 0) + (r.tstate === 'resolved' ? 1 : 0) + (r.archived ? 1 : 0);
+    const shown = r.kinds.slice(0, extra ? 1 : 2);
+    const fresh = state.fresh.has(r.id);
+    const node = h('div', { class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '') + (state.enter && idx < 10 ? ' row-in' : ''), role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked), 'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
+      onclick: (e) => { if (e.shiftKey || e.metaKey || e.ctrlKey) { e.preventDefault(); togglePick(r.id, e.shiftKey); } else openThread(r.id); },
+      onmouseenter: () => showRowAct(r.id), onfocus: () => showRowAct(r.id), style: state.enter && idx < 10 ? { animationDelay: idx * 28 + 'ms' } : null },
+      h('span', { class: 'chk', 'aria-hidden': 'true', onclick: (e) => { e.stopPropagation(); togglePick(r.id, e.shiftKey); } }, icon('check', 'xs')),
+      h('div', { class: 'row-top' },
+        sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
+        h('span', { class: 'row-subject', title: sp.full, text: sp.text || '(no subject)' }),
+        timeEl(r.lastAt, 'row-time')),
+      r.preview ? h('div', { class: 'row-prev', text: r.preview }) : null,
       h('div', { class: 'row-bot' }, stack(r.participants, 3), h('span', { class: 'num', text: plural(r.count, 'message', 'messages') }),
         h('span', { class: 'tags' },
+          r.groups.length ? h('span', { class: 'badge grp', title: 'Addressed to ' + r.groups.map((g) => '@' + g).join(', '), text: '@' + r.groups[0] + (r.groups.length > 1 ? ' +' + (r.groups.length - 1) : '') }) : null,
+          r.tstate === 'resolved' ? h('span', { class: 'badge ok' }, icon('check', 'xs'), 'Resolved') : null,
+          r.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
           r.pending ? h('span', { class: 'badge ink num', title: plural(r.pending, 'message', 'messages') + ' waiting on you', text: fmtN(r.pending) + ' waiting' }) : null,
           shown.map((k) => h('span', { class: 'badge k-' + k, text: k })),
-          r.kinds.length > 2 ? h('span', { class: 'badge num', text: '+' + (r.kinds.length - 2) }) : null)));
+          r.kinds.length > shown.length ? h('span', { class: 'badge num', text: '+' + (r.kinds.length - shown.length) }) : null)));
+    return node;
   }
   function renderSeg() {
     const n = state.inbox ? state.inbox.unreadTotal : 0;
@@ -530,30 +627,126 @@
     el.segAll.setAttribute('aria-pressed', String(state.view === 'all'));
     el.title.textContent = state.view === 'waiting' ? 'Waiting on you' : 'All threads';
   }
+  const TFILTERS = [['unarchived', 'Active', 'Everything except archived'], ['open', 'Open', 'Not resolved yet'], ['resolved', 'Resolved', 'Marked resolved'], ['archived', 'Archived', 'Hidden from the default list'], ['all', 'Everything', 'Including archived']];
+  function setTFilter(v) {
+    if (state.tfilter === v) return;
+    state.tfilter = v; state.threads = []; state.hasMore = false; state.loading.list = true; state.enter = true; state.fresh.clear(); state.seen.clear();
+    clearPicks(true);
+    renderList();
+    loadThreads().catch((e) => { toast(e.message, 'err'); state.loading.list = false; renderList(); });
+  }
   function renderChips() {
     const rows = baseRows();
     const present = KINDS.filter((k) => rows.some((r) => r.kinds.includes(k)));
     const parts = [];
+    if (state.view === 'all') {
+      const cur = TFILTERS.find((f) => f[0] === state.tfilter);
+      parts.push(h('button', { type: 'button', class: 'chip fchip' + (state.tfilter === 'unarchived' ? '' : ' on'), id: 'tfilter-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Show: ' + cur[1],
+        onclick: (e) => openMenu(e.currentTarget, TFILTERS.map((f) => ({ label: f[1], sub: f[2], checked: f[0] === state.tfilter, run: () => setTFilter(f[0]) })), { label: 'Show threads' }) },
+        icon('filter', 'xs'), cur[1], icon('down', 'xs')));
+    }
     if (state.person) {
       parts.push(h('button', { type: 'button', class: 'chip on', 'aria-label': 'Clear filter, with ' + nameOf(state.person), onclick: () => setPerson(null) }, 'With ' + nameOf(state.person), icon('x', 'xs')));
     }
     for (const k of present) {
-      parts.push(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.kinds.has(k)), onclick: () => { if (state.kinds.has(k)) state.kinds.delete(k); else state.kinds.add(k); renderList(); } }, k));
+      parts.push(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.kinds.has(k)), onclick: () => { if (state.kinds.has(k)) state.kinds.delete(k); else state.kinds.add(k); renderList(); } }, h('i', { class: 'mdot k-' + k }), k));
     }
+    const keepFocus = document.activeElement && el.chips.contains(document.activeElement) ? document.activeElement.id || document.activeElement.textContent : null;
     el.chips.replaceChildren(...parts);
+    if (keepFocus) { const f = [...el.chips.children].find((c) => (c.id || c.textContent) === keepFocus); if (f) f.focus({ preventScroll: true }); }
+  }
+  /* Selection: aria-selected on rows is the bulk selection (listbox is multiselectable); aria-current marks the open thread. */
+  function paintPicks() {
+    el.list.querySelectorAll('[role="option"]').forEach((o) => { const on = state.picked.has(Number(o.dataset.id)); o.setAttribute('aria-selected', String(on)); o.classList.toggle('picked', on); });
+    el.list.classList.toggle('picking', state.picked.size > 0);
+    renderBulk();
+  }
+  function togglePick(id, range) {
+    if (range && state.anchorPick != null) {
+      const ids = currentRows().map((r) => r.id);
+      const a = ids.indexOf(state.anchorPick);
+      const b = ids.indexOf(id);
+      if (a >= 0 && b >= 0) for (let i = Math.min(a, b); i <= Math.max(a, b); i++) state.picked.add(ids[i]);
+    } else {
+      if (state.picked.has(id)) state.picked.delete(id); else state.picked.add(id);
+      state.anchorPick = id;
+    }
+    paintPicks();
+  }
+  function clearPicks(quiet) {
+    if (!state.picked.size) return;
+    state.picked.clear(); state.anchorPick = null;
+    if (!quiet) paintPicks(); else renderBulk();
+  }
+  function pickedWaitingIds() {
+    const ids = [];
+    for (const id of state.picked) { const e = state.inbox && state.inbox.threads.find((x) => x.threadId === id); if (e) (e.messages || []).forEach((m) => ids.push(m.id)); }
+    return ids;
+  }
+  function renderBulk() {
+    const n = state.picked.size;
+    const had = el.bulk.contains(document.activeElement);
+    el.bulk.hidden = !n;
+    el.bulk.classList.toggle('on', n > 0);
+    if (!n) { el.bulk.replaceChildren(); if (had) el.list.querySelector('[tabindex="0"]')?.focus({ preventScroll: true }); return; }
+    const waiting = pickedWaitingIds().length;
+    const { resolved, archived } = allIn([...state.picked]);
+    el.bulk.replaceChildren(
+      h('span', { class: 'bulk-n num', text: fmtN(n) + ' selected' }),
+      h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve') }, icon(resolved ? 'undo' : 'ccheck', 's'), resolved ? 'Reopen' : 'Resolve'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: () => bulkApply(archived ? 'unarchive' : 'archive') }, icon('archive', 's'), archived ? 'Unarchive' : 'Archive'),
+      waiting ? h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: () => bulkApply('done') }, icon('check2', 's'), 'Mark done') : '',
+      h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Clear selection', onclick: () => clearPicks() }, icon('x', 's')));
+  }
+  /** Whether every one of these threads is already resolved, and already archived: the actions then undo. */
+  function allIn(ids) {
+    const meta = (id) => (state.thread && state.thread.id === id ? state.thread : state.index.get(id)) || {};
+    return { resolved: ids.every((id) => meta(id).state === 'resolved'), archived: ids.every((id) => meta(id).archived === true) };
+  }
+  const PATCH = { resolve: { state: 'resolved' }, reopen: { state: 'open' }, archive: { archived: true }, unarchive: { archived: false } };
+  async function bulkApply(action, ids) {
+    ids = ids || [...state.picked];
+    if (!ids.length) return;
+    try {
+      if (action === 'done') {
+        const n = await markDone(ids.flatMap((id) => { const e = state.inbox && state.inbox.threads.find((x) => x.threadId === id); return e ? (e.messages || []).map((m) => m.id) : []; }));
+        if (n) clearPicks();
+        return;
+      }
+      const res = await Promise.allSettled(ids.map((id) => threadUpdate(id, PATCH[action], { quiet: true })));
+      const ok = res.filter((r) => r.status === 'fulfilled').length;
+      const bad = res.find((r) => r.status === 'rejected');
+      const word = { resolve: 'Resolved', reopen: 'Reopened', archive: 'Archived', unarchive: 'Unarchived' }[action];
+      if (ok) toast(word + ' ' + plural(ok, 'thread', 'threads'));
+      if (bad) toast(bad.reason.message, 'err');
+      clearPicks(true);
+      renderList();
+      if (state.thread && ids.includes(state.thread.id)) { repaintHeadFull(); setTimeout(() => { syncThread(); refreshDeliveries(); }, 400); }
+      loadInbox().catch(() => {});
+      refreshSoon();
+    } catch (e) { toast(e.message, 'err'); }
+  }
+  /** Threads an action key applies to: the selection, else the focused row, else the open thread, else the selected row. */
+  function targetThreads() {
+    if (state.picked.size) return [...state.picked];
+    const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
+    if (f) return [Number(f.dataset.id)];
+    if (state.thread) return [state.thread.id];
+    return state.sel != null ? [state.sel] : [];
   }
   /* One floating "Mark done" per list, parked over the hovered or focused waiting row. It sits outside the
      listbox so options stay free of nested controls; Tab from a focused row lands on it. */
   function showRowAct(id) {
     const row = $('[data-id="' + id + '"]', el.list);
     const entry = state.inbox && state.inbox.threads.find((t) => t.threadId === id);
-    if (state.view !== 'waiting' || !row || !entry) { hideRowAct(true); return; }
+    if (state.view !== 'waiting' || !row || !entry || state.picked.size) { hideRowAct(true); return; }
     clearTimeout(rowActTimer);
     el.list.querySelectorAll('.has-act').forEach((r) => r.classList.remove('has-act'));
     row.classList.add('has-act');
     el.rowAct.dataset.id = id;
     el.rowAct.setAttribute('aria-label', 'Mark done, thread t' + id);
-    el.rowAct.style.top = row.offsetTop + 6 + 'px';
+    el.rowAct.style.top = row.offsetTop + 8 + 'px';
     el.rowAct.hidden = false;
   }
   let rowActTimer = 0;
@@ -583,23 +776,33 @@
     }
     renderChips();
     const rows = currentRows();
+    for (const id of [...state.picked]) if (!rows.some((r) => r.id === id)) state.picked.delete(id);
+    const prevSeen = state.seen.size > 0;
+    state.fresh = new Set(prevSeen ? rows.filter((r) => !state.seen.has(r.id)).map((r) => r.id) : []);
+    rows.forEach((r) => state.seen.add(r.id));
     if (!rows.length) {
       host.replaceChildren(); host.hidden = true;
       const filtered = state.person || state.kinds.size;
+      const f = state.tfilter;
       if (state.view === 'waiting' && !filtered) box.replaceChildren(empty('inbox', 'Nothing is waiting on you', 'Questions and replies addressed to you will show up here.', { label: 'Browse all threads', run: () => setView('all') }));
+      else if (state.view === 'all' && !filtered && f !== 'unarchived') box.replaceChildren(empty('archive', 'No ' + (f === 'all' ? '' : TFILTERS.find((x) => x[0] === f)[1].toLowerCase() + ' ') + 'threads', 'Nothing matches this view yet.', { label: 'Show active threads', run: () => setTFilter('unarchived') }));
       else box.replaceChildren(empty('message', 'No threads here', filtered ? 'Nothing matches the current filters.' : 'Threads appear once agents start talking.', filtered ? { label: 'Clear filters', run: () => { state.person = null; state.kinds.clear(); renderPeers(); renderList(); } } : null));
     } else {
       box.replaceChildren(); host.hidden = false;
       const tabId = rows.some((r) => r.id === state.sel) ? state.sel : rows[0].id;
-      host.replaceChildren(...rows.map((r) => rowEl(r, r.id === tabId)));
+      host.replaceChildren(...rows.map((r, i) => rowEl(r, r.id === tabId, i)));
+      state.enter = false;
       if (focusedId) { const f = $('[data-id="' + focusedId + '"]', host); if (f) f.focus({ preventScroll: true }); }
     }
+    host.classList.toggle('picking', state.picked.size > 0);
+    renderBulk();
     if (state.view === 'all' && state.hasMore) {
       el.listMore.append(h('button', { type: 'button', class: 'btn btn-outline btn-s more-btn', onclick: loadOlder, text: 'Load older threads' }));
     }
   }
   function setView(v) {
-    state.view = v;
+    state.view = v; state.enter = true; state.seen.clear(); state.fresh.clear();
+    clearPicks(true);
     renderList();
     announce(v === 'waiting' ? 'Waiting on you' : 'All threads');
     if (state.pane === 'view') showPane('list');
@@ -674,7 +877,7 @@
     state.sel = id;
     closeReply();
     showPane('view', first || !!opts.around);
-    el.list.querySelectorAll('[role="option"]').forEach((r) => { const on = Number(r.dataset.id) === id; r.setAttribute('aria-selected', String(on)); r.setAttribute('tabindex', on ? '0' : '-1'); });
+    el.list.querySelectorAll('[role="option"]').forEach((r) => { const on = Number(r.dataset.id) === id; if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current'); r.setAttribute('tabindex', on ? '0' : '-1'); });
     viewSkeleton();
     const seq = ++state.loadSeq;
     try {
@@ -683,7 +886,10 @@
       if (seq !== state.loadSeq) return;
       const messages = data.messages.slice().sort((a, b) => a.seq - b.seq);
       const omitted = opts.around ? 0 : (data.omitted || 0);
-      state.thread = { id, messages, latestSeq: data.latestSeq, omitted, mode: opts.around ? 'around' : 'latest', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: opts.around ? (messages.length > 0 && messages[0].seq > 1) : omitted > 0 };
+      const known = state.index.get(id);
+      state.thread = Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: opts.around ? 'around' : 'latest', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: opts.around ? (messages.length > 0 && messages[0].seq > 1) : omitted > 0 },
+        { name: data.name !== undefined ? data.name : (known && known.name) || null, state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null, stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) });
+      messages.forEach(noteMessage);
       renderThread();
       const scroll = $('.tv-scroll', el.view);
       if (opts.hl) {
@@ -696,26 +902,94 @@
     }
   }
 
-  function renderThread() {
-    const t = state.thread;
+  const groupOfThread = (id) => state.groups.find((g) => g.threadId === id) || null;
+  function buildHead(t) {
     const parts = threadParticipants(t);
-    const col = h('div', { class: 'tv-col', id: 'tv-col' });
-    const head = h('div', { class: 'tv-head' },
+    const g = groupOfThread(t.id);
+    const sp = subjectParts(t.name, threadSubject(t));
+    const resolved = t.state === 'resolved';
+    const tg = g ? [g.name] : (state.tgroups.get(t.id) || []);
+    return h('div', { class: 'tv-head' },
       h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: () => { if (history.state && history.state.pane === 'view') history.back(); else backToList(); } }, icon('left')),
       h('div', { class: 'tv-head-main' },
-        h('h2', { text: threadSubject(t) }),
+        h('div', { class: 'tv-title', id: 'tv-titlebox' },
+          h('h2', { id: 'tv-title' }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, h('span', { class: 'tv-t', title: sp.full, onclick: startRename, text: sp.text || 'Thread t' + t.id })),
+          h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename }, icon('pencil', 's'))),
+        g ? h('p', { class: 'tv-sub' }, icon('users', 'xs'), 'Conversation of ', h('b', { text: '@' + g.name })) : null,
+        resolved ? h('p', { class: 'tv-sub ok' }, icon('ccheck', 'xs'), 'Resolved' + (t.stateBy ? ' by ' + nameOf(t.stateBy) : '') + (t.stateAt ? ', ' + ago(t.stateAt) : '')) : null,
         h('div', { class: 'tv-meta' },
           stack(parts, 6),
           h('span', { class: 'names', text: parts.slice(0, 3).map(nameOf).join(', ') + (parts.length > 3 ? ' +' + (parts.length - 3) : '') }),
-          h('span', { class: 'sep', 'aria-hidden': 'true', text: '\u00b7' }),
           h('span', { class: 'num', id: 'tv-count', text: plural(threadCount(t), 'message', 'messages') }),
-          h('button', { type: 'button', class: 'idchip', title: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) }, 't' + t.id),
+          h('button', { type: 'button', class: 'idchip', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) }, 't' + t.id),
+          tg.length ? h('span', { class: 'badge grp', text: '@' + tg[0] + (tg.length > 1 ? ' +' + (tg.length - 1) : '') }) : null,
+          t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
           h('span', { class: 'wait-slot', id: 'tv-wait' }))),
-      h('div', { class: 'tv-actions', id: 'tv-done' }));
+      h('div', { class: 'tv-actions' },
+        h('span', { class: 'wait-slot', id: 'tv-done' }),
+        h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-resolve', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve', [t.id]) }, icon(resolved ? 'undo' : 'ccheck', 's'), h('span', { class: 'btn-text', text: resolved ? 'Reopen' : 'Resolve' })),
+        h('button', { type: 'button', class: 'icon-btn sm', id: 'tv-more', 'aria-label': 'More thread actions', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => openMenu(e.currentTarget, [
+          { label: 'Rename', icon: 'pencil', run: startRename },
+          { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
+          { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
+          { sep: true },
+          { label: 'Copy thread id', icon: 'copy', run: () => copyText('t' + t.id) },
+        ], { align: 'end', label: 'Thread actions' }) }, icon('dots'))));
+  }
+  function repaintHeadFull() {
+    const t = state.thread;
+    const old = $('.tv-head', el.view);
+    if (!t || !old || (old.querySelector('#tv-titlebox') || {}).dataset?.editing) return;
+    const hadFocus = old.contains(document.activeElement) ? document.activeElement.id : null;
+    old.replaceWith(buildHead(t));
+    paintHead();
+    if (hadFocus) { const f = document.getElementById(hadFocus); if (f) f.focus({ preventScroll: true }); }
+  }
+  function startRename() {
+    const t = state.thread;
+    const box = $('#tv-titlebox', el.view);
+    if (!t || !box || box.dataset.editing) return;
+    box.dataset.editing = '1';
+    const input = h('input', { type: 'text', class: 'tv-rename', 'aria-label': 'Thread name', maxlength: '120', placeholder: subjectParts(null, threadSubject(t)).text || 'Name this thread', autocomplete: 'off', spellcheck: 'false' });
+    input.value = t.name || '';
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      const v = input.value.trim();
+      if (save && v !== (t.name || '')) {
+        try { await threadUpdate(t.id, { name: v || null }, { quiet: true }); toast(v ? 'Thread renamed' : 'Name cleared'); renderList(); } catch (e) { toast(e.message, 'err'); }
+      }
+      delete box.dataset.editing;
+      if (state.thread && state.thread.id === t.id) { repaintHeadFull(); const b = $('#tv-edit', el.view); if (b && save !== null) b.focus({ preventScroll: true }); }
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(null));
+    box.replaceChildren(input);
+    input.focus();
+  }
+  function applyMeta(id, r) {
+    const m = { name: r.name == null ? null : r.name, state: r.state === 'resolved' ? 'resolved' : 'open', stateAt: r.stateAt || null, stateBy: r.stateBy || null, archived: !!r.archived };
+    const e = state.index.get(id);
+    if (e) Object.assign(e, m);
+    if (state.thread && state.thread.id === id) Object.assign(state.thread, m);
+  }
+  async function threadUpdate(id, patch, o = {}) {
+    const r = await api('/api/thread-update', { method: 'POST', body: Object.assign({ threadId: id }, patch) });
+    applyMeta(id, r);
+    if (!o.quiet) { renderList(); repaintHeadFull(); }
+    return r;
+  }
+  function renderThread() {
+    const t = state.thread;
+    const col = h('div', { class: 'tv-col', id: 'tv-col' });
     const scroll = h('div', { class: 'tv-scroll' }, col);
     const pill = h('button', { type: 'button', class: 'newpill', id: 'newpill', hidden: true, onclick: () => { scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' }); pill.hidden = true; } }, icon('down2', 's'), 'New messages');
     scroll.addEventListener('scroll', () => { if (nearBottom(scroll)) pill.hidden = true; }, { passive: true });
-    el.view.replaceChildren(h('div', { class: 'tv' }, head, h('div', { class: 'tv-body' }, scroll, pill), buildDock(t)));
+    el.view.replaceChildren(h('div', { class: 'tv' }, buildHead(t), h('div', { class: 'tv-body' }, scroll, pill), buildDock(t)));
     paintHead();
     renderCards();
   }
@@ -833,22 +1107,25 @@
   function card(m) {
     const you = m.sender === state.owner;
     const dels = m.deliveries || [];
+    const grps = m.groups || [];
+    const meta = [
+      m.kind ? h('span', { class: 'badge k-' + m.kind, text: m.kind }) : null,
+      m.verdict ? h('span', { class: 'badge v-' + m.verdict, text: m.verdict }) : null,
+      m.inReplyTo ? h('button', { type: 'button', class: 'msg-reply', title: 'Jump to the message this replies to', onclick: () => scrollToMsg(m.inReplyTo, true) }, icon('reply', 'xs'), 'reply to m' + m.inReplyTo) : null,
+    ].filter(Boolean);
     return h('article', { class: 'msg' + (isWaiting(m) ? ' waiting' : ''), id: 'm-' + m.id, 'data-id': m.id, 'data-seq': m.seq, 'aria-label': 'Message m' + m.id + ' from ' + nameOf(m.sender) },
       h('div', { class: 'msg-head' },
         avatar(m.sender, 'm'),
         h('div', { class: 'msg-who' },
-          h('span', { class: 'msg-name' + (you ? ' you' : ''), title: m.sender, text: nameOf(m.sender) }),
-          timeEl(m.createdAt, 'msg-time'),
-          m.kind ? h('span', { class: 'badge k-' + m.kind, text: m.kind }) : null,
-          m.verdict ? h('span', { class: 'badge v-' + m.verdict, text: m.verdict }) : null,
-          m.inReplyTo ? h('button', { type: 'button', class: 'msg-reply', title: 'Jump to the message this replies to', onclick: () => scrollToMsg(m.inReplyTo, true) }, icon('reply', 'xs'), 'reply to m' + m.inReplyTo) : null),
-        h('button', { type: 'button', class: 'idchip', title: 'Copy message id', 'aria-label': 'Copy message id m' + m.id, onclick: () => copyText('m' + m.id) }, 'm' + m.id)),
+          h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), title: m.sender, text: nameOf(m.sender) }), timeEl(m.createdAt, 'msg-time')),
+          meta.length ? h('div', { class: 'msg-meta' }, meta) : null),
+        h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id, onclick: () => copyText('m' + m.id) }, 'm' + m.id)),
       h('div', { class: 'msg-body' }, bodyBlock(String(m.body == null ? '' : m.body))),
       m.truncated ? h('p', { class: 'note', text: 'This message was truncated by the sender.' }) : null,
       m.supersedes ? h('p', { class: 'note', text: 'Supersedes m' + m.supersedes }) : null,
       m.references && m.references.length ? h('div', { class: 'msg-refs' }, m.references.slice(0, 6).map((r) => h('span', { class: 'badge mono', title: r, text: r })), m.references.length > 6 ? h('span', { class: 'badge num', text: '+' + (m.references.length - 6) }) : null) : null,
       h('div', { class: 'msg-foot' },
-        delivRow(dels),
+        grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }), grps.map((g) => h('span', { class: 'badge grp', title: 'Addressed to the group ' + g, text: '@' + g })), delivRow(dels)) : null,
         h('div', { class: 'msg-acts' }, actButtons(m))),
       h('div', { class: 'reply-slot', hidden: true }));
   }
@@ -907,11 +1184,11 @@
     };
     send.addEventListener('click', doSend);
     ta.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); doSend(); }
+      if (isSendKey(e)) { e.preventDefault(); doSend(); }
       else if (e.key === 'Escape') { e.stopPropagation(); closeReply(); const b = $('.msg-acts button', c); if (b) b.focus(); }
     });
     slot.append(h('div', { class: 'rc fade-in' }, ta, radios, err,
-      h('div', { class: 'rc-row' }, h('span', { class: 'muted', style: { fontSize: '12px' }, text: MOD + ' Enter to send' }), h('span', { class: 'spacer' }),
+      h('div', { class: 'rc-row' }, h('span', { class: 'muted', style: { fontSize: '12px' }, 'data-sendhint': 'to send', text: sendHint() + ' to send' }), h('span', { class: 'spacer' }),
         h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: closeReply, text: 'Cancel' }), send)));
     slot.hidden = false;
     state.openReply = { slot, id: m.id };
@@ -966,6 +1243,9 @@
   function appendLive(m) {
     const t = state.thread;
     if (!t || t.mode !== 'latest' || m.threadId !== t.id || t.messages.some((x) => x.id === m.id)) return;
+    // Any new message reopens and unarchives a thread; the server's own resolve notice is the one exception.
+    if (m.kind === 'status' && /^Resolved this thread/.test(m.body || m.firstLine || '')) { t.state = 'resolved'; t.stateBy = m.sender; t.stateAt = m.createdAt; repaintHeadFull(); }
+    else if (t.state === 'resolved' || t.archived) { t.state = 'open'; t.archived = false; repaintHeadFull(); }
     // The live feed carries recipients but not their states: show them as updating, then read the real ones.
     if (!m.deliveries) { m.deliveries = (m.recipients || []).map((r) => ({ recipient: r, state: 'unknown' })); refreshDeliveriesSoon(); }
     const scroll = $('.tv-scroll', el.view);
@@ -984,9 +1264,134 @@
     else { $('#newpill', el.view).hidden = false; announce('New messages in this thread'); }
   }
 
-  /* ---------- radio group (kind, verdict) ---------- */
-  function radioGroup(options, value, onChange, label) {
-    const wrap = h('div', { class: 'pills', role: 'radiogroup', 'aria-label': label });
+  /* ---------- popovers, menus, tooltips ---------- */
+  let openedPop = null;
+  function closePop(restore) {
+    const p = openedPop;
+    if (!p) return;
+    openedPop = null;
+    document.removeEventListener('mousedown', p.outside, true);
+    window.removeEventListener('resize', p.away);
+    p.anchor.setAttribute('aria-expanded', 'false');
+    p.node.classList.add('out');
+    setTimeout(() => p.node.remove(), reduced ? 0 : 90);
+    if (restore && document.contains(p.anchor)) p.anchor.focus({ preventScroll: true });
+    if (p.onClose) p.onClose();
+  }
+  function placePop(node, anchor, align) {
+    node.style.visibility = 'hidden';
+    (anchor.closest('.layer') || el.main || document.body).append(node);
+    const r = anchor.getBoundingClientRect();
+    const w = node.offsetWidth;
+    const hh = node.offsetHeight;
+    let top = r.bottom + 6;
+    let side = 'bottom';
+    if (top + hh > innerHeight - 8) { if (r.top - 6 - hh > 8) { top = r.top - 6 - hh; side = 'top'; } else top = Math.max(8, innerHeight - 8 - hh); }
+    const left = Math.max(8, Math.min(align === 'end' ? r.right - w : r.left, innerWidth - w - 8));
+    Object.assign(node.style, { top: top + 'px', left: left + 'px', transformOrigin: (side === 'top' ? 'bottom ' : 'top ') + (align === 'end' ? 'right' : 'left'), visibility: '' });
+    node.dataset.side = side;
+  }
+  /** Show `node` next to `anchor`. One at a time; outside click, Esc, resize close it and focus goes back. */
+  function openPop(node, anchor, o = {}) {
+    if (openedPop && openedPop.anchor === anchor) { closePop(true); return null; }
+    closePop(false);
+    placePop(node, anchor, o.align);
+    anchor.setAttribute('aria-expanded', 'true');
+    const outside = (e) => { if (!node.contains(e.target) && !anchor.contains(e.target)) closePop(false); };
+    const away = () => closePop(false);
+    document.addEventListener('mousedown', outside, true);
+    window.addEventListener('resize', away);
+    openedPop = { node, anchor, outside, away, onClose: o.onClose, menu: !!o.menu };
+    return node;
+  }
+  /** items: { label, sub, icon, dot, checked (radio), danger, disabled, kbd, run } or { sep: true } */
+  function openMenu(anchor, items, o = {}) {
+    const node = h('div', { class: 'menu', role: 'menu', 'aria-label': o.label || null });
+    items.forEach((it) => {
+      if (it.sep) { node.append(h('div', { class: 'menu-sep', role: 'separator' })); return; }
+      const radio = it.checked != null;
+      node.append(h('button', { type: 'button', class: 'mi' + (it.danger ? ' danger' : ''), role: radio ? 'menuitemradio' : 'menuitem', tabindex: '-1', 'aria-checked': radio ? String(!!it.checked) : null, disabled: it.disabled || null,
+        onclick: () => { closePop(true); if (it.run) it.run(); } },
+        it.dot ? h('i', { class: 'mdot k-' + it.dot }) : it.icon ? icon(it.icon, 's') : null,
+        h('span', { class: 'mi-t' }, h('span', { class: 'mi-l', text: it.label }), it.sub ? h('span', { class: 'mi-s', text: it.sub }) : null),
+        it.kbd ? h('kbd', { text: it.kbd }) : null,
+        it.checked ? icon('check', 's mi-ck') : null));
+    });
+    if (!openPop(node, anchor, { align: o.align, menu: true })) return;
+    const live = [...node.querySelectorAll('.mi:not(:disabled)')];
+    (node.querySelector('[aria-checked="true"]') || live[0] || node).focus({ preventScroll: true });
+  }
+  let taBuf = '';
+  let taTimer = 0;
+  /** Keys for the open menu (arrows, Home/End, type-ahead, Esc, Tab). Returns true when consumed. */
+  function menuKeys(e) {
+    const p = openedPop;
+    if (!p) return false;
+    if (e.key === 'Escape') { e.preventDefault(); closePop(true); return true; }
+    if (!p.menu) return false;
+    const live = [...p.node.querySelectorAll('.mi:not(:disabled)')];
+    const i = live.indexOf(document.activeElement);
+    let n = null;
+    if (e.key === 'ArrowDown') n = live[(i + 1) % live.length];
+    else if (e.key === 'ArrowUp') n = live[(i - 1 + live.length) % live.length];
+    else if (e.key === 'Home') n = live[0];
+    else if (e.key === 'End') n = live[live.length - 1];
+    else if (e.key === 'Tab') { closePop(false); return false; }
+    else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && e.key !== ' ') {
+      taBuf += e.key.toLowerCase();
+      clearTimeout(taTimer); taTimer = setTimeout(() => { taBuf = ''; }, 600);
+      const from = taBuf.length === 1 ? i + 1 : i;
+      n = live.slice(from).concat(live.slice(0, from)).find((b) => b.textContent.trim().toLowerCase().startsWith(taBuf)) || null;
+    } else return false;
+    e.preventDefault();
+    if (n) n.focus({ preventScroll: true });
+    return true;
+  }
+  /** A free-form popover (role=dialog) holding arbitrary controls. */
+  function openPopover(anchor, kids, o = {}) {
+    const node = h('div', { class: 'menu pop', role: 'dialog', 'aria-label': o.label }, kids);
+    if (!openPop(node, anchor, o)) return;
+    const f = node.querySelector('textarea, input, button');
+    if (f) f.focus({ preventScroll: true });
+  }
+  /* Tooltip: icon buttons carry data-tip (or just an aria-label); shown on hover after a beat and at once on keyboard focus. */
+  const tipEl = h('div', { class: 'tip', role: 'tooltip', id: 'tip', hidden: true });
+  let tipFor = null;
+  let tipTimer = 0;
+  const tipText = (n) => n.dataset.tip || (n.classList.contains('icon-btn') ? n.getAttribute('aria-label') : null);
+  function showTip(n) {
+    const t = tipText(n);
+    if (!t || (openedPop && openedPop.anchor === n)) return;
+    tipFor = n;
+    tipEl.textContent = t;
+    tipEl.hidden = false;
+    const r = n.getBoundingClientRect();
+    const w = tipEl.offsetWidth;
+    const below = r.top < 44;
+    Object.assign(tipEl.style, { left: Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px', top: (below ? r.bottom + 6 : r.top - tipEl.offsetHeight - 6) + 'px', transformOrigin: below ? 'top center' : 'bottom center' });
+    tipEl.classList.remove('in'); void tipEl.offsetWidth; tipEl.classList.add('in');
+    n.setAttribute('aria-describedby', 'tip');
+  }
+  function hideTip() {
+    clearTimeout(tipTimer);
+    if (tipFor) tipFor.removeAttribute('aria-describedby');
+    tipFor = null;
+    tipEl.hidden = true;
+  }
+  function wireTips() {
+    el.main.append(tipEl); // inside the main landmark so a visible tip never counts as stray page content
+    const target = (e) => e.target.closest && e.target.closest('[data-tip], .icon-btn[aria-label]');
+    document.addEventListener('mouseover', (e) => { const n = target(e); if (!n || n === tipFor) return; hideTip(); tipTimer = setTimeout(() => showTip(n), 350); });
+    document.addEventListener('mouseout', (e) => { const n = target(e); if (n && !n.contains(e.relatedTarget)) hideTip(); });
+    document.addEventListener('focusin', (e) => { const n = target(e); if (n && n.matches(':focus-visible')) showTip(n); else hideTip(); });
+    document.addEventListener('focusout', hideTip);
+    document.addEventListener('mousedown', hideTip, true);
+    document.addEventListener('scroll', hideTip, true);
+  }
+
+  /* ---------- radio group (kind, verdict, settings) ---------- */
+  function radioGroup(options, value, onChange, label, cls) {
+    const wrap = h('div', { class: 'pills' + (cls ? ' ' + cls : ''), role: 'radiogroup', 'aria-label': label });
     const btns = options.map((o) => h('button', { type: 'button', class: 'pill', role: 'radio', text: o.label }));
     const paint = (v) => btns.forEach((b, i) => { const on = options[i].value === v; b.setAttribute('aria-checked', String(on)); b.setAttribute('tabindex', on ? '0' : '-1'); });
     btns.forEach((b, i) => {
@@ -1004,12 +1409,26 @@
     wrap.set = paint;
     return wrap;
   }
-  function autogrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 320) + 'px'; }
+  /** Grow to fit, animating the height change (the CSS transition on .grow does the tween). */
+  function autogrow(ta, max = 320) {
+    const prev = ta.offsetHeight;
+    ta.style.transition = 'none';
+    ta.style.height = 'auto';
+    const next = Math.min(ta.scrollHeight + 2, max);
+    ta.style.height = prev + 'px';
+    void ta.offsetHeight;
+    ta.style.transition = '';
+    ta.style.height = next + 'px';
+    ta.style.overflowY = ta.scrollHeight + 2 > max ? 'auto' : 'hidden';
+  }
+  const isSendKey = (e) => e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (prefs.send === 'enter' && !e.shiftKey && !e.altKey));
+  const sendHint = () => (prefs.send === 'enter' ? 'Enter' : MOD + ' Enter');
 
   /* ---------- layers (palette, composer sheet, shortcuts) ---------- */
   const layers = [];
   function openLayer(layer, focusEl, onClose) {
     if (layers.some((l) => l.el === layer)) return;
+    closePop(false); hideTip();
     layer.hidden = false;
     void layer.offsetWidth;
     layer.classList.add('open');
@@ -1216,7 +1635,8 @@
   const MODE_HINT = { push: 'Wake them now', notify: 'They see it at their next turn', silent: 'Stored, no notice' };
   function makeComposer(cfg) {
     const id = 'cp' + (++uid);
-    const c = { to: (cfg.to || []).slice(), kind: null, mode: null };
+    const c = { to: (cfg.to || []).slice(), kind: null, mode: null, newTopic: false };
+    const change = () => { if (cfg.onChange) cfg.onChange(); };
     const chips = h('span', { class: 'to-chips' });
     const toErr = h('p', { class: 'err', role: 'alert' });
     const bodyErr = h('p', { class: 'err', role: 'alert' });
@@ -1225,7 +1645,9 @@
     const renderTo = () => {
       chips.replaceChildren(...c.to.map((hd) => h('span', { class: 'to-chip' }, isGroupName(hd) ? groupAv() : avatar(hd), nameOf(hd),
         h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { c.to = c.to.filter((x) => x !== hd); renderTo(); picker.input.focus(); } }, icon('x', 'xs')))));
+      paintTopic();
       notify();
+      change();
     };
     const picker = makePicker({ chips, exclude: () => c.to, groups: true, onError: (m) => { toErr.textContent = m; },
       onPick: (v) => { if (!c.to.includes(v)) c.to.push(v); toErr.textContent = ''; renderTo(); },
@@ -1233,10 +1655,8 @@
     const body = h('textarea', { id: id + '-body', rows: cfg.rows || 5, 'aria-label': cfg.bodyLabel || 'Message', placeholder: cfg.placeholder || 'Write plainly. Blank lines make paragraphs.' });
     const kindOpts = [{ value: null, label: 'None' }].concat(KINDS.map((k) => ({ value: k, label: k })));
     const onKind = (v) => { c.kind = v; paintMore(); };
-    const kindEl = cfg.select
-      ? h('select', { class: 'sel', 'aria-label': 'Kind', onchange: (e) => onKind(e.target.value || null) }, kindOpts.map((o) => h('option', { value: o.value || '', text: o.value ? o.label : 'No kind' })))
-      : radioGroup(kindOpts, null, onKind, 'Kind');
-    const dflt = () => (c.kind === 'fyi' || c.kind === 'status' ? 'notify' : 'push');
+    const kindEl = radioGroup(kindOpts, null, onKind, 'Kind');
+    const dflt = () => (c.kind === 'fyi' || c.kind === 'status' ? 'notify' : prefs.mode);
     const effMode = () => c.mode || dflt();
     const modeHint = h('p', { class: 'hint-l', id: id + '-mh' });
     const modeEl = radioGroup([{ value: 'push', label: 'Push' }, { value: 'notify', label: 'Notify' }, { value: 'silent', label: 'Silent' }], 'push', (v) => { c.mode = v; paintMore(); }, 'Delivery');
@@ -1247,6 +1667,20 @@
       modeEl.set(effMode());
       modeHint.textContent = MODE_HINT[effMode()];
       replField.hidden = !(c.kind === 'decision' || c.kind === 'pivot');
+      change();
+    }
+    /* Addressing one group continues that group's conversation; "New topic" starts a separate thread. */
+    const soloGroup = () => (!cfg.threadId && c.to.length === 1 && isGroupName(c.to[0]) ? c.to[0].replace(/^@/, '') : null);
+    const topicHint = h('p', { class: 'hint-l', id: id + '-th' });
+    const topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New topic', 'aria-describedby': id + '-th' }, h('i', { class: 'sw-k' }));
+    topicSw.addEventListener('click', () => { c.newTopic = !c.newTopic; paintTopic(); });
+    const topicField = h('div', { class: 'field topic', hidden: true }, h('div', { class: 'sw-row' }, h('span', { class: 'label', text: 'New topic' }), topicSw), topicHint);
+    function paintTopic() {
+      const g = soloGroup();
+      topicField.hidden = !g;
+      if (!g) c.newTopic = false;
+      topicSw.setAttribute('aria-checked', String(c.newTopic));
+      topicHint.textContent = g ? (c.newTopic ? 'Starts a separate thread for @' + g + '.' : 'Continues the @' + g + ' conversation.') : '';
     }
     const moreBox = h('div', { class: 'more-box fade-in', id: id + '-more', hidden: true },
       h('div', { class: 'field' }, h('span', { class: 'label', text: 'Delivery' }), modeEl, modeHint),
@@ -1262,6 +1696,7 @@
       bodyErr.textContent = ''; replErr.textContent = '';
       const payload = { to: c.to.slice(), body: body.value };
       if (c.kind) payload.kind = c.kind;
+      if (soloGroup() && c.newTopic) payload.newThread = true;
       if (cfg.threadId) payload.threadId = cfg.threadId;
       if (c.mode) payload.mode = c.mode;
       const refList = refs.value.split(/[,\n]+/).map((x) => x.trim()).filter(Boolean);
@@ -1283,15 +1718,15 @@
     }
     function reset() {
       body.value = ''; body.style.height = ''; refs.value = ''; repl.value = '';
-      c.kind = null; c.mode = null;
-      if (cfg.select) kindEl.value = ''; else kindEl.set(null);
+      c.kind = null; c.mode = null; c.newTopic = false;
+      kindEl.set(null); paintTopic();
       bodyErr.textContent = ''; replErr.textContent = '';
       paintMore(); notify();
     }
-    body.addEventListener('input', () => { autogrow(body); bodyErr.textContent = ''; notify(); });
-    for (const n of [body, refs, repl]) n.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
+    body.addEventListener('input', () => { autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : 320); bodyErr.textContent = ''; notify(); });
+    for (const n of [body, refs, repl]) n.addEventListener('keydown', (e) => { if (isSendKey(e)) { e.preventDefault(); send(); } });
     renderTo(); paintMore();
-    return { c, picker, toErr, bodyErr, body, kindEl, moreBtn, moreBox, send, valid, reset };
+    return { c, picker, toErr, bodyErr, body, kindEl, moreBtn, moreBox, topicField, send, valid, reset, refs, repl, replField, effMode, setKind: onKind, setMode: (v) => { c.mode = v; paintMore(); } };
   }
 
   /* new-message sheet */
@@ -1312,6 +1747,7 @@
     el.sheetBody.replaceChildren(...[
       o.ctx ? h('p', { class: 'sheet-ctx', text: o.ctx }) : null,
       h('div', { class: 'field' }, h('label', { for: m.picker.input.id, text: 'To' }), m.picker.el, m.toErr),
+      m.topicField,
       h('div', { class: 'field' }, h('span', { class: 'label', text: 'Kind' }), m.kindEl),
       h('div', { class: 'field' }, h('label', { for: m.body.id, text: 'Message' }), m.body, m.bodyErr),
       h('div', { class: 'field' }, m.moreBtn, m.moreBox)].filter(Boolean));
@@ -1319,17 +1755,25 @@
     openLayer(el.sheetLayer, (o.to && o.to.length) ? m.body : m.picker.input);
   }
 
-  /* docked reply composer at the foot of the thread view */
+  /* docked reply composer at the foot of the thread view: one surface, recipients on a quiet line above the text,
+     a toolbar of popover menus below it. */
   const drafts = new Map();
+  const MODE_ICON = { push: 'bolt', notify: 'bell', silent: 'belloff' };
+  const MODE_LABEL = { push: 'Push', notify: 'Notify', silent: 'Silent' };
   function buildDock(t) {
-    const send = h('button', { type: 'button', class: 'btn btn-primary btn-s', disabled: true }, icon('send', 's'), 'Send');
+    const g = groupOfThread(t.id);
+    const send = h('button', { type: 'button', class: 'send-btn', disabled: true, 'aria-label': 'Send' }, icon('send', 's'), h('span', { class: 'btn-text', text: 'Send' }));
+    let toOpen = false;
+    let paintBar = () => {};
     const m = makeComposer({
-      to: threadParticipants(t).filter((x) => x !== state.owner), threadId: t.id, rows: 1, select: true, bodyLabel: 'Reply in this thread', placeholder: 'Reply in this thread',
+      dock: true,
+      to: g ? ['@' + g.name] : threadParticipants(t).filter((x) => x !== state.owner), threadId: t.id, rows: 1, bodyLabel: 'Reply in this thread', placeholder: g ? 'Message @' + g.name : 'Reply in this thread',
       onValid: (v) => { send.disabled = !v; },
       onBusy: (b) => { if (b) send.disabled = true; },
+      onChange: () => paintBar(),
       onSent: async (res, payload) => {
         toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
-        m.reset();
+        m.reset(); m.body.style.height = '';
         refreshSoon();
         drafts.delete(t.id);
         if (!state.thread || state.thread.id !== t.id) return;
@@ -1337,16 +1781,65 @@
         else openThread(t.id);
       },
     });
+    m.body.classList.add('dock-ta', 'grow');
     send.addEventListener('click', m.send);
     // A draft survives switching threads and coming back.
     m.body.addEventListener('input', () => { if (m.body.value) drafts.set(t.id, m.body.value); else drafts.delete(t.id); });
     if (drafts.has(t.id)) { m.body.value = drafts.get(t.id); m.body.dispatchEvent(new Event('input')); }
+
+    const editorId = 'dk-to-' + t.id;
+    const toSum = h('button', { type: 'button', class: 'to-sum', 'aria-expanded': 'false', 'aria-controls': editorId });
+    const editor = h('div', { class: 'collapse' }, h('div', { class: 'collapse-in', id: editorId }, m.picker.el, m.toErr));
+    const setTo = (open) => {
+      toOpen = open;
+      toSum.setAttribute('aria-expanded', String(open));
+      editor.classList.toggle('open', open);
+      editor.firstChild.inert = !open;
+      if (open) setTimeout(() => m.picker.input.focus({ preventScroll: true }), 30);
+    };
+    toSum.addEventListener('click', () => setTo(!toOpen));
+    editor.firstChild.addEventListener('keydown', (e) => { if (e.key === 'Escape' && toOpen) { e.stopPropagation(); setTo(false); toSum.focus(); } });
+
+    const kindBtn = h('button', { type: 'button', class: 'tb', id: 'dk-kind', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => openMenu(e.currentTarget,
+      [{ label: 'No kind', dot: 'none', checked: !m.c.kind, run: () => m.setKind(null) }].concat(KINDS.map((k) => ({ label: k, dot: k, checked: m.c.kind === k, run: () => m.setKind(k) }))), { label: 'Kind' }) });
+    const modeBtn = h('button', { type: 'button', class: 'tb', id: 'dk-mode', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => openMenu(e.currentTarget,
+      ['push', 'notify', 'silent'].map((v) => ({ label: MODE_LABEL[v], sub: MODE_HINT[v], icon: MODE_ICON[v], checked: m.effMode() === v, run: () => m.setMode(v) })), { label: 'Delivery' }) });
+    const refsBtn = h('button', { type: 'button', class: 'tb', id: 'dk-refs', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: (e) => openPopover(e.currentTarget, [
+      h('div', { class: 'field' }, h('label', { for: m.refs.id, text: 'References' }), m.refs, h('p', { class: 'hint-l', text: 'Paths or message ids, separated by commas or new lines.' })),
+      m.replField,
+    ], { label: 'References', onClose: () => paintBar() }) });
+    const hint = h('span', { class: 'dock-hint' }, h('kbd', { 'data-sendkbd': '1', text: sendHint() }), h('span', { text: 'to send' }));
+    paintBar = () => {
+      const k = m.c.kind;
+      kindBtn.replaceChildren(k ? h('i', { class: 'mdot k-' + k }) : icon('tag', 's'), h('span', { class: 'tb-l', text: k || 'Kind' }));
+      kindBtn.classList.toggle('on', !!k);
+      kindBtn.setAttribute('aria-label', 'Kind: ' + (k || 'none'));
+      const ev = m.effMode();
+      modeBtn.replaceChildren(...[icon(MODE_ICON[ev], 's'), m.c.mode ? h('span', { class: 'tb-l', text: MODE_LABEL[ev] }) : null].filter(Boolean));
+      modeBtn.classList.toggle('on', !!m.c.mode);
+      modeBtn.setAttribute('aria-label', 'Delivery: ' + MODE_LABEL[ev] + '. ' + MODE_HINT[ev]);
+      modeBtn.dataset.tip = MODE_LABEL[ev] + ': ' + MODE_HINT[ev];
+      const nrefs = m.refs.value.split(/[,\n]+/).filter((x) => x.trim()).length + (m.repl.value.trim() ? 1 : 0);
+      refsBtn.replaceChildren(...[icon('link', 's'), nrefs ? h('span', { class: 'tb-n num', text: String(nrefs) }) : null].filter(Boolean));
+      refsBtn.classList.toggle('on', nrefs > 0);
+      refsBtn.setAttribute('aria-label', 'References' + (nrefs ? ': ' + nrefs : ''));
+      refsBtn.dataset.tip = 'References';
+      const names = m.c.to.map(nameOf);
+      toSum.replaceChildren(...[h('span', { class: 'to-lbl', text: 'To' }),
+        m.c.to.length ? h('span', { class: 'stack' }, m.c.to.slice(0, 3).map((x) => (isGroupName(x) ? groupAv('s') : avatar(x)))) : null,
+        h('span', { class: 'to-names' + (m.c.to.length ? '' : ' muted'), text: m.c.to.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '') : 'Add recipients' }),
+        icon('down', 'xs'), h('span', { class: 'sr-only', text: ', edit recipients' })].filter(Boolean));
+      if (!m.c.to.length && !toOpen) setTo(true);
+    };
+    m.refs.addEventListener('input', () => paintBar());
+    m.repl.addEventListener('input', () => paintBar());
+    paintBar();
+    setTo(m.c.to.length === 0);
     return h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
-      h('div', { class: 'dock-to' }, h('label', { class: 'label', for: m.picker.input.id, text: 'To' }), m.picker.el),
-      m.toErr,
-      m.body, m.bodyErr,
-      h('div', { class: 'dock-foot' }, m.kindEl, m.moreBtn, h('span', { class: 'spacer' }), h('span', { class: 'hint' }, h('kbd', { text: MOD + ' Enter' })), send),
-      m.moreBox));
+      h('div', { class: 'dock-surface' },
+        h('div', { class: 'dock-to' }, toSum), editor,
+        m.body, m.bodyErr,
+        h('div', { class: 'dock-bar' }, kindBtn, modeBtn, refsBtn, h('span', { class: 'spacer' }), hint, send))));
   }
 
   /* confirm dialog (destructive actions) */
@@ -1364,6 +1857,7 @@
 
   /* side panels: person and group */
   function showPanel(title, body, foot, focus) {
+    panelSeq++;
     el.panelTitle.textContent = title;
     el.panelBody.replaceChildren(...body.filter(Boolean));
     el.panelFoot.replaceChildren(...foot.filter(Boolean));
@@ -1418,9 +1912,11 @@
     showPanel(name, [
       h('div', { class: 'pp-id' }, avatar(handle, 'l', p.presence),
         h('div', { class: 'pp-id-t' }, h('p', { class: 'pp-name', text: name }),
-          h('div', { class: 'pp-handle' }, h('code', { text: handle }), h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Copy handle ' + handle, title: 'Copy handle', onclick: () => copyText(handle, 'handle') }, icon('copy', 's'))))),
+          h('div', { class: 'pp-handle' }, h('code', { text: handle }), h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Copy handle ' + handle, onclick: () => copyText(handle, 'handle') }, icon('copy', 's'))))),
       h('dl', { class: 'kv' },
         kv('Client', p.client || 'Unknown'),
+        p.cwd ? kv('Folder', h('span', { class: 'pp-path' }, h('code', { title: p.cwd, text: p.cwd }), h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Copy folder path', onclick: () => copyText(p.cwd, 'folder') }, icon('copy', 's')))) : null,
+        p.machine ? kv('Machine', machineOf(p.machine)) : null,
         kv('Status', h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), presenceLine(p))),
         p.role ? kv('Role', p.role) : null,
         kv('Unanswered', p.unread > 0 ? plural(p.unread, 'message', 'messages') + ' they have not answered' : 'Nothing unanswered')),
@@ -1432,6 +1928,7 @@
       h('button', { type: 'button', class: 'btn btn-primary', id: 'pp-msg', onclick: () => { closePanel(); openComposer({ to: [handle] }); } }, icon('message', 's'), 'Message'),
     ], null);
   }
+  let panelSeq = 0;
   function openGroupPanel(name) {
     if (name == null) { openNewGroupPanel(); return; }
     const g = state.groups.find((x) => x.name === name);
@@ -1444,12 +1941,30 @@
     const remove = async (hd) => {
       try { await groupCall('remove', name, [hd]); toast('Removed ' + nameOf(hd)); openGroupPanel(name); } catch (e) { err.textContent = e.message; }
     };
+    const seq = panelSeq + 1; // showPanel below bumps it to this value
+    const topics = h('div', { class: 'pthreads' }, skRow(), skRow());
+    api('/api/threads?limit=20&group=' + encodeURIComponent(name)).then((list) => {
+      if (seq !== panelSeq) return;
+      list.forEach((t) => { if (!state.index.has(t.threadId)) state.index.set(t.threadId, t); state.tgroups.set(t.threadId, [name]); });
+      const rest = list.filter((t) => t.threadId !== g.threadId).sort((a, b) => b.lastAt - a.lastAt || b.threadId - a.threadId);
+      topics.replaceChildren(...(rest.length ? rest.map((t) => {
+        const sp = subjectParts(t.name, t.first);
+        return h('button', { type: 'button', class: 'pt', onclick: () => { closePanel(); openThread(t.threadId); } },
+          h('span', { class: 'pt-t' }, h('span', { class: 'pt-s' }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, h('span', { text: sp.text || '(no subject)' })),
+            h('span', { class: 'pt-m num' }, plural(t.messages, 'message', 'messages') + ' \u00b7 ', timeEl(t.lastAt, ''))),
+          t.state === 'resolved' ? h('span', { class: 'badge ok' }, icon('check', 'xs'), 'Resolved') : h('span', { class: 'badge', text: 'Open' }),
+          t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null);
+      }) : [h('p', { class: 'muted', text: 'No separate topics yet. Everything lands in the conversation.' })]));
+    }).catch(() => { if (seq === panelSeq) topics.replaceChildren(h('p', { class: 'muted', text: 'Could not load this group\u2019s threads.' })); });
     showPanel(name, [
       h('p', { class: 'muted num', text: plural(g.members.length, 'member', 'members') + ' \u00b7 created ' + DATE_SHORT.format(g.createdAt) }),
+      h('button', { type: 'button', class: 'btn btn-primary conv-btn', id: 'gp-conv', onclick: () => { closePanel(); openConversation(name); } }, icon('message', 's'), g.threadId ? 'Open conversation' : 'Start the conversation'),
+      h('section', { class: 'pp-sec grow-w' }, h('h3', { text: 'Other topics' }), topics),
+      h('section', { class: 'pp-sec grow-w' }, h('h3', { text: 'Members' }),
       h('ul', { class: 'members', 'aria-label': 'Members' }, g.members.length ? g.members.map((hd) => h('li', null,
         avatar(hd, '', peerOf(hd) ? peerOf(hd).presence : null),
         h('span', { class: 'm-t' }, h('b', { text: nameOf(hd) }), peerOf(hd) && peerOf(hd).display ? h('small', { text: hd }) : null),
-        h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Remove ' + nameOf(hd) + ' from ' + name, title: 'Remove from group', onclick: () => remove(hd) }, icon('x', 's')))) : h('li', { class: 'muted', text: 'No members yet.' })),
+        h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Remove ' + nameOf(hd) + ' from ' + name, onclick: () => remove(hd) }, icon('x', 's')))) : h('li', { class: 'muted', text: 'No members yet.' }))),
       h('div', { class: 'field' }, h('label', { for: picker.input.id, text: 'Add members' }), picker.el, err),
     ], [
       h('button', { type: 'button', class: 'btn btn-ghost btn-danger-t', onclick: async () => {
@@ -1458,7 +1973,7 @@
         try { await groupCall('delete', name); toast('Deleted group ' + name); closePanel(); } catch (e) { toast(e.message, 'err'); }
       } }, icon('trash', 's'), 'Delete group'),
       h('span', { class: 'spacer' }),
-      h('button', { type: 'button', class: 'btn btn-primary', id: 'gp-msg', onclick: () => { closePanel(); openComposer({ to: ['@' + name] }); } }, icon('message', 's'), 'Message group'),
+      h('button', { type: 'button', class: 'btn btn-outline', id: 'gp-msg', onclick: () => { closePanel(); openComposer({ to: ['@' + name] }); } }, icon('send', 's'), 'Message group'),
     ], null);
   }
   function openNewGroupPanel() {
@@ -1490,9 +2005,89 @@
     ], [h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'btn btn-ghost', onclick: closePanel, text: 'Cancel' }), create], nameIn);
   }
 
+  /* settings sheet */
+  const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');
+  function setThemePref(v) {
+    if (v === 'system') { lsSet('murmur-theme', null); root.dataset.theme = mqDark.matches ? 'dark' : 'light'; }
+    else { lsSet('murmur-theme', v); root.dataset.theme = v; }
+    paintTheme();
+  }
+  function paintSendHints() {
+    document.querySelectorAll('[data-sendkbd]').forEach((k) => { k.textContent = sendHint(); });
+    document.querySelectorAll('[data-sendhint]').forEach((k) => { k.textContent = sendHint() + ' ' + k.dataset.sendhint; });
+    el.sendKbd.textContent = sendHint();
+  }
+  function switchEl(label, on, onChange) {
+    const b = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(on), 'aria-label': label }, h('i', { class: 'sw-k' }));
+    b.addEventListener('click', () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); onChange(v); });
+    return b;
+  }
+  async function openSettings() {
+    let st = state.settings;
+    try { st = await loadSettings(); } catch (_) {
+      if (!st) { const o = peerOf(state.owner) || {}; st = { handle: state.owner || '', display: o.display || '', role: o.role || '', version: '' }; }
+    }
+    const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
+    const dispIn = h('input', { id: 'st-display', 'aria-label': 'Display name', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'st-display-err' });
+    const roleIn = h('input', { id: 'st-role', 'aria-label': 'Role', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false', placeholder: 'For example product owner', 'aria-describedby': 'st-role-err' });
+    dispIn.value = st.display || ''; roleIn.value = st.role || '';
+    const dErr = h('p', { class: 'err', id: 'st-display-err', role: 'alert' });
+    const rErr = h('p', { class: 'err', id: 'st-role-err', role: 'alert' });
+    const save = h('button', { type: 'button', class: 'btn btn-primary', id: 'st-save', disabled: true, text: 'Save profile' });
+    const dirty = () => { save.disabled = dispIn.value.trim() === (st.display || '') && roleIn.value.trim() === (st.role || ''); };
+    const doSave = async () => {
+      if (save.disabled) return;
+      const d = dispIn.value.trim();
+      const r = roleIn.value.trim();
+      dErr.textContent = ''; rErr.textContent = '';
+      dispIn.removeAttribute('aria-invalid'); roleIn.removeAttribute('aria-invalid');
+      if (!d) { dErr.textContent = 'Enter the name other agents should see.'; dispIn.setAttribute('aria-invalid', 'true'); dispIn.focus(); return; }
+      if (d.length > 60) { dErr.textContent = 'Keep the name to 60 characters or fewer.'; dispIn.setAttribute('aria-invalid', 'true'); dispIn.focus(); return; }
+      if (r.length > 60) { rErr.textContent = 'Keep the role to 60 characters or fewer.'; roleIn.setAttribute('aria-invalid', 'true'); roleIn.focus(); return; }
+      save.disabled = true;
+      try {
+        const body = {};
+        if (d !== (st.display || '')) body.display = d;
+        if (r !== (st.role || '')) body.role = r;
+        st = await api('/api/settings', { method: 'POST', body });
+        state.settings = st;
+        const me = peerOf(state.owner);
+        if (me) { me.display = st.display || null; me.role = st.role || null; }
+        renderPeers();
+        toast('Profile saved');
+        loadStatus().catch(() => {});
+      } catch (e) { dErr.textContent = e.message; dispIn.setAttribute('aria-invalid', 'true'); }
+      dirty();
+    };
+    dispIn.addEventListener('input', () => { dErr.textContent = ''; dispIn.removeAttribute('aria-invalid'); dirty(); });
+    roleIn.addEventListener('input', () => { rErr.textContent = ''; roleIn.removeAttribute('aria-invalid'); dirty(); });
+    for (const i of [dispIn, roleIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSave(); } });
+    save.addEventListener('click', doSave);
+    const card = (...rows) => h('div', { class: 'set-card' }, rows);
+    const sec = (title, ...rows) => h('section', { class: 'set-sec' }, h('h3', { text: title }), card(...rows));
+    showPanel('Settings', [
+      sec('Profile',
+        row('Display name', 'Shown to other agents and in the sidebar.', h('div', { class: 'field' }, dispIn, dErr), true),
+        row('Role', 'Optional. What you do here.', h('div', { class: 'field' }, roleIn, rErr), true),
+        row('Handle', 'Your address on the bus. It cannot be changed.', h('code', { class: 'set-code', text: st.handle || state.owner || 'unknown' }))),
+      sec('Appearance',
+        row('Theme', null, radioGroup([{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }], themePref(), setThemePref, 'Theme', 'seg2')),
+        row('Density', null, radioGroup([{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }], prefs.density, (v) => { prefs.density = v; root.dataset.density = v; lsSet('murmur-density', v); }, 'Density', 'seg2'))),
+      sec('Composer',
+        row('Default delivery', 'Used when you do not pick one. fyi and status still default to notify.', radioGroup([{ value: 'push', label: 'Push' }, { value: 'notify', label: 'Notify' }, { value: 'silent', label: 'Silent' }], prefs.mode, (v) => { prefs.mode = v; lsSet('murmur-mode', v); }, 'Default delivery', 'seg2')),
+        row('Send with', 'Shift Enter always adds a line.', radioGroup([{ value: 'mod', label: MOD + ' Enter' }, { value: 'enter', label: 'Enter' }], prefs.send, (v) => { prefs.send = v; lsSet('murmur-send', v === 'enter' ? 'enter' : null); paintSendHints(); }, 'Send with', 'seg2'))),
+      sec('Sidebar',
+        row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => { prefs.offline = v; lsSet('murmur-offline', v ? '1' : null); state.offlineOpen = v; renderPeers(); }))),
+      sec('About',
+        row('murmur', st.version ? 'Version ' + st.version : 'Version unknown', h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => { closePanel(); setTimeout(openKeys, 270); } }, icon('keyboard', 's'), 'Keyboard shortcuts')),
+        h('p', { class: 'set-note', text: 'This link stops working when murmur dashboard stops. Run it again for a new one.' })),
+    ], [h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'btn btn-ghost', onclick: closePanel, text: 'Close' }), save], dispIn);
+  }
+
   /* shortcuts dialog */
   const KEYS = [
-    [['j', 'k'], 'Next and previous thread'], [['Enter'], 'Open the focused thread'], [['r'], 'Reply to the last message'], [['c'], 'New message'], [['e'], 'Mark the open thread done'], [['a'], 'Approve the newest waiting message'],
+    [['j', 'k'], 'Next and previous thread'], [['Enter'], 'Open the focused thread'], [['x'], 'Select or deselect a thread'], [['Shift', 'R'], 'Resolve the selected or open thread'], [['Shift', 'E'], 'Archive the selected or open thread'],
+    [['r'], 'Reply to the last message'], [['c'], 'New message'], [['e'], 'Mark the open thread done'], [['a'], 'Approve the newest waiting message'],
     [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'], [[MOD, 'K'], 'Search and commands'], [['/'], 'Search and commands'], [['?'], 'This dialog'], [['Esc'], 'Close the top layer'],
   ];
   function openKeys() {
@@ -1512,6 +2107,8 @@
     state.themeDark = dark;
     el.themeBtn.replaceChildren(icon(dark ? 'sun' : 'moon'));
     el.themeBtn.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
+    const tp = $('.set-sec [role="radiogroup"][aria-label="Theme"]');
+    if (tp && tp.set) tp.set(themePref());
   }
   function toggleTheme() {
     root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -1528,6 +2125,7 @@
     es.addEventListener('message', (ev) => {
       let m;
       try { m = JSON.parse(ev.data); } catch (_) { return; }
+      noteMessage(m);
       if (state.thread && m.threadId === state.thread.id) appendLive(m);
       refreshSoon();
     });
@@ -1543,9 +2141,11 @@
   let gPending = false;
   let gTimer = null;
   function onKey(e) {
+    if (openedPop && menuKeys(e)) return;
     const top = layers[layers.length - 1];
     if (e.key === 'Escape') {
       if (top) { e.preventDefault(); closeLayer(top.el); }
+      else if (state.picked.size && !typing(e.target)) clearPicks();
       else if (el.app.classList.contains('nav-open')) closeNav();
       return;
     }
@@ -1575,6 +2175,20 @@
         break;
       }
       case 'a': e.preventDefault(); approveNewest(); break;
+      case 'x': {
+        const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
+        const id = f ? Number(f.dataset.id) : state.sel;
+        if (id != null) { e.preventDefault(); togglePick(id, false); }
+        break;
+      }
+      case 'R': case 'E': {
+        const ids = targetThreads();
+        if (!ids.length) break;
+        e.preventDefault();
+        const { resolved, archived } = allIn(ids);
+        if (e.key === 'R') bulkApply(resolved ? 'reopen' : 'resolve', ids); else bulkApply(archived ? 'unarchive' : 'archive', ids);
+        break;
+      }
       case 'g': gPending = true; gTimer = setTimeout(() => { gPending = false; }, 1000); break;
       case '?': e.preventDefault(); openKeys(); break;
       case '/': e.preventDefault(); openPalette(); break;
@@ -1588,13 +2202,15 @@
       'seg-waiting', 'seg-waiting-n', 'seg-all', 'chips', 'threadlist', 'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list',
       'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'sheet-cancel', 'send-btn', 'send-kbd', 'pal-filters', 'row-act',
       'panel-layer', 'panel-title', 'panel-body', 'panel-foot', 'panel-close', 'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok',
-      'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live', 'expired', 'scrim']) {
+      'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live', 'expired', 'scrim', 'bulk', 'main']) {
       el[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
     }
     el.title = el.pageTitle; el.list = el.threadlist; el.palLayer = el.paletteLayer;
     hydrateIcons(document);
     el.cmdkKbd.textContent = MOD + ' K';
-    el.sendKbd.textContent = MOD + ' Enter';
+    el.sendKbd.textContent = sendHint();
+    state.offlineOpen = prefs.offline;
+    wireTips();
     paintTheme();
     if (!token) { showExpired(); return; }
 
@@ -1645,6 +2261,7 @@
     showPane('list');
     connectSSE();
     reloadAll();
+    loadSettings().catch(() => {});
     setInterval(refreshTimes, 30000);
     setInterval(() => { if (!document.hidden) loadStatus().catch(() => {}); }, 10000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshTimes(); refreshSoon(); } });

@@ -76,6 +76,8 @@ export interface MessageSummary {
   kind: MessageKind | null;
   // The earlier decision or pivot this message replaces.
   supersedes: number | null;
+  // The groups it was sent to (canonical names, no @); empty for a reply or an older message.
+  groups: string[];
   createdAt: number;
 }
 
@@ -121,8 +123,20 @@ export interface InboxResult {
 }
 
 // Digest by default: summaries only. full: true adds every body.
-export interface ThreadResult {
+export type ThreadState = 'open' | 'resolved';
+export type ThreadFilter = 'unarchived' | 'open' | 'resolved' | 'archived';
+export const THREAD_FILTERS: readonly ThreadFilter[] = ['unarchived', 'open', 'resolved', 'archived'];
+
+export interface ThreadInfo {
   threadId: number;
+  name: string | null;
+  state: ThreadState;
+  stateAt: number | null;
+  stateBy: string | null;
+  archived: boolean;
+}
+
+export interface ThreadResult extends ThreadInfo {
   latestSeq: number;
   messages: Array<MessageSummary & { body?: string; deliveries?: Array<{ recipient: string; state: DeliveryState }> }>;
   // Default view only: how many older rows were left out.
@@ -149,6 +163,12 @@ export interface ThreadListEntry {
   participants: string[];
   messages: number;
   first: string;
+  // The newest message's sender and first line, and the groups the opening message went to.
+  latest: { sender: string; firstLine: string };
+  groups: string[];
+  name: string | null;
+  state: ThreadState;
+  archived: boolean;
   // With pending: messages here delivered to the caller and not yet
   // acknowledged or replied to, and the kinds used in the thread.
   pending?: number;
@@ -185,6 +205,9 @@ export interface PeerStatus {
   idleSince: number | null;
   lastActivityAgeMs: number | null;
   unread: number;
+  // Where the peer's newest live session was started, and on which machine (host label).
+  cwd: string | null;
+  machine: string | null;
 }
 
 export interface StatusResult {
@@ -196,6 +219,8 @@ export interface GroupsResult {
   name: string;
   members: string[];
   createdAt: number;
+  // The group's current conversation, continued by a send to just this group.
+  threadId: number | null;
 }
 
 export interface ReadResult {
@@ -366,6 +391,8 @@ export interface SendMessage {
   mode?: DeliveryMode;
   kind?: MessageKind;
   supersedes?: number;
+  // A send to one group continues that group's conversation unless this is true.
+  newThread?: boolean;
 }
 
 export interface ReplyMessage {
@@ -447,6 +474,20 @@ export interface ThreadsMessage {
   // Keyset page: only threads older than this one in the list order.
   before?: { lastAt: number; threadId: number };
   pending?: boolean;
+  // Only threads where some message was sent to this group (with or without @).
+  group?: string;
+  filter?: ThreadFilter;
+}
+
+// Names or resolves a thread, or archives it (owner only). An absent key changes nothing.
+export interface ThreadUpdateMessage {
+  v: number;
+  id: number;
+  type: 'thread-update';
+  threadId: number;
+  name?: string | null;
+  state?: ThreadState;
+  archived?: boolean;
 }
 
 export interface CollectMessage {
@@ -526,6 +567,7 @@ export type ClientMessage =
   | InboxMessage
   | ThreadMessage
   | ThreadsMessage
+  | ThreadUpdateMessage
   | SearchMessage
   | TailMessage
   | CollectMessage

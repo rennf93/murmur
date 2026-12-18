@@ -32,6 +32,7 @@ interface AppendOpts {
   kind?: string | null;
   supersedes?: number | null;
   truncated?: boolean;
+  groups?: string[];
   createdAt?: number;
 }
 
@@ -50,6 +51,7 @@ function appendMessage(threadId: number, opts: AppendOpts = {}): { id: number; s
     via: opts.via ?? null,
     kind: opts.kind ?? null,
     supersedes: opts.supersedes ?? null,
+    ...(opts.groups === undefined ? {} : { groups: opts.groups }),
     createdAt: opts.createdAt ?? 1,
   });
 }
@@ -124,7 +126,10 @@ describe('Store', () => {
   it('renames a peer and repoints the native transport atomically', () => {
     store.upsertPeer('old', 'Display', null, false, 5);
     store.upsertNativeTransport('old', '/tmp/native.sock', 'tok', 6);
+    const resolved = store.createThread('old', 6);
+    store.updateThread(resolved, { state: 'resolved', stateAt: 6, stateBy: 'old' });
     store.renamePeer('old', 'new');
+    expect(store.threadMeta(resolved)?.stateBy).toBe('new');
     expect(store.getPeer('old')).toBeNull();
     expect(store.getPeer('new')).toMatchObject({ display: 'Display' });
     expect(store.getNativeTransport('old')).toBeNull();
@@ -142,7 +147,9 @@ describe('Store', () => {
     const thread = store.createThread('standin', 6);
     const sent = appendMessage(thread, { sender: 'standin', via: 'standin' });
     store.addDeliveries(sent.id, ['home', 'standin'], 7);
+    store.updateThread(thread, { state: 'resolved', stateAt: 7, stateBy: 'standin' });
     store.mergePeer('standin', 'home');
+    expect(store.threadMeta(thread)?.stateBy).toBe('home');
     expect(store.getPeer('standin')).toBeNull();
     expect(store.getNativeTransport('home')?.socketPath).toBe('/standin.sock');
     expect(store.listGroups().find((g) => g.name === 'both')?.members).toEqual(['home']);
@@ -170,8 +177,8 @@ describe('Store', () => {
     store.addMember('dev', 'alpha', 3);
     store.addMember('ops', 'beta', 4);
     expect(store.listGroups()).toEqual([
-      { name: 'dev', createdAt: 1, members: ['alpha', 'zeta'] },
-      { name: 'ops', createdAt: 2, members: ['beta'] },
+      { name: 'dev', createdAt: 1, threadId: null, members: ['alpha', 'zeta'] },
+      { name: 'ops', createdAt: 2, threadId: null, members: ['beta'] },
     ]);
     store.removeMember('dev', 'zeta');
     expect(store.listGroups()[0]?.members).toEqual(['alpha']);
@@ -230,6 +237,7 @@ describe('Store', () => {
       via: null,
       kind: null,
       supersedes: null,
+      groupsJson: null,
       createdAt: 7,
     });
     expect(store.messageById(99999)).toBeNull();
@@ -755,5 +763,47 @@ describe('Store', () => {
     expect(store.messageById(id)?.via).toBe('new-name');
     store.updateSession(1, { pinned: 1 });
     expect(store.sessionById(1)?.pinned).toBe(true);
+  });
+
+  it('migrates a database without thread state, groups on messages or a group thread: old rows read open, unnamed, ungrouped', () => {
+    store.close();
+    rmSync(dbPath);
+    const old = new Database(dbPath);
+    old.exec(`
+      CREATE TABLE threads (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, created_by TEXT NOT NULL);
+      CREATE TABLE groups (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+      CREATE TABLE messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id INTEGER NOT NULL, seq INTEGER NOT NULL, sender TEXT NOT NULL,
+        body TEXT NOT NULL, delivered_body TEXT NOT NULL, truncated INTEGER NOT NULL, refs_json TEXT NOT NULL,
+        mode TEXT NOT NULL, is_reply INTEGER NOT NULL, in_reply_to INTEGER, verdict TEXT, via TEXT, kind TEXT, supersedes INTEGER,
+        created_at INTEGER NOT NULL, UNIQUE (thread_id, seq)
+      );
+      INSERT INTO threads VALUES (1, 5, 'alice');
+      INSERT INTO groups VALUES ('crew', 5);
+      INSERT INTO messages VALUES (1, 1, 0, 'alice', 'hi', 'hi', 0, '[]', 'push', 0, NULL, NULL, NULL, NULL, NULL, 5);
+    `);
+    old.close();
+    Store.open(dbPath).close();
+    store = Store.open(dbPath);
+    expect(store.threadMeta(1)).toEqual({ name: null, state: 'open', stateAt: null, stateBy: null, archived: false });
+    expect(store.messageById(1)?.groupsJson).toBeNull();
+    expect(store.listGroups()).toEqual([{ name: 'crew', createdAt: 5, threadId: null, members: [] }]);
+    expect(store.threadList(10)).toMatchObject([{ threadId: 1, name: null, state: 'open', archived: false }]);
+    expect(store.threadMeta(99)).toBeNull();
+  });
+
+  it('stores groups on a message and applies a thread patch key by key', () => {
+    const tid = store.createThread('s', 1);
+    const { id } = appendMessage(tid, { groups: ['crew', 'ops'] });
+    expect(store.messageById(id)?.groupsJson).toBe('["crew","ops"]');
+    expect(store.threadList(10, undefined, { group: 'ops' }).map((t) => t.threadId)).toEqual([tid]);
+    expect(store.threadList(10, undefined, { group: 'nope' })).toEqual([]);
+    store.updateThread(tid, { name: 'n', state: 'resolved', stateAt: 9, stateBy: 'bob', archivedAt: 10 });
+    expect(store.threadMeta(tid)).toEqual({ name: 'n', state: 'resolved', stateAt: 9, stateBy: 'bob', archived: true });
+    store.updateThread(tid, { archivedAt: null });
+    expect(store.threadMeta(tid)).toMatchObject({ name: 'n', archived: false });
+    store.createGroup('crew', 1);
+    store.setGroupThread('crew', tid);
+    expect(store.listGroups()[0]?.threadId).toBe(tid);
   });
 });

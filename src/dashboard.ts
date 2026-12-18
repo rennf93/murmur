@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { MurmurError } from './protocol.js';
-import type { MessageFull, ThreadListEntry, ThreadResult } from './protocol.js';
+import { MurmurError, THREAD_FILTERS } from './protocol.js';
+import type { MessageFull, StatusResult, ThreadFilter, ThreadListEntry, ThreadResult } from './protocol.js';
 
 // The local web dashboard: a node:http server on 127.0.0.1 in front of one
 // owner-registered broker client. The token rides in the URL fragment (never
@@ -36,10 +36,11 @@ export interface Dashboard {
 }
 
 const BODY_LIMIT = 64 * 1024;
-const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/prune']);
+const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/prune', '/api/thread-update', '/api/settings']);
 const GROUP_WRITES = ['create', 'add', 'remove', 'delete'];
 const BACKFILL = 200;
 const THREAD_PAGE = 30;
+const SETTING_MAX = 60;
 
 // The page is three static files next to dist/ (and src/), shipped in the package.
 // They hold no data, so they are served without the token.
@@ -124,9 +125,19 @@ function str(v: unknown, name: string): string {
   return v;
 }
 
+// A trimmed string of min..SETTING_MAX characters.
+function setting(v: unknown, name: string, min: number): string {
+  const t = typeof v === 'string' ? v.trim() : '';
+  if (typeof v !== 'string' || t.length < min || t.length > SETTING_MAX) {
+    throw new MurmurError('bad_request', name + ' must be ' + String(min) + ' to ' + String(SETTING_MAX) + ' characters');
+  }
+  return t;
+}
+
 export async function startDashboard(client: DashboardClient, opts: DashboardOptions): Promise<Dashboard> {
   const token = opts.token ?? randomBytes(32).toString('hex');
   const assets = loadAssets(opts.assetsDir ?? new URL('../dashboard/', import.meta.url));
+  const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   const pollMs = opts.pollMs ?? 1000;
   const pingMs = opts.pingMs ?? 15_000;
   let port = opts.port;
@@ -202,6 +213,16 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
   };
 
+  // The owner as the status lists it; a role never set reads as ''.
+  const settings = async (): Promise<{ handle: string; display: string; role: string; version: string }> => {
+    const status = await client.request<StatusResult>({ type: 'status' });
+    const owner = status.peers.find((p) => p.isOwner);
+    if (owner === undefined) {
+      throw new MurmurError('bad_request', 'no owner peer; run murmur init');
+    }
+    return { handle: owner.handle, display: owner.display ?? '', role: owner.role ?? '', version };
+  };
+
   const route = async (method: string, path: string, q: URLSearchParams, req: IncomingMessage): Promise<unknown> => {
     if (method === 'GET') {
       switch (path) {
@@ -212,10 +233,17 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           if ((beforeAt === undefined) !== (beforeId === undefined)) {
             throw new MurmurError('bad_request', 'beforeAt and beforeId go together');
           }
+          const group = (q.get('group') ?? '').trim();
+          const filter = q.get('filter') ?? '';
+          if (filter !== '' && !THREAD_FILTERS.includes(filter as ThreadFilter)) {
+            throw new MurmurError('bad_request', 'filter must be one of ' + THREAD_FILTERS.join(', '));
+          }
           return client.request({
             type: 'threads',
             limit,
             pending: true,
+            ...(group === '' ? {} : { group }),
+            ...(filter === '' ? {} : { filter }),
             ...(beforeAt === undefined ? {} : { before: { lastAt: beforeAt, threadId: beforeId } }),
           });
         }
@@ -259,6 +287,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         }
         case '/api/status':
           return client.request({ type: 'status' });
+        case '/api/settings':
+          return settings();
         case '/api/groups':
           return client.request({ type: 'groups', action: 'list' });
         default:
@@ -289,6 +319,21 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members') });
         case '/api/prune':
           return client.request({ type: 'prune' });
+        case '/api/thread-update':
+          return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived') });
+        case '/api/settings': {
+          // The owner register path sets both; an empty role is stored as '' and reads as none.
+          const display = b.display === undefined ? undefined : setting(b.display, 'display', 1);
+          const role = b.role === undefined ? undefined : setting(b.role, 'role', 0);
+          await client.request({
+            type: 'register',
+            clientKind: 'cli',
+            owner: true,
+            ...(display === undefined ? {} : { display }),
+            ...(role === undefined ? {} : { role }),
+          });
+          return settings();
+        }
         default:
           if (!Array.isArray(b.to) || b.to.length === 0 || !b.to.every((t) => typeof t === 'string')) {
             throw new MurmurError('bad_request', 'to must be a non-empty array of strings');
@@ -298,7 +343,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             threadId: typeof b.threadId === 'number' ? b.threadId : null,
             to: b.to,
             body: str(b.body, 'body'),
-            ...optional('kind', 'mode', 'references', 'supersedes'),
+            ...optional('kind', 'mode', 'references', 'supersedes', 'newThread'),
           });
       }
     }

@@ -447,6 +447,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		mode: Type.Optional(Type.Union([Type.Literal("push"), Type.Literal("notify"), Type.Literal("silent")])),
 		kind: Type.Optional(KIND),
 		supersedes: Type.Optional(Type.Number({ description: "The earlier decision or pivot this one replaces" })),
+		newThread: Type.Optional(Type.Boolean()),
 		wait: Type.Optional(UNTIL),
 		timeoutMs: Type.Optional(Type.Number({ minimum: 0, maximum: 300_000 })),
 	});
@@ -454,7 +455,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		name: "murmur_send",
 		label: "Murmur Send",
 		description:
-			"Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call.",
+			"Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group's conversation; set newThread to start a separate topic.",
 		promptSnippet: "murmur_send: message other agent sessions over the murmur bus",
 		parameters: send,
 		async execute(_id, p) {
@@ -467,6 +468,7 @@ export default function murmur(pi: ExtensionAPI): void {
 				...(p.mode ? { mode: p.mode } : {}),
 				...(p.kind ? { kind: p.kind } : {}),
 				...(p.supersedes !== undefined ? { supersedes: p.supersedes } : {}),
+				...(p.newThread !== undefined ? { newThread: p.newThread } : {}),
 			};
 			if (!p.wait) return call(msg);
 			if (!client) return text("murmur broker is not connected (retrying every 5s).", true);
@@ -547,7 +549,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		name: "murmur_thread",
 		label: "Murmur Thread",
 		description:
-			"Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it.",
+			"Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it. With name or state (open, resolved), it also names or resolves the thread; resolving posts a notice to the participants and marks your waiting messages done.",
 		parameters: Type.Object({
 			threadId: Type.Optional(Type.Number()),
 			limit: Type.Optional(Type.Number()),
@@ -556,9 +558,20 @@ export default function murmur(pi: ExtensionAPI): void {
 			messageId: Type.Optional(Type.Number()),
 			around: Type.Optional(Type.Number()),
 			radius: Type.Optional(Type.Number()),
+			name: Type.Optional(Type.String()),
+			state: Type.Optional(Type.Union([Type.Literal("open"), Type.Literal("resolved")])),
 		}),
 		async execute(_id, p) {
 			if (p.threadId === undefined) return call({ type: "threads", ...(p.limit !== undefined ? { limit: p.limit } : {}) });
+			if (p.name !== undefined || p.state !== undefined) {
+				const updated = await call({
+					type: "thread-update",
+					threadId: p.threadId,
+					...(p.name !== undefined ? { name: p.name } : {}),
+					...(p.state !== undefined ? { state: p.state } : {}),
+				});
+				if (updated.isError) return updated;
+			}
 			return call({
 				type: "thread",
 				threadId: p.threadId,

@@ -1,7 +1,7 @@
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import type { Server, Socket } from 'node:net';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Broker } from '../src/broker.js';
@@ -43,6 +43,7 @@ import type {
   ServerEvent,
   SessionResult,
   StatusResult,
+  ThreadInfo,
   ThreadListEntry,
   ThreadResult,
   WaitResult,
@@ -1182,7 +1183,7 @@ describe('wait', () => {
     expect(stack.store.getDeliveries(held.messageId).map((d) => d.state)).toEqual(['acknowledged']);
   });
 
-  it('hands over a held reply when the latest ask changes during the wait (condition met)', async () => {
+  it("keeps waiting on the waiter's own ask when another participant asks and is answered in the thread", async () => {
     const stack = await buildStack();
     const alice = await connectAdapter(stack, 'alice', 5099);
     const bob = await connectPeer(stack, { handle: 'bob' });
@@ -1194,10 +1195,13 @@ describe('wait', () => {
     const held = await req<ReplyResult>(bob.client, { type: 'reply', messageId: q1.messageId, body: 'held' });
     const q2 = await req<SendResult>(carol.client, { type: 'send', threadId: q1.threadId, to: ['bob'], body: 'q2' });
     await req<ReplyResult>(bob.client, { type: 'reply', messageId: q2.messageId, body: 'to carol' });
+    await yieldTurn();
+    expect(stack.broker['waiters'].get(q1.threadId)?.size).toBe(1);
+    const last = await req<ReplyResult>(carol.client, { type: 'reply', messageId: q1.messageId, body: 'carol answers alice' });
     const result = await pending;
     expect(result.conditionMet).toBe(true);
-    expect(result.replies.map((r) => r.id)).toEqual([held.messageId]);
-    expect(stack.store.getDeliveries(held.messageId).map((d) => d.state)).toEqual(['acknowledged']);
+    expect(result.replies.map((r) => r.id)).toEqual([held.messageId, last.messageId]);
+    expect(result.matrix.map((m) => m.recipient)).toEqual(['bob', 'carol']);
   });
 
   it('pushes a reply to a reply during a wait instead of holding it', async () => {
@@ -1920,8 +1924,8 @@ describe('groups and status over the wire', () => {
       body: 'group ping',
       mode: 'silent',
     });
-    expect(result.deliveries.map((d) => d.recipient).sort()).toEqual(['alice', 'bob']);
-    expect(result.deliveries).toHaveLength(2);
+    // The sender is a member but a group send never reaches its own sender.
+    expect(result.deliveries.map((d) => d.recipient)).toEqual(['bob']);
     expect(pushesOf(bob)).toHaveLength(0);
   });
 });
@@ -3508,6 +3512,94 @@ describe('threads over the wire', () => {
     expect(view.messages[0]?.deliveries).toEqual([{ recipient: 'alice', state: expect.any(String) }]);
     const plain = await req<ThreadResult>(alice.client, { type: 'thread', threadId: first.threadId, sinceSeq: null, full: true });
     expect(plain.messages[0]).not.toHaveProperty('deliveries');
+  });
+});
+
+describe('thread state and groups over the wire', () => {
+  it('hands each asker in a shared group thread the replies to its own ask, and a resolve notice moves no wait', async () => {
+    const stack = await buildStack();
+    const aa = await connectAdapter(stack, 'aa', 5201);
+    const bb = await connectPeer(stack, { handle: 'bb' });
+    const cc = await connectPeer(stack, { handle: 'cc' });
+    await req(aa.client, { type: 'groups', action: 'create', name: 'team' });
+    await req(aa.client, { type: 'groups', action: 'add', name: 'team', members: ['aa', 'bb', 'cc'] });
+    const m1 = await req<SendResult>(aa.client, { type: 'send', threadId: null, to: ['@team'], body: 'aa asks' });
+    const m2 = await req<SendResult>(bb.client, { type: 'send', threadId: null, to: ['@team'], body: 'bb asks' });
+    expect(m2.threadId).toBe(m1.threadId);
+    const pending = req<WaitResult>(aa.client, { type: 'wait', threadId: m1.threadId, until: 'any_replied', timeoutMs: 20000 });
+    await yieldTurn();
+    await yieldTurn();
+    await req<ThreadInfo>(bb.client, { type: 'thread-update', threadId: m1.threadId, state: 'resolved' });
+    const answer = await req<ReplyResult>(cc.client, { type: 'reply', messageId: m1.messageId, body: 'cc answers aa' });
+    const result = await pending;
+    expect(result.conditionMet).toBe(true);
+    expect(result.replies.map((r) => r.id)).toEqual([answer.messageId]);
+    expect(result.matrix.map((m) => m.recipient)).toEqual(['bb', 'cc']);
+  });
+
+  it('names, resolves and reopens a thread, and the owner alone archives it', async () => {
+    const stack = await buildStack();
+    addOwner(stack);
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const owner = await connectPeer(stack);
+    await req(owner.client, { type: 'register', clientKind: 'cli', owner: true });
+    const sent = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'plan?', kind: 'question' });
+    const t = sent.threadId;
+    await expect(req<ThreadInfo>(bob.client, { type: 'thread-update', threadId: t, name: ' Plan ' })).resolves.toMatchObject({ name: 'Plan', state: 'open' });
+    const resolved = await req<ThreadInfo>(bob.client, { type: 'thread-update', threadId: t, state: 'resolved' });
+    expect(resolved).toMatchObject({ state: 'resolved', stateBy: 'bob', archived: false });
+    expect(stack.store.getDeliveries(sent.messageId)[0]?.state).toBe('acknowledged');
+    expect(await req<ThreadListEntry[]>(alice.client, { type: 'threads', filter: 'resolved' })).toMatchObject([{ threadId: t, name: 'Plan', state: 'resolved' }]);
+    expect(await req<ThreadListEntry[]>(alice.client, { type: 'threads', filter: 'open' })).toEqual([]);
+    await expect(req(bob.client, { type: 'thread-update', threadId: t, archived: true })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner archives threads' });
+    await expect(req<ThreadInfo>(owner.client, { type: 'thread-update', threadId: t, archived: true })).resolves.toMatchObject({ archived: true });
+    expect(await req<ThreadListEntry[]>(alice.client, { type: 'threads', filter: 'archived' })).toHaveLength(1);
+    await req<SendResult>(alice.client, { type: 'send', threadId: t, to: ['bob'], body: 'one more' });
+    expect(await req<ThreadResult>(alice.client, { type: 'thread', threadId: t, sinceSeq: null, full: false })).toMatchObject({ name: 'Plan', state: 'open', archived: false });
+    await expect(req<ThreadInfo>(bob.client, { type: 'thread-update', threadId: t, state: 'open', name: null })).resolves.toMatchObject({ name: null, state: 'open', stateBy: 'bob' });
+  });
+
+  it.each([
+    ['a missing threadId', {}],
+    ['an unknown thread', { threadId: 999 }],
+    ['a name that is a number', { threadId: 1, name: 5 }],
+    ['a state outside open and resolved', { threadId: 1, state: 'closed' }],
+    ['an archived that is not a boolean', { threadId: 1, archived: 'yes' }],
+  ])('thread-update rejects %s', async (_name, extra) => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'x' });
+    await expect(req(alice.client, { type: 'thread-update', ...extra })).rejects.toMatchObject({ code: expect.stringMatching(/bad_request|unknown_thread/) });
+  });
+
+  it('threads filters by group and validates the filter and group types', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    await connectPeer(stack, { handle: 'bob' });
+    await req(alice.client, { type: 'groups', action: 'create', name: 'crew' });
+    await req(alice.client, { type: 'groups', action: 'add', name: 'crew', members: ['alice', 'bob'] });
+    const crew = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['@crew'], body: 'hello crew' });
+    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'private' });
+    expect(crew.deliveries.map((d) => d.recipient)).toEqual(['bob']);
+    expect((await req<ThreadListEntry[]>(alice.client, { type: 'threads', group: '@crew' })).map((t) => t.threadId)).toEqual([crew.threadId]);
+    expect(await req<ThreadListEntry[]>(alice.client, { type: 'threads', group: 'nobody' })).toEqual([]);
+    await expect(req(alice.client, { type: 'threads', filter: 'weird' })).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(req(alice.client, { type: 'threads', group: 5 })).rejects.toMatchObject({ code: 'bad_request' });
+    const again = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['@crew'], body: 'second' });
+    expect(again.threadId).toBe(crew.threadId);
+    const fresh = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['@crew'], body: 'third', newThread: true });
+    expect(fresh.threadId).not.toBe(crew.threadId);
+    await expect(req(alice.client, { type: 'send', threadId: null, to: ['@crew'], body: 'x', newThread: 'yes' })).rejects.toMatchObject({ code: 'bad_request' });
+    expect(await req<GroupsResult[]>(alice.client, { type: 'groups', action: 'list' })).toMatchObject([{ name: 'crew', threadId: crew.threadId }]);
+  });
+
+  it('status reports each peer folder and machine label', async () => {
+    const stack = await buildStack();
+    const hook = await connectPeer(stack);
+    await announce(stack, hook, 5001, { handle: 'sess-a', cwd: '/work/a' });
+    const peer = (await statusOf(hook.client)).peers.find((p) => p.handle === 'sess-a');
+    expect(peer).toMatchObject({ cwd: '/work/a', machine: hostname() });
   });
 });
 

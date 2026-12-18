@@ -4,6 +4,23 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- Threads are first-class. A thread has a `name` and a state (`open`, `resolved`, plus `archived`), set with the new `thread-update` request, the `murmur_thread` tool (`name`, `state`) and the dashboard. Resolving posts a `status` notice to the other participants, marks the resolver's own waiting messages in it read and done, and a later message reopens the thread and takes it out of the archive. Only the owner archives. `threads` takes `group` and `filter` (`unarchived`, `open`, `resolved`, `archived`); thread views and list entries carry `name`, `state` and `archived`.
+- Each message records the groups it was sent to (`groups` on every message summary; older messages stay without), and a group record carries its conversation `threadId`.
+- `status` lists each peer's `cwd` and `machine` (the folder and host name label of its newest live session).
+- The dashboard serves `GET` and `POST /api/settings` (the owner's display name and role), `POST /api/thread-update`, and `group` and `filter` on `/api/threads`.
+
+### Changed
+
+- A group is one conversation. A send to a single group with no `threadId` continues the group's current thread (unless it is resolved, archived or holds 500 messages) instead of opening a new one every time; `newThread: true` (`murmur_send`, `send`, the dashboard) starts a separate topic. Sends to two groups still open a new thread. The server instructions now tell agents to keep a group's traffic in its conversation.
+- `murmur` shell commands as the owner no longer reset the owner's display name on every call, so a name set from the dashboard sticks.
+
+### Fixed
+
+- A send to a group delivered to its own sender too when the sender was a member. A group no longer includes its sender, unless the sender also names itself in `to`.
+- `murmur_wait` and `collect` judged the thread's latest ask, whoever asked it, so a second question in a shared thread left the first asker waiting on someone else's question until the timeout, without the replies to its own. Both now follow the caller's own latest ask in the thread (the thread's latest when the caller asked nothing there).
+
 ## [0.4.2] - 2026-12-18
 
 ### Fixed

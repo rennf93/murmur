@@ -15,7 +15,6 @@ export function identityMessage(asHandle: string | null, speaker: 'session' | 'o
     return {
       type: 'register',
       owner: true,
-      display: OWNER_DISPLAY,
       clientKind: 'cli',
       ancestors: currentHost()?.ancestors ?? [],
       ...thisMachineRef(),

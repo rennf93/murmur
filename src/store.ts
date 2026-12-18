@@ -1,5 +1,6 @@
 import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
+import type { ThreadFilter } from './protocol.js';
 
 // SQLite persistence layer for the murmur broker. better-sqlite3 is fully
 // synchronous, so every method here is sync. All timestamps are epoch
@@ -71,7 +72,17 @@ export interface MessageRow {
   via: string | null;
   kind: string | null;
   supersedes: number | null;
+  // JSON array of the group names the message was sent to, null when none.
+  groupsJson: string | null;
   createdAt: number;
+}
+
+export interface ThreadMeta {
+  name: string | null;
+  state: 'open' | 'resolved';
+  stateAt: number | null;
+  stateBy: string | null;
+  archived: boolean;
 }
 
 // Raw row shapes as they come back from SQLite (snake_case, 0/1 booleans).
@@ -89,6 +100,7 @@ interface PeerRecord {
 interface GroupRecord {
   name: string;
   created_at: number;
+  thread_id: number | null;
 }
 
 interface HandleRecord {
@@ -111,7 +123,16 @@ interface MessageRecord {
   via: string | null;
   kind: string | null;
   supersedes: number | null;
+  groups_json: string | null;
   created_at: number;
+}
+
+interface ThreadRecord {
+  name: string | null;
+  state: string | null;
+  state_at: number | null;
+  state_by: string | null;
+  archived_at: number | null;
 }
 
 interface DeliveryRecord {
@@ -177,6 +198,7 @@ interface AppendMessageArgs {
   via: string | null;
   kind: string | null;
   supersedes: number | null;
+  groups?: string[];
   createdAt: number;
 }
 
@@ -267,6 +289,13 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['messages', 'via', 'TEXT'],
   ['messages', 'kind', 'TEXT'],
   ['messages', 'supersedes', 'INTEGER'],
+  ['messages', 'groups_json', 'TEXT'],
+  ['groups', 'thread_id', 'INTEGER'],
+  ['threads', 'name', 'TEXT'],
+  ['threads', 'state', 'TEXT'],
+  ['threads', 'state_at', 'INTEGER'],
+  ['threads', 'state_by', 'TEXT'],
+  ['threads', 'archived_at', 'INTEGER'],
   ['sessions', 'pinned', 'INTEGER NOT NULL DEFAULT 0'],
   ['sessions', 'host_machine', 'TEXT'],
   ['sessions', 'host_label', 'TEXT'],
@@ -286,6 +315,13 @@ CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
   INSERT INTO messages_fts(messages_fts, rowid, body, refs_json) VALUES ('delete', old.id, old.body, old.refs_json);
 END;
 `;
+
+const THREAD_FILTER_SQL: Record<ThreadFilter, string> = {
+  unarchived: 't.archived_at IS NULL',
+  open: 't.archived_at IS NULL AND t.state IS NULL',
+  resolved: "t.archived_at IS NULL AND t.state = 'resolved'",
+  archived: 't.archived_at IS NOT NULL',
+};
 
 // Delivery states that still count as unread for inbox purposes.
 const UNREAD_STATES_SQL = "('queued','sent','delivered')";
@@ -342,7 +378,18 @@ function toMessageRow(r: MessageRecord): MessageRow {
     via: r.via,
     kind: r.kind,
     supersedes: r.supersedes,
+    groupsJson: r.groups_json,
     createdAt: r.created_at,
+  };
+}
+
+function toThreadMeta(r: ThreadRecord): ThreadMeta {
+  return {
+    name: r.name,
+    state: r.state === 'resolved' ? 'resolved' : 'open',
+    stateAt: r.state_at,
+    stateBy: r.state_by,
+    archived: r.archived_at !== null,
   };
 }
 
@@ -472,6 +519,7 @@ export class Store {
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(newHandle, oldHandle);
+      this.stmt('UPDATE threads SET state_by = ? WHERE state_by = ?').run(newHandle, oldHandle);
     });
     move();
   }
@@ -491,6 +539,7 @@ export class Store {
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(into, from);
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(into, from);
       this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(into, from);
+      this.stmt('UPDATE threads SET state_by = ? WHERE state_by = ?').run(into, from);
       this.stmt('DELETE FROM peers WHERE handle = ?').run(from);
     });
     merge();
@@ -528,15 +577,20 @@ export class Store {
     this.stmt('DELETE FROM group_members WHERE group_name = ? AND handle = ?').run(group, handle);
   }
 
-  listGroups(): { name: string; createdAt: number; members: string[] }[] {
-    const groups = this.stmt('SELECT name, created_at FROM groups ORDER BY name ASC').all() as GroupRecord[];
+  listGroups(): { name: string; createdAt: number; threadId: number | null; members: string[] }[] {
+    const groups = this.stmt('SELECT name, created_at, thread_id FROM groups ORDER BY name ASC').all() as GroupRecord[];
     const membersStmt = this.stmt(
       'SELECT handle FROM group_members WHERE group_name = ? ORDER BY added_at ASC, handle ASC',
     );
     return groups.map((g) => {
       const members = membersStmt.all(g.name) as HandleRecord[];
-      return { name: g.name, createdAt: g.created_at, members: members.map((m) => m.handle) };
+      return { name: g.name, createdAt: g.created_at, threadId: g.thread_id, members: members.map((m) => m.handle) };
     });
+  }
+
+  // The group's current conversation: a send to just that group continues it.
+  setGroupThread(name: string, threadId: number): void {
+    this.stmt('UPDATE groups SET thread_id = ? WHERE name = ?').run(threadId, name);
   }
 
   createThread(createdBy: string, now: number): number {
@@ -558,6 +612,7 @@ export class Store {
     via: string | null;
     kind: string | null;
     supersedes: number | null;
+    groups?: string[];
     createdAt: number;
   }): { id: number; seq: number } {
     return this.appendMessageTx(arg);
@@ -568,8 +623,8 @@ export class Store {
       .get(arg.threadId) as NextSeqRecord | undefined;
     const seq = seqRec === undefined ? 0 : seqRec.next_seq;
     const info = this.stmt(
-      `INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, verdict, via, kind, supersedes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, verdict, via, kind, supersedes, groups_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       arg.threadId,
       seq,
@@ -585,6 +640,7 @@ export class Store {
       arg.via,
       arg.kind,
       arg.supersedes,
+      arg.groups === undefined || arg.groups.length === 0 ? null : JSON.stringify(arg.groups),
       arg.createdAt,
     );
     return { id: Number(info.lastInsertRowid), seq };
@@ -738,40 +794,68 @@ export class Store {
     }));
   }
 
-  latestAsk(threadId: number): MessageRow | null {
-    const rec = this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 ORDER BY seq DESC LIMIT 1')
-      .get(threadId) as MessageRecord | undefined;
+  // With by, that handle's own latest ask (sent by it or typed through it):
+  // a group thread holds several askers, and each waits on its own question.
+  // A handle that asked nothing there falls back to the thread's latest ask.
+  latestAsk(threadId: number, by: string | null = null): MessageRow | null {
+    const own = by === null
+      ? undefined
+      : (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND (sender = ? OR via = ?) ORDER BY seq DESC LIMIT 1')
+        .get(threadId, by, by) as MessageRecord | undefined);
+    const rec = own ?? (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 ORDER BY seq DESC LIMIT 1')
+      .get(threadId) as MessageRecord | undefined);
     return rec === undefined ? null : toMessageRow(rec);
   }
 
   // Most recently active threads first. Participants are every sender and
-  // every recipient; first is the body of the opening message.
-  threadList(limit: number, before?: { lastAt: number; threadId: number }): Array<{
+  // every recipient; first is the body of the opening message. group keeps the
+  // threads where some message went to that group; filter is by thread state
+  // (open and resolved exclude archived ones).
+  threadList(limit: number, before?: { lastAt: number; threadId: number }, opts: { group?: string; filter?: ThreadFilter } = {}): Array<{
     threadId: number;
     latestSeq: number;
     lastAt: number;
     messages: number;
     participants: string[];
     firstBody: string;
+    firstGroups: string[];
+    latestSender: string;
+    latestBody: string;
+    name: string | null;
+    state: 'open' | 'resolved';
+    archived: boolean;
   }> {
-    const recs = (
-      before === undefined
-        ? this.stmt(
-          'SELECT thread_id, MAX(seq) AS latest_seq, MAX(created_at) AS last_at, COUNT(*) AS n ' +
-          'FROM messages GROUP BY thread_id ORDER BY last_at DESC, thread_id DESC LIMIT ?',
-        ).all(limit)
-        : this.stmt(
-          'SELECT thread_id, MAX(seq) AS latest_seq, MAX(created_at) AS last_at, COUNT(*) AS n ' +
-          'FROM messages GROUP BY thread_id HAVING last_at < ? OR (last_at = ? AND thread_id < ?) ' +
-          'ORDER BY last_at DESC, thread_id DESC LIMIT ?',
-        ).all(before.lastAt, before.lastAt, before.threadId, limit)
-    ) as Array<{ thread_id: number; latest_seq: number; last_at: number; n: number }>;
+    const where: string[] = [];
+    const params: Array<string | number> = [];
+    if (opts.group !== undefined) {
+      where.push('m.thread_id IN (SELECT g.thread_id FROM messages g, json_each(g.groups_json) j WHERE j.value = ?)');
+      params.push(opts.group);
+    }
+    if (opts.filter !== undefined) {
+      where.push(THREAD_FILTER_SQL[opts.filter]);
+    }
+    const having: string[] = [];
+    if (before !== undefined) {
+      having.push('(last_at < ? OR (last_at = ? AND m.thread_id < ?))');
+      params.push(before.lastAt, before.lastAt, before.threadId);
+    }
+    const recs = this.stmt(
+      'SELECT m.thread_id, MAX(m.seq) AS latest_seq, MAX(m.created_at) AS last_at, COUNT(*) AS n, ' +
+      't.name, t.state, t.archived_at FROM messages m LEFT JOIN threads t ON t.id = m.thread_id' +
+      (where.length === 0 ? '' : ' WHERE ' + where.join(' AND ')) +
+      ' GROUP BY m.thread_id' + (having.length === 0 ? '' : ' HAVING ' + having.join(' AND ')) +
+      ' ORDER BY last_at DESC, m.thread_id DESC LIMIT ?',
+    ).all(...params, limit) as Array<{
+      thread_id: number; latest_seq: number; last_at: number; n: number;
+      name: string | null; state: string | null; archived_at: number | null;
+    }>;
     return recs.map((r) => {
-      const people = this.stmt(
-        'SELECT sender AS handle FROM messages WHERE thread_id = ? UNION ' +
-        'SELECT d.recipient FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE m.thread_id = ? ORDER BY 1',
-      ).all(r.thread_id, r.thread_id) as Array<{ handle: string }>;
-      const opening = this.stmt('SELECT body FROM messages WHERE thread_id = ? AND seq = 0').get(r.thread_id) as {
+      const opening = this.stmt('SELECT body, groups_json FROM messages WHERE thread_id = ? AND seq = 0').get(r.thread_id) as {
+        body: string;
+        groups_json: string | null;
+      };
+      const latest = this.stmt('SELECT sender, body FROM messages WHERE thread_id = ? AND seq = ?').get(r.thread_id, r.latest_seq) as {
+        sender: string;
         body: string;
       };
       return {
@@ -779,10 +863,65 @@ export class Store {
         latestSeq: r.latest_seq,
         lastAt: r.last_at,
         messages: r.n,
-        participants: people.map((p) => p.handle),
+        participants: this.threadParticipants(r.thread_id),
         firstBody: opening.body,
+        firstGroups: opening.groups_json === null ? [] : (JSON.parse(opening.groups_json) as string[]),
+        latestSender: latest.sender,
+        latestBody: latest.body,
+        name: r.name,
+        state: r.state === 'resolved' ? 'resolved' : 'open',
+        archived: r.archived_at !== null,
       };
     });
+  }
+
+  // Null for an unknown thread.
+  threadMeta(threadId: number): ThreadMeta | null {
+    const rec = this.stmt('SELECT name, state, state_at, state_by, archived_at FROM threads WHERE id = ?')
+      .get(threadId) as ThreadRecord | undefined;
+    return rec === undefined ? null : toThreadMeta(rec);
+  }
+
+  // Applies only the keys present in the patch; null clears a key.
+  updateThread(
+    threadId: number,
+    patch: { name?: string | null; state?: 'resolved' | null; stateAt?: number | null; stateBy?: string | null; archivedAt?: number | null },
+  ): void {
+    const columns: Array<[keyof typeof patch, string]> = [
+      ['name', 'name'],
+      ['state', 'state'],
+      ['stateAt', 'state_at'],
+      ['stateBy', 'state_by'],
+      ['archivedAt', 'archived_at'],
+    ];
+    const sets: string[] = [];
+    const params: Array<string | number | null> = [];
+    for (const [key, column] of columns) {
+      const value = patch[key];
+      if (value !== undefined) {
+        sets.push(column + ' = ?');
+        params.push(value);
+      }
+    }
+    this.stmt('UPDATE threads SET ' + sets.join(', ') + ' WHERE id = ?').run(...params, threadId);
+  }
+
+  // Every sender and recipient of the thread.
+  threadParticipants(threadId: number): string[] {
+    const recs = this.stmt(
+      'SELECT sender AS handle FROM messages WHERE thread_id = ? UNION ' +
+      'SELECT d.recipient FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE m.thread_id = ? ORDER BY 1',
+    ).all(threadId, threadId) as HandleRecord[];
+    return recs.map((r) => r.handle);
+  }
+
+  // Ids of the thread's messages that still wait unread on the handle.
+  threadUnreadIds(threadId: number, handle: string): number[] {
+    const recs = this.stmt(
+      'SELECT m.id FROM messages m JOIN deliveries d ON d.message_id = m.id ' +
+      'WHERE m.thread_id = ? AND d.recipient = ? AND d.state IN ' + UNREAD_STATES_SQL + ' ORDER BY m.id ASC',
+    ).all(threadId, handle) as Array<{ id: number }>;
+    return recs.map((r) => r.id);
   }
 
   // How many messages of the thread reached the handle in one of these states.
