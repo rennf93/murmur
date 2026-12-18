@@ -176,8 +176,8 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .btn-ghost:hover { background: var(--surface-sunken); color: var(--fg); }
 
 /* Panes ------------------------------------------------------------------ */
-.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: 380px minmax(0, 1fr); }
-.list-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--line); }
+.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px; }
+.list-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-left: 1px solid var(--line); }
 .list-head { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 10px; border-bottom: 1px solid var(--line); }
 .seg { display: grid; grid-template-columns: 1fr 1fr; padding: 2px; border-radius: 10px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); }
 .seg button { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--fg-2); transition: background var(--fast), color var(--fast); white-space: nowrap; }
@@ -450,7 +450,7 @@ textarea.sm { min-height: 56px; }
   .app.nav-open .scrim { opacity: 1; pointer-events: auto; }
   .panes { grid-template-columns: minmax(0, 1fr); }
   .app[data-pane="list"] .view-pane, .app[data-pane="view"] .list-pane { display: none; }
-  .list-pane { border-right: 0; }
+  .list-pane { border-left: 0; }
   .back-btn { display: grid; margin: -4px 0 0 -8px; }
   .top { padding: 0 12px; gap: 6px; }
   .cmdk { width: 34px; padding: 0; justify-content: center; }
