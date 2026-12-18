@@ -92,6 +92,9 @@ interface ConnState {
   live: boolean;
   // An adapter that turns push events into user messages in its session.
   listening: boolean;
+  // It announced its session over this connection while listening: an adapter
+  // that lives exactly as long as its session (hummin, opencode).
+  ownsSession: boolean;
   // An MCP server whose session has not announced itself yet: bound as soon
   // as a session event arrives for this host, or created on first use.
   pendingHost: { host: HostRef; client: CliName; cwd?: string } | null;
@@ -381,6 +384,7 @@ export class Broker {
       via: null,
       live: false,
       listening: false,
+      ownsSession: false,
       pendingHost: null,
       host: null,
       pendingBytes: 0,
@@ -444,6 +448,20 @@ export class Broker {
     // Replies held for the closed wait have no result to ride on: push them now.
     if (unresolved && conn.handle !== null && !this.stopped) {
       void this.pushQueued(conn.handle).catch(() => {});
+    }
+    // An adapter (hummin, opencode) holds this connection for its session's
+    // whole life, so it closing is the goodbye a killed process never sends;
+    // a session of another machine would otherwise keep its name for the lease.
+    // Not an MCP server: it reconnects by registering, which revives nothing.
+    if (conn.ownsSession && conn.host !== null && !this.stopped) {
+      try {
+        const row = this.core.sessionForHost(conn.host);
+        if (row !== null && row.state !== 'ended' && !this.core.hostConnected(row)) {
+          this.core.sessionEvent({ event: 'session-end', client: row.client as CliName, cliSessionId: row.cliSessionId, host: conn.host });
+        }
+      } catch {
+        // A close handler must not take the broker down; the lease still ends the session.
+      }
     }
     // Stamp nothing on close; only register refreshes last_seen_at. Only a
     // long-lived connection going away means the peer went away.
@@ -717,6 +735,7 @@ export class Broker {
       this.rebind(before.handle, session.handle, session);
     }
     conn.listening = listen;
+    conn.ownsSession = listen;
     conn.host = host;
     this.bind(conn, session.handle, listen);
     // MCP servers of this session that registered before it announced itself.
