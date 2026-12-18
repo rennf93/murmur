@@ -131,6 +131,29 @@ describe('Store', () => {
     expect(store.getNativeTransport('new')).toEqual({ owner: 'new', socketPath: '/tmp/native.sock', token: 'tok' });
   });
 
+  it('merges one peer into another, keeping the target row where both hold the same thing', () => {
+    store.upsertPeer('home', null, null, false, 1);
+    store.upsertPeer('standin', null, null, false, 2);
+    store.upsertNativeTransport('home', '/home.sock', 'th', 3);
+    store.upsertNativeTransport('standin', '/standin.sock', 'ts', 4);
+    store.createGroup('both', 5);
+    store.addMember('both', 'home', 5);
+    store.addMember('both', 'standin', 5);
+    const thread = store.createThread('standin', 6);
+    const sent = appendMessage(thread, { sender: 'standin', via: 'standin' });
+    store.addDeliveries(sent.id, ['home', 'standin'], 7);
+    store.mergePeer('standin', 'home');
+    expect(store.getPeer('standin')).toBeNull();
+    expect(store.getNativeTransport('home')?.socketPath).toBe('/standin.sock');
+    expect(store.listGroups().find((g) => g.name === 'both')?.members).toEqual(['home']);
+    expect(store.messageById(sent.id)).toMatchObject({ sender: 'home', via: 'home' });
+    expect(store.getDeliveries(sent.id).map((d) => d.recipient)).toEqual(['home']);
+    // A stand-in without a transport leaves the target's in place.
+    store.upsertPeer('bare', null, null, false, 8);
+    store.mergePeer('bare', 'home');
+    expect(store.getNativeTransport('home')?.socketPath).toBe('/standin.sock');
+  });
+
   it('refuses to rename onto an occupied handle and allows a same-handle rename', () => {
     store.upsertPeer('a', null, null, false, 1);
     store.upsertPeer('b', null, null, false, 2);
@@ -498,7 +521,7 @@ describe('Store', () => {
     });
     expect(store.sessionById(a)).toEqual({
       id: a, client: 'claude', cliSessionId: 'c1', handle: 'h', hostPid: 10, hostStart: 'T', hostMachine: null, hostLabel: null, hostFingerprint: null,
-      transcriptPath: '/t', cwd: '/w', state: null, stateAt: null, pinned: false, startedAt: 5, updatedAt: 5,
+      transcriptPath: '/t', cwd: '/w', state: null, stateAt: null, pinned: false, displacedFrom: null, startedAt: 5, updatedAt: 5,
     });
     expect(store.sessionById(999)).toBeNull();
     expect(store.sessionByCliId('claude', 'c1')?.id).toBe(a);
@@ -518,11 +541,11 @@ describe('Store', () => {
     expect(store.sessionById(a)?.client).toBe('claude');
     store.updateSession(a, {
       client: 'gemini', cliSessionId: 'c2', hostPid: 11, hostStart: 'U', hostMachine: 'mac#1', hostLabel: 'mac', hostFingerprint: 'f'.repeat(32), transcriptPath: null, cwd: null,
-      state: 'busy', stateAt: 20, pinned: 1, updatedAt: 30,
+      state: 'busy', stateAt: 20, pinned: 1, displacedFrom: 'old', updatedAt: 30,
     });
     expect(store.sessionById(a)).toEqual({
       id: a, client: 'gemini', cliSessionId: 'c2', handle: 'h', hostPid: 11, hostStart: 'U', hostMachine: 'mac#1', hostLabel: 'mac', hostFingerprint: 'f'.repeat(32),
-      transcriptPath: null, cwd: null, state: 'busy', stateAt: 20, pinned: true, startedAt: 5, updatedAt: 30,
+      transcriptPath: null, cwd: null, state: 'busy', stateAt: 20, pinned: true, displacedFrom: 'old', startedAt: 5, updatedAt: 30,
     });
   });
 
@@ -551,6 +574,12 @@ describe('Store', () => {
     const other = appendMessage(tid, { sender: 'x' });
     store.addDeliveries(other.id, ['q'], 1);
     expect(store.peerHasHistory('q')).toBe(true);
+    // A session a message was typed in, and a thread's opener, are history too.
+    appendMessage(tid, { sender: 'x', via: 'v' });
+    expect(store.peerHasHistory('v')).toBe(true);
+    expect(store.peerHasHistory('x')).toBe(true);
+    store.createThread('opener', 2);
+    expect(store.peerHasHistory('opener')).toBe(true);
     store.upsertNativeTransport('p', '/s', 't', 1);
     store.deletePeer('p');
     expect(store.getPeer('p')).toBeNull();

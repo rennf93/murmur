@@ -38,6 +38,8 @@ export interface SessionRow {
   stateAt: number | null;
   // True once the session was named explicitly; a pinned handle ignores the CLI's title.
   pinned: boolean;
+  // The handle a live session took while this one was away; it goes back to it once that name is free.
+  displacedFrom: string | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -144,6 +146,7 @@ interface SessionRecord {
   state: string | null;
   state_at: number | null;
   pinned: number;
+  displaced_from: string | null;
   started_at: number;
   updated_at: number;
 }
@@ -268,6 +271,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['sessions', 'host_machine', 'TEXT'],
   ['sessions', 'host_label', 'TEXT'],
   ['sessions', 'host_fingerprint', 'TEXT'],
+  ['sessions', 'displaced_from', 'TEXT'],
 ];
 
 // External-content index over messages. Messages are never deleted or have
@@ -315,6 +319,7 @@ function toSessionRow(r: SessionRecord): SessionRow {
     state: r.state,
     stateAt: r.state_at,
     pinned: r.pinned === 1,
+    displacedFrom: r.displaced_from,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
   };
@@ -469,6 +474,26 @@ export class Store {
       this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(newHandle, oldHandle);
     });
     move();
+  }
+
+  // Folds one identity into another that already exists: everything addressed
+  // to, sent by or held by `from` becomes `into`'s, and `from` is deleted. Where
+  // both hold the same delivery or membership, `into`'s row is kept.
+  mergePeer(from: string, into: string): void {
+    const merge = this.db.transaction(() => {
+      this.stmt('DELETE FROM native_transports WHERE owner = ? AND EXISTS (SELECT 1 FROM native_transports WHERE owner = ?)').run(into, from);
+      this.stmt('UPDATE native_transports SET owner = ? WHERE owner = ?').run(into, from);
+      this.stmt('UPDATE sessions SET handle = ? WHERE handle = ?').run(into, from);
+      this.stmt('UPDATE OR IGNORE group_members SET handle = ? WHERE handle = ?').run(into, from);
+      this.stmt('DELETE FROM group_members WHERE handle = ?').run(from);
+      this.stmt('UPDATE OR IGNORE deliveries SET recipient = ? WHERE recipient = ?').run(into, from);
+      this.stmt('DELETE FROM deliveries WHERE recipient = ?').run(from);
+      this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(into, from);
+      this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(into, from);
+      this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(into, from);
+      this.stmt('DELETE FROM peers WHERE handle = ?').run(from);
+    });
+    merge();
   }
 
   getPeer(handle: string): PeerRow | null {
@@ -921,10 +946,11 @@ export class Store {
   // sessions: messages, deliveries or group membership.
   peerHasHistory(handle: string): boolean {
     const rec = this.stmt(
-      `SELECT (SELECT COUNT(*) FROM messages WHERE sender = ?)
+      `SELECT (SELECT COUNT(*) FROM messages WHERE sender = ? OR via = ?)
+            + (SELECT COUNT(*) FROM threads WHERE created_by = ?)
             + (SELECT COUNT(*) FROM deliveries WHERE recipient = ?)
             + (SELECT COUNT(*) FROM group_members WHERE handle = ?) AS n`,
-    ).get(handle, handle, handle) as CountRecord;
+    ).get(handle, handle, handle, handle, handle) as CountRecord;
     return rec.n > 0;
   }
 
@@ -988,6 +1014,7 @@ export class Store {
       state?: string;
       stateAt?: number;
       pinned?: 0 | 1;
+      displacedFrom?: string | null;
       updatedAt?: number;
     },
   ): void {
@@ -1004,6 +1031,7 @@ export class Store {
       ['state', 'state'],
       ['stateAt', 'state_at'],
       ['pinned', 'pinned'],
+      ['displacedFrom', 'displaced_from'],
       ['updatedAt', 'updated_at'],
     ];
     const sets: string[] = [];

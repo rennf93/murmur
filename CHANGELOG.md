@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- A session that came back while another live session held its handle got the next free one (`-2`) and kept it, so messages sent to its old name stranded on a dead identity. It now remembers the handle it lost (a nullable `displaced_from` column, added on open) and takes it back at its first event once every other holder has ended or is a process of this machine that a process-table read no longer shows; the read only counts when it also shows the asking process, so a failed `ps` never makes a live session look gone, and a session of another machine that has not ended never counts as gone. The stand-in is always a name nobody used before (`-2`, else `-3`, ...). The stand-in identity folds into it: messages sent as `-2`, deliveries to it and its group memberships all move to the old name. A name it chooses meanwhile (`murmur_name`, a title) ends that claim.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added
