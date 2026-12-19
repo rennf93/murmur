@@ -120,7 +120,7 @@
     return s;
   }
   function hydrateIcons(scope) {
-    scope.querySelectorAll('[data-icon]').forEach((n) => { n.replaceChildren(icon(n.dataset.icon)); n.removeAttribute('data-icon'); });
+    scope.querySelectorAll('[data-icon]').forEach((n) => { n.replaceChildren(icon(n.dataset.icon)); n.removeAttribute('data-icon'); n.classList.add('ic'); });
   }
 
   /* ---------- state ---------- */
@@ -237,8 +237,10 @@
   function avatar(handle, size, presence) {
     const p = peerOf(handle);
     const you = p && p.isOwner;
-    return h('span', { class: 'av' + (size ? ' ' + size : '') + (you ? ' you' : ''), 'aria-hidden': 'true' },
-      you && !(p.display) ? 'Me' : initials(handle),
+    const ini = you && !(p.display) ? 'Me' : initials(handle);
+    // Small avatars hide the second letter in CSS (.a2) so the initial stays at 11px or more.
+    return h('span', { class: 'av' + (size ? ' ' + size : '') + (you ? ' you' : ''), 'aria-hidden': 'true', title: nameOf(handle) },
+      h('span', { class: 'ini' }, ini[0], ini.length > 1 ? h('span', { class: 'a2', text: ini.slice(1) }) : null),
       presence ? h('i', { class: 'pd ' + presence }) : null);
   }
   function stack(handles, max) {
@@ -260,7 +262,7 @@
     }
   }
   function toast(msg, kind) {
-    const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, kind === 'err' ? icon('alert', 's') : icon('check', 's'), h('span', { text: msg }));
+    const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'), h('span', { text: msg }));
     el.toasts.append(t);
     while (el.toasts.children.length > 2) el.toasts.firstChild.remove();
     setTimeout(() => t.remove(), kind === 'err' ? 7000 : 3500);
@@ -304,7 +306,7 @@
         flush(); list = null;
         const code = [];
         for (i++; i < lines.length && !/^\s*```\s*$/.test(lines[i]); i++) code.push(lines[i]);
-        box.append(h('pre', null, h('code', { text: code.join('\n') })));
+        box.append(h('pre', { 'aria-label': 'Code block' }, h('code', { text: code.join('\n') })));
         continue;
       }
       if (!ln.trim()) { flush(); list = null; continue; }
@@ -503,12 +505,13 @@
         gs.length ? gs.map(groupRow) : h('p', { class: 'group-empty', text: q ? 'No group matches.' : 'No groups yet. Make one to message several people at once.' })),
       off.length ? h('div', { class: 'group' },
         h('div', { class: 'disclose-row' },
-          h('button', { type: 'button', class: 'disclose', 'aria-expanded': String(!!offOpen), 'aria-controls': 'offline-list', onclick: () => { state.offlineOpen = !state.offlineOpen; renderPeers(); } },
+          h('button', { type: 'button', class: 'disclose', 'aria-expanded': String(!!offOpen), 'aria-controls': 'offline-list', onclick: () => { state.offlineOpen = !state.offlineOpen; state.offlineAnim = true; renderPeers(); } },
             icon('right', 'xs'), 'Offline (' + fmtN(off.length) + ')'),
           h('button', { type: 'button', class: 'text-btn', id: 'cleanup-btn', tip: 'Remove peers nothing refers to', onclick: cleanUp, text: 'Clean up' })),
-        h('div', { id: 'offline-list', class: 'fade-in', hidden: !offOpen }, offOpen ? off.map(peerRow) : null)) : null,
+        h('div', { id: 'offline-list', class: state.offlineAnim ? 'fade-in' : null, hidden: !offOpen }, offOpen ? off.map(peerRow) : null)) : null,
       !ps.length && !gs.length ? h('p', { class: 'empty-l', style: { padding: '24px 10px', textAlign: 'center', margin: '0 auto' }, text: state.peerQ.trim() ? 'Nobody matches "' + state.peerQ.trim() + '".' : 'No one to show yet.' }) : null,
     ];
+    state.offlineAnim = false; // the fade plays only when the user opens the list, not on every 10 s refresh
     const ae = document.activeElement;
     const keep = ae && host.contains(ae) ? (ae.dataset.handle ? 'h:' + ae.dataset.handle : ae.dataset.group ? 'g:' + ae.dataset.group : ae.id || (ae.classList.contains('disclose') ? '__d' : null)) : null;
     host.replaceChildren(...parts.filter(Boolean));
@@ -522,7 +525,7 @@
     el.sideFoot.replaceChildren(
       h('span', null, h('b', { class: 'num', text: fmtN(live) }), ' live'),
       h('span', null, h('b', { class: 'num', text: fmtN(busy) }), ' working'),
-      h('button', { type: 'button', class: 'foot-btn', onclick: openKeys }, icon('keyboard', 'xs'), h('span', { text: 'Shortcuts' })),
+      h('button', { type: 'button', class: 'foot-btn', tip: 'Keyboard shortcuts', onclick: openKeys }, icon('keyboard', 'xs'), h('span', { text: 'Shortcuts' })),
       h('button', { type: 'button', class: 'icon-btn sm', id: 'settings-btn', 'aria-label': 'Settings', 'aria-haspopup': 'dialog', onclick: openSettings }, icon('gear', 's')));
     if (footKeep) { const f = footKeep === 'k' ? $('.foot-btn', el.sideFoot) : document.getElementById(footKeep); if (f) f.focus({ preventScroll: true }); }
   }
@@ -611,10 +614,10 @@
       r.preview ? h('div', { class: 'row-prev', text: r.preview }) : null,
       h('div', { class: 'row-bot' }, stack(r.participants, 3), h('span', { class: 'num', text: plural(r.count, 'message', 'messages') }),
         h('span', { class: 'tags' },
+          r.pending ? h('span', { class: 'badge ink num', title: plural(r.pending, 'message', 'messages') + ' waiting on you', text: fmtN(r.pending) + ' waiting' }) : null,
           r.groups.length ? h('span', { class: 'badge grp', title: 'Addressed to ' + r.groups.map((g) => '@' + g).join(', '), text: '@' + r.groups[0] + (r.groups.length > 1 ? ' +' + (r.groups.length - 1) : '') }) : null,
           r.tstate === 'resolved' ? h('span', { class: 'badge ok' }, icon('check', 'xs'), 'Resolved') : null,
           r.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
-          r.pending ? h('span', { class: 'badge ink num', title: plural(r.pending, 'message', 'messages') + ' waiting on you', text: fmtN(r.pending) + ' waiting' }) : null,
           shown.map((k) => h('span', { class: 'badge k-' + k, text: k })),
           r.kinds.length > shown.length ? h('span', { class: 'badge num', text: '+' + (r.kinds.length - shown.length) }) : null)));
     return node;
@@ -694,9 +697,9 @@
     el.bulk.replaceChildren(
       h('span', { class: 'bulk-n num', text: fmtN(n) + ' selected' }),
       h('span', { class: 'spacer' }),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve') }, icon(resolved ? 'undo' : 'ccheck', 's'), resolved ? 'Reopen' : 'Resolve'),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: () => bulkApply(archived ? 'unarchive' : 'archive') }, icon('archive', 's'), archived ? 'Unarchive' : 'Archive'),
-      waiting ? h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: () => bulkApply('done') }, icon('check2', 's'), 'Mark done') : '',
+      h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: resolved ? 'Reopen' : 'Resolve', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve') }, icon(resolved ? 'undo' : 'ccheck', 's'), h('span', { class: 'bt', text: resolved ? 'Reopen' : 'Resolve' })),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: archived ? 'Unarchive' : 'Archive', onclick: () => bulkApply(archived ? 'unarchive' : 'archive') }, icon('archive', 's'), h('span', { class: 'bt', text: archived ? 'Unarchive' : 'Archive' })),
+      waiting ? h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: 'Mark done', onclick: () => bulkApply('done') }, icon('check2', 's'), h('span', { class: 'bt', text: 'Done' })) : '',
       h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Clear selection', onclick: () => clearPicks() }, icon('x', 's')));
   }
   /** Whether every one of these threads is already resolved, and already archived: the actions then undo. */
@@ -1006,6 +1009,8 @@
     }
     for (const m of t.messages) kids.push(card(m));
     col.replaceChildren(...kids);
+    // A code block that scrolls sideways takes focus so the keyboard can scroll it; one that fits stays out of the tab order.
+    requestAnimationFrame(() => col.querySelectorAll('pre').forEach((pre) => { if (pre.scrollWidth > pre.clientWidth) pre.tabIndex = 0; else pre.removeAttribute('tabindex'); }));
   }
   async function showEarlier(ev) {
     const t = state.thread;
@@ -1131,7 +1136,7 @@
   }
   function scrollToMsg(id, flash) {
     const c = $('#m-' + id, el.view);
-    if (!c) { toast('m' + id + ' is not in this window of the thread.'); return; }
+    if (!c) { toast('m' + id + ' is not in this window of the thread.', 'info'); return; }
     c.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
     if (flash) { c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1300); }
   }
@@ -1206,7 +1211,7 @@
   function approveNewest() {
     const t = state.thread;
     const m = t && t.messages.slice().reverse().find(isWaiting);
-    if (!m) { toast('Nothing waiting on you in this thread.'); return; }
+    if (!m) { toast('Nothing waiting on you in this thread.', 'info'); return; }
     openReply(m, { verdict: 'agree', prefill: 'AGREE ' });
   }
   /** Fetch the newest window and append anything not yet shown. */
@@ -1387,6 +1392,13 @@
     document.addEventListener('focusout', hideTip);
     document.addEventListener('mousedown', hideTip, true);
     document.addEventListener('scroll', hideTip, true);
+    // Any single-line value cut with an ellipsis (names, paths, subjects) shows its full text as a native title on hover.
+    document.addEventListener('mouseover', (e) => {
+      if (!e.target.closest || e.target.closest('[title], [data-tip]')) return;
+      for (let n = e.target, i = 0; n && n !== document.body && i < 4; n = n.parentElement, i++) {
+        if (n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).textOverflow === 'ellipsis') { n.title = n.textContent.trim(); return; }
+      }
+    });
   }
 
   /* ---------- radio group (kind, verdict, settings) ---------- */
@@ -1522,6 +1534,9 @@
     }
     if (!pal.items.length) parts.push(empty('search', pal.mode === 'hits' ? 'No messages match' : 'No results', pal.mode === 'hits' ? 'Try fewer or different words.' : 'Try a person, a thread subject or a command.'));
     el.palList.replaceChildren(...parts);
+    // A listbox needs options; with none, the empty message is plain content.
+    el.palList.setAttribute('role', pal.items.length ? 'listbox' : 'presentation');
+    el.palInput.setAttribute('aria-expanded', pal.items.length ? 'true' : 'false');
     pal.active = 0;
     setPalActive(0, false);
   }
@@ -1815,7 +1830,7 @@
       kindBtn.classList.toggle('on', !!k);
       kindBtn.setAttribute('aria-label', 'Kind: ' + (k || 'none'));
       const ev = m.effMode();
-      modeBtn.replaceChildren(...[icon(MODE_ICON[ev], 's'), m.c.mode ? h('span', { class: 'tb-l', text: MODE_LABEL[ev] }) : null].filter(Boolean));
+      modeBtn.replaceChildren(...[icon(MODE_ICON[ev], 's'), m.c.mode ? h('span', { class: 'tb-l tb-ml', text: MODE_LABEL[ev] }) : null].filter(Boolean));
       modeBtn.classList.toggle('on', !!m.c.mode);
       modeBtn.setAttribute('aria-label', 'Delivery: ' + MODE_LABEL[ev] + '. ' + MODE_HINT[ev]);
       modeBtn.dataset.tip = MODE_LABEL[ev] + ': ' + MODE_HINT[ev];
@@ -2171,7 +2186,7 @@
         const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
         const id = state.thread ? state.thread.id : f ? Number(f.dataset.id) : state.sel;
         const ent = id != null && state.inbox && state.inbox.threads.find((x) => x.threadId === id);
-        if (ent) markDoneUi((ent.messages || []).map((m) => m.id)); else toast('Nothing waiting on you in this thread.');
+        if (ent) markDoneUi((ent.messages || []).map((m) => m.id)); else toast('Nothing waiting on you in this thread.', 'info');
         break;
       }
       case 'a': e.preventDefault(); approveNewest(); break;
