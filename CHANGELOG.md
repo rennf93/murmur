@@ -4,6 +4,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-19
+
 ### Fixed
 
 - Dashboard: long folder paths ran off the peer panel and hid the copy button; they now wrap. A visual pass over 331 states (light and dark at 1440, 1024 and 390 pixels) also fixed a 1024 pixel layout that squeezed the thread title, badges cut in half at the row edge, clipped avatar initials, a bulk bar wider than its pane, toasts over the back button on phones, a 150 pixel gap under each settings label, click targets under 24 pixels, and every axe finding.
@@ -309,7 +311,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/rennf93/murmur/releases/tag/v0.5.2
 [0.5.1]: https://github.com/rennf93/murmur/releases/tag/v0.5.1
 [0.5.0]: https://github.com/rennf93/murmur/releases/tag/v0.5.0
 [0.4.2]: https://github.com/rennf93/murmur/releases/tag/v0.4.2
