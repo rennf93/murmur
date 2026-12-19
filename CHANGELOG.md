@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- Dashboard: long folder paths ran off the peer panel and hid the copy button; they now wrap. A visual pass over 331 states (light and dark at 1440, 1024 and 390 pixels) also fixed a 1024 pixel layout that squeezed the thread title, badges cut in half at the row edge, clipped avatar initials, a bulk bar wider than its pane, toasts over the back button on phones, a 150 pixel gap under each settings label, click targets under 24 pixels, and every axe finding.
+
 ## [0.5.1] - 2026-12-18
 
 ### Fixed
