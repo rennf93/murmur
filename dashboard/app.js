@@ -3,18 +3,20 @@
    layers (palette, composer, shortcuts), live, boot.
    Security: agent text only ever reaches the DOM through textContent / text nodes. */
 
+import settings from './settings.js';
+
 /* ---------- util ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const NF = new Intl.NumberFormat('en');
 const fmtN = (n) => NF.format(n);
-const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
+export const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
 const VERDICTS = ['agree', 'disagree', 'info', 'choice'];
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const MOD = isMac ? 'Cmd' : 'Ctrl';
+export const MOD = isMac ? 'Cmd' : 'Ctrl';
 
 /** Element builder. attrs: class, text, onX handlers, style (CSSOM), everything else is an attribute. */
-function h(tag, attrs, ...kids) {
+export function h(tag, attrs, ...kids) {
   const node = document.createElement(tag);
   if (attrs) {
     for (const k of Object.keys(attrs)) {
@@ -85,7 +87,7 @@ const ICONS = {
   ccheck: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6',
 };
 const SVGNS = 'http://www.w3.org/2000/svg';
-function icon(name, cls) {
+export function icon(name, cls) {
   const s = document.createElementNS(SVGNS, 'svg');
   s.setAttribute('viewBox', '0 0 24 24');
   s.setAttribute('fill', 'none');
@@ -107,7 +109,7 @@ function hydrateIcons(scope) {
 /* ---------- state ---------- */
 // The key is this browser's: localStorage, or only this tab's memory where that is refused.
 const KEY = 'murmur-key';
-let key = lsGet(KEY) || '';
+export let key = lsGet(KEY) || '';
 // Only #code= is a sign-in code; it leaves the address bar (and so history) at once. Other hashes stay.
 function takeCode() {
   if (!location.hash.startsWith('#code=')) return '';
@@ -116,7 +118,7 @@ function takeCode() {
   return code;
 }
 const linkCode = takeCode();
-const state = {
+export const state = {
   peers: [], peerMap: new Map(), owner: null, skew: 0, peerQ: '', offlineOpen: false,
   threads: [], hasMore: false, index: new Map(),
   inbox: null, groups: [],
@@ -135,7 +137,7 @@ let retryTimer = null;
 class ApiError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
-async function api(path, opts = {}) {
+export async function api(path, opts = {}) {
   const used = key;
   let res;
   try {
@@ -163,7 +165,7 @@ async function api(path, opts = {}) {
 /* ---------- sign in ---------- */
 const signedOut = () => !el.signin.hidden;
 /** A 401 for the key in use: take the one another tab stored since, or ask for a code. */
-function lostKey(used) {
+export function lostKey(used) {
   if (used !== key) return; // an answer to an older key
   const stored = lsGet(KEY);
   if (stored && stored !== used) { signedIn(stored); return; }
@@ -216,12 +218,14 @@ function signedIn(k) {
   el.signin.hidden = true;
   setBehind(false);
   const loaded = start();
+  route();
+  refreshPage();
   const top = layers[layers.length - 1];
   if (top) { const f = $('textarea, input, button', top.el); if (f) f.focus(); return; }
   // A reply that is on screen keeps the person in its thread; opening the thread again would drop the text.
   const reply = state.openReply && $('textarea', state.openReply.slot);
   if (reply && reply.offsetParent) { reply.focus(); return; }
-  showPane('list');
+  if (page !== chatPage) { page.host.focus(); return; }
   const wrap = $('#threadlist-wrap');
   wrap.focus();
   loaded.then(() => {
@@ -235,7 +239,7 @@ async function enter(code) {
     try { await api('/api/access'); } catch (_) { /* a 401 has dropped the key */ }
   }
   if (code && !key) { await trade(code); return; }
-  if (key) start(); else showSignin();
+  if (key) { start(); route(); } else showSignin();
 }
 function start() {
   state.stale = false;
@@ -244,14 +248,14 @@ function start() {
   // A thread left open behind the sign-in page has missed messages and delivery marks.
   syncThread();
   refreshDeliveries();
-  return reloadAll();
+  return reloadAll().then(() => { if (at && at.list != null) { $('#threadlist-wrap').scrollTop = at.list; at.list = null; } });
 }
 
 /* ---------- format ---------- */
 const RTF = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-const DATE_SHORT = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
+export const DATE_SHORT = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
 const DATE_FULL = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium' });
-const now = () => Date.now() + state.skew;
+export const now = () => Date.now() + state.skew;
 function rel(ts, withSec) {
   const d = Math.max(0, (now() - ts) / 1000);
   if (d < 60) return withSec ? Math.floor(d) + 's' : (d < 45 ? 'now' : '1m');
@@ -271,7 +275,7 @@ function refreshTimes() {
   document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = rel(Number(n.dataset.t), n.dataset.s === '1'); });
 }
 /** "2h ago", "just now", "yesterday", "on Dec 3". */
-function ago(ts) {
+export function ago(ts) {
   const r = rel(ts);
   if (r === 'now') return 'just now';
   if (r === 'yesterday') return r;
@@ -289,7 +293,7 @@ function subjectParts(name, first) {
   const rest = (m ? raw.slice(m[0].length) : raw).replace(/(?:~|\/)[\w.@+~-]+(?:\/[\w.@+~-]+)+/g, shortPath);
   return { prefix: m ? (m[1] || m[2] || m[3]) : null, text: rest, full: raw };
 }
-const peerOf = (handle) => state.peerMap.get(handle);
+export const peerOf = (handle) => state.peerMap.get(handle);
 function nameOf(handle) {
   const p = peerOf(handle);
   if (p && p.isOwner) return 'You';
@@ -320,7 +324,7 @@ function stack(handles, max) {
 }
 const KEPT = 'The broker is not running. Your message is still here.';
 const plural = (n, one, many) => fmtN(n) + ' ' + (n === 1 ? one : many);
-function copyText(text, label) {
+export function copyText(text, label) {
   const done = () => toast('Copied ' + (label || text));
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => toast('Copy failed', 'err'));
   else {
@@ -331,13 +335,13 @@ function copyText(text, label) {
     if (was && was.focus) was.focus();
   }
 }
-function toast(msg, kind) {
+export function toast(msg, kind) {
   const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'), h('span', { text: msg }));
   el.toasts.append(t);
   while (el.toasts.children.length > 2) el.toasts.firstChild.remove();
   setTimeout(() => t.remove(), kind === 'err' ? 7000 : 3500);
 }
-function announce(msg) { el.live.textContent = ''; setTimeout(() => { el.live.textContent = msg; }, 30); }
+export function announce(msg) { el.live.textContent = ''; setTimeout(() => { el.live.textContent = msg; }, 30); }
 
 /* ---------- body formatter (text only, never HTML) ---------- */
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|((?<![\w/.~-])(?:~|\.{1,2})?\/[\w.@+~-]+(?:\/[\w.@+~-]*)*|(?<![\w/.@-])[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z]\w{0,7})|(?<!\w)([mt]\d{1,9})(?!\w)/g;
@@ -435,7 +439,7 @@ function setConn(s) {
 }
 
 /* ---------- data loading ---------- */
-async function loadStatus() {
+export async function loadStatus() {
   const s = await api('/api/status');
   state.skew = s.now - Date.now();
   state.peers = s.peers;
@@ -463,7 +467,7 @@ async function loadGroups() {
   renderPeers();
   if (state.thread) repaintHeadFull();
 }
-async function loadSettings() {
+export async function loadSettings() {
   state.settings = await api('/api/settings');
   return state.settings;
 }
@@ -514,7 +518,7 @@ async function reloadAll() {
     renderList(); renderPeers();
   }
 }
-const refreshSoon = debounce(() => { Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]); }, 500);
+const refreshSoon = debounce(() => { Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]); refreshPage(); }, 500);
 
 /* ---------- people sidebar ---------- */
 const PRES_WORD = { busy: 'busy', idle: 'idle', online: 'online', offline: 'offline', 'presumed-offline': 'presumed offline' };
@@ -552,7 +556,7 @@ function groupRow(g) {
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub num', text: plural(n, 'member', 'members') }), h('span', { class: 'stack mini', 'aria-hidden': 'true' }, g.members.slice(0, 3).map((x) => avatar(x)))))),
     h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Group details for ' + g.name, 'aria-haspopup': 'dialog', onclick: () => openGroupPanel(g.name) }, icon('dots', 's')));
 }
-function renderPeers() {
+export function renderPeers() {
   const host = el.people;
   if (state.loading.peers) { host.replaceChildren(skPeer(), skPeer(), skPeer(), skPeer(), skPeer()); return; }
   const q = state.peerQ.trim().toLowerCase();
@@ -598,17 +602,17 @@ function renderPeers() {
   el.sideFoot.replaceChildren(
     h('span', null, h('b', { class: 'num', text: fmtN(live) }), ' live'),
     h('span', null, h('b', { class: 'num', text: fmtN(busy) }), ' working'),
-    h('button', { type: 'button', class: 'foot-btn', tip: 'Keyboard shortcuts', onclick: openKeys }, icon('keyboard', 'xs'), h('span', { text: 'Shortcuts' })),
-    h('button', { type: 'button', class: 'icon-btn sm', id: 'settings-btn', 'aria-label': 'Settings', 'aria-haspopup': 'dialog', onclick: openSettings }, icon('gear', 's')));
+    h('button', { type: 'button', class: 'foot-btn', tip: 'Keyboard shortcuts', onclick: openKeys }, icon('keyboard', 'xs'), h('span', { text: 'Shortcuts' })));
   if (footKeep) { const f = footKeep === 'k' ? $('.foot-btn', el.sideFoot) : document.getElementById(footKeep); if (f) f.focus({ preventScroll: true }); }
 }
 function goWaiting() {
   state.person = null; state.kinds.clear();
-  setView('waiting'); renderPeers();
+  goView('waiting'); renderPeers();
   if (mqNarrow.matches) closeNav();
 }
 function setPerson(handle) {
   state.person = handle;
+  if (page !== chatPage) go(chatHash);
   renderPeers(); renderList();
   if (handle && state.view === 'waiting') setView('all');
   if (mqNarrow.matches) closeNav();
@@ -697,11 +701,12 @@ function rowEl(r, tabbable, idx) {
 }
 function renderSeg() {
   const n = state.inbox ? state.inbox.unreadTotal : 0;
+  setCount('chat', n);
   el.segWaitingN.textContent = n ? fmtN(n) : '';
   el.segWaiting.title = plural(n, 'message', 'messages') + ' waiting on you';
   el.segWaiting.setAttribute('aria-pressed', String(state.view === 'waiting'));
   el.segAll.setAttribute('aria-pressed', String(state.view === 'all'));
-  el.title.textContent = state.view === 'waiting' ? 'Waiting on you' : 'All threads';
+  if (page === chatPage) el.title.textContent = chatPage.title();
 }
 const TFILTERS = [['unarchived', 'Active', 'Everything except archived'], ['open', 'Open', 'Not resolved yet'], ['resolved', 'Resolved', 'Marked resolved'], ['archived', 'Archived', 'Hidden from the default list'], ['all', 'Everything', 'Including archived']];
 function setTFilter(v) {
@@ -881,14 +886,19 @@ function setView(v) {
   clearPicks(true);
   renderList();
   announce(v === 'waiting' ? 'Waiting on you' : 'All threads');
-  if (state.pane === 'view') showPane('list');
+  if (state.pane === 'view' && mqNarrow.matches) go('#/chat');
+}
+function goView(v) {
+  if (page !== chatPage) go(mqNarrow.matches ? '#/chat' : chatHash);
+  setView(v);
 }
 function stepThread(dir) {
   const rows = currentRows();
   if (!rows.length) return;
   const i = rows.findIndex((r) => r.id === state.sel);
   const next = rows[Math.min(rows.length - 1, Math.max(0, i < 0 ? (dir > 0 ? 0 : rows.length - 1) : i + dir))];
-  openThread(next.id);
+  // Stepping replaces the entry, so Back leaves the thread and does not walk through every one stepped over.
+  openThread(next.id, { replace: /^#\/chat\/t/.test(location.hash) });
   const n = $('[data-id="' + next.id + '"]', el.list);
   if (n) n.scrollIntoView({ block: 'nearest' });
 }
@@ -911,15 +921,9 @@ function listKeys(e) {
 }
 
 /* ---------- panes ---------- */
-function showPane(p, push) {
+function showPane(p) {
   state.pane = p;
   el.app.dataset.pane = p;
-  if (push && mqNarrow.matches) history.pushState({ pane: p }, '');
-}
-function backToList() {
-  showPane('list');
-  const row = state.sel != null ? $('[data-id="' + state.sel + '"]', el.list) : null;
-  if (row) row.focus({ preventScroll: true });
 }
 
 /* ---------- thread view ---------- */
@@ -947,34 +951,80 @@ function viewSkeleton() {
 function viewEmpty() {
   el.view.replaceChildren(empty('message', 'No thread selected', 'Pick a thread from the list. Press c to start a new one, or ' + MOD + ' K to search.'));
 }
-async function openThread(id, opts = {}) {
-  if (!Number.isFinite(id)) return;
-  const first = state.sel !== id;
-  state.sel = id;
-  closeReply();
-  showPane('view', first || !!opts.around);
+function openThread(id, o = {}) {
+  if (Number.isFinite(id)) go('#/chat/t' + id + (o.msg ? '/m' + o.msg : ''), o);
+}
+function markOpenRow(id) {
   el.list.querySelectorAll('[role="option"]').forEach((r) => { const on = Number(r.dataset.id) === id; if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current'); r.setAttribute('tabindex', on ? '0' : '-1'); });
+}
+function closeThread() {
+  state.loadSeq++;
+  state.sel = null; state.thread = null; state.shown = null;
+  closeReply();
+  markOpenRow(null);
+  const first = $('[role="option"]', el.list);
+  if (first) first.setAttribute('tabindex', '0');
+  viewEmpty();
+}
+/** The chat page for an address: [], ['t214'] or ['t214', 'm6574']. */
+function openChat(host, args) {
+  const tm = /^t(\d+)$/.exec(args[0] || '');
+  const mm = /^m(\d+)$/.exec(args[1] || '');
+  if (args.length && (!tm || (args[1] && !mm) || args.length > 2)) { toast('There is no such page.', 'info'); go('#/chat', { replace: true }); return; }
+  if (!tm) {
+    if (!mqNarrow.matches) { if (state.sel != null) closeThread(); return; }
+    const back = state.pane === 'view';
+    showPane('list');
+    const row = back && state.sel != null ? $('[data-id="' + state.sel + '"]', el.list) : null;
+    if (row) row.focus({ preventScroll: true });
+    return;
+  }
+  const id = Number(tm[1]);
+  const msg = mm ? Number(mm[1]) : null;
+  showPane('view');
+  // Already there: coming back keeps the loaded messages, the scroll position and a half written reply.
+  if (state.thread && state.thread.id === id && state.shown === location.hash) return;
+  state.sel = id;
+  markOpenRow(id);
+  if (msg && state.thread && state.thread.id === id && $('#m-' + msg, el.view)) { state.shown = location.hash; scrollToMsg(msg, true, 'instant'); return; } // a link lands at once: navigating cuts a smooth scroll short
+  loadThread(id, msg);
+}
+async function loadThread(id, msg) {
+  state.sel = id;
+  state.shown = location.hash;
+  closeReply();
   viewSkeleton();
   const seq = ++state.loadSeq;
   try {
-    const q = '/api/thread?threadId=' + id + '&full=1' + (opts.around ? '&around=' + opts.around + '&radius=25' : '');
-    const data = await api(q);
+    let around = 0;
+    if (msg) {
+      try {
+        const asked = await api('/api/thread?threadId=' + id + '&messageId=' + msg);
+        around = asked.messages.find((x) => x.id === msg).seq;
+      } catch (e) {
+        if (e.code !== 'bad_request' && e.code !== 'unknown_message') throw e;
+        toast('m' + msg + ' is not in t' + id + '.', 'info');
+      }
+    }
+    const data = await api('/api/thread?threadId=' + id + '&full=1' + (around ? '&around=' + around + '&radius=25' : ''));
     if (seq !== state.loadSeq) return;
     const messages = data.messages.slice().sort((a, b) => a.seq - b.seq);
-    const omitted = opts.around ? 0 : (data.omitted || 0);
+    const omitted = around ? 0 : (data.omitted || 0);
     const known = state.index.get(id);
-    state.thread = Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: opts.around ? 'around' : 'latest', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: opts.around ? (messages.length > 0 && messages[0].seq > 1) : omitted > 0 },
+    state.thread = Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around ? 'around' : 'latest', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around ? (messages.length > 0 && messages[0].seq > 1) : omitted > 0 },
       { name: data.name !== undefined ? data.name : (known && known.name) || null, state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null, stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) });
     messages.forEach(noteMessage);
     renderThread();
     const scroll = $('.tv-scroll', el.view);
-    if (opts.hl) {
-      const card = $('[data-seq="' + opts.hl + '"]', el.view);
-      if (card) { card.classList.add('hit', 'flash'); card.scrollIntoView({ block: 'center' }); }
-    } else scroll.scrollTop = scroll.scrollHeight;
+    const hit = around ? $('#m-' + msg, el.view) : null;
+    if (hit) { hit.classList.add('hit', 'flash'); hit.scrollIntoView({ block: 'center' }); }
+    else scroll.scrollTop = scroll.scrollHeight;
+    restoreAt(scroll);
   } catch (e) {
     if (seq !== state.loadSeq) return;
-    el.view.replaceChildren(empty('alert', 'Could not open this thread', e.message, { label: 'Try again', run: () => openThread(id, opts) }));
+    state.shown = null;
+    if (e.code === 'unknown_thread') { closeThread(); toast('Thread t' + id + ' does not exist.', 'info'); go('#/chat', { replace: true }); return; }
+    el.view.replaceChildren(empty('alert', 'Could not open this thread', e.message, { label: 'Try again', run: () => loadThread(id, msg) }));
   }
 }
 
@@ -986,7 +1036,7 @@ function buildHead(t) {
   const resolved = t.state === 'resolved';
   const tg = g ? [g.name] : (state.tgroups.get(t.id) || []);
   return h('div', { class: 'tv-head' },
-    h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: () => { if (history.state && history.state.pane === 'view') history.back(); else backToList(); } }, icon('left')),
+    h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: () => { if (history.state && history.state.list) history.back(); else go('#/chat', { replace: true }); } }, icon('left')),
     h('div', { class: 'tv-head-main' },
       h('div', { class: 'tv-title', id: 'tv-titlebox' },
         h('h2', { id: 'tv-title' }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, h('span', { class: 'tv-t', title: sp.full, onclick: startRename, text: sp.text || 'Thread t' + t.id })),
@@ -1009,6 +1059,7 @@ function buildHead(t) {
         { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
         { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
         { sep: true },
+        { label: 'Copy link', icon: 'link', run: () => copyText(location.origin + '/#/chat/t' + t.id, 'link') },
         { label: 'Copy thread id', icon: 'copy', run: () => copyText('t' + t.id) },
       ], { align: 'end', label: 'Thread actions' }) }, icon('dots'))));
 }
@@ -1207,10 +1258,10 @@ function card(m) {
       h('div', { class: 'msg-acts' }, actButtons(m))),
     h('div', { class: 'reply-slot', hidden: true }));
 }
-function scrollToMsg(id, flash) {
+function scrollToMsg(id, flash, at) {
   const c = $('#m-' + id, el.view);
   if (!c) { toast('m' + id + ' is not in this window of the thread.', 'info'); return; }
-  c.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+  c.scrollIntoView({ block: 'center', behavior: at || (reduced ? 'auto' : 'smooth') });
   if (flash) { c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1300); }
 }
 
@@ -1329,7 +1380,7 @@ function appendLive(m) {
   const scroll = $('.tv-scroll', el.view);
   const col = $('#tv-col', el.view);
   if (!scroll || !col) return;
-  const stick = nearBottom(scroll);
+  const stick = page === chatPage ? nearBottom(scroll) : !!(kept.find((k) => k.node === scroll) || {}).bottom;
   t.messages.push(m);
   t.latestSeq = Math.max(t.latestSeq, m.seq);
   const c = card(m);
@@ -1475,7 +1526,7 @@ function wireTips() {
 }
 
 /* ---------- radio group (kind, verdict, settings) ---------- */
-function radioGroup(options, value, onChange, label, cls) {
+export function radioGroup(options, value, onChange, label, cls) {
   const wrap = h('div', { class: 'pills' + (cls ? ' ' + cls : ''), role: 'radiogroup', 'aria-label': label });
   const btns = options.map((o) => h('button', { type: 'button', class: 'pill', role: 'radio', text: o.label }));
   const paint = (v) => btns.forEach((b, i) => { const on = options[i].value === v; b.setAttribute('aria-checked', String(on)); b.setAttribute('tabindex', on ? '0' : '-1'); });
@@ -1507,7 +1558,7 @@ function autogrow(ta, max = 320) {
   ta.style.overflowY = ta.scrollHeight + 2 > max ? 'auto' : 'hidden';
 }
 const isSendKey = (e) => e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (prefs.send === 'enter' && !e.shiftKey && !e.altKey));
-const sendHint = () => (prefs.send === 'enter' ? 'Enter' : MOD + ' Enter');
+export const sendHint = () => (prefs.send === 'enter' ? 'Enter' : MOD + ' Enter');
 
 /* ---------- layers (palette, composer sheet, shortcuts) ---------- */
 const layers = [];
@@ -1576,8 +1627,9 @@ function paletteItems(q) {
   if (ppl.length) groups.push({ label: 'People', items: ppl.map((p) => ({ icon: 'users', title: p.display || p.handle, sub: p.display ? p.handle : null, right: PRES_WORD[p.presence], run: () => openPeerPanel(p.handle) })) });
   const acts = [
     { icon: 'plus', title: 'New message', right: 'c', run: () => openComposer() },
-    { icon: 'inbox', title: 'Waiting on you', right: 'g w', run: () => setView('waiting') },
-    { icon: 'message', title: 'All threads', right: 'g a', run: () => setView('all') },
+    { icon: 'inbox', title: 'Waiting on you', right: 'g w', run: () => goView('waiting') },
+    { icon: 'message', title: 'All threads', right: 'g a', run: () => goView('all') },
+    ...PAGES.map((x) => ({ icon: x.icon, title: x.label, right: x.key ? 'g ' + x.key : '', run: () => go(x === chatPage ? chatHash : '#/' + x.id) })),
     { icon: state.themeDark ? 'sun' : 'moon', title: 'Switch theme', run: toggleTheme },
     { icon: 'keyboard', title: 'Keyboard shortcuts', right: '?', run: () => setTimeout(openKeys, 270) },
   ].filter((a) => !ql || a.title.toLowerCase().includes(ql));
@@ -1587,7 +1639,7 @@ function paletteItems(q) {
 function buildPalette() {
   let groups;
   if (pal.mode === 'hits') {
-    groups = pal.hits.length ? [{ label: 'Messages matching \u201c' + pal.q + '\u201d', items: pal.hits.map((hit) => ({ icon: 'message', title: hit.firstLine || '(no subject)', snippet: hit.snippet, right: nameOf(hit.sender) + ' \u00b7 ' + rel(hit.createdAt), run: () => openThread(hit.threadId, { around: hit.seq, hl: hit.seq }) })) }] : [];
+    groups = pal.hits.length ? [{ label: 'Messages matching \u201c' + pal.q + '\u201d', items: pal.hits.map((hit) => ({ icon: 'message', title: hit.firstLine || '(no subject)', snippet: hit.snippet, right: nameOf(hit.sender) + ' \u00b7 ' + rel(hit.createdAt), run: () => openThread(hit.threadId, { msg: hit.id }) })) }] : [];
   } else groups = paletteItems(el.palInput.value);
   pal.items = [];
   const parts = [];
@@ -1931,7 +1983,7 @@ function buildDock(t) {
 }
 
 /* confirm dialog (destructive actions) */
-function confirmDialog(o) {
+export function confirmDialog(o) {
   return new Promise((resolve) => {
     let ok = false;
     el.confirmTitle.textContent = o.title;
@@ -2094,180 +2146,32 @@ function openNewGroupPanel() {
 }
 
 /* settings sheet */
-const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');
-function setThemePref(v) {
+export const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');
+export function setThemePref(v) {
   if (v === 'system') { lsSet('murmur-theme', null); root.dataset.theme = mqDark.matches ? 'dark' : 'light'; }
   else { lsSet('murmur-theme', v); root.dataset.theme = v; }
   paintTheme();
 }
-function paintSendHints() {
+export function paintSendHints() {
   document.querySelectorAll('[data-sendkbd]').forEach((k) => { k.textContent = sendHint(); });
   document.querySelectorAll('[data-sendhint]').forEach((k) => { k.textContent = sendHint() + ' ' + k.dataset.sendhint; });
   el.sendKbd.textContent = sendHint();
 }
-function switchEl(label, on, onChange) {
-  const b = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(on), 'aria-label': label }, h('i', { class: 'sw-k' }));
-  b.addEventListener('click', () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); onChange(v); });
-  return b;
-}
-const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
-/** Settings, Access: the address, sharing, start with the computer, signed-in browsers and codes. */
-function accessSection(first, failed) {
-  const card = h('div', { class: 'set-card' });
-  let a = first;
-  let editing = false;
-  let moved = false;
-  let code = null;
-  const post = (path, body) => api(path, { method: 'POST', body });
-  const reload = async () => { a = await api('/api/access'); paint(); };
-  const fail = (e) => { toast(e.message, 'err'); paint(); reload().catch(() => {}); };
-  const btn = (k, text, onclick, cls, label) => h('button', { type: 'button', class: 'btn btn-s ' + (cls || 'btn-outline'), 'data-k': k, 'aria-label': label, onclick, text });
-  const focusK = (k) => { const n = card.querySelector('[data-k="' + k + '"]') || card.querySelector('[data-k]'); if (n) n.focus({ preventScroll: true }); };
-  function addressRow() {
-    const out = row('Address', 'Bookmark this. It never changes.', h('div', { class: 'set-ctl' },
-      h('code', { class: 'set-code', text: a.address }),
-      h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy', 'aria-label': 'Copy address', onclick: () => copyText(a.address, 'address') }, icon('copy', 's')),
-      a.here ? btn('change', 'Change', () => { editing = !editing; paint(); if (editing) focusK('host'); }, 'btn-ghost') : null));
-    if (moved) out.append(h('p', { class: 'set-d set-more', text: 'Open it and sign in there once. This one keeps working.' }));
-    if (!editing || !a.here) return out;
-    const input = h('input', { type: 'text', 'data-k': 'host', 'aria-label': 'Computer name', 'aria-describedby': 'st-host-err', maxlength: '253', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-    input.value = a.host;
-    const err = h('p', { class: 'err', id: 'st-host-err', role: 'alert' });
-    const save = async (host) => {
-      const old = a.address;
-      try { a = await post('/api/access', { host }); } catch (e) { err.textContent = e.message; input.setAttribute('aria-invalid', 'true'); input.focus(); return; }
-      editing = false;
-      moved = a.address !== old;
-      paint(); focusK('change');
-      if (moved) announce('The address is now ' + a.address + '. Open it and sign in there once. This one keeps working.');
-    };
-    const typed = () => { if (input.value.trim()) save(input.value.trim()); };
-    input.addEventListener('input', () => { err.textContent = ''; input.removeAttribute('aria-invalid'); });
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
-    out.append(h('div', { class: 'field set-more' }, input, err, h('div', { class: 'set-ctl' }, btn('save', 'Save', typed, 'btn-outline', 'Save name'), btn('default', 'Use the default', () => save(null), 'btn-ghost'))));
-    return out;
-  }
-  function toggle(name, label, on) {
-    if (!a.here) return h('span', { class: 'muted', text: on ? 'On' : 'Off' });
-    const sw = switchEl(label, on, (v) => post('/api/access', { [name]: v }).then((next) => { a = next; paint(); }).catch(fail));
-    sw.dataset.k = name;
-    return sw;
-  }
-  async function signOut(b) {
-    const used = key;
-    if (b.you && !(await confirmDialog({ title: 'Sign out this browser?', text: 'You need a new code to sign in here again.', confirmLabel: 'Sign out' }))) return;
-    try { await post('/api/access/signout', { id: b.id }); } catch (e) { if (e.status !== 404) { fail(e); return; } }
-    if (b.you) { lostKey(used); return; }
-    toast('Signed out ' + b.name);
-    reload().catch(fail);
-  }
-  const browserRow = (b) => row(b.name, (b.you ? 'This browser, signed in ' : 'Signed in ') + DATE_SHORT.format(b.createdAt) + (b.you ? '' : ', last used ' + ago(b.usedAt)),
-    h('div', { class: 'set-ctl' }, b.you ? h('span', { class: 'muted', text: 'now' }) : null,
-      a.here || b.you ? btn('out:' + b.id, 'Sign out', () => signOut(b), 'btn-ghost', 'Sign out ' + b.name) : null));
-  function deviceRow() {
-    const out = row('Add a device', 'Open the address there and enter a code.', a.here ? btn('code', 'Show a code', async () => {
-      try { code = await post('/api/access/code', {}); } catch (e) { fail(e); return; }
-      paint();
-      announce('Code ' + code.code.split('').join(' ') + '. Works once, for 10 minutes');
-    }) : null);
-    if (code && code.expiresAt > now()) out.append(h('div', { class: 'set-more' }, h('p', { class: 'code', text: code.code }), h('p', { class: 'set-d', text: 'Works once, for 10 minutes' })));
-    if (!a.sharing) out.append(h('p', { class: 'set-d set-more', text: 'Turn on sharing so other devices can reach this computer.' }));
-    return out;
-  }
-  function paint() {
-    const had = card.contains(document.activeElement) ? document.activeElement.dataset.k : null;
-    card.replaceChildren(...[
-      addressRow(),
-      row('Share on the local network', 'Other devices can open this address and sign in with a code. Traffic is not encrypted, so use it on a network you trust.', toggle('sharing', 'Share on the local network', a.sharing)),
-      a.atLogin == null ? null : row('Start with the computer', 'Keeps this page available after a restart. Takes effect at your next login.', toggle('atLogin', 'Start with the computer', a.atLogin)),
-      ...a.browsers.slice().sort((x, y) => y.you - x.you).map(browserRow),
-      deviceRow(),
-      a.here ? null : h('p', { class: 'set-note', text: 'Change these on the computer that runs murmur.' }),
-    ].filter(Boolean));
-    if (had) focusK(had);
-  }
-  if (a) paint(); else card.append(row('Not available', failed, null));
-  return h('section', { class: 'set-sec' }, h('h3', { text: 'Access' }), card);
-}
-async function openSettings() {
-  let st = state.settings;
-  let access = null;
-  let accessFailed = '';
-  try { access = await api('/api/access'); } catch (e) { accessFailed = e.message; }
-  if (!key) return;
-  try { st = await loadSettings(); } catch (_) {
-    if (!st) { const o = peerOf(state.owner) || {}; st = { handle: state.owner || '', display: o.display || '', role: o.role || '', version: '' }; }
-  }
-  const dispIn = h('input', { id: 'st-display', 'aria-label': 'Display name', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'st-display-err' });
-  const roleIn = h('input', { id: 'st-role', 'aria-label': 'Role', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false', placeholder: 'For example product owner', 'aria-describedby': 'st-role-err' });
-  dispIn.value = st.display || ''; roleIn.value = st.role || '';
-  const dErr = h('p', { class: 'err', id: 'st-display-err', role: 'alert' });
-  const rErr = h('p', { class: 'err', id: 'st-role-err', role: 'alert' });
-  const save = h('button', { type: 'button', class: 'btn btn-primary', id: 'st-save', disabled: true, text: 'Save profile' });
-  const dirty = () => { save.disabled = dispIn.value.trim() === (st.display || '') && roleIn.value.trim() === (st.role || ''); };
-  const doSave = async () => {
-    if (save.disabled) return;
-    const d = dispIn.value.trim();
-    const r = roleIn.value.trim();
-    dErr.textContent = ''; rErr.textContent = '';
-    dispIn.removeAttribute('aria-invalid'); roleIn.removeAttribute('aria-invalid');
-    if (!d) { dErr.textContent = 'Enter the name other agents should see.'; dispIn.setAttribute('aria-invalid', 'true'); dispIn.focus(); return; }
-    if (d.length > 60) { dErr.textContent = 'Keep the name to 60 characters or fewer.'; dispIn.setAttribute('aria-invalid', 'true'); dispIn.focus(); return; }
-    if (r.length > 60) { rErr.textContent = 'Keep the role to 60 characters or fewer.'; roleIn.setAttribute('aria-invalid', 'true'); roleIn.focus(); return; }
-    save.disabled = true;
-    try {
-      const body = {};
-      if (d !== (st.display || '')) body.display = d;
-      if (r !== (st.role || '')) body.role = r;
-      st = await api('/api/settings', { method: 'POST', body });
-      state.settings = st;
-      const me = peerOf(state.owner);
-      if (me) { me.display = st.display || null; me.role = st.role || null; }
-      renderPeers();
-      toast('Profile saved');
-      loadStatus().catch(() => {});
-    } catch (e) { dErr.textContent = e.message; dispIn.setAttribute('aria-invalid', 'true'); }
-    dirty();
-  };
-  dispIn.addEventListener('input', () => { dErr.textContent = ''; dispIn.removeAttribute('aria-invalid'); dirty(); });
-  roleIn.addEventListener('input', () => { rErr.textContent = ''; roleIn.removeAttribute('aria-invalid'); dirty(); });
-  for (const i of [dispIn, roleIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSave(); } });
-  save.addEventListener('click', doSave);
-  const card = (...rows) => h('div', { class: 'set-card' }, rows);
-  const sec = (title, ...rows) => h('section', { class: 'set-sec' }, h('h3', { text: title }), card(...rows));
-  showPanel('Settings', [
-    accessSection(access, accessFailed),
-    sec('Profile',
-      row('Display name', 'Shown to other agents and in the sidebar.', h('div', { class: 'field' }, dispIn, dErr), true),
-      row('Role', 'Optional. What you do here.', h('div', { class: 'field' }, roleIn, rErr), true),
-      row('Handle', 'Your address on the bus. It cannot be changed.', h('code', { class: 'set-code', text: st.handle || state.owner || 'unknown' }))),
-    sec('Appearance',
-      row('Theme', null, radioGroup([{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }], themePref(), setThemePref, 'Theme', 'seg2')),
-      row('Density', null, radioGroup([{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }], prefs.density, (v) => { prefs.density = v; root.dataset.density = v; lsSet('murmur-density', v); }, 'Density', 'seg2'))),
-    sec('Composer',
-      row('Default delivery', 'Used when you do not pick one. fyi and status still default to notify.', radioGroup([{ value: 'push', label: 'Push' }, { value: 'notify', label: 'Notify' }, { value: 'silent', label: 'Silent' }], prefs.mode, (v) => { prefs.mode = v; lsSet('murmur-mode', v); }, 'Default delivery', 'seg2')),
-      row('Send with', 'Shift Enter always adds a line.', radioGroup([{ value: 'mod', label: MOD + ' Enter' }, { value: 'enter', label: 'Enter' }], prefs.send, (v) => { prefs.send = v; lsSet('murmur-send', v === 'enter' ? 'enter' : null); paintSendHints(); }, 'Send with', 'seg2'))),
-    sec('Sidebar',
-      row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => { prefs.offline = v; lsSet('murmur-offline', v ? '1' : null); state.offlineOpen = v; renderPeers(); }))),
-    sec('About',
-      row('murmur', st.version ? 'Version ' + st.version : 'Version unknown', h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => { closePanel(); setTimeout(openKeys, 270); } }, icon('keyboard', 's'), 'Keyboard shortcuts'))),
-  ], [h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'btn btn-ghost', onclick: closePanel, text: 'Close' }), save], null);
-}
-
 /* shortcuts dialog */
 const KEYS = [
   [['j', 'k'], 'Next and previous thread'], [['Enter'], 'Open the focused thread'], [['x'], 'Select or deselect a thread'], [['Shift', 'R'], 'Resolve the selected or open thread'], [['Shift', 'E'], 'Archive the selected or open thread'],
   [['r'], 'Reply to the last message'], [['c'], 'New message'], [['e'], 'Mark the open thread done'], [['a'], 'Approve the newest waiting message'],
-  [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'], [[MOD, 'K'], 'Search and commands'], [['/'], 'Search and commands'], [['?'], 'This dialog'], [['Esc'], 'Close the top layer'],
+  [['g', 'c'], 'Chat'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'], [[MOD, 'K'], 'Search and commands'], [['/'], 'Search and commands'], [['?'], 'This dialog'], [['Esc'], 'Close the top layer'],
 ];
-function openKeys() {
+export function openKeys() {
   el.keysList.replaceChildren(...KEYS.flatMap(([ks, d]) => [h('dt', null, ks.map((k) => h('kbd', { text: k }))), h('dd', { text: d })]));
   openLayer(el.keysLayer, el.keysClose);
 }
 
 /* ---------- narrow sidebar ---------- */
-const mqNarrow = window.matchMedia('(max-width: 1023.98px)');
-function syncSide() { el.side.inert = mqNarrow.matches && !el.app.classList.contains('nav-open'); }
+// The rail takes 76 pixels, so chat's columns change width that much later than 1024.
+const mqNarrow = window.matchMedia('(max-width: 1099.98px)');
+function syncSide() { el.side.inert = el.side.hidden || (mqNarrow.matches && !el.app.classList.contains('nav-open')); }
 function openNav() { el.app.classList.add('nav-open'); el.menuBtn.setAttribute('aria-expanded', 'true'); syncSide(); el.peerFilter.focus(); }
 function closeNav() { el.app.classList.remove('nav-open'); el.menuBtn.setAttribute('aria-expanded', 'false'); syncSide(); }
 
@@ -2277,7 +2181,7 @@ function paintTheme() {
   state.themeDark = dark;
   el.themeBtn.replaceChildren(icon(dark ? 'sun' : 'moon'));
   el.themeBtn.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
-  const tp = $('.set-sec [role="radiogroup"][aria-label="Theme"]');
+  const tp = $('[role="radiogroup"][aria-label="Theme"]');
   if (tp && tp.set) tp.set(themePref());
 }
 function toggleTheme() {
@@ -2294,7 +2198,7 @@ function connectSSE() {
   clearTimeout(retryTimer);
   if (!state.stale) setConn('connecting');
   es = new EventSource('/api/stream?t=' + encodeURIComponent(key));
-  es.onopen = () => { setConn('live'); if (state.stale) { state.stale = false; dropKept(); reloadAll(); syncThread(); refreshDeliveries(); } };
+  es.onopen = () => { setConn('live'); if (state.stale) { state.stale = false; dropKept(); reloadAll(); syncThread(); refreshDeliveries(); refreshPage(); } };
   es.addEventListener('message', (ev) => {
     let m;
     try { m = JSON.parse(ev.data); } catch (_) { return; }
@@ -2332,9 +2236,13 @@ function onKey(e) {
   if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || top) return;
   if (gPending) {
     gPending = false; clearTimeout(gTimer);
-    if (e.key === 'w') { e.preventDefault(); setView('waiting'); return; }
-    if (e.key === 'a') { e.preventDefault(); setView('all'); return; }
+    if (e.key === 'w') { e.preventDefault(); goView('waiting'); return; }
+    if (e.key === 'a') { e.preventDefault(); goView('all'); return; }
+    const to = PAGES.find((x) => x.key === e.key);
+    if (to) { e.preventDefault(); go(to === chatPage ? chatHash : '#/' + to.id); return; }
   }
+  // The keys that act on a thread belong to the chat page: elsewhere it is not on screen.
+  if (page !== chatPage && !['c', 'g', '?', '/'].includes(e.key)) return;
   switch (e.key) {
     case 'j': stepThread(1); break;
     case 'k': stepThread(-1); break;
@@ -2370,9 +2278,134 @@ function onKey(e) {
   }
 }
 
+/* ---------- pages and links ---------- */
+const chatPage = { id: 'chat', label: 'Chat', icon: 'message', key: 'c', title: () => (state.view === 'waiting' ? 'Waiting on you' : 'All threads'), open: openChat, refresh: () => {} };
+const PAGES = [chatPage, settings];
+let page = null;
+let chatHash = '#/chat';
+let kept = []; // scroll positions of the chat page while another one is shown
+let turning = null;
+
+/** The only way to change page. */
+export function go(hash, { replace = false } = {}) {
+  if (hash !== location.hash) {
+    // The plain address stays clean until the first change, which needs a way back to it.
+    if (page && !location.hash.startsWith('#/')) history.replaceState(history.state, '', '#/' + page.id);
+    const st = replace ? history.state : { list: location.hash === '#/chat' };
+    history[replace ? 'replaceState' : 'pushState'](st, '', hash);
+  }
+  route();
+}
+/** The page and arguments of the address. An address that names no page leaves the shown (or last used) one. */
+function parseHash() {
+  const m = /^#\/([^/]*)\/?(.*)$/.exec(location.hash);
+  const p = m ? PAGES.find((x) => x.id === m[1]) : page || PAGES.find((x) => x.id === lsGet('murmur-page')) || chatPage;
+  return { p, args: m && m[2] ? m[2].split('/') : [] };
+}
+function route() {
+  // signing in routes again; other hashes (a sign-in code) are not addresses
+  if (signedOut() || (page && location.hash && !location.hash.startsWith('#/'))) return;
+  const { p } = parseHash();
+  if (p === page) { apply(); return; }
+  // A second change skips the first, and apply reads the address, so the last one wins.
+  if (turning) turning.skipTransition();
+  if (reduced || !document.startViewTransition || !page) { apply(); return; }
+  root.classList.add('paging');
+  const t = document.startViewTransition(apply);
+  turning = t;
+  t.ready.catch(() => {});
+  t.finished.catch(() => {}).then(() => { if (turning === t) { turning = null; root.classList.remove('paging'); } });
+}
+function apply() {
+  const { p, args } = parseHash();
+  if (!p) { toast('There is no such page.', 'info'); go('#/chat', { replace: true }); return; }
+  if (p !== page) showPage(p);
+  if (p === chatPage) chatHash = /^#\/chat/.test(location.hash) ? location.hash : chatHash;
+  const opened = p.open(p.host, args);
+  if (p !== chatPage) Promise.resolve(opened).then(() => restoreAt(p.host));
+  if (page === p) el.title.textContent = p.title(args);
+}
+const scrollers = () => (page === chatPage ? [$('#threadlist-wrap'), $('.tv-scroll', el.view), el.people] : [page.host]).filter(Boolean);
+const positions = new Map();
+function showPage(p) {
+  if (page) {
+    positions.set(page, scrollers().map((node) => ({ node, top: node.scrollTop, bottom: nearBottom(node) })));
+    if (page === chatPage) kept = positions.get(page);
+    if (page.leave) page.leave();
+  }
+  closePop(false); hideTip();
+  const chat = p === chatPage;
+  if (!chat && !p.host) { p.host = h('main', { class: 'page', id: 'page-' + p.id, tabindex: '-1' }); el.chatMain.after(p.host); }
+  for (const x of PAGES) if (x !== chatPage && x.host) x.host.hidden = x.host.inert = x !== p;
+  el.chatMain.hidden = el.chatMain.inert = !chat;
+  el.side.hidden = !chat;
+  el.app.classList.toggle('solo', !chat);
+  page = p;
+  closeNav();
+  el.main = chat ? el.chatMain : p.host;
+  el.main.append(tipEl);
+  // The pill sits in the sidebar, and in the header where there is none.
+  if (chat) el.brand.append(el.conn); else el.themeBtn.before(el.conn);
+  el.skip.textContent = chat ? 'Skip to threads' : 'Skip to content';
+  paintRail();
+  lsSet('murmur-page', p.id);
+  for (const k of positions.get(p) || []) k.node.scrollTop = k.bottom && chat && k.node.classList.contains('tv-scroll') ? k.node.scrollHeight : k.top;
+}
+function refreshPage() { if (page && key && !signedOut()) page.refresh(); }
+
+/* rail: one link per page, the last one at the bottom */
+const counts = new Map();
+function buildRail() {
+  el.railOn = h('i', { class: 'rail-on', 'aria-hidden': 'true' });
+  for (const p of PAGES) {
+    p.link = h('a', { href: '#/' + p.id, class: 'r-' + p.id }, icon(p.icon), h('span', { text: p.label }));
+    p.link.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+      e.preventDefault();
+      // Chat opens where it was left; a second click on it, when it is shown, goes to the list.
+      go(p === chatPage && page !== chatPage ? chatHash : '#/' + p.id);
+    });
+    if (p === settings) el.rail.append(h('span', { class: 'sp' }));
+    el.rail.append(p.link);
+  }
+}
+function paintRail() {
+  for (const p of PAGES) {
+    if (p === page) { p.link.setAttribute('aria-current', 'page'); p.link.prepend(el.railOn); } else p.link.removeAttribute('aria-current');
+  }
+}
+/** The number on a rail entry, also in the tab title, with a dot on the tab icon. */
+export function setCount(id, n, bad = false) {
+  const p = PAGES.find((x) => x.id === id);
+  if (!p || !p.link || counts.get(id) === n) return;
+  counts.set(id, n);
+  const old = $('.rb', p.link);
+  if (old) old.remove();
+  if (n) p.link.append(h('span', { class: 'rb' + (bad ? ' bad' : ''), text: fmtN(n) }));
+  const total = [...counts.values()].reduce((a, b) => a + b, 0);
+  document.title = total ? '(' + total + ') murmur' : 'murmur';
+  el.favicon.href = total ? '/logo-dot.svg' : '/logo.svg';
+}
+
+/* ---------- where the reader was, across a reload ---------- */
+let at = null;
+try { at = JSON.parse(sessionStorage.getItem('murmur-at')); } catch (_) { /* nothing kept */ }
+function keepAt() {
+  if (!page) return;
+  const s = page === chatPage ? $('.tv-scroll', el.view) : page.host;
+  const kept = { hash: location.hash, view: state.view, list: $('#threadlist-wrap').scrollTop, top: s ? s.scrollTop : 0, bottom: !!s && page === chatPage && nearBottom(s) };
+  try { sessionStorage.setItem('murmur-at', JSON.stringify(kept)); } catch (_) { /* private mode */ }
+}
+/** Once, when what was on screen has loaded: the reader goes back to their place in it. */
+function restoreAt(scroll) {
+  if (!at || at.hash !== location.hash) return;
+  if (!at.bottom) scroll.scrollTop = at.top;
+  at.hash = null;
+}
+
 /* ---------- boot ---------- */
 function boot() {
-  for (const id of ['app', 'side', 'people', 'peer-filter', 'side-foot', 'conn', 'conn-text', 'menu-btn', 'page-title', 'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn',
+  for (const id of ['rail', 'favicon', 'skip', 'app', 'side', 'people', 'peer-filter', 'side-foot', 'conn', 'conn-text', 'menu-btn', 'page-title', 'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn',
     'seg-waiting', 'seg-waiting-n', 'seg-all', 'chips', 'threadlist', 'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list',
     'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'sheet-cancel', 'send-btn', 'send-kbd', 'pal-filters', 'row-act',
     'panel-layer', 'panel-title', 'panel-body', 'panel-foot', 'panel-close', 'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok',
@@ -2380,6 +2413,11 @@ function boot() {
     el[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
   }
   el.title = el.pageTitle; el.list = el.threadlist; el.palLayer = el.paletteLayer;
+  el.chatMain = el.main;
+  el.brand = el.conn.parentElement;
+  chatPage.host = el.chatMain;
+  buildRail();
+  if (at && at.view === 'all') state.view = 'all';
   hydrateIcons(document);
   el.cmdkKbd.textContent = MOD + ' K';
   el.sendKbd.textContent = sendHint();
@@ -2404,7 +2442,10 @@ function boot() {
   el.list.addEventListener('keydown', listKeys);
   el.cmdkBtn.addEventListener('click', openPalette);
   el.newBtn.addEventListener('click', () => openComposer());
-  window.addEventListener('popstate', () => { if (state.pane === 'view') showPane('list'); });
+  window.addEventListener('popstate', route);
+  window.addEventListener('pagehide', keepAt);
+  // The skip link moves focus and leaves the address alone, which names the page.
+  el.skip.addEventListener('click', (e) => { e.preventDefault(); (page === chatPage ? $('#threadlist-wrap') : el.main).focus(); });
   document.addEventListener('keydown', onKey);
 
   for (const layer of [el.paletteLayer, el.sheetLayer, el.keysLayer, el.panelLayer, el.confirmLayer]) {
@@ -2447,7 +2488,7 @@ function boot() {
   viewEmpty();
   showPane('list');
   setInterval(refreshTimes, 30000);
-  setInterval(() => { if (key && !document.hidden) loadStatus().catch(() => {}); }, 10000);
+  setInterval(() => { if (key && !document.hidden) { loadStatus().catch(() => {}); refreshPage(); } }, 10000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshTimes(); if (key) refreshSoon(); } });
   enter(linkCode);
 }

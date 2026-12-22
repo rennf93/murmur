@@ -5,18 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>murmur</title>
-<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="icon" id="favicon" href="/logo.svg" type="image/svg+xml">
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/app.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
-<a class="skip" href="#threadlist">Skip to threads</a>
+<a class="skip" id="skip" href="#threadlist">Skip to threads</a>
 
+<div class="shell">
+<nav class="rail" id="rail" aria-label="Pages"><img class="mark" src="/logo.svg" alt="" width="28" height="28"></nav>
 <div class="app" id="app" data-pane="list">
   <nav class="side" id="side" aria-label="People">
     <div class="brand">
-      <img class="mark" src="/logo.svg" alt="" width="24" height="24">
       <span class="wordmark">murmur</span>
       <span class="conn" id="conn" data-state="connecting" role="status"><i class="dot"></i><span id="conn-text">Connecting</span></span>
     </div>
@@ -53,6 +54,7 @@
       </section>
     </main>
   </div>
+</div>
 </div>
 
 <div class="layer" id="palette-layer" hidden>
