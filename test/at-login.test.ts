@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loginService } from '../src/at-login.js';
 import type { LoginService } from '../src/at-login.js';
@@ -92,6 +92,12 @@ describe('start with the computer', () => {
     expect(written()).not.toContain('MURMUR_HOME');
     vi.stubEnv('MURMUR_HOME', '/srv/bus');
     expect(written()).toContain('/srv/bus');
+  });
+
+  it.each(['darwin', 'linux'] as const)('on %s writes a relative MURMUR_HOME out in full', (platform) => {
+    const s = service(platform, { murmurHome: 'rel/bus' });
+    s.set(true);
+    expect(readFileSync(s.path, 'utf8')).toContain(resolve('rel/bus'));
   });
 
   it('reads the system it runs on when told nothing', () => {

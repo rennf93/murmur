@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 // The login service that runs `murmur dashboard --no-open`. Only its file is
 // written: launchd and systemd read it at the next login.
@@ -70,7 +70,9 @@ export function loginService(
   // What `systemctl --user enable` would make.
   const link = platform === 'linux' ? join(units, 'default.target.wants', 'murmur-dashboard.service') : null;
   const args = [o.node ?? process.execPath, o.bin ?? (process.argv[1] as string), 'dashboard', '--no-open'];
-  const murmurHome = o.murmurHome ?? process.env.MURMUR_HOME;
+  const home = o.murmurHome ?? process.env.MURMUR_HOME;
+  // The service starts in another folder, where a relative path is another home.
+  const murmurHome = home === undefined ? undefined : resolve(home);
   return {
     path,
     on: () => existsSync(link ?? path),

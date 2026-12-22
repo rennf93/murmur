@@ -35,6 +35,11 @@ const LOCK_WAIT_MS = 20;
 const LOCK_TRIES = 100;
 const LINK_CODE = /^[0-9a-f]{64}$/;
 
+const identity = (path: string): string => {
+  const stat = statSync(path, { throwIfNoEntry: false });
+  return String(stat?.ino) + ':' + String(stat?.mtimeMs);
+};
+
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 
 function block(ms: number): void {
@@ -215,10 +220,16 @@ export class Access {
     } catch {
       // Reported below.
     }
+    const bad = new MurmurError('bad_request', this.file + ' is not a JSON object; fix or delete it');
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      throw new MurmurError('bad_request', this.file + ' is not a JSON object; fix or delete it');
+      throw bad;
     }
-    return { ...empty, ...parsed };
+    const d: Data = { ...empty, ...parsed };
+    if (typeof d.port !== 'number' || (d.host !== null && typeof d.host !== 'string') || !Array.isArray(d.keys) || !Array.isArray(d.codes)) {
+      throw bad;
+    }
+    // Only true itself turns sharing on: a hand-written "false" must not.
+    return { ...d, sharing: d.sharing === true };
   }
 
   private update<T>(change: (d: Data) => T): T {
@@ -232,7 +243,7 @@ export class Access {
       const result = change(d);
       const tmp = this.file + '.tmp';
       rmSync(tmp, { force: true });
-      writeFileSync(tmp, JSON.stringify(d), { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify(d), { mode: 0o600, flush: true });
       renameSync(tmp, this.file);
       return result;
     } finally {
@@ -253,12 +264,11 @@ export class Access {
         }
       }
       // Tries are counted per lock file: a new holder has not crashed.
-      const stat = statSync(path, { throwIfNoEntry: false });
-      const seen = String(stat?.ino) + ':' + String(stat?.mtimeMs);
+      const seen = identity(path);
       tries = seen === held ? tries + 1 : 1;
       held = seen;
       this.wait(LOCK_WAIT_MS);
-      if (tries >= LOCK_TRIES) {
+      if (tries >= LOCK_TRIES && identity(path) === seen) {
         rmSync(path, { force: true });
       }
     }

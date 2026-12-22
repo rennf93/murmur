@@ -4,6 +4,19 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Access, DEFAULT_PORT, browserName } from '../src/access.js';
 
+// Records how each file is written; the writing itself is real.
+const written = vi.hoisted(() => [] as Array<[string, unknown]>);
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
+      written.push([String(args[0]), args[2]]);
+      actual.writeFileSync(...args);
+    },
+  };
+});
+
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 let home: string;
@@ -145,6 +158,34 @@ describe('dashboard keys and codes', () => {
     expect(wait).toHaveBeenCalledTimes(160);
   });
 
+  it('leaves a lock that changed hands during its last wait', () => {
+    const lock = file() + '.lock';
+    writeFileSync(lock, '');
+    const wait = vi.fn(() => {
+      if (wait.mock.calls.length === 100) {
+        utimesSync(lock, new Date(1000), new Date(1000));
+      }
+    });
+    make(wait).set({ port: 8001 });
+    expect(wait).toHaveBeenCalledTimes(200);
+  });
+
+  it('has the new file on disk before it takes the place of the old one', () => {
+    written.length = 0;
+    access.set({ port: 8001 });
+    expect(written.find(([path]) => path === file() + '.tmp')?.[1]).toMatchObject({ flush: true });
+  });
+
+  it.each([
+    ['"false"', false],
+    ['"yes"', false],
+    ['1', false],
+    ['true', true],
+  ])('takes sharing %s as %s', (value, on) => {
+    writeFileSync(file(), '{"sharing":' + value + '}');
+    expect(access.settings().sharing).toBe(on);
+  });
+
   it('waits for real between tries when no clock is given', () => {
     writeFileSync(file() + '.lock', '');
     const spy = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
@@ -185,7 +226,7 @@ describe('dashboard keys and codes', () => {
     expect(access.browsers()[0]?.usedAt).toBe(t);
   });
 
-  it.each(['{', '[]', 'null'])('refuses a file holding %j and leaves it alone', (text) => {
+  it.each(['{', '[]', 'null', '{"port":"8000"}', '{"host":5}', '{"keys":null}', '{"codes":{}}'])('refuses a file holding %j and leaves it alone', (text) => {
     writeFileSync(file(), text);
     expect(() => access.settings()).toThrow(file());
     expect(() => access.typedCode()).toThrow(file());
