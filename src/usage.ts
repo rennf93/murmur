@@ -5,20 +5,23 @@ import { LineReader, dayOf, type UsageDay, type UsageRecord, type UsageReport } 
 
 const CHUNK_BYTES = 1024 * 1024;
 
-// The fields read from either CLI's lines.
+// The fields read from either CLI's lines. Another program writes them, so no value is certain.
 interface Entry {
   type?: string;
-  timestamp?: string;
+  timestamp?: unknown;
   message?: {
     id: string;
-    model: string;
-    usage?: { input_tokens: number; cache_creation_input_tokens: number; cache_read_input_tokens: number; output_tokens: number } | null;
+    model?: unknown;
+    usage?: { input_tokens?: unknown; cache_creation_input_tokens?: unknown; cache_read_input_tokens?: unknown; output_tokens?: unknown } | null;
   };
   payload?: {
     type?: string;
-    model?: string;
+    model?: unknown;
     session_id?: string;
-    info?: { total_token_usage: { total_tokens: number }; last_token_usage: { total_tokens: number; cached_input_tokens: number } } | null;
+    info?: {
+      total_token_usage?: { total_tokens?: unknown } | null;
+      last_token_usage?: { total_tokens?: unknown; cached_input_tokens?: unknown } | null;
+    } | null;
   };
 }
 
@@ -26,6 +29,10 @@ interface FileState {
   offset: number; // the byte after the last whole line read
   counted: boolean;
   total: number; // Codex: the last total counted
+}
+
+function count(value: unknown): number {
+  return Number.isSafeInteger(value) ? (value as number) : 0;
 }
 
 function parse(line: string): Entry | null {
@@ -151,28 +158,29 @@ export class UsageReader {
     const message = entry?.message;
     const usage = message?.usage;
     if (entry?.type !== 'assistant' || !message || !usage) return;
-    if (main && message.model !== '<synthetic>') this.model = message.model;
+    if (main && typeof message.model === 'string' && message.model !== '<synthetic>') this.model = message.model;
     if (this.seen.has(message.id)) return;
-    const fresh = usage.input_tokens + usage.cache_creation_input_tokens + usage.output_tokens;
-    if (this.count(file, entry.timestamp, fresh, usage.cache_read_input_tokens)) this.seen.add(message.id);
+    const fresh = count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.output_tokens);
+    if (this.add(file, entry.timestamp, fresh, count(usage.cache_read_input_tokens))) this.seen.add(message.id);
   }
 
   private codexLine(line: string, file: FileState, main: boolean): void {
     if (!line.includes('"token_count"') && !line.includes('"turn_context"')) return;
     const entry = parse(line);
     const payload = entry?.payload;
-    if (main && entry?.type === 'turn_context') this.model = payload?.model ?? this.model;
+    if (main && entry?.type === 'turn_context' && typeof payload?.model === 'string') this.model = payload.model;
     const info = payload?.info;
     if (payload?.type !== 'token_count' || !info) return;
-    const total = info.total_token_usage.total_tokens;
-    if (total === file.total) return;
+    const total = info.total_token_usage?.total_tokens;
     const last = info.last_token_usage;
-    if (this.count(file, entry?.timestamp, last.total_tokens - last.cached_input_tokens, last.cached_input_tokens)) file.total = total;
+    if (!Number.isSafeInteger(total) || !last || total === file.total) return;
+    const cached = count(last.cached_input_tokens);
+    if (this.add(file, entry?.timestamp, count(last.total_tokens) - cached, cached)) file.total = total as number;
   }
 
   // False, and nothing added, for a line without a time.
-  private count(file: FileState, timestamp: string | undefined, fresh: number, cached: number): boolean {
-    const at = Date.parse(String(timestamp));
+  private add(file: FileState, timestamp: unknown, fresh: number, cached: number): boolean {
+    const at = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
     if (Number.isNaN(at)) return false;
     const key = dayOf(at);
     const day = this.days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };

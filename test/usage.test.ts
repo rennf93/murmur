@@ -91,10 +91,23 @@ describe('a Claude Code record', () => {
     ['an answer without a time', JSON.stringify({ ...JSON.parse(a1), timestamp: undefined })],
     ['an answer with no counts', JSON.stringify({ type: 'assistant', timestamp: NOON, message: { id: 'a1', model: 'opus', usage: null } })],
     ['a tool result that mentions "usage"', JSON.stringify({ ...JSON.parse(a1), type: 'user' })],
+    ['an answer whose time is not text', JSON.stringify({ ...JSON.parse(a1), timestamp: { toString: 1 } })],
     ['a note that mentions "usage"', JSON.stringify({ type: 'system', content: 'usage', usage: {} })],
   ])('skips %s', async (_n, line) => {
     write('s.jsonl', [line, a1]);
     expect((await reader.read()).days).toEqual([ONE]);
+  });
+
+  it('counts an answer without the cache fields, and keeps the model when it names none', async () => {
+    const bare = (id: string, usage: object): string => JSON.stringify({ type: 'assistant', timestamp: NOON, message: { id, usage } });
+    write('s.jsonl', [a1, bare('a2', { input_tokens: 1, output_tokens: 1000 }), bare('a3', { cache_creation_input_tokens: null, cache_read_input_tokens: null })]);
+    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1001 }] });
+  });
+
+  it('counts a field that is not a whole number as 0, and takes only a text for the model', async () => {
+    const usage = { input_tokens: '5', cache_creation_input_tokens: { toString: 1 }, cache_read_input_tokens: 1e308, output_tokens: 1000 };
+    write('s.jsonl', [a1, JSON.stringify({ type: 'assistant', timestamp: NOON, message: { id: 'a2', model: { toString: 1 }, usage } })]);
+    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1000 }] });
   });
 
   it('has no days while the record does not exist', async () => {
@@ -132,6 +145,38 @@ describe('a Codex record', () => {
     appendFileSync(join(home, main), step(100, 40, 100) + '\n');
     appendFileSync(join(home, sub), meta('one').slice(20) + '\n' + step(30, 0, 30) + '\n');
     expect(await totals(reader)).toEqual([{ ...ONE, fresh: 90, cached: 40, intro: 100 }]);
+  });
+
+  const event = (info: object, timestamp: unknown = NOON): string => JSON.stringify({ timestamp, type: 'event_msg', payload: { type: 'token_count', info } });
+  const usage = { total_tokens: 100, cached_input_tokens: 40 };
+
+  // The odd lines carry the next step's total: skipping one must not move the last total.
+  it.each([
+    ['an event with empty info', event({})],
+    ['an event without a running total', event({ total_token_usage: {}, last_token_usage: usage })],
+    ['an event with a null running total', event({ total_token_usage: { total_tokens: null }, last_token_usage: usage })],
+    ['an event whose running total is not a number', event({ total_token_usage: { total_tokens: { toString: 1 } }, last_token_usage: usage })],
+    ['an event without the last step', event({ total_token_usage: usage })],
+    ['an event with a null last step', event({ total_token_usage: usage, last_token_usage: null })],
+    ['an event whose time is not text', event({ total_token_usage: usage, last_token_usage: usage }, { toString: 1 })],
+  ])('skips %s', async (_n, line) => {
+    write(main, [meta('one'), line, step(100, 40, 100)]);
+    expect(await totals(readerFor('codex', main))).toEqual([{ ...ONE, fresh: 60, cached: 40 }]);
+  });
+
+  it('counts a step without the cached count', async () => {
+    write(main, [meta('one'), event({ total_token_usage: usage, last_token_usage: { total_tokens: 100 } }), event({ total_token_usage: { total_tokens: 200 }, last_token_usage: {} })]);
+    expect(await totals(readerFor('codex', main))).toEqual([{ ...ONE, fresh: 100, cached: 0 }]);
+  });
+
+  it('counts each step once around an odd event', async () => {
+    const reader = readerFor('codex', main);
+    write(main, [meta('one'), step(20, 10, 20), step(20, 10, 40)]);
+    expect(await totals(reader)).toEqual([{ ...ONE, fresh: 20, cached: 20 }]);
+    appendFileSync(join(home, main), event({}) + '\n');
+    expect(await totals(reader)).toEqual([{ ...ONE, fresh: 20, cached: 20 }]);
+    appendFileSync(join(home, main), step(20, 10, 60) + '\n');
+    expect(await totals(reader)).toEqual([{ ...ONE, fresh: 30, cached: 30 }]);
   });
 
   it('counts once when a second read starts before the first ends', async () => {
