@@ -1352,6 +1352,42 @@ export class Store {
     return rec.n;
   }
 
+  // Questions, actions and blockers sent in the window and not replied to, one
+  // row per recipient, oldest first. A resolved or archived thread asks nothing.
+  unanswered(sinceMs: number, beforeMs: number): Array<{ from: string; on: string; messageId: number; threadId: number; since: number }> {
+    return this.stmt(
+      'SELECT m.sender AS "from", d.recipient AS "on", m.id AS messageId, m.thread_id AS threadId, m.created_at AS since ' +
+      'FROM messages m JOIN deliveries d ON d.message_id = m.id LEFT JOIN threads t ON t.id = m.thread_id ' +
+      "WHERE m.kind IN ('question', 'action', 'blocker') AND m.created_at >= ? AND m.created_at < ? AND d.state != 'replied' " +
+      'AND m.sender != d.recipient AND t.state IS NULL AND t.archived_at IS NULL ORDER BY m.created_at, m.id, d.recipient',
+    ).all(sinceMs, beforeMs) as Array<{ from: string; on: string; messageId: number; threadId: number; since: number }>;
+  }
+
+  // The thread's name and the opening message's first line, without the rest of its body.
+  threadHeading(threadId: number): { name: string | null; first: string } {
+    return this.stmt(
+      'SELECT t.name, substr(m.body, 1, instr(m.body || char(10), char(10)) - 1) AS first ' +
+      'FROM messages m LEFT JOIN threads t ON t.id = m.thread_id WHERE m.thread_id = ? AND m.seq = 0',
+    ).get(threadId) as { name: string | null; first: string };
+  }
+
+  // The threads, not archived, that hold at least this many messages, the fullest first.
+  longThreads(atLeast: number): Array<{ threadId: number; messages: number }> {
+    return this.stmt(
+      'SELECT m.thread_id AS threadId, COUNT(*) AS messages FROM messages m LEFT JOIN threads t ON t.id = m.thread_id ' +
+      'WHERE t.archived_at IS NULL GROUP BY m.thread_id HAVING COUNT(*) >= ? ORDER BY messages DESC, m.thread_id',
+    ).all(atLeast) as Array<{ threadId: number; messages: number }>;
+  }
+
+  // Messages between two handles since then, both directions together, the busiest pair first.
+  pairsSince(sinceMs: number): Array<{ a: string; b: string; count: number }> {
+    return this.stmt(
+      'SELECT min(m.sender, d.recipient) AS a, max(m.sender, d.recipient) AS b, COUNT(*) AS count ' +
+      'FROM messages m JOIN deliveries d ON d.message_id = m.id WHERE m.created_at >= ? AND m.sender != d.recipient ' +
+      'GROUP BY a, b ORDER BY count DESC, a, b',
+    ).all(sinceMs) as Array<{ a: string; b: string; count: number }>;
+  }
+
   // Every recipient that has a delivery row for any message in the thread.
   threadRecipientHandles(threadId: number): string[] {
     const recs = this.stmt(

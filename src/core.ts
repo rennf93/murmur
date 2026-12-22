@@ -40,6 +40,7 @@ import type {
   FetchPushResult,
   GroupAction,
   GroupsResult,
+  HealthResult,
   HookEvent,
   HostRef,
   InboxResult,
@@ -50,6 +51,7 @@ import type {
   PeerStatus,
   PresenceKind,
   RecipientMatrix,
+  Refusal,
   RegisterResult,
   ReplyResult,
   SearchResult,
@@ -115,6 +117,18 @@ const STARTUP_GRACE_MS = 60 * 1000;
 const MENTIONS_MAX = 50;
 const GROUPS_NAMED_MAX = 10;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+// What the health answer warns of and lists.
+const BACKLOG_NEAR = 150;
+const THREAD_NEAR = 400;
+const WAITING_MAX = 100;
+const UNANSWERED_AFTER_MS = 5 * 60 * 1000;
+const UNANSWERED_FOR_MS = 24 * 60 * 60 * 1000;
+const PAIRS_FOR_MS = 60 * 60 * 1000;
+
+// The one way to say who counts as live, from the presence status gives.
+export function isLive(presence: PresenceKind): boolean {
+  return presence !== 'offline' && presence !== 'presumed-offline';
+}
 
 // A session title as a handle: lowercase, runs of anything else become one
 // hyphen, trimmed, cut to the handle limit. Not necessarily a valid handle.
@@ -1075,7 +1089,8 @@ export class MurmurCore {
   // is running) reports busy or idle from its last lifecycle event, or
   // online before any; then a live connection; then the legacy hook state;
   // then the five minute window over last_seen_at, then presumed-offline.
-  status(live: (handle: string) => { online: boolean }, detail = false): StatusResult {
+  // shownRows, when given, gets the session row each peer's folder and machine come from.
+  status(live: (handle: string) => { online: boolean }, detail = false, shownRows?: Map<string, SessionRow>): StatusResult {
     this.ownMachine();
     const ts = this.nowMs();
     const byHandle = new Map<string, SessionRow[]>();
@@ -1098,6 +1113,9 @@ export class MurmurCore {
       const sessions = byHandle.get(peer.handle) ?? [];
       const session = sessions.find((row) => row.state !== 'ended' && this.alive(table, row));
       const shown = sessions.find((row) => row.state !== 'ended') ?? sessions[0];
+      if (shown !== undefined) {
+        shownRows?.set(peer.handle, shown);
+      }
       let presence: PresenceKind;
       let busySince: number | null = null;
       let idleSince: number | null = null;
@@ -1148,6 +1166,122 @@ export class MurmurCore {
       });
     }
     return { now: ts, peers };
+  }
+
+  // What is stuck, full or refused, for the owner. Archived sessions are in none
+  // of the lists. waits are the open ones, which only the broker knows.
+  health(
+    live: (handle: string) => { online: boolean },
+    waits: Array<{ handle: string; threadId: number }>,
+    refused: Refusal[],
+  ): Omit<HealthResult, 'version' | 'refused'> & { refused: Refusal[] } {
+    const shown = new Map<string, SessionRow>();
+    const { now, peers } = this.status(live, true, shown);
+    const away = new Set(peers.filter((p) => p.archived === true).map((p) => p.handle));
+    const kept = peers.filter((p) => !away.has(p.handle));
+    // Nothing pulls the owner's mail: it waits to be read, not to be delivered.
+    const undelivered = kept.filter((p) => !p.isOwner && (p.backlog as number) > 0);
+    const groups = this.store.listGroups();
+    return {
+      now,
+      startedAt: this.startedAt,
+      machine: hostname(),
+      machines: this.machines(kept, shown, away),
+      undelivered: { messages: undelivered.reduce((n, p) => n + (p.backlog as number), 0), sessions: undelivered.length },
+      waiting: this.waitingRows(waits, away, now),
+      near: {
+        sessions: kept.filter((p) => (p.backlog as number) >= BACKLOG_NEAR).map((p) => ({
+          handle: p.handle,
+          backlog: p.backlog as number,
+          limit: UNREAD_CAP,
+          groups: groups.filter((g) => g.members.includes(p.handle)).map((g) => g.name),
+        })),
+        threads: this.store.longThreads(THREAD_NEAR).map((t) => ({ ...t, subject: this.subject(t.threadId), limit: THREAD_CAP })),
+      },
+      refused: refused.flatMap((r) => {
+        const to = r.to.filter((h) => !away.has(h));
+        return away.has(r.from) || (to.length === 0 && r.to.length > 0) ? [] : [{ ...r, to }];
+      }),
+      pairs: this.store.pairsSince(now - PAIRS_FOR_MS).filter((p) => !away.has(p.a) && !away.has(p.b)),
+    };
+  }
+
+  private machines(peers: PeerStatus[], shown: Map<string, SessionRow>, away: Set<string>): HealthResult['machines'] {
+    // A boot id changes with every reboot, so a machine that sends a fingerprint is told by that and its name.
+    const at = (row: SessionRow): string =>
+      row.hostMachine === null ? '' : row.hostFingerprint === null ? row.hostMachine : row.hostFingerprint + ' ' + String(row.hostLabel);
+    const found = new Map<string, HealthResult['machines'][number]>([['', { name: hostname(), live: 0, heardAt: null, bus: true }]]);
+    // Newest first, so the first row of a machine says when it was last heard.
+    for (const row of this.store.listSessions()) {
+      if (away.has(row.handle)) {
+        continue;
+      }
+      const machine = found.get(at(row));
+      if (machine === undefined) {
+        found.set(at(row), { name: row.hostLabel ?? 'unknown', live: 0, heardAt: row.updatedAt, bus: false });
+      } else {
+        machine.heardAt ??= row.updatedAt;
+      }
+    }
+    for (const peer of peers) {
+      const row = shown.get(peer.handle);
+      if (row !== undefined && isLive(peer.presence)) {
+        found.get(at(row))!.live += 1;
+      }
+    }
+    return [...found.values()];
+  }
+
+  // Open waits and unanswered questions as one list, longest first: one asker
+  // and answerer once, with the oldest of what stands between them.
+  private waitingRows(waits: Array<{ handle: string; threadId: number }>, away: Set<string>, now: number): HealthResult['waiting'] {
+    const found: Array<{ from: string; on: string; messageId: number; threadId: number; since: number }> = [];
+    const paused = new Set<string>();
+    // What a waiting asker's own wait already stands for.
+    const covered = new Set<string>();
+    for (const { handle, threadId } of waits) {
+      const ask = this.store.latestAsk(threadId, handle);
+      if (ask === null) {
+        continue;
+      }
+      for (const { recipient, state } of this.store.getDeliveries(ask.id)) {
+        if (state === 'replied' || recipient === handle) {
+          continue;
+        }
+        paused.add(handle + ' ' + recipient);
+        if (ask.sender === handle || ask.via === handle) {
+          covered.add(String(ask.id) + ' ' + recipient);
+        }
+        found.push({ from: handle, on: recipient, messageId: ask.id, threadId, since: ask.createdAt });
+      }
+    }
+    const old = this.store.unanswered(now - UNANSWERED_FOR_MS, now - UNANSWERED_AFTER_MS);
+    found.push(...old.filter((u) => !covered.has(String(u.messageId) + ' ' + u.on)));
+    found.sort((a, b) => a.since - b.since || a.messageId - b.messageId);
+    const pairs = new Set<string>();
+    const rows = new Map<string, Omit<HealthResult['waiting'][number], 'subject'>>();
+    for (const { from, on, messageId, threadId, since } of found) {
+      const pair = from + ' ' + on;
+      if (away.has(from) || away.has(on) || pairs.has(pair)) {
+        continue;
+      }
+      pairs.add(pair);
+      const key = from + ' ' + String(messageId);
+      let row = rows.get(key);
+      if (row === undefined) {
+        row = { from, on: [], messageId, threadId, since, paused: false };
+        rows.set(key, row);
+      }
+      row.on.push(on);
+      row.paused ||= paused.has(pair);
+    }
+    return [...rows.values()].slice(0, WAITING_MAX).map((row) => ({ ...row, subject: this.subject(row.threadId) }));
+  }
+
+  // A thread's name, else its first line cut as the thread list cuts it.
+  private subject(threadId: number): string {
+    const { name, first } = this.store.threadHeading(threadId);
+    return name ?? firstLine(first).slice(0, 100);
   }
 
   // Names, resolves, reopens or archives a thread. Resolving first tells the

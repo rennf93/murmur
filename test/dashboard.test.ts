@@ -672,6 +672,29 @@ describe('dashboard routes', () => {
   });
 });
 
+describe('dashboard health', () => {
+  const read = async (): Promise<Answer> => call(dash, 'GET', '/api/health');
+  const ours = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+
+  it.each<[string, () => unknown, Record<string, unknown>]>([
+    ['the broker\'s answer and our version', () => ({ version: '9.9.9', now: 5 }), { version: '9.9.9', now: 5, dashboard: ours }],
+    ['no version for a broker that does not know health', () => {
+      throw new MurmurError('bad_request', 'unknown message type: health');
+    }, { version: null, dashboard: ours }],
+  ])('says %s', async (_name, broker, body) => {
+    responder = broker;
+    expect(await read()).toEqual({ status: 200, body });
+    expect(fake.request).toHaveBeenCalledWith({ type: 'health' });
+  });
+
+  it('passes every other refusal on', async () => {
+    responder = () => {
+      throw new MurmurError('bad_request', 'only the owner reads health');
+    };
+    expect((await read()).status).toBe(400);
+  });
+});
+
 describe('dashboard page', () => {
   it.each([
     ['/', 'text/html', '<!doctype html><p>page</p>'],

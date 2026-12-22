@@ -1,10 +1,10 @@
-import { chmodSync, existsSync, unlinkSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { Server, Socket, createConnection, createServer } from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 import { readToken } from './config.js';
 import { parseWireMachine, validBootId } from './machine.js';
 import type { MurmurPaths } from './config.js';
-import type { MurmurCore, PushTarget } from './core.js';
+import { isLive, type MurmurCore, type PushTarget } from './core.js';
 import { nativeSend } from './native.js';
 import type { NativeSendResult } from './native.js';
 import { ProofWatcher } from './proof.js';
@@ -18,6 +18,8 @@ import {
   NOTIFY_BATCH_MS,
   PEER_ACTIONS,
   PROTOCOL_VERSION,
+  REFUSALS_KEPT,
+  REFUSAL_CODES,
   THREADS_DEFAULT,
   THREAD_FILTERS,
   THREADS_MAX,
@@ -36,6 +38,7 @@ import type {
   FetchPushResult,
   GroupAction,
   GroupsResult,
+  HealthResult,
   HookEvent,
   HostRef,
   InboxResult,
@@ -48,6 +51,8 @@ import type {
   PushPayload,
   ReadResult,
   RecipientMatrix,
+  Refusal,
+  RefusalCode,
   RegisterResult,
   ReplyResult,
   ServedKind,
@@ -161,6 +166,10 @@ const ANSWER_KINDS: Partial<Record<string, ServedKind>> = {
   groups: 'result',
   status: 'result',
 };
+
+// What a refusal keeps of its targets: at most this many, each cut to the length of a handle.
+const TARGETS_KEPT = 20;
+const TARGET_CHARS = 48;
 
 // Wire guard: no single request line may exceed 1 MiB.
 const MAX_LINE_BYTES = 1024 * 1024;
@@ -358,6 +367,10 @@ export class Broker {
   private readonly inFlight = new Set<{ messageId: number; recipient: string }>();
   // The whole body of each reply a wait hands over, for the count made once it was sent.
   private readonly fullBodies = new WeakMap<WaitReply, string>();
+  // Newest first, in memory: it starts empty with the broker.
+  private readonly refusals: Refusal[] = [];
+  private refusedTotal = 0;
+  private readonly version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   private stopped = false;
   private stopPromise: Promise<void> | null = null;
 
@@ -573,11 +586,31 @@ export class Broker {
       await this.handleMessage(conn, rec, id);
     } catch (err) {
       if (err instanceof MurmurError) {
+        this.noteRefusal(conn, rec, err.code);
         this.replyErr(conn.socket, id, err.code, err.message);
       } else {
         this.replyErr(conn.socket, id, 'internal', err instanceof Error ? err.message : String(err));
       }
     }
+  }
+
+  // A limit refuses only after the request was read whole, so its fields are sound here.
+  private noteRefusal(conn: ConnState, rec: Record<string, unknown>, code: ErrorCode): void {
+    if ((rec.type !== 'send' && rec.type !== 'reply') || !REFUSAL_CODES.includes(code)) {
+      return;
+    }
+    const from = conn.handle as string;
+    const typed = (rec.to ?? []) as string[];
+    const to = rec.type === 'send' ? typed : [...new Set([...this.core.replyTo(rec.messageId as number, from), ...typed])];
+    this.refusedTotal += 1;
+    this.refusals.unshift({
+      at: Date.now(),
+      from,
+      // Copied: a cut string would keep all of what was typed in memory.
+      to: to.slice(0, TARGETS_KEPT).map((t) => Buffer.from(t.slice(0, TARGET_CHARS)).toString()),
+      code: code as RefusalCode,
+    });
+    this.refusals.length = Math.min(this.refusals.length, REFUSALS_KEPT);
   }
 
   private handleAuthLine(conn: ConnState, rec: Record<string, unknown>, id: number): void {
@@ -679,6 +712,9 @@ export class Broker {
         return;
       case 'status':
         this.answer(conn, id, type, this.handleStatus(rec));
+        return;
+      case 'health':
+        this.replyOk(conn.socket, id, this.handleHealth(conn));
         return;
       case 'peer':
         this.replyOk(conn.socket, id, this.handlePeer(conn, rec));
@@ -1151,8 +1187,18 @@ export class Broker {
     if (optBool(rec, 'live') !== true) {
       return status;
     }
-    const peers = status.peers.filter((p) => p.presence !== 'offline' && p.presence !== 'presumed-offline');
+    const peers = status.peers.filter((p) => isLive(p.presence));
     return { ...status, peers, offline: status.peers.length - peers.length };
+  }
+
+  private handleHealth(conn: ConnState): HealthResult {
+    this.requireOwner(conn, 'reads health');
+    const waits = [...this.waiters.values()]
+      .flatMap((set) => [...set])
+      .filter((w) => w.conn.handle !== null)
+      .map((w) => ({ handle: w.conn.handle as string, threadId: w.threadId }));
+    const found = this.core.health((handle) => ({ online: this.presence.has(handle) }), waits, this.refusals);
+    return { ...found, version: this.version, refused: { total: this.refusedTotal, last: found.refused } };
   }
 
   private requireOwner(conn: ConnState, does: string): void {

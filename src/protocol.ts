@@ -260,6 +260,32 @@ export interface StatusResult {
   offline?: number;
 }
 
+export type RefusalCode = 'duplicate' | 'rate_limited' | 'cap_thread' | 'cap_inbox';
+export const REFUSAL_CODES: readonly string[] = ['duplicate', 'rate_limited', 'cap_thread', 'cap_inbox'];
+export const REFUSALS_KEPT = 100;
+// A send or reply the limits turned down: never its text.
+export interface Refusal { at: number; from: string; to: string[]; code: RefusalCode }
+
+export interface HealthResult {
+  now: number;
+  version: string;
+  startedAt: number;
+  // The name of the machine that holds the bus.
+  machine: string;
+  machines: Array<{ name: string; live: number; heardAt: number | null; bus: boolean }>;
+  undelivered: { messages: number; sessions: number };
+  // Longest first, at most 100.
+  waiting: Array<{ from: string; on: string[]; messageId: number; threadId: number; subject: string; since: number; paused: boolean }>;
+  near: {
+    sessions: Array<{ handle: string; backlog: number; limit: number; groups: string[] }>;
+    threads: Array<{ threadId: number; subject: string; messages: number; limit: number }>;
+  };
+  // Newest first; total counts since the broker started.
+  refused: { total: number; last: Refusal[] };
+  // Who wrote to whom in the last hour, both ways together.
+  pairs: Array<{ a: string; b: string; count: number }>;
+}
+
 export interface GroupsResult {
   name: string;
   members: string[];
@@ -598,6 +624,13 @@ export interface StatusMessage {
   detail?: boolean;
 }
 
+// The owner's connection only.
+export interface HealthMessage {
+  v: number;
+  id: number;
+  type: 'health';
+}
+
 export type PeerAction = 'rename' | 'merge' | 'role' | 'clear' | 'archive' | 'unarchive';
 export const PEER_ACTIONS: readonly PeerAction[] = ['rename', 'merge', 'role', 'clear', 'archive', 'unarchive'];
 
@@ -679,6 +712,7 @@ export type ClientMessage =
   | WaitMessage
   | GroupsMessage
   | StatusMessage
+  | HealthMessage
   | PeerMessage
   | PruneMessage
   | HookMessage

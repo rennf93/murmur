@@ -444,6 +444,18 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     return { handle: owner.handle, display: owner.display ?? '', role: owner.role ?? '', version };
   };
 
+  // A broker older than this dashboard does not know the request; the page says what to do.
+  const health = async (): Promise<unknown> => {
+    try {
+      return { ...(await client.request<object>({ type: 'health' })), dashboard: version };
+    } catch (e) {
+      if (e instanceof MurmurError && e.message.startsWith('unknown message type')) {
+        return { dashboard: version, version: null };
+      }
+      throw e;
+    }
+  };
+
   const route = async (method: string, path: string, q: URLSearchParams, req: IncomingMessage): Promise<unknown> => {
     if (method === 'GET') {
       switch (path) {
@@ -521,6 +533,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             ...(limit === undefined ? {} : { limit }),
           });
         }
+        case '/api/health':
+          return health();
         case '/api/status':
           return client.request({ type: 'status', detail: true });
         case '/api/settings':

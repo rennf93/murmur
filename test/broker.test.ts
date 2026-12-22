@@ -19,6 +19,8 @@ import {
   MAX_BODY_CHARS,
   NOTIFY_BATCH_MS,
   PROTOCOL_VERSION,
+  THREAD_CAP,
+  UNREAD_CAP,
   WAIT_MAX_MS,
   deliveryTag,
   encodeLine,
@@ -34,6 +36,7 @@ import type {
   SearchResult,
   TailResult,
   GroupsResult,
+  HealthResult,
   InboxResult,
   NotificationEvent,
   NotificationPayload,
@@ -4484,5 +4487,98 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const alpha = await connectPeer(stack, { handle: 'alpha' });
     await req(alpha.client, { type: 'groups', action: 'create', name: 'crew' });
     await expect(req(alpha.client, { type: 'groups', name: 'crew', ...change })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner renames a group or picks its conversation' });
+  });
+});
+
+describe('what the health page asks for, over the wire', () => {
+  const healthOf = (owner: Peer): Promise<HealthResult> => req<HealthResult>(owner.client, { type: 'health' });
+  const BODY = 'sesame';
+  const say = (from: Peer, msg: Record<string, unknown> = {}): Promise<SendResult> =>
+    req<SendResult>(from.client, { type: 'send', threadId: null, to: ['beta'], body: BODY, ...msg });
+  const fill = (stack: Stack, threadId: number, count: number, recipients: string[] = []): void => {
+    for (let i = 0; i < count; i += 1) {
+      const { id } = stack.store.appendMessage({
+        threadId, sender: 'alpha', body: 'x', deliveredBody: 'x', truncated: false, refs: [], mode: 'silent',
+        isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: 1,
+      });
+      stack.store.addDeliveries(id, recipients, 1);
+    }
+  };
+  const room = async (): Promise<{ stack: Stack; owner: Peer; alpha: Peer; beta: Peer }> => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const beta = await connectPeer(stack, { handle: 'beta' });
+    return { stack, owner, alpha, beta };
+  };
+  type Room = Awaited<ReturnType<typeof room>>;
+
+  it.each<[string, (r: Room) => Promise<unknown>]>([
+    ['duplicate', async ({ alpha }) => {
+      await say(alpha);
+      return say(alpha);
+    }],
+    ['rate_limited', async ({ alpha }) => {
+      for (let i = 0; i < 20; i += 1) {
+        await say(alpha, { body: String(i) });
+      }
+      return say(alpha);
+    }],
+    ['cap_thread', async ({ stack, alpha }) => {
+      const { threadId } = await say(alpha, { body: 'first' });
+      fill(stack, threadId, THREAD_CAP - 1);
+      return say(alpha, { threadId });
+    }],
+    ['cap_inbox', async ({ stack, alpha }) => {
+      fill(stack, stack.store.createThread('alpha', 1), UNREAD_CAP, ['beta']);
+      return say(alpha);
+    }],
+  ])('remembers a %s refusal without the text', async (code, refused) => {
+    const r = await room();
+    await expect(refused(r)).rejects.toMatchObject({ code });
+    const found = await healthOf(r.owner);
+    expect(found.refused).toEqual({ total: 1, last: [{ at: expect.any(Number), from: 'alpha', to: ['beta'], code }] });
+    expect(JSON.stringify(found)).not.toContain(BODY);
+  });
+
+  it('keeps 100 refusals, newest first, 20 targets each cut to the length of a handle, and whom a refused reply was for', async () => {
+    const { owner, alpha, beta } = await room();
+    const asked = await say(alpha);
+    for (let i = 0; i < 99; i += 1) {
+      await expect(say(alpha)).rejects.toMatchObject({ code: 'duplicate' });
+    }
+    // A name whose slug is a handle resolves, however long it is typed.
+    await expect(say(alpha, { to: ['Beta' + '!'.repeat(500), ...Array.from({ length: 24 }, () => 'beta')] })).rejects.toMatchObject({ code: 'duplicate' });
+    const reply = { type: 'reply', messageId: asked.messageId, body: 'ok' };
+    await req<ReplyResult>(beta.client, reply);
+    await expect(req(beta.client, reply)).rejects.toMatchObject({ code: 'duplicate' });
+    await expect(req(beta.client, { ...reply, to: ['alpha', 'boss'] })).rejects.toMatchObject({ code: 'duplicate' });
+    // Refused for another reason: not remembered.
+    await expect(say(alpha, { to: ['ghost'] })).rejects.toMatchObject({ code: 'unknown_handle' });
+    const { total, last } = (await healthOf(owner)).refused;
+    expect([total, last.length]).toEqual([102, 100]);
+    expect(last.slice(0, 2).map((e) => [e.from, e.to])).toEqual([['beta', ['alpha', 'boss']], ['beta', ['alpha']]]);
+    expect(last[2]?.to).toEqual(['Beta' + '!'.repeat(44), ...Array.from({ length: 19 }, () => 'beta')]);
+  });
+
+  it('shows a paused session as waiting, once, and drops it when the answer comes', async () => {
+    const { stack, owner, alpha, beta } = await room();
+    const asked = await say(alpha, { kind: 'question' });
+    const waiting = req<WaitResult>(alpha.client, { type: 'wait', threadId: asked.threadId, until: 'all_replied', timeoutMs: 20000 });
+    // A connection that speaks for nobody can wait too, and nobody is stuck for it.
+    const stray = await connectPeer(stack);
+    void req(stray.client, { type: 'wait', threadId: asked.threadId, until: 'all_replied', timeoutMs: 20000 }).catch(() => {});
+    await yieldTurn();
+    const found = await healthOf(owner);
+    expect(found.waiting).toEqual([expect.objectContaining({ from: 'alpha', on: ['beta'], messageId: asked.messageId, subject: BODY, paused: true })]);
+    expect(found).toMatchObject({ version: expect.stringMatching(/^\d+\.\d+/), machine: hostname(), undelivered: { messages: 1, sessions: 1 }, pairs: [{ a: 'alpha', b: 'beta', count: 1 }] });
+    await req<ReplyResult>(beta.client, { type: 'reply', messageId: asked.messageId, body: 'ok' });
+    await waiting;
+    expect((await healthOf(owner)).waiting).toEqual([]);
+  });
+
+  it('answers the owner only', async () => {
+    const { alpha } = await room();
+    await expect(healthOf(alpha)).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads health' });
   });
 });

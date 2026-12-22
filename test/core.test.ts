@@ -100,6 +100,7 @@ function expectCoreError(fn: () => void, code: string, part?: string): void {
 }
 
 interface RawOpts {
+  kind?: MessageKind;
   sender?: string;
   body?: string;
   isReply?: boolean;
@@ -122,7 +123,7 @@ function appendRaw(threadId: number, opts: RawOpts = {}): { id: number; seq: num
     inReplyTo: opts.inReplyTo ?? null,
     verdict: opts.verdict ?? null,
     via: null,
-    kind: null,
+    kind: opts.kind ?? null,
     supersedes: null,
     createdAt: opts.createdAt ?? 1,
   });
@@ -2786,5 +2787,161 @@ describe('what the groups page reads', () => {
     expect(hits('')).toEqual([[next.messageId, undefined], [old.messageId, next.messageId]]);
     expect(hits('tabs')).toEqual([[old.messageId, next.messageId]]);
     expect(core.search({ query: 'tabs' }).hits[0]).not.toHaveProperty('supersededBy');
+  });
+});
+
+describe('what is stuck, close to a limit or heard from', () => {
+  const MIN = 60_000;
+  const nobody = (): { online: boolean } => ({ online: false });
+  const health = (waits: Array<{ handle: string; threadId: number }> = []): ReturnType<MurmurCore['health']> => core.health(nobody, waits, []);
+  const ask = (from: string, to: string[], body = 'which port?', kind: MessageKind = 'question'): { messageId: number; threadId: number } =>
+    core.send(from, { threadId: null, to, body, kind }).result;
+  const stuck = (): Array<[string, string[]]> => health().waiting.map((w) => [w.from, w.on]);
+
+  it.each<[string, () => void, Array<[string, string[]]>]>([
+    ['a question of 6 minutes', () => { ask('alpha', ['beta']); advance(6 * MIN); }, [['alpha', ['beta']]]],
+    ['an action of 6 minutes', () => { ask('alpha', ['beta'], 'do it', 'action'); advance(6 * MIN); }, [['alpha', ['beta']]]],
+    ['a question of 4 minutes', () => { ask('alpha', ['beta']); advance(4 * MIN); }, []],
+    ['a status of an hour', () => { ask('alpha', ['beta'], 'working', 'status'); advance(60 * MIN); }, []],
+    ['a question answered by one of two', () => {
+      const q = ask('alpha', ['beta', 'gamma']);
+      core.reply('beta', { messageId: q.messageId, body: '80' });
+      advance(6 * MIN);
+    }, [['alpha', ['gamma']]]],
+    ['an answer in another thread', () => { ask('alpha', ['beta']); ask('beta', ['alpha'], '80', 'answer'); advance(6 * MIN); }, [['alpha', ['beta']]]],
+    ['two questions to one session', () => { ask('alpha', ['beta']); ask('alpha', ['beta', 'gamma'], 'and the host?'); advance(6 * MIN); }, [['alpha', ['beta']], ['alpha', ['gamma']]]],
+    ['a question of 25 hours', () => { ask('alpha', ['beta']); advance(25 * 60 * MIN); }, []],
+    ['a question to an archived session', () => { ask('alpha', ['beta']); store.setArchived(['beta'], now); advance(6 * MIN); }, []],
+    ['a question from an archived session', () => { ask('alpha', ['beta']); store.setArchived(['alpha'], now); advance(6 * MIN); }, []],
+    ['a question in a resolved thread', () => { core.updateThread('alpha', { threadId: ask('alpha', ['beta']).threadId, state: 'resolved' }); advance(6 * MIN); }, []],
+  ])('waiting on each other: %s', (_name, arrange, expected) => {
+    register('alpha', 'beta', 'gamma');
+    arrange();
+    expect(stuck()).toEqual(expected);
+  });
+
+  it('shows an open wait and its message as one paused row, longest first, with the subject of the thread', () => {
+    register('alpha', 'beta', 'gamma');
+    const early = ask('gamma', ['beta'], 'x'.repeat(130) + '\nsecond line');
+    advance(1);
+    const named = ask('alpha', ['beta', 'gamma']);
+    core.updateThread('alpha', { threadId: named.threadId, name: 'Ports' });
+    core.reply('gamma', { messageId: named.messageId, body: '80' });
+    advance(6 * MIN);
+    const waits = [{ handle: 'alpha', threadId: named.threadId }, { handle: 'alpha', threadId: 999 }];
+    expect(health(waits).waiting).toEqual([
+      { from: 'gamma', on: ['beta'], messageId: early.messageId, threadId: early.threadId, subject: 'x'.repeat(100), since: 1_000_000, paused: false },
+      { from: 'alpha', on: ['beta'], messageId: named.messageId, threadId: named.threadId, subject: 'Ports', since: 1_000_001, paused: true },
+    ]);
+  });
+
+  it('lists a wait at once, one on another session\'s question beside the asker, and keeps the pair paused', () => {
+    register('alpha', 'beta', 'gamma', 'delta');
+    const old = ask('alpha', ['beta']);
+    advance(6 * MIN);
+    const fresh = ask('alpha', ['beta'], 'now?', 'fyi');
+    const theirs = ask('gamma', ['beta', 'delta']);
+    advance(6 * MIN);
+    // delta waits on the thread's latest ask, which is gamma's; delta is one of the asked.
+    const rows = health([{ handle: 'alpha', threadId: fresh.threadId }, { handle: 'delta', threadId: theirs.threadId }]).waiting;
+    expect(rows.map((w) => [w.from, w.on, w.messageId, w.paused])).toEqual([
+      ['alpha', ['beta'], old.messageId, true],
+      ['delta', ['beta'], theirs.messageId, true],
+      ['gamma', ['beta', 'delta'], theirs.messageId, false],
+    ]);
+  });
+
+  it('keeps one row for a question the owner typed into a waiting session', () => {
+    register('alpha', 'beta');
+    store.upsertPeer('boss', null, null, true, now);
+    const q = core.send('boss', { threadId: null, to: ['beta'], body: 'typed', kind: 'question', via: 'alpha' }).result;
+    advance(6 * MIN);
+    expect(health([{ handle: 'alpha', threadId: q.threadId }]).waiting.map((w) => [w.from, w.on, w.paused])).toEqual([['alpha', ['beta'], true]]);
+  });
+
+  it('keeps at most 100 waiting rows', () => {
+    register('alpha', ...Array.from({ length: 101 }, (_, i) => 'peer-' + String(i)));
+    for (let i = 0; i < 101; i += 1) {
+      const thread = store.createThread('alpha', now);
+      const { id } = appendRaw(thread, { sender: 'alpha', kind: 'question' });
+      store.addDeliveries(id, ['peer-' + String(i)], now);
+    }
+    advance(6 * MIN);
+    expect(health().waiting).toHaveLength(100);
+  });
+
+  it.each([[149, 0], [150, 1]])('warns of %i waiting messages: %i times', (count, warned) => {
+    register('alpha', 'beta');
+    core.groups('create', 'crew', ['beta']);
+    core.groups('create', 'other', ['alpha']);
+    unreadDeliveries('beta', count);
+    const found = health();
+    expect(found.near.sessions).toEqual(warned === 0 ? [] : [{ handle: 'beta', backlog: 150, limit: UNREAD_CAP, groups: ['crew'] }]);
+    expect(found.undelivered).toEqual({ messages: count, sessions: 1 });
+  });
+
+  it('counts neither the owner\'s mail as undelivered nor an archived session\'s as anything', () => {
+    register('old');
+    store.upsertPeer('boss', null, null, true, now);
+    unreadDeliveries('boss', 2);
+    unreadDeliveries('old', 150);
+    store.setArchived(['old'], now);
+    expect(health()).toMatchObject({ undelivered: { messages: 0, sessions: 0 }, near: { sessions: [], threads: [] } });
+  });
+
+  it.each([[399, false, 0], [400, false, 1], [400, true, 0]])('warns of a thread of %i messages (archived: %s): %i times', (count, archived, warned) => {
+    register('alpha');
+    const thread = store.createThread('alpha', now);
+    for (let i = 0; i < count; i += 1) {
+      appendRaw(thread, { sender: 'alpha', body: 'long talk' });
+    }
+    if (archived) {
+      store.updateThread(thread, { archivedAt: now });
+    }
+    expect(health().near.threads).toEqual(warned === 0 ? [] : [{ threadId: thread, subject: 'long talk', messages: 400, limit: THREAD_CAP }]);
+  });
+
+  it('counts a pair both ways, for one hour', () => {
+    register('alpha', 'beta', 'gamma', 'old');
+    ask('gamma', ['alpha'], 'too early');
+    advance(60 * MIN + 1);
+    ask('beta', ['alpha']);
+    ask('alpha', ['beta', 'gamma', 'old']);
+    store.setArchived(['old'], now);
+    advance(60 * MIN);
+    expect(health().pairs).toEqual([{ a: 'alpha', b: 'beta', count: 2 }, { a: 'alpha', b: 'gamma', count: 1 }]);
+  });
+
+  it('leaves archived sessions out of the refusals', () => {
+    register('alpha', 'beta', 'old');
+    store.setArchived(['old'], now);
+    const refusal = (from: string, to: string[]): { at: number; from: string; to: string[]; code: 'duplicate' } => ({ at: now, from, to, code: 'duplicate' });
+    const found = core.health(nobody, [], [refusal('old', ['beta']), refusal('alpha', ['old']), refusal('alpha', ['old', 'beta']), refusal('alpha', [])]);
+    expect(found.refused).toEqual([refusal('alpha', ['beta']), refusal('alpha', [])]);
+  });
+
+  it('names one machine per fingerprint, and a machine nobody heard from has no live sessions and says when it was heard', () => {
+    const remote = (machine: string, pid: number, id: string, extra: Record<string, string> = {}): void => {
+      core.sessionEvent({ event: 'stop', client: 'claude', cliSessionId: id, host: { hostPid: pid, hostStart: 'S', machine, ...extra }, handle: id });
+    };
+    const bus = { name: hostname(), bus: true };
+    expect(health().machines).toEqual([{ ...bus, live: 0, heardAt: null }]);
+    const named = { machineName: 'studio', machineFingerprint: 'f1' };
+    remote('boot-1', 1, 'before-reboot', named);
+    advance(MIN);
+    remote('boot-2', 2, 'after-reboot', named);
+    remote('boot-3', 3, 'nameless');
+    remote('boot-4', 4, 'archived', { machineName: 'attic' });
+    store.setArchived(['archived'], now);
+    core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'archived', host: { hostPid: 4, hostStart: 'S', machine: 'boot-4' } });
+    core.sessionEvent({ event: 'stop', client: 'claude', cliSessionId: 'here', host: alive(7), handle: 'here' });
+    const heard = now;
+    const studio = { name: 'studio', bus: false, heardAt: heard };
+    expect(health().machines).toEqual(expect.arrayContaining([{ ...bus, live: 1, heardAt: heard }, { ...studio, live: 2 }, { name: 'unknown', bus: false, live: 1, heardAt: heard }]));
+    expect(health().machines).toHaveLength(3);
+    // Past the lease of another machine, status stops counting them, and so does this.
+    advance(13 * 60 * MIN);
+    expect(health().machines).toContainEqual({ ...studio, live: 0 });
+    expect(health()).toMatchObject({ now, startedAt: 1_000_000, machine: hostname() });
   });
 });
