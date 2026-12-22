@@ -173,6 +173,9 @@ const ANSWER_KINDS: Partial<Record<string, ServedKind>> = {
 const TARGETS_KEPT = 20;
 const TARGET_CHARS = 48;
 
+// No report counts more than this, so that sums of counts stay exact.
+const COUNT_MAX = 1_000_000_000_000;
+
 // Wire guard: no single request line may exceed 1 MiB.
 const MAX_LINE_BYTES = 1024 * 1024;
 
@@ -305,13 +308,18 @@ function reqUsageReport(value: unknown): UsageReport {
   const days = rec.days.map((entry: unknown): UsageDay => {
     const d = reqObject(entry, 'days entry');
     const day = reqString(d, 'day');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const at = Date.parse(day);
+    // Date.parse rolls 02-30 over into March, so the day has to come back as it was.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(at) || !new Date(at).toISOString().startsWith(day)) {
       throw badRequest('day must be YYYY-MM-DD');
     }
     const count = (key: string): number => {
       const n = reqNumber(d, key);
       if (!Number.isSafeInteger(n) || n < 0) {
         throw badRequest(key + ' must be a non-negative integer');
+      }
+      if (n > COUNT_MAX) {
+        throw badRequest(key + ' must be at most ' + String(COUNT_MAX));
       }
       return n;
     };

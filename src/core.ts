@@ -2024,18 +2024,23 @@ export class MurmurCore {
   // own, and own is taken off once.
   usageList(days: number, group?: string): UsageListResult {
     const today = dayOf(this.nowMs());
-    const since = this.store.firstUsageDay();
+    const since = this.store.firstServedDay();
     const shift = (day: string, by: number): string => new Date(Date.parse(day) + by * 86_400_000).toISOString().slice(0, 10);
     const start = days === 0 ? (since ?? today) : shift(today, 1 - days);
-    const from = since !== null && since > start ? since : start;
+    // With nothing counted, from is tomorrow and no row is in the period.
+    const from = since === null ? shift(today, 1) : since > start ? since : start;
+    // The first counted day began part way through: what was sent before it did
+    // is stored and was not counted, so the comparison starts a day later.
+    const second = since === null ? from : shift(since, 1);
+    const full = second > start ? second : start;
     const name = group?.replace(/^@/, '');
     const members = name === undefined ? null : (this.store.listGroups().find((g) => g.name === name)?.members ?? []);
     const byDay = new Map<string, { day: string; fresh: number | null; cached: number | null }>();
     for (let day = start; day <= today; day = shift(day, 1)) {
-      const known = since !== null && day >= since ? 0 : null;
-      byDay.set(day, { day, fresh: known, cached: known });
+      byDay.set(day, { day, fresh: null, cached: null });
     }
     const served = { chars: 0 };
+    let murmur = 0;
     const left = { lookup: 0, card: 0, shortened: 0, own: 0 };
     const sessions = new Map<string, UsageListResult['sessions'][number]>();
     const models = new Map<string, Map<string, number>>();
@@ -2049,9 +2054,10 @@ export class MurmurCore {
       return found;
     };
     const counted = (handle: string): boolean => members === null || members.includes(handle);
-    for (const row of this.store.servedSums(from, today).filter((r) => counted(r.handle))) {
+    for (const row of this.store.servedSums(from, full, today).filter((r) => counted(r.handle))) {
       const out = row.plain - (row.chars - row.own);
       served.chars += row.chars;
+      murmur += row.fullChars;
       left[row.kind === 'lookup' || row.kind === 'card' ? row.kind : 'shortened'] += out;
       left.own += row.own;
       const s = session(row.handle);
@@ -2065,9 +2071,9 @@ export class MurmurCore {
       s.left -= row.intro;
       s.fresh = (s.fresh ?? 0) + row.fresh;
       s.cached = (s.cached ?? 0) + row.cached;
-      const day = byDay.get(row.day) as { fresh: number; cached: number };
-      day.fresh += row.fresh;
-      day.cached += row.cached;
+      const day = byDay.get(row.day) as UsageListResult['days'][number];
+      day.fresh = (day.fresh ?? 0) + row.fresh;
+      day.cached = (day.cached ?? 0) + row.cached;
       if (row.model !== null) {
         const own = models.get(row.handle) ?? new Map<string, number>();
         models.set(row.handle, own.set(row.model, (own.get(row.model) ?? 0) + row.fresh));
@@ -2081,7 +2087,7 @@ export class MurmurCore {
       days: [...byDay.values()],
       served,
       left,
-      other: since === null ? { once: 0, last50: 0, whole: 0 } : this.store.otherWays(new Date(from + 'T00:00').getTime(), members),
+      other: since === null || full > today ? null : { since: full, murmur, ...this.store.otherWays(new Date(full + 'T00:00').getTime(), members) },
       sessions: [...sessions.values()].sort((a, b) => a.handle.localeCompare(b.handle)),
     };
   }

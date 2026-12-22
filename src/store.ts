@@ -723,16 +723,18 @@ export class Store {
     put();
   }
 
-  firstUsageDay(): string | null {
-    const rec = this.stmt('SELECT coalesce((SELECT MIN(day) FROM usage_served), (SELECT MIN(day) FROM usage_spent)) AS day').get() as { day: string | null };
+  // The day counting began: a report reaches further back and does not say so.
+  firstServedDay(): string | null {
+    const rec = this.stmt('SELECT MIN(day) AS day FROM usage_served').get() as { day: string | null };
     return rec.day;
   }
 
-  servedSums(from: string, to: string): Array<{ handle: string; kind: ServedKind; chars: number; own: number; plain: number }> {
+  // fullChars: the part of chars that was served on fullFrom or later.
+  servedSums(from: string, fullFrom: string, to: string): Array<{ handle: string; kind: ServedKind; chars: number; fullChars: number; own: number; plain: number }> {
     return this.stmt(
-      `SELECT handle, kind, SUM(chars) AS chars, SUM(own) AS own, SUM(plain) AS plain
+      `SELECT handle, kind, SUM(chars) AS chars, SUM(CASE WHEN day >= ? THEN chars ELSE 0 END) AS fullChars, SUM(own) AS own, SUM(plain) AS plain
        FROM usage_served WHERE day BETWEEN ? AND ? GROUP BY handle, kind`,
-    ).all(from, to) as Array<{ handle: string; kind: ServedKind; chars: number; own: number; plain: number }>;
+    ).all(fullFrom, from, to) as Array<{ handle: string; kind: ServedKind; chars: number; fullChars: number; own: number; plain: number }>;
   }
 
   spentSums(from: string, to: string): Array<{ handle: string; day: string; model: string | null; fresh: number; cached: number; intro: number }> {
@@ -742,8 +744,8 @@ export class Store {
     ).all(from, to) as Array<{ handle: string; day: string; model: string | null; fresh: number; cached: number; intro: number }>;
   }
 
-  // What the deliveries of the messages since sinceMs would have cost in
-  // characters: each body once, with the last THREAD_WINDOW_DEFAULT messages of
+  // What the deliveries that reached a session, of the messages since sinceMs,
+  // would have cost in characters: each body once, with the last THREAD_WINDOW_DEFAULT messages of
   // its thread up to it, and with the whole thread up to it. members null is
   // every session; the owner is none.
   otherWays(sinceMs: number, members: string[] | null): { once: number; last50: number; whole: number } {
@@ -758,6 +760,7 @@ export class Store {
        SELECT coalesce(SUM(once), 0) AS once, coalesce(SUM(last50), 0) AS last50, coalesce(SUM(whole), 0) AS whole
        FROM deliveries JOIN sizes ON sizes.id = deliveries.message_id
        WHERE sizes.created_at >= ?
+         AND deliveries.state NOT IN ('queued', 'sent')
          AND recipient NOT IN (SELECT handle FROM peers WHERE is_owner = 1)
          AND (? IS NULL OR recipient IN (SELECT value FROM json_each(?)))`,
     ).get(sinceMs, only, only) as { once: number; last50: number; whole: number };

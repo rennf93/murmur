@@ -882,6 +882,8 @@ describe('usageList', () => {
     store.putSpent(handle, { record, model, days: [{ day, fresh, cached, intro }] });
   };
   const net = (left: UsageListResult['left']): number => left.lookup + left.card + left.shortened - left.own;
+  // Counting began before the 7 days.
+  const counting = (): void => serve('lookup', 1, 0, 1, 'beta', '2026-12-10');
   const row = (handle: string): UsageListResult['sessions'][number] | undefined => core.usageList(7).sessions.find((s) => s.handle === handle);
 
   beforeEach(() => {
@@ -911,8 +913,12 @@ describe('usageList', () => {
       spend('beta', 7, 9);
     }, { client: 'codex', model: 'opus', fresh: 7, cached: 9, chars: 10, left: 20 }],
     ['one only served', () => serve('lookup', 10, 0, 30), { client: null, model: null, fresh: null, cached: null, chars: 10, left: 20 }],
-    ['one only reported', () => spend('beta', 7, 9, { intro: 4 }), { client: null, model: 'opus', fresh: 7, cached: 9, chars: 0, left: -4 }],
+    ['one only reported', () => {
+      counting();
+      spend('beta', 7, 9, { intro: 4 });
+    }, { client: null, model: 'opus', fresh: 7, cached: 9, chars: 0, left: -4 }],
     ['one with two models', () => {
+      counting();
       spend('beta', 7, 1, { model: 'haiku', record: 'r1' });
       spend('beta', 50, 1, { model: 'sonnet', record: 'r2' });
       spend('beta', 40, 1, { model: 'haiku', record: 'r3', day: '2026-12-21' });
@@ -939,7 +945,7 @@ describe('usageList', () => {
     expect(found.since).toBe('2026-12-19');
     expect(found.days.map((d) => [d.day, d.fresh, d.cached])).toEqual([
       ['2026-12-16', null, null], ['2026-12-17', null, null], ['2026-12-18', null, null],
-      ['2026-12-19', 0, 0], ['2026-12-20', 0, 0], ['2026-12-21', 7, 9], ['2026-12-22', 0, 0],
+      ['2026-12-19', null, null], ['2026-12-20', null, null], ['2026-12-21', 7, 9], ['2026-12-22', null, null],
     ]);
     expect(found.left.own).toBe(0);
     expect(core.usageList(14).days).toHaveLength(14);
@@ -953,9 +959,37 @@ describe('usageList', () => {
     expect([core.usageList(7).left.lookup, core.usageList(14).left.lookup]).toEqual([30, 50]);
   });
 
-  it('starts with the first report while nothing was served', () => {
-    spend('beta', 7, 9, { day: '2026-12-21' });
-    expect(core.usageList(0)).toMatchObject({ since: '2026-12-21', days: [{ fresh: 7 }, { fresh: 0 }] });
+  it('reads 0 on a day only when a report says 0', () => {
+    counting();
+    spend('beta', 0, 0);
+    expect(core.usageList(7).days.slice(-2).map((d) => [d.fresh, d.cached])).toEqual([[null, null], [0, 0]]);
+  });
+
+  it('compares from the first full day of counting, not from the day it began', () => {
+    register('me', 'beta');
+    const say = (body: string): void => {
+      const { messageId, threadId } = core.send('me', { threadId: null, to: ['beta'], body, newThread: false }).result;
+      store.markDelivered(messageId, 'beta', now);
+      thread ??= threadId;
+    };
+    let thread: number | undefined;
+    say('before counting');
+    serve('push', 40, 30, 10);
+    expect(core.usageList(7)).toMatchObject({ since: TODAY, other: null });
+    advance(86_400_000);
+    const id = appendRaw(thread!, { body: 'after', createdAt: now }).id;
+    store.addDeliveries(id, ['beta'], now);
+    store.markDelivered(id, 'beta', now);
+    serve('push', 25, 20, 5, 'beta', '2026-12-23');
+    expect(core.usageList(7).other).toEqual({ since: '2026-12-23', murmur: 25, once: 5, last50: 20, whole: 20 });
+    expect(core.usageList(0).other).toEqual(core.usageList(7).other);
+    expect(core.usageList(7).served.chars).toBe(65);
+  });
+
+  it('counts no report while nothing was served', () => {
+    spend('beta', 7, 9, { day: '2026-12-21', intro: 4 });
+    expect(core.usageList(0)).toMatchObject({ since: null, days: [{ day: TODAY, fresh: null }], left: { own: 0 }, sessions: [], other: null });
+    expect(core.usageList(7).days.every((d) => d.fresh === null)).toBe(true);
   });
 
   it('knows nothing before anything was counted', () => {
@@ -966,7 +1000,7 @@ describe('usageList', () => {
       days: [{ day: TODAY, fresh: null, cached: null }],
       served: { chars: 0 },
       left: { lookup: 0, card: 0, shortened: 0, own: 0 },
-      other: { once: 0, last50: 0, whole: 0 },
+      other: null,
       sessions: [],
     });
   });
@@ -974,15 +1008,18 @@ describe('usageList', () => {
   it.each(['crew', '@crew'])('keeps the list to the group %s', (name) => {
     register('me', 'alpha', 'beta');
     core.groups('create', 'crew', ['alpha']);
-    core.send('me', { threadId: null, to: ['alpha', 'beta'], body: 'hello' });
+    const { messageId } = core.send('me', { threadId: null, to: ['alpha', 'beta'], body: 'hello' }).result;
+    store.markDelivered(messageId, 'alpha', now);
+    store.markDelivered(messageId, 'beta', now);
+    counting();
     serve('lookup', 10, 0, 30, 'alpha');
     serve('lookup', 10, 0, 90, 'beta');
     spend('beta', 7, 9);
     const found = core.usageList(7, name);
-    expect(found).toMatchObject({ served: { chars: 10 }, left: { lookup: 20 }, other: { once: 5, last50: 5, whole: 5 } });
+    expect(found).toMatchObject({ served: { chars: 10 }, left: { lookup: 20 }, other: { since: '2026-12-16', murmur: 10, once: 5, last50: 5, whole: 5 } });
     expect(found.sessions.map((s) => s.handle)).toEqual(['alpha']);
-    expect(found.days.at(-1)).toEqual({ day: TODAY, fresh: 0, cached: 0 });
-    expect(core.usageList(7).other.once).toBe(10);
+    expect(found.days.at(-1)).toEqual({ day: TODAY, fresh: null, cached: null });
+    expect(core.usageList(7).other).toMatchObject({ murmur: 20, once: 10 });
     expect(core.usageList(7, 'nobody').sessions).toEqual([]);
   });
 });

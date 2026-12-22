@@ -979,6 +979,7 @@ describe('the same conversations, other ways', () => {
     for (let n = 1; n <= 60; n += 1) {
       const { id } = appendMessage(thread, { body: 'x'.repeat(n), createdAt: n });
       store.addDeliveries(id, ['beta', 'gamma', 'renn'], n);
+      for (const reader of ['beta', 'gamma', 'renn']) store.markDelivered(id, reader, n);
     }
   }
   // The sum of 1 to n.
@@ -998,6 +999,14 @@ describe('the same conversations, other ways', () => {
   ])('sums once, the last 50 and the whole conversation for %s', (_n, members, readers) => {
     talk();
     expect(store.otherWays(0, members)).toEqual({ once: once * readers, last50: last50 * readers, whole: whole * readers });
+  });
+
+  it.each([['queued', 0], ['sent', 0], ['delivered', 4], ['read', 4], ['acked', 4], ['replied', 4]])('counts a delivery in state %s as %i', (state, once) => {
+    store.upsertPeer('alpha', null, null, false, 1);
+    const { id } = appendMessage(store.createThread('alpha', 1), { body: 'four' });
+    store.addDeliveries(id, ['beta'], 1);
+    store.updateDelivery(id, 'beta', { state });
+    expect(store.otherWays(0, null).once).toBe(once);
   });
 
   it('leaves out earlier messages but still reads them again', () => {

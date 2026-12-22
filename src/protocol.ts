@@ -56,14 +56,16 @@ export const USAGE_PERIODS: readonly number[] = [7, 14, 0];
 export interface UsageListResult {
   // The first day anything was counted; nothing before it is in any number.
   since: string | null;
-  // Tokens, measured. Every day of the period, null before since.
+  // Tokens, measured. Every day of the period, null on a day nobody reported.
   days: Array<{ day: string; fresh: number | null; cached: number | null }>;
   // Everything else is in characters. served.chars: what reached the sessions.
   served: { chars: number };
   // lookup + card + shortened - own is what murmur left out; own is what it added.
   left: { lookup: number; card: number; shortened: number; own: number };
-  // The same deliveries: in full once, with the last 50 messages, with the whole thread.
-  other: { once: number; last50: number; whole: number };
+  // What reached a session since the first full day of counting, four ways: as
+  // murmur served it, in full once, with the last 50 messages, with the whole
+  // thread. null while there is no full day.
+  other: { since: string; murmur: number; once: number; last50: number; whole: number } | null;
   // left is this session's share of the net. fresh and cached are null without a report.
   sessions: Array<{ handle: string; client: string | null; model: string | null; fresh: number | null; cached: number | null; chars: number; left: number }>;
 }
