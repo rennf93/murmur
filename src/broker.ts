@@ -59,6 +59,9 @@ import type {
   ThreadListEntry,
   ThreadResult,
   ThreadState,
+  UsageDay,
+  UsageReport,
+  UsageResult,
   Verdict,
   WaitReply,
   WaitUntil,
@@ -252,6 +255,45 @@ function optBool(rec: Record<string, unknown>, key: string): boolean | undefined
     return undefined;
   }
   return reqBool(rec, key);
+}
+
+function reqObject(value: unknown, name: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) {
+    throw badRequest(name + ' must be an object');
+  }
+  return value as Record<string, unknown>;
+}
+
+// The whole report is checked before any of it is stored.
+function reqUsageReport(value: unknown): UsageReport {
+  const rec = reqObject(value, 'report');
+  const record = reqString(rec, 'record');
+  if (record.length < 1 || record.length > 200) {
+    throw badRequest('record must be 1 to 200 characters');
+  }
+  const model = rec.model === null ? null : reqString(rec, 'model');
+  if (model !== null && model.length > 200) {
+    throw badRequest('model must be at most 200 characters');
+  }
+  if (!Array.isArray(rec.days)) {
+    throw badRequest('days must be an array');
+  }
+  const days = rec.days.map((entry: unknown): UsageDay => {
+    const d = reqObject(entry, 'days entry');
+    const day = reqString(d, 'day');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      throw badRequest('day must be YYYY-MM-DD');
+    }
+    const count = (key: string): number => {
+      const n = reqNumber(d, key);
+      if (!Number.isSafeInteger(n) || n < 0) {
+        throw badRequest(key + ' must be a non-negative integer');
+      }
+      return n;
+    };
+    return { day, fresh: count('fresh'), cached: count('cached'), intro: count('intro') };
+  });
+  return { record, model, days };
 }
 
 function reqHost(value: unknown): HostRef {
@@ -624,6 +666,9 @@ export class Broker {
       case 'prune':
         this.replyOk(conn.socket, id, this.handlePrune());
         return;
+      case 'usage':
+        this.replyOk(conn.socket, id, this.handleUsage(conn, rec));
+        return;
       case 'fetch-push':
         this.replyOk(conn.socket, id, this.handleFetchPush(rec));
         return;
@@ -792,6 +837,22 @@ export class Broker {
       }
     }
     return { delivered };
+  }
+
+  // Never requireBoundHandle here: it creates a session, and asking must not.
+  private handleUsage(conn: ConnState, rec: Record<string, unknown>): UsageResult {
+    if (rec.report !== undefined) {
+      const report = reqUsageReport(rec.report);
+      if (conn.handle === null || this.store.getPeer(conn.handle)?.isOwner === true) {
+        throw badRequest('report needs a session connection');
+      }
+      this.store.putSpent(conn.handle, report);
+    }
+    const row = conn.host === null ? null : this.core.sessionForHost(conn.host);
+    if (row === null || row.cliSessionId === null || row.transcriptPath === null) {
+      return { record: null };
+    }
+    return { record: { id: row.cliSessionId, client: row.client, path: row.transcriptPath } };
   }
 
   private handleNativeRegister(rec: Record<string, unknown>): null {

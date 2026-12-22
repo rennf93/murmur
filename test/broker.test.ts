@@ -3957,3 +3957,112 @@ describe('counting what is served', () => {
     expect(row(stack, 'alice', 'result')).toBeUndefined();
   });
 });
+
+describe('usage reports', () => {
+  const DAY = { day: '2026-12-22', fresh: 12, cached: 90, intro: 3 };
+  const REPORT = { record: 'cli-7', model: 'opus', days: [DAY] };
+  const spent = (stack: Stack): Record<string, unknown>[] => usageRows(stack.paths.dbPath).spent;
+
+  // A session's own MCP server, registered before any hook ran, and the
+  // connection its hooks announce on.
+  async function setup(client = 'claude'): Promise<{ stack: Stack; mcp: Peer; hook: Peer }> {
+    const stack = await buildStack();
+    const mcp = await connectPeer(stack);
+    await req(mcp.client, { type: 'register', clientKind: 'mcp', host: hostRef(stack, 7), client });
+    return { stack, mcp, hook: await connectPeer(stack) };
+  }
+
+  it('tells a session where its own record is once a hook announced it, and creates nothing before', async () => {
+    const { stack, mcp, hook } = await setup();
+    expect(await req(mcp.client, { type: 'usage' })).toEqual({ record: null });
+    expect(stack.store.listSessions()).toEqual([]);
+    await announce(stack, hook, 7, { transcriptPath: '/tmp/r7.jsonl' });
+    await announce(stack, hook, 8, { transcriptPath: '/tmp/r8.jsonl' });
+    expect(await req(mcp.client, { type: 'usage' })).toEqual({ record: { id: 'cli-7', client: 'claude', path: '/tmp/r7.jsonl' } });
+  });
+
+  it("names the session's own client", async () => {
+    const { stack, mcp, hook } = await setup('codex');
+    await announce(stack, hook, 7, { client: 'codex', transcriptPath: '/tmp/r7.jsonl' });
+    expect(await req(mcp.client, { type: 'usage' })).toEqual({ record: { id: 'cli-7', client: 'codex', path: '/tmp/r7.jsonl' } });
+  });
+
+  it.each([
+    ['no CLI id', { cliSessionId: null, transcriptPath: '/tmp/r7.jsonl' }],
+    ['no path', {}],
+  ])('names no record for a session with %s', async (_n, extra) => {
+    const { stack, mcp, hook } = await setup();
+    await announce(stack, hook, 7, extra);
+    expect(await req(mcp.client, { type: 'usage' })).toEqual({ record: null });
+  });
+
+  it('names no record on a connection without a host', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    expect(await req(alice.client, { type: 'usage' })).toEqual({ record: null });
+  });
+
+  it('stores a report under the session that sent it and answers the question with it', async () => {
+    const { stack, mcp, hook } = await setup();
+    const { handle } = await announce(stack, hook, 7, { transcriptPath: '/tmp/r7.jsonl' });
+    expect(await req(mcp.client, { type: 'usage', report: REPORT })).toEqual({ record: { id: 'cli-7', client: 'claude', path: '/tmp/r7.jsonl' } });
+    expect(spent(stack)).toEqual([{ ...DAY, record: 'cli-7', handle, model: 'opus' }]);
+  });
+
+  it('stores a report that arrives after the session ended', async () => {
+    const { stack, mcp, hook } = await setup();
+    const { handle } = await announce(stack, hook, 7);
+    await announce(stack, hook, 7, { event: 'session-end' });
+    await req(mcp.client, { type: 'usage', report: REPORT });
+    expect(spent(stack)).toEqual([{ ...DAY, record: 'cli-7', handle, model: 'opus' }]);
+  });
+
+  it.each([
+    ['the longest record id and model', { record: 'r'.repeat(200), model: 'm'.repeat(200) }, 1],
+    ['no model and zero counts', { model: null, days: [{ ...DAY, fresh: 0, cached: 0, intro: 0 }] }, 1],
+    ['no days', { days: [] }, 0],
+  ])('takes a report with %s', async (_n, patch, rows) => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    await req(alice.client, { type: 'usage', report: { ...REPORT, ...patch } });
+    expect(spent(stack)).toHaveLength(rows);
+  });
+
+  it.each([
+    ['nothing in it', null, 'report must be an object'],
+    ['no record', { record: '' }, 'record must be 1 to 200 characters'],
+    ['a long record id', { record: 'r'.repeat(201) }, 'record must be 1 to 200 characters'],
+    ['a record id that is not text', { record: 7 }, 'record must be a string'],
+    ['a model that is not text', { model: 4 }, 'model must be a string'],
+    ['a long model', { model: 'm'.repeat(201) }, 'model must be at most 200 characters'],
+    ['days that are not a list', { days: 'x' }, 'days must be an array'],
+    ['a day entry that is not an object', { days: [7] }, 'days entry must be an object'],
+    ['a day that is not a day', { days: [{ ...DAY, day: 'today' }] }, 'day must be YYYY-MM-DD'],
+    ['a negative count', { days: [{ ...DAY, fresh: -1 }] }, 'fresh must be a non-negative integer'],
+    ['a fraction', { days: [{ ...DAY, cached: 0.5 }] }, 'cached must be a non-negative integer'],
+    ['an unsafe integer', { days: [{ ...DAY, intro: 2 ** 53 }] }, 'intro must be a non-negative integer'],
+    ['a wrong second day', { days: [DAY, { ...DAY, day: '2026-12-23', fresh: '1' }] }, 'fresh must be a number'],
+  ])('refuses a report with %s and stores nothing', async (_n, patch, message) => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const report = patch === null ? null : { ...REPORT, ...patch };
+    await expect(req(alice.client, { type: 'usage', report })).rejects.toMatchObject({ code: 'bad_request', message });
+    expect(spent(stack)).toEqual([]);
+  });
+
+  it('refuses a report from a session no hook announced, and creates nothing', async () => {
+    const { stack, mcp } = await setup();
+    await expect(req(mcp.client, { type: 'usage', report: REPORT })).rejects.toMatchObject({ code: 'bad_request' });
+    expect(stack.store.listSessions()).toEqual([]);
+    expect(spent(stack)).toEqual([]);
+  });
+
+  it('refuses a report from the owner', async () => {
+    const stack = await buildStack();
+    addOwner(stack);
+    const owner = await connectPeer(stack);
+    await req(owner.client, { type: 'register', clientKind: 'cli', owner: true });
+    await expect(req(owner.client, { type: 'usage', report: REPORT })).rejects.toMatchObject({ code: 'bad_request' });
+    expect(spent(stack)).toEqual([]);
+  });
+});
