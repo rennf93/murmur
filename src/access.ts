@@ -46,6 +46,9 @@ function block(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+// Its message holds the file's path, which only the command line may show.
+export class DamagedFile extends MurmurError {}
+
 export class Access {
   private readonly file: string;
   private readonly page: string;
@@ -183,6 +186,10 @@ export class Access {
     }
   }
 
+  removePage(): void {
+    rmSync(this.page, { force: true });
+  }
+
   private pageText(): string {
     try {
       return readFileSync(this.page, 'utf8');
@@ -220,7 +227,7 @@ export class Access {
     } catch {
       // Reported below.
     }
-    const bad = new MurmurError('bad_request', this.file + ' is not a JSON object; fix or delete it');
+    const bad = new DamagedFile('bad_request', this.file + ' is not a JSON object; fix or delete it');
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       throw bad;
     }

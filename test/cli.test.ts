@@ -1,5 +1,6 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1440,8 +1441,16 @@ describe('dashboard command', () => {
     expect(cap.err.join('')).toContain('token');
   });
 
+  it('names the damaged key file', async () => {
+    const { dir } = await newHome();
+    writeFileSync(join(dir, 'dashboard.json'), '[]');
+    const cap = capture();
+    expect(await runCli(['dashboard', '--code'], cap.io)).toBe(1);
+    expect(cap.err.join('')).toContain(join(dir, 'dashboard.json'));
+  });
+
   it('passes on any other failure to serve', async () => {
-    vi.spyOn(Access.prototype, 'sweep').mockImplementation(() => {
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(() => {
       throw new Error('disk gone');
     });
     const cap = capture();

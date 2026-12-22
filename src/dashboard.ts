@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
-import { browserName } from './access.js';
+import { DamagedFile, browserName } from './access.js';
 import type { Access } from './access.js';
 import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } from './address.js';
 import type { Lookup } from './address.js';
@@ -64,6 +64,15 @@ const ASSETS: ReadonlyMap<string, { type: string; file: string }> = new Map([
   ['/logo.svg', { type: 'image/svg+xml', file: 'logo.svg' }],
 ]);
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+// Tidying the forwarding page must never end the dashboard.
+function quietly(tidy: () => void): void {
+  try {
+    tidy();
+  } catch {
+    // The page's code ends by itself.
+  }
+}
 
 function loadAssets(dir: URL): Map<string, Buffer> {
   return new Map([...ASSETS].map(([path, a]) => [path, readFileSync(new URL(a.file, dir))]));
@@ -204,11 +213,33 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
   };
 
+  // Sharing is on; a file that cannot be read counts as off.
+  const sharing = (): boolean => {
+    try {
+      return access.settings().sharing;
+    } catch {
+      return false;
+    }
+  };
+
   const endStream = (res: ServerResponse): void => {
     streams.delete(res);
     res.end();
     if (streams.size === 0) {
       stopTimers();
+    }
+  };
+
+  // Drops every connection from another machine. Their streams end first:
+  // nothing may be written to them any more.
+  const cut = (): void => {
+    for (const res of streams.keys()) {
+      if (shared.has(res.req.socket)) {
+        endStream(res);
+      }
+    }
+    for (const socket of shared) {
+      socket.destroy();
     }
   };
 
@@ -222,6 +253,10 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
 
   // The check counts an open tab as used, and finds keys signed out elsewhere.
   const ping = (): void => {
+    // Another process, or a hand edit, may have turned sharing off.
+    if (shared.size > 0 && !sharing()) {
+      cut();
+    }
     for (const [res, who] of streams) {
       let signedIn = false;
       try {
@@ -430,9 +465,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     access.set(patch);
     if (patch.sharing === false) {
-      for (const socket of shared) {
-        socket.destroy();
-      }
+      cut();
     }
   };
 
@@ -487,6 +520,10 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   // A page from another website has no key; it cannot even post, because the
   // browser asks permission for a JSON content type first and gets none.
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (shared.has(req.socket) && !sharing()) {
+      cut();
+      return;
+    }
     const url = new URL(req.url as string, 'http://localhost');
     const method = req.method as string;
     const asset = method === 'GET' ? ASSETS.get(url.pathname) : undefined;
@@ -545,7 +582,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         sendJson(res, e.status, { error: { code: e.code, message: e.message } });
       } else if (e instanceof MurmurError && isBrokerDown(e)) {
         sendJson(res, 503, { error: { code: 'broker_down', message: e.message } });
-      } else if (e instanceof MurmurError) {
+      } else if (e instanceof MurmurError && !(e instanceof DamagedFile)) {
         sendJson(res, 400, { error: { code: e.code, message: e.message } });
       } else {
         sendJson(res, 500, { error: { code: 'internal', message: 'internal error' } });
@@ -555,13 +592,6 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   // It listens on all interfaces, so one bookmark works with sharing on or off.
   // http's own listener never sees a dropped connection, so nothing is read.
   const accept = server.listeners('connection')[0] as (socket: Socket) => void;
-  const sharing = (): boolean => {
-    try {
-      return access.settings().sharing;
-    } catch {
-      return false;
-    }
-  };
   server.removeAllListeners('connection');
   server.on('connection', (socket: Socket) => {
     if (!isOwnConnection(socket.remoteAddress, socket.localAddress)) {
@@ -584,10 +614,13 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       endStreams();
     }
   };
-  access.sweep();
-  const sweeper = setInterval(() => {
-    access.sweep();
-  }, SWEEP_MS);
+  const sweep = (): void => {
+    quietly(() => {
+      access.sweep();
+    });
+  };
+  sweep();
+  const sweeper = setInterval(sweep, SWEEP_MS);
   sweeper.unref();
 
   return {
@@ -598,6 +631,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       clearInterval(sweeper);
       stopTimers();
       endStreams();
+      quietly(() => {
+        access.removePage();
+      });
       await new Promise<void>((resolve) => {
         server.close(() => {
           resolve();

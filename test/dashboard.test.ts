@@ -1,5 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { Agent, request as httpRequest } from 'node:http';
 import { Socket } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,17 +64,18 @@ interface Answer {
   body: Record<string, unknown>;
 }
 
+const fakeAddress = (s: Socket): void => {
+  Object.defineProperty(s, 'remoteAddress', { value: '192.168.1.9' });
+};
+
 // One request on a connection of its own. With `remote`, the server sees it as
 // coming from another machine; only the address it reads is faked.
 function call(
   to: Dashboard,
   method: string,
   path: string,
-  o: { body?: unknown; key?: string | null; remote?: boolean; headers?: Record<string, string> } = {},
+  o: { body?: unknown; key?: string | null; remote?: boolean; headers?: Record<string, string>; agent?: Agent } = {},
 ): Promise<Answer> {
-  const fakeAddress = (s: Socket): void => {
-    Object.defineProperty(s, 'remoteAddress', { value: '192.168.1.9' });
-  };
   if (o.remote === true) {
     to.server.prependOnceListener('connection', fakeAddress);
   }
@@ -86,7 +87,7 @@ function call(
         port: to.port,
         method,
         path,
-        agent: false,
+        agent: o.agent ?? false,
         headers: { ...json, ...(bearer === null ? {} : { authorization: 'Bearer ' + bearer }), ...o.headers },
       },
       (res) => {
@@ -107,18 +108,49 @@ function call(
 const code = (a: Answer): string => (a.body.error as { code: string }).code;
 const idOf = (k: string): string => access.check(k) as string;
 
-// An open event stream. `ended` resolves once the server closes it.
-async function stream(to: Dashboard, k: string = key): Promise<{ ended: () => Promise<void>; cancel: () => Promise<void> }> {
-  const res = await fetch('http://127.0.0.1:' + String(to.port) + '/api/stream?t=' + k);
-  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
-  await reader.read();
+// An open event stream. `until` reads on to the text; `ended` resolves once
+// the server closes it. With `remote` it comes from another machine.
+async function stream(
+  to: Dashboard,
+  k: string = key,
+  remote = false,
+): Promise<{ until: (text: string) => Promise<void>; ended: () => Promise<void>; close: () => void }> {
+  if (remote) {
+    to.server.prependOnceListener('connection', fakeAddress);
+  }
+  const req = httpRequest({ host: '127.0.0.1', port: to.port, path: '/api/stream?t=' + k, agent: false });
+  const res = await new Promise<NodeJS.ReadableStream>((resolve, reject) => {
+    req.on('response', resolve);
+    req.on('error', reject);
+    req.end();
+  });
+  let seen = '';
+  let over = false;
+  let wake = (): void => {};
+  res.on('data', (chunk: Buffer) => {
+    seen += chunk.toString('utf8');
+    wake();
+  });
+  res.on('error', () => {});
+  res.on('close', () => {
+    over = true;
+    wake();
+  });
+  const wait = async (done: () => boolean): Promise<void> => {
+    while (!done()) {
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+    }
+  };
+  await wait(() => seen.includes(': ok'));
   return {
-    cancel: () => reader.cancel(),
-    ended: async () => {
-      while (!(await reader.read().catch(() => ({ done: true }))).done) {
-        // Draining to the end.
-      }
+    until: async (text) => {
+      await wait(() => seen.includes(text) || over);
+      expect(seen).toContain(text);
     },
+    ended: () => wait(() => over),
+    close: () => req.destroy(),
   };
 }
 
@@ -156,24 +188,30 @@ describe('dashboard auth', () => {
   });
 
   it('signs in, lists the browser, and signs it out with its stream', async () => {
+    // A dashboard of its own, because polling moves its cursor.
+    const own = await start();
     const { code: typed } = access.typedCode();
-    const signed = await call(dash, 'POST', '/api/signin', {
+    const signed = await call(own, 'POST', '/api/signin', {
       body: { code: typed },
       key: null,
       headers: { 'content-type': 'Application/JSON; charset=utf-8', 'user-agent': 'Mozilla/5.0 (iPhone) Version/18.0 Safari/604' },
     });
     expect(signed.status).toBe(200);
     const mine = signed.body.key as string;
-    const view = await call(dash, 'GET', '/api/access', { key: mine });
+    const view = await call(own, 'GET', '/api/access', { key: mine });
     const you = (view.body.browsers as Array<Record<string, unknown>>).find((b) => b.you === true);
     expect(you).toMatchObject({ name: 'Safari on iPhone', id: idOf(mine) });
-    const open = await stream(dash, mine);
-    const other = await stream(dash);
-    expect((await call(dash, 'POST', '/api/access/signout', { body: { id: you?.id }, key: mine })).body).toEqual({ ok: true });
+    const open = await stream(own, mine);
+    const other = await stream(own);
+    responder = (msg) => (msg.type === 'tail' ? { messages: [{ id: 1, body: 'after the sign-out' }] } : msg.type === 'threads' ? [] : {});
+    expect((await call(own, 'POST', '/api/access/signout', { body: { id: you?.id }, key: mine })).body).toEqual({ ok: true });
     // Only the signed-out browser's stream ends; the other still gets messages.
     await open.ended();
-    expect((await call(dash, 'GET', '/api/status', { key: mine })).status).toBe(401);
-    await other.cancel();
+    expect((await call(own, 'GET', '/api/status', { key: mine })).status).toBe(401);
+    await own.poll();
+    await other.until('after the sign-out');
+    other.close();
+    await own.close();
   });
 
   it.each([
@@ -242,6 +280,38 @@ describe('dashboard sharing', () => {
     });
     expect(incoming('192.168.1.9', '192.168.1.5').destroyed).toBe(true);
     settings.mockRestore();
+  });
+
+  it('cuts other machines once another process turns sharing off', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    access.set({ sharing: true });
+    const pinger = await start(fake, { pingMs: 50 });
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      expect((await call(pinger, 'GET', '/api/status', { remote: true, agent })).status).toBe(200);
+      const theirs = await stream(pinger, key, true);
+      const ours = await stream(pinger);
+      vi.advanceTimersByTime(50);
+      await theirs.until(': ping');
+      access.set({ sharing: false });
+      // A request on a connection that was already there is refused.
+      fake.request.mockClear();
+      await expect(call(pinger, 'POST', '/api/send', { agent, body: { to: ['a'], body: 'hi' } })).rejects.toThrow();
+      expect(fake.request).not.toHaveBeenCalled();
+      await theirs.ended();
+      access.set({ sharing: true });
+      const again = await stream(pinger, key, true);
+      access.set({ sharing: false });
+      vi.advanceTimersByTime(50);
+      await again.ended();
+      await ours.until(': ping');
+      ours.close();
+    } finally {
+      access.set({ sharing: false });
+      agent.destroy();
+      await pinger.close();
+      vi.useRealTimers();
+    }
   });
 
   const lan = Object.values(networkInterfaces())
@@ -330,6 +400,43 @@ describe('dashboard access', () => {
     ['DELETE', '/api/access', undefined, 404],
   ])('%s %s with %j is %i', async (method, path, body, status) => {
     expect((await call(dash, method, path, body === undefined ? {} : { body })).status).toBe(status);
+  });
+
+  it('outlives a forwarding page it cannot remove', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const stuck = (): never => {
+      throw new Error('EPERM');
+    };
+    const sweep = vi.spyOn(access, 'sweep').mockImplementation(stuck);
+    const remove = vi.spyOn(access, 'removePage').mockImplementation(stuck);
+    const d = await start();
+    vi.advanceTimersByTime(1000);
+    expect(sweep).toHaveBeenCalledTimes(2);
+    await d.close();
+    vi.useRealTimers();
+    sweep.mockRestore();
+    remove.mockRestore();
+  });
+
+  it('takes the forwarding page with it when it closes', async () => {
+    const d = await start();
+    const page = access.forwardPage('http://localhost:1');
+    await d.close();
+    expect(existsSync(page)).toBe(false);
+  });
+
+  it.each([
+    ['GET', '/api/status'],
+    ['GET', '/api/access'],
+    ['POST', '/api/signin'],
+  ])('%s %s with a damaged key file is a 500 that does not name it', async (method, path) => {
+    const damaged = mkdtempSync(join(tmpdir(), 'murmur-dash-damaged-'));
+    const d = await start(fake, { access: new Access(damaged) });
+    writeFileSync(join(damaged, 'dashboard.json'), '[]');
+    const res = await call(d, method, path, method === 'POST' ? { body: { code: 'AAAA-AAAA' }, key: null } : {});
+    expect(res).toEqual({ status: 500, body: { error: { code: 'internal', message: 'internal error' } } });
+    await d.close();
+    rmSync(damaged, { recursive: true, force: true });
   });
 
   it('sweeps the forwarding page every second', async () => {
