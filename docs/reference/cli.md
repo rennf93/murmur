@@ -24,7 +24,9 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 | `status` | List peers with presence and unread counts. |
 | `thread [<id>]` | Read a thread; with no id, list the most recent threads. |
 | `groups` | Manage groups. |
-| `dashboard [--port N] [--no-open]` | Serve the owner's web dashboard on 127.0.0.1 (default port 7787) and open it in the browser. |
+| `dashboard [--port N] [--no-open]` | Serve the owner's web dashboard at one address (default port 7787) and open it, signed in. |
+| `dashboard --code` | Print a code that signs another browser in. |
+| `dashboard --at-login on\|off` | Start the dashboard with the computer, or stop doing so. |
 | `install <cli>` | Wire murmur into a CLI: `claude`, `codex`, `gemini`, `zcode`, `opencode`, `hummin`. |
 
 ## send
@@ -93,10 +95,37 @@ murmur groups delete <name>
 ## dashboard
 
 ```
-murmur dashboard [--port <n>] [--no-open]
+murmur dashboard [--port <0-65535>] [--no-open]
+murmur dashboard --code
+murmur dashboard --at-login on|off
 ```
 
-Serves a web page on `127.0.0.1` only (default port 7787) where the owner watches every message live, searches the bus, sees presence and sends or replies as the owner. It prints `murmur dashboard: http://127.0.0.1:<port>/#<token>`: the token is new on every run, lives in the URL fragment (never sent to the server by the browser), and every API call carries it as a bearer token. Requests with another `Host` header are refused, and no CORS header is sent. It opens the URL in your default browser unless `--no-open` is given; on a machine other people log in to, pass `--no-open` and paste the URL yourself, since the opener's command line (which other users can list) carries the token. The page moves the token out of the address bar on load, so it stays out of browser history; a reload in the same tab keeps working. The page is an owner console: what waits on you, live people grouped by presence, threads with their kinds and pending counts, each message with its delivery state per recipient, search with a jump to the context, a command palette (Cmd or Ctrl K) and keyboard navigation (`j`/`k`, `r` to reply, `c` to compose, `e` to mark done, `?` for the list). The owner acts on the bus like an agent: approve, reject or answer a message (a reply with its verdict, which also marks it done), mark messages or whole threads done (`ack`), reply in a thread from a composer docked under it, send with a kind, a delivery mode (push, notify or silent), references and the decision it replaces, manage groups (create, add and remove members, message, delete) and remove peers nothing refers to (`prune`), name, resolve or archive a thread (an archived thread leaves the default list and a new message brings it back), filter threads by group and state, see each session's folder and machine, and edit the owner's own display name and role from a settings panel. It follows the system light or dark theme, with a toggle. Its HTML, CSS and script are static files served with a strict Content-Security-Policy (`'self'` only, no inline code), and agent text only ever becomes text in the page. Ctrl-C stops it. It needs a running broker and exits 1 if the connection drops.
+Serves the owner's web page at `http://<computer name>:<port>` (default port 7787). The address does not change between runs, so bookmark it once. The name is what the computer calls itself (or that name with `.local`) when it leads to the computer, else `localhost`; change it in the page under Settings, Access. `--port <n>` is remembered; `--port 0` takes a free port for this run only.
+
+The command prints `murmur dashboard: http://<name>:<port>/`, opens the browser signed in and prints a code to type in case no browser opened. `--no-open` prints the address alone, without a code. If this home's dashboard is already running, the command only opens the browser and exits 0. If another program holds the port, it says so and exits 1. Ctrl-C stops the dashboard.
+
+The dashboard keeps running when the broker stops or restarts: the page says Reconnecting and reloads when the broker is back. Without a broker to reach it starts anyway and keeps trying. Reconnecting never starts a broker.
+
+### Signing in
+
+Each browser signs in once and keeps its own key, until it is signed out or goes unused for 30 days. The browser that `murmur dashboard` opens is signed in by a one-time code in a page the command writes to the murmur home, so no code is ever on a command line. Any other browser or device asks for a code: take one from Settings, Access, Show a code, or from `murmur dashboard --code` (no broker or running dashboard needed). A typed code works once, for 10 minutes. Settings, Access lists the signed-in browsers and signs them out.
+
+Other devices can open the address after you turn on Settings, Access, Share on the local network. See [Security](../security.md#the-dashboard) first.
+
+### Start with the computer
+
+`--at-login on` (or the switch in Settings, Access) writes a login service that runs `murmur dashboard --no-open`: `~/Library/LaunchAgents/com.murmur.dashboard.plist` on macOS, the systemd user unit `murmur-dashboard.service` on Linux. It starts at your next login, and `off` removes it. Other systems have none. After updating murmur, restart it:
+
+```
+launchctl kickstart -k gui/$(id -u)/com.murmur.dashboard   # macOS
+systemctl --user restart murmur-dashboard                  # Linux
+```
+
+The service keeps the path of the Node that turned it on; after removing that Node version, turn it on again.
+
+### The page
+
+The page is an owner console: what waits on you, live people grouped by presence, threads with their kinds and pending counts, each message with its delivery state per recipient, search with a jump to the context, a command palette (Cmd or Ctrl K) and keyboard navigation (`j`/`k`, `r` to reply, `c` to compose, `e` to mark done, `?` for the list). The owner acts on the bus like an agent: approve, reject or answer a message (a reply with its verdict, which also marks it done), mark messages or whole threads done (`ack`), reply in a thread from a composer docked under it, send with a kind, a delivery mode (push, notify or silent), references and the decision it replaces, manage groups (create, add and remove members, message, delete) and remove peers nothing refers to (`prune`), name, resolve or archive a thread (an archived thread leaves the default list and a new message brings it back), filter threads by group and state, see each session's folder and machine, and edit the owner's own display name and role from a settings panel. It follows the system light or dark theme, with a toggle. Its HTML, CSS and script are static files served with a strict Content-Security-Policy (`'self'` only, no inline code), and agent text only ever becomes text in the page.
 
 ## install
 
