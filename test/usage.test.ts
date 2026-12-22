@@ -83,7 +83,7 @@ describe('a Claude Code record', () => {
     expect((await reader.read()).model).toBe('sonnet');
   });
 
-  // The skipped lines carry a1's id: skipping one must not hide the real a1.
+  // Lines that are skipped carry a1's id: skipping one must not hide the real a1.
   it.each([
     ['a line that says nothing about counts', JSON.stringify({ type: 'user', timestamp: NOON })],
     ['a line that is not JSON', '{"usage"'],
@@ -93,9 +93,10 @@ describe('a Claude Code record', () => {
     ['a tool result that mentions "usage"', JSON.stringify({ ...JSON.parse(a1), type: 'user' })],
     ['an answer whose time is not text', JSON.stringify({ ...JSON.parse(a1), timestamp: { toString: 1 } })],
     ['a note that mentions "usage"', JSON.stringify({ type: 'system', content: 'usage', usage: {} })],
-  ])('skips %s', async (_n, line) => {
-    write('s.jsonl', [line, a1]);
-    expect((await reader.read()).days).toEqual([ONE]);
+    ['an answer with a count below zero', claudeAnswer({ ...A1, id: 'b', input: -5 }), { ...ONE, fresh: 1011 + 1010, cached: 200 }],
+  ])('keeps the totals right around %s', async (_n, line, expected = ONE) => {
+    write('s.jsonl', [line as string, a1]);
+    expect((await reader.read()).days).toEqual([expected]);
   });
 
   it('counts an answer without the cache fields, and keeps the model when it names none', async () => {
@@ -150,7 +151,7 @@ describe('a Codex record', () => {
   const event = (info: object, timestamp: unknown = NOON): string => JSON.stringify({ timestamp, type: 'event_msg', payload: { type: 'token_count', info } });
   const usage = { total_tokens: 100, cached_input_tokens: 40 };
 
-  // The odd lines carry the next step's total: skipping one must not move the last total.
+  // Lines that are skipped carry the next step's total: skipping one must not move the last total.
   it.each([
     ['an event with empty info', event({})],
     ['an event without a running total', event({ total_token_usage: {}, last_token_usage: usage })],
@@ -159,9 +160,11 @@ describe('a Codex record', () => {
     ['an event without the last step', event({ total_token_usage: usage })],
     ['an event with a null last step', event({ total_token_usage: usage, last_token_usage: null })],
     ['an event whose time is not text', event({ total_token_usage: usage, last_token_usage: usage }, { toString: 1 })],
-  ])('skips %s', async (_n, line) => {
-    write(main, [meta('one'), line, step(100, 40, 100)]);
-    expect(await totals(readerFor('codex', main))).toEqual([{ ...ONE, fresh: 60, cached: 40 }]);
+    ['a step without its total', event({ total_token_usage: { total_tokens: 40 }, last_token_usage: { cached_input_tokens: 40 } }), { ...ONE, fresh: 60, cached: 80 }],
+    ['a step with more cached than its total', event({ total_token_usage: { total_tokens: 10 }, last_token_usage: { total_tokens: 10, cached_input_tokens: 40 } }), { ...ONE, fresh: 60, cached: 80 }],
+  ])('keeps the totals right around %s', async (_n, line, expected = { ...ONE, fresh: 60, cached: 40 }) => {
+    write(main, [meta('one'), line as string, step(100, 40, 100)]);
+    expect(await totals(readerFor('codex', main))).toEqual([expected]);
   });
 
   it('counts a step without the cached count', async () => {

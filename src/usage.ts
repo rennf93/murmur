@@ -32,7 +32,7 @@ interface FileState {
 }
 
 function count(value: unknown): number {
-  return Number.isSafeInteger(value) ? (value as number) : 0;
+  return Number.isSafeInteger(value) ? Math.max(0, value as number) : 0;
 }
 
 function parse(line: string): Entry | null {
@@ -175,7 +175,7 @@ export class UsageReader {
     const last = info.last_token_usage;
     if (!Number.isSafeInteger(total) || !last || total === file.total) return;
     const cached = count(last.cached_input_tokens);
-    if (this.add(file, entry?.timestamp, count(last.total_tokens) - cached, cached)) file.total = total as number;
+    if (this.add(file, entry?.timestamp, Math.max(0, count(last.total_tokens) - cached), cached)) file.total = total as number;
   }
 
   // False, and nothing added, for a line without a time.
