@@ -16,20 +16,21 @@ const table =
     Promise.resolve(t[name] ?? []);
 const servers: Server[] = [];
 
-async function serve(handler: RequestListener): Promise<number> {
+async function serve(handler: RequestListener, host = '127.0.0.1', port = 0): Promise<number> {
   const server = createServer(handler);
   servers.push(server);
   await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', resolve);
+    server.listen(port, host, resolve);
   });
   return (server.address() as AddressInfo).port;
 }
 
 const answering =
-  (token: string): RequestListener =>
+  (token: string, at?: string): RequestListener =>
   (req, res) => {
     const n = new URL(req.url as string, 'http://localhost').searchParams.get('n') as string;
-    res.end(JSON.stringify({ murmur: '1', proof: proof(token, n, req.socket.localPort as number) }));
+    const local = at ?? (req.socket.localAddress as string).replace('::ffff:', '');
+    res.end(JSON.stringify({ murmur: '1', proof: proof(token, n, local, req.socket.localPort as number) }));
   };
 
 afterEach(() => {
@@ -118,6 +119,22 @@ describe('who holds a port', () => {
     expect(await whoHolds(await serve(handler), 'token')).toBe(who);
   });
 
+  it('answers us for a dashboard on every address', async () => {
+    expect(await whoHolds(await serve(answering('token'), '::'), 'token')).toBe('us');
+  });
+
+  it('notices another program that holds the port on ::1 alone', async () => {
+    const port = await serve((_req, res) => res.writeHead(404).end(), '::1');
+    expect(await whoHolds(port, 'token')).toBe('other');
+    await serve(answering('token'), '127.0.0.1', port);
+    expect(await whoHolds(port, 'token')).toBe('other');
+  });
+
+  // What a relay gets when it passes the question on to the dashboard by another address.
+  it('refuses an answer given for another address', async () => {
+    expect(await whoHolds(await serve(answering('token', '192.168.1.5')), 'token')).toBe('other');
+  });
+
   it('answers nobody for a free port', async () => {
     const port = await serve(() => {});
     servers.splice(0)[0]?.close();
@@ -137,9 +154,11 @@ describe('who holds a port', () => {
     expect(await who).toBe('other');
   });
 
-  it('the proof is for one port and one question only', () => {
-    expect(proof('t', 'ab', 1)).toMatch(/^[0-9a-f]{64}$/);
-    expect(proof('t', 'ab', 1)).not.toBe(proof('t', 'ab', 2));
-    expect(proof('t', 'ab', 1)).not.toBe(proof('t', 'cd', 1));
+  it('the proof is for one address, port and question only', () => {
+    const first = proof('t', 'ab', '127.0.0.1', 1);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    expect(proof('t', 'ab', '127.0.0.1', 2)).not.toBe(first);
+    expect(proof('t', 'cd', '127.0.0.1', 1)).not.toBe(first);
+    expect(proof('t', 'ab', '::1', 1)).not.toBe(first);
   });
 });

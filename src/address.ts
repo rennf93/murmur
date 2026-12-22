@@ -11,7 +11,7 @@ export type Lookup = (name: string) => Promise<string[]>;
 const LIMIT_MS = 1000;
 const ANSWER_LIMIT = 4096;
 
-const unmapped = (address: string): string => address.replace(/^::ffff:/, '');
+export const unmapped = (address: string): string => address.replace(/^::ffff:/, '');
 const isLoopback = (address: string): boolean => address === '::1' || /^127\.\d+\.\d+\.\d+$/.test(address);
 
 // Loopback, or one of this computer's own addresses talking to itself. Both
@@ -64,20 +64,32 @@ export async function defaultHost(name: string = hostname(), lookup?: Lookup, ow
 }
 
 // Only a program that can read this home's bus token can answer a nonce, and
-// the answer holds for one port.
-export function proof(token: string, nonce: string, port: number): string {
-  return createHmac('sha256', token).update('murmur-dashboard:' + nonce + ':' + String(port)).digest('hex');
+// the answer holds for the address and port the question arrived on, so a
+// program on 127.0.0.1 cannot pass it on to the dashboard by another address.
+export function proof(token: string, nonce: string, address: string, port: number): string {
+  return createHmac('sha256', token).update('murmur-dashboard:' + nonce + ':' + address + ':' + String(port)).digest('hex');
 }
 
-export function whoHolds(port: number, token: string): Promise<'nobody' | 'us' | 'other'> {
+type Holder = 'nobody' | 'us' | 'other';
+
+// Refused, or a system without IPv6.
+const NOBODY = ['ECONNREFUSED', 'EADDRNOTAVAIL', 'EAFNOSUPPORT', 'ENETUNREACH'];
+
+// Both loopback addresses: a browser may take either for a name.
+export async function whoHolds(port: number, token: string): Promise<Holder> {
+  const found = await Promise.all(['127.0.0.1', '::1'].map((host) => ask(host, port, token)));
+  return found.includes('other') ? 'other' : found.includes('us') ? 'us' : 'nobody';
+}
+
+function ask(host: string, port: number, token: string): Promise<Holder> {
   const nonce = randomBytes(16).toString('hex');
   return new Promise((resolve) => {
-    const finish = (who: 'nobody' | 'us' | 'other'): void => {
+    const finish = (who: Holder): void => {
       clearTimeout(timer);
       req.destroy();
       resolve(who);
     };
-    const req = request({ host: '127.0.0.1', port, path: '/api/who?n=' + nonce }, (res) => {
+    const req = request({ host, port, path: '/api/who?n=' + nonce }, (res) => {
       let text = '';
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => {
@@ -93,14 +105,14 @@ export function whoHolds(port: number, token: string): Promise<'nobody' | 'us' |
         } catch {
           // Not ours.
         }
-        finish((answer as { proof?: unknown } | null)?.proof === proof(token, nonce, port) ? 'us' : 'other');
+        finish((answer as { proof?: unknown } | null)?.proof === proof(token, nonce, host, port) ? 'us' : 'other');
       });
     });
     const timer = setTimeout(() => {
       finish('other');
     }, LIMIT_MS);
     req.on('error', (e: NodeJS.ErrnoException) => {
-      finish(e.code === 'ECONNREFUSED' ? 'nobody' : 'other');
+      finish(NOBODY.includes(e.code as string) ? 'nobody' : 'other');
     });
     req.end();
   });

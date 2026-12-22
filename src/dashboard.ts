@@ -4,7 +4,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { browserName } from './access.js';
 import type { Access } from './access.js';
-import { defaultHost, isOwnConnection, leadsHere, proof, validHost } from './address.js';
+import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } from './address.js';
 import type { Lookup } from './address.js';
 import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
@@ -52,7 +52,8 @@ const GROUP_WRITES = ['create', 'add', 'remove', 'delete'];
 const BACKFILL = 200;
 const THREAD_PAGE = 30;
 const SETTING_MAX = 60;
-const SWEEP_MS = 60_000;
+// Often, so the forwarding page is gone within its minute.
+const SWEEP_MS = 1000;
 
 // The page is three static files next to dist/ (and src/), shipped in the package.
 // They hold no data, so they are served without the token.
@@ -511,7 +512,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       if (!/^[0-9a-f]{32,128}$/i.test(nonce)) {
         throw new MurmurError('bad_request', 'n must be 32 to 128 hex characters');
       }
-      sendJson(res, 200, { murmur: version, proof: proof(opts.busToken, nonce, port) });
+      sendJson(res, 200, { murmur: version, proof: proof(opts.busToken, nonce, unmapped(String(req.socket.localAddress)), port) });
       return;
     }
     if (method === 'POST' && url.pathname === '/api/signin') {

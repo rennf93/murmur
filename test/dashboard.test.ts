@@ -199,7 +199,7 @@ describe('dashboard auth', () => {
     const nonce = 'ab'.repeat(16);
     const res = await call(dash, 'GET', '/api/who?n=' + nonce, { key: null });
     const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
-    expect(res.body).toEqual({ murmur: version, proof: proof(TOKEN, nonce, dash.port) });
+    expect(res.body).toEqual({ murmur: version, proof: proof(TOKEN, nonce, '127.0.0.1', dash.port) });
     for (const query of ['', '?n=', '?n=ab', '?n=' + 'x'.repeat(32), '?n=' + 'a'.repeat(129)]) {
       expect((await call(dash, 'GET', '/api/who' + query, { key: null })).status).toBe(400);
     }
@@ -332,12 +332,12 @@ describe('dashboard access', () => {
     expect((await call(dash, method, path, body === undefined ? {} : { body })).status).toBe(status);
   });
 
-  it('sweeps the forwarding page every minute', async () => {
+  it('sweeps the forwarding page every second', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const sweep = vi.spyOn(access, 'sweep');
     const swept = await start();
     expect(sweep).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(60_000);
+    vi.advanceTimersByTime(1000);
     expect(sweep).toHaveBeenCalledTimes(2);
     await swept.close();
     vi.useRealTimers();
