@@ -17,6 +17,11 @@ const requests: Frame[] = [];
 const sockets = new Set<Socket>();
 let oldBroker = false;
 let announced: () => void = () => {};
+let arrived: (f: Frame) => void = () => {};
+// Hummin's session entries and its events, for the usage reports.
+const entries: Frame[] = [];
+let entriesBroken = false;
+let fire: (event: string) => unknown;
 let server: Server;
 let home: string;
 
@@ -30,6 +35,7 @@ async function hummin(): Promise<Host> {
   const { default: load } = await import('../adapters/hummin/murmur.js');
   const tools = new Map<string, any>();
   const events = new Map<string, (...args: unknown[]) => unknown>();
+  fire = (event) => events.get(event)!();
   load({
     on: (name: string, fn: (...args: unknown[]) => unknown) => events.set(name, fn),
     registerTool: (t: { name: string }) => tools.set(t.name, t),
@@ -37,7 +43,7 @@ async function hummin(): Promise<Host> {
     sendUserMessage: () => {},
   } as never);
   const joined = new Promise<void>((resolve) => {
-    events.get('session_start')!({}, { cwd: home, ui: { notify: () => resolve() }, sessionManager: { getSessionId: () => 'h1', getSessionFile: () => undefined } });
+    events.get('session_start')!({}, { cwd: home, ui: { notify: () => resolve() }, sessionManager: { getSessionId: () => 'h1', getSessionFile: () => undefined, getEntries: () => { if (entriesBroken) throw new Error('unreadable'); return entries; } } });
   });
   await joined;
   return {
@@ -87,6 +93,7 @@ beforeAll(async () => {
         requests.push(f);
         s.write(JSON.stringify({ id: f.id, ok: true, result: answer(f) }) + '\n');
         if (f.type === 'session') announced();
+        arrived(f);
       }
     });
   });
@@ -152,5 +159,79 @@ describe.each([
 
   it('gives the model the instructions the MCP server gives', async () => {
     expect(await host.instructions()).toContain(INSTRUCTIONS);
+  });
+});
+
+describe('hummin usage report', () => {
+  let host: Host;
+
+  const answer = (timestamp: string, usage: Frame, model = 'glm'): Frame => ({ type: 'message', timestamp, message: { role: 'assistant', model, usage } });
+  const compaction = (timestamp: string, usage: Frame): Frame => ({ type: 'compaction', timestamp, usage });
+  const failed = { type: 'message', timestamp: '2026-12-22T12:02:00Z', message: { role: 'assistant', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } };
+
+  // The next request of this type to reach the broker; asked for before it can arrive.
+  const seen = (type: string): Promise<any> => new Promise((resolve) => (arrived = (f) => void (f.type === type && resolve(f))));
+  // Two round trips after the stop event: a report sent on its answer has reached the broker by then.
+  const sentAfterTurn = async (): Promise<unknown[]> => {
+    const from = requests.length;
+    const stopped = seen('session');
+    fire('agent_end');
+    await stopped;
+    await host.run('murmur_status', {});
+    await host.run('murmur_status', {});
+    return requests.slice(from).map((f) => f.type);
+  };
+
+  beforeAll(async () => {
+    host = await hummin();
+  });
+
+  afterAll(async () => {
+    const ended = new Promise<void>((resolve) => (announced = resolve));
+    await host.close();
+    await ended;
+  });
+
+  beforeEach(() => {
+    entries.length = 0;
+    entriesBroken = false;
+    arrived = () => {};
+  });
+
+  it('hummin reports its totals after each turn, compactions included', async () => {
+    entries.push(answer('2026-12-22T12:00:00Z', { input: 5, output: 7, cacheRead: 90, cacheWrite: 3 }), compaction('2026-12-22T12:01:00Z', { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }), failed);
+    const report = seen('usage');
+    fire('agent_end');
+    const sent = await report;
+    expect(sent.report).toEqual({ record: 'h1', model: 'glm', days: [{ day: '2026-12-22', fresh: 17, cached: 90, intro: expect.any(Number) }] });
+    expect(sent.report.days[0].intro).toBeGreaterThanOrEqual(INSTRUCTIONS.length);
+  });
+
+  it('hummin splits days in order, names the last model and sends nothing negative', async () => {
+    entries.push(
+      answer('2026-12-23T12:00:00Z', { output: 4 }, 'first'),
+      { type: 'usage', timestamp: '2026-12-22T12:00:00Z', model: 'warm', usage: { input: -5, output: 2.5, cacheRead: 8 } },
+      answer('2026-12-23T12:01:00Z', { input: 2 }, 'last'),
+      { type: 'model_change', timestamp: '2026-12-21T12:00:00Z' },
+    );
+    const report = seen('usage');
+    fire('agent_end');
+    expect((await report).report).toEqual({
+      record: 'h1',
+      model: 'last',
+      days: [
+        { day: '2026-12-22', fresh: 0, cached: 8, intro: expect.any(Number) },
+        { day: '2026-12-23', fresh: 6, cached: 0, intro: 0 },
+      ],
+    });
+  });
+
+  it.each([
+    ['hummin sends no report before it has used any tokens', false],
+    ['hummin keeps an unreadable session to itself', true],
+  ])('%s', async (_case, broken) => {
+    entries.push(failed);
+    entriesBroken = broken;
+    expect(await sentAfterTurn()).toEqual(['session', 'status', 'status']);
   });
 });
