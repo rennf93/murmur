@@ -207,6 +207,8 @@
     el.signin.hidden = false;
     setBehind(true);
     el.signinCode.focus();
+    // With another hash in the address the browser moves focus to that target once the page has loaded.
+    if (document.readyState !== 'complete') window.addEventListener('load', () => setTimeout(() => el.signinCode.focus()), { once: true });
   }
   function signinError(msg) {
     el.signinErr.textContent = msg;
@@ -2298,12 +2300,14 @@
   }
 
   /* ---------- live stream ---------- */
+  // The stream is back, so "the broker is not running" is no longer true; the typed text stays.
+  const dropKept = () => document.querySelectorAll('.err').forEach((n) => { if (n.textContent === KEPT) n.textContent = ''; });
   function connectSSE() {
     if (es) es.close();
     clearTimeout(retryTimer);
     if (!state.stale) setConn('connecting');
     es = new EventSource('/api/stream?t=' + encodeURIComponent(key));
-    es.onopen = () => { setConn('live'); if (state.stale) { state.stale = false; reloadAll(); syncThread(); refreshDeliveries(); } };
+    es.onopen = () => { setConn('live'); if (state.stale) { state.stale = false; dropKept(); reloadAll(); syncThread(); refreshDeliveries(); } };
     es.addEventListener('message', (ev) => {
       let m;
       try { m = JSON.parse(ev.data); } catch (_) { return; }

@@ -142,7 +142,7 @@ The human surface, as the owner:
 
 ## Security
 
-- Unix domain socket only, mode 0600; no TCP. The home is 0700; the token file, the database and its WAL files are 0600.
+- The broker listens on a Unix domain socket only, mode 0600; the one TCP port is the dashboard, while it runs, and it drops other machines unless you turn sharing on. The home is 0700; the token file, the database and its WAL files are 0600.
 - The first line on any connection must be `auth` with the token. That is the whole trust boundary: same OS user, by design.
 - Messages are context a session reads, never permission decisions. Claude Code labels natively pushed messages as coming from another session, not from the user.
 - The database stores each Claude session's messaging token (to push into it); it lives only under the 0600 database.

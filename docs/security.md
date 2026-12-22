@@ -17,7 +17,7 @@
 - Every request for data carries the key of its browser, so another user of the same computer reaches the port and gets nothing. A POST must be `application/json`, which stops other websites from posting to it.
 - A browser gets its key once, for a one-time code: 8 characters that last 10 minutes when typed, 32 random bytes that last 1 minute in the page `murmur dashboard` opens. After 10 wrong codes in one second the rest of that second is refused.
 - `dashboard.json` in the murmur home (0600) holds the port, the name, the sharing switch and only SHA-256 hashes of keys and open codes. A key or code is never written in clear to a file, log or command line, except the forwarding page (0600), which holds its code for at most a minute.
-- A key lasts until it is signed out or goes unused for 30 days. Settings, Access shows when each was last used (to within an hour).
+- A key lasts until it is signed out or goes unused for 30 days. Settings, Access shows when each was last used (to within an hour). A computer clock set forward by 30 days or more therefore signs every browser out.
 - The address, sharing, start with the computer, new codes and signing other browsers out work only from the computer itself.
 
 ### What plain HTTP does not protect
