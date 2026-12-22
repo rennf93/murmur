@@ -3,7 +3,7 @@ import type { RequestListener, Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { hostname } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defaultHost, isOwnConnection, leadsHere, proof, validHost, whoHolds } from '../src/address.js';
+import { defaultHost, isOwnConnection, leadsHere, leadsToUs, proof, validHost, whoHolds } from '../src/address.js';
 import type { Lookup } from '../src/address.js';
 
 const dnsState = vi.hoisted(() => ({ answer: (_name: string): Promise<Array<{ address: string }>> => Promise.resolve([]) }));
@@ -160,5 +160,27 @@ describe('who holds a port', () => {
     expect(proof('t', 'ab', '127.0.0.1', 2)).not.toBe(first);
     expect(proof('t', 'cd', '127.0.0.1', 1)).not.toBe(first);
     expect(proof('t', 'ab', '::1', 1)).not.toBe(first);
+  });
+
+  it.each([
+    ['the dashboard', ['::ffff:127.0.0.1'], 'token', true],
+    ['the dashboard and an address nobody answers on', ['127.0.0.1', '::1'], 'token', true],
+    ['another program', ['127.0.0.1'], 'another token', false],
+    ['no address', [], 'token', false],
+  ])('a name leading to %s proves itself: %s', async (_case, addresses, token, ok) => {
+    const port = await serve(answering(token));
+    expect(await leadsToUs('studio', port, 'token', () => Promise.resolve(addresses))).toBe(ok);
+  });
+
+  // As when another user holds one address beside the dashboard's listener.
+  it('does not take a name of which one address leads to another program', async () => {
+    const port = await serve(answering('token'));
+    await serve((_req, res) => res.writeHead(404).end(), '::1', port);
+    expect(await leadsToUs('studio', port, 'token', () => Promise.resolve(['127.0.0.1', '::1']))).toBe(false);
+  });
+
+  it('asks the system where a name leads when told nothing', async () => {
+    dnsState.answer = () => Promise.resolve([{ address: '127.0.0.1' }]);
+    expect(await leadsToUs('studio', await serve(answering('token')), 'token')).toBe(true);
   });
 });

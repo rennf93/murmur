@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Access } from './access.js';
-import { defaultHost, whoHolds } from './address.js';
+import { defaultHost, leadsToUs, whoHolds } from './address.js';
 import { loginService } from './at-login.js';
 import { LastingClient, MurmurClient, connectBroker, isBrokerDown } from './client.js';
 import { ensureHome, getPaths, isRemoteHome, readToken } from './config.js';
@@ -460,16 +460,14 @@ async function cmdName(args: string[], out: Sink, err: Sink): Promise<number> {
   }
 }
 
-async function dashboardAddress(access: Access, port: number): Promise<string> {
-  return 'http://' + (access.settings().host ?? (await defaultHost())) + ':' + String(port);
-}
-
 // Needs neither a broker nor a running dashboard: both work on the same file.
 async function dashboardCode(out: Sink): Promise<number> {
   const access = new Access(getPaths().home);
-  const address = await dashboardAddress(access, access.settings().port);
+  // Nothing to ask here: the dashboard need not be running.
+  const { host, port, sharing } = access.settings();
+  const address = 'http://' + (await (host ?? defaultHost())) + ':' + String(port);
   out('Open ' + address + '/ and enter ' + access.typedCode().code + ' within 10 minutes.\n');
-  if (!access.settings().sharing) {
+  if (!sharing) {
     out('Other devices reach it once you turn on Settings, Access, Share on the local network.\n');
   }
   return 0;
@@ -521,14 +519,33 @@ async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: st
       access.set({ port });
     }
   };
-  // Without a browser to open, no code: the login service's output lands in a log.
-  const announce = (address: string): void => {
-    out('murmur dashboard: ' + address + '/\n');
-    if (!parsed.positionals.includes('--no-open')) {
-      const { code } = access.typedCode();
-      open(access.forwardPage(address));
-      out('If no browser opens, open that address and enter the code ' + code + ' (10 minutes).\n');
+  // The address goes to the first name that proves it leads to this dashboard:
+  // a name can move to another machine, and the page carries a sign-in code.
+  const announce = async (at: number): Promise<void> => {
+    const chosen = access.settings().host;
+    let host: string | undefined;
+    for (const name of [chosen, await defaultHost(), 'localhost']) {
+      if (name !== null && (await leadsToUs(name, at, token))) {
+        host = name;
+        break;
+      }
     }
+    if (chosen !== null && host !== chosen) {
+      err(chosen + ' does not lead to this dashboard any more; change it in Settings, Access.\n');
+    }
+    const address = 'http://' + (host ?? 'localhost') + ':' + String(at);
+    out('murmur dashboard: ' + address + '/\n');
+    // Without a browser to open, no code: the login service's output lands in a log.
+    if (parsed.positionals.includes('--no-open')) {
+      return;
+    }
+    if (host === undefined) {
+      err('murmur dashboard: no name proved to lead here, so no browser was opened\n');
+      return;
+    }
+    const { code } = access.typedCode();
+    open(access.forwardPage(address));
+    out('If no browser opens, open that address and enter the code ' + code + ' (10 minutes).\n');
   };
   const taken = (): number => {
     err(
@@ -542,7 +559,7 @@ async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: st
     const holder = await whoHolds(port, token);
     if (holder === 'us') {
       remember();
-      announce(await dashboardAddress(access, port));
+      await announce(port);
       return 0;
     }
     if (holder === 'other') {
@@ -569,7 +586,7 @@ async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: st
     throw e;
   }
   remember();
-  announce(await dashboardAddress(access, dash.port));
+  await announce(dash.port);
   return new Promise<number>((resolve) => {
     let done = false;
     const finish = (): void => {

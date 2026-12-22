@@ -72,13 +72,20 @@ export function proof(token: string, nonce: string, address: string, port: numbe
 
 type Holder = 'nobody' | 'us' | 'other';
 
-// Refused, or a system without IPv6.
-const NOBODY = ['ECONNREFUSED', 'EADDRNOTAVAIL', 'EAFNOSUPPORT', 'ENETUNREACH'];
+// Refused, unreachable, or a system without IPv6.
+const NOBODY = ['ECONNREFUSED', 'EADDRNOTAVAIL', 'EAFNOSUPPORT', 'ENETUNREACH', 'EHOSTUNREACH', 'EINVAL'];
 
 // Both loopback addresses: a browser may take either for a name.
 export async function whoHolds(port: number, token: string): Promise<Holder> {
   const found = await Promise.all(['127.0.0.1', '::1'].map((host) => ask(host, port, token)));
   return found.includes('other') ? 'other' : found.includes('us') ? 'us' : 'nobody';
+}
+
+// Whether a browser sent to the name reaches this dashboard: every address it
+// leads to is asked, one must prove itself and none may be another program.
+export async function leadsToUs(name: string, port: number, token: string, lookup: Lookup = systemLookup): Promise<boolean> {
+  const answers = await Promise.all((await lookup(name)).map((a) => ask(unmapped(a), port, token)));
+  return answers.includes('us') && !answers.includes('other');
 }
 
 function ask(host: string, port: number, token: string): Promise<Holder> {

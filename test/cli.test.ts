@@ -79,6 +79,13 @@ vi.mock('../src/address.js', async (importOriginal) => {
   return { ...actual, defaultHost: () => Promise.resolve('studio.lan'), whoHolds: (port: number, token: string) => (holderState.answer === null ? actual.whoHolds(port, token) : Promise.resolve(holderState.answer)) };
 });
 
+// Where the names the dashboard command tries lead; no test looks one up for real.
+const dnsState = vi.hoisted(() => ({ names: {} as Record<string, string[]> }));
+
+vi.mock('node:dns/promises', () => ({
+  lookup: (name: string) => Promise.resolve((dnsState.names[name] ?? []).map((address) => ({ address }))),
+}));
+
 const osState = vi.hoisted(() => ({ home: '' }));
 
 vi.mock('node:os', async (importOriginal) => {
@@ -1306,7 +1313,61 @@ describe('dashboard command', () => {
   }
 
   beforeEach(async () => {
+    dnsState.names = { localhost: ['127.0.0.1'], 'studio.lan': ['127.0.0.1'] };
     await newHome();
+  });
+
+  const gone = 'gone.lan does not lead to this dashboard any more; change it in Settings, Access.\n';
+
+  it.each([
+    ['the chosen name', 'localhost', {}, 'localhost', ''],
+    ['the default name, the chosen one leading nowhere', 'gone.lan', {}, 'studio.lan', gone],
+    ['localhost, neither other leading here', 'gone.lan', { 'studio.lan': [] }, 'localhost', gone],
+    ['the default name when none is chosen', null, {}, 'studio.lan', ''],
+  ])('opens %s', async (_case, chosen, names, host, said) => {
+    const { access } = await newHome();
+    access.set({ host: chosen });
+    Object.assign(dnsState.names, names);
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', '0'], cap.io);
+    const url = await urlOf(cap, run);
+    expect(url.hostname).toBe(host);
+    expect(readFileSync(cap.opened[0] as string, 'utf8')).toContain('url=http://' + host + ':' + url.port + '/#code=');
+    expect(cap.err.join('')).toBe('murmur dashboard: the broker is not reachable, trying again until it is\n' + said);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+  });
+
+  it('opens nothing when no name proves to lead here', async () => {
+    dnsState.names = {};
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', '0'], cap.io);
+    const url = await urlOf(cap, run);
+    expect(url.hostname).toBe('localhost');
+    expect(cap.opened).toEqual([]);
+    expect(cap.out).toHaveLength(1);
+    expect(cap.err.at(-1)).toBe('murmur dashboard: no name proved to lead here, so no browser was opened\n');
+    expect(existsSync(join(process.env.MURMUR_HOME as string, 'open.html'))).toBe(false);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+  });
+
+  it.each([[[]], [['--no-open']]])('a second start with %j takes the same way round a name that moved', async (flags) => {
+    const { access } = await newHome();
+    const handlers = trapSignals();
+    const first = capture();
+    const run = runCli(['dashboard', '--port', '0', '--no-open'], first.io);
+    const url = await urlOf(first, run);
+    access.set({ host: 'gone.lan' });
+    const second = capture();
+    expect(await runCli(['dashboard', '--port', url.port, ...flags], second.io)).toBe(0);
+    expect(second.out[0]).toBe('murmur dashboard: http://studio.lan:' + url.port + '/\n');
+    expect(second.err.join('')).toBe(gone);
+    expect(second.opened).toHaveLength(flags.length === 0 ? 1 : 0);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
   });
 
   it.each(['SIGINT', 'SIGTERM'])('serves the page and the owner API until %s, then exits 0', async (signal) => {
