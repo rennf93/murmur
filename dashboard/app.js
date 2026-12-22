@@ -354,6 +354,8 @@ function stack(handles, max, inRow) {
     h('span', { class: 'sr-only', text: 'With ' + sorted.map(nameOf).join(', ') }));
 }
 const KEPT = 'The broker is not running. Your message is still here.';
+// No answer at all: a lost connection, or the page reloaded under the send.
+const UNSURE = 'No answer came back, so it may have arrived. Look in the thread before sending again.';
 const plural = (n, one, many) => fmtN(n) + ' ' + (n === 1 ? one : many);
 export function copyText(text, label) {
   const done = () => toast('Copied ' + (label || text));
@@ -368,13 +370,17 @@ export function copyText(text, label) {
 }
 export function toast(msg, kind) {
   const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'), h('span', { text: msg }));
-  const dock = $('.dock', el.view);
-  const top = dock && dock.offsetParent ? dock.getBoundingClientRect().top : 0;
-  if (top) el.toasts.style.setProperty('--dock', Math.round(window.innerHeight - top + 8) + 'px'); else el.toasts.style.removeProperty('--dock');
+  clearDock();
   el.toasts.append(t);
   const passing = el.toasts.querySelectorAll('.toast:not(.sticky)');
   if (passing.length > 2) passing[0].remove();
   setTimeout(() => t.remove(), kind === 'err' ? 7000 : 3500);
+}
+/** How far from the bottom a notice has to stay to clear the message box. */
+function clearDock() {
+  const dock = $('.dock', el.view);
+  const top = dock && dock.offsetParent ? dock.getBoundingClientRect().top : 0;
+  if (top) el.toasts.style.setProperty('--dock', Math.round(window.innerHeight - top + 8) + 'px'); else el.toasts.style.removeProperty('--dock');
 }
 export function announce(msg) { el.live.textContent = ''; setTimeout(() => { el.live.textContent = msg; }, 30); }
 
@@ -497,8 +503,13 @@ async function loadInbox() {
   renderList();
   if (state.thread) paintHead();
 }
+let groupsAgain = 0;
 async function loadGroups() {
-  state.groups = await api('/api/groups');
+  try { state.groups = await api('/api/groups'); } catch (e) {
+    // Send waits for them, so they are asked for until they come.
+    if (!state.groupsSeen && e.status !== 401) { clearTimeout(groupsAgain); groupsAgain = setTimeout(() => loadGroups().catch(() => {}), 3000); }
+    throw e;
+  }
   state.groupsSeen = true;
   renderPeers();
   if (state.thread) repaintHeadFull();
@@ -753,16 +764,43 @@ function rowEl(r, tabbable, idx) {
       h('span', { class: 'row-subject', title: sp.full, text: sp.text || '(no subject)' }),
       timeEl(r.lastAt, 'row-time')),
     r.preview ? h('div', { class: 'row-prev', text: r.preview }) : null,
-    h('div', { class: 'row-bot' }, stack(r.participants, 3, true), h('span', { class: 'num count-l', text: plural(r.count, 'message', 'messages') }),
+    h('div', { class: 'row-bot' }, stack(r.participants, 3, true), h('span', { class: 'num count-l' }, fmtN(r.count), h('span', { class: 'count-w', text: r.count === 1 ? ' message' : ' messages' })),
       h('span', { class: 'tags' },
         r.pending ? rolls(h('span', { class: 'badge ink num', title: plural(r.pending, 'message', 'messages') + ' waiting on you', text: fmtN(r.pending) + ' waiting' }), 'row:' + r.id) : null,
         r.groups.length ? h('span', { class: 'badge grp', title: 'Addressed to @' + r.groups[0], text: '@' + r.groups[0] }) : null,
         r.tstate === 'resolved' ? h('span', { class: 'badge ok', title: 'Resolved' }, icon('check', 'xs'), 'Resolved') : null,
         r.archived ? h('span', { class: 'badge', title: 'Archived', text: 'Archived' }) : null,
         shown.map((k) => h('span', { class: 'badge k-' + k, title: k, text: k }))),
-      hidden ? plusBtn(hidden, 'Groups and kinds', labels, 'badge', true) : null));
+      Object.assign(plusBtn(hidden, 'Groups and kinds', labels, 'badge', true), { hidden: !hidden })));
+  $('.plus.badge', node).dataset.n = String(hidden);
   return node;
 }
+/* A badge is never cut. A line too narrow gives up the word behind the count, then moves the group, then kinds, behind
+   the "+N". */
+function fitRow(row) {
+  if (!row.clientWidth) return;
+  const tags = $('.tags', row);
+  const plus = $('.plus.badge', row);
+  const over = () => [...tags.children].filter((n) => !n.hidden).reduce((w, n) => w + n.offsetWidth + 4, -4) > tags.clientWidth;
+  const count = (n) => {
+    const say = n + ' more, show all groups and kinds';
+    plus.hidden = !n;
+    plus.title = say;
+    plus.firstChild.textContent = '+' + n;
+    plus.lastChild.textContent = say;
+  };
+  let n = Number(plus.dataset.n);
+  row.classList.remove('tight');
+  for (const b of tags.children) b.hidden = false;
+  count(n);
+  if (over()) row.classList.add('tight');
+  for (const b of [tags.querySelector('.grp'), ...[...tags.querySelectorAll('[class*="k-"]')].reverse()]) {
+    if (!b || !over()) continue;
+    b.hidden = true;
+    count(++n);
+  }
+}
+const fitRows = () => el.list.querySelectorAll('[role="option"]').forEach(fitRow);
 function renderSeg() {
   const n = state.inbox ? state.inbox.unreadTotal : 0;
   setCount('chat', n);
@@ -912,7 +950,10 @@ function renderList() {
   const host = el.list;
   const box = el.listState;
   const ae = document.activeElement;
-  const focusedId = ae && host.contains(ae) ? ae.dataset.id : null;
+  // The row, or a "+N" in it, found again after the repaint: for the focus and for an open list.
+  const inRow = (n) => (n && host.contains(n) ? '[data-id="' + n.closest('[data-id]').dataset.id + '"]' + (n.classList.contains('plus') ? (n.classList.contains('badge') ? ' .plus.badge' : ' .plus.more') : '') : null);
+  const focused = inRow(ae);
+  const listed = openedPop && inRow(openedPop.anchor);
   el.listMore.replaceChildren();
   if (state.offline) {
     host.replaceChildren(); host.hidden = true; el.chips.replaceChildren();
@@ -953,7 +994,11 @@ function renderList() {
       if (d) n.animate([{ transform: 'translateY(' + d + 'px)' }, { transform: 'none' }], { duration: 250, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
     }
     state.enter = false;
-    if (focusedId) { const f = $('[data-id="' + focusedId + '"]', host); if (f) f.focus({ preventScroll: true }); }
+    fitRows();
+    const f = focused && $(focused, host);
+    if (f) f.focus({ preventScroll: true });
+    const a = listed && $(listed, host);
+    if (a) openedPop.anchor = a;
   }
   host.classList.toggle('picking', state.picked.size > 0);
   renderBulk();
@@ -986,7 +1031,7 @@ function listKeys(e) {
   const opt = e.target.closest('[role="option"]');
   if (!opt) return;
   // Right and Left walk from a row to its "+N" buttons and back; Enter on one opens its list, not the thread.
-  const plus = [...opt.querySelectorAll('.plus')];
+  const plus = [...opt.querySelectorAll('.plus:not([hidden])')];
   const at = plus.indexOf(e.target);
   if (e.key === 'ArrowRight' || (e.key === 'ArrowLeft' && at >= 0)) {
     const to = e.key === 'ArrowRight' ? plus[at + 1] : plus[at - 1] || opt;
@@ -1133,8 +1178,9 @@ function buildHead(t) {
       resolved ? h('p', { class: 'tv-sub ok' }, icon('ccheck', 'xs'), 'Resolved' + (t.stateBy ? ' by ' + nameOf(t.stateBy) : '') + (t.stateAt ? ', ' + ago(t.stateAt) : '')) : null,
       h('div', { class: 'tv-meta' },
         plusId(stack(parts, 6), 'tv-plus-people'),
-        h('span', { class: 'names', title: parts.map(nameOf).join(', '), text: parts.slice(0, 3).map(nameOf).join(', ') }),
-        parts.length > 3 ? Object.assign(plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem), 'names-more'), { id: 'tv-plus-names' }) : null,
+        h('span', { class: 'who' },
+          h('span', { class: 'names', title: parts.map(nameOf).join(', '), text: parts.slice(0, 3).map(nameOf).join(', ') }),
+          parts.length > 3 ? Object.assign(plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem), 'names-more'), { id: 'tv-plus-names' }) : null),
         h('span', { class: 'num', id: 'tv-count', text: plural(threadCount(t), 'message', 'messages') }),
         h('button', { type: 'button', class: 'idchip', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) }, 't' + t.id),
         tg.length ? h('span', { class: 'badge grp', text: '@' + tg[0] }) : null,
@@ -1390,7 +1436,10 @@ function paintFoot(m) {
     dv.replaceWith(next);
   }
   const acts = $('.msg-acts', c);
-  if (acts) acts.replaceChildren(...actButtons(m));
+  if (!acts) return;
+  const held = acts.contains(document.activeElement);
+  acts.replaceChildren(...actButtons(m));
+  if (held) acts.firstChild.focus({ preventScroll: true });
   paintHead();
 }
 function card(m) {
@@ -1928,11 +1977,13 @@ export function forgetDrafts() {
   el.toasts.querySelectorAll('.sticky').forEach((n) => n.remove());
   closeLayer(el.sheetLayer);
 }
-/** A failed message whose place holds newer text: it stays to be copied until it is dismissed. */
-function unsent(why, text) {
-  const n = h('div', { class: 'toast err sticky' }, icon('alert', 's'), h('span', { text: 'Not sent: ' + why }),
-    h('button', { type: 'button', class: 'text-btn', onclick: () => copyText(text, 'the unsent text') }, 'Copy text'),
-    h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Dismiss', onclick: () => n.remove() }, icon('x', 's')));
+/** A failed message whose thread box holds newer text: it stays, across a reload too, until it is dismissed. */
+function unsent(k) {
+  const u = drafts[k];
+  const n = h('div', { class: 'toast err sticky' }, icon('alert', 's'), h('span', { text: 'Not sent in "' + u.where + '": ' + u.why }),
+    h('button', { type: 'button', class: 'text-btn', onclick: () => copyText(u.body, 'the unsent text') }, 'Copy text'),
+    h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Dismiss', onclick: () => { n.remove(); keepDraft(k, null); } }, icon('x', 's')));
+  clearDock();
   el.toasts.append(n);
 }
 const MODE_HINT = { push: 'Wake them now', notify: 'They see it at their next turn', silent: 'Stored, no notice' };
@@ -2020,7 +2071,7 @@ function makeComposer(cfg) {
     const job = cfg.take(save());
     let res;
     try { res = await api(r ? '/api/reply' : '/api/send', { method: 'POST', body: payload }); } catch (e) {
-      if (epoch === signOuts) job.fail(e.code === 'broker_down' ? KEPT : e.message);
+      if (epoch === signOuts) job.fail(e.code === 'broker_down' ? KEPT : e.code === 'network' ? UNSURE : e.message);
       return;
     }
     if (epoch === signOuts) await job.done(res, payload, r);
@@ -2077,8 +2128,8 @@ function makeToolbar(m, send, onClose) {
 }
 
 /* new-message window */
-let win = null; // the window on screen
-const gone = (x) => (isGroupName(x) ? !state.groups.some((g) => '@' + g.name === x) : !state.peers.some((p) => p.handle === x));
+// Nobody is gone before the groups and the people are known.
+const gone = (x) => (isGroupName(x) ? state.groupsSeen && !state.groups.some((g) => '@' + g.name === x) : state.peers.length > 0 && !state.peers.some((p) => p.handle === x));
 function openComposer(o = {}) {
   const forKey = o.to ? draftKey(o.to) : '';
   // New message also takes over a draft whose recipient is no longer there to be asked for.
@@ -2092,7 +2143,7 @@ function openComposer(o = {}) {
   const lock = (on) => { for (const n of el.sheetBody.children) n.inert = on; };
   let tools = null;
   let sending = false;
-  const dirty = () => !!(m.body.value || m.refs.value) || m.c.to.join() !== (o.to || []).join();
+  const dirty = () => !!(m.body.value || m.refs.value || m.c.kind || m.c.mode) || m.c.to.join() !== (o.to || []).join();
   const changed = () => {
     if (!tools) return;
     tools.paint();
@@ -2104,9 +2155,9 @@ function openComposer(o = {}) {
   const m = makeComposer({
     to: () => o.to || [], rows: 5, button: send, onChange: () => changed(), placeholder: 'Start with the headline. Blank lines make paragraphs.',
     take: (d) => {
-      const place = owner;
       const at = Date.now();
       const to = m.c.to.slice();
+      const had = document.activeElement; // inert drops it
       sending = true;
       keepDraft(slot, null);
       closePop(false);
@@ -2122,11 +2173,15 @@ function openComposer(o = {}) {
           openThread(res.threadId);
         },
         fail: (why) => {
-          sending = false;
-          if (shown()) { lock(false); m.bodyErr.textContent = why; m.notify(); changed(); return; }
-          if (Object.values(drafts).some((x) => x.for === place && x.at > at)) { unsent(why, d.body); return; }
-          keepDraft(slot, Object.assign(d, { to, for: place, at, error: why }));
-          if (win && win.shown() && win.forKey === place && !win.dirty()) openComposer(win.o); else toast('Not sent: ' + why, 'err');
+          if (shown()) {
+            sending = false;
+            lock(false); m.bodyErr.textContent = why; m.notify(); changed();
+            if (document.activeElement === document.body) (el.sheetBody.contains(had) ? had : m.body).focus();
+            return;
+          }
+          // The owner has moved on: nothing on screen changes, New message holds it.
+          keepDraft(slot, Object.assign(d, { to, for: '', at, error: why }));
+          toast('Not sent to ' + to.map(nameOf).join(', ') + ', kept under New message: ' + why, 'err');
         },
       };
     },
@@ -2141,7 +2196,6 @@ function openComposer(o = {}) {
     h('div', { class: 'cm-to' }, h('label', { class: 'to-lbl', for: m.picker.input.id, text: 'To' }), m.picker.el),
     m.toErr, m.topicField, m.body, m.bodyErr, tools.el].filter(Boolean));
   for (const n of el.sheetBody.children) n.inert = false;
-  win = { o, forKey, shown, dirty };
   openLayer(el.sheetLayer, m.c.to.length ? m.body : m.picker.input);
   if (m.body.value) autogrow(m.body, 560);
 }
@@ -2160,11 +2214,13 @@ function buildDock(t) {
     h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Stop replying', onclick: () => dropReply(false) }, icon('x', 's')));
   const msgOf = () => t.messages.find((x) => x.id === reply.id);
   const waiting = () => { const msg = msgOf(); return msg ? isWaiting(msg) : reply.waiting; };
-  const occupied = (d) => !!(d && (d.body || d.refs || d.kind || d.reply || d.to));
+  const occupied = (d) => !!(d && (d.body || d.refs || d.kind || d.mode || d.reply || d.to));
+  const waitLine = h('p', { class: 'wait-line', role: 'status', hidden: true, text: 'Send is off until the groups have loaded.' });
   const save = () => { const d = m.save(); keepDraft(t.id, occupied(d) ? d : null); };
   const paint = () => {
     if (!tools) return;
     m.follow();
+    waitLine.hidden = !!(reply || m.c.chosen || state.groupsSeen);
     const g = groupOfThread(t.id);
     m.body.placeholder = g ? 'Message @' + g.name : 'Reply in this thread';
     tools.paint();
@@ -2191,7 +2247,8 @@ function buildDock(t) {
     onChange: () => changed(),
     take: (d) => {
       restore({});
-      return { done, fail: (why) => giveBack(d, why) };
+      const at = $('.tv-scroll', el.view).scrollTop;
+      return { done: (res, payload, r) => done(res, payload, r, at), fail: (why) => giveBack(d, why) };
     },
   });
   /** Puts a draft in the box, reply line and all. */
@@ -2204,25 +2261,45 @@ function buildDock(t) {
   /** A failed send goes back to this thread's box, wherever the owner is, unless something newer is there. */
   function giveBack(d, why) {
     const box = state.dock && state.dock.id === t.id ? state.dock : null;
-    if (occupied(box ? box.current() : drafts[t.id])) { unsent(why, d.body); return; }
+    if (box ? box.touched() : occupied(drafts[t.id])) {
+      const k = 'u:' + Date.now() + '.' + (++uid);
+      keepDraft(k, { body: d.body, why, where: subjectParts(t.name, threadSubject(t)).text || 't' + t.id });
+      unsent(k);
+      return;
+    }
     const back = Object.assign(d, { error: why });
     keepDraft(t.id, back);
     if (box) box.restore(back);
     if (!box || page !== chatPage) toast('Not sent: ' + why, 'err');
   }
-  async function done(res, payload, r) {
-      const msg = r && t.messages.find((x) => x.id === r.id);
-      const owed = !!r && (msg ? isWaiting(msg) : r.waiting);
-      if (!r) toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
-      else if (!owed) toast('Reply sent');
-      else try { await markDone([r.id], { quiet: true, lenient: true }); toast('Replied and marked done'); } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
-      refreshSoon();
-      if (!state.thread || state.thread.id !== t.id) return;
-      if (state.thread.mode !== 'latest') { openThread(t.id); return; }
+  async function done(res, payload, r, at) {
+    const msg = r && t.messages.find((x) => x.id === r.id);
+    const owed = !!r && (msg ? isWaiting(msg) : r.waiting);
+    if (!r) toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
+    else if (!owed) toast('Reply sent');
+    else try { await markDone([r.id], { quiet: true, lenient: true }); toast('Replied and marked done'); } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
+    refreshSoon();
+    const now = state.thread;
+    if (!now || now.id !== t.id) return;
+    const sc = $('.tv-scroll', el.view);
+    // The thread goes to its end only for an owner who is there and has not scrolled since the press.
+    const stayed = () => page === chatPage && state.thread === now && sc.scrollTop === at;
+    if (now.mode !== 'latest') {
+      // Opened by a message link: only the messages are replaced, never the page or the box.
+      if (!stayed() || openedPop || sc.contains(document.activeElement)) return;
+      const data = await api('/api/thread?threadId=' + t.id + '&full=1').catch(() => null);
+      if (!data || !stayed()) return;
+      const messages = data.messages.slice().sort((a, b) => a.seq - b.seq);
+      Object.assign(now, { messages, latestSeq: data.latestSeq, omitted: data.omitted || 0, mode: 'latest', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: (data.omitted || 0) > 0 });
+      messages.forEach(noteMessage);
+      renderCards();
+      paintHead();
+    } else {
       await syncThread();
       refreshDeliveries();
-      const sc = $('.tv-scroll', el.view);
-      if (sc) sc.scrollTop = sc.scrollHeight;
+      if (!stayed()) return;
+    }
+    sc.scrollTop = sc.scrollHeight;
   }
   m.body.classList.add('dock-ta', 'grow');
 
@@ -2291,11 +2368,14 @@ function buildDock(t) {
   if (reply) askWho();
   setTo(!reply && m.c.to.length === 0);
   paint();
-  state.dock = { id: t.id, reply: setReply, paint, current: () => m.save(), restore: (d) => { restore(d); paint(); } };
-  return h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
+  // An open recipient list counts as touched: a failed message must not change the names under it.
+  state.dock = { id: t.id, reply: setReply, paint, touched: () => toOpen || occupied(m.save()), restore: (d) => { restore(d); paint(); } };
+  const node = h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
     h('div', { class: 'dock-surface' },
       quote, h('div', { class: 'dock-to' }, toSum), editor,
-      m.body, m.bodyErr, tools.el)));
+      m.body, m.bodyErr, waitLine, tools.el)));
+  new ResizeObserver(clearDock).observe(node);
+  return node;
 }
 
 /* confirm dialog (destructive actions) */
@@ -2784,7 +2864,8 @@ function boot() {
   });
   el.menuBtn.addEventListener('click', () => (el.app.classList.contains('nav-open') ? closeNav() : openNav()));
   el.scrim.addEventListener('click', closeNav);
-  mqNarrow.addEventListener('change', syncSide);
+  mqNarrow.addEventListener('change', closeNav);
+  new ResizeObserver(fitRows).observe(el.list);
   syncSide();
   el.peerFilter.addEventListener('input', () => { state.peerQ = el.peerFilter.value; renderPeers(); });
   el.peerFilter.addEventListener('keydown', (e) => { if (e.key === 'Escape' && el.peerFilter.value) { e.stopPropagation(); el.peerFilter.value = ''; state.peerQ = ''; renderPeers(); } });
@@ -2833,6 +2914,7 @@ function boot() {
   window.addEventListener('hashchange', () => { const code = takeCode(); if (code) enter(code); });
 
   renderPeers();
+  Object.keys(drafts).filter((k) => k.startsWith('u:')).forEach(unsent);
   renderList();
   viewEmpty();
   showPane('list');

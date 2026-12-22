@@ -284,14 +284,12 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .row-act { position: absolute; right: 20px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 8px; border-radius: 8px; background: var(--surface-1); color: var(--fg-2); font-size: 12.5px; font-weight: 500; box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-1); animation: pop-in 120ms var(--ease-out-expo); }
 .row-act:hover { color: var(--fg); background: var(--surface-sunken); }
 .row-bot { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--fg-3); font-size: 12px; }
-/* Wrapped into a one-line box: a badge that does not fit drops whole instead of being cut in half. */
 .row-bot .tags { flex: 1 1 0; min-width: 0; margin-left: auto; display: flex; justify-content: flex-end; gap: 4px; }
-/* Badges give up room before the "+N" does. */
-.row-bot .tags .badge { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row-bot .tags .badge.ink { flex: none; }
+.row-bot .tags .badge { flex: none; }
 .row-bot .tags .badge.grp, .row-bot .tags .badge[class*="k-"] { display: block; line-height: 20px; }
+.row-bot [hidden] { display: none !important; }
 .row-bot .stack, .row-bot .plus { flex: none; }
-.row-bot .badge.grp { max-width: min(150px, 100%); }
+.row.tight .count-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .row-bot > .num { flex: none; white-space: nowrap; }
 .row.ins { animation: ins 900ms var(--ease-out-expo); }
 .row.row-in { animation: rowin var(--base) var(--ease-out-expo) both; }
@@ -354,6 +352,7 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .tv-sub b { font-weight: 600; }
 .tv-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; font-size: 13px; color: var(--fg-3); }
 .tv-meta { min-width: 0; }
+.tv-meta .who { display: flex; min-width: 0; align-items: center; gap: 2px; }
 .tv-meta .names { min-width: 0; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
 .tv-meta .sep { color: var(--line-strong); }
 .tv-actions { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
@@ -595,6 +594,10 @@ textarea.sm { min-height: 56px; }
 .toast { display: flex; align-items: center; gap: 10px; max-width: min(380px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 12px; background: var(--primary); color: var(--primary-fg); box-shadow: var(--shadow-2); font-weight: 500; pointer-events: none; animation: rise var(--base) var(--ease-brand); }
 .toast.err { background: var(--danger); color: oklch(1 0 0); }
 .toast.sticky { pointer-events: auto; }
+.toast.sticky span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+/* Why Send is off, only once it has been off for a second. */
+.wait-line { margin: 0; padding: 0 12px 4px; font-size: 12.5px; color: var(--fg-3); animation: wait-line 1ms 1s backwards; }
+@keyframes wait-line { from { visibility: hidden; height: 0; padding: 0; overflow: hidden; } }
 .toast.sticky .text-btn, .toast.sticky .icon-btn { flex: none; color: inherit; }
 .toast.sticky .text-btn { text-decoration: underline; }
 [data-theme="dark"] .toast.err { color: oklch(0.18 0.01 265); }
@@ -639,8 +642,6 @@ textarea.sm { min-height: 56px; }
   .panes { grid-template-columns: minmax(0, 1fr) 300px; }
   .peer.grp .stack.mini { display: none; }
 }
-/* A list this narrow has no room for the count beside a waiting badge. */
-@container (max-width: 320px) { .row-bot:has(.badge.ink) .count-l { display: none; } }
 
 /* Narrow ----------------------------------------------------------------- */
 @media (max-width: 1023.98px) {
@@ -660,7 +661,7 @@ textarea.sm { min-height: 56px; }
   .cmdk-text, .top .btn-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #new-btn { width: 36px; padding: 0; }
   .tv-head { padding: 12px 14px; }
-  .tv-meta .names, .tv-meta .names-more, .tv-meta .sep { display: none; }
+  .tv-meta .who, .tv-meta .sep { display: none; }
   .dock { padding: 10px 12px 12px; }
   .dock-hint { display: none; }
   .tv-edit { opacity: 1; }
@@ -669,7 +670,7 @@ textarea.sm { min-height: 56px; }
   .msg-body, .msg-refs, .note, .msg-foot { margin-left: 0; }
   .msg-acts { justify-content: flex-start; }
   /* Bottom, above the dock: a toast at the top would sit on the back button and the thread actions. */
-  .toasts { top: auto; bottom: 104px; left: 12px; right: 12px; transform: none; align-items: stretch; }
+  .toasts { top: auto; bottom: var(--dock, 104px); left: 12px; right: 12px; transform: none; align-items: stretch; }
   .toast { max-width: none; animation-name: rise; }
 }
 @media (min-width: 1024px) { .toast { animation-name: drop; } }
@@ -689,7 +690,7 @@ textarea.sm { min-height: 56px; }
   .rail a { flex: 1 1 0; width: auto; max-width: 120px; font-size: 10.5px; }
   .rail .rb { right: calc(50% - 24px); top: 2px; }
   .rail-on { left: 30%; right: 30%; top: -3px; bottom: auto; width: auto; height: 3px; border-radius: 0 0 3px 3px; }
-  .toasts { bottom: 162px; }
+  .toasts { bottom: var(--dock, 162px); }
   .page-in { padding: 14px 12px 32px; gap: 14px; }
 }
 
@@ -767,8 +768,8 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 /* Every "+N" opens its list. */
 .plus { cursor: pointer; }
 .stack .plus.more { margin-left: 3px; min-width: 24px; height: 24px; padding: 0 4px; border-radius: 99px; font-size: 12px; color: var(--fg-3); }
-.tv-meta > .plus:not(.badge) { margin-left: -10px; padding: 0 4px; border-radius: 6px; color: var(--fg-2); }
-.stack .plus:hover, .tv-meta > .plus:hover { background: var(--surface-sunken); color: var(--fg); }
+.tv-meta .names-more { padding: 0 4px; border-radius: 6px; color: var(--fg-2); }
+.stack .plus:hover, .tv-meta .plus:hover { background: var(--surface-sunken); color: var(--fg); }
 button.badge { cursor: pointer; }
 .plus.badge:hover, button.badge:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .pop.tv-pop:focus { outline: none; }
@@ -840,9 +841,8 @@ button.ti:hover { background: var(--surface-sunken); }
   .idchip, .sw, .msg-refs button.badge { position: relative; }
   .plus::after, button.ref::after, .idchip::after, .sw::after, .msg-refs button.badge::after { content: ""; position: absolute; inset: -8px -6px; }
 }
-/* The narrowest phones: what a row or a field has no room for. */
+/* The narrowest phones: what a field has no room for. */
 @media (max-width: 399.98px) {
-  .row-bot:has(.badge.ink) .count-l { display: none; }
   .pal-input input::placeholder { font-size: 13px; }
 }
 @media (hover: hover) { [data-density="compact"] .row:hover { padding-left: 34px; } }
