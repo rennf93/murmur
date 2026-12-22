@@ -1,0 +1,153 @@
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { UsageReader } from '../src/usage.js';
+import { claudeAnswer, codexStep } from './fixtures/usage.js';
+
+const NOON = new Date(2026, 11, 22, 12).toISOString();
+const A1 = { id: 'a1', at: NOON, input: 1, write: 10, read: 100, output: 1000, model: 'opus' };
+const a1 = claudeAnswer(A1);
+const [a2, a3, a4] = ['a2', 'a3', 'a4'].map((id) => claudeAnswer({ ...A1, id })) as [string, string, string];
+const ONE = { day: '2026-12-22', fresh: 1011, cached: 100, intro: 50 };
+
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'murmur-usage-'));
+});
+afterEach(() => {
+  rmSync(home, { recursive: true, force: true });
+});
+
+function write(name: string, lines: string[], tail = ''): void {
+  const path = join(home, name);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, lines.map((line) => line + '\n').join('') + tail);
+}
+
+function readerFor(client: string, name: string): UsageReader {
+  return UsageReader.for({ id: 's', client, path: join(home, name) }, 50) as UsageReader;
+}
+
+describe('a Claude Code record', () => {
+  let reader: UsageReader;
+  beforeEach(() => {
+    reader = readerFor('claude', 's.jsonl');
+  });
+
+  it('counts an answer once, however many lines and files repeat it', async () => {
+    write('s.jsonl', [a1, a1, a2]);
+    write('s/subagents/agent-1.jsonl', [a1, a3]);
+    write('s/subagents/deep/agent-2.jsonl', [a4]);
+    write('s/subagents/deep/agent-3.jsonl', [a4]); // all repeats: no intro
+    write('s/subagents/notes.txt', [claudeAnswer({ ...A1, id: 'other' })]);
+    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ day: '2026-12-22', fresh: 4 * 1011, cached: 400, intro: 3 * 50 }] });
+  });
+
+  it('picks up only what was added, and a half-written line once it is whole', async () => {
+    write('s.jsonl', [a1], a2.slice(0, 40));
+    expect((await reader.read()).days).toEqual([ONE]);
+    appendFileSync(join(home, 's.jsonl'), a2.slice(40) + '\n');
+    const both = [{ ...ONE, fresh: 2 * 1011, cached: 200 }];
+    expect((await reader.read()).days).toEqual(both);
+    expect((await reader.read()).days).toEqual(both);
+  });
+
+  it('finds a subagent file started after the first read, and keeps what a deleted file counted', async () => {
+    write('s.jsonl', [a1]);
+    await reader.read();
+    write('s/subagents/agent-1.jsonl', [a2]);
+    const both = [{ ...ONE, fresh: 2 * 1011, cached: 200, intro: 100 }];
+    expect((await reader.read()).days).toEqual(both);
+    rmSync(join(home, 's'), { recursive: true });
+    expect((await reader.read()).days).toEqual(both);
+  });
+
+  it('reads a long line with characters that look like line ends', async () => {
+    write('s.jsonl', [claudeAnswer({ ...A1, text: '\u2028' + '\u20ac'.repeat(400_000) }), a2]); // over 1 MB, so it crosses a read
+    expect((await reader.read()).days[0]).toMatchObject({ fresh: 2 * 1011 });
+  });
+
+  it('splits a record over the days its answers were written, oldest first', async () => {
+    write('s.jsonl', [
+      claudeAnswer({ ...A1, at: new Date(2026, 11, 22, 23, 59).toISOString() }),
+      claudeAnswer({ ...A1, id: 'a2', at: new Date(2026, 11, 23, 0, 1).toISOString() }),
+    ]);
+    write('s/subagents/agent-1.jsonl', [claudeAnswer({ ...A1, id: 'a3', at: new Date(2026, 11, 21, 12).toISOString() })]);
+    expect((await reader.read()).days).toEqual([{ ...ONE, day: '2026-12-21' }, ONE, { ...ONE, day: '2026-12-23', intro: 0 }]);
+  });
+
+  it('takes the model from the last real answer of the record itself', async () => {
+    write('s.jsonl', [a1, claudeAnswer({ ...A1, id: 'a2', model: 'sonnet' }), claudeAnswer({ ...A1, id: 'a3', model: '<synthetic>' })]);
+    write('s/subagents/agent-1.jsonl', [claudeAnswer({ ...A1, id: 'a4', model: 'haiku' })]);
+    expect((await reader.read()).model).toBe('sonnet');
+  });
+
+  // The skipped lines carry a1's id: skipping one must not hide the real a1.
+  it.each([
+    ['a line that says nothing about counts', JSON.stringify({ type: 'user', timestamp: NOON })],
+    ['a line that is not JSON', '{"usage"'],
+    ['a bare value', '"usage"'],
+    ['an answer without a time', JSON.stringify({ ...JSON.parse(a1), timestamp: undefined })],
+    ['an answer with no counts', JSON.stringify({ type: 'assistant', timestamp: NOON, message: { id: 'a1', model: 'opus', usage: null } })],
+    ['a tool result that mentions "usage"', JSON.stringify({ ...JSON.parse(a1), type: 'user' })],
+    ['a note that mentions "usage"', JSON.stringify({ type: 'system', content: 'usage', usage: {} })],
+  ])('skips %s', async (_n, line) => {
+    write('s.jsonl', [line, a1]);
+    expect((await reader.read()).days).toEqual([ONE]);
+  });
+
+  it('has no days while the record does not exist', async () => {
+    expect(await reader.read()).toEqual({ record: 's', model: null, days: [] });
+  });
+});
+
+describe('a Codex record', () => {
+  const main = 'sessions/2026/12/22/rollout-2026-12-22T10-00-00-main.jsonl';
+  const meta = (session_id?: string): string => JSON.stringify({ timestamp: NOON, type: 'session_meta', payload: { session_id } });
+  const model = (name: string): string => JSON.stringify({ timestamp: NOON, type: 'turn_context', payload: { model: name } });
+  const step = (last: number, cached: number, total: number): string => codexStep({ at: NOON, last: { total: last, cached }, total });
+  const totals = async (reader: UsageReader): Promise<unknown> => (await reader.read()).days;
+
+  it("adds Codex steps once, with those of its subagents and nobody else's", async () => {
+    const noInfo = JSON.stringify({ timestamp: NOON, type: 'event_msg', payload: { type: 'token_count', info: null } });
+    const noPayload = JSON.stringify({ type: 'token_count' });
+    const noModel = JSON.stringify({ timestamp: NOON, type: 'turn_context', payload: {} });
+    // Skipped, so the step with the same total still counts.
+    const noTime = JSON.stringify({ ...JSON.parse(step(100, 40, 100)), timestamp: undefined });
+    write(main, [meta('one'), model('gpt'), noModel, noInfo, noPayload, '{"token_count"', noTime, step(100, 40, 100), step(100, 40, 100), step(60, 50, 160)]);
+    write('sessions/2026/12/23/rollout-2026-12-23T09-00-00-sub.jsonl', [meta('one'), model('mini'), step(30, 0, 30)]);
+    write('sessions/2026/12/23/rollout-2026-12-23T09-00-00-else.jsonl', [meta('two'), step(7, 0, 7)]);
+    write('sessions/2026/12/21/rollout-2026-12-21T09-00-00-earlier.jsonl', [meta('one'), step(7, 0, 7)]);
+    write('sessions/2026/12/23/other.jsonl', [meta('one'), step(7, 0, 7)]);
+    expect(await readerFor('codex', main).read()).toEqual({ record: 's', model: 'gpt', days: [{ day: '2026-12-22', fresh: 60 + 10 + 30, cached: 90, intro: 100 }] });
+  });
+
+  it('remembers the last total, and finds a rollout once its first line is whole', async () => {
+    const reader = readerFor('codex', main);
+    write(main, [meta('one'), step(100, 40, 100)]);
+    const sub = 'sessions/2026/12/23/rollout-2026-12-23T09-00-00-sub.jsonl';
+    write(sub, [], meta('one').slice(0, 20));
+    expect(await totals(reader)).toEqual([{ ...ONE, fresh: 60, cached: 40 }]);
+    appendFileSync(join(home, main), step(100, 40, 100) + '\n');
+    appendFileSync(join(home, sub), meta('one').slice(20) + '\n' + step(30, 0, 30) + '\n');
+    expect(await totals(reader)).toEqual([{ ...ONE, fresh: 90, cached: 40, intro: 100 }]);
+  });
+
+  it.each([
+    ['a record without a session id', main, meta()],
+    ['a record outside a sessions folder', 'loose/rollout-2026-12-22T10-00-00-main.jsonl', meta('one')],
+  ])('adds no other rollout to %s', async (_n, name, first) => {
+    write(name, [first, step(100, 40, 100)]);
+    write('sessions/2026/12/23/rollout-2026-12-23T09-00-00-sub.jsonl', [first, step(30, 0, 30)]);
+    expect(await totals(readerFor('codex', name))).toEqual([{ ...ONE, fresh: 60, cached: 40 }]);
+  });
+
+  it('has no days while the record does not exist', async () => {
+    expect(await totals(readerFor('codex', main))).toEqual([]);
+  });
+});
+
+it.each([['claude', true], ['codex', true], ['gemini', false], ['zcode', false]])('%s records can be read: %s', (client, readable) => {
+  expect(UsageReader.for({ id: 's', client, path: '/none/s.jsonl' }, 0)?.id).toBe(readable ? 's' : undefined);
+});
