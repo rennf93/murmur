@@ -47,7 +47,7 @@
           </div>
           <div class="chips" id="chips"></div>
         </div>
-        <div class="list-body" id="threadlist-wrap"><div id="list-state"></div><div id="threadlist" role="listbox" aria-label="Threads" aria-multiselectable="true"></div><button class="row-act" id="row-act" type="button" hidden><span data-icon="check2" class="i-s"></span><span>Mark done</span></button><div id="list-more"></div></div>
+        <div class="list-body" id="threadlist-wrap" tabindex="-1"><div id="list-state"></div><div id="threadlist" role="listbox" aria-label="Threads" aria-multiselectable="true"></div><button class="row-act" id="row-act" type="button" hidden><span data-icon="check2" class="i-s"></span><span>Mark done</span></button><div id="list-more"></div></div>
         <div class="bulk" id="bulk" role="region" aria-label="Bulk actions" hidden></div>
       </section>
     </main>
@@ -125,12 +125,16 @@
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <div class="sr-only" id="live" aria-live="polite"></div>
 
-<div class="expired" id="expired" role="dialog" aria-modal="true" aria-labelledby="expired-title" hidden>
-  <div class="expired-card">
-    <span class="empty-ic" data-icon="alert"></span>
-    <h2 id="expired-title">This link expired</h2>
-    <p>Run <code>murmur dashboard</code> again to get a fresh one.</p>
-  </div>
-</div>
+<main class="signin" id="signin" aria-labelledby="signin-title" hidden>
+  <form id="signin-form">
+    <img class="mark" src="/logo.svg" alt="" width="36" height="36">
+    <h1 id="signin-title">Sign in to murmur</h1>
+    <p>On the computer that runs murmur, run <code>murmur dashboard --code</code>, or open Settings and choose Show a code. You do this once in this browser.</p>
+    <label class="sr-only" for="signin-code">Code</label>
+    <input id="signin-code" maxlength="9" placeholder="K7QX-M2PD" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" aria-describedby="signin-err">
+    <p class="err" id="signin-err" role="alert"></p>
+    <button class="btn btn-primary" type="submit">Sign in</button>
+  </form>
+</main>
 </body>
 </html>
