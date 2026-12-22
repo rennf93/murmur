@@ -596,12 +596,12 @@ describe('runMcpServer', () => {
   // Starts the server (it parks on the broker connection by design) and
   // returns once stdio is up; stop() fires the exit teardown, and stdin is
   // the stream the server watches for its client going away.
-  async function launch(stack: Stack): Promise<{ stop: () => Promise<void>; stdin: PassThrough; running: Promise<void> }> {
+  async function launch(stack: Stack, reconnectDelayMs?: number): Promise<{ stop: () => Promise<void>; stdin: PassThrough; running: Promise<void> }> {
     process.env.MURMUR_HOME = stack.home;
     const before = fakeStdio.started;
     let failure: unknown = null;
     const stdin = new PassThrough();
-    const running = runMcpServer(stdin).catch((err: unknown) => {
+    const running = runMcpServer(stdin, reconnectDelayMs).catch((err: unknown) => {
       failure = err;
     });
     await settle(() => fakeStdio.started === before + 1, 'stdio transport started');
@@ -802,6 +802,16 @@ describe('runMcpServer', () => {
     await counted(2022);
     await up.stop();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not wait for a reconnect attempt that hangs when told to stop', async () => {
+    const stack = await buildStack();
+    const up = await launch(stack, 0);
+    const connect = vi.spyOn(MurmurClient, 'connect').mockReturnValue(new Promise(() => {}));
+    await stack.broker.stop();
+    await settle(() => connect.mock.calls.length === 1, 'reconnect attempt');
+    process.emit('SIGINT', 'SIGINT');
+    await up.running;
   });
 
   it('ends within a second when the last report gets no answer', async () => {

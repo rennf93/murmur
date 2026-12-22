@@ -270,6 +270,19 @@ describe('UsageReporter', () => {
     expect(totals()).toEqual([[undefined, undefined], ['B', 1011]]);
   });
 
+  it.each(['a refused report', 'a record that fails to read'])('moves on to the next record after %s, in the same call', async (what) => {
+    const refused = what === 'a refused report';
+    mkdirSync(join(home, 'dir.jsonl'));
+    write('B.jsonl', [a1]);
+    const old = answer(refused ? 'A' : 'dir');
+    const refusal = new MurmurError('bad_request', 'report needs a session connection');
+    const reporter = reporterFor(old, ...(refused ? [old, refusal] : []), answer('B'), answer('B'));
+    await reporter.report();
+    sent = [];
+    await reporter.report();
+    expect(totals()).toEqual([...(refused ? [['A', 1011]] : []), [undefined, undefined], ['B', 1011]]);
+  });
+
   it('runs one report at a time', async () => {
     const answers: ((result: UsageResult) => void)[] = [];
     const reporter = new UsageReporter(() => new Promise((resolve) => answers.push(resolve)), 50);

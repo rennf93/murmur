@@ -502,7 +502,8 @@ export async function runMcpServer(stdin: Readable = process.stdin, reconnectDel
         client.onClosed = resolve;
       }),
     ]);
-    next = stopping ? null : await reconnect(paths, identity, target, () => stopping, reconnectDelayMs);
+    // Against ended too: a hung attempt must not hold the shutdown.
+    next = stopping ? null : await Promise.race([reconnect(paths, identity, target, () => stopping, reconnectDelayMs), ended.then(() => null)]);
   }
   clearInterval(reporting);
   let waiting: NodeJS.Timeout | undefined;

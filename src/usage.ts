@@ -207,8 +207,10 @@ export class UsageReporter {
   }
 
   private async send(): Promise<void> {
-    const report = await this.totals();
-    const { record } = await this.request({ type: 'usage', ...(report ? { report } : {}) });
+    // Totals that cannot be read or are refused must not stop the question, or the next record is never found.
+    const { record } = await this.totals()
+      .then((report) => this.request({ type: 'usage', ...(report ? { report } : {}) }))
+      .catch(() => this.request({ type: 'usage' }));
     if (record === null || record.id === this.reader?.id) return;
     this.reader = UsageReader.for(record, this.intro);
     const next = await this.totals();
