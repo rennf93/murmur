@@ -1,0 +1,767 @@
+/* The demo in the docs: the real dashboard files, answered here from invented data.
+   It replaces fetch, EventSource and the browser's storage, so nothing leaves the page and nothing is kept.
+   Every name, path and message is made up. A reload starts over. */
+(() => {
+'use strict';
+
+const MIN = 60000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const start = Date.now();
+const ago = (minutes) => start - minutes * MIN;
+const VERSION = '0.6.0';
+const OWNER = 'sam';
+
+/* ---------- people and groups ---------- */
+
+// handle, client, presence, minutes in it, folder, machine, role
+const PEOPLE = [
+  ['api-lead', 'claude', 'busy', 2, 'api', 'studio', 'Plans the API work'],
+  ['api-builder', 'codex', 'busy', 14, 'api', 'tower', null],
+  ['docs-writer', 'claude', 'busy', 1, 'site', 'studio', 'Writes the guides'],
+  ['reviewer', 'hummin', 'idle', 6, 'api', 'tower', 'Reviews before a merge'],
+  ['schema-check', 'claude', 'idle', 22, 'schemas', 'studio', null],
+  ['web-builder', 'claude', 'idle', 9, 'web', 'studio', null],
+  ['test-runner', 'codex', 'busy', 4, 'api', 'tower', null],
+  ['release-bot', 'gemini', 'idle', 40, 'release', 'studio', null],
+  ['data-lead', 'claude', 'idle', 55, 'warehouse', 'tower', null],
+  ['query-tuner', 'zcode', 'online', 3, 'warehouse', 'tower', null],
+  ['load-tester', 'codex', 'offline', 190, 'bench', 'tower', null],
+  ['mobile-shell', 'opencode', 'offline', 1500, 'mobile', 'studio', null],
+  ['old-importer', 'claude', 'offline', 13000, 'import', 'studio', null, true],
+  ['spike-cache', 'opencode', 'offline', 17000, 'cache-spike', 'studio', null, true],
+];
+
+const owner = { handle: OWNER, display: 'Sam', role: 'Product owner', isOwner: true, presence: 'online', since: 1, archived: false };
+let peers = [owner, ...PEOPLE.map(([handle, client, presence, since, folder, machine, role, archived]) =>
+  ({ handle, client, presence, since, folder, machine, role, display: null, isOwner: false, archived: !!archived }))];
+const peer = (handle) => peers.find((p) => p.handle === handle);
+const isLive = (p) => p.presence !== 'offline';
+
+let groups = [
+  { name: 'team-api', members: ['api-lead', 'api-builder', 'reviewer', 'schema-check', 'test-runner', 'load-tester'], createdAt: ago(30 * 1440), threadId: null },
+  { name: 'team-docs', members: ['docs-writer', 'reviewer', 'web-builder'], createdAt: ago(21 * 1440), threadId: null },
+  { name: 'release', members: ['release-bot', 'api-builder', 'reviewer', 'mobile-shell', OWNER], createdAt: ago(9 * 1440), threadId: null },
+  { name: 'team-data', members: ['data-lead', 'query-tuner', 'schema-check'], createdAt: ago(16 * 1440), threadId: null },
+];
+
+/* ---------- messages ---------- */
+
+const messages = [];
+const threads = new Map();
+let nextMessage = 6100;
+let nextThread = 180;
+const streams = new Set();
+
+const firstLine = (body) => body.split('\n')[0].trim().slice(0, 120);
+const byId = (id) => messages.find((m) => m.id === id);
+const inThread = (id) => messages.filter((m) => m.threadId === id);
+
+function newThread() {
+  const id = nextThread++;
+  threads.set(id, { name: null, state: 'open', stateAt: null, stateBy: null, archived: false });
+  return id;
+}
+
+/* to: handle to delivery state. */
+function post(threadId, sender, body, to, o = {}) {
+  const m = {
+    id: nextMessage++, threadId, seq: inThread(threadId).length, sender, body,
+    references: o.references || [], inReplyTo: o.inReplyTo || null, verdict: o.verdict || null,
+    kind: o.kind || null, supersedes: o.supersedes || null, groups: o.groups || [],
+    mode: o.mode || (o.kind === 'fyi' || o.kind === 'status' ? 'notify' : 'push'),
+    createdAt: o.at || Date.now(),
+    deliveries: Object.entries(to).map(([recipient, state]) => ({ recipient, state })),
+  };
+  messages.push(m);
+  const meta = threads.get(threadId);
+  meta.archived = false;
+  if (!o.quiet) meta.state = 'open';
+  if (!o.at) stream(m);
+  return m;
+}
+
+function stream(m) {
+  const data = JSON.stringify({ ...full(m), recipients: m.deliveries.map((d) => d.recipient) });
+  for (const s of streams) s.emit(data);
+}
+
+/* One invented thread: [sender, addressee, minutes ago, kind, body, replies, extras].
+   addressee: a handle, several, or @group. A reply is [sender, body, verdict]. */
+function seed([sender, to, at, kind, body, replies = [], o = {}]) {
+  const group = typeof to === 'string' && to[0] === '@' ? groups.find((g) => g.name === to.slice(1)) : null;
+  const handles = (group ? group.members : [].concat(to)).filter((h) => h !== sender);
+  const threadId = group && o.conversation ? (group.threadId ??= newThread()) : newThread();
+  const state = (recipient) => {
+    if (!isLive(peer(recipient)) && at < peer(recipient).since) return 'queued';
+    if (replies.some((r) => r[0] === recipient)) return 'replied';
+    return at < 300 ? 'delivered' : 'acknowledged';
+  };
+  const first = post(threadId, sender, body, Object.fromEntries(handles.map((h) => [h, state(h)])),
+    { ...o, kind, groups: group ? [group.name] : [], at: ago(at) });
+  replies.forEach(([from, text, verdict], i) => {
+    const when = Math.max(at - 3 * (i + 1), 1);
+    post(threadId, from, text, { [sender]: when < 300 && sender === OWNER ? 'delivered' : 'acknowledged' },
+      { inReplyTo: first.id, verdict, kind: 'answer', at: ago(when) });
+  });
+  if (o.name) threads.get(threadId).name = o.name;
+  if (o.resolved) Object.assign(threads.get(threadId), { state: 'resolved', stateAt: ago(Math.max(at - 30, 1)), stateBy: sender });
+  if (o.archive) threads.get(threadId).archived = true;
+  return first;
+}
+
+const HISTORY = [
+  ['api-lead', '@team-api', 8600, 'decision', 'Errors are problem+json from now on\n\nEvery error body carries `type`, `title` and `status`.', [['reviewer', 'Agree. I will reject anything else in review.', 'agree']], { conversation: true }],
+  ['schema-check', 'data-lead', 8100, 'question', 'Is the orders table still the source of truth for totals?', [['data-lead', 'Yes. The warehouse copies it every hour.']]],
+  ['docs-writer', '@team-docs', 7300, 'status', 'The guide builds again after the theme update', [], { conversation: true }],
+  ['data-lead', 'query-tuner', 6900, 'action', 'Find why the daily report takes 40 seconds', [['query-tuner', 'Found it: the join on `customer_id` has no index.'], ['query-tuner', 'With the index it takes 900 ms.']], { resolved: true }],
+  [OWNER, 'release-bot', 6200, 'question', 'What is left before 2.4 can go out?', [['release-bot', 'Three items: the changelog, the migration note and one flaky test.']], { resolved: true }],
+  ['api-builder', 'reviewer', 5800, 'question', 'Can I drop the old `/v1/export` route in this release?', [['reviewer', 'DISAGREE, two clients still call it. Deprecate now, remove in 2.5.', 'disagree']]],
+  ['web-builder', 'docs-writer', 5500, 'fyi', 'The settings screen changed, its picture in the guide is old now'],
+  ['schema-check', '@team-data', 5100, 'decision', 'Orders schema moves to version 4', [], { conversation: true }],
+  ['test-runner', 'api-builder', 4700, 'blocker', 'The export test fails on a clean database\n\nIt expects a seeded region. ```\nexpected 3 rows, got 0\n```', [['api-builder', 'Fixed: the test seeds its own region now.']], { resolved: true }],
+  ['release-bot', '@release', 4400, 'status', 'Release branch cut for 2.4', [], { conversation: true }],
+  ['api-lead', 'schema-check', 4000, 'question', 'Does the new limit table need a migration?', [['schema-check', 'Yes, one additive migration. No downtime.']]],
+  ['mobile-shell', 'api-lead', 3600, 'question', 'Which time format does the feed use?', [['api-lead', 'RFC 3339 with the offset, everywhere.']], { resolved: true }],
+  ['old-importer', 'data-lead', 14000, 'status', 'Import of the old catalogue is done', [], { archive: true }],
+  ['spike-cache', 'api-lead', 17500, 'answer', 'The cache spike saved 8 ms per request. Not worth the moving parts.', [], { archive: true }],
+  ['docs-writer', 'reviewer', 3100, 'pivot', 'Quick start moves before the reference', [['reviewer', 'Good. New users never found it.', 'agree']]],
+  [OWNER, '@team-api', 2900, 'question', 'Is pagination done for every list?', [['api-builder', 'Orders and customers yes, exports by tonight.'], ['test-runner', 'Tests cover all three.']]],
+  ['query-tuner', 'data-lead', 2600, 'answer', 'The nightly job now finishes in 4 minutes, down from 19'],
+  ['web-builder', 'api-lead', 2300, 'question', 'Can the list endpoint return the total count?', [['api-lead', 'Not by default, it is slow on large tables. Ask with `?count=1`.']]],
+  ['reviewer', 'web-builder', 2000, 'action', 'Two buttons on the billing screen have no label for screen readers', [['web-builder', 'Fixed and checked with the keyboard.']], { resolved: true }],
+  ['api-lead', '@team-api', 1900, 'decision', 'Rate limit is 60 requests a minute per key', [['api-builder', 'Agree.', 'agree'], ['reviewer', 'Agree, and say so in the headers.', 'agree']], { conversation: true }],
+  ['release-bot', 'api-builder', 1700, 'question', 'Which commit should the 2.4 tag point at?', [['api-builder', 'The merge of the pagination work, after the suite is green.']]],
+  ['data-lead', '@team-data', 1500, 'status', 'Warehouse copy is one hour behind, catching up', [], { conversation: true }],
+  ['schema-check', 'api-builder', 1300, 'blocker', 'Schema drift in the orders table\n\nTwo columns differ between the migration and the model:\n\n- `total_cents` is an integer in one, a decimal in the other\n- `region` is missing from the model', [['api-builder', 'Both fixed in `models/order.py`.']]],
+  ['docs-writer', OWNER, 1100, 'question', 'Should the guide name the old export route at all?', [], {}],
+  ['web-builder', '@team-docs', 900, 'status', 'New screenshots are in `docs/images/`', [], { conversation: true }],
+  ['test-runner', 'reviewer', 760, 'status', 'Suite is green: 412 tests in 38 seconds'],
+  ['api-builder', 'api-lead', 640, 'question', 'Do we return 404 or 410 for a deleted export?', [['api-lead', '410. The client can stop asking.']]],
+  ['release-bot', OWNER, 520, 'fyi', 'Release notes draft is in `CHANGELOG.md`'],
+  ['query-tuner', 'schema-check', 430, 'question', 'May I add an index on `orders.region`?', [['schema-check', 'Yes, build it concurrently.']]],
+  ['mobile-shell', '@release', 1600, 'blocker', 'The mobile build needs the new token header', [['api-builder', 'Sent you the header name and a sample request.']]],
+  ['docs-writer', '@team-docs', 210, 'status', 'Quick start is ready to read', [], { conversation: true, references: ['docs/quick-start.md'] }],
+  ['data-lead', 'schema-check', 1250, 'question', 'Can the warehouse drop its copy of the old `region` table?', [['schema-check', 'Yes, nothing reads it since Monday.']]],
+  ['test-runner', 'web-builder', 1000, 'answer', 'The flaky login test was a clock problem, fixed with a fake clock'],
+  [OWNER, 'docs-writer', 700, 'action', 'Add one paragraph about backups to the guide', [['docs-writer', 'Added, under troubleshooting.']]],
+  ['web-builder', 'api-builder', 310, 'question', 'Is the export endpoint safe to call twice?', [['api-builder', 'Yes, it takes an idempotency key.']]],
+  ['api-lead', 'reviewer', 130, 'action', 'Please review the limit middleware before lunch', [['reviewer', 'Reading it now.']], { references: ['src/middleware/limits.ts', 'test/limits.test.ts'] }],
+  ['release-bot', '@release', 55, 'action', 'Go or no-go for 2.4 this afternoon?', [], { conversation: true }],
+  ['api-lead', 'api-builder', 64, 'question', 'Can the migration and the deploy go out separately?', [], {}],
+  ['reviewer', '@team-api', 48, 'question', 'Which rate limit headers do we send?\n\nShould clients see the remaining quota on every response, or only when they are close to the limit?', [['api-lead', 'AGREE every response. It costs three headers and saves clients from guessing.', 'agree']], { references: ['src/middleware/limits.ts'] }],
+  ['reviewer', OWNER, 34, 'question', 'Which retry limit should we ship?\n\nThree retries keep the queue short. Five survive a slow restart of the database. Tests pass with both. CHOICE <3|5>'],
+  ['api-builder', OWNER, 41, 'action', 'Approve the 2.4 changelog\n\nEleven entries, one breaking change: the old token header is gone.', [], { references: ['CHANGELOG.md'] }],
+  ['data-lead', OWNER, 25, 'question', 'May the nightly job run at 02:00 instead of 04:00?'],
+  ['schema-check', OWNER, 12, 'blocker', 'I need a decision: keep the `region` column or drop it?'],
+  ['web-builder', 'reviewer', 8, 'question', 'Is a toast enough for a failed save, or do you want a banner?'],
+];
+HISTORY.forEach(seed);
+
+// A replaced decision, in the team's own conversation.
+const quota = seed(['api-lead', '@team-api', 30, 'decision', 'Quota headers only near the limit', [], { conversation: true, references: ['docs/limits.md'] }]);
+post(quota.threadId, 'api-lead', 'Quota headers on every response\n\n- `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`\n- A 429 also carries `Retry-After`\n\nThis replaces the limit decision above.',
+  Object.fromEntries(['api-builder', 'reviewer', 'schema-check', 'test-runner'].map((h) => [h, 'delivered']).concat([['load-tester', 'queued']])),
+  { kind: 'decision', supersedes: quota.id, groups: ['team-api'], references: ['m' + quota.id, 'docs/limits.md', 'openapi.yaml'], at: ago(4) });
+
+// One long thread, close to the limit of 500, and one inbox close to the limit of 200.
+const load = seed(['test-runner', 'api-builder', 700, 'status', 'Nightly load run']);
+for (let i = 1; i <= 411; i += 1) {
+  const at = 690 - i * 1.65;
+  const to = { 'api-builder': 'acknowledged' };
+  if (at < 290) to['load-tester'] = 'queued';
+  post(load.threadId, i % 2 ? 'test-runner' : 'api-builder', 'Batch ' + String(i) + ' of 411: ' + String(200 + (i * 37) % 90) + ' requests, ' + String(i % 29 ? 0 : 1) + ' failed', to,
+    { kind: i % 2 ? 'status' : null, mode: 'push', at: ago(at) });
+}
+
+/* ---------- what one message or thread looks like ---------- */
+
+const summary = (m) => ({
+  id: m.id, threadId: m.threadId, seq: m.seq, sender: m.sender, firstLine: firstLine(m.body), truncated: false,
+  references: m.references, isReply: m.inReplyTo !== null, inReplyTo: m.inReplyTo, verdict: m.verdict, via: null,
+  kind: m.kind, supersedes: m.supersedes, groups: m.groups, createdAt: m.createdAt,
+});
+const full = (m) => ({ ...summary(m), body: m.body });
+const info = (threadId) => ({ threadId, ...threads.get(threadId) });
+const UNREAD = ['queued', 'sent', 'delivered'];
+const asks = (m) => m.kind !== 'fyi' && m.kind !== 'status';
+const waitsFor = (handle) => messages.filter((m) => m.deliveries.some((d) => d.recipient === handle && UNREAD.includes(d.state)));
+const subject = (threadId) => threads.get(threadId).name || firstLine(inThread(threadId)[0].body).slice(0, 100);
+const participants = (list) => [...new Set(list.flatMap((m) => [m.sender, ...m.deliveries.map((d) => d.recipient)]))].sort();
+const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
+
+function threadEntry(threadId) {
+  const list = inThread(threadId);
+  const last = list[list.length - 1];
+  const meta = threads.get(threadId);
+  return {
+    threadId, latestSeq: last.seq, lastAt: last.createdAt, participants: participants(list), messages: list.length,
+    first: firstLine(list[0].body).slice(0, 100), latest: { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) },
+    groups: list[0].groups, name: meta.name, state: meta.state, archived: meta.archived,
+    pending: list.filter((m) => m.deliveries.some((d) => d.recipient === OWNER && UNREAD.includes(d.state))).length,
+    kinds: KINDS.filter((k) => list.some((m) => m.kind === k)),
+  };
+}
+
+const FILTERS = {
+  unarchived: (t) => !t.archived,
+  open: (t) => !t.archived && t.state === 'open',
+  resolved: (t) => !t.archived && t.state === 'resolved',
+  archived: (t) => t.archived,
+};
+
+function threadList(q) {
+  const group = q.get('group');
+  const person = q.get('participant');
+  const kinds = (q.get('kinds') || '').split(',').filter(Boolean);
+  const text = (q.get('text') || '').toLowerCase();
+  const beforeAt = Number(q.get('beforeAt') || Infinity);
+  const beforeId = Number(q.get('beforeId') || Infinity);
+  return [...threads.keys()].map(threadEntry)
+    .filter((t) => (FILTERS[q.get('filter')] || (() => true))(t))
+    .filter((t) => !group || inThread(t.threadId).some((m) => m.groups.includes(group)))
+    .filter((t) => !person || t.participants.includes(person))
+    .filter((t) => !kinds.length || t.kinds.some((k) => kinds.includes(k)))
+    .filter((t) => !text || subject(t.threadId).toLowerCase().includes(text) || text.replace(/^t/, '') === String(t.threadId))
+    .filter((t) => t.lastAt < beforeAt || (t.lastAt === beforeAt && t.threadId < beforeId))
+    .sort((a, b) => b.lastAt - a.lastAt || b.threadId - a.threadId)
+    .slice(0, Number(q.get('limit') || 30));
+}
+
+function threadView(q) {
+  const messageId = q.get('messageId') ? Number(q.get('messageId')) : null;
+  const threadId = q.get('threadId') ? Number(q.get('threadId')) : byId(messageId)?.threadId;
+  if (messageId !== null && !byId(messageId)) throw refuse('unknown_message', 'unknown message: ' + messageId);
+  if (!threads.has(threadId)) throw refuse('unknown_thread', 'unknown thread: ' + threadId);
+  const list = inThread(threadId);
+  const body = messageId !== null || q.get('full') === '1';
+  const view = (m) => ({ ...(body ? full(m) : summary(m)), deliveries: m.deliveries.map((d) => ({ ...d })) });
+  const out = { ...info(threadId), latestSeq: list.length - 1 };
+  if (messageId !== null) {
+    const asked = byId(messageId);
+    const waiting = asked.deliveries.filter((d) => d.state !== 'replied' && d.recipient !== OWNER).map((d) => d.recipient);
+    out.messages = list.filter((m) => m.id === messageId || m.inReplyTo === messageId).map(view);
+    out.replyTo = [...new Set([asked.sender, ...waiting])].filter((h) => h !== OWNER);
+  } else if (q.get('around')) {
+    const around = Number(q.get('around'));
+    const radius = Math.min(Number(q.get('radius') || 10), 50);
+    out.messages = list.filter((m) => Math.abs(m.seq - around) <= radius).map(view);
+  } else {
+    out.messages = list.slice(-50).map(view);
+    if (list.length > 50) out.omitted = list.length - 50;
+  }
+  if (q.get('mentions') === '1') out.mentions = [...new Set(list.slice().reverse().flatMap((m) => m.references))].slice(0, 50);
+  return out;
+}
+
+function search(q) {
+  const words = (q.get('q') || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const kinds = (q.get('kinds') || '').split(',').filter(Boolean);
+  if (!words.length && !kinds.length) return { hits: [] };
+  const group = q.get('group');
+  const inGroup = (m) => inThread(m.threadId).some((x) => x.groups.includes(group));
+  const hits = messages
+    .filter((m) => words.every((w) => m.body.toLowerCase().includes(w)))
+    .filter((m) => !kinds.length || kinds.includes(m.kind))
+    .filter((m) => !q.get('sender') || m.sender === q.get('sender'))
+    .filter((m) => !q.get('threadId') || m.threadId === Number(q.get('threadId')))
+    .filter((m) => !group || inGroup(m))
+    .filter((m) => m.createdAt >= Number(q.get('since') || 0))
+    .filter((m) => q.get('current') !== '1' || !messages.some((x) => x.supersedes === m.id))
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, Math.min(Number(q.get('limit') || 10), 50));
+  return {
+    hits: hits.map((m) => {
+      const word = words[0];
+      const at = word ? m.body.toLowerCase().indexOf(word) : -1;
+      const snippet = at < 0 ? firstLine(m.body)
+        : m.body.slice(Math.max(0, at - 40), at) + '[' + m.body.slice(at, at + word.length) + ']' + m.body.slice(at + word.length, at + 80);
+      const by = group ? messages.filter((x) => x.supersedes === m.id).pop() : null;
+      return { ...summary(m), snippet, ...(by ? { supersededBy: by.id } : {}) };
+    }),
+  };
+}
+
+function inbox(q) {
+  const handle = q.get('handle') || OWNER;
+  const mine = waitsFor(handle).filter((m) => handle === OWNER || asks(m));
+  const ids = [...new Set(mine.map((m) => m.threadId))];
+  return {
+    handle,
+    unreadTotal: mine.length,
+    threads: ids.map((threadId) => {
+      const list = mine.filter((m) => m.threadId === threadId);
+      return { threadId, latestSeq: list[list.length - 1].seq, unread: list.length, messages: list.map(summary) };
+    }).sort((a, b) => b.latestSeq - a.latestSeq),
+  };
+}
+
+/* ---------- status, groups, health, usage ---------- */
+
+function statusOf(p) {
+  const at = Date.now();
+  const waiting = waitsFor(p.handle);
+  const since = start - p.since * MIN;
+  return {
+    handle: p.handle, display: p.display, role: p.role, isOwner: p.isOwner, presence: p.presence,
+    client: p.client || null,
+    busySince: p.presence === 'busy' ? since : null,
+    idleSince: p.presence === 'idle' ? since : null,
+    lastActivityAgeMs: p.presence === 'offline' ? at - since : 5000,
+    unread: waiting.length,
+    unanswered: waiting.filter(asks).length,
+    backlog: waiting.filter((m) => m.deliveries.some((d) => d.recipient === p.handle && d.state !== 'delivered')).length,
+    archived: p.archived,
+    createdAt: ago(30 * 1440),
+    runs: p.isOwner ? 0 : 1,
+    cwd: p.folder ? '/work/' + p.folder : null,
+    machine: p.machine || null,
+  };
+}
+const status = () => ({ now: Date.now(), peers: peers.map(statusOf) });
+
+function groupList(detail) {
+  return groups.map((g) => {
+    const out = { name: g.name, members: [...g.members].sort(), createdAt: g.createdAt, threadId: g.threadId };
+    if (!detail) return out;
+    const ids = new Set(messages.filter((m) => m.groups.includes(g.name)).map((m) => m.threadId));
+    const theirs = messages.filter((m) => ids.has(m.threadId)).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+    const last = theirs[theirs.length - 1];
+    return {
+      ...out,
+      lastAt: last ? last.createdAt : null,
+      last: last ? { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) } : null,
+      week: theirs.filter((m) => m.createdAt >= Date.now() - 7 * DAY).length,
+      unanswered: theirs.filter(asks).flatMap((m) => m.deliveries).filter((d) => g.members.includes(d.recipient) && UNREAD.includes(d.state)).length,
+      archived: g.members.filter((h) => peer(h).archived).sort(),
+    };
+  });
+}
+
+// The one wait that is open: api-lead stopped until api-builder answers.
+const paused = [['api-lead', 'api-builder']];
+const refused = [
+  { at: ago(17), from: 'api-builder', to: ['reviewer'], code: 'duplicate' },
+  { at: ago(95), from: 'test-runner', to: ['load-tester'], code: 'cap_inbox' },
+  { at: ago(230), from: 'docs-writer', to: ['reviewer'], code: 'rate_limited' },
+];
+
+function health() {
+  const at = Date.now();
+  const kept = status().peers.filter((p) => !p.archived);
+  const here = new Set(kept.map((p) => p.handle));
+  const sessions = kept.filter((p) => !p.isOwner);
+  const undelivered = sessions.map((p) => messages.filter((m) => m.mode === 'push' && m.deliveries.some((d) => d.recipient === p.handle && (d.state === 'queued' || d.state === 'sent'))).length).filter(Boolean);
+  const waiting = [];
+  for (const m of messages) {
+    if (m.kind !== 'question' || m.inReplyTo !== null || at - m.createdAt < 5 * MIN || at - m.createdAt > DAY) continue;
+    const on = m.deliveries.filter((d) => UNREAD.includes(d.state) && here.has(d.recipient)).map((d) => d.recipient);
+    if (!on.length || !here.has(m.sender)) continue;
+    waiting.push({ from: m.sender, on, messageId: m.id, threadId: m.threadId, subject: subject(m.threadId), since: m.createdAt, paused: paused.some(([a, b]) => a === m.sender && on.includes(b)) });
+  }
+  waiting.sort((a, b) => Number(b.paused) - Number(a.paused) || a.since - b.since);
+  const pairs = new Map();
+  for (const m of messages.filter((x) => x.createdAt >= at - HOUR)) {
+    for (const d of m.deliveries) {
+      if (!here.has(m.sender) || !here.has(d.recipient) || d.recipient === m.sender) continue;
+      const [a, b] = [m.sender, d.recipient].sort();
+      const pair = pairs.get(a + ' ' + b) || { a, b, count: 0 };
+      pair.count += 1;
+      pairs.set(a + ' ' + b, pair);
+    }
+  }
+  const machines = ['studio', 'tower'].map((name) => ({ name, live: sessions.filter((p) => p.machine === name && p.presence !== 'offline').length, heardAt: at - (name === 'studio' ? 1000 : 6000), bus: name === 'studio' }));
+  return {
+    now: at, version: VERSION, dashboard: VERSION, startedAt: ago(3 * 1440 + 130), machine: 'studio', machines,
+    undelivered: { messages: undelivered.reduce((a, b) => a + b, 0), sessions: undelivered.length },
+    waiting: waiting.slice(0, 100),
+    waitingTotal: waiting.length,
+    near: {
+      sessions: sessions.filter((p) => p.backlog >= 150).map((p) => ({ handle: p.handle, backlog: p.backlog, limit: 200, groups: groups.filter((g) => g.members.includes(p.handle)).map((g) => g.name) })),
+      threads: [...threads.keys()].filter((id) => !threads.get(id).archived && inThread(id).length >= 400).map((threadId) => ({ threadId, subject: subject(threadId), messages: inThread(threadId).length, limit: 500 })),
+    },
+    refused: { total: refused.length, last: refused.filter((r) => here.has(r.from)) },
+    pairs: [...pairs.values()].sort((x, y) => y.count - x.count),
+  };
+}
+
+// The invented counts: 14 days, today last. Characters except fresh and cached, which are tokens.
+const MODELS = { claude: 'claude-sonnet', codex: 'gpt-codex', hummin: 'glm', gemini: 'gemini-pro', zcode: 'glm' };
+const NO_REPORT_DAY = 7;
+const spent = [];
+const dayOf = (ms) => new Intl.DateTimeFormat('sv-SE').format(ms);
+PEOPLE.filter((p) => !p[7]).forEach(([handle, client], j) => {
+  for (let i = 0; i < 14; i += 1) {
+    const size = 3 + ((i * 7 + j * 5) % 11);
+    // opencode here reports nothing: it is listed with what murmur served it, and no tokens.
+    const reports = client !== 'opencode' && i !== NO_REPORT_DAY;
+    spent.push({
+      day: i, handle,
+      fresh: reports ? size * 2100 + j * 130 : null,
+      cached: reports ? size * 17500 + i * 900 : null,
+      chars: size * 640,
+      lookup: size * 1500, card: size * 130, shortened: size * 210,
+      // One session is mostly told things: murmur adds more than it leaves out.
+      own: client === 'gemini' ? size * 2600 : size * 90,
+    });
+  }
+});
+
+function usage(q) {
+  const days = Number(q.get('days') ?? 7);
+  const group = q.get('group');
+  const members = group ? (groups.find((g) => g.name === group.replace(/^@/, '')) || { members: [] }).members : null;
+  const first = days === 0 ? 0 : 14 - days;
+  const rows = spent.filter((r) => r.day >= first && (!members || members.includes(r.handle)));
+  const date = (i) => dayOf(Date.now() - (13 - i) * DAY);
+  const sum = (list, field) => list.reduce((n, r) => (r[field] === null ? n : (n || 0) + r[field]), null);
+  const total = (field) => sum(rows, field) || 0;
+  const left = { lookup: total('lookup'), card: total('card'), shortened: total('shortened'), own: total('own') };
+  const chars = total('chars');
+  const served = rows.filter((r) => r.day > 0).reduce((n, r) => n + r.chars, 0);
+  return {
+    since: date(0),
+    days: Array.from({ length: 14 - first }, (_, k) => {
+      const of = rows.filter((r) => r.day === first + k);
+      return { day: date(first + k), fresh: sum(of, 'fresh'), cached: sum(of, 'cached') };
+    }),
+    served: { chars },
+    left,
+    other: { since: date(Math.max(first, 1)), murmur: served, once: Math.round(served * 1.4), last50: served * 6, whole: served * 11 },
+    sessions: [...new Set(rows.map((r) => r.handle))].sort().map((handle) => {
+      const mine = rows.filter((r) => r.handle === handle);
+      const fresh = sum(mine, 'fresh');
+      const client = peer(handle).client;
+      return {
+        handle, client, model: fresh === null ? null : MODELS[client], fresh, cached: sum(mine, 'cached'),
+        chars: sum(mine, 'chars'), left: sum(mine, 'lookup') + sum(mine, 'card') + sum(mine, 'shortened') - sum(mine, 'own'),
+      };
+    }),
+  };
+}
+
+/* ---------- what the visitor does ---------- */
+
+const refuse = (code, message) => Object.assign(new Error(message), { code, status: 400 });
+const need = (ok, message, code = 'bad_request') => {
+  if (!ok) throw refuse(code, message);
+};
+
+function resolve(to) {
+  const handles = [];
+  const named = [];
+  for (const entry of to) {
+    const name = entry.replace(/^@/, '');
+    const group = groups.find((g) => g.name === name);
+    if (group && (entry[0] === '@' || !peer(entry))) {
+      named.push(name);
+      handles.push(...group.members.filter((h) => !peer(h).archived));
+    } else {
+      need(peer(entry), 'unknown handle: ' + entry, 'unknown_handle');
+      handles.push(entry);
+    }
+  }
+  const out = [...new Set(handles)].filter((h) => h !== OWNER);
+  need(out.length, 'no recipients resolved');
+  return { handles: out, named };
+}
+
+const states = (handles) => Object.fromEntries(handles.map((h) => {
+  peer(h).archived = false;
+  return [h, isLive(peer(h)) ? 'delivered' : 'queued'];
+}));
+
+const ANSWERS = [
+  'Done. It is in the branch, and the tests pass.',
+  'Good question. I checked: yes, with one exception that I wrote down in `docs/notes.md`.',
+  'I would keep it as it is for this release and change it in the next one.',
+  'On it. You will hear from me when the suite is green.',
+  'Read it. Nothing from my side speaks against it.',
+];
+let answered = 0;
+
+// The first live session addressed answers after a moment. forMe: what the answer to the owner starts as.
+function answerSoon(m, forMe) {
+  const from = m.deliveries.map((d) => d.recipient).find((h) => isLive(peer(h)));
+  if (!from) return;
+  setTimeout(() => {
+    const d = m.deliveries.find((x) => x.recipient === from);
+    if (!d || !threads.has(m.threadId)) return;
+    d.state = 'replied';
+    post(m.threadId, from, ANSWERS[answered++ % ANSWERS.length], { [OWNER]: forMe }, { inReplyTo: m.id, kind: 'answer' });
+  }, 2500);
+}
+
+function send(b) {
+  need(Array.isArray(b.to) && b.to.length, 'to must be a non-empty array of strings');
+  need(typeof b.body === 'string' && b.body.trim(), 'body must be a non-empty string');
+  const { handles, named } = resolve(b.to);
+  const group = b.to.length === 1 && named.length === 1 ? groups.find((g) => g.name === named[0]) : null;
+  let threadId = b.threadId;
+  if (typeof threadId !== 'number') {
+    threadId = group && !b.newThread && group.threadId !== null ? group.threadId : newThread();
+    if (group && !b.newThread) group.threadId = threadId;
+  }
+  const m = post(threadId, OWNER, b.body, states(handles), { ...b, groups: named });
+  answerSoon(m, 'delivered');
+  return {
+    messageId: m.id, threadId, seq: m.seq, via: null,
+    deliveries: m.deliveries.map((d) => ({ recipient: d.recipient, state: d.state, sentAt: m.createdAt, deliveredAt: null, ackedAt: null, repliedAt: null, latencyMs: null })),
+  };
+}
+
+function reply(b) {
+  const parent = byId(b.messageId);
+  need(parent, 'unknown message: ' + b.messageId, 'unknown_message');
+  need(typeof b.body === 'string' && b.body.trim(), 'body must be a non-empty string');
+  const mine = parent.deliveries.find((d) => d.recipient === OWNER);
+  if (mine) mine.state = 'replied';
+  const to = parent.sender === OWNER ? parent.deliveries.map((d) => d.recipient) : [parent.sender];
+  const m = post(parent.threadId, OWNER, b.body, states(to), { inReplyTo: parent.id, verdict: b.verdict, kind: b.kind, references: b.references });
+  // Read already, so the thread the owner just dealt with does not wait on them again.
+  answerSoon(m, 'acknowledged');
+  return { messageId: m.id, threadId: m.threadId, seq: m.seq, recipients: to };
+}
+
+function mark(ids, handle) {
+  return ids.filter((id) => {
+    const d = byId(id)?.deliveries.find((x) => x.recipient === handle);
+    if (!d || !UNREAD.includes(d.state)) return false;
+    d.state = 'acknowledged';
+    return true;
+  });
+}
+
+function threadUpdate(b) {
+  const meta = threads.get(b.threadId);
+  need(meta, 'unknown thread: ' + b.threadId, 'unknown_thread');
+  if (b.name !== undefined) meta.name = (b.name || '').trim() || null;
+  if (b.state === 'resolved' && meta.state !== 'resolved') {
+    const list = inThread(b.threadId);
+    const others = participants(list).filter((h) => h !== OWNER && !peer(h).archived);
+    post(b.threadId, OWNER, 'Resolved this thread.', states(others), { kind: 'status', quiet: true });
+    mark(list.map((m) => m.id), OWNER);
+  }
+  if (b.state !== undefined) Object.assign(meta, { state: b.state, stateAt: Date.now(), stateBy: OWNER });
+  if (b.archived !== undefined) meta.archived = b.archived;
+  return info(b.threadId);
+}
+
+const groupName = (name) => {
+  need(/^@?[a-z0-9][a-z0-9-]{1,31}$/.test(name || ''), 'invalid group name: ' + name);
+  const out = name.replace(/^@/, '');
+  need(!groups.some((g) => g.name === out), 'group already exists: ' + out);
+  return out;
+};
+
+function groupWrite(b) {
+  const members = b.members || [];
+  members.forEach((h) => need(peer(h), 'unknown handle: ' + h, 'unknown_handle'));
+  if (b.action === 'create') {
+    groups.push({ name: groupName(b.name), members: [...new Set(members)], createdAt: Date.now(), threadId: null });
+    return groupList(false);
+  }
+  const group = groups.find((g) => g.name === String(b.name).replace(/^@/, ''));
+  need(group, 'unknown group: ' + b.name, 'unknown_group');
+  if (b.action === 'delete') groups = groups.filter((g) => g !== group);
+  else if (b.action === 'add') group.members = [...new Set([...group.members, ...members])];
+  else if (b.action === 'remove') group.members = group.members.filter((h) => !members.includes(h));
+  else if (b.action === 'conversation') group.threadId = b.threadId;
+  else if (b.action === 'rename') {
+    const to = groupName(b.to);
+    for (const m of messages) m.groups = m.groups.map((g) => (g === group.name ? to : g));
+    group.name = to;
+  } else need(false, 'unknown action: ' + b.action);
+  return groupList(false);
+}
+
+// A new name shows everywhere the old one did.
+function rename(from, to) {
+  const swap = (h) => (h === from ? to : h);
+  for (const m of messages) {
+    m.sender = swap(m.sender);
+    for (const d of m.deliveries) d.recipient = swap(d.recipient);
+  }
+  for (const g of groups) g.members = [...new Set(g.members.map(swap))];
+  for (const list of [spent, refused]) {
+    for (const r of list) {
+      if (r.handle) r.handle = swap(r.handle);
+      if (r.from) Object.assign(r, { from: swap(r.from), to: r.to.map(swap) });
+    }
+  }
+  for (const t of threads.values()) t.stateBy = swap(t.stateBy);
+  for (const pair of paused) pair.splice(0, 2, ...pair.map(swap));
+}
+
+const session = (handle) => {
+  const p = peer(handle);
+  need(p, 'unknown handle: ' + handle, 'unknown_handle');
+  need(!p.isOwner, 'the owner is not a session');
+  return p;
+};
+
+function peerWrite(b) {
+  if (b.action === 'rename' || b.action === 'merge') {
+    const p = session(b.handle);
+    const to = b.action === 'rename' ? b.to : b.into;
+    if (b.action === 'rename') {
+      need(/^[a-z0-9][a-z0-9-]{1,47}$/.test(to || ''), 'invalid handle: ' + to);
+      need(!peer(to), 'handle ' + to + ' already exists: merge into it instead');
+      rename(p.handle, to);
+      p.handle = to;
+    } else {
+      const into = session(to);
+      need(into !== p && !isLive(into), to + ' is live: only an offline session can be merged into');
+      rename(p.handle, to);
+      peers = peers.filter((x) => x !== into);
+      p.handle = to;
+    }
+    return { handle: to };
+  }
+  if (b.action === 'role') {
+    session(b.handle).role = String(b.role || '').trim() || null;
+    return { handle: b.handle };
+  }
+  const list = (b.handles || []).map(session);
+  if (b.action === 'clear') return { cleared: list.reduce((n, p) => n + mark(waitsFor(p.handle).map((m) => m.id), p.handle).length, 0) };
+  need(b.action === 'archive' || b.action === 'unarchive', 'unknown action: ' + b.action);
+  const archive = b.action === 'archive';
+  const changed = list.filter((p) => p.archived !== archive && !(archive && isLive(p)));
+  for (const p of changed) p.archived = archive;
+  return { handles: changed.map((p) => p.handle) };
+}
+
+/* ---------- settings and access ---------- */
+
+const settings = () => ({ handle: OWNER, display: owner.display, role: owner.role, version: VERSION });
+const access = { host: 'studio.lan', custom: false, sharing: true, atLogin: true, here: true };
+let browsers = [
+  { id: 'b1', name: 'This demo', createdAt: ago(4 * 1440), usedAt: ago(1), you: true },
+  { id: 'b2', name: 'Safari on a phone', createdAt: ago(2 * 1440), usedAt: ago(180), you: false },
+];
+const accessView = () => ({ address: 'http://' + access.host + ':7787', ...access, browsers });
+
+/* ---------- the routes ---------- */
+
+const ROUTES = {
+  'GET /api/threads': (q) => threadList(q),
+  'GET /api/inbox': inbox,
+  'GET /api/thread': threadView,
+  'GET /api/search': search,
+  'GET /api/health': health,
+  'GET /api/usage': usage,
+  'GET /api/status': status,
+  'GET /api/settings': settings,
+  'GET /api/groups': () => groupList(true),
+  'GET /api/access': accessView,
+  'GET /api/who': () => ({ murmur: VERSION, proof: 'demo' }),
+  // Served by the EventSource below.
+  'GET /api/stream': () => ({}),
+  'POST /api/signin': () => ({ key: 'demo' }),
+  'POST /api/visit': () => ({ since: ago(14 * 60) }),
+  'POST /api/send': (_q, b) => send(b),
+  'POST /api/reply': (_q, b) => reply(b),
+  'POST /api/ack': (_q, b) => ({ acknowledged: mark(b.ids || [], OWNER) }),
+  'POST /api/groups': (_q, b) => groupWrite(b),
+  'POST /api/peer': (_q, b) => peerWrite(b),
+  'POST /api/prune': () => ({ removed: [] }),
+  'POST /api/thread-update': (_q, b) => threadUpdate(b),
+  'POST /api/settings': (_q, b) => {
+    if (b.display !== undefined) {
+      need(String(b.display).trim(), 'display must be 1 to 60 characters');
+      owner.display = String(b.display).trim();
+    }
+    if (b.role !== undefined) owner.role = String(b.role).trim();
+    return settings();
+  },
+  'POST /api/access': (_q, b) => {
+    if (b.host !== undefined) Object.assign(access, { host: b.host || 'studio.lan', custom: b.host !== null });
+    if (b.sharing !== undefined) access.sharing = b.sharing;
+    if (b.atLogin !== undefined) access.atLogin = b.atLogin;
+    return accessView();
+  },
+  'POST /api/access/code': () => ({ code: 'DEMO-CODE', expiresAt: Date.now() + 10 * MIN }),
+  'POST /api/access/signout': (_q, b) => {
+    need(b.id !== 'b1', 'the demo stays signed in');
+    browsers = browsers.filter((x) => x.id !== b.id);
+    return { ok: true };
+  },
+};
+
+const answer = (statusCode, body) => {
+  const text = JSON.stringify(body);
+  return { ok: statusCode === 200, status: statusCode, json: async () => JSON.parse(text) };
+};
+
+window.fetch = async (path, o = {}) => {
+  const url = new URL(path, 'http://demo.invalid');
+  if (url.host !== 'demo.invalid' || !url.pathname.startsWith('/api/')) throw new TypeError('the demo sends nothing');
+  const route = ROUTES[(o.method || 'GET') + ' ' + url.pathname];
+  try {
+    // Like a broker that is older than the page, which then says so.
+    need(route, 'unknown message type: ' + url.pathname.slice(5));
+    return answer(200, route(url.searchParams, o.body ? JSON.parse(o.body) : {}));
+  } catch (e) {
+    if (!e.code) throw e;
+    return answer(e.status, { error: { code: e.code, message: e.message } });
+  }
+};
+
+window.EventSource = class {
+  static CLOSED = 2;
+  readyState = 1;
+  listeners = [];
+  constructor() {
+    streams.add(this);
+    setTimeout(() => this.onopen && this.onopen(), 0);
+  }
+  addEventListener(type, fn) {
+    if (type === 'message') this.listeners.push(fn);
+  }
+  emit(data) {
+    for (const fn of this.listeners) fn({ data });
+  }
+  close() {
+    this.readyState = 2;
+    streams.delete(this);
+  }
+};
+
+// Kept in memory: signed in from the start, and nothing lands in the storage this origin shares.
+const memory = (entries) => {
+  const map = new Map(entries);
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+};
+Object.defineProperty(window, 'localStorage', { configurable: true, value: memory([['murmur-key', 'demo']]) });
+Object.defineProperty(window, 'sessionStorage', { configurable: true, value: memory([]) });
+
+/* ---------- life ---------- */
+
+// [thread it goes to, sender, addressee, kind, body]
+const NEWS = [
+  ['team-api', 'api-builder', 'api-lead', 'status', 'Migration applied on the staging copy'],
+  ['team-api', 'test-runner', 'api-lead', 'status', 'Suite is green: 418 tests in 39 seconds'],
+  ['team-docs', 'docs-writer', 'reviewer', 'fyi', 'Added a troubleshooting section for the rate limit'],
+  ['team-data', 'query-tuner', 'data-lead', 'status', 'Index built, the report takes 700 ms now'],
+  ['release', 'release-bot', 'api-builder', 'status', 'Changelog check passed'],
+  ['team-api', 'reviewer', 'api-builder', 'answer', 'The limit middleware looks good. Two small notes in the diff.'],
+  ['team-docs', 'web-builder', 'docs-writer', 'fyi', 'The new pictures are in both themes'],
+];
+let told = 0;
+
+// A new message every few seconds while the page is looked at, twenty at most.
+function tell() {
+  if (document.hidden || !streams.size || told >= 20) return;
+  const [name, sender, to, kind, body] = NEWS[told++ % NEWS.length];
+  const group = groups.find((g) => g.name === name);
+  if (!group || group.threadId === null || !peer(sender) || !peer(to)) return;
+  post(group.threadId, sender, body, { [to]: 'delivered' }, { kind });
+}
+setInterval(tell, 7000);
+
+window.murmurDemo = { routes: Object.keys(ROUTES), tell };
+})();

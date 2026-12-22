@@ -53,6 +53,7 @@ nav:
       - opencode: clients/opencode.md
       - Hummin: clients/hummin.md
     - Use /murmur and groups: using-murmur.md
+    - Use the dashboard: dashboard.md
     - Consult several sessions with one message: consult.md
     - Connect sessions across machines: across-machines.md
     - Troubleshooting: troubleshooting.md
@@ -64,6 +65,7 @@ nav:
   - Explanation:
     - Concepts: concepts.md
     - Design: design.md
+    - Dashboard design: dashboard-design.md
     - Security: security.md
     - Verification: verification.md
     - Benchmarks: bench/consult.md
