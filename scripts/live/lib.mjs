@@ -28,6 +28,13 @@ export async function until(label, fn, ms) {
 
 // The tokens a session used, counted a second time from the CLI's record alone: nothing from src/ or dist/.
 export function spentBy({ client, transcript_path: path }) {
+  // Codex keeps the running total itself: the last one written is the session's.
+  if (client === 'codex') {
+    const entries = readFileSync(path, 'utf8').split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
+    const total = entries.findLast((e) => e.payload?.type === 'token_count' && e.payload.info)?.payload.info.total_token_usage
+      ?? { total_tokens: 0, cached_input_tokens: 0 };
+    return { fresh: total.total_tokens - total.cached_input_tokens, cached: total.cached_input_tokens };
+  }
   const under = path.replace(/\.jsonl$/, '') + '/subagents';
   const files = client === 'claude' && existsSync(under)
     ? readdirSync(under, { recursive: true }).filter((f) => f.endsWith('.jsonl')).map((f) => join(under, f))

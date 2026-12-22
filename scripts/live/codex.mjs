@@ -6,7 +6,8 @@
 // real ~/.codex is only read for auth; folder trust is an in-memory -c
 // override (a quoted dotted key is not matched, and the prompt it leaves
 // would persist trust). The owner sends one message; it must be
-// pushed with `codex queue`, proven by the transcript tag, and answered.
+// pushed with `codex queue`, proven by the transcript tag, and answered; the
+// session's stored token totals must equal those of its record.
 // Usage: node scripts/live/codex.mjs [model]   (default gpt-5.6-luna)
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -45,11 +46,13 @@ try {
   log('ask delivery after restart', JSON.stringify(final2));
   const reply2 = r.db.prepare('SELECT sender, body FROM messages WHERE in_reply_to = ?').get(second.messageId);
   log('pane\n' + r.pane('mlC', 20));
+  const counted = await r.countedRight('codex', ['mlC'], '/quit');
   verdict([
     ['session announced with its thread id', session.cli_session_id !== null, session.handle + ' ' + session.cli_session_id],
     ['delivery went sent (codex queue), delivered (transcript proof), replied', final[0].state === 'replied' && final[0].sent && final[0].delivered, JSON.stringify(final)],
     ['the reply came from the session through murmur_reply', reply?.sender === session.handle, JSON.stringify(reply)],
     ['a second ask after a broker restart reached replied from the same session handle, no CLI restart', final2[0].state === 'replied' && reply2?.sender === session.handle, JSON.stringify([final2, reply2])],
+    counted,
   ]);
 } finally {
   r.cleanup();
