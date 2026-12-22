@@ -159,6 +159,8 @@ export interface ThreadResult extends ThreadInfo {
   messages: Array<MessageSummary & { body?: string; deliveries?: Array<{ recipient: string; state: DeliveryState }> }>;
   // Default view only: how many older rows were left out.
   omitted?: number;
+  // Only when asked for: who a reply from the caller would reach, the asker first.
+  replyTo?: string[];
 }
 
 export interface SearchHit extends MessageSummary {
@@ -464,6 +466,8 @@ export interface ThreadMessage {
   radius?: number;
   // Each message also lists its recipients and their delivery states.
   deliveries?: boolean;
+  // With messageId: the result also says who a reply to it would reach.
+  replyTo?: boolean;
 }
 
 export interface SearchMessage {

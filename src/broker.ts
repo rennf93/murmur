@@ -640,7 +640,7 @@ export class Broker {
         this.answer(conn, id, type, this.handleThreads(conn, rec));
         return;
       case 'thread':
-        this.answer(conn, id, type, this.handleThread(rec));
+        this.answer(conn, id, type, this.handleThread(conn, rec));
         return;
       case 'thread-update': {
         const result = await this.handleThreadUpdate(conn, rec);
@@ -992,7 +992,7 @@ export class Broker {
     return this.core.inbox(handle, unreadOnly);
   }
 
-  private handleThread(rec: Record<string, unknown>): ThreadResult {
+  private handleThread(conn: ConnState, rec: Record<string, unknown>): ThreadResult {
     const sinceSeq = reqNumberOrNull(rec, 'sinceSeq');
     const messageId = optNumber(rec, 'messageId');
     let threadId: number;
@@ -1006,6 +1006,9 @@ export class Broker {
       threadId = reqNumber(rec, 'threadId');
     }
     const view = this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, optNumber(rec, 'around'), optNumber(rec, 'radius'));
+    if (messageId !== undefined && optBool(rec, 'replyTo') === true) {
+      view.replyTo = this.core.replyTo(messageId, this.requireBoundHandle(conn));
+    }
     return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(view) : view;
   }
 

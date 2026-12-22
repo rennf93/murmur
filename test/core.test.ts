@@ -1367,6 +1367,20 @@ describe('threadView with a messageId', () => {
   });
 });
 
+describe('replyTo', () => {
+  it.each([
+    ['a plain ask', 'alpha', null, 'beta', ['alpha']],
+    ['one typed in a session', 'alpha', 'gamma', 'beta', ['alpha', 'gamma']],
+    ['the caller\'s own message', 'alpha', null, 'alpha', ['beta', 'gamma']],
+    ['one typed in the replying session', 'alpha', 'beta', 'beta', ['alpha']],
+  ])('says who a reply to %s reaches, as reply then does', (_name, sender, via, replier, expected) => {
+    register('alpha', 'beta', 'gamma');
+    const ask = core.send(sender, { threadId: null, to: ['beta', 'gamma'], body: 'ask', via });
+    expect(core.replyTo(ask.result.messageId, replier)).toEqual(expected);
+    expect(core.reply(replier, { messageId: ask.result.messageId, body: 'ok' }).result.recipients).toEqual(expected);
+  });
+});
+
 describe('threadView digest', () => {
   it('returns summaries without bodies when full is false', () => {
     register('alpha', 'beta');

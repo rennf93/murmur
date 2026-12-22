@@ -496,6 +496,7 @@ describe('dashboard routes', () => {
       undefined,
       { type: 'thread', threadId: 4, sinceSeq: null, full: true, deliveries: true, around: 30, radius: 10 },
     ],
+    ['GET', '/api/thread?messageId=9', undefined, { type: 'thread', threadId: null, sinceSeq: null, full: false, deliveries: true, messageId: 9, replyTo: true }],
     ['GET', '/api/status', undefined, { type: 'status' }],
     [
       'GET',

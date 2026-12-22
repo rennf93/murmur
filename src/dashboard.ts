@@ -332,17 +332,19 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           return client.request({ type: 'inbox', unreadOnly: true });
         case '/api/thread': {
           const threadId = int(q, 'threadId');
-          if (threadId === undefined) {
-            throw new MurmurError('bad_request', 'threadId is required');
+          const messageId = int(q, 'messageId');
+          if (threadId === undefined && messageId === undefined) {
+            throw new MurmurError('bad_request', 'threadId or messageId is required');
           }
           const around = int(q, 'around');
           const radius = int(q, 'radius');
           return client.request({
             type: 'thread',
-            threadId,
+            threadId: threadId ?? null,
             sinceSeq: null,
             full: flag(q, 'full'),
             deliveries: true,
+            ...(messageId === undefined ? {} : { messageId, replyTo: true }),
             ...(around === undefined ? {} : { around }),
             ...(radius === undefined ? {} : { radius }),
           });

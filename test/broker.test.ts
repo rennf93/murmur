@@ -3606,6 +3606,18 @@ describe('threads over the wire', () => {
   });
 });
 
+describe('who a reply reaches, over the wire', () => {
+  it('opens a message by id with replyTo, only when asked', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const sent = await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'ask' });
+    const open = { type: 'thread', threadId: null, messageId: sent.messageId, sinceSeq: null, full: false } as const;
+    expect(await req<ThreadResult>(alice.client, { ...open, replyTo: true })).toMatchObject({ threadId: sent.threadId, replyTo: ['bob'] });
+    expect(await req<ThreadResult>(alice.client, open)).not.toHaveProperty('replyTo');
+  });
+});
+
 describe('thread state and groups over the wire', () => {
   it('hands each asker in a shared group thread the replies to its own ask, and a resolve notice moves no wait', async () => {
     const stack = await buildStack();

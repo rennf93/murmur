@@ -639,6 +639,16 @@ export class MurmurCore {
     );
   }
 
+  // Who a reply from the replier reaches, the asker first.
+  private askedBy(parent: MessageRow, replier: string): string[] {
+    return [...this.awaiting(parent, replier)].filter((handle) => handle !== replier && this.store.getPeer(handle) !== null);
+  }
+
+  // The same for a message that exists, before anything is written.
+  replyTo(messageId: number, replier: string): string[] {
+    return this.askedBy(this.store.messageById(messageId) as MessageRow, replier);
+  }
+
   // Native transport row means the broker can hand the message to the
   // recipient's own messaging socket; otherwise a push still travels over
   // the recipient's live client connection. Non-push modes stay queued and
@@ -665,10 +675,8 @@ export class MurmurCore {
     if (parent === null) {
       throw new MurmurError('unknown_message', 'unknown message: ' + String(arg.messageId));
     }
-    const waiting = this.awaiting(parent, sender);
     const added = arg.to !== undefined && arg.to.length > 0 ? this.resolveRecipients(arg.to, sender).recipients : [];
-    waiting.delete(sender);
-    const asked = [...waiting].filter((handle) => this.store.getPeer(handle) !== null);
+    const asked = this.askedBy(parent, sender);
     const recipients = [...new Set([...asked, ...added])].filter((handle) => handle !== sender);
     this.checkLimits(sender, arg.body, recipients, parent.threadId, asked);
     const mode: DeliveryMode = added.length > 0 ? 'push' : (parent.mode as DeliveryMode);
