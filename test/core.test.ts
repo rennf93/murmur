@@ -877,6 +877,17 @@ describe('kinds', () => {
   });
 });
 
+describe('countServed', () => {
+  it('files what is served under the day it was served', () => {
+    register('beta');
+    setNow(new Date(2026, 11, 22, 23, 59, 59).getTime());
+    core.countServed('beta', 'read', 5, 0, 5);
+    advance(2000);
+    core.countServed('beta', 'read', 7, 0, 7);
+    expect(usageRows(dbPath).served.map((r) => [r['day'], r['chars']])).toEqual([['2026-12-22', 5], ['2026-12-23', 7]]);
+  });
+});
+
 describe('pendingCards', () => {
   it('returns queued notify messages as one-line cards, oldest first, and marks them delivered without waking the pusher path', () => {
     register('sender', 'beta');

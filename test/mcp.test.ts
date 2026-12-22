@@ -29,6 +29,7 @@ import type {
   WaitResult,
 } from '../src/protocol.js';
 import { Store } from '../src/store.js';
+import { usageRows } from './fixtures/usage.js';
 
 // MCP conformance: the real SDK Client talks to the McpServer from
 // buildMcpServer over an in-memory transport pair while the server side
@@ -347,6 +348,29 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(stack.store.sessionByHost(9001, 'S1')?.handle).toBe('after-name');
     expect(stack.store.getPeer('after-name')?.display).toBe('Renamed');
     expect(stack.store.getPeer('before-name')).toBeNull();
+  });
+
+  it('counts exactly the characters its tools returned', async () => {
+    const stack = await buildStack();
+    const { sdk } = await pair(stack);
+    await connectRaw(stack, 'beta');
+    await call<RegisterResult>(sdk, 'murmur_name', { handle: 'alpha' });
+    let got = 0;
+    for (const [name, args] of [
+      ['murmur_send', { to: ['beta'], body: 'Which port?' }],
+      ['murmur_thread', {}],
+      ['murmur_thread', { threadId: 1, name: 'ports' }],
+      ['murmur_search', { query: 'port' }],
+      ['murmur_status', {}],
+      ['murmur_groups', { action: 'list' }],
+      ['murmur_wait', { threadId: 1, until: 'any_replied', timeoutMs: 0 }],
+    ] as const) {
+      const result = (await sdk.callTool({ name, arguments: args })) as CallToolResult;
+      expect(result.isError ?? false).toBe(false);
+      got += (result.content[0] as { text: string }).text.length;
+    }
+    const counted = usageRows(stack.paths.dbPath).served.filter((r) => r['handle'] === 'alpha');
+    expect(counted.reduce((n, r) => n + Number(r['chars']), 0)).toBe(got);
   });
 
   it('sends with options, and wait with timeoutMs 0 returns at once while a short wait times out', async () => {

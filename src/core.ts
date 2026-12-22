@@ -23,6 +23,7 @@ import {
   THREAD_CAP,
   THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
+  dayOf,
   firstLine,
   renderCard,
   renderDelivery,
@@ -52,6 +53,7 @@ import type {
   ReplyResult,
   SearchResult,
   SendResult,
+  ServedKind,
   StatusResult,
   TailResult,
   ThreadFilter,
@@ -1521,6 +1523,7 @@ export class MurmurCore {
       const { message, text } = this.rendered(row, handle, this.store.getDeliveries(row.id).map((d) => d.recipient));
       messages.push(message);
       texts.push(text);
+      this.countMessage(handle, 'push', row, text);
     }
     return { messages, texts };
   }
@@ -1532,8 +1535,29 @@ export class MurmurCore {
     return this.store.pendingNotifyFor(handle, limit, ts - CARD_MAX_AGE_MS).map((row) => {
       this.store.markDelivered(row.id, handle, ts);
       this.events.onStateChange({ threadId: row.threadId, recipient: handle, from: 'queued', to: 'delivered' });
-      return renderCard(summaryOf(row));
+      const line = renderCard(summaryOf(row));
+      this.countMessage(handle, 'card', row, line);
+      return line;
     });
+  }
+
+  // chars reached the session, own is murmur's part of them, plain is what the
+  // same content costs without murmur. The owner is not a session.
+  countServed(handle: string, kind: ServedKind, chars: number, own: number, plain: number): void {
+    try {
+      if (this.store.getPeer(handle)?.isOwner === true) {
+        return;
+      }
+      this.store.addServed({ day: dayOf(this.nowMs()), handle, kind, chars, own, plain });
+    } catch {
+      // Counting must never fail a session: a failed write drops this count.
+    }
+  }
+
+  // The sender's part of a push is the delivered body; of a card, the first line as shown.
+  countMessage(handle: string, kind: 'push' | 'card', row: MessageRow, text: string): void {
+    const theirs = kind === 'card' ? firstLine(row.body) : row.deliveredBody;
+    this.countServed(handle, kind, text.length, text.length - theirs.length, row.body.length);
   }
 
   // Stamps last_seen_at on authenticated activity. upsertPeer refreshes

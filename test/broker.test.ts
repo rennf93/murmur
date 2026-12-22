@@ -14,6 +14,7 @@ import type { CoreEvents } from '../src/core.js';
 import type { NativeSendResult } from '../src/native.js';
 import type { ProcInfo } from '../src/proc.js';
 import {
+  FIRST_LINE_MAX,
   LineReader,
   MAX_BODY_CHARS,
   NOTIFY_BATCH_MS,
@@ -21,6 +22,7 @@ import {
   WAIT_MAX_MS,
   deliveryTag,
   encodeLine,
+  noticeText,
   renderDelivery,
   replyFooter,
 } from '../src/protocol.js';
@@ -49,6 +51,7 @@ import type {
   WaitResult,
 } from '../src/protocol.js';
 import { Store } from '../src/store.js';
+import { usageRows } from './fixtures/usage.js';
 
 // Broker tests boot a real Broker on a temp MURMUR_HOME with a real Store and
 // Core, then drive it with real MurmurClient connections.
@@ -3765,5 +3768,192 @@ describe('kinds, cards, search and tail over the wire', () => {
     const tail = await req<TailResult>(bob.client, { type: 'tail', afterId: first.messageId, limit: 2 });
     expect(tail.messages.map((m) => [m.seq, m.recipients, m.body])).toEqual([[1, ['bob'], 'm1'], [2, ['bob'], 'm2']]);
     await expect(req(bob.client, { type: 'tail' })).rejects.toMatchObject({ code: 'bad_request' });
+  });
+});
+
+describe('counting what is served', () => {
+  const LONG = 'Plan\n' + 'x'.repeat(MAX_BODY_CHARS + 500);
+
+  const served = (stack: Stack): Record<string, unknown>[] => usageRows(stack.paths.dbPath).served;
+  const row = (stack: Stack, handle: string, kind: string): Record<string, unknown> | undefined =>
+    served(stack).find((r) => r['handle'] === handle && r['kind'] === kind);
+  const native = (client: MurmurClient, handle: string): Promise<unknown> =>
+    req(client, { type: 'native-register', handle, socketPath: '/tmp/' + handle + '.sock', token: 't' });
+  const send = (from: Peer, to: string, body: string, extra: Record<string, unknown> = {}): Promise<SendResult> =>
+    req<SendResult>(from.client, { type: 'send', threadId: null, to: [to], body, ...extra });
+  const pull = (peer: Peer, handle: string, extra: Record<string, unknown> = {}): Promise<FetchPushResult> =>
+    req<FetchPushResult>(peer.client, { type: 'fetch-push', handle, limit: 5, ...extra });
+
+  // Sends body from alice to bob over one route; returns the text bob got.
+  async function pushThrough(route: 'a listening adapter' | 'the native socket' | 'a hook pull', body: string): Promise<{ stack: Stack; messageId: number; text: string }> {
+    const fake = fakeNative();
+    const stack = await buildStack(fake.fn);
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = route === 'a listening adapter' ? await connectAdapter(stack, 'bob', 7001) : await connectPeer(stack, { handle: 'bob' });
+    if (route === 'the native socket') await native(bob.client, 'bob');
+    const { messageId } = await send(alice, 'bob', body);
+    let text: string;
+    if (route === 'a hook pull') {
+      text = (await pull(bob, 'bob')).texts[0] as string;
+    } else if (route === 'the native socket') {
+      text = fake.calls[0]?.text as string;
+    } else {
+      await settle(() => pushesOf(bob).length === 1, 'push event');
+      text = pushesOf(bob)[0]?.payload.text as string;
+    }
+    return { stack, messageId, text };
+  }
+
+  it.each(['a listening adapter', 'the native socket', 'a hook pull'] as const)('counts a push through %s once, with the exact characters', async (route) => {
+    const { stack, messageId, text } = await pushThrough(route, LONG);
+    const message = stack.store.messageById(messageId)!;
+    expect(served(stack)).toContainEqual(
+      expect.objectContaining({ handle: 'bob', kind: 'push', count: 1, chars: text.length, own: text.length - message.deliveredBody.length, plain: LONG.length }),
+    );
+  });
+
+  it('counts a refused push only when a hook hands it over', async () => {
+    const fake = fakeNative();
+    fake.mode = 'fail';
+    const stack = await buildStack(fake.fn);
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    await native(bob.client, 'bob');
+    await send(alice, 'bob', 'ping');
+    expect(row(stack, 'bob', 'push')).toBeUndefined();
+    await pull(bob, 'bob');
+    expect(row(stack, 'bob', 'push')).toMatchObject({ count: 1 });
+  });
+
+  it('still hands a hook pull its text when the count cannot be written', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    await send(alice, 'bob', 'ping');
+    const write = vi.spyOn(stack.store, 'addServed').mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+    expect((await pull(bob, 'bob')).texts[0]).toContain('ping');
+    expect(write).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a short first line', LONG, 'Plan'.length],
+    ['a first line longer than the card shows', 'y'.repeat(FIRST_LINE_MAX + 30) + '\nrest', FIRST_LINE_MAX],
+  ])('counts a card with %s against the full message', async (_n, body, shown) => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    await send(alice, 'bob', body, { kind: 'status' });
+    const card = (await pull(bob, 'bob', { limit: 0, cards: 5 })).cards?.[0] as string;
+    expect(row(stack, 'bob', 'card')).toMatchObject({ count: 1, chars: card.length, own: card.length - shown, plain: body.length });
+  });
+
+  it.each([
+    ['accepted by the native socket', false, 'ok', 1],
+    ['refused by the native socket', false, 'fail', 0],
+    ['written to a listening adapter', true, 'ok', 1],
+  ] as const)('counts a notice %s', async (_n, listening, mode, count) => {
+    fakeWaitWindow();
+    const fake = fakeNative();
+    const stack = await buildStack(fake.fn);
+    const alice = listening ? await connectAdapter(stack, 'alice', 7002) : await connectPeer(stack, { handle: 'alice' });
+    if (!listening) await native(alice.client, 'alice');
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    await send(alice, 'bob', 'ping');
+    fake.mode = mode;
+    await pull(bob, 'bob');
+    await advanceUntil(() => fake.calls.length + notificationsOf(alice).length === 1, 'the notice');
+    await yieldTurn();
+    const text = listening ? noticeText(notificationsOf(alice)[0]?.payload ?? []) : (fake.calls[0]?.text as string);
+    const rows = served(stack).filter((r) => r['kind'] === 'notice');
+    expect(rows).toEqual(count === 0 ? [] : [expect.objectContaining({ handle: 'alice', count, chars: text.length, own: text.length, plain: 0 })]);
+  });
+
+  it.each([
+    ['the first lines', false],
+    ['one message and its replies', true],
+  ])('sets a lookup of %s against the last messages in full', async (_n, one) => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const { threadId, messageId } = await send(alice, 'bob', LONG);
+    for (const body of ['two', 'three']) await send(alice, 'bob', body, { threadId });
+    const result = await req<ThreadResult>(bob.client, { type: 'thread', threadId, sinceSeq: null, full: false, ...(one ? { messageId } : {}) });
+    expect(row(stack, 'bob', 'lookup')).toMatchObject({
+      count: 1, own: 0, chars: JSON.stringify(result).length, plain: JSON.stringify(stack.core.threadView(threadId, null, true)).length,
+    });
+  });
+
+  it.each([
+    ['read', { type: 'read', ids: [1] }],
+    ['read', { type: 'inbox', unreadOnly: false }],
+    ['read', { type: 'collect', threadId: 1 }],
+    ['result', { type: 'ack', ids: [1] }],
+    ['result', { type: 'reply', messageId: 1, body: 'ok' }],
+  ])('counts a %s answer to %o', async (kind, msg) => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    await send(alice, 'bob', 'ping?');
+    const chars = JSON.stringify(await req(bob.client, msg)).length;
+    expect(served(stack).filter((r) => r['handle'] === 'bob')).toEqual([
+      expect.objectContaining({ kind, count: 1, chars, own: kind === 'result' ? chars : 0, plain: kind === 'read' ? chars : 0 }),
+    ]);
+  });
+
+  it.each(['at once', 'when the reply lands', 'on timeout'] as const)('counts a wait answered %s', async (when) => {
+    fakeWaitWindow();
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const { threadId, messageId } = await send(alice, 'bob', 'ping?');
+    const reply = (): Promise<unknown> => req(bob.client, { type: 'reply', messageId, body: 'ok' });
+    if (when === 'at once') await reply();
+    const waiting = req<WaitResult>(alice.client, { type: 'wait', threadId, until: 'all_replied', timeoutMs: 1000 });
+    await req(alice.client, { type: 'status' });
+    if (when === 'when the reply lands') await reply();
+    if (when === 'on timeout') await vi.advanceTimersByTimeAsync(1000);
+    const chars = JSON.stringify(await waiting).length;
+    expect(row(stack, 'alice', 'read')).toMatchObject({ count: 1, chars, own: 0, plain: chars });
+  });
+
+  it('does not count what the owner reads', async () => {
+    const stack = await buildStack();
+    addOwner(stack);
+    stack.core.register({ handle: 'alice' });
+    const { threadId } = stack.core.send('alice', { threadId: null, to: ['boss'], body: 'report' }).result;
+    const owner = await connectPeer(stack);
+    await req(owner.client, { type: 'register', clientKind: 'cli', owner: true });
+    await req(owner.client, { type: 'thread', threadId, sinceSeq: null, full: true });
+    await req(owner.client, { type: 'search', query: 'report' });
+    await req(owner.client, { type: 'status' });
+    expect(served(stack)).toEqual([]);
+  });
+
+  it('counts nothing for a session that left before its answer', async () => {
+    let release!: (result: NativeSendResult) => void;
+    const gate = new Promise<NativeSendResult>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const stack = await buildStack(() => {
+      calls += 1;
+      return gate;
+    });
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    await native(bob.client, 'bob');
+    const pending = send(alice, 'bob', 'ping').catch(() => {});
+    await settle(() => calls === 1, 'native push started');
+    const presence = async (): Promise<string | undefined> => (await statusOf(bob.client)).peers.find((p) => p.handle === 'alice')?.presence;
+    expect(await presence()).toBe('online');
+    alice.client.close();
+    await pending;
+    await settle(async () => (await presence()) !== 'online', 'alice gone');
+    release({ ok: true, error: null });
+    await settle(() => row(stack, 'bob', 'push') !== undefined, 'the push');
+    await yieldTurn();
+    expect(row(stack, 'alice', 'result')).toBeUndefined();
   });
 });

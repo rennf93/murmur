@@ -8,7 +8,7 @@ import type { MurmurCore, PushTarget } from './core.js';
 import { nativeSend } from './native.js';
 import type { NativeSendResult } from './native.js';
 import { ProofWatcher } from './proof.js';
-import type { SessionRow, Store } from './store.js';
+import type { MessageRow, SessionRow, Store } from './store.js';
 import { defaultWake } from './wake.js';
 import type { WakeFn } from './wake.js';
 import {
@@ -48,6 +48,7 @@ import type {
   RecipientMatrix,
   RegisterResult,
   ReplyResult,
+  ServedKind,
   SearchResult,
   SendResult,
   SessionResult,
@@ -136,6 +137,22 @@ const THREAD_STATES: readonly ThreadState[] = ['open', 'resolved'];
 const VERDICTS: readonly Verdict[] = ['agree', 'disagree', 'info', 'choice'];
 const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete'];
 const WAIT_UNTILS: readonly WaitUntil[] = ['all_replied', 'any_replied'];
+
+// What each answer counts as; a request not listed counts nothing.
+const ANSWER_KINDS: Partial<Record<string, ServedKind>> = {
+  thread: 'lookup',
+  threads: 'read',
+  search: 'read',
+  read: 'read',
+  inbox: 'read',
+  wait: 'read',
+  collect: 'read',
+  send: 'result',
+  reply: 'result',
+  ack: 'result',
+  groups: 'result',
+  status: 'result',
+};
 
 // Wire guard: no single request line may exceed 1 MiB.
 const MAX_LINE_BYTES = 1024 * 1024;
@@ -557,28 +574,28 @@ export class Broker {
         return;
       case 'send': {
         const result = await this.handleSend(conn, rec);
-        this.replyOk(conn.socket, id, result);
+        this.answer(conn, id, type, result);
         return;
       }
       case 'reply': {
         const result = await this.handleReply(conn, rec);
-        this.replyOk(conn.socket, id, result);
+        this.answer(conn, id, type, result);
         return;
       }
       case 'ack':
-        this.replyOk(conn.socket, id, this.handleAck(conn, rec));
+        this.answer(conn, id, type, this.handleAck(conn, rec));
         return;
       case 'read':
-        this.replyOk(conn.socket, id, this.handleRead(conn, rec));
+        this.answer(conn, id, type, this.handleRead(conn, rec));
         return;
       case 'inbox':
-        this.replyOk(conn.socket, id, this.handleInbox(conn, rec));
+        this.answer(conn, id, type, this.handleInbox(conn, rec));
         return;
       case 'threads':
-        this.replyOk(conn.socket, id, this.handleThreads(conn, rec));
+        this.answer(conn, id, type, this.handleThreads(conn, rec));
         return;
       case 'thread':
-        this.replyOk(conn.socket, id, this.handleThread(rec));
+        this.answer(conn, id, type, this.handleThread(rec));
         return;
       case 'thread-update': {
         const result = await this.handleThreadUpdate(conn, rec);
@@ -586,23 +603,23 @@ export class Broker {
         return;
       }
       case 'search':
-        this.replyOk(conn.socket, id, this.handleSearch(rec));
+        this.answer(conn, id, type, this.handleSearch(rec));
         return;
       case 'tail':
         this.replyOk(conn.socket, id, this.handleTail(rec));
         return;
       case 'collect':
-        this.replyOk(conn.socket, id, this.handleCollect(conn, rec));
+        this.answer(conn, id, type, this.handleCollect(conn, rec));
         return;
       case 'wait':
         // Replies itself: immediately when met, otherwise from a timer.
         this.handleWait(conn, rec, id);
         return;
       case 'groups':
-        this.replyOk(conn.socket, id, this.handleGroups(rec));
+        this.answer(conn, id, type, this.handleGroups(rec));
         return;
       case 'status':
-        this.replyOk(conn.socket, id, this.handleStatus(rec));
+        this.answer(conn, id, type, this.handleStatus(rec));
         return;
       case 'prune':
         this.replyOk(conn.socket, id, this.handlePrune());
@@ -1133,7 +1150,7 @@ export class Broker {
     if (listener !== undefined && listener.listening && !listener.socket.destroyed) {
       const event: PushEvent = { v: PROTOCOL_VERSION, type: 'event', event: 'push', payload };
       this.writeLine(listener.socket, encodeLine(event));
-      this.markSent(messageId, threadId, recipient);
+      this.markSent(messageId, threadId, recipient, payload.text);
       return;
     }
     const key = String(messageId) + ':' + recipient;
@@ -1163,7 +1180,7 @@ export class Broker {
     if (!accepted || this.stopped) {
       return;
     }
-    this.markSent(messageId, threadId, recipient);
+    this.markSent(messageId, threadId, recipient, text);
     if (transcript !== null) {
       this.proof.watch(messageId, recipient, transcript, offset);
     }
@@ -1187,12 +1204,13 @@ export class Broker {
     return this.store.sessionsForHandle(handle).find((row) => row.state !== 'ended') ?? null;
   }
 
-  private markSent(messageId: number, threadId: number, recipient: string): void {
+  private markSent(messageId: number, threadId: number, recipient: string, text: string): void {
     const delivery = this.store.getDeliveries(messageId).find((d) => d.recipient === recipient);
     if (delivery === undefined || delivery.state !== 'queued') {
       return;
     }
     this.store.updateDelivery(messageId, recipient, { state: 'sent', sentAt: Date.now() });
+    this.core.countMessage(recipient, 'push', this.store.messageById(messageId) as MessageRow, text);
     this.checkWaiters(threadId);
   }
 
@@ -1256,9 +1274,12 @@ export class Broker {
       event: 'notification',
       payload: entry.payloads,
     };
+    const text = noticeText(entry.payloads);
+    const count = (): void => this.core.countServed(recipient, 'notice', text.length, text.length, 0);
     const peer = this.presence.get(recipient);
     if (peer !== undefined && peer.listening && !peer.socket.destroyed) {
       this.writeLine(peer.socket, encodeLine(event));
+      count();
       return;
     }
     // No listening adapter: fall back to the native transport as plain text
@@ -1267,9 +1288,15 @@ export class Broker {
     if (transport === null) {
       return;
     }
-    this.nativeSendFn(transport.socketPath, transport.token, noticeText(entry.payloads)).catch(() => {
-      // Notifications are best effort; the data stays in the DB.
-    });
+    this.nativeSendFn(transport.socketPath, transport.token, text)
+      .then((sent) => {
+        if (sent.ok) {
+          count();
+        }
+      })
+      .catch(() => {
+        // Notifications are best effort; the data stays in the DB.
+      });
   }
 
   // On disconnect: the peers still waiting on this handle learn it went
@@ -1312,7 +1339,7 @@ export class Broker {
     }
     const threadId = reqNumber(rec, 'threadId');
     if (this.conditionHolds(threadId, until, conn.handle)) {
-      this.replyOk(conn.socket, id, {
+      this.answer(conn, id, 'wait', {
         threadId,
         conditionMet: true,
         timedOut: false,
@@ -1406,7 +1433,7 @@ export class Broker {
       }
       this.removeWaiter(waiter);
       clearTimeout(waiter.timer);
-      this.replyOk(waiter.conn.socket, waiter.id, {
+      this.answer(waiter.conn, waiter.id, 'wait', {
         threadId,
         conditionMet: true,
         timedOut: false,
@@ -1424,7 +1451,7 @@ export class Broker {
     try {
       const matrix = this.matrixFor(waiter.threadId, waiter.conn.handle);
       const note = waiter.snapshot ? null : timeoutNote(matrix);
-      this.replyOk(waiter.conn.socket, waiter.id, {
+      this.answer(waiter.conn, waiter.id, 'wait', {
         threadId: waiter.threadId,
         conditionMet: false,
         timedOut: true,
@@ -1505,6 +1532,23 @@ export class Broker {
       throw badRequest('no handle is registered on this connection');
     }
     return conn.handle;
+  }
+
+  // Sends the reply first and counts after it, so counting adds nothing to the wait.
+  private answer(conn: ConnState, id: number, type: string, result: unknown): void {
+    this.replyOk(conn.socket, id, result);
+    const kind = ANSWER_KINDS[type];
+    if (kind === undefined || conn.socket.destroyed || conn.handle === null) {
+      return;
+    }
+    const chars = JSON.stringify(result).length;
+    let plain = 0;
+    if (kind === 'read') {
+      plain = chars;
+    } else if (kind === 'lookup') {
+      plain = JSON.stringify(this.core.threadView((result as ThreadResult).threadId, null, true)).length;
+    }
+    this.core.countServed(conn.handle, kind, chars, kind === 'result' ? chars : 0, plain);
   }
 
   private replyOk(socket: Socket, id: number, result: unknown): void {
