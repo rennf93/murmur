@@ -1437,6 +1437,14 @@
 :   The recipient is down, or its CLI has no live push (Gemini CLI, zcode). It is handed over at the session's next hook event, or pushed when the session reconnects.</p>
 <p><strong>Rate or duplicate errors</strong>
 :   See <a href="../concepts/#limits">limits</a>: 20 sends per 60 seconds per sender, and identical sends within 60 seconds are rejected. The counters reset on broker restart.</p>
+<p><strong><code>murmur dashboard: port 7787 is taken by another program</code></strong>
+:   If it is an older <code>murmur dashboard</code>, stop it. Otherwise pick another port with <code>--port</code>; it is remembered.</p>
+<p><strong>Another device cannot open the dashboard</strong>
+:   Turn on Settings, Access, Share on the local network. If the name leads nowhere on that device, use the computer's IP address instead, or set the name under Settings, Access, Address, Change. Each name or address needs its own sign-in.</p>
+<p><strong>macOS asks whether <code>node</code> may accept incoming connections</strong>
+:   The dashboard listens on all interfaces, so the macOS firewall asks once, also with sharing off. Deny it if no other device should reach the dashboard.</p>
+<p><strong>The dashboard asks for a code again</strong>
+:   A browser is signed out after 30 days without use, or when someone signs it out under Settings, Access. A private window forgets its key when it closes. Get a code with <code>murmur dashboard --code</code>.</p>
 
 
 

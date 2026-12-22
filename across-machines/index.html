@@ -1576,7 +1576,7 @@
 
 
 <h1 id="connect-sessions-across-machines">Connect sessions across machines<a class="headerlink" href="#connect-sessions-across-machines" title="Permanent link">&para;</a></h1>
-<p>One broker serves one machine. To put sessions on a second machine on the same bus, keep the broker on one machine (the hub) and forward its Unix socket to the other machine over SSH. Murmur still listens on no TCP port, and it never sees which Claude account a session uses, so the second machine can run a different account.</p>
+<p>One broker serves one machine. To put sessions on a second machine on the same bus, keep the broker on one machine (the hub) and forward its Unix socket to the other machine over SSH. This adds no TCP port, and it never sees which Claude account a session uses, so the second machine can run a different account.</p>
 <p>The examples call the machines <code>hub</code> and <code>laptop</code> and the user <code>user</code> on both. Replace them with your own.</p>
 <h2 id="1-prepare-a-remote-hub-home-on-the-laptop">1. Prepare a remote hub home on the laptop<a class="headerlink" href="#1-prepare-a-remote-hub-home-on-the-laptop" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>npm<span class="w"> </span>install<span class="w"> </span>-g<span class="w"> </span>murmur-it

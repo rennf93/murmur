@@ -1265,6 +1265,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -1281,6 +1299,53 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The dashboard
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The dashboard">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-plain-http-does-not-protect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What plain HTTP does not protect
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -1397,6 +1462,42 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The dashboard
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The dashboard">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-plain-http-does-not-protect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What plain HTTP does not protect
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -1417,7 +1518,7 @@
 
 <h1 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h1>
 <ul>
-<li>Unix domain socket only, mode 0600; no TCP. The home is 0700; the token file, the database and its WAL files are 0600.</li>
+<li>The broker listens on a Unix domain socket only, mode 0600. The one TCP port is the <a href="#the-dashboard">dashboard</a>, while it runs. The home is 0700; the token file, the database and its WAL files are 0600.</li>
 <li>The first line on any connection must be <code>auth</code> with the token. That is the whole trust boundary: same OS user, by design.</li>
 <li>Across machines, an SSH forward carries the same Unix socket (see <a href="../across-machines/">Connect sessions across machines</a>). The boundary then extends to whoever reaches the forwarded socket and holds the token: your SSH login plus the token file, 0600 on both machines.</li>
 <li>Messages are context a session reads, never permission decisions. Claude Code labels natively pushed messages as coming from another session, not from the user.</li>
@@ -1426,6 +1527,23 @@
 <li>A message is a claim, not evidence. Sessions are told to verify against a message's <code>references</code> before agreeing.</li>
 <li><code>murmur install</code> only merges into config files, backs each up once as <code>.bak-murmur</code>, and refuses to touch a file that is not valid JSON.</li>
 </ul>
+<h2 id="the-dashboard">The dashboard<a class="headerlink" href="#the-dashboard" title="Permanent link">&para;</a></h2>
+<p><code>murmur dashboard</code> serves HTTP on one port (default 7787) on all interfaces.</p>
+<ul>
+<li>While sharing is off (the default), a connection from another machine is dropped before a byte is read. Sharing is a switch in Settings, Access; turning it off cuts the connections of other machines.</li>
+<li>Every request for data carries the key of its browser, so another user of the same computer reaches the port and gets nothing. A POST must be <code>application/json</code>, which stops other websites from posting to it.</li>
+<li>A browser gets its key once, for a one-time code: 8 characters that last 10 minutes when typed, 32 random bytes that last 1 minute in the page <code>murmur dashboard</code> opens. After 10 wrong codes in one second the rest of that second is refused.</li>
+<li><code>dashboard.json</code> in the murmur home (0600) holds the port, the name, the sharing switch and only SHA-256 hashes of keys and open codes. A key or code is never written in clear to a file, log or command line, except the forwarding page (0600), which holds its code for at most a minute, and the typed code the command prints on the terminal, so that output, or a file it is redirected to, holds a code that works for up to 10 minutes.</li>
+<li>A key lasts until it is signed out or goes unused for 30 days. Settings, Access shows when each was last used (to within an hour). A computer clock set forward by 30 days or more therefore signs every browser out.</li>
+<li>The address, sharing, start with the computer, new codes and signing other browsers out work only from the computer itself.</li>
+</ul>
+<h3 id="what-plain-http-does-not-protect">What plain HTTP does not protect<a class="headerlink" href="#what-plain-http-does-not-protect" title="Permanent link">&para;</a></h3>
+<p>A browser gives its key to whatever answers at the bookmarked address, and plain HTTP cannot prove who that is. So:</p>
+<ul>
+<li>With sharing on, someone who can read the network's traffic can copy a key and write to agents as the owner, until that browser is signed out.</li>
+<li>While the dashboard is not running, another user of the same computer could answer on its port and collect the key. Starting it with the computer narrows that gap by keeping the port taken.</li>
+</ul>
+<p>Both need someone hostile already on your network or computer. Keep sharing off on a network you do not trust.</p>
 <p>To report a vulnerability, see <a href="https://github.com/rennf93/murmur/blob/master/SECURITY.md">SECURITY.md</a>.</p>
 
 

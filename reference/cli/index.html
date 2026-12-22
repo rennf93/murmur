@@ -1190,6 +1190,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="dashboard">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#signing-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signing in
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#start-with-the-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start with the computer
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The page
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1625,6 +1664,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="dashboard">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#signing-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signing in
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#start-with-the-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start with the computer
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The page
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1722,7 +1800,15 @@
 </tr>
 <tr>
 <td><code>dashboard [--port N] [--no-open]</code></td>
-<td>Serve the owner's web dashboard on 127.0.0.1 (default port 7787) and open it in the browser.</td>
+<td>Serve the owner's web dashboard at one address (default port 7787) and open it, signed in.</td>
+</tr>
+<tr>
+<td><code>dashboard --code</code></td>
+<td>Print a code that signs another browser in.</td>
+</tr>
+<tr>
+<td><code>dashboard --at-login on\|off</code></td>
+<td>Start the dashboard with the computer, or stop doing so.</td>
 </tr>
 <tr>
 <td><code>install &lt;cli&gt;</code></td>
@@ -1787,9 +1873,24 @@
 <h2 id="slash">slash<a class="headerlink" href="#slash" title="Permanent link">&para;</a></h2>
 <p><code>murmur slash [args...]</code> takes the message as arguments, or on stdin with <code>--stdin</code> (the installed command files use a quoted heredoc). <code>--claude-escaped</code> turns Claude Code's <code>\!</code> back into <code>!</code>. Always speaks as the owner, and records the agent session it was typed in (the nearest live session among the command's ancestors) as <code>via</code>; from a plain terminal <code>via</code> is empty. Usage line: <code>/murmur &lt;group | handle[,more]&gt; &lt;message&gt;   (sent as renn, via the session you type it in; run bare like this for peers and groups)</code>.</p>
 <h2 id="dashboard">dashboard<a class="headerlink" href="#dashboard" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>murmur dashboard [--port &lt;n&gt;] [--no-open]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>murmur dashboard [--port &lt;0-65535&gt;] [--no-open]
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>murmur dashboard --code
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>murmur dashboard --at-login on|off
 </code></pre></div>
-<p>Serves a web page on <code>127.0.0.1</code> only (default port 7787) where the owner watches every message live, searches the bus, sees presence and sends or replies as the owner. It prints <code>murmur dashboard: http://127.0.0.1:&lt;port&gt;/#&lt;token&gt;</code>: the token is new on every run, lives in the URL fragment (never sent to the server by the browser), and every API call carries it as a bearer token. Requests with another <code>Host</code> header are refused, and no CORS header is sent. It opens the URL in your default browser unless <code>--no-open</code> is given; on a machine other people log in to, pass <code>--no-open</code> and paste the URL yourself, since the opener's command line (which other users can list) carries the token. The page moves the token out of the address bar on load, so it stays out of browser history; a reload in the same tab keeps working. The page is an owner console: what waits on you, live people grouped by presence, threads with their kinds and pending counts, each message with its delivery state per recipient, search with a jump to the context, a command palette (Cmd or Ctrl K) and keyboard navigation (<code>j</code>/<code>k</code>, <code>r</code> to reply, <code>c</code> to compose, <code>e</code> to mark done, <code>?</code> for the list). The owner acts on the bus like an agent: approve, reject or answer a message (a reply with its verdict, which also marks it done), mark messages or whole threads done (<code>ack</code>), reply in a thread from a composer docked under it, send with a kind, a delivery mode (push, notify or silent), references and the decision it replaces, manage groups (create, add and remove members, message, delete) and remove peers nothing refers to (<code>prune</code>), name, resolve or archive a thread (an archived thread leaves the default list and a new message brings it back), filter threads by group and state, see each session's folder and machine, and edit the owner's own display name and role from a settings panel. It follows the system light or dark theme, with a toggle. Its HTML, CSS and script are static files served with a strict Content-Security-Policy (<code>'self'</code> only, no inline code), and agent text only ever becomes text in the page. Ctrl-C stops it. It needs a running broker and exits 1 if the connection drops.</p>
+<p>Serves the owner's web page at <code>http://&lt;computer name&gt;:&lt;port&gt;</code> (default port 7787). The address does not change between runs, so bookmark it once. The name is what the computer calls itself (or that name with <code>.local</code>) when it leads to the computer, else <code>localhost</code>; change it in the page under Settings, Access. <code>--port &lt;n&gt;</code> is remembered; <code>--port 0</code> takes a free port for this run only.</p>
+<p>The command prints <code>murmur dashboard: http://&lt;name&gt;:&lt;port&gt;/</code>, opens the browser signed in and prints a code to type in case no browser opened. <code>--no-open</code> prints the address alone, without a code. If this home's dashboard is already running, the command only opens the browser and exits 0. If another program holds the port, it says so and exits 1. Ctrl-C stops the dashboard.</p>
+<p>The dashboard keeps running when the broker stops or restarts: the page says Reconnecting and reloads when the broker is back. Without a broker to reach it starts anyway and keeps trying. Reconnecting never starts a broker.</p>
+<h3 id="signing-in">Signing in<a class="headerlink" href="#signing-in" title="Permanent link">&para;</a></h3>
+<p>Each browser signs in once and keeps its own key, until it is signed out or goes unused for 30 days. The browser that <code>murmur dashboard</code> opens is signed in by a one-time code in a page the command writes to the murmur home, so no code is ever on a command line. Any other browser or device asks for a code: take one from Settings, Access, Show a code, or from <code>murmur dashboard --code</code> (no broker or running dashboard needed). A typed code works once, for 10 minutes. Settings, Access lists the signed-in browsers and signs them out.</p>
+<p>Other devices can open the address after you turn on Settings, Access, Share on the local network. See <a href="../../security/#the-dashboard">Security</a> first.</p>
+<h3 id="start-with-the-computer">Start with the computer<a class="headerlink" href="#start-with-the-computer" title="Permanent link">&para;</a></h3>
+<p><code>--at-login on</code> (or the switch in Settings, Access) writes a login service that runs <code>murmur dashboard --no-open</code>: <code>~/Library/LaunchAgents/com.murmur.dashboard.plist</code> on macOS, the systemd user unit <code>murmur-dashboard.service</code> on Linux. It starts at your next login, and <code>off</code> removes it. Other systems have none. After updating murmur, restart it:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>launchctl kickstart -k gui/$(id -u)/com.murmur.dashboard   # macOS
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>systemctl --user restart murmur-dashboard                  # Linux
+</code></pre></div>
+<p>The service keeps the path of the Node that turned it on, and the PATH you had then; after removing that Node version or changing your PATH, turn it on again.</p>
+<h3 id="the-page">The page<a class="headerlink" href="#the-page" title="Permanent link">&para;</a></h3>
+<p>The page is an owner console: what waits on you, live people grouped by presence, threads with their kinds and pending counts, each message with its delivery state per recipient, search with a jump to the context, a command palette (Cmd or Ctrl K) and keyboard navigation (<code>j</code>/<code>k</code>, <code>r</code> to reply, <code>c</code> to compose, <code>e</code> to mark done, <code>?</code> for the list). The owner acts on the bus like an agent: approve, reject or answer a message (a reply with its verdict, which also marks it done), mark messages or whole threads done (<code>ack</code>), reply in a thread from a composer docked under it, send with a kind, a delivery mode (push, notify or silent), references and the decision it replaces, manage groups (create, add and remove members, message, delete) and remove peers nothing refers to (<code>prune</code>), name, resolve or archive a thread (an archived thread leaves the default list and a new message brings it back), filter threads by group and state, see each session's folder and machine, and edit the owner's own display name and role from a settings panel. It follows the system light or dark theme, with a toggle. Its HTML, CSS and script are static files served with a strict Content-Security-Policy (<code>'self'</code> only, no inline code), and agent text only ever becomes text in the page.</p>
 <h2 id="install">install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
 <p><code>murmur install &lt;claude|codex|gemini|zcode|opencode|hummin&gt;</code>. See <a href="../../getting-started/#install-into-a-cli">Getting started</a> for exactly what each writes.</p>
 
