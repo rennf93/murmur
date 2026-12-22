@@ -134,6 +134,13 @@ describe('a Codex record', () => {
     expect(await totals(reader)).toEqual([{ ...ONE, fresh: 90, cached: 40, intro: 100 }]);
   });
 
+  it('counts once when a second read starts before the first ends', async () => {
+    write(main, [meta('one'), step(100, 40, 100), step(60, 50, 160)]);
+    const reader = readerFor('codex', main);
+    await Promise.all([reader.read(), reader.read()]);
+    expect(await totals(reader)).toEqual([{ ...ONE, fresh: 70, cached: 90 }]);
+  });
+
   it.each([
     ['a record without a session id', main, meta()],
     ['a record outside a sessions folder', 'loose/rollout-2026-12-22T10-00-00-main.jsonl', meta('one')],

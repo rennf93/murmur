@@ -74,6 +74,7 @@ export class UsageReader {
 
   readonly id: string;
   private model: string | null = null;
+  private reading: Promise<UsageReport> | null = null;
   private readonly files = new Map<string, FileState>();
   private readonly days = new Map<string, UsageDay>();
   private readonly seen = new Set<string>(); // Claude message ids already counted
@@ -84,7 +85,15 @@ export class UsageReader {
   }
 
   // Totals since the record began; reads only what was added since the last call.
-  async read(): Promise<UsageReport> {
+  read(): Promise<UsageReport> {
+    // Two passes over the same offsets would count a Codex step twice.
+    this.reading ??= this.readAdded().finally(() => {
+      this.reading = null;
+    });
+    return this.reading;
+  }
+
+  private async readAdded(): Promise<UsageReport> {
     const main = this.record.path;
     const claude = this.record.client === 'claude';
     const others = claude ? await this.subagents() : await this.rollouts();
