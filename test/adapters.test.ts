@@ -168,9 +168,12 @@ describe.each([
 describe('hummin usage report', () => {
   let host: Host;
 
+  // Local times, so that each falls on the day it names in every time zone.
+  const at = (day: number, hour: number, minute: number): string => new Date(2026, 11, day, hour, minute).toISOString();
+
   const answer = (timestamp: string, usage: Frame, model = 'glm'): Frame => ({ type: 'message', timestamp, message: { role: 'assistant', model, usage } });
   const compaction = (timestamp: string, usage: Frame): Frame => ({ type: 'compaction', timestamp, usage });
-  const failed = { type: 'message', timestamp: '2026-12-22T12:02:00Z', message: { role: 'assistant', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } };
+  const failed = { type: 'message', timestamp: at(22, 12, 2), message: { role: 'assistant', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } };
 
   // The next request of this type to reach the broker; asked for before it can arrive.
   const seen = (type: string): Promise<any> => new Promise((resolve) => (arrived = (f) => void (f.type === type && resolve(f))));
@@ -204,7 +207,7 @@ describe('hummin usage report', () => {
   });
 
   it('hummin reports its totals after each turn, compactions included', async () => {
-    entries.push(answer('2026-12-22T12:00:00Z', { input: 5, output: 7, cacheRead: 90, cacheWrite: 3 }), compaction('2026-12-22T12:01:00Z', { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }), failed);
+    entries.push(answer(at(22, 12, 0), { input: 5, output: 7, cacheRead: 90, cacheWrite: 3 }), compaction(at(22, 12, 1), { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }), failed);
     const report = seen('usage');
     fire('agent_end');
     const sent = await report;
@@ -214,10 +217,10 @@ describe('hummin usage report', () => {
 
   it('hummin splits days in order, names the last model and sends nothing negative', async () => {
     entries.push(
-      answer('2026-12-23T12:00:00Z', { output: 4 }, 'first'),
-      { type: 'usage', timestamp: '2026-12-22T12:00:00Z', model: 'warm', usage: { input: -5, output: 2.5, cacheRead: 8 } },
-      answer('2026-12-23T12:01:00Z', { input: 2 }, 'last'),
-      { type: 'model_change', timestamp: '2026-12-21T12:00:00Z' },
+      answer(at(23, 12, 0), { output: 4 }, 'first'),
+      { type: 'usage', timestamp: at(22, 12, 0), model: 'warm', usage: { input: -5, output: 2.5, cacheRead: 8 } },
+      answer(at(23, 12, 1), { input: 2 }, 'last'),
+      { type: 'model_change', timestamp: at(21, 12, 0) },
     );
     const report = seen('usage');
     fire('agent_end');
@@ -233,11 +236,11 @@ describe('hummin usage report', () => {
 
   // A fork keeps its parent's entries, stamped before its own header.
   it('hummin leaves a forked session\'s copied history out', async () => {
-    header = { type: 'session', timestamp: '2026-12-22T12:00:00Z' };
+    header = { type: 'session', timestamp: at(22, 12, 0) };
     entries.push(
-      answer('2026-12-21T12:00:00Z', { output: 100 }),
-      answer('2026-12-22T11:59:00Z', { output: 10 }),
-      answer('2026-12-22T12:01:00Z', { output: 4 }),
+      answer(at(21, 12, 0), { output: 100 }),
+      answer(at(22, 11, 59), { output: 10 }),
+      answer(at(22, 12, 1), { output: 4 }),
     );
     const report = seen('usage');
     fire('agent_end');
@@ -246,7 +249,7 @@ describe('hummin usage report', () => {
 
   // A one-shot run shuts the session down before the stop event is answered.
   it('hummin reports a turn whose context goes stale right after it', async () => {
-    entries.push(answer('2026-12-22T12:00:00Z', { output: 4 }));
+    entries.push(answer(at(22, 12, 0), { output: 4 }));
     const report = seen('usage');
     fire('agent_end');
     ctxStale = true;

@@ -817,6 +817,7 @@ describe('runMcpServer', () => {
 
   it('ends within a second when the last report gets no answer', async () => {
     vi.spyOn(UsageReporter.prototype, 'report').mockReturnValue(new Promise(() => {}));
+    const before = signals();
     const up = await launch(await buildStack());
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let returned = false;
@@ -824,11 +825,16 @@ describe('runMcpServer', () => {
       returned = true;
     });
     process.emit('SIGINT', 'SIGINT');
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(500);
+    // Claude Code sends SIGTERM next: without a listener it would end the process mid report.
+    expect(signals()[1]).toBe(before[1]! + 1);
+    process.emit('SIGTERM', 'SIGTERM');
+    await vi.advanceTimersByTimeAsync(499);
     expect(returned).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(returned).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+    expect(signals()).toEqual(before);
   });
 });
 
