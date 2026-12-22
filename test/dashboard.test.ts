@@ -674,9 +674,9 @@ describe('dashboard page', () => {
     const html = files.get('index.html') as string;
     const js = [...files].filter(([f]) => f.endsWith('.js')).map(([, text]) => text).join('\n');
     // theme.js alone blocks, so the first paint has the theme; everything else loads as modules.
-    expect(html.match(/<script[^>]*>/g)).toEqual(['<script src="/theme.js">', '<script type="module" src="/app.js">']);
-    expect(html.indexOf('/theme.js')).toBeLessThan(html.indexOf('<link rel="stylesheet" href="/app.css">'));
-    expect(html).toContain('<link rel="stylesheet" href="/app.css">');
+    expect(html.match(/<script[^>]*>/g)).toEqual(['<script src="theme.js">', '<script type="module" src="app.js">']);
+    expect(html.indexOf('theme.js')).toBeLessThan(html.indexOf('<link rel="stylesheet" href="app.css">'));
+    expect(html).toContain('<link rel="stylesheet" href="app.css">');
     expect(html).not.toMatch(/<script>|<script(?![^>]*\bsrc=)[^>]*>|<style|\sstyle=|\son[a-z]+=/i);
     expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
     expect(js).toContain('createTextNode');
@@ -684,6 +684,9 @@ describe('dashboard page', () => {
       expect(text).not.toMatch(/https?:\/\/(?!www\.w3\.org\/)/);
       expect(text).not.toMatch(/[\u2013\u2014]/);
       expect(text).not.toMatch(/store-?stack|gestionale/i);
+      // the page works under a folder too: only the API is asked for from the root
+      expect(text).not.toMatch(/(?:(?:src|href)="|url\(['"]?)\/|['"`]\/(?!api\/)[\w-]+\.(?:svg|css|js|png|json|html)\b/);
+      expect(text).not.toMatch(/location\.origin \+ '\//);
     }
   });
 });

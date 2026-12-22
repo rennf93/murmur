@@ -619,8 +619,8 @@ textarea.sm { min-height: 56px; }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 
-/* Mid width: three columns share 1100 to 1355, so the side columns give a little. */
-@media (min-width: 1100px) and (max-width: 1355.98px) {
+/* Mid width: three columns share 1024 to 1355, so the side columns give a little. */
+@media (min-width: 1024px) and (max-width: 1355.98px) {
   .app { grid-template-columns: 248px minmax(0, 1fr); }
   .panes { grid-template-columns: minmax(0, 1fr) 340px; }
   .cmdk { width: 240px; }
@@ -628,8 +628,17 @@ textarea.sm { min-height: 56px; }
   .side-foot .foot-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
+/* Under 1100 they give more, so the thread keeps its 430 pixels. */
+@media (min-width: 1024px) and (max-width: 1099.98px) {
+  .app { grid-template-columns: 216px minmax(0, 1fr); }
+  .panes { grid-template-columns: minmax(0, 1fr) 300px; }
+  .peer.grp .stack.mini { display: none; }
+}
+/* A list this narrow has no room for the count beside a waiting badge. */
+@container (max-width: 320px) { .row-bot:has(.badge.ink) .count-l { display: none; } }
+
 /* Narrow ----------------------------------------------------------------- */
-@media (max-width: 1099.98px) {
+@media (max-width: 1023.98px) {
   .app { grid-template-columns: minmax(0, 1fr); }
   .only-narrow { display: grid; }
   .side { position: fixed; z-index: 40; inset: 0 auto 0 0; width: min(300px, 86vw); transform: translateX(-102%); transition: transform var(--base) var(--ease-brand), box-shadow 0s var(--base); }
@@ -658,7 +667,12 @@ textarea.sm { min-height: 56px; }
   .toasts { top: auto; bottom: 104px; left: 12px; right: 12px; transform: none; align-items: stretch; }
   .toast { max-width: none; animation-name: rise; }
 }
-@media (min-width: 1100px) { .toast { animation-name: drop; } }
+@media (min-width: 1024px) { .toast { animation-name: drop; } }
+/* A tablet has room beside the message: at the right, above the dock (--dock is measured). */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .toasts { left: auto; right: 12px; bottom: var(--dock, 104px); align-items: flex-end; }
+  .toast { max-width: 420px; }
+}
 @keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
 @media (max-width: 1023.98px) { .setw { grid-template-columns: minmax(0, 1fr); } .setw > nav { display: none; } .page-in { padding: 20px 14px 40px; } }
 /* Phones: the rail is a bar at the bottom. */
@@ -790,7 +804,7 @@ button.ti:hover { background: var(--surface-sunken); }
   .app { grid-template-columns: 300px minmax(0, 1fr); }
   .app.solo { grid-template-columns: minmax(0, 1fr); }
   .panes { grid-template-columns: minmax(0, 1fr) 440px; }
-  .tv-col { max-width: 880px; }
+  .tv-col, .dock-in { max-width: 880px; }
 }
 @media (max-width: 767.98px) {
   /* 16px, or a phone zooms into the field. */
@@ -813,7 +827,8 @@ button.ti:hover { background: var(--surface-sunken); }
 /* A finger needs 36px. Where the look must not grow, ::after widens what is hit. */
 @media (pointer: coarse) {
   .btn, .btn-s, .chip, .tb, .icon-btn, .text-btn, .send-btn, .pill, .seg button, .to-sum, .foot-btn, .side-foot .foot-btn, .setw > nav button, .mi, .filter-btn, .disclose { min-height: 36px; }
-  .icon-btn, .tb, .cmdk { min-width: 36px; }
+  .icon-btn, .tb, .cmdk, .mini-btn, .foot-btn { min-width: 36px; }
+  .mini-btn, .side-search input { min-height: 36px; }
   .cmdk, .to-box input, .field .to-box input[type="text"], .pal-input input, .ti-refs .badge { min-height: 36px; min-width: 36px; border-radius: 10px; }
   .msg-refs button.badge { overflow: visible; }
   .idchip, .sw, .msg-refs button.badge { position: relative; }

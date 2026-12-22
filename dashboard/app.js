@@ -367,6 +367,9 @@ export function copyText(text, label) {
 }
 export function toast(msg, kind) {
   const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'), h('span', { text: msg }));
+  const dock = $('.dock', el.view);
+  const top = dock && dock.offsetParent ? dock.getBoundingClientRect().top : 0;
+  if (top) el.toasts.style.setProperty('--dock', Math.round(window.innerHeight - top + 8) + 'px'); else el.toasts.style.removeProperty('--dock');
   el.toasts.append(t);
   while (el.toasts.children.length > 2) el.toasts.firstChild.remove();
   setTimeout(() => t.remove(), kind === 'err' ? 7000 : 3500);
@@ -1143,7 +1146,7 @@ function buildHead(t) {
         { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
         { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
         { sep: true },
-        { label: 'Copy link', icon: 'link', run: () => copyText(location.origin + '/#/chat/t' + t.id, 'link') },
+        { label: 'Copy link', icon: 'link', run: () => copyText(location.origin + location.pathname + '#/chat/t' + t.id, 'link') },
         { label: 'Copy thread id', icon: 'copy', run: () => copyText('t' + t.id) },
       ], { align: 'end', label: 'Thread actions' }) }, icon('dots'))));
 }
@@ -2417,8 +2420,7 @@ export function openKeys() {
 }
 
 /* ---------- narrow sidebar ---------- */
-// The rail takes 76 pixels, so chat's columns change width that much later than 1024.
-const mqNarrow = window.matchMedia('(max-width: 1099.98px)');
+const mqNarrow = window.matchMedia('(max-width: 1023.98px)');
 function syncSide() { el.side.inert = el.side.hidden || (mqNarrow.matches && !el.app.classList.contains('nav-open')); }
 function openNav() { el.app.classList.add('nav-open'); el.menuBtn.setAttribute('aria-expanded', 'true'); syncSide(); el.peerFilter.focus(); }
 function closeNav() { el.app.classList.remove('nav-open'); el.menuBtn.setAttribute('aria-expanded', 'false'); syncSide(); }
@@ -2663,7 +2665,7 @@ export function setCount(id, n, bad = false) {
   if (n) p.link.append(h('span', { class: 'rb' + (bad ? ' bad' : ''), text: fmtN(n) }));
   const total = [...counts.values()].reduce((a, b) => a + b, 0);
   document.title = total ? '(' + total + ') murmur' : 'murmur';
-  el.favicon.href = total ? '/logo-dot.svg' : '/logo.svg';
+  el.favicon.href = total ? 'logo-dot.svg' : 'logo.svg';
 }
 
 /* ---------- where the reader was, across a reload ---------- */
