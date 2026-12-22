@@ -1,23 +1,35 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
-import { tmpdir } from 'node:os';
+import { Socket } from 'node:net';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Access } from '../src/access.js';
+import { proof } from '../src/address.js';
+import type { LoginService } from '../src/at-login.js';
 import { runCli } from '../src/cli.js';
 import { startDashboard } from '../src/dashboard.js';
-import type { Dashboard } from '../src/dashboard.js';
+import type { Dashboard, DashboardClient, DashboardOptions } from '../src/dashboard.js';
 import { MurmurError } from '../src/protocol.js';
 
-// Real HTTP on 127.0.0.1 port 0 against a fake broker client. The poll timer
+// Real HTTP to 127.0.0.1 port 0 against a fake broker client. The poll timer
 // is set far out of reach; tests drive dash.poll() themselves, so no sleeps.
 
 const TOKEN = 'a'.repeat(64);
+const home = mkdtempSync(join(tmpdir(), 'murmur-dash-home-'));
+let t = Date.now();
+const access = new Access(home, { now: () => t });
+// The key of one signed-in browser.
+let key = '';
 let responder: (msg: Record<string, unknown>) => unknown = () => ({});
-const fake = { request: vi.fn(async (msg: object) => responder(msg as Record<string, unknown>)) };
+const fake: DashboardClient & { request: ReturnType<typeof vi.fn> } = {
+  request: vi.fn(async (msg: object) => responder(msg as Record<string, unknown>)),
+};
 let dash: Dashboard;
 let base: string;
-const auth = { authorization: 'Bearer ' + TOKEN };
+const auth = { authorization: '', 'content-type': 'application/json' };
+const json = { 'content-type': 'application/json' };
 // Stand-in page files, so these tests do not depend on the real page's content.
 const assetsPath = mkdtempSync(join(tmpdir(), 'murmur-dash-assets-'));
 for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.css', 'p{}'], ['app.js', 'void 0;'], ['logo.svg', '<svg/>']]) {
@@ -25,60 +37,311 @@ for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.
 }
 const assetsDir = pathToFileURL(assetsPath + '/');
 
+const signedIn = (): string => (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
+const start = (client: DashboardClient = fake, o: Partial<DashboardOptions> = {}): Promise<Dashboard> =>
+  startDashboard(client, { port: 0, access, busToken: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir, lookup, ...o });
+let extra = '';
+const lookup = async (name: string): Promise<string[]> => (name === 'studio.lan' ? ['127.0.0.1'] : []);
+
 beforeAll(async () => {
-  dash = await startDashboard(fake as never, { port: 0, token: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir });
+  key = signedIn();
+  auth.authorization = 'Bearer ' + key;
+  dash = await start();
   base = 'http://127.0.0.1:' + String(dash.port);
 });
 afterAll(async () => {
   await dash.close();
   rmSync(assetsPath, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
 });
 beforeEach(() => {
   fake.request.mockClear();
   responder = () => ({ ok: true });
 });
 
-// fetch cannot reliably override Host, so bad-Host requests use node:http.
-function rawGet(path: string, host: string): Promise<number> {
+interface Answer {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+// One request on a connection of its own. With `remote`, the server sees it as
+// coming from another machine; only the address it reads is faked.
+function call(
+  to: Dashboard,
+  method: string,
+  path: string,
+  o: { body?: unknown; key?: string | null; remote?: boolean; headers?: Record<string, string> } = {},
+): Promise<Answer> {
+  const fakeAddress = (s: Socket): void => {
+    Object.defineProperty(s, 'remoteAddress', { value: '192.168.1.9' });
+  };
+  if (o.remote === true) {
+    to.server.prependOnceListener('connection', fakeAddress);
+  }
+  const bearer = o.key === undefined ? key : o.key;
   return new Promise((resolve, reject) => {
-    const req = httpRequest({ host: '127.0.0.1', port: dash.port, path, headers: { host, ...auth } }, (res) => {
-      res.resume();
-      resolve(res.statusCode ?? 0);
-    });
+    const req = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: to.port,
+        method,
+        path,
+        agent: false,
+        headers: { ...json, ...(bearer === null ? {} : { authorization: 'Bearer ' + bearer }), ...o.headers },
+      },
+      (res) => {
+        let text = '';
+        res.on('data', (chunk: Buffer) => {
+          text += chunk.toString('utf8');
+        });
+        res.on('end', () => {
+          resolve({ status: res.statusCode ?? 0, body: JSON.parse(text) as Record<string, unknown> });
+        });
+      },
+    );
     req.on('error', reject);
-    req.end();
+    req.end(o.body === undefined ? undefined : JSON.stringify(o.body));
   });
+}
+
+const code = (a: Answer): string => (a.body.error as { code: string }).code;
+const idOf = (k: string): string => access.check(k) as string;
+
+// An open event stream. `ended` resolves once the server closes it.
+async function stream(to: Dashboard, k: string = key): Promise<{ ended: () => Promise<void>; cancel: () => Promise<void> }> {
+  const res = await fetch('http://127.0.0.1:' + String(to.port) + '/api/stream?t=' + k);
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  await reader.read();
+  return {
+    cancel: () => reader.cancel(),
+    ended: async () => {
+      while (!(await reader.read().catch(() => ({ done: true }))).done) {
+        // Draining to the end.
+      }
+    },
+  };
 }
 
 describe('dashboard auth', () => {
   it.each([
     ['GET', '/api/status', undefined],
     ['GET', '/api/status', 'Bearer wrong'],
-    ['GET', '/api/status', 'Bearer ' + 'a'.repeat(65)],
+    ['GET', '/api/status', 'Bearer ' + 'a'.repeat(64)],
     ['GET', '/api/stream?t=nope', undefined],
+    ['GET', '/api/access', undefined],
     ['POST', '/api/send', undefined],
+    ['POST', '/api/access/code', 'Bearer '],
   ])('%s %s with auth %s is 401 and never reaches the broker', async (method, path, authorization) => {
-    const res = await fetch(base + path, { method, ...(authorization === undefined ? {} : { headers: { authorization } }) });
+    const res = await fetch(base + path, { method, headers: { ...json, ...(authorization === undefined ? {} : { authorization }) } });
     expect(res.status).toBe(401);
     expect(fake.request).not.toHaveBeenCalled();
   });
 
-  it.each([['evil.example'], ['evil.example:' + '1'], ['127.0.0.1:1'], ['localhost']])(
-    'Host %j is 403, even with a valid token and for the page',
-    async (host) => {
-      expect(await rawGet('/api/status', host)).toBe(403);
-      expect(await rawGet('/', host)).toBe(403);
-    },
-  );
-
-  it('accepts localhost:<port> and sets no CORS header', async () => {
-    expect(await rawGet('/api/status', 'localhost:' + String(dash.port))).toBe(200);
+  it('answers to any host name and sets no CORS header', async () => {
+    expect((await call(dash, 'GET', '/api/status', { headers: { host: 'studio.lan:7001' } })).status).toBe(200);
     const res = await fetch(base + '/api/status', { headers: auth });
     expect(res.headers.get('access-control-allow-origin')).toBeNull();
   });
 
-  it('binds loopback only', () => {
-    expect((dash.server.address() as { address: string }).address).toBe('127.0.0.1');
+  it.each([['/api/send'], ['/api/signin'], ['/api/access']])('a POST to %s that is not JSON is 415', async (path) => {
+    for (const type of [undefined, 'text/plain', 'application/jsonp']) {
+      const res = await fetch(base + path, {
+        method: 'POST',
+        headers: { authorization: auth.authorization, ...(type === undefined ? {} : { 'content-type': type }) },
+        body: new Uint8Array([123, 125]),
+      });
+      expect(res.status).toBe(415);
+    }
+    expect(fake.request).not.toHaveBeenCalled();
+  });
+
+  it('signs in, lists the browser, and signs it out with its stream', async () => {
+    const { code: typed } = access.typedCode();
+    const signed = await call(dash, 'POST', '/api/signin', {
+      body: { code: typed },
+      key: null,
+      headers: { 'content-type': 'Application/JSON; charset=utf-8', 'user-agent': 'Mozilla/5.0 (iPhone) Version/18.0 Safari/604' },
+    });
+    expect(signed.status).toBe(200);
+    const mine = signed.body.key as string;
+    const view = await call(dash, 'GET', '/api/access', { key: mine });
+    const you = (view.body.browsers as Array<Record<string, unknown>>).find((b) => b.you === true);
+    expect(you).toMatchObject({ name: 'Safari on iPhone', id: idOf(mine) });
+    const open = await stream(dash, mine);
+    const other = await stream(dash);
+    expect((await call(dash, 'POST', '/api/access/signout', { body: { id: you?.id }, key: mine })).body).toEqual({ ok: true });
+    // Only the signed-out browser's stream ends; the other still gets messages.
+    await open.ended();
+    expect((await call(dash, 'GET', '/api/status', { key: mine })).status).toBe(401);
+    await other.cancel();
+  });
+
+  it.each([
+    ['a code that is not a string', { code: 5 }, 400, 'bad_request'],
+    ['a wrong code', { code: 'AAAA-AAAA' }, 401, 'wrong_code'],
+  ])('answers %s', async (_case, body, status, error) => {
+    t += 1000;
+    const res = await call(dash, 'POST', '/api/signin', { body, key: null });
+    expect([res.status, code(res)]).toEqual([status, error]);
+  });
+
+  it('answers 429 to a flood of wrong codes', async () => {
+    t += 1000;
+    for (let i = 0; i < 10; i += 1) {
+      access.signIn('AAAA-AAAA', 'x');
+    }
+    const res = await call(dash, 'POST', '/api/signin', { body: { code: 'AAAA-AAAA' }, key: null });
+    expect([res.status, code(res)]).toEqual([429, 'too_many_tries']);
+    t += 1000;
+  });
+
+  it('proves who it is to the bus token only', async () => {
+    const nonce = 'ab'.repeat(16);
+    const res = await call(dash, 'GET', '/api/who?n=' + nonce, { key: null });
+    const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+    expect(res.body).toEqual({ murmur: version, proof: proof(TOKEN, nonce, dash.port) });
+    for (const query of ['', '?n=', '?n=ab', '?n=' + 'x'.repeat(32), '?n=' + 'a'.repeat(129)]) {
+      expect((await call(dash, 'GET', '/api/who' + query, { key: null })).status).toBe(400);
+    }
+  });
+});
+
+describe('dashboard sharing', () => {
+  // A connection as the server is handed one, before anything is read.
+  function incoming(remoteAddress: string | undefined, localAddress: string | undefined): Socket {
+    const socket = new Socket();
+    Object.defineProperties(socket, { remoteAddress: { value: remoteAddress }, localAddress: { value: localAddress } });
+    dash.server.emit('connection', socket);
+    return socket;
+  }
+
+  it('drops another machine before reading, unless sharing is on', async () => {
+    const dropped = incoming('192.168.1.9', '192.168.1.5');
+    expect(dropped.destroyed).toBe(true);
+    expect(dropped.listenerCount('data')).toBe(0);
+    // A socket that closed before its address was read counts as another machine.
+    expect(incoming(undefined, undefined).destroyed).toBe(true);
+    expect((await call(dash, 'POST', '/api/access', { body: { sharing: true } })).body).toMatchObject({ sharing: true });
+    const kept = incoming('192.168.1.9', '192.168.1.5');
+    const gone = incoming('192.168.1.9', '192.168.1.5');
+    const own = incoming('192.168.1.5', '192.168.1.5');
+    expect(kept.destroyed).toBe(false);
+    const closed = new Promise((resolve) => gone.once('close', resolve));
+    gone.destroy();
+    await closed;
+    await call(dash, 'POST', '/api/access', { body: { sharing: false } });
+    expect(kept.destroyed).toBe(true);
+    expect(own.destroyed).toBe(false);
+    own.destroy();
+    expect(incoming('192.168.1.9', '192.168.1.5').destroyed).toBe(true);
+  });
+
+  it('keeps sharing off when the key file cannot be read', () => {
+    const settings = vi.spyOn(access, 'settings').mockImplementation(() => {
+      throw new Error('unreadable');
+    });
+    expect(incoming('192.168.1.9', '192.168.1.5').destroyed).toBe(true);
+    settings.mockRestore();
+  });
+
+  const lan = Object.values(networkInterfaces())
+    .flat()
+    .find((i) => i?.family === 'IPv4' && !i.internal)?.address;
+
+  it.skipIf(lan === undefined)("works on the computer's own network address with sharing off", async () => {
+    const res = await fetch('http://' + (lan as string) + ':' + String(dash.port) + '/api/status', { headers: auth });
+    expect(res.status).toBe(200);
+  });
+
+  it.each([
+    ['GET', '/api/access', undefined, 200],
+    ['POST', '/api/access', { sharing: false }, 403],
+    ['POST', '/api/access/code', {}, 403],
+    ['POST', '/api/access/signout', 'own', 200],
+    ['POST', '/api/access/signout', 'other', 403],
+  ])('from another machine %s %s with %j is %i', async (method, path, body, status) => {
+    access.set({ sharing: true });
+    const mine = signedIn();
+    const sent = body === 'own' ? { id: idOf(mine) } : body === 'other' ? { id: idOf(key) } : body;
+    const res = await call(dash, method, path, { key: mine, remote: true, ...(sent === undefined ? {} : { body: sent }) });
+    expect(res.status).toBe(status);
+    if (status === 403) {
+      expect(code(res)).toBe('only_here');
+    } else if (path === '/api/access') {
+      expect(res.body.here).toBe(false);
+    }
+    access.set({ sharing: false });
+  });
+});
+
+describe('dashboard access', () => {
+  it('shows the address, the browsers and a new code', async () => {
+    access.set({ host: 'studio.lan', sharing: false });
+    const view = await call(dash, 'GET', '/api/access');
+    expect(view.body).toMatchObject({
+      address: 'http://studio.lan:' + String(dash.port),
+      host: 'studio.lan',
+      custom: true,
+      sharing: false,
+      atLogin: null,
+      here: true,
+    });
+    const made = await call(dash, 'POST', '/api/access/code', { body: {} });
+    expect(made.body.code).toMatch(/^.{4}-.{4}$/);
+    expect(access.signIn(made.body.code as string, 'x')).toHaveProperty('key');
+  });
+
+  it('takes a new name only if it leads here', async () => {
+    for (const host of ['other.lan', 'a b', 5]) {
+      const res = await call(dash, 'POST', '/api/access', { body: { host, sharing: true } });
+      expect(res.status).toBe(400);
+      expect((res.body.error as { message: string }).message).toBe(String(host) + ' does not lead to this computer');
+    }
+    expect(access.settings().sharing).toBe(false);
+    expect((await call(dash, 'POST', '/api/access', { body: { host: 'Studio.LAN' } })).body).toMatchObject({ host: 'studio.lan', custom: true });
+    expect((await call(dash, 'POST', '/api/access', { body: { host: null } })).body).toMatchObject({ host: 'localhost', custom: false });
+  });
+
+  it.each([[{ sharing: 'yes' }], [{ atLogin: 1 }], [{ atLogin: true }]])('refuses %j without a login service', async (body) => {
+    expect((await call(dash, 'POST', '/api/access', { body })).status).toBe(400);
+  });
+
+  it('turns the login service on and off', async () => {
+    let on = false;
+    const login: LoginService = {
+      path: '/nowhere',
+      on: () => on,
+      set: (v) => {
+        on = v;
+      },
+    };
+    const withLogin = await start(fake, { login });
+    for (const atLogin of [true, false]) {
+      expect((await call(withLogin, 'POST', '/api/access', { body: { atLogin } })).body.atLogin).toBe(atLogin);
+      expect(on).toBe(atLogin);
+    }
+    await withLogin.close();
+  });
+
+  it.each([
+    ['POST', '/api/access/signout', { id: 'nope' }, 404],
+    ['POST', '/api/access/signout', {}, 400],
+    ['POST', '/api/access/nope', {}, 404],
+    ['DELETE', '/api/access', undefined, 404],
+  ])('%s %s with %j is %i', async (method, path, body, status) => {
+    expect((await call(dash, method, path, body === undefined ? {} : { body })).status).toBe(status);
+  });
+
+  it('sweeps the forwarding page every minute', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const sweep = vi.spyOn(access, 'sweep');
+    const swept = await start();
+    expect(sweep).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    expect(sweep).toHaveBeenCalledTimes(2);
+    await swept.close();
+    vi.useRealTimers();
+    sweep.mockRestore();
   });
 });
 
@@ -290,7 +553,7 @@ describe('dashboard stream', () => {
       ids.push(afterId);
       return { messages: afterId === 300 ? [{ id: 301, sender: 'bob', body: 'hello', recipients: ['a'] }] : [] };
     };
-    const res = await fetch(base + '/api/stream?t=' + TOKEN);
+    const res = await fetch(base + '/api/stream?t=' + key);
     expect(res.headers.get('content-type')).toBe('text/event-stream');
     const reader = (res.body as ReadableStream<Uint8Array>).getReader();
     const decoder = new TextDecoder();
@@ -319,7 +582,7 @@ describe('dashboard poller and ping', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const solo = await startDashboard(
+    const solo = await start(
       {
         request: async (msg: object) => {
           calls.push(msg as Record<string, unknown>);
@@ -330,24 +593,22 @@ describe('dashboard poller and ping', () => {
           return { messages: [] };
         },
       },
-      { port: 0, assetsDir },
     );
     const first = solo.poll();
     await solo.poll();
     release();
     await first;
     expect(calls).toEqual([{ type: 'threads', limit: 1 }, { type: 'tail', afterId: 0, limit: 200 }]);
-    expect(solo.token).toMatch(/^[0-9a-f]{64}$/);
     await solo.close();
   });
 
   it('writes a ping comment to every open stream on the ping interval', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const pinger = await startDashboard(fake as never, { port: 0, token: TOKEN, pollMs: 50, pingMs: 50, assetsDir });
+    const pinger = await start(fake, { pollMs: 50, pingMs: 50 });
     try {
       const streamUrl = 'http://127.0.0.1:' + String(pinger.port) + '/api/stream';
       // The first stream authenticates with ?t=, the second with the bearer header.
-      const res = await fetch(streamUrl + '?t=' + TOKEN);
+      const res = await fetch(streamUrl + '?t=' + key);
       const second = await fetch(streamUrl, { headers: auth });
       expect(second.status).toBe(200);
       const reader = (res.body as ReadableStream<Uint8Array>).getReader();
@@ -366,6 +627,62 @@ describe('dashboard poller and ping', () => {
     }
   });
 
+  it.each([
+    ['whose key was signed out elsewhere', () => new Access(home).signOut(idOf(extra))],
+    ['when the key file cannot be read', () => vi.spyOn(access, 'check').mockImplementation(() => {
+      throw new Error('unreadable');
+    })],
+  ])('ends a stream %s at the next ping', async (_case, lose) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    extra = signedIn();
+    const pinger = await start(fake, { pollMs: 50, pingMs: 50 });
+    try {
+      const open = await stream(pinger, extra);
+      lose();
+      vi.advanceTimersByTime(50);
+      await open.ended();
+    } finally {
+      vi.restoreAllMocks();
+      await pinger.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('answers 503 and ends the streams while the broker is away, then goes on where it was', async () => {
+    const asked: number[] = [];
+    const lasting: DashboardClient = {
+      up: true,
+      request: async <T>(msg: object): Promise<T> => {
+        if (lasting.up === false) {
+          throw new MurmurError('broker_down', 'the broker is not running');
+        }
+        const m = msg as { type: string; afterId: number };
+        if (m.type === 'tail') {
+          asked.push(m.afterId);
+          return { messages: m.afterId === 0 ? [{ id: 7 }] : [] } as T;
+        }
+        return (m.type === 'threads' ? [] : {}) as T;
+      },
+    };
+    const d = await start(lasting);
+    await d.poll();
+    const open = await stream(d);
+    lasting.onChange?.(true);
+    lasting.up = false;
+    lasting.onChange?.(false);
+    await open.ended();
+    await d.poll();
+    for (const path of ['/api/stream?t=' + key, '/api/status']) {
+      const res = await call(d, 'GET', path);
+      expect([res.status, code(res)]).toEqual([503, 'broker_down']);
+    }
+    expect((await call(d, 'GET', '/api/access')).status).toBe(200);
+    lasting.up = true;
+    await d.poll();
+    expect(asked).toEqual([0, 7]);
+    await d.close();
+  });
+
   it('drops the connection when the reply cannot be serialised after headers went out', async () => {
     responder = () => ({ n: 1n });
     await expect(fetch(base + '/api/status', { headers: auth })).rejects.toThrow();
@@ -373,9 +690,20 @@ describe('dashboard poller and ping', () => {
 });
 
 describe('murmur dashboard command', () => {
-  it.each([[['--port', 'abc']], [['--port', '70000']], [['--port']], [['--open-wide']]])('rejects %j before connecting', async (args) => {
+  it.each([
+    [['--port', 'abc']],
+    [['--port', '70000']],
+    [['--port']],
+    [['--open-wide']],
+    [['--code', '--no-open']],
+    [['--at-login']],
+    [['--at-login', 'maybe']],
+    [['--at-login', 'on', '--port', '1']],
+  ])('rejects %j before connecting', async (args) => {
+    vi.stubEnv('MURMUR_HOME', home);
     const err: string[] = [];
     expect(await runCli(['dashboard', ...args], { out: () => undefined, err: (s) => err.push(s) })).toBe(1);
     expect(err.join('')).toContain('murmur dashboard');
+    vi.unstubAllEnvs();
   });
 });

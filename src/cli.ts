@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { MurmurClient, connectBroker, isBrokerDown } from './client.js';
+import { Access } from './access.js';
+import { defaultHost, whoHolds } from './address.js';
+import { loginService } from './at-login.js';
+import { LastingClient, MurmurClient, connectBroker, isBrokerDown } from './client.js';
 import { ensureHome, getPaths, isRemoteHome, readToken } from './config.js';
 import type { CoreEvents } from './core.js';
 import { HOOK_CLIENTS, runHook } from './hooks.js';
@@ -53,7 +56,7 @@ const NAME_USAGE = 'usage: murmur name <handle>   (renames the agent session thi
 const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads)';
 const GROUPS_USAGE =
   'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name>';
-const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>] [--no-open]';
+const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>] [--no-open] | dashboard --code | dashboard --at-login on|off';
 const SLASH_USAGE =
   '/murmur <group | handle[,more]> <message>   (sent as renn, via the session you type it in; run bare like this for peers and groups)';
 
@@ -149,7 +152,8 @@ function printUsage(err: Sink): void {
     '  thread [<id> [--since <n>] [--full] [--message <id>]]  no id lists recent threads',
     '  groups [list] | groups create <name> | groups add <name> <members...>',
     '         | groups remove <name> <members...> | groups delete <name>',
-    '  dashboard [--port N] [--no-open]  local web dashboard (127.0.0.1, default 7787) to watch and join the bus as the owner; opens your browser',
+    '  dashboard [--port N] [--no-open]  web dashboard (default port 7787) to watch and join the bus as the owner; opens your browser',
+    '  dashboard --code | --at-login on|off  a sign-in code for another browser; start the dashboard with the computer',
     '  install <' + INSTALL_CLIENTS.join('|') + '>',
   ];
   err(lines.join('\n') + '\n');
@@ -456,8 +460,43 @@ async function cmdName(args: string[], out: Sink, err: Sink): Promise<number> {
   }
 }
 
-// Auth-only connection; each command registers the identity it needs.
+async function dashboardAddress(access: Access, port: number): Promise<string> {
+  return 'http://' + (access.settings().host ?? (await defaultHost())) + ':' + String(port);
+}
+
+// Needs neither a broker nor a running dashboard: both work on the same file.
+async function dashboardCode(out: Sink): Promise<number> {
+  const access = new Access(getPaths().home);
+  const address = await dashboardAddress(access, access.settings().port);
+  out('Open ' + address + '/ and enter ' + access.typedCode().code + ' within 10 minutes.\n');
+  if (!access.settings().sharing) {
+    out('Other devices reach it once you turn on Settings, Access, Share on the local network.\n');
+  }
+  return 0;
+}
+
+function dashboardAtLogin(on: boolean, out: Sink, err: Sink): number {
+  const service = loginService();
+  if (service === null) {
+    err('murmur dashboard: --at-login is not available on this system\n');
+    return 1;
+  }
+  service.set(on);
+  out(service.path + '\ntakes effect at your next login\n');
+  return 0;
+}
+
 async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: string) => void): Promise<number> {
+  if (args.includes('--code') || args.includes('--at-login')) {
+    if (args.length === 1 && args[0] === '--code') {
+      return dashboardCode(out);
+    }
+    if (args.length === 2 && args[0] === '--at-login' && (args[1] === 'on' || args[1] === 'off')) {
+      return dashboardAtLogin(args[1] === 'on', out, err);
+    }
+    err('murmur dashboard: --code and --at-login go alone, and --at-login takes on or off\n' + DASHBOARD_USAGE + '\n');
+    return 1;
+  }
   const parsed = parseFlags(args, ['--port'], DASHBOARD_USAGE, 'dashboard', err);
   if (parsed === null) {
     return 1;
@@ -467,52 +506,86 @@ async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: st
     err('murmur dashboard: unknown argument ' + (extra[0] as string) + '\n' + DASHBOARD_USAGE + '\n');
     return 1;
   }
-  const port = Number(parsed.values.get('--port') ?? '7787');
+  const paths = getPaths();
+  const access = new Access(paths.home);
+  const asked = parsed.values.get('--port');
+  const port = asked === undefined ? access.settings().port : Number(asked);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     err('murmur dashboard: --port needs an integer from 0 to 65535\n' + DASHBOARD_USAGE + '\n');
     return 1;
   }
-  const client = await connectCli();
+  const token = readToken(paths);
+  // Port 0 is a free port for this run only.
+  const remember = (): void => {
+    if (asked !== undefined && port !== 0) {
+      access.set({ port });
+    }
+  };
+  // Without a browser to open, no code: the login service's output lands in a log.
+  const announce = (address: string): void => {
+    out('murmur dashboard: ' + address + '/\n');
+    if (!parsed.positionals.includes('--no-open')) {
+      const { code } = access.typedCode();
+      open(access.forwardPage(address));
+      out('If no browser opens, open that address and enter the code ' + code + ' (10 minutes).\n');
+    }
+  };
+  const taken = (): number => {
+    err(
+      'murmur dashboard: port ' + String(port) +
+        ' is taken by another program. If it is an older murmur dashboard, stop it; otherwise choose another port with --port.\n',
+    );
+    return 1;
+  };
+  // Asked first: on macOS listening succeeds beside a program on 127.0.0.1.
+  if (port !== 0) {
+    const holder = await whoHolds(port, token);
+    if (holder === 'us') {
+      remember();
+      announce(await dashboardAddress(access, port));
+      return 0;
+    }
+    if (holder === 'other') {
+      return taken();
+    }
+  }
+  const client = new LastingClient({
+    connect: () => MurmurClient.connect({ socketPath: paths.socketPath, token: readToken(paths) }),
+    hello: () => identityMessage(null, 'owner'),
+  });
+  await client.open(() => connectBroker({ socketPath: paths.socketPath, token }));
+  if (!client.up) {
+    err('murmur dashboard: the broker is not reachable, trying again until it is\n');
+  }
   const { startDashboard } = await import('./dashboard.js');
   let dash: Awaited<ReturnType<typeof startDashboard>>;
   try {
-    await client.request<RegisterResult>(identityMessage(null, 'owner'));
-    dash = await startDashboard(client, { port });
+    dash = await startDashboard(client, { port, access, busToken: token, login: loginService() });
   } catch (e) {
     client.close();
+    if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+      return taken();
+    }
     throw e;
   }
-  const url = 'http://127.0.0.1:' + String(dash.port) + '/#' + dash.token;
-  out('murmur dashboard: ' + url + '\n');
-  if (!parsed.positionals.includes('--no-open')) {
-    open(url);
-  }
+  remember();
+  announce(await dashboardAddress(access, dash.port));
   return new Promise<number>((resolve) => {
     let done = false;
-    const finish = (code: number): void => {
+    const finish = (): void => {
       if (done) {
         return;
       }
       done = true;
-      process.off('SIGINT', onSignal);
-      process.off('SIGTERM', onSignal);
+      process.off('SIGINT', finish);
+      process.off('SIGTERM', finish);
       client.close();
       void dash.close().then(() => {
-        resolve(code);
+        resolve(0);
       });
     };
-    const onSignal = (): void => {
-      finish(0);
-    };
-    process.once('SIGINT', onSignal);
-    process.once('SIGTERM', onSignal);
-    client.onClosed = () => {
-      if (done) {
-        return;
-      }
-      err('murmur dashboard: lost the broker connection\n');
-      finish(1);
-    };
+    process.once('SIGINT', finish);
+    process.once('SIGTERM', finish);
   });
 }
 
