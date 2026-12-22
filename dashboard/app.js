@@ -5,6 +5,7 @@
 
 import settings from './settings.js';
 import { groupPage, groupsPage, newGroup } from './groups.js';
+import { cleanUp, sessionPage, sessionsPage } from './sessions.js';
 
 /* ---------- util ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -72,6 +73,7 @@ const ICONS = {
   userplus: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM19 8v6M22 11h-6',
   send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
   broom: 'M19 3 11 11M14 8l2 2M3 21l4-9 5 5-9 4zM7 12l5 5',
+  screen: 'M3 4h18v12H3zM8 21h8M12 16v5',
   pencil: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
   gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
   dots: 'M5 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM19 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',
@@ -185,7 +187,7 @@ function showSignin() {
   if (signedOut()) return;
   closePop(false); hideTip();
   // The message sheet and the reply boxes stay as they are, so typed text is there after signing in.
-  closeLayer(el.confirmLayer); closeLayer(el.panelLayer);
+  closeLayer(el.confirmLayer);
   // Nothing of a thread may show here: no notice, no count in the tab. Kept notices come back with the sign-in.
   el.toasts.replaceChildren();
   for (const p of PAGES) setCount(p.id, 0);
@@ -347,7 +349,7 @@ function plusBtn(n, title, items, cls, inRow) {
 const plusId = (node, id) => { const b = node.querySelector('.plus'); if (b) b.id = id; return node; };
 const personItem = (hd) => {
   const p = peerOf(hd);
-  return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '', run: p && !p.isOwner ? () => openPeerPanel(hd) : null };
+  return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '', run: p && !p.isOwner ? () => go('#/session/' + hd) : null };
 };
 const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, run: () => openConversation(g) });
 function stack(handles, max, inRow) {
@@ -373,14 +375,15 @@ export function copyText(text, label) {
     if (was && was.focus) was.focus();
   }
 }
-export function toast(msg, kind) {
+export function toast(msg, kind, action) {
   if (signedOut()) return;
-  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'), h('span', { text: msg }));
+  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'), h('span', { text: msg }),
+    action ? h('button', { type: 'button', class: 'toast-act', onclick: () => { t.remove(); action.run(); }, text: action.label }) : null);
   clearDock();
   el.toasts.append(t);
   const passing = el.toasts.querySelectorAll('.toast:not(.sticky)');
   if (passing.length > 2) passing[0].remove();
-  setTimeout(() => t.remove(), kind === 'err' ? 7000 : 3500);
+  setTimeout(() => t.remove(), kind === 'err' || action ? 8000 : 3500);
 }
 /** How far from the bottom a notice has to stay to clear the message box. */
 function clearDock() {
@@ -621,7 +624,7 @@ function peerRow(p) {
   const full = (you ? 'You (' + p.handle + ')' : (p.display ? p.display + ' (' + p.handle + ')' : p.handle)) + (p.cwd ? '\n' + p.cwd : '') + (p.machine ? '\n' + p.machine : '');
   const subTxt = you ? (p.display || 'Owner') : (place || p.client || PRES_WORD[p.presence] || p.presence);
   const tip = you ? plural(unread, 'message', 'messages') + ' waiting on you' : plural(unread, 'message', 'messages') + ' they have not answered';
-  return h('button', { type: 'button', class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''), title: full, 'data-handle': p.handle, 'aria-haspopup': you ? null : 'dialog', onclick: () => (you ? goWaiting() : openPeerPanel(p.handle)) },
+  return h('button', { type: 'button', class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''), title: full, 'data-handle': p.handle, onclick: () => (you ? goWaiting() : go('#/session/' + p.handle)) },
     avatar(p.handle, '', p.presence),
     h('span', { class: 'peer-text' },
       h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: you ? 'You' : (p.display || p.handle) }), !you && since != null ? timeEl(since, 'peer-time', true) : null),
@@ -648,7 +651,8 @@ export function renderPeers() {
   const gs = state.groups.filter((g) => !q || g.name.toLowerCase().includes(q));
   const byActivity = (a, b) => (a.lastActivityAgeMs ?? Infinity) - (b.lastActivityAgeMs ?? Infinity) || a.handle.localeCompare(b.handle);
   const owner = ps.find((p) => p.isOwner);
-  const rest = ps.filter((p) => !p.isOwner);
+  const rest = ps.filter((p) => !p.isOwner && !p.archived);
+  const archived = state.peers.filter((p) => p.archived).length;
   const working = rest.filter((p) => p.presence === 'busy').sort(byActivity);
   const waiting = rest.filter((p) => p.presence === 'idle' || p.presence === 'online').sort(byActivity);
   const off = rest.filter((p) => !isLive(p)).sort(byActivity);
@@ -667,8 +671,9 @@ export function renderPeers() {
       h('div', { class: 'disclose-row' },
         h('button', { type: 'button', class: 'disclose', 'aria-expanded': String(!!offOpen), 'aria-controls': 'offline-list', onclick: () => { state.offlineOpen = !state.offlineOpen; state.offlineAnim = true; renderPeers(); } },
           icon('right', 'xs'), 'Offline (' + fmtN(off.length) + ')'),
-        h('button', { type: 'button', class: 'text-btn', id: 'cleanup-btn', tip: 'Remove peers nothing refers to', onclick: cleanUp, text: 'Clean up' })),
+        h('button', { type: 'button', class: 'text-btn', id: 'cleanup-btn', tip: 'Archive what has been away, remove unused names', onclick: cleanUp, text: 'Clean up' })),
       h('div', { id: 'offline-list', class: state.offlineAnim ? 'fade-in' : null, hidden: !offOpen }, offOpen ? off.map(peerRow) : null)) : null,
+    archived ? h('a', { class: 'peer-arch', id: 'archived-link', href: '#/sessions/archived' }, 'Archived (' + fmtN(archived) + ')') : null,
     !ps.length && !gs.length ? h('p', { class: 'empty-l', style: { padding: '24px 10px', textAlign: 'center', margin: '0 auto' }, text: state.peerQ.trim() ? 'Nobody matches "' + state.peerQ.trim() + '".' : 'No one to show yet.' }) : null,
   ];
   state.offlineAnim = false; // the fade plays only when the user opens the list, not on every 10 s refresh
@@ -706,18 +711,6 @@ function openConversation(name) {
   if (g && g.threadId) { openThread(g.threadId); return; }
   openComposer({ to: ['@' + name], ctx: '@' + name + ' has no conversation yet. Your first message starts it.' });
 }
-async function cleanUp() {
-  const ok = await confirmDialog({ title: 'Clean up offline peers?', text: 'Remove peers nothing refers to: no session, message, delivery or group. Everyone else stays.', confirmLabel: 'Remove' });
-  if (!ok) return;
-  try {
-    const gone = await api('/api/prune', { method: 'POST', body: {} });
-    const list = Array.isArray(gone) ? gone : (gone && gone.removed) || [];
-    const n = list.length;
-    toast(n ? 'Removed ' + plural(n, 'stale peer', 'stale peers') : 'Nothing to clean up');
-    loadStatus();
-  } catch (e) { toast(e.message, 'err'); }
-}
-
 /* ---------- thread list ---------- */
 const metaOf = (t) => ({ name: (t && t.name) || null, tstate: t && t.state === 'resolved' ? 'resolved' : 'open', archived: !!(t && t.archived) });
 function previewOf(id, count) {
@@ -1828,9 +1821,9 @@ function paletteItems(q) {
   if (ql && pal.foundFor === ql) for (const t of pal.found) if (!th.some((x) => x.id === t.threadId)) th.push({ id: t.threadId, name: t.name, first: t.first, lastAt: t.lastAt });
   if (th.length) groups.push({ label: 'Threads', items: th.slice(0, ql ? 6 : 5).map((t) => ({ icon: 'message', title: t.name || t.first || '(no subject)', right: t.lastAt ? rel(t.lastAt) : '', run: () => openThread(t.id) })) });
   const gs = ql ? state.groups.filter((g) => g.name.toLowerCase().includes(ql.replace(/^@/, ''))).slice(0, 6) : [];
-  if (gs.length) groups.push({ label: 'Groups', items: gs.map((g) => ({ icon: 'users', title: '@' + g.name, right: plural(g.members.length, 'member', 'members'), run: () => openConversation(g.name) })) });
+  if (gs.length) groups.push({ label: 'Groups', items: gs.map((g) => ({ icon: 'users', title: '@' + g.name, right: plural(g.members.length, 'member', 'members'), run: () => go('#/group/' + g.name) })) });
   const ppl = state.peers.filter((p) => !p.isOwner && (!ql || (p.handle + ' ' + (p.display || '')).toLowerCase().includes(ql))).sort((a, b) => PRES_ORDER[a.presence] - PRES_ORDER[b.presence]).slice(0, ql ? 6 : 4);
-  if (ppl.length) groups.push({ label: 'People', items: ppl.map((p) => ({ icon: 'users', title: p.display || p.handle, sub: p.display ? p.handle : null, right: PRES_WORD[p.presence], run: () => openPeerPanel(p.handle) })) });
+  if (ppl.length) groups.push({ label: 'People', items: ppl.map((p) => ({ icon: 'users', title: p.display || p.handle, sub: p.display ? p.handle : null, right: PRES_WORD[p.presence], run: () => go('#/session/' + p.handle) })) });
   const acts = [
     { icon: 'plus', title: 'New message', right: 'c', run: () => openComposer() },
     { icon: 'inbox', title: 'Waiting on you', right: 'g w', run: () => goView('waiting') },
@@ -1949,7 +1942,7 @@ function makePicker(cfg) {
   const find = () => {
     const q = input.value.trim().toLowerCase();
     const ex = new Set(cfg.exclude());
-    const ps = state.peers.filter((p) => !p.isOwner && !ex.has(p.handle) && (!q || (p.handle + ' ' + (p.display || '')).toLowerCase().includes(q)))
+    const ps = state.peers.filter((p) => !p.isOwner && !p.archived && !ex.has(p.handle) && (!q || (p.handle + ' ' + (p.display || '')).toLowerCase().includes(q)))
       .sort((a, b) => PRES_ORDER[a.presence] - PRES_ORDER[b.presence]).slice(0, cfg.groups ? 6 : 8).map((p) => ({ value: p.handle, peer: p }));
     const gs = cfg.groups ? state.groups.filter((g) => !ex.has('@' + g.name) && (!q || g.name.toLowerCase().includes(q.replace(/^@/, '')))).slice(0, 3).map((g) => ({ value: '@' + g.name, group: g })) : [];
     return ps.concat(gs);
@@ -2433,24 +2426,6 @@ export function confirmDialog(o) {
   });
 }
 
-/* side panels: person and group */
-function showPanel(title, body, foot, focus) {
-  el.panelTitle.textContent = title;
-  el.panelBody.replaceChildren(...body.filter(Boolean));
-  el.panelFoot.replaceChildren(...foot.filter(Boolean));
-  el.panelFoot.hidden = !el.panelFoot.children.length;
-  if (!layers.some((l) => l.el === el.panelLayer)) openLayer(el.panelLayer, null);
-  const f = focus || el.panelClose;
-  f.focus();
-}
-const closePanel = () => closeLayer(el.panelLayer);
-export async function groupCall(action, name, members, more) {
-  // A broker of 0.6.0 ignores the members of a create, so they are added right after.
-  let r = await api('/api/groups', { method: 'POST', body: Object.assign({ action, name }, action !== 'create' && members ? { members } : {}, more) });
-  if (action === 'create' && members && members.length) r = await api('/api/groups', { method: 'POST', body: { action: 'add', name, members } });
-  await loadGroups();
-  return r;
-}
 function presenceLine(p) {
   const since = peerSince(p);
   if (p.presence === 'busy') return 'busy' + (since != null ? ' for ' + rel(since, true) : '');
@@ -2458,53 +2433,16 @@ function presenceLine(p) {
   if (p.presence === 'online') return 'online';
   return 'offline' + (since != null ? ' since ' + DATE_FULL.format(since) : '');
 }
-function openPeerPanel(handle) {
-  const p = peerOf(handle);
-  if (!p) return;
-  const name = p.display || p.handle;
-  const mine = state.groups.filter((g) => g.members.includes(handle));
-  const kv = (k, v) => [h('dt', { text: k }), h('dd', null, v)];
-  const addSlot = h('div', { class: 'pp-add', hidden: true });
-  const addBtn = h('button', { type: 'button', class: 'btn btn-outline btn-s', 'aria-expanded': 'false', onclick: () => {
-    addSlot.hidden = !addSlot.hidden; addBtn.setAttribute('aria-expanded', String(!addSlot.hidden));
-    if (!addSlot.hidden) { paintAdd(); const f = $('button, input', addSlot); if (f) f.focus(); }
-  } }, icon('userplus', 's'), 'Add to group');
-  const addTo = async (gname, create) => {
-    try {
-      if (create) await groupCall('create', gname, [handle]); else await groupCall('add', gname, [handle]);
-      toast('Added ' + name + ' to ' + gname);
-      openPeerPanel(handle);
-    } catch (e) { toast(e.message, 'err'); }
-  };
-  function paintAdd() {
-    const open = state.groups.filter((g) => !g.members.includes(handle));
-    const nameIn = h('input', { type: 'text', 'aria-label': 'New group name', placeholder: 'New group name', autocomplete: 'off', spellcheck: 'false' });
-    const make = h('button', { type: 'button', class: 'btn btn-primary btn-s', disabled: true, onclick: () => addTo(nameIn.value.trim(), true), text: 'Create' });
-    nameIn.addEventListener('input', () => { make.disabled = !nameIn.value.trim(); });
-    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && nameIn.value.trim()) { e.preventDefault(); addTo(nameIn.value.trim(), true); } });
-    addSlot.replaceChildren(
-      open.length ? h('div', { class: 'chips' }, open.map((g) => h('button', { type: 'button', class: 'chip', onclick: () => addTo(g.name, false), text: g.name }))) : null,
-      h('div', { class: 'inline-new' }, nameIn, make));
-  }
-  showPanel(name, [
-    h('div', { class: 'pp-id' }, avatar(handle, 'l', p.presence),
-      h('div', { class: 'pp-id-t' }, h('p', { class: 'pp-name', text: name }),
-        h('div', { class: 'pp-handle' }, h('code', { text: handle }), h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Copy handle ' + handle, onclick: () => copyText(handle, 'handle') }, icon('copy', 's'))))),
-    h('dl', { class: 'kv' },
-      kv('Client', p.client || 'Unknown'),
-      p.cwd ? kv('Folder', h('span', { class: 'pp-path' }, h('code', { title: p.cwd, text: p.cwd }), h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Copy folder path', onclick: () => copyText(p.cwd, 'folder') }, icon('copy', 's')))) : null,
-      p.machine ? kv('Machine', machineOf(p.machine)) : null,
-      kv('Status', h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), presenceLine(p))),
-      p.role ? kv('Role', p.role) : null,
-      kv('Unanswered', (p.unanswered ?? p.unread) > 0 ? plural(p.unanswered ?? p.unread, 'message', 'messages') + ' they have not answered' : 'Nothing unanswered')),
-    h('section', { class: 'pp-sec' }, h('h3', { text: 'Groups' }),
-      mine.length ? h('div', { class: 'chips' }, mine.map((g) => h('button', { type: 'button', class: 'chip', title: 'Open group ' + g.name, onclick: () => { closePanel(); go('#/group/' + g.name); }, text: g.name }))) : h('p', { class: 'muted', text: 'Not in any group.' }),
-      h('div', null, addBtn), addSlot),
-  ], [
-    h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => { closePanel(); setPerson(handle); }, text: 'Show threads with them' }),
-    h('button', { type: 'button', class: 'btn btn-primary', id: 'pp-msg', onclick: () => { closePanel(); openComposer({ to: [handle] }); } }, icon('message', 's'), 'Message'),
-  ], null);
+
+/* groups */
+export async function groupCall(action, name, members, more) {
+  // A broker of 0.6.0 ignores the members of a create, so they are added right after.
+  let r = await api('/api/groups', { method: 'POST', body: Object.assign({ action, name }, action !== 'create' && members ? { members } : {}, more) });
+  if (action === 'create' && members && members.length) r = await api('/api/groups', { method: 'POST', body: { action: 'add', name, members } });
+  await loadGroups();
+  return r;
 }
+
 /* settings sheet */
 export const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');
 export function setThemePref(v) {
@@ -2521,7 +2459,7 @@ export function paintSendHints() {
 const KEYS = [
   [['j', 'k'], 'Next and previous thread'], [['Enter'], 'Open the focused thread'], [['x'], 'Select or deselect a thread'], [['Shift', 'R'], 'Resolve the selected or open thread'], [['Shift', 'E'], 'Archive the selected or open thread'],
   [['r'], 'Reply to the last message'], [['c'], 'New message'], [['e'], 'Mark the open thread done'], [['a'], 'Approve the newest waiting message'],
-  [['g', 'c'], 'Chat'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'], [[MOD, 'K'], 'Search and commands'], [['/'], 'Search and commands'], [['?'], 'This dialog'], [['Esc'], 'Close the top layer'],
+  [['g', 'c'], 'Chat'], [['g', 'r'], 'Groups'], [['g', 's'], 'Sessions'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'], [[MOD, 'K'], 'Search and commands'], [['/'], 'Search and commands'], [['?'], 'This dialog'], [['Esc'], 'Close the top layer'],
 ];
 export function openKeys() {
   el.keysList.replaceChildren(...KEYS.flatMap(([ks, d]) => [h('dt', null, ks.map((k) => h('kbd', { text: k }))), h('dd', { text: d })]));
@@ -2671,7 +2609,7 @@ function onKey(e) {
 /* ---------- pages and links ---------- */
 const chatPage = { id: 'chat', label: 'Chat', icon: 'message', key: 'c', title: () => (state.view === 'waiting' ? 'Waiting on you' : 'All threads'), open: openChat, refresh: () => {} };
 // A page with a parent has no rail entry of its own: the parent's stands for it.
-const PAGES = [chatPage, groupsPage, groupPage, settings];
+const PAGES = [chatPage, groupsPage, groupPage, sessionsPage, sessionPage, settings];
 let page = null;
 let chatHash = '#/chat';
 let kept = []; // scroll positions of the chat page while another one is shown
@@ -2801,7 +2739,7 @@ function boot() {
   for (const id of ['rail', 'favicon', 'skip', 'app', 'side', 'people', 'peer-filter', 'side-foot', 'conn', 'conn-text', 'menu-btn', 'page-title', 'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn',
     'seg-waiting', 'seg-waiting-n', 'seg-all', 'chips', 'threadlist', 'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list',
     'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters', 'row-act',
-    'panel-layer', 'panel-title', 'panel-body', 'panel-foot', 'panel-close', 'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok',
+    'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok',
     'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live', 'signin', 'signin-form', 'signin-title', 'signin-code', 'signin-err', 'scrim', 'bulk', 'main']) {
     el[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
   }
@@ -2847,14 +2785,13 @@ function boot() {
   el.skip.addEventListener('click', (e) => { e.preventDefault(); (page === chatPage ? $('#threadlist-wrap') : el.main).focus(); });
   document.addEventListener('keydown', onKey);
 
-  for (const layer of [el.paletteLayer, el.sheetLayer, el.keysLayer, el.panelLayer, el.confirmLayer]) {
+  for (const layer of [el.paletteLayer, el.sheetLayer, el.keysLayer, el.confirmLayer]) {
     layer.addEventListener('click', (e) => { if (e.target.hasAttribute('data-close')) closeLayer(layer); });
   }
   el.keysClose.addEventListener('click', () => closeLayer(el.keysLayer));
   el.sheetClose.addEventListener('click', () => closeLayer(el.sheetLayer));
   el.palInput.addEventListener('input', () => { pal.mode = 'normal'; buildPalette(); palFilterVis(); findThreads(); });
   el.palInput.addEventListener('keydown', palKeys);
-  el.panelClose.addEventListener('click', closePanel);
   el.rowAct.addEventListener('click', () => {
     const id = Number(el.rowAct.dataset.id);
     const ent = state.inbox && state.inbox.threads.find((x) => x.threadId === id);
@@ -2894,6 +2831,5 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
 
 /* What the page files use beside their own imports above. */
 export {
-  avatar, closeLayer, empty, groupAv, loadGroups, makePicker, nameOf, openComposer, openConversation, openLayer, openMessage, openPeerPanel, peerSince,
-  personItem, plural, showList, skRow, stack, subjectParts, timeEl,
+  avatar, closeLayer, empty, groupAv, loadGroups, machineOf, makePicker, nameOf, openComposer, openConversation, openLayer, openMenu, openMessage, peerSince, personItem, plural, presenceLine, setPerson, showList, skRow, stack, subjectParts, timeEl,
 };

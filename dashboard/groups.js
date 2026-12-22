@@ -1,11 +1,11 @@
 /* Groups: the table, one page per group with five tabs, and the windows to make a group or choose its conversation. */
 import {
   DATE_SHORT, announce, api, avatar, closeLayer, confirmDialog, empty, go, groupCall, groupAv, h, icon, lendThread, loadGroups, loadStatus,
-  makePicker, nameOf, openComposer, openConversation, openLayer, openMessage, openPeerPanel, peerOf, peerSince, personItem, plural, returnThread,
+  makePicker, nameOf, openComposer, openConversation, openLayer, openMessage, peerOf, peerSince, personItem, plural, returnThread,
   showList, skRow, stack, state, subjectParts, timeEl, toast,
 } from './app.js';
 
-const OLD = 'Restart the broker to use this.';
+export const OLD = 'Restart the broker to use this.';
 const PAGE = 30;
 const TABS = [['conversation', 'Conversation'], ['topics', 'Topics'], ['decisions', 'Decisions'], ['members', 'Members'], ['settings', 'Settings']];
 const groupOf = (name) => state.groups.find((g) => g.name === name);
@@ -13,24 +13,24 @@ const groupOf = (name) => state.groups.find((g) => g.name === name);
 const oldBroker = (g) => g.lastAt === undefined;
 const clean = (v) => v.trim().replace(/^@/, '');
 const href = (name, tab) => '#/group/' + name + (tab ? '/' + tab : '');
-const note = (text) => h('p', { class: 'note-l', text });
-const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
-const muted = (text) => h('span', { class: 'muted', text });
+export const note = (text) => h('p', { class: 'note-l', text });
+export const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
+export const muted = (text) => h('span', { class: 'muted', text });
 
 /** Rebuilds only what changed, and the control that had focus keeps it. */
-function draw(node, sig, make) {
+export function draw(node, sig, make) {
   if (node.dataset.sig === sig) return;
   node.dataset.sig = sig;
   const had = node.contains(document.activeElement) ? document.activeElement.dataset.k : null;
-  node.replaceChildren(...[make()].flat().filter(Boolean));
+  node.replaceChildren(...[make()].flat(Infinity).filter(Boolean));
   const back = had && node.querySelector('[data-k="' + CSS.escape(had) + '"]');
   if (back) back.focus({ preventScroll: true });
 }
-const failure = (e, retry) => empty('alert', e.code === 'broker_down' ? 'The broker is not running' : 'Could not load this', e.code === 'broker_down' ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry });
+export const failure = (e, retry) => empty('alert', e.code === 'broker_down' ? 'The broker is not running' : 'Could not load this', e.code === 'broker_down' ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry });
 
 /** Groups and their members' state. What was loaded before stays, dimmed, while the broker is away. */
-let loaded = false;
-async function load(host) {
+export let loaded = false;
+export async function load(host) {
   try {
     await Promise.all([loadStatus(), loadGroups()]);
     loaded = true;
@@ -66,8 +66,8 @@ function win(title, body, focus) {
 }
 const closeWin = () => closeLayer(document.getElementById('group-layer'));
 
-export function newGroup() {
-  const members = [];
+export function newGroup(preset = []) {
+  const members = preset.slice();
   const nameErr = h('p', { class: 'err', id: 'ng-err', role: 'alert' });
   const memberErr = h('p', { class: 'err', role: 'alert' });
   const nameIn = h('input', { id: 'ng-name', type: 'text', maxlength: '33', placeholder: 'For example reviewers', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-describedby': 'ng-err' });
@@ -97,6 +97,7 @@ export function newGroup() {
   nameIn.addEventListener('input', paint);
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
   create.addEventListener('click', submit);
+  paint();
   win('New group', [
     h('div', { class: 'field' }, h('label', { for: 'ng-name', text: 'Name' }), nameIn, nameErr),
     h('div', { class: 'field' }, h('label', { for: picker.input.id, text: 'Members' }), picker.el, memberErr),
@@ -343,9 +344,9 @@ function decisionsTab(name) {
   return { el, refresh: stale ? () => {} : load, leave() {} };
 }
 
-const STATE_WORD = { busy: 'Working', idle: 'Idle', online: 'Online', offline: 'Offline', 'presumed-offline': 'Offline' };
+export const STATE_WORD = { busy: 'Working', idle: 'Idle', online: 'Online', offline: 'Offline', 'presumed-offline': 'Offline' };
 const CAP = 200; // waiting messages at which the broker refuses more
-function meter(p) {
+export function meter(p) {
   const open = p.unanswered ?? p.unread ?? 0;
   if ((p.backlog || 0) < 100) return open ? h('span', { class: 'num', text: String(open) }) : muted('0');
   return h('span', { class: 'meter hot', title: p.backlog + ' of ' + CAP + ' messages waiting' },
@@ -380,7 +381,7 @@ function membersTab(name) {
         const archived = p.archived || (g.archived || []).includes(p.handle);
         return h('tr', null,
           h('td', null, h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
-            h('button', { type: 'button', class: 'who-name', 'data-k': 'p:' + p.handle, 'aria-haspopup': 'dialog', onclick: () => openPeerPanel(p.handle), text: nameOf(p.handle) }),
+            h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: '#/session/' + p.handle, text: nameOf(p.handle) }),
             h('small', null, p.display ? p.handle : p.client || 'Unknown client', archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null)))),
           h('td', { 'data-l': 'State' }, h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence, since != null ? timeEl(since, 'muted num', true) : null)),
           h('td', { 'data-l': 'Machine' }, p.machine ? p.machine.replace(/\.(lan|local)$/i, '') : muted('Unknown')),
