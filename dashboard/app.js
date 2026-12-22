@@ -4,6 +4,7 @@
    Security: agent text only ever reaches the DOM through textContent / text nodes. */
 
 import settings from './settings.js';
+import { groupPage, groupsPage, newGroup } from './groups.js';
 
 /* ---------- util ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -636,7 +637,7 @@ function groupRow(g) {
       h('span', { class: 'peer-text' },
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: g.name })),
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub num', text: plural(n, 'member', 'members') }), h('span', { class: 'stack mini', 'aria-hidden': 'true' }, g.members.slice(0, 3).map((x) => avatar(x)))))),
-    h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Group details for ' + g.name, 'aria-haspopup': 'dialog', onclick: () => openGroupPanel(g.name) }, icon('dots', 's')));
+    h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Group details for ' + g.name, onclick: () => go('#/group/' + g.name) }, icon('dots', 's')));
 }
 export function renderPeers() {
   const host = el.people;
@@ -660,7 +661,7 @@ export function renderPeers() {
     group('Idle', waiting),
     h('div', { class: 'group', role: 'group', 'aria-label': 'Groups' },
       h('div', { class: 'group-label' }, 'Groups', h('span', { class: 'num', text: fmtN(gs.length) }),
-        h('button', { type: 'button', class: 'mini-btn', id: 'new-group-btn', 'aria-label': 'New group', tip: 'New group', 'aria-haspopup': 'dialog', onclick: () => openGroupPanel(null) }, icon('plus', 'xs'))),
+        h('button', { type: 'button', class: 'mini-btn', id: 'new-group-btn', 'aria-label': 'New group', tip: 'New group', 'aria-haspopup': 'dialog', onclick: () => { go('#/groups'); newGroup(); } }, icon('plus', 'xs'))),
       gs.length ? gs.map(groupRow) : h('p', { class: 'group-empty', text: q ? 'No group matches.' : 'No groups yet. Make one to message several people at once.' })),
     off.length ? h('div', { class: 'group' },
       h('div', { class: 'disclose-row' },
@@ -1073,6 +1074,23 @@ function showPane(p) {
 }
 
 /* ---------- thread view ---------- */
+/** It is on screen: in Chat, or lent to the page that shows a conversation. */
+const viewShown = () => page === chatPage || el.view.parentElement !== el.viewPane;
+/** The one thread view, moved into a page while it shows a conversation; again: built anew. */
+export function lendThread(slot, id, again = false) {
+  if (el.view.parentElement !== slot) {
+    // Where the reader was in Chat, for the way back when another thread is loaded here.
+    const was = state.shown === chatHash && kept.find((k) => k.node === $('.tv-scroll', el.view));
+    if (was) at = { hash: chatHash, top: was.top, bottom: was.bottom };
+    slot.append(el.view);
+    const s = $('.tv-scroll', el.view);
+    if (s) s.scrollTop = s.scrollHeight; // a moved scroller starts at the top
+  }
+  if (again || state.sel !== id || !state.shown) loadThread(id);
+}
+export function returnThread() {
+  if (el.view.parentElement !== el.viewPane) el.viewPane.append(el.view);
+}
 function threadParticipants(t) {
   const known = state.index.get(t.id);
   if (known) return known.participants;
@@ -1308,7 +1326,7 @@ async function loadInfo() {
 const loadInfoSoon = debounce(loadInfo, 1500);
 /** A message wherever it is: here, or in the thread the broker names. */
 async function openMessage(id) {
-  if ($('#m-' + id, el.view) && page === chatPage) { scrollToMsg(id, true); return; }
+  if ($('#m-' + id, el.view) && viewShown()) { scrollToMsg(id, true); return; }
   try { const r = await api('/api/thread?messageId=' + id); openThread(r.threadId, { msg: id }); } catch (e) {
     toast(e.code === 'unknown_message' ? 'm' + id + ' does not exist.' : e.message, e.code === 'unknown_message' ? 'info' : 'err');
   }
@@ -1560,7 +1578,7 @@ function appendLive(m) {
   const scroll = $('.tv-scroll', el.view);
   const col = $('#tv-col', el.view);
   if (!scroll || !col) return;
-  const stick = page === chatPage ? nearBottom(scroll) : !!(kept.find((k) => k.node === scroll) || {}).bottom;
+  const stick = viewShown() ? nearBottom(scroll) : !!(kept.find((k) => k.node === scroll) || {}).bottom;
   t.messages.push(m);
   t.messages.sort((a, b) => a.seq - b.seq);
   t.latestSeq = Math.max(t.latestSeq, m.seq);
@@ -1817,7 +1835,7 @@ function paletteItems(q) {
     { icon: 'plus', title: 'New message', right: 'c', run: () => openComposer() },
     { icon: 'inbox', title: 'Waiting on you', right: 'g w', run: () => goView('waiting') },
     { icon: 'message', title: 'All threads', right: 'g a', run: () => goView('all') },
-    ...PAGES.map((x) => ({ icon: x.icon, title: x.label, right: x.key ? 'g ' + x.key : '', run: () => go(x === chatPage ? chatHash : '#/' + x.id) })),
+    ...PAGES.filter((x) => !x.parent).map((x) => ({ icon: x.icon, title: x.label, right: x.key ? 'g ' + x.key : '', run: () => go(x === chatPage ? chatHash : '#/' + x.id) })),
     { icon: state.themeDark ? 'sun' : 'moon', title: 'Switch theme', run: toggleTheme },
     { icon: 'keyboard', title: 'Keyboard shortcuts', right: '?', run: () => setTimeout(openKeys, 270) },
   ].filter((a) => !ql || a.title.toLowerCase().includes(ql));
@@ -2417,7 +2435,6 @@ export function confirmDialog(o) {
 
 /* side panels: person and group */
 function showPanel(title, body, foot, focus) {
-  panelSeq++;
   el.panelTitle.textContent = title;
   el.panelBody.replaceChildren(...body.filter(Boolean));
   el.panelFoot.replaceChildren(...foot.filter(Boolean));
@@ -2427,9 +2444,9 @@ function showPanel(title, body, foot, focus) {
   f.focus();
 }
 const closePanel = () => closeLayer(el.panelLayer);
-async function groupCall(action, name, members) {
-  // The broker's create ignores members, so seed them with an add right after.
-  let r = await api('/api/groups', { method: 'POST', body: Object.assign({ action, name }, action !== 'create' && members ? { members } : {}) });
+export async function groupCall(action, name, members, more) {
+  // A broker of 0.6.0 ignores the members of a create, so they are added right after.
+  let r = await api('/api/groups', { method: 'POST', body: Object.assign({ action, name }, action !== 'create' && members ? { members } : {}, more) });
   if (action === 'create' && members && members.length) r = await api('/api/groups', { method: 'POST', body: { action: 'add', name, members } });
   await loadGroups();
   return r;
@@ -2481,90 +2498,13 @@ function openPeerPanel(handle) {
       p.role ? kv('Role', p.role) : null,
       kv('Unanswered', (p.unanswered ?? p.unread) > 0 ? plural(p.unanswered ?? p.unread, 'message', 'messages') + ' they have not answered' : 'Nothing unanswered')),
     h('section', { class: 'pp-sec' }, h('h3', { text: 'Groups' }),
-      mine.length ? h('div', { class: 'chips' }, mine.map((g) => h('button', { type: 'button', class: 'chip', title: 'Open group ' + g.name, onclick: () => openGroupPanel(g.name), text: g.name }))) : h('p', { class: 'muted', text: 'Not in any group.' }),
+      mine.length ? h('div', { class: 'chips' }, mine.map((g) => h('button', { type: 'button', class: 'chip', title: 'Open group ' + g.name, onclick: () => { closePanel(); go('#/group/' + g.name); }, text: g.name }))) : h('p', { class: 'muted', text: 'Not in any group.' }),
       h('div', null, addBtn), addSlot),
   ], [
     h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => { closePanel(); setPerson(handle); }, text: 'Show threads with them' }),
     h('button', { type: 'button', class: 'btn btn-primary', id: 'pp-msg', onclick: () => { closePanel(); openComposer({ to: [handle] }); } }, icon('message', 's'), 'Message'),
   ], null);
 }
-let panelSeq = 0;
-function openGroupPanel(name) {
-  if (name == null) { openNewGroupPanel(); return; }
-  const g = state.groups.find((x) => x.name === name);
-  if (!g) { closePanel(); return; }
-  const err = h('p', { class: 'err', role: 'alert' });
-  const picker = makePicker({ label: 'Add a person', placeholder: 'Add a person', exclude: () => g.members, onError: (m) => { err.textContent = m; },
-    onPick: async (hd) => {
-      try { await groupCall('add', name, [hd]); toast('Added ' + nameOf(hd)); openGroupPanel(name); const i = $('.picker input', el.panelBody); if (i) i.focus(); } catch (e) { err.textContent = e.message; }
-    } });
-  const remove = async (hd) => {
-    try { await groupCall('remove', name, [hd]); toast('Removed ' + nameOf(hd)); openGroupPanel(name); } catch (e) { err.textContent = e.message; }
-  };
-  const seq = panelSeq + 1; // showPanel below bumps it to this value
-  const topics = h('div', { class: 'pthreads' }, skRow(), skRow());
-  api('/api/threads?limit=20&group=' + encodeURIComponent(name)).then((list) => {
-    if (seq !== panelSeq) return;
-    list.forEach((t) => { if (!state.index.has(t.threadId)) state.index.set(t.threadId, t); state.tgroups.set(t.threadId, [name]); });
-    const rest = list.filter((t) => t.threadId !== g.threadId).sort((a, b) => b.lastAt - a.lastAt || b.threadId - a.threadId);
-    topics.replaceChildren(...(rest.length ? rest.map((t) => {
-      const sp = subjectParts(t.name, t.first);
-      return h('button', { type: 'button', class: 'pt', onclick: () => { closePanel(); openThread(t.threadId); } },
-        h('span', { class: 'pt-t' }, h('span', { class: 'pt-s' }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, h('span', { text: sp.text || '(no subject)' })),
-          h('span', { class: 'pt-m num' }, plural(t.messages, 'message', 'messages') + ' \u00b7 ', timeEl(t.lastAt, ''))),
-        t.state === 'resolved' ? h('span', { class: 'badge ok' }, icon('check', 'xs'), 'Resolved') : h('span', { class: 'badge', text: 'Open' }),
-        t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null);
-    }) : [h('p', { class: 'muted', text: 'No separate topics yet. Everything lands in the conversation.' })]));
-  }).catch(() => { if (seq === panelSeq) topics.replaceChildren(h('p', { class: 'muted', text: 'Could not load this group\u2019s threads.' })); });
-  showPanel(name, [
-    h('p', { class: 'muted num', text: plural(g.members.length, 'member', 'members') + ' \u00b7 created ' + DATE_SHORT.format(g.createdAt) }),
-    h('button', { type: 'button', class: 'btn btn-primary conv-btn', id: 'gp-conv', onclick: () => { closePanel(); openConversation(name); } }, icon('message', 's'), g.threadId ? 'Open conversation' : 'Start the conversation'),
-    h('section', { class: 'pp-sec grow-w' }, h('h3', { text: 'Other topics' }), topics),
-    h('section', { class: 'pp-sec grow-w' }, h('h3', { text: 'Members' }),
-    h('ul', { class: 'members', 'aria-label': 'Members' }, g.members.length ? g.members.map((hd) => h('li', null,
-      avatar(hd, '', peerOf(hd) ? peerOf(hd).presence : null),
-      h('span', { class: 'm-t' }, h('b', { text: nameOf(hd) }), peerOf(hd) && peerOf(hd).display ? h('small', { text: hd }) : null),
-      h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Remove ' + nameOf(hd) + ' from ' + name, onclick: () => remove(hd) }, icon('x', 's')))) : h('li', { class: 'muted', text: 'No members yet.' }))),
-    h('div', { class: 'field' }, h('label', { for: picker.input.id, text: 'Add members' }), picker.el, err),
-  ], [
-    h('button', { type: 'button', class: 'btn btn-ghost btn-danger-t', onclick: async () => {
-      const ok = await confirmDialog({ title: 'Delete group \u201c' + name + '\u201d?', text: 'The group goes away. Its ' + plural(g.members.length, 'member stays', 'members stay') + ' and nothing already sent changes.', confirmLabel: 'Delete group', danger: true });
-      if (!ok) return;
-      try { await groupCall('delete', name); toast('Deleted group ' + name); closePanel(); } catch (e) { toast(e.message, 'err'); }
-    } }, icon('trash', 's'), 'Delete group'),
-    h('span', { class: 'spacer' }),
-    h('button', { type: 'button', class: 'btn btn-outline', id: 'gp-msg', onclick: () => { closePanel(); openComposer({ to: ['@' + name] }); } }, icon('send', 's'), 'Message group'),
-  ], null);
-}
-function openNewGroupPanel() {
-  const members = [];
-  const err = h('p', { class: 'err', role: 'alert' });
-  const nameIn = h('input', { id: 'ng-name', type: 'text', placeholder: 'For example reviewers', autocomplete: 'off', spellcheck: 'false' });
-  const chips = h('span', { class: 'to-chips' });
-  const create = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, text: 'Create group' });
-  const paint = () => {
-    chips.replaceChildren(...members.map((hd) => h('span', { class: 'to-chip' }, avatar(hd), nameOf(hd),
-      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { members.splice(members.indexOf(hd), 1); paint(); } }, icon('x', 'xs')))));
-    create.disabled = !nameIn.value.trim();
-  };
-  const picker = makePicker({ chips, label: 'Add members', placeholder: 'Add people', exclude: () => members, onError: (m) => { err.textContent = m; },
-    onPick: (hd) => { members.push(hd); err.textContent = ''; paint(); }, onBackspace: () => { members.pop(); paint(); } });
-  nameIn.addEventListener('input', () => { err.textContent = ''; paint(); });
-  const go = async () => {
-    if (create.disabled) return;
-    create.disabled = true;
-    const name = nameIn.value.trim();
-    try { await groupCall('create', name, members.slice()); toast('Created group ' + name); openGroupPanel(name); } catch (e) { err.textContent = e.message; paint(); }
-  };
-  create.addEventListener('click', go);
-  nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
-  showPanel('New group', [
-    h('div', { class: 'field' }, h('label', { for: 'ng-name', text: 'Name' }), nameIn),
-    h('div', { class: 'field' }, h('label', { for: picker.input.id, text: 'Members' }), picker.el),
-    err,
-  ], [h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'btn btn-ghost', onclick: closePanel, text: 'Cancel' }), create], nameIn);
-}
-
 /* settings sheet */
 export const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');
 export function setThemePref(v) {
@@ -2691,7 +2631,8 @@ function onKey(e) {
     if (to) { e.preventDefault(); go(to === chatPage ? chatHash : '#/' + to.id); return; }
   }
   // The keys that act on a thread belong to the chat page: elsewhere it is not on screen.
-  if (page !== chatPage && !['c', 'g', '?', '/'].includes(e.key)) return;
+  // A conversation lent to another page takes the keys of one thread, not those of the list.
+  if (page !== chatPage && !['c', 'g', '?', '/'].includes(e.key) && !(viewShown() && ['r', 'a', 'e', 'R', 'E'].includes(e.key))) return;
   switch (e.key) {
     case 'j': stepThread(1); break;
     case 'k': stepThread(-1); break;
@@ -2729,7 +2670,8 @@ function onKey(e) {
 
 /* ---------- pages and links ---------- */
 const chatPage = { id: 'chat', label: 'Chat', icon: 'message', key: 'c', title: () => (state.view === 'waiting' ? 'Waiting on you' : 'All threads'), open: openChat, refresh: () => {} };
-const PAGES = [chatPage, settings];
+// A page with a parent has no rail entry of its own: the parent's stands for it.
+const PAGES = [chatPage, groupsPage, groupPage, settings];
 let page = null;
 let chatHash = '#/chat';
 let kept = []; // scroll positions of the chat page while another one is shown
@@ -2773,7 +2715,7 @@ function apply() {
   if (p === chatPage) chatHash = /^#\/chat/.test(location.hash) ? location.hash : chatHash;
   const opened = p.open(p.host, args);
   if (p !== chatPage) Promise.resolve(opened).then(() => restoreAt(p.host));
-  if (page === p) el.title.textContent = p.title(args);
+  if (page === p) el.title.replaceChildren(p.title(args));
 }
 const scrollers = () => (page === chatPage ? [$('#threadlist-wrap'), $('.tv-scroll', el.view), el.people] : [page.host]).filter(Boolean);
 const positions = new Map();
@@ -2798,7 +2740,7 @@ function showPage(p) {
   if (chat) el.brand.append(el.conn); else el.themeBtn.before(el.conn);
   el.skip.textContent = chat ? 'Skip to threads' : 'Skip to content';
   paintRail();
-  lsSet('murmur-page', p.id);
+  lsSet('murmur-page', p.parent || p.id);
   for (const k of positions.get(p) || []) k.node.scrollTop = k.bottom && chat && k.node.classList.contains('tv-scroll') ? k.node.scrollHeight : k.top;
 }
 function refreshPage() { if (page && key && !signedOut()) page.refresh(); }
@@ -2807,7 +2749,7 @@ function refreshPage() { if (page && key && !signedOut()) page.refresh(); }
 const counts = new Map();
 function buildRail() {
   el.railOn = h('i', { class: 'rail-on', 'aria-hidden': 'true' });
-  for (const p of PAGES) {
+  for (const p of PAGES.filter((x) => !x.parent)) {
     p.link = h('a', { href: '#/' + p.id, class: 'r-' + p.id }, icon(p.icon), h('span', { text: p.label }));
     p.link.addEventListener('click', (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
@@ -2820,8 +2762,9 @@ function buildRail() {
   }
 }
 function paintRail() {
-  for (const p of PAGES) {
-    if (p === page) { p.link.setAttribute('aria-current', 'page'); p.link.prepend(el.railOn); } else p.link.removeAttribute('aria-current');
+  const on = page.parent || page.id;
+  for (const p of PAGES.filter((x) => !x.parent)) {
+    if (p.id === on) { p.link.setAttribute('aria-current', 'page'); p.link.prepend(el.railOn); } else p.link.removeAttribute('aria-current');
   }
 }
 /** The number on a rail entry, also in the tab title, with a dot on the tab icon. */
@@ -2864,6 +2807,7 @@ function boot() {
   }
   el.title = el.pageTitle; el.list = el.threadlist; el.palLayer = el.paletteLayer;
   el.chatMain = el.main;
+  el.viewPane = el.view.parentElement;
   el.brand = el.conn.parentElement;
   chatPage.host = el.chatMain;
   buildRail();
@@ -2947,3 +2891,9 @@ function boot() {
   enter(linkCode);
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+
+/* What the page files use beside their own imports above. */
+export {
+  avatar, closeLayer, empty, groupAv, loadGroups, makePicker, nameOf, openComposer, openConversation, openLayer, openMessage, openPeerPanel, peerSince,
+  personItem, plural, showList, skRow, stack, subjectParts, timeEl,
+};

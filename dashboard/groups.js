@@ -1,0 +1,564 @@
+/* Groups: the table, one page per group with five tabs, and the windows to make a group or choose its conversation. */
+import {
+  DATE_SHORT, announce, api, avatar, closeLayer, confirmDialog, empty, go, groupCall, groupAv, h, icon, lendThread, loadGroups, loadStatus,
+  makePicker, nameOf, openComposer, openConversation, openLayer, openMessage, openPeerPanel, peerOf, peerSince, personItem, plural, returnThread,
+  showList, skRow, stack, state, subjectParts, timeEl, toast,
+} from './app.js';
+
+const OLD = 'Restart the broker to use this.';
+const PAGE = 30;
+const TABS = [['conversation', 'Conversation'], ['topics', 'Topics'], ['decisions', 'Decisions'], ['members', 'Members'], ['settings', 'Settings']];
+const groupOf = (name) => state.groups.find((g) => g.name === name);
+/** A broker of 0.6.0 answers groups without their detail, and ignores a search by group. */
+const oldBroker = (g) => g.lastAt === undefined;
+const clean = (v) => v.trim().replace(/^@/, '');
+const href = (name, tab) => '#/group/' + name + (tab ? '/' + tab : '');
+const note = (text) => h('p', { class: 'note-l', text });
+const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
+const muted = (text) => h('span', { class: 'muted', text });
+
+/** Rebuilds only what changed, and the control that had focus keeps it. */
+function draw(node, sig, make) {
+  if (node.dataset.sig === sig) return;
+  node.dataset.sig = sig;
+  const had = node.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  node.replaceChildren(...[make()].flat().filter(Boolean));
+  const back = had && node.querySelector('[data-k="' + CSS.escape(had) + '"]');
+  if (back) back.focus({ preventScroll: true });
+}
+const failure = (e, retry) => empty('alert', e.code === 'broker_down' ? 'The broker is not running' : 'Could not load this', e.code === 'broker_down' ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry });
+
+/** Groups and their members' state. What was loaded before stays, dimmed, while the broker is away. */
+let loaded = false;
+async function load(host) {
+  try {
+    await Promise.all([loadStatus(), loadGroups()]);
+    loaded = true;
+    host.classList.remove('away');
+    return null;
+  } catch (e) {
+    host.classList.toggle('away', loaded);
+    return e;
+  }
+}
+
+/* The title of a thread, and how long it is, for the conversations of the table and Settings. */
+const threads = new Map();
+async function threadOf(id) {
+  const known = state.index.get(id);
+  if (known) return known;
+  const hit = (await api('/api/threads?limit=50&text=t' + id)).find((t) => t.threadId === id);
+  if (hit) threads.set(id, hit);
+  return hit || null;
+}
+const titleOf = (id) => {
+  const t = state.index.get(id) || threads.get(id);
+  return t ? t.name || subjectParts(null, t.first).text || '(no subject)' : 't' + id;
+};
+
+/* ---------- windows ---------- */
+function win(title, body, focus) {
+  const layer = document.getElementById('group-layer');
+  layer.onclick = (e) => { if (e.target.closest('[data-close]')) closeLayer(layer); };
+  layer.querySelector('h2').textContent = title;
+  layer.querySelector('.win-body').replaceChildren(...body.filter(Boolean));
+  openLayer(layer, focus);
+}
+const closeWin = () => closeLayer(document.getElementById('group-layer'));
+
+export function newGroup() {
+  const members = [];
+  const nameErr = h('p', { class: 'err', id: 'ng-err', role: 'alert' });
+  const memberErr = h('p', { class: 'err', role: 'alert' });
+  const nameIn = h('input', { id: 'ng-name', type: 'text', maxlength: '33', placeholder: 'For example reviewers', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-describedby': 'ng-err' });
+  const chips = h('span', { class: 'to-chips' });
+  const create = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, text: 'Create group' });
+  const say = (text) => { nameErr.textContent = text; if (text) nameIn.setAttribute('aria-invalid', 'true'); else nameIn.removeAttribute('aria-invalid'); };
+  const paint = () => {
+    chips.replaceChildren(...members.map((hd) => h('span', { class: 'to-chip' }, avatar(hd), nameOf(hd),
+      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { members.splice(members.indexOf(hd), 1); paint(); picker.input.focus(); } }, icon('x', 'xs')))));
+    const taken = groupOf(clean(nameIn.value));
+    say(taken ? 'A group called ' + taken.name + ' already exists.' : '');
+    create.disabled = !clean(nameIn.value) || !!taken;
+  };
+  const picker = makePicker({ chips, placeholder: 'Add people', exclude: () => members, onError: (m) => { memberErr.textContent = m; },
+    onPick: (hd) => { members.push(hd); memberErr.textContent = ''; paint(); }, onBackspace: () => { members.pop(); paint(); } });
+  const submit = async () => {
+    if (create.disabled) return;
+    create.disabled = true;
+    const name = clean(nameIn.value);
+    try {
+      await groupCall('create', name, members.slice());
+      closeWin();
+      toast('Created group ' + name);
+      go(href(name));
+    } catch (e) { say(e.message); create.disabled = false; nameIn.focus(); }
+  };
+  nameIn.addEventListener('input', paint);
+  nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+  create.addEventListener('click', submit);
+  win('New group', [
+    h('div', { class: 'field' }, h('label', { for: 'ng-name', text: 'Name' }), nameIn, nameErr),
+    h('div', { class: 'field' }, h('label', { for: picker.input.id, text: 'Members' }), picker.el, memberErr),
+    h('div', { class: 'win-foot' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-close': true, text: 'Cancel' }), create),
+  ], nameIn);
+}
+
+/** Thirty threads of a group at a time, newest first. */
+const threadsPath = (name, q, filter, last) => '/api/threads?limit=' + PAGE + '&group=' + name
+  + (filter ? '&filter=' + filter : '') + (q ? '&text=' + encodeURIComponent(q) : '')
+  + (last ? '&beforeAt=' + last.lastAt + '&beforeId=' + last.threadId : '');
+
+/** A search box, a list and Show more, over the threads of a group. Used by Topics and by the conversation window. */
+function threadFinder(name, { filters, row, emptyText, searchable }) {
+  let q = '';
+  let filter = '';
+  let rows = null;
+  let more = false;
+  let seq = 0;
+  let timer = 0;
+  const list = h('div', { class: 'rows' });
+  const input = h('input', { type: 'search', 'aria-label': 'Search topics', placeholder: 'Search topics', autocomplete: 'off', spellcheck: 'false' });
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { q = input.value.trim(); load(); }, 200); });
+  const chips = filters ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' }, [['', 'All'], ['open', 'Open'], ['resolved', 'Resolved'], ['archived', 'Archived']].map(([v, label]) => h('button', {
+    type: 'button', class: 'chip', 'aria-pressed': String(v === filter), text: label,
+    onclick: (e) => { filter = v; for (const c of chips.children) c.setAttribute('aria-pressed', String(c === e.currentTarget)); load(); },
+  }))) : null;
+  const moreBtn = h('button', { type: 'button', class: 'text-btn', text: 'Show more', onclick: async () => {
+    const mine = seq;
+    moreBtn.disabled = true;
+    try {
+      const next = await api(threadsPath(name, q, filter, rows[rows.length - 1]));
+      if (mine !== seq) return;
+      const at = rows.length;
+      rows = rows.concat(next);
+      more = next.length === PAGE;
+      paint();
+      const first = list.children[at] && list.children[at].querySelector('a, button');
+      if (first) first.focus();
+    } catch (e) { toast(e.message, 'err'); }
+    moreBtn.disabled = false;
+  } });
+  const foot = h('div', { class: 'rows-foot' }, moreBtn);
+  const paint = () => {
+    foot.hidden = !more;
+    moreBtn.disabled = false;
+    draw(list, JSON.stringify([rows, filter, q]), () => (rows.length ? rows.map(row) : h('p', { class: 'rows-none', text: q ? 'No topic matches "' + q + '".' : emptyText(filter) })));
+  };
+  async function load(keep) {
+    const mine = ++seq;
+    try {
+      const fresh = await api(threadsPath(name, q, filter, null));
+      if (mine !== seq) return;
+      // A refresh keeps the older pages already shown.
+      const ids = new Set(fresh.map((t) => t.threadId));
+      const tail = keep && rows && rows.length > PAGE && fresh.length === PAGE ? rows.slice(PAGE).filter((t) => !ids.has(t.threadId)) : [];
+      rows = fresh.concat(tail);
+      if (!tail.length) more = fresh.length === PAGE;
+      paint();
+    } catch (e) { if (mine === seq && !rows) { delete list.dataset.sig; list.replaceChildren(failure(e, () => load())); } }
+  }
+  list.append(skRow(), skRow(), skRow());
+  foot.hidden = true;
+  const bar = h('div', { class: 'tbar' }, searchable ? h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), input) : null, h('span', { class: 'spacer' }), chips);
+  return { nodes: [bar, list, foot], input, refresh: () => load(true) };
+}
+
+function chooseConversation(g, done) {
+  const set = async (threadId) => {
+    try {
+      await groupCall('conversation', g.name, null, { threadId });
+      closeWin();
+      toast('Conversation changed');
+      done();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  const finder = threadFinder(g.name, {
+    searchable: true,
+    emptyText: () => 'Nothing was sent to this group yet.',
+    row: (t) => h('button', { type: 'button', class: 'att pick', 'data-k': 't' + t.threadId, 'aria-current': t.threadId === g.threadId ? 'true' : null, onclick: () => (t.threadId === g.threadId ? closeWin() : set(t.threadId)) },
+      h('span', { class: 'att-t' }, h('b', { text: t.name || subjectParts(null, t.first).text || '(no subject)' }), h('small', null, plural(t.messages, 'message', 'messages') + ', ', timeEl(t.lastAt))),
+      t.threadId === g.threadId ? h('span', { class: 'badge', text: 'Current' }) : null),
+  });
+  win('Choose the conversation', finder.nodes, finder.input);
+  finder.refresh();
+}
+
+/* ---------- the table ---------- */
+function paintList(host, body, error) {
+  if (!loaded) {
+    delete body.dataset.sig;
+    body.replaceChildren(error ? failure(error, () => groupsPage.refresh()) : skeleton());
+    return;
+  }
+  const gs = state.groups;
+  const live = (hd) => ['busy', 'idle', 'online'].includes((peerOf(hd) || {}).presence);
+  const sig = JSON.stringify([!!error, gs, gs.map((g) => [g.threadId && titleOf(g.threadId), g.members.map((hd) => [live(hd), nameOf(hd)])])]);
+  draw(body, sig, () => {
+    if (!gs.length) return h('div', { class: 'panel' }, empty('users', 'No groups yet', 'Make one to message several sessions at once.', { label: 'New group', run: newGroup }));
+    const stale = gs.some(oldBroker);
+    const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
+    const rows = gs.map((g) => {
+      const row = h('tr', { 'data-go': href(g.name) },
+        h('td', null, h('div', { class: 'who' }, groupAv(), h('div', null,
+          h('a', { class: 'who-name', href: href(g.name), 'data-k': g.name, text: g.name }),
+          h('small', { text: g.members.length ? g.members.filter(live).length + ' live of ' + g.members.length : 'No members yet' })))),
+        cell('Members', 'm-cell', g.members.length
+          ? h('button', { type: 'button', class: 'stack-btn', 'data-k': 'm:' + g.name, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: (e) => showList(e.currentTarget, 'Members', g.members.map(personItem)) },
+            h('span', { class: 'stack', 'aria-hidden': 'true' }, g.members.slice(0, 4).map((hd) => avatar(hd))),
+            g.members.length > 4 ? h('span', { class: 'muted num', 'aria-hidden': 'true', text: '+' + (g.members.length - 4) }) : null,
+            h('span', { class: 'sr-only', text: 'Show the ' + plural(g.members.length, 'member', 'members') + ' of ' + g.name }))
+          : muted('None')),
+        cell('Conversation', 'conv-cell', g.threadId ? h('span', { class: 'clip', title: titleOf(g.threadId), text: titleOf(g.threadId) }) : muted('None yet')),
+        cell('Unanswered', 'r', stale ? muted('-') : g.unanswered ? String(g.unanswered) : muted('0')),
+        cell('This week', 'r xl', stale ? muted('-') : g.week ? String(g.week) : muted('0')),
+        cell('Last message', 'r', stale ? muted('-') : g.lastAt ? timeEl(g.lastAt) : muted('None')));
+      row.addEventListener('click', (e) => { if (!e.target.closest('a, button')) go(href(g.name)); });
+      return row;
+    });
+    const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
+    return [stale ? note(OLD) : null, h('section', { class: 'panel', 'aria-label': 'All groups' }, h('table', { class: 'tbl' },
+      h('thead', null, h('tr', null, th('Group'), th('Members'), th('Conversation'), th('Unanswered', 'r'), th('This week', 'r xl'), th('Last message', 'r'))),
+      h('tbody', null, rows)))];
+  });
+}
+
+let list = null;
+export const groupsPage = {
+  id: 'groups',
+  label: 'Groups',
+  icon: 'users',
+  key: 'r',
+  title: () => 'Groups',
+  open(host) {
+    if (!list) {
+      host.classList.add('grp');
+      const body = h('div', { class: 'ph-body' });
+      host.append(h('div', { class: 'page-in' },
+        h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'Teams of sessions. A message to a group reaches everyone in it.' })),
+          h('button', { type: 'button', class: 'btn btn-primary', onclick: newGroup }, icon('plus', 's'), 'New group')),
+        body));
+      list = { host, body };
+    }
+    paintList(list.host, list.body);
+    return groupsPage.refresh();
+  },
+  async refresh() {
+    if (!list) return;
+    const error = await load(list.host);
+    paintList(list.host, list.body, error);
+    if (error) return;
+    const missing = state.groups.filter((g) => g.threadId && !state.index.has(g.threadId) && !threads.has(g.threadId));
+    if (!missing.length) return;
+    await Promise.allSettled(missing.map((g) => threadOf(g.threadId)));
+    paintList(list.host, list.body);
+  },
+  leave() {},
+};
+
+/* ---------- one group: the tabs ---------- */
+/** The group whose thread was last shown here: after a rename the box must be built again. */
+const lentAs = new Map();
+function conversationTab(name) {
+  const el = h('div', { class: 'conv' });
+  return {
+    el,
+    refresh() {
+      const g = groupOf(name);
+      if (g.threadId) {
+        if (el.dataset.sig) { delete el.dataset.sig; el.replaceChildren(); }
+        const renamed = lentAs.has(g.threadId) && lentAs.get(g.threadId) !== name;
+        lentAs.set(g.threadId, name);
+        lendThread(el, g.threadId, renamed);
+        return;
+      }
+      returnThread();
+      draw(el, 'none', () => empty('message', 'No conversation yet', 'Your first message to @' + name + ' starts it.', { label: 'Start the conversation', run: () => openConversation(name) }));
+    },
+    leave: returnThread,
+  };
+}
+
+function topicsTab(name) {
+  const finder = threadFinder(name, {
+    filters: true,
+    searchable: !oldBroker(groupOf(name)),
+    emptyText: (filter) => (filter ? 'No ' + filter + ' topics.' : 'No topics yet. What is sent to @' + name + ' shows up here.'),
+    row: (t) => {
+      const sp = subjectParts(t.name, t.first);
+      const link = '#/chat/t' + t.threadId;
+      const g = groupOf(name);
+      return h('div', { class: 'att topic-row' },
+        h('a', { class: 'att-t', href: link, 'data-k': 't' + t.threadId },
+          h('b', null, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || '(no subject)'),
+          h('small', { text: t.latest && t.latest.firstLine ? nameOf(t.latest.sender) + ': ' + t.latest.firstLine : '' })),
+        g && g.threadId === t.threadId ? h('span', { class: 'badge', text: 'Conversation' }) : null,
+        t.state === 'resolved' ? h('span', { class: 'badge ok' }, icon('check', 'xs'), 'Resolved') : null,
+        t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
+        h('span', { class: 'hide-s' }, stack(t.participants, 3)),
+        h('span', { class: 'muted num', title: plural(t.messages, 'message', 'messages'), text: String(t.messages) }),
+        timeEl(t.lastAt, 'muted num'),
+        h('a', { class: 'btn btn-outline btn-s', href: link, 'aria-label': 'Open t' + t.threadId, text: 'Open' }));
+    },
+  });
+  const el = h('div', null, oldBroker(groupOf(name)) ? note('Search: ' + OLD) : null, h('section', { class: 'panel', 'aria-label': 'Topics' }, finder.nodes));
+  return { el, refresh: finder.refresh, leave() {} };
+}
+
+const DECISIONS_MAX = 50; // the broker's search limit
+function decisionsTab(name) {
+  let q = '';
+  let seq = 0;
+  let timer = 0;
+  let hits = null;
+  const listEl = h('div', { class: 'rows' }, skRow(), skRow(), skRow());
+  const foot = h('p', { class: 'rows-foot muted', hidden: true });
+  const input = h('input', { type: 'search', 'aria-label': 'Search decisions', placeholder: 'Search decisions', autocomplete: 'off', spellcheck: 'false' });
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { q = input.value.trim(); load(); }, 200); });
+  const when = (ts) => h('time', { datetime: new Date(ts).toISOString(), title: new Date(ts).toLocaleString('en'), text: DATE_SHORT.format(ts) });
+  const row = (m) => h('div', { class: 'att' + (m.supersededBy ? ' old' : '') },
+    avatar(m.sender),
+    h('div', { class: 'att-t' },
+      h('b', { title: m.firstLine, text: m.firstLine }),
+      h('small', null, nameOf(m.sender) + ', ', when(m.createdAt), m.kind === 'pivot' ? ', pivot' : '',
+        m.supersededBy ? [', ', h('button', { type: 'button', class: 'lk', 'data-k': 'r' + m.id, onclick: () => openMessage(m.supersededBy), text: 'replaced by m' + m.supersededBy })] : null)),
+    h('a', { class: 'btn btn-outline btn-s', href: '#/chat/t' + m.threadId + '/m' + m.id, 'data-k': 'm' + m.id, 'aria-label': 'Open m' + m.id, text: 'Open' }));
+  const paint = () => {
+    foot.hidden = hits.length < DECISIONS_MAX;
+    foot.textContent = 'The ' + DECISIONS_MAX + (q ? ' best matches.' : ' newest. Search to find an older one.');
+    draw(listEl, JSON.stringify([q, hits]), () => (hits.length ? hits.map(row) : h('p', { class: 'rows-none', text: q ? 'No decision matches "' + q + '".' : 'No decisions yet. A message of kind decision or pivot shows up here.' })));
+  };
+  async function load() {
+    const mine = ++seq;
+    try {
+      const res = await api('/api/search?group=' + name + '&kinds=decision,pivot&limit=' + DECISIONS_MAX + '&q=' + encodeURIComponent(q));
+      if (mine !== seq) return;
+      hits = res.hits.slice().sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
+      paint();
+    } catch (e) { if (mine === seq && !hits) { delete listEl.dataset.sig; listEl.replaceChildren(failure(e, load)); } }
+  }
+  const stale = oldBroker(groupOf(name));
+  const el = stale ? h('div', null, note(OLD))
+    : h('section', { class: 'panel', 'aria-label': 'Decisions' }, h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), input)), listEl, foot);
+  return { el, refresh: stale ? () => {} : load, leave() {} };
+}
+
+const STATE_WORD = { busy: 'Working', idle: 'Idle', online: 'Online', offline: 'Offline', 'presumed-offline': 'Offline' };
+const CAP = 200; // waiting messages at which the broker refuses more
+function meter(p) {
+  const open = p.unanswered ?? p.unread ?? 0;
+  if ((p.backlog || 0) < 100) return open ? h('span', { class: 'num', text: String(open) }) : muted('0');
+  return h('span', { class: 'meter hot', title: p.backlog + ' of ' + CAP + ' messages waiting' },
+    h('i', { 'aria-hidden': 'true' }, h('b', { style: { width: Math.min(100, (p.backlog / CAP) * 100) + '%' } })),
+    h('span', { class: 'num', text: String(p.backlog) }), h('span', { class: 'sr-only', text: ' of ' + CAP + ' messages waiting' }));
+}
+
+function membersTab(name) {
+  const err = h('p', { class: 'err', role: 'alert' });
+  const picker = makePicker({ label: 'Add a session', placeholder: 'Add a session by name', exclude: () => (groupOf(name) || { members: [] }).members, onError: (m) => { err.textContent = m; },
+    onPick: (hd) => change('add', hd, 'Added ' + nameOf(hd), () => picker.input.focus()) });
+  async function change(action, hd, done, then) {
+    err.textContent = '';
+    try {
+      await groupCall(action, name, [hd]);
+      toast(done);
+      paint();
+      then();
+    } catch (e) { err.textContent = e.message; }
+  }
+  const body = h('div');
+  const paint = () => {
+    const g = groupOf(name);
+    if (!g) return;
+    const peers = g.members.map((hd) => Object.assign({ handle: hd, presence: 'offline' }, peerOf(hd)));
+    const sig = JSON.stringify(peers.map((p) => [p.handle, p.display, p.presence, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine, p.unanswered, p.backlog, p.archived, (g.archived || []).includes(p.handle)]));
+    draw(body, sig, () => {
+      if (!peers.length) return h('p', { class: 'rows-none', text: 'No members yet.' });
+      const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
+      const rows = peers.map((p, i) => {
+        const since = peerSince(p);
+        const archived = p.archived || (g.archived || []).includes(p.handle);
+        return h('tr', null,
+          h('td', null, h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
+            h('button', { type: 'button', class: 'who-name', 'data-k': 'p:' + p.handle, 'aria-haspopup': 'dialog', onclick: () => openPeerPanel(p.handle), text: nameOf(p.handle) }),
+            h('small', null, p.display ? p.handle : p.client || 'Unknown client', archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null)))),
+          h('td', { 'data-l': 'State' }, h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence, since != null ? timeEl(since, 'muted num', true) : null)),
+          h('td', { 'data-l': 'Machine' }, p.machine ? p.machine.replace(/\.(lan|local)$/i, '') : muted('-')),
+          h('td', { 'data-l': 'Unanswered', class: 'r' }, meter(p)),
+          h('td', { class: 'r' }, h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'x:' + p.handle, 'aria-label': 'Remove ' + nameOf(p.handle) + ' from ' + name, text: 'Remove',
+            onclick: () => change('remove', p.handle, 'Removed ' + nameOf(p.handle), () => {
+              const left = body.querySelectorAll('[data-k^="x:"]');
+              if (left.length) left[Math.min(i, left.length - 1)].focus(); else picker.input.focus();
+            }) })));
+      });
+      return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('State'), th('Machine'), th('Unanswered', 'r'), h('th', { scope: 'col' }, h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, rows));
+    });
+  };
+  const stale = state.peers.length && state.peers[0].archived === undefined;
+  const el = h('div', null, stale ? note('Archived and waiting counts: ' + OLD) : null,
+    h('section', { class: 'panel', 'aria-label': 'Members' }, h('div', { class: 'tbar add' }, h('div', { class: 'field' }, picker.el, err)), body));
+  return { el, refresh: paint, leave() {} };
+}
+
+function settingsTab(name) {
+  const g0 = groupOf(name);
+  const stale = oldBroker(g0);
+  const nameIn = h('input', { type: 'text', id: 'gs-name', 'aria-label': 'Group name', 'aria-describedby': 'gs-err', maxlength: '33', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', disabled: stale });
+  nameIn.value = name;
+  const err = h('p', { class: 'err', id: 'gs-err', role: 'alert' });
+  const save = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Rename' });
+  const rename = async () => {
+    if (save.disabled) return;
+    const to = clean(nameIn.value);
+    save.disabled = true;
+    try {
+      await groupCall('rename', name, null, { to });
+      toast('Renamed to @' + to);
+      announce('The group is now ' + to);
+      go(href(to, 'settings'), { replace: true });
+    } catch (e) { err.textContent = e.message; nameIn.setAttribute('aria-invalid', 'true'); nameIn.focus(); save.disabled = false; }
+  };
+  nameIn.addEventListener('input', () => { err.textContent = ''; nameIn.removeAttribute('aria-invalid'); save.disabled = !clean(nameIn.value) || clean(nameIn.value) === name; });
+  nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rename(); } });
+  save.addEventListener('click', rename);
+  const current = h('span', { class: 'set-d' });
+  const choose = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: stale, 'aria-haspopup': 'dialog', text: 'Choose another', onclick: () => chooseConversation(groupOf(name), () => paint()) });
+  const fresh = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Start a new one', onclick: async () => {
+    try {
+      await groupCall('conversation', name, null, { threadId: null });
+      toast('The next message starts a new conversation');
+      paint();
+      choose.focus();
+    } catch (e) { toast(e.message, 'err'); }
+  } });
+  const del = h('button', { type: 'button', class: 'btn btn-ghost btn-s btn-danger-t', onclick: async () => {
+    const g = groupOf(name);
+    const ok = await confirmDialog({ title: 'Delete group \u201c' + name + '\u201d?', text: 'The group goes away. ' + (g.members.length ? 'Its ' + plural(g.members.length, 'member stays', 'members stay') + ' and nothing' : 'Nothing') + ' already sent changes.', confirmLabel: 'Delete group' });
+    if (!ok) return;
+    try {
+      await groupCall('delete', name);
+      toast('Deleted group ' + name);
+      one = null;
+      go('#/groups', { replace: true });
+    } catch (e) { toast(e.message, 'err'); }
+  } }, icon('trash', 's'), 'Delete group');
+  async function paint() {
+    const g = groupOf(name);
+    if (!g) return;
+    fresh.disabled = stale || !g.threadId;
+    if (!g.threadId) { current.textContent = 'None. The next message to @' + name + ' starts one.'; return; }
+    const t = await threadOf(g.threadId).catch(() => null);
+    current.textContent = titleOf(g.threadId) + (t ? ', ' + plural(t.messages, 'message', 'messages') : '');
+  }
+  const section = (title, ...rows) => h('section', { class: 'set-sec', 'aria-label': title }, h('h3', { text: title }), h('div', { class: 'set-card' }, rows));
+  const el = h('div', { class: 'gset' }, stale ? note('Renaming and the conversation: ' + OLD) : null,
+    section('Group',
+      h('div', { class: 'set-row full' }, h('div', { class: 'set-t' }, h('label', { class: 'set-l', for: 'gs-name', text: 'Name' }), h('span', { class: 'set-d', text: 'Members use @' + name + '. Renaming updates past messages too.' })),
+        h('div', { class: 'field' }, h('div', { class: 'inline-new' }, nameIn, save), err)),
+      h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Current conversation' }), current), h('div', { class: 'set-ctl' }, choose, fresh))),
+    section('Delete', h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Delete this group' }), h('span', { class: 'set-d', text: 'Its members and every message stay.' })), del)));
+  return { el, refresh: paint, leave() {} };
+}
+
+const MAKE = { conversation: conversationTab, topics: topicsTab, decisions: decisionsTab, members: membersTab, settings: settingsTab };
+
+/* ---------- one group: the page ---------- */
+let one = null; // what the page shows: { name, tab, born, view }
+let host = null;
+let nodes = null;
+
+function build() {
+  host.classList.add('grp');
+  const title = h('h2');
+  const meta = h('p', { class: 'num' });
+  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name] }) }, icon('send', 's'), 'Message group');
+  const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
+  tabs.addEventListener('keydown', (e) => {
+    const all = [...tabs.children];
+    const i = all.indexOf(e.target);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (i < 0 || next === undefined) return;
+    e.preventDefault();
+    const to = all[(next + all.length) % all.length];
+    go(to.getAttribute('href'), { replace: true });
+    // The tabs are built again for the new address: focus the one that is there now.
+    tabs.querySelector('[data-k="' + to.dataset.k + '"]').focus();
+  });
+  tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
+  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, title, meta), msg);
+  const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
+  const body = h('div', { class: 'ph-body' });
+  host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));
+  nodes = { title, meta, head, tabs, panel, body };
+}
+
+function leaveView() {
+  if (one && one.view) { one.view.leave(); one.view = null; }
+}
+
+/** Header, tabs and the shown tab. Called when the address changes and on every refresh. */
+function paintGroup(error) {
+  const g = loaded ? groupOf(one.name) : null;
+  if (!g) {
+    // Renamed elsewhere: the same group under its new name.
+    const moved = loaded && one.born && state.groups.find((x) => x.createdAt === one.born);
+    if (moved) { toast('@' + one.name + ' is now @' + moved.name, 'info'); go(href(moved.name, one.tab), { replace: true }); return; }
+    leaveView();
+    host.classList.remove('fill');
+    nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = true;
+    nodes.body.hidden = false;
+    delete nodes.body.dataset.sig;
+    nodes.body.replaceChildren(!loaded ? (error ? failure(error, () => groupPage.refresh()) : skeleton())
+      : h('div', { class: 'empty fade-in' }, h('p', { class: 'empty-t', text: 'There is no group called ' + one.name + '.' }), h('a', { class: 'lk', href: '#/groups', text: 'All groups' })));
+    return;
+  }
+  one.born = g.createdAt;
+  nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = false;
+  nodes.body.hidden = true;
+  nodes.title.textContent = g.name;
+  nodes.meta.textContent = [plural(g.members.length, 'member', 'members'),
+    ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', g.unanswered + ' unanswered']),
+    'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ');
+  draw(nodes.tabs, one.tab + ':' + one.name + ':' + g.members.length, () => TABS.map(([id, label]) => h('a', {
+    href: href(one.name, id), role: 'tab', 'data-k': id, 'aria-selected': String(id === one.tab), 'aria-controls': 'group-tab', tabindex: id === one.tab ? '0' : '-1',
+  }, label, id === 'members' ? h('span', { class: 'num', text: ' ' + g.members.length }) : null)));
+  const on = nodes.tabs.querySelector('[aria-selected="true"]');
+  if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  host.classList.toggle('fill', one.tab === 'conversation');
+  if (!one.view) {
+    one.view = MAKE[one.tab](one.name);
+    nodes.panel.setAttribute('aria-label', TABS.find((t) => t[0] === one.tab)[1]);
+    nodes.panel.replaceChildren(one.view.el);
+  }
+  one.view.refresh();
+}
+
+export const groupPage = {
+  id: 'group',
+  parent: 'groups',
+  title: () => h('a', { class: 'up', href: '#/groups', text: 'Groups' }),
+  open(node, args) {
+    const name = args[0];
+    if (!name) { go('#/groups', { replace: true }); return null; }
+    if (!host) { host = node; build(); }
+    const tab = TABS.some((t) => t[0] === args[1]) ? args[1] : 'conversation';
+    if (!one || one.name !== name || one.tab !== tab) {
+      leaveView();
+      // The same group on another tab keeps what tells it apart after a rename.
+      one = { name, tab, born: one && one.name === name ? one.born : 0, view: null };
+      host.scrollTop = 0;
+    }
+    // What is known shows at once; the broker's answer follows.
+    if (!loaded || groupOf(name)) paintGroup(null);
+    return groupPage.refresh();
+  },
+  async refresh() {
+    if (!one) return;
+    const mine = one;
+    const error = await load(host);
+    if (mine === one && !host.hidden) paintGroup(error);
+  },
+  leave() {
+    leaveView();
+  },
+};
