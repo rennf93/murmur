@@ -1,6 +1,6 @@
 /* Settings: how the dashboard is reached, who you are, and how this browser looks and writes. */
 import {
-  DATE_SHORT, MOD, ago, announce, api, confirmDialog, copyText, h, icon, key, loadSettings, loadStatus, lostKey, now,
+  DATE_SHORT, MOD, ago, announce, api, confirmDialog, copyText, forgetDrafts, h, icon, key, loadSettings, loadStatus, lostKey, now,
   openKeys, paintSendHints, peerOf, radioGroup, reduced, renderPeers, setThemePref, state, themePref, toast,
 } from './app.js';
 
@@ -60,7 +60,7 @@ function accessSection() {
     const used = key;
     if (b.you && !(await confirmDialog({ title: 'Sign out this browser?', text: 'You need a new code to sign in here again.', confirmLabel: 'Sign out' }))) return;
     try { await post('/api/access/signout', { id: b.id }); } catch (e) { if (e.status !== 404) { fail(e); return; } }
-    if (b.you) { lostKey(used); return; }
+    if (b.you) { forgetDrafts(); lostKey(used); return; }
     toast('Signed out ' + b.name);
     reload().catch(fail);
   }

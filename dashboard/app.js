@@ -125,7 +125,7 @@ export const state = {
   view: 'waiting', person: null, kinds: new Set(),
   sel: null, thread: null, pane: 'list',
   loading: { peers: true, list: true }, offline: false,
-  stale: false, openReply: null, loadSeq: 0, themeDark: false,
+  stale: false, dock: null, loadSeq: 0, themeDark: false,
   tfilter: 'unarchived', picked: new Set(), anchorPick: null,
   latest: new Map(), tgroups: new Map(), settings: null, enter: true, seen: new Set(), fresh: new Set(),
 };
@@ -223,7 +223,7 @@ function signedIn(k) {
   const top = layers[layers.length - 1];
   if (top) { const f = $('textarea, input, button', top.el); if (f) f.focus(); return; }
   // A reply that is on screen keeps the person in its thread; opening the thread again would drop the text.
-  const reply = state.openReply && $('textarea', state.openReply.slot);
+  const reply = page === chatPage && $('.quote:not([hidden]) ~ .dock-ta', el.view);
   if (reply && reply.offsetParent) { reply.focus(); return; }
   if (page !== chatPage) { page.host.focus(); return; }
   const wrap = $('#threadlist-wrap');
@@ -944,6 +944,7 @@ function threadCount(t) {
   return Math.max(known ? known.messages : 0, t.messages.length + t.omitted);
 }
 function viewSkeleton() {
+  state.dock = null;
   el.view.replaceChildren(h('div', { class: 'tv' },
     h('div', { class: 'tv-head' }, h('div', { class: 'tv-head-main' }, sk('55%', '22px'), sk('35%', '14px', { marginTop: '12px' }))),
     h('div', { class: 'tv-scroll' }, h('div', { class: 'tv-col' }, skCard(), skCard(), skCard()))));
@@ -959,8 +960,7 @@ function markOpenRow(id) {
 }
 function closeThread() {
   state.loadSeq++;
-  state.sel = null; state.thread = null; state.shown = null;
-  closeReply();
+  state.sel = null; state.thread = null; state.shown = null; state.dock = null;
   markOpenRow(null);
   const first = $('[role="option"]', el.list);
   if (first) first.setAttribute('tabindex', '0');
@@ -992,7 +992,6 @@ function openChat(host, args) {
 async function loadThread(id, msg) {
   state.sel = id;
   state.shown = location.hash;
-  closeReply();
   viewSkeleton();
   const seq = ++state.loadSeq;
   try {
@@ -1185,6 +1184,7 @@ function paintHead() {
   const had = actSlot.contains(document.activeElement);
   actSlot.replaceChildren(ids.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-done-btn', onclick: () => markDone(threadWaitingIds(t)) }, icon('check2', 's'), h('span', { class: 'btn-text', text: 'Mark done' })) : '');
   if (had && !ids.length) { const d = $('.dock textarea', el.view); if (d) d.focus(); }
+  if (state.dock) state.dock.paint();
 }
 /** Ack message ids for the owner, patch what is on screen, refresh the queue. Returns how many were marked. */
 async function markDone(ids, opts = {}) {
@@ -1222,7 +1222,7 @@ function actButtons(m) {
     } }, icon('check2', 's'), 'Mark done'),
   ];
 }
-/** Repaint one card's delivery chips and action row in place (keeps the reply slot untouched). */
+/** Repaint one card's delivery chips and action row in place. */
 function paintFoot(m) {
   const c = $('#m-' + m.id, el.view);
   if (!c) return;
@@ -1255,8 +1255,7 @@ function card(m) {
     m.references && m.references.length ? h('div', { class: 'msg-refs' }, m.references.slice(0, 6).map((r) => h('span', { class: 'badge mono', title: r, text: r })), m.references.length > 6 ? h('span', { class: 'badge num', text: '+' + (m.references.length - 6) }) : null) : null,
     h('div', { class: 'msg-foot' },
       grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }), grps.map((g) => h('span', { class: 'badge grp', title: 'Addressed to the group ' + g, text: '@' + g })), delivRow(dels)) : null,
-      h('div', { class: 'msg-acts' }, actButtons(m))),
-    h('div', { class: 'reply-slot', hidden: true }));
+      h('div', { class: 'msg-acts' }, actButtons(m))));
 }
 function scrollToMsg(id, flash, at) {
   const c = $('#m-' + id, el.view);
@@ -1265,67 +1264,11 @@ function scrollToMsg(id, flash, at) {
   if (flash) { c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1300); }
 }
 
-/* inline reply composer */
-function closeReply() {
-  if (!state.openReply) return;
-  const { slot } = state.openReply;
-  slot.replaceChildren(); slot.hidden = true;
-  state.openReply = null;
-}
+/* a reply is written in the message box at the foot of the thread */
 const KEYWORD = { agree: 'AGREE', disagree: 'DISAGREE', info: 'INFO', choice: 'CHOICE' };
-function openReply(m, o = {}) {
-  closeReply();
-  const c = $('#m-' + m.id, el.view);
-  if (!c) return;
-  const slot = $('.reply-slot', c);
-  const waiting = isWaiting(m);
-  const body0 = String(m.body || '');
-  const canChoice = m.kind === 'question' || /^\s*CHOICE\b/i.test(body0) || /CHOICE\s*</.test(body0);
-  let verdict = o.verdict || null;
-  const ta = h('textarea', { 'aria-label': 'Reply to ' + nameOf(m.sender), placeholder: 'Reply to ' + nameOf(m.sender) });
-  ta.value = o.prefill || '';
-  const err = h('p', { class: 'err', role: 'alert' });
-  const send = h('button', { type: 'button', class: 'btn btn-primary btn-s', disabled: true, text: waiting ? 'Send and mark done' : 'Send reply' });
-  const bare = (t) => /^\s*(AGREE|DISAGREE|INFO|CHOICE)?\s*$/i.test(t);
-  const ok = () => { const t = ta.value.trim(); return !!t && !(verdict === 'choice' && bare(t)); };
-  const opts = [{ value: null, label: 'No verdict' }].concat(VERDICTS.filter((v) => v !== 'choice' || canChoice || verdict === 'choice').map((v) => ({ value: v, label: v })));
-  const radios = radioGroup(opts, verdict, (v) => {
-    verdict = v;
-    if (bare(ta.value)) ta.value = v ? KEYWORD[v] + ' ' : '';
-    send.disabled = !ok();
-  }, 'Verdict');
-  ta.addEventListener('input', () => { autogrow(ta); send.disabled = !ok(); });
-  const doSend = async () => {
-    if (!ok() || send.disabled) return;
-    send.disabled = true; err.textContent = '';
-    let text = ta.value;
-    if (verdict && !new RegExp('^\\s*' + KEYWORD[verdict], 'i').test(text)) text = KEYWORD[verdict] + ' ' + text;
-    try {
-      await api('/api/reply', { method: 'POST', body: Object.assign({ messageId: m.id, body: text }, verdict ? { verdict } : {}) });
-    } catch (e) { err.textContent = e.code === 'broker_down' ? KEPT : e.message; send.disabled = false; return; }
-    if (state.openReply && state.openReply.slot === slot) closeReply();
-    if (waiting) {
-      try { await markDone([m.id], { quiet: true, lenient: true }); toast('Replied and marked done'); } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
-    } else toast('Reply sent');
-    syncThread();
-    refreshDeliveries();
-    refreshSoon();
-  };
-  send.addEventListener('click', doSend);
-  ta.addEventListener('keydown', (e) => {
-    if (isSendKey(e)) { e.preventDefault(); doSend(); }
-    else if (e.key === 'Escape') { e.stopPropagation(); closeReply(); const b = $('.msg-acts button', c); if (b) b.focus(); }
-  });
-  slot.append(h('div', { class: 'rc fade-in' }, ta, radios, err,
-    h('div', { class: 'rc-row' }, h('span', { class: 'muted', style: { fontSize: '12px' }, 'data-sendhint': 'to send', text: sendHint() + ' to send' }), h('span', { class: 'spacer' }),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: closeReply, text: 'Cancel' }), send)));
-  slot.hidden = false;
-  state.openReply = { slot, id: m.id };
-  send.disabled = !ok();
-  autogrow(ta);
-  c.scrollIntoView({ block: 'nearest' });
-  ta.focus();
-  ta.setSelectionRange(ta.value.length, ta.value.length);
+const BARE = /^\s*(AGREE|DISAGREE|INFO|CHOICE)?\s*$/i;
+function openReply(m, o) {
+  if (state.dock) state.dock.reply(m, o);
 }
 function replyToLast() {
   const t = state.thread;
@@ -1771,17 +1714,33 @@ function makePicker(cfg) {
   return { el: wrap, input, hide };
 }
 
-/* message composer, used by the new-message sheet and the thread dock */
+/* ---------- the message box: one composer and one toolbar, in the thread dock and in the New message window ---------- */
+/* Drafts: per thread id, and 'new' for the window. They survive a reload and die with the tab. */
+let drafts = {};
+try { drafts = JSON.parse(sessionStorage.getItem('murmur-drafts')) || {}; } catch (_) { /* nothing kept */ }
+function keepDraft(k, d) {
+  if (d) drafts[k] = d; else delete drafts[k];
+  try { sessionStorage.setItem('murmur-drafts', JSON.stringify(drafts)); } catch (_) { /* private mode */ }
+}
+export function forgetDrafts() {
+  for (const k of Object.keys(drafts)) keepDraft(k, null);
+  closeLayer(el.sheetLayer);
+  if (state.dock) state.dock.clear();
+}
+const sendingDrafts = new Set(); // a reopened window must not send the same draft twice
 const MODE_HINT = { push: 'Wake them now', notify: 'They see it at their next turn', silent: 'Stored, no notice' };
+const MODE_ICON = { push: 'bolt', notify: 'bell', silent: 'belloff' };
+const MODE_LABEL = { push: 'Push', notify: 'Notify', silent: 'Silent' };
 function makeComposer(cfg) {
   const id = 'cp' + (++uid);
   const c = { to: (cfg.to || []).slice(), kind: null, mode: null, newTopic: false };
+  const replying = () => (cfg.replying ? cfg.replying() : null);
   const change = () => { if (cfg.onChange) cfg.onChange(); };
   const chips = h('span', { class: 'to-chips' });
   const toErr = h('p', { class: 'err', role: 'alert' });
   const bodyErr = h('p', { class: 'err', role: 'alert' });
   const replErr = h('p', { class: 'err', role: 'alert' });
-  const notify = () => { if (cfg.onValid) cfg.onValid(valid()); };
+  const notify = () => { cfg.button.disabled = sendingDrafts.has(cfg.key) || !valid(); };
   const renderTo = () => {
     chips.replaceChildren(...c.to.map((hd) => h('span', { class: 'to-chip' }, isGroupName(hd) ? groupAv() : avatar(hd), nameOf(hd),
       h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { c.to = c.to.filter((x) => x !== hd); renderTo(); picker.input.focus(); } }, icon('x', 'xs')))));
@@ -1792,28 +1751,22 @@ function makeComposer(cfg) {
   const picker = makePicker({ chips, exclude: () => c.to, groups: true, onError: (m) => { toErr.textContent = m; },
     onPick: (v) => { if (!c.to.includes(v)) c.to.push(v); toErr.textContent = ''; renderTo(); },
     onBackspace: () => { c.to.pop(); renderTo(); } });
-  const body = h('textarea', { id: id + '-body', rows: cfg.rows || 5, 'aria-label': cfg.bodyLabel || 'Message', placeholder: cfg.placeholder || 'Write plainly. Blank lines make paragraphs.' });
-  const kindOpts = [{ value: null, label: 'None' }].concat(KINDS.map((k) => ({ value: k, label: k })));
-  const onKind = (v) => { c.kind = v; paintMore(); };
-  const kindEl = radioGroup(kindOpts, null, onKind, 'Kind');
+  const body = h('textarea', { id: id + '-body', rows: cfg.rows, 'aria-label': cfg.bodyLabel || 'Message', placeholder: cfg.placeholder || 'Write plainly. Blank lines make paragraphs.' });
   const dflt = () => (c.kind === 'fyi' || c.kind === 'status' ? 'notify' : prefs.mode);
   const effMode = () => c.mode || dflt();
-  const modeHint = h('p', { class: 'hint-l', id: id + '-mh' });
-  const modeEl = radioGroup([{ value: 'push', label: 'Push' }, { value: 'notify', label: 'Notify' }, { value: 'silent', label: 'Silent' }], 'push', (v) => { c.mode = v; paintMore(); }, 'Delivery');
   const refs = h('textarea', { id: id + '-refs', class: 'sm', rows: 2, 'aria-label': 'References', placeholder: 'Paths or message ids, separated by commas or new lines' });
   const repl = h('input', { id: id + '-repl', type: 'text', 'aria-label': 'Replaces decision', placeholder: 'm123', autocomplete: 'off', spellcheck: 'false' });
   const replField = h('div', { class: 'field', hidden: true }, h('label', { for: repl.id, text: 'Replaces decision' }), repl, replErr);
+  // A reply takes its delivery and its place from the message it answers.
   function paintMore() {
-    modeEl.set(effMode());
-    modeHint.textContent = MODE_HINT[effMode()];
-    replField.hidden = !(c.kind === 'decision' || c.kind === 'pivot');
+    replField.hidden = !!replying() || !(c.kind === 'decision' || c.kind === 'pivot');
     change();
   }
   /* Addressing one group continues that group's conversation; "New topic" starts a separate thread. */
   const soloGroup = () => (!cfg.threadId && c.to.length === 1 && isGroupName(c.to[0]) ? c.to[0].replace(/^@/, '') : null);
   const topicHint = h('p', { class: 'hint-l', id: id + '-th' });
   const topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New topic', 'aria-describedby': id + '-th' }, h('i', { class: 'sw-k' }));
-  topicSw.addEventListener('click', () => { c.newTopic = !c.newTopic; paintTopic(); });
+  topicSw.addEventListener('click', () => { c.newTopic = !c.newTopic; paintTopic(); change(); });
   const topicField = h('div', { class: 'field topic', hidden: true }, h('div', { class: 'sw-row' }, h('span', { class: 'label', text: 'New topic' }), topicSw), topicHint);
   function paintTopic() {
     const g = soloGroup();
@@ -1822,110 +1775,195 @@ function makeComposer(cfg) {
     topicSw.setAttribute('aria-checked', String(c.newTopic));
     topicHint.textContent = g ? (c.newTopic ? 'Starts a separate thread for @' + g + '.' : 'Continues the @' + g + ' conversation.') : '';
   }
-  const moreBox = h('div', { class: 'more-box fade-in', id: id + '-more', hidden: true },
-    h('div', { class: 'field' }, h('span', { class: 'label', text: 'Delivery' }), modeEl, modeHint),
-    h('div', { class: 'field' }, h('label', { for: refs.id, text: 'References' }), refs),
-    replField);
-  const moreBtn = h('button', { type: 'button', class: 'toggle-more more-btn-t', 'aria-expanded': 'false', 'aria-controls': moreBox.id }, icon('sliders', 'xs'), 'More options');
-  const setMore = (open) => { moreBox.hidden = !open; moreBtn.setAttribute('aria-expanded', String(open)); };
-  moreBtn.addEventListener('click', () => setMore(moreBox.hidden));
-  function valid() { return c.to.length > 0 && body.value.trim().length > 0; }
-  let sending = false;
+  function valid() {
+    const r = replying();
+    const text = body.value.trim();
+    if (r) return !!text && !(r.verdict === 'choice' && BARE.test(text));
+    return c.to.length > 0 && text.length > 0;
+  }
   async function send() {
-    if (sending || !valid()) return;
+    if (sendingDrafts.has(cfg.key) || !valid()) return;
     bodyErr.textContent = ''; replErr.textContent = '';
-    const payload = { to: c.to.slice(), body: body.value };
+    const r = replying();
+    let text = body.value;
+    if (r && r.verdict && !new RegExp('^\\s*' + KEYWORD[r.verdict], 'i').test(text)) text = KEYWORD[r.verdict] + ' ' + text;
+    const payload = r ? { messageId: r.id, body: text } : { to: c.to.slice(), body: text };
+    if (r && r.verdict) payload.verdict = r.verdict;
     if (c.kind) payload.kind = c.kind;
-    if (soloGroup() && c.newTopic) payload.newThread = true;
-    if (cfg.threadId) payload.threadId = cfg.threadId;
-    if (c.mode) payload.mode = c.mode;
     const refList = refs.value.split(/[,\n]+/).map((x) => x.trim()).filter(Boolean);
     if (refList.length) payload.references = refList;
-    if (!replField.hidden && repl.value.trim()) {
-      const mm = /^m?(\d+)$/i.exec(repl.value.trim());
-      if (!mm) { replErr.textContent = 'Use a message id like m123.'; setMore(true); repl.focus(); return; }
-      payload.supersedes = Number(mm[1]);
+    if (!r) {
+      if (soloGroup() && c.newTopic) payload.newThread = true;
+      if (cfg.threadId) payload.threadId = cfg.threadId;
+      if (c.mode) payload.mode = c.mode;
+      if (!replField.hidden && repl.value.trim()) {
+        const mm = /^m?(\d+)$/i.exec(repl.value.trim());
+        if (!mm) { replErr.textContent = 'Use a message id like m123.'; setTimeout(() => api2.showRefs(), 0); return; } // after the click, which closes popovers
+        payload.supersedes = Number(mm[1]);
+      }
     }
-    sending = true;
-    if (cfg.onBusy) cfg.onBusy(true);
+    sendingDrafts.add(cfg.key);
+    notify();
     try {
-      const res = await api('/api/send', { method: 'POST', body: payload });
-      await cfg.onSent(res, payload);
+      const res = await api(r ? '/api/reply' : '/api/send', { method: 'POST', body: payload });
+      await cfg.onSent(res, payload, r);
     } catch (e) { bodyErr.textContent = e.code === 'broker_down' ? KEPT : e.message; }
-    sending = false;
-    if (cfg.onBusy) cfg.onBusy(false);
+    sendingDrafts.delete(cfg.key);
     notify();
   }
   function reset() {
     body.value = ''; body.style.height = ''; refs.value = ''; repl.value = '';
     c.kind = null; c.mode = null; c.newTopic = false;
-    kindEl.set(null); paintTopic();
+    paintTopic();
     bodyErr.textContent = ''; replErr.textContent = '';
     paintMore(); notify();
   }
-  body.addEventListener('input', () => { autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : 320); bodyErr.textContent = ''; notify(); });
+  /** What a draft keeps, and how it comes back. */
+  const save = () => ({ body: body.value, kind: c.kind, mode: c.mode, refs: refs.value, repl: repl.value, newTopic: c.newTopic });
+  function load(d) {
+    body.value = d.body || ''; refs.value = d.refs || ''; repl.value = d.repl || '';
+    c.kind = d.kind || null; c.mode = d.mode || null; c.newTopic = !!d.newTopic;
+    paintTopic(); paintMore(); notify();
+  }
+  body.addEventListener('input', () => { autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : 560); bodyErr.textContent = ''; notify(); change(); });
+  for (const n of [refs, repl]) n.addEventListener('input', change);
   for (const n of [body, refs, repl]) n.addEventListener('keydown', (e) => { if (isSendKey(e)) { e.preventDefault(); send(); } });
+  cfg.button.addEventListener('click', send);
+  const api2 = { c, picker, toErr, bodyErr, body, topicField, send, valid, notify, reset, save, load, paintMore, refs, repl, replField, effMode, setKind: (v) => { c.kind = v; paintMore(); notify(); }, setMode: (v) => { c.mode = v; paintMore(); }, showRefs: () => {} };
   renderTo(); paintMore();
-  return { c, picker, toErr, bodyErr, body, kindEl, moreBtn, moreBox, topicField, send, valid, reset, refs, repl, replField, effMode, setKind: onKind, setMode: (v) => { c.mode = v; paintMore(); } };
+  return api2;
+}
+const sendButton = () => h('button', { type: 'button', class: 'send-btn', disabled: true }, icon('send', 's'), h('span', { text: 'Send' }));
+/** Kind, Delivery, References, the send key and Send. */
+function makeToolbar(m, send, onClose) {
+  const tool = (label, popup, onclick) => h('button', { type: 'button', class: 'tb', 'aria-label': label, 'aria-haspopup': popup, 'aria-expanded': 'false', onclick });
+  const kindBtn = tool('Kind', 'menu', (e) => openMenu(e.currentTarget,
+    [{ label: 'No kind', dot: 'none', checked: !m.c.kind, run: () => m.setKind(null) }].concat(KINDS.map((k) => ({ label: k, dot: k, checked: m.c.kind === k, run: () => m.setKind(k) }))), { label: 'Kind' }));
+  const modeBtn = tool('Delivery', 'menu', (e) => openMenu(e.currentTarget,
+    ['push', 'notify', 'silent'].map((v) => ({ label: MODE_LABEL[v], sub: MODE_HINT[v], icon: MODE_ICON[v], checked: m.effMode() === v, run: () => m.setMode(v) })), { label: 'Delivery' }));
+  const refsBtn = tool('References', 'dialog', (e) => openPopover(e.currentTarget, [
+    h('div', { class: 'field' }, h('label', { for: m.refs.id, text: 'References' }), m.refs, h('p', { class: 'hint-l', text: 'Paths or message ids, separated by commas or new lines.' })),
+    m.replField,
+  ], { label: 'References', onClose }));
+  m.showRefs = () => { if (refsBtn.getAttribute('aria-expanded') !== 'true') refsBtn.click(); m.repl.focus(); };
+  const hint = h('span', { class: 'dock-hint' }, h('kbd', { 'data-sendkbd': '1', text: sendHint() }), h('span', { text: 'to send' }));
+  const paint = () => {
+    const k = m.c.kind;
+    kindBtn.replaceChildren(k ? h('i', { class: 'mdot k-' + k }) : icon('tag', 's'), h('span', { class: 'tb-l', text: k || 'Kind' }));
+    kindBtn.classList.toggle('on', !!k);
+    kindBtn.setAttribute('aria-label', 'Kind: ' + (k || 'none'));
+    const ev = m.effMode();
+    modeBtn.replaceChildren(...[icon(MODE_ICON[ev], 's'), m.c.mode ? h('span', { class: 'tb-l tb-ml', text: MODE_LABEL[ev] }) : null].filter(Boolean));
+    modeBtn.classList.toggle('on', !!m.c.mode);
+    modeBtn.setAttribute('aria-label', 'Delivery: ' + MODE_LABEL[ev] + '. ' + MODE_HINT[ev]);
+    modeBtn.dataset.tip = MODE_LABEL[ev] + ': ' + MODE_HINT[ev];
+    const nrefs = m.refs.value.split(/[,\n]+/).filter((x) => x.trim()).length + (!m.replField.hidden && m.repl.value.trim() ? 1 : 0);
+    refsBtn.replaceChildren(...[icon('link', 's'), nrefs ? h('span', { class: 'tb-n num', text: String(nrefs) }) : null].filter(Boolean));
+    refsBtn.classList.toggle('on', nrefs > 0);
+    refsBtn.setAttribute('aria-label', 'References' + (nrefs ? ': ' + nrefs : ''));
+    refsBtn.dataset.tip = 'References';
+  };
+  return { el: h('div', { class: 'dock-bar' }, kindBtn, modeBtn, refsBtn, h('span', { class: 'spacer' }), hint, send), paint, modeBtn };
 }
 
-/* new-message sheet */
-let sheetCmp = null;
+/* new-message window */
 function openComposer(o = {}) {
-  sheetCmp = makeComposer({
-    to: o.to,
-    onValid: (v) => { el.sendBtn.disabled = !v; },
-    onBusy: (b) => { if (b) el.sendBtn.disabled = true; },
+  const kept = drafts.new || {};
+  const to = o.to || kept.to || [];
+  const send = sendButton();
+  let tools = null;
+  const changed = () => {
+    if (!tools) return;
+    tools.paint();
+    const d = m.save();
+    // Recipients alone are kept only when the owner chose them.
+    const chosen = m.c.to.join() !== (o.to || []).join();
+    keepDraft('new', d.body || d.refs || (chosen && m.c.to.length) ? Object.assign(d, { to: m.c.to }) : null);
+  };
+  const m = makeComposer({
+    key: 'new', to, rows: 5, button: send, onChange: () => changed(), placeholder: 'Start with the headline. Blank lines make paragraphs.',
     onSent: async (res, payload) => {
       toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
-      closeLayer(el.sheetLayer);
+      tools = null;
+      keepDraft('new', null);
+      if (el.sheetBody.contains(send)) closeLayer(el.sheetLayer);
       refreshSoon();
       openThread(res.threadId);
     },
   });
-  const m = sheetCmp;
+  m.picker.input.placeholder = 'People or groups';
+  m.body.classList.add('cm-ta');
+  m.load(kept);
+  tools = makeToolbar(m, send, () => changed());
+  tools.paint();
   el.sheetBody.replaceChildren(...[
     o.ctx ? h('p', { class: 'sheet-ctx', text: o.ctx }) : null,
-    h('div', { class: 'field' }, h('label', { for: m.picker.input.id, text: 'To' }), m.picker.el, m.toErr),
-    m.topicField,
-    h('div', { class: 'field' }, h('span', { class: 'label', text: 'Kind' }), m.kindEl),
-    h('div', { class: 'field' }, h('label', { for: m.body.id, text: 'Message' }), m.body, m.bodyErr),
-    h('div', { class: 'field' }, m.moreBtn, m.moreBox)].filter(Boolean));
-  el.sendBtn.disabled = true;
-  openLayer(el.sheetLayer, (o.to && o.to.length) ? m.body : m.picker.input);
+    h('div', { class: 'cm-to' }, h('label', { class: 'to-lbl', for: m.picker.input.id, text: 'To' }), m.picker.el),
+    m.toErr, m.topicField, m.body, m.bodyErr, tools.el].filter(Boolean));
+  openLayer(el.sheetLayer, m.c.to.length ? m.body : m.picker.input);
+  if (m.body.value) autogrow(m.body, 560);
 }
 
-/* docked reply composer at the foot of the thread view: one surface, recipients on a quiet line above the text,
-   a toolbar of popover menus below it. */
-const drafts = new Map();
-const MODE_ICON = { push: 'bolt', notify: 'bell', silent: 'belloff' };
-const MODE_LABEL = { push: 'Push', notify: 'Notify', silent: 'Silent' };
+/* docked message box at the foot of the thread view: one surface, recipients on a quiet line above the text,
+   a toolbar of popover menus below it. A reply uses the same box, with a line that says what it answers. */
 function buildDock(t) {
   const g = groupOfThread(t.id);
-  const send = h('button', { type: 'button', class: 'send-btn', disabled: true, 'aria-label': 'Send' }, icon('send', 's'), h('span', { class: 'btn-text', text: 'Send' }));
+  const send = sendButton();
+  const kept = drafts[t.id] || {};
+  let reply = kept.reply || null;
   let toOpen = false;
-  let paintBar = () => {};
+  let tools = null;
+  const qLabel = h('span', { class: 'q-label' });
+  const qVerdicts = h('div', { class: 'q-verdicts' });
+  const quote = h('div', { class: 'quote', hidden: true }, qLabel, qVerdicts,
+    h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Stop replying', onclick: () => dropReply(false) }, icon('x', 's')));
+  const msgOf = () => t.messages.find((x) => x.id === reply.id);
+  const waiting = () => { const msg = msgOf(); return msg ? isWaiting(msg) : reply.waiting; };
+  const save = () => {
+    const d = m.save();
+    keepDraft(t.id, d.body || d.refs || d.kind || reply ? Object.assign(d, { reply }) : null);
+  };
+  const paint = () => {
+    if (!tools) return;
+    tools.paint();
+    tools.modeBtn.hidden = !!reply;
+    const label = reply ? (waiting() ? 'Send and mark done' : 'Send reply') : 'Send';
+    send.lastChild.textContent = label;
+    const to = reply ? reply.to || [reply.sender] : m.c.to;
+    const names = to.map(nameOf);
+    const none = reply ? 'Nobody is waiting for it. It stays in the thread.' : 'Add recipients';
+    toSum.disabled = !!reply;
+    toSum.replaceChildren(...[h('span', { class: 'to-lbl', text: 'To' }),
+      to.length ? h('span', { class: 'stack' }, to.slice(0, 3).map((x) => (isGroupName(x) ? groupAv('s') : avatar(x)))) : null,
+      h('span', { class: 'to-names' + (to.length ? '' : ' muted'), text: to.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '') : none }),
+      reply ? null : icon('down', 'xs'), reply ? null : h('span', { class: 'sr-only', text: ', edit recipients' })].filter(Boolean));
+    if (reply ? toOpen : !to.length && !toOpen) setTo(!reply);
+  };
+  const changed = () => { if (tools) { paint(); save(); } };
   const m = makeComposer({
-    dock: true,
+    dock: true, key: t.id, button: send,
     to: g ? ['@' + g.name] : threadParticipants(t).filter((x) => x !== state.owner), threadId: t.id, rows: 1, bodyLabel: 'Reply in this thread', placeholder: g ? 'Message @' + g.name : 'Reply in this thread',
-    onValid: (v) => { send.disabled = !v; },
-    onBusy: (b) => { if (b) send.disabled = true; },
-    onChange: () => paintBar(),
-    onSent: async (res, payload) => {
-      toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
-      m.reset(); m.body.style.height = '';
+    replying: () => reply,
+    onChange: () => changed(),
+    onSent: async (res, payload, r) => {
+      const msg = r && t.messages.find((x) => x.id === r.id);
+      const owed = !!r && (msg ? isWaiting(msg) : r.waiting);
+      reply = null; quote.hidden = true;
+      m.reset();
+      keepDraft(t.id, null);
+      if (!r) toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
+      else if (!owed) toast('Reply sent');
+      else try { await markDone([r.id], { quiet: true, lenient: true }); toast('Replied and marked done'); } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
       refreshSoon();
-      drafts.delete(t.id);
       if (!state.thread || state.thread.id !== t.id) return;
-      if (state.thread.mode === 'latest') { await syncThread(); const sc = $('.tv-scroll', el.view); if (sc) sc.scrollTop = sc.scrollHeight; }
-      else openThread(t.id);
+      if (state.thread.mode !== 'latest') { openThread(t.id); return; }
+      await syncThread();
+      refreshDeliveries();
+      const sc = $('.tv-scroll', el.view);
+      if (sc) sc.scrollTop = sc.scrollHeight;
     },
   });
   m.body.classList.add('dock-ta', 'grow');
-  send.addEventListener('click', m.send);
-  // A draft survives switching threads and coming back.
-  m.body.addEventListener('input', () => { if (m.body.value) drafts.set(t.id, m.body.value); else drafts.delete(t.id); });
-  if (drafts.has(t.id)) { m.body.value = drafts.get(t.id); m.body.dispatchEvent(new Event('input')); }
 
   const editorId = 'dk-to-' + t.id;
   const toSum = h('button', { type: 'button', class: 'to-sum', 'aria-expanded': 'false', 'aria-controls': editorId });
@@ -1940,46 +1978,65 @@ function buildDock(t) {
   toSum.addEventListener('click', () => setTo(!toOpen));
   editor.firstChild.addEventListener('keydown', (e) => { if (e.key === 'Escape' && toOpen) { e.stopPropagation(); setTo(false); toSum.focus(); } });
 
-  const kindBtn = h('button', { type: 'button', class: 'tb', id: 'dk-kind', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => openMenu(e.currentTarget,
-    [{ label: 'No kind', dot: 'none', checked: !m.c.kind, run: () => m.setKind(null) }].concat(KINDS.map((k) => ({ label: k, dot: k, checked: m.c.kind === k, run: () => m.setKind(k) }))), { label: 'Kind' }) });
-  const modeBtn = h('button', { type: 'button', class: 'tb', id: 'dk-mode', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => openMenu(e.currentTarget,
-    ['push', 'notify', 'silent'].map((v) => ({ label: MODE_LABEL[v], sub: MODE_HINT[v], icon: MODE_ICON[v], checked: m.effMode() === v, run: () => m.setMode(v) })), { label: 'Delivery' }) });
-  const refsBtn = h('button', { type: 'button', class: 'tb', id: 'dk-refs', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: (e) => openPopover(e.currentTarget, [
-    h('div', { class: 'field' }, h('label', { for: m.refs.id, text: 'References' }), m.refs, h('p', { class: 'hint-l', text: 'Paths or message ids, separated by commas or new lines.' })),
-    m.replField,
-  ], { label: 'References', onClose: () => paintBar() }) });
-  const hint = h('span', { class: 'dock-hint' }, h('kbd', { 'data-sendkbd': '1', text: sendHint() }), h('span', { text: 'to send' }));
-  paintBar = () => {
-    const k = m.c.kind;
-    kindBtn.replaceChildren(k ? h('i', { class: 'mdot k-' + k }) : icon('tag', 's'), h('span', { class: 'tb-l', text: k || 'Kind' }));
-    kindBtn.classList.toggle('on', !!k);
-    kindBtn.setAttribute('aria-label', 'Kind: ' + (k || 'none'));
-    const ev = m.effMode();
-    modeBtn.replaceChildren(...[icon(MODE_ICON[ev], 's'), m.c.mode ? h('span', { class: 'tb-l tb-ml', text: MODE_LABEL[ev] }) : null].filter(Boolean));
-    modeBtn.classList.toggle('on', !!m.c.mode);
-    modeBtn.setAttribute('aria-label', 'Delivery: ' + MODE_LABEL[ev] + '. ' + MODE_HINT[ev]);
-    modeBtn.dataset.tip = MODE_LABEL[ev] + ': ' + MODE_HINT[ev];
-    const nrefs = m.refs.value.split(/[,\n]+/).filter((x) => x.trim()).length + (m.repl.value.trim() ? 1 : 0);
-    refsBtn.replaceChildren(...[icon('link', 's'), nrefs ? h('span', { class: 'tb-n num', text: String(nrefs) }) : null].filter(Boolean));
-    refsBtn.classList.toggle('on', nrefs > 0);
-    refsBtn.setAttribute('aria-label', 'References' + (nrefs ? ': ' + nrefs : ''));
-    refsBtn.dataset.tip = 'References';
-    const names = m.c.to.map(nameOf);
-    toSum.replaceChildren(...[h('span', { class: 'to-lbl', text: 'To' }),
-      m.c.to.length ? h('span', { class: 'stack' }, m.c.to.slice(0, 3).map((x) => (isGroupName(x) ? groupAv('s') : avatar(x)))) : null,
-      h('span', { class: 'to-names' + (m.c.to.length ? '' : ' muted'), text: m.c.to.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '') : 'Add recipients' }),
-      icon('down', 'xs'), h('span', { class: 'sr-only', text: ', edit recipients' })].filter(Boolean));
-    if (!m.c.to.length && !toOpen) setTo(true);
-  };
-  m.refs.addEventListener('input', () => paintBar());
-  m.repl.addEventListener('input', () => paintBar());
-  paintBar();
-  setTo(m.c.to.length === 0);
+  /* the reply line */
+  function setVerdict(v) {
+    reply.verdict = v;
+    if (BARE.test(m.body.value)) { m.body.value = reply.prefill = v ? KEYWORD[v] + ' ' : ''; }
+    m.notify(); save();
+  }
+  function showReply() {
+    quote.hidden = false;
+    qLabel.textContent = 'Replying to ' + nameOf(reply.sender) + ', m' + reply.id;
+    const opts = [{ value: null, label: 'No verdict' }].concat(VERDICTS.filter((v) => v !== 'choice' || reply.canChoice).map((v) => ({ value: v, label: v })));
+    qVerdicts.replaceChildren(radioGroup(opts, reply.verdict, setVerdict, 'Verdict'));
+  }
+  async function askWho() {
+    const r = reply;
+    try {
+      const res = await api('/api/thread?threadId=' + t.id + '&messageId=' + r.id);
+      // An older broker does not say who: the sender it is.
+      r.to = res.replyTo || [r.sender];
+      if (reply === r) { paint(); save(); }
+    } catch (_) { /* the sender stays */ }
+  }
+  function setReply(msg, o = {}) {
+    // Text the owner typed stays; an empty box or an untouched prefilled word takes the new one.
+    const untouched = !m.body.value || (!!reply && m.body.value === reply.prefill);
+    const text = String(msg.body || '');
+    reply = { id: msg.id, sender: msg.sender, waiting: isWaiting(msg), canChoice: msg.kind === 'question' || /^\s*CHOICE\b/i.test(text) || /CHOICE\s*</.test(text), verdict: o.verdict || null, prefill: untouched ? o.prefill || '' : '', to: null };
+    if (untouched) m.body.value = reply.prefill;
+    setTo(false); showReply(); m.paintMore(); m.notify();
+    autogrow(m.body, Math.round(innerHeight * 0.4));
+    askWho();
+    const c = $('#m-' + msg.id, el.view);
+    if (c) c.scrollIntoView({ block: 'nearest' });
+    m.body.focus();
+    m.body.setSelectionRange(m.body.value.length, m.body.value.length);
+  }
+  /** Escape or X: the box writes to the thread again, with the typed text kept. */
+  function dropReply(toMessage) {
+    const was = reply;
+    if (!was) return;
+    reply = null; quote.hidden = true;
+    if (m.body.value === was.prefill) m.body.value = '';
+    m.paintMore(); m.notify(); autogrow(m.body, Math.round(innerHeight * 0.4));
+    const b = toMessage && $('#m-' + was.id + ' .msg-acts button', el.view);
+    (b || m.body).focus();
+  }
+  for (const n of [m.body, quote]) n.addEventListener('keydown', (e) => { if (e.key === 'Escape' && reply) { e.preventDefault(); e.stopPropagation(); dropReply(true); } });
+
+  tools = makeToolbar(m, send, paint);
+  if (reply) showReply();
+  m.load(kept);
+  if (reply) askWho();
+  setTo(!reply && m.c.to.length === 0);
+  paint();
+  if (m.body.value) requestAnimationFrame(() => autogrow(m.body, Math.round(innerHeight * 0.4)));
+  state.dock = { reply: setReply, paint, clear: () => { reply = null; quote.hidden = true; m.reset(); paint(); } };
   return h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
     h('div', { class: 'dock-surface' },
-      h('div', { class: 'dock-to' }, toSum), editor,
-      m.body, m.bodyErr,
-      h('div', { class: 'dock-bar' }, kindBtn, modeBtn, refsBtn, h('span', { class: 'spacer' }), hint, send))));
+      quote, h('div', { class: 'dock-to' }, toSum), editor,
+      m.body, m.bodyErr, tools.el)));
 }
 
 /* confirm dialog (destructive actions) */
@@ -2155,7 +2212,6 @@ export function setThemePref(v) {
 export function paintSendHints() {
   document.querySelectorAll('[data-sendkbd]').forEach((k) => { k.textContent = sendHint(); });
   document.querySelectorAll('[data-sendhint]').forEach((k) => { k.textContent = sendHint() + ' ' + k.dataset.sendhint; });
-  el.sendKbd.textContent = sendHint();
 }
 /* shortcuts dialog */
 const KEYS = [
@@ -2407,7 +2463,7 @@ function restoreAt(scroll) {
 function boot() {
   for (const id of ['rail', 'favicon', 'skip', 'app', 'side', 'people', 'peer-filter', 'side-foot', 'conn', 'conn-text', 'menu-btn', 'page-title', 'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn',
     'seg-waiting', 'seg-waiting-n', 'seg-all', 'chips', 'threadlist', 'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list',
-    'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'sheet-cancel', 'send-btn', 'send-kbd', 'pal-filters', 'row-act',
+    'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters', 'row-act',
     'panel-layer', 'panel-title', 'panel-body', 'panel-foot', 'panel-close', 'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok',
     'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live', 'signin', 'signin-form', 'signin-title', 'signin-code', 'signin-err', 'scrim', 'bulk', 'main']) {
     el[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
@@ -2420,7 +2476,10 @@ function boot() {
   if (at && at.view === 'all') state.view = 'all';
   hydrateIcons(document);
   el.cmdkKbd.textContent = MOD + ' K';
-  el.sendKbd.textContent = sendHint();
+  // A centered window follows what is visible, so it stays above a phone's keyboard.
+  const vv = window.visualViewport;
+  const fit = () => { root.style.setProperty('--vv-top', vv.offsetTop + 'px'); root.style.setProperty('--vv-h', vv.height + 'px'); };
+  if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit(); }
   state.offlineOpen = prefs.offline;
   wireTips();
   paintTheme();
@@ -2453,11 +2512,9 @@ function boot() {
   }
   el.keysClose.addEventListener('click', () => closeLayer(el.keysLayer));
   el.sheetClose.addEventListener('click', () => closeLayer(el.sheetLayer));
-  el.sheetCancel.addEventListener('click', () => closeLayer(el.sheetLayer));
   el.palInput.addEventListener('input', () => { pal.mode = 'normal'; buildPalette(); palFilterVis(); });
   el.palInput.addEventListener('keydown', palKeys);
   el.panelClose.addEventListener('click', closePanel);
-  el.sendBtn.addEventListener('click', () => { if (sheetCmp) sheetCmp.send(); });
   el.rowAct.addEventListener('click', () => {
     const id = Number(el.rowAct.dataset.id);
     const ent = state.inbox && state.inbox.threads.find((x) => x.threadId === id);

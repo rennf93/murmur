@@ -71,19 +71,14 @@
   </div>
 </div>
 
-<div class="layer sheet-layer" id="sheet-layer" hidden>
+<div class="layer mid" id="sheet-layer" hidden>
   <div class="layer-scrim" data-close></div>
-  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+  <div class="dialog compose" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <div class="sheet-head">
       <h2 id="sheet-title">New message</h2>
       <button class="icon-btn" id="sheet-close" type="button" aria-label="Close"><span data-icon="x"></span></button>
     </div>
-    <div class="sheet-body" id="sheet-body"></div>
-    <div class="sheet-foot">
-      <span class="hint"><kbd id="send-kbd">Ctrl Enter</kbd> to send</span>
-      <button class="btn btn-outline" id="sheet-cancel" type="button">Cancel</button>
-      <button class="btn btn-primary" id="send-btn" type="button" disabled>Send</button>
-    </div>
+    <div class="cm" id="sheet-body"></div>
   </div>
 </div>
 
@@ -99,7 +94,7 @@
   </div>
 </div>
 
-<div class="layer" id="confirm-layer" hidden>
+<div class="layer mid" id="confirm-layer" hidden>
   <div class="layer-scrim" data-close></div>
   <div class="dialog confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text">
     <div class="confirm-body">
@@ -114,7 +109,7 @@
   </div>
 </div>
 
-<div class="layer" id="keys-layer" hidden>
+<div class="layer mid" id="keys-layer" hidden>
   <div class="layer-scrim" data-close></div>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="keys-title">
     <div class="sheet-head">
