@@ -4552,7 +4552,41 @@ describe('what the health page asks for, over the wire', () => {
     const { total, last } = (await healthOf(owner)).refused;
     expect([total, last.length]).toEqual([102, 100]);
     expect(last.slice(0, 2).map((e) => [e.from, e.to])).toEqual([['beta', ['alpha', 'boss']], ['beta', ['alpha']]]);
-    expect(last[2]?.to).toEqual(['Beta' + '!'.repeat(44), ...Array.from({ length: 19 }, () => 'beta')]);
+    expect(last[2]?.to).toEqual(Array.from({ length: 20 }, () => 'beta'));
+  });
+
+  it.each<[string, string[], string[]]>([
+    ['a display name', ['Old Crow'], ['old-crow']],
+    ['a name whose slug is a handle', ['Old-Crow!'], ['old-crow']],
+    ['a group', ['@crew'], ['@crew']],
+    ['a group named without its mark', ['crew'], ['crew']],
+  ])('keeps the target of a refusal to %s as what it stands for', async (_name, to, kept) => {
+    const { stack, owner, alpha } = await room();
+    await connectPeer(stack, { handle: 'old-crow' });
+    stack.store.upsertPeer('old-crow', 'Old Crow', null, false, 1);
+    await req(owner.client, { type: 'groups', action: 'create', name: 'crew', members: ['old-crow'] });
+    await say(alpha, { to });
+    await expect(say(alpha, { to })).rejects.toMatchObject({ code: 'duplicate' });
+    expect((await healthOf(owner)).refused.last.map((r) => r.to)).toEqual([kept]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a rename', { action: 'rename', handle: 'alpha', to: 'gamma' }],
+    ['a merge', { action: 'merge', handle: 'alpha', into: 'gamma' }],
+  ])('carries the refusals of a session along through %s', async (_name, peer) => {
+    const { stack, owner, alpha } = await room();
+    if (peer.action === 'merge') {
+      stack.store.upsertPeer('gamma', null, null, false, 1);
+    }
+    for (const to of [['beta'], ['alpha', 'beta']]) {
+      await say(alpha, { to });
+      await expect(say(alpha, { to })).rejects.toMatchObject({ code: 'duplicate' });
+    }
+    const beta = await connectPeer(stack, { handle: 'delta' });
+    await say(beta, { to: ['alpha'] });
+    await expect(say(beta, { to: ['alpha'] })).rejects.toMatchObject({ code: 'duplicate' });
+    await req(owner.client, { type: 'peer', ...peer });
+    expect((await healthOf(owner)).refused.last.map((r) => [r.from, r.to])).toEqual([['delta', ['gamma']], ['gamma', ['gamma', 'beta']], ['gamma', ['beta']]]);
   });
 
   it('shows a paused session as waiting, once, and drops it when the answer comes', async () => {

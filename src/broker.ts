@@ -600,7 +600,8 @@ export class Broker {
       return;
     }
     const from = conn.handle as string;
-    const typed = (rec.to ?? []) as string[];
+    // Kept as handles, so that archive, rename and merge find them.
+    const typed = ((rec.to ?? []) as string[]).slice(0, TARGETS_KEPT).map((t) => this.core.namedHandle(t));
     const to = rec.type === 'send' ? typed : [...new Set([...this.core.replyTo(rec.messageId as number, from), ...typed])];
     this.refusedTotal += 1;
     this.refusals.unshift({
@@ -1719,6 +1720,12 @@ export class Broker {
     // batched notifications follow them.
     if (this.store.getPeer(from) === null) {
       this.proof.rename(from, to);
+      for (const refusal of this.refusals) {
+        if (refusal.from === from) {
+          refusal.from = to;
+        }
+        refusal.to = refusal.to.map((target) => (target === from ? to : target));
+      }
       for (const flight of this.inFlight) {
         if (flight.recipient === from) {
           flight.recipient = to;

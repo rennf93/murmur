@@ -516,6 +516,15 @@ export class MurmurCore {
     return found[0] ?? name;
   }
 
+  // What a resolved target stands for: a group stays as typed, a name becomes
+  // its handle. Only for a send or reply whose targets did resolve.
+  namedHandle(entry: string): string {
+    if (entry.startsWith('@') || this.store.getPeer(entry) !== null || this.store.listGroups().some((g) => g.name === entry)) {
+      return entry;
+    }
+    return this.handleForName(entry);
+  }
+
   // Rate, duplicate and cap checks for one intended send. A send that passes
   // every check consumes one rate slot and one duplicate fingerprint; a send
   // rejected by any check consumes none.
