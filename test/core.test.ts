@@ -1284,6 +1284,16 @@ describe('contract: a reply that adds recipients', () => {
     expect(pushes.filter((p) => p.footer.includes('not asked')).map((p) => p.recipient)).toEqual(['gamma']);
   });
 
+  it('keeps telling an added session it was not asked through every correction of the reply', () => {
+    register('alpha', 'beta', 'gamma');
+    const ask = core.send('alpha', { threadId: null, to: ['beta'], body: 'q' });
+    let last = core.reply('beta', { messageId: ask.result.messageId, body: 'port 1', to: ['gamma'] });
+    for (const body of ['port 2', 'port 3']) {
+      last = core.reply('beta', { messageId: last.result.messageId, body });
+      expect(last.pushes.map((p) => [p.recipient, p.footer.includes('not asked')])).toEqual([['alpha', false], ['gamma', true]]);
+    }
+  });
+
   it('asks an answer of the ones waiting for it, and tells the ones it adds that they were not asked, live and from the queue', () => {
     register('alpha', 'beta', 'gamma', 'typed-in');
     const ask = core.send('alpha', { threadId: null, to: ['beta'], body: 'q', via: 'typed-in' });

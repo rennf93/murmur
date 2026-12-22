@@ -612,8 +612,18 @@ export class MurmurCore {
   rendered(row: MessageRow, recipient: string, recipients: string[]): Pick<PushTarget, 'message' | 'footer' | 'text'> {
     const message = fullOf(row);
     const shell = !this.hasTools(recipient);
-    const added = row.inReplyTo !== null && !this.awaiting(this.store.messageById(row.inReplyTo) as MessageRow, row.sender).has(recipient);
+    const added = this.wasAdded(row, recipient);
     return { message, footer: replyFooter(message, shell, added), text: renderDelivery(message, row.deliveredBody, recipients, shell, added) };
+  }
+
+  // True for a session that only a reply's to brought in. A correction keeps
+  // the standing each recipient had in the message it corrects.
+  private wasAdded(row: MessageRow, recipient: string): boolean {
+    if (row.inReplyTo === null) {
+      return false;
+    }
+    const parent = this.store.messageById(row.inReplyTo) as MessageRow;
+    return !this.awaiting(parent, row.sender).has(recipient) || (parent.sender === row.sender && this.wasAdded(parent, recipient));
   }
 
   // The ones waiting for a reply to parent: its author plus the session it was
