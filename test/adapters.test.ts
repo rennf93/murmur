@@ -21,6 +21,7 @@ let arrived: (f: Frame) => void = () => {};
 // Hummin's session entries and its events, for the usage reports.
 const entries: Frame[] = [];
 let entriesBroken = false;
+let ctxStale = false;
 let fire: (event: string) => unknown;
 let server: Server;
 let home: string;
@@ -42,8 +43,9 @@ async function hummin(): Promise<Host> {
     registerCommand: () => {},
     sendUserMessage: () => {},
   } as never);
+  const manager = { getSessionId: () => 'h1', getSessionFile: () => undefined, getEntries: () => { if (entriesBroken) throw new Error('unreadable'); return entries; } };
   const joined = new Promise<void>((resolve) => {
-    events.get('session_start')!({}, { cwd: home, ui: { notify: () => resolve() }, sessionManager: { getSessionId: () => 'h1', getSessionFile: () => undefined, getEntries: () => { if (entriesBroken) throw new Error('unreadable'); return entries; } } });
+    events.get('session_start')!({}, { cwd: home, ui: { notify: () => resolve() }, get sessionManager() { if (ctxStale) throw new Error('stale ctx'); return manager; } });
   });
   await joined;
   return {
@@ -195,6 +197,7 @@ describe('hummin usage report', () => {
   beforeEach(() => {
     entries.length = 0;
     entriesBroken = false;
+    ctxStale = false;
     arrived = () => {};
   });
 
@@ -224,6 +227,15 @@ describe('hummin usage report', () => {
         { day: '2026-12-23', fresh: 6, cached: 0, intro: 0 },
       ],
     });
+  });
+
+  // A one-shot run shuts the session down before the stop event is answered.
+  it('hummin reports a turn whose context goes stale right after it', async () => {
+    entries.push(answer('2026-12-22T12:00:00Z', { output: 4 }));
+    const report = seen('usage');
+    fire('agent_end');
+    ctxStale = true;
+    expect((await report).report.days).toMatchObject([{ fresh: 4 }]);
   });
 
   it.each([

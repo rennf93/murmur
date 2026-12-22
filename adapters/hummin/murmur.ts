@@ -314,10 +314,10 @@ export default function murmur(pi: ExtensionAPI): void {
 	};
 
 	// Running totals since the session began: the broker keeps the highest per record and day.
-	function usageReport(): Json | undefined {
+	function usageReport(manager: ExtensionContext["sessionManager"] | undefined): Json | undefined {
 		const days = new Map<string, { day: string; fresh: number; cached: number; intro: number }>();
 		let model: string | null = null;
-		for (const e of (sessionCtx?.sessionManager.getEntries() ?? []) as UsageEntry[]) {
+		for (const e of (manager?.getEntries() ?? []) as UsageEntry[]) {
 			model = e.message?.model ?? model;
 			const u = e.message?.usage ?? e.usage;
 			const fresh = count(u?.input) + count(u?.output) + count(u?.cacheWrite);
@@ -444,8 +444,10 @@ export default function murmur(pi: ExtensionAPI): void {
 		busy = false;
 		const c = client;
 		if (!c) return;
+		// Taken now: a one-shot run makes the context stale before the broker answers.
+		const manager = sessionCtx?.sessionManager;
 		quiet(c.request(sessionFrame("stop")).then(() => {
-			const report = usageReport();
+			const report = usageReport(manager);
 			return report && c.request({ type: "usage", report });
 		}));
 	});
