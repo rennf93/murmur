@@ -263,7 +263,9 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .row[aria-current="true"] { background: var(--surface-1); box-shadow: var(--shadow-1), 0 0 0 1px var(--line); --stack-bg: var(--surface-1); }
 .row[aria-current="true"]::before { content: ""; position: absolute; left: -8px; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
 .row.picked, .row.picked:hover { background: var(--accent-soft); --stack-bg: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent-line); }
-.row:hover, .row:focus-visible, .picking .row { padding-left: 34px; }
+.row:focus-visible, .picking .row { padding-left: 34px; }
+/* Not on touch: a tap hovers first, and the row would move from under the finger. */
+@media (hover: hover) { .row:hover { padding-left: 34px; } }
 .chk { position: absolute; left: 7px; top: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; color: transparent; opacity: 0; transform: scale(0.8); transition: opacity var(--fast), transform var(--fast) var(--ease-brand), color var(--fast); }
 .chk::before { content: ""; grid-area: 1 / 1; width: 16px; height: 16px; border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--line-strong); background: var(--surface-1); transition: background var(--fast), box-shadow var(--fast); }
 .chk svg { grid-area: 1 / 1; }
@@ -592,6 +594,9 @@ textarea.sm { min-height: 56px; }
 .toasts { position: fixed; right: 16px; top: 64px; z-index: 80; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; }
 .toast { display: flex; align-items: center; gap: 10px; max-width: min(380px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 12px; background: var(--primary); color: var(--primary-fg); box-shadow: var(--shadow-2); font-weight: 500; pointer-events: none; animation: rise var(--base) var(--ease-brand); }
 .toast.err { background: var(--danger); color: oklch(1 0 0); }
+.toast.sticky { pointer-events: auto; }
+.toast.sticky .text-btn, .toast.sticky .icon-btn { flex: none; color: inherit; }
+.toast.sticky .text-btn { text-decoration: underline; }
 [data-theme="dark"] .toast.err { color: oklch(0.18 0.01 265); }
 .signin { position: fixed; inset: 0; z-index: 75; display: flex; overflow: auto; padding: 20px; background: var(--surface-0); }
 .signin form { width: min(380px, 100%); margin: auto; display: flex; flex-direction: column; gap: 14px; padding: 28px; border-radius: 16px; background: var(--surface-1); box-shadow: 0 0 0 1px var(--line), var(--shadow-2); }
@@ -757,7 +762,7 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 [data-density="compact"] .msg { padding: 10px 16px 8px; }
 [data-density="compact"] .prose { line-height: 20px; }
 [data-density="compact"] .tv-col { gap: 8px; }
-[data-density="compact"] .row:hover, [data-density="compact"] .row:focus-visible, [data-density="compact"] .picking .row { padding-left: 34px; }
+[data-density="compact"] .row:focus-visible, [data-density="compact"] .picking .row { padding-left: 34px; }
 
 /* Every "+N" opens its list. */
 .plus { cursor: pointer; }
@@ -792,6 +797,7 @@ button.ti:hover { background: var(--surface-sunken); }
 @keyframes turn { from { opacity: 0; transform: scale(0.4); } }
 /* A fast page never flashes a placeholder. */
 .sk-row, .sk-card, .sk-peer { animation: sk-late 1ms 150ms backwards; }
+.tv-head-main > .sk { animation: shimmer 1.4s ease infinite, sk-late 1ms 150ms backwards; }
 @keyframes sk-late { from { opacity: 0; } }
 @media (min-width: 1760px) {
   .view-pane .tv-host:has(> .tv-info) { display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); }
@@ -839,3 +845,4 @@ button.ti:hover { background: var(--surface-sunken); }
   .row-bot:has(.badge.ink) .count-l { display: none; }
   .pal-input input::placeholder { font-size: 13px; }
 }
+@media (hover: hover) { [data-density="compact"] .row:hover { padding-left: 34px; } }

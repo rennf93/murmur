@@ -129,7 +129,7 @@ export const state = {
   stale: false, dock: null, loadSeq: 0, themeDark: false,
   tfilter: 'unarchived', picked: new Set(), anchorPick: null,
   latest: new Map(), tgroups: new Map(), settings: null, enter: true, seen: new Set(), fresh: new Set(),
-  seenKinds: new Set(), listFailed: false, since: null,
+  seenKinds: new Set(), listFailed: false, groupsSeen: false, since: null,
 };
 const el = {};
 let es = null;
@@ -339,6 +339,7 @@ function plusBtn(n, title, items, cls, inRow) {
     ? h('span', { class: cl, tabindex: '-1', title: say, onclick }, h('span', { 'aria-hidden': 'true', text: '+' + n }), h('span', { class: 'sr-only', text: say }))
     : h('button', { type: 'button', class: cl, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': say, text: '+' + n, onclick });
 }
+const plusId = (node, id) => { const b = node.querySelector('.plus'); if (b) b.id = id; return node; };
 const personItem = (hd) => {
   const p = peerOf(hd);
   return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '', run: p && !p.isOwner ? () => openPeerPanel(hd) : null };
@@ -371,7 +372,8 @@ export function toast(msg, kind) {
   const top = dock && dock.offsetParent ? dock.getBoundingClientRect().top : 0;
   if (top) el.toasts.style.setProperty('--dock', Math.round(window.innerHeight - top + 8) + 'px'); else el.toasts.style.removeProperty('--dock');
   el.toasts.append(t);
-  while (el.toasts.children.length > 2) el.toasts.firstChild.remove();
+  const passing = el.toasts.querySelectorAll('.toast:not(.sticky)');
+  if (passing.length > 2) passing[0].remove();
   setTimeout(() => t.remove(), kind === 'err' ? 7000 : 3500);
 }
 export function announce(msg) { el.live.textContent = ''; setTimeout(() => { el.live.textContent = msg; }, 30); }
@@ -497,8 +499,10 @@ async function loadInbox() {
 }
 async function loadGroups() {
   state.groups = await api('/api/groups');
+  state.groupsSeen = true;
   renderPeers();
   if (state.thread) repaintHeadFull();
+  if (state.dock) state.dock.paint();
 }
 export async function loadSettings() {
   state.settings = await api('/api/settings');
@@ -1128,13 +1132,13 @@ function buildHead(t) {
       g ? h('p', { class: 'tv-sub' }, icon('users', 'xs'), 'Conversation of ', h('b', { text: '@' + g.name })) : null,
       resolved ? h('p', { class: 'tv-sub ok' }, icon('ccheck', 'xs'), 'Resolved' + (t.stateBy ? ' by ' + nameOf(t.stateBy) : '') + (t.stateAt ? ', ' + ago(t.stateAt) : '')) : null,
       h('div', { class: 'tv-meta' },
-        stack(parts, 6),
+        plusId(stack(parts, 6), 'tv-plus-people'),
         h('span', { class: 'names', title: parts.map(nameOf).join(', '), text: parts.slice(0, 3).map(nameOf).join(', ') }),
-        parts.length > 3 ? plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem), 'names-more') : null,
+        parts.length > 3 ? Object.assign(plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem), 'names-more'), { id: 'tv-plus-names' }) : null,
         h('span', { class: 'num', id: 'tv-count', text: plural(threadCount(t), 'message', 'messages') }),
         h('button', { type: 'button', class: 'idchip', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) }, 't' + t.id),
         tg.length ? h('span', { class: 'badge grp', text: '@' + tg[0] }) : null,
-        tg.length > 1 ? plusBtn(tg.length - 1, 'Groups', () => tg.map(groupItem), 'badge') : null,
+        tg.length > 1 ? Object.assign(plusBtn(tg.length - 1, 'Groups', () => tg.map(groupItem), 'badge'), { id: 'tv-plus-groups' }) : null,
         t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
         h('span', { class: 'wait-slot', id: 'tv-wait' }))),
     h('div', { class: 'tv-actions' },
@@ -1155,8 +1159,14 @@ function repaintHeadFull() {
   const old = $('.tv-head', el.view);
   if (!t || !old || (old.querySelector('#tv-titlebox') || {}).dataset?.editing) return;
   const hadFocus = old.contains(document.activeElement) ? document.activeElement.id : null;
-  old.replaceWith(buildHead(t));
+  const head = buildHead(t);
+  old.replaceWith(head);
   paintHead();
+  // An open list stays tied to its button in the new header.
+  if (openedPop && openedPop.anchor.id && old.contains(openedPop.anchor)) {
+    openedPop.anchor = head.querySelector('#' + openedPop.anchor.id) || openedPop.anchor;
+    openedPop.anchor.setAttribute('aria-expanded', 'true');
+  }
   if (hadFocus) { const f = document.getElementById(hadFocus); if (f) f.focus({ preventScroll: true }); }
 }
 function startRename() {
@@ -1900,7 +1910,8 @@ function makePicker(cfg) {
 }
 
 /* ---------- the message box: one composer and one toolbar, in the thread dock and in the New message window ---------- */
-/* Drafts: per thread id, 'new' for the window, and one per recipients for a window opened for them. They survive a reload and die with the tab. */
+/* Drafts survive a reload and die with the tab. A thread's is kept under its id. A window's is kept under 'w:...' with
+   `for` ('' is New message, else the recipients it was opened for) and `at`; the newest one for a place is shown first. */
 const draftKey = (to) => 'to:' + to.map((x) => (isGroupName(x) ? '@' + x.replace(/^@/, '') : x)).sort().join();
 let drafts = {};
 try { drafts = JSON.parse(sessionStorage.getItem('murmur-drafts')) || {}; } catch (_) { /* nothing kept */ }
@@ -1908,35 +1919,50 @@ function keepDraft(k, d) {
   if (d) drafts[k] = d; else delete drafts[k];
   try { sessionStorage.setItem('murmur-drafts', JSON.stringify(drafts)); } catch (_) { /* private mode */ }
 }
+/** Signing out drops every draft, and whatever a send still under way would bring back. */
+let signOuts = 0;
 export function forgetDrafts() {
+  signOuts++;
+  if (state.dock) state.dock.restore({});
   for (const k of Object.keys(drafts)) keepDraft(k, null);
+  el.toasts.querySelectorAll('.sticky').forEach((n) => n.remove());
   closeLayer(el.sheetLayer);
-  if (state.dock) state.dock.clear();
 }
-const sendingDrafts = new Set(); // a reopened window must not send the same draft twice
+/** A failed message whose place holds newer text: it stays to be copied until it is dismissed. */
+function unsent(why, text) {
+  const n = h('div', { class: 'toast err sticky' }, icon('alert', 's'), h('span', { text: 'Not sent: ' + why }),
+    h('button', { type: 'button', class: 'text-btn', onclick: () => copyText(text, 'the unsent text') }, 'Copy text'),
+    h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Dismiss', onclick: () => n.remove() }, icon('x', 's')));
+  el.toasts.append(n);
+}
 const MODE_HINT = { push: 'Wake them now', notify: 'They see it at their next turn', silent: 'Stored, no notice' };
 const MODE_ICON = { push: 'bolt', notify: 'bell', silent: 'belloff' };
 const MODE_LABEL = { push: 'Push', notify: 'Notify', silent: 'Silent' };
 function makeComposer(cfg) {
   const id = 'cp' + (++uid);
-  const c = { to: (cfg.to || []).slice(), kind: null, mode: null, newTopic: false };
+  // cfg.to() is who it goes to while the owner has not chosen; `chosen` once they did.
+  const c = { to: cfg.to().slice(), chosen: false, kind: null, mode: null, newTopic: false };
   const replying = () => (cfg.replying ? cfg.replying() : null);
   const change = () => { if (cfg.onChange) cfg.onChange(); };
   const chips = h('span', { class: 'to-chips' });
   const toErr = h('p', { class: 'err', role: 'alert' });
   const bodyErr = h('p', { class: 'err', role: 'alert' });
   const replErr = h('p', { class: 'err', role: 'alert' });
-  const notify = () => { cfg.button.disabled = sendingDrafts.has(cfg.key) || !valid(); };
-  const renderTo = () => {
+  const notify = () => { cfg.button.disabled = !valid(); };
+  const drawTo = () => {
     chips.replaceChildren(...c.to.map((hd) => h('span', { class: 'to-chip' }, isGroupName(hd) ? groupAv() : avatar(hd), nameOf(hd),
-      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { c.to = c.to.filter((x) => x !== hd); renderTo(); picker.input.focus(); } }, icon('x', 'xs')))));
+      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { c.to = c.to.filter((x) => x !== hd); choose(); picker.input.focus(); } }, icon('x', 'xs')))));
     paintTopic();
     notify();
-    change();
+  };
+  const choose = () => { c.chosen = true; drawTo(); change(); };
+  /** The default moved (groups arrived, somebody joined): only the chips change, never the text or the focus. */
+  const follow = () => {
+    if (!c.chosen && cfg.to().join() !== c.to.join()) { c.to = cfg.to().slice(); drawTo(); } else notify();
   };
   const picker = makePicker({ chips, exclude: () => c.to, groups: true, onError: (m) => { toErr.textContent = m; },
-    onPick: (v) => { if (!c.to.includes(v)) c.to.push(v); toErr.textContent = ''; renderTo(); },
-    onBackspace: () => { c.to.pop(); renderTo(); } });
+    onPick: (v) => { if (!c.to.includes(v)) c.to.push(v); toErr.textContent = ''; choose(); },
+    onBackspace: () => { if (c.to.length) { c.to.pop(); choose(); } } });
   const body = h('textarea', { id: id + '-body', rows: cfg.rows, 'aria-label': cfg.bodyLabel || 'Message', placeholder: cfg.placeholder || 'Write plainly. Blank lines make paragraphs.' });
   const dflt = () => (c.kind === 'fyi' || c.kind === 'status' ? 'notify' : prefs.mode);
   const effMode = () => c.mode || dflt();
@@ -1965,10 +1991,11 @@ function makeComposer(cfg) {
     const r = replying();
     const text = body.value.trim();
     if (r) return !!text && !(r.verdict === 'choice' && BARE.test(text));
+    if (cfg.pending && !c.chosen && cfg.pending()) return false;
     return c.to.length > 0 && text.length > 0;
   }
   async function send() {
-    if (sendingDrafts.has(cfg.key) || !valid()) return;
+    if (!valid()) return;
     bodyErr.textContent = ''; replErr.textContent = '';
     const r = replying();
     let text = body.value;
@@ -1988,35 +2015,32 @@ function makeComposer(cfg) {
         payload.supersedes = Number(mm[1]);
       }
     }
-    sendingDrafts.add(cfg.key);
-    notify();
-    try {
-      const res = await api(r ? '/api/reply' : '/api/send', { method: 'POST', body: payload });
-      await cfg.onSent(res, payload, r);
-    } catch (e) { bodyErr.textContent = e.code === 'broker_down' ? KEPT : e.message; }
-    sendingDrafts.delete(cfg.key);
-    notify();
-  }
-  function reset() {
-    body.value = ''; body.style.height = ''; refs.value = ''; repl.value = '';
-    c.kind = null; c.mode = null; c.newTopic = false;
-    paintTopic();
-    bodyErr.textContent = ''; replErr.textContent = '';
-    paintMore(); notify();
+    // The message leaves the box now; what the owner does next is a new one.
+    const epoch = signOuts;
+    const job = cfg.take(save());
+    let res;
+    try { res = await api(r ? '/api/reply' : '/api/send', { method: 'POST', body: payload }); } catch (e) {
+      if (epoch === signOuts) job.fail(e.code === 'broker_down' ? KEPT : e.message);
+      return;
+    }
+    if (epoch === signOuts) await job.done(res, payload, r);
   }
   /** What a draft keeps, and how it comes back. */
-  const save = () => ({ body: body.value, kind: c.kind, mode: c.mode, refs: refs.value, repl: repl.value, newTopic: c.newTopic });
+  const save = () => ({ body: body.value, kind: c.kind, mode: c.mode, refs: refs.value, repl: repl.value, newTopic: c.newTopic,
+    reply: replying(), to: c.chosen ? c.to.slice() : null, error: bodyErr.textContent });
   function load(d) {
-    body.value = d.body || ''; refs.value = d.refs || ''; repl.value = d.repl || '';
+    body.value = d.body || ''; body.style.height = ''; refs.value = d.refs || ''; repl.value = d.repl || '';
     c.kind = d.kind || null; c.mode = d.mode || null; c.newTopic = !!d.newTopic;
-    paintTopic(); paintMore(); notify();
+    c.chosen = !!d.to; c.to = (d.to || cfg.to()).slice();
+    bodyErr.textContent = d.error || ''; replErr.textContent = '';
+    drawTo(); paintMore();
   }
   body.addEventListener('input', () => { autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : 560); bodyErr.textContent = ''; notify(); change(); });
   for (const n of [refs, repl]) n.addEventListener('input', change);
   for (const n of [body, refs, repl]) n.addEventListener('keydown', (e) => { if (isSendKey(e)) { e.preventDefault(); send(); } });
   cfg.button.addEventListener('click', send);
-  const api2 = { c, picker, toErr, bodyErr, body, topicField, send, valid, notify, reset, save, load, paintMore, refs, repl, replField, effMode, setKind: (v) => { c.kind = v; paintMore(); notify(); }, setMode: (v) => { c.mode = v; paintMore(); }, showRefs: () => {} };
-  renderTo(); paintMore();
+  const api2 = { c, picker, toErr, bodyErr, body, topicField, send, valid, notify, follow, save, load, paintMore, refs, repl, replField, effMode, setKind: (v) => { c.kind = v; paintMore(); notify(); }, setMode: (v) => { c.mode = v; paintMore(); }, showRefs: () => {} };
+  drawTo(); paintMore();
   return api2;
 }
 const sendButton = () => h('button', { type: 'button', class: 'send-btn', disabled: true }, icon('send', 's'), h('span', { text: 'Send' }));
@@ -2053,46 +2077,71 @@ function makeToolbar(m, send, onClose) {
 }
 
 /* new-message window */
+let win = null; // the window on screen
+const gone = (x) => (isGroupName(x) ? !state.groups.some((g) => '@' + g.name === x) : !state.peers.some((p) => p.handle === x));
 function openComposer(o = {}) {
-  // Text written for one recipient never shows in a window addressed to another.
-  let slot = o.to ? draftKey(o.to) : 'new';
+  const forKey = o.to ? draftKey(o.to) : '';
+  // New message also takes over a draft whose recipient is no longer there to be asked for.
+  const mine = Object.keys(drafts).filter((k) => k.startsWith('w:') && (drafts[k].for === forKey || (!forKey && drafts[k].for.slice(3).split(',').some(gone))))
+    .sort((a, b) => drafts[b].at - drafts[a].at);
+  const slot = mine[0] || 'w:' + Date.now() + '.' + (++uid);
   const kept = drafts[slot] || {};
-  const to = kept.to || o.to || [];
+  let owner = kept.for || forKey;
   const send = sendButton();
+  const shown = () => el.sheetBody.contains(send) && el.sheetLayer.classList.contains('open');
+  const lock = (on) => { for (const n of el.sheetBody.children) n.inert = on; };
   let tools = null;
+  let sending = false;
+  const dirty = () => !!(m.body.value || m.refs.value) || m.c.to.join() !== (o.to || []).join();
   const changed = () => {
     if (!tools) return;
     tools.paint();
-    const d = m.save();
-    // Changed recipients take the draft with them, unless theirs already holds one.
-    if (o.to && m.c.to.length) {
-      const k = draftKey(m.c.to);
-      if (k !== slot && !drafts[k]) { keepDraft(slot, null); slot = k; }
-    }
-    // Recipients alone are kept only when the owner chose them.
-    const chosen = m.c.to.join() !== (o.to || []).join();
-    keepDraft(slot, d.body || d.refs || (chosen && m.c.to.length) ? Object.assign(d, { to: m.c.to }) : null);
+    if (sending) return;
+    // Once the recipients change, the draft is New message's.
+    if (owner && draftKey(m.c.to) !== owner) owner = '';
+    keepDraft(slot, dirty() ? Object.assign(m.save(), { to: m.c.to.slice(), for: owner, at: Date.now() }) : null);
   };
   const m = makeComposer({
-    key: slot, to, rows: 5, button: send, onChange: () => changed(), placeholder: 'Start with the headline. Blank lines make paragraphs.',
-    onSent: async (res, payload) => {
-      toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
-      tools = null;
+    to: () => o.to || [], rows: 5, button: send, onChange: () => changed(), placeholder: 'Start with the headline. Blank lines make paragraphs.',
+    take: (d) => {
+      const place = owner;
+      const at = Date.now();
+      const to = m.c.to.slice();
+      sending = true;
       keepDraft(slot, null);
-      if (el.sheetBody.contains(send)) closeLayer(el.sheetLayer);
-      refreshSoon();
-      openThread(res.threadId);
+      closePop(false);
+      lock(true);
+      send.disabled = true;
+      return {
+        done: (res, payload) => {
+          toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
+          refreshSoon();
+          if (!shown()) return;
+          tools = null;
+          closeLayer(el.sheetLayer);
+          openThread(res.threadId);
+        },
+        fail: (why) => {
+          sending = false;
+          if (shown()) { lock(false); m.bodyErr.textContent = why; m.notify(); changed(); return; }
+          if (Object.values(drafts).some((x) => x.for === place && x.at > at)) { unsent(why, d.body); return; }
+          keepDraft(slot, Object.assign(d, { to, for: place, at, error: why }));
+          if (win && win.shown() && win.forKey === place && !win.dirty()) openComposer(win.o); else toast('Not sent: ' + why, 'err');
+        },
+      };
     },
   });
   m.picker.input.placeholder = 'People or groups';
   m.body.classList.add('cm-ta');
-  m.load(kept);
+  m.load(Object.assign({}, kept, { to: kept.to || o.to }));
   tools = makeToolbar(m, send, () => changed());
   tools.paint();
   el.sheetBody.replaceChildren(...[
     o.ctx ? h('p', { class: 'sheet-ctx', text: o.ctx }) : null,
     h('div', { class: 'cm-to' }, h('label', { class: 'to-lbl', for: m.picker.input.id, text: 'To' }), m.picker.el),
     m.toErr, m.topicField, m.body, m.bodyErr, tools.el].filter(Boolean));
+  for (const n of el.sheetBody.children) n.inert = false;
+  win = { o, forKey, shown, dirty };
   openLayer(el.sheetLayer, m.c.to.length ? m.body : m.picker.input);
   if (m.body.value) autogrow(m.body, 560);
 }
@@ -2100,7 +2149,6 @@ function openComposer(o = {}) {
 /* docked message box at the foot of the thread view: one surface, recipients on a quiet line above the text,
    a toolbar of popover menus below it. A reply uses the same box, with a line that says what it answers. */
 function buildDock(t) {
-  const g = groupOfThread(t.id);
   const send = sendButton();
   const kept = drafts[t.id] || {};
   let reply = kept.reply || null;
@@ -2112,12 +2160,13 @@ function buildDock(t) {
     h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Stop replying', onclick: () => dropReply(false) }, icon('x', 's')));
   const msgOf = () => t.messages.find((x) => x.id === reply.id);
   const waiting = () => { const msg = msgOf(); return msg ? isWaiting(msg) : reply.waiting; };
-  const save = () => {
-    const d = m.save();
-    keepDraft(t.id, d.body || d.refs || d.kind || reply ? Object.assign(d, { reply }) : null);
-  };
+  const occupied = (d) => !!(d && (d.body || d.refs || d.kind || d.reply || d.to));
+  const save = () => { const d = m.save(); keepDraft(t.id, occupied(d) ? d : null); };
   const paint = () => {
     if (!tools) return;
+    m.follow();
+    const g = groupOfThread(t.id);
+    m.body.placeholder = g ? 'Message @' + g.name : 'Reply in this thread';
     tools.paint();
     tools.modeBtn.hidden = !!reply;
     const label = reply ? (waiting() ? 'Send and mark done' : 'Send reply') : 'Send';
@@ -2130,20 +2179,40 @@ function buildDock(t) {
       to.length ? h('span', { class: 'stack' }, to.slice(0, 3).map((x) => (isGroupName(x) ? groupAv('s') : avatar(x)))) : null,
       h('span', { class: 'to-names' + (to.length ? '' : ' muted'), title: names.join(', ') || null, text: !to.length ? none : reply ? names.join(', ') : names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '') }),
       reply ? null : icon('down', 'xs'), reply ? null : h('span', { class: 'sr-only', text: ', edit recipients' })].filter(Boolean));
-    if (reply ? toOpen : !to.length && !toOpen) setTo(!reply);
+    if (reply ? toOpen : !to.length && !toOpen && m.c.chosen) setTo(!reply);
   };
   const changed = () => { if (tools) { paint(); save(); } };
   const m = makeComposer({
-    dock: true, key: t.id, button: send,
-    to: g ? ['@' + g.name] : threadParticipants(t).filter((x) => x !== state.owner), threadId: t.id, rows: 1, bodyLabel: 'Reply in this thread', placeholder: g ? 'Message @' + g.name : 'Reply in this thread',
+    dock: true, button: send, threadId: t.id, rows: 1, bodyLabel: 'Reply in this thread',
+    to: () => { const g = groupOfThread(t.id); return g ? ['@' + g.name] : threadParticipants(t).filter((x) => x !== state.owner); },
+    // A thread may be a group's conversation: nothing goes to single participants before the groups are known.
+    pending: () => !state.groupsSeen,
     replying: () => reply,
     onChange: () => changed(),
-    onSent: async (res, payload, r) => {
+    take: (d) => {
+      restore({});
+      return { done, fail: (why) => giveBack(d, why) };
+    },
+  });
+  /** Puts a draft in the box, reply line and all. */
+  function restore(d) {
+    reply = d.reply || null;
+    if (reply) showReply(); else quote.hidden = true;
+    m.load(d);
+    if (m.body.value) requestAnimationFrame(() => autogrow(m.body, Math.round(innerHeight * 0.4)));
+  }
+  /** A failed send goes back to this thread's box, wherever the owner is, unless something newer is there. */
+  function giveBack(d, why) {
+    const box = state.dock && state.dock.id === t.id ? state.dock : null;
+    if (occupied(box ? box.current() : drafts[t.id])) { unsent(why, d.body); return; }
+    const back = Object.assign(d, { error: why });
+    keepDraft(t.id, back);
+    if (box) box.restore(back);
+    if (!box || page !== chatPage) toast('Not sent: ' + why, 'err');
+  }
+  async function done(res, payload, r) {
       const msg = r && t.messages.find((x) => x.id === r.id);
       const owed = !!r && (msg ? isWaiting(msg) : r.waiting);
-      reply = null; quote.hidden = true;
-      m.reset();
-      keepDraft(t.id, null);
       if (!r) toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
       else if (!owed) toast('Reply sent');
       else try { await markDone([r.id], { quiet: true, lenient: true }); toast('Replied and marked done'); } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
@@ -2154,8 +2223,7 @@ function buildDock(t) {
       refreshDeliveries();
       const sc = $('.tv-scroll', el.view);
       if (sc) sc.scrollTop = sc.scrollHeight;
-    },
-  });
+  }
   m.body.classList.add('dock-ta', 'grow');
 
   const editorId = 'dk-to-' + t.id;
@@ -2219,13 +2287,11 @@ function buildDock(t) {
   for (const n of [m.body, quote]) n.addEventListener('keydown', (e) => { if (e.key === 'Escape' && reply) { e.preventDefault(); e.stopPropagation(); dropReply(true); } });
 
   tools = makeToolbar(m, send, paint);
-  if (reply) showReply();
-  m.load(kept);
+  restore(kept);
   if (reply) askWho();
   setTo(!reply && m.c.to.length === 0);
   paint();
-  if (m.body.value) requestAnimationFrame(() => autogrow(m.body, Math.round(innerHeight * 0.4)));
-  state.dock = { reply: setReply, paint, clear: () => { reply = null; quote.hidden = true; m.reset(); paint(); } };
+  state.dock = { id: t.id, reply: setReply, paint, current: () => m.save(), restore: (d) => { restore(d); paint(); } };
   return h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
     h('div', { class: 'dock-surface' },
       quote, h('div', { class: 'dock-to' }, toSum), editor,
