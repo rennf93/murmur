@@ -317,12 +317,14 @@ export default function murmur(pi: ExtensionAPI): void {
 	function usageReport(manager: ExtensionContext["sessionManager"] | undefined): Json | undefined {
 		const days = new Map<string, { day: string; fresh: number; cached: number; intro: number }>();
 		let model: string | null = null;
+		// A fork keeps its parent's entries, already counted under the parent: they predate this header.
+		const began = Date.parse(manager?.getHeader()?.timestamp ?? "");
 		for (const e of (manager?.getEntries() ?? []) as UsageEntry[]) {
 			model = e.message?.model ?? model;
 			const u = e.message?.usage ?? e.usage;
 			const fresh = count(u?.input) + count(u?.output) + count(u?.cacheWrite);
 			const cached = count(u?.cacheRead);
-			if (fresh === 0 && cached === 0) continue;
+			if ((fresh === 0 && cached === 0) || Date.parse(e.timestamp) < began) continue;
 			const key = new Date(e.timestamp).toLocaleDateString("sv-SE");
 			const day = days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };
 			days.set(key, day);
