@@ -276,7 +276,12 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .row-act:hover { color: var(--fg); background: var(--surface-sunken); }
 .row-bot { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--fg-3); font-size: 12px; }
 /* Wrapped into a one-line box: a badge that does not fit drops whole instead of being cut in half. */
-.row-bot .tags { flex: 1 1 0; min-width: 0; margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; gap: 4px; height: 20px; overflow: hidden; }
+.row-bot .tags { flex: 1 1 0; min-width: 0; margin-left: auto; display: flex; justify-content: flex-end; gap: 4px; }
+/* Badges give up room before the "+N" does. */
+.row-bot .tags .badge { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-bot .tags .badge.ink { flex: none; }
+.row-bot .tags .badge.grp, .row-bot .tags .badge[class*="k-"] { display: block; line-height: 20px; }
+.row-bot .stack, .row-bot .plus { flex: none; }
 .row-bot .badge.grp { max-width: min(150px, 100%); }
 .row-bot > .num { flex: none; white-space: nowrap; }
 .row.ins { animation: ins 900ms var(--ease-out-expo); }
@@ -732,3 +737,39 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 [data-density="compact"] .prose { line-height: 20px; }
 [data-density="compact"] .tv-col { gap: 8px; }
 [data-density="compact"] .row:hover, [data-density="compact"] .row:focus-visible, [data-density="compact"] .picking .row { padding-left: 34px; }
+
+/* Every "+N" opens its list. */
+.plus { cursor: pointer; }
+.stack .plus.more { margin-left: 3px; min-width: 24px; height: 24px; padding: 0 4px; border-radius: 99px; font-size: 12px; color: var(--fg-3); }
+.tv-meta > .plus:not(.badge) { margin-left: -10px; padding: 0 4px; border-radius: 6px; color: var(--fg-2); }
+.stack .plus:hover, .tv-meta > .plus:hover { background: var(--surface-sunken); color: var(--fg); }
+button.badge { cursor: pointer; }
+.plus.badge:hover, button.badge:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.pop.tv-pop:focus { outline: none; }
+.pop.tv-pop { gap: 0; width: 280px; max-height: min(70dvh, 420px); overflow-y: auto; padding: 6px; }
+.tv-info h2, .tv-pop h2 { margin: 18px 8px 6px; font-size: 12px; font-weight: 500; color: var(--fg-3); }
+.tv-pop h2:first-child { margin-top: 4px; }
+.ti { display: flex; flex: none; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 8px; border-radius: 8px; text-align: left; transition: background var(--fast); }
+button.ti:hover { background: var(--surface-sunken); }
+.ti b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ti small { color: var(--fg-3); font-size: 12px; white-space: nowrap; }
+.ti.two-l { flex-direction: column; align-items: flex-start; gap: 0; }
+.ti.two-l b { white-space: normal; overflow-wrap: anywhere; }
+.ti-none { margin: 0 8px; color: var(--fg-3); font-size: 13px; }
+.ti-refs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px; }
+.ti-refs .badge { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+.tv-info { display: none; }
+.since { display: flex; align-items: center; gap: 12px; color: var(--accent); font-size: 12px; font-weight: 500; }
+.since::before, .since::after { content: ""; flex: 1; height: 1px; background: color-mix(in oklab, var(--accent) 35%, transparent); }
+.roll { display: inline-block; animation: roll var(--base) var(--ease-brand); }
+@keyframes roll { from { opacity: 0; transform: translateY(70%); } }
+.dchip.turn .i { animation: turn var(--fast) var(--ease-spring); }
+@keyframes turn { from { opacity: 0; transform: scale(0.4); } }
+/* A fast page never flashes a placeholder. */
+.sk-row, .sk-card, .sk-peer { animation: sk-late 1ms 150ms backwards; }
+@keyframes sk-late { from { opacity: 0; } }
+@media (min-width: 1760px) {
+  .view-pane .tv-host:has(> .tv-info) { display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); }
+  .tv-info { display: block; min-height: 0; overflow-y: auto; padding: 0 12px 20px; border-left: 1px solid var(--line); }
+  .info-btn { display: none; }
+}

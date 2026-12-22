@@ -84,6 +84,7 @@ const ICONS = {
   archive: 'M21 8v13H3V8M1 3h22v5H1zM10 12h4',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   undo: 'M3 7v6h6M3 13a9 9 0 1 0 3-7.7L3 8',
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.01',
   ccheck: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6',
 };
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -128,6 +129,7 @@ export const state = {
   stale: false, dock: null, loadSeq: 0, themeDark: false,
   tfilter: 'unarchived', picked: new Set(), anchorPick: null,
   latest: new Map(), tgroups: new Map(), settings: null, enter: true, seen: new Set(), fresh: new Set(),
+  seenKinds: new Set(), listFailed: false, since: null,
 };
 const el = {};
 let es = null;
@@ -248,6 +250,7 @@ function start() {
   // A thread left open behind the sign-in page has missed messages and delivery marks.
   syncThread();
   refreshDeliveries();
+  visit();
   return reloadAll().then(() => { if (at && at.list != null) { $('#threadlist-wrap').scrollTop = at.list; at.list = null; } });
 }
 
@@ -314,12 +317,39 @@ function avatar(handle, size, presence) {
     h('span', { class: 'ini' }, ini[0], ini.length > 1 ? h('span', { class: 'a2', text: ini.slice(1) }) : null),
     presence ? h('i', { class: 'pd ' + presence }) : null);
 }
-function stack(handles, max) {
+/** A count that changed rolls into place; the first one seen never does. */
+const lastNum = new Map();
+function rolls(n, k) {
+  const v = n.textContent;
+  if (lastNum.has(k) && lastNum.get(k) !== v) n.classList.add('roll');
+  lastNum.set(k, v);
+  return n;
+}
+/** The whole list behind a "+N". An item: { label, sub, av, dot, mono, run }. */
+function showList(anchor, title, items) {
+  openPopover(anchor, [h('h2', { text: title }), items.map((it) => h(it.run ? 'button' : 'div', { type: it.run ? 'button' : null, class: 'ti', onclick: it.run ? () => { closePop(true); it.run(); } : null },
+    it.av || null, it.dot ? h('i', { class: 'mdot k-' + it.dot }) : null, h('b', { class: it.mono ? 'mono' : null, title: it.label, text: it.label }), it.sub ? h('small', { text: it.sub }) : null))], { label: title, cls: 'tv-pop' });
+}
+/* In a list row it cannot be a button (a row holds no controls): it takes focus from the row's arrow keys instead. */
+function plusBtn(n, title, items, cls, inRow) {
+  const say = n + ' more, show all ' + title.toLowerCase();
+  const onclick = (e) => { e.stopPropagation(); showList(e.currentTarget, title, items()); };
+  const cl = 'plus num' + (cls ? ' ' + cls : '');
+  return inRow
+    ? h('span', { class: cl, tabindex: '-1', title: say, onclick }, h('span', { 'aria-hidden': 'true', text: '+' + n }), h('span', { class: 'sr-only', text: say }))
+    : h('button', { type: 'button', class: cl, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': say, text: '+' + n, onclick });
+}
+const personItem = (hd) => {
+  const p = peerOf(hd);
+  return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '', run: p && !p.isOwner ? () => openPeerPanel(hd) : null };
+};
+const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, run: () => openConversation(g) });
+function stack(handles, max, inRow) {
   const owner = state.owner;
   const sorted = handles.filter((x) => x !== owner).concat(handles.filter((x) => x === owner));
   return h('span', { class: 'stack' },
     sorted.slice(0, max).map((x) => avatar(x)),
-    sorted.length > max ? h('span', { class: 'more num', 'aria-hidden': 'true', text: '+' + (sorted.length - max) }) : null,
+    sorted.length > max ? plusBtn(sorted.length - max, 'Participants', () => sorted.map(personItem), 'more', inRow) : null,
     h('span', { class: 'sr-only', text: 'With ' + sorted.map(nameOf).join(', ') }));
 }
 const KEPT = 'The broker is not running. Your message is still here.';
@@ -361,7 +391,7 @@ function inline(text) {
     if (m[1]) out.push(h('code', { text: tok.slice(1, -1) }));
     else if (m[2]) out.push(h('strong', { text: tok.slice(2, -2) }));
     else if (m[3]) out.push(h('code', { class: 'path', text: tok }));
-    else if (tok[0] === 'm') out.push(h('button', { type: 'button', class: 'ref', title: 'Jump to ' + tok, onclick: () => scrollToMsg(Number(tok.slice(1)), true), text: tok }));
+    else if (tok[0] === 'm') out.push(h('button', { type: 'button', class: 'ref', title: 'Open message ' + tok, onclick: () => openMessage(Number(tok.slice(1))), text: tok }));
     else out.push(h('button', { type: 'button', class: 'ref', title: 'Open thread ' + tok, onclick: () => openThread(Number(tok.slice(1))), text: tok }));
     last = m.index + tok.length;
   }
@@ -471,16 +501,38 @@ export async function loadSettings() {
   state.settings = await api('/api/settings');
   return state.settings;
 }
-const filterQS = () => (state.tfilter === 'all' ? '' : '&filter=' + state.tfilter);
+/* A broker of 0.6.0 ignores what it does not know. It is told apart by its status: no peer has "unanswered". */
+const oldBroker = () => !state.peers.some((p) => p.unanswered !== undefined);
+function filterQS() {
+  let qs = state.tfilter === 'all' ? '' : '&filter=' + state.tfilter;
+  if (state.view === 'all') {
+    if (state.person) qs += '&participant=' + encodeURIComponent(state.person);
+    if (state.kinds.size) qs += '&kinds=' + [...state.kinds].sort().join(',');
+  }
+  return qs;
+}
+/** The query the rows in state.threads answer. */
+let listQS = '';
+/** After a change of person, kinds or view: the loaded rows stay, filtered here, until the broker's page arrives. */
+function refilter() {
+  state.listFailed = false;
+  if (filterQS() !== listQS) loadThreads().catch(listError);
+  renderList();
+}
+function listError(e) { toast(e.message, 'err'); state.listFailed = true; state.loading.list = false; renderList(); }
 const cmpOlder = (a, b) => a.lastAt < b.lastAt || (a.lastAt === b.lastAt && a.threadId < b.threadId);
 const PAGE = 30;
 async function loadThreads() {
-  const want = state.tfilter;
-  const fp = await api('/api/threads?limit=' + PAGE + filterQS());
-  if (want !== state.tfilter) return;
+  const qs = filterQS();
+  const fp = await api('/api/threads?limit=' + PAGE + qs);
+  if (qs !== filterQS()) return;
+  // An old broker answers every query with the same rows, so what is loaded stays.
+  const same = qs === listQS || (oldBroker() && state.threads.length > 0);
+  listQS = qs;
+  state.listFailed = false;
   let tail = [];
   let more = fp.length === PAGE;
-  if (fp.length === PAGE) {
+  if (same && fp.length === PAGE) {
     const last = fp[fp.length - 1];
     // A thread that moved up into the fresh first page must not stay in the tail too.
     const fresh = new Set(fp.map((t) => t.threadId));
@@ -497,10 +549,12 @@ async function loadThreads() {
 async function loadOlder() {
   const last = state.threads[state.threads.length - 1];
   if (!last) return;
+  const qs = filterQS();
   const btn = $('button', el.listMore);
   if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
   try {
-    const page = await api('/api/threads?limit=' + PAGE + filterQS() + '&beforeAt=' + last.lastAt + '&beforeId=' + last.threadId);
+    const page = await api('/api/threads?limit=' + PAGE + qs + '&beforeAt=' + last.lastAt + '&beforeId=' + last.threadId);
+    if (qs !== filterQS()) return;
     const seen = new Set(state.threads.map((t) => t.threadId));
     for (const t of page) if (!seen.has(t.threadId)) { state.threads.push(t); state.index.set(t.threadId, t); }
     state.hasMore = page.length === PAGE;
@@ -532,7 +586,7 @@ function peerSince(p) {
 }
 function peerRow(p) {
   const you = p.isOwner;
-  const unread = you && state.inbox ? state.inbox.unreadTotal : p.unread;
+  const unread = you && state.inbox ? state.inbox.unreadTotal : (p.unanswered ?? p.unread);
   const since = peerSince(p);
   const place = [folderOf(p.cwd), machineOf(p.machine)].filter(Boolean).join(' \u00b7 ');
   const full = (you ? 'You (' + p.handle + ')' : (p.display ? p.display + ' (' + p.handle + ')' : p.handle)) + (p.cwd ? '\n' + p.cwd : '') + (p.machine ? '\n' + p.machine : '');
@@ -543,7 +597,7 @@ function peerRow(p) {
     h('span', { class: 'peer-text' },
       h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: you ? 'You' : (p.display || p.handle) }), !you && since != null ? timeEl(since, 'peer-time', true) : null),
       h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub', text: subTxt }),
-        unread > 0 ? h('span', { class: 'count num' + (you ? ' you' : ''), title: tip, text: fmtN(unread) }, h('span', { class: 'sr-only', text: you ? ' waiting on you' : ' unanswered' })) : null)),
+        unread > 0 ? rolls(h('span', { class: 'count num' + (you ? ' you' : ''), title: tip }, fmtN(unread), h('span', { class: 'sr-only', text: you ? ' waiting on you' : ' unanswered' })), 'peer:' + p.handle) : null)),
     h('span', { class: 'sr-only', text: you ? '' : PRES_WORD[p.presence] || p.presence }));
 }
 function groupRow(g) {
@@ -575,7 +629,7 @@ export function renderPeers() {
   const parts = [
     owner ? h('div', { class: 'group', role: 'group', 'aria-label': 'You' }, peerRow(owner)) : null,
     group('Working', working),
-    group('Waiting', waiting),
+    group('Idle', waiting),
     h('div', { class: 'group', role: 'group', 'aria-label': 'Groups' },
       h('div', { class: 'group-label' }, 'Groups', h('span', { class: 'num', text: fmtN(gs.length) }),
         h('button', { type: 'button', class: 'mini-btn', id: 'new-group-btn', 'aria-label': 'New group', tip: 'New group', 'aria-haspopup': 'dialog', onclick: () => openGroupPanel(null) }, icon('plus', 'xs'))),
@@ -613,8 +667,8 @@ function goWaiting() {
 function setPerson(handle) {
   state.person = handle;
   if (page !== chatPage) go(chatHash);
-  renderPeers(); renderList();
-  if (handle && state.view === 'waiting') setView('all');
+  renderPeers();
+  if (handle && state.view === 'waiting') setView('all'); else refilter();
   if (mqNarrow.matches) closeNav();
 }
 function openConversation(name) {
@@ -678,7 +732,10 @@ function rowEl(r, tabbable, idx) {
   const picked = state.picked.has(r.id);
   const sp = subjectParts(r.name, r.subject);
   const extra = (r.groups.length ? 1 : 0) + (r.tstate === 'resolved' ? 1 : 0) + (r.archived ? 1 : 0);
-  const shown = r.kinds.slice(0, extra ? 1 : 2);
+  // A waiting count and a group leave no room for a kind: it goes behind the "+N".
+  const shown = r.kinds.slice(0, r.pending && r.groups.length ? 0 : extra ? 1 : 2);
+  const hidden = Math.max(0, r.groups.length - 1) + r.kinds.length - shown.length;
+  const labels = () => r.groups.map(groupItem).concat(r.kinds.map((k) => ({ dot: k, label: k })));
   const fresh = state.fresh.has(r.id);
   const node = h('div', { class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '') + (state.enter && idx < 10 ? ' row-in' : ''), role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked), 'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
     onclick: (e) => { if (e.shiftKey || e.metaKey || e.ctrlKey) { e.preventDefault(); togglePick(r.id, e.shiftKey); } else openThread(r.id); },
@@ -689,20 +746,22 @@ function rowEl(r, tabbable, idx) {
       h('span', { class: 'row-subject', title: sp.full, text: sp.text || '(no subject)' }),
       timeEl(r.lastAt, 'row-time')),
     r.preview ? h('div', { class: 'row-prev', text: r.preview }) : null,
-    h('div', { class: 'row-bot' }, stack(r.participants, 3), h('span', { class: 'num', text: plural(r.count, 'message', 'messages') }),
+    h('div', { class: 'row-bot' }, stack(r.participants, 3, true), h('span', { class: 'num count-l', text: plural(r.count, 'message', 'messages') }),
       h('span', { class: 'tags' },
-        r.pending ? h('span', { class: 'badge ink num', title: plural(r.pending, 'message', 'messages') + ' waiting on you', text: fmtN(r.pending) + ' waiting' }) : null,
-        r.groups.length ? h('span', { class: 'badge grp', title: 'Addressed to ' + r.groups.map((g) => '@' + g).join(', '), text: '@' + r.groups[0] + (r.groups.length > 1 ? ' +' + (r.groups.length - 1) : '') }) : null,
-        r.tstate === 'resolved' ? h('span', { class: 'badge ok' }, icon('check', 'xs'), 'Resolved') : null,
-        r.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
-        shown.map((k) => h('span', { class: 'badge k-' + k, text: k })),
-        r.kinds.length > shown.length ? h('span', { class: 'badge num', text: '+' + (r.kinds.length - shown.length) }) : null)));
+        r.pending ? rolls(h('span', { class: 'badge ink num', title: plural(r.pending, 'message', 'messages') + ' waiting on you', text: fmtN(r.pending) + ' waiting' }), 'row:' + r.id) : null,
+        r.groups.length ? h('span', { class: 'badge grp', title: 'Addressed to @' + r.groups[0], text: '@' + r.groups[0] }) : null,
+        r.tstate === 'resolved' ? h('span', { class: 'badge ok', title: 'Resolved' }, icon('check', 'xs'), 'Resolved') : null,
+        r.archived ? h('span', { class: 'badge', title: 'Archived', text: 'Archived' }) : null,
+        shown.map((k) => h('span', { class: 'badge k-' + k, title: k, text: k }))),
+      hidden ? plusBtn(hidden, 'Groups and kinds', labels, 'badge', true) : null));
   return node;
 }
 function renderSeg() {
   const n = state.inbox ? state.inbox.unreadTotal : 0;
   setCount('chat', n);
   el.segWaitingN.textContent = n ? fmtN(n) : '';
+  el.segWaitingN.classList.remove('roll');
+  if (state.inbox) { void el.segWaitingN.offsetWidth; rolls(el.segWaitingN, 'seg'); }
   el.segWaiting.title = plural(n, 'message', 'messages') + ' waiting on you';
   el.segWaiting.setAttribute('aria-pressed', String(state.view === 'waiting'));
   el.segAll.setAttribute('aria-pressed', String(state.view === 'all'));
@@ -714,11 +773,14 @@ function setTFilter(v) {
   state.tfilter = v; state.threads = []; state.hasMore = false; state.loading.list = true; state.enter = true; state.fresh.clear(); state.seen.clear();
   clearPicks(true);
   renderList();
-  loadThreads().catch((e) => { toast(e.message, 'err'); state.loading.list = false; renderList(); });
+  loadThreads().catch(listError);
 }
 function renderChips() {
   const rows = baseRows();
-  const present = KINDS.filter((k) => rows.some((r) => r.kinds.includes(k)));
+  // Kinds seen without a kind filter, plus the chosen ones: a filtered page holds little else.
+  const inRows = new Set(rows.flatMap((r) => r.kinds));
+  if (!state.kinds.size) state.seenKinds = inRows;
+  const present = KINDS.filter((k) => state.kinds.has(k) || (state.kinds.size ? state.seenKinds : inRows).has(k));
   const parts = [];
   if (state.view === 'all') {
     const cur = TFILTERS.find((f) => f[0] === state.tfilter);
@@ -730,7 +792,7 @@ function renderChips() {
     parts.push(h('button', { type: 'button', class: 'chip on', 'aria-label': 'Clear filter, with ' + nameOf(state.person), onclick: () => setPerson(null) }, 'With ' + nameOf(state.person), icon('x', 'xs')));
   }
   for (const k of present) {
-    parts.push(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.kinds.has(k)), onclick: () => { if (state.kinds.has(k)) state.kinds.delete(k); else state.kinds.add(k); renderList(); } }, h('i', { class: 'mdot k-' + k }), k));
+    parts.push(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.kinds.has(k)), onclick: () => { if (state.kinds.has(k)) state.kinds.delete(k); else state.kinds.add(k); refilter(); } }, h('i', { class: 'mdot k-' + k }), k));
   }
   const keepFocus = document.activeElement && el.chips.contains(document.activeElement) ? document.activeElement.id || document.activeElement.textContent : null;
   el.chips.replaceChildren(...parts);
@@ -850,7 +912,8 @@ function renderList() {
     box.replaceChildren(empty('offline', 'The broker is offline', 'The dashboard is not answering. If murmur dashboard stopped, run it again.', { label: 'Try again', run: () => reloadAll() }));
     return;
   }
-  if (state.loading.list || (state.view === 'waiting' && !state.inbox)) {
+  const waits = state.view === 'all' && filterQS() !== listQS;
+  if (state.loading.list || (state.view === 'waiting' && !state.inbox) || (waits && !state.listFailed && !currentRows().length)) {
     host.replaceChildren(); host.hidden = true; el.chips.replaceChildren();
     box.replaceChildren(skRow(), skRow(), skRow(), skRow(), skRow(), skRow());
     return;
@@ -863,28 +926,38 @@ function renderList() {
   rows.forEach((r) => state.seen.add(r.id));
   if (!rows.length) {
     host.replaceChildren(); host.hidden = true;
+    // Never "nothing matches" while there are threads the filter has not been asked about.
+    const unread = state.view === 'all' && (state.hasMore || state.listFailed) && (state.person || state.kinds.size);
     const filtered = state.person || state.kinds.size;
     const f = state.tfilter;
-    if (state.view === 'waiting' && !filtered) box.replaceChildren(empty('inbox', 'Nothing is waiting on you', 'Questions and replies addressed to you will show up here.', { label: 'Browse all threads', run: () => setView('all') }));
+    if (state.listFailed) box.replaceChildren(empty('alert', 'Could not load threads', 'The list is not up to date.', { label: 'Try again', run: refilter }));
+    else if (unread) box.replaceChildren(empty('message', 'No match in the loaded threads', 'Older threads have not been searched yet.', { label: 'Load older threads', run: loadOlder }));
+    else if (state.view === 'waiting' && !filtered) box.replaceChildren(empty('inbox', 'Nothing is waiting on you', 'Questions and replies addressed to you will show up here.', { label: 'Browse all threads', run: () => setView('all') }));
     else if (state.view === 'all' && !filtered && f !== 'unarchived') box.replaceChildren(empty('archive', 'No ' + (f === 'all' ? '' : TFILTERS.find((x) => x[0] === f)[1].toLowerCase() + ' ') + 'threads', 'Nothing matches this view yet.', { label: 'Show active threads', run: () => setTFilter('unarchived') }));
-    else box.replaceChildren(empty('message', 'No threads here', filtered ? 'Nothing matches the current filters.' : 'Threads appear once agents start talking.', filtered ? { label: 'Clear filters', run: () => { state.person = null; state.kinds.clear(); renderPeers(); renderList(); } } : null));
+    else box.replaceChildren(empty('message', 'No threads here', filtered ? 'Nothing matches the current filters.' : 'Threads appear once agents start talking.', filtered ? { label: 'Clear filters', run: () => { state.person = null; state.kinds.clear(); renderPeers(); refilter(); } } : null));
   } else {
     box.replaceChildren(); host.hidden = false;
     const tabId = rows.some((r) => r.id === state.sel) ? state.sel : rows[0].id;
+    // A thread that rose moves there: where each row was, then a transform from it.
+    const was = new Map(state.enter || reduced ? [] : [...host.children].map((n) => [n.dataset.id, n.offsetTop]));
     host.replaceChildren(...rows.map((r, i) => rowEl(r, r.id === tabId, i)));
+    for (const n of was.size ? host.children : []) {
+      const d = was.has(n.dataset.id) ? was.get(n.dataset.id) - n.offsetTop : 0;
+      if (d) n.animate([{ transform: 'translateY(' + d + 'px)' }, { transform: 'none' }], { duration: 250, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+    }
     state.enter = false;
     if (focusedId) { const f = $('[data-id="' + focusedId + '"]', host); if (f) f.focus({ preventScroll: true }); }
   }
   host.classList.toggle('picking', state.picked.size > 0);
   renderBulk();
-  if (state.view === 'all' && state.hasMore) {
+  if (state.view === 'all' && state.hasMore && filterQS() === listQS) {
     el.listMore.append(h('button', { type: 'button', class: 'btn btn-outline btn-s more-btn', onclick: loadOlder, text: 'Load older threads' }));
   }
 }
 function setView(v) {
   state.view = v; state.enter = true; state.seen.clear(); state.fresh.clear();
   clearPicks(true);
-  renderList();
+  refilter();
   announce(v === 'waiting' ? 'Waiting on you' : 'All threads');
   if (state.pane === 'view' && mqNarrow.matches) go('#/chat');
 }
@@ -905,6 +978,15 @@ function stepThread(dir) {
 function listKeys(e) {
   const opt = e.target.closest('[role="option"]');
   if (!opt) return;
+  // Right and Left walk from a row to its "+N" buttons and back; Enter on one opens its list, not the thread.
+  const plus = [...opt.querySelectorAll('.plus')];
+  const at = plus.indexOf(e.target);
+  if (e.key === 'ArrowRight' || (e.key === 'ArrowLeft' && at >= 0)) {
+    const to = e.key === 'ArrowRight' ? plus[at + 1] : plus[at - 1] || opt;
+    if (to) { e.preventDefault(); to.focus(); }
+    return;
+  }
+  if (at >= 0 && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); return; }
   const opts = [...el.list.querySelectorAll('[role="option"]')];
   const i = opts.indexOf(opt);
   let n = null;
@@ -1044,14 +1126,17 @@ function buildHead(t) {
       resolved ? h('p', { class: 'tv-sub ok' }, icon('ccheck', 'xs'), 'Resolved' + (t.stateBy ? ' by ' + nameOf(t.stateBy) : '') + (t.stateAt ? ', ' + ago(t.stateAt) : '')) : null,
       h('div', { class: 'tv-meta' },
         stack(parts, 6),
-        h('span', { class: 'names', text: parts.slice(0, 3).map(nameOf).join(', ') + (parts.length > 3 ? ' +' + (parts.length - 3) : '') }),
+        h('span', { class: 'names', title: parts.map(nameOf).join(', '), text: parts.slice(0, 3).map(nameOf).join(', ') }),
+        parts.length > 3 ? plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem)) : null,
         h('span', { class: 'num', id: 'tv-count', text: plural(threadCount(t), 'message', 'messages') }),
         h('button', { type: 'button', class: 'idchip', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) }, 't' + t.id),
-        tg.length ? h('span', { class: 'badge grp', text: '@' + tg[0] + (tg.length > 1 ? ' +' + (tg.length - 1) : '') }) : null,
+        tg.length ? h('span', { class: 'badge grp', text: '@' + tg[0] }) : null,
+        tg.length > 1 ? plusBtn(tg.length - 1, 'Groups', () => tg.map(groupItem), 'badge') : null,
         t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
         h('span', { class: 'wait-slot', id: 'tv-wait' }))),
     h('div', { class: 'tv-actions' },
       h('span', { class: 'wait-slot', id: 'tv-done' }),
+      h('button', { type: 'button', class: 'icon-btn sm info-btn', id: 'tv-info-btn', 'aria-label': 'Thread details', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: (e) => openPopover(e.currentTarget, infoNodes(state.thread), { label: 'Thread details', cls: 'tv-pop', align: 'end' }) }, icon('info')),
       h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-resolve', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve', [t.id]) }, icon(resolved ? 'undo' : 'ccheck', 's'), h('span', { class: 'btn-text', text: resolved ? 'Reopen' : 'Resolve' })),
       h('button', { type: 'button', class: 'icon-btn sm', id: 'tv-more', 'aria-label': 'More thread actions', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => openMenu(e.currentTarget, [
         { label: 'Rename', icon: 'pencil', run: startRename },
@@ -1115,9 +1200,64 @@ function renderThread() {
   const scroll = h('div', { class: 'tv-scroll' }, col);
   const pill = h('button', { type: 'button', class: 'newpill', id: 'newpill', hidden: true, onclick: () => { scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' }); pill.hidden = true; } }, icon('down2', 's'), 'New messages');
   scroll.addEventListener('scroll', () => { if (nearBottom(scroll)) pill.hidden = true; }, { passive: true });
-  el.view.replaceChildren(h('div', { class: 'tv' }, buildHead(t), h('div', { class: 'tv-body' }, scroll, pill), buildDock(t)));
+  el.view.replaceChildren(h('div', { class: 'tv' }, buildHead(t), h('div', { class: 'tv-body' }, scroll, pill), buildDock(t)),
+    h('aside', { class: 'tv-info', id: 'tv-info', 'aria-label': 'Thread details', tabindex: '0' }, infoNodes(t)));
   paintHead();
   renderCards();
+  loadInfo();
+}
+/* Details of a thread: a column on wide screens, a popover from the header elsewhere. */
+function infoNodes(t) {
+  const info = t.info || {};
+  const people = threadParticipants(t).map(personItem);
+  const decided = info.decided && [h('h2', { text: 'Decided here' }), info.decided.length
+    ? info.decided.map((d) => h('button', { type: 'button', class: 'ti two-l', onclick: () => { closePop(false); openMessage(d.id); } }, h('b', { text: d.firstLine }), h('small', { text: 'm' + d.id + ', ' + nameOf(d.sender) })))
+    : h('p', { class: 'ti-none', text: 'No decisions yet.' })];
+  const files = info.mentions && info.mentions.length ? [h('h2', { text: 'Files and messages' }), h('div', { class: 'ti-refs' }, info.mentions.map((r) => h('button', { type: 'button', class: 'badge mono', title: r, onclick: () => openRef(r), text: r })))] : null;
+  return [h('h2', { text: 'People' }), people.map((it) => h(it.run ? 'button' : 'div', { type: it.run ? 'button' : null, class: 'ti', onclick: it.run }, it.av, h('b', { title: it.label, text: it.label }), h('small', { text: it.sub }))), decided, files].filter(Boolean).flat(Infinity);
+}
+const isMsgRef = (r) => /^m\d+$/.test(r);
+function openRef(r) { closePop(false); if (isMsgRef(r)) openMessage(Number(r.slice(1))); else copyText(r, r); }
+async function loadInfo() {
+  const t = state.thread;
+  if (!t || oldBroker()) return; // an old broker has neither answer
+  try {
+    const [found, view] = await Promise.all([
+      api('/api/search?threadId=' + t.id + '&kinds=decision,pivot&current=1&limit=50'),
+      api('/api/thread?threadId=' + t.id + '&mentions=1'),
+    ]);
+    if (state.thread !== t) return;
+    t.info = { decided: found.hits || [], mentions: view.mentions };
+    const host = $('#tv-info', el.view);
+    if (host) host.replaceChildren(...infoNodes(t));
+  } catch (_) { /* the next message tries again */ }
+}
+const loadInfoSoon = debounce(loadInfo, 1500);
+/** A message wherever it is: here, or in the thread the broker names. */
+async function openMessage(id) {
+  if ($('#m-' + id, el.view) && page === chatPage) { scrollToMsg(id, true); return; }
+  try { const r = await api('/api/thread?messageId=' + id); openThread(r.threadId, { msg: id }); } catch (e) {
+    toast(e.code === 'unknown_message' ? 'm' + id + ' does not exist.' : e.message, e.code === 'unknown_message' ? 'info' : 'err');
+  }
+}
+/* Where the owner left off: one line before the first message since then that is not theirs. */
+async function visit() {
+  try {
+    const { since } = await api('/api/visit', { method: 'POST', body: {} });
+    if (since !== state.since) { state.since = since; placeSince(); }
+  } catch (_) { /* the next one tries again */ }
+}
+function sinceLabel(ts) {
+  const day = (d) => new Date(d).toDateString();
+  const when = day(ts) === day(now()) ? '' : day(ts) === day(now() - 86400000) ? 'yesterday ' : DATE_SHORT.format(ts) + ' ';
+  return 'New since ' + when + new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+function placeSince() {
+  const t = state.thread;
+  if (!t || $('#tv-col .since', el.view) || !state.since) return;
+  const m = t.messages.find((x) => x.createdAt > state.since && x.sender !== state.owner);
+  const c = m && $('#m-' + m.id, el.view);
+  if (c) c.before(h('div', { class: 'since', role: 'separator', 'aria-label': sinceLabel(state.since) }, h('span', { text: sinceLabel(state.since) })));
 }
 function renderCards() {
   const t = state.thread;
@@ -1132,6 +1272,7 @@ function renderCards() {
   }
   for (const m of t.messages) kids.push(card(m));
   col.replaceChildren(...kids);
+  placeSince();
   // A code block that scrolls sideways takes focus so the keyboard can scroll it; one that fits stays out of the tab order.
   requestAnimationFrame(() => col.querySelectorAll('pre').forEach((pre) => { if (pre.scrollWidth > pre.clientWidth) pre.tabIndex = 0; else pre.removeAttribute('tabindex'); }));
 }
@@ -1160,9 +1301,9 @@ function delivRow(dels) {
   return h('div', { class: 'deliv' },
     dels.slice(0, 8).map((d) => {
       const info = DELIV[d.state] || ['clock', d.state];
-      return h('span', { class: 'dchip ' + d.state, title: nameOf(d.recipient) + ': ' + info[1].toLowerCase() }, avatar(d.recipient, 's'), icon(info[0], 'xs'), h('span', { class: 'sr-only', text: nameOf(d.recipient) + ' ' + info[1].toLowerCase() }));
+      return h('span', { class: 'dchip ' + d.state, 'data-r': d.recipient, title: nameOf(d.recipient) + ': ' + info[1].toLowerCase() }, avatar(d.recipient, 's'), icon(info[0], 'xs'), h('span', { class: 'sr-only', text: nameOf(d.recipient) + ' ' + info[1].toLowerCase() }));
     }),
-    dels.length > 8 ? h('span', { class: 'dchip more num', title: dels.slice(8).map((d) => nameOf(d.recipient)).join(', '), text: '+' + (dels.length - 8) }) : null);
+    dels.length > 8 ? plusBtn(dels.length - 8, 'Recipients', () => dels.map((d) => Object.assign(personItem(d.recipient), { sub: (DELIV[d.state] || ['', d.state])[1] })), 'dchip more') : null);
 }
 /* Waiting on the owner: delivered to them and not yet acknowledged or replied to. 'unknown' is a live message
    whose states are still being read; the owner being a recipient means it is waiting. */
@@ -1228,7 +1369,12 @@ function paintFoot(m) {
   if (!c) return;
   c.classList.toggle('waiting', isWaiting(m));
   const dv = $('.deliv', c);
-  if (dv) dv.replaceWith(delivRow(m.deliveries || []));
+  if (dv) {
+    const next = delivRow(m.deliveries || []);
+    const was = new Map([...dv.querySelectorAll('[data-r]')].map((n) => [n.dataset.r, n.className]));
+    next.querySelectorAll('[data-r]').forEach((n) => { if (was.has(n.dataset.r) && was.get(n.dataset.r) !== n.className) n.classList.add('turn'); });
+    dv.replaceWith(next);
+  }
   const acts = $('.msg-acts', c);
   if (acts) acts.replaceChildren(...actButtons(m));
   paintHead();
@@ -1240,7 +1386,7 @@ function card(m) {
   const meta = [
     m.kind ? h('span', { class: 'badge k-' + m.kind, text: m.kind }) : null,
     m.verdict ? h('span', { class: 'badge v-' + m.verdict, text: m.verdict }) : null,
-    m.inReplyTo ? h('button', { type: 'button', class: 'msg-reply', title: 'Jump to the message this replies to', onclick: () => scrollToMsg(m.inReplyTo, true) }, icon('reply', 'xs'), 'reply to m' + m.inReplyTo) : null,
+    m.inReplyTo ? h('button', { type: 'button', class: 'msg-reply', title: 'Jump to the message this replies to', onclick: () => openMessage(m.inReplyTo) }, icon('reply', 'xs'), 'reply to m' + m.inReplyTo) : null,
   ].filter(Boolean);
   return h('article', { class: 'msg' + (isWaiting(m) ? ' waiting' : ''), id: 'm-' + m.id, 'data-id': m.id, 'data-seq': m.seq, 'aria-label': 'Message m' + m.id + ' from ' + nameOf(m.sender) },
     h('div', { class: 'msg-head' },
@@ -1250,9 +1396,10 @@ function card(m) {
         meta.length ? h('div', { class: 'msg-meta' }, meta) : null),
       h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id, onclick: () => copyText('m' + m.id) }, 'm' + m.id)),
     h('div', { class: 'msg-body' }, bodyBlock(String(m.body == null ? '' : m.body))),
-    m.truncated ? h('p', { class: 'note', text: 'This message was truncated by the sender.' }) : null,
-    m.supersedes ? h('p', { class: 'note', text: 'Supersedes m' + m.supersedes }) : null,
-    m.references && m.references.length ? h('div', { class: 'msg-refs' }, m.references.slice(0, 6).map((r) => h('span', { class: 'badge mono', title: r, text: r })), m.references.length > 6 ? h('span', { class: 'badge num', text: '+' + (m.references.length - 6) }) : null) : null,
+    m.truncated ? h('p', { class: 'note', text: 'Agents were sent the first 4,000 characters.' }) : null,
+    m.supersedes ? h('p', { class: 'note' }, 'Supersedes ', inline('m' + m.supersedes)) : null,
+    m.references && m.references.length ? h('div', { class: 'msg-refs' }, m.references.slice(0, 6).map((r) => (isMsgRef(r) ? h('button', { type: 'button', class: 'badge mono', title: 'Open message ' + r, onclick: () => openRef(r), text: r }) : h('span', { class: 'badge mono', title: r, text: r }))),
+      m.references.length > 6 ? plusBtn(m.references.length - 6, 'References', () => m.references.map((r) => ({ label: r, mono: true, run: () => openRef(r) })), 'badge') : null) : null,
     h('div', { class: 'msg-foot' },
       grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }), grps.map((g) => h('span', { class: 'badge grp', title: 'Addressed to the group ' + g, text: '@' + g })), delivRow(dels)) : null,
       h('div', { class: 'msg-acts' }, actButtons(m))));
@@ -1312,12 +1459,25 @@ async function refreshDeliveries() {
     }
   } catch (_) { /* the next live message tries again */ }
 }
+/** The stream carries what agents were sent; a cut message is read whole before it is shown. */
+async function showLive(m) {
+  if (m.truncated) {
+    try {
+      const r = await api('/api/thread?threadId=' + m.threadId + '&full=1&around=' + m.seq + '&radius=0');
+      const whole = r.messages.find((x) => x.id === m.id);
+      if (whole) m.body = whole.body;
+    } catch (_) { /* what was sent is better than nothing */ }
+  }
+  appendLive(m);
+}
 function appendLive(m) {
   const t = state.thread;
   if (!t || t.mode !== 'latest' || m.threadId !== t.id || t.messages.some((x) => x.id === m.id)) return;
   // Any new message reopens and unarchives a thread; the server's own resolve notice is the one exception.
-  if (m.kind === 'status' && /^Resolved this thread/.test(m.body || m.firstLine || '')) { t.state = 'resolved'; t.stateBy = m.sender; t.stateAt = m.createdAt; repaintHeadFull(); }
-  else if (t.state === 'resolved' || t.archived) { t.state = 'open'; t.archived = false; repaintHeadFull(); }
+  // A notice older than the thread's last change of state says nothing new.
+  const late = m.createdAt <= (t.stateAt || 0);
+  if (m.kind === 'status' && /^Resolved this thread/.test(m.body || m.firstLine || '')) { if (!late) { t.state = 'resolved'; t.stateBy = m.sender; t.stateAt = m.createdAt; repaintHeadFull(); } }
+  else if (!late && (t.state === 'resolved' || t.archived)) { t.state = 'open'; t.archived = false; repaintHeadFull(); }
   // The live feed carries recipients but not their states: show them as updating, then read the real ones.
   if (!m.deliveries) { m.deliveries = (m.recipients || []).map((r) => ({ recipient: r, state: 'unknown' })); refreshDeliveriesSoon(); }
   const scroll = $('.tv-scroll', el.view);
@@ -1325,10 +1485,13 @@ function appendLive(m) {
   if (!scroll || !col) return;
   const stick = page === chatPage ? nearBottom(scroll) : !!(kept.find((k) => k.node === scroll) || {}).bottom;
   t.messages.push(m);
+  t.messages.sort((a, b) => a.seq - b.seq);
   t.latestSeq = Math.max(t.latestSeq, m.seq);
   const c = card(m);
   c.classList.add('flash');
-  col.append(c);
+  col.insertBefore(c, [...col.querySelectorAll('.msg')].find((n) => Number(n.dataset.seq) > m.seq) || null);
+  placeSince();
+  loadInfoSoon();
   paintHead();
   const cnt = $('#tv-count', el.view);
   if (cnt) cnt.textContent = plural(threadCount(t), 'message', 'messages');
@@ -1344,7 +1507,7 @@ function closePop(restore) {
   openedPop = null;
   document.removeEventListener('mousedown', p.outside, true);
   window.removeEventListener('resize', p.away);
-  p.anchor.setAttribute('aria-expanded', 'false');
+  if (p.anchor.tagName === 'BUTTON') p.anchor.setAttribute('aria-expanded', 'false');
   p.node.classList.add('out');
   setTimeout(() => p.node.remove(), reduced ? 0 : 90);
   if (restore && document.contains(p.anchor)) p.anchor.focus({ preventScroll: true });
@@ -1368,7 +1531,7 @@ function openPop(node, anchor, o = {}) {
   if (openedPop && openedPop.anchor === anchor) { closePop(true); return null; }
   closePop(false);
   placePop(node, anchor, o.align);
-  anchor.setAttribute('aria-expanded', 'true');
+  if (anchor.tagName === 'BUTTON') anchor.setAttribute('aria-expanded', 'true');
   const outside = (e) => { if (!node.contains(e.target) && !anchor.contains(e.target)) closePop(false); };
   const away = () => closePop(false);
   document.addEventListener('mousedown', outside, true);
@@ -1421,10 +1584,10 @@ function menuKeys(e) {
 }
 /** A free-form popover (role=dialog) holding arbitrary controls. */
 function openPopover(anchor, kids, o = {}) {
-  const node = h('div', { class: 'menu pop', role: 'dialog', 'aria-label': o.label }, kids);
+  const node = h('div', { class: 'menu pop' + (o.cls ? ' ' + o.cls : ''), role: 'dialog', tabindex: '-1', 'aria-label': o.label }, kids);
   if (!openPop(node, anchor, o)) return;
-  const f = node.querySelector('textarea, input, button');
-  if (f) f.focus({ preventScroll: true });
+  // A list is read first: focus starts on the panel, Tab goes into it.
+  ((o.cls !== 'tv-pop' && node.querySelector('textarea, input, button')) || node).focus({ preventScroll: true });
 }
 /* Tooltip: icon buttons carry data-tip (or just an aria-label); shown on hover after a beat and at once on keyboard focus. */
 const tipEl = h('div', { class: 'tip', role: 'tooltip', id: 'tip', hidden: true });
@@ -1533,7 +1696,7 @@ function trapTab(e, layer) {
 }
 
 /* palette */
-const pal = { items: [], active: 0, mode: 'normal', hits: [], q: '', kinds: new Set(), current: false };
+const pal = { items: [], active: 0, mode: 'normal', hits: [], q: '', kinds: new Set(), current: false, found: [], foundFor: '' };
 function markText(snippet) {
   const out = [];
   String(snippet || '').split(/(\[[^\]]*\])/).forEach((part) => {
@@ -1555,17 +1718,22 @@ function paletteItems(q) {
   if (ql) groups.push({ label: 'Messages', items: [{ icon: 'search', title: 'Search messages for \u201c' + q.trim() + '\u201d', sub: 'Full text, across every thread', run: () => runSearch(q.trim()), keep: true }] });
   const seen = new Set();
   const all = [];
-  state.threads.forEach((t) => { seen.add(t.threadId); all.push({ id: t.threadId, first: t.first, lastAt: t.lastAt }); });
+  state.threads.forEach((t) => { seen.add(t.threadId); all.push({ id: t.threadId, name: t.name, first: t.first, lastAt: t.lastAt }); });
   if (state.inbox) {
     state.inbox.threads.forEach((t) => {
       if (seen.has(t.threadId)) return;
       const k = state.index.get(t.threadId);
       const m = (t.messages || [])[0];
-      all.push({ id: t.threadId, first: k ? k.first : (m ? m.firstLine : ''), lastAt: m ? m.createdAt : 0 });
+      seen.add(t.threadId);
+      all.push({ id: t.threadId, name: k && k.name, first: k ? k.first : (m ? m.firstLine : ''), lastAt: m ? m.createdAt : 0 });
     });
   }
-  const th = all.filter((t) => !ql || (t.first || '').toLowerCase().includes(ql) || ('t' + t.id) === ql).slice(0, ql ? 6 : 5);
-  if (th.length) groups.push({ label: 'Threads', items: th.map((t) => ({ icon: 'message', title: t.first || '(no subject)', right: t.lastAt ? rel(t.lastAt) : '', run: () => openThread(t.id) })) });
+  const th = all.filter((t) => !ql || (t.name || '').toLowerCase().includes(ql) || (t.first || '').toLowerCase().includes(ql) || ('t' + t.id) === ql);
+  // What the broker found over the whole history, after the loaded matches.
+  if (ql && pal.foundFor === ql) for (const t of pal.found) if (!th.some((x) => x.id === t.threadId)) th.push({ id: t.threadId, name: t.name, first: t.first, lastAt: t.lastAt });
+  if (th.length) groups.push({ label: 'Threads', items: th.slice(0, ql ? 6 : 5).map((t) => ({ icon: 'message', title: t.name || t.first || '(no subject)', right: t.lastAt ? rel(t.lastAt) : '', run: () => openThread(t.id) })) });
+  const gs = ql ? state.groups.filter((g) => g.name.toLowerCase().includes(ql.replace(/^@/, ''))).slice(0, 6) : [];
+  if (gs.length) groups.push({ label: 'Groups', items: gs.map((g) => ({ icon: 'users', title: '@' + g.name, right: plural(g.members.length, 'member', 'members'), run: () => openConversation(g.name) })) });
   const ppl = state.peers.filter((p) => !p.isOwner && (!ql || (p.handle + ' ' + (p.display || '')).toLowerCase().includes(ql))).sort((a, b) => PRES_ORDER[a.presence] - PRES_ORDER[b.presence]).slice(0, ql ? 6 : 4);
   if (ppl.length) groups.push({ label: 'People', items: ppl.map((p) => ({ icon: 'users', title: p.display || p.handle, sub: p.display ? p.handle : null, right: PRES_WORD[p.presence], run: () => openPeerPanel(p.handle) })) });
   const acts = [
@@ -1623,6 +1791,19 @@ function runPalItem(i) {
   closeLayer(el.palLayer);
   setTimeout(it.run, 0);
 }
+const findThreads = debounce(async () => {
+  const ql = el.palInput.value.trim().toLowerCase();
+  if (!ql || oldBroker()) return; // an old broker ignores the text and would answer with any thread
+  try {
+    const found = await api('/api/threads?limit=6&text=' + encodeURIComponent(ql));
+    if (pal.mode !== 'normal' || el.palInput.value.trim().toLowerCase() !== ql) return;
+    pal.found = found; pal.foundFor = ql;
+    const at = pal.items[pal.active] && pal.items[pal.active].title;
+    buildPalette();
+    const i = pal.items.findIndex((x) => x.title === at);
+    if (i > 0) setPalActive(i, false);
+  } catch (_) { /* the loaded matches stay */ }
+}, 150);
 /** Filters apply to searches: shown once there is text to search for or results on screen. */
 function palFilterVis() { el.palFilters.hidden = !(pal.mode === 'hits' || el.palInput.value.trim()); }
 function buildPalFilters() {
@@ -1715,7 +1896,8 @@ function makePicker(cfg) {
 }
 
 /* ---------- the message box: one composer and one toolbar, in the thread dock and in the New message window ---------- */
-/* Drafts: per thread id, and 'new' for the window. They survive a reload and die with the tab. */
+/* Drafts: per thread id, 'new' for the window, and one per recipients for a window opened for them. They survive a reload and die with the tab. */
+const draftKey = (to) => 'to:' + to.map((x) => (isGroupName(x) ? '@' + x.replace(/^@/, '') : x)).sort().join();
 let drafts = {};
 try { drafts = JSON.parse(sessionStorage.getItem('murmur-drafts')) || {}; } catch (_) { /* nothing kept */ }
 function keepDraft(k, d) {
@@ -1868,24 +2050,31 @@ function makeToolbar(m, send, onClose) {
 
 /* new-message window */
 function openComposer(o = {}) {
-  const kept = drafts.new || {};
-  const to = o.to || kept.to || [];
+  // Text written for one recipient never shows in a window addressed to another.
+  let slot = o.to ? draftKey(o.to) : 'new';
+  const kept = drafts[slot] || {};
+  const to = kept.to || o.to || [];
   const send = sendButton();
   let tools = null;
   const changed = () => {
     if (!tools) return;
     tools.paint();
     const d = m.save();
+    // Changed recipients take the draft with them, unless theirs already holds one.
+    if (o.to && m.c.to.length) {
+      const k = draftKey(m.c.to);
+      if (k !== slot && !drafts[k]) { keepDraft(slot, null); slot = k; }
+    }
     // Recipients alone are kept only when the owner chose them.
     const chosen = m.c.to.join() !== (o.to || []).join();
-    keepDraft('new', d.body || d.refs || (chosen && m.c.to.length) ? Object.assign(d, { to: m.c.to }) : null);
+    keepDraft(slot, d.body || d.refs || (chosen && m.c.to.length) ? Object.assign(d, { to: m.c.to }) : null);
   };
   const m = makeComposer({
-    key: 'new', to, rows: 5, button: send, onChange: () => changed(), placeholder: 'Start with the headline. Blank lines make paragraphs.',
+    key: slot, to, rows: 5, button: send, onChange: () => changed(), placeholder: 'Start with the headline. Blank lines make paragraphs.',
     onSent: async (res, payload) => {
       toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
       tools = null;
-      keepDraft('new', null);
+      keepDraft(slot, null);
       if (el.sheetBody.contains(send)) closeLayer(el.sheetLayer);
       refreshSoon();
       openThread(res.threadId);
@@ -1935,7 +2124,7 @@ function buildDock(t) {
     toSum.disabled = !!reply;
     toSum.replaceChildren(...[h('span', { class: 'to-lbl', text: 'To' }),
       to.length ? h('span', { class: 'stack' }, to.slice(0, 3).map((x) => (isGroupName(x) ? groupAv('s') : avatar(x)))) : null,
-      h('span', { class: 'to-names' + (to.length ? '' : ' muted'), text: to.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '') : none }),
+      h('span', { class: 'to-names' + (to.length ? '' : ' muted'), title: names.join(', ') || null, text: !to.length ? none : reply ? names.join(', ') : names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '') }),
       reply ? null : icon('down', 'xs'), reply ? null : h('span', { class: 'sr-only', text: ', edit recipients' })].filter(Boolean));
     if (reply ? toOpen : !to.length && !toOpen) setTo(!reply);
   };
@@ -2116,7 +2305,7 @@ function openPeerPanel(handle) {
       p.machine ? kv('Machine', machineOf(p.machine)) : null,
       kv('Status', h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), presenceLine(p))),
       p.role ? kv('Role', p.role) : null,
-      kv('Unanswered', p.unread > 0 ? plural(p.unread, 'message', 'messages') + ' they have not answered' : 'Nothing unanswered')),
+      kv('Unanswered', (p.unanswered ?? p.unread) > 0 ? plural(p.unanswered ?? p.unread, 'message', 'messages') + ' they have not answered' : 'Nothing unanswered')),
     h('section', { class: 'pp-sec' }, h('h3', { text: 'Groups' }),
       mine.length ? h('div', { class: 'chips' }, mine.map((g) => h('button', { type: 'button', class: 'chip', title: 'Open group ' + g.name, onclick: () => openGroupPanel(g.name), text: g.name }))) : h('p', { class: 'muted', text: 'Not in any group.' }),
       h('div', null, addBtn), addSlot),
@@ -2259,7 +2448,7 @@ function connectSSE() {
     let m;
     try { m = JSON.parse(ev.data); } catch (_) { return; }
     noteMessage(m);
-    if (state.thread && m.threadId === state.thread.id) appendLive(m);
+    if (state.thread && m.threadId === state.thread.id) showLive(m);
     refreshSoon();
   });
   es.onerror = () => {
@@ -2512,7 +2701,7 @@ function boot() {
   }
   el.keysClose.addEventListener('click', () => closeLayer(el.keysLayer));
   el.sheetClose.addEventListener('click', () => closeLayer(el.sheetLayer));
-  el.palInput.addEventListener('input', () => { pal.mode = 'normal'; buildPalette(); palFilterVis(); });
+  el.palInput.addEventListener('input', () => { pal.mode = 'normal'; buildPalette(); palFilterVis(); findThreads(); });
   el.palInput.addEventListener('keydown', palKeys);
   el.panelClose.addEventListener('click', closePanel);
   el.rowAct.addEventListener('click', () => {
@@ -2546,7 +2735,8 @@ function boot() {
   showPane('list');
   setInterval(refreshTimes, 30000);
   setInterval(() => { if (key && !document.hidden) { loadStatus().catch(() => {}); refreshPage(); } }, 10000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshTimes(); if (key) refreshSoon(); } });
+  setInterval(() => { if (key && !document.hidden) visit(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshTimes(); if (key) { refreshSoon(); visit(); } } });
   enter(linkCode);
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
