@@ -4052,7 +4052,7 @@ describe('usage reports', () => {
 
   it('refuses a report from a session no hook announced, and creates nothing', async () => {
     const { stack, mcp } = await setup();
-    await expect(req(mcp.client, { type: 'usage', report: REPORT })).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(req(mcp.client, { type: 'usage', report: REPORT })).rejects.toMatchObject({ code: 'bad_request', message: 'report needs a session connection' });
     expect(stack.store.listSessions()).toEqual([]);
     expect(spent(stack)).toEqual([]);
   });
@@ -4062,7 +4062,7 @@ describe('usage reports', () => {
     addOwner(stack);
     const owner = await connectPeer(stack);
     await req(owner.client, { type: 'register', clientKind: 'cli', owner: true });
-    await expect(req(owner.client, { type: 'usage', report: REPORT })).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(req(owner.client, { type: 'usage', report: REPORT })).rejects.toMatchObject({ code: 'bad_request', message: 'report needs a session connection' });
     expect(spent(stack)).toEqual([]);
   });
 });
