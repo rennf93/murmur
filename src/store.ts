@@ -622,20 +622,23 @@ export class Store {
   }
 
   // The target can hold counts already (a removed session's), so served rows
-  // are added into them rather than renamed. Runs inside the caller's transaction.
-  private moveUsage(from: string, into: string): void {
+  // are added into them rather than renamed.
+  moveUsage(from: string, into: string): void {
     if (from === into) return;
-    this.stmt(
-      `INSERT INTO usage_served (day, handle, kind, count, chars, own, plain)
-       SELECT day, ?, kind, count, chars, own, plain FROM usage_served WHERE handle = ?
-       ON CONFLICT(day, handle, kind) DO UPDATE SET
-         count = count + excluded.count,
-         chars = chars + excluded.chars,
-         own = own + excluded.own,
-         plain = plain + excluded.plain`,
-    ).run(into, from);
-    this.stmt('DELETE FROM usage_served WHERE handle = ?').run(from);
-    this.stmt('UPDATE usage_spent SET handle = ? WHERE handle = ?').run(into, from);
+    const move = this.db.transaction(() => {
+      this.stmt(
+        `INSERT INTO usage_served (day, handle, kind, count, chars, own, plain)
+         SELECT day, ?, kind, count, chars, own, plain FROM usage_served WHERE handle = ?
+         ON CONFLICT(day, handle, kind) DO UPDATE SET
+           count = count + excluded.count,
+           chars = chars + excluded.chars,
+           own = own + excluded.own,
+           plain = plain + excluded.plain`,
+      ).run(into, from);
+      this.stmt('DELETE FROM usage_served WHERE handle = ?').run(from);
+      this.stmt('UPDATE usage_spent SET handle = ? WHERE handle = ?').run(into, from);
+    });
+    move();
   }
 
   addServed(arg: { day: string; handle: string; kind: ServedKind; chars: number; own: number; plain: number }): void {

@@ -1362,6 +1362,7 @@ export class MurmurCore {
     this.ensurePeer(handle);
     this.store.reassignSession(row.id, row.handle, handle, !shared);
     if (others.length === 0 && !this.store.peerHasHistory(row.handle)) {
+      this.store.moveUsage(row.handle, handle);
       this.store.deletePeer(row.handle);
     }
     return handle;
