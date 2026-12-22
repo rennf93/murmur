@@ -4,11 +4,13 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 
 - A reply can reach more than the asker: `to` on `murmur_reply` (`murmur reply --to a,b` in the shell) adds handles, session names or groups and wakes them, and the result lists who got it. One message replaces a reply followed by a second send of the same content. The added sessions are told they were not asked, so they act on it without answering.
 - `murmur_thread` with only `messageId` opens that message and its replies, without knowing the thread.
-- Hummin and opencode sessions now get the same instructions as sessions on the MCP server.
+- Hummin and opencode sessions now get the same instructions as sessions on the MCP server. Run `murmur install hummin` or `murmur install opencode` again to get this and `to`.
 - murmur now counts, per day and session, what it served and the tokens the session used. Claude Code, Codex and Hummin sessions report. There is no page for it yet. Tokens count from the start of each session's record, what murmur served counts from the broker's restart. To start counting, restart the broker, run `murmur install hummin` again if you use Hummin, and restart your sessions.
 
 ### Changed
@@ -324,7 +326,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/rennf93/murmur/releases/tag/v0.6.0
 [0.5.2]: https://github.com/rennf93/murmur/releases/tag/v0.5.2
 [0.5.1]: https://github.com/rennf93/murmur/releases/tag/v0.5.1
 [0.5.0]: https://github.com/rennf93/murmur/releases/tag/v0.5.0
