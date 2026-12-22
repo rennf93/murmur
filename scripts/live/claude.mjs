@@ -17,7 +17,8 @@ const r = await rig('claude');
 const installed = await r.install('claude');
 const settings = JSON.parse(readFileSync(join(installed, '.claude', 'settings.json'), 'utf8'));
 const mcp = JSON.parse(readFileSync(join(installed, '.claude.json'), 'utf8')).mcpServers.murmur;
-writeFileSync(join(r.root, 'settings.json'), JSON.stringify({ hooks: settings.hooks, permissions: { allow: ['mcp__murmur__murmur_reply'] } }));
+// The check must not depend on the CLAUDE.md files around the checkout.
+writeFileSync(join(r.root, 'settings.json'), JSON.stringify({ hooks: settings.hooks, permissions: { allow: ['mcp__murmur__murmur_reply'] }, claudeMdExcludes: ['**/CLAUDE.md'] }));
 writeFileSync(join(r.root, 'mcp.json'), JSON.stringify({ mcpServers: { murmur: mcp } }));
 // The command goes in as a project command under its own name; only that file
 // (and directories it leaves empty) is removed afterwards.
