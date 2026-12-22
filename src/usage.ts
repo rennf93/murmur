@@ -1,4 +1,4 @@
-import { open, readdir } from 'node:fs/promises';
+import { open, readdir, stat } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { LineReader, dayOf, type UsageDay, type UsageMessage, type UsageRecord, type UsageReport, type UsageResult } from './protocol.js';
@@ -68,6 +68,10 @@ async function* linesFrom(path: string, from: number): AsyncGenerator<{ lines: s
   }
 }
 
+function timeOf(timestamp: unknown): number {
+  return typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
+}
+
 async function filesUnder(dir: string): Promise<string[]> {
   const names = await readdir(dir, { recursive: true }).catch(() => []);
   return names.map((name) => join(dir, name));
@@ -81,6 +85,7 @@ export class UsageReader {
 
   readonly id: string;
   private model: string | null = null;
+  private born: number | undefined; // Claude: answers older than this are left out
   private reading: Promise<UsageReport> | null = null;
   private readonly files = new Map<string, FileState>();
   private readonly days = new Map<string, UsageDay>();
@@ -103,8 +108,8 @@ export class UsageReader {
   private async readAdded(): Promise<UsageReport> {
     const main = this.record.path;
     const claude = this.record.client === 'claude';
-    const others = claude ? await this.subagents() : await this.rollouts();
-    for (const path of [main, ...others]) {
+    const paths = claude ? await this.claudeFiles() : [main, ...(await this.rollouts())];
+    for (const path of paths) {
       const file = this.files.get(path) ?? { offset: 0, counted: false, total: 0 };
       this.files.set(path, file);
       for await (const { lines, end } of linesFrom(path, file.offset)) {
@@ -119,9 +124,20 @@ export class UsageReader {
     return { record: this.id, model: this.model, days: days.map((day) => ({ ...day })) };
   }
 
-  private async subagents(): Promise<string[]> {
+  private async creationTime(): Promise<number | undefined> {
+    const info = await stat(this.record.path).catch(() => null);
+    if (!info) return undefined;
+    // Without a creation time Node reports the last change, which would leave out everything.
+    return info.birthtimeMs < info.ctimeMs ? info.birthtimeMs : -Infinity;
+  }
+
+  private async claudeFiles(): Promise<string[]> {
+    // A forked session's record starts with copies of its parent's answers, stamped before the file was created.
+    this.born ??= await this.creationTime();
     const files = await filesUnder(join(this.record.path.replace(/\.jsonl$/, ''), 'subagents'));
-    return files.filter((path) => path.endsWith('.jsonl')).sort();
+    const subagents = files.filter((path) => path.endsWith('.jsonl')).sort();
+    // Not read before its creation time is known: the file may appear in between.
+    return this.born === undefined ? subagents : [this.record.path, ...subagents];
   }
 
   // Later rollouts of the same session: its subagents.
@@ -159,7 +175,7 @@ export class UsageReader {
     const usage = message?.usage;
     if (entry?.type !== 'assistant' || !message || !usage) return;
     if (main && typeof message.model === 'string' && message.model !== '<synthetic>') this.model = message.model;
-    if (this.seen.has(message.id)) return;
+    if (this.seen.has(message.id) || (main && timeOf(entry.timestamp) < this.born!)) return;
     const fresh = count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.output_tokens);
     if (this.add(file, entry.timestamp, fresh, count(usage.cache_read_input_tokens))) this.seen.add(message.id);
   }
@@ -180,7 +196,7 @@ export class UsageReader {
 
   // False, and nothing added, for a line without a time.
   private add(file: FileState, timestamp: unknown, fresh: number, cached: number): boolean {
-    const at = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
+    const at = timeOf(timestamp);
     if (Number.isNaN(at)) return false;
     const key = dayOf(at);
     const day = this.days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };

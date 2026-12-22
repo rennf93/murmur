@@ -758,8 +758,9 @@ describe('runMcpServer', () => {
     }
   });
 
+  // Stamped far ahead: an answer older than its record file is taken for a fork's copy.
   const answerLine = (id: string): string =>
-    claudeAnswer({ id, at: new Date(2026, 11, 22, 12).toISOString(), input: 1, write: 10, read: 100, output: 1000, model: 'opus' });
+    claudeAnswer({ id, at: new Date(2099, 11, 22, 12).toISOString(), input: 1, write: 10, read: 100, output: 1000, model: 'opus' });
 
   // A server whose session has a record with one answer in it, counted once it started.
   async function launchCounted() {

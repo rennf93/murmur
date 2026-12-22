@@ -1,10 +1,23 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MurmurError, type UsageMessage, type UsageResult } from '../src/protocol.js';
 import { UsageReader, UsageReporter } from '../src/usage.js';
 import { claudeAnswer, codexStep } from './fixtures/usage.js';
+
+// Only stat is replaced: a test cannot set when a file was created.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, stat: vi.fn() };
+});
+const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+
+// What the next files report. Equal times mean the file system keeps no creation time.
+function fileTimes(birthtimeMs: number, ctimeMs: number): void {
+  vi.mocked(stat).mockImplementation((async (path: string) => ({ ...(await real.stat(path)), birthtimeMs, ctimeMs })) as unknown as typeof stat);
+}
 
 const NOON = new Date(2026, 11, 22, 12).toISOString();
 const A1 = { id: 'a1', at: NOON, input: 1, write: 10, read: 100, output: 1000, model: 'opus' };
@@ -15,6 +28,7 @@ const ONE = { day: '2026-12-22', fresh: 1011, cached: 100, intro: 50 };
 let home: string;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'murmur-usage-'));
+  fileTimes(0, 0);
 });
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
@@ -110,6 +124,29 @@ describe('a Claude Code record', () => {
     const usage = { input_tokens: '5', cache_creation_input_tokens: { toString: 1 }, cache_read_input_tokens: 1e308, output_tokens: 1000 };
     write('s.jsonl', [a1, JSON.stringify({ type: 'assistant', timestamp: NOON, message: { id: 'a2', model: { toString: 1 }, usage } })]);
     expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1000 }] });
+  });
+
+  const born = new Date(2026, 11, 22, 11).getTime();
+  const copied = claudeAnswer({ ...A1, at: new Date(2026, 11, 21, 12).toISOString(), model: 'sonnet' });
+  const own = claudeAnswer({ ...A1, id: 'a2', model: '<synthetic>' });
+  const inSubagent = claudeAnswer({ ...A1, id: 'a3', at: new Date(2026, 11, 20, 12).toISOString() });
+  const subagentDay = { ...ONE, day: '2026-12-20' };
+
+  it.each([
+    ['leaves it out', born + 1, [subagentDay, ONE]],
+    ['counts it when the file system keeps no creation time', born, [subagentDay, { ...ONE, day: '2026-12-21' }, { ...ONE, intro: 0 }]],
+  ])('an answer older than the record file: %s', async (_n, changed, days) => {
+    fileTimes(born, changed);
+    write('s.jsonl', [copied, own]);
+    write('s/subagents/agent-1.jsonl', [inSubagent]);
+    expect(await reader.read()).toEqual({ record: 's', model: 'sonnet', days });
+  });
+
+  it('asks for the creation time again once a missing record appears', async () => {
+    fileTimes(born, born + 1);
+    await reader.read();
+    write('s.jsonl', [copied, own]);
+    expect((await reader.read()).days).toEqual([ONE]);
   });
 
   it('has no days while the record does not exist', async () => {
