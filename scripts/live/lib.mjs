@@ -5,7 +5,7 @@
 // checkout's bin/murmur.js, and the installer itself runs into a scratch home
 // so each check exercises exactly the files `murmur install` would write.
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
@@ -24,6 +24,27 @@ export async function until(label, fn, ms) {
     await wait(1000);
   }
   throw new Error('timed out waiting for ' + label);
+}
+
+// The tokens a session used, counted a second time from the CLI's record alone: nothing from src/ or dist/.
+export function spentBy({ client, transcript_path: path }) {
+  const under = path.replace(/\.jsonl$/, '') + '/subagents';
+  const files = client === 'claude' && existsSync(under)
+    ? readdirSync(under, { recursive: true }).filter((f) => f.endsWith('.jsonl')).map((f) => join(under, f))
+    : [];
+  const answers = new Map(); // Claude writes one answer on several lines
+  for (const file of [path, ...files]) {
+    for (const [i, line] of readFileSync(file, 'utf8').split('\n').entries()) {
+      if (!line.trim()) continue;
+      const entry = JSON.parse(line);
+      const usage = entry.message?.usage ?? entry.usage;
+      if (!usage) continue;
+      if (client !== 'claude') answers.set(file + i, [usage.input + usage.output + usage.cacheWrite, usage.cacheRead]);
+      else if (entry.type === 'assistant') answers.set(entry.message.id, [usage.input_tokens + usage.cache_creation_input_tokens + usage.output_tokens, usage.cache_read_input_tokens]);
+    }
+  }
+  const sum = (k) => [...answers.values()].reduce((total, a) => total + a[k], 0);
+  return { fresh: sum(0), cached: sum(1) };
 }
 
 export async function rig(name) {
@@ -86,6 +107,28 @@ export async function rig(name) {
     session: (client) => db.prepare('SELECT handle, client, cli_session_id, state, transcript_path FROM sessions WHERE client = ? ORDER BY id').all(client),
     deliveries: (messageId) =>
       db.prepare('SELECT recipient, state, sent_at IS NOT NULL AS sent, delivered_at IS NOT NULL AS delivered, latency_ms FROM deliveries WHERE message_id = ? ORDER BY recipient').all(messageId),
+    // Ends every session with the CLI's own command, then holds the broker's stored totals
+    // against spentBy. Returns one verdict line.
+    async countedRight(client, names, command) {
+      // Taken before the exit: Hummin's own extensions can start one more session as it quits.
+      const own = this.session(client).map((s) => s.cli_session_id);
+      const sessions = () => this.session(client).filter((s) => own.includes(s.cli_session_id));
+      const idle = () => sessions().every((s) => s.state === 'idle');
+      // A reply delivered to a session starts one more turn: idle has to hold.
+      await until('idle before ' + command, async () => idle() && (await wait(5000), idle()), 90000).catch(() => {});
+      for (const name of names) await this.type(name, command);
+      const ended = await until('sessions ended', () => sessions().every((s) => s.state === 'ended'), 60000).catch(() => false);
+      const stored = db.prepare('SELECT COALESCE(SUM(fresh), 0) AS fresh, COALESCE(SUM(cached), 0) AS cached FROM usage_spent WHERE record = ?');
+      const compare = () => sessions().map((s) => ({ handle: s.handle, stored: stored.get(s.cli_session_id), independent: spentBy(s) }));
+      const equal = (c) => c.stored.fresh > 0 && c.stored.fresh === c.independent.fresh && c.stored.cached === c.independent.cached;
+      // The last report may arrive just after the session-end event.
+      await until('stored totals', () => compare().every(equal), 10000).catch(() => {});
+      const counts = compare();
+      for (const table of ['usage_served', 'usage_spent']) {
+        for (const row of db.prepare('SELECT * FROM ' + table).all()) log(table, JSON.stringify(row));
+      }
+      return ['every session ended and its stored token totals equal spentBy', ended && counts.length === names.length && counts.every(equal), JSON.stringify(counts)];
+    },
     // Stops the rig's own broker by its handle and starts a new one on the same home. The CLIs'
     // MCP servers have ~5 s to reconnect (MURMUR_AUTOSTART=0 keeps them from starting one).
     async restartBroker() {
