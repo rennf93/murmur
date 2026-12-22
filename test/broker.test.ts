@@ -1924,9 +1924,9 @@ describe('groups and status over the wire', () => {
     await expect(req(alice.client, { type: 'groups', action: 'delete', name: 'dev' })).rejects.toMatchObject({
       code: 'unknown_group',
     });
-    await expect(req(alice.client, { type: 'groups', action: 'rename' })).rejects.toMatchObject({
+    await expect(req(alice.client, { type: 'groups', action: 'purge' })).rejects.toMatchObject({
       code: 'bad_request',
-      message: 'action must be one of: create, list, add, remove, delete',
+      message: 'action must be one of: create, list, add, remove, delete, rename, conversation',
     });
     await expect(req(alice.client, { type: 'groups', action: 'list', name: 4 })).rejects.toMatchObject({
       code: 'bad_request',
@@ -4163,6 +4163,11 @@ describe('what the owner does to sessions', () => {
     await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['gamma'], body: 'note', kind: 'fyi' });
     const pulled = await req<FetchPushResult>(hook.client, { type: 'fetch-push', handle: 'beta', limit: 0, cards: 5 });
     expect(pulled.cards?.join()).toContain('note');
+    // Also after a second rename: an adapter may not have read a name since it joined.
+    await peerReq(owner, { action: 'rename', handle: 'gamma', to: 'delta' });
+    await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['delta'], body: 'second note', kind: 'fyi' });
+    expect((await req<FetchPushResult>(hook.client, { type: 'fetch-push', handle: 'beta', limit: 0, cards: 5 })).cards?.join()).toContain('second note');
+    await peerReq(owner, { action: 'rename', handle: 'delta', to: 'gamma' });
     // Back to the old name is the owner's to decide, and then it may be claimed again.
     await peerReq(owner, { action: 'rename', handle: 'gamma', to: 'beta' });
     expect((await req<SessionResult>(hook.client, { ...event, event: 'stop' })).handle).toBe('beta');
@@ -4333,5 +4338,33 @@ describe('what the owner does to sessions', () => {
     const hook = await connectPeer(stack);
     await req(hook.client, { type: 'session', event: 'session-end', client: 'claude', cliSessionId: 'cli-5320', host: { hostPid: 5320, hostStart: HOST_START } });
     expect(stack.core.archived('beta')).toBe(true);
+  });
+});
+
+describe('what the groups and sessions pages ask for, over the wire', () => {
+  it('manages groups and reads details, inbox and group search only when asked', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await connectPeer(stack, { handle: 'beta' });
+    const groups = <T = GroupsResult[]>(msg: Record<string, unknown>): Promise<T> => req<T>(owner.client, { type: 'groups', ...msg });
+    await groups({ action: 'create', name: 'crew', members: ['alpha', 'beta'] });
+    const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['@crew'], body: 'use tabs', kind: 'decision' });
+    await groups({ action: 'rename', name: 'crew', to: 'builders' });
+    await groups({ action: 'conversation', name: 'builders', threadId: null });
+    await groups({ action: 'conversation', name: 'builders', threadId: sent.threadId });
+    const [detailed] = await groups({ action: 'list', detail: true });
+    expect(detailed).toMatchObject({ name: 'builders', threadId: sent.threadId, week: 2, archived: [] });
+    expect(Object.keys((await groups({ action: 'list' }))[0]!)).toEqual(['name', 'members', 'createdAt', 'threadId']);
+    const found = await req<SearchResult>(owner.client, { type: 'search', query: '', kinds: ['decision'], group: 'builders' });
+    expect(found.hits.map((h) => h.id)).toEqual([sent.messageId]);
+    const theirs = await req<InboxResult>(owner.client, { type: 'inbox', unreadOnly: true, handle: 'beta' });
+    expect(theirs).toMatchObject({ handle: 'beta', unreadTotal: 1 });
+    expect(await req<InboxResult>(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'alpha' })).toMatchObject({ handle: 'alpha' });
+    await expect(req(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'beta' })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads another inbox' });
+    await expect(req(owner.client, { type: 'inbox', unreadOnly: true, handle: 'ghost' })).rejects.toMatchObject({ code: 'unknown_handle' });
+    for (const bad of [{ action: 'rename', name: 'builders', to: 5 }, { action: 'conversation', name: 'builders' }, { action: 'list', detail: 1 }]) {
+      await expect(groups(bad)).rejects.toMatchObject({ code: 'bad_request' });
+    }
   });
 });

@@ -49,8 +49,8 @@ export interface Dashboard {
 }
 
 const BODY_LIMIT = 64 * 1024;
-const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/prune', '/api/thread-update', '/api/settings']);
-const GROUP_WRITES = ['create', 'add', 'remove', 'delete'];
+const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/peer', '/api/prune', '/api/thread-update', '/api/settings']);
+const GROUP_WRITES = ['create', 'add', 'remove', 'delete', 'rename', 'conversation'];
 const BACKFILL = 200;
 const THREAD_PAGE = 30;
 const SETTING_MAX = 60;
@@ -356,8 +356,10 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             ...(beforeAt === undefined ? {} : { before: { lastAt: beforeAt, threadId: beforeId } }),
           });
         }
-        case '/api/inbox':
-          return client.request({ type: 'inbox', unreadOnly: true });
+        case '/api/inbox': {
+          const handle = q.get('handle') ?? '';
+          return client.request({ type: 'inbox', unreadOnly: true, ...(handle === '' ? {} : { handle }) });
+        }
         case '/api/thread': {
           const threadId = int(q, 'threadId');
           const messageId = int(q, 'messageId');
@@ -387,12 +389,16 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           const sender = q.get('sender') ?? '';
           const threadId = int(q, 'threadId');
           const limit = int(q, 'limit');
+          const group = q.get('group') ?? '';
+          const since = int(q, 'since');
           return client.request({
             type: 'search',
             query,
             ...(kinds.length === 0 ? {} : { kinds }),
             ...(sender === '' ? {} : { sender }),
             ...(threadId === undefined ? {} : { threadId }),
+            ...(group === '' ? {} : { group }),
+            ...(since === undefined ? {} : { sinceMs: since }),
             ...(flag(q, 'current') ? { current: true } : {}),
             ...(limit === undefined ? {} : { limit }),
           });
@@ -402,7 +408,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         case '/api/settings':
           return settings();
         case '/api/groups':
-          return client.request({ type: 'groups', action: 'list' });
+          return client.request({ type: 'groups', action: 'list', detail: true });
         default:
           break;
       }
@@ -428,7 +434,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           if (!GROUP_WRITES.includes(b.action as string)) {
             throw new MurmurError('bad_request', 'action must be one of ' + GROUP_WRITES.join(', '));
           }
-          return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members') });
+          return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members', 'to', 'threadId') });
+        case '/api/peer':
+          return client.request({ type: 'peer', ...optional('action', 'handle', 'handles', 'to', 'into', 'role') });
         case '/api/prune':
           return client.request({ type: 'prune' });
         case '/api/thread-update':

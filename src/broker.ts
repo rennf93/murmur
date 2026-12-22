@@ -92,8 +92,8 @@ interface ConnState {
   // Handle this connection speaks as, or null. A second register (or
   // session) on one connection rebinds.
   handle: string | null;
-  // The name the handle had before the last rename, which an adapter may still send.
-  formerly: string | null;
+  // The names this connection was bound to before a rename, which an adapter may still send.
+  formerly: Set<string>;
   // The session the owner typed in, for an owner register that named its
   // ancestors; stamped on every message this connection sends.
   via: string | null;
@@ -143,7 +143,7 @@ const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'op
 const DELIVERY_MODES: readonly DeliveryMode[] = ['push', 'notify', 'silent'];
 const THREAD_STATES: readonly ThreadState[] = ['open', 'resolved'];
 const VERDICTS: readonly Verdict[] = ['agree', 'disagree', 'info', 'choice'];
-const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete'];
+const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete', 'rename', 'conversation'];
 const WAIT_UNTILS: readonly WaitUntil[] = ['all_replied', 'any_replied'];
 
 // What each answer counts as; a request not listed counts nothing.
@@ -457,7 +457,7 @@ export class Broker {
       reader: new LineReader(),
       authenticated: false,
       handle: null,
-      formerly: null,
+      formerly: new Set<string>(),
       via: null,
       live: false,
       listening: false,
@@ -1005,7 +1005,15 @@ export class Broker {
   private handleInbox(conn: ConnState, rec: Record<string, unknown>): InboxResult {
     const handle = this.requireBoundHandle(conn);
     const unreadOnly = reqBool(rec, 'unreadOnly');
-    return this.core.inbox(handle, unreadOnly);
+    const other = optString(rec, 'handle');
+    if (other === undefined || other === handle) {
+      return this.core.inbox(handle, unreadOnly);
+    }
+    this.requireOwner(conn, 'reads another inbox');
+    if (this.store.getPeer(other) === null) {
+      throw new MurmurError('unknown_handle', 'unknown handle: ' + other);
+    }
+    return this.core.inbox(other, unreadOnly, true);
   }
 
   private handleThread(conn: ConnState, rec: Record<string, unknown>): ThreadResult {
@@ -1069,6 +1077,10 @@ export class Broker {
     if (sinceMs !== undefined) {
       arg.sinceMs = sinceMs;
     }
+    const group = optString(rec, 'group');
+    if (group !== undefined) {
+      arg.group = group;
+    }
     const current = optBool(rec, 'current');
     if (current !== undefined) {
       arg.current = current;
@@ -1121,13 +1133,13 @@ export class Broker {
     const action = reqEnum<GroupAction>(rec, 'action', GROUP_ACTIONS);
     const name = optString(rec, 'name');
     const members = optStringArray(rec, 'members');
-    if (name === undefined) {
-      return this.core.groups(action);
-    }
-    if (members === undefined) {
-      return this.core.groups(action, name);
-    }
-    return this.core.groups(action, name, members);
+    const to = optString(rec, 'to');
+    const detail = optBool(rec, 'detail');
+    return this.core.groups(action, name, members, {
+      ...(to === undefined ? {} : { to }),
+      ...(rec.threadId === undefined ? {} : { threadId: reqNumberOrNull(rec, 'threadId') }),
+      ...(detail === undefined ? {} : { detail }),
+    });
   }
 
   private handleStatus(rec: Record<string, unknown>): StatusResult {
@@ -1139,14 +1151,14 @@ export class Broker {
     return { ...status, peers, offline: status.peers.length - peers.length };
   }
 
-  private requireOwner(conn: ConnState): void {
+  private requireOwner(conn: ConnState, does: string): void {
     if (conn.handle === null || this.store.getPeer(conn.handle)?.isOwner !== true) {
-      throw badRequest('only the owner manages sessions');
+      throw badRequest('only the owner ' + does);
     }
   }
 
   private handlePeer(conn: ConnState, rec: Record<string, unknown>): PeerResult {
-    this.requireOwner(conn);
+    this.requireOwner(conn, 'manages sessions');
     const action = reqEnum(rec, 'action', PEER_ACTIONS);
     const handle = optString(rec, 'handle');
     switch (action) {
@@ -1184,7 +1196,7 @@ export class Broker {
 
   private handleFetchPush(conn: ConnState, rec: Record<string, unknown>): FetchPushResult {
     const asked = reqString(rec, 'handle');
-    const handle = asked === conn.formerly ? (conn.handle as string) : asked;
+    const handle = conn.formerly.has(asked) ? (conn.handle as string) : asked;
     const limit = reqNumber(rec, 'limit');
     if (!Number.isInteger(limit) || limit < 0) {
       throw badRequest('limit must be a non-negative integer');
@@ -1632,7 +1644,7 @@ export class Broker {
       }
       if (conn.handle === from && (!shared || (conn.host !== null && this.atRow(conn.host, moved)))) {
         this.bind(conn, to, conn.live);
-        conn.formerly = from;
+        conn.formerly.add(from);
       }
     }
     // A whole-identity rename moved the deliveries; pending proof and

@@ -362,6 +362,9 @@ const THREAD_FILTER_SQL: Record<ThreadFilter, string> = {
   archived: 't.archived_at IS NOT NULL',
 };
 
+// The threads where some message went to a group.
+const GROUP_THREADS_SQL = 'SELECT g.thread_id FROM messages g, json_each(g.groups_json) j WHERE j.value = ?';
+
 // Delivery states that still count as unread for inbox purposes.
 const UNREAD_STATES_SQL = "('queued','sent','delivered')";
 
@@ -455,8 +458,8 @@ function placeholders(n: number): string {
 
 // The one group whose members are exactly these recipients (two or more), the
 // sender counted when it is a member: naming a group's members is talking to it.
-export function groupOfMembers(groups: Array<{ name: string; members: string[] }>, recipients: string[], sender: string): string | null {
-  if (recipients.length < 2) {
+export function groupOfMembers(groups: Array<{ name: string; members: string[] }>, recipients: string[], sender: string, least = 2): string | null {
+  if (recipients.length < least) {
     return null;
   }
   const hits = groups.filter((g) => {
@@ -768,8 +771,44 @@ export class Store {
     });
   }
 
+  // The name stored with past messages moves too, so the history stays the group's.
+  renameGroup(from: string, to: string): void {
+    const move = this.db.transaction(() => {
+      this.stmt('UPDATE groups SET name = ? WHERE name = ?').run(to, from);
+      this.stmt('UPDATE group_members SET group_name = ? WHERE group_name = ?').run(to, from);
+      this.stmt(
+        'UPDATE messages SET groups_json = (SELECT json_group_array(CASE value WHEN ? THEN ? ELSE value END) FROM json_each(messages.groups_json)) ' +
+        'WHERE groups_json IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(messages.groups_json) WHERE value = ?)',
+      ).run(from, to, from);
+    });
+    move();
+  }
+
+  threadHasGroup(threadId: number, group: string): boolean {
+    return this.stmt('SELECT 1 WHERE ? IN (' + GROUP_THREADS_SQL + ')').get(threadId, group) !== undefined;
+  }
+
+  // What happened in a group's threads; unanswered counts the members' deliveries.
+  groupStats(group: string, members: string[], sinceMs: number): { latest: MessageRow | null; since: number; unanswered: number } {
+    const latest = this.stmt('SELECT * FROM messages WHERE thread_id IN (' + GROUP_THREADS_SQL + ') ORDER BY created_at DESC, id DESC LIMIT 1')
+      .get(group) as MessageRecord | undefined;
+    const since = this.stmt('SELECT COUNT(*) AS n FROM messages WHERE thread_id IN (' + GROUP_THREADS_SQL + ') AND created_at >= ?')
+      .get(group, sinceMs) as CountRecord;
+    const unanswered = this.stmt(
+      'SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id ' +
+      'WHERE m.thread_id IN (' + GROUP_THREADS_SQL + ') AND d.recipient IN (SELECT value FROM json_each(?)) AND d.state IN ' + UNREAD_STATES_SQL +
+      ' AND (m.kind IS NULL OR m.kind NOT IN (' + placeholders(CARD_KINDS.length) + '))',
+    ).get(group, JSON.stringify(members), ...CARD_KINDS) as CountRecord;
+    return { latest: latest === undefined ? null : toMessageRow(latest), since: since.n, unanswered: unanswered.n };
+  }
+
+  // The newest message that supersedes this one.
+  supersededBy(id: number): number | null {
+    return (this.stmt('SELECT MAX(id) AS n FROM messages WHERE supersedes = ?').get(id) as { n: number | null }).n;
+  }
+
   // The group's current conversation: a send to just that group continues it.
-  setGroupThread(name: string, threadId: number): void {
+  setGroupThread(name: string, threadId: number | null): void {
     this.stmt('UPDATE groups SET thread_id = ? WHERE name = ?').run(threadId, name);
   }
 
@@ -932,6 +971,7 @@ export class Store {
     sender?: string;
     threadId?: number;
     sinceMs?: number;
+    group?: string;
     current: boolean;
     limit: number;
   }): Array<{ message: MessageRow; snippet: string }> {
@@ -956,6 +996,10 @@ export class Store {
     if (arg.sinceMs !== undefined) {
       where.push('m.created_at >= ?');
       params.push(arg.sinceMs);
+    }
+    if (arg.group !== undefined) {
+      where.push('m.thread_id IN (' + GROUP_THREADS_SQL + ')');
+      params.push(arg.group);
     }
     if (arg.current) {
       where.push('NOT EXISTS (SELECT 1 FROM messages s WHERE s.supersedes = m.id)');
@@ -1017,7 +1061,7 @@ export class Store {
     const where: string[] = [];
     const params: Array<string | number> = [];
     if (opts.group !== undefined) {
-      where.push('m.thread_id IN (SELECT g.thread_id FROM messages g, json_each(g.groups_json) j WHERE j.value = ?)');
+      where.push('m.thread_id IN (' + GROUP_THREADS_SQL + ')');
       params.push(opts.group);
     }
     if (opts.filter !== undefined) {

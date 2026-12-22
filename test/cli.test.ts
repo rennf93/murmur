@@ -681,7 +681,7 @@ describe('slash', () => {
     // The send error path is unchanged too.
     const unknown = capture();
     expect(await runCli(['slash', '@nonexistent-group', 'x'], unknown.io)).toBe(1);
-    expect(unknown.err.join('')).toBe('unknown group: nonexistent-group\n');
+    expect(unknown.err.join('')).toBe('unknown group: nonexistent-group; the groups are: demo\n');
     expect(unknown.out).toEqual([]);
     const noBody = capture();
     expect(await runCli(['slash', 'alice'], noBody.io)).toBe(1);
