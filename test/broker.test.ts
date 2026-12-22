@@ -3891,6 +3891,11 @@ describe('counting what is served', () => {
     ['read', { type: 'collect', threadId: 1 }],
     ['result', { type: 'ack', ids: [1] }],
     ['result', { type: 'reply', messageId: 1, body: 'ok' }],
+    ['result', { type: 'send', threadId: null, to: ['alice'], body: 'hi' }],
+    ['read', { type: 'threads' }],
+    ['read', { type: 'search', query: 'ping' }],
+    ['result', { type: 'status' }],
+    ['result', { type: 'groups', action: 'list' }],
   ])('counts a %s answer to %o', async (kind, msg) => {
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });
@@ -3902,20 +3907,29 @@ describe('counting what is served', () => {
     ]);
   });
 
-  it.each(['at once', 'when the reply lands', 'on timeout'] as const)('counts a wait answered %s', async (when) => {
+  it.each([
+    ['at once', 'ok'],
+    ['when the reply lands', 'ok'],
+    ['on timeout', 'ok'],
+    ['at once', LONG],
+    ['when the reply lands', LONG],
+  ] as const)('counts a wait answered %s against its replies in full (%#)', async (when, body) => {
     fakeWaitWindow();
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectPeer(stack, { handle: 'bob' });
     const { threadId, messageId } = await send(alice, 'bob', 'ping?');
-    const reply = (): Promise<unknown> => req(bob.client, { type: 'reply', messageId, body: 'ok' });
+    const reply = (): Promise<unknown> => req(bob.client, { type: 'reply', messageId, body });
     if (when === 'at once') await reply();
     const waiting = req<WaitResult>(alice.client, { type: 'wait', threadId, until: 'all_replied', timeoutMs: 1000 });
     await req(alice.client, { type: 'status' });
     if (when === 'when the reply lands') await reply();
     if (when === 'on timeout') await vi.advanceTimersByTimeAsync(1000);
-    const chars = JSON.stringify(await waiting).length;
-    expect(row(stack, 'alice', 'read')).toMatchObject({ count: 1, chars, own: 0, plain: chars });
+    const result = await waiting;
+    const chars = JSON.stringify(result).length;
+    const plain = JSON.stringify({ ...result, replies: result.replies.map((r) => ({ ...r, body })) }).length;
+    if (body === LONG) expect(plain).toBeGreaterThan(chars);
+    expect(row(stack, 'alice', 'read')).toMatchObject({ count: 1, chars, own: 0, plain });
   });
 
   it('does not count what the owner reads', async () => {

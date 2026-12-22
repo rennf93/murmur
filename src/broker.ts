@@ -64,6 +64,7 @@ import type {
   UsageResult,
   Verdict,
   WaitReply,
+  WaitResult,
   WaitUntil,
 } from './protocol.js';
 
@@ -342,6 +343,8 @@ export class Broker {
   private readonly waiters = new Map<number, Set<Waiter>>();
   // Deliveries a push is sending right now (messageId:recipient): no other path hands them over.
   private readonly inFlight = new Set<string>();
+  // The whole body of each reply a wait hands over, for the count made once it was sent.
+  private readonly fullBodies = new WeakMap<WaitReply, string>();
   private stopped = false;
   private stopPromise: Promise<void> | null = null;
 
@@ -1456,7 +1459,9 @@ export class Broker {
         // A reply held for this wait never waited on a session that was down:
         // no queued_delivered notice, which would wake the replier for nothing.
         this.markDeliveredHop(row.id, delivery.recipient, held?.has(row.id) !== true);
-        replies.push({ id: row.id, seq: row.seq, sender: row.sender, verdict: row.verdict as Verdict | null, body: row.deliveredBody });
+        const reply = { id: row.id, seq: row.seq, sender: row.sender, verdict: row.verdict as Verdict | null, body: row.deliveredBody };
+        this.fullBodies.set(reply, row.body);
+        replies.push(reply);
       }
     }
     return replies;
@@ -1605,7 +1610,9 @@ export class Broker {
     const chars = JSON.stringify(result).length;
     let plain = 0;
     if (kind === 'read') {
-      plain = chars;
+      // A wait hands over replies cut for delivery; without murmur the full ones were read.
+      const cut = type === 'wait' ? (result as WaitResult).replies : [];
+      plain = cut.reduce((n, r) => n + JSON.stringify(this.fullBodies.get(r)).length - JSON.stringify(r.body).length, chars);
     } else if (kind === 'lookup') {
       plain = JSON.stringify(this.core.threadView((result as ThreadResult).threadId, null, true)).length;
     }
