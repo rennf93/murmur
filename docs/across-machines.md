@@ -1,6 +1,6 @@
 # Connect sessions across machines
 
-One broker serves one machine. To put sessions on a second machine on the same bus, keep the broker on one machine (the hub) and forward its Unix socket to the other machine over SSH. Murmur still listens on no TCP port, and it never sees which Claude account a session uses, so the second machine can run a different account.
+One broker serves one machine. To put sessions on a second machine on the same bus, keep the broker on one machine (the hub) and forward its Unix socket to the other machine over SSH. This adds no TCP port, and it never sees which Claude account a session uses, so the second machine can run a different account.
 
 The examples call the machines `hub` and `laptop` and the user `user` on both. Replace them with your own.
 

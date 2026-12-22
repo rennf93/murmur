@@ -237,6 +237,9 @@
     const loaded = start();
     const top = layers[layers.length - 1];
     if (top) { const f = $('textarea, input, button', top.el); if (f) f.focus(); return; }
+    // A reply that is on screen keeps the person in its thread; opening the thread again would drop the text.
+    const reply = state.openReply && $('textarea', state.openReply.slot);
+    if (reply && reply.offsetParent) { reply.focus(); return; }
     showPane('list');
     const wrap = $('#threadlist-wrap');
     wrap.focus();
@@ -257,6 +260,9 @@
     state.stale = false;
     connectSSE();
     loadSettings().catch(() => {});
+    // A thread left open behind the sign-in page has missed messages and delivery marks.
+    syncThread();
+    refreshDeliveries();
     return reloadAll();
   }
 
