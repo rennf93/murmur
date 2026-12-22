@@ -121,7 +121,7 @@ launchctl kickstart -k gui/$(id -u)/com.murmur.dashboard   # macOS
 systemctl --user restart murmur-dashboard                  # Linux
 ```
 
-The service keeps the path of the Node that turned it on; after removing that Node version, turn it on again.
+The service keeps the path of the Node that turned it on, and the PATH you had then; after removing that Node version or changing your PATH, turn it on again.
 
 ### The page
 

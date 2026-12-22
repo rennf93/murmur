@@ -16,9 +16,8 @@ const xml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'
 // A systemd value in double quotes; % starts a specifier there.
 const quoted = (s: string): string => '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%') + '"';
 
-function plist(args: string[], murmurHome: string | undefined): string {
-  const env =
-    murmurHome === undefined ? '' : '<key>EnvironmentVariables</key><dict><key>MURMUR_HOME</key><string>' + xml(murmurHome) + '</string></dict>\n';
+function plist(args: string[], env: Array<[string, string]>): string {
+  const vars = env.map(([name, value]) => '<key>' + name + '</key><string>' + xml(value) + '</string>').join('');
   return (
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n' +
@@ -27,7 +26,7 @@ function plist(args: string[], murmurHome: string | undefined): string {
     '<key>ProgramArguments</key><array>' +
     args.map((a) => '<string>' + xml(a) + '</string>').join('') +
     '</array>\n' +
-    env +
+    (vars === '' ? '' : '<key>EnvironmentVariables</key><dict>' + vars + '</dict>\n') +
     '<key>RunAtLoad</key><true/>\n' +
     '<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n' +
     '<key>ThrottleInterval</key><integer>30</integer>\n' +
@@ -37,7 +36,7 @@ function plist(args: string[], murmurHome: string | undefined): string {
 
 // KillMode=process: by default systemd would also kill the broker the
 // dashboard started, and every session on the machine would lose murmur.
-function unit(args: string[], murmurHome: string | undefined): string {
+function unit(args: string[], env: Array<[string, string]>): string {
   return [
     '[Unit]',
     'Description=murmur dashboard',
@@ -45,7 +44,7 @@ function unit(args: string[], murmurHome: string | undefined): string {
     '[Service]',
     // $ starts a variable in ExecStart only.
     'ExecStart=' + args.map((a) => quoted(a).replace(/\$/g, '$$$$')).join(' '),
-    ...(murmurHome === undefined ? [] : ['Environment=' + quoted('MURMUR_HOME=' + murmurHome)]),
+    ...env.map(([name, value]) => 'Environment=' + quoted(name + '=' + value)),
     'Restart=on-failure',
     'RestartSec=30',
     'KillMode=process',
@@ -85,7 +84,10 @@ export function loginService(
         return;
       }
       mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, (platform === 'darwin' ? plist : unit)(args, murmurHome));
+      // PATH as it is now: a login service starts with a bare one, and the
+      // broker it starts would not find the programs it wakes sessions with.
+      const env = Object.entries({ MURMUR_HOME: murmurHome, PATH: process.env.PATH }).filter((e): e is [string, string] => e[1] !== undefined);
+      writeFileSync(path, (platform === 'darwin' ? plist : unit)(args, env));
       if (link !== null) {
         mkdirSync(dirname(link), { recursive: true });
         symlinkSync(path, link);

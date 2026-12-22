@@ -100,6 +100,24 @@ describe('start with the computer', () => {
     expect(readFileSync(s.path, 'utf8')).toContain(resolve('rel/bus'));
   });
 
+  const searched = '/a b:/p%q:/$x:/m&n:/"q"';
+  it.each([
+    ['darwin', '<key>PATH</key><string>/a b:/p%q:/$x:/m&amp;n:/"q"</string>'],
+    ['linux', 'Environment="PATH=/a b:/p%%q:/$x:/m&n:/\\"q\\""'],
+  ] as const)('on %s keeps the PATH it was turned on with', (platform, written) => {
+    const s = service(platform);
+    vi.stubEnv('PATH', searched);
+    s.set(true);
+    expect(readFileSync(s.path, 'utf8')).toContain(written);
+    vi.stubEnv('PATH', undefined);
+    s.set(true);
+    expect(readFileSync(s.path, 'utf8')).not.toContain('PATH');
+    vi.stubEnv('MURMUR_HOME', undefined);
+    const bare = service(platform, { murmurHome: undefined });
+    bare.set(true);
+    expect(readFileSync(bare.path, 'utf8')).not.toContain('Environment');
+  });
+
   it('reads the system it runs on when told nothing', () => {
     vi.stubEnv('XDG_CONFIG_HOME', join(home, 'xdg'));
     expect(loginService({ platform: 'linux' })?.path).toBe(join(home, 'xdg', 'systemd', 'user', 'murmur-dashboard.service'));

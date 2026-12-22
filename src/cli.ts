@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Access } from './access.js';
-import { defaultHost, leadsToUs, whoHolds } from './address.js';
+import { defaultHost, leadsHere, leadsToUs, whoHolds } from './address.js';
 import { loginService } from './at-login.js';
 import { LastingClient, MurmurClient, connectBroker, isBrokerDown } from './client.js';
 import { ensureHome, getPaths, isRemoteHome, readToken } from './config.js';
@@ -460,12 +460,23 @@ async function cmdName(args: string[], out: Sink, err: Sink): Promise<number> {
   }
 }
 
+// Says so when the name the owner chose is not the one that gets used.
+function warnMoved(chosen: string | null, host: string | undefined, err: Sink): void {
+  if (chosen !== null && host !== chosen) {
+    err(chosen + ' does not lead to this dashboard any more; change it in Settings, Access.\n');
+  }
+}
+
 // Needs neither a broker nor a running dashboard: both work on the same file.
-async function dashboardCode(out: Sink): Promise<number> {
+async function dashboardCode(out: Sink, err: Sink): Promise<number> {
   const access = new Access(getPaths().home);
   // Nothing to ask here: the dashboard need not be running.
-  const { host, port, sharing } = access.settings();
-  const address = 'http://' + (await (host ?? defaultHost())) + ':' + String(port);
+  const { host: chosen, port, sharing } = access.settings();
+  // The code is typed into whatever answers there, so the name must still lead here.
+  const leads = chosen !== null && (await leadsHere(chosen)) !== null;
+  const host = await (leads ? chosen : defaultHost());
+  warnMoved(chosen, host, err);
+  const address = 'http://' + host + ':' + String(port);
   out('Open ' + address + '/ and enter ' + access.typedCode().code + ' within 10 minutes.\n');
   if (!sharing) {
     out('Other devices reach it once you turn on Settings, Access, Share on the local network.\n');
@@ -487,7 +498,7 @@ function dashboardAtLogin(on: boolean, out: Sink, err: Sink): number {
 async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: string) => void): Promise<number> {
   if (args.includes('--code') || args.includes('--at-login')) {
     if (args.length === 1 && args[0] === '--code') {
-      return dashboardCode(out);
+      return dashboardCode(out, err);
     }
     if (args.length === 2 && args[0] === '--at-login' && (args[1] === 'on' || args[1] === 'off')) {
       return dashboardAtLogin(args[1] === 'on', out, err);
@@ -530,9 +541,7 @@ async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: st
         break;
       }
     }
-    if (chosen !== null && host !== chosen) {
-      err(chosen + ' does not lead to this dashboard any more; change it in Settings, Access.\n');
-    }
+    warnMoved(chosen, host, err);
     const address = 'http://' + (host ?? 'localhost') + ':' + String(at);
     out('murmur dashboard: ' + address + '/\n');
     // Without a browser to open, no code: the login service's output lands in a log.

@@ -1540,6 +1540,16 @@ describe('dashboard command', () => {
     expect(shared.out).toHaveLength(1);
   });
 
+  it.each([['gone.lan'], ['moved.lan']])('makes no code for %s, which no longer leads here', async (chosen) => {
+    dnsState.names['moved.lan'] = ['192.0.2.7'];
+    const { access } = await newHome();
+    access.set({ host: chosen });
+    const cap = capture();
+    expect(await runCli(['dashboard', '--code'], cap.io)).toBe(0);
+    expect(cap.out[0]).toContain('Open http://studio.lan:7787/ and enter ');
+    expect(cap.err).toEqual([chosen + ' does not lead to this dashboard any more; change it in Settings, Access.\n']);
+  });
+
   it("makes a code for the computer's own name until one is set", async () => {
     const { access } = await newHome();
     access.set({ host: null, port: 8000 });

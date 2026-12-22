@@ -114,7 +114,7 @@ async function stream(
   to: Dashboard,
   k: string = key,
   remote = false,
-): Promise<{ until: (text: string) => Promise<void>; ended: () => Promise<void>; close: () => void }> {
+): Promise<{ until: (text: string) => Promise<void>; ended: () => Promise<void>; close: () => void; seen: () => string }> {
   if (remote) {
     to.server.prependOnceListener('connection', fakeAddress);
   }
@@ -145,6 +145,7 @@ async function stream(
   };
   await wait(() => seen.includes(': ok'));
   return {
+    seen: () => seen,
     until: async (text) => {
       await wait(() => seen.includes(text) || over);
       expect(seen).toContain(text);
@@ -312,6 +313,26 @@ describe('dashboard sharing', () => {
       await pinger.close();
       vi.useRealTimers();
     }
+  });
+
+  it('cuts other machines before the next messages go out', async () => {
+    responder = (msg) => (msg.type === 'tail' ? { messages: [{ id: 1, body: 'private now' }] } : msg.type === 'threads' ? [] : {});
+    access.set({ sharing: true });
+    const d = await start();
+    const theirs = await stream(d, key, true);
+    const ours = await stream(d);
+    access.set({ sharing: false });
+    await d.poll();
+    await theirs.ended();
+    expect(theirs.seen()).not.toContain('private now');
+    await ours.until('private now');
+    // With no other machine connected, a poll does not read the file.
+    const settings = vi.spyOn(access, 'settings');
+    await d.poll();
+    expect(settings).not.toHaveBeenCalled();
+    settings.mockRestore();
+    ours.close();
+    await d.close();
   });
 
   const lan = Object.values(networkInterfaces())

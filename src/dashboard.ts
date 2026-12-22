@@ -190,6 +190,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         afterId: lastId,
         limit: BACKFILL,
       });
+      // Before anything goes out, so another machine gets no more of it.
+      cutIfOff();
       for (const m of r.messages) {
         lastId = m.id;
         const frame = 'event: message\ndata: ' + JSON.stringify(m) + '\n\n';
@@ -243,6 +245,13 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
   };
 
+  // Another process, or a hand edit, may have turned sharing off.
+  const cutIfOff = (): void => {
+    if (shared.size > 0 && !sharing()) {
+      cut();
+    }
+  };
+
   const endStreams = (match: (who: { id: string }) => boolean = () => true): void => {
     for (const [res, who] of streams) {
       if (match(who)) {
@@ -253,10 +262,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
 
   // The check counts an open tab as used, and finds keys signed out elsewhere.
   const ping = (): void => {
-    // Another process, or a hand edit, may have turned sharing off.
-    if (shared.size > 0 && !sharing()) {
-      cut();
-    }
+    cutIfOff();
     for (const [res, who] of streams) {
       let signedIn = false;
       try {
