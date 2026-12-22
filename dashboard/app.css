@@ -857,6 +857,8 @@ a.att-t:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .att.old .att-t b { text-decoration: line-through; color: var(--fg-3); }
 .att .rt { font-size: 13px; }
 button.att:hover { background: var(--surface-sunken); }
+/* A link that looks like a button takes the text color of a button, not the browser's link color. */
+:where(a.btn) { color: var(--fg); }
 a.btn { text-decoration: none; }
 .lk { color: var(--accent); font-weight: 500; text-decoration: none; }
 .lk:hover { text-decoration: underline; }
@@ -927,7 +929,11 @@ a.btn { text-decoration: none; }
 /* Phones: tables become cards, and the conversation reaches the edges. */
 @media (max-width: 767.98px) {
   .att { padding: 10px 12px; gap: 8px; }
-  .att .hide-s, .topic-row .badge { display: none; }
+  .att .hide-s { display: none; }
+  /* The title takes the line; state, count, time and Open go under it. */
+  .topic-row { flex-wrap: wrap; }
+  .topic-row .att-t { flex: 1 1 100%; }
+  .topic-row .btn { margin-left: auto; }
   .att-t b, .att-t small { white-space: normal; overflow-wrap: anywhere; }
   /* The name and its button share a line; what is said about the group takes the width. */
   .ph:has(h2) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; }

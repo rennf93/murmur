@@ -383,7 +383,7 @@ function membersTab(name) {
             h('button', { type: 'button', class: 'who-name', 'data-k': 'p:' + p.handle, 'aria-haspopup': 'dialog', onclick: () => openPeerPanel(p.handle), text: nameOf(p.handle) }),
             h('small', null, p.display ? p.handle : p.client || 'Unknown client', archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null)))),
           h('td', { 'data-l': 'State' }, h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence, since != null ? timeEl(since, 'muted num', true) : null)),
-          h('td', { 'data-l': 'Machine' }, p.machine ? p.machine.replace(/\.(lan|local)$/i, '') : muted('-')),
+          h('td', { 'data-l': 'Machine' }, p.machine ? p.machine.replace(/\.(lan|local)$/i, '') : muted('Unknown')),
           h('td', { 'data-l': 'Unanswered', class: 'r' }, meter(p)),
           h('td', { class: 'r' }, h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'x:' + p.handle, 'aria-label': 'Remove ' + nameOf(p.handle) + ' from ' + name, text: 'Remove',
             onclick: () => change('remove', p.handle, 'Removed ' + nameOf(p.handle), () => {
