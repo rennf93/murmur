@@ -1,4 +1,4 @@
-import { open, readdir, stat } from 'node:fs/promises';
+import { open, readdir } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { LineReader, dayOf, type UsageDay, type UsageRecord, type UsageReport } from './protocol.js';
@@ -38,10 +38,10 @@ function parse(line: string): Entry | null {
 
 // The whole lines after `from`, a chunk at a time, each with the offset that follows them.
 async function* linesFrom(path: string, from: number): AsyncGenerator<{ lines: string[]; end: number }> {
-  const info = await stat(path).catch(() => null);
-  if (!info || info.size <= from) return;
-  const file = await open(path);
+  const file = await open(path).catch(() => null);
+  if (!file) return;
   try {
+    if ((await file.stat()).size <= from) return;
     const buffer = Buffer.alloc(CHUNK_BYTES);
     const decoder = new StringDecoder('utf8');
     const reader = new LineReader();
