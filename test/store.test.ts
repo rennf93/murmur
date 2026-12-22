@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Store } from '../src/store.js';
+import { usageRows } from './fixtures/usage.js';
 
 let dir: string;
 let dbPath: string;
@@ -846,5 +847,57 @@ describe('Store', () => {
     store.createGroup('crew', 1);
     store.setGroupThread('crew', tid);
     expect(store.listGroups()[0]?.threadId).toBe(tid);
+  });
+});
+
+describe('usage counts', () => {
+  const push = { day: '2026-12-22', handle: 'alpha', kind: 'push' as const, chars: 100, own: 40, plain: 90 };
+  const report = (fresh: number, day = '2026-12-22') => ({ record: 'r1', model: 'opus', days: [{ day, fresh, cached: 7, intro: 5 }] });
+
+  it('adds up what a session was served, one row per day and kind', () => {
+    for (const row of [push, push, { ...push, kind: 'card' as const }, { ...push, day: '2026-12-23' }]) store.addServed(row);
+    expect(usageRows(dbPath).served).toEqual([
+      { ...push, kind: 'card', count: 1 },
+      { ...push, count: 2, chars: 200, own: 80, plain: 180 },
+      { ...push, day: '2026-12-23', count: 1 },
+    ]);
+  });
+
+  it.each([['the same report twice', 50, 50], ['a higher total', 80, 80], ['a lower total', 10, 50]])('after %s keeps the highest total', (_n, second, kept) => {
+    store.putSpent('alpha', report(50));
+    store.putSpent('alpha', report(second));
+    expect(usageRows(dbPath).spent).toEqual([{ record: 'r1', day: '2026-12-22', handle: 'alpha', model: 'opus', fresh: kept, cached: 7, intro: 5 }]);
+  });
+
+  it('files a record under the handle and model that reported it last', () => {
+    store.putSpent('alpha', report(50));
+    store.putSpent('bravo', { ...report(50), model: 'sonnet' });
+    expect(usageRows(dbPath).spent).toEqual([expect.objectContaining({ handle: 'bravo', model: 'sonnet' })]);
+  });
+
+  it.each([
+    ['a rename', 'renamePeer', 'old', 'new', false],
+    ['a rename to a name a removed session left counts under', 'renamePeer', 'old', 'new', true],
+    ['a rename to itself', 'renamePeer', 'new', 'new', false],
+    ['a merge', 'mergePeer', 'old', 'new', true],
+  ] as const)('%s keeps every count', (_n, method, from, into, leftover) => {
+    store.upsertPeer(from, null, null, false, 1);
+    if (method === 'mergePeer') store.upsertPeer(into, null, null, false, 1);
+    if (leftover) store.addServed({ ...push, handle: into });
+    store.addServed({ ...push, handle: from });
+    store.putSpent(from, report(50));
+    store[method](from, into);
+    const { served, spent } = usageRows(dbPath);
+    expect(served).toEqual([expect.objectContaining({ handle: into, count: leftover ? 2 : 1, chars: leftover ? 200 : 100 })]);
+    expect(spent).toEqual([expect.objectContaining({ handle: into, fresh: 50 })]);
+  });
+
+  it('leaves the counts of a removed session in place', () => {
+    store.upsertPeer('alpha', null, null, false, 1);
+    store.addServed(push);
+    store.putSpent('alpha', report(50));
+    store.deletePeer('alpha');
+    const { served, spent } = usageRows(dbPath);
+    expect([served.length, spent.length]).toEqual([1, 1]);
   });
 });

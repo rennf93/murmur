@@ -19,7 +19,14 @@ import {
   renderDelivery,
   type MessageSummary,
   truncateForDelivery,
+  dayOf,
 } from '../src/protocol.js';
+
+describe('dayOf', () => {
+  it.each([[new Date(2026, 11, 22, 23, 59), '2026-12-22'], [new Date(2026, 0, 5, 0, 0), '2026-01-05']])('names the local calendar day of %s', (at, day) => {
+    expect(dayOf(at.getTime())).toBe(day);
+  });
+});
 
 describe('wire constants', () => {
   it('exposes the expected protocol values', () => {

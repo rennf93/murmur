@@ -41,6 +41,22 @@ export const RADIUS_DEFAULT = 10;
 export const RADIUS_MAX = 50;
 export const TAIL_MAX = 200;
 
+// What murmur served a session, and what the session's own record says it used.
+export type ServedKind = 'push' | 'card' | 'notice' | 'lookup' | 'read' | 'result';
+// fresh: tokens read or written for the first time; cached: read again from
+// cache; intro: characters of murmur's own instructions loaded.
+export interface UsageDay { day: string; fresh: number; cached: number; intro: number }
+export interface UsageReport { record: string; model: string | null; days: UsageDay[] }
+export interface UsageRecord { id: string; client: string; path: string }
+export interface UsageResult { record: UsageRecord | null }
+
+const DAY_FORMAT = new Intl.DateTimeFormat('sv-SE');
+
+// The local calendar day, as 2026-12-22.
+export function dayOf(ms: number): string {
+  return DAY_FORMAT.format(ms);
+}
+
 export type ErrorCode =
   | 'auth_required'
   | 'bad_token'
@@ -564,6 +580,13 @@ export interface FetchPushMessage {
   cards?: number;
 }
 
+export interface UsageMessage {
+  v: number;
+  id: number;
+  type: 'usage';
+  report?: UsageReport;
+}
+
 export type ClientMessage =
   | AuthMessage
   | RegisterMessage
@@ -586,7 +609,8 @@ export type ClientMessage =
   | PruneMessage
   | HookMessage
   | NativeRegisterMessage
-  | FetchPushMessage;
+  | FetchPushMessage
+  | UsageMessage;
 
 export interface OkReply {
   v: number;
