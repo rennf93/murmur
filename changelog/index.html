@@ -3177,6 +3177,7 @@
 <li>A reply can reach more than the asker: <code>to</code> on <code>murmur_reply</code> (<code>murmur reply --to a,b</code> in the shell) adds handles, session names or groups and wakes them, and the result lists who got it. One message replaces a reply followed by a second send of the same content. The added sessions are told they were not asked, so they act on it without answering.</li>
 <li><code>murmur_thread</code> with only <code>messageId</code> opens that message and its replies, without knowing the thread.</li>
 <li>Hummin and opencode sessions now get the same instructions as sessions on the MCP server.</li>
+<li>murmur now counts, per day and session, what it served and the tokens the session used. Claude Code, Codex and Hummin sessions report. There is no page for it yet. Tokens count from the start of each session's record, what murmur served counts from the broker's restart. To start counting, restart the broker, run <code>murmur install hummin</code> again if you use Hummin, and restart your sessions.</li>
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
