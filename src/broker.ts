@@ -231,6 +231,14 @@ function optStringArray(rec: Record<string, unknown>, key: string): string[] | u
   return reqStringArray(rec, key);
 }
 
+function optKinds(rec: Record<string, unknown>): MessageKind[] | undefined {
+  const kinds = optStringArray(rec, 'kinds');
+  if (kinds !== undefined && kinds.some((k) => !MESSAGE_KINDS.includes(k as MessageKind))) {
+    throw badRequest('kinds must be among: ' + MESSAGE_KINDS.join(', '));
+  }
+  return kinds as MessageKind[] | undefined;
+}
+
 function reqNumberArray(rec: Record<string, unknown>, key: string): number[] {
   const value = rec[key];
   if (!Array.isArray(value)) {
@@ -1009,6 +1017,9 @@ export class Broker {
     if (messageId !== undefined && optBool(rec, 'replyTo') === true) {
       view.replyTo = this.core.replyTo(messageId, this.requireBoundHandle(conn));
     }
+    if (optBool(rec, 'mentions') === true) {
+      view.mentions = this.core.mentions(threadId);
+    }
     return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(view) : view;
   }
 
@@ -1033,13 +1044,10 @@ export class Broker {
   }
 
   private handleSearch(rec: Record<string, unknown>): SearchResult {
-    const kinds = optStringArray(rec, 'kinds');
-    if (kinds !== undefined && kinds.some((k) => !MESSAGE_KINDS.includes(k as MessageKind))) {
-      throw badRequest('kinds must be among: ' + MESSAGE_KINDS.join(', '));
-    }
+    const kinds = optKinds(rec);
     const arg: Parameters<MurmurCore['search']>[0] = { query: reqString(rec, 'query') };
     if (kinds !== undefined) {
-      arg.kinds = kinds as MessageKind[];
+      arg.kinds = kinds;
     }
     const sender = optString(rec, 'sender');
     if (sender !== undefined) {
@@ -1084,9 +1092,15 @@ export class Broker {
     const pendingFor = optBool(rec, 'pending') === true ? this.requireBoundHandle(conn) : undefined;
     const group = optString(rec, 'group');
     const filter = optEnum<ThreadFilter>(rec, 'filter', THREAD_FILTERS);
+    const participant = optString(rec, 'participant');
+    const kinds = optKinds(rec);
+    const text = optString(rec, 'text');
     return this.core.threadList(Math.min(limit, THREADS_MAX), before, pendingFor, {
       ...(group === undefined ? {} : { group }),
       ...(filter === undefined ? {} : { filter }),
+      ...(participant === undefined ? {} : { participant }),
+      ...(kinds === undefined ? {} : { kinds }),
+      ...(text === undefined ? {} : { text }),
     });
   }
 
@@ -1109,7 +1123,7 @@ export class Broker {
   }
 
   private handleStatus(rec: Record<string, unknown>): StatusResult {
-    const status = this.core.status((handle) => ({ online: this.presence.has(handle) }));
+    const status = this.core.status((handle) => ({ online: this.presence.has(handle) }), optBool(rec, 'detail') === true);
     if (optBool(rec, 'live') !== true) {
       return status;
     }

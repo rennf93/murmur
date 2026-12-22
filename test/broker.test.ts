@@ -3618,6 +3618,27 @@ describe('who a reply reaches, over the wire', () => {
   });
 });
 
+describe('what the chat page asks for, over the wire', () => {
+  it('filters threads, lists mentions, searches without words and counts unanswered, each only when asked', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const sent = await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'retry', kind: 'decision', references: ['a.ts'] });
+    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'own note', kind: 'fyi' });
+    const threads = await req<ThreadListEntry[]>(alice.client, { type: 'threads', participant: 'bob', kinds: ['decision'], text: 'RETRY' });
+    expect(threads.map((t) => t.threadId)).toEqual([sent.threadId]);
+    const open = { type: 'thread', threadId: sent.threadId, sinceSeq: null, full: false } as const;
+    expect(await req<ThreadResult>(alice.client, { ...open, mentions: true })).toMatchObject({ mentions: ['a.ts'] });
+    expect(await req<ThreadResult>(alice.client, open)).not.toHaveProperty('mentions');
+    expect((await req<SearchResult>(alice.client, { type: 'search', query: '', kinds: ['decision'] })).hits.map((h) => h.id)).toEqual([sent.messageId]);
+    const status = await req<StatusResult>(alice.client, { type: 'status', live: true, detail: true });
+    expect(status.peers.find((p) => p.handle === 'alice')).toMatchObject({ unanswered: 1 });
+    for (const bad of [{ type: 'threads', participant: 5 }, { type: 'threads', kinds: ['gossip'] }, { type: 'threads', text: 5 }, { type: 'status', detail: 1 }, { ...open, mentions: 1 }, { type: 'search', query: '' }]) {
+      await expect(req(alice.client, bad as Parameters<typeof req>[1])).rejects.toMatchObject({ code: 'bad_request' });
+    }
+  });
+});
+
 describe('thread state and groups over the wire', () => {
   it('hands each asker in a shared group thread the replies to its own ask, and a resolve notice moves no wait', async () => {
     const stack = await buildStack();

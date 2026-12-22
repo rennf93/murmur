@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import { Socket } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
@@ -32,9 +32,10 @@ const auth = { authorization: '', 'content-type': 'application/json' };
 const json = { 'content-type': 'application/json' };
 // Stand-in page files, so these tests do not depend on the real page's content.
 const assetsPath = mkdtempSync(join(tmpdir(), 'murmur-dash-assets-'));
-for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.css', 'p{}'], ['app.js', 'void 0;'], ['logo.svg', '<svg/>']]) {
+for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.css', 'p{}'], ['app.js', 'void 0;'], ['logo.svg', '<svg/>'], ['extra.js', 'x;'], ['notes.md', '# n'], ['.hidden.js', 'h;'], ['noext', 'n']]) {
   writeFileSync(join(assetsPath, file as string), text as string);
 }
+mkdirSync(join(assetsPath, 'sub.js'));
 const assetsDir = pathToFileURL(assetsPath + '/');
 
 const signedIn = (): string => (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
@@ -485,6 +486,9 @@ describe('dashboard routes', () => {
     ],
     ['GET', '/api/threads?group=crew&filter=open', undefined, { type: 'threads', limit: 30, pending: true, group: 'crew', filter: 'open' }],
     ['GET', '/api/threads?group=%20&filter=', undefined, { type: 'threads', limit: 30, pending: true }],
+    ['GET', '/api/threads?participant=bob&kinds=decision,pivot&text=%20retry%20', undefined, { type: 'threads', limit: 30, pending: true, participant: 'bob', kinds: ['decision', 'pivot'], text: 'retry' }],
+    ['GET', '/api/thread?threadId=4&mentions=1', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false, deliveries: true, mentions: true }],
+    ['GET', '/api/search?kinds=decision', undefined, { type: 'search', query: '', kinds: ['decision'] }],
     ['GET', '/api/inbox', undefined, { type: 'inbox', unreadOnly: true }],
     ['POST', '/api/thread-update', { threadId: 4, name: 'Plan', state: 'resolved', archived: true, stray: 1 }, { type: 'thread-update', threadId: 4, name: 'Plan', state: 'resolved', archived: true }],
     ['POST', '/api/thread-update', { threadId: 4, name: null }, { type: 'thread-update', threadId: 4, name: null }],
@@ -497,7 +501,7 @@ describe('dashboard routes', () => {
       { type: 'thread', threadId: 4, sinceSeq: null, full: true, deliveries: true, around: 30, radius: 10 },
     ],
     ['GET', '/api/thread?messageId=9', undefined, { type: 'thread', threadId: null, sinceSeq: null, full: false, deliveries: true, messageId: 9, replyTo: true }],
-    ['GET', '/api/status', undefined, { type: 'status' }],
+    ['GET', '/api/status', undefined, { type: 'status', detail: true }],
     [
       'GET',
       '/api/search?q=nas%20model&kinds=decision,pivot&sender=bob&threadId=2&current=1&limit=5',
@@ -638,6 +642,7 @@ describe('dashboard page', () => {
     ['/app.css', 'text/css', 'p{}'],
     ['/app.js', 'text/javascript', 'void 0;'],
     ['/logo.svg', 'image/svg+xml', '<svg/>'],
+    ['/extra.js', 'text/javascript', 'x;'],
   ])('serves %s without auth, with the strict CSP', async (path, type, body) => {
     const res = await fetch(base + path);
     expect(res.status).toBe(200);
@@ -647,6 +652,19 @@ describe('dashboard page', () => {
     );
     expect(res.headers.get('referrer-policy')).toBe('no-referrer');
     expect(await res.text()).toBe(body);
+  });
+
+  it.each(['/notes.md', '/../package.json', '/..%2Fpackage.json', '/.hidden.js', '/noext', '/sub.js'])('does not serve %s', async (path) => {
+    expect((await call(dash, 'GET', path, { key: null })).status).toBe(404);
+  });
+
+  it('gives any signed-in browser the time of the last visit, without the broker', async () => {
+    expect((await call(dash, 'POST', '/api/visit', { body: {}, remote: false })).body).toEqual({ since: null });
+    const last = t;
+    t += 11 * 60_000;
+    expect((await call(dash, 'POST', '/api/visit', { body: {} })).body).toEqual({ since: last });
+    expect((await call(dash, 'POST', '/api/visit', { body: {}, key: null })).status).toBe(401);
+    expect(fake.request).not.toHaveBeenCalled();
   });
 
   // The real page, as shipped: agent text must only ever become text, and nothing loads from elsewhere.

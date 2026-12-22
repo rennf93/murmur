@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { thisMachine } from './machine.js';
 import { isAlive, liveTable } from './proc.js';
 import type { ProcTable } from './proc.js';
-import { Store, groupOfMembers } from './store.js';
+import { Store, groupOfMembers, type ThreadFilters } from './store.js';
 import type { DeliveryRow, MessageRow, PeerRow, SessionRow, ThreadMeta } from './store.js';
 import {
   DUP_WINDOW_MS,
@@ -56,7 +56,6 @@ import type {
   ServedKind,
   StatusResult,
   TailResult,
-  ThreadFilter,
   ThreadInfo,
   ThreadListEntry,
   ThreadResult,
@@ -116,6 +115,8 @@ const ADAPTER_CLIENTS: readonly string[] = ['hummin', 'opencode'];
 // seconds (20 attempts, 250 ms apart); a minute covers that twelve times over
 // and is short enough not to hold the handle of a session that is really gone.
 const STARTUP_GRACE_MS = 60 * 1000;
+
+const MENTIONS_MAX = 50;
 
 // A session title as a handle: lowercase, runs of anything else become one
 // hyphen, trimmed, cut to the handle limit. Not necessarily a valid handle.
@@ -806,7 +807,7 @@ export class MurmurCore {
   }
 
   // With pendingFor, each thread also counts what waits on that handle and lists its kinds.
-  threadList(limit: number, before?: { lastAt: number; threadId: number }, pendingFor?: string, opts: { group?: string; filter?: ThreadFilter } = {}): ThreadListEntry[] {
+  threadList(limit: number, before?: { lastAt: number; threadId: number }, pendingFor?: string, opts: ThreadFilters = {}): ThreadListEntry[] {
     return this.store.threadList(limit, before, { ...opts, ...(opts.group === undefined ? {} : { group: stripGroupPrefix(opts.group) }) }).map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
       ...t,
       first: firstLine(firstBody).slice(0, 100),
@@ -866,6 +867,11 @@ export class MurmurCore {
     return { ...this.threadInfo(threadId), latestSeq, messages: rows.map(render), ...(omitted > 0 ? { omitted } : {}) };
   }
 
+  mentions(threadId: number): string[] {
+    return this.store.threadReferences(threadId, MENTIONS_MAX);
+  }
+
+  // An empty query with kinds lists them, newest first.
   search(arg: {
     query: string;
     kinds?: MessageKind[];
@@ -881,6 +887,9 @@ export class MurmurCore {
     }
     const limit = Math.min(Math.max(Math.trunc(arg.limit ?? SEARCH_DEFAULT), 1), SEARCH_MAX);
     const query = { ...arg, current: arg.current === true, limit };
+    if (arg.query === '' && kinds !== undefined && kinds.length > 0) {
+      return { hits: this.store.search(query).map(({ message }) => ({ ...summaryOf(message), snippet: firstLine(message.body) })) };
+    }
     const hits = this.store.search({ ...query, match: ftsMatch(arg.query) });
     // A question in plain words rarely has every word in the answer: top up with any-word matches.
     if (hits.length < limit) {
@@ -949,7 +958,7 @@ export class MurmurCore {
   // is running) reports busy or idle from its last lifecycle event, or
   // online before any; then a live connection; then the legacy hook state;
   // then the five minute window over last_seen_at, then presumed-offline.
-  status(live: (handle: string) => { online: boolean }): StatusResult {
+  status(live: (handle: string) => { online: boolean }, detail = false): StatusResult {
     this.ownMachine();
     const ts = this.nowMs();
     const byHandle = new Map<string, SessionRow[]>();
@@ -1006,6 +1015,7 @@ export class MurmurCore {
         idleSince,
         lastActivityAgeMs: lastActivity === null ? null : ts - lastActivity,
         unread: this.store.deliveryStatesForRecipient(peer.handle, UNREAD_STATES),
+        ...(detail ? { unanswered: this.store.unansweredFor(peer.handle) } : {}),
         cwd: shown?.cwd ?? null,
         // A session of the broker's own machine keeps no label: it is this host.
         machine: shown === undefined ? null : (shown.hostLabel ?? (shown.hostMachine === null ? hostname() : null)),
