@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INSTALL_CLIENTS, installClient } from '../src/install.js';
 import type { InstallClient } from '../src/install.js';
+import { INSTRUCTIONS, REPLY_TO } from '../src/mcp.js';
 
 // installClient takes an explicit home, so every test writes into its own
 // temp directory. Only the default-home test goes through os.homedir, which
@@ -347,6 +348,21 @@ describe('adapters', () => {
     const mcp = names('src/mcp.ts', /registerTool\('(murmur_\w+)'/g);
     expect(mcp).toContain('murmur_ack');
     expect(names('adapters/' + client + '/murmur.ts', re)).toEqual(mcp);
+  });
+
+  it.each(['hummin', 'opencode'])('contract: %s teaches what the MCP server teaches and can add recipients to a reply', (client) => {
+    const plain = (file: string): string => readText(join(REPO, file)).replace(/\\'/g, "'");
+    const adapter = plain('adapters/' + client + '/murmur.ts');
+    expect(INSTRUCTIONS).toContain('murmur_reply');
+    expect(adapter).toContain(INSTRUCTIONS);
+    expect(adapter).toContain(REPLY_TO);
+    for (const tool of ['send', 'reply', 'thread', 'search', 'status']) {
+      const text = new RegExp("registerTool\\('murmur_" + tool + "', \\{\\s+_meta: META,\\s+description: '(.+)',\\n").exec(plain('src/mcp.ts'))?.[1];
+      expect(text, tool).toBeDefined();
+      expect(adapter, tool).toContain(text);
+    }
+    expect(adapter).toMatch(/type: ['"]reply['"][\s\S]{0,400}\bto\b/);
+    expect(adapter).toMatch(/live: true/);
   });
 
   it('opencode also writes the model-run command; reruns refresh and back up the old file once', async () => {

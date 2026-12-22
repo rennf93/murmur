@@ -88,7 +88,7 @@ async function runOnce(arm, n) {
   if (arm === 'murmur') {
     const installed = await r.install('claude');
     const s = JSON.parse(readFileSync(join(installed, '.claude', 'settings.json'), 'utf8'));
-    settings = { hooks: s.hooks, permissions: { allow: [...allow, 'mcp__murmur__murmur_send', 'mcp__murmur__murmur_reply', 'mcp__murmur__murmur_wait', 'mcp__murmur__murmur_thread', 'mcp__murmur__murmur_status', 'mcp__murmur__murmur_groups', 'mcp__murmur__murmur_ack', 'mcp__murmur__murmur_name'] } };
+    settings = { hooks: s.hooks, permissions: { allow: [...allow, 'mcp__murmur__murmur_send', 'mcp__murmur__murmur_reply', 'mcp__murmur__murmur_wait', 'mcp__murmur__murmur_thread', 'mcp__murmur__murmur_search', 'mcp__murmur__murmur_status', 'mcp__murmur__murmur_groups', 'mcp__murmur__murmur_ack', 'mcp__murmur__murmur_name'] } };
     mcp = { mcpServers: { murmur: JSON.parse(readFileSync(join(installed, '.claude.json'), 'utf8')).mcpServers.murmur } };
     mkdirSync(commandDir, { recursive: true });
     writeFileSync(commandFile, readFileSync(join(installed, '.claude', 'commands', 'murmur.md'), 'utf8'));

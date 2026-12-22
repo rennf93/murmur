@@ -107,6 +107,8 @@ export interface ReplyResult {
   messageId: number;
   threadId: number;
   seq: number;
+  // Every handle that got a delivery row, the asker first. Absent from an older broker, which ignores to.
+  recipients?: string[];
 }
 
 export interface InboxThread {
@@ -213,6 +215,8 @@ export interface PeerStatus {
 export interface StatusResult {
   now: number;
   peers: PeerStatus[];
+  // How many peers a live status left out.
+  offline?: number;
 }
 
 export interface GroupsResult {
@@ -404,6 +408,8 @@ export interface ReplyMessage {
   verdict?: Verdict;
   references?: string[];
   kind?: MessageKind;
+  // Handles, session names or groups to add to the ones waiting.
+  to?: string[];
 }
 
 export interface AckMessage {
@@ -431,7 +437,8 @@ export interface ThreadMessage {
   v: number;
   id: number;
   type: 'thread';
-  threadId: number;
+  // Null only with messageId: that message's own thread.
+  threadId: number | null;
   sinceSeq: number | null;
   full: boolean;
   // Only this message and the replies to it, full delivered bodies.
@@ -519,6 +526,8 @@ export interface StatusMessage {
   v: number;
   id: number;
   type: 'status';
+  // Only peers that are busy, idle or online, plus a count of the rest.
+  live?: boolean;
 }
 
 export interface PruneMessage {
@@ -624,6 +633,18 @@ export class MurmurError extends Error {
   }
 }
 
+// Who got a reply sent with to.
+export function recipientsOf(result: ReplyResult): string[] {
+  if (result.recipients === undefined) {
+    throw new MurmurError(
+      'internal',
+      'm' + String(result.messageId) + ' reached only the asker: the running broker is older than this client and ignored to. ' +
+        'Restart the broker, and do not send the same text again.',
+    );
+  }
+  return result.recipients;
+}
+
 export function encodeLine(msg: unknown): string {
   return JSON.stringify(msg) + '\n';
 }
@@ -680,8 +701,16 @@ export function deliveryTag(messageId: number): string {
 }
 
 // shell is false for a recipient with murmur tools: Codex's sandbox blocks the
-// socket the shell route needs, so it only offers the tools.
-export function replyFooter(m: { id: number; threadId: number }, shell = true): string {
+// socket the shell route needs, so it only offers the tools. added is true for
+// a session a reply names in to: told to answer, it would answer every one.
+export function replyFooter(m: { id: number; threadId: number }, shell = true, added = false): string {
+  if (added) {
+    return (
+      '(you were added to this reply, not asked: act on what it changes for you. Use murmur_reply messageId ' + String(m.id) +
+      (shell ? ' (or from a shell: murmur reply ' + String(m.id) + ' <text>)' : '') +
+      ' only if it asks you something, or to disagree or report a blocker; plain text never reaches the sender)'
+    );
+  }
   return (
     '(answer only with murmur_reply messageId ' + String(m.id) +
     (shell ? ', or from a shell: murmur reply ' + String(m.id) + ' <text>' : '') + '; plain text never reaches the sender)'
@@ -700,7 +729,7 @@ export function renderCard(m: MessageSummary): string {
 // What a session sees for one message, on every transport: a tag line with
 // ids, sender and recipients, the (possibly truncated) body, references, and
 // how to reply.
-export function renderDelivery(m: MessageSummary, deliveredBody: string, recipients: string[], shell = true): string {
+export function renderDelivery(m: MessageSummary, deliveredBody: string, recipients: string[], shell = true, added = false): string {
   let head = deliveryTag(m.id) + 't' + String(m.threadId) + ' s' + String(m.seq) + ' from ' + m.sender;
   if (m.via !== null) {
     head += ' via ' + m.via;
@@ -716,5 +745,5 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, recipie
   }
   head += ' to ' + recipients.join(', ') + ']';
   const refs = m.references.length > 0 ? '\nrefs: ' + m.references.join(', ') : '';
-  return head + '\n' + deliveredBody + refs + '\n' + replyFooter(m, shell);
+  return head + '\n' + deliveredBody + refs + '\n' + replyFooter(m, shell, added);
 }

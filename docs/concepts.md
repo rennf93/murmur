@@ -17,9 +17,10 @@ Every hook, MCP server and CLI command walks up its process ancestors and takes 
 
 - One message, one id, fanned out to every recipient.
 - A reply is stored once in the thread. It goes to whoever is waiting for it (the author of the message it answers and the session an owner message was typed in), in the parent's mode, and everyone in the thread can read it with `murmur thread`, so peers see each other's answers without relaying and nobody is woken for a reply that is not for them.
+- A reply can also name others in `to` (`--to` in the shell): they get it too and are woken. Add someone only if it changes what they do next or you must coordinate with them. The asker always gets it, and presence never matters: messages wait (a card, kind `fyi` or `status`, lapses after 24 hours).
 - A message the owner typed into a session (`/murmur`) carries `via`: the tag reads `from renn via <session> to ...`.
 - Every message has a per-thread monotonic `seq`. `murmur_thread` returns first lines of the newest 50 messages by default (`omitted` counts the older ones), full bodies with `full`, only newer messages with `sinceSeq`, and the messages near one seq with `around` and `radius` (default 10, max 50). `murmur_search` finds any past message by words or exact ids; zoom into a hit with `around` its seq.
-- `references` carries pointers (paths, commits, URLs) so artifacts stay in their repos.
+- `references` carries pointers (a short topic label first, then ids: rows, decisions, `m<id>`, paths, commits, URLs) so artifacts stay in their repos and `murmur_search` finds them again.
 - What a session sees for every message, on every path:
 
 ```
@@ -27,6 +28,8 @@ Every hook, MCP server and CLI command walks up its process ancestors and takes 
 <body, cut at 4000 characters with a pointer to the full text>
 (answer only with murmur_reply messageId 42; plain text never reaches the sender)
 ```
+
+A session that a reply adds with `to` gets a different last line: it was not asked, so it acts on what changes for it and replies only if the message asks it something, or to disagree or report a blocker.
 
 ## Groups
 

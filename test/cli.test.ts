@@ -1024,6 +1024,22 @@ describe('reply', () => {
     expect(store.messageById(Number(/^message (\d+)/.exec(picked.out.join(''))?.[1]))).toMatchObject({ body: 'CHOICE ci', verdict: 'choice' });
   });
 
+  it('contract: --to adds recipients and prints who got the reply', async () => {
+    const alice = clients[0] as MurmurClient;
+    await connectPeer('to-guide');
+    await connectPeer('to-third');
+    const sent = await req<SendResult>(alice, { type: 'send', threadId: null, to: ['to-guide'], body: 'which port?' });
+    const cap = capture();
+    expect(await runCli(['reply', '--as', 'to-guide', String(sent.messageId), 'port', '2', '--to', ' to-third, '], cap.io)).toBe(0);
+    const [who, line] = cap.out.join('').split('\n');
+    expect(who).toMatch(/^to: \S+, to-third$/);
+    expect(line).toMatch(/^message \d+ thread \d+ seq \d+$/);
+    vi.spyOn(MurmurClient.prototype, 'request').mockResolvedValue({ messageId: 3, threadId: 1, seq: 1 });
+    const old = capture();
+    expect(await runCli(['reply', '1', 'x', '--to', 'to-third'], old.io)).toBe(1);
+    expect(old.err.join('')).toContain('m3 reached only the asker');
+  });
+
   it('rejects bad input without reaching the broker, and relays broker errors', async () => {
     const noValue = capture();
     expect(await runCli(['reply', '1', 'x', '--verdict'], noValue.io)).toBe(1);

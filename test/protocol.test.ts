@@ -8,6 +8,7 @@ import {
   encodeLine,
   firstLine,
   newToken,
+  recipientsOf,
   HANDLE_RE,
   PROOF_POLL_MS,
   WAIT_DEFAULT_MS,
@@ -137,6 +138,16 @@ describe('v0.2 helpers', () => {
     );
   });
 
+  it.each([
+    [false, ''],
+    [true, ' (or from a shell: murmur reply 7 <text>)'],
+  ])('replyFooter tells a session that was only added when to stay quiet (shell %s)', (shell, route) => {
+    expect(replyFooter({ id: 7, threadId: 3 }, shell, true)).toBe(
+      '(you were added to this reply, not asked: act on what it changes for you. Use murmur_reply messageId 7' + route +
+        ' only if it asks you something, or to disagree or report a blocker; plain text never reaches the sender)',
+    );
+  });
+
   it('deliveryTag ends with a space so m42 never matches m420', () => {
     expect(deliveryTag(42)).toBe('[murmur m42 ');
     expect('[murmur m420 '.includes(deliveryTag(42))).toBe(false);
@@ -178,6 +189,16 @@ describe('v0.2 helpers', () => {
   ])('renderCard of kind %s is one line headed %s', (kind, label) => {
     expect(renderCard({ ...base, kind, firstLine: 'build is red' })).toBe(
       '[murmur m5 t2 ' + label + ' from alice] build is red  (full: murmur_thread 2 messageId 5)',
+    );
+  });
+});
+
+describe('recipientsOf', () => {
+  it('returns who got the reply, and names the problem when an older broker ignored to', () => {
+    const result = { messageId: 3, threadId: 1, seq: 1 };
+    expect(recipientsOf({ ...result, recipients: ['alpha', 'beta'] })).toEqual(['alpha', 'beta']);
+    expect(() => recipientsOf(result)).toThrow(
+      'm3 reached only the asker: the running broker is older than this client and ignored to. Restart the broker, and do not send the same text again.',
     );
   });
 });

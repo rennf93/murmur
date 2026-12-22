@@ -45,8 +45,10 @@ murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [
 ## reply
 
 ```
-murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>]
+murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>] [--to <a,b>]
 ```
+
+The reply goes to whoever asked. `--to` adds others (handles and groups, as in `send`) and wakes them; the command then prints a `to: a, b` line naming everyone who got it.
 
 ## name
 

@@ -11,7 +11,7 @@ import type { InstallClient } from './install.js';
 import { openUrl } from './open.js';
 import { OWNER_DISPLAY, identityMessage, nameMessage } from './cli-identity.js';
 import { currentHost } from './proc.js';
-import { HANDLE_RE, MurmurError } from './protocol.js';
+import { HANDLE_RE, MurmurError, recipientsOf } from './protocol.js';
 import type {
   DeliveryMode,
   GroupAction,
@@ -48,7 +48,7 @@ const OWNER_HANDLE = 'renn';
 
 const SEND_USAGE =
   'usage: murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [--thread <id>]';
-const REPLY_USAGE = 'usage: murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>]';
+const REPLY_USAGE = 'usage: murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>] [--to <a,b>]';
 const NAME_USAGE = 'usage: murmur name <handle>   (renames the agent session this runs in)';
 const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads)';
 const GROUPS_USAGE =
@@ -141,7 +141,7 @@ function printUsage(err: Sink): void {
     '  mcp                      serve the murmur MCP server over stdio',
     '  hook <event> [--client <cli>]  run one hook (session-start, prompt, stop, session-end)',
     '  send <targets> <body...> send a message; flags: --as, --mode, --refs, --thread',
-    '  reply <id> <body...>     reply into a thread; flags: --as, --verdict, --refs',
+    '  reply <id> <body...>     reply into a thread; flags: --as, --verdict, --refs, --to',
     '  name <handle>            rename the agent session this runs in',
     '  slash [args...]          the /murmur backing, sent as the owner via your session; bare prints peers and groups',
     '  prune                    remove peers with no session, message, group or connection',
@@ -300,7 +300,9 @@ function parseFlags(args: string[], flags: string[], usage: string, name: string
   return { values, positionals };
 }
 
-function splitRefs(value: string | undefined): string[] | undefined {
+function splitList(value: string): string[];
+function splitList(value: string | undefined): string[] | undefined;
+function splitList(value: string | undefined): string[] | undefined {
   return value
     ?.split(',')
     .map((part) => part.trim())
@@ -360,10 +362,7 @@ async function sendAs(
   flags: Map<string, string>,
   out: Sink,
 ): Promise<number> {
-  const to = targetsArg
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
+  const to = splitList(targetsArg);
   const client = await connectCli();
   try {
     await client.request<RegisterResult>(identity);
@@ -373,7 +372,7 @@ async function sendAs(
       // The broker validates the mode value against the wire enum.
       msg.mode = mode as DeliveryMode;
     }
-    const refs = splitRefs(flags.get('--refs'));
+    const refs = splitList(flags.get('--refs'));
     if (refs !== undefined) {
       msg.references = refs;
     }
@@ -391,7 +390,7 @@ async function sendAs(
 }
 
 async function cmdReply(args: string[], out: Sink, err: Sink): Promise<number> {
-  const parsed = parseFlags(args, ['--as', '--verdict', '--refs'], REPLY_USAGE, 'reply', err);
+  const parsed = parseFlags(args, ['--as', '--verdict', '--refs', '--to'], REPLY_USAGE, 'reply', err);
   if (parsed === null) {
     return 1;
   }
@@ -415,11 +414,18 @@ async function cmdReply(args: string[], out: Sink, err: Sink): Promise<number> {
       // The broker validates the verdict against the wire enum.
       msg.verdict = verdict as ReplyMessage['verdict'] & string;
     }
-    const refs = splitRefs(parsed.values.get('--refs'));
+    const refs = splitList(parsed.values.get('--refs'));
     if (refs !== undefined) {
       msg.references = refs;
     }
+    const to = splitList(parsed.values.get('--to'));
+    if (to !== undefined) {
+      msg.to = to;
+    }
     const result = await client.request<ReplyResult>(msg);
+    if (to !== undefined) {
+      out('to: ' + recipientsOf(result).join(', ') + '\n');
+    }
     out('message ' + String(result.messageId) + ' thread ' + String(result.threadId) + ' seq ' + String(result.seq) + '\n');
     return 0;
   } finally {

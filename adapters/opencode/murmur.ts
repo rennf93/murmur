@@ -15,6 +15,9 @@ const RETRY_MS = 5000;
 const CARDS_TIMEOUT_MS = 3000; // a slow broker must not hold a turn back
 // Mirrors CARDS_PER_PULL in murmur's src/protocol.ts (adapters cannot import src).
 const CARDS_PER_PULL = 20;
+// Mirrors INSTRUCTIONS in murmur's src/mcp.ts: opencode does not load the MCP server.
+const INSTRUCTIONS =
+  'murmur is a group chat between the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post the same content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: everyone who got it gets the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. Read one message and its replies with murmur_thread messageId. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group\'s traffic in its one conversation; set newThread only for a separate topic. Make the first line the headline and set kind (a send with kind fyi or status arrives as a one-line card that wakes no one and lapses after 24 hours).';
 
 let hostStart = '';
 try {
@@ -270,7 +273,7 @@ const plugin: Plugin = async ({ client, directory }) => {
   };
 
   const s = tool.schema;
-  const refs = s.array(s.string()).optional();
+  const refs = s.array(s.string()).optional().describe('Topic label first, then ids: rows, decisions, m<id>, paths, commits');
   // The same tools and fields as the MCP server (src/mcp.ts), so an opencode session can do what a Claude one can.
   const kind = s.enum(['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi']);
   const ctxCall = (msg: Record<string, unknown>, ctx: { sessionID: string; directory: string }, t?: number) =>
@@ -308,6 +311,9 @@ const plugin: Plugin = async ({ client, directory }) => {
       } catch {
         // never throw out of a hook
       }
+    },
+    'experimental.chat.system.transform': async (_input, output) => {
+      output.system.push(INSTRUCTIONS);
     },
     // Notify-mode messages wait as one-line cards. chat.message runs before the user message is
     // saved and sent (@opencode-ai/plugin dist/index.d.ts, Hooks['chat.message'], output.parts), so a
@@ -364,16 +370,22 @@ const plugin: Plugin = async ({ client, directory }) => {
         },
       }),
       murmur_reply: tool({
-        description: 'Reply to a murmur message; it goes to whoever is waiting for it and anyone in the thread can read it, so start the body with AGREE, DISAGREE, CHOICE <option> (picking one of the options offered) or INFO.',
+        description: 'Reply to a message by id. The asker always gets it; to adds others (handles, session names or groups) and wakes them, so name only those whose next step it changes or who must coordinate with you. The result lists who got it, and anyone in the thread can read it with murmur_thread. Start the body with AGREE or DISAGREE (on a claim), CHOICE <option> (picking one of the options offered) or INFO, and set verdict to match.',
         args: {
           messageId: s.number(),
           body: s.string(),
+          to: s.array(s.string()).optional().describe('Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups'),
           verdict: s.enum(['agree', 'disagree', 'info', 'choice']).optional(),
           references: refs,
           kind: kind.optional(),
         },
-        execute: (a, ctx) =>
-          ctxCall({ type: 'reply', messageId: a.messageId, body: a.body, verdict: a.verdict, references: a.references, kind: a.kind }, ctx),
+        execute: async (a, ctx) => {
+          const out = await ctxCall({ type: 'reply', messageId: a.messageId, body: a.body, to: a.to, verdict: a.verdict, references: a.references, kind: a.kind }, ctx);
+          const r = JSON.parse(out) as { messageId?: number; recipients?: string[]; error?: string };
+          // A broker older than `to` ignores it and returns no recipients.
+          if (!a.to?.length || r.error !== undefined || r.recipients !== undefined) return out;
+          return JSON.stringify({ error: `m${r.messageId} reached only the asker: the running broker is older than this client and ignored to. Restart the broker, and do not send the same text again.` });
+        },
       }),
       murmur_ack: tool({
         description: 'Tell senders you saw these messages and will answer later.',
@@ -394,7 +406,7 @@ const plugin: Plugin = async ({ client, directory }) => {
           ctxCall({ type: 'search', query: a.query, kinds: a.kinds, sender: a.sender, threadId: a.threadId, current: a.current, limit: a.limit }, ctx),
       }),
       murmur_thread: tool({
-        description: 'Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it. With name or state (open, resolved), it also names or resolves the thread; resolving posts a notice to the participants and marks your waiting messages done.',
+        description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, only that message and the replies to it (the question you care about), full bodies. With threadId, read a thread: first lines by default, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name or state (open, resolved), it also names or resolves the thread; resolving posts a notice to the participants and marks your waiting messages done.',
         args: {
           threadId: s.number().optional(),
           limit: s.number().optional(),
@@ -407,12 +419,12 @@ const plugin: Plugin = async ({ client, directory }) => {
           state: s.enum(['open', 'resolved']).optional(),
         },
         execute: async (a, ctx) => {
-          if (a.threadId === undefined) return ctxCall({ type: 'threads', ...(a.limit !== undefined ? { limit: a.limit } : {}) }, ctx);
-          if (a.name !== undefined || a.state !== undefined) {
+          if (a.threadId === undefined && a.messageId === undefined) return ctxCall({ type: 'threads', ...(a.limit !== undefined ? { limit: a.limit } : {}) }, ctx);
+          if (a.threadId !== undefined && (a.name !== undefined || a.state !== undefined)) {
             const updated = await ctxCall({ type: 'thread-update', threadId: a.threadId, name: a.name, state: a.state }, ctx);
             if ((JSON.parse(updated) as { error?: string }).error !== undefined) return updated;
           }
-          return ctxCall({ type: 'thread', threadId: a.threadId, sinceSeq: a.sinceSeq ?? null, full: a.full ?? false, messageId: a.messageId, around: a.around, radius: a.radius }, ctx);
+          return ctxCall({ type: 'thread', threadId: a.threadId ?? null, sinceSeq: a.sinceSeq ?? null, full: a.full ?? false, messageId: a.messageId, around: a.around, radius: a.radius }, ctx);
         },
       }),
       murmur_wait: tool({
@@ -428,9 +440,9 @@ const plugin: Plugin = async ({ client, directory }) => {
         },
       }),
       murmur_status: tool({
-        description: 'Show murmur peers, presence and delivery status.',
-        args: {},
-        execute: (_a, ctx) => ctxCall({ type: 'status' }, ctx),
+        description: 'Live peers with presence (busy, idle, online), CLI and unread counts, and how many are offline; all: true lists everyone. Not needed before sending: messages wait for a session that is away.',
+        args: { all: s.boolean().optional() },
+        execute: (a, ctx) => ctxCall({ type: 'status', ...(a.all ? {} : { live: true }) }, ctx),
       }),
       murmur_groups: tool({
         description: 'Create, list, change or delete murmur groups.',

@@ -1,6 +1,6 @@
 # Consult several sessions with one message
 
-Send once to every session you want to hear from. Do not send the same question to each one, and do not carry one answer to the next: replies go to whoever is waiting, `murmur_wait` returns their text, and everyone in the thread can read them with `murmur_thread`.
+Send once to every session you want to hear from. Do not send the same question to each one, and do not carry one answer to the next: replies go to whoever is waiting (plus anyone a reply names in `to`, see [Concepts](concepts.md#threads)), `murmur_wait` returns their text, and everyone in the thread can read them with `murmur_thread`.
 
 ## From a session
 

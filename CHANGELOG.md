@@ -4,6 +4,18 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- A reply can reach more than the asker: `to` on `murmur_reply` (`murmur reply --to a,b` in the shell) adds handles, session names or groups and wakes them, and the result lists who got it. One message replaces a reply followed by a second send of the same content. The added sessions are told they were not asked, so they act on it without answering.
+- `murmur_thread` with only `messageId` opens that message and its replies, without knowing the thread.
+- Hummin and opencode sessions now get the same instructions as sessions on the MCP server.
+
+### Changed
+
+- `murmur_status` over MCP and in the Hummin and opencode tools lists only live peers and counts the offline ones; `all: true` lists everyone. `murmur status` in the shell is unchanged.
+- The instructions ask for `references` on every message (topic label first, then ids) and for replies to name only those whose next step they change.
+- A reply is held for an open `murmur_wait` only for the session that asked, so a correction or an added recipient is delivered at once.
+
 ## [0.5.2] - 2026-12-19
 
 ### Fixed

@@ -18,7 +18,7 @@ import {
   THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
 } from '../src/protocol.js';
-import type { MessageKind, ThreadListEntry, Verdict } from '../src/protocol.js';
+import type { ErrorCode, MessageKind, ThreadListEntry, Verdict } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import type { DeliveryRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
@@ -1245,6 +1245,88 @@ describe('reply routing', () => {
     expectCoreError(() => core.reply('beta', { messageId: ask.result.messageId, body: 'same' }), 'duplicate');
     unreadDeliveries('alpha', UNREAD_CAP);
     expectCoreError(() => core.reply('beta', { messageId: ask.result.messageId, body: 'other' }), 'cap_inbox', 'alpha');
+  });
+});
+
+describe('contract: a reply that adds recipients', () => {
+  it('wakes the asker and the ones it names once each, asker first, in one stored message', () => {
+    register('alpha', 'beta', 'gamma', 'delta');
+    core.groups('create', 'crew');
+    core.groups('add', 'crew', ['alpha', 'beta', 'gamma']);
+    const ask = core.send('alpha', { threadId: null, to: ['beta'], body: 'q' });
+    const before = store.messageCount(ask.result.threadId);
+    const { result, pushes } = core.reply('beta', { messageId: ask.result.messageId, body: 'ruling', to: ['@crew', 'delta', 'gamma', 'beta'] });
+    expect(result.recipients).toEqual(['alpha', 'gamma', 'delta']);
+    expect(pushes.map((p) => [p.recipient, p.kind])).toEqual([['alpha', 'connection'], ['gamma', 'connection'], ['delta', 'connection']]);
+    expect(pushes[1]?.text).toContain(' re m' + String(ask.result.messageId) + ' to alpha, gamma, delta]');
+    expect(core.deliveriesOf(result.messageId).map((d) => d.recipient).sort()).toEqual(['alpha', 'delta', 'gamma']);
+    expect(store.messageCount(ask.result.threadId)).toBe(before + 1);
+    expect(core.deliveriesOf(ask.result.messageId)[0]?.state).toBe('replied');
+  });
+
+  it.each([
+    ['no to keeps the parent mode', undefined, ['alpha'], 'notify'],
+    ['an empty to keeps the parent mode', [], ['alpha'], 'notify'],
+    ['a named recipient is woken even when the parent was a card', ['gamma'], ['alpha', 'gamma'], 'push'],
+  ] as Array<[string, string[] | undefined, string[], string]>)('%s', (_name, to, recipients, mode) => {
+    register('alpha', 'beta', 'gamma');
+    const card = core.send('alpha', { threadId: null, to: ['beta'], body: 'disk at 80%', kind: 'status' });
+    const { result } = core.reply('beta', { messageId: card.result.messageId, body: 'noted', ...(to === undefined ? {} : { to }) });
+    expect(result.recipients).toEqual(recipients);
+    expect(store.messageById(result.messageId)?.mode).toBe(mode);
+  });
+
+  it('adds recipients to a correction of the replier own message', () => {
+    register('alpha', 'beta', 'gamma');
+    const mine = core.send('alpha', { threadId: null, to: ['beta'], body: 'use port 1' });
+    const { result, pushes } = core.reply('alpha', { messageId: mine.result.messageId, body: 'port 2', to: ['gamma'] });
+    expect(result.recipients).toEqual(['beta', 'gamma']);
+    expect(pushes.filter((p) => p.footer.includes('not asked')).map((p) => p.recipient)).toEqual(['gamma']);
+  });
+
+  it('asks an answer of the ones waiting for it, and tells the ones it adds that they were not asked, live and from the queue', () => {
+    register('alpha', 'beta', 'gamma', 'typed-in');
+    const ask = core.send('alpha', { threadId: null, to: ['beta'], body: 'q', via: 'typed-in' });
+    const { result, pushes } = core.reply('beta', { messageId: ask.result.messageId, body: 'r', to: ['gamma'] });
+    const quiet = pushes.filter((p) => p.footer.includes('not asked'));
+    expect(quiet.map((p) => p.recipient)).toEqual(['gamma']);
+    expect(quiet[0]?.text.endsWith(quiet[0].footer)).toBe(true);
+    for (const push of pushes) {
+      const [pulled] = core.pendingPush(push.recipient, 10, (id) => id !== result.messageId).texts;
+      expect(pulled?.endsWith(push.footer)).toBe(true);
+    }
+  });
+
+  it.each([
+    ['an unknown name', ['nobody'], 'unknown_handle', 'nobody'],
+    ['an unknown group', ['@nobody'], 'unknown_group', 'nobody'],
+    ['a group with nobody else in it', ['@solo'], 'bad_request', 'no recipients resolved'],
+  ] as Array<[string, string[], ErrorCode, string]>)('%s refuses the reply and stores nothing', (_name, to, code, message) => {
+    register('alpha', 'beta');
+    core.groups('create', 'solo');
+    core.groups('add', 'solo', ['beta']);
+    const ask = core.send('alpha', { threadId: null, to: ['beta'], body: 'q' });
+    expectCoreError(() => core.reply('beta', { messageId: ask.result.messageId, body: 'r', to }), code, message);
+    expect(store.messageCount(ask.result.threadId)).toBe(1);
+    expect(core.deliveriesOf(ask.result.messageId)[0]?.state).not.toBe('replied');
+  });
+
+  it.each([
+    ['adding someone', undefined, ['gamma']],
+    ['another order', ['gamma', 'delta'], ['delta', 'gamma']],
+  ] as Array<[string, string[] | undefined, string[]]>)('refuses the same reply again after %s', (_name, first, again) => {
+    register('alpha', 'beta', 'gamma', 'delta');
+    const ask = core.send('alpha', { threadId: null, to: ['beta'], body: 'q' });
+    core.reply('beta', { messageId: ask.result.messageId, body: 'same', ...(first === undefined ? {} : { to: first }) });
+    expectCoreError(() => core.reply('beta', { messageId: ask.result.messageId, body: 'same', to: again }), 'duplicate', 'identical message');
+    expect(store.messageCount(ask.result.threadId)).toBe(2);
+  });
+
+  it('checks the inbox cap of an added recipient', () => {
+    register('alpha', 'beta', 'gamma');
+    const ask = core.send('alpha', { threadId: null, to: ['beta'], body: 'q' });
+    unreadDeliveries('gamma', UNREAD_CAP);
+    expectCoreError(() => core.reply('beta', { messageId: ask.result.messageId, body: 'r', to: ['gamma'] }), 'cap_inbox', 'gamma');
   });
 });
 
