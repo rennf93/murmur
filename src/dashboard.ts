@@ -1,27 +1,39 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
+import { DamagedFile, browserName } from './access.js';
+import type { Access } from './access.js';
+import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } from './address.js';
+import type { Lookup } from './address.js';
+import type { LoginService } from './at-login.js';
+import { isBrokerDown } from './client.js';
 import { MurmurError, THREAD_FILTERS } from './protocol.js';
 import type { MessageFull, StatusResult, ThreadFilter, ThreadListEntry, ThreadResult } from './protocol.js';
 
-// The local web dashboard: a node:http server on 127.0.0.1 in front of one
-// owner-registered broker client. The token rides in the URL fragment (never
-// sent by the browser), every /api request must present it, and agent text is
-// only ever put into the page with textContent.
+// The local web dashboard: a node:http server in front of one owner-registered
+// broker client. Every /api request but the sign-in presents the key of its
+// browser, connections from other machines are dropped unless sharing is on,
+// and agent text is only ever put into the page with textContent.
 
-// Anything with a request method works: MurmurClient, or a fake in tests.
+// Anything with a request method works: LastingClient, or a fake in tests.
 export interface DashboardClient {
   request<T>(msg: object): Promise<T>;
+  // Undefined counts as true.
+  up?: boolean;
+  onChange?: ((up: boolean) => void) | undefined;
 }
 
 export interface DashboardOptions {
   port: number;
+  access: Access;
+  // Signs the answer to /api/who, so the command knows this home's dashboard.
+  busToken: string;
+  // Null or left out: no login service on this system.
+  login?: LoginService | null;
+  lookup?: Lookup;
   // Default: the dashboard/ folder of the package.
   assetsDir?: URL;
-  // Default: a fresh random 32-byte hex token.
-  token?: string;
   pollMs?: number;
   pingMs?: number;
 }
@@ -29,7 +41,6 @@ export interface DashboardOptions {
 export interface Dashboard {
   server: Server;
   port: number;
-  token: string;
   // One tail poll, fanned out to every open stream. Normally timer-driven.
   poll(): Promise<void>;
   close(): Promise<void>;
@@ -41,6 +52,8 @@ const GROUP_WRITES = ['create', 'add', 'remove', 'delete'];
 const BACKFILL = 200;
 const THREAD_PAGE = 30;
 const SETTING_MAX = 60;
+// Often, so the forwarding page is gone within its minute.
+const SWEEP_MS = 1000;
 
 // The page is three static files next to dist/ (and src/), shipped in the package.
 // They hold no data, so they are served without the token.
@@ -52,6 +65,15 @@ const ASSETS: ReadonlyMap<string, { type: string; file: string }> = new Map([
 ]);
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+// Tidying the forwarding page must never end the dashboard.
+function quietly(tidy: () => void): void {
+  try {
+    tidy();
+  } catch {
+    // The page's code ends by itself.
+  }
+}
+
 function loadAssets(dir: URL): Map<string, Buffer> {
   return new Map([...ASSETS].map(([path, a]) => [path, readFileSync(new URL(a.file, dir))]));
 }
@@ -60,12 +82,6 @@ class HttpError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message);
   }
-}
-
-function tokenOk(given: string | null | undefined, token: string): boolean {
-  const a = Buffer.from(given ?? '');
-  const b = Buffer.from(token);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -135,13 +151,17 @@ function setting(v: unknown, name: string, min: number): string {
 }
 
 export async function startDashboard(client: DashboardClient, opts: DashboardOptions): Promise<Dashboard> {
-  const token = opts.token ?? randomBytes(32).toString('hex');
+  const { access } = opts;
+  const login = opts.login ?? null;
   const assets = loadAssets(opts.assetsDir ?? new URL('../dashboard/', import.meta.url));
   const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   const pollMs = opts.pollMs ?? 1000;
   const pingMs = opts.pingMs ?? 15_000;
   let port = opts.port;
-  const streams = new Set<ServerResponse>();
+  // Each open stream and the browser it belongs to.
+  const streams = new Map<ServerResponse, { id: string; key: string }>();
+  // Open connections from other machines, to be cut when sharing goes off.
+  const shared = new Set<Socket>();
   let lastId: number | null = null;
   let polling = false;
   let pollTimer: NodeJS.Timeout | null = null;
@@ -170,15 +190,17 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         afterId: lastId,
         limit: BACKFILL,
       });
+      // Before anything goes out, so another machine gets no more of it.
+      cutIfOff();
       for (const m of r.messages) {
         lastId = m.id;
         const frame = 'event: message\ndata: ' + JSON.stringify(m) + '\n\n';
-        for (const s of streams) {
+        for (const s of streams.keys()) {
           s.write(frame);
         }
       }
     } catch {
-      // A broker hiccup skips this tick; a dead connection ends the process (cli.ts).
+      // A broker hiccup or a broker that is away skips this tick.
     } finally {
       polling = false;
     }
@@ -193,10 +215,73 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
   };
 
-  const openStream = (res: ServerResponse): void => {
+  // Sharing is on; a file that cannot be read counts as off.
+  const sharing = (): boolean => {
+    try {
+      return access.settings().sharing;
+    } catch {
+      return false;
+    }
+  };
+
+  const endStream = (res: ServerResponse): void => {
+    streams.delete(res);
+    res.end();
+    if (streams.size === 0) {
+      stopTimers();
+    }
+  };
+
+  // Drops every connection from another machine. Their streams end first:
+  // nothing may be written to them any more.
+  const cut = (): void => {
+    for (const res of streams.keys()) {
+      if (shared.has(res.req.socket)) {
+        endStream(res);
+      }
+    }
+    for (const socket of shared) {
+      socket.destroy();
+    }
+  };
+
+  // Another process, or a hand edit, may have turned sharing off.
+  const cutIfOff = (): void => {
+    if (shared.size > 0 && !sharing()) {
+      cut();
+    }
+  };
+
+  const endStreams = (match: (who: { id: string }) => boolean = () => true): void => {
+    for (const [res, who] of streams) {
+      if (match(who)) {
+        endStream(res);
+      }
+    }
+  };
+
+  // The check counts an open tab as used, and finds keys signed out elsewhere.
+  const ping = (): void => {
+    cutIfOff();
+    for (const [res, who] of streams) {
+      let signedIn = false;
+      try {
+        signedIn = access.check(who.key) !== null;
+      } catch {
+        // An unreadable key file signs the stream out.
+      }
+      if (signedIn) {
+        res.write(': ping\n\n');
+      } else {
+        endStream(res);
+      }
+    }
+  };
+
+  const openStream = (res: ServerResponse, who: { id: string; key: string }): void => {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
     res.write(': ok\n\n');
-    streams.add(res);
+    streams.set(res, who);
     res.on('close', () => {
       streams.delete(res);
       if (streams.size === 0) {
@@ -205,11 +290,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     });
     if (pollTimer === null) {
       pollTimer = setInterval(() => void poll(), pollMs);
-      pingTimer = setInterval(() => {
-        for (const s of streams) {
-          s.write(': ping\n\n');
-        }
-      }, pingMs);
+      pingTimer = setInterval(ping, pingMs);
     }
   };
 
@@ -350,11 +431,104 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     throw new HttpError(404, 'not_found', 'no such route');
   };
 
+  const accessView = async (me: string, here: boolean): Promise<unknown> => {
+    const set = access.settings();
+    const host = set.host ?? (await defaultHost(undefined, opts.lookup));
+    return {
+      address: 'http://' + host + ':' + String(port),
+      host,
+      custom: set.host !== null,
+      sharing: set.sharing,
+      atLogin: login === null ? null : login.on(),
+      here,
+      browsers: access.browsers().map((b) => ({ ...b, you: b.id === me })),
+    };
+  };
+
+  const changeAccess = async (b: Record<string, unknown>): Promise<void> => {
+    const patch: { host?: string | null; sharing?: boolean } = {};
+    for (const name of ['sharing', 'atLogin']) {
+      if (b[name] !== undefined && typeof b[name] !== 'boolean') {
+        throw new MurmurError('bad_request', name + ' must be true or false');
+      }
+    }
+    if (b.atLogin !== undefined && login === null) {
+      throw new MurmurError('bad_request', 'start with the computer is not available on this system');
+    }
+    if (b.host === null) {
+      patch.host = null;
+    } else if (b.host !== undefined) {
+      if (!validHost(b.host) || (await leadsHere(b.host.toLowerCase(), opts.lookup)) === null) {
+        throw new MurmurError('bad_request', String(b.host) + ' does not lead to this computer');
+      }
+      patch.host = b.host.toLowerCase();
+    }
+    if (b.sharing !== undefined) {
+      patch.sharing = b.sharing as boolean;
+    }
+    if (b.atLogin !== undefined) {
+      login?.set(b.atLogin as boolean);
+    }
+    access.set(patch);
+    if (patch.sharing === false) {
+      cut();
+    }
+  };
+
+  // The access routes need no broker. Undefined: not one of them.
+  const accessRoute = async (method: string, path: string, req: IncomingMessage, me: string): Promise<unknown> => {
+    const here = isOwnConnection(req.socket.remoteAddress, req.socket.localAddress);
+    const onlyHere = (): void => {
+      if (!here) {
+        throw new HttpError(403, 'only_here', 'change this on the computer that runs murmur');
+      }
+    };
+    if (method === 'GET' && path === '/api/access') {
+      return accessView(me, here);
+    }
+    if (method !== 'POST') {
+      return undefined;
+    }
+    switch (path) {
+      case '/api/access':
+        onlyHere();
+        await changeAccess(await readJson(req));
+        return accessView(me, here);
+      case '/api/access/code':
+        onlyHere();
+        return access.typedCode();
+      case '/api/access/signout': {
+        const id = str((await readJson(req)).id, 'id');
+        if (id !== me) {
+          onlyHere();
+        }
+        if (!access.signOut(id)) {
+          throw new HttpError(404, 'not_found', 'no such browser');
+        }
+        endStreams((who) => who.id === id);
+        return { ok: true };
+      }
+      default:
+        return undefined;
+    }
+  };
+
+  const signIn = async (req: IncomingMessage): Promise<unknown> => {
+    const r = access.signIn(str((await readJson(req)).code, 'code'), browserName(req.headers['user-agent']));
+    if ('key' in r) {
+      return r;
+    }
+    throw r.error === 'wrong_code'
+      ? new HttpError(401, r.error, 'that code is wrong or has expired')
+      : new HttpError(429, r.error, 'too many tries; wait a second and try again');
+  };
+
+  // A page from another website has no key; it cannot even post, because the
+  // browser asks permission for a JSON content type first and gets none.
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    // DNS rebinding: a page on another origin that resolves to 127.0.0.1 still sends its own Host.
-    const host = req.headers.host;
-    if (host !== '127.0.0.1:' + String(port) && host !== 'localhost:' + String(port)) {
-      throw new HttpError(403, 'forbidden', 'bad Host header');
+    if (shared.has(req.socket) && !sharing()) {
+      cut();
+      return;
     }
     const url = new URL(req.url as string, 'http://localhost');
     const method = req.method as string;
@@ -370,20 +544,40 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       res.end(assets.get(url.pathname));
       return;
     }
-    // EventSource cannot set headers, so the stream also takes ?t=.
-    const bearer = req.headers.authorization?.startsWith('Bearer ') === true ? req.headers.authorization.slice(7) : null;
-    const given = url.pathname === '/api/stream' ? (url.searchParams.get('t') ?? bearer) : bearer;
+    if (method === 'POST' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+      throw new HttpError(415, 'unsupported_type', 'POST needs content-type application/json');
+    }
     if (!url.pathname.startsWith('/api/')) {
       throw new HttpError(404, 'not_found', 'no such route');
     }
-    if (!tokenOk(given, token)) {
-      throw new HttpError(401, 'auth_required', 'missing or wrong token');
-    }
-    if (method === 'GET' && url.pathname === '/api/stream') {
-      openStream(res);
+    if (method === 'GET' && url.pathname === '/api/who') {
+      const nonce = url.searchParams.get('n') ?? '';
+      if (!/^[0-9a-f]{32,128}$/i.test(nonce)) {
+        throw new MurmurError('bad_request', 'n must be 32 to 128 hex characters');
+      }
+      sendJson(res, 200, { murmur: version, proof: proof(opts.busToken, nonce, unmapped(String(req.socket.localAddress)), port) });
       return;
     }
-    sendJson(res, 200, await route(method, url.pathname, url.searchParams, req));
+    if (method === 'POST' && url.pathname === '/api/signin') {
+      sendJson(res, 200, await signIn(req));
+      return;
+    }
+    // EventSource cannot set headers, so the stream also takes ?t=.
+    const bearer = req.headers.authorization?.startsWith('Bearer ') === true ? req.headers.authorization.slice(7) : null;
+    const given = url.pathname === '/api/stream' ? (url.searchParams.get('t') ?? bearer) : bearer;
+    const me = given === null ? null : access.check(given);
+    if (me === null) {
+      throw new HttpError(401, 'auth_required', 'sign in first');
+    }
+    if (method === 'GET' && url.pathname === '/api/stream') {
+      if (client.up === false) {
+        throw new MurmurError('broker_down', 'the broker is not running');
+      }
+      openStream(res, { id: me, key: given as string });
+      return;
+    }
+    const answer = await accessRoute(method, url.pathname, req, me);
+    sendJson(res, 200, answer ?? (await route(method, url.pathname, url.searchParams, req)));
   };
 
   const server = createServer((req, res) => {
@@ -392,29 +586,60 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         res.destroy();
       } else if (e instanceof HttpError) {
         sendJson(res, e.status, { error: { code: e.code, message: e.message } });
-      } else if (e instanceof MurmurError) {
+      } else if (e instanceof MurmurError && isBrokerDown(e)) {
+        sendJson(res, 503, { error: { code: 'broker_down', message: e.message } });
+      } else if (e instanceof MurmurError && !(e instanceof DamagedFile)) {
         sendJson(res, 400, { error: { code: e.code, message: e.message } });
       } else {
         sendJson(res, 500, { error: { code: 'internal', message: 'internal error' } });
       }
     });
   });
+  // It listens on all interfaces, so one bookmark works with sharing on or off.
+  // http's own listener never sees a dropped connection, so nothing is read.
+  const accept = server.listeners('connection')[0] as (socket: Socket) => void;
+  server.removeAllListeners('connection');
+  server.on('connection', (socket: Socket) => {
+    if (!isOwnConnection(socket.remoteAddress, socket.localAddress)) {
+      if (!sharing()) {
+        socket.destroy();
+        return;
+      }
+      shared.add(socket);
+      socket.once('close', () => shared.delete(socket));
+    }
+    accept.call(server, socket);
+  });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(opts.port, '127.0.0.1', resolve);
+    server.listen(opts.port, resolve);
   });
   port = (server.address() as AddressInfo).port;
+  client.onChange = (up) => {
+    if (!up) {
+      endStreams();
+    }
+  };
+  const sweep = (): void => {
+    quietly(() => {
+      access.sweep();
+    });
+  };
+  sweep();
+  const sweeper = setInterval(sweep, SWEEP_MS);
+  sweeper.unref();
 
   return {
     server,
     port,
-    token,
     poll,
     close: async (): Promise<void> => {
+      clearInterval(sweeper);
       stopTimers();
-      for (const s of streams) {
-        s.end();
-      }
+      endStreams();
+      quietly(() => {
+        access.removePage();
+      });
       await new Promise<void>((resolve) => {
         server.close(() => {
           resolve();

@@ -525,11 +525,16 @@ textarea.sm { min-height: 56px; }
 .toast { display: flex; align-items: center; gap: 10px; max-width: min(380px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 12px; background: var(--primary); color: var(--primary-fg); box-shadow: var(--shadow-2); font-weight: 500; pointer-events: none; animation: rise var(--base) var(--ease-brand); }
 .toast.err { background: var(--danger); color: oklch(1 0 0); }
 [data-theme="dark"] .toast.err { color: oklch(0.18 0.01 265); }
-.expired { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: var(--surface-0); }
-.expired-card { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 24px; }
-.expired-card h2 { font-size: 18px; font-weight: 600; }
-.expired-card p { color: var(--fg-2); }
-.expired-card code { padding: 1px 6px; border-radius: 5px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.signin { position: fixed; inset: 0; z-index: 75; display: flex; overflow: auto; padding: 20px; background: var(--surface-0); }
+.signin form { width: min(380px, 100%); margin: auto; display: flex; flex-direction: column; gap: 14px; padding: 28px; border-radius: 16px; background: var(--surface-1); box-shadow: 0 0 0 1px var(--line), var(--shadow-2); }
+.signin .mark { width: 36px; height: 36px; }
+.signin h1 { font-size: 20px; line-height: 26px; font-weight: 600; overflow-wrap: anywhere; }
+.signin p { color: var(--fg-2); }
+.signin code { white-space: nowrap; padding: 1px 6px; border-radius: 5px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.signin input { height: 48px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface-1); text-align: center; font: 600 20px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+.signin .err { color: var(--danger); }
+.signin .err:empty { display: block; margin-top: -14px; }
+.signin .btn { height: 40px; }
 
 /* Motion ----------------------------------------------------------------- */
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
@@ -627,6 +632,10 @@ textarea.sm { min-height: 56px; }
 .set-l { font-weight: 500; }
 .set-d { font-size: 12.5px; line-height: 18px; color: var(--fg-3); }
 .set-code { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--fg-2); }
+.set-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.set-ctl .set-code { flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.set-more { flex: 1 1 100%; min-width: 0; }
+.code { font: 600 28px/36px var(--mono); letter-spacing: 0.14em; }
 .set-note { padding: 10px 14px 12px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--fg-3); }
 .set-card .field input[type="text"] { background: var(--surface-1); }
 input[aria-invalid="true"] { border-color: var(--danger); }

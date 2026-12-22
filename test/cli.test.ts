@@ -1,15 +1,19 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createServer } from 'node:http';
+import { Server } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
 import { identityMessage, nameMessage } from '../src/cli-identity.js';
 import { thisMachineRef } from '../src/machine.js';
 import { runCli } from '../src/cli.js';
+import { Access } from '../src/access.js';
+import { startDashboard } from '../src/dashboard.js';
 import type { CliIo } from '../src/cli.js';
 import { MurmurClient } from '../src/client.js';
 import { ensureHome, getPaths, readToken } from '../src/config.js';
@@ -66,6 +70,21 @@ vi.mock('../src/proc.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/proc.js')>();
   return { ...actual, currentHost: () => hostState.host };
 });
+
+// Lets one test say the port is free when it is not, as if it was taken in between.
+const holderState = vi.hoisted(() => ({ answer: null as 'nobody' | null }));
+
+vi.mock('../src/address.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/address.js')>();
+  return { ...actual, defaultHost: () => Promise.resolve('studio.lan'), whoHolds: (port: number, token: string) => (holderState.answer === null ? actual.whoHolds(port, token) : Promise.resolve(holderState.answer)) };
+});
+
+// Where the names the dashboard command tries lead; no test looks one up for real.
+const dnsState = vi.hoisted(() => ({ names: {} as Record<string, string[]> }));
+
+vi.mock('node:dns/promises', () => ({
+  lookup: (name: string) => Promise.resolve((dnsState.names[name] ?? []).map((address) => ({ address }))),
+}));
 
 const osState = vi.hoisted(() => ({ home: '' }));
 
@@ -1252,73 +1271,313 @@ describe('dashboard command', () => {
       }
       await new Promise((resolve) => setImmediate(resolve));
     }
-    return new URL(cap.out.join('').trim().split(' ').pop() as string);
+    return new URL(/http:\S+/.exec(cap.out.join(''))?.[0] as string);
   }
 
-  it.each(['SIGINT', 'SIGTERM'])('serves the page and the owner API until %s, then exits 0', async (signal) => {
+  // A home of its own with a fixed host name, so no test looks one up.
+  async function newHome(): Promise<{ dir: string; access: Access }> {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-cli-dash-'));
+    extraHomes.push(dir);
+    process.env.MURMUR_HOME = dir;
+    expect(await runCli(['init'], capture().io)).toBe(0);
+    const access = new Access(dir);
+    access.set({ host: 'localhost' });
+    return { dir, access };
+  }
+
+  async function startBroker(dir: string): Promise<{ stop: () => Promise<void> }> {
+    const brokerPaths = getPaths(dir);
+    const db = Store.open(brokerPaths.dbPath);
+    const core = new MurmurCore(db, { onAppend: () => {}, onStateChange: () => {} }, undefined, () => FAKE_TABLE);
+    const running = await Broker.start({ paths: brokerPaths, store: db, core });
+    return {
+      stop: async () => {
+        await running.stop();
+        db.close();
+      },
+    };
+  }
+
+  const keyFor = (access: Access): string => (access.signIn(access.typedCode().code, 'x') as { key: string }).key;
+  const status = (url: URL, key: string): Promise<Response> =>
+    fetch('http://127.0.0.1:' + url.port + '/api/status', { headers: { authorization: 'Bearer ' + key, connection: 'close' } });
+
+  async function freePort(): Promise<number> {
+    const server = createServer();
+    await new Promise<void>((resolve) => {
+      server.listen(0, resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    server.close();
+    return port;
+  }
+
+  beforeEach(async () => {
+    dnsState.names = { localhost: ['127.0.0.1'], 'studio.lan': ['127.0.0.1'] };
+    await newHome();
+  });
+
+  const gone = 'gone.lan does not lead to this dashboard any more; change it in Settings, Access.\n';
+
+  it.each([
+    ['the chosen name', 'localhost', {}, 'localhost', ''],
+    ['the default name, the chosen one leading nowhere', 'gone.lan', {}, 'studio.lan', gone],
+    ['localhost, neither other leading here', 'gone.lan', { 'studio.lan': [] }, 'localhost', gone],
+    ['the default name when none is chosen', null, {}, 'studio.lan', ''],
+  ])('opens %s', async (_case, chosen, names, host, said) => {
+    const { access } = await newHome();
+    access.set({ host: chosen });
+    Object.assign(dnsState.names, names);
     const handlers = trapSignals();
     const cap = capture();
     const run = runCli(['dashboard', '--port', '0'], cap.io);
     const url = await urlOf(cap, run);
-    const token = url.hash.slice(1);
-    expect(token).toMatch(/^[0-9a-f]{64}$/);
-    expect((await fetch(url.origin + '/')).status).toBe(200);
-    const status = await fetch(url.origin + '/api/status', { headers: { authorization: 'Bearer ' + token } });
-    expect(((await status.json()) as { peers: Array<{ handle: string }> }).peers.map((p) => p.handle)).toContain('renn');
-    expect(cap.opened).toEqual([url.href]);
+    expect(url.hostname).toBe(host);
+    expect(readFileSync(cap.opened[0] as string, 'utf8')).toContain('url=http://' + host + ':' + url.port + '/#code=');
+    expect(cap.err.join('')).toBe('murmur dashboard: the broker is not reachable, trying again until it is\n' + said);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+  });
+
+  it('opens nothing when no name proves to lead here', async () => {
+    dnsState.names = {};
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', '0'], cap.io);
+    const url = await urlOf(cap, run);
+    expect(url.hostname).toBe('localhost');
+    expect(cap.opened).toEqual([]);
+    expect(cap.out).toHaveLength(1);
+    expect(cap.err.at(-1)).toBe('murmur dashboard: no name proved to lead here, so no browser was opened\n');
+    expect(existsSync(join(process.env.MURMUR_HOME as string, 'open.html'))).toBe(false);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+  });
+
+  it.each([[[]], [['--no-open']]])('a second start with %j takes the same way round a name that moved', async (flags) => {
+    const { access } = await newHome();
+    const handlers = trapSignals();
+    const first = capture();
+    const run = runCli(['dashboard', '--port', '0', '--no-open'], first.io);
+    const url = await urlOf(first, run);
+    access.set({ host: 'gone.lan' });
+    const second = capture();
+    expect(await runCli(['dashboard', '--port', url.port, ...flags], second.io)).toBe(0);
+    expect(second.out[0]).toBe('murmur dashboard: http://studio.lan:' + url.port + '/\n');
+    expect(second.err.join('')).toBe(gone);
+    expect(second.opened).toHaveLength(flags.length === 0 ? 1 : 0);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+  });
+
+  it.each(['SIGINT', 'SIGTERM'])('serves the page and the owner API until %s, then exits 0', async (signal) => {
+    const { access } = await newHome();
+    const broker = await startBroker(process.env.MURMUR_HOME as string);
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', '0'], cap.io);
+    const url = await urlOf(cap, run);
+    expect(url.href).toBe('http://localhost:' + url.port + '/');
+    expect((await fetch('http://127.0.0.1:' + url.port + '/')).status).toBe(200);
+    const res = await status(url, keyFor(access));
+    expect(((await res.json()) as { peers: Array<{ handle: string }> }).peers.map((p) => p.handle)).toContain('renn');
     handlers.get(signal)?.();
     handlers.get(signal)?.();
     expect(await run).toBe(0);
     expect(cap.err).toEqual([]);
+    await broker.stop();
   });
 
-  it('does not open a browser with --no-open', async () => {
+  it("never puts a code in the opener's arguments", async () => {
     const handlers = trapSignals();
-    const cap = capture();
-    const run = runCli(['dashboard', '--port', '0', '--no-open'], cap.io);
-    await urlOf(cap, run);
-    handlers.get('SIGINT')?.();
-    expect(await run).toBe(0);
-    expect(cap.opened).toEqual([]);
-  });
-
-  it('exits 1 with a line when the broker connection drops', async () => {
-    const dropHome = mkdtempSync(join(tmpdir(), 'murmur-cli-drop-'));
-    extraHomes.push(dropHome);
-    process.env.MURMUR_HOME = dropHome;
-    expect(await runCli(['init'], capture().io)).toBe(0);
-    const dropPaths = getPaths(dropHome);
-    const dropStore = Store.open(dropPaths.dbPath);
-    const dropBroker = await Broker.start({
-      paths: dropPaths,
-      store: dropStore,
-      core: new MurmurCore(dropStore, { onAppend: () => {}, onStateChange: () => {} }, undefined, () => FAKE_TABLE),
-    });
-    trapSignals();
     const cap = capture();
     const run = runCli(['dashboard', '--port', '0'], cap.io);
     await urlOf(cap, run);
-    await dropBroker.stop();
-    expect(await run).toBe(1);
-    expect(cap.err.join('')).toBe('murmur dashboard: lost the broker connection\n');
-    dropStore.close();
+    expect(cap.opened).toEqual([join(process.env.MURMUR_HOME as string, 'open.html')]);
+    expect(cap.out.join('')).toMatch(/If no browser opens, open that address and enter the code \S{4}-\S{4} \(10 minutes\)\.\n$/);
+    expect(readFileSync(cap.opened[0] as string, 'utf8')).toMatch(/#code=[0-9a-f]{64}/);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
   });
 
-  it('fails cleanly when the default port is taken', async () => {
-    const squatter = createServer();
-    // If something else already holds 7787 the command fails the same way.
+  it('prints no code and opens nothing with --no-open', async () => {
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', '0', '--no-open'], cap.io);
+    const url = await urlOf(cap, run);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+    expect(cap.opened).toEqual([]);
+    expect(cap.out.join('')).toBe('murmur dashboard: ' + url.href + '\n');
+  });
+
+  it('serves without a broker and says so', async () => {
+    const { access } = await newHome();
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', '0', '--no-open'], cap.io);
+    const url = await urlOf(cap, run);
+    expect(cap.err.join('')).toBe('murmur dashboard: the broker is not reachable, trying again until it is\n');
+    expect((await status(url, keyFor(access))).status).toBe(503);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+  });
+
+  it('stays up when the broker restarts, and the same key works', async () => {
+    const { dir, access } = await newHome();
+    const first = await startBroker(dir);
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', '0', '--no-open'], cap.io);
+    const url = await urlOf(cap, run);
+    const key = keyFor(access);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await first.stop();
+    while ((await status(url, key)).status !== 503) {
+      // The dashboard has not seen the broker go yet.
+    }
+    const second = await startBroker(dir);
+    await vi.advanceTimersByTimeAsync(2000);
+    while ((await status(url, key)).status !== 200) {
+      // Registering again.
+    }
+    vi.useRealTimers();
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+    expect(cap.err).toEqual([]);
+    await second.stop();
+  });
+
+  it('opens the running dashboard instead of starting a second one, and remembers --port', async () => {
+    const { access } = await newHome();
+    const handlers = trapSignals();
+    const port = await freePort();
+    const first = capture();
+    const run = runCli(['dashboard', '--port', String(port)], first.io);
+    await urlOf(first, run);
+    expect(access.settings().port).toBe(port);
+    access.set({ port: 1 });
+    const second = capture();
+    expect(await runCli(['dashboard', '--port', String(port)], second.io)).toBe(0);
+    expect(access.settings().port).toBe(port);
+    const third = capture();
+    expect(await runCli(['dashboard', '--no-open'], third.io)).toBe(0);
+    expect(third.out.join('')).toBe('murmur dashboard: http://localhost:' + String(port) + '/\n');
+    expect([...first.opened, ...second.opened, ...third.opened]).toHaveLength(2);
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+  });
+
+  it.each([
+    ['another program answers on it', null],
+    ['it is taken between the question and listening', 'nobody' as const],
+  ])('says the port is taken when %s', async (_case, answer) => {
+    const squatter = createServer((_req, res) => res.writeHead(401).end());
     await new Promise<void>((resolve) => {
-      squatter.once('error', () => {
-        resolve();
-      });
-      squatter.listen(7787, '127.0.0.1', resolve);
+      // All interfaces for the second case, so that listening fails.
+      squatter.listen(0, ...(answer === null ? ['127.0.0.1'] : []), resolve);
     });
+    const port = String((squatter.address() as AddressInfo).port);
+    holderState.answer = answer;
     const cap = capture();
     try {
-      expect(await runCli(['dashboard'], cap.io)).toBe(1);
-      expect(cap.err.join('')).toContain('EADDRINUSE');
+      expect(await runCli(['dashboard', '--port', port], cap.io)).toBe(1);
+      expect(cap.err.join('')).toContain(
+        'murmur dashboard: port ' + port + ' is taken by another program. If it is an older murmur dashboard, stop it; otherwise choose another port with --port.\n',
+      );
+      expect(cap.opened).toEqual([]);
     } finally {
+      holderState.answer = null;
       squatter.close();
+      squatter.closeAllConnections();
     }
+  });
+
+  it('fails when the home has no token', async () => {
+    const empty = mkdtempSync(join(tmpdir(), 'murmur-cli-empty-'));
+    extraHomes.push(empty);
+    process.env.MURMUR_HOME = empty;
+    const cap = capture();
+    expect(await runCli(['dashboard', '--port', '0'], cap.io)).toBe(1);
+    expect(cap.err.join('')).toContain('token');
+  });
+
+  it('names the damaged key file', async () => {
+    const { dir } = await newHome();
+    writeFileSync(join(dir, 'dashboard.json'), '[]');
+    const cap = capture();
+    expect(await runCli(['dashboard', '--code'], cap.io)).toBe(1);
+    expect(cap.err.join('')).toContain(join(dir, 'dashboard.json'));
+  });
+
+  it('passes on any other failure to serve', async () => {
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(() => {
+      throw new Error('disk gone');
+    });
+    const cap = capture();
+    expect(await runCli(['dashboard', '--port', '0'], cap.io)).toBe(1);
+    expect(cap.err.join('')).toContain('disk gone');
+  });
+
+  it('makes a code without a broker', async () => {
+    const { access } = await newHome();
+    const cap = capture();
+    expect(await runCli(['dashboard', '--code'], cap.io)).toBe(0);
+    const [line, hint] = cap.out;
+    const code = /^Open http:\/\/localhost:7787\/ and enter (\S{4}-\S{4}) within 10 minutes\.\n$/.exec(line as string)?.[1] as string;
+    expect(hint).toBe('Other devices reach it once you turn on Settings, Access, Share on the local network.\n');
+    const server = await startDashboard({ request: async <T>() => ({}) as T }, { port: 0, access, busToken: 't' });
+    const res = await fetch('http://127.0.0.1:' + String(server.port) + '/api/signin', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', connection: 'close' },
+      body: JSON.stringify({ code }),
+    });
+    expect(res.status).toBe(200);
+    await server.close();
+    access.set({ sharing: true });
+    const shared = capture();
+    expect(await runCli(['dashboard', '--code'], shared.io)).toBe(0);
+    expect(shared.out).toHaveLength(1);
+  });
+
+  it.each([['gone.lan'], ['moved.lan']])('makes no code for %s, which no longer leads here', async (chosen) => {
+    dnsState.names['moved.lan'] = ['192.0.2.7'];
+    const { access } = await newHome();
+    access.set({ host: chosen });
+    const cap = capture();
+    expect(await runCli(['dashboard', '--code'], cap.io)).toBe(0);
+    expect(cap.out[0]).toContain('Open http://studio.lan:7787/ and enter ');
+    expect(cap.err).toEqual([chosen + ' does not lead to this dashboard any more; change it in Settings, Access.\n']);
+  });
+
+  it("makes a code for the computer's own name until one is set", async () => {
+    const { access } = await newHome();
+    access.set({ host: null, port: 8000 });
+    const cap = capture();
+    expect(await runCli(['dashboard', '--code'], cap.io)).toBe(0);
+    expect(cap.out[0]).toContain('Open http://studio.lan:8000/ and enter ');
+  });
+
+  it.each(['on', 'off'])('--at-login %s', async (value) => {
+    vi.stubEnv('XDG_CONFIG_HOME', undefined);
+    const cap = capture();
+    expect(await runCli(['dashboard', '--at-login', value], cap.io)).toBe(0);
+    const [path, when] = cap.out.join('').split('\n');
+    expect(path?.startsWith(osState.home)).toBe(true);
+    expect(when).toBe('takes effect at your next login');
+    expect(existsSync(path as string)).toBe(value === 'on');
+    vi.unstubAllEnvs();
+  });
+
+  it('--at-login says when this system has no login service', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const cap = capture();
+    try {
+      expect(await runCli(['dashboard', '--at-login', 'on'], cap.io)).toBe(1);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+    expect(cap.err.join('')).toBe('murmur dashboard: --at-login is not available on this system\n');
   });
 });

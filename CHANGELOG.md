@@ -4,6 +4,24 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+Everyone signs in to the dashboard once after this update: the old links with a token no longer work.
+
+### Added
+
+- The dashboard asks for a code in a new browser and keeps a key for it. `murmur dashboard --code`, or Settings, Access, Show a code, gives one.
+- Settings, Access: the address, sharing on the local network (off by default), start with the computer (macOS and Linux, also `murmur dashboard --at-login on|off`) and the signed-in browsers with Sign out.
+
+### Changed
+
+- The dashboard has one address, `http://<computer name>:7787`, that stays the same across restarts. The link no longer carries a token.
+- Running `murmur dashboard` again opens the one already running.
+- The dashboard outlives the broker: the page says Reconnecting and keeps what you typed, and everything reloads when the broker is back.
+- The dashboard listens on all interfaces and drops connections from other machines unless sharing is on.
+
+### Fixed
+
+- Dashboard: after using "Skip to threads", a reload signed the tab out.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

@@ -124,16 +124,17 @@
   }
 
   /* ---------- state ---------- */
-  // The token leaves the address bar (and so browser history) at once; the tab keeps it for reloads.
-  const token = (() => {
-    const fromHash = location.hash.slice(1);
-    if (fromHash) {
-      try { sessionStorage.setItem('murmur-token', fromHash); } catch (_) { /* private mode: reloads will ask for a new link */ }
-      history.replaceState(null, '', location.pathname + location.search);
-      return fromHash;
-    }
-    try { return sessionStorage.getItem('murmur-token') || ''; } catch (_) { return ''; }
-  })();
+  // The key is this browser's: localStorage, or only this tab's memory where that is refused.
+  const KEY = 'murmur-key';
+  let key = lsGet(KEY) || '';
+  // Only #code= is a sign-in code; it leaves the address bar (and so history) at once. Other hashes stay.
+  function takeCode() {
+    if (!location.hash.startsWith('#code=')) return '';
+    const code = location.hash.slice(6);
+    history.replaceState(history.state, '', location.pathname + location.search);
+    return code;
+  }
+  const linkCode = takeCode();
   const state = {
     peers: [], peerMap: new Map(), owner: null, skew: 0, peerQ: '', offlineOpen: false,
     threads: [], hasMore: false, index: new Map(),
@@ -154,11 +155,12 @@
     constructor(status, code, message) { super(message); this.status = status; this.code = code; }
   }
   async function api(path, opts = {}) {
+    const used = key;
     let res;
     try {
       res = await fetch(path, {
         method: opts.method || 'GET',
-        headers: Object.assign({ Authorization: 'Bearer ' + token }, opts.body ? { 'Content-Type': 'application/json' } : {}),
+        headers: Object.assign(opts.open ? {} : { Authorization: 'Bearer ' + used }, opts.body ? { 'Content-Type': 'application/json' } : {}),
         body: opts.body ? JSON.stringify(opts.body) : undefined,
         cache: 'no-store',
       });
@@ -166,18 +168,102 @@
       setConn('offline');
       throw new ApiError(0, 'network', 'Cannot reach the dashboard server.');
     }
-    if (res.status === 401) { showExpired(); throw new ApiError(401, 'unauthorized', 'This link expired.'); }
+    if (res.status === 401 && !opts.open) { lostKey(used); throw new ApiError(401, 'unauthorized', 'This browser is signed out.'); }
     let data = null;
     try { data = await res.json(); } catch (_) { /* empty body */ }
     if (!res.ok) {
       const e = data && data.error;
+      if (e && e.code === 'broker_down') setConn('retry');
       throw new ApiError(res.status, (e && e.code) || 'error', (e && e.message) || 'Request failed (' + res.status + ').');
     }
     return data;
   }
-  function showExpired() {
-    el.expired.hidden = false;
+
+  /* ---------- sign in ---------- */
+  const signedOut = () => !el.signin.hidden;
+  /** A 401 for the key in use: take the one another tab stored since, or ask for a code. */
+  function lostKey(used) {
+    if (used !== key) return; // an answer to an older key
+    const stored = lsGet(KEY);
+    if (stored && stored !== used) { signedIn(stored); return; }
+    lsSet(KEY, null);
+    key = '';
+    showSignin();
+  }
+  /** Everything but the sign-in page and the notices is out of reach while signed out. */
+  function setBehind(on) {
+    for (const n of document.body.children) if (n !== el.signin && n !== el.toasts && n !== el.live) n.inert = on;
+  }
+  function showSignin() {
     if (es) es.close();
+    clearTimeout(retryTimer);
+    if (signedOut()) return;
+    closePop(false); hideTip();
+    // The message sheet and the reply boxes stay as they are, so typed text is there after signing in.
+    closeLayer(el.confirmLayer); closeLayer(el.panelLayer);
+    el.signinTitle.textContent = 'Sign in to murmur on ' + location.hostname;
+    el.signinCode.value = '';
+    signinError('');
+    el.signin.hidden = false;
+    setBehind(true);
+    el.signinCode.focus();
+    // With another hash in the address the browser moves focus to that target once the page has loaded.
+    if (document.readyState !== 'complete') window.addEventListener('load', () => setTimeout(() => el.signinCode.focus()), { once: true });
+  }
+  function signinError(msg) {
+    el.signinErr.textContent = msg;
+    if (msg) el.signinCode.setAttribute('aria-invalid', 'true'); else el.signinCode.removeAttribute('aria-invalid');
+  }
+  let trading = false;
+  async function trade(code) {
+    if (trading) return; // a second submit would spend a used code and ask again
+    trading = true;
+    try {
+      signedIn((await api('/api/signin', { method: 'POST', body: { code }, open: true })).key);
+    } catch (e) {
+      if (!key) { // unless another tab signed this one in meanwhile
+        showSignin();
+        signinError(e.status === 401 ? 'That code is wrong or has expired.' : e.status === 429 ? 'Too many tries. Wait a second and try again.' : e.message);
+        el.signinCode.select();
+      }
+    }
+    trading = false;
+  }
+  function signedIn(k) {
+    key = k;
+    lsSet(KEY, k);
+    el.signin.hidden = true;
+    setBehind(false);
+    const loaded = start();
+    const top = layers[layers.length - 1];
+    if (top) { const f = $('textarea, input, button', top.el); if (f) f.focus(); return; }
+    // A reply that is on screen keeps the person in its thread; opening the thread again would drop the text.
+    const reply = state.openReply && $('textarea', state.openReply.slot);
+    if (reply && reply.offsetParent) { reply.focus(); return; }
+    showPane('list');
+    const wrap = $('#threadlist-wrap');
+    wrap.focus();
+    loaded.then(() => {
+      const row = $('[role="option"][tabindex="0"]', el.list);
+      if (row && document.activeElement === wrap) row.focus();
+    });
+  }
+  /** At load, and when a code arrives in the address: a stored key that still works wins over the code. */
+  async function enter(code) {
+    if (code && key) {
+      try { await api('/api/access'); } catch (_) { /* a 401 has dropped the key */ }
+    }
+    if (code && !key) { await trade(code); return; }
+    if (key) start(); else showSignin();
+  }
+  function start() {
+    state.stale = false;
+    connectSSE();
+    loadSettings().catch(() => {});
+    // A thread left open behind the sign-in page has missed messages and delivery marks.
+    syncThread();
+    refreshDeliveries();
+    return reloadAll();
   }
 
   /* ---------- format ---------- */
@@ -251,14 +337,17 @@
       sorted.length > max ? h('span', { class: 'more num', 'aria-hidden': 'true', text: '+' + (sorted.length - max) }) : null,
       h('span', { class: 'sr-only', text: 'With ' + sorted.map(nameOf).join(', ') }));
   }
+  const KEPT = 'The broker is not running. Your message is still here.';
   const plural = (n, one, many) => fmtN(n) + ' ' + (n === 1 ? one : many);
   function copyText(text, label) {
     const done = () => toast('Copied ' + (label || text));
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => toast('Copy failed', 'err'));
     else {
+      const was = document.activeElement;
       const ta = h('textarea', { 'aria-hidden': 'true' }); ta.value = text; document.body.append(ta); ta.select();
-      try { document.execCommand('copy'); done(); } catch (_) { toast('Copy failed', 'err'); }
+      try { if (!document.execCommand('copy')) throw new Error('refused'); done(); } catch (_) { toast('Copy failed', 'err'); }
       ta.remove();
+      if (was && was.focus) was.focus();
     }
   }
   function toast(msg, kind) {
@@ -436,7 +525,10 @@
   async function reloadAll() {
     const results = await Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]);
     const failed = results.find((r) => r.status === 'rejected');
-    if (failed && failed.reason.status !== 401) {
+    if (failed && failed.reason.code === 'broker_down') {
+      // What is on screen stays; the sidebar is drawn anyway, so Settings can be opened.
+      state.loading.peers = false; renderPeers();
+    } else if (failed && failed.reason.status !== 401) {
       state.offline = true; state.loading.list = false; state.loading.peers = false;
       renderList(); renderPeers();
     }
@@ -769,7 +861,7 @@
     el.listMore.replaceChildren();
     if (state.offline) {
       host.replaceChildren(); host.hidden = true; el.chips.replaceChildren();
-      box.replaceChildren(empty('offline', 'The broker is offline', 'The dashboard lost the message bus. If murmur dashboard stopped, run it again and open its new link.', { label: 'Try again', run: () => reloadAll() }));
+      box.replaceChildren(empty('offline', 'The broker is offline', 'The dashboard is not answering. If murmur dashboard stopped, run it again.', { label: 'Try again', run: () => reloadAll() }));
       return;
     }
     if (state.loading.list || (state.view === 'waiting' && !state.inbox)) {
@@ -1178,7 +1270,7 @@
       if (verdict && !new RegExp('^\\s*' + KEYWORD[verdict], 'i').test(text)) text = KEYWORD[verdict] + ' ' + text;
       try {
         await api('/api/reply', { method: 'POST', body: Object.assign({ messageId: m.id, body: text }, verdict ? { verdict } : {}) });
-      } catch (e) { err.textContent = e.message; send.disabled = false; return; }
+      } catch (e) { err.textContent = e.code === 'broker_down' ? KEPT : e.message; send.disabled = false; return; }
       if (state.openReply && state.openReply.slot === slot) closeReply();
       if (waiting) {
         try { await markDone([m.id], { quiet: true, lenient: true }); toast('Replied and marked done'); } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
@@ -1726,7 +1818,7 @@
       try {
         const res = await api('/api/send', { method: 'POST', body: payload });
         await cfg.onSent(res, payload);
-      } catch (e) { bodyErr.textContent = e.message; }
+      } catch (e) { bodyErr.textContent = e.code === 'broker_down' ? KEPT : e.message; }
       sending = false;
       if (cfg.onBusy) cfg.onBusy(false);
       notify();
@@ -2037,12 +2129,94 @@
     b.addEventListener('click', () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); onChange(v); });
     return b;
   }
+  const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
+  /** Settings, Access: the address, sharing, start with the computer, signed-in browsers and codes. */
+  function accessSection(first, failed) {
+    const card = h('div', { class: 'set-card' });
+    let a = first;
+    let editing = false;
+    let moved = false;
+    let code = null;
+    const post = (path, body) => api(path, { method: 'POST', body });
+    const reload = async () => { a = await api('/api/access'); paint(); };
+    const fail = (e) => { toast(e.message, 'err'); paint(); reload().catch(() => {}); };
+    const btn = (k, text, onclick, cls, label) => h('button', { type: 'button', class: 'btn btn-s ' + (cls || 'btn-outline'), 'data-k': k, 'aria-label': label, onclick, text });
+    const focusK = (k) => { const n = card.querySelector('[data-k="' + k + '"]') || card.querySelector('[data-k]'); if (n) n.focus({ preventScroll: true }); };
+    function addressRow() {
+      const out = row('Address', 'Bookmark this. It never changes.', h('div', { class: 'set-ctl' },
+        h('code', { class: 'set-code', text: a.address }),
+        h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy', 'aria-label': 'Copy address', onclick: () => copyText(a.address, 'address') }, icon('copy', 's')),
+        a.here ? btn('change', 'Change', () => { editing = !editing; paint(); if (editing) focusK('host'); }, 'btn-ghost') : null));
+      if (moved) out.append(h('p', { class: 'set-d set-more', text: 'Open it and sign in there once. This one keeps working.' }));
+      if (!editing || !a.here) return out;
+      const input = h('input', { type: 'text', 'data-k': 'host', 'aria-label': 'Computer name', 'aria-describedby': 'st-host-err', maxlength: '253', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+      input.value = a.host;
+      const err = h('p', { class: 'err', id: 'st-host-err', role: 'alert' });
+      const save = async (host) => {
+        const old = a.address;
+        try { a = await post('/api/access', { host }); } catch (e) { err.textContent = e.message; input.setAttribute('aria-invalid', 'true'); input.focus(); return; }
+        editing = false;
+        moved = a.address !== old;
+        paint(); focusK('change');
+        if (moved) announce('The address is now ' + a.address + '. Open it and sign in there once. This one keeps working.');
+      };
+      const typed = () => { if (input.value.trim()) save(input.value.trim()); };
+      input.addEventListener('input', () => { err.textContent = ''; input.removeAttribute('aria-invalid'); });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
+      out.append(h('div', { class: 'field set-more' }, input, err, h('div', { class: 'set-ctl' }, btn('save', 'Save', typed, 'btn-outline', 'Save name'), btn('default', 'Use the default', () => save(null), 'btn-ghost'))));
+      return out;
+    }
+    function toggle(name, label, on) {
+      if (!a.here) return h('span', { class: 'muted', text: on ? 'On' : 'Off' });
+      const sw = switchEl(label, on, (v) => post('/api/access', { [name]: v }).then((next) => { a = next; paint(); }).catch(fail));
+      sw.dataset.k = name;
+      return sw;
+    }
+    async function signOut(b) {
+      const used = key;
+      if (b.you && !(await confirmDialog({ title: 'Sign out this browser?', text: 'You need a new code to sign in here again.', confirmLabel: 'Sign out' }))) return;
+      try { await post('/api/access/signout', { id: b.id }); } catch (e) { if (e.status !== 404) { fail(e); return; } }
+      if (b.you) { lostKey(used); return; }
+      toast('Signed out ' + b.name);
+      reload().catch(fail);
+    }
+    const browserRow = (b) => row(b.name, (b.you ? 'This browser, signed in ' : 'Signed in ') + DATE_SHORT.format(b.createdAt) + (b.you ? '' : ', last used ' + ago(b.usedAt)),
+      h('div', { class: 'set-ctl' }, b.you ? h('span', { class: 'muted', text: 'now' }) : null,
+        a.here || b.you ? btn('out:' + b.id, 'Sign out', () => signOut(b), 'btn-ghost', 'Sign out ' + b.name) : null));
+    function deviceRow() {
+      const out = row('Add a device', 'Open the address there and enter a code.', a.here ? btn('code', 'Show a code', async () => {
+        try { code = await post('/api/access/code', {}); } catch (e) { fail(e); return; }
+        paint();
+        announce('Code ' + code.code.split('').join(' ') + '. Works once, for 10 minutes');
+      }) : null);
+      if (code && code.expiresAt > now()) out.append(h('div', { class: 'set-more' }, h('p', { class: 'code', text: code.code }), h('p', { class: 'set-d', text: 'Works once, for 10 minutes' })));
+      if (!a.sharing) out.append(h('p', { class: 'set-d set-more', text: 'Turn on sharing so other devices can reach this computer.' }));
+      return out;
+    }
+    function paint() {
+      const had = card.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+      card.replaceChildren(...[
+        addressRow(),
+        row('Share on the local network', 'Other devices can open this address and sign in with a code. Traffic is not encrypted, so use it on a network you trust.', toggle('sharing', 'Share on the local network', a.sharing)),
+        a.atLogin == null ? null : row('Start with the computer', 'Keeps this page available after a restart. Takes effect at your next login.', toggle('atLogin', 'Start with the computer', a.atLogin)),
+        ...a.browsers.slice().sort((x, y) => y.you - x.you).map(browserRow),
+        deviceRow(),
+        a.here ? null : h('p', { class: 'set-note', text: 'Change these on the computer that runs murmur.' }),
+      ].filter(Boolean));
+      if (had) focusK(had);
+    }
+    if (a) paint(); else card.append(row('Not available', failed, null));
+    return h('section', { class: 'set-sec' }, h('h3', { text: 'Access' }), card);
+  }
   async function openSettings() {
     let st = state.settings;
+    let access = null;
+    let accessFailed = '';
+    try { access = await api('/api/access'); } catch (e) { accessFailed = e.message; }
+    if (!key) return;
     try { st = await loadSettings(); } catch (_) {
       if (!st) { const o = peerOf(state.owner) || {}; st = { handle: state.owner || '', display: o.display || '', role: o.role || '', version: '' }; }
     }
-    const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
     const dispIn = h('input', { id: 'st-display', 'aria-label': 'Display name', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'st-display-err' });
     const roleIn = h('input', { id: 'st-role', 'aria-label': 'Role', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false', placeholder: 'For example product owner', 'aria-describedby': 'st-role-err' });
     dispIn.value = st.display || ''; roleIn.value = st.role || '';
@@ -2081,6 +2255,7 @@
     const card = (...rows) => h('div', { class: 'set-card' }, rows);
     const sec = (title, ...rows) => h('section', { class: 'set-sec' }, h('h3', { text: title }), card(...rows));
     showPanel('Settings', [
+      accessSection(access, accessFailed),
       sec('Profile',
         row('Display name', 'Shown to other agents and in the sidebar.', h('div', { class: 'field' }, dispIn, dErr), true),
         row('Role', 'Optional. What you do here.', h('div', { class: 'field' }, roleIn, rErr), true),
@@ -2094,9 +2269,8 @@
       sec('Sidebar',
         row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => { prefs.offline = v; lsSet('murmur-offline', v ? '1' : null); state.offlineOpen = v; renderPeers(); }))),
       sec('About',
-        row('murmur', st.version ? 'Version ' + st.version : 'Version unknown', h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => { closePanel(); setTimeout(openKeys, 270); } }, icon('keyboard', 's'), 'Keyboard shortcuts')),
-        h('p', { class: 'set-note', text: 'This link stops working when murmur dashboard stops. Run it again for a new one.' })),
-    ], [h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'btn btn-ghost', onclick: closePanel, text: 'Close' }), save], dispIn);
+        row('murmur', st.version ? 'Version ' + st.version : 'Version unknown', h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => { closePanel(); setTimeout(openKeys, 270); } }, icon('keyboard', 's'), 'Keyboard shortcuts'))),
+    ], [h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'btn btn-ghost', onclick: closePanel, text: 'Close' }), save], null);
   }
 
   /* shortcuts dialog */
@@ -2132,11 +2306,14 @@
   }
 
   /* ---------- live stream ---------- */
+  // The stream is back, so "the broker is not running" is no longer true; the typed text stays.
+  const dropKept = () => document.querySelectorAll('.err').forEach((n) => { if (n.textContent === KEPT) n.textContent = ''; });
   function connectSSE() {
     if (es) es.close();
-    setConn('connecting');
-    es = new EventSource('/api/stream?t=' + encodeURIComponent(token));
-    es.onopen = () => { setConn('live'); if (state.stale) { state.stale = false; reloadAll(); } };
+    clearTimeout(retryTimer);
+    if (!state.stale) setConn('connecting');
+    es = new EventSource('/api/stream?t=' + encodeURIComponent(key));
+    es.onopen = () => { setConn('live'); if (state.stale) { state.stale = false; dropKept(); reloadAll(); syncThread(); refreshDeliveries(); } };
     es.addEventListener('message', (ev) => {
       let m;
       try { m = JSON.parse(ev.data); } catch (_) { return; }
@@ -2146,8 +2323,8 @@
     });
     es.onerror = () => {
       state.stale = true;
-      setConn(es.readyState === EventSource.CLOSED ? 'offline' : 'retry');
-      api('/api/status').catch(() => {}); // surfaces a 401 as the expired page
+      setConn('retry');
+      api('/api/status').catch(() => {}); // a 401 asks for a code, an unreachable server says Offline
       if (es.readyState === EventSource.CLOSED) { clearTimeout(retryTimer); retryTimer = setTimeout(connectSSE, 3000); }
     };
   }
@@ -2156,6 +2333,7 @@
   let gPending = false;
   let gTimer = null;
   function onKey(e) {
+    if (signedOut()) return;
     if (openedPop && menuKeys(e)) return;
     const top = layers[layers.length - 1];
     if (e.key === 'Escape') {
@@ -2217,7 +2395,7 @@
       'seg-waiting', 'seg-waiting-n', 'seg-all', 'chips', 'threadlist', 'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list',
       'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'sheet-cancel', 'send-btn', 'send-kbd', 'pal-filters', 'row-act',
       'panel-layer', 'panel-title', 'panel-body', 'panel-foot', 'panel-close', 'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok',
-      'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live', 'expired', 'scrim', 'bulk', 'main']) {
+      'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live', 'signin', 'signin-form', 'signin-title', 'signin-code', 'signin-err', 'scrim', 'bulk', 'main']) {
       el[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
     }
     el.title = el.pageTitle; el.list = el.threadlist; el.palLayer = el.paletteLayer;
@@ -2227,7 +2405,6 @@
     state.offlineOpen = prefs.offline;
     wireTips();
     paintTheme();
-    if (!token) { showExpired(); return; }
 
     el.themeBtn.addEventListener('click', toggleTheme);
     mqDark.addEventListener('change', (e) => {
@@ -2270,16 +2447,28 @@
     el.list.addEventListener('focusout', () => hideRowAct());
     buildPalFilters();
 
+    el.signinForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = el.signinCode.value.trim();
+      signinError(''); // cleared first, so the same message is read out again
+      if (code) trade(code); else el.signinCode.focus();
+    });
+    el.signinCode.addEventListener('input', () => signinError(''));
+    // Another tab of this browser signed in.
+    window.addEventListener('storage', (e) => {
+      if (e.key !== KEY || !e.newValue || e.newValue === key) return;
+      if (signedOut()) signedIn(e.newValue); else key = e.newValue;
+    });
+    window.addEventListener('hashchange', () => { const code = takeCode(); if (code) enter(code); });
+
     renderPeers();
     renderList();
     viewEmpty();
     showPane('list');
-    connectSSE();
-    reloadAll();
-    loadSettings().catch(() => {});
     setInterval(refreshTimes, 30000);
-    setInterval(() => { if (!document.hidden) loadStatus().catch(() => {}); }, 10000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshTimes(); refreshSoon(); } });
+    setInterval(() => { if (key && !document.hidden) loadStatus().catch(() => {}); }, 10000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshTimes(); if (key) refreshSoon(); } });
+    enter(linkCode);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

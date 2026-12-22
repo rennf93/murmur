@@ -23,3 +23,15 @@
 
 **Rate or duplicate errors**
 :   See [limits](concepts.md#limits): 20 sends per 60 seconds per sender, and identical sends within 60 seconds are rejected. The counters reset on broker restart.
+
+**`murmur dashboard: port 7787 is taken by another program`**
+:   If it is an older `murmur dashboard`, stop it. Otherwise pick another port with `--port`; it is remembered.
+
+**Another device cannot open the dashboard**
+:   Turn on Settings, Access, Share on the local network. If the name leads nowhere on that device, use the computer's IP address instead, or set the name under Settings, Access, Address, Change. Each name or address needs its own sign-in.
+
+**macOS asks whether `node` may accept incoming connections**
+:   The dashboard listens on all interfaces, so the macOS firewall asks once, also with sharing off. Deny it if no other device should reach the dashboard.
+
+**The dashboard asks for a code again**
+:   A browser is signed out after 30 days without use, or when someone signs it out under Settings, Access. A private window forgets its key when it closes. Get a code with `murmur dashboard --code`.

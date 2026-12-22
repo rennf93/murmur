@@ -242,3 +242,81 @@ export async function connectBroker(opts: MurmurClientOptions, retryDelayMs = 10
     throw err;
   }
 }
+
+// A broker connection for a long-lived process: when it drops, this connects
+// and registers again until close(). It never starts a broker itself.
+export class LastingClient {
+  up = false;
+  onChange: ((up: boolean) => void) | undefined;
+  private client: MurmurClient | undefined;
+  private timer: NodeJS.Timeout | undefined;
+  private stopped = false;
+
+  // connect: a plain connection. hello: the register message, sent on every connection.
+  constructor(private readonly opts: { connect: () => Promise<MurmurClient>; hello: () => object; retryMs?: number }) {}
+
+  // One try with `first`. A broker that is away starts the retries; any other error rejects.
+  async open(first: () => Promise<MurmurClient>): Promise<void> {
+    try {
+      await this.attempt(first);
+    } catch (err) {
+      if (!isBrokerDown(err)) {
+        throw err;
+      }
+      this.retry();
+    }
+  }
+
+  request<T>(msg: object): Promise<T> {
+    if (!this.up) {
+      return Promise.reject(new MurmurError('broker_down', 'the broker is not running'));
+    }
+    return (this.client as MurmurClient).request<T>(msg as Parameters<MurmurClient['request']>[0]);
+  }
+
+  close(): void {
+    this.stopped = true;
+    this.up = false;
+    clearTimeout(this.timer);
+    if (this.client !== undefined) {
+      this.client.onClosed = undefined;
+      this.client.close();
+    }
+  }
+
+  private async attempt(connect: () => Promise<MurmurClient>): Promise<void> {
+    const client = await connect();
+    if (this.stopped) {
+      client.close();
+      return;
+    }
+    // Held before the hello is answered, so close() can end a try that hangs.
+    this.client = client;
+    try {
+      await client.request(this.opts.hello() as Parameters<MurmurClient['request']>[0]);
+    } catch (err) {
+      client.close();
+      throw err;
+    }
+    if (this.stopped) {
+      return;
+    }
+    client.onClosed = () => {
+      this.up = false;
+      this.onChange?.(false);
+      this.retry();
+    };
+    this.up = true;
+    this.onChange?.(true);
+  }
+
+  private retry(): void {
+    if (this.stopped) {
+      return;
+    }
+    this.timer = setTimeout(() => {
+      this.attempt(this.opts.connect).catch(() => this.retry());
+    }, this.opts.retryMs ?? 2000);
+    this.timer.unref();
+  }
+}
