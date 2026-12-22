@@ -2,7 +2,8 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { UsageReader } from '../src/usage.js';
+import { MurmurError, type UsageMessage, type UsageResult } from '../src/protocol.js';
+import { UsageReader, UsageReporter } from '../src/usage.js';
 import { claudeAnswer, codexStep } from './fixtures/usage.js';
 
 const NOON = new Date(2026, 11, 22, 12).toISOString();
@@ -205,4 +206,82 @@ describe('a Codex record', () => {
 
 it.each([['claude', true], ['codex', true], ['gemini', false], ['zcode', false]])('%s records can be read: %s', (client, readable) => {
   expect(UsageReader.for({ id: 's', client, path: '/none/s.jsonl' }, 0)?.id).toBe(readable ? 's' : undefined);
+});
+
+describe('UsageReporter', () => {
+  const answer = (id: string, client = 'claude'): UsageResult => ({ record: { id, client, path: join(home, id + '.jsonl') } });
+  let sent: Omit<UsageMessage, 'v' | 'id'>[];
+  beforeEach(() => {
+    sent = [];
+    write('A.jsonl', [a1]);
+  });
+
+  function reporterFor(...answers: (UsageResult | Error)[]): UsageReporter {
+    return new UsageReporter((msg) => {
+      sent.push(msg);
+      const next = answers.shift() as UsageResult | Error;
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+    }, 50);
+  }
+  const totals = (): unknown[] => sent.map((m) => [m.report?.record, m.report?.days[0]?.fresh]);
+
+  it('sends the end of the old record before it moves to the new one after a clear', async () => {
+    const reporter = reporterFor(answer('A'), answer('A'), answer('B'), answer('B'));
+    await reporter.report();
+    appendFileSync(join(home, 'A.jsonl'), a2 + '\n');
+    write('B.jsonl', [a1]);
+    await reporter.report();
+    expect(totals()).toEqual([[undefined, undefined], ['A', 1011], ['A', 2022], ['B', 1011]]);
+  });
+
+  it('keeps its record when the broker names none, and only asks for one with nothing counted', async () => {
+    const reporter = reporterFor(answer('A'), answer('A'), { record: null }, answer('empty'), answer('empty'));
+    await reporter.report();
+    await reporter.report();
+    await reporter.report();
+    await reporter.report();
+    expect(totals()).toEqual([[undefined, undefined], ['A', 1011], ['A', 1011], ['A', 1011], [undefined, undefined]]);
+  });
+
+  it('goes on asking and sends nothing for a CLI whose record cannot be read', async () => {
+    const reporter = reporterFor(answer('A', 'gemini'), answer('A', 'gemini'));
+    await reporter.report();
+    await reporter.report();
+    expect(sent).toEqual([{ type: 'usage' }, { type: 'usage' }]);
+  });
+
+  it.each([
+    ['an older broker', new MurmurError('bad_request', 'unknown message type: usage')],
+    ['a closed connection', new MurmurError('broker_closed', 'connection to the broker is closed')],
+  ])('stays quiet with %s and carries on afterwards', async (_, failure) => {
+    const reporter = reporterFor(answer('A'), failure, answer('A'));
+    await expect(reporter.report()).resolves.toBeUndefined();
+    await reporter.report();
+    expect(totals()).toEqual([[undefined, undefined], ['A', 1011], ['A', 1011]]);
+  });
+
+  it('stays quiet when a record cannot be read, and reads it the next time', async () => {
+    mkdirSync(join(home, 'B.jsonl'));
+    const reporter = reporterFor(answer('B'), answer('B'));
+    await expect(reporter.report()).resolves.toBeUndefined();
+    rmSync(join(home, 'B.jsonl'), { recursive: true });
+    write('B.jsonl', [a1]);
+    await reporter.report();
+    expect(totals()).toEqual([[undefined, undefined], ['B', 1011]]);
+  });
+
+  it('runs one report at a time', async () => {
+    const answers: ((result: UsageResult) => void)[] = [];
+    const reporter = new UsageReporter(() => new Promise((resolve) => answers.push(resolve)), 50);
+    const first = reporter.report();
+    const second = reporter.report();
+    await new Promise(setImmediate);
+    expect(answers).toHaveLength(1);
+    answers[0]?.({ record: null });
+    await first;
+    await new Promise(setImmediate);
+    expect(answers).toHaveLength(2);
+    answers[1]?.({ record: null });
+    await second;
+  });
 });

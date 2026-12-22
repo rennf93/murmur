@@ -1,7 +1,7 @@
 import { open, readdir } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { LineReader, dayOf, type UsageDay, type UsageRecord, type UsageReport } from './protocol.js';
+import { LineReader, dayOf, type UsageDay, type UsageMessage, type UsageRecord, type UsageReport, type UsageResult } from './protocol.js';
 
 const CHUNK_BYTES = 1024 * 1024;
 
@@ -190,5 +190,34 @@ export class UsageReader {
     if (!file.counted) day.intro += this.intro;
     file.counted = true;
     return true;
+  }
+}
+
+// Sends the broker the totals of this session's record, and follows it to the next one.
+export class UsageReporter {
+  private reader: UsageReader | null = null;
+  private last: Promise<void> = Promise.resolve();
+
+  constructor(private readonly request: (msg: Omit<UsageMessage, 'v' | 'id'>) => Promise<UsageResult>, private readonly intro: number) {}
+
+  // Never rejects: what failed is tried again by the next call, with full totals.
+  report(): Promise<void> {
+    this.last = this.last.then(() => this.send()).catch(() => {});
+    return this.last;
+  }
+
+  private async send(): Promise<void> {
+    const report = await this.totals();
+    const { record } = await this.request({ type: 'usage', ...(report ? { report } : {}) });
+    if (record === null || record.id === this.reader?.id) return;
+    this.reader = UsageReader.for(record, this.intro);
+    const next = await this.totals();
+    if (next) await this.request({ type: 'usage', report: next });
+  }
+
+  // Undefined while there is nothing to count.
+  private async totals(): Promise<UsageReport | undefined> {
+    const report = await this.reader?.read();
+    return report?.days.length ? report : undefined;
   }
 }
