@@ -1,11 +1,11 @@
 import * as net from 'node:net';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LineReader, MurmurError, encodeLine } from '../src/protocol.js';
 import type { ServerEvent } from '../src/protocol.js';
-import { MurmurClient, connectBroker, isBrokerDown, isMurmurError } from '../src/client.js';
+import { LastingClient, MurmurClient, connectBroker, isBrokerDown, isMurmurError } from '../src/client.js';
 
 // connectBroker's autostart spawns a detached broker; the spawn is replaced
 // so a test can decide whether, and when, a broker appears.
@@ -550,5 +550,148 @@ describe('connectBroker', () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(25);
     expect(spawnState.calls).toHaveLength(1);
     rmSync(at.dir, { recursive: true, force: true });
+  });
+});
+
+describe('lasting client', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // A lasting client on one socket path, on a fake clock, with every change recorded.
+  function lasting(socketPath: string) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const connect = vi.fn(() => MurmurClient.connect({ socketPath, token: 'tok' }));
+    const client = new LastingClient({ connect, hello: () => ({ type: 'register', handle: 'dash' }) });
+    const changes: boolean[] = [];
+    client.onChange = (up) => changes.push(up);
+    return { client, connect, changes };
+  }
+
+  // A broker that answers everything except the listed types, and records what it got.
+  function recording(broker: Broker, silent: string[] = []): string[] {
+    const got: string[] = [];
+    broker.setHandler(
+      authThen((conn, msg) => {
+        got.push(msg.type);
+        if (!silent.includes(msg.type)) {
+          conn.write(encodeLine({ v: 1, id: msg.id, ok: true, result: { echoed: msg.type } }));
+        }
+      }),
+    );
+    return got;
+  }
+
+  const down = (): { dir: string; socketPath: string } => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-client-'));
+    return { dir, socketPath: join(dir, 'bus.sock') };
+  };
+
+  it('comes back after the broker restarts, registers again, and never starts one itself', async () => {
+    process.env.MURMUR_AUTOSTART = '1';
+    const at = down();
+    const first = await startBroker(at);
+    const before = recording(first);
+    const { client, connect, changes } = lasting(at.socketPath);
+    await client.open(connect);
+    await expect(client.request({ type: 'status' })).resolves.toEqual({ echoed: 'status' });
+    await first.close();
+    await vi.waitFor(() => expect(changes).toEqual([true, false]));
+    mkdirSync(at.dir);
+    const after = recording(await startBroker(at));
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(() => expect(changes).toEqual([true, false, true]));
+    expect([before, after]).toEqual([['register', 'status'], ['register']]);
+    expect(spawnState.calls).toEqual([]);
+    client.close();
+  });
+
+  it('starts without a broker and connects when there is one, however many tries it takes', async () => {
+    const at = down();
+    const { client, connect, changes } = lasting(at.socketPath);
+    await client.open(connect);
+    expect(client.up).toBe(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+    expect(connect).toHaveBeenCalledTimes(2);
+    recording(await startBroker(at));
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(() => expect(client.up).toBe(true));
+    expect(changes).toEqual([true]);
+    client.close();
+  });
+
+  it('closes a connection whose hello is refused', async () => {
+    const broker = await startBroker();
+    broker.setHandler(
+      authThen((conn, msg) => {
+        conn.write(encodeLine({ v: 1, id: msg.id, ok: false, error: { code: 'bad_request', message: 'no' } }));
+      }),
+    );
+    const { client, connect } = lasting(broker.socketPath);
+    await expect(client.open(connect)).rejects.toMatchObject({ code: 'bad_request' });
+    await vi.waitFor(() => expect(broker.lastConnection().readableEnded).toBe(true));
+    expect(client.up).toBe(false);
+  });
+
+  it.each(['bad_token', 'socket_denied'] as const)('gives up at once on %s at the start', async (code) => {
+    const { client, connect } = lasting('unused');
+    await expect(client.open(() => Promise.reject(new MurmurError(code, 'x')))).rejects.toMatchObject({ code });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('refuses requests while away, and fails the one in flight', async () => {
+    const broker = await startBroker();
+    recording(broker, ['status']);
+    const { client, connect } = lasting(broker.socketPath);
+    await expect(client.request({ type: 'status' })).rejects.toMatchObject({ code: 'broker_down' });
+    await client.open(connect);
+    const inFlight = client.request({ type: 'status' });
+    broker.destroyConnections();
+    await expect(inFlight).rejects.toMatchObject({ code: 'broker_closed' });
+    await expect(client.request({ type: 'status' })).rejects.toMatchObject({ code: 'broker_down' });
+    client.close();
+  });
+
+  it('stops trying when closed, and says nothing', async () => {
+    const broker = await startBroker();
+    recording(broker);
+    const up = lasting(broker.socketPath);
+    await up.client.open(up.connect);
+    up.client.close();
+    await vi.waitFor(() => expect(broker.lastConnection().readableEnded).toBe(true));
+    expect(up.changes).toEqual([true]);
+
+    const away = lasting(down().socketPath);
+    await away.client.open(away.connect);
+    away.client.close();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(away.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops also in the middle of a try: connecting, waiting for the hello, or just answered', async () => {
+    const broker = await startBroker();
+    const got = recording(broker, ['register']);
+
+    const connecting = lasting(broker.socketPath);
+    const opening = connecting.client.open(connecting.connect);
+    connecting.client.close();
+    await opening;
+
+    const waiting = lasting(broker.socketPath);
+    const hanging = waiting.client.open(waiting.connect);
+    await vi.waitFor(() => expect(got).toEqual(['register']));
+    waiting.client.close();
+    await hanging;
+
+    const answered = lasting(broker.socketPath);
+    const stub = { request: async () => answered.client.close(), close: () => {} };
+    await answered.client.open(async () => stub as unknown as MurmurClient);
+
+    for (const t of [connecting, waiting, answered]) {
+      expect([t.client.up, t.changes]).toEqual([false, []]);
+    }
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
