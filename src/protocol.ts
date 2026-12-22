@@ -51,6 +51,23 @@ export interface UsageReport { record: string; model: string | null; days: Usage
 export interface UsageRecord { id: string; client: string; path: string }
 export interface UsageResult { record: UsageRecord | null }
 
+// The owner's list: the days it can cover, today included; 0 is everything counted.
+export const USAGE_PERIODS: readonly number[] = [7, 14, 0];
+export interface UsageListResult {
+  // The first day anything was counted; nothing before it is in any number.
+  since: string | null;
+  // Tokens, measured. Every day of the period, null before since.
+  days: Array<{ day: string; fresh: number | null; cached: number | null }>;
+  // Everything else is in characters. served.chars: what reached the sessions.
+  served: { chars: number };
+  // lookup + card + shortened - own is what murmur left out; own is what it added.
+  left: { lookup: number; card: number; shortened: number; own: number };
+  // The same deliveries: in full once, with the last 50 messages, with the whole thread.
+  other: { once: number; last50: number; whole: number };
+  // left is this session's share of the net. fresh and cached are null without a report.
+  sessions: Array<{ handle: string; client: string | null; model: string | null; fresh: number | null; cached: number | null; chars: number; left: number }>;
+}
+
 const DAY_FORMAT = new Intl.DateTimeFormat('sv-SE');
 
 // The local calendar day, as 2026-12-22.
@@ -691,6 +708,10 @@ export interface UsageMessage {
   id: number;
   type: 'usage';
   report?: UsageReport;
+  // The owner only: the list over days (one of USAGE_PERIODS), of one group.
+  list?: boolean;
+  days?: number;
+  group?: string;
 }
 
 export type ClientMessage =

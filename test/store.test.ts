@@ -971,6 +971,41 @@ describe('usage counts', () => {
   });
 });
 
+describe('the same conversations, other ways', () => {
+  // 60 messages of 1 to 60 characters, each delivered to two readers and the owner.
+  function talk(): void {
+    store.upsertPeer('renn', null, null, true, 1);
+    const thread = store.createThread('alpha', 1);
+    for (let n = 1; n <= 60; n += 1) {
+      const { id } = appendMessage(thread, { body: 'x'.repeat(n), createdAt: n });
+      store.addDeliveries(id, ['beta', 'gamma', 'renn'], n);
+    }
+  }
+  // The sum of 1 to n.
+  const upTo = (n: number): number => (n * (n + 1)) / 2;
+  let once = upTo(60);
+  let last50 = 0;
+  let whole = 0;
+  for (let n = 1; n <= 60; n += 1) {
+    last50 += upTo(n) - upTo(Math.max(0, n - 50));
+    whole += upTo(n);
+  }
+
+  it.each<[string, string[] | null, number]>([
+    ['every session', null, 2],
+    ['one of them', ['beta'], 1],
+    ['nobody', [], 0],
+  ])('sums once, the last 50 and the whole conversation for %s', (_n, members, readers) => {
+    talk();
+    expect(store.otherWays(0, members)).toEqual({ once: once * readers, last50: last50 * readers, whole: whole * readers });
+  });
+
+  it('leaves out earlier messages but still reads them again', () => {
+    talk();
+    expect(store.otherWays(60, ['beta'])).toEqual({ once: 60, last50: upTo(60) - upTo(10), whole: upTo(60) });
+  });
+});
+
 describe('a database from 0.6.0', () => {
   it('gains the archived and renamed-from columns and keeps its rows', () => {
     store.upsertPeer('alpha', null, null, false, 1);

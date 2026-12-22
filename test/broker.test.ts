@@ -37,6 +37,7 @@ import type {
   TailResult,
   GroupsResult,
   HealthResult,
+  UsageListResult,
   InboxResult,
   NotificationEvent,
   NotificationPayload,
@@ -4486,6 +4487,34 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const alpha = await connectPeer(stack, { handle: 'alpha' });
     await req(alpha.client, { type: 'groups', action: 'create', name: 'crew' });
     await expect(req(alpha.client, { type: 'groups', name: 'crew', ...change })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner renames a group or picks its conversation' });
+  });
+});
+
+describe('the usage list, over the wire', () => {
+  const room = async (): Promise<{ owner: Peer; alpha: Peer }> => {
+    const stack = await buildStack();
+    return { owner: await connectOwner(stack), alpha: await connectPeer(stack, { handle: 'alpha' }) };
+  };
+
+  it('answers the owner with what was served, and counts nothing for asking', async () => {
+    const { owner, alpha } = await room();
+    await req(alpha.client, { type: 'status' });
+    const ask = (): Promise<UsageListResult> => req<UsageListResult>(owner.client, { type: 'usage', list: true, days: 7 });
+    const first = await ask();
+    expect(first.sessions).toEqual([expect.objectContaining({ handle: 'alpha', fresh: null, chars: first.served.chars })]);
+    expect(first.served.chars).toBeGreaterThan(0);
+    expect(await ask()).toEqual(first);
+    expect((await req<UsageListResult>(owner.client, { type: 'usage', list: true, days: 0, group: 'none' })).sessions).toEqual([]);
+  });
+
+  it('is for the owner only', async () => {
+    const { alpha } = await room();
+    await expect(req(alpha.client, { type: 'usage', list: true, days: 7 })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads usage' });
+  });
+
+  it.each([[undefined], [1], ['7']])('refuses days %s', async (days) => {
+    const { owner } = await room();
+    await expect(req(owner.client, { type: 'usage', list: true, days })).rejects.toMatchObject({ code: 'bad_request' });
   });
 });
 

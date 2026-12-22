@@ -18,6 +18,7 @@ import {
   NOTIFY_BATCH_MS,
   PEER_ACTIONS,
   PROTOCOL_VERSION,
+  USAGE_PERIODS,
   REFUSALS_KEPT,
   REFUSAL_CODES,
   THREADS_DEFAULT,
@@ -67,6 +68,7 @@ import type {
   ThreadResult,
   ThreadState,
   UsageDay,
+  UsageListResult,
   UsageReport,
   UsageResult,
   Verdict,
@@ -897,7 +899,15 @@ export class Broker {
   }
 
   // Never requireBoundHandle here: it creates a session, and asking must not.
-  private handleUsage(conn: ConnState, rec: Record<string, unknown>): UsageResult {
+  private handleUsage(conn: ConnState, rec: Record<string, unknown>): UsageResult | UsageListResult {
+    if (optBool(rec, 'list') === true) {
+      this.requireOwner(conn, 'reads usage');
+      const days = reqNumber(rec, 'days');
+      if (!USAGE_PERIODS.includes(days)) {
+        throw badRequest('days must be 7, 14 or 0');
+      }
+      return this.core.usageList(days, optString(rec, 'group'));
+    }
     if (rec.report !== undefined) {
       const report = reqUsageReport(rec.report);
       if (conn.handle === null || this.store.getPeer(conn.handle)?.isOwner === true) {

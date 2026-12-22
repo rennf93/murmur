@@ -63,6 +63,7 @@ import type {
   ThreadListEntry,
   ThreadResult,
   ThreadState,
+  UsageListResult,
   Verdict,
 } from './protocol.js';
 
@@ -2015,6 +2016,74 @@ export class MurmurCore {
     } catch {
       // Counting must never fail a session: a failed write drops this count.
     }
+  }
+
+  // What the sessions spent and what murmur left out, over the period that ends
+  // today. Every number starts at the first counted day, and the rows add up:
+  // each kind's left out is plain minus the part of chars that is not murmur's
+  // own, and own is taken off once.
+  usageList(days: number, group?: string): UsageListResult {
+    const today = dayOf(this.nowMs());
+    const since = this.store.firstUsageDay();
+    const shift = (day: string, by: number): string => new Date(Date.parse(day) + by * 86_400_000).toISOString().slice(0, 10);
+    const start = days === 0 ? (since ?? today) : shift(today, 1 - days);
+    const from = since !== null && since > start ? since : start;
+    const name = group?.replace(/^@/, '');
+    const members = name === undefined ? null : (this.store.listGroups().find((g) => g.name === name)?.members ?? []);
+    const byDay = new Map<string, { day: string; fresh: number | null; cached: number | null }>();
+    for (let day = start; day <= today; day = shift(day, 1)) {
+      const known = since !== null && day >= since ? 0 : null;
+      byDay.set(day, { day, fresh: known, cached: known });
+    }
+    const served = { chars: 0 };
+    const left = { lookup: 0, card: 0, shortened: 0, own: 0 };
+    const sessions = new Map<string, UsageListResult['sessions'][number]>();
+    const models = new Map<string, Map<string, number>>();
+    const session = (handle: string): UsageListResult['sessions'][number] => {
+      let found = sessions.get(handle);
+      if (found === undefined) {
+        const client = this.store.sessionsForHandle(handle)[0]?.client ?? null;
+        found = { handle, client, model: null, fresh: null, cached: null, chars: 0, left: 0 };
+        sessions.set(handle, found);
+      }
+      return found;
+    };
+    const counted = (handle: string): boolean => members === null || members.includes(handle);
+    for (const row of this.store.servedSums(from, today).filter((r) => counted(r.handle))) {
+      const out = row.plain - (row.chars - row.own);
+      served.chars += row.chars;
+      left[row.kind === 'lookup' || row.kind === 'card' ? row.kind : 'shortened'] += out;
+      left.own += row.own;
+      const s = session(row.handle);
+      s.chars += row.chars;
+      s.left += out - row.own;
+    }
+    for (const row of this.store.spentSums(from, today).filter((r) => counted(r.handle))) {
+      // intro is characters already, as the session's adapter measured its own text.
+      left.own += row.intro;
+      const s = session(row.handle);
+      s.left -= row.intro;
+      s.fresh = (s.fresh ?? 0) + row.fresh;
+      s.cached = (s.cached ?? 0) + row.cached;
+      const day = byDay.get(row.day) as { fresh: number; cached: number };
+      day.fresh += row.fresh;
+      day.cached += row.cached;
+      if (row.model !== null) {
+        const own = models.get(row.handle) ?? new Map<string, number>();
+        models.set(row.handle, own.set(row.model, (own.get(row.model) ?? 0) + row.fresh));
+      }
+    }
+    for (const [handle, own] of models) {
+      session(handle).model = [...own].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+    }
+    return {
+      since,
+      days: [...byDay.values()],
+      served,
+      left,
+      other: since === null ? { once: 0, last50: 0, whole: 0 } : this.store.otherWays(new Date(from + 'T00:00').getTime(), members),
+      sessions: [...sessions.values()].sort((a, b) => a.handle.localeCompare(b.handle)),
+    };
   }
 
   // The sender's part of a push is the delivered body; of a card, the first line as shown.

@@ -1,7 +1,7 @@
 import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { CARD_KINDS } from './protocol.js';
-import type { ServedKind, ThreadFilter, UsageReport } from './protocol.js';
+import { THREAD_WINDOW_DEFAULT, type ServedKind, type ThreadFilter, type UsageReport } from './protocol.js';
 
 // SQLite persistence layer for the murmur broker. better-sqlite3 is fully
 // synchronous, so every method here is sync. All timestamps are epoch
@@ -721,6 +721,46 @@ export class Store {
       }
     });
     put();
+  }
+
+  firstUsageDay(): string | null {
+    const rec = this.stmt('SELECT coalesce((SELECT MIN(day) FROM usage_served), (SELECT MIN(day) FROM usage_spent)) AS day').get() as { day: string | null };
+    return rec.day;
+  }
+
+  servedSums(from: string, to: string): Array<{ handle: string; kind: ServedKind; chars: number; own: number; plain: number }> {
+    return this.stmt(
+      `SELECT handle, kind, SUM(chars) AS chars, SUM(own) AS own, SUM(plain) AS plain
+       FROM usage_served WHERE day BETWEEN ? AND ? GROUP BY handle, kind`,
+    ).all(from, to) as Array<{ handle: string; kind: ServedKind; chars: number; own: number; plain: number }>;
+  }
+
+  spentSums(from: string, to: string): Array<{ handle: string; day: string; model: string | null; fresh: number; cached: number; intro: number }> {
+    return this.stmt(
+      `SELECT handle, day, model, SUM(fresh) AS fresh, SUM(cached) AS cached, SUM(intro) AS intro
+       FROM usage_spent WHERE day BETWEEN ? AND ? GROUP BY handle, day, model ORDER BY handle, day, model`,
+    ).all(from, to) as Array<{ handle: string; day: string; model: string | null; fresh: number; cached: number; intro: number }>;
+  }
+
+  // What the deliveries of the messages since sinceMs would have cost in
+  // characters: each body once, with the last THREAD_WINDOW_DEFAULT messages of
+  // its thread up to it, and with the whole thread up to it. members null is
+  // every session; the owner is none.
+  otherWays(sinceMs: number, members: string[] | null): { once: number; last50: number; whole: number } {
+    const only = members === null ? null : JSON.stringify(members);
+    return this.stmt(
+      `WITH sizes AS (
+         SELECT id, created_at, n AS once,
+           SUM(n) OVER (t ROWS ${String(THREAD_WINDOW_DEFAULT - 1)} PRECEDING) AS last50,
+           SUM(n) OVER (t ROWS UNBOUNDED PRECEDING) AS whole
+         FROM (SELECT id, created_at, thread_id, seq, LENGTH(body) AS n FROM messages)
+         WINDOW t AS (PARTITION BY thread_id ORDER BY seq))
+       SELECT coalesce(SUM(once), 0) AS once, coalesce(SUM(last50), 0) AS last50, coalesce(SUM(whole), 0) AS whole
+       FROM deliveries JOIN sizes ON sizes.id = deliveries.message_id
+       WHERE sizes.created_at >= ?
+         AND recipient NOT IN (SELECT handle FROM peers WHERE is_owner = 1)
+         AND (? IS NULL OR recipient IN (SELECT value FROM json_each(?)))`,
+    ).get(sinceMs, only, only) as { once: number; last50: number; whole: number };
   }
 
   // Before an owner's rename or merge moves the sessions: they keep the new name

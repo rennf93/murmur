@@ -672,8 +672,14 @@ describe('dashboard routes', () => {
   });
 });
 
+// What these routes say, without the headers and the text call also hands back.
+const said = async (path: string): Promise<Pick<Answer, 'status' | 'body'>> => {
+  const { status, body } = await call(dash, 'GET', path);
+  return { status, body };
+};
+
 describe('dashboard health', () => {
-  const read = async (): Promise<Answer> => call(dash, 'GET', '/api/health');
+  const read = async (): Promise<Pick<Answer, 'status' | 'body'>> => said('/api/health');
   const ours = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
   it.each<[string, () => unknown, Record<string, unknown>]>([
@@ -683,14 +689,50 @@ describe('dashboard health', () => {
     }, { version: null, dashboard: ours }],
   ])('says %s', async (_name, broker, body) => {
     responder = broker;
-    const { status, body: said } = await read();
-    expect({ status, body: said }).toEqual({ status: 200, body });
+    expect(await read()).toEqual({ status: 200, body });
     expect(fake.request).toHaveBeenCalledWith({ type: 'health' });
   });
 
   it('passes every other refusal on', async () => {
     responder = () => {
       throw new MurmurError('bad_request', 'only the owner reads health');
+    };
+    expect((await read()).status).toBe(400);
+  });
+});
+
+describe('dashboard usage', () => {
+  const read = async (query = ''): Promise<Pick<Answer, 'status' | 'body'>> => said('/api/usage' + query);
+  const LIST = { since: null, days: [] };
+
+  it.each<[string, Record<string, unknown>]>([
+    ['', { type: 'usage', list: true, days: 7 }],
+    ['?days=14&group=', { type: 'usage', list: true, days: 14 }],
+    ['?days=0&group=crew', { type: 'usage', list: true, days: 0, group: 'crew' }],
+  ])('passes days and group of "%s"', async (query, request) => {
+    responder = () => LIST;
+    expect(await read(query)).toEqual({ status: 200, body: LIST });
+    expect(fake.request).toHaveBeenCalledWith(request);
+  });
+
+  it.each(['?days=1', '?days=30', '?days=x'])('refuses %s', async (query) => {
+    expect((await read(query)).status).toBe(400);
+    expect(fake.request).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'usage' }));
+  });
+
+  it.each<[string, () => unknown]>([
+    ['one that does not know usage', () => {
+      throw new MurmurError('bad_request', 'unknown message type: usage');
+    }],
+    ['one that answers as to a session', () => ({ record: null })],
+  ])('says no days for an older broker: %s', async (_name, broker) => {
+    responder = broker;
+    expect(await read()).toEqual({ status: 200, body: { days: null } });
+  });
+
+  it('passes every other refusal on', async () => {
+    responder = () => {
+      throw new MurmurError('bad_request', 'only the owner reads usage');
     };
     expect((await read()).status).toBe(400);
   });

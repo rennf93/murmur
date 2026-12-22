@@ -11,7 +11,7 @@ import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } f
 import type { Lookup } from './address.js';
 import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
-import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS } from './protocol.js';
+import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS, USAGE_PERIODS } from './protocol.js';
 import type { MessageFull, StatusResult, ThreadFilter, ThreadListEntry, ThreadResult } from './protocol.js';
 
 // The local web dashboard: a node:http server in front of one owner-registered
@@ -456,6 +456,27 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
   };
 
+  // A broker older than the list does not know usage, or ignores list and answers
+  // as to a session.
+  const usage = async (q: URLSearchParams): Promise<unknown> => {
+    const days = int(q, 'days') ?? 7;
+    if (!USAGE_PERIODS.includes(days)) {
+      throw new MurmurError('bad_request', 'days must be 7, 14 or 0');
+    }
+    const group = q.get('group') ?? '';
+    try {
+      const found = await client.request<object>({ type: 'usage', list: true, days, ...(group === '' ? {} : { group }) });
+      if ('days' in found) {
+        return found;
+      }
+    } catch (e) {
+      if (!(e instanceof MurmurError && e.message.startsWith('unknown message type'))) {
+        throw e;
+      }
+    }
+    return { days: null };
+  };
+
   const route = async (method: string, path: string, q: URLSearchParams, req: IncomingMessage): Promise<unknown> => {
     if (method === 'GET') {
       switch (path) {
@@ -535,6 +556,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         }
         case '/api/health':
           return health();
+        case '/api/usage':
+          return usage(q);
         case '/api/status':
           return client.request({ type: 'status', detail: true });
         case '/api/settings':
