@@ -89,7 +89,7 @@ export class UsageReader {
   private reading: Promise<UsageReport> | null = null;
   private readonly files = new Map<string, FileState>();
   private readonly days = new Map<string, UsageDay>();
-  private readonly seen = new Set<string>(); // Claude message ids already counted
+  private readonly seen = new Map<string, number>(); // Claude message id to the fresh tokens counted
   private readonly sessions = new Map<string, string | null>(); // Codex: rollout path to session_id
 
   private constructor(private readonly record: UsageRecord, private readonly intro: number) {
@@ -175,9 +175,14 @@ export class UsageReader {
     const usage = message?.usage;
     if (entry?.type !== 'assistant' || !message || !usage) return;
     if (main && typeof message.model === 'string' && message.model !== '<synthetic>') this.model = message.model;
-    if (this.seen.has(message.id) || (main && timeOf(entry.timestamp) < this.born!)) return;
     const fresh = count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.output_tokens);
-    if (this.add(file, entry.timestamp, fresh, count(usage.cache_read_input_tokens))) this.seen.add(message.id);
+    // Older versions finished output_tokens on a later line: only the increase is added then.
+    const counted = this.seen.get(message.id);
+    if ((counted !== undefined && fresh <= counted) || (main && timeOf(entry.timestamp) < this.born!)) return;
+    const added = counted === undefined
+      ? this.add(file, entry.timestamp, fresh, count(usage.cache_read_input_tokens))
+      : this.add(file, entry.timestamp, fresh - counted, 0, false);
+    if (added) this.seen.set(message.id, fresh);
   }
 
   private codexLine(line: string, file: FileState, main: boolean): void {
@@ -195,7 +200,7 @@ export class UsageReader {
   }
 
   // False, and nothing added, for a line without a time.
-  private add(file: FileState, timestamp: unknown, fresh: number, cached: number): boolean {
+  private add(file: FileState, timestamp: unknown, fresh: number, cached: number, first = true): boolean {
     const at = timeOf(timestamp);
     if (Number.isNaN(at)) return false;
     const key = dayOf(at);
@@ -203,8 +208,10 @@ export class UsageReader {
     this.days.set(key, day);
     day.fresh += fresh;
     day.cached += cached;
-    if (!file.counted) day.intro += this.intro;
-    file.counted = true;
+    if (first) {
+      if (!file.counted) day.intro += this.intro;
+      file.counted = true;
+    }
     return true;
   }
 }

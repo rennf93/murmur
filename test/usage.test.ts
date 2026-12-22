@@ -1,5 +1,5 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,10 +7,10 @@ import { MurmurError, type UsageMessage, type UsageResult } from '../src/protoco
 import { UsageReader, UsageReporter } from '../src/usage.js';
 import { claudeAnswer, codexStep } from './fixtures/usage.js';
 
-// Only stat is replaced: a test cannot set when a file was created.
+// stat: a test cannot set when a file was created. open: nor make a read fail partway.
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, stat: vi.fn() };
+  return { ...actual, open: vi.fn(actual.open), stat: vi.fn() };
 });
 const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
 
@@ -57,6 +57,22 @@ describe('a Claude Code record', () => {
     write('s/subagents/deep/agent-3.jsonl', [a4]); // all repeats: no intro
     write('s/subagents/notes.txt', [claudeAnswer({ ...A1, id: 'other' })]);
     expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ day: '2026-12-22', fresh: 4 * 1011, cached: 400, intro: 3 * 50 }] });
+  });
+
+  // Older versions finished output_tokens on a later line of the same answer.
+  const grown = claudeAnswer({ ...A1, output: 1500 });
+  const GROWN = { ...ONE, fresh: 1511 };
+
+  it('adds what a later line of the same answer counts on top, once', async () => {
+    write('s.jsonl', [a1, grown, grown, a1]);
+    expect((await reader.read()).days).toEqual([GROWN]);
+  });
+
+  it.each(['s.jsonl', 's/subagents/agent-1.jsonl'])('adds a rise that a later read finds in %s, without a second intro', async (name) => {
+    write('s.jsonl', [a1]);
+    expect((await reader.read()).days).toEqual([ONE]);
+    write(name, name === 's.jsonl' ? [a1, grown] : [grown]);
+    expect((await reader.read()).days).toEqual([GROWN]);
   });
 
   it('picks up only what was added, and a half-written line once it is whole', async () => {
@@ -218,6 +234,28 @@ describe('a Codex record', () => {
     expect(await totals(reader)).toEqual([{ ...ONE, fresh: 20, cached: 20 }]);
     appendFileSync(join(home, main), step(20, 10, 60) + '\n');
     expect(await totals(reader)).toEqual([{ ...ONE, fresh: 30, cached: 30 }]);
+  });
+
+  it('counts each step once when a read fails partway and works the next time', async () => {
+    const lines = [meta('one'), step(100, 40, 100), step(60, 50, 160), step(30, 0, 190)];
+    // Outside a sessions folder, so that the only file opened is the record.
+    write('rollout-alone.jsonl', lines);
+    // The first read hands over two steps and part of a third, the second fails. Two,
+    // because a single step read twice is left out by its running total anyway.
+    const first = lines.slice(0, 3).join('\n').length + 20;
+    vi.mocked(open).mockImplementationOnce((async (path: string) => {
+      const file = await real.open(path);
+      let reads = 0;
+      return {
+        stat: () => file.stat(),
+        close: () => file.close(),
+        read: (buffer: Buffer, at: number, _length: number, position: number) =>
+          reads++ === 0 ? file.read(buffer, at, first, position) : Promise.reject(new Error('EIO')),
+      };
+    }) as unknown as typeof open);
+    const reader = readerFor('codex', 'rollout-alone.jsonl');
+    await expect(reader.read()).rejects.toThrow('EIO');
+    expect(await totals(reader)).toEqual([{ ...ONE, fresh: 60 + 10 + 30, cached: 90 }]);
   });
 
   it('counts once when a second read starts before the first ends', async () => {
