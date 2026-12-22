@@ -119,7 +119,6 @@ const GROUPS_NAMED_MAX = 10;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 // What the health answer warns of and lists.
 const BACKLOG_NEAR = 150;
-const THREAD_NEAR = 400;
 const WAITING_MAX = 100;
 const UNANSWERED_AFTER_MS = 5 * 60 * 1000;
 const UNANSWERED_FOR_MS = 24 * 60 * 60 * 1000;
@@ -1180,15 +1179,16 @@ export class MurmurCore {
     const away = new Set(peers.filter((p) => p.archived === true).map((p) => p.handle));
     const kept = peers.filter((p) => !away.has(p.handle));
     // Nothing pulls the owner's mail: it waits to be read, not to be delivered.
-    const undelivered = kept.filter((p) => !p.isOwner && (p.backlog as number) > 0);
+    const sessions = new Set(kept.filter((p) => !p.isOwner).map((p) => p.handle));
+    const undelivered = this.store.undeliveredPushes().filter((u) => sessions.has(u.handle));
     const groups = this.store.listGroups();
     return {
       now,
       startedAt: this.startedAt,
       machine: hostname(),
       machines: this.machines(kept, shown, away),
-      undelivered: { messages: undelivered.reduce((n, p) => n + (p.backlog as number), 0), sessions: undelivered.length },
-      waiting: this.waitingRows(waits, away, now),
+      undelivered: { messages: undelivered.reduce((n, u) => n + u.messages, 0), sessions: undelivered.length },
+      ...this.waitingRows(waits, away, now),
       near: {
         sessions: kept.filter((p) => (p.backlog as number) >= BACKLOG_NEAR).map((p) => ({
           handle: p.handle,
@@ -1196,7 +1196,6 @@ export class MurmurCore {
           limit: UNREAD_CAP,
           groups: groups.filter((g) => g.members.includes(p.handle)).map((g) => g.name),
         })),
-        threads: this.store.longThreads(THREAD_NEAR).map((t) => ({ ...t, subject: this.subject(t.threadId), limit: THREAD_CAP })),
       },
       refused: refused.flatMap((r) => {
         const to = r.to.filter((h) => !away.has(h));
@@ -1232,9 +1231,10 @@ export class MurmurCore {
     return [...found.values()];
   }
 
-  // Open waits and unanswered questions as one list, longest first: one asker
-  // and answerer once, with the oldest of what stands between them.
-  private waitingRows(waits: Array<{ handle: string; threadId: number }>, away: Set<string>, now: number): HealthResult['waiting'] {
+  // Open waits and unanswered questions as one list, paused rows first, then
+  // longest first: one asker and answerer once, with the oldest of what stands
+  // between them.
+  private waitingRows(waits: Array<{ handle: string; threadId: number }>, away: Set<string>, now: number): Pick<HealthResult, 'waiting' | 'waitingTotal'> {
     const found: Array<{ from: string; on: string; messageId: number; threadId: number; since: number }> = [];
     const paused = new Set<string>();
     // What a waiting asker's own wait already stands for.
@@ -1275,7 +1275,9 @@ export class MurmurCore {
       row.on.push(on);
       row.paused ||= paused.has(pair);
     }
-    return [...rows.values()].slice(0, WAITING_MAX).map((row) => ({ ...row, subject: this.subject(row.threadId) }));
+    // The sort is stable, so each half stays longest first.
+    const ordered = [...rows.values()].sort((a, b) => Number(b.paused) - Number(a.paused));
+    return { waiting: ordered.slice(0, WAITING_MAX).map((row) => ({ ...row, subject: this.subject(row.threadId) })), waitingTotal: ordered.length };
   }
 
   // A thread's name, else its first line cut as the thread list cuts it.

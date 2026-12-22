@@ -260,8 +260,8 @@ export interface StatusResult {
   offline?: number;
 }
 
-export type RefusalCode = 'duplicate' | 'rate_limited' | 'cap_thread' | 'cap_inbox';
-export const REFUSAL_CODES: readonly string[] = ['duplicate', 'rate_limited', 'cap_thread', 'cap_inbox'];
+export type RefusalCode = 'duplicate' | 'rate_limited' | 'cap_inbox';
+export const REFUSAL_CODES: readonly string[] = ['duplicate', 'rate_limited', 'cap_inbox'];
 export const REFUSALS_KEPT = 100;
 // A send or reply the limits turned down: never its text.
 export interface Refusal { at: number; from: string; to: string[]; code: RefusalCode }
@@ -274,11 +274,11 @@ export interface HealthResult {
   machine: string;
   machines: Array<{ name: string; live: number; heardAt: number | null; bus: boolean }>;
   undelivered: { messages: number; sessions: number };
-  // Longest first, at most 100.
+  // Paused rows first, then longest first, at most 100; waitingTotal counts them before the cut.
   waiting: Array<{ from: string; on: string[]; messageId: number; threadId: number; subject: string; since: number; paused: boolean }>;
+  waitingTotal: number;
   near: {
     sessions: Array<{ handle: string; backlog: number; limit: number; groups: string[] }>;
-    threads: Array<{ threadId: number; subject: string; messages: number; limit: number }>;
   };
   // Newest first; total counts since the broker started.
   refused: { total: number; last: Refusal[] };

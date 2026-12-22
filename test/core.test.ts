@@ -18,7 +18,7 @@ import {
   THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
 } from '../src/protocol.js';
-import type { ErrorCode, MessageKind, ThreadListEntry, Verdict } from '../src/protocol.js';
+import type { DeliveryMode, ErrorCode, MessageKind, ThreadListEntry, Verdict } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import type { DeliveryRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
@@ -2810,6 +2810,23 @@ describe('what is stuck, close to a limit or heard from', () => {
     }, [['alpha', ['gamma']]]],
     ['an answer in another thread', () => { ask('alpha', ['beta']); ask('beta', ['alpha'], '80', 'answer'); advance(6 * MIN); }, [['alpha', ['beta']]]],
     ['two questions to one session', () => { ask('alpha', ['beta']); ask('alpha', ['beta', 'gamma'], 'and the host?'); advance(6 * MIN); }, [['alpha', ['beta']], ['alpha', ['gamma']]]],
+    ['a question the recipient took in hand', () => {
+      const q = ask('alpha', ['beta', 'gamma']);
+      core.read('beta', [q.messageId]);
+      core.ack('beta', [q.messageId]);
+      advance(6 * MIN);
+    }, [['alpha', ['gamma']]]],
+    ['a question the owner cleared', () => { ask('alpha', ['beta']); core.clear(['beta']); advance(6 * MIN); }, []],
+    ['an answer as a new message in the same thread', () => {
+      const q = ask('alpha', ['beta']);
+      core.send('beta', { threadId: q.threadId, to: ['alpha'], body: '80' });
+      advance(6 * MIN);
+    }, []],
+    ['a message the recipient sent in the thread before the question', () => {
+      const first = core.send('beta', { threadId: null, to: ['alpha'], body: 'hello' }).result;
+      core.send('alpha', { threadId: first.threadId, to: ['beta'], body: 'which port?', kind: 'question' });
+      advance(6 * MIN);
+    }, [['alpha', ['beta']]]],
     ['a question of 25 hours', () => { ask('alpha', ['beta']); advance(25 * 60 * MIN); }, []],
     ['a question to an archived session', () => { ask('alpha', ['beta']); store.setArchived(['beta'], now); advance(6 * MIN); }, []],
     ['a question from an archived session', () => { ask('alpha', ['beta']); store.setArchived(['alpha'], now); advance(6 * MIN); }, []],
@@ -2820,7 +2837,7 @@ describe('what is stuck, close to a limit or heard from', () => {
     expect(stuck()).toEqual(expected);
   });
 
-  it('shows an open wait and its message as one paused row, longest first, with the subject of the thread', () => {
+  it('shows an open wait and its message as one paused row, before an older one, with the subject of the thread', () => {
     register('alpha', 'beta', 'gamma');
     const early = ask('gamma', ['beta'], 'x'.repeat(130) + '\nsecond line');
     advance(1);
@@ -2830,8 +2847,8 @@ describe('what is stuck, close to a limit or heard from', () => {
     advance(6 * MIN);
     const waits = [{ handle: 'alpha', threadId: named.threadId }, { handle: 'alpha', threadId: 999 }];
     expect(health(waits).waiting).toEqual([
-      { from: 'gamma', on: ['beta'], messageId: early.messageId, threadId: early.threadId, subject: 'x'.repeat(100), since: 1_000_000, paused: false },
       { from: 'alpha', on: ['beta'], messageId: named.messageId, threadId: named.threadId, subject: 'Ports', since: 1_000_001, paused: true },
+      { from: 'gamma', on: ['beta'], messageId: early.messageId, threadId: early.threadId, subject: 'x'.repeat(100), since: 1_000_000, paused: false },
     ]);
   });
 
@@ -2859,22 +2876,30 @@ describe('what is stuck, close to a limit or heard from', () => {
     expect(health([{ handle: 'alpha', threadId: q.threadId }]).waiting.map((w) => [w.from, w.on, w.paused])).toEqual([['alpha', ['beta'], true]]);
   });
 
-  it('keeps at most 100 waiting rows', () => {
-    register('alpha', ...Array.from({ length: 101 }, (_, i) => 'peer-' + String(i)));
+  it('puts paused rows first, then the longest, and says how many there were before the cut at 100', () => {
+    register('alpha', 'beta', 'gamma', ...Array.from({ length: 101 }, (_, i) => 'peer-' + String(i)));
     for (let i = 0; i < 101; i += 1) {
-      const thread = store.createThread('alpha', now);
-      const { id } = appendRaw(thread, { sender: 'alpha', kind: 'question' });
+      const { id } = appendRaw(store.createThread('alpha', now), { sender: 'alpha', kind: 'question', createdAt: now + i });
       store.addDeliveries(id, ['peer-' + String(i)], now);
     }
     advance(6 * MIN);
-    expect(health().waiting).toHaveLength(100);
+    const late = ask('beta', ['gamma']);
+    const { waiting, waitingTotal } = health([{ handle: 'beta', threadId: late.threadId }]);
+    expect([waiting.length, waitingTotal]).toEqual([100, 102]);
+    expect(waiting.slice(0, 3).map((w) => [w.from, w.on, w.paused])).toEqual([['beta', ['gamma'], true], ['alpha', ['peer-0'], false], ['alpha', ['peer-1'], false]]);
+  });
+
+  it.each<[DeliveryMode, number]>([['push', 1], ['notify', 0], ['silent', 0]])('counts a %s message as waiting to be delivered: %i', (mode, messages) => {
+    register('alpha', 'beta');
+    core.send('alpha', { threadId: null, to: ['beta'], body: 'x', mode });
+    expect(health().undelivered).toEqual({ messages, sessions: messages });
   });
 
   it.each([[149, 0], [150, 1]])('warns of %i waiting messages: %i times', (count, warned) => {
     register('alpha', 'beta');
     core.groups('create', 'crew', ['beta']);
     core.groups('create', 'other', ['alpha']);
-    unreadDeliveries('beta', count);
+    fillInbox(store, 'beta', count);
     const found = health();
     expect(found.near.sessions).toEqual(warned === 0 ? [] : [{ handle: 'beta', backlog: 150, limit: UNREAD_CAP, groups: ['crew'] }]);
     expect(found.undelivered).toEqual({ messages: count, sessions: 1 });
@@ -2883,22 +2908,10 @@ describe('what is stuck, close to a limit or heard from', () => {
   it('counts neither the owner\'s mail as undelivered nor an archived session\'s as anything', () => {
     register('old');
     store.upsertPeer('boss', null, null, true, now);
-    unreadDeliveries('boss', 2);
-    unreadDeliveries('old', 150);
+    fillInbox(store, 'boss', 2);
+    fillInbox(store, 'old', 150);
     store.setArchived(['old'], now);
-    expect(health()).toMatchObject({ undelivered: { messages: 0, sessions: 0 }, near: { sessions: [], threads: [] } });
-  });
-
-  it.each([[399, false, 0], [400, false, 1], [400, true, 0]])('warns of a thread of %i messages (archived: %s): %i times', (count, archived, warned) => {
-    register('alpha');
-    const thread = store.createThread('alpha', now);
-    for (let i = 0; i < count; i += 1) {
-      appendRaw(thread, { sender: 'alpha', body: 'long talk' });
-    }
-    if (archived) {
-      store.updateThread(thread, { archivedAt: now });
-    }
-    expect(health().near.threads).toEqual(warned === 0 ? [] : [{ threadId: thread, subject: 'long talk', messages: 400, limit: THREAD_CAP }]);
+    expect(health()).toMatchObject({ undelivered: { messages: 0, sessions: 0 }, near: { sessions: [] } });
   });
 
   it('counts a pair both ways, for one hour', () => {

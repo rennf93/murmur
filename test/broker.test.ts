@@ -55,7 +55,6 @@ import type {
 } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import { fillThread } from './fixtures/full.js';
-import { THREAD_CAP } from '../src/protocol.js';
 import { usageRows } from './fixtures/usage.js';
 
 // Broker tests boot a real Broker on a temp MURMUR_HOME with a real Store and
@@ -4523,11 +4522,6 @@ describe('what the health page asks for, over the wire', () => {
         await say(alpha, { body: String(i) });
       }
       return say(alpha);
-    }],
-    ['cap_thread', async ({ stack, alpha }) => {
-      const { threadId } = await say(alpha, { body: 'first' });
-      fill(stack, threadId, THREAD_CAP - 1);
-      return say(alpha, { threadId });
     }],
     ['cap_inbox', async ({ stack, alpha }) => {
       fill(stack, stack.store.createThread('alpha', 1), UNREAD_CAP, ['beta']);

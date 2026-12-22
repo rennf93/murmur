@@ -683,7 +683,8 @@ describe('dashboard health', () => {
     }, { version: null, dashboard: ours }],
   ])('says %s', async (_name, broker, body) => {
     responder = broker;
-    expect(await read()).toEqual({ status: 200, body });
+    const { status, body: said } = await read();
+    expect({ status, body: said }).toEqual({ status: 200, body });
     expect(fake.request).toHaveBeenCalledWith({ type: 'health' });
   });
 

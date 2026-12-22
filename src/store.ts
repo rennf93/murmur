@@ -1352,13 +1352,16 @@ export class Store {
     return rec.n;
   }
 
-  // Questions, actions and blockers sent in the window and not replied to, one
-  // row per recipient, oldest first. A resolved or archived thread asks nothing.
+  // Questions, actions and blockers sent in the window and still unread by the
+  // recipient's measure (as unanswered in status), with nothing sent by it in the
+  // thread since. One row per recipient, oldest first; a resolved or archived
+  // thread asks nothing.
   unanswered(sinceMs: number, beforeMs: number): Array<{ from: string; on: string; messageId: number; threadId: number; since: number }> {
     return this.stmt(
       'SELECT m.sender AS "from", d.recipient AS "on", m.id AS messageId, m.thread_id AS threadId, m.created_at AS since ' +
       'FROM messages m JOIN deliveries d ON d.message_id = m.id LEFT JOIN threads t ON t.id = m.thread_id ' +
-      "WHERE m.kind IN ('question', 'action', 'blocker') AND m.created_at >= ? AND m.created_at < ? AND d.state != 'replied' " +
+      "WHERE m.kind IN ('question', 'action', 'blocker') AND m.created_at >= ? AND m.created_at < ? AND d.state IN " + UNREAD_STATES_SQL + ' ' +
+      'AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.thread_id AND a.seq > m.seq AND a.sender = d.recipient) ' +
       'AND m.sender != d.recipient AND t.state IS NULL AND t.archived_at IS NULL ORDER BY m.created_at, m.id, d.recipient',
     ).all(sinceMs, beforeMs) as Array<{ from: string; on: string; messageId: number; threadId: number; since: number }>;
   }
@@ -1371,12 +1374,12 @@ export class Store {
     ).get(threadId) as { name: string | null; first: string };
   }
 
-  // The threads, not archived, that hold at least this many messages, the fullest first.
-  longThreads(atLeast: number): Array<{ threadId: number; messages: number }> {
+  // Push messages still queued or sent, per recipient: a card or a silent one is never delivered on its own.
+  undeliveredPushes(): Array<{ handle: string; messages: number }> {
     return this.stmt(
-      'SELECT m.thread_id AS threadId, COUNT(*) AS messages FROM messages m LEFT JOIN threads t ON t.id = m.thread_id ' +
-      'WHERE t.archived_at IS NULL GROUP BY m.thread_id HAVING COUNT(*) >= ? ORDER BY messages DESC, m.thread_id',
-    ).all(atLeast) as Array<{ threadId: number; messages: number }>;
+      'SELECT d.recipient AS handle, COUNT(*) AS messages FROM deliveries d JOIN messages m ON m.id = d.message_id ' +
+      "WHERE d.state IN ('queued','sent') AND m.mode = 'push' GROUP BY d.recipient",
+    ).all() as Array<{ handle: string; messages: number }>;
   }
 
   // Messages between two handles since then, both directions together, the busiest pair first.
