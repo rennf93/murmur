@@ -16,11 +16,11 @@
   --accent-soft: oklch(0.955 0.025 265);
   --accent-line: oklch(0.85 0.06 265);
   --success: oklch(0.46 0.17 149.2);
-  --success-soft: color-mix(in oklch, var(--success) 10%, var(--surface-1));
+  --success-soft: color-mix(in oklab, var(--success) 10%, var(--surface-1));
   --warning: oklch(0.48 0.17 58.3);
-  --warning-soft: color-mix(in oklch, var(--warning) 10%, var(--surface-1));
+  --warning-soft: color-mix(in oklab, var(--warning) 10%, var(--surface-1));
   --danger: oklch(0.48 0.22 27.3);
-  --danger-soft: color-mix(in oklch, var(--danger) 10%, var(--surface-1));
+  --danger-soft: color-mix(in oklab, var(--danger) 10%, var(--surface-1));
   --shadow-1: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 3px rgb(16 24 40 / 0.05);
   --shadow-2: 0 2px 4px rgb(16 24 40 / 0.04), 0 12px 32px -8px rgb(16 24 40 / 0.12);
   --scrim: rgb(16 24 40 / 0.28);
@@ -52,11 +52,11 @@
   --accent-soft: oklch(0.26 0.04 265);
   --accent-line: oklch(0.4 0.08 265);
   --success: oklch(0.792 0.19 151.7);
-  --success-soft: color-mix(in oklch, var(--success) 20%, var(--surface-1));
+  --success-soft: color-mix(in oklab, var(--success) 20%, var(--surface-1));
   --warning: oklch(0.8 0.16 70.1);
-  --warning-soft: color-mix(in oklch, var(--warning) 20%, var(--surface-1));
+  --warning-soft: color-mix(in oklab, var(--warning) 20%, var(--surface-1));
   --danger: oklch(0.704 0.191 22.216);
-  --danger-soft: color-mix(in oklch, var(--danger) 20%, var(--surface-1));
+  --danger-soft: color-mix(in oklab, var(--danger) 20%, var(--surface-1));
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-2: 0 12px 32px -8px rgb(0 0 0 / 0.6);
   --scrim: rgb(0 0 0 / 0.55);
@@ -121,6 +121,11 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 ::view-transition-old(page) { animation: vt-out 80ms ease-in both; }
 ::view-transition-new(page) { animation: vt-in 220ms var(--ease-brand) 40ms both; }
 ::view-transition-new(side):only-child { animation: vt-side 220ms var(--ease-brand) both; }
+/* The new theme spreads from its button. */
+.theme-wave .rail-on { view-transition-name: none; }
+.theme-wave::view-transition-old(root), .theme-wave::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+.theme-wave::view-transition-new(root) { animation: wave var(--slow) var(--ease-brand); }
+@keyframes wave { from { clip-path: circle(0 at var(--tx) var(--ty)); } to { clip-path: circle(150vmax at var(--tx) var(--ty)); } }
 @keyframes vt-out { to { opacity: 0; } }
 @keyframes vt-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes vt-side { from { opacity: 0; transform: translateX(-12px); } }
@@ -198,6 +203,8 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .av.s { width: 20px; height: 20px; }
 .av.m { width: 32px; height: 32px; font-size: 11.5px; }
 .av .pd { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--fg-3); box-shadow: 0 0 0 2px var(--surface-0); }
+/* On a small avatar the dot sits outside the letter. */
+.av.s .pd { right: -3px; bottom: -3px; width: 7px; height: 7px; box-shadow: 0 0 0 1.5px var(--surface-2); }
 .pd.busy { background: var(--accent); } .pd.idle, .pd.online { background: var(--success); }
 .pd.offline, .pd.presumed-offline { background: var(--line-strong); }
 .stack { display: inline-flex; align-items: center; }
@@ -625,8 +632,8 @@ textarea.sm { min-height: 56px; }
 @media (max-width: 1099.98px) {
   .app { grid-template-columns: minmax(0, 1fr); }
   .only-narrow { display: grid; }
-  .side { position: fixed; z-index: 40; inset: 0 auto 0 0; width: min(300px, 86vw); transform: translateX(-102%); transition: transform var(--base) var(--ease-brand); box-shadow: var(--shadow-2); }
-  .app.nav-open .side { transform: none; }
+  .side { position: fixed; z-index: 40; inset: 0 auto 0 0; width: min(300px, 86vw); transform: translateX(-102%); transition: transform var(--base) var(--ease-brand), box-shadow 0s var(--base); }
+  .app.nav-open .side { transform: none; box-shadow: var(--shadow-2); transition: transform var(--base) var(--ease-brand); }
   .scrim { display: block; position: fixed; z-index: 35; pointer-events: none; }
   .app.nav-open .scrim { opacity: 1; pointer-events: auto; }
   .panes { grid-template-columns: minmax(0, 1fr); }
@@ -639,7 +646,7 @@ textarea.sm { min-height: 56px; }
   .cmdk-text, .top .btn-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #new-btn { width: 36px; padding: 0; }
   .tv-head { padding: 12px 14px; }
-  .tv-meta .names, .tv-meta .sep { display: none; }
+  .tv-meta .names, .tv-meta .names-more, .tv-meta .sep { display: none; }
   .dock { padding: 10px 12px 12px; }
   .dock-hint { display: none; }
   .tv-edit { opacity: 1; }
@@ -757,7 +764,11 @@ button.ti:hover { background: var(--surface-sunken); }
 .ti.two-l b { white-space: normal; overflow-wrap: anywhere; }
 .ti-none { margin: 0 8px; color: var(--fg-3); font-size: 13px; }
 .ti-refs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px; }
-.ti-refs .badge { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+.ti-refs .badge { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 24px; }
+.msg-refs button.badge, .ti-refs button.badge { min-height: 24px; }
+.plus.badge { overflow: visible; text-overflow: clip; }
+.plus, button.ref, button.badge.grp { position: relative; }
+.plus::after, button.ref::after { content: ""; position: absolute; inset: -2px; }
 .tv-info { display: none; }
 .since { display: flex; align-items: center; gap: 12px; color: var(--accent); font-size: 12px; font-weight: 500; }
 .since::before, .since::after { content: ""; flex: 1; height: 1px; background: color-mix(in oklab, var(--accent) 35%, transparent); }
@@ -772,4 +783,44 @@ button.ti:hover { background: var(--surface-sunken); }
   .view-pane .tv-host:has(> .tv-info) { display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); }
   .tv-info { display: block; min-height: 0; overflow-y: auto; padding: 0 12px 20px; border-left: 1px solid var(--line); }
   .info-btn { display: none; }
+}
+
+/* Every screen ------------------------------------------------------------- */
+@media (min-width: 1760px) {
+  .app { grid-template-columns: 300px minmax(0, 1fr); }
+  .app.solo { grid-template-columns: minmax(0, 1fr); }
+  .panes { grid-template-columns: minmax(0, 1fr) 440px; }
+  .tv-col { max-width: 880px; }
+}
+@media (max-width: 767.98px) {
+  /* 16px, or a phone zooms into the field. */
+  html :is(input, textarea, select):not(#signin-code) { font-size: 16px; }
+  /* The thread header gives the messages their room: a one-line title, and the actions beside the people. */
+  .tv-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: start; gap: 4px 8px; padding: 8px 12px; }
+  .tv-head-main { display: contents; }
+  .back-btn { grid-area: 1 / 1; }
+  .tv-title { grid-area: 1 / 2 / 2 / -1; align-items: center; }
+  .tv-head h2 { -webkit-line-clamp: 1; font-size: 16px; }
+  .tv-edit { display: none; } /* Rename is in the menu beside it. */
+  .tv-sub { grid-column: 1 / -1; margin: 0; }
+  .tv-sub:not(.ok) { display: none; } /* The group badge below says the same. */
+  .tv-meta { grid-area: 3 / 1 / 4 / 3; margin: 0; }
+  .tv-actions { grid-area: 3 / 3; align-self: end; }
+  .tv-actions .btn-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* One waiting message: its own card offers Mark done. */
+  #tv-done[data-n="1"] { display: none; }
+}
+/* A finger needs 36px. Where the look must not grow, ::after widens what is hit. */
+@media (pointer: coarse) {
+  .btn, .btn-s, .chip, .tb, .icon-btn, .text-btn, .send-btn, .pill, .seg button, .to-sum, .foot-btn, .side-foot .foot-btn, .setw > nav button, .mi, .filter-btn, .disclose { min-height: 36px; }
+  .icon-btn, .tb, .cmdk { min-width: 36px; }
+  .cmdk, .to-box input, .field .to-box input[type="text"], .pal-input input, .ti-refs .badge { min-height: 36px; min-width: 36px; border-radius: 10px; }
+  .msg-refs button.badge { overflow: visible; }
+  .idchip, .sw, .msg-refs button.badge { position: relative; }
+  .plus::after, button.ref::after, .idchip::after, .sw::after, .msg-refs button.badge::after { content: ""; position: absolute; inset: -8px -6px; }
+}
+/* The narrowest phones: what a row or a field has no room for. */
+@media (max-width: 399.98px) {
+  .row-bot:has(.badge.ink) .count-l { display: none; }
+  .pal-input input::placeholder { font-size: 13px; }
 }

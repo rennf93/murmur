@@ -1120,14 +1120,14 @@ function buildHead(t) {
     h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: () => { if (history.state && history.state.list) history.back(); else go('#/chat', { replace: true }); } }, icon('left')),
     h('div', { class: 'tv-head-main' },
       h('div', { class: 'tv-title', id: 'tv-titlebox' },
-        h('h2', { id: 'tv-title' }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, h('span', { class: 'tv-t', title: sp.full, onclick: startRename, text: sp.text || 'Thread t' + t.id })),
+        h('h2', { id: 'tv-title', title: sp.full }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, h('span', { class: 'tv-t', title: sp.full, onclick: startRename, text: sp.text || 'Thread t' + t.id })),
         h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename }, icon('pencil', 's'))),
       g ? h('p', { class: 'tv-sub' }, icon('users', 'xs'), 'Conversation of ', h('b', { text: '@' + g.name })) : null,
       resolved ? h('p', { class: 'tv-sub ok' }, icon('ccheck', 'xs'), 'Resolved' + (t.stateBy ? ' by ' + nameOf(t.stateBy) : '') + (t.stateAt ? ', ' + ago(t.stateAt) : '')) : null,
       h('div', { class: 'tv-meta' },
         stack(parts, 6),
         h('span', { class: 'names', title: parts.map(nameOf).join(', '), text: parts.slice(0, 3).map(nameOf).join(', ') }),
-        parts.length > 3 ? plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem)) : null,
+        parts.length > 3 ? plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem), 'names-more') : null,
         h('span', { class: 'num', id: 'tv-count', text: plural(threadCount(t), 'message', 'messages') }),
         h('button', { type: 'button', class: 'idchip', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) }, 't' + t.id),
         tg.length ? h('span', { class: 'badge grp', text: '@' + tg[0] }) : null,
@@ -1323,6 +1323,7 @@ function paintHead() {
   const ids = threadWaitingIds(t);
   pillSlot.replaceChildren(ids.length ? h('span', { class: 'badge waiting num', title: plural(ids.length, 'message', 'messages') + ' waiting on you', text: 'Waiting on you: ' + fmtN(ids.length) }) : '');
   const had = actSlot.contains(document.activeElement);
+  actSlot.dataset.n = String(ids.length);
   actSlot.replaceChildren(ids.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-done-btn', onclick: () => markDone(threadWaitingIds(t)) }, icon('check2', 's'), h('span', { class: 'btn-text', text: 'Mark done' })) : '');
   if (had && !ids.length) { const d = $('.dock textarea', el.view); if (d) d.focus(); }
   if (state.dock) state.dock.paint();
@@ -1764,7 +1765,7 @@ function buildPalette() {
         pal.items.push(it);
         return h('div', { class: 'pal-item', role: 'option', id: 'pal-opt-' + idx, 'aria-selected': 'false', 'data-i': idx, onmousemove: () => { if (pal.active !== idx) setPalActive(idx, false); }, onclick: () => runPalItem(idx) },
           h('span', { class: 'pal-ic' }, icon(it.icon, 's')),
-          h('span', { class: 'pal-t' }, h('b', { text: it.title }), it.snippet ? h('small', null, markText(it.snippet)) : (it.sub ? h('small', { text: it.sub }) : null)),
+          h('span', { class: 'pal-t' }, h('b', { title: it.title, text: it.title }), it.snippet ? h('small', null, markText(it.snippet)) : (it.sub ? h('small', { text: it.sub }) : null)),
           it.right ? h('span', { class: 'pal-r', text: it.right }) : null);
       })));
   }
@@ -2394,9 +2395,11 @@ function openNewGroupPanel() {
 /* settings sheet */
 export const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');
 export function setThemePref(v) {
-  if (v === 'system') { lsSet('murmur-theme', null); root.dataset.theme = mqDark.matches ? 'dark' : 'light'; }
-  else { lsSet('murmur-theme', v); root.dataset.theme = v; }
-  paintTheme();
+  lsSet('murmur-theme', v === 'system' ? null : v);
+  const next = v === 'system' ? (mqDark.matches ? 'dark' : 'light') : v;
+  const set = () => { root.dataset.theme = next; paintTheme(); };
+  if (next === root.dataset.theme) { set(); return; }
+  spread(set);
 }
 export function paintSendHints() {
   document.querySelectorAll('[data-sendkbd]').forEach((k) => { k.textContent = sendHint(); });
@@ -2429,10 +2432,40 @@ function paintTheme() {
   const tp = $('[role="radiogroup"][aria-label="Theme"]');
   if (tp && tp.set) tp.set(themePref());
 }
+/* While a view transition runs Chrome hands every click to the root: end it and press what was under the pointer. */
+let moving = null;
+function lands(t) {
+  moving = t;
+  t.finished.catch(() => {}).then(() => { if (moving === t) moving = null; });
+}
+function clickThrough(e) {
+  const t = moving;
+  if (!t || e.target !== root) return;
+  t.skipTransition();
+  t.finished.catch(() => {}).then(() => {
+    const at = document.elementFromPoint(e.clientX, e.clientY);
+    const hit = at && at.closest('button, a[href], input, textarea, [role="option"]');
+    if (hit) { hit.focus(); hit.click(); }
+  });
+}
+/** A change of theme spreads from the control that asked for it. */
+function spread(change) {
+  if (reduced || !document.startViewTransition || root.classList.contains('theme-wave')) { change(); return; }
+  const at = (document.activeElement && document.activeElement !== document.body && document.activeElement.offsetParent ? document.activeElement : el.themeBtn).getBoundingClientRect();
+  root.style.setProperty('--tx', (at.left + at.width / 2) + 'px');
+  root.style.setProperty('--ty', (at.top + at.height / 2) + 'px');
+  root.classList.add('theme-wave');
+  const t = document.startViewTransition(change);
+  lands(t);
+  t.ready.catch(() => {});
+  t.finished.catch(() => {}).then(() => root.classList.remove('theme-wave'));
+}
 function toggleTheme() {
-  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-  try { localStorage.setItem('murmur-theme', root.dataset.theme); } catch (_) { /* ignore */ }
-  paintTheme();
+  spread(() => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('murmur-theme', root.dataset.theme); } catch (_) { /* ignore */ }
+    paintTheme();
+  });
 }
 
 /* ---------- live stream ---------- */
@@ -2558,6 +2591,7 @@ function route() {
   root.classList.add('paging');
   const t = document.startViewTransition(apply);
   turning = t;
+  lands(t);
   t.ready.catch(() => {});
   t.finished.catch(() => {}).then(() => { if (turning === t) { turning = null; root.classList.remove('paging'); } });
 }
@@ -2674,6 +2708,7 @@ function boot() {
   paintTheme();
 
   el.themeBtn.addEventListener('click', toggleTheme);
+  document.addEventListener('click', clickThrough);
   mqDark.addEventListener('change', (e) => {
     let s = null;
     try { s = localStorage.getItem('murmur-theme'); } catch (_) { /* ignore */ }
