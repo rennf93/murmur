@@ -16,6 +16,7 @@ import {
   MESSAGE_KINDS,
   MurmurError,
   NOTIFY_BATCH_MS,
+  PEER_ACTIONS,
   PROTOCOL_VERSION,
   THREADS_DEFAULT,
   THREAD_FILTERS,
@@ -41,6 +42,7 @@ import type {
   MessageKind,
   NotificationEvent,
   NotificationPayload,
+  PeerResult,
   PushEvent,
   PruneResult,
   PushPayload,
@@ -90,6 +92,8 @@ interface ConnState {
   // Handle this connection speaks as, or null. A second register (or
   // session) on one connection rebinds.
   handle: string | null;
+  // The name the handle had before the last rename, which an adapter may still send.
+  formerly: string | null;
   // The session the owner typed in, for an owner register that named its
   // ancestors; stamped on every message this connection sends.
   via: string | null;
@@ -453,6 +457,7 @@ export class Broker {
       reader: new LineReader(),
       authenticated: false,
       handle: null,
+      formerly: null,
       via: null,
       live: false,
       listening: false,
@@ -674,6 +679,9 @@ export class Broker {
       case 'status':
         this.answer(conn, id, type, this.handleStatus(rec));
         return;
+      case 'peer':
+        this.replyOk(conn.socket, id, this.handlePeer(conn, rec));
+        return;
       case 'prune':
         this.replyOk(conn.socket, id, this.handlePrune());
         return;
@@ -681,7 +689,7 @@ export class Broker {
         this.replyOk(conn.socket, id, this.handleUsage(conn, rec));
         return;
       case 'fetch-push':
-        this.replyOk(conn.socket, id, this.handleFetchPush(rec));
+        this.replyOk(conn.socket, id, this.handleFetchPush(conn, rec));
         return;
       default:
         throw badRequest('unknown message type: ' + String(rec.type));
@@ -1131,6 +1139,37 @@ export class Broker {
     return { ...status, peers, offline: status.peers.length - peers.length };
   }
 
+  private requireOwner(conn: ConnState): void {
+    if (conn.handle === null || this.store.getPeer(conn.handle)?.isOwner !== true) {
+      throw badRequest('only the owner manages sessions');
+    }
+  }
+
+  private handlePeer(conn: ConnState, rec: Record<string, unknown>): PeerResult {
+    this.requireOwner(conn);
+    const action = reqEnum(rec, 'action', PEER_ACTIONS);
+    const handle = optString(rec, 'handle');
+    switch (action) {
+      case 'rename':
+      case 'merge': {
+        const to = action === 'rename' ? this.core.renamePeerByOwner(handle, reqString(rec, 'to')) : this.core.mergeByOwner(handle, reqString(rec, 'into'));
+        // No session holds the old name any more, so every connection of it moves.
+        this.rebind(handle as string, to, { hostPid: 0, hostStart: '', hostMachine: null });
+        // A merge can drop a delivery a wait was counting.
+        for (const threadId of [...this.waiters.keys()]) {
+          this.checkWaiters(threadId);
+        }
+        return { handle: to };
+      }
+      case 'role':
+        return { handle: this.core.setRole(handle, reqString(rec, 'role')) };
+      case 'clear':
+        return { cleared: this.core.clear(reqStringArray(rec, 'handles')) };
+      default:
+        return { handles: this.core.setArchive(reqStringArray(rec, 'handles'), action === 'archive') };
+    }
+  }
+
   // Every handle with a connection, so a peer someone is talking through is
   // never pruned.
   private handlePrune(): PruneResult {
@@ -1143,8 +1182,9 @@ export class Broker {
     return { removed: this.core.prune(connected) };
   }
 
-  private handleFetchPush(rec: Record<string, unknown>): FetchPushResult {
-    const handle = reqString(rec, 'handle');
+  private handleFetchPush(conn: ConnState, rec: Record<string, unknown>): FetchPushResult {
+    const asked = reqString(rec, 'handle');
+    const handle = asked === conn.formerly ? (conn.handle as string) : asked;
     const limit = reqNumber(rec, 'limit');
     if (!Number.isInteger(limit) || limit < 0) {
       throw badRequest('limit must be a non-negative integer');
@@ -1586,8 +1626,13 @@ export class Broker {
       return;
     }
     for (const conn of this.conns) {
+      // The owner's messages are stamped with the session they were typed in.
+      if (conn.via === from) {
+        conn.via = to;
+      }
       if (conn.handle === from && (!shared || (conn.host !== null && this.atRow(conn.host, moved)))) {
         this.bind(conn, to, conn.live);
+        conn.formerly = from;
       }
     }
     // A whole-identity rename moved the deliveries; pending proof and

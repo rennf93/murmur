@@ -562,6 +562,27 @@ export interface StatusMessage {
   detail?: boolean;
 }
 
+export type PeerAction = 'rename' | 'merge' | 'role' | 'clear' | 'archive' | 'unarchive';
+export const PEER_ACTIONS: readonly PeerAction[] = ['rename', 'merge', 'role', 'clear', 'archive', 'unarchive'];
+
+// The owner's connection only. rename, merge and role take handle; clear,
+// archive and unarchive take handles.
+export interface PeerMessage {
+  v: number;
+  id: number;
+  type: 'peer';
+  action: PeerAction;
+  handle?: string;
+  handles?: string[];
+  to?: string;
+  into?: string;
+  role?: string;
+}
+
+// { handle } for rename, merge and role; { cleared } for clear; { handles },
+// the ones that changed, for archive and unarchive.
+export type PeerResult = { handle: string } | { cleared: number } | { handles: string[] };
+
 export interface PruneMessage {
   v: number;
   id: number;
@@ -622,6 +643,7 @@ export type ClientMessage =
   | WaitMessage
   | GroupsMessage
   | StatusMessage
+  | PeerMessage
   | PruneMessage
   | HookMessage
   | NativeRegisterMessage

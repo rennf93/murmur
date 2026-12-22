@@ -17,6 +17,8 @@ export interface PeerRow {
   lastSeenAt: number | null;
   lastHookActivityAt: number | null;
   hookState: string | null;
+  // When the owner archived it; it counts only while no live session holds the handle.
+  archivedAt: number | null;
 }
 
 export interface SessionRow {
@@ -42,6 +44,8 @@ export interface SessionRow {
   pinned: boolean;
   // The handle a live session took while this one was away; it goes back to it once that name is free.
   displacedFrom: string | null;
+  // The names the owner renamed this session away from, space separated; it cannot claim them back.
+  renamedFrom: string | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -96,6 +100,7 @@ interface PeerRecord {
   last_seen_at: number | null;
   last_hook_activity_at: number | null;
   hook_state: string | null;
+  archived_at: number | null;
 }
 
 interface GroupRecord {
@@ -169,6 +174,7 @@ interface SessionRecord {
   state_at: number | null;
   pinned: number;
   displaced_from: string | null;
+  renamed_from: string | null;
   started_at: number;
   updated_at: number;
 }
@@ -332,6 +338,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['sessions', 'host_label', 'TEXT'],
   ['sessions', 'host_fingerprint', 'TEXT'],
   ['sessions', 'displaced_from', 'TEXT'],
+  ['sessions', 'renamed_from', 'TEXT'],
+  ['peers', 'archived_at', 'INTEGER'],
 ];
 
 // External-content index over messages. Messages are never deleted or have
@@ -367,6 +375,7 @@ function toPeerRow(r: PeerRecord): PeerRow {
     lastSeenAt: r.last_seen_at,
     lastHookActivityAt: r.last_hook_activity_at,
     hookState: r.hook_state,
+    archivedAt: r.archived_at,
   };
 }
 
@@ -387,6 +396,7 @@ function toSessionRow(r: SessionRecord): SessionRow {
     stateAt: r.state_at,
     pinned: r.pinned === 1,
     displacedFrom: r.displaced_from,
+    renamedFrom: r.renamed_from,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
   };
@@ -682,6 +692,37 @@ export class Store {
       }
     });
     put();
+  }
+
+  // Before an owner's rename or merge moves the sessions: they keep the new name
+  // against the CLI's title, a configured handle and a name lost earlier.
+  ownerNames(from: string, to: string): void {
+    this.stmt(
+      `UPDATE sessions SET pinned = 1, displaced_from = NULL,
+         renamed_from = trim(replace(' ' || coalesce(renamed_from, '') || ' ', ' ' || ? || ' ', ' ') || ' ' || ?)
+       WHERE handle = ?`,
+    ).run(to, from, from);
+    this.stmt('UPDATE sessions SET displaced_from = NULL WHERE displaced_from = ?').run(from);
+  }
+
+  // A null time brings the peers back.
+  setArchived(handles: string[], at: number | null): void {
+    this.stmt('UPDATE peers SET archived_at = ? WHERE handle IN (SELECT value FROM json_each(?))').run(at, JSON.stringify(handles));
+  }
+
+  setRole(handle: string, role: string | null): void {
+    this.stmt('UPDATE peers SET role = ? WHERE handle = ?').run(role, handle);
+  }
+
+  // The deliveries that count toward the inbox cap.
+  backlog(handle: string): number {
+    return this.deliveryStatesForRecipient(handle, ['queued', 'sent']);
+  }
+
+  // Everything waiting for the handle counts as handled. Returns how many.
+  clearWaiting(handle: string, now: number): number {
+    return this.stmt("UPDATE deliveries SET state = 'acknowledged', acked_at = ? WHERE recipient = ? AND state IN " + UNREAD_STATES_SQL)
+      .run(now, handle).changes;
   }
 
   getPeer(handle: string): PeerRow | null {

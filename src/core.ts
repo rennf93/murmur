@@ -98,10 +98,6 @@ export { HANDLE_RE };
 const GROUP_NAME_RE = /^@?[a-z0-9][a-z0-9-]{1,31}$/;
 const VERDICTS: readonly string[] = ['agree', 'disagree', 'info', 'choice'];
 const UNREAD_STATES: string[] = ['queued', 'sent', 'delivered'];
-// The inbox cap guards the backlog not yet proven in the session: a
-// delivered message is in the session, and counting it would let replies that
-// are never acked fill the cap and block every later reply to the asker.
-const BACKLOG_STATES: string[] = ['queued', 'sent'];
 // Longest thread name, in characters.
 const THREAD_NAME_MAX = 120;
 const OFFLINE_AFTER_MS = 5 * 60 * 1000;
@@ -490,7 +486,10 @@ export class MurmurCore {
       throw new MurmurError('cap_thread', 'thread ' + String(threadId) + ' already holds ' + String(THREAD_CAP) + ' messages');
     }
     for (const recipient of recipients) {
-      const backlog = this.store.deliveryStatesForRecipient(recipient, BACKLOG_STATES);
+      // The inbox cap guards the backlog not yet proven in the session: a
+      // delivered message is in the session, and counting it would let replies that
+      // are never acked fill the cap and block every later reply to the asker.
+      const backlog = this.store.backlog(recipient);
       if (backlog >= UNREAD_CAP) {
         throw new MurmurError('cap_inbox', 'recipient ' + recipient + ' already has ' + String(backlog) + ' deliveries waiting (queued or sent)');
       }
@@ -534,6 +533,7 @@ export class MurmurCore {
     const group = arg.threadId === null && arg.newThread !== true && groups.length === 1 ? (groups[0] as string) : null;
     const existing = arg.threadId ?? (group === null ? null : this.openGroupThread(group));
     this.checkLimits(sender, arg.body, recipients, existing);
+    this.store.setArchived(recipients, null);
     const ts = this.nowMs();
     let threadId: number;
     if (existing === null) {
@@ -680,6 +680,7 @@ export class MurmurCore {
     const asked = this.askedBy(parent, sender);
     const recipients = [...new Set([...asked, ...added])].filter((handle) => handle !== sender);
     this.checkLimits(sender, arg.body, recipients, parent.threadId, asked);
+    this.store.setArchived(recipients, null);
     const mode: DeliveryMode = added.length > 0 ? 'push' : (parent.mode as DeliveryMode);
     const ts = this.nowMs();
     const truncation = truncateForDelivery(arg.body);
@@ -1241,12 +1242,16 @@ export class MurmurCore {
         ...(arg.transcriptPath !== undefined ? { transcriptPath: arg.transcriptPath } : {}),
         ...(arg.cwd !== undefined ? { cwd: arg.cwd } : {}),
       });
-      if (arg.handle !== undefined && arg.handle !== row.handle && this.claimable(arg.handle, row.id)) {
+      if (arg.handle !== undefined && arg.handle !== row.handle && !this.renamedAway(row, arg.handle) && this.claimable(arg.handle, row.id)) {
         this.renameSession(row, arg.handle);
       }
     }
     const state = arg.event === 'prompt' ? 'busy' : arg.event === 'session-end' ? 'ended' : 'idle';
     this.store.updateSession(row.id, { state, stateAt: ts });
+    // A goodbye is not a return.
+    if (arg.event !== 'session-end') {
+      this.store.setArchived([this.store.sessionById(row.id)!.handle], null);
+    }
     let fresh = this.store.sessionById(row.id) as SessionRow;
     if (arg.title !== undefined) {
       fresh = this.followTitle(fresh, arg.title);
@@ -1349,9 +1354,16 @@ export class MurmurCore {
   // owner handle is refused. An explicit name pins the handle against the
   // CLI's title.
   renameSession(row: SessionRow, handle: string): string {
+    if (this.renamedAway(row, handle)) {
+      throw new MurmurError('bad_request', 'the owner renamed this session from ' + handle);
+    }
     const named = this.moveSession(row, handle);
     this.store.updateSession(row.id, { pinned: 1 });
     return named;
+  }
+
+  private renamedAway(row: SessionRow, handle: string): boolean {
+    return row.renamedFrom !== null && row.renamedFrom.split(' ').includes(handle);
   }
 
   private moveSession(row: SessionRow, handle: string): string {
@@ -1386,6 +1398,87 @@ export class MurmurCore {
       this.store.deletePeer(row.handle);
     }
     return handle;
+  }
+
+  // A running session or a long-lived connection.
+  private isLive(handle: string): boolean {
+    return this.hasTools(handle) || this.holdsHandle(handle);
+  }
+
+  // Archiving never touches presence: a live session is not archived, whatever the column says.
+  archived(handle: string): boolean {
+    return (this.store.getPeer(handle)?.archivedAt ?? null) !== null && !this.isLive(handle);
+  }
+
+  private requireSession(handle: string | undefined): string {
+    if (handle === undefined) {
+      throw new MurmurError('bad_request', 'handle required');
+    }
+    const peer = this.store.getPeer(handle);
+    if (peer === null) {
+      throw new MurmurError('unknown_handle', 'unknown handle: ' + handle);
+    }
+    if (peer.isOwner) {
+      throw new MurmurError('bad_request', 'the owner is not a session');
+    }
+    return handle;
+  }
+
+  // What the owner may do to sessions. The caller checks that it is the owner.
+  renamePeerByOwner(handle: string | undefined, to: string): string {
+    const from = this.requireSession(handle);
+    if (to === from) {
+      return to;
+    }
+    if (!HANDLE_RE.test(to)) {
+      throw new MurmurError('bad_request', 'invalid handle: ' + to);
+    }
+    const holder = this.store.getPeer(to);
+    if (holder !== null) {
+      const taken = holder.isOwner || this.isLive(to);
+      throw new MurmurError('bad_request', 'handle ' + to + (taken ? ' is taken by a live session or the owner' : ' already exists: merge into it instead'));
+    }
+    this.store.ownerNames(from, to);
+    this.store.renamePeer(from, to);
+    return to;
+  }
+
+  // The session joins the offline one and takes its name.
+  mergeByOwner(handle: string | undefined, into: string): string {
+    const from = this.requireSession(handle);
+    this.requireSession(into);
+    if (from === into) {
+      throw new MurmurError('bad_request', 'merge needs two different sessions');
+    }
+    if (this.isLive(into)) {
+      throw new MurmurError('bad_request', into + ' is live: only an offline session can be merged into');
+    }
+    this.store.ownerNames(from, into);
+    // The socket of the offline one is dead; the one that joins brings its own.
+    this.store.deleteNativeTransport(into);
+    this.store.mergePeer(from, into);
+    this.store.setArchived([into], null);
+    return into;
+  }
+
+  setRole(handle: string | undefined, role: string): string {
+    const session = this.requireSession(handle);
+    this.store.setRole(session, role.trim() === '' ? null : role.trim());
+    return session;
+  }
+
+  clear(handles: string[]): number {
+    const ts = this.nowMs();
+    return handles.map((h) => this.requireSession(h)).reduce((n, h) => n + this.store.clearWaiting(h, ts), 0);
+  }
+
+  // Returns the ones that changed; a live session is left out of archiving.
+  setArchive(handles: string[], archive: boolean): string[] {
+    const changed = handles
+      .map((h) => this.requireSession(h))
+      .filter((h) => (this.store.getPeer(h)!.archivedAt === null) === archive && !(archive && this.isLive(h)));
+    this.store.setArchived(changed, archive ? this.nowMs() : null);
+    return changed;
   }
 
   // Deletes peers nothing refers to: not the owner, no session, no message,
@@ -1519,6 +1612,7 @@ export class MurmurCore {
     this.ensurePeer(handle);
     const state = event === 'prompt' ? 'busy' : 'idle';
     this.hookOverrides.set(handle, { state, at: this.nowMs() });
+    this.store.setArchived([handle], null);
   }
 
   registerNative(arg: { handle: string; socketPath: string; token: string }): void {
@@ -1587,6 +1681,7 @@ export class MurmurCore {
       return;
     }
     this.store.upsertPeer(handle, peer.display, peer.role, peer.isOwner, this.nowMs());
+    this.store.setArchived([handle], null);
   }
 
   // Creates the peer row only when it is missing; an existing row is left
