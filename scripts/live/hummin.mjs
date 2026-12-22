@@ -40,12 +40,15 @@ try {
   const slash = await until('slash message', () => r.db.prepare('SELECT sender, body FROM messages WHERE body LIKE ?').get('owner check:%'), 20000).catch(() => null);
   await wait(1000);
   log('pane\n' + r.pane('mlH'));
+  // Hummin has /quit, not /exit.
+  const counted = await r.countedRight('hummin', ['mlH'], '/quit');
   verdict([
     ['session announced', session.client === 'hummin', session.handle],
     ['delivery went sent, delivered (extension ack), replied', final[0].state === 'replied' && final[0].sent && final[0].delivered, JSON.stringify(final)],
     ['the reply came from the session through murmur_reply', reply?.sender === session.handle, JSON.stringify(reply)],
     ['/murmur stored the text verbatim as the owner', slash?.body === SLASH_TEXT && slash?.sender === 'renn', JSON.stringify(slash)],
     ['a second ask after a broker restart reached replied from the same session handle, no CLI restart', final2[0].state === 'replied' && reply2?.sender === session.handle, JSON.stringify([final2, reply2])],
+    counted,
   ]);
 } finally {
   r.cleanup();

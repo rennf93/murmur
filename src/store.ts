@@ -1,6 +1,6 @@
 import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
-import type { ThreadFilter } from './protocol.js';
+import type { ServedKind, ThreadFilter, UsageReport } from './protocol.js';
 
 // SQLite persistence layer for the murmur broker. better-sqlite3 is fully
 // synchronous, so every method here is sync. All timestamps are epoch
@@ -278,6 +278,28 @@ CREATE TABLE IF NOT EXISTS native_transports (
   token TEXT NOT NULL,
   registered_at INTEGER NOT NULL
 );
+-- chars reached the session, own is murmur's own part of it, plain is what the
+-- same content costs without murmur.
+CREATE TABLE IF NOT EXISTS usage_served (
+  day TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  chars INTEGER NOT NULL,
+  own INTEGER NOT NULL,
+  plain INTEGER NOT NULL,
+  PRIMARY KEY (day, handle, kind)
+);
+CREATE TABLE IF NOT EXISTS usage_spent (
+  record TEXT NOT NULL,
+  day TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  model TEXT,
+  fresh INTEGER NOT NULL,
+  cached INTEGER NOT NULL,
+  intro INTEGER NOT NULL,
+  PRIMARY KEY (record, day)
+);
 CREATE INDEX IF NOT EXISTS idx_deliveries_recipient_state ON deliveries (recipient, state);
 CREATE INDEX IF NOT EXISTS idx_sessions_handle ON sessions (handle, updated_at, id);
 CREATE INDEX IF NOT EXISTS idx_sessions_host ON sessions (host_pid, host_start, updated_at, id);
@@ -553,7 +575,7 @@ export class Store {
 
   // A handle is a name for one identity, so a rename moves every reference
   // with it (peer row, sessions, native transport, group membership,
-  // deliveries, sent messages, created threads), atomically. Throws a plain
+  // deliveries, sent messages, created threads, usage counts), atomically. Throws a plain
   // Error when a peer already occupies the target handle.
   renamePeer(oldHandle: string, newHandle: string): void {
     if (oldHandle !== newHandle) {
@@ -572,6 +594,7 @@ export class Store {
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE threads SET state_by = ? WHERE state_by = ?').run(newHandle, oldHandle);
+      this.moveUsage(oldHandle, newHandle);
     });
     move();
   }
@@ -593,8 +616,61 @@ export class Store {
       this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(into, from);
       this.stmt('UPDATE threads SET state_by = ? WHERE state_by = ?').run(into, from);
       this.stmt('DELETE FROM peers WHERE handle = ?').run(from);
+      this.moveUsage(from, into);
     });
     merge();
+  }
+
+  // The target can hold counts already (a removed session's), so served rows
+  // are added into them rather than renamed.
+  moveUsage(from: string, into: string): void {
+    if (from === into) return;
+    const move = this.db.transaction(() => {
+      this.stmt(
+        `INSERT INTO usage_served (day, handle, kind, count, chars, own, plain)
+         SELECT day, ?, kind, count, chars, own, plain FROM usage_served WHERE handle = ?
+         ON CONFLICT(day, handle, kind) DO UPDATE SET
+           count = count + excluded.count,
+           chars = chars + excluded.chars,
+           own = own + excluded.own,
+           plain = plain + excluded.plain`,
+      ).run(into, from);
+      this.stmt('DELETE FROM usage_served WHERE handle = ?').run(from);
+      this.stmt('UPDATE usage_spent SET handle = ? WHERE handle = ?').run(into, from);
+    });
+    move();
+  }
+
+  addServed(arg: { day: string; handle: string; kind: ServedKind; chars: number; own: number; plain: number }): void {
+    this.stmt(
+      `INSERT INTO usage_served (day, handle, kind, count, chars, own, plain)
+       VALUES (?, ?, ?, 1, ?, ?, ?)
+       ON CONFLICT(day, handle, kind) DO UPDATE SET
+         count = count + 1,
+         chars = chars + excluded.chars,
+         own = own + excluded.own,
+         plain = plain + excluded.plain`,
+    ).run(arg.day, arg.handle, arg.kind, arg.chars, arg.own, arg.plain);
+  }
+
+  // A report carries running totals, so the larger number wins: a repeat adds
+  // nothing, and a record the CLI trimmed cannot lower what was counted.
+  putSpent(handle: string, report: UsageReport): void {
+    const put = this.db.transaction(() => {
+      for (const d of report.days) {
+        this.stmt(
+          `INSERT INTO usage_spent (record, day, handle, model, fresh, cached, intro)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(record, day) DO UPDATE SET
+             handle = excluded.handle,
+             model = excluded.model,
+             fresh = MAX(fresh, excluded.fresh),
+             cached = MAX(cached, excluded.cached),
+             intro = MAX(intro, excluded.intro)`,
+        ).run(report.record, d.day, handle, report.model, d.fresh, d.cached, d.intro);
+      }
+    });
+    put();
   }
 
   getPeer(handle: string): PeerRow | null {

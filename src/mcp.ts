@@ -5,6 +5,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { MurmurClient, connectBroker } from './client.js';
+import { UsageReporter } from './usage.js';
 import { getPaths, isRemoteHome, readToken } from './config.js';
 import type { MurmurPaths } from './config.js';
 import { nativeSend } from './native.js';
@@ -39,6 +40,7 @@ import type {
   ThreadUpdateMessage,
   ThreadsMessage,
   ThreadResult,
+  UsageResult,
   WaitMessage,
   WaitResult,
 } from './protocol.js';
@@ -64,6 +66,9 @@ export const INSTRUCTIONS =
   'murmur_thread messageId. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group\'s traffic in its ' +
   'one conversation; set newThread only for a separate topic. Make the first line the headline and set kind (a send with kind fyi or ' +
   'status arrives as a one-line card that wakes no one and lapses after 24 hours).';
+
+// Characters of INSTRUCTIONS plus the tool list as JSON, which every context holds; a test gives the new number.
+export const INTRO_CHARS = 8777;
 
 export const REPLY_TO =
   'Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups';
@@ -368,6 +373,10 @@ export async function deliverLocally(
 const RECONNECT_ATTEMPTS = 20;
 const RECONNECT_DELAY_MS = 250;
 
+const REPORT_EVERY_MS = 60_000;
+// Claude Code follows SIGINT with SIGTERM and does not wait long.
+const LAST_REPORT_MS = 1_000;
+
 type PushTarget = ReturnType<typeof pushTarget>;
 
 async function connect(paths: MurmurPaths, target: PushTarget): Promise<MurmurClient> {
@@ -456,24 +465,34 @@ export async function runMcpServer(stdin: Readable = process.stdin, reconnectDel
   let stopping = false;
   // Tear the broker connection down when the process exits so the broker
   // marks this session offline promptly.
-  process.on('exit', () => {
+  const onExit = (): void => {
     stopping = true;
     client.close();
-  });
+  };
+  process.on('exit', onExit);
   // The tools go through whichever connection is current, so a reconnect
   // keeps them working without the CLI restarting this server.
   const server = buildMcpServer({ request: <T>(msg: Parameters<MurmurClient['request']>[0]) => client.request<T>(msg) }, identity);
   await server.connect(new StdioServerTransport(stdin));
+  const reporter = new UsageReporter((msg) => client.request<UsageResult>(msg), INTRO_CHARS);
+  void reporter.report();
+  const reporting = setInterval(() => void reporter.report(), REPORT_EVERY_MS);
   // This long-lived broker connection is the session's presence. The server
   // ends when stdin closes (the CLI exited or was killed; the SDK transport
-  // does not watch for that). When the broker connection drops it connects
-  // and registers again, and ends only if no broker answers.
+  // does not watch for that) or on SIGINT or SIGTERM. When the broker
+  // connection drops it connects and registers again, and ends only if no
+  // broker answers.
+  let end!: () => void;
   const ended = new Promise<void>((resolve) => {
-    stdin.once('end', resolve);
-    stdin.once('close', resolve);
+    end = () => resolve();
   }).then(() => {
     stopping = true;
   });
+  stdin.once('end', end);
+  stdin.once('close', end);
+  // once: a second signal of the same kind ends the process at once.
+  process.once('SIGINT', end);
+  process.once('SIGTERM', end);
   let next: MurmurClient | null = client;
   while (next !== null) {
     client = next;
@@ -483,7 +502,21 @@ export async function runMcpServer(stdin: Readable = process.stdin, reconnectDel
         client.onClosed = resolve;
       }),
     ]);
-    next = stopping ? null : await reconnect(paths, identity, target, () => stopping, reconnectDelayMs);
+    // Against ended too: a hung attempt must not hold the shutdown.
+    next = stopping ? null : await Promise.race([reconnect(paths, identity, target, () => stopping, reconnectDelayMs), ended.then(() => null)]);
   }
+  clearInterval(reporting);
+  let waiting: NodeJS.Timeout | undefined;
+  await Promise.race([
+    reporter.report(),
+    new Promise<void>((resolve) => {
+      waiting = setTimeout(resolve, LAST_REPORT_MS);
+    }),
+  ]);
+  clearTimeout(waiting);
   client.close();
+  // Last, so a SIGTERM that follows SIGINT does not cut off the last report.
+  process.removeListener('exit', onExit);
+  process.removeListener('SIGINT', end);
+  process.removeListener('SIGTERM', end);
 }

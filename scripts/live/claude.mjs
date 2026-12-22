@@ -17,7 +17,8 @@ const r = await rig('claude');
 const installed = await r.install('claude');
 const settings = JSON.parse(readFileSync(join(installed, '.claude', 'settings.json'), 'utf8'));
 const mcp = JSON.parse(readFileSync(join(installed, '.claude.json'), 'utf8')).mcpServers.murmur;
-writeFileSync(join(r.root, 'settings.json'), JSON.stringify({ hooks: settings.hooks, permissions: { allow: ['mcp__murmur__murmur_reply'] } }));
+// The check must not depend on the CLAUDE.md files around the checkout.
+writeFileSync(join(r.root, 'settings.json'), JSON.stringify({ hooks: settings.hooks, permissions: { allow: ['mcp__murmur__murmur_reply'] }, claudeMdExcludes: ['**/CLAUDE.md'] }));
 writeFileSync(join(r.root, 'mcp.json'), JSON.stringify({ mcpServers: { murmur: mcp } }));
 // The command goes in as a project command under its own name; only that file
 // (and directories it leaves empty) is removed afterwards.
@@ -75,6 +76,7 @@ try {
   const slashReply = slash === null ? null : await until('reply to the slash message', () => r.db.prepare('SELECT id, sender FROM messages WHERE in_reply_to = ?').get(slash.id), 120000).catch(() => null);
   const slashTo = slashReply === null ? [] : r.db.prepare('SELECT recipient FROM deliveries WHERE message_id = ?').all(slashReply.id).map((d) => d.recipient).sort();
   log('slash reply', JSON.stringify(slashReply), JSON.stringify(slashTo));
+  const counted = await r.countedRight('claude', ['mlA', 'mlB'], '/exit');
   verdict([
     ['both sessions announced with a native transport', handles.length === 2 && handles.every((h) => native.includes(h)), handles.join(', ')],
     ['/rename became each session handle (live-peer-a, live-peer-b) with the title as display', nameOk && display.length === 2 && display.some((d) => d.display === 'Live Peer A') && display.some((d) => d.display === 'Live Peer B'), JSON.stringify(display)],
@@ -84,6 +86,7 @@ try {
     ['/murmur message has via = mlA handle (live-peer-a)', slash?.via === 'live-peer-a', JSON.stringify(slash?.via)],
     ['B replied and the reply was delivered to mlA as well as the owner', slashReply?.sender === 'live-peer-b' && slashTo.join(',') === 'live-peer-a,renn', JSON.stringify(slashTo)],
     ['a second ask after a broker restart reached replied from both same session handles, no CLI restart', final2.length === 2 && final2.every((d) => d.state === 'replied') && senders2.join(',') === handles.join(','), JSON.stringify([final2, senders2])],
+    counted,
   ]);
 } finally {
   r.cleanup();

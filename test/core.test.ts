@@ -22,6 +22,7 @@ import type { ErrorCode, MessageKind, ThreadListEntry, Verdict } from '../src/pr
 import { Store } from '../src/store.js';
 import type { DeliveryRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
+import { usageRows } from './fixtures/usage.js';
 
 let dir: string;
 let dbPath: string;
@@ -876,6 +877,17 @@ describe('kinds', () => {
   });
 });
 
+describe('countServed', () => {
+  it('files what is served under the day it was served', () => {
+    register('beta');
+    setNow(new Date(2026, 11, 22, 23, 59, 59).getTime());
+    core.countServed('beta', 'read', 5, 0, 5);
+    advance(2000);
+    core.countServed('beta', 'read', 7, 0, 7);
+    expect(usageRows(dbPath).served.map((r) => [r['day'], r['chars']])).toEqual([['2026-12-22', 5], ['2026-12-23', 7]]);
+  });
+});
+
 describe('pendingCards', () => {
   it('returns queued notify messages as one-line cards, oldest first, and marks them delivered without waking the pusher path', () => {
     register('sender', 'beta');
@@ -1502,6 +1514,20 @@ describe('renameSession', () => {
     register('idle-peer');
     expect(core.renameSession(row, 'idle-peer')).toBe('idle-peer');
     expect(store.getPeer('claude-p1')).toBeNull();
+  });
+
+  it.each([
+    ['moves the counts with a session whose old name is dropped', false, [['idle-peer', 2]]],
+    ['leaves the counts under an old name that stays for its history', true, [['claude-p1', 1], ['idle-peer', 1]]],
+  ] as const)('%s', (_n, history, kept) => {
+    const row = session(1);
+    register('idle-peer');
+    for (const handle of [row.handle, 'idle-peer']) {
+      store.addServed({ day: '2026-12-22', handle, kind: 'push', chars: 1, own: 1, plain: 1 });
+    }
+    if (history) appendRaw(store.createThread(row.handle, 1), { sender: row.handle });
+    core.renameSession(row, 'idle-peer');
+    expect(usageRows(dbPath).served.map((r) => [r['handle'], r['count']])).toEqual(kept);
   });
 });
 

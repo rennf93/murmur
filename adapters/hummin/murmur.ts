@@ -50,6 +50,9 @@ const INSTRUCTIONS =
 	"murmur is a group chat between the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post the same content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: everyone who got it gets the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. Read one message and its replies with murmur_thread messageId. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group's traffic in its one conversation; set newThread only for a separate topic. Make the first line the headline and set kind (a send with kind fyi or status arrives as a one-line card that wakes no one and lapses after 24 hours).";
 
 type Json = Record<string, unknown>;
+// A session entry as far as usage goes: answers carry it on message, compactions and the like on the entry.
+type TokenUsage = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+interface UsageEntry { timestamp: string; usage?: TokenUsage; message?: { model?: string; usage?: TokenUsage } }
 interface Host { hostPid: number; hostStart: string; machine?: string; machineName?: string; machineFingerprint?: string; readonly machineUptime?: number }
 
 // ---------------------------------------------------------------------------
@@ -265,6 +268,11 @@ function fmtOverview(status: Json, groups: unknown): string {
 	return lines.join("\n") || "no peers or groups";
 }
 
+// Mirrors count in murmur's src/usage.ts.
+function count(n: unknown): number {
+	return Number.isSafeInteger(n) ? Math.max(0, n as number) : 0;
+}
+
 // ---------------------------------------------------------------------------
 
 export default function murmur(pi: ExtensionAPI): void {
@@ -296,6 +304,37 @@ export default function murmur(pi: ExtensionAPI): void {
 
 	function quiet(p: Promise<unknown> | undefined): void {
 		p?.catch(() => {});
+	}
+
+	// Characters of murmur's own text that its tools put in the prompt.
+	let intro = 0;
+	const register: ExtensionAPI["registerTool"] = (tool) => {
+		intro += JSON.stringify([tool.name, tool.description, tool.promptSnippet, tool.promptGuidelines, tool.parameters]).length;
+		pi.registerTool(tool);
+	};
+
+	// Running totals since the session began: the broker keeps the highest per record and day.
+	function usageReport(manager: ExtensionContext["sessionManager"] | undefined): Json | undefined {
+		const days = new Map<string, { day: string; fresh: number; cached: number; intro: number }>();
+		let model: string | null = null;
+		// A fork keeps its parent's entries, already counted under the parent: they predate this header.
+		const began = Date.parse(manager?.getHeader()?.timestamp ?? "");
+		for (const e of (manager?.getEntries() ?? []) as UsageEntry[]) {
+			model = e.message?.model ?? model;
+			const u = e.message?.usage ?? e.usage;
+			const fresh = count(u?.input) + count(u?.output) + count(u?.cacheWrite);
+			const cached = count(u?.cacheRead);
+			if ((fresh === 0 && cached === 0) || Date.parse(e.timestamp) < began) continue;
+			const key = new Date(e.timestamp).toLocaleDateString("sv-SE");
+			const day = days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };
+			days.set(key, day);
+			day.fresh += fresh;
+			day.cached += cached;
+		}
+		const sorted = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
+		if (!sorted[0]) return;
+		sorted[0].intro = intro;
+		return { record: sessionId, model, days: sorted };
 	}
 
 	function onEvent(f: Json): void {
@@ -405,7 +444,14 @@ export default function murmur(pi: ExtensionAPI): void {
 
 	pi.on("agent_end", () => {
 		busy = false;
-		if (client) quiet(client.request(sessionFrame("stop")));
+		const c = client;
+		if (!c) return;
+		// Taken now: a one-shot run makes the context stale before the broker answers.
+		const manager = sessionCtx?.sessionManager;
+		quiet(c.request(sessionFrame("stop")).then(() => {
+			const report = usageReport(manager);
+			return report && c.request({ type: "usage", report });
+		}));
 	});
 
 	pi.on("session_shutdown", () => {
@@ -454,7 +500,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		wait: Type.Optional(UNTIL),
 		timeoutMs: Type.Optional(Type.Number({ minimum: 0, maximum: 300_000 })),
 	});
-	pi.registerTool({
+	register({
 		name: "murmur_send",
 		label: "Murmur Send",
 		description:
@@ -487,7 +533,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerTool({
+	register({
 		name: "murmur_reply",
 		label: "Murmur Reply",
 		description:
@@ -518,7 +564,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerTool({
+	register({
 		name: "murmur_ack",
 		label: "Murmur Ack",
 		description: "Tell senders you saw these messages and will answer later.",
@@ -528,7 +574,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerTool({
+	register({
 		name: "murmur_search",
 		label: "Murmur Search",
 		description:
@@ -555,7 +601,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerTool({
+	register({
 		name: "murmur_thread",
 		label: "Murmur Thread",
 		description:
@@ -594,7 +640,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerTool({
+	register({
 		name: "murmur_wait",
 		label: "Murmur Wait",
 		description: "Wait until all or any recipients of a thread have replied (default 110000 ms, max 300000, 0 returns now).",
@@ -609,7 +655,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerTool({
+	register({
 		name: "murmur_status",
 		label: "Murmur Status",
 		description: "Live peers with presence (busy, idle, online), CLI and unread counts, and how many are offline; all: true lists everyone. Not needed before sending: messages wait for a session that is away.",
@@ -619,7 +665,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerTool({
+	register({
 		name: "murmur_groups",
 		label: "Murmur Groups",
 		description: "Create, list, edit or delete murmur groups.",
@@ -644,7 +690,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerTool({
+	register({
 		name: "murmur_name",
 		label: "Murmur Name",
 		description: "Rename this session's murmur handle.",

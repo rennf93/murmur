@@ -7,6 +7,7 @@ import { MurmurCore } from '../src/core.js';
 import { liveTable } from '../src/proc.js';
 import type { ProcInfo } from '../src/proc.js';
 import { Store } from '../src/store.js';
+import { usageRows } from './fixtures/usage.js';
 
 // The broker runs on OMEN. A session of the Mac is a session of another
 // machine: the broker cannot see its pid, so it is alive for a lease after
@@ -246,6 +247,8 @@ describe('a database made by the code before host_machine', () => {
     expect(old.sessionByHost(4242, 'Mon Nov  9 10:00:00 2026', null)?.id).toBe(row?.id);
     expect(old.sessionByHost(4242, 'Mon Nov  9 10:00:00 2026', MAC)).toBeNull();
     expect(old.threadMessages(1, null)).toHaveLength(1);
+    old.addServed({ day: '2026-12-22', handle: 'old-session', kind: 'push', chars: 1, own: 1, plain: 1 });
+    expect(usageRows(copy).served).toHaveLength(1);
     const migrated = new MurmurCore(old, { onAppend: () => {}, onStateChange: () => {} }, () => now, () => procs, OMEN);
     expect(migrated.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'old-1', host: { hostPid: 4242, hostStart: 'Mon Nov  9 10:00:00 2026' } }).handle).toBe('old-session');
     old.close();

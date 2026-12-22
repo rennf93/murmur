@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ import { MurmurClient } from '../src/client.js';
 import { ensureHome, getPaths, readToken } from '../src/config.js';
 import type { MurmurPaths } from '../src/config.js';
 import { MurmurCore } from '../src/core.js';
-import { buildMcpServer, clientFromEnv, deliverLocally, identityFor, pushTarget, runMcpServer } from '../src/mcp.js';
+import { INSTRUCTIONS, INTRO_CHARS, buildMcpServer, clientFromEnv, deliverLocally, identityFor, pushTarget, runMcpServer } from '../src/mcp.js';
 import type { HostInfo, ProcInfo } from '../src/proc.js';
 import type {
   AckResult,
@@ -29,6 +29,8 @@ import type {
   WaitResult,
 } from '../src/protocol.js';
 import { Store } from '../src/store.js';
+import { UsageReporter } from '../src/usage.js';
+import { claudeAnswer, usageRows } from './fixtures/usage.js';
 
 // MCP conformance: the real SDK Client talks to the McpServer from
 // buildMcpServer over an in-memory transport pair while the server side
@@ -191,6 +193,7 @@ async function settle(pred: () => boolean | Promise<boolean>, label: string): Pr
 
 afterEach(async () => {
   hostState.host = null;
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const made of pairs.splice(0)) {
     await made.sdk.close();
@@ -293,6 +296,12 @@ describe('identity helpers', () => {
 });
 
 describe('SDK conformance over InMemoryTransport', () => {
+  it('knows how much text murmur adds to a context', async () => {
+    const { sdk } = await pair(await buildStack());
+    const { tools } = await sdk.listTools();
+    expect(INTRO_CHARS).toBe(INSTRUCTIONS.length + JSON.stringify(tools).length);
+  });
+
   it('completes initialize and lists exactly the 9 murmur tools with instructions', async () => {
     const stack = await buildStack();
     const { sdk } = await pair(stack);
@@ -347,6 +356,29 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(stack.store.sessionByHost(9001, 'S1')?.handle).toBe('after-name');
     expect(stack.store.getPeer('after-name')?.display).toBe('Renamed');
     expect(stack.store.getPeer('before-name')).toBeNull();
+  });
+
+  it('counts exactly the characters its tools returned', async () => {
+    const stack = await buildStack();
+    const { sdk } = await pair(stack);
+    await connectRaw(stack, 'beta');
+    await call<RegisterResult>(sdk, 'murmur_name', { handle: 'alpha' });
+    let got = 0;
+    for (const [name, args] of [
+      ['murmur_send', { to: ['beta'], body: 'Which port?' }],
+      ['murmur_thread', {}],
+      ['murmur_thread', { threadId: 1, name: 'ports' }],
+      ['murmur_search', { query: 'port' }],
+      ['murmur_status', {}],
+      ['murmur_groups', { action: 'list' }],
+      ['murmur_wait', { threadId: 1, until: 'any_replied', timeoutMs: 0 }],
+    ] as const) {
+      const result = (await sdk.callTool({ name, arguments: args })) as CallToolResult;
+      expect(result.isError ?? false).toBe(false);
+      got += (result.content[0] as { text: string }).text.length;
+    }
+    const counted = usageRows(stack.paths.dbPath).served.filter((r) => r['handle'] === 'alpha');
+    expect(counted.reduce((n, r) => n + Number(r['chars']), 0)).toBe(got);
   });
 
   it('sends with options, and wait with timeoutMs 0 returns at once while a short wait times out', async () => {
@@ -564,12 +596,12 @@ describe('runMcpServer', () => {
   // Starts the server (it parks on the broker connection by design) and
   // returns once stdio is up; stop() fires the exit teardown, and stdin is
   // the stream the server watches for its client going away.
-  async function launch(stack: Stack): Promise<{ stop: () => Promise<void>; stdin: PassThrough; running: Promise<void> }> {
+  async function launch(stack: Stack, reconnectDelayMs?: number): Promise<{ stop: () => Promise<void>; stdin: PassThrough; running: Promise<void> }> {
     process.env.MURMUR_HOME = stack.home;
     const before = fakeStdio.started;
     let failure: unknown = null;
     const stdin = new PassThrough();
-    const running = runMcpServer(stdin).catch((err: unknown) => {
+    const running = runMcpServer(stdin, reconnectDelayMs).catch((err: unknown) => {
       failure = err;
     });
     await settle(() => fakeStdio.started === before + 1, 'stdio transport started');
@@ -584,7 +616,7 @@ describe('runMcpServer', () => {
     };
   }
 
-  async function announce(stack: Stack, handle: string): Promise<void> {
+  async function announce(stack: Stack, handle: string, extra: Record<string, unknown> = {}): Promise<void> {
     const viewer = await connectRaw(stack, 'announcer');
     await req(viewer.client, {
       type: 'session',
@@ -593,6 +625,7 @@ describe('runMcpServer', () => {
       cliSessionId: null,
       host: { hostPid: 9001, hostStart: 'S1' },
       handle,
+      ...extra,
     });
   }
 
@@ -723,6 +756,85 @@ describe('runMcpServer', () => {
       await up.stop();
       native.close();
     }
+  });
+
+  // Stamped far ahead: an answer older than its record file is taken for a fork's copy.
+  const answerLine = (id: string): string =>
+    claudeAnswer({ id, at: new Date(2099, 11, 22, 12).toISOString(), input: 1, write: 10, read: 100, output: 1000, model: 'opus' });
+
+  // A server whose session has a record with one answer in it, counted once it started.
+  async function launchCounted() {
+    const stack = await buildStack();
+    delete process.env.MURMUR_HANDLE;
+    const transcriptPath = join(freshHome(), 's.jsonl');
+    writeFileSync(transcriptPath, answerLine('a1') + '\n');
+    await announce(stack, 'alpha', { cliSessionId: 's', transcriptPath });
+    hostState.host = HOST;
+    const up = await launch(stack);
+    const counted = (fresh: number): Promise<void> =>
+      settle(() => usageRows(stack.paths.dbPath).spent[0]?.fresh === fresh, 'fresh ' + String(fresh));
+    await counted(1011);
+    const answerAgain = (): void => appendFileSync(transcriptPath, answerLine('a2') + '\n');
+    return { stack, up, counted, answerAgain };
+  }
+
+  const signals = (): number[] => [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')];
+
+  it.each(['SIGINT', 'SIGTERM', 'end of stdin'] as const)('reports at the start and once more on %s, then returns', async (how) => {
+    const before = signals();
+    const { stack, up, answerAgain } = await launchCounted();
+    answerAgain();
+    if (how === 'end of stdin') {
+      up.stdin.resume();
+      up.stdin.end();
+    } else {
+      process.emit(how, how);
+    }
+    await up.running;
+    expect(usageRows(stack.paths.dbPath).spent[0]?.fresh).toBe(2022);
+    expect(signals()).toEqual(before);
+  });
+
+  it('reports every minute', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { up, counted, answerAgain } = await launchCounted();
+    answerAgain();
+    vi.advanceTimersByTime(60_000);
+    await counted(2022);
+    await up.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not wait for a reconnect attempt that hangs when told to stop', async () => {
+    const stack = await buildStack();
+    const up = await launch(stack, 0);
+    const connect = vi.spyOn(MurmurClient, 'connect').mockReturnValue(new Promise(() => {}));
+    await stack.broker.stop();
+    await settle(() => connect.mock.calls.length === 1, 'reconnect attempt');
+    process.emit('SIGINT', 'SIGINT');
+    await up.running;
+  });
+
+  it('ends within a second when the last report gets no answer', async () => {
+    vi.spyOn(UsageReporter.prototype, 'report').mockReturnValue(new Promise(() => {}));
+    const before = signals();
+    const up = await launch(await buildStack());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let returned = false;
+    void up.running.then(() => {
+      returned = true;
+    });
+    process.emit('SIGINT', 'SIGINT');
+    await vi.advanceTimersByTimeAsync(500);
+    // Claude Code sends SIGTERM next: without a listener it would end the process mid report.
+    expect(signals()[1]).toBe(before[1]! + 1);
+    process.emit('SIGTERM', 'SIGTERM');
+    await vi.advanceTimersByTimeAsync(499);
+    expect(returned).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(returned).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(signals()).toEqual(before);
   });
 });
 
