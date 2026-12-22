@@ -2382,9 +2382,19 @@ describe('archived members of a group', () => {
     expect(store.messageById(sent.messageId)?.groupsJson).toBeNull();
   });
 
+  it('a list with only some of the archived members is a list of names', () => {
+    crew();
+    store.setArchived(['beta'], now);
+    const sent = say(['alpha', 'old']);
+    expect(sent.to).toEqual(['alpha', 'old']);
+    expect(store.messageById(sent.messageId)?.groupsJson).toBeNull();
+    expect(store.getPeer('old')?.archivedAt).toBeNull();
+  });
+
   it('keeps a stranger in the list, though it is archived', () => {
     register('me', 'alpha', 'beta', 'old');
     core.groups('create', 'pair', ['me', 'alpha']);
+    core.groups('create', 'elsewhere', ['old']);
     store.setArchived(['old'], now);
     expect(say(['alpha', 'old']).to).toEqual(['alpha', 'old']);
   });

@@ -4179,7 +4179,11 @@ describe('what the owner does to sessions', () => {
     await offlineSession(stack, 'beta', 5302);
     const row = stack.store.sessionsForHandle('beta')[0]!;
     stack.store.updateSession(row.id, { displacedFrom: 'delta' });
+    // Another session lost this very name and waits to go back to it.
+    await offlineSession(stack, 'stand-in', 5321);
+    stack.store.updateSession(stack.store.sessionsForHandle('stand-in')[0]!.id, { displacedFrom: 'beta' });
     await peerReq(owner, { action: 'rename', handle: 'beta', to: 'gamma' });
+    expect(stack.store.sessionsForHandle('stand-in')[0]?.displacedFrom).toBeNull();
     expect(stack.store.sessionById(row.id)).toMatchObject({ handle: 'gamma', pinned: true, displacedFrom: null });
   });
 
@@ -4252,6 +4256,93 @@ describe('what the owner does to sessions', () => {
     expect((await waiting).matrix).toMatchObject([{ recipient: 'old', state: 'replied' }]);
     // Neither the title nor a later event takes it back.
     expect((await req<SessionResult>(hook.client, { ...event, event: 'prompt' })).handle).toBe('old');
+  });
+
+  it('ends a wait that a merge satisfies', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'old', 5322);
+    const neu = await connectAdapter(stack, 'neu', 5323);
+    const sender = await connectPeer(stack, { handle: 'sender' });
+    const ask = await req<SendResult>(sender.client, { type: 'send', threadId: null, to: ['old', 'neu'], body: 'both of you' });
+    await req(neu.client, { type: 'reply', messageId: ask.messageId, body: 'here' });
+    const waiting = req<WaitResult>(sender.client, { type: 'wait', threadId: ask.threadId, until: 'all_replied', timeoutMs: 20000 });
+    await yieldTurn();
+    await yieldTurn();
+    await peerReq(owner, { action: 'merge', handle: 'neu', into: 'old' });
+    expect(await waiting).toMatchObject({ conditionMet: true, matrix: [{ recipient: 'old', state: 'replied' }] });
+  });
+
+  // Every wake the broker asks for, by name; answer decides how each one ends.
+  function wakes(answer: (handle: string) => Promise<boolean>): { calls: string[]; wake: BrokerOptions['wake'] } {
+    const calls: string[] = [];
+    return { calls, wake: (session) => { calls.push(session.handle); return answer(session.handle); } };
+  }
+
+  it.each([
+    ['rename', { handle: 'idle-one', to: 'new-name' }, 'new-name'],
+    ['merge', { handle: 'idle-one', into: 'old' }, 'old'],
+  ])('wakes an idle session with what waits for it after a %s', async (action, args, name) => {
+    let up = false;
+    const { calls, wake } = wakes(async () => up);
+    const stack = await buildStack(undefined, { wake });
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'old', 5324);
+    const hook = await connectPeer(stack);
+    await announce(stack, hook, 5325, { handle: 'idle-one' });
+    const sender = await connectPeer(stack, { handle: 'sender' });
+    const sent = await req<SendResult>(sender.client, { type: 'send', threadId: null, to: [action === 'merge' ? 'old' : 'idle-one'], body: 'waiting' });
+    calls.length = 0;
+    up = true;
+    await peerReq(owner, { action, ...args });
+    await settle(() => stack.store.getDeliveries(sent.messageId)[0]?.state === 'sent', 'woken');
+    expect(calls).toEqual([name]);
+  });
+
+  it('wakes nobody for renaming a session that is not running', async () => {
+    const { calls, wake } = wakes(async () => false);
+    const stack = await buildStack(undefined, { wake });
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'gone', 5326);
+    const sender = await connectPeer(stack, { handle: 'sender' });
+    await req(sender.client, { type: 'send', threadId: null, to: ['gone'], body: 'waiting' });
+    calls.length = 0;
+    await peerReq(owner, { action: 'rename', handle: 'gone', to: 'still-gone' });
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['a later recipient, by the owner', 'qq', 'owner', ['pp', 'renamed']],
+    ['the one being woken, by the owner', 'pp', 'owner', ['pp', 'qq']],
+    ['the one being woken, by its title', 'pp', 'title', ['pp', 'qq']],
+  ])('wakes each once when a send is still pushing and one is renamed: %s', async (_what, renamed, how, woken) => {
+    let release: (value: boolean) => void = () => {};
+    let held = true;
+    const { calls, wake } = wakes((handle) => (handle === 'pp' && held ? new Promise<boolean>((resolve) => (release = resolve)) : Promise.resolve(true)));
+    const stack = await buildStack(undefined, { wake });
+    const owner = await connectOwner(stack);
+    const hook = await connectPeer(stack);
+    await announce(stack, hook, 5327, { handle: 'qq' });
+    const second = await connectPeer(stack);
+    await announce(stack, second, 5328);
+    // pp is named by its session start, without a pin, so a title can move it.
+    await peerReq(owner, { action: 'rename', handle: 'claude', to: 'pp' });
+    stack.store.updateSession(stack.store.sessionsForHandle('pp')[0]!.id, { pinned: 0 });
+    const sender = await connectPeer(stack, { handle: 'sender' });
+    const sending = req<SendResult>(sender.client, { type: 'send', threadId: null, to: ['pp', 'qq'], body: 'both' });
+    await settle(() => calls.length === 1, 'first wake under way');
+    if (how === 'owner') {
+      await peerReq(owner, { action: 'rename', handle: renamed, to: 'renamed' });
+    } else {
+      await announce(stack, second, 5328, { event: 'prompt', title: 'Renamed' });
+    }
+    held = false;
+    release(true);
+    const sent = await sending;
+    const names = ['pp', 'qq'].map((h) => (h === renamed ? 'renamed' : h));
+    await settle(() => stack.store.getDeliveries(sent.messageId).every((d) => d.state === 'sent'), 'all sent');
+    expect(stack.store.getDeliveries(sent.messageId).map((d) => d.recipient).sort()).toEqual([...names].sort());
+    expect(calls).toEqual(woken);
   });
 
   it('sets and clears a role', async () => {

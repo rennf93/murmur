@@ -353,8 +353,9 @@ export class Broker {
   private readonly notifyQueue = new Map<string, NotifyEntry>();
   // Thread id to waiters registered against that thread.
   private readonly waiters = new Map<number, Set<Waiter>>();
-  // Deliveries a push is sending right now (messageId:recipient): no other path hands them over.
-  private readonly inFlight = new Set<string>();
+  // Deliveries a push is sending right now: no other path hands them over. A
+  // rename meanwhile changes the recipient here too.
+  private readonly inFlight = new Set<{ messageId: number; recipient: string }>();
   // The whole body of each reply a wait hands over, for the count made once it was sent.
   private readonly fullBodies = new WeakMap<WaitReply, string>();
   private stopped = false;
@@ -524,7 +525,7 @@ export class Broker {
     }
     // Replies held for the closed wait have no result to ride on: push them now.
     if (unresolved && conn.handle !== null && !this.stopped) {
-      void this.pushQueued(conn.handle).catch(() => {});
+      this.pushLater(conn.handle);
     }
     // An adapter (hummin, opencode) holds this connection for its session's
     // whole life, so it closing is the goodbye a killed process never sends;
@@ -1171,6 +1172,10 @@ export class Broker {
         for (const threadId of [...this.waiters.keys()]) {
           this.checkWaiters(threadId);
         }
+        // An idle session would otherwise sleep on what now waits for it.
+        if (this.core.holdsHandle(to)) {
+          this.pushLater(to);
+        }
         return { handle: to };
       }
       case 'role':
@@ -1207,7 +1212,7 @@ export class Broker {
     if (!Number.isInteger(cards) || cards < 0) {
       throw badRequest('cards must be a non-negative integer');
     }
-    const result = this.core.pendingPush(handle, limit, (id) => this.inFlight.has(String(id) + ':' + handle));
+    const result = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle));
     if (cards > 0) {
       result.cards = this.core.pendingCards(handle, cards);
     }
@@ -1279,6 +1284,10 @@ export class Broker {
     text: string,
     payload: PushPayload,
   ): Promise<void> {
+    // Another push can have taken it, or a rename its name, since the caller read it.
+    if (this.isInFlight(messageId, recipient) || this.store.getDeliveries(messageId).find((d) => d.recipient === recipient)?.state !== 'queued') {
+      return;
+    }
     const listener = this.presence.get(recipient);
     if (listener !== undefined && listener.listening && !listener.socket.destroyed) {
       const event: PushEvent = { v: PROTOCOL_VERSION, type: 'event', event: 'push', payload };
@@ -1286,16 +1295,21 @@ export class Broker {
       this.markSent(messageId, threadId, recipient, payload.text);
       return;
     }
-    const key = String(messageId) + ':' + recipient;
-    this.inFlight.add(key);
+    const flight = { messageId, recipient };
+    this.inFlight.add(flight);
     try {
-      await this.pushVia(messageId, threadId, recipient, text);
+      await this.pushVia(threadId, flight, text);
     } finally {
-      this.inFlight.delete(key);
+      this.inFlight.delete(flight);
     }
   }
 
-  private async pushVia(messageId: number, threadId: number, recipient: string, text: string): Promise<void> {
+  private isInFlight(messageId: number, recipient: string): boolean {
+    return [...this.inFlight].some((f) => f.messageId === messageId && f.recipient === recipient);
+  }
+
+  private async pushVia(threadId: number, flight: { messageId: number; recipient: string }, text: string): Promise<void> {
+    const { messageId, recipient } = flight;
     const session = this.liveSessionOf(recipient);
     const transcript = session?.transcriptPath ?? null;
     const offset = transcript === null ? 0 : ProofWatcher.offsetOf(transcript);
@@ -1313,10 +1327,15 @@ export class Broker {
     if (!accepted || this.stopped) {
       return;
     }
-    this.markSent(messageId, threadId, recipient, text);
+    this.markSent(messageId, threadId, flight.recipient, text);
     if (transcript !== null) {
-      this.proof.watch(messageId, recipient, transcript, offset);
+      this.proof.watch(messageId, flight.recipient, transcript, offset);
     }
+  }
+
+  // For callers that do not wait: what fails to go stays queued.
+  private pushLater(handle: string): void {
+    void this.pushQueued(handle).catch(() => {});
   }
 
   // Pushes every queued push-mode message waiting for this handle, oldest
@@ -1524,7 +1543,7 @@ export class Broker {
     const ask = this.ownAsk(threadId, handle);
     for (const row of this.store.threadMessages(threadId, null)) {
       const delivery = this.store.getDeliveries(row.id).find((d) => d.recipient === handle);
-      if ((row.inReplyTo === ask || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.inFlight.has(String(row.id) + ':' + delivery.recipient)) {
+      if ((row.inReplyTo === ask || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.isInFlight(row.id, delivery.recipient)) {
         // A reply held for this wait never waited on a session that was down:
         // no queued_delivered notice, which would wake the replier for nothing.
         this.markDeliveredHop(row.id, delivery.recipient, held?.has(row.id) !== true);
@@ -1651,6 +1670,11 @@ export class Broker {
     // batched notifications follow them.
     if (this.store.getPeer(from) === null) {
       this.proof.rename(from, to);
+      for (const flight of this.inFlight) {
+        if (flight.recipient === from) {
+          flight.recipient = to;
+        }
+      }
       const entry = this.notifyQueue.get(from);
       if (entry !== undefined) {
         clearTimeout(entry.timer);

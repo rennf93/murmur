@@ -475,7 +475,13 @@ export class MurmurCore {
     if (awake.length === 0) {
       return null;
     }
-    return groupOfMembers(holding.map((g) => ({ name: g.name, members: g.members.filter((m) => !away.has(m)) })), awake, sender, 1);
+    // Its archived members are listed all or not at all: some of them is naming them.
+    const meant = holding.filter((g) => {
+      const gone = g.members.filter((m) => away.has(m));
+      const listed = gone.filter((m) => recipients.includes(m)).length;
+      return listed === 0 || listed === gone.length;
+    });
+    return groupOfMembers(meant.map((g) => ({ name: g.name, members: g.members.filter((m) => !away.has(m)) })), awake, sender, 1);
   }
 
   // A bare name that is no handle: a session's display name (case-insensitive)

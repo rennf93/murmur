@@ -365,6 +365,10 @@ const THREAD_FILTER_SQL: Record<ThreadFilter, string> = {
 // The threads where some message went to a group.
 const GROUP_THREADS_SQL = 'SELECT g.thread_id FROM messages g, json_each(g.groups_json) j WHERE j.value = ?';
 
+// How far a delivery has come, the least first.
+const DELIVERY_RANK_SQL = (column: string): string =>
+  'CASE ' + column + " WHEN 'queued' THEN 0 WHEN 'sent' THEN 1 WHEN 'delivered' THEN 2 WHEN 'acknowledged' THEN 3 ELSE 4 END";
+
 // Delivery states that still count as unread for inbox purposes.
 const UNREAD_STATES_SQL = "('queued','sent','delivered')";
 
@@ -625,7 +629,8 @@ export class Store {
 
   // Folds one identity into another that already exists: everything addressed
   // to, sent by or held by `from` becomes `into`'s, and `from` is deleted. Where
-  // both hold the same delivery or membership, `into`'s row is kept.
+  // both hold a membership, `into`'s row is kept, and of a delivery the one that
+  // came further. What one sent to the other is no longer anyone's to answer.
   mergePeer(from: string, into: string): void {
     const merge = this.db.transaction(() => {
       this.stmt('DELETE FROM native_transports WHERE owner = ? AND EXISTS (SELECT 1 FROM native_transports WHERE owner = ?)').run(into, from);
@@ -633,12 +638,21 @@ export class Store {
       this.stmt('UPDATE sessions SET handle = ? WHERE handle = ?').run(into, from);
       this.stmt('UPDATE OR IGNORE group_members SET handle = ? WHERE handle = ?').run(into, from);
       this.stmt('DELETE FROM group_members WHERE handle = ?').run(from);
+      this.stmt(
+        'DELETE FROM deliveries WHERE (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?)) ' +
+        'OR (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?))',
+      ).run(from, into, into, from);
+      this.stmt(
+        'DELETE FROM deliveries WHERE recipient = ? AND EXISTS (SELECT 1 FROM deliveries f WHERE f.message_id = deliveries.message_id ' +
+        'AND f.recipient = ? AND ' + DELIVERY_RANK_SQL('f.state') + ' > ' + DELIVERY_RANK_SQL('deliveries.state') + ')',
+      ).run(into, from);
       this.stmt('UPDATE OR IGNORE deliveries SET recipient = ? WHERE recipient = ?').run(into, from);
       this.stmt('DELETE FROM deliveries WHERE recipient = ?').run(from);
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(into, from);
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(into, from);
       this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(into, from);
       this.stmt('UPDATE threads SET state_by = ? WHERE state_by = ?').run(into, from);
+      this.stmt("UPDATE peers SET role = (SELECT role FROM peers WHERE handle = ?) WHERE handle = ? AND coalesce(role, '') = ''").run(from, into);
       this.stmt('DELETE FROM peers WHERE handle = ?').run(from);
       this.moveUsage(from, into);
     });

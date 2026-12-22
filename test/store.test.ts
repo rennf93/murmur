@@ -984,3 +984,47 @@ describe('a database from 0.6.0', () => {
     expect(store.getPeer('alpha')?.archivedAt).toBe(5);
   });
 });
+
+describe('a merge of two names that share messages', () => {
+  const ask = (sender: string, recipients: string[]): number => {
+    const id = appendMessage(store.createThread(sender, 1), { sender }).id;
+    store.addDeliveries(id, recipients, 1);
+    return id;
+  };
+  const states = (id: number): Array<[string, string]> => store.getDeliveries(id).map((d) => [d.recipient, d.state]);
+  beforeEach(() => {
+    for (const handle of ['old', 'neu', 'other']) {
+      store.upsertPeer(handle, null, null, false, 1);
+    }
+  });
+
+  it.each([['old', 'neu'], ['neu', 'old']])('leaves no delivery of what %s sent to %s', (sender, recipient) => {
+    const id = ask(sender, [recipient, 'other']);
+    store.mergePeer('neu', 'old');
+    expect(states(id)).toEqual([['other', 'queued']]);
+  });
+
+  it.each([
+    ['the joining name', 'neu', 'replied', 'queued'],
+    ['the name that stays', 'old', 'replied', 'delivered'],
+    ['the joining name', 'neu', 'sent', 'queued'],
+    ['the name that stays', 'old', 'acknowledged', 'sent'],
+  ])('keeps the further state, with its columns, when it is %s that has it (%s %s over %s)', (_what, further, state, behind) => {
+    const id = ask('other', ['old', 'neu']);
+    store.updateDelivery(id, further, { state, repliedAt: 7, latencyMs: 6 });
+    store.updateDelivery(id, further === 'old' ? 'neu' : 'old', { state: behind });
+    store.mergePeer('neu', 'old');
+    expect(store.getDeliveries(id)).toMatchObject([{ recipient: 'old', state, repliedAt: 7, latencyMs: 6 }]);
+  });
+
+  it.each([
+    ['fills an empty role', null, 'reviewer'],
+    ['fills a blank role', '', 'reviewer'],
+    ['keeps a role it has', 'lead', 'lead'],
+  ])('%s', (_what, held, after) => {
+    store.setRole('old', held);
+    store.setRole('neu', 'reviewer');
+    store.mergePeer('neu', 'old');
+    expect(store.getPeer('old')?.role).toBe(after);
+  });
+});
