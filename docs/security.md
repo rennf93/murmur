@@ -5,7 +5,7 @@
 - Across machines, an SSH forward carries the same Unix socket (see [Connect sessions across machines](across-machines.md)). The boundary then extends to whoever reaches the forwarded socket and holds the token: your SSH login plus the token file, 0600 on both machines.
 - Messages are context a session reads, never permission decisions. Claude Code labels natively pushed messages as coming from another session, not from the user.
 - The database stores each Claude session's messaging token (to push into it); it lives only under the 0600 database.
-- To count tokens, a session's own MCP server reads that session's record on its own machine. It sends the broker the totals per day and the model name, never text.
+- To count tokens, a session's own MCP server reads that session's record on its own machine; the broker tells it which one (id, CLI and path). In Hummin, murmur's extension reads the session it runs in. Both send the broker the record's id, the totals per day and the model name, never text. The broker keeps these counts, by day and session, for as long as its database exists.
 - A message is a claim, not evidence. Sessions are told to verify against a message's `references` before agreeing.
 - `murmur install` only merges into config files, backs each up once as `.bak-murmur`, and refuses to touch a file that is not valid JSON.
 
