@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import { Socket } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
@@ -669,16 +669,18 @@ describe('dashboard page', () => {
 
   // The real page, as shipped: agent text must only ever become text, and nothing loads from elsewhere.
   it('ships a page with no inline script or style, no HTML sinks and no outside URLs', () => {
-    const read = (file: string): string => readFileSync(new URL('../dashboard/' + file, import.meta.url), 'utf8');
-    const html = read('index.html');
-    const js = read('app.js');
-    const css = read('app.css');
-    expect(html).toMatch(/<script src="\/app\.js"( defer)?><\/script>/);
+    const dir = new URL('../dashboard/', import.meta.url);
+    const files = new Map(readdirSync(dir).map((f) => [f, readFileSync(new URL(f, dir), 'utf8')]));
+    const html = files.get('index.html') as string;
+    const js = [...files].filter(([f]) => f.endsWith('.js')).map(([, text]) => text).join('\n');
+    // theme.js alone blocks, so the first paint has the theme; everything else loads as modules.
+    expect(html.match(/<script[^>]*>/g)).toEqual(['<script src="/theme.js">', '<script type="module" src="/app.js">']);
+    expect(html.indexOf('/theme.js')).toBeLessThan(html.indexOf('<link rel="stylesheet" href="/app.css">'));
     expect(html).toContain('<link rel="stylesheet" href="/app.css">');
     expect(html).not.toMatch(/<script>|<script(?![^>]*\bsrc=)[^>]*>|<style|\sstyle=|\son[a-z]+=/i);
     expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
     expect(js).toContain('createTextNode');
-    for (const text of [html, js, css]) {
+    for (const text of files.values()) {
       expect(text).not.toMatch(/https?:\/\/(?!www\.w3\.org\/)/);
       expect(text).not.toMatch(/[\u2013\u2014]/);
       expect(text).not.toMatch(/store-?stack|gestionale/i);
