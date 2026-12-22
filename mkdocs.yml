@@ -44,6 +44,7 @@ nav:
   - Home: index.md
   - Tutorial:
     - Getting started: getting-started.md
+    - Dashboard demo: demo/index.md
   - How-to guides:
     - Set up a client:
       - Claude Code: clients/claude.md
@@ -88,6 +89,9 @@ markdown_extensions:
 
 plugins:
   - search
+
+hooks:
+  - scripts/docs_demo.py
 
 extra:
   generator: false

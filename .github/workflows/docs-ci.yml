@@ -6,6 +6,8 @@ on:
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
+      - 'dashboard/**'
+      - 'scripts/docs_demo.py'
       - '**/*.md'
       - '.markdownlint-cli2.yaml'
       - '_typos.toml'
