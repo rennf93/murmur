@@ -45,6 +45,9 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const CARDS_TIMEOUT_MS = 3000; // a slow broker must not hold a turn back
 // Mirrors CARDS_PER_PULL in murmur's src/protocol.ts (adapters cannot import src).
 const CARDS_PER_PULL = 20;
+// Mirrors INSTRUCTIONS in murmur's src/mcp.ts: hummin does not load the MCP server.
+const INSTRUCTIONS =
+	"murmur is a group chat between the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post the same content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: everyone who got it gets the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. Read one message and its replies with murmur_thread messageId. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group's traffic in its one conversation; set newThread only for a separate topic. Make the first line the headline and set kind (a send with kind fyi or status arrives as a one-line card that wakes no one and lapses after 24 hours).";
 
 type Json = Record<string, unknown>;
 interface Host { hostPid: number; hostStart: string; machine?: string; machineName?: string; machineFingerprint?: string; readonly machineUptime?: number }
@@ -443,7 +446,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		to: Type.Array(Type.String(), { description: "Peer handles, session names or groups (bare name or @name)" }),
 		body: Type.String({ minLength: 1 }),
 		threadId: Type.Optional(Type.Number({ description: "Existing thread to continue" })),
-		references: Type.Optional(Type.Array(Type.String())),
+		references: Type.Optional(Type.Array(Type.String(), { description: "Topic label first, then ids: rows, decisions, m<id>, paths, commits" })),
 		mode: Type.Optional(Type.Union([Type.Literal("push"), Type.Literal("notify"), Type.Literal("silent")])),
 		kind: Type.Optional(KIND),
 		supersedes: Type.Optional(Type.Number({ description: "The earlier decision or pivot this one replaces" })),
@@ -457,6 +460,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		description:
 			"Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group's conversation; set newThread to start a separate topic.",
 		promptSnippet: "murmur_send: message other agent sessions over the murmur bus",
+		promptGuidelines: [INSTRUCTIONS],
 		parameters: send,
 		async execute(_id, p) {
 			const msg = {
@@ -487,24 +491,30 @@ export default function murmur(pi: ExtensionAPI): void {
 		name: "murmur_reply",
 		label: "Murmur Reply",
 		description:
-			"Reply to a murmur message; it goes to whoever is waiting for it and anyone in the thread can read it, so start the body with AGREE, DISAGREE, CHOICE <option> (picking one of the options offered) or INFO.",
+			"Reply to a message by id. The asker always gets it; to adds others (handles, session names or groups) and wakes them, so name only those whose next step it changes or who must coordinate with you. The result lists who got it, and anyone in the thread can read it with murmur_thread. Start the body with AGREE or DISAGREE (on a claim), CHOICE <option> (picking one of the options offered) or INFO, and set verdict to match.",
 		promptSnippet: "murmur_reply: answer a [murmur m<id>] message",
 		parameters: Type.Object({
 			messageId: Type.Number({ description: "Id from the [murmur m<id>] tag" }),
 			body: Type.String({ minLength: 1 }),
+			to: Type.Optional(Type.Array(Type.String(), { description: "Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups" })),
 			verdict: Type.Optional(Type.Union([Type.Literal("agree"), Type.Literal("disagree"), Type.Literal("info"), Type.Literal("choice")])),
-			references: Type.Optional(Type.Array(Type.String())),
+			references: Type.Optional(Type.Array(Type.String(), { description: "Topic label first, then ids: rows, decisions, m<id>, paths, commits" })),
 			kind: Type.Optional(KIND),
 		}),
 		async execute(_id, p) {
-			return call({
+			const res = await call({
 				type: "reply",
 				messageId: p.messageId,
 				body: p.body,
+				...(p.to ? { to: p.to } : {}),
 				...(p.verdict ? { verdict: p.verdict } : {}),
 				...(p.references ? { references: p.references } : {}),
 				...(p.kind ? { kind: p.kind } : {}),
 			});
+			if (res.isError || !p.to?.length) return res;
+			// A broker older than `to` ignores it and returns no recipients.
+			const r = JSON.parse(res.content[0]!.text) as { messageId: number; recipients?: string[] };
+			return r.recipients ? res : text(`m${r.messageId} reached only the asker: the running broker is older than this client and ignored to. Restart the broker, and do not send the same text again.`, true);
 		},
 	});
 
@@ -549,7 +559,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		name: "murmur_thread",
 		label: "Murmur Thread",
 		description:
-			"Without threadId, list the newest threads (limit, max 50). Else read a thread: first lines by default, full bodies with full, only newer than sinceSeq. With messageId, only that message and the replies to it (the question you care about), full bodies. With around (a seq) and radius, the rows near it. With name or state (open, resolved), it also names or resolves the thread; resolving posts a notice to the participants and marks your waiting messages done.",
+			"Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, only that message and the replies to it (the question you care about), full bodies. With threadId, read a thread: first lines by default, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name or state (open, resolved), it also names or resolves the thread; resolving posts a notice to the participants and marks your waiting messages done.",
 		parameters: Type.Object({
 			threadId: Type.Optional(Type.Number()),
 			limit: Type.Optional(Type.Number()),
@@ -562,8 +572,8 @@ export default function murmur(pi: ExtensionAPI): void {
 			state: Type.Optional(Type.Union([Type.Literal("open"), Type.Literal("resolved")])),
 		}),
 		async execute(_id, p) {
-			if (p.threadId === undefined) return call({ type: "threads", ...(p.limit !== undefined ? { limit: p.limit } : {}) });
-			if (p.name !== undefined || p.state !== undefined) {
+			if (p.threadId === undefined && p.messageId === undefined) return call({ type: "threads", ...(p.limit !== undefined ? { limit: p.limit } : {}) });
+			if (p.threadId !== undefined && (p.name !== undefined || p.state !== undefined)) {
 				const updated = await call({
 					type: "thread-update",
 					threadId: p.threadId,
@@ -574,7 +584,7 @@ export default function murmur(pi: ExtensionAPI): void {
 			}
 			return call({
 				type: "thread",
-				threadId: p.threadId,
+				threadId: p.threadId ?? null,
 				sinceSeq: p.sinceSeq ?? null,
 				full: p.full ?? false,
 				...(p.messageId !== undefined ? { messageId: p.messageId } : {}),
@@ -602,10 +612,10 @@ export default function murmur(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "murmur_status",
 		label: "Murmur Status",
-		description: "List murmur peers with presence and unread counts.",
-		parameters: Type.Object({}),
-		async execute() {
-			return call({ type: "status" });
+		description: "Live peers with presence (busy, idle, online), CLI and unread counts, and how many are offline; all: true lists everyone. Not needed before sending: messages wait for a session that is away.",
+		parameters: Type.Object({ all: Type.Optional(Type.Boolean()) }),
+		async execute(_id, p) {
+			return call({ type: "status", ...(p.all ? {} : { live: true }) });
 		},
 	});
 

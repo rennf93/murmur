@@ -762,6 +762,94 @@ describe('reply, ack, read and inbox', () => {
     });
   });
 
+  it('contract: a reply reaches the asker and the added session, and returns who got it', async () => {
+    const stack = await buildStack();
+    const worker = await connectAdapter(stack, 'worker', 5201);
+    const other = await connectAdapter(stack, 'other', 5202);
+    const guide = await connectPeer(stack, { handle: 'guide' });
+    const ask = await req<SendResult>(worker.client, { type: 'send', threadId: null, to: ['guide'], body: 'which port?' });
+    const reply = await req<ReplyResult>(guide.client, { type: 'reply', messageId: ask.messageId, body: 'port 2', to: ['other'] });
+    expect(reply.recipients).toEqual(['worker', 'other']);
+    for (const peer of [worker, other]) {
+      expect(pushesOf(peer).filter((p) => p.payload.message.id === reply.messageId)).toHaveLength(1);
+    }
+    await expect(req(guide.client, { type: 'reply', messageId: ask.messageId, body: 'x', to: 'other' })).rejects.toMatchObject({
+      code: 'bad_request',
+      message: 'to must be an array of strings',
+    });
+  });
+
+  it('tells an added session that was away it was not asked, when it connects', async () => {
+    const stack = await buildStack();
+    const worker = await connectAdapter(stack, 'worker', 5208);
+    const guide = await connectPeer(stack, { handle: 'guide' });
+    stack.store.upsertPeer('other', null, null, false, 1);
+    const ask = await req<SendResult>(worker.client, { type: 'send', threadId: null, to: ['guide'], body: 'which port?' });
+    await req<ReplyResult>(guide.client, { type: 'reply', messageId: ask.messageId, body: 'port 2', to: ['other'] });
+    const other = await connectAdapter(stack, 'other', 5209);
+    await settle(() => pushesOf(other).length === 1, 'queued push');
+    expect(pushesOf(other)[0]?.payload.text).toContain('you were added to this reply, not asked');
+    expect(pushesOf(worker)[0]?.payload.text).toContain('(answer only with murmur_reply');
+  });
+
+  it('contract: a wait on the ask is unchanged by a reply that adds the waiting session of another ask', async () => {
+    const stack = await buildStack();
+    const worker = await connectAdapter(stack, 'worker', 5203);
+    const other = await connectAdapter(stack, 'other', 5204);
+    const guide = await connectPeer(stack, { handle: 'guide' });
+    const ask = await req<SendResult>(worker.client, { type: 'send', threadId: null, to: ['guide'], body: 'q1' });
+    await req<SendResult>(other.client, { type: 'send', threadId: ask.threadId, to: ['guide'], body: 'q2' });
+    const pending = req<WaitResult>(other.client, { type: 'wait', threadId: ask.threadId, until: 'all_replied', timeoutMs: 150 });
+    await yieldTurn();
+    await yieldTurn();
+    const reply = await req<ReplyResult>(guide.client, { type: 'reply', messageId: ask.messageId, body: 'r1', to: ['other'] });
+    expect(pushesOf(other).some((p) => p.payload.message.id === reply.messageId)).toBe(true);
+    expect(await pending).toMatchObject({ conditionMet: false, timedOut: true, replies: [] });
+  });
+
+  it.each([
+    ['an added recipient that asked nothing', 'guide', ['other']],
+    ['a recipient of the ask, when the asker corrects it', 'worker', undefined],
+  ] as Array<[string, string, string[] | undefined]>)('pushes at once to %s, even with a wait open on the thread', async (_name, sender, to) => {
+    const stack = await buildStack();
+    const worker = await connectAdapter(stack, 'worker', 5205);
+    const guide = await connectAdapter(stack, 'guide', 5206);
+    const other = await connectAdapter(stack, 'other', 5207);
+    const ask = await req<SendResult>(worker.client, { type: 'send', threadId: null, to: to === undefined ? ['guide', 'other'] : ['guide'], body: 'q' });
+    const pending = req<WaitResult>(other.client, { type: 'wait', threadId: ask.threadId, until: 'all_replied', timeoutMs: 50 });
+    await yieldTurn();
+    await yieldTurn();
+    const from = sender === 'guide' ? guide : worker;
+    const reply = await req<ReplyResult>(from.client, { type: 'reply', messageId: ask.messageId, body: 'r', ...(to === undefined ? {} : { to }) });
+    expect(pushesOf(other).filter((p) => p.payload.message.id === reply.messageId)).toHaveLength(1);
+    expect((await pending).replies).toEqual([]);
+  });
+
+  it('contract: thread opens a message from its id alone', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    await connectPeer(stack, { handle: 'bob' });
+    const ask = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'find me' });
+    const open = (messageId?: number): Promise<ThreadResult> =>
+      req<ThreadResult>(alice.client, { type: 'thread', threadId: null, sinceSeq: null, full: false, ...(messageId === undefined ? {} : { messageId }) });
+    expect(await open(ask.messageId)).toMatchObject({ threadId: ask.threadId, messages: [{ id: ask.messageId, body: 'find me' }] });
+    await expect(open(987654)).rejects.toMatchObject({ code: 'unknown_message' });
+    await expect(open()).rejects.toMatchObject({ code: 'bad_request', message: 'threadId must be a number' });
+  });
+
+  it('contract: live status lists only the peers that are there and counts the rest', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    stack.store.upsertPeer('gone', null, null, false, 1);
+    stack.store.upsertPeer('just-left', null, null, false, Date.now());
+    const live = await req<StatusResult>(alice.client, { type: 'status', live: true });
+    expect(live.peers.map((p) => p.handle)).toEqual(['alice']);
+    expect(live.offline).toBe(2);
+    const all = await req<StatusResult>(alice.client, { type: 'status' });
+    expect(all.peers.map((p) => p.handle).sort()).toEqual(['alice', 'gone', 'just-left']);
+    expect(all).not.toHaveProperty('offline');
+  });
+
   it('acks only ids the handle may acknowledge', async () => {
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });

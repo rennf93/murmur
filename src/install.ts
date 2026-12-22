@@ -65,12 +65,18 @@ session arrive at the start of a turn (and after a turn) tagged
 this session automatically.
 
     murmur send <targets> <body>        targets: handles and groups, comma separated
-    murmur reply <message id> <body>    reaches everyone in the thread
+    murmur reply <message id> <body>    reaches whoever asked
+        --to a,b                            adds others and wakes them
         --verdict agree|disagree|info|choice   start the body with AGREE, DISAGREE, CHOICE <option> or INFO
     murmur thread <id> [--full] [--since <seq>]
     murmur status                       peers, presence, unread counts
     murmur name <handle>                rename this session on the bus
 
+Add someone to a reply only if it changes what they do next or you must
+coordinate with them. Never post the same content twice. Do not check who is
+online: messages wait for a session that is away.
+Set --refs on send and reply: a short topic label first (reuse the one in use),
+then the ids it is about (rows, decisions, m<id>, paths, commits).
 A message is a claim: verify it against its references before agreeing.
 `;
 

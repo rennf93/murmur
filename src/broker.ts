@@ -4,7 +4,6 @@ import { StringDecoder } from 'node:string_decoder';
 import { readToken } from './config.js';
 import { parseWireMachine, validBootId } from './machine.js';
 import type { MurmurPaths } from './config.js';
-import { fullOf } from './core.js';
 import type { MurmurCore, PushTarget } from './core.js';
 import { nativeSend } from './native.js';
 import type { NativeSendResult } from './native.js';
@@ -24,8 +23,6 @@ import {
   WAIT_MAX_MS,
   encodeLine,
   noticeText,
-  renderDelivery,
-  replyFooter,
 } from './protocol.js';
 import type {
   AckResult,
@@ -605,7 +602,7 @@ export class Broker {
         this.replyOk(conn.socket, id, this.handleGroups(rec));
         return;
       case 'status':
-        this.replyOk(conn.socket, id, this.handleStatus());
+        this.replyOk(conn.socket, id, this.handleStatus(rec));
         return;
       case 'prune':
         this.replyOk(conn.socket, id, this.handlePrune());
@@ -846,7 +843,7 @@ export class Broker {
     const verdict = optEnum<Verdict>(rec, 'verdict', VERDICTS);
     const references = optStringArray(rec, 'references');
     const kind = optEnum<MessageKind>(rec, 'kind', MESSAGE_KINDS);
-    const arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via: string | null } = {
+    const arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via: string | null; to?: string[] } = {
       messageId,
       body,
       via: conn.via,
@@ -859,6 +856,10 @@ export class Broker {
     }
     if (references !== undefined) {
       arg.references = references;
+    }
+    const to = optStringArray(rec, 'to');
+    if (to !== undefined) {
+      arg.to = to;
     }
     const { result, pushes } = this.core.reply(sender, arg);
     // Notify-mode replies wait as cards for the next prompt, with no notice.
@@ -911,9 +912,18 @@ export class Broker {
   }
 
   private handleThread(rec: Record<string, unknown>): ThreadResult {
-    const threadId = reqNumber(rec, 'threadId');
     const sinceSeq = reqNumberOrNull(rec, 'sinceSeq');
     const messageId = optNumber(rec, 'messageId');
+    let threadId: number;
+    if (rec.threadId === null && messageId !== undefined) {
+      const message = this.store.messageById(messageId);
+      if (message === null) {
+        throw new MurmurError('unknown_message', 'unknown message: ' + String(messageId));
+      }
+      threadId = message.threadId;
+    } else {
+      threadId = reqNumber(rec, 'threadId');
+    }
     const view = this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, optNumber(rec, 'around'), optNumber(rec, 'radius'));
     return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(view) : view;
   }
@@ -1014,8 +1024,13 @@ export class Broker {
     return this.core.groups(action, name, members);
   }
 
-  private handleStatus(): StatusResult {
-    return this.core.status((handle) => ({ online: this.presence.has(handle) }));
+  private handleStatus(rec: Record<string, unknown>): StatusResult {
+    const status = this.core.status((handle) => ({ online: this.presence.has(handle) }));
+    if (optBool(rec, 'live') !== true) {
+      return status;
+    }
+    const peers = status.peers.filter((p) => p.presence !== 'offline' && p.presence !== 'presumed-offline');
+    return { ...status, peers, offline: status.peers.length - peers.length };
   }
 
   // Every handle with a connection, so a peer someone is talking through is
@@ -1083,11 +1098,11 @@ export class Broker {
     }
   }
 
-  // A reply answering the thread's latest ask, whose recipient has a
-  // murmur_wait open on that thread, stays queued; the wait result carries it
-  // (takeReplies applies the same rule). Any other reply is pushed as normal.
+  // A reply answering the latest ask of a recipient that has a murmur_wait
+  // open on that thread stays queued; the wait result carries it. Any other
+  // reply (a correction, one that adds the recipient with to) is pushed.
   private heldForWait(message: { id: number; isReply: boolean; threadId: number; inReplyTo: number | null }, recipient: string): boolean {
-    if (!message.isReply || message.inReplyTo === null || this.store.latestAsk(message.threadId, recipient)?.id !== message.inReplyTo) {
+    if (!message.isReply || this.ownAsk(message.threadId, recipient) !== message.inReplyTo) {
       return false;
     }
     let held = false;
@@ -1098,6 +1113,13 @@ export class Broker {
       }
     }
     return held;
+  }
+
+  // The id of the latest ask this handle made in the thread (latestAsk alone
+  // falls back to someone else's), so nobody collects answers to another's ask.
+  private ownAsk(threadId: number, handle: string | null): number | undefined {
+    const ask = this.store.latestAsk(threadId, handle);
+    return ask !== null && (ask.sender === handle || ask.via === handle) ? ask.id : undefined;
   }
 
   private async pushOne(
@@ -1156,10 +1178,8 @@ export class Broker {
         continue;
       }
       const recipients = this.store.getDeliveries(message.id).map((d) => d.recipient);
-      const full = fullOf(message);
-      const shell = !this.presence.has(handle);
-      const text = renderDelivery(full, message.deliveredBody, recipients, shell);
-      await this.pushOne(message.id, message.threadId, handle, text, { message: full, mode: 'push', footer: replyFooter(full, shell), text });
+      const shown = this.core.rendered(message, handle, recipients);
+      await this.pushOne(message.id, message.threadId, handle, shown.text, { ...shown, mode: 'push' });
     }
   }
 
@@ -1341,10 +1361,10 @@ export class Broker {
   // wait result and marked delivered (the wait result is the receiving-side proof).
   private takeReplies(threadId: number, handle: string | null, held?: Set<number>): WaitReply[] {
     const replies: WaitReply[] = [];
-    const ask = this.store.latestAsk(threadId, handle);
+    const ask = this.ownAsk(threadId, handle);
     for (const row of this.store.threadMessages(threadId, null)) {
       const delivery = this.store.getDeliveries(row.id).find((d) => d.recipient === handle);
-      if (((ask !== null && row.inReplyTo === ask.id) || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.inFlight.has(String(row.id) + ':' + delivery.recipient)) {
+      if ((row.inReplyTo === ask || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.inFlight.has(String(row.id) + ':' + delivery.recipient)) {
         // A reply held for this wait never waited on a session that was down:
         // no queued_delivered notice, which would wake the replier for nothing.
         this.markDeliveredHop(row.id, delivery.recipient, held?.has(row.id) !== true);

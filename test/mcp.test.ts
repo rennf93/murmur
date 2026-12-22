@@ -306,12 +306,17 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(instructions).toContain('To offer options, ask for a CHOICE reply.');
     expect(instructions).toContain('set kind');
     expect(instructions).toContain('newThread');
-    expect(instructions.length).toBeLessThan(680);
+    // Every session carries this text: raise the budget only for a rule that earns it.
+    expect(instructions.length).toBeLessThan(1400);
+    expect(instructions).toContain('changes what they do next or you must coordinate with them');
+    expect(instructions).toContain('Set references on every message');
+    expect(instructions).toContain('murmur_search that label or id');
     const listed = await sdk.listTools();
     expect(listed.tools.map((t) => t.name).sort()).toEqual([...TOOL_NAMES].sort());
     expect(listed.tools).toHaveLength(9);
     const replyTool = listed.tools.find((t) => t.name === 'murmur_reply');
     expect(replyTool?.description).toContain('CHOICE <option>');
+    expect((replyTool?.inputSchema.properties?.to as { description?: string } | undefined)?.description).toContain('name them here');
     expect((replyTool?.inputSchema.properties?.verdict as { enum?: string[] } | undefined)?.enum).toEqual(['agree', 'disagree', 'info', 'choice']);
     for (const tool of listed.tools) {
       expect(tool.description?.length ?? 0).toBeGreaterThan(0);
@@ -494,6 +499,34 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(status.peers.find((p) => p.handle === 'mcpagent')).toMatchObject({ presence: 'online' });
     // A cli connection carries identity but is not presence.
     expect(status.peers.find((p) => p.handle === 'peerone')?.presence).not.toBe('online');
+  });
+
+  it('contract: replies to added recipients, opens a message by id and lists live peers by default', async () => {
+    const stack = await buildStack();
+    const { sdk } = await pair(stack);
+    await call<RegisterResult>(sdk, 'murmur_name', { handle: 'mcpagent' });
+    const { client: asker } = await connectRaw(stack, 'asker');
+    await connectRaw(stack, 'third');
+    stack.store.upsertPeer('gone', null, null, false, 1);
+    const ask = await req<SendResult>(asker, { type: 'send', threadId: null, to: ['mcpagent'], body: 'which port?' });
+    const reply = await call<ReplyResult>(sdk, 'murmur_reply', { messageId: ask.messageId, body: 'INFO: port 2', to: ['third'] });
+    expect(reply.recipients).toEqual(['asker', 'third']);
+    const opened = await call<ThreadResult>(sdk, 'murmur_thread', { messageId: ask.messageId });
+    expect(opened.messages.map((m) => m.body)).toEqual(['which port?', 'INFO: port 2']);
+    const live = await call<StatusResult>(sdk, 'murmur_status');
+    expect(live.peers.map((p) => p.handle)).not.toContain('gone');
+    expect(live.offline).toBeGreaterThan(0);
+    const all = await call<StatusResult>(sdk, 'murmur_status', { all: true });
+    expect(all.peers.map((p) => p.handle)).toContain('gone');
+  });
+
+  it('says so when an older broker ignored the added recipients', async () => {
+    const { sdk, murmur } = await pair(await buildStack());
+    vi.spyOn(murmur, 'request').mockResolvedValue({ messageId: 3, threadId: 1, seq: 1 });
+    expect(await call(sdk, 'murmur_reply', { messageId: 2, body: 'INFO: port 2' })).toEqual({ messageId: 3, threadId: 1, seq: 1 });
+    const result = (await sdk.callTool({ name: 'murmur_reply', arguments: { messageId: 2, body: 'INFO: port 2', to: ['third'] } })) as CallToolResult;
+    expect(result.isError).toBe(true);
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('m3 reached only the asker') });
   });
 
   it('surfaces broker errors as tool errors and rejects invalid arguments', async () => {

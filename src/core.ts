@@ -463,7 +463,8 @@ export class MurmurCore {
   // Rate, duplicate and cap checks for one intended send. A send that passes
   // every check consumes one rate slot and one duplicate fingerprint; a send
   // rejected by any check consumes none.
-  checkLimits(sender: string, body: string, recipients: string[], threadId: number | null): void {
+  // asked: the recipients that make a repeat a duplicate; a reply leaves out the ones it adds.
+  checkLimits(sender: string, body: string, recipients: string[], threadId: number | null, asked = recipients): void {
     const ts = this.nowMs();
     const times = this.sendTimes.get(sender) ?? [];
     const recent = times.filter((t) => ts - t < RATE_WINDOW_MS);
@@ -473,7 +474,7 @@ export class MurmurCore {
         'sender ' + sender + ' already sent ' + String(recent.length) + ' messages within ' + String(RATE_WINDOW_MS) + 'ms',
       );
     }
-    const fingerprint = sender + '\u0000' + body + '\u0000' + JSON.stringify(recipients);
+    const fingerprint = sender + '\u0000' + body + '\u0000' + JSON.stringify(asked);
     const dups = this.dupTimes.get(fingerprint) ?? [];
     const freshDups = dups.filter((t) => ts - t < DUP_WINDOW_MS);
     if (freshDups.length > 0) {
@@ -604,17 +605,36 @@ export class MurmurCore {
   }
 
   private pushesFor(row: MessageRow, recipients: string[], mode: DeliveryMode): PushTarget[] {
+    return recipients.map((recipient) => ({ recipient, kind: this.pushKindFor(recipient, mode), ...this.rendered(row, recipient, recipients) }));
+  }
+
+  // One message as one recipient sees it, the same on every delivery path.
+  rendered(row: MessageRow, recipient: string, recipients: string[]): Pick<PushTarget, 'message' | 'footer' | 'text'> {
     const message = fullOf(row);
-    return recipients.map((recipient) => {
-      const shell = !this.hasTools(recipient);
-      return {
-        recipient,
-        kind: this.pushKindFor(recipient, mode),
-        message,
-        footer: replyFooter(message, shell),
-        text: renderDelivery(message, row.deliveredBody, recipients, shell),
-      };
-    });
+    const shell = !this.hasTools(recipient);
+    const added = this.wasAdded(row, recipient);
+    return { message, footer: replyFooter(message, shell, added), text: renderDelivery(message, row.deliveredBody, recipients, shell, added) };
+  }
+
+  // True for a session that only a reply's to brought in. A correction keeps
+  // the standing each recipient had in the message it corrects.
+  private wasAdded(row: MessageRow, recipient: string): boolean {
+    if (row.inReplyTo === null) {
+      return false;
+    }
+    const parent = this.store.messageById(row.inReplyTo) as MessageRow;
+    return !this.awaiting(parent, row.sender).has(recipient) || (parent.sender === row.sender && this.wasAdded(parent, recipient));
+  }
+
+  // The ones waiting for a reply to parent: its author plus the session it was
+  // typed in. A reply inside its own thread (the replier wrote the parent)
+  // goes to the parent's recipients.
+  private awaiting(parent: MessageRow, replier: string): Set<string> {
+    return new Set(
+      parent.sender === replier
+        ? this.store.getDeliveries(parent.id).map((d) => d.recipient)
+        : [parent.sender, ...(parent.via === null ? [] : [parent.via])],
+    );
   }
 
   // Native transport row means the broker can hand the message to the
@@ -628,12 +648,12 @@ export class MurmurCore {
     return this.store.getNativeTransport(recipient) !== null ? 'native' : 'connection';
   }
 
-  // A reply is stored once in the thread; only the ones waiting for it are
-  // delivered it (in the parent's delivery mode). Everyone else in the thread
-  // reads it with the thread view.
+  // A reply is stored once in the thread; only the ones waiting for it (in the
+  // parent's delivery mode) and the ones it names in to (pushed) are delivered
+  // it. Everyone else in the thread reads it with the thread view.
   reply(
     sender: string,
-    arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via?: string | null },
+    arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via?: string | null; to?: string[] },
   ): { result: ReplyResult; pushes: PushTarget[] } {
     this.checkKind(arg.kind);
     if (arg.verdict !== undefined && !VERDICTS.includes(arg.verdict)) {
@@ -643,18 +663,13 @@ export class MurmurCore {
     if (parent === null) {
       throw new MurmurError('unknown_message', 'unknown message: ' + String(arg.messageId));
     }
-    // Only the ones waiting for this reply get a row: the author of the message
-    // it answers plus the session that message was typed in. A reply inside
-    // its own thread (the replier wrote the parent) goes to the parent's recipients.
-    const waiting = new Set<string>(
-      parent.sender === sender
-        ? this.store.getDeliveries(parent.id).map((d) => d.recipient)
-        : [parent.sender, ...(parent.via === null ? [] : [parent.via])],
-    );
+    const waiting = this.awaiting(parent, sender);
+    const added = arg.to !== undefined && arg.to.length > 0 ? this.resolveRecipients(arg.to, sender).recipients : [];
     waiting.delete(sender);
-    const recipients = [...waiting].filter((handle) => this.store.getPeer(handle) !== null);
-    this.checkLimits(sender, arg.body, recipients, parent.threadId);
-    const mode = parent.mode as DeliveryMode;
+    const asked = [...waiting].filter((handle) => this.store.getPeer(handle) !== null);
+    const recipients = [...new Set([...asked, ...added])].filter((handle) => handle !== sender);
+    this.checkLimits(sender, arg.body, recipients, parent.threadId, asked);
+    const mode: DeliveryMode = added.length > 0 ? 'push' : (parent.mode as DeliveryMode);
     const ts = this.nowMs();
     const truncation = truncateForDelivery(arg.body);
     const appended = this.store.appendMessage({
@@ -693,7 +708,7 @@ export class MurmurCore {
     this.events.onAppend({ threadId: parent.threadId, messageId: appended.id, isReply: true, sender });
     const row = this.store.messageById(appended.id) as MessageRow;
     return {
-      result: { messageId: appended.id, threadId: parent.threadId, seq: appended.seq },
+      result: { messageId: appended.id, threadId: parent.threadId, seq: appended.seq, recipients },
       pushes: this.pushesFor(row, recipients, mode),
     };
   }
@@ -1502,9 +1517,9 @@ export class MurmurCore {
       }
       this.store.markDelivered(row.id, handle, ts);
       this.events.onStateChange({ threadId: row.threadId, recipient: handle, from: 'queued', to: 'delivered' });
-      const message = fullOf(row);
+      const { message, text } = this.rendered(row, handle, this.store.getDeliveries(row.id).map((d) => d.recipient));
       messages.push(message);
-      texts.push(renderDelivery(message, row.deliveredBody, this.store.getDeliveries(row.id).map((d) => d.recipient), !this.hasTools(handle)));
+      texts.push(text);
     }
     return { messages, texts };
   }

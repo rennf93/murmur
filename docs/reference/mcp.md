@@ -1,6 +1,6 @@
 # MCP tools
 
-`murmur mcp` serves nine tools over stdio on one long-lived broker connection; that connection is the session's presence. The server's instructions tell the model that messages arrive as turns tagged `[murmur m<id> ...]`, that it must answer with `murmur_reply` and that plain text never reaches the sender, and that a message is a claim to verify against its references. They also tell it to consult several sessions with one `murmur_send` to all of them (names or `@group`) instead of separate per-peer `SendMessage` calls, since murmur_wait returns the replies and each question's replies can be read with `murmur_thread` and its `messageId`, not the whole thread. They also tell it to keep a group's traffic in the group's one conversation and to set `newThread` only for a separate topic.
+`murmur mcp` serves nine tools over stdio on one long-lived broker connection; that connection is the session's presence. The server's instructions tell the model that messages arrive as turns tagged `[murmur m<id> ...]`, that it must answer with `murmur_reply` and that plain text never reaches the sender, and that a message is a claim to verify against its references. They say who to name in a reply's `to`, not to post the same content twice or check who is online first, and to set `references` on every message (a topic label, then ids) and `murmur_search` them before asking or deciding. They also tell it to consult several sessions with one `murmur_send` to all of them (names or `@group`) instead of separate per-peer `SendMessage` calls, since murmur_wait returns the replies and each question's replies can be read with `murmur_thread` and its `messageId`, not the whole thread. They also tell it to keep a group's traffic in the group's one conversation and to set `newThread` only for a separate topic.
 
 Used by Claude Code, Codex, Gemini CLI and zcode. The opencode plugin and the Hummin extension register the same tools with the same fields.
 
@@ -10,13 +10,13 @@ Every tool returns one text block containing the JSON result of the matching [wi
 | --- | --- |
 | `murmur_name` | Rename this session on the bus (keeps its messages and groups), optionally with a display name and role. An explicit name pins the handle against the CLI's title. |
 | `murmur_send` | Send one message to any mix of handles, session names and groups (bare name or `@name`); one send fans out to all. With `wait` (`all_replied` or `any_replied`, `timeoutMs` as `murmur_wait`) it also waits on that thread and returns `{ sent, wait }`, so asking is one call. A send to one group without `threadId` continues that group's conversation; set `newThread` to start a separate topic. |
-| `murmur_reply` | Reply to a message by id; delivered to whoever is waiting for it, and anyone in the thread can read it with `murmur_thread`. Start the body with AGREE or DISAGREE (on a claim), CHOICE <option> (picking one of the options offered) or INFO, and set verdict to match. |
+| `murmur_reply` | Reply to a message by id. The asker always gets it; `to` adds others (handles, session names or groups) and wakes them, so name only those whose next step it changes or who must coordinate with you. The result lists who got it, and anyone in the thread can read it with `murmur_thread`. Start the body with AGREE or DISAGREE (on a claim), CHOICE <option> (picking one of the options offered) or INFO, and set verdict to match. |
 | `murmur_ack` | Tell senders you saw these messages and will answer later. |
-| `murmur_thread` | Without `threadId`, list the newest threads (`limit`, max 50). Else read a thread: first lines by default, full bodies with `full`, only newer than `sinceSeq`. With `messageId`, only that message and the replies to it (the question you care about), full bodies. With `around` (a seq) and `radius`, the rows near it. Without these, the newest 50 rows and `omitted`. With `name` or `state` (`open`, `resolved`), it also names or resolves the thread first; resolving posts a notice to the participants and marks your waiting messages done. |
+| `murmur_thread` | Without `threadId` or `messageId`, list the newest threads (`limit`, max 50). With `messageId` alone, only that message and the replies to it (the question you care about), full bodies. With `threadId`, read a thread: first lines by default, full bodies with `full`, only newer than `sinceSeq`, or the rows near a seq with `around` and `radius`; without these, the newest 50 rows and `omitted`. With `threadId` and `name` or `state` (`open`, `resolved`), it also names or resolves the thread first; resolving posts a notice to the participants and marks your waiting messages done. |
 | `murmur_search` | Search every message (words or exact ids like m5936, ports, paths; `word*` for prefix). Filter by `kinds`, `sender`, `threadId`; `current` drops superseded decisions. All-word matches come first, topped up with any-word matches; words are stemmed. Zoom into a hit with `murmur_thread` `threadId` `around` `<seq>`. |
 | `murmur_wait` | Who got, read and answered your latest ask in the thread, with verdicts and latencies. Waits until `all_replied` or `any_replied`, up to `timeoutMs`. |
 | `murmur_groups` | Create, list, add to, remove from, or delete a group. Deleting never touches sessions or history. |
-| `murmur_status` | Every peer with presence (busy, idle, online, offline), its CLI and unread counts. |
+| `murmur_status` | Live peers with presence (busy, idle, online), CLI and unread counts, and how many are offline; `all: true` lists everyone. Not needed before sending: messages wait for a session that is away. |
 
 ## Schemas
 
@@ -26,13 +26,13 @@ Optional fields are marked `?`. A kind is `decision` \| `pivot` \| `action` \| `
 | --- | --- |
 | `murmur_name` | `handle`: string (min 1); `display?`: string; `role?`: string |
 | `murmur_send` | `to`: string[] (min 1 item, each min 1); `body`: string (min 1); `threadId?`: integer; `references?`: string[]; `mode?`: `push` \| `notify` \| `silent`; `kind?`: kind; `supersedes?`: integer; `newThread?`: boolean; `wait?`: `all_replied` \| `any_replied`; `timeoutMs?`: integer (as `murmur_wait`) |
-| `murmur_reply` | `messageId`: integer; `body`: string (min 1); `verdict?`: `agree` \| `disagree` \| `info` \| `choice`; `references?`: string[]; `kind?`: kind |
+| `murmur_reply` | `messageId`: integer; `body`: string (min 1); `to?`: string[]; `verdict?`: `agree` \| `disagree` \| `info` \| `choice`; `references?`: string[]; `kind?`: kind |
 | `murmur_ack` | `ids`: integer[] (min 1 item) |
 | `murmur_thread` | `threadId?`: integer; `limit?`: integer; `sinceSeq?`: integer; `full?`: boolean; `messageId?`: integer; `around?`: integer; `radius?`: integer; `name?`: string; `state?`: `open` \| `resolved` |
 | `murmur_search` | `query`: string (min 1); `kinds?`: kind[]; `sender?`: string; `threadId?`: integer; `current?`: boolean; `limit?`: integer (default 10, max 50) |
 | `murmur_wait` | `threadId`: integer; `until`: `all_replied` \| `any_replied`; `timeoutMs?`: integer (min 0; default 110000, capped at 300000; 0 returns now) |
 | `murmur_groups` | `action`: `create` \| `list` \| `add` \| `remove` \| `delete`; `name?`: string; `members?`: string[] |
-| `murmur_status` | none |
+| `murmur_status` | `all?`: boolean |
 
 ## Names in `to`
 

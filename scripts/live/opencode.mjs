@@ -4,14 +4,14 @@
 // SDK types resolve from ~/.config/opencode/node_modules, linked read-only).
 // The owner sends one message; the plugin must inject it with promptAsync,
 // ack it as delivered, and carry the murmur_reply back.
-// Usage: node scripts/live/opencode.mjs [model]   (default opencode/glm-5.3-flash-free,
+// Usage: node scripts/live/opencode.mjs [model]   (default opencode/deepseek-v4.1-flash-free,
 // which needs opencode 1.18.0 or newer; the first start after an upgrade is slow)
 import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ASK, log, rig, until, verdict } from './lib.mjs';
 
-const MODEL = process.argv[2] ?? 'opencode/glm-5.3-flash-free';
+const MODEL = process.argv[2] ?? 'opencode/deepseek-v4.1-flash-free';
 const r = await rig('opencode');
 const installed = await r.install('opencode');
 const project = join(r.root, 'proj');
