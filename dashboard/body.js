@@ -8,8 +8,8 @@ const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|((?<![\w/.~-])(?:~|\.{1,2})?\/[\w.
 /** Who a tag stands for on screen: a link to the session or group, bold for @team and @everyone, else null. */
 function tagNode(name, written) {
   if (name === 'team' || name === 'everyone') return h('strong', { text: written });
-  if (state.groups.some((g) => g.name === name)) return h('a', { class: 'ref', href: group(name), text: written });
-  return state.peerMap.has(name) ? h('a', { class: 'ref', href: session(name), text: written }) : null;
+  if (state.groups.some((g) => g.name === name)) return h('a', { class: 'tag', href: group(name), text: written });
+  return state.peerMap.has(name) ? h('a', { class: 'tag', href: session(name), text: written }) : null;
 }
 /** Plain text with its tags marked; live holds the names the whole body tags, so code tags nobody. */
 function tagged(text, live) {
