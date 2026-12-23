@@ -1,11 +1,11 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MurmurError, type UsageMessage, type UsageResult } from '../src/protocol.js';
 import { UsageReader, UsageReporter } from '../src/usage.js';
-import { claudeAnswer, codexStep } from './fixtures/usage.js';
+import { claudeAnswer, codexStep, zcodeDb } from './fixtures/usage.js';
 
 // stat: a test cannot set when a file was created. open: nor make a read fail partway.
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -279,8 +279,62 @@ describe('a Codex record', () => {
   });
 });
 
-it.each([['claude', true], ['codex', true], ['gemini', false], ['zcode', false]])('%s records can be read: %s', (client, readable) => {
+it.each([['claude', true], ['codex', true], ['gemini', false], ['zcode', true], ['opencode', false]])('%s records can be read: %s', (client, readable) => {
   expect(UsageReader.for({ id: 's', client, path: '/none/s.jsonl' }, 0)?.id).toBe(readable ? 's' : undefined);
+});
+
+describe('a zcode database', () => {
+  const file = (): string => join(home, 'db.sqlite');
+  const reader = (id = 'main'): UsageReader => UsageReader.for({ id, client: 'zcode', path: 'zcode-db:' + file() }, 50) as UsageReader;
+  const day = (fresh: number, cached: number, intro = 50, at = '2026-12-22') => ({ day: at, fresh, cached, intro });
+
+  it.each<[string, Parameters<typeof zcodeDb>[1]['requests'], number, number]>([
+    ['the input holds what was read from the cache', [{ session: 'main', input: 100, output: 7, read: 60 }], 47, 60],
+    ['reasoning is inside the output', [{ session: 'main', input: 10, output: 7, reasoning: 5 }], 17, 0],
+    ['a total that has the cache beside the input', [{ session: 'main', input: 10, output: 7, read: 60, write: 3, total: 80 }], 20, 60],
+    ['no total, as after an error', [{ session: 'main', input: 5, output: 1, total: null }], 6, 0],
+    ['more cached than input', [{ session: 'main', input: 5, output: 1, read: 9, total: null }], 1, 9],
+  ])('counts no cached token as fresh when %s', async (_n, requests, fresh, cached) => {
+    zcodeDb(file(), { sessions: [['main']], requests });
+    expect((await reader().read()).days).toEqual([day(fresh, cached)]);
+  });
+
+  it('counts children and linked sessions once, toward the session that started them', async () => {
+    zcodeDb(file(), {
+      sessions: [['main'], ['child', 'main'], ['grandchild', 'child'], ['linked'], ['other']],
+      links: [['main', 'child'], ['main', 'linked']],
+      requests: ['main', 'child', 'grandchild', 'linked', 'other'].map((session) => ({ session, input: 1, model: session })),
+    });
+    const report = { record: 'main', model: 'main', days: [day(4, 0, 4 * 50)] };
+    expect(await reader().read()).toEqual(report);
+    // A child that reports for itself names the same record, so the broker counts it once.
+    expect(await reader('grandchild').read()).toEqual(report);
+  });
+
+  it('reads only the rows added since the last look, every attempt of them', async () => {
+    zcodeDb(file(), { sessions: [['main']], requests: [{ session: 'main', output: 3 }] });
+    const kept = reader();
+    await kept.read();
+    const at = new Date(2026, 11, 23, 12).getTime();
+    zcodeDb(file(), { requests: [{ session: 'main', output: 4, at }, { session: 'main', output: 4, at }, { session: 'main' }] });
+    expect((await kept.read()).days).toEqual([day(3, 0), day(8, 0, 0, '2026-12-23')]);
+  });
+
+  it.each([
+    ['no database', (): void => undefined],
+    ['a database without the table', (): void => write('db.sqlite', [])],
+    ['a file that is no database', (): void => write('db.sqlite', ['not a database'])],
+  ])('reports nothing for %s, quietly', async (_n, make) => {
+    make();
+    expect(await reader().read()).toEqual({ record: 'main', model: null, days: [] });
+  });
+
+  it('leaves out a row without a time, and leaves the database as it was', async () => {
+    zcodeDb(file(), { sessions: [['main']], requests: [{ session: 'main', output: 1, at: null as never }] });
+    const before = readFileSync(file());
+    expect((await reader().read()).days).toEqual([]);
+    expect(readFileSync(file())).toEqual(before);
+  });
 });
 
 describe('UsageReporter', () => {

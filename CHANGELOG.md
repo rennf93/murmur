@@ -14,6 +14,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 - The dashboard asks for a code in a new browser and keeps a key for it. `murmur dashboard --code`, or Settings, Access, Show a code, gives one.
 - Settings, Access: the address, sharing on the local network (off by default), start with the computer (macOS and Linux, also `murmur dashboard --at-login on|off`) and the signed-in browsers with Sign out.
 - The dashboard has a rail with pages, and Settings is a page.
+- zcode and opencode sessions report the tokens they used, like Claude Code, Codex and Hummin. Run `murmur install opencode` again for opencode, and restart your sessions.
 - The Health page's refused messages say how many of them the breakdown and the table cover, and name only the sessions whose inbox was full.
 - A Usage page: the tokens each session reported, what was read through murmur, and what murmur left out or added, by day and by session. A session's page shows its own. Restart the broker to get it.
 - An Overview page: what needs you, who is working and the recent usage. A Health page: the broker, who waits on whom, sessions near their inbox limit, refused messages and machines, with a count of problems on its rail entry.

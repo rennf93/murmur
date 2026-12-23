@@ -18,6 +18,10 @@ zcode (Z.AI) takes Claude-compatible hook output under `hooks.events` in `~/.zco
 - **Waiting messages:** at SessionStart, each prompt, and at turn end (Stop continues the turn).
 - **Evidence for `delivered`:** handed over by the hook. zcode's hook `transcript_path` is a temporary copy deleted after the hook, so it cannot serve as proof.
 
+## Token counts
+
+The MCP server reads zcode's database, `~/.zcode/cli/db/db.sqlite`, at most once a minute: read only, closed after each look, numbers and ids only, never text. It adds up the model requests of the session and of the sessions it started. When the database is missing or has another shape, the session reads **Not reported**.
+
 ## Known limits
 
 - zcode has no SessionEnd hook, so a session end is not announced.

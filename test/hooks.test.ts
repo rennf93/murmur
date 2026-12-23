@@ -191,12 +191,13 @@ describe('session events', () => {
     expect(stack.store.sessionByHost(4243, HOST.hostStart)?.handle).toBe('claude');
   });
 
-  it('keeps transcriptPath for every client except zcode', async () => {
+  it('keeps transcriptPath for every client, and for zcode names its database instead', async () => {
     const stack = await buildStack();
     for (const [i, client] of HOOK_CLIENTS.entries()) {
       const host: HostInfo = { hostPid: 5000 + i, hostStart: HOST.hostStart, ancestors: [] };
-      await runHook('session-start', '{"transcript_path":"/tmp/x.jsonl"}', envFor(stack, { MURMUR_HANDLE: 'h-' + client }), { client, host });
-      expect(stack.store.sessionByHost(host.hostPid, host.hostStart)?.transcriptPath).toBe(client === 'zcode' ? null : '/tmp/x.jsonl');
+      await runHook('session-start', '{"transcript_path":"/tmp/x.jsonl"}', envFor(stack, { MURMUR_HANDLE: 'h-' + client, HOME: '/home/alpha' }), { client, host });
+      const zcode = 'zcode-db:' + join('/home/alpha', '.zcode', 'cli', 'db', 'db.sqlite');
+      expect(stack.store.sessionByHost(host.hostPid, host.hostStart)?.transcriptPath).toBe(client === 'zcode' ? zcode : '/tmp/x.jsonl');
     }
   });
 

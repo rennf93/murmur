@@ -2,7 +2,7 @@
 // One long-lived socket per session, push events become promptAsync calls,
 // notify-mode cards ride along on the next user message (chat.message hook),
 // and the murmur_* tools talk over the calling session's connection.
-import { tool, type Plugin } from '@opencode-ai/plugin';
+import { tool, type Hooks, type Plugin } from '@opencode-ai/plugin';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readlinkSync } from 'node:fs';
@@ -104,6 +104,9 @@ const host = {
   },
 };
 
+// Mirrors count in murmur's src/usage.ts.
+const count = (n: unknown): number => (Number.isSafeInteger(n) ? Math.max(0, n as number) : 0);
+
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 
 interface Conn {
@@ -170,6 +173,46 @@ const plugin: Plugin = async ({ client, directory }) => {
       body: { parts: [{ type: 'text', text }] },
     });
     if (r && r.error) throw new Error('promptAsync failed');
+  };
+
+  // Characters of murmur's own text in each context: the instructions and the tools.
+  let intro = INSTRUCTIONS.length;
+
+  // A session and those it started, all levels.
+  const withChildren = async (session: any): Promise<any[]> => {
+    const kids: any[] = (await client.session.children({ path: { id: session.id } })).data ?? [];
+    return [session, ...(await Promise.all(kids.map(withChildren))).flat()];
+  };
+
+  // Running totals since the session began, children included: the broker keeps the highest per record and day.
+  const reportUsage = async (c: Conn) => {
+    await c.ready;
+    const own: any = (await client.session.get({ path: { id: c.sid } })).data;
+    // A child's tokens are in the report of the session that started it.
+    if (!own || own.parentID) return;
+    const days = new Map<string, { day: string; fresh: number; cached: number; intro: number }>();
+    let model: string | null = null;
+    for (const session of await withChildren(own)) {
+      let first = true;
+      for (const { info } of ((await client.session.messages({ path: { id: session.id } })).data ?? []) as any[]) {
+        // A fork keeps copies of its parent's answers, older than itself and counted under the parent.
+        if (info.role !== 'assistant' || info.time.created < session.time.created) continue;
+        const t = info.tokens;
+        const fresh = count(t?.input) + count(t?.output) + count(t?.reasoning) + count(t?.cache?.write);
+        const cached = count(t?.cache?.read);
+        if (fresh === 0 && cached === 0) continue;
+        if (session.id === c.sid) model = info.modelID;
+        const key = new Date(info.time.created).toLocaleDateString('sv-SE');
+        const day = days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };
+        days.set(key, day);
+        day.fresh += fresh;
+        day.cached += cached;
+        if (first) day.intro += intro;
+        first = false;
+      }
+    }
+    if (days.size === 0) return;
+    await rpc(c, { type: 'usage', report: { record: c.sid, model, days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)) } });
   };
 
   const onEvent = async (c: Conn, m: any) => {
@@ -279,7 +322,7 @@ const plugin: Plugin = async ({ client, directory }) => {
   const ctxCall = (msg: Record<string, unknown>, ctx: { sessionID: string; directory: string }, t?: number) =>
     call(ctx.sessionID, ctx.directory, msg, t);
 
-  return {
+  const hooks: Hooks = {
     event: async ({ event }) => {
       try {
         const e: any = event;
@@ -295,6 +338,8 @@ const plugin: Plugin = async ({ client, directory }) => {
             const c = ensure(p.sessionID);
             c.busy = false;
             send(p.sessionID, 'stop');
+            // Counting must never stand in the way of the session.
+            reportUsage(c).catch(() => {});
             break;
           }
           case 'session.deleted': {
@@ -462,6 +507,9 @@ const plugin: Plugin = async ({ client, directory }) => {
       }),
     },
   };
+  // shortcut: argument schemas are counted by their names only, if the estimate has to be closer.
+  for (const [name, t] of Object.entries(hooks.tool ?? {})) intro += JSON.stringify([name, t.description, Object.keys(t.args)]).length;
+  return hooks;
 };
 
 export default plugin;

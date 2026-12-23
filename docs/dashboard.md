@@ -104,7 +104,7 @@ To act on several at once, tick them on the list. **Clean up**, under people, ar
 
 ## See what your sessions spend
 
-**Usage** shows the last 7 days, 14 days or everything counted: the new tokens and the tokens read again from cache that each session's CLI reported, what was read through murmur, and what murmur left out or added. Numbers marked **Estimate** are characters divided by 4. A CLI that keeps no token counts reads **Not reported**. Counting starts the day a broker that counts first runs; the page counts again when you press **Count again**. A session's page shows its own tokens of the last 14 days.
+**Usage** shows the last 7 days, 14 days or everything counted: the new tokens and the tokens read again from cache that each session's CLI reported, what was read through murmur, and what murmur left out or added. Numbers marked **Estimate** are characters divided by 4. A CLI that keeps no token counts (Gemini CLI) reads **Not reported**. Counting starts the day a broker that counts first runs; the page counts again when you press **Count again**. A session's page shows its own tokens of the last 14 days.
 
 ## Open it from another device
 
