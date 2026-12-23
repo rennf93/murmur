@@ -42,6 +42,8 @@ Under each message, **To** shows every recipient and how far the message got: qu
 
 A thread's box leaves archived sessions out of the recipients. If you name one yourself, the box says that sending brings it back.
 
+If a group's conversation moves to another thread while you have something in the box or are renaming the thread, the page keeps the thread you are writing in and says so above the box. What you send then goes to the people of that thread, unless you chose the recipients yourself. **Show it** opens the new one, and what you typed stays with its thread.
+
 What you have typed stays when you look at another thread or reload the page.
 
 ## Find a message or a decision

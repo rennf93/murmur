@@ -594,6 +594,7 @@ textarea.sm { min-height: 56px; }
 .toast.sticky span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .wait-line { margin: 0; padding: 0 12px 4px; font-size: 12.5px; color: var(--fg-3); }
 .dock .archived-l { margin: 0; padding: 0 12px 4px; }
+.moved-l { margin: 0; padding: 0 4px 6px; }
 .toast.sticky .text-btn, .toast.sticky .icon-btn { flex: none; color: inherit; }
 .toast.sticky .text-btn { text-decoration: underline; }
 [data-theme="dark"] .toast.err { color: oklch(0.18 0.01 265); }
@@ -913,6 +914,12 @@ a.btn { text-decoration: none; }
 .tabs a[aria-selected="true"] { border-color: var(--accent); color: var(--fg); }
 .tabs a:focus-visible { outline-offset: -3px; }
 .tabs .num { color: var(--fg-3); }
+/* A side with more tabs beyond it fades out. */
+.tabs.more-l, .tabs.more-r { -webkit-mask-image: linear-gradient(90deg, var(--fade-l, #000), #000 28px, #000 calc(100% - 28px), var(--fade-r, #000)); mask-image: linear-gradient(90deg, var(--fade-l, #000), #000 28px, #000 calc(100% - 28px), var(--fade-r, #000)); }
+.tabs.more-l { --fade-l: transparent; }
+.tabs.more-r { --fade-r: transparent; }
+/* Narrow: all five tabs side by side down to 360. */
+@media (max-width: 519.98px) { .tabs { gap: 0; justify-content: space-between; } .tabs a { padding-inline: 3px; font-size: 13px; } }
 .tab-panel { min-width: 0; }
 .gset { max-width: 640px; gap: 24px !important; }
 .set-sec h3 { padding: 0 2px; font-size: 12px; font-weight: 500; color: var(--fg-3); }
@@ -981,12 +988,13 @@ a.btn { text-decoration: none; }
   .grp.fill .ph { padding: 0 14px; }
   .grp.fill .ph p, .grp.fill .ph .btn { display: none; }
   .grp.fill .tabs { padding: 0 8px; }
+  .tabs a { min-height: 44px; }
   .conv { border-radius: 0; box-shadow: none; }
   /* The group is named above: the thread's title gives its room to the messages. */
   .conv .tv-title, .conv .tv-head .stack { display: none; }
 }
 @media (pointer: coarse) {
-  .tabs a { min-height: 36px; }
+  .tabs a { min-height: 44px; }
   .who-name, .lk { position: relative; }
   .who-name::after, .lk::after { content: ""; position: absolute; inset: -10px -4px; }
   .gset .inline-new .btn { min-height: 38px; }

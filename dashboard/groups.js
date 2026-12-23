@@ -1,6 +1,6 @@
 /* Groups: the table, one page per group with five tabs, and the windows to make a group or choose its conversation. */
 import {
-  DATE_SHORT, announce, api, avatar, clientName, closeLayer, confirmFresh, empty, go, groupCall, groupAv, h, here, icon, lendThread, loadGroups, loadStatus,
+  DATE_SHORT, announce, api, avatar, clientName, closeLayer, confirmFresh, empty, go, groupCall, groupAv, h, here, icon, holdKeys, lendThread, loadGroups, loadStatus,
   makePicker, nameOf, once, renameThread, openComposer, openConversation, openLayer, openMessage, peerOf, peerSince, personItem, plural, returnThread,
   showList, skRow, stack, state, subjectParts, timeEl, toast,
 } from './app.js';
@@ -289,25 +289,40 @@ export const groupsPage = {
 const lentAs = new Map();
 function conversationTab(at) {
   const el = h('div', { class: 'conv' });
-  return {
-    el,
-    refresh() {
-      const name = at.name;
-      const g = groupOf(name);
-      if (g.threadId) {
-        if (el.dataset.sig) { delete el.dataset.sig; el.replaceChildren(); }
-        const renamed = lentAs.has(g.threadId) && lentAs.get(g.threadId) !== name;
-        lentAs.set(g.threadId, name);
-        const shown = renamed && !!el.firstChild && !!state.thread && state.thread.id === g.threadId;
-        lendThread(el, g.threadId, renamed && !shown);
-        if (shown) renameThread();
-        return;
-      }
-      returnThread();
-      draw(el, 'none:' + name, () => empty('message', 'No conversation yet', 'Your first message to @' + name + ' starts it.', { label: 'Start the conversation', run: () => openConversation(at.name) }));
-    },
-    leave: returnThread,
-  };
+  // The group's conversation moved while the box held work: the owner says when to follow.
+  const said = h('span');
+  const line = h('p', { class: 'hint-l moved-l', role: 'status' }, said, h('button', { type: 'button', class: 'lk', text: 'Show it', onclick: () => refresh(true) }));
+  function refresh(follow = false) {
+    const name = at.name;
+    const g = groupOf(name);
+    const lent = !el.dataset.sig && !!el.firstChild && !!state.thread && state.thread.id !== g.threadId;
+    // A thread name being typed is work too.
+    if (lent && !follow && state.dock && state.dock.id === state.thread.id && (state.dock.touched() || el.querySelector('#tv-titlebox[data-editing]'))) {
+      const text = 'The conversation of @' + name + ' moved on. ' + (state.dock.chosen() ? '' : 'This goes to the people of this thread. ');
+      if (said.textContent !== text) said.textContent = text; // role=status reads every write aloud
+      const dock = el.querySelector('.dock-in');
+      if (dock && line.parentElement !== dock) dock.prepend(line);
+      return;
+    }
+    line.remove();
+    const typing = follow || (el.contains(document.activeElement) && document.activeElement.matches('textarea, input'));
+    if (g.threadId) {
+      if (el.dataset.sig) { delete el.dataset.sig; el.replaceChildren(); }
+      const renamed = lentAs.has(g.threadId) && lentAs.get(g.threadId) !== name;
+      lentAs.set(g.threadId, name);
+      const shown = renamed && !!el.firstChild && !!state.thread && state.thread.id === g.threadId;
+      const loading = lendThread(el, g.threadId, renamed && !shown);
+      if (typing && loading) holdKeys(loading);
+      if (shown) renameThread();
+      return;
+    }
+    // Nothing to type into: keys stay held until the owner goes somewhere.
+    if (typing) holdKeys(new Promise((done) => { for (const on of ['pointerdown', 'focusin']) document.addEventListener(on, done, { once: true }); }));
+    returnThread();
+    draw(el, 'none:' + name, () => empty('message', 'No conversation yet', 'Your first message to @' + name + ' starts it.', { label: 'Start the conversation', run: () => openConversation(at.name) }));
+  }
+  // The line sits in the shared dock: it must not travel on into Chat.
+  return { el, refresh: () => refresh(), leave: () => { line.remove(); returnThread(); } };
 }
 
 function topicsTab(at) {
@@ -546,6 +561,12 @@ function build() {
   const meta = h('p', { class: 'num' });
   const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name] }) }, icon('send', 's'), 'Message group');
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
+  const edges = () => {
+    tabs.classList.toggle('more-l', tabs.scrollLeft > 1);
+    tabs.classList.toggle('more-r', tabs.scrollLeft < tabs.scrollWidth - tabs.clientWidth - 1);
+  };
+  tabs.addEventListener('scroll', edges, { passive: true });
+  new ResizeObserver(edges).observe(tabs);
   tabs.addEventListener('keydown', (e) => {
     const all = [...tabs.children];
     const i = all.indexOf(e.target);
@@ -601,6 +622,7 @@ function paintGroup(error) {
   }, label, id === 'members' ? h('span', { class: 'num', text: ' ' + g.members.length }) : null)));
   const on = nodes.tabs.querySelector('[aria-selected="true"]');
   if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  nodes.tabs.dispatchEvent(new Event('scroll'));
   host.classList.toggle('fill', one.tab === 'conversation');
   if (!one.view) {
     one.view = MAKE[one.tab](one);

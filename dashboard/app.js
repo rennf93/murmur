@@ -935,8 +935,7 @@ function targetThreads() {
   if (state.picked.size) return [...state.picked];
   const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
   if (f) return [Number(f.dataset.id)];
-  if (state.thread) return [state.thread.id];
-  return state.sel != null ? [state.sel] : [];
+  return state.thread ? [state.thread.id] : [];
 }
 /* One floating "Mark done" per list, parked over the hovered or focused waiting row. It sits outside the
    listbox so options stay free of nested controls; Tab from a focused row lands on it. */
@@ -1088,7 +1087,18 @@ export function lendThread(slot, id, again = false) {
     const s = $('.tv-scroll', el.view);
     if (s) s.scrollTop = s.scrollHeight; // a moved scroller starts at the top
   }
-  if (again || state.sel !== id || !state.shown) loadThread(id);
+  return again || state.sel !== id || !state.shown ? loadThread(id) : null;
+}
+let keysHeld = null; // set while a box that had the focus is being replaced: the newest wait owns it
+/** Until `loaded` settles nothing typed is a page shortcut; then the box that came takes the focus. */
+export function holdKeys(loaded) {
+  const mine = (keysHeld = {});
+  Promise.resolve(loaded).finally(() => {
+    if (keysHeld !== mine) return;
+    keysHeld = null;
+    const box = $('.dock-ta', el.view);
+    if (box && box.offsetParent && document.activeElement === document.body) box.focus({ preventScroll: true });
+  });
 }
 export function returnThread() {
   if (el.view.parentElement !== el.viewPane) el.viewPane.append(el.view);
@@ -1155,9 +1165,16 @@ function openChat(host, args) {
   if (msg && state.thread && state.thread.id === id && $('#m-' + msg, el.view)) { state.shown = location.hash; scrollToMsg(msg, true, 'instant'); return; } // a link lands at once: navigating cuts a smooth scroll short
   loadThread(id, msg);
 }
-async function loadThread(id, msg) {
+function loadThread(id, msg) {
+  const loaded = readThread(id, msg);
+  // A load that starts while keys are held takes the hold over.
+  if (keysHeld) holdKeys(loaded);
+  return loaded;
+}
+async function readThread(id, msg) {
   state.sel = id;
   state.shown = location.hash;
+  state.thread = null; // no key acts on a thread that is not on screen
   viewSkeleton();
   const seq = ++state.loadSeq;
   try {
@@ -2482,7 +2499,7 @@ function buildDock(t) {
   setTo(!reply && m.c.to.length === 0);
   paint();
   // An open recipient list counts as touched: a failed message must not change the names under it.
-  state.dock = { id: t.id, reply: setReply, paint, touched: () => toOpen || occupied(m.save()), restore: (d) => { restore(d); paint(); } };
+  state.dock = { id: t.id, reply: setReply, paint, touched: () => toOpen || occupied(m.save()), chosen: () => m.c.chosen || !!reply, restore: (d) => { restore(d); paint(); } };
   const node = h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
     h('div', { class: 'dock-surface' },
       quote, h('div', { class: 'dock-to' }, toSum), editor,
@@ -2681,7 +2698,7 @@ function onKey(e) {
     if (top && top.el === el.palLayer) closeLayer(el.palLayer); else if (!top) openPalette();
     return;
   }
-  if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || top) return;
+  if (keysHeld || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || top) return;
   if (gPending) {
     gPending = false; clearTimeout(gTimer);
     if (e.key === 'w') { e.preventDefault(); goView('waiting'); return; }
@@ -2700,7 +2717,7 @@ function onKey(e) {
     case 'e': {
       // The open thread is what the owner is reading; a focused row only counts when nothing is open.
       const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
-      const id = state.thread ? state.thread.id : f ? Number(f.dataset.id) : state.sel;
+      const id = state.thread ? state.thread.id : f ? Number(f.dataset.id) : null;
       const ent = id != null && state.inbox && state.inbox.threads.find((x) => x.threadId === id);
       if (ent) markDoneUi((ent.messages || []).map((m) => m.id)); else toast('Nothing waiting on you in this thread.', 'info');
       break;
