@@ -34,6 +34,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 ### Fixed
 
+- Dashboard: in a New message window opened before the sessions had loaded, the list of recipients now appears once they arrive.
 - Dashboard: after using "Skip to threads", a reload signed the tab out.
 
 ## [0.6.0] - 2026-12-22

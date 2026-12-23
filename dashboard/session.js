@@ -68,6 +68,9 @@ async function rename(to, say, field) {
   } catch (e) {
     if (at === one && here(field)) say(e.message);
     else toast('Could not ' + (merge ? 'merge ' : 'rename ') + from + ': ' + e.message, 'err');
+    // Refreshes skipped the lists while the name was open: fetch them now, or they stay on loading.
+    at.renaming = false;
+    sessionPage.refresh();
   } finally { at.renaming = false; }
 }
 
@@ -382,7 +385,8 @@ export const sessionPage = {
     const error = await load(host);
     if (mine !== one || host.hidden) return;
     paintSession(error);
-    if (error || !sessions().some((p) => p.handle === mine.name)) return;
+    // During a rename a status answer may still list the old name, and asking with it is refused.
+    if (error || mine.renaming || !sessions().some((p) => p.handle === mine.name)) return;
     await fetchMore(mine);
     if (mine === one && !host.hidden) paintSession();
   },
