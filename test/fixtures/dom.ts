@@ -2,7 +2,7 @@
 // no layout, and a selector is one tag or class.
 import { vi } from 'vitest';
 
-export interface FakeEvent { type?: string; key?: string; metaKey?: boolean; preventDefault?: () => void; stopPropagation?: () => void }
+export interface FakeEvent { type?: string; key?: string; metaKey?: boolean; relatedTarget?: Fake | null; preventDefault?: () => void; stopPropagation?: () => void }
 type Listener = (e: FakeEvent) => unknown;
 
 export class Fake {
@@ -67,7 +67,11 @@ export class Fake {
   }
   remove(): void {
     if (!this.parent) return;
-    if (this.contains(page.activeElement as Fake) && this.parent.isConnected) page.activeElement = page.body;
+    const had = this.contains(page.activeElement) ? page.activeElement : null;
+    // A browser says so, all the way up, when what had the focus is taken out.
+    for (let n = had; n; n = n.parent) n.dispatch('focusout', { relatedTarget: null });
+    if (had && this.parent?.isConnected) page.activeElement = page.body;
+    if (!this.parent) return;
     this.parent.childNodes.splice(this.parent.childNodes.indexOf(this), 1);
     this.parent = null;
   }

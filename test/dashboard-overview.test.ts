@@ -376,6 +376,14 @@ describe('dashboard overview "Right now"', () => {
     expect(now()).toEqual(['/chat/t4/m9', false, true, []]);
   });
 
+  it('keeps the focus on Open when a new pair changes the map', async () => {
+    const m = await rightNow([peer('alpha'), peer('beta'), peer('gamma')]);
+    m.paint([talked]);
+    open(m).focus();
+    m.paint([talked, { a: 'beta', b: 'gamma', count: 1, at: 1_000_000, threadId: 5, messageId: 12, subject: 'Other' }]);
+    expect([m.host.querySelectorAll('.arc').length, page.activeElement === open(m), open(m).getAttribute('href')]).toEqual([2, true, '/chat/t4/m9']);
+  });
+
   it('keeps a clicked line chosen through a repaint, until Escape', async () => {
     const m = await rightNow([peer('alpha'), peer('beta'), peer('gamma')]);
     m.paint([pair]);

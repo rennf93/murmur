@@ -112,9 +112,12 @@ function build(host, zones, rest, drawn, owner) {
   const spans = arcs.map((x) => [order.indexOf(x.a), order.indexOf(x.b)].sort((i, j) => i - j));
   lanes(spans).forEach((lane, i) => Object.assign(arcs[i], { lane, span: spans[i], top: order[spans[i][0]], bottom: order[spans[i][1]] }));
   const gutter = h('div', { class: 'talk-g', 'aria-hidden': 'true' }, svg('svg', {}, ...arcs.map((x) => x.g)), arcs.map((x) => x.num));
-  const talk = h('div', { class: 'talk' + (arcs.length ? '' : ' quiet'), onpointerleave: () => point(null) }, h('div', { class: 'talk-l' }, list), gutter);
-  const cap = h('div', { class: 'talk-c' });
-  const box = h('div', { class: 'talk-box', onfocusout: (e) => { if (!box.contains(e.relatedTarget)) point(null); } }, talk, cap);
+  // On the rows only: the caption's button is replaced as its words change, and a browser reports that as focus lost.
+  const talk = h('div', { class: 'talk' + (arcs.length ? '' : ' quiet'), onpointerleave: () => point(null),
+    onfocusout: (e) => { if (!box.contains(e.relatedTarget)) point(null); } }, h('div', { class: 'talk-l' }, list), gutter);
+  // The same one through a rebuild, so that Open is there to take the focus back.
+  const cap = view?.cap ?? h('div', { class: 'talk-c' });
+  const box = h('div', { class: 'talk-box' }, talk, cap);
   view = { host, box, talk, gutter, cap, rows, arcs, all: [] };
   watch?.disconnect();
   watch?.observe(talk);
