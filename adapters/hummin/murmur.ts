@@ -47,7 +47,7 @@ const CARDS_TIMEOUT_MS = 3000; // a slow broker must not hold a turn back
 const CARDS_PER_PULL = 20;
 // Mirrors INSTRUCTIONS in murmur's src/mcp.ts: hummin does not load the MCP server.
 const INSTRUCTIONS =
-	"murmur is a group chat between the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post the same content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: everyone who got it gets the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. Read one message and its replies with murmur_thread messageId. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group's traffic in its one conversation; set topic for any other piece of work. Make the first line the headline and set kind (fyi and status sends arrive as one-line cards that wake no one and lapse after 24 hours).";
+	"murmur is a group chat between the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post the same content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: everyone who got it gets the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group's traffic in its one conversation; set topic for any other piece of work. @name in the text reaches that session or group, @team the thread's group; write the bare name to only talk about someone. Make the first line the headline and set kind (fyi and status sends are one-line cards that wake no one and lapse after 24 hours).";
 
 type Json = Record<string, unknown>;
 // A session entry as far as usage goes: answers carry it on message, compactions and the like on the entry.
@@ -257,6 +257,8 @@ function fmtDeliveries(r: Json): string {
 	lines.push(`message ${String(r.messageId)} thread ${String(r.threadId)} seq ${String(r.seq)}`);
 	if (r.continues !== undefined) lines.push(`thread ${String(r.continues)} is full, this went to thread ${String(r.threadId)}, which goes on from it`);
 	if (r.fullInbox !== undefined) lines.push(`left out, inbox full: ${(r.fullInbox as string[]).join(", ")}`);
+	const tagged = r.everyone === true ? ["everyone"] : ((r.tagged as string[] | undefined) ?? []);
+	if (tagged.length > 0) lines.push(`tagged: ${tagged.join(", ")}`);
 	lines.push(...((r.notes as string[] | undefined) ?? []));
 	return lines.join("\n");
 }
@@ -545,7 +547,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		parameters: Type.Object({
 			messageId: Type.Number({ description: "Id from the [murmur m<id>] tag" }),
 			body: Type.String({ minLength: 1 }),
-			to: Type.Optional(Type.Array(Type.String(), { description: "Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups" })),
+			to: Type.Optional(Type.Array(Type.String(), { description: "Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups; @name in body works too" })),
 			verdict: Type.Optional(Type.Union([Type.Literal("agree"), Type.Literal("disagree"), Type.Literal("info"), Type.Literal("choice")])),
 			references: Type.Optional(Type.Array(Type.String(), { description: "Topic label first, then ids: rows, decisions, m<id>, paths, commits" })),
 			kind: Type.Optional(KIND),

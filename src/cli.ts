@@ -397,12 +397,24 @@ async function sendAs(
       out('thread ' + String(result.continues) + ' is full, this went to thread ' + String(result.threadId) + ', which goes on from it\n');
     }
     printLeftOut(result.fullInbox, out);
-    for (const note of result.notes ?? []) {
-      out(note + '\n');
-    }
+    printTagged(result, out);
+    printNotes(result.notes, out);
     return 0;
   } finally {
     client.close();
+  }
+}
+
+function printTagged(result: { tagged?: string[]; everyone?: true }, out: Sink): void {
+  const tagged = result.everyone === true ? ['everyone'] : (result.tagged ?? []);
+  if (tagged.length > 0) {
+    out('tagged: ' + tagged.join(', ') + '\n');
+  }
+}
+
+function printNotes(notes: string[] | undefined, out: Sink): void {
+  for (const note of notes ?? []) {
+    out(note + '\n');
   }
 }
 
@@ -451,6 +463,8 @@ async function cmdReply(args: string[], out: Sink, err: Sink): Promise<number> {
     }
     out('message ' + String(result.messageId) + ' thread ' + String(result.threadId) + ' seq ' + String(result.seq) + '\n');
     printLeftOut(result.fullInbox, out);
+    printTagged(result, out);
+    printNotes(result.notes, out);
     return 0;
   } finally {
     client.close();

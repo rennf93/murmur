@@ -316,6 +316,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(instructions).toContain('To offer options, ask for a CHOICE reply.');
     expect(instructions).toContain('set kind');
     expect(instructions).toContain('set topic for any other piece of work');
+    expect(instructions).toContain('@name in the text reaches that session or group, @team the thread\'s group; write the bare name to only talk about someone.');
     // Every session carries this text: raise the budget only for a rule that earns it.
     expect(instructions.length).toBeLessThan(1400);
     expect(instructions).toContain('changes what they do next or you must coordinate with them');
@@ -333,6 +334,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     const replyTool = listed.tools.find((t) => t.name === 'murmur_reply');
     expect(replyTool?.description).toContain('CHOICE <option>');
     expect((replyTool?.inputSchema.properties?.to as { description?: string } | undefined)?.description).toContain('name them here');
+    expect((replyTool?.inputSchema.properties?.to as { description?: string } | undefined)?.description).toContain('@name in body works too');
     expect((replyTool?.inputSchema.properties?.verdict as { enum?: string[] } | undefined)?.enum).toEqual(['agree', 'disagree', 'info', 'choice']);
     for (const tool of listed.tools) {
       expect(tool.description?.length ?? 0).toBeGreaterThan(0);

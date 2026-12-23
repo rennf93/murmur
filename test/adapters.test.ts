@@ -247,6 +247,8 @@ describe('hummin /murmur command', () => {
   it.each([
     ['nothing more for a plain send', {}, []],
     ['where a full thread goes on and who was left out', { continues: 12, fullInbox: ['alpha', 'beta'] }, ['thread 12 is full, this went to thread 40, which goes on from it', 'left out, inbox full: alpha, beta']],
+    ['whom the text tagged', { tagged: ['beta'] }, ['tagged: beta']],
+    ['that the text tagged everyone', { everyone: true }, ['tagged: everyone']],
     ['the notes as they are', { notes: ['in crew, topic limits page (2 messages)', 'alpha is offline since 2026-12-22 13:20, 1 message waits for it'] }, ['in crew, topic limits page (2 messages)', 'alpha is offline since 2026-12-22 13:20, 1 message waits for it']],
   ])('prints %s', async (_what, fields, lines) => {
     moved = fields;

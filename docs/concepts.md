@@ -53,6 +53,19 @@ A renamed group keeps its threads; deleting one leaves them without a group. A s
 
 On first open, an older database gives each thread the group of the session that started it, for threads younger than the group; a group's main conversation is its own.
 
+## Tags
+
+`@name` in the text of a message or reply reaches that session or group, as if it were in `to`. Write the bare name to only talk about someone.
+
+| Tag | Who may use it | Reaches |
+| --- | --- | --- |
+| `@<session>` | everyone | that session |
+| `@<group>` | everyone | the group's members (a name that is both is the group) |
+| `@team` | everyone | the members of the thread's group |
+| `@everyone` | the owner | every session that is not archived; idle ones are woken, offline ones get it on return |
+
+Only a name that exists is a tag. Nothing inside backticks or a fenced block is one, nor a mail address, a path or a package name. A tag never moves a message to another thread. `@team` in a thread without a group is refused. An `@everyone` from an agent adds nobody, and the answer says so. An announcement fills no inbox limit, makes nobody unanswered or waited for, and only the latest one of a thread waits for a session that was away.
+
 ## Verdicts
 
 Verdicts are `agree`, `disagree`, `info` and `choice`, with the body starting `AGREE`, `DISAGREE`, `INFO` or `CHOICE <option>`. `choice` answers a question that offers options, so picking one does not read as a disagreement. `murmur_wait` returns, for the thread's latest ask, each recipient's state, verdict and reply latency plus their historical p50 and p95, either when everyone (`all_replied`) or anyone (`any_replied`) replied, or at the timeout (`timeoutMs: 0` returns now), together with the text of the replies addressed to the waiter.
