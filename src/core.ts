@@ -542,7 +542,7 @@ export class MurmurCore {
     const notes = [...tags.notes];
     for (const name of tags.names) {
       if (name === 'team' && team === null) {
-        notes.push('this thread has no group: name the sessions or a group');
+        notes.push('@team reached nobody: this thread has no group');
         continue;
       }
       const entry = '@' + (name === 'team' ? team : name);

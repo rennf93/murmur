@@ -2020,6 +2020,16 @@ describe('threadList', () => {
     expect(core.threadList(0)).toEqual([]);
   });
 
+  it.each<[string, string, string, string[]]>([
+    ['an announcement later in a thread adds nobody', 'between us', '@everyone lunch', ['alpha', 'boss']],
+    ['a thread that began with one lists everyone it reached', '@everyone lunch', 'soon', ['alpha', 'beta', 'boss']],
+  ])('%s to its participants', (_, opening, next, participants) => {
+    register('boss', 'alpha', 'beta');
+    const say = (threadId: number | null, body: string) => core.send('boss', { threadId, to: ['alpha'], body, dashboard: true }).result.threadId;
+    say(say(null, opening), next);
+    expect(core.threadList(1)[0]!.participants).toEqual(participants);
+  });
+
   it('pages by (lastAt, threadId), ties included, and counts what waits on a handle with the kinds used', () => {
     register('alpha', 'beta');
     const a = core.send('alpha', { threadId: null, to: ['beta'], body: 'a', kind: 'question' }).result.threadId;
@@ -3593,7 +3603,7 @@ describe('a tag reaches what it names', () => {
     expect(got(send('cam', ['zed'], 'also @team').messageId)).toEqual(['dee', 'zed']);
   });
 
-  const noGroup = 'this thread has no group: name the sessions or a group';
+  const noGroup = '@team reached nobody: this thread has no group';
 
   it('@team without a group and nobody else is refused and nothing is stored', () => {
     expectCoreError(() => send('zed', [], 'for @team'), 'bad_request', noGroup);

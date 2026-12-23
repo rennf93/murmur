@@ -154,7 +154,7 @@ export function threadParticipants(t) {
   const known = state.index.get(t.id);
   if (known) return known.participants;
   const set = new Set();
-  for (const m of t.messages) { set.add(m.sender); (m.deliveries || []).forEach((d) => set.add(d.recipient)); }
+  for (const m of t.messages) { set.add(m.sender); if (!m.everyone) (m.deliveries || []).forEach((d) => set.add(d.recipient)); }
   return [...set];
 }
 export function threadSubject(t) {

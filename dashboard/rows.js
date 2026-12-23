@@ -77,10 +77,10 @@ export async function load(host) {
 }
 export const STATE_WORD = { busy: 'Working', idle: 'Idle', online: 'Online', offline: 'Offline', 'presumed-offline': 'Offline' };
 export const CAP = 200; // waiting messages at which the broker refuses more
-export function meter(p) {
+export function meter(p, words) {
   const open = p.unanswered ?? p.unread ?? 0;
   if ((p.backlog || 0) < 100) return open ? h('span', { class: 'num', text: String(open) }) : muted('0');
   return h('span', { class: 'meter hot', title: p.backlog + ' of ' + CAP + ' messages waiting' },
     h('i', { 'aria-hidden': 'true' }, h('b', { style: { width: Math.min(100, (p.backlog / CAP) * 100) + '%' } })),
-    h('span', { class: 'num', text: String(p.backlog) }), h('span', { class: 'sr-only', text: ' of ' + CAP + ' messages waiting' }));
+    h('span', { class: 'num', text: words || p.backlog + ' waiting' }), words ? null : h('span', { class: 'sr-only', text: ', the limit is ' + CAP }));
 }
