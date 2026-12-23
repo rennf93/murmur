@@ -7,7 +7,7 @@ import { chat, group, groups as allGroups, health, session, sessions, thread, us
 import { hand } from '../handover.js';
 import { healthSoon, loadInbox, loadThreads, problems, reloadAll } from '../store.js';
 import { atMostEvery, notOlderThan } from '../pace.js';
-import { sinceLine, sinceTotal } from '../overview-rules.js';
+import { counted, sinceLine, sinceTotal } from '../overview-rules.js';
 import { avatar } from '../people.js';
 import { openKinds } from '../palette.js';
 import { draw, failure, note } from '../rows.js';
@@ -129,7 +129,7 @@ function paintSince() {
 }
 function paintUsage() {
   const { spent } = parts.panels;
-  spent.node.hidden = !got.usage?.days;
+  spent.node.hidden = !counted(got.usage);
   if (spent.node.hidden) return;
   const sums = usageSums(got.usage);
   const top = Math.max(1, ...sums.days.map((v) => v || 0));
@@ -174,8 +174,7 @@ function paint() {
   paintAway();
   paintNumbers();
   parts.panels.attention.node.hidden = false;
-  paintAttention(parts.panels.attention.body);
-  parts.panels.attention.count.textContent = fmtN(parts.panels.attention.body.querySelectorAll('.ask').length);
+  parts.panels.attention.count.textContent = fmtN(paintAttention(parts.panels.attention.body));
   paintSince();
   paintMapPanel();
   paintUsage();

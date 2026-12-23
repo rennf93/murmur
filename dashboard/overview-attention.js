@@ -52,8 +52,8 @@ function wanted(now) {
   return cut(all, unseen, MOST);
 }
 /* One list: rows by key, at most one box open. */
-const list = { host: null, rows: new Map(), open: null, toOwner: false,
-  tail: h('a', { class: 'att att-more', onclick: () => { if (list.toOwner) hand({ view: 'waiting' }); } }) };
+const list = { host: null, rows: new Map(), open: null,
+  mine: h('a', { class: 'att att-more', onclick: () => hand({ view: 'waiting' }) }), other: h('a', { class: 'att att-more' }) };
 function makeRow(item) {
   const title = h('b');
   const sub = h('small');
@@ -69,6 +69,7 @@ function makeRow(item) {
 }
 function fill(row, item) {
   row.item = item;
+  row.left = false;
   row.title.textContent = item.title;
   row.sub.textContent = item.sub;
   row.link.href = item.go;
@@ -84,6 +85,8 @@ export function closeBox() {
   row.button.setAttribute('aria-expanded', 'false');
   row.box.inert = true;
   if (row.box.contains(document.activeElement)) row.button.focus();
+  // What it asked was answered elsewhere: it stayed only for the text in the box.
+  if (row.left) drop(row);
 }
 function openBox(row) {
   closeBox();
@@ -118,13 +121,13 @@ function leave(row) {
   const a = row.answer;
   if (a && list.open === row) {
     if (a.sending) return;
-    if (answerTouched(a)) { answeredElsewhere(a); return; }
+    if (answerTouched(a)) { row.left = true; answeredElsewhere(a); return; }
   }
   drop(row);
 }
 /** Puts the rows in order around one that is on its way out, which stays where it is. */
-function place(host, nodes) {
-  const stays = (n) => !!n && !nodes.includes(n);
+function place(host, nodes, end) {
+  const stays = (n) => !!n && n !== end && !nodes.includes(n);
   let at = host.firstElementChild;
   for (const n of nodes) {
     while (stays(at)) at = at.nextElementSibling;
@@ -132,9 +135,21 @@ function place(host, nodes) {
     else host.insertBefore(n, at);
   }
 }
+/** The links under the rows stay where they are from one paint to the next, so one that has the focus keeps it. */
+function tails(host, mine, other) {
+  const want = [[list.mine, mine, plural(mine, 'more for you', 'more for you'), chat()],
+    [list.other, other, plural(other, 'more problem or question', 'more problems and questions'), health()]];
+  for (const [link, n, text, href] of want) {
+    if (!n) { link.remove(); continue; }
+    link.textContent = text;
+    link.setAttribute('href', href);
+    if (link.parentNode !== host) host.insertBefore(link, link === list.mine && list.other.parentNode === host ? list.other : null);
+  }
+}
+/** Returns how many rows there are, those shown and those behind the links. */
 export function paintAttention(host) {
   list.host = host;
-  const { shown, more, toOwner } = wanted(Date.now() + state.skew);
+  const { shown, mine, other } = wanted(Date.now() + state.skew);
   const keys = new Set(shown.map((x) => x.key));
   for (const [key, row] of list.rows) if (!keys.has(key)) leave(row);
   const nodes = shown.map((item) => {
@@ -144,12 +159,8 @@ export function paintAttention(host) {
     return row.node;
   });
   host.querySelector(':scope > .empty')?.remove();
-  list.tail.remove();
-  place(host, nodes);
-  if (more) {
-    list.toOwner = toOwner;
-    list.tail.href = toOwner ? chat() : health();
-    list.tail.textContent = 'And ' + plural(more, 'more', 'more');
-    host.append(list.tail);
-  } else if (!host.childElementCount) host.append(empty('check', 'Nothing needs you.'));
+  place(host, nodes, [list.mine, list.other].find((n) => n.parentNode === host));
+  tails(host, mine, other);
+  if (!host.childElementCount) host.append(empty('check', 'Nothing needs you.'));
+  return shown.length + mine + other;
 }
