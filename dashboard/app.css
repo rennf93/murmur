@@ -1030,6 +1030,7 @@ a.btn { text-decoration: none; }
 .ses .bulk { position: sticky; bottom: 0; left: auto; right: auto; flex: none; }
 .ses .bulk[hidden] { display: none; }
 .ses .bulk .spacer { flex: 1; }
+@media (max-width: 767.98px) { #page-group .ph-t { flex-basis: 100%; } }
 .ph-av { flex: none; }
 .ph-btns { display: flex; align-items: center; gap: 8px; }
 .ph-form { display: flex; flex-direction: column; gap: 6px; max-width: 460px; }
