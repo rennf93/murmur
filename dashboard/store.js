@@ -108,6 +108,7 @@ export async function reloadAll() {
   const threads = loadThreads();
   const inbox = loadInbox();
   const groups = loadGroups();
+  healthSoon();
   if (started === undefined) {
     started = Promise.all([status, groups]);
     started.catch(() => {}); // whoever takes it handles it
@@ -122,7 +123,7 @@ export async function reloadAll() {
     redraw('list'); redraw('people');
   }
 }
-export const refreshSoon = debounce(() => { Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]); redraw('page'); }, 500);
+export const refreshSoon = debounce(() => { Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]); healthSoon(); redraw('page'); }, 500);
 export function threadParticipants(t) {
   const known = state.index.get(t.id);
   if (known) return known.participants;
@@ -184,6 +185,31 @@ export async function markDone(ids, opts = {}) {
   await loadInbox().catch(() => {});
   refreshSoon();
   return n;
+}
+/* The health answer: one loader for the rail's count and the pages that show it. The broker needs up to 60 ms for
+   it, so: once when a document starts, then at most every 5 seconds while something arrives, never while hidden. */
+const HEALTH_EVERY = 5000;
+let healthAt = 0;
+let healthTimer = 0;
+async function loadHealth() {
+  healthTimer = 0;
+  if (document.hidden) return;
+  healthAt = Date.now();
+  try {
+    state.health = await api('/api/health');
+    state.healthError = null;
+  } catch (e) { state.healthError = e; }
+  redraw('health');
+}
+export function healthSoon() {
+  if (!healthTimer && !document.hidden) healthTimer = setTimeout(loadHealth, Math.max(0, healthAt + HEALTH_EVERY - Date.now()));
+}
+/** What the rail counts: the broker away, a broker of another version, each thing close to a limit. An older broker: nothing. */
+export function problems() {
+  const a = state.health;
+  if (state.healthError?.code === 'broker_down') return 1;
+  if (!a || a.version === null) return 0;
+  return Number(a.version !== a.dashboard) + a.near.sessions.length;
 }
 /* groups */
 export async function groupCall(action, name, members, more) {

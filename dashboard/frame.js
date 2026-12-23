@@ -15,9 +15,9 @@ import { clickThrough, paintTheme, toggleTheme } from './looks.js';
 import { closeNav, keepAt, mqNarrow, openNav, restoreAt, syncSide } from './nav.js';
 import { lastChat, openMessage } from './jump.js';
 import { linkRefs } from './body.js';
-import { loadStatus, refreshSoon, setOfflineOpen } from './store.js';
+import { loadStatus, problems, refreshSoon, setOfflineOpen } from './store.js';
 import { closeStream, setConn } from './stream.js';
-import { setCount } from './rail.js';
+import { setCount, setProblems, wireMore } from './rail.js';
 import { visit } from './cards.js';
 import { openComposer } from './compose.js';
 import { buildPalFilters, buildPalette, findThreads, openPalette, pal, palFilterVis, palKeys } from './palette.js';
@@ -125,6 +125,7 @@ export function start(it) {
   onRedraw('route', open);
   onRedraw('page', refresh);
   onRedraw('list', () => setCount(state.inbox ? state.inbox.unreadTotal : 0));
+  onRedraw('health', () => setProblems(problems()));
   grabElements();
   if (page.id !== 'missing') lsSet('murmur-page', page.parent || page.id);
   hydrateIcons(document);
@@ -135,6 +136,7 @@ export function start(it) {
   paintTheme();
 
   wireRail();
+  wireMore();
   wireShell();
   wireDocument();
   wireLayers();

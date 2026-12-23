@@ -40,12 +40,12 @@ for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.
 mkdirSync(join(assetsPath, 'sub.js'));
 
 // An invented frame and its pages, in a folder.
-const PAGE_NAMES = ['chat', 'groups', 'group', 'sessions', 'session', 'settings', 'missing'];
+const PAGE_NAMES = ['overview', 'usage', 'health', 'chat', 'groups', 'group', 'sessions', 'session', 'settings', 'missing'];
 function writeSite(dir: string): void {
   writeFileSync(
     join(dir, 'frame.html'),
-    '<!doctype html><!--title--><a href="#threadlist">Skip to threads</a><a href="%ROOT%chat">Chat</a><a href="%ROOT%groups">Groups</a>' +
-      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%settings">Settings</a><div class="app" id="app"><nav id="side"></nav>' +
+    '<!doctype html><!--title--><a href="#threadlist">Skip to threads</a><a href="%ROOT%overview">Overview</a><a href="%ROOT%chat">Chat</a><a href="%ROOT%groups">Groups</a>' +
+      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%usage">Usage</a><a href="%ROOT%health">Health</a><a href="%ROOT%settings">Settings</a><div class="app" id="app"><nav id="side"></nav>' +
       '<h1><!--heading--></h1><!--main--></div><!--script-->',
   );
   mkdirSync(join(dir, 'pages'), { recursive: true });
@@ -757,6 +757,9 @@ describe('dashboard page', () => {
   });
 
   it.each([
+    ['/overview', 'overview', 'overview'],
+    ['/usage', 'usage', 'usage'],
+    ['/health', 'health', 'health'],
     ['/chat', 'chat', 'chat'],
     ['/chat/t214', 'chat', 'chat'],
     ['/chat/t214/m6574', 'chat', 'chat'],
@@ -881,6 +884,9 @@ describe('dashboard page', () => {
   it('builds every real page with one heading, one main, a title and no hash address', async () => {
     const own = await start(fake, { assetsDir: new URL('../dashboard/', import.meta.url) });
     for (const [path, rail] of [
+      ['/overview', 'overview'],
+      ['/usage', 'usage'],
+      ['/health', 'health'],
       ['/chat', 'chat'],
       ['/groups', 'groups'],
       ['/group/alpha', 'groups'],

@@ -62,7 +62,7 @@ function paletteItems(q) {
     { icon: 'plus', title: 'New message', right: 'c', run: () => openComposer() },
     { icon: 'inbox', title: 'Waiting on you', right: 'g w', run: () => goView('waiting') },
     { icon: 'message', title: 'All threads', right: 'g a', run: () => goView('all') },
-    ...PLACES.map((x) => ({ icon: x.icon, title: x.label, right: x.key ? 'g ' + x.key : '', href: x.at(), run: () => goPlace(x) })),
+    ...PLACES.map((x) => ({ icon: x.icon, title: 'Go to ' + x.label, right: x.key ? 'g ' + x.key : '', href: x.at(), run: () => goPlace(x) })),
     { icon: state.themeDark ? 'sun' : 'moon', title: 'Switch theme', run: toggleTheme },
     { icon: 'keyboard', title: 'Keyboard shortcuts', right: '?', run: () => setTimeout(openKeys, 270) },
   ].filter((a) => !ql || a.title.toLowerCase().includes(ql));

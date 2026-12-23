@@ -105,6 +105,7 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .rail .rb { position: absolute; top: 3px; right: 8px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--warning-soft); color: var(--warning); box-shadow: 0 0 0 2px var(--surface-0); font: 600 10.5px/17px var(--font); text-align: center; }
 .rail .rb.bad { background: var(--danger-soft); color: var(--danger); }
 .rail .sp { flex: 1; }
+.rail .r-more { display: none; }
 .rail-on { position: absolute; left: -8px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); view-transition-name: rail-on; }
 .app { display: grid; grid-template-columns: 272px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
 .app.solo { grid-template-columns: minmax(0, 1fr); }
@@ -699,6 +700,9 @@ textarea.sm { min-height: 56px; }
   .rail .mark, .rail .sp { display: none; }
   .rail a { flex: 1 1 0; width: auto; max-width: 120px; font-size: 10.5px; }
   .rail .rb { right: calc(50% - 24px); top: 2px; }
+  .rail :is(.r-usage, .r-health, .r-settings) { display: none; }
+  .rail .r-more { position: relative; display: flex; flex: 1 1 0; flex-direction: column; align-items: center; justify-content: center; gap: 4px; max-width: 120px; height: 52px; border-radius: 10px; color: var(--fg-3); font-size: 10.5px; line-height: 14px; font-weight: 500; }
+  .rail:has(:is(.r-usage, .r-health, .r-settings)[aria-current="page"]) .r-more { background: var(--accent-soft); color: var(--accent); }
   .rail-on { left: 30%; right: 30%; top: -3px; bottom: auto; width: auto; height: 3px; border-radius: 0 0 3px 3px; }
   .toasts { bottom: var(--dock, 162px); }
   .page-in { padding: 14px 12px 32px; gap: 14px; }
@@ -1058,3 +1062,8 @@ a.btn { text-decoration: none; }
   .ses .cb { width: 20px; height: 20px; }
 }
 @media (pointer: coarse) { .panel-h .lk, .toast-act { min-height: 36px; } }
+/* ---- Overview ---- */
+
+/* ---- Health ---- */
+
+/* ---- Usage ---- */

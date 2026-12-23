@@ -282,7 +282,8 @@ const KEYS = [
   [['Shift', 'Click'], 'Select a range of threads'], [[MOD, 'Click'], 'Open a thread or a page in a new tab'],
   [['Shift', 'R'], 'Resolve the selected or open thread'], [['Shift', 'E'], 'Archive the selected or open thread'],
   [['r'], 'Reply to the last message'], [['c'], 'New message'], [['e'], 'Mark the open thread done'], [['a'], 'Approve the newest waiting message'],
-  [['g', 'c'], 'Chat'], [['g', 'r'], 'Groups'], [['g', 's'], 'Sessions'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'],
+  [['g', 'o'], 'Overview'], [['g', 'c'], 'Chat'], [['g', 'r'], 'Groups'], [['g', 's'], 'Sessions'], [['g', 'u'], 'Usage'],
+  [['g', 'h'], 'Health'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'],
   [[MOD, 'K'], 'Search and commands'], [['/'], 'Search and commands'], [['?'], 'This dialog'], [['Esc'], 'Close the top layer'],
 ];
 export function openKeys() {

@@ -80,11 +80,14 @@ function quietly(tidy: () => void): void {
 // Which document answers which address. rail: the entry it marks; name: the
 // shape of the bracketed part, which is never checked for existence.
 const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: RegExp }> = [
+  { at: /^\/overview$/, page: 'overview', rail: 'overview' },
   { at: /^\/chat(?:\/t\d+(?:\/m\d+)?)?$/, page: 'chat', rail: 'chat' },
   { at: /^\/groups$/, page: 'groups', rail: 'groups' },
   { at: /^\/group\/([^/]+)(?:\/(?:conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
   { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },
   { at: /^\/session\/([^/]+)(?:\/rename)?$/, page: 'session', rail: 'sessions', name: HANDLE_RE },
+  { at: /^\/usage$/, page: 'usage', rail: 'usage' },
+  { at: /^\/health$/, page: 'health', rail: 'health' },
   { at: /^\/settings$/, page: 'settings', rail: 'settings' },
 ];
 // The page of an address that has none.

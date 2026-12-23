@@ -1,10 +1,16 @@
 /* What the group and session pages share. */
 import { group, visit } from './links.js';
-import { elsewhere, empty, h, skRow } from './dom.js';
+import { elsewhere, empty, h, icon, skRow } from './dom.js';
 import { state } from './state.js';
 import { loadGroups, loadStatus, takeStart } from './store.js';
+import { copyText } from './windows.js';
 
 export const OLD = 'Restart the broker to use this.';
+const RESTART = "pkill -f 'murmur(\\.js)? serve$'; sleep 1; murmur serve --daemon";
+/** In the place of a page an older broker cannot fill. */
+export const restartNote = () => h('div', { class: 'panel' }, h('div', { class: 'panel-b' }, h('p', { text: OLD }),
+  h('div', { class: 'set-ctl' }, h('code', { class: 'set-code', text: RESTART }),
+    h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Copy command', onclick: () => copyText(RESTART, 'command') }, icon('copy', 's')))));
 /** The row beside its links and controls: a click opens, Cmd-click and middle click open a tab, and selected text stays. */
 export function rowLink(row, address, before) {
   const open = (e) => {
