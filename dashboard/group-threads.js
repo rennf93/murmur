@@ -43,6 +43,8 @@ function mainRow(name, t) {
     h('span', { class: 'att-t' }, h('b', { text: 'Main conversation' }),
       h('small', { text: t ? lastLine(t) : 'No message yet. What is sent to @' + name + ' without a topic lands here.' })),
     t ? h('span', { class: 'thread-st' }, waiting(t), h('span', { text: plural(t.messages, 'message', 'messages') })) : null,
+    // Empty, so that this row's columns stand where the others' do.
+    t ? [h('span', { class: 'hide-s' }), h('span', { class: 'num' })] : null,
     t ? timeEl(t.lastAt) : null);
 }
 
