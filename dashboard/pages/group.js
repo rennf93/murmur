@@ -115,7 +115,7 @@ function paintGroup(error) {
 export const groupPage = {
   id: 'group',
   parent: 'groups',
-  up: () => h('a', { class: 'up', href: groups(), text: 'Groups' }),
+  up: () => h('a', { class: 'up', href: groups() }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Groups' })),
   open(node, args) {
     const name = args[0];
     if (!name) { visit(groups(), { replace: true }); return null; }

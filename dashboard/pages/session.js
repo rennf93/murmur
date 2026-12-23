@@ -355,7 +355,7 @@ function build() {
 export const sessionPage = {
   id: 'session',
   parent: 'sessions',
-  up: () => h('a', { class: 'up', href: listAt(), text: 'Sessions' }),
+  up: () => h('a', { class: 'up', href: listAt() }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Sessions' })),
   open(node, args) {
     const name = args[0];
     if (!name) { visit(listAt(), { replace: true }); return null; }

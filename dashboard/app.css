@@ -152,6 +152,7 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .mark { display: block; width: 24px; height: 24px; flex: none; border-radius: 6px; }
 .wordmark { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
 .conn { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-sunken); color: var(--fg-2); }
+.top .conn { margin-left: 0; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-3); flex: none; }
 .conn[data-state="live"] { background: var(--success-soft); color: var(--success); }
 .conn[data-state="live"] .dot { background: var(--success); }
@@ -665,10 +666,10 @@ textarea.sm { min-height: 56px; }
   .list-pane { border-left: 0; }
   .back-btn { display: grid; margin: -4px 0 0 -8px; }
   .top { padding: 0 12px; gap: 6px; }
-  .cmdk { width: 34px; padding: 0; justify-content: center; }
+  .cmdk { flex: none; width: 34px; padding: 0; justify-content: center; }
   .cmdk kbd { display: none; }
   .cmdk-text, .top .btn-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  #new-btn { width: 36px; padding: 0; }
+  #new-btn { flex: none; width: 36px; padding: 0; }
   .tv-head { padding: 12px 14px; }
   .tv-meta .who, .tv-meta .sep { display: none; }
   .dock { padding: 10px 12px 12px; }
@@ -856,7 +857,7 @@ button.badge { cursor: pointer; }
 
 /* Pages: header, panel, table, tabs ---------------------------------------- */
 .page-in > * { min-width: 0; }
-.ph { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.ph { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ph-t { flex: 1 1 200px; min-width: 0; }
 .ph-form { flex: 1 1 100%; min-width: 0; }
 .ph p { margin-top: 2px; color: var(--fg-3); overflow-wrap: anywhere; }
@@ -946,11 +947,13 @@ a.btn { text-decoration: none; }
 .win .win-body:has(> .rows) { gap: 0; padding: 0; min-height: 0; }
 .win .rows { min-height: 0; max-height: min(420px, 55dvh); overflow-y: auto; }
 .win .tbar .side-search { flex: 1 1 auto; }
-.top .up { font-size: 15px; line-height: 20px; color: var(--fg-3); white-space: nowrap; text-decoration: none; }
+.top .up { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 15px; line-height: 20px; color: var(--fg-3); white-space: nowrap; text-decoration: none; }
 .top .up:hover { color: var(--fg); text-decoration: underline; }
-.top .up::before { content: "\2039"; margin-right: 8px; }
-/* Narrow, the way up is its mark alone; the name beside it needs the room. */
-@media (max-width: 519.98px) { .top .up { font-size: 0; } .top .up::before { font-size: 20px; margin: 0; padding: 0 4px; } }
+/* Narrow, the way up is its mark alone, and a long name takes two lines. */
+@media (max-width: 1023.98px) {
+  .top .up { justify-content: center; width: 34px; height: 34px; margin-left: -8px; }
+  .top .up + h1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
+}
 /* The conversation takes the height that is left, with the thread view inside it. */
 .page.fill { overflow: hidden; }
 .page.fill .page-in { height: 100%; padding-bottom: 16px; }
