@@ -385,26 +385,42 @@ const THREAD_FILTER_SQL: Record<ThreadFilter, string> = {
 // The threads that belong to a group.
 const GROUP_THREADS_SQL = 'SELECT id FROM threads WHERE group_name = ?';
 
-// Another group's thread (a), or one of no group that no member of this one started.
-const ELSEWHERE_SQL =
-  'a.group_name IS NOT q.g AND (a.group_name IS NOT NULL OR NOT EXISTS (SELECT 1 FROM group_members z WHERE z.group_name = q.g AND z.handle = a.created_by))';
+// Another group's thread (a), or one of no group that no member of group g started.
+const ELSEWHERE_SQL = (g: string): string =>
+  'a.group_name IS NOT ' + g + ' AND (a.group_name IS NOT NULL OR NOT EXISTS (SELECT 1 FROM group_members z WHERE z.group_name = ' + g + ' AND z.handle = a.created_by))';
 
-// The threads of others where something was sent to the group, or to a member of it who is not in the thread's group.
-const ASKED_THREADS_SQL =
-  'WITH q(g) AS (SELECT ?) ' +
-  'SELECT r.thread_id FROM q JOIN group_members x ON x.group_name = q.g JOIN deliveries d ON d.recipient = x.handle ' +
+// Who asked whom: a group g and a thread of others where something was sent to it,
+// or to a member of it who is not in the thread's group. One rule for both sides.
+const ASKS_SQL =
+  'SELECT x.group_name AS g, r.thread_id AS thread_id FROM group_members x JOIN deliveries d ON d.recipient = x.handle ' +
   'JOIN messages r ON r.id = d.message_id JOIN threads a ON a.id = r.thread_id ' +
-  'WHERE ' + ELSEWHERE_SQL + ' AND NOT EXISTS (SELECT 1 FROM group_members y WHERE y.group_name = a.group_name AND y.handle = d.recipient) ' +
-  'UNION SELECT r.thread_id FROM q JOIN messages r JOIN json_each(r.groups_json) j ON j.value = q.g JOIN threads a ON a.id = r.thread_id ' +
-  'WHERE ' + ELSEWHERE_SQL;
+  'WHERE ' + ELSEWHERE_SQL('x.group_name') + ' AND NOT EXISTS (SELECT 1 FROM group_members y WHERE y.group_name = a.group_name AND y.handle = d.recipient) ' +
+  'UNION SELECT j.value, r.thread_id FROM messages r JOIN json_each(r.groups_json) j JOIN threads a ON a.id = r.thread_id ' +
+  'WHERE ' + ELSEWHERE_SQL('j.value');
 
-// A group's threads and those that asked it; takes the group twice.
-const OWN_OR_ASKED_SQL = (column: string): string => '(' + column + ' IN (' + GROUP_THREADS_SQL + ') OR ' + column + ' IN (' + ASKED_THREADS_SQL + '))';
+// The threads of others that asked a group.
+const ASKED_THREADS_SQL = 'SELECT thread_id FROM (' + ASKS_SQL + ') WHERE g = ?';
+
+// The same ids as one JSON list, for a caller that worked them out for every group at once.
+const LISTED_THREADS_SQL = 'SELECT value FROM json_each(?)';
+
+// A group's threads and those that asked it; takes the group, then what asked takes (the group or the list).
+const OWN_OR_ASKED_SQL = (column: string, asked = ASKED_THREADS_SQL): string =>
+  '(' + column + ' IN (' + GROUP_THREADS_SQL + ') OR ' + column + ' IN (' + asked + '))';
 
 // A thread's own columns as a view shows them; p is its parent.
 const THREAD_META_SQL = 't.name, t.state, t.state_at, t.state_by, t.archived_at, t.group_name, CASE WHEN p.group_name = t.group_name THEN t.parent END AS parent';
 
 const PARENT_JOIN_SQL = 'LEFT JOIN threads p ON p.id = t.parent';
+
+// The messages a group search covers: the group, what asked takes, the group. In a
+// thread that asked the group, only what its members decided is its decision.
+const GROUP_MESSAGES_SQL = (asked = ASKED_THREADS_SQL): string =>
+  '(m.thread_id IN (' + GROUP_THREADS_SQL + ') OR (m.thread_id IN (' + asked + ') AND ' +
+  "(coalesce(m.kind, '') NOT IN ('decision', 'pivot') OR m.sender IN (SELECT handle FROM group_members WHERE group_name = ?))))";
+
+// A message nothing has replaced.
+const CURRENT_SQL = 'NOT EXISTS (SELECT 1 FROM messages s WHERE s.supersedes = m.id)';
 
 // How far a delivery has come, the least first.
 const DELIVERY_RANK_SQL = (column: string): string =>
@@ -666,6 +682,7 @@ export class Store {
         db.pragma('user_version = 1');
       }
       db.exec('CREATE INDEX IF NOT EXISTS idx_threads_group ON threads (group_name)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_messages_kind ON messages (kind, thread_id) WHERE kind IS NOT NULL');
       if ((db.pragma('user_version', { simple: true }) as number) < 2) {
         backfillThreadGroups(db);
         db.pragma('user_version = 2');
@@ -962,17 +979,44 @@ export class Store {
   }
 
   // What happened in a group's own threads; unanswered counts the members' deliveries, there and in the threads that asked it.
-  groupStats(group: string, members: string[], sinceMs: number): { latest: MessageRow | null; since: number; unanswered: number } {
+  groupStats(group: string, members: string[], sinceMs: number, asked: string): { latest: MessageRow | null; since: number; unanswered: number } {
     const latest = this.stmt('SELECT * FROM messages WHERE thread_id IN (' + GROUP_THREADS_SQL + ') ORDER BY created_at DESC, id DESC LIMIT 1')
       .get(group) as MessageRecord | undefined;
     const since = this.stmt('SELECT COUNT(*) AS n FROM messages WHERE thread_id IN (' + GROUP_THREADS_SQL + ') AND created_at >= ?')
       .get(group, sinceMs) as CountRecord;
     const unanswered = this.stmt(
       'SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id ' +
-      'WHERE ' + OWN_OR_ASKED_SQL('m.thread_id') + ' AND d.recipient IN (SELECT value FROM json_each(?)) AND d.state IN ' + UNREAD_STATES_SQL +
+      'WHERE ' + OWN_OR_ASKED_SQL('m.thread_id', LISTED_THREADS_SQL) + ' AND d.recipient IN (SELECT value FROM json_each(?)) AND d.state IN ' + UNREAD_STATES_SQL +
       ' AND (m.kind IS NULL OR m.kind NOT IN (' + placeholders(CARD_KINDS.length) + '))',
-    ).get(group, group, JSON.stringify(members), ...CARD_KINDS) as CountRecord;
+    ).get(group, asked, JSON.stringify(members), ...CARD_KINDS) as CountRecord;
     return { latest: latest === undefined ? null : toMessageRow(latest), since: since.n, unanswered: unanswered.n };
+  }
+
+  // A group's own threads that are not archived, the threads that wait for someone
+  // there or where it was asked, and the decisions a search of the group lists.
+  groupCounts(group: string, asked: string, waiting: string): { threads: number; waiting: number; decisions: number } {
+    const count = (sql: string, ...params: string[]): number => (this.stmt(sql).get(...params) as CountRecord).n;
+    return {
+      threads: count('SELECT COUNT(*) AS n FROM threads WHERE group_name = ? AND archived_at IS NULL', group),
+      waiting: count('SELECT COUNT(*) AS n FROM json_each(?) WHERE ' + OWN_OR_ASKED_SQL('value', LISTED_THREADS_SQL), waiting, group, asked),
+      decisions: count("SELECT COUNT(*) AS n FROM messages m WHERE m.kind IN ('decision', 'pivot') AND " + GROUP_MESSAGES_SQL(LISTED_THREADS_SQL) + ' AND ' + CURRENT_SQL, group, asked, group),
+    };
+  }
+
+  // Every thread that waits for someone, as a JSON list.
+  waitingThreads(): string {
+    return (this.stmt('SELECT json_group_array(DISTINCT m.thread_id) AS ids ' + WAITING_FROM_SQL + ' WHERE ' + WAITING_SQL).get() as { ids: string }).ids;
+  }
+
+  // For every group at once, the threads that asked it, as a JSON list: one pass instead of one per count.
+  askedByGroup(): Map<string, string> {
+    const rows = this.stmt('SELECT g, json_group_array(thread_id) AS ids FROM (' + ASKS_SQL + ') GROUP BY g').all() as Array<{ g: string; ids: string }>;
+    return new Map(rows.map((r) => [r.g, r.ids]));
+  }
+
+  // The groups a thread asked.
+  askedGroups(threadId: number): string[] {
+    return (this.stmt('SELECT DISTINCT g AS handle FROM (' + ASKS_SQL + ') WHERE thread_id = ? AND g IN (SELECT name FROM groups) ORDER BY g').all(threadId) as HandleRecord[]).map((r) => r.handle);
   }
 
   // The newest message that supersedes this one.
@@ -1201,15 +1245,11 @@ export class Store {
       params.push(arg.sinceMs);
     }
     if (arg.group !== undefined) {
-      // In a thread that asked the group, only what its members decided is its decision.
-      where.push(
-        '(m.thread_id IN (' + GROUP_THREADS_SQL + ') OR (m.thread_id IN (' + ASKED_THREADS_SQL + ') AND ' +
-        "(coalesce(m.kind, '') NOT IN ('decision', 'pivot') OR m.sender IN (SELECT handle FROM group_members WHERE group_name = ?))))",
-      );
+      where.push(GROUP_MESSAGES_SQL());
       params.push(arg.group, arg.group, arg.group);
     }
     if (arg.current) {
-      where.push('NOT EXISTS (SELECT 1 FROM messages s WHERE s.supersedes = m.id)');
+      where.push(CURRENT_SQL);
     }
     params.push(arg.limit);
     const recs = this.db.prepare(

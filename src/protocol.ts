@@ -233,6 +233,8 @@ export interface ThreadListEntry {
   waitsFor: string[];
   // Only when a group is listed and the thread asked it: the thread's group, null for none.
   asked?: string | null;
+  // Only when a group is listed, on its own threads: the groups the thread asked.
+  asks?: string[];
   // With pending: messages here delivered to the caller and not yet
   // acknowledged or replied to, and the kinds used in the thread.
   pending?: number;
@@ -331,6 +333,11 @@ export interface GroupsResult {
   week?: number;
   unanswered?: number;
   archived?: string[];
+  // Its own threads that are not archived; own and asked threads that wait for
+  // someone; the current decisions a search of the group lists.
+  threads?: number;
+  waiting?: number;
+  decisions?: number;
 }
 
 export interface ReadResult {
