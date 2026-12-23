@@ -136,13 +136,20 @@ export const refreshSoon = debounce(() => round(), 500);
    and `asks`, what it shows. Without them it is refreshSoon, which everything the owner does calls on every page. */
 export let streamRound = refreshSoon;
 let every = 0;
+let asks = Object.keys(LOADERS);
 let roundAt = 0;
 export function setRound(page) {
   if (!page.every) return;
   every = page.every;
-  streamRound = atMostEvery(every, () => { roundAt = Date.now(); round(page.asks); });
+  asks = page.asks || asks;
+  streamRound = atMostEvery(every, () => { roundAt = Date.now(); round(asks); });
 }
 export const roundRanLately = () => Date.now() - roundAt < every;
+/** Loads those of `parts` that this page's rounds leave out, for what is about to show them. null: none is left out. */
+export function loadUnasked(parts) {
+  const out = parts.filter((p) => !asks.includes(p));
+  return out.length ? Promise.allSettled(out.map((p) => LOADERS[p]())) : null;
+}
 export function threadParticipants(t) {
   const known = state.index.get(t.id);
   if (known) return known.participants;

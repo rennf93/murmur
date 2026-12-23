@@ -38,7 +38,8 @@ export function pairRows(now) {
     const on = w.on.filter((x) => x !== state.owner && !isArchived(x));
     if (w.from === state.owner || !on.length || now - w.since < PAIR_AFTER) return [];
     return [{ key: 'w:' + w.messageId, icon: 'clock', tone: 'warn', title: on.map(nameOf).join(', ') + (on.length > 1 ? ' have' : ' has')
-      + ' not answered ' + nameOf(w.from) + ' in this thread', sub: 'Question sent ' + ago(w.since), go: thread(w.threadId, w.messageId) }];
+      + ' not answered ' + nameOf(w.from) + ' in ' + (w.subject || '(no subject)'),
+    sub: 'Question sent ' + ago(w.since), go: thread(w.threadId, w.messageId) }];
   });
 }
 function askItem(m) {
@@ -71,6 +72,7 @@ function fill(row, item) {
   row.item = item;
   row.left = false;
   row.title.textContent = item.title;
+  row.title.setAttribute('title', item.title);
   row.sub.textContent = item.sub;
   row.link.href = item.go;
   if (!item.ask) row.button.setAttribute('href', item.go);
