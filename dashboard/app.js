@@ -1620,7 +1620,7 @@ export function once(fn) {
   return async (...args) => {
     if (busy) return;
     busy = true;
-    try { await fn(...args); } finally { busy = false; }
+    try { return await fn(...args); } finally { busy = false; }
   };
 }
 function closePop(restore) {
@@ -1790,6 +1790,7 @@ export const sendHint = () => (prefs.send === 'enter' ? 'Enter' : MOD + ' Enter'
 
 /* ---------- layers (palette, composer sheet, shortcuts) ---------- */
 const layers = [];
+let moves = 0; // how often the owner went somewhere
 function openLayer(layer, focusEl, onClose) {
   if (layers.some((l) => l.el === layer)) return;
   closePop(false); hideTip();
@@ -2491,8 +2492,16 @@ export function confirmDialog(o) {
  * what was agreed to, or null.
  */
 export async function confirmFresh(read) {
+  return (await ask(read)) || null;
+}
+// One at a time, from the press until the window closes: two confirm windows would share one set of buttons.
+const ask = once(async (read) => {
   const said = (x) => JSON.stringify([x.id, x.title, x.text, x.off]);
+  const at = moves;
+  const open = layers.length;
   let seen = await read();
+  // The owner has gone elsewhere or opened something else: no window over that.
+  if (at !== moves || layers.length > open) return null;
   const ok = await confirmDialog(Object.assign({}, seen, {
     check: async () => {
       const now = await read();
@@ -2502,7 +2511,7 @@ export async function confirmFresh(read) {
     },
   }));
   return ok ? seen : null;
-}
+});
 
 function presenceLine(p) {
   const since = peerSince(p);
@@ -2697,6 +2706,7 @@ let turning = null;
 /** The only way to change page. */
 export function go(hash, { replace = false } = {}) {
   if (hash !== location.hash) {
+    if (!replace) moves++;
     // The plain address stays clean until the first change, which needs a way back to it.
     if (page && !location.hash.startsWith('#/')) history.replaceState(history.state, '', '#/' + page.id);
     const st = replace ? history.state : { list: location.hash === '#/chat' };
@@ -2858,6 +2868,7 @@ function boot() {
   el.list.addEventListener('keydown', listKeys);
   el.cmdkBtn.addEventListener('click', openPalette);
   el.newBtn.addEventListener('click', () => openComposer());
+  window.addEventListener('popstate', () => { moves++; });
   window.addEventListener('popstate', route);
   window.addEventListener('pagehide', keepAt);
   // The skip link moves focus and leaves the address alone, which names the page.

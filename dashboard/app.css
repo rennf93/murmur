@@ -479,6 +479,8 @@ textarea.sm { min-height: 56px; }
 .to-chip .av { width: 20px; height: 20px; background: var(--surface-1); }
 .to-chip .av.you { background: var(--primary); }
 .to-chip.grp { padding-left: 3px; }
+.to-chip { max-width: 100%; min-width: 0; }
+.to-chip .clip { min-width: 0; }
 .to-chip button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; }
 .to-chip button:hover { background: color-mix(in oklch, var(--accent) 18%, transparent); }
 .to-box input { flex: 1; min-width: 100px; height: 28px; border: 0; background: none; padding: 0 4px; }
@@ -836,8 +838,9 @@ button.ti:hover { background: var(--surface-sunken); }
 .page-in > * { min-width: 0; }
 .ph { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .ph-t { flex: 1 1 200px; min-width: 0; }
+.ph-form { flex: 1 1 100%; min-width: 0; }
 .ph h2 { font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
-.ph p { margin-top: 2px; color: var(--fg-3); }
+.ph p { margin-top: 2px; color: var(--fg-3); overflow-wrap: anywhere; }
 .ph-body, .tab-panel > div { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .panel { border-radius: var(--radius); background: var(--surface-1); box-shadow: 0 0 0 1px var(--line), var(--shadow-1); min-width: 0; --stack-bg: var(--surface-1); }
 .panel > .sk-row + .sk-row { border-top: 1px solid var(--line); }

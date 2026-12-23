@@ -85,6 +85,7 @@ function win(title, body, focus) {
   openLayer(layer, focus);
 }
 const closeWin = () => closeLayer(document.getElementById('group-layer'));
+let atName = null; // the group just made here: its page takes the focus to its name
 
 export function newGroup(preset = []) {
   const members = preset.slice();
@@ -96,7 +97,7 @@ export function newGroup(preset = []) {
   const create = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, text: 'Create group' });
   const say = (text) => { nameErr.textContent = text; if (text) nameIn.setAttribute('aria-invalid', 'true'); else nameIn.removeAttribute('aria-invalid'); };
   const paint = () => {
-    chips.replaceChildren(...members.map((hd) => h('span', { class: 'to-chip' }, avatar(hd), nameOf(hd),
+    chips.replaceChildren(...members.map((hd) => h('span', { class: 'to-chip' }, avatar(hd), h('span', { class: 'clip', title: nameOf(hd), text: nameOf(hd) }),
       h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { members.splice(members.indexOf(hd), 1); paint(); picker.input.focus(); } }, icon('x', 'xs')))));
     const taken = groupOf(clean(nameIn.value));
     say(taken ? 'A group called ' + taken.name + ' already exists.' : '');
@@ -112,7 +113,7 @@ export function newGroup(preset = []) {
     try {
       await groupCall('create', name, members.slice());
       toast('Created group ' + name);
-      if (here(nameIn)) { closeWin(); go(href(name)); }
+      if (here(nameIn)) { closeWin(); atName = name; go(href(name)); }
     } catch (e) {
       if (!here(nameIn)) { toast('Could not create group ' + name + ': ' + e.message, 'err'); return; }
       say(e.message); create.disabled = false; nameIn.focus();
@@ -541,7 +542,7 @@ let nodes = null;
 
 function build() {
   host.classList.add('grp');
-  const title = h('h2');
+  const title = h('h2', { tabindex: '-1' });
   const meta = h('p', { class: 'num' });
   const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name] }) }, icon('send', 's'), 'Message group');
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
@@ -591,6 +592,7 @@ function paintGroup(error) {
   nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = false;
   nodes.body.hidden = true;
   nodes.title.textContent = g.name;
+  if (atName === g.name) { atName = null; nodes.title.focus({ preventScroll: true }); }
   nodes.meta.textContent = [plural(g.members.length, 'member', 'members'),
     ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', g.unanswered + ' unanswered']),
     'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ');
