@@ -230,7 +230,7 @@ function signedIn(k) {
   const top = layers[layers.length - 1];
   if (top) { const f = $('textarea, input, button', top.el); if (f) f.focus(); return; }
   // A reply that is on screen keeps the person in its thread; opening the thread again would drop the text.
-  const reply = page === chatPage && $('.quote:not([hidden]) ~ .dock-ta', el.view);
+  const reply = viewShown() && $('.quote:not([hidden]) ~ .dock-ta', el.view);
   if (reply && reply.offsetParent) { reply.focus(); return; }
   if (page !== chatPage) { page.host.focus(); return; }
   const wrap = $('#threadlist-wrap');
@@ -347,6 +347,7 @@ function plusBtn(n, title, items, cls, inRow) {
     : h('button', { type: 'button', class: cl, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': say, text: '+' + n, onclick });
 }
 const plusId = (node, id) => { const b = node.querySelector('.plus'); if (b) b.id = id; return node; };
+const isArchived = (hd) => !!(peerOf(hd) && peerOf(hd).archived);
 const personItem = (hd) => {
   const p = peerOf(hd);
   return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '', run: p && !p.isOwner ? () => go('#/session/' + hd) : null };
@@ -500,6 +501,7 @@ export async function loadStatus() {
   haveStatus = true;
   gotStatus();
   renderPeers();
+  if (state.dock) state.dock.paint();
 }
 /** Remember what the live feed and the inbox tell us about threads: the latest line and the groups addressed. */
 function noteMessage(m) {
@@ -1295,22 +1297,6 @@ function renderThread() {
   renderCards();
   loadInfo();
 }
-/** The shown thread's group has a new name: head and box say it, the draft and the caret stay. */
-export function renameThread() {
-  const body = $('.tv-body', el.view);
-  if (!state.thread || !body) return;
-  const dock = body.nextElementSibling;
-  const had = dock.contains(document.activeElement);
-  const a = document.activeElement;
-  const caret = had && a.classList.contains('dock-ta') ? [a.selectionStart, a.selectionEnd] : null;
-  repaintHeadFull();
-  dock.replaceWith(buildDock(state.thread));
-  if (state.dock) state.dock.paint();
-  if (!had) return;
-  const to = $('.dock-ta', el.view);
-  to.focus({ preventScroll: true });
-  if (caret) to.setSelectionRange(caret[0], caret[1]);
-}
 /* Details of a thread: a column on wide screens, a popover from the header elsewhere. */
 function infoNodes(t) {
   const info = t.info || {};
@@ -1323,6 +1309,11 @@ function infoNodes(t) {
 }
 const isMsgRef = (r) => /^m\d+$/.test(r);
 function openRef(r) { closePop(false); if (isMsgRef(r)) openMessage(Number(r.slice(1))); else copyText(r, r); }
+/** The shown thread's group has a new name: the head and the box repaint their own names, nothing is rebuilt. */
+export function renameThread() {
+  repaintHeadFull();
+  if (state.dock) state.dock.paint();
+}
 async function loadInfo() {
   const t = state.thread;
   if (!t) return;
@@ -1616,8 +1607,9 @@ let openedPop = null;
 const shows = (n) => !!n && document.contains(n) && !n.closest('[inert], [hidden]') && n.getClientRects().length > 0;
 /** The control focus goes back to: itself, the same one painted again since, else the page's first action. */
 function comeBack(node) {
-  const k = !shows(node) && node && node.dataset && node.dataset.k;
-  const to = shows(node) ? node : (k && el.main.querySelector('[data-k="' + CSS.escape(k) + '"]')) || el.main.querySelector('.ph .btn-primary') || el.main;
+  const k = node && node.dataset && node.dataset.k;
+  const first = (sel) => [...el.main.querySelectorAll(sel)].find(shows);
+  const to = shows(node) ? node : (k && first('[data-k="' + CSS.escape(k) + '"]')) || first('.ph .btn-primary') || el.main;
   to.focus({ preventScroll: true });
 }
 /** True while the owner is still where this was asked: the same page, the same window. */
@@ -2074,7 +2066,15 @@ function makeComposer(cfg) {
   const bodyErr = h('p', { class: 'err', role: 'alert' });
   const replErr = h('p', { class: 'err', role: 'alert' });
   const notify = () => { cfg.button.disabled = !valid(); };
+  const archivedLine = h('p', { class: 'hint-l archived-l', role: 'status', hidden: true });
+  /** Naming an archived session brings it back: say so. */
+  const note = (to) => {
+    const names = to.filter(isArchived).map(nameOf);
+    archivedLine.hidden = !names.length;
+    archivedLine.textContent = names.length ? names.join(', ') + (names.length > 1 ? ' are archived. Sending brings them back.' : ' is archived. Sending brings it back.') : '';
+  };
   const drawTo = () => {
+    note(c.to);
     chips.replaceChildren(...c.to.map((hd) => h('span', { class: 'to-chip' }, isGroupName(hd) ? groupAv() : avatar(hd), nameOf(hd),
       h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { c.to = c.to.filter((x) => x !== hd); choose(); picker.input.focus(); } }, icon('x', 'xs')))));
     paintTopic();
@@ -2164,7 +2164,7 @@ function makeComposer(cfg) {
   for (const n of [refs, repl]) n.addEventListener('input', change);
   for (const n of [body, refs, repl]) n.addEventListener('keydown', (e) => { if (isSendKey(e)) { e.preventDefault(); send(); } });
   cfg.button.addEventListener('click', send);
-  const api2 = { c, picker, toErr, bodyErr, body, topicField, send, valid, notify, follow, save, load, paintMore, refs, repl, replField, effMode, setKind: (v) => { c.kind = v; paintMore(); notify(); }, setMode: (v) => { c.mode = v; paintMore(); }, showRefs: () => {} };
+  const api2 = { c, note, archivedLine, picker, toErr, bodyErr, body, topicField, send, valid, notify, follow, save, load, paintMore, refs, repl, replField, effMode, setKind: (v) => { c.kind = v; paintMore(); notify(); }, setMode: (v) => { c.mode = v; paintMore(); }, showRefs: () => {} };
   drawTo(); paintMore();
   return api2;
 }
@@ -2268,7 +2268,7 @@ function openComposer(o = {}) {
   el.sheetBody.replaceChildren(...[
     o.ctx ? h('p', { class: 'sheet-ctx', text: o.ctx }) : null,
     h('div', { class: 'cm-to' }, h('label', { class: 'to-lbl', for: m.picker.input.id, text: 'To' }), m.picker.el),
-    m.toErr, m.topicField, m.body, m.bodyErr, tools.el].filter(Boolean));
+    m.toErr, m.archivedLine, m.topicField, m.body, m.bodyErr, tools.el].filter(Boolean));
   for (const n of el.sheetBody.children) n.inert = false;
   openLayer(el.sheetLayer, m.c.to.length ? m.body : m.picker.input);
   if (m.body.value) autogrow(m.body, 560);
@@ -2305,8 +2305,10 @@ function buildDock(t) {
     const label = reply ? (waiting() ? 'Send and mark done' : 'Send reply') : 'Send';
     send.lastChild.textContent = label;
     const to = reply ? reply.to || [reply.sender] : m.c.to;
+    m.note(to);
     const names = to.map(nameOf);
-    const none = reply ? 'Nobody is waiting for it. It stays in the thread.' : 'Add recipients';
+    const gone = to.length || m.c.chosen ? [] : threadParticipants(t).filter(isArchived).map(nameOf);
+    const none = reply ? 'Nobody is waiting for it. It stays in the thread.' : gone.length ? gone.join(', ') + (gone.length > 1 ? ' are' : ' is') + ' archived. Add a recipient.' : 'Add recipients';
     toSum.disabled = !!reply;
     toSum.replaceChildren(...[h('span', { class: 'to-lbl', text: 'To' }),
       to.length ? h('span', { class: 'stack' }, to.slice(0, 3).map((x) => (isGroupName(x) ? groupAv('s') : avatar(x)))) : null,
@@ -2317,7 +2319,7 @@ function buildDock(t) {
   const changed = () => { if (tools) { paint(); save(); } };
   const m = makeComposer({
     dock: true, button: send, threadId: t.id, rows: 1, bodyLabel: 'Reply in this thread',
-    to: () => { const g = groupOfThread(t.id); return g ? ['@' + g.name] : threadParticipants(t).filter((x) => x !== state.owner); },
+    to: () => { const g = groupOfThread(t.id); return g ? ['@' + g.name] : threadParticipants(t).filter((x) => x !== state.owner && !isArchived(x)); },
     // A thread may be a group's conversation: nothing goes to single participants before the groups are known.
     pending: () => !state.groupsSeen,
     replying: () => reply,
@@ -2347,7 +2349,7 @@ function buildDock(t) {
     const back = Object.assign(d, { error: why });
     keepDraft(t.id, back);
     if (box) box.restore(back);
-    if (!box || page !== chatPage) toast('Not sent: ' + why, 'err');
+    if (!box || !viewShown()) toast('Not sent: ' + why, 'err');
   }
   async function done(res, payload, r, at) {
     const msg = r && t.messages.find((x) => x.id === r.id);
@@ -2360,7 +2362,7 @@ function buildDock(t) {
     if (!now || now.id !== t.id) return;
     const sc = $('.tv-scroll', el.view);
     // The thread goes to its end only for an owner who is there and has not scrolled since the press.
-    const stayed = () => page === chatPage && state.thread === now && sc.scrollTop === at;
+    const stayed = () => viewShown() && state.thread === now && sc.scrollTop === at;
     if (now.mode !== 'latest') {
       // Opened by a message link: only the messages are replaced, never the page or the box.
       if (!stayed() || openedPop || sc.contains(document.activeElement)) return;
@@ -2450,7 +2452,7 @@ function buildDock(t) {
   const node = h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
     h('div', { class: 'dock-surface' },
       quote, h('div', { class: 'dock-to' }, toSum), editor,
-      m.body, m.bodyErr, waitLine, tools.el)));
+      m.archivedLine, m.body, m.bodyErr, waitLine, tools.el)));
   new ResizeObserver(clearDock).observe(node);
   return node;
 }

@@ -584,6 +584,7 @@ textarea.sm { min-height: 56px; }
 .toast.sticky { pointer-events: auto; }
 .toast.sticky span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .wait-line { margin: 0; padding: 0 12px 4px; font-size: 12.5px; color: var(--fg-3); }
+.dock .archived-l { margin: 0; padding: 0 12px 4px; }
 .toast.sticky .text-btn, .toast.sticky .icon-btn { flex: none; color: inherit; }
 .toast.sticky .text-btn { text-decoration: underline; }
 [data-theme="dark"] .toast.err { color: oklch(0.18 0.01 265); }
@@ -816,7 +817,8 @@ button.ti:hover { background: var(--surface-sunken); }
   .cmdk, .to-box input, .field .to-box input[type="text"], .pal-input input, .ti-refs .badge { min-height: 36px; min-width: 36px; border-radius: 10px; }
   .msg-refs button.badge { overflow: visible; }
   .row-act::after { content: ""; position: absolute; inset: -5px 0; }
-  .idchip, .sw, .msg-refs button.badge, .to-chip button { position: relative; }
+  .idchip, .sw, .msg-refs button.badge, .to-chip button, .msg-reply { position: relative; }
+  .msg-reply::after { content: ""; position: absolute; inset: -8px -2px; }
   .inline-new input { min-height: 36px; }
   .to-chip button::after { content: ""; position: absolute; inset: -6px; }
   .tbar .side-search input { min-height: 36px; }
