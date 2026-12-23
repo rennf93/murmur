@@ -15,8 +15,11 @@ import { openConversation } from './compose.js';
 import { OLD, STATE_WORD, cut, draw, failure, follow, groupOf, meter, muted, note, rowLink } from './rows.js';
 import { closeWin, win } from './new-group.js';
 import { addable } from './group-facts.js';
+import { atMostEvery } from './pace.js';
 
 const PAGE = 30;
+// The page's own pace: its rounds and the 10 s timer both ask, and one answer serves them.
+const FRESH_MS = 4000;
 
 /** A broker of 0.6.0 answers groups without their detail, and ignores a search by group. */
 export const oldBroker = (g) => g.lastAt === undefined;
@@ -98,7 +101,7 @@ export function threadFinder(name, { filters, row, emptyText, searchable, render
   foot.hidden = true;
   const bar = h('div', { class: 'tbar' }, searchable ? h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), input) : null,
     h('span', { class: 'spacer' }), chips);
-  return { nodes: [bar, list, foot], input, refresh: () => load(true) };
+  return { nodes: [bar, list, foot], input, refresh: atMostEvery(FRESH_MS, () => load(true)) };
 }
 
 export function chooseConversation(g, done) {
@@ -209,7 +212,7 @@ export function decisionsTab(at) {
   const el = stale ? h('div', null, note(OLD))
     : h('section', { class: 'panel', 'aria-label': 'Decisions' },
       h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), input)), listEl, foot);
-  return { el, refresh: stale ? () => {} : load, leave() {} };
+  return { el, refresh: stale ? () => {} : atMostEvery(FRESH_MS, load), leave() {} };
 }
 
 /** A member's state; one that is gone says since when, and how much waits for it. */
