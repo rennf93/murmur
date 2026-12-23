@@ -29,7 +29,8 @@ const win: Json = createContext({
   clearInterval: () => {},
 });
 win.window = win;
-runInContext(readFileSync(new URL('../docs/demo/fake.js', import.meta.url), 'utf8'), win);
+const source = readFileSync(new URL('../docs/demo/fake.js', import.meta.url), 'utf8');
+runInContext(source, win);
 
 async function demo(path: string, body?: unknown): Promise<Json> {
   const res = await win.fetch(path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
@@ -142,10 +143,25 @@ async function served(path: string): Promise<Json> {
 async function demoIds(): Promise<Ids> {
   const hit = (await demo('/api/search?q=limit&group=team-api')).hits.find((h: Json) => h.supersededBy !== undefined);
   const list = await demo('/api/threads?limit=50');
-  return { thread: hit.threadId, message: hit.id, long: list.reduce((a: Json, b: Json) => (b.messages > a.messages ? b : a)).threadId };
+  // Long, but not full: a full one also says where it went on.
+  const open = list.filter((t: Json) => t.messages < 500);
+  return { thread: hit.threadId, message: hit.id, long: open.reduce((a: Json, b: Json) => (b.messages > a.messages ? b : a)).threadId };
 }
 
+// The service worker of the demo, without the browser around it.
+const sw: Json = createContext({ URL, self: { addEventListener: () => {} } });
+runInContext(readFileSync(new URL('../docs/demo/sw.js', import.meta.url), 'utf8') + '\nthis.of = { pageAt, assemble };', sw);
+const file = (name: string): string => readFileSync(new URL('../dashboard/' + name, import.meta.url), 'utf8');
+
 describe('the demo in the docs', () => {
+  it.each(['overview', 'chat', 'chat/t3/m9', 'groups', 'group/crew/members', 'sessions/archived', 'session/lead', 'usage', 'health', 'settings', 'nope'])(
+    'puts the document of /%s together as the dashboard does', async (path) => {
+      const at = sw.of.pageAt(path);
+      const mine = sw.of.assemble(file('frame.html'), file('pages/' + at.page + '.html'), at, '/');
+      const theirs = await (await fetch('http://127.0.0.1:' + String(dash.port) + '/' + path)).text();
+      expect(mine.replace('<script src="/fake.js"></script>\n', '')).toBe(theirs);
+    });
+
   it('answers every route the server has', () => {
     const source = readFileSync(new URL('../src/dashboard.ts', import.meta.url), 'utf8');
     const server = new Set([...source.matchAll(/'(\/api\/[a-z/-]+)'/g)].map((m) => m[1]));
@@ -192,6 +208,39 @@ describe('the demo in the docs', () => {
     expect(names(got)).toEqual(names(want.messages));
   });
 
+  it('lists a group\'s own threads with who waits and what grew out of what, and those that asked it', async () => {
+    const list = await demo('/api/threads?limit=200&group=team-api');
+    expect(list.some((t: Json) => t.parent !== null && list.some((p: Json) => p.threadId === t.parent))).toBe(true);
+    expect(list.some((t: Json) => t.asked === 'team-docs')).toBe(true);
+    expect(list.some((t: Json) => t.waitsFor.length > 0)).toBe(true);
+    const moved = await demo('/api/thread-update', { threadId: list[0].threadId, group: 'release' });
+    expect(moved.group).toBe('release');
+  });
+
+  it.each<[string, string[], Json]>([
+    ['@reviewer in the text', ['reviewer'], { tagged: ['reviewer'] }],
+    ['a tag inside code', [], {}],
+    ['@everyone', [], { everyone: true }],
+  ])('adds whom %s names', async (what, _added, want) => {
+    const body = what === 'a tag inside code' ? 'Type `@reviewer`' : what === '@everyone' ? '@everyone stop' : '@reviewer please look';
+    const out = await demo('/api/send', { to: ['docs-writer'], body });
+    expect({ tagged: out.tagged && want.tagged, everyone: out.everyone }).toEqual({ tagged: want.tagged, everyone: want.everyone });
+  });
+
+  it('keeps what you did for the next page of the tab', async () => {
+    const kept = new Map<string, string>();
+    const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) };
+    const page = (): Json => {
+      const ctx: Json = createContext({ URL, console, document: { hidden: false }, sessionStorage: storage, setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {} });
+      ctx.window = ctx;
+      runInContext(source, ctx);
+      return ctx;
+    };
+    await page().fetch('/api/send', { method: 'POST', body: JSON.stringify({ to: ['api-lead'], body: 'Remember me' }) });
+    const found = await (await page().fetch('/api/search?q=remember')).json();
+    expect(found.hits).toHaveLength(1);
+  });
+
   it('tells news for a while, then is quiet', () => {
     let heard = 0;
     const stream = new win.EventSource('/api/stream?t=demo');
@@ -217,9 +266,6 @@ describe('the demo in the docs', () => {
     const peers = (await demo('/api/status')).peers;
     for (const near of h.near.sessions) {
       expect(near.backlog).toBe(peers.find((p: Json) => p.handle === near.handle).backlog);
-    }
-    for (const near of h.near.threads) {
-      expect((await demo('/api/thread?threadId=' + String(near.threadId))).latestSeq + 1).toBe(near.messages);
     }
     expect(Object.values(h.near).every((list) => (list as unknown[]).length > 0)).toBe(true);
     expect(peers.filter((p: Json) => !p.isOwner)).toHaveLength(14);

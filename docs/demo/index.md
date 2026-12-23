@@ -1,6 +1,6 @@
 # Dashboard demo
 
-This is the real dashboard, running on invented data. Nothing is installed, nothing is sent anywhere, and a reload starts over.
+This is the real dashboard, running on invented data. Nothing is installed and nothing is sent anywhere. What you do stays until you close the tab. Some things the demo cannot do, such as running murmur commands.
 
 <style>
 #demo img { width: 100%; border: 1px solid var(--md-default-fg-color--lightest); border-radius: 8px; }
