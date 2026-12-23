@@ -850,6 +850,74 @@ describe('Store', () => {
   });
 });
 
+describe('thread filters', () => {
+  // t1: alpha asks beta, second line hidden. t2: named Limits, gamma writes crewmate. t3: alpha decides.
+  function three(): void {
+    const t1 = store.createThread('alpha', 1);
+    store.addDeliveries(appendMessage(t1, { sender: 'alpha', body: 'retry policy\nhidden detail', createdAt: 1 }).id, ['beta'], 1);
+    const t2 = store.createThread('gamma', 2);
+    store.addDeliveries(appendMessage(t2, { sender: 'gamma', body: 'numbers', createdAt: 2 }).id, ['crewmate'], 2);
+    store.updateThread(t2, { name: 'Rate limits' });
+    const t3 = store.createThread('alpha', 3);
+    appendMessage(t3, { sender: 'alpha', body: 'go', kind: 'decision', createdAt: 3 });
+  }
+
+  it.each<[string, Parameters<Store['threadList']>[2], number[]]>([
+    ['participant who wrote', { participant: 'alpha' }, [3, 1]],
+    ['participant who only received', { participant: 'crewmate' }, [2]],
+    ['kinds', { kinds: ['decision', 'pivot'] }, [3]],
+    ['no kinds at all', { kinds: [] }, [3, 2, 1]],
+    ['text in the name, any case', { text: 'LIMITS' }, [2]],
+    ['text in the opening line', { text: 'retry' }, [1]],
+    ['text only in its second line', { text: 'hidden' }, []],
+    ['an id', { text: 't3' }, [3]],
+    ['a bare id', { text: '3' }, [3]],
+    ['a percent sign as text', { text: '%' }, []],
+    ['all together with a filter', { participant: 'alpha', kinds: ['decision'], filter: 'open' }, [3]],
+  ])('lists threads by %s', (_name, opts, expected) => {
+    three();
+    expect(store.threadList(10, undefined, opts).map((t) => t.threadId)).toEqual(expected);
+  });
+
+  it('pages through filtered threads without losing or repeating one', () => {
+    for (let i = 0; i < 8; i += 1) {
+      const t = store.createThread('alpha', 1);
+      appendMessage(t, { sender: i < 5 ? 'alpha' : 'gamma', createdAt: i < 3 ? 1 : 2 });
+    }
+    const seen: number[] = [];
+    let before: { lastAt: number; threadId: number } | undefined;
+    for (;;) {
+      const page = store.threadList(2, before, { participant: 'alpha' });
+      if (page.length === 0) {
+        break;
+      }
+      seen.push(...page.map((t) => t.threadId));
+      before = page[page.length - 1];
+    }
+    expect(seen).toEqual([5, 4, 3, 2, 1]);
+  });
+
+  it('finds every decision of a thread, newest first, without words to search for', () => {
+    const t = store.createThread('alpha', 1);
+    const first = appendMessage(t, { kind: 'decision', body: 'one', createdAt: 1 }).id;
+    appendMessage(t, { kind: 'status', createdAt: 2 });
+    const last = appendMessage(t, { kind: 'pivot', body: 'two', createdAt: 3 }).id;
+    appendMessage(store.createThread('alpha', 1), { kind: 'decision', createdAt: 4 });
+    const found = store.search({ kinds: ['decision', 'pivot'], threadId: t, current: true, limit: 10 });
+    expect(found.map((h) => h.message.id)).toEqual([last, first]);
+    expect(store.search({ current: false, limit: 1 }).map((h) => h.message.id)).toEqual([last + 1]);
+  });
+
+  it('lists the references of a thread once, newest first, up to the limit', () => {
+    const t = store.createThread('alpha', 1);
+    appendMessage(t, { refs: ['a.ts', 'b.ts'] });
+    appendMessage(t, { refs: ['c.ts', 'm7', 'a.ts'] });
+    appendMessage(store.createThread('alpha', 1), { refs: ['other'] });
+    expect(store.threadReferences(t, 50)).toEqual(['c.ts', 'm7', 'a.ts', 'b.ts']);
+    expect(store.threadReferences(t, 2)).toEqual(['c.ts', 'm7']);
+  });
+});
+
 describe('usage counts', () => {
   const push = { day: '2026-12-22', handle: 'alpha', kind: 'push' as const, chars: 100, own: 40, plain: 90 };
   const report = (fresh: number, day = '2026-12-22') => ({ record: 'r1', model: 'opus', days: [{ day, fresh, cached: 7, intro: 5 }] });

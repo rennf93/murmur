@@ -1,0 +1,191 @@
+// The pictures in docs/dashboard.md, taken from the real page on invented data: node scripts/docs-images.mjs
+// Needs Chrome or Chromium; CHROME names the binary when it is not in a usual place.
+
+const DESKTOP = [1440, 900];
+const PHONE = [390, 844];
+const CONVERSATION = `click('#seg-all'); click(await find('#threadlist [role=option]', 'Errors are problem+json from now on')); await find('.msg');`;
+// The thread stays open; the list of what waits has no half-shown filter chip.
+const BESIDE_WAITING = `${CONVERSATION} click('#seg-waiting'); await find('#seg-waiting[aria-pressed="true"]');`;
+
+// name, link, size, what to do before the picture (runs in the page: find, click, type)
+const PICTURES = [
+  ['chat', '#/chat', DESKTOP, BESIDE_WAITING],
+  ['new-message', '#/chat', DESKTOP, `${BESIDE_WAITING}
+    click('#new-btn');
+    for (const who of ['@team-api', 'docs-writer']) { type('.compose .picker input', who); key('.compose .picker input', 'Enter'); }
+    type('.compose textarea', 'Freeze the API on Friday\\n\\nLast call for changes to the limits headers. Reply here if you still need one.');`],
+  ['reply', '#/chat', DESKTOP, `click(await find('#threadlist [role=option]', 'Which retry limit should we ship?'));
+    click(await find('[aria-label^="Answer m"]'));
+    type('.dock-ta', 'Five. A slow restart of the database is the case that matters.');`],
+  ['settings-access', '#/settings', DESKTOP, `await find('.set-row', 'Add a device');`],
+  ['phone-chat', '#/chat', PHONE, CONVERSATION],
+];
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const out = join(root, 'docs/assets/dashboard');
+const MAX_BYTES = 150_000;
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+
+const chrome = process.env.CHROME || [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+].find((p) => existsSync(p));
+if (!chrome) {
+  throw new Error('No Chrome found. Name the binary in CHROME.');
+}
+
+// The dashboard's own files, with the demo's invented bus in front of the page.
+const server = createServer((req, res) => {
+  const path = new URL(req.url, 'http://x').pathname.slice(1) || 'index.html';
+  const file = path === 'fake.js' ? join(root, 'docs/demo/fake.js') : join(root, 'dashboard', path.replace(/\.\./g, ''));
+  let body;
+  try {
+    body = readFileSync(file);
+  } catch {
+    res.writeHead(404).end();
+    return;
+  }
+  if (path === 'index.html') {
+    body = body.toString().replace('<script', '<script src="fake.js"></script>\n<script');
+  }
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(body);
+});
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const base = `http://127.0.0.1:${String(server.address().port)}/`;
+
+const profile = mkdtempSync(join(tmpdir(), 'murmur-pictures-'));
+const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--lang=en-US', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const exited = new Promise((done) => browser.once('exit', done));
+const stop = () => browser.kill();
+process.once('SIGINT', () => { stop(); process.exit(130); });
+const deadline = setTimeout(() => { console.error('Gave up after 60 s.'); stop(); process.exit(1); }, 60_000);
+
+// Runs in the page. quiet: the demo's news (every 7 s) would change a picture on a slow machine.
+const quiet = 'const every = window.setInterval; window.setInterval = (f, ms, ...a) => (ms === 7000 ? 0 : every(f, ms, ...a));';
+const helpers = `
+  const node = (x) => (typeof x === 'string' ? document.querySelector(x) : x);
+  const find = async (sel, text = '') => {
+    for (let i = 0; i < 200; i++) {
+      const n = [...document.querySelectorAll(sel)].find((e) => e.textContent.includes(text));
+      if (n) return n;
+      await new Promise((done) => setTimeout(done, 25));
+    }
+    throw new Error('not on the page: ' + sel + ' ' + text);
+  };
+  const click = (x) => node(x).click();
+  const type = (x, value) => { const n = node(x); n.focus(); n.value = value; n.dispatchEvent(new Event('input', { bubbles: true })); };
+  const key = (x, k) => node(x).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+`;
+const settle = `
+  document.activeElement?.blur();
+  const scroll = document.querySelector('.tv-scroll');
+  if (scroll) scroll.scrollTop = scroll.scrollHeight;
+  await document.fonts.ready;
+  await new Promise((done) => setTimeout(done, 700));
+  for (const t of document.querySelectorAll('.toast, .tip')) t.remove();
+`;
+
+try {
+  const url = await new Promise((done, fail) => {
+    let text = '';
+    browser.stderr.on('data', (d) => {
+      text += String(d);
+      const m = /DevTools listening on (ws:\S+)/.exec(text);
+      if (m) {
+        done(m[1]);
+      }
+    });
+    exited.then(() => fail(new Error(`Chrome did not start: ${text}`)));
+  });
+  const ws = new WebSocket(url);
+  await new Promise((done, fail) => { ws.onopen = done; ws.onerror = () => fail(new Error('No DevTools connection')); });
+  const waiting = new Map();
+  const listeners = new Set();
+  const problems = [];
+  let next = 0;
+  ws.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    if (m.id) {
+      const [done, fail] = waiting.get(m.id);
+      if (m.error) {
+        fail(new Error(m.error.message));
+      } else {
+        done(m.result);
+      }
+      return;
+    }
+    if (m.method === 'Runtime.exceptionThrown') {
+      problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+    }
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
+      problems.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+    }
+    for (const l of listeners) {
+      l(m);
+    }
+  };
+  const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
+    waiting.set(++next, [done, fail]);
+    ws.send(JSON.stringify({ id: next, method, params, sessionId }));
+  });
+
+  for (const [name, link, [width, height], before] of PICTURES) {
+    for (const theme of ['light', 'dark']) {
+      // A target each: no storage, scroll position or draft carries from one picture to the next.
+      const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+      const page = (method, params) => send(method, params, sessionId);
+      const phone = width < 768;
+      await page('Page.enable');
+      await page('Runtime.enable');
+      await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: phone });
+      await page('Emulation.setTouchEmulationEnabled', { enabled: phone });
+      await page('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+      await page('Page.addScriptToEvaluateOnNewDocument', { source: quiet });
+      const loaded = new Promise((done) => {
+        const l = (m) => {
+          if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') {
+            listeners.delete(l);
+            done();
+          }
+        };
+        listeners.add(l);
+      });
+      await page('Page.navigate', { url: base + link });
+      await loaded;
+      const { exceptionDetails } = await page('Runtime.evaluate', { expression: `(async () => { ${helpers} await find('#rail a'); ${before} ${settle} })()`, awaitPromise: true });
+      if (exceptionDetails) {
+        throw new Error(`${name}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+      }
+      let picture;
+      for (let quality = 86; !picture || picture.length > MAX_BYTES; quality -= 8) {
+        if (quality < 30) {
+          throw new Error(`${name}-${theme} does not fit in ${String(MAX_BYTES)} bytes`);
+        }
+        picture = Buffer.from((await page('Page.captureScreenshot', { format: 'webp', quality })).data, 'base64');
+      }
+      writeFileSync(join(out, `${name}-${theme}.webp`), picture);
+      console.log(`${name}-${theme}.webp ${String(picture.length)}`);
+      await send('Target.closeTarget', { targetId });
+    }
+  }
+  if (problems.length) {
+    throw new Error(`The page reported errors:\n${[...new Set(problems)].join('\n')}`);
+  }
+  ws.close();
+} finally {
+  clearTimeout(deadline);
+  stop();
+  await exited;
+  server.closeAllConnections();
+  server.close();
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+}

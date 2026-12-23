@@ -1,5 +1,6 @@
 import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
+import { CARD_KINDS } from './protocol.js';
 import type { ServedKind, ThreadFilter, UsageReport } from './protocol.js';
 
 // SQLite persistence layer for the murmur broker. better-sqlite3 is fully
@@ -200,6 +201,14 @@ interface AppendMessageArgs {
   supersedes: number | null;
   groups?: string[];
   createdAt: number;
+}
+
+export interface ThreadFilters {
+  group?: string;
+  filter?: ThreadFilter;
+  participant?: string;
+  kinds?: string[];
+  text?: string;
 }
 
 const SCHEMA_SQL = `
@@ -529,6 +538,8 @@ export class Store {
           db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + ddl);
         }
       }
+      // Here, after the column exists: without it, leaving out replaced decisions reads every message once per decision.
+      db.exec('CREATE INDEX IF NOT EXISTS idx_messages_supersedes ON messages (supersedes) WHERE supersedes IS NOT NULL');
       const hasFts = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'").get() !== undefined;
       if (!hasFts) {
         db.exec(FTS_SQL);
@@ -874,7 +885,8 @@ export class Store {
   // match is an FTS5 expression the caller has already quoted; it is bound as a
   // parameter, never spliced into the SQL.
   search(arg: {
-    match: string;
+    // Left out: every message that passes the filters, newest first, with no snippet.
+    match?: string;
     kinds?: string[];
     sender?: string;
     threadId?: number;
@@ -882,8 +894,12 @@ export class Store {
     current: boolean;
     limit: number;
   }): Array<{ message: MessageRow; snippet: string }> {
-    const where: string[] = ['messages_fts MATCH ?'];
-    const params: (string | number)[] = [arg.match];
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (arg.match !== undefined) {
+      where.push('messages_fts MATCH ?');
+      params.push(arg.match);
+    }
     if (arg.kinds !== undefined && arg.kinds.length > 0) {
       where.push('m.kind IN (' + placeholders(arg.kinds.length) + ')');
       params.push(...arg.kinds);
@@ -905,9 +921,11 @@ export class Store {
     }
     params.push(arg.limit);
     const recs = this.db.prepare(
-      "SELECT m.*, snippet(messages_fts, 0, '[', ']', '...', 16) AS snippet FROM messages_fts " +
-      'JOIN messages m ON m.id = messages_fts.rowid WHERE ' + where.join(' AND ') +
-      ' ORDER BY bm25(messages_fts) ASC, m.created_at DESC, m.id DESC LIMIT ?',
+      (arg.match === undefined
+        ? "SELECT m.*, '' AS snippet FROM messages m"
+        : "SELECT m.*, snippet(messages_fts, 0, '[', ']', '...', 16) AS snippet FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid") +
+      (where.length === 0 ? '' : ' WHERE ' + where.join(' AND ')) +
+      ' ORDER BY ' + (arg.match === undefined ? '' : 'bm25(messages_fts) ASC, ') + 'm.created_at DESC, m.id DESC LIMIT ?',
     ).all(...params) as Array<MessageRecord & { snippet: string }>;
     return recs.map((r) => ({ message: toMessageRow(r), snippet: r.snippet }));
   }
@@ -938,8 +956,10 @@ export class Store {
   // Most recently active threads first. Participants are every sender and
   // every recipient; first is the body of the opening message. group keeps the
   // threads where some message went to that group; filter is by thread state
-  // (open and resolved exclude archived ones).
-  threadList(limit: number, before?: { lastAt: number; threadId: number }, opts: { group?: string; filter?: ThreadFilter } = {}): Array<{
+  // (open and resolved exclude archived ones). participant wrote or received
+  // there, kinds are any of the thread's messages, and text is part of the name
+  // or the opening line, or the thread's id.
+  threadList(limit: number, before?: { lastAt: number; threadId: number }, opts: ThreadFilters = {}): Array<{
     threadId: number;
     latestSeq: number;
     lastAt: number;
@@ -961,6 +981,28 @@ export class Store {
     }
     if (opts.filter !== undefined) {
       where.push(THREAD_FILTER_SQL[opts.filter]);
+    }
+    if (opts.participant !== undefined) {
+      where.push(
+        'm.thread_id IN (SELECT thread_id FROM messages WHERE sender = ? UNION ' +
+        'SELECT r.thread_id FROM deliveries d JOIN messages r ON r.id = d.message_id WHERE d.recipient = ?)',
+      );
+      params.push(opts.participant, opts.participant);
+    }
+    if (opts.kinds !== undefined && opts.kinds.length > 0) {
+      where.push('m.thread_id IN (SELECT thread_id FROM messages WHERE kind IN (' + placeholders(opts.kinds.length) + '))');
+      params.push(...opts.kinds);
+    }
+    if (opts.text !== undefined) {
+      // instr, so nothing in the text is a pattern.
+      // shortcut: lower() folds ASCII only; register a function when other alphabets must match in any case.
+      const id = /^t?(\d+)$/i.exec(opts.text);
+      where.push(
+        '(m.thread_id IN (SELECT o.thread_id FROM messages o LEFT JOIN threads n ON n.id = o.thread_id WHERE o.seq = 0 AND ' +
+        "(instr(lower(n.name), lower(?)) > 0 OR instr(lower(substr(o.body, 1, instr(o.body || char(10), char(10)) - 1)), lower(?)) > 0))" +
+        (id === null ? '' : ' OR m.thread_id = ?') + ')',
+      );
+      params.push(opts.text, opts.text, ...(id === null ? [] : [Number(id[1])]));
     }
     const having: string[] = [];
     if (before !== undefined) {
@@ -1066,6 +1108,15 @@ export class Store {
     return recs.map((r) => r.kind);
   }
 
+  // Every reference in the thread, once, the newest message's first.
+  threadReferences(threadId: number, limit: number): string[] {
+    const recs = this.stmt(
+      'SELECT j.value AS ref, MAX(m.seq) AS seq, j.key AS at FROM messages m, json_each(m.refs_json) j ' +
+      'WHERE m.thread_id = ? GROUP BY j.value ORDER BY seq DESC, at ASC LIMIT ?',
+    ).all(threadId, limit) as Array<{ ref: string }>;
+    return recs.map((r) => r.ref);
+  }
+
   messageById(id: number): MessageRow | null {
     const rec = this.stmt('SELECT * FROM messages WHERE id = ?').get(id) as MessageRecord | undefined;
     return rec === undefined ? null : toMessageRow(rec);
@@ -1161,6 +1212,16 @@ export class Store {
       'SELECT COUNT(*) AS n FROM deliveries WHERE recipient = ? AND state IN (' + placeholders(states.length) + ')',
     ).get(recipient, ...states) as CountRecord | undefined;
     return rec === undefined ? 0 : rec.n;
+  }
+
+  // Unread messages that ask for something: all but the kinds that only inform.
+  unansweredFor(recipient: string): number {
+    const rec = this.stmt(
+      'SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id ' +
+      'WHERE d.recipient = ? AND d.state IN ' + UNREAD_STATES_SQL +
+      ' AND (m.kind IS NULL OR m.kind NOT IN (' + placeholders(CARD_KINDS.length) + '))',
+    ).get(recipient, ...CARD_KINDS) as CountRecord;
+    return rec.n;
   }
 
   // Every recipient that has a delivery row for any message in the thread.

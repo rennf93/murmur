@@ -10,12 +10,18 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 - The dashboard asks for a code in a new browser and keeps a key for it. `murmur dashboard --code`, or Settings, Access, Show a code, gives one.
 - Settings, Access: the address, sharing on the local network (off by default), start with the computer (macOS and Linux, also `murmur dashboard --at-login on|off`) and the signed-in browsers with Sign out.
+- The dashboard has a rail with pages, and Settings is a page. Every page and thread has its own link.
+- "+N" in the dashboard opens the list it stands for.
+- A guide, "Use the dashboard", with pictures of the page.
 
 ### Changed
 
 - The dashboard has one address, `http://<computer name>:7787`, that stays the same across restarts. The link no longer carries a token.
 - Running `murmur dashboard` again opens the one already running.
 - The dashboard outlives the broker: the page says Reconnecting and keeps what you typed, and everything reloads when the broker is back.
+- New message is a window in the center, and it writes in the same box as a thread. What you typed and whom it was for stay with each thread and survive a reload.
+- Search and the thread filters cover the whole history, not only what was loaded.
+- The layout fits from a small phone to a 27 inch screen, with three panes from 1024 pixels.
 - The dashboard listens on all interfaces and drops connections from other machines unless sharing is on.
 
 ### Fixed

@@ -159,6 +159,10 @@ export interface ThreadResult extends ThreadInfo {
   messages: Array<MessageSummary & { body?: string; deliveries?: Array<{ recipient: string; state: DeliveryState }> }>;
   // Default view only: how many older rows were left out.
   omitted?: number;
+  // Only when asked for: who a reply from the caller would reach, the asker first.
+  replyTo?: string[];
+  // Only when asked for: every reference in the thread, newest first, each once, at most 50.
+  mentions?: string[];
 }
 
 export interface SearchHit extends MessageSummary {
@@ -226,6 +230,8 @@ export interface PeerStatus {
   // Where the peer's newest live session was started, and on which machine (host label).
   cwd: string | null;
   machine: string | null;
+  // Only with detail: unread without fyi and status.
+  unanswered?: number;
 }
 
 export interface StatusResult {
@@ -464,6 +470,9 @@ export interface ThreadMessage {
   radius?: number;
   // Each message also lists its recipients and their delivery states.
   deliveries?: boolean;
+  // With messageId: the result also says who a reply to it would reach.
+  replyTo?: boolean;
+  mentions?: boolean;
 }
 
 export interface SearchMessage {
@@ -500,6 +509,11 @@ export interface ThreadsMessage {
   // Only threads where some message was sent to this group (with or without @).
   group?: string;
   filter?: ThreadFilter;
+  // Threads where this handle wrote or received; that hold one of the kinds; whose
+  // name or opening line contains the text, or whose id it is (t123 or 123).
+  participant?: string;
+  kinds?: MessageKind[];
+  text?: string;
 }
 
 // Names or resolves a thread, or archives it (owner only). An absent key changes nothing.
@@ -544,6 +558,8 @@ export interface StatusMessage {
   type: 'status';
   // Only peers that are busy, idle or online, plus a count of the rest.
   live?: boolean;
+  // Each peer also has unanswered.
+  detail?: boolean;
 }
 
 export interface PruneMessage {

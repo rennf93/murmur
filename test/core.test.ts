@@ -1007,6 +1007,44 @@ describe('search', () => {
   });
 });
 
+describe('search without words', () => {
+  it('returns the newest of the given kinds with the first line as the snippet, and needs kinds', () => {
+    register('sender', 'beta');
+    const old = core.send('sender', { threadId: null, to: ['beta'], body: 'use 9975\nand more', kind: 'decision' });
+    advance(1);
+    const young = core.send('sender', { threadId: null, to: ['beta'], body: 'use 9980', kind: 'decision' });
+    core.send('sender', { threadId: null, to: ['beta'], body: 'noise' });
+    const hits = core.search({ query: '', kinds: ['decision'] }).hits;
+    expect(hits.map((h) => [h.id, h.snippet])).toEqual([[young.result.messageId, 'use 9980'], [old.result.messageId, 'use 9975']]);
+    expectCoreError(() => core.search({ query: '', kinds: [] }), 'bad_request', 'search term');
+  });
+});
+
+describe('mentions', () => {
+  it('lists what a thread mentions once, newest first, 50 at most', () => {
+    register('alpha', 'beta');
+    const refs = Array.from({ length: 30 }, (_, i) => 'f' + String(i));
+    const first = core.send('alpha', { threadId: null, to: ['beta'], body: 'one', references: refs });
+    core.send('alpha', { threadId: first.result.threadId, to: ['beta'], body: 'two', references: ['f0', ...refs.map((r) => 'g' + r)] });
+    const found = core.mentions(first.result.threadId);
+    expect(found).toHaveLength(50);
+    expect(found.slice(0, 2)).toEqual(['f0', 'gf0']);
+    expect(new Set(found).size).toBe(50);
+  });
+});
+
+describe('unanswered', () => {
+  it('counts unread without fyi and status, and only when asked for detail', () => {
+    register('alpha', 'beta');
+    for (const kind of [undefined, 'question', 'fyi', 'status'] as const) {
+      core.send('alpha', { threadId: null, to: ['beta'], body: 'b ' + String(kind), ...(kind === undefined ? {} : { kind }) });
+    }
+    const beta = (detail?: boolean) => core.status(() => ({ online: false }), detail).peers.find((p) => p.handle === 'beta');
+    expect(beta(true)).toMatchObject({ unread: 4, unanswered: 2 });
+    expect(beta()).not.toHaveProperty('unanswered');
+  });
+});
+
 describe('threadView windows', () => {
   // Rows go straight into the store: the send rate limit would stop a 57-message thread.
   function longThread(count: number): number {
@@ -1364,6 +1402,20 @@ describe('threadView with a messageId', () => {
     expect(view.messages[1]?.body).toContain('[truncated');
     const other = core.send('alpha', { threadId: null, to: ['beta'], body: 'elsewhere' });
     expectCoreError(() => core.threadView(one.result.threadId, null, true, other.result.messageId), 'bad_request');
+  });
+});
+
+describe('replyTo', () => {
+  it.each([
+    ['a plain ask', 'alpha', null, 'beta', ['alpha']],
+    ['one typed in a session', 'alpha', 'gamma', 'beta', ['alpha', 'gamma']],
+    ['the caller\'s own message', 'alpha', null, 'alpha', ['beta', 'gamma']],
+    ['one typed in the replying session', 'alpha', 'beta', 'beta', ['alpha']],
+  ])('says who a reply to %s reaches, as reply then does', (_name, sender, via, replier, expected) => {
+    register('alpha', 'beta', 'gamma');
+    const ask = core.send(sender, { threadId: null, to: ['beta', 'gamma'], body: 'ask', via });
+    expect(core.replyTo(ask.result.messageId, replier)).toEqual(expected);
+    expect(core.reply(replier, { messageId: ask.result.messageId, body: 'ok' }).result.recipients).toEqual(expected);
   });
 });
 

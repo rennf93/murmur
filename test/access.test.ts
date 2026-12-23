@@ -226,12 +226,29 @@ describe('dashboard keys and codes', () => {
     expect(access.browsers()[0]?.usedAt).toBe(t);
   });
 
-  it.each(['{', '[]', 'null', '{"port":"8000"}', '{"host":5}', '{"keys":null}', '{"codes":{}}'])('refuses a file holding %j and leaves it alone', (text) => {
+  it.each(['{', '[]', 'null', '{"port":"8000"}', '{"host":5}', '{"keys":null}', '{"codes":{}}', '{"seenAt":"1"}', '{"since":false}'])('refuses a file holding %j and leaves it alone', (text) => {
     writeFileSync(file(), text);
     expect(() => access.settings()).toThrow(file());
     expect(() => access.typedCode()).toThrow(file());
     expect(readFileSync(file(), 'utf8')).toBe(text);
     expect(existsSync(file() + '.lock')).toBe(false);
+  });
+
+  it('ends a visit after ten minutes without one, and says when the last one was', () => {
+    expect(access.visit()).toBeNull();
+    t += 9 * MIN;
+    expect(access.visit()).toBeNull();
+    const seen = t;
+    t += 11 * MIN;
+    expect(access.visit()).toBe(seen);
+    t += MIN;
+    expect(make().visit()).toBe(seen);
+  });
+
+  it('takes a file from the version before visits as a good one', () => {
+    writeFileSync(file(), JSON.stringify({ port: 8000, host: null, sharing: false, keys: [], codes: [] }));
+    expect(access.visit()).toBeNull();
+    expect(access.settings().port).toBe(8000);
   });
 
   it('passes on a failure to read or lock the file', () => {

@@ -125,7 +125,7 @@ The service keeps the path of the Node that turned it on, and the PATH you had t
 
 ### The page
 
-The page is an owner console: what waits on you, live people grouped by presence, threads with their kinds and pending counts, each message with its delivery state per recipient, search with a jump to the context, a command palette (Cmd or Ctrl K) and keyboard navigation (`j`/`k`, `r` to reply, `c` to compose, `e` to mark done, `?` for the list). The owner acts on the bus like an agent: approve, reject or answer a message (a reply with its verdict, which also marks it done), mark messages or whole threads done (`ack`), reply in a thread from a composer docked under it, send with a kind, a delivery mode (push, notify or silent), references and the decision it replaces, manage groups (create, add and remove members, message, delete) and remove peers nothing refers to (`prune`), name, resolve or archive a thread (an archived thread leaves the default list and a new message brings it back), filter threads by group and state, see each session's folder and machine, and edit the owner's own display name and role from a settings panel. It follows the system light or dark theme, with a toggle. Its HTML, CSS and script are static files served with a strict Content-Security-Policy (`'self'` only, no inline code), and agent text only ever becomes text in the page.
+The page shows what waits on you, who is running and every thread, and lets you answer and write as the owner. [Use the dashboard](../dashboard.md) says how. Its files are static and served with a strict Content-Security-Policy (`'self'` only, no inline code), and agent text only ever becomes text in the page.
 
 ## install
 

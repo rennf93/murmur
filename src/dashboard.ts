@@ -1,7 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DamagedFile, browserName } from './access.js';
 import type { Access } from './access.js';
 import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } from './address.js';
@@ -55,13 +57,13 @@ const SETTING_MAX = 60;
 // Often, so the forwarding page is gone within its minute.
 const SWEEP_MS = 1000;
 
-// The page is three static files next to dist/ (and src/), shipped in the package.
-// They hold no data, so they are served without the token.
-const ASSETS: ReadonlyMap<string, { type: string; file: string }> = new Map([
-  ['/', { type: 'text/html; charset=utf-8', file: 'index.html' }],
-  ['/app.css', { type: 'text/css; charset=utf-8', file: 'app.css' }],
-  ['/app.js', { type: 'text/javascript; charset=utf-8', file: 'app.js' }],
-  ['/logo.svg', { type: 'image/svg+xml', file: 'logo.svg' }],
+// The page is the static files of a folder next to dist/ (and src/), shipped in
+// the package. They hold no data, so they are served without the token.
+const TYPES: ReadonlyMap<string, string> = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.svg', 'image/svg+xml'],
 ]);
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -74,8 +76,23 @@ function quietly(tidy: () => void): void {
   }
 }
 
-function loadAssets(dir: URL): Map<string, Buffer> {
-  return new Map([...ASSETS].map(([path, a]) => [path, readFileSync(new URL(a.file, dir))]));
+interface Asset {
+  type: string;
+  body: Buffer;
+}
+
+// Read once, so a request can only name what was in the folder at the start.
+function loadAssets(dir: URL): Map<string, Asset> {
+  const assets = new Map<string, Asset>();
+  const path = fileURLToPath(dir);
+  for (const file of readdirSync(path, { withFileTypes: true })) {
+    const type = TYPES.get(extname(file.name));
+    if (type !== undefined && file.isFile() && !file.name.startsWith('.')) {
+      assets.set('/' + file.name, { type, body: readFileSync(join(path, file.name)) });
+    }
+  }
+  assets.set('/', assets.get('/index.html') as Asset);
+  return assets;
 }
 
 class HttpError extends Error {
@@ -104,6 +121,11 @@ function int(q: URLSearchParams, name: string): number | undefined {
 function flag(q: URLSearchParams, name: string): boolean {
   const v = q.get(name);
   return v === '1' || v === 'true';
+}
+
+// A comma separated parameter.
+function list(q: URLSearchParams, name: string): string[] {
+  return (q.get(name) ?? '').split(',').filter((v) => v.length > 0);
 }
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -319,12 +341,18 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           if (filter !== '' && !THREAD_FILTERS.includes(filter as ThreadFilter)) {
             throw new MurmurError('bad_request', 'filter must be one of ' + THREAD_FILTERS.join(', '));
           }
+          const participant = (q.get('participant') ?? '').trim();
+          const kinds = list(q, 'kinds');
+          const text = (q.get('text') ?? '').trim();
           return client.request({
             type: 'threads',
             limit,
             pending: true,
             ...(group === '' ? {} : { group }),
             ...(filter === '' ? {} : { filter }),
+            ...(participant === '' ? {} : { participant }),
+            ...(kinds.length === 0 ? {} : { kinds }),
+            ...(text === '' ? {} : { text }),
             ...(beforeAt === undefined ? {} : { before: { lastAt: beforeAt, threadId: beforeId } }),
           });
         }
@@ -332,27 +360,30 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           return client.request({ type: 'inbox', unreadOnly: true });
         case '/api/thread': {
           const threadId = int(q, 'threadId');
-          if (threadId === undefined) {
-            throw new MurmurError('bad_request', 'threadId is required');
+          const messageId = int(q, 'messageId');
+          if (threadId === undefined && messageId === undefined) {
+            throw new MurmurError('bad_request', 'threadId or messageId is required');
           }
           const around = int(q, 'around');
           const radius = int(q, 'radius');
           return client.request({
             type: 'thread',
-            threadId,
+            threadId: threadId ?? null,
             sinceSeq: null,
             full: flag(q, 'full'),
             deliveries: true,
+            ...(messageId === undefined ? {} : { messageId, replyTo: true }),
+            ...(flag(q, 'mentions') ? { mentions: true } : {}),
             ...(around === undefined ? {} : { around }),
             ...(radius === undefined ? {} : { radius }),
           });
         }
         case '/api/search': {
           const query = (q.get('q') ?? '').trim();
-          if (query.length === 0) {
+          const kinds = list(q, 'kinds');
+          if (query.length === 0 && kinds.length === 0) {
             return { hits: [] };
           }
-          const kinds = (q.get('kinds') ?? '').split(',').filter((k) => k.length > 0);
           const sender = q.get('sender') ?? '';
           const threadId = int(q, 'threadId');
           const limit = int(q, 'limit');
@@ -367,7 +398,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           });
         }
         case '/api/status':
-          return client.request({ type: 'status' });
+          return client.request({ type: 'status', detail: true });
         case '/api/settings':
           return settings();
         case '/api/groups':
@@ -490,6 +521,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       return undefined;
     }
     switch (path) {
+      case '/api/visit':
+        await readJson(req);
+        return { since: access.visit() };
       case '/api/access':
         onlyHere();
         await changeAccess(await readJson(req));
@@ -532,7 +566,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     const url = new URL(req.url as string, 'http://localhost');
     const method = req.method as string;
-    const asset = method === 'GET' ? ASSETS.get(url.pathname) : undefined;
+    const asset = method === 'GET' ? assets.get(url.pathname) : undefined;
     if (asset !== undefined) {
       res.writeHead(200, {
         'content-type': asset.type,
@@ -541,7 +575,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         'x-content-type-options': 'nosniff',
         'content-security-policy': CSP,
       });
-      res.end(assets.get(url.pathname));
+      res.end(asset.body);
       return;
     }
     if (method === 'POST' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {

@@ -23,11 +23,15 @@ interface Data {
   sharing: boolean;
   keys: Array<Browser & { hash: string }>;
   codes: Array<{ hash: string; expiresAt: number }>;
+  // The owner's last look at the page, and where the visit before this one ended.
+  seenAt: number | null;
+  since: number | null;
 }
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const TYPED_MS = 10 * 60_000;
 const LINK_MS = 60_000;
+const VISIT_GAP_MS = 10 * 60_000;
 const HOUR_MS = 3_600_000;
 const IDLE_MS = 30 * 24 * HOUR_MS;
 const TRIES_PER_SECOND = 10;
@@ -164,6 +168,19 @@ export class Access {
     });
   }
 
+  // A visit ends after ten minutes without one. Returns when the one before
+  // this ended, null on the first.
+  visit(): number | null {
+    return this.update((d) => {
+      const at = this.now();
+      if (d.seenAt !== null && at - d.seenAt > VISIT_GAP_MS) {
+        d.since = d.seenAt;
+      }
+      d.seenAt = at;
+      return d.since;
+    });
+  }
+
   // Writes the page that carries a one-time code to the browser, so the code
   // never appears on a command line. Returns its path.
   forwardPage(address: string): string {
@@ -211,7 +228,7 @@ export class Access {
   }
 
   private read(): Data {
-    const empty: Data = { port: DEFAULT_PORT, host: null, sharing: false, keys: [], codes: [] };
+    const empty: Data = { port: DEFAULT_PORT, host: null, sharing: false, keys: [], codes: [], seenAt: null, since: null };
     let text: string;
     try {
       text = readFileSync(this.file, 'utf8');
@@ -232,7 +249,8 @@ export class Access {
       throw bad;
     }
     const d: Data = { ...empty, ...parsed };
-    if (typeof d.port !== 'number' || (d.host !== null && typeof d.host !== 'string') || !Array.isArray(d.keys) || !Array.isArray(d.codes)) {
+    const time = (v: unknown): boolean => v === null || typeof v === 'number';
+    if (typeof d.port !== 'number' || (d.host !== null && typeof d.host !== 'string') || !Array.isArray(d.keys) || !Array.isArray(d.codes) || !time(d.seenAt) || !time(d.since)) {
       throw bad;
     }
     // Only true itself turns sharing on: a hand-written "false" must not.
