@@ -1087,6 +1087,7 @@ a.att:hover { background: var(--surface-sunken); }
 .att-i.bad { background: var(--danger-soft); color: var(--danger); }
 .att-i.you { background: var(--accent-soft); color: var(--accent); }
 .att-more { justify-content: center; min-height: 44px; font-size: 13px; color: var(--accent); }
+button.att-more { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; cursor: pointer; font-family: inherit; }
 .ask .collapse-in { padding: 0; }
 .ans { display: flex; flex-direction: column; gap: 10px; padding: 0 18px 14px 62px; min-width: 0; }
 .ans-q { color: var(--fg-2); overflow-wrap: anywhere; }

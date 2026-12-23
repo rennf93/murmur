@@ -7,6 +7,7 @@ import { chat, group, groups as allGroups, health, session, sessions, thread, us
 import { hand } from '../handover.js';
 import { healthSoon, loadInbox, loadThreads, problems, reloadAll } from '../store.js';
 import { atMostEvery, notOlderThan } from '../pace.js';
+import { sinceLine, sinceTotal } from '../overview-rules.js';
 import { avatar } from '../people.js';
 import { openKinds } from '../palette.js';
 import { draw, failure, note } from '../rows.js';
@@ -23,7 +24,7 @@ const SINCE_SHOWN = 5;
 
 /** The parts of the document, filled as their answers arrive. */
 let parts = null;
-const got = { since: null, hits: null, usage: null, usageAt: 0, inbox: null, missed: false, unnamed: new Set() };
+const got = { since: null, hits: null, counts: undefined, usage: null, usageAt: 0, inbox: null, missed: false, unnamed: new Set() };
 
 function panel(title, link) {
   const count = h('span', { class: 'num' });
@@ -91,15 +92,6 @@ function paintGroups() {
       h('div', { class: 'att-t' }, h('b', { text: g.name }),
         h('small', { text: g.last ? nameOf(g.last.sender) + ': ' + g.last.firstLine : 'No messages yet' })), age(g.lastAt))));
 }
-/** "2 decisions, 1 blocker and 1 pivot". */
-function counted(hits) {
-  const said = SINCE_KINDS.flatMap((k) => {
-    const n = hits.filter((m) => m.kind === k).length;
-    return n ? [plural(n, k, k + 's')] : [];
-  });
-  const bold = said.map((text) => h('b', { text }));
-  return bold.flatMap((b, i) => [i === 0 ? null : i === bold.length - 1 ? ' and ' : ', ', b]);
-}
 /** "api-lead in Release 2.4", where the thread's name is known. */
 function saidIn(m) {
   const t = state.index.get(m.threadId);
@@ -119,15 +111,21 @@ function paintSince() {
     unknown.forEach((m) => got.unnamed.add(m.threadId));
     loadThreads().then(paint, () => {});
   }
-  since.count.textContent = hits.length ? fmtN(hits.length) : '';
-  const lead = () => (hits.length ? h('p', { class: 'lead' }, at.charAt(0).toUpperCase() + at.slice(1) + ' to now: ', counted(hits), '.')
+  const total = sinceTotal(hits, got.counts);
+  since.count.textContent = total ? fmtN(total) : '';
+  const said = sinceLine(hits, got.counts);
+  const piece = (p) => (p.all ? h('a', { class: 'lk', href: chat(), 'data-k': 'all', onclick: () => hand({ view: 'all' }), text: p.text })
+    : p.bold ? h('b', { text: p.text }) : p.text);
+  const lead = () => (said ? h('p', { class: 'lead' }, at.charAt(0).toUpperCase() + at.slice(1) + ' to now: ', said.map(piece))
     : h('p', { class: 'lead', text: 'Nothing new since ' + at + '.' }));
-  draw(since.body, JSON.stringify([at, hits.map((m) => [m.id, saidIn(m)])]), () => [
+  draw(since.body, JSON.stringify([at, got.counts, hits.map((m) => [m.id, saidIn(m)])]), () => [
     lead(),
     ...hits.slice(0, SINCE_SHOWN).map((m) => h('a', { class: 'att', href: thread(m.threadId, m.id), 'data-k': 'm' + m.id },
       h('span', { class: 'kcol' }, h('span', { class: 'badge k-' + m.kind, text: m.kind })),
       h('div', { class: 'att-t' }, h('b', { text: subjectParts(null, m.firstLine).text }), h('small', { text: saidIn(m) })),
-      h('span', { class: 'muted num', text: rel(m.createdAt) })))]);
+      h('span', { class: 'muted num', text: rel(m.createdAt) }))),
+    total > SINCE_SHOWN ? h('button', { type: 'button', class: 'att att-more', 'data-k': 'more', onclick: () => openKinds(SINCE_KINDS) },
+      'All ' + fmtN(total) + ' decisions, blockers and pivots') : null].filter(Boolean));
 }
 function paintUsage() {
   const { spent } = parts.panels;
@@ -188,7 +186,9 @@ function paint() {
 const inboxLoaded = notOlderThan(9500, () => (document.hidden ? Promise.resolve() : loadInbox()));
 async function loadHits() {
   if (!got.since) return;
-  got.hits = (await api('/api/search?q=&kinds=' + SINCE_KINDS.join(',') + '&since=' + got.since + '&limit=50')).hits;
+  const found = await api('/api/search?q=&kinds=' + SINCE_KINDS.join(',') + '&since=' + got.since + '&limit=50');
+  got.hits = found.hits;
+  got.counts = found.counts;
   paint();
 }
 const hitsSoon = atMostEvery(5000, () => loadHits().catch(() => { got.missed = true; }));

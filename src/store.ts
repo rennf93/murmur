@@ -1101,6 +1101,23 @@ export class Store {
     return recs.map((r) => ({ message: toMessageRow(r), snippet: r.snippet }));
   }
 
+  // Messages since then by kind, 'none' for those without one, in the same thread and group as a search.
+  countByKind(sinceMs: number, threadId?: number, group?: string): Record<string, number> {
+    const where = ['created_at >= ?'];
+    const params: (string | number)[] = [sinceMs];
+    if (threadId !== undefined) {
+      where.push('thread_id = ?');
+      params.push(threadId);
+    }
+    if (group !== undefined) {
+      where.push('thread_id IN (' + GROUP_THREADS_SQL + ')');
+      params.push(group);
+    }
+    const rows = this.db.prepare("SELECT COALESCE(kind, 'none') AS kind, COUNT(*) AS n FROM messages WHERE " + where.join(' AND ') + ' GROUP BY 1')
+      .all(...params) as Array<{ kind: string; n: number }>;
+    return Object.fromEntries(rows.map((r) => [r.kind, r.n]));
+  }
+
   // Messages with an id above afterId, oldest first, each with its recipients.
   messagesAfter(afterId: number, limit: number): Array<{ message: MessageRow; recipients: string[] }> {
     const recs = this.stmt('SELECT * FROM messages WHERE id > ? ORDER BY id ASC LIMIT ?')
