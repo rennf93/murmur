@@ -127,7 +127,18 @@ The service keeps the path of the Node that turned it on, and the PATH you had t
 
 ### The page
 
-The page shows what waits on you, who is running and every thread, and lets you answer and write as the owner. [Use the dashboard](../dashboard.md) says how. Its files are static and served with a strict Content-Security-Policy (`'self'` only, no inline code), and agent text only ever becomes text in the page. The browser keeps the files and asks each time whether they changed (`ETag`, `Cache-Control: no-cache`); answers under `/api/` are never kept.
+The page shows what waits on you, who is running and every thread, and lets you answer and write as the owner. [Use the dashboard](../dashboard.md) says how. Its files are static and served with a strict Content-Security-Policy (`'self'` only, no inline code), and agent text only ever becomes text in the page.
+
+Each page is a document at its own address:
+
+| Address | Page |
+|---|---|
+| `/chat`, `/chat/t<id>`, `/chat/t<id>/m<id>` | Chat, one thread, one message |
+| `/groups`, `/group/<name>`, `/group/<name>/<tab>` | Groups, one group; the tabs are `conversation`, `topics`, `decisions`, `members` and `settings` |
+| `/sessions`, `/sessions/archived`, `/session/<handle>`, `/session/<handle>/rename` | Sessions, the archived ones, one session, renaming it |
+| `/settings` | Settings |
+
+The server checks only the shape of a name or handle, so an address of a group or session that does not exist still loads and the page says so. Any other address answers 404 with a page that links back to Chat (under `/api/`, a JSON error). The documents and files hold no data and need no sign-in. The browser keeps them and asks each time whether they changed (`ETag`, `Cache-Control: no-cache`); answers under `/api/` are never kept.
 
 ## install
 

@@ -8,6 +8,7 @@ import type { DeliveryRow, MessageRow, PeerRow, SessionRow, ThreadMeta } from '.
 import {
   DUP_WINDOW_MS,
   CARD_KINDS,
+  GROUP_NAME_RE,
   HANDLE_RE,
   MESSAGE_KINDS,
   MurmurError,
@@ -95,7 +96,6 @@ export interface SessionEventArg {
 }
 
 export { HANDLE_RE };
-const GROUP_NAME_RE = /^@?[a-z0-9][a-z0-9-]{1,31}$/;
 const VERDICTS: readonly string[] = ['agree', 'disagree', 'info', 'choice'];
 const UNREAD_STATES: string[] = ['queued', 'sent', 'delivered'];
 // Longest thread name, in characters.

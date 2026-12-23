@@ -1,0 +1,16 @@
+<title>Chat - murmur</title>
+<main class="panes" id="main">
+      <section class="view-pane" id="view-pane" aria-label="Thread"><div class="tv-host" id="view"></div></section>
+      <section class="list-pane" aria-label="Threads">
+        <div class="list-head">
+          <div class="seg" role="group" aria-label="Thread view">
+            <button type="button" id="seg-waiting" aria-pressed="true">Waiting on you <span class="seg-n" id="seg-waiting-n"></span></button>
+            <button type="button" id="seg-all" aria-pressed="false">All threads</button>
+          </div>
+          <div class="chips" id="chips"></div>
+        </div>
+        <div class="list-body" id="threadlist-wrap" tabindex="-1"><div id="list-state"></div><div id="threadlist" role="listbox" aria-label="Threads" aria-multiselectable="true"></div><button class="row-act" id="row-act" type="button" hidden><span data-icon="check2" class="i-s"></span><span>Mark done</span></button><div id="list-more"></div></div>
+        <div class="bulk" id="bulk" role="region" aria-label="Bulk actions" hidden></div>
+      </section>
+    </main>
+<script type="module" src="%ROOT%pages/chat.js"></script>

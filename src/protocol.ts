@@ -13,6 +13,7 @@ export const WAIT_MAX_MS = 300000;
 export const WAIT_DEFAULT_MS = 110000;
 export const FIRST_LINE_MAX = 120;
 export const HANDLE_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
+export const GROUP_NAME_RE = /^@?[a-z0-9][a-z0-9-]{1,31}$/;
 // How long the broker keeps polling a receiver's transcript for proof after
 // a push; later hook events of that session re-check without a deadline.
 export const PROOF_POLL_MS = 120000;

@@ -11,7 +11,7 @@ import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } f
 import type { Lookup } from './address.js';
 import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
-import { MurmurError, THREAD_FILTERS } from './protocol.js';
+import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS } from './protocol.js';
 import type { MessageFull, StatusResult, ThreadFilter, ThreadListEntry, ThreadResult } from './protocol.js';
 
 // The local web dashboard: a node:http server in front of one owner-registered
@@ -77,6 +77,44 @@ function quietly(tidy: () => void): void {
   }
 }
 
+// Which document answers which address. rail: the entry it marks; name: the
+// shape of the bracketed part, which is never checked for existence.
+const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: RegExp }> = [
+  { at: /^\/chat(?:\/t\d+(?:\/m\d+)?)?$/, page: 'chat', rail: 'chat' },
+  { at: /^\/groups$/, page: 'groups', rail: 'groups' },
+  { at: /^\/group\/([^/]+)(?:\/(?:conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
+  { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },
+  { at: /^\/session\/([^/]+)(?:\/rename)?$/, page: 'session', rail: 'sessions', name: HANDLE_RE },
+  { at: /^\/settings$/, page: 'settings', rail: 'settings' },
+];
+// The page of an address that has none.
+const MISSING = { page: 'missing', rail: '' };
+// What a file of pages/ holds; frame.html has a <!--name--> for each.
+const PARTS: ReadonlyArray<readonly [string, RegExp]> = [
+  ['title', /<title>.*<\/title>/],
+  ['main', /<main[\s>][\s\S]*<\/main>/],
+  ['script', /<script .*<\/script>/],
+];
+
+// The address part, URL-decoded once, has the shape.
+function shaped(part: string, shape: RegExp): boolean {
+  try {
+    return shape.test(decodeURIComponent(part));
+  } catch {
+    return false;
+  }
+}
+
+function pageAt(path: string): string | undefined {
+  for (const { at, page, name } of ROUTES) {
+    const m = at.exec(path);
+    if (m !== null) {
+      return name === undefined || shaped(m[1] as string, name) ? page : undefined;
+    }
+  }
+  return undefined;
+}
+
 interface Asset {
   type: string;
   body: Buffer;
@@ -87,14 +125,63 @@ function asset(type: string, body: Buffer): Asset {
   return { type, body, etag: '"' + createHash('sha256').update(body).digest('base64url') + '"' };
 }
 
+// frame.html with each page's parts put in.
+function loadPages(dir: string): Map<string, Asset> {
+  const read = (file: string): string => {
+    try {
+      return readFileSync(join(dir, file), 'utf8');
+    } catch (e) {
+      throw new Error('cannot read ' + join(dir, file), { cause: e });
+    }
+  };
+  // Fails rather than leaving out what the frame should have held.
+  const swap = (html: string, find: string, text: string): string => {
+    if (!html.includes(find)) {
+      throw new Error(join(dir, 'frame.html') + ' has no ' + find);
+    }
+    return html.replace(find, () => text);
+  };
+  const frame = read('frame.html');
+  const pages = new Map<string, Asset>();
+  for (const { page, rail } of [...ROUTES, MISSING]) {
+    const file = 'pages/' + page + '.html';
+    const piece = read(file);
+    let html = frame;
+    if (rail !== '') {
+      const link = ' href="%ROOT%' + rail + '"';
+      html = swap(html, link, link + ' aria-current="page"');
+    }
+    // Only Chat has the list of people, and its threads to skip to.
+    if (page !== 'chat') {
+      html = swap(html, 'class="app" id="app"', 'class="app solo" id="app"');
+      html = swap(html, 'id="side"', 'id="side" hidden');
+      html = swap(html, 'href="#threadlist">Skip to threads', 'href="#page-' + page + '">Skip to content');
+    }
+    for (const [name, part] of PARTS) {
+      const found = part.exec(piece);
+      if (found === null) {
+        throw new Error(join(dir, file) + ' has no <' + name + '>');
+      }
+      html = swap(html, '<!--' + name + '-->', found[0]);
+    }
+    const heading = (/<title>(.*?)(?: - murmur)?<\/title>/.exec(piece) as RegExpExecArray)[1] as string;
+    html = swap(html, '<!--heading-->', heading).replaceAll('%ROOT%', '/');
+    pages.set(page, asset('text/html; charset=utf-8', Buffer.from(html)));
+  }
+  return pages;
+}
+
 // Read once, so a request can only name what was in the folder at the start.
-function loadAssets(dir: URL): Map<string, Asset> {
+function loadAssets(dir: string): Map<string, Asset> {
   const assets = new Map<string, Asset>();
-  const path = fileURLToPath(dir);
-  for (const file of readdirSync(path, { withFileTypes: true })) {
-    const type = TYPES.get(extname(file.name));
-    if (type !== undefined && file.isFile() && !file.name.startsWith('.')) {
-      assets.set('/' + file.name, asset(type, readFileSync(join(path, file.name))));
+  for (const folder of ['', 'pages/']) {
+    for (const file of readdirSync(join(dir, folder), { withFileTypes: true })) {
+      const type = TYPES.get(extname(file.name));
+      // The frame and the pages' parts are no documents of their own.
+      const part = file.name === 'frame.html' || (folder !== '' && extname(file.name) === '.html');
+      if (type !== undefined && !part && file.isFile() && !file.name.startsWith('.')) {
+        assets.set('/' + folder + file.name, asset(type, readFileSync(join(dir, folder, file.name))));
+      }
     }
   }
   assets.set('/', assets.get('/index.html') as Asset);
@@ -200,7 +287,10 @@ function setting(v: unknown, name: string, min: number): string {
 export async function startDashboard(client: DashboardClient, opts: DashboardOptions): Promise<Dashboard> {
   const { access } = opts;
   const login = opts.login ?? null;
-  const assets = loadAssets(opts.assetsDir ?? new URL('../dashboard/', import.meta.url));
+  const dir = fileURLToPath(opts.assetsDir ?? new URL('../dashboard/', import.meta.url));
+  // Pages first: their error names the file that is not there.
+  const pages = loadPages(dir);
+  const assets = loadAssets(dir);
   const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   const pollMs = opts.pollMs ?? 1000;
   const pingMs = opts.pingMs ?? 15_000;
@@ -599,10 +689,18 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     const url = new URL(req.url as string, 'http://localhost');
     const method = req.method as string;
-    const found = method === 'GET' ? assets.get(url.pathname) : undefined;
-    if (found !== undefined) {
-      sendAsset(req, res, 200, found);
-      return;
+    const reads = method === 'GET' || method === 'HEAD';
+    if (reads) {
+      const page = pageAt(url.pathname);
+      const found = page === undefined ? assets.get(url.pathname) : pages.get(page);
+      if (found !== undefined) {
+        sendAsset(req, res, 200, found);
+        return;
+      }
+      if (!url.pathname.startsWith('/api/')) {
+        sendAsset(req, res, 404, pages.get(MISSING.page) as Asset);
+        return;
+      }
     }
     if (method === 'POST' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
       throw new HttpError(415, 'unsupported_type', 'POST needs content-type application/json');
