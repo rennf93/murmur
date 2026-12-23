@@ -140,7 +140,8 @@ function paint() {
   }
   paintTop(a, down);
   if (!a) {
-    if (state.healthError && !down) parts.wait.replaceChildren(h('p', { class: 'note-l', text: state.healthError.message }));
+    // Nothing to show yet: once the request has failed, no skeleton either; the note above says why when the broker is away.
+    if (state.healthError) parts.wait.replaceChildren(...(down ? [] : [h('p', { class: 'note-l', text: state.healthError.message })]));
     return;
   }
   parts.wait.replaceChildren();

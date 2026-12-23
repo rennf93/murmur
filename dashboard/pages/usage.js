@@ -84,7 +84,7 @@ function barRow(label, value, max, line, cls) {
   const width = (Math.abs(value) / max) * 100;
   return h('div', { class: 'sv' + (value < 0 ? ' neg' : '') + (cls ? ' ' + cls : '') },
     h('div', { class: 'sv-l' }, h('b', { text: label }), h('span', { class: 'num', text: (value < 0 ? '-' : '') + SHORT.format(Math.abs(value)) })),
-    h('i', { 'aria-hidden': 'true', style: { width: width + '%' } }), line ? h('small', { text: line }) : null);
+    value ? h('i', { 'aria-hidden': 'true', style: { width: width + '%' } }) : null, line ? h('small', { text: line }) : null);
 }
 function leftPanel() {
   const { left } = data;

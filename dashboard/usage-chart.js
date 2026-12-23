@@ -29,6 +29,8 @@ export function bars(days, since, dateOf, short, animate) {
   const last = days.length - 1;
   const best = days.findIndex((d) => d.fresh === highest);
   const shown = days.findLast((d) => d.fresh != null) || days[last];
+  // With nothing counted there is no scale to read, only the baseline.
+  const mark = (q) => (highest ? short((top * q) / 4) : q ? '' : '0');
   const read = h('p', { class: 'u-read muted', 'aria-live': 'polite', text: said(shown, since, dateOf) });
   const bar = (d, i) => {
     const height = ((d.fresh || 0) / top) * 100;
@@ -52,7 +54,7 @@ export function bars(days, since, dateOf, short, animate) {
   const scroll = h('div', { class: 'u-scroll' }, plot);
   requestAnimationFrame(() => { scroll.scrollLeft = scroll.scrollWidth; });
   return h('div', { class: 'u-plot' }, h('div', { class: 'u-chart' + (animate ? ' u-draw' : '') },
-    h('div', { class: 'u-scale', 'aria-hidden': 'true' }, [4, 3, 2, 1, 0].map((q) => h('span', { text: short((top * q) / 4) }))), scroll), read);
+    h('div', { class: 'u-scale', 'aria-hidden': 'true' }, [4, 3, 2, 1, 0].map((q) => h('span', { text: mark(q) }))), scroll), read);
 }
 
 export function dayTable(days, since, dateOf, num) {
