@@ -8,6 +8,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 ### Added
 
+- The browser keeps the dashboard's files and fetches them again only when they change.
 - The dashboard asks for a code in a new browser and keeps a key for it. `murmur dashboard --code`, or Settings, Access, Show a code, gives one.
 - Settings, Access: the address, sharing on the local network (off by default), start with the computer (macOS and Linux, also `murmur dashboard --at-login on|off`) and the signed-in browsers with Sign out.
 - The dashboard has a rail with pages, and Settings is a page. Every page and thread has its own link.

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -79,6 +80,11 @@ function quietly(tidy: () => void): void {
 interface Asset {
   type: string;
   body: Buffer;
+  etag: string;
+}
+
+function asset(type: string, body: Buffer): Asset {
+  return { type, body, etag: '"' + createHash('sha256').update(body).digest('base64url') + '"' };
 }
 
 // Read once, so a request can only name what was in the folder at the start.
@@ -88,11 +94,30 @@ function loadAssets(dir: URL): Map<string, Asset> {
   for (const file of readdirSync(path, { withFileTypes: true })) {
     const type = TYPES.get(extname(file.name));
     if (type !== undefined && file.isFile() && !file.name.startsWith('.')) {
-      assets.set('/' + file.name, { type, body: readFileSync(join(path, file.name)) });
+      assets.set('/' + file.name, asset(type, readFileSync(join(path, file.name))));
     }
   }
   assets.set('/', assets.get('/index.html') as Asset);
   return assets;
+}
+
+// The browser keeps a file or a document and asks whether it still holds.
+function sendAsset(req: IncomingMessage, res: ServerResponse, status: number, { type, body, etag }: Asset): void {
+  const headers = {
+    'cache-control': 'no-cache',
+    etag,
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': CSP,
+  };
+  const known = (req.headers['if-none-match'] ?? '').split(',').map((v) => v.trim().replace(/^W\//, ''));
+  if (status === 200 && known.includes(etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  res.writeHead(status, { 'content-type': type, ...headers });
+  res.end(body);
 }
 
 class HttpError extends Error {
@@ -574,16 +599,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     const url = new URL(req.url as string, 'http://localhost');
     const method = req.method as string;
-    const asset = method === 'GET' ? assets.get(url.pathname) : undefined;
-    if (asset !== undefined) {
-      res.writeHead(200, {
-        'content-type': asset.type,
-        'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
-        'x-content-type-options': 'nosniff',
-        'content-security-policy': CSP,
-      });
-      res.end(asset.body);
+    const found = method === 'GET' ? assets.get(url.pathname) : undefined;
+    if (found !== undefined) {
+      sendAsset(req, res, 200, found);
       return;
     }
     if (method === 'POST' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {

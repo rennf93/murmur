@@ -662,6 +662,18 @@ describe('dashboard page', () => {
     expect(await res.text()).toBe(body);
   });
 
+  it.each(['/', '/app.css'])('lets the browser keep %s until it changes', async (path) => {
+    const first = await fetch(base + path);
+    const tag = first.headers.get('etag') as string;
+    expect(tag).toMatch(/^"[\w-]+"$/);
+    expect(first.headers.get('cache-control')).toBe('no-cache');
+    for (const known of [tag, 'W/' + tag, '"other", ' + tag]) {
+      const again = await fetch(base + path, { headers: { 'if-none-match': known } });
+      expect([again.status, await again.text(), again.headers.get('etag')]).toEqual([304, '', tag]);
+    }
+    expect((await fetch(base + path, { headers: { 'if-none-match': '"other"' } })).status).toBe(200);
+  });
+
   it.each(['/notes.md', '/../package.json', '/..%2Fpackage.json', '/.hidden.js', '/noext', '/sub.js'])('does not serve %s', async (path) => {
     expect((await call(dash, 'GET', path, { key: null })).status).toBe(404);
   });

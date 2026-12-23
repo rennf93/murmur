@@ -127,7 +127,7 @@ The service keeps the path of the Node that turned it on, and the PATH you had t
 
 ### The page
 
-The page shows what waits on you, who is running and every thread, and lets you answer and write as the owner. [Use the dashboard](../dashboard.md) says how. Its files are static and served with a strict Content-Security-Policy (`'self'` only, no inline code), and agent text only ever becomes text in the page.
+The page shows what waits on you, who is running and every thread, and lets you answer and write as the owner. [Use the dashboard](../dashboard.md) says how. Its files are static and served with a strict Content-Security-Policy (`'self'` only, no inline code), and agent text only ever becomes text in the page. The browser keeps the files and asks each time whether they changed (`ETag`, `Cache-Control: no-cache`); answers under `/api/` are never kept.
 
 ## install
 
