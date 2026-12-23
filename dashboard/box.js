@@ -3,7 +3,7 @@ import { autogrow, el, h, icon, signedOut } from './dom.js';
 import { prefs } from './prefs.js';
 import { redraw, state } from './state.js';
 import { isArchived, isGroupName, nameOf } from './format.js';
-import { KEPT, UNSURE, api } from './api.js';
+import { KEPT, UNSURE, api, failHead } from './api.js';
 import { clearDock, closeLayer, copyText, toast } from './windows.js';
 import { markDone, refreshSoon } from './store.js';
 import { avatar, groupAv } from './people.js';
@@ -55,8 +55,7 @@ export function draftsBack() {
 export function unsent(k) {
   if (signedOut()) return;
   const u = drafts[k];
-  const head = u.why === UNSURE ? 'Not confirmed' : 'Not sent';
-  const n = h('div', { class: 'toast err sticky' }, icon('alert', 's'), h('span', { text: head + ' in "' + u.where + '": ' + u.why }),
+  const n = h('div', { class: 'toast err sticky' }, icon('alert', 's'), h('span', { text: failHead(u.why) + ' in "' + u.where + '": ' + u.why }),
     h('button', { type: 'button', class: 'text-btn', onclick: () => copyText(u.body, 'the unsent text') }, 'Copy text'),
     h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Dismiss', onclick: () => { n.remove(); keepDraft(k, null); } }, icon('x', 's')));
   clearDock();
@@ -106,8 +105,9 @@ async function again(k, s) {
   const epoch = signOuts;
   try { await post(k, s); } catch (e) {
     // Refused as a repeat: it had arrived.
-    // A rate limit is checked before the repeat, so it does not say whether the first one arrived.
-    if (e.code !== 'duplicate') { if (epoch === signOuts) keepUnsent(k, s, e.code === 'rate_limited' ? UNSURE : whyNot(e)); return; }
+    // A rate limit or a stopped broker does not say whether the first one arrived.
+    const open = e.code === 'rate_limited' || e.code === 'broker_down';
+    if (e.code !== 'duplicate') { if (epoch === signOuts) keepUnsent(k, s, open ? UNSURE : whyNot(e)); return; }
   }
   if (epoch !== signOuts) return;
   if (s.owed) await markDone([s.owed], { quiet: true, lenient: true }).catch((e) => toast('Replied, but could not mark done: ' + e.message, 'err'));

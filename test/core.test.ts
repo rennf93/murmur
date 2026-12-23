@@ -2437,6 +2437,14 @@ describe('thread names, states and archiving', () => {
     expect(core.threadView(t, null).messages).toHaveLength(2);
   });
 
+  it('tells both threads when the owner resolves two within a minute', () => {
+    register('alpha', 'boss');
+    store.upsertPeer('boss', null, null, true, now);
+    const threads = ['q1', 'q2'].map((body) => core.send('alpha', { threadId: null, to: ['boss'], body }).result.threadId);
+    for (const threadId of threads) core.updateThread('boss', { threadId, state: 'resolved' });
+    expect(threads.map((t) => core.threadView(t, null).messages.at(-1)?.firstLine)).toEqual(['Resolved this thread.', 'Resolved this thread.']);
+  });
+
   it('resolving a thread nobody else is in posts no notice', () => {
     register('loner');
     const t = core.send('loner', { threadId: null, to: ['loner'], body: 'note to self' }).result.threadId;

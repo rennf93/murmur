@@ -2,7 +2,7 @@
 import { $, autogrow, el, h, icon, radioGroup } from './dom.js';
 import { redraw, state } from './state.js';
 import { VERDICTS, fmtN, isArchived, isGroupName, nameOf, subjectParts } from './format.js';
-import { api } from './api.js';
+import { api, failHead } from './api.js';
 import { clearDock, openedPop, toast } from './windows.js';
 import { where } from './links.js';
 import { WENT_ON, leftOutNotice, openThread, viewShown, wentOnLink } from './jump.js';
@@ -91,7 +91,7 @@ function giveBack(dk, d, why) {
   const back = Object.assign(d, { error: why });
   keepDraft(t.id, back);
   if (box) box.restore(back);
-  if (!box || !viewShown()) toast('Not sent: ' + why, 'err');
+  if (!box || !viewShown()) toast(failHead(why) + ': ' + why, 'err');
 }
 async function done(dk, res, payload, r, at) {
   const { t } = dk;
