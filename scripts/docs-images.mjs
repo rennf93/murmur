@@ -3,8 +3,7 @@
 
 const DESKTOP = [1440, 900];
 const PHONE = [390, 844];
-const open = (title) => `click('#seg-all'); click(await find('#threadlist [role=option]', ${JSON.stringify(title)})); await find('.msg');`;
-const CONVERSATION = open('Errors are problem+json from now on');
+const CONVERSATION = `click('#seg-all'); click(await find('#threadlist [role=option]', 'Errors are problem+json from now on')); await find('.msg');`;
 // The thread stays open; the list of what waits has no half-shown filter chip.
 const BESIDE_WAITING = `${CONVERSATION} click('#seg-waiting'); await find('#seg-waiting[aria-pressed="true"]');`;
 

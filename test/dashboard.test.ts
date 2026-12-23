@@ -674,7 +674,7 @@ describe('dashboard page', () => {
     const html = files.get('index.html') as string;
     const js = [...files].filter(([f]) => f.endsWith('.js')).map(([, text]) => text).join('\n');
     // theme.js alone blocks, so the first paint has the theme; everything else loads as modules.
-    expect(html.match(/<script[^>]*>/g)).toEqual(['<script src="theme.js">', '<script type="module" src="app.js">']);
+    expect(html.match(/<script[^>]*>/gi)).toEqual(['<script src="theme.js">', '<script type="module" src="app.js">']);
     expect(html.indexOf('theme.js')).toBeLessThan(html.indexOf('<link rel="stylesheet" href="app.css">'));
     expect(html).toContain('<link rel="stylesheet" href="app.css">');
     expect(html).not.toMatch(/<script>|<script(?![^>]*\bsrc=)[^>]*>|<style|\sstyle=|\son[a-z]+=/i);
