@@ -225,22 +225,35 @@ function parseInput(stdinText: string): HookInput {
 }
 
 // Prompts no person typed: what murmur, the CLI or another session puts in.
-const UNTYPED_PROMPTS = ['[murmur ', '<task-notification', '<agent-message', '<cross-session-message', '<system-reminder', 'Another Claude session sent a message'];
+const UNTYPED_PROMPTS = ['<scheduled-task', '<ci-monitor-event', '<side-sessions-event', '[murmur ', '<task-notification', '<agent-message', '<cross-session-message', '<system-reminder', 'Another Claude session sent a message'];
+
+// Whether a person typed a prompt. The desktop app puts reminder blocks before what they typed.
+function typedByPerson(prompt: string, source: unknown): boolean {
+  if (source !== undefined && source !== 'user') {
+    return false;
+  }
+  const close = '</system-reminder>';
+  let rest = prompt.trimStart();
+  while (rest.startsWith('<system-reminder')) {
+    const end = rest.indexOf(close);
+    if (end < 0) {
+      break;
+    }
+    rest = rest.slice(end + close.length).trimStart();
+  }
+  return rest !== '' && !UNTYPED_PROMPTS.some((start) => rest.startsWith(start));
+}
 
 // What the broker needs to keep the owner's copy of a session's open question.
 function askFields(msg: Omit<SessionMessage, 'v' | 'id'>, event: HookEvent, payload: Record<string, unknown>): void {
-  const { last_assistant_message: reply, stop_hook_active: active, prompt, tool_input: tool } = payload;
+  const { last_assistant_message: reply, prompt, source, tool_input: tool } = payload;
   if (event === 'stop') {
     // Without the field (other CLIs) the open question is left alone.
     if (typeof reply === 'string') {
       msg.ask = askOf(reply);
     }
-    if (active === true) {
-      msg.again = true;
-    }
   } else if (event === 'prompt' && typeof prompt === 'string') {
-    const text = prompt.trimStart();
-    if (!UNTYPED_PROMPTS.some((start) => text.startsWith(start))) {
+    if (typedByPerson(prompt, source)) {
       msg.typed = true;
     }
   } else if (event === 'ask') {
@@ -252,13 +265,34 @@ function askFields(msg: Omit<SessionMessage, 'v' | 'id'>, event: HookEvent, payl
 }
 
 const HEADLINE_CHARS = 200;
-// Fenced blocks, closed or running to the end.
-const FENCED = /^[ \t]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t]*\1[`~]*[ \t]*$|(?![\s\S]))/gm;
+// No pattern sees more than this much of a paragraph (its end) or of a line (its start), so a long one costs little.
+const PARAGRAPH_CHARS = 4000;
+const LINE_CHARS = 1000;
+const FENCE_OPEN = /^[ \t]*(`{3,}|~{3,})/;
+const FENCE_REST = /^[`~]*[ \t]*$/;
 // Inline code and URLs, whose question marks ask nothing. A URL leaves its closing punctuation outside.
 const NOT_PROSE = /(`+)[\s\S]*?\1|https?:\/\/\S+?(?=[.,!?;:)\]"'*_>]*(?:\s|$))/g;
 // Where a sentence ends: its marks and what closes around them, or the line before a list item, quote, heading or table row.
 const SENTENCE_END = /[.!?]+["'\u201d\u2019\u00bb)\]}*_`]*(?=\s|$)|\n(?=[ \t]*(?:[-*+>#|]|\d+[.)])[ \t])/g;
 const NEEDS_LINE = /^[ \t>#*_`+-]*(?:\d+[.)] )?[*_`]*(NEEDS [A-Z].*)$/m;
+
+// Each fenced block, closed or running to the end, becomes an empty line. One pass over the lines.
+function withoutFences(text: string): string {
+  const out: string[] = [];
+  let fence: string | undefined;
+  for (const line of text.split('\n')) {
+    if (fence === undefined) {
+      fence = FENCE_OPEN.exec(line)?.[1];
+      out.push(fence === undefined ? line : '');
+    } else {
+      const start = line.replace(/^[ \t]+/, '');
+      if (start.startsWith(fence) && FENCE_REST.test(start.slice(fence.length))) {
+        fence = undefined;
+      }
+    }
+  }
+  return out.join('\n');
+}
 
 // The paragraphs that are not indented code. Under a list item the same indent is the item's own text.
 function proseBlocks(text: string): string[] {
@@ -276,35 +310,55 @@ function proseBlocks(text: string): string[] {
 
 // One line without the markup around it.
 function oneLine(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim()
+  return text.replace(/\s+/g, ' ').trim()
     .replace(/^(?:(?:[>#|]+|[-*+]|\d+[.)]) )+/, '')
     .replace(/\*\*/g, '')
     .replace(/^[*_]+|[*_]+$/g, '');
+}
+
+// A headline keeps its start, or its end for a question, which comes after what may be a long lead.
+function headStart(line: string): string {
   return line.length <= HEADLINE_CHARS ? line : line.slice(0, HEADLINE_CHARS - 3).replace(/[\ud800-\udbff]$/, '') + '...';
 }
 
-// What a reply asks its user, as the message for the owner's inbox, or null.
-export function askOf(text: string): string | null {
-  const reply = text.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
-  const blocks = proseBlocks(reply.replace(FENCED, '\n'));
-  const prose = blocks.join('\n\n');
-  const last = blocks.at(-1) ?? '';
-  const masked = last.replace(NOT_PROSE, (hidden) => 'x'.repeat(hidden.length));
+function headEnd(line: string): string {
+  return line.length <= HEADLINE_CHARS ? line : '...' + line.slice(3 - HEADLINE_CHARS).replace(/^[\udc00-\udfff]/, '');
+}
+
+// The last sentence of a paragraph that ends in a question mark.
+function questionIn(paragraph: string): string | null {
+  const block = paragraph.slice(-PARAGRAPH_CHARS).replace(/^[\udc00-\udfff]/, '');
+  const masked = block.replace(NOT_PROSE, (hidden) => 'x'.repeat(hidden.length));
   let question: string | null = null;
   let from = 0;
   for (const end of masked.matchAll(SENTENCE_END)) {
     const to = end.index + end[0].length;
     if (/^[.!?]*\?/.test(end[0])) {
-      question = last.slice(from, to);
+      question = block.slice(from, to);
     }
     from = to;
   }
-  const asked = question ?? NEEDS_LINE.exec(prose)?.[1] ?? null;
-  if (asked === null) {
+  return question;
+}
+
+// What a reply asks its user, as the message for the owner's inbox, or null.
+export function askOf(text: string): string | null {
+  const reply = text.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
+  const blocks = proseBlocks(withoutFences(reply));
+  const prose = blocks.join('\n\n');
+  // A status line or a list of sources often follows the question, so one that ends the paragraph before counts too.
+  const before = blocks.at(-2) ?? '';
+  const earlier = questionIn(before);
+  const question = questionIn(blocks.at(-1) ?? '') ?? (earlier !== null && before.trimEnd().endsWith(earlier.trimEnd()) ? earlier : null);
+  const needs = (): string | undefined => prose.split('\n').map((line) => NEEDS_LINE.exec(line.slice(0, LINE_CHARS))?.[1]).find((found) => found !== undefined);
+  const asked = question ?? needs();
+  if (asked === undefined) {
     return null;
   }
-  const headline = oneLine(asked);
-  if (oneLine(reply) === headline) {
+  const line = oneLine(asked);
+  const headline = question === null ? headStart(line) : headEnd(line);
+  // Alone only when the reply is that one line, whole.
+  if (headline === line && reply.length <= PARAGRAPH_CHARS && oneLine(reply) === line) {
     return headline;
   }
   // The end of a reply says the most, so a cut takes its start.
@@ -333,7 +387,7 @@ function askOfWindow(tool: unknown): string | null {
   if (first === undefined) {
     return null;
   }
-  const headline = oneLine(first.question);
+  const headline = headStart(oneLine(first.question.slice(0, LINE_CHARS)));
   const list = questions.map((q) => q.block).join('\n\n').slice(0, MAX_BODY_CHARS - headline.length - WINDOW_LINE.length - 4);
   return headline + '\n\n' + list + '\n\n' + WINDOW_LINE;
 }

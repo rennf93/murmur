@@ -544,8 +544,6 @@ export interface SessionMessage {
   listen?: boolean;
   // What the turn that just ended asks its user (null: nothing), or the open question window.
   ask?: string | null;
-  // This stop follows one that a stop hook blocked.
-  again?: boolean;
   // A person typed this prompt.
   typed?: boolean;
 }

@@ -83,6 +83,7 @@ const hooksOf = (client: 'claude' | 'codex' | 'gemini' | 'zcode'): HookCfg[] => 
     hooks.push(
       { event: 'PreToolUse', command: 'murmur hook ask', matcher: 'AskUserQuestion' },
       { event: 'PostToolUse', command: 'murmur hook answered', matcher: 'AskUserQuestion' },
+      { event: 'PostToolUseFailure', command: 'murmur hook answered', matcher: 'AskUserQuestion' },
     );
   }
   return hooks;
@@ -144,6 +145,7 @@ describe('claude', () => {
       'murmur hook stop',
       'murmur hook session-end',
       'murmur hook ask',
+      'murmur hook answered',
       'murmur hook answered',
     ]);
     // Nothing existed, so nothing was backed up.

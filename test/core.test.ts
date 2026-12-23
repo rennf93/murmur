@@ -23,6 +23,7 @@ import type { DeliveryMode, ErrorCode, MessageKind, ServedKind, ThreadListEntry,
 import { Store } from '../src/store.js';
 import type { DeliveryRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
+import type { HostRef } from '../src/protocol.js';
 import { usageRows } from './fixtures/usage.js';
 import { fillInbox, fillThread } from './fixtures/full.js';
 
@@ -4126,13 +4127,51 @@ describe('a session asking its user', () => {
     expect(open()).toBeNull();
   });
 
+  it('asks the same again right after it was settled', () => {
+    core.askOwner(id, 'Go?');
+    core.settleAsk(id);
+    core.askOwner(id, 'Go?');
+    expect(state(open()!)).toBe('queued');
+  });
+
   it('keeps the open question when the next one is refused', () => {
-    core.askOwner(id, 'First?');
-    core.askOwner(id, 'Second?');
-    const two = open()!;
-    expectCoreError(() => core.askOwner(id, 'First?'), 'duplicate');
-    expect(open()).toBe(two);
-    expect(state(two)).toBe('queued');
+    let n = 0;
+    const askMany = (): void => {
+      for (; n < 100; n += 1) {
+        core.askOwner(id, 'Question ' + String(n) + '?');
+      }
+    };
+    expectCoreError(askMany, 'rate_limited');
+    const last = open()!;
+    expect(store.messageById(last)!.body).toBe('Question ' + String(n - 1) + '?');
+    expect(state(last)).toBe('queued');
+  });
+
+  it.each([
+    ['one group', 'all', ['asker', 'beta']],
+    ['a group only the owner starts threads in', 'owner', ['asker', 'beta']],
+    ['a group of the asker and the owner', 'all', ['asker', 'boss']],
+  ] as const)('files the question in no group for an asker in %s', (_name, starters, members) => {
+    const asker = store.sessionById(id)!.handle;
+    core.groups('create', 'crew', members.map((m) => (m === 'asker' ? asker : m)));
+    core.groups('starters', 'crew', undefined, { starters });
+    const first = core.askOwner(id, 'Go?')!;
+    const next = core.askOwner(id, 'Now?')!;
+    expect(store.threadMeta(first.threadId)).toMatchObject({ group: null, name: 'Asked in its window' });
+    expect(next.threadId).toBe(first.threadId);
+  });
+
+  it('settles the question of a session ended by a reboot', () => {
+    const host = (boot: string, pid: number): HostRef => ({ ...alive(pid), machine: boot, machineName: 'studio', machineFingerprint: 'f1', machineUptime: 1 });
+    const start = (cli: string, at: HostRef): number => core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: cli, host: at }).id;
+    id = start('old', host('boot-1', 21));
+    core.askOwner(id, 'Go?');
+    const one = open()!;
+    advance(60 * 60 * 1000);
+    start('new', host('boot-2', 22));
+    expect(store.sessionById(id)!.state).toBe('ended');
+    expect(open()).toBeNull();
+    expect(state(one)).toBe('acknowledged');
   });
 
   it('keeps the question over a rename and a merge, and archiving settles it', () => {

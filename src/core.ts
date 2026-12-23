@@ -633,7 +633,8 @@ export class MurmurCore {
   // asked: the recipients that make a repeat a duplicate; a reply leaves out the ones it adds.
   // place: the message a reply answers or the thread a send names. It counts for the owner alone, whose dashboard takes a
   // refused repeat as arrived. An agent's repeat is refused anywhere: two that answer each other with the same words must stop.
-  checkLimits(sender: string, body: string, recipients: string[], asked = recipients, place = ''): void {
+  // repeats: the same words may go out again (a session's question, asked anew).
+  checkLimits(sender: string, body: string, recipients: string[], asked = recipients, place = '', repeats = false): void {
     const ts = this.nowMs();
     const times = this.sendTimes.get(sender) ?? [];
     const recent = times.filter((t) => ts - t < RATE_WINDOW_MS);
@@ -647,7 +648,7 @@ export class MurmurCore {
     const fingerprint = sender + '\u0000' + body + '\u0000' + JSON.stringify(asked) + '\u0000' + at;
     const dups = this.dupTimes.get(fingerprint) ?? [];
     const freshDups = dups.filter((t) => ts - t < DUP_WINDOW_MS);
-    if (freshDups.length > 0) {
+    if (freshDups.length > 0 && !repeats) {
       throw new MurmurError(
         'duplicate',
         'identical message from ' + sender + ' already sent within ' + String(DUP_WINDOW_MS) + 'ms',
@@ -690,7 +691,7 @@ export class MurmurCore {
       via?: string | null;
       // Sent from the dashboard's own connection: only there does @everyone count.
       dashboard?: boolean;
-      // The body quotes a session's reply: a name in it tags nobody.
+      // The body quotes a session's reply: a name in it tags nobody, it goes into no group and may repeat.
       quoted?: boolean;
     },
   ): { result: SendResult; pushes: PushTarget[] } {
@@ -723,7 +724,7 @@ export class MurmurCore {
     const named = plain ? match : null;
     const groups = named === null ? resolved.groups : [named];
     // With a new thread asked for, naming a group's members still talks to it.
-    const owned = this.groupFor(sender, match === null ? resolved.groups : [match]);
+    const owned = arg.quoted === true ? null : this.groupFor(sender, match === null ? resolved.groups : [match]);
     // A send to one group, with no thread named, continues that group's conversation,
     // unless the sender belongs to other groups only.
     const group = plain && groups.length === 1 && this.writesInto(sender, groups[0] as string) ? (groups[0] as string) : null;
@@ -766,7 +767,7 @@ export class MurmurCore {
     const announced = new Set(tags.everyone ? recipients : []);
     const fullInbox = this.leftOut(recipients, (h) => announced.has(h) || (match === null && direct.has(h)));
     const reached = recipients.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, reached.filter((h) => !announced.has(h)), some ? arg.to : recipients, 't' + String(arg.threadId) + (topic ?? ''));
+    this.checkLimits(sender, arg.body, reached.filter((h) => !announced.has(h)), some ? arg.to : recipients, 't' + String(arg.threadId) + (topic ?? ''), arg.quoted);
     this.store.setArchived(reached, null);
     const ts = this.nowMs();
     let threadId: number;
@@ -2054,6 +2055,7 @@ export class MurmurCore {
         continue;
       }
       this.store.updateSession(old.id, { state: 'ended', stateAt: ts });
+      this.settleAsk(old.id);
       if (!this.sharesHandle(old)) {
         this.store.deleteNativeTransport(old.handle);
       }

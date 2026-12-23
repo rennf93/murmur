@@ -4844,8 +4844,7 @@ describe('the open question of a session', () => {
   it.each([
     ['an untyped prompt', 'prompt', {}, 1],
     ['a stop that asks nothing', 'stop', { ask: null }, 1],
-    ['a second stop without the reply', 'stop', { again: true }, 1],
-    ['a second stop that asks nothing', 'stop', { ask: null, again: true }, 0],
+    ['the start of a turn', 'prompt', { typed: false }, 1],
     ['a closed window', 'answered', {}, 0],
     ['the end of the session', 'session-end', {}, 0],
   ])('after %s', async (_name, event, extra, left) => {
@@ -4856,27 +4855,34 @@ describe('the open question of a session', () => {
     expect(inbox()).toHaveLength(left);
   });
 
-  it('stands after a turn about messages the stop before handed over', async () => {
-    const { stack, client, hook, inbox } = await asking();
-    const peer = await connectPeer(stack, { handle: 'other' });
-    const pull = (): Promise<unknown> => req(client, { type: 'fetch-push', handle: 'asker', limit: 10 });
-    await hook('stop', { ask: 'Merge it?' });
-    await req(peer.client, { type: 'send', threadId: null, to: ['asker'], body: 'news' });
-    await hook('stop', { ask: null });
-    await pull();
-    await hook('stop', { ask: null, again: true });
-    expect(inbox()).toEqual(['Merge it?']);
-    await pull();
-    await hook('stop', { ask: null, again: true });
-    expect(inbox()).toEqual([]);
+  it.each(['ask', 'answered'])('leaves the session busy or idle on %s', async (event) => {
+    const { stack, hook } = await asking();
+    const state = (): string => stack.store.sessionsForHandle('asker')[0]!.state;
+    for (const turn of ['prompt', 'stop']) {
+      await hook(turn);
+      const before = state();
+      await hook(event, { ask: 'Go?' });
+      expect(state()).toBe(before);
+    }
+  });
+
+  it('pushes the question to a connected owner at once', async () => {
+    const { stack, hook } = await asking();
+    const owner = await connectPeer(stack);
+    await req(owner.client, { type: 'register', owner: true, clientKind: 'adapter', listen: true });
+    await hook('stop', { ask: 'Go?' });
+    await vi.waitFor(() => expect(pushesOf(owner).map((p) => p.payload.text).join()).toContain('Go?'));
   });
 
   it('stays silent and uncounted when the question cannot be sent', async () => {
     const { stack, hook, inbox } = await asking();
     await hook('stop', { ask: 'First?' });
-    await hook('stop', { ask: 'Second?' });
-    await expect(hook('stop', { ask: 'First?' })).resolves.toEqual({ handle: 'asker' });
-    expect(inbox()).toEqual(['Second?']);
+    for (let i = 0; i < 40; i += 1) {
+      await hook('stop', { ask: 'Question ' + String(i) + '?' });
+    }
+    const [last] = inbox();
+    await expect(hook('stop', { ask: 'One too many?' })).resolves.toEqual({ handle: 'asker' });
+    expect(inbox()).toEqual([last]);
     expect(stack.store.sessionsForHandle('asker')[0]!.state).toBe('idle');
     const owner = await connectPeer(stack);
     await req(owner.client, { type: 'register', owner: true, clientKind: 'cli' });
@@ -4885,7 +4891,6 @@ describe('the open question of a session', () => {
 
   it.each([
     [{ ask: 4 }, 'ask must be a string'],
-    [{ again: 'yes' }, 'again must be a boolean'],
     [{ typed: 1 }, 'typed must be a boolean'],
   ])('refuses %o', async (extra, message) => {
     const { hook } = await asking();

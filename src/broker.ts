@@ -103,8 +103,6 @@ interface ConnState {
   handle: string | null;
   // The names this connection was bound to before a rename, which an adapter may still send.
   formerly: Set<string>;
-  // The session whose stop this connection last reported, until its fetch-push.
-  stopOf: number | null;
   // The session the owner typed in, for an owner register that named its
   // ancestors; stamped on every message this connection sends.
   via: string | null;
@@ -397,8 +395,6 @@ export class Broker {
   // Newest first, in memory: it starts empty with the broker.
   private readonly refusals: Refusal[] = [];
   private refusedTotal = 0;
-  // Sessions whose last stop handed messages over. shortcut: in memory, so a broker restart between two stops settles the question.
-  private readonly handedAtStop = new Set<number>();
   private readonly version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   private stopped = false;
   private stopPromise: Promise<void> | null = null;
@@ -501,7 +497,6 @@ export class Broker {
       authenticated: false,
       handle: null,
       formerly: new Set<string>(),
-      stopOf: null,
       via: null,
       dashboard: false,
       live: false,
@@ -874,7 +869,6 @@ export class Broker {
     const title = optString(rec, 'title');
     const listen = optBool(rec, 'listen') === true;
     const ask = rec.ask === null ? null : optString(rec, 'ask')?.slice(0, MAX_BODY_CHARS);
-    const again = optBool(rec, 'again') === true;
     const typed = optBool(rec, 'typed') === true;
     let native: { socketPath: string; token: string } | undefined;
     if (rec.native !== undefined) {
@@ -911,9 +905,7 @@ export class Broker {
         this.bind(other, session.handle, other.live);
       }
     }
-    await this.keepAsk(session.id, event, ask, again, typed);
-    // The fetch-push that follows a stop says whether it handed messages over.
-    conn.stopOf = event === 'stop' ? session.id : null;
+    await this.keepAsk(session.id, event, ask, typed);
     if (event === 'session-end') {
       this.notifyPeerOffline(session.handle);
       return { handle: session.handle };
@@ -928,7 +920,7 @@ export class Broker {
 
   // The open question of a session in the owner's inbox. It must never fail a
   // hook, and a refusal is not counted: nobody sent anything.
-  private async keepAsk(sessionId: number, event: HookEvent, ask: string | null | undefined, again: boolean, typed: boolean): Promise<void> {
+  private async keepAsk(sessionId: number, event: HookEvent, ask: string | null | undefined, typed: boolean): Promise<void> {
     try {
       if ((event === 'stop' || event === 'ask') && typeof ask === 'string' && ask !== '') {
         const sent = this.core.askOwner(sessionId, ask);
@@ -936,11 +928,7 @@ export class Broker {
           await this.executePushes(sent.pushes);
           this.checkWaiters(sent.threadId);
         }
-      } else if (
-        (event === 'prompt' && typed) || event === 'answered' || event === 'session-end' ||
-        // A second stop that asks nothing, unless the turn was about messages the stop before handed over.
-        (event === 'stop' && again && ask === null && !this.handedAtStop.has(sessionId))
-      ) {
+      } else if ((event === 'prompt' && typed) || event === 'answered' || event === 'session-end') {
         this.core.settleAsk(sessionId);
       }
     } catch {
@@ -1395,14 +1383,6 @@ export class Broker {
       throw badRequest('cards must be a non-negative integer');
     }
     const result = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle));
-    if (conn.stopOf !== null) {
-      if (result.messages.length > 0) {
-        this.handedAtStop.add(conn.stopOf);
-      } else {
-        this.handedAtStop.delete(conn.stopOf);
-      }
-      conn.stopOf = null;
-    }
     if (cards > 0) {
       result.cards = this.core.pendingCards(handle, cards);
     }
