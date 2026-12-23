@@ -21,7 +21,7 @@ The plugin runs inside opencode, holds a connection to the broker, and announces
 
 ## Token counts
 
-At the end of each turn the plugin asks opencode for the messages of the session and of the sessions it started, adds up their token counts and sends the totals to the broker, never text. Run `murmur install opencode` again and restart opencode to get this.
+At the end of each turn the plugin asks opencode for the messages of the session and of the sessions it started, adds up their token counts and sends the totals to the broker, never text. The call opencode makes for a session title is not counted. Run `murmur install opencode` again and restart opencode to get this.
 
 ## Known limits
 

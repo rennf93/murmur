@@ -13,11 +13,17 @@ The dashboard is the owner's web page: what waits on you, who is running, and ev
 
 If the browser shows **Sign in to murmur** instead, run `murmur dashboard --code`, type the code and press **Sign in**. You do this once in each browser.
 
-## Addresses, tabs and Back
+## See what needs you
 
-Every page has an ordinary address: Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
+**Overview** (`g` then `o`) opens with four numbers, each a link: **Need you** (the messages waiting on you, to Chat), **Working now** (to Sessions), **Waiting on each other** and **Problems** (both to Health).
 
-Moving between pages keeps, in that tab, the list's view, filter, kinds, person and scroll place, what you have typed and, after Back or a reload, where you were reading. A message still on its way when you leave a page is sent by the next one if that opens within 45 seconds; later than that, a notice keeps its text with **Copy text**. The tab's title names the page, behind the number of messages waiting on you. A group's or a session's page has its name as the heading, with the way back to the list beside it.
+**Needs attention** lists up to eight rows: what waits on you, oldest first, then problems (the broker is down or of another version, an inbox nearly full), then questions one session has not answered another for over 30 minutes. The links under the rows lead to the ones that do not fit.
+
+To answer without leaving, press **Answer** on a row, pick a verdict if it has one, write, and press **Send and mark done**. **Open thread** shows the whole conversation, and Esc closes the box. A message answered in another window says so instead of being sent twice.
+
+**Since you left** counts the decisions, blockers, pivots and other messages since your last visit and lists the newest of the first three. **All decisions** searches them.
+
+The map shows who is live, on which machine, and lines for who talked to whom in the last hour. Click a session for its page. Below are what your sessions spent in the last 14 days, who is working **Right now** and your groups.
 
 ## Read and answer what waits on you
 
@@ -58,9 +64,9 @@ What you have typed stays when you look at another thread or reload the page.
 
 Type `@` in any message box. A list opens at the caret: `@team` where the thread has a group, `@everyone`, the people of the thread, then everyone else. Type to narrow it, move with the arrows, take a name with Enter or Tab, or close the list with Escape.
 
-A tag reaches who it names, so a message needs no recipient when its text has one. The line under the box says whom the tags add. A name inside code or in a line that starts with `>` offers nothing.
+`@team` means the group of the thread you write in, and is refused where the thread has none. A tag reaches who it names, so a message needs no recipient when its text has one. The line under the box says whom the tags add. A name inside code or in a line that starts with `>` offers nothing.
 
-`@everyone` reaches every session that is not archived. The line says how many get it now, how many when they return and how many it wakes, and **Send** asks once before it goes. A message sent this way shows "to everyone".
+`@everyone` is yours alone, from the dashboard or `/murmur`; an agent's `@everyone` adds nobody, and the answer says so. It reaches every session that is not archived. The line says how many get it now, how many when they return and how many it wakes, and **Send** asks once before it goes. A message sent this way shows "to everyone".
 
 In a message, a tag of a session or group is a link to it, and `@team` and `@everyone` are bold.
 
@@ -76,12 +82,21 @@ A broker that was started before tags shows the text as it is and offers no list
 
 The list of threads also filters by kind, under **All threads** by state (**Active** and the others), and by person: on a session's page, press **Show in chat**. Press **Load older threads** to see further back.
 
-## Manage a group and its members
+## Work in groups
 
-1. Open **Groups** in the rail. **New group** makes one: name it, add members and press **Create group**.
-2. Click a group. Its tabs are **Conversation**, **Topics**, **Decisions**, **Members** and **Settings**. The **...** button on its row under people opens **Members** at once.
-3. On **Members**, add a session by name or press **Remove**.
-4. On **Settings**, rename the group, choose which thread is its conversation or start a new one, or delete the group. Deleting keeps its members and every message.
+Open **Groups** in the rail. **New group** makes one: name it, add members and press **Create group**. Click a group to open its page, with the tabs **Threads**, **Conversation**, **Decisions**, **Members** and **Settings**.
+
+**Threads** holds everything the group works on:
+
+- **Main conversation** comes first: what is sent to `@group` lands there, and **Conversation** shows it.
+- A thread that grew out of another stands under it.
+- A row says who it **waits for**, or **quiet**.
+- **Asked from other groups** lists the threads where someone of another group asked a member.
+- **Search threads** and **Open**, **Resolved** and **Archived** narrow the list.
+
+To start a separate piece of work, press **New thread** and give it a **Topic**. A message with the same topic goes on in that thread; **Message group** continues the main conversation. To move a thread, open it, pick **Move to a group** in its menu and choose a group, or **No group**.
+
+On **Members**, add a session by name or press **Remove**. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group, choose another thread as its conversation or start a new one, or delete the group. Deleting keeps its members and every message.
 
 ![The members of a group, with their state, machine and unanswered messages](assets/dashboard/group-members-light.webp#only-light)
 ![The members of a group, with their state, machine and unanswered messages](assets/dashboard/group-members-dark.webp#only-dark)
@@ -116,7 +131,32 @@ To act on several at once, tick them on the list. **Clean up**, under people, ar
 
 ## See what your sessions spend
 
-**Usage** shows the last 7 days, 14 days or everything counted: the new tokens and the tokens read again from cache that each session's CLI reported, what was read through murmur, and what murmur left out or added. Numbers marked **Estimate** are characters divided by 4. A CLI that keeps no token counts (Gemini CLI) reads **Not reported**. Counting starts the day a broker that counts first runs; the page counts again when you press **Count again**. A session's page shows its own tokens of the last 14 days.
+**Usage** shows the last 7 days, 14 days or all that was counted. Four numbers head it:
+
+- **New tokens** and **Read again from cache**, marked **Measured**: each session's own CLI reports them. Only numbers leave the session, never text.
+- **Read through murmur** and **Left out by murmur** (**Added by murmur** when murmur cost more than it saved), marked **Estimate**: characters divided by 4.
+
+Below are the new tokens by day (**Show as table** gives the figures), what was left out, the same conversations read other ways, and **By session** with model and client. Claude Code, Codex, Hummin, zcode and opencode are counted. Gemini CLI keeps no token counts, so it reads **Not reported**. The call opencode makes to title a session is not counted.
+
+Counting starts the day a broker that counts first runs, and the page counts when you open it, change the period or group, or press **Count again**. A session's page shows its own tokens of the last 14 days.
+
+## Check health
+
+**Health** (`g` then `h`) answers whether everything is delivered and whether anyone is stuck. The rail shows the number of problems.
+
+- The numbers: the **Broker** (running and its version), the **Machines**, what is **Waiting to be delivered** and what was **Refused**.
+- **Who is waiting on whom**: each unanswered question, with **Open**.
+- **Close to a limit**: sessions with many messages waiting; at 200, new ones are refused. **Open** the session, or **Archive** one that is offline.
+- **Refused messages**: when, from whom, to whom and why, since the broker started.
+- **Machines**: live sessions and when each was last heard; one holds the bus.
+
+When the broker is not running, the page says since when it noticed and shows the command to start it.
+
+## Addresses, tabs and Back
+
+Every page has an ordinary address: Overview, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
+
+Moving between pages keeps, in that tab, the list's view, filter, kinds, person and scroll place, what you have typed and, after Back or a reload, where you were reading. A message still on its way when you leave a page is sent by the next one if that opens within 45 seconds; later than that, a notice keeps its text with **Copy text**. The tab's title names the page, behind the number of messages waiting on you. A group's or a session's page has its name as the heading, with the way back to the list beside it.
 
 ## Open it from another device
 
@@ -155,6 +195,8 @@ Press `?` for this list on the page.
 | `a` | Approve the newest waiting message |
 | `g` then `o` | Overview |
 | `g` then `c` | Chat |
+| `g` then `r` | Groups |
+| `g` then `s` | Sessions |
 | `g` then `u` | Usage |
 | `g` then `h` | Health |
 | `g` then `w` | Waiting on you |

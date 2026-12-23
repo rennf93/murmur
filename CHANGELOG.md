@@ -19,10 +19,11 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 - zcode and opencode sessions report the tokens they used, like Claude Code, Codex and Hummin. Run `murmur install opencode` again for opencode, and restart your sessions.
 - The Health page's refused messages say how many of them the breakdown and the table cover, and name only the sessions whose inbox was full.
 - A Usage page: the tokens each session reported, what was read through murmur, and what murmur left out or added, by day and by session. A session's page shows its own. Restart the broker to get it.
-- An Overview page: what needs you, who is working and the recent usage. A Health page: the broker, who waits on whom, sessions near their inbox limit, refused messages and machines, with a count of problems on its rail entry.
+- An Overview page: what needs you, with an answer in place, what happened since you left, a map of who is live and talking, recent usage, who is working and your groups.
+- A Health page: the broker, who waits on whom, sessions close to the limit of waiting messages, refused messages and machines, with a count of problems in the rail.
 - "+N" in the dashboard opens the list it stands for.
 - A guide, "Use the dashboard", with pictures of the page.
-- Groups pages: create, rename and delete a group, manage its members, read its topics and decisions, and choose its conversation. A click on a group opens its page.
+- Groups pages: create, rename and delete a group, manage its members, see its threads and what other groups asked it, read its decisions, and choose its conversation. A click on a group opens its page.
 - Sessions pages: every agent on every machine, with rename, merge, role, clear, archive and clean up. A page for each session, with the CLI's own session ID, takes the place of the drawer.
 - Archived sessions: sends to a group skip them, and they come back when they return or are named.
 
