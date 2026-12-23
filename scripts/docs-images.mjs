@@ -18,6 +18,10 @@ const PICTURES = [
     click(await find('[aria-label^="Answer m"]'));
     type('.dock-ta', 'Five. A slow restart of the database is the case that matters.');`],
   ['settings-access', '#/settings', DESKTOP, `await find('.set-row', 'Add a device');`],
+  ['group-members', '#/group/team-api/members', DESKTOP, `await find('.tbl tbody tr', 'reviewer');`],
+  ['group-decisions', '#/group/team-api/decisions', DESKTOP, `await find('.att', 'Rate limit');`],
+  ['sessions', '#/sessions', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
+  ['session', '#/session/load-tester', DESKTOP, `await find('.ph h2', 'load-tester'); await find('.att');`],
   ['phone-chat', '#/chat', PHONE, CONVERSATION],
 ];
 

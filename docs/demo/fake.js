@@ -314,6 +314,7 @@ function statusOf(p) {
     archived: p.archived,
     createdAt: ago(30 * 1440),
     runs: p.isOwner ? 0 : 1,
+    sessionId: p.isOwner ? null : '7f3a2c10-5b1e-4d8a-9c42-' + String(peers.indexOf(p)).padStart(12, '0'),
     cwd: p.folder ? '/work/' + p.folder : null,
     machine: p.machine || null,
   };

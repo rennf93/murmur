@@ -24,7 +24,7 @@ export type PresenceKind = 'online' | 'busy' | 'idle' | 'offline' | 'presumed-of
 export type ClientKind = 'mcp' | 'cli' | 'hook' | 'adapter';
 export type CliName = 'claude' | 'codex' | 'gemini' | 'zcode' | 'opencode' | 'hummin' | 'other';
 export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'session-end';
-export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete';
+export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation';
 export type WaitUntil = 'all_replied' | 'any_replied';
 export type MessageKind = 'decision' | 'pivot' | 'action' | 'question' | 'answer' | 'status' | 'blocker' | 'fyi';
 export const MESSAGE_KINDS: readonly MessageKind[] = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
@@ -167,6 +167,8 @@ export interface ThreadResult extends ThreadInfo {
 
 export interface SearchHit extends MessageSummary {
   snippet: string;
+  // Only when a group is searched: the message that replaced this one.
+  supersededBy?: number;
 }
 
 export interface SearchResult {
@@ -232,6 +234,14 @@ export interface PeerStatus {
   machine: string | null;
   // Only with detail: unread without fyi and status.
   unanswered?: number;
+  // Only with detail: deliveries that count toward the inbox cap, whether it
+  // is archived, when it was first seen, how many sessions held the name and
+  // the CLI's own id of the one it stands on now (the live one, else the newest).
+  backlog?: number;
+  archived?: boolean;
+  createdAt?: number;
+  runs?: number;
+  sessionId?: string | null;
 }
 
 export interface StatusResult {
@@ -247,6 +257,14 @@ export interface GroupsResult {
   createdAt: number;
   // The group's current conversation, continued by a send to just this group.
   threadId: number | null;
+  // The rest only with detail. The messages are those of the threads anything
+  // was sent to the group in: the latest, how many in the last 7 days, and the
+  // deliveries of them a member has not answered, without fyi and status.
+  lastAt?: number | null;
+  last?: { sender: string; firstLine: string } | null;
+  week?: number;
+  unanswered?: number;
+  archived?: string[];
 }
 
 export interface ReadResult {
@@ -453,6 +471,8 @@ export interface InboxMessage {
   id: number;
   type: 'inbox';
   unreadOnly: boolean;
+  // Another session's inbox, without fyi and status; for the owner's connection only.
+  handle?: string;
 }
 
 export interface ThreadMessage {
@@ -484,6 +504,8 @@ export interface SearchMessage {
   sender?: string;
   threadId?: number;
   sinceMs?: number;
+  // Only messages in threads where something was sent to this group.
+  group?: string;
   // Drop messages a later message supersedes.
   current?: boolean;
   limit?: number;
@@ -550,6 +572,11 @@ export interface GroupsMessage {
   action: GroupAction;
   name?: string;
   members?: string[];
+  // rename: the new name. conversation: the thread, or null for a new one.
+  to?: string;
+  threadId?: number | null;
+  // Each group also has lastAt, last, week, unanswered and archived.
+  detail?: boolean;
 }
 
 export interface StatusMessage {
@@ -561,6 +588,27 @@ export interface StatusMessage {
   // Each peer also has unanswered.
   detail?: boolean;
 }
+
+export type PeerAction = 'rename' | 'merge' | 'role' | 'clear' | 'archive' | 'unarchive';
+export const PEER_ACTIONS: readonly PeerAction[] = ['rename', 'merge', 'role', 'clear', 'archive', 'unarchive'];
+
+// The owner's connection only. rename, merge and role take handle; clear,
+// archive and unarchive take handles.
+export interface PeerMessage {
+  v: number;
+  id: number;
+  type: 'peer';
+  action: PeerAction;
+  handle?: string;
+  handles?: string[];
+  to?: string;
+  into?: string;
+  role?: string;
+}
+
+// { handle } for rename, merge and role; { cleared } for clear; { handles },
+// the ones that changed, for archive and unarchive.
+export type PeerResult = { handle: string } | { cleared: number } | { handles: string[] };
 
 export interface PruneMessage {
   v: number;
@@ -622,6 +670,7 @@ export type ClientMessage =
   | WaitMessage
   | GroupsMessage
   | StatusMessage
+  | PeerMessage
   | PruneMessage
   | HookMessage
   | NativeRegisterMessage

@@ -17,6 +17,8 @@ export interface PeerRow {
   lastSeenAt: number | null;
   lastHookActivityAt: number | null;
   hookState: string | null;
+  // When the owner archived it; it counts only while no live session holds the handle.
+  archivedAt: number | null;
 }
 
 export interface SessionRow {
@@ -42,6 +44,8 @@ export interface SessionRow {
   pinned: boolean;
   // The handle a live session took while this one was away; it goes back to it once that name is free.
   displacedFrom: string | null;
+  // The names the owner renamed this session away from, space separated; it cannot claim them back.
+  renamedFrom: string | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -96,6 +100,7 @@ interface PeerRecord {
   last_seen_at: number | null;
   last_hook_activity_at: number | null;
   hook_state: string | null;
+  archived_at: number | null;
 }
 
 interface GroupRecord {
@@ -169,6 +174,7 @@ interface SessionRecord {
   state_at: number | null;
   pinned: number;
   displaced_from: string | null;
+  renamed_from: string | null;
   started_at: number;
   updated_at: number;
 }
@@ -332,6 +338,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['sessions', 'host_label', 'TEXT'],
   ['sessions', 'host_fingerprint', 'TEXT'],
   ['sessions', 'displaced_from', 'TEXT'],
+  ['sessions', 'renamed_from', 'TEXT'],
+  ['peers', 'archived_at', 'INTEGER'],
 ];
 
 // External-content index over messages. Messages are never deleted or have
@@ -354,6 +362,13 @@ const THREAD_FILTER_SQL: Record<ThreadFilter, string> = {
   archived: 't.archived_at IS NOT NULL',
 };
 
+// The threads where some message went to a group.
+const GROUP_THREADS_SQL = 'SELECT g.thread_id FROM messages g, json_each(g.groups_json) j WHERE j.value = ?';
+
+// How far a delivery has come, the least first.
+const DELIVERY_RANK_SQL = (column: string): string =>
+  'CASE ' + column + " WHEN 'queued' THEN 0 WHEN 'sent' THEN 1 WHEN 'delivered' THEN 2 WHEN 'acknowledged' THEN 3 ELSE 4 END";
+
 // Delivery states that still count as unread for inbox purposes.
 const UNREAD_STATES_SQL = "('queued','sent','delivered')";
 
@@ -367,6 +382,7 @@ function toPeerRow(r: PeerRecord): PeerRow {
     lastSeenAt: r.last_seen_at,
     lastHookActivityAt: r.last_hook_activity_at,
     hookState: r.hook_state,
+    archivedAt: r.archived_at,
   };
 }
 
@@ -387,6 +403,7 @@ function toSessionRow(r: SessionRecord): SessionRow {
     stateAt: r.state_at,
     pinned: r.pinned === 1,
     displacedFrom: r.displaced_from,
+    renamedFrom: r.renamed_from,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
   };
@@ -445,8 +462,8 @@ function placeholders(n: number): string {
 
 // The one group whose members are exactly these recipients (two or more), the
 // sender counted when it is a member: naming a group's members is talking to it.
-export function groupOfMembers(groups: Array<{ name: string; members: string[] }>, recipients: string[], sender: string): string | null {
-  if (recipients.length < 2) {
+export function groupOfMembers(groups: Array<{ name: string; members: string[] }>, recipients: string[], sender: string, least = 2): string | null {
+  if (recipients.length < least) {
     return null;
   }
   const hits = groups.filter((g) => {
@@ -584,6 +601,16 @@ export class Store {
     ).run(handle, display, role, isOwner ? 1 : 0, now, now);
   }
 
+  // upsertPeer keeps the old value on null, so dropping a display name is its own write.
+  clearDisplay(handle: string): void {
+    this.stmt('UPDATE peers SET display = NULL WHERE handle = ?').run(handle);
+  }
+
+  // A group of this name has messages, whether or not it still exists.
+  groupInHistory(name: string): boolean {
+    return this.stmt('SELECT 1 FROM messages WHERE instr(groups_json, ?) > 0 LIMIT 1').get(JSON.stringify(name)) !== undefined;
+  }
+
   // A handle is a name for one identity, so a rename moves every reference
   // with it (peer row, sessions, native transport, group membership,
   // deliveries, sent messages, created threads, usage counts), atomically. Throws a plain
@@ -612,7 +639,8 @@ export class Store {
 
   // Folds one identity into another that already exists: everything addressed
   // to, sent by or held by `from` becomes `into`'s, and `from` is deleted. Where
-  // both hold the same delivery or membership, `into`'s row is kept.
+  // both hold a membership, `into`'s row is kept, and of a delivery the one that
+  // came further. What one sent to the other is no longer anyone's to answer.
   mergePeer(from: string, into: string): void {
     const merge = this.db.transaction(() => {
       this.stmt('DELETE FROM native_transports WHERE owner = ? AND EXISTS (SELECT 1 FROM native_transports WHERE owner = ?)').run(into, from);
@@ -620,12 +648,21 @@ export class Store {
       this.stmt('UPDATE sessions SET handle = ? WHERE handle = ?').run(into, from);
       this.stmt('UPDATE OR IGNORE group_members SET handle = ? WHERE handle = ?').run(into, from);
       this.stmt('DELETE FROM group_members WHERE handle = ?').run(from);
+      this.stmt(
+        'DELETE FROM deliveries WHERE (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?)) ' +
+        'OR (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?))',
+      ).run(from, into, into, from);
+      this.stmt(
+        'DELETE FROM deliveries WHERE recipient = ? AND EXISTS (SELECT 1 FROM deliveries f WHERE f.message_id = deliveries.message_id ' +
+        'AND f.recipient = ? AND ' + DELIVERY_RANK_SQL('f.state') + ' > ' + DELIVERY_RANK_SQL('deliveries.state') + ')',
+      ).run(into, from);
       this.stmt('UPDATE OR IGNORE deliveries SET recipient = ? WHERE recipient = ?').run(into, from);
       this.stmt('DELETE FROM deliveries WHERE recipient = ?').run(from);
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(into, from);
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(into, from);
       this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(into, from);
       this.stmt('UPDATE threads SET state_by = ? WHERE state_by = ?').run(into, from);
+      this.stmt("UPDATE peers SET role = (SELECT role FROM peers WHERE handle = ?) WHERE handle = ? AND coalesce(role, '') = ''").run(from, into);
       this.stmt('DELETE FROM peers WHERE handle = ?').run(from);
       this.moveUsage(from, into);
     });
@@ -684,6 +721,37 @@ export class Store {
     put();
   }
 
+  // Before an owner's rename or merge moves the sessions: they keep the new name
+  // against the CLI's title, a configured handle and a name lost earlier.
+  ownerNames(from: string, to: string): void {
+    this.stmt(
+      `UPDATE sessions SET pinned = 1, displaced_from = NULL,
+         renamed_from = trim(replace(' ' || coalesce(renamed_from, '') || ' ', ' ' || ? || ' ', ' ') || ' ' || ?)
+       WHERE handle = ?`,
+    ).run(to, from, from);
+    this.stmt('UPDATE sessions SET displaced_from = NULL WHERE displaced_from = ?').run(from);
+  }
+
+  // A null time brings the peers back.
+  setArchived(handles: string[], at: number | null): void {
+    this.stmt('UPDATE peers SET archived_at = ? WHERE handle IN (SELECT value FROM json_each(?))').run(at, JSON.stringify(handles));
+  }
+
+  setRole(handle: string, role: string | null): void {
+    this.stmt('UPDATE peers SET role = ? WHERE handle = ?').run(role, handle);
+  }
+
+  // The deliveries that count toward the inbox cap.
+  backlog(handle: string): number {
+    return this.deliveryStatesForRecipient(handle, ['queued', 'sent']);
+  }
+
+  // Everything waiting for the handle counts as handled. Returns how many.
+  clearWaiting(handle: string, now: number): number {
+    return this.stmt("UPDATE deliveries SET state = 'acknowledged', acked_at = ? WHERE recipient = ? AND state IN " + UNREAD_STATES_SQL)
+      .run(now, handle).changes;
+  }
+
   getPeer(handle: string): PeerRow | null {
     const rec = this.stmt('SELECT * FROM peers WHERE handle = ?').get(handle) as PeerRecord | undefined;
     return rec === undefined ? null : toPeerRow(rec);
@@ -727,8 +795,44 @@ export class Store {
     });
   }
 
+  // The name stored with past messages moves too, so the history stays the group's.
+  renameGroup(from: string, to: string): void {
+    const move = this.db.transaction(() => {
+      this.stmt('UPDATE groups SET name = ? WHERE name = ?').run(to, from);
+      this.stmt('UPDATE group_members SET group_name = ? WHERE group_name = ?').run(to, from);
+      this.stmt(
+        'UPDATE messages SET groups_json = (SELECT json_group_array(CASE value WHEN ? THEN ? ELSE value END) FROM json_each(messages.groups_json)) ' +
+        'WHERE groups_json IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(messages.groups_json) WHERE value = ?)',
+      ).run(from, to, from);
+    });
+    move();
+  }
+
+  threadHasGroup(threadId: number, group: string): boolean {
+    return this.stmt('SELECT 1 WHERE ? IN (' + GROUP_THREADS_SQL + ')').get(threadId, group) !== undefined;
+  }
+
+  // What happened in a group's threads; unanswered counts the members' deliveries.
+  groupStats(group: string, members: string[], sinceMs: number): { latest: MessageRow | null; since: number; unanswered: number } {
+    const latest = this.stmt('SELECT * FROM messages WHERE thread_id IN (' + GROUP_THREADS_SQL + ') ORDER BY created_at DESC, id DESC LIMIT 1')
+      .get(group) as MessageRecord | undefined;
+    const since = this.stmt('SELECT COUNT(*) AS n FROM messages WHERE thread_id IN (' + GROUP_THREADS_SQL + ') AND created_at >= ?')
+      .get(group, sinceMs) as CountRecord;
+    const unanswered = this.stmt(
+      'SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id ' +
+      'WHERE m.thread_id IN (' + GROUP_THREADS_SQL + ') AND d.recipient IN (SELECT value FROM json_each(?)) AND d.state IN ' + UNREAD_STATES_SQL +
+      ' AND (m.kind IS NULL OR m.kind NOT IN (' + placeholders(CARD_KINDS.length) + '))',
+    ).get(group, JSON.stringify(members), ...CARD_KINDS) as CountRecord;
+    return { latest: latest === undefined ? null : toMessageRow(latest), since: since.n, unanswered: unanswered.n };
+  }
+
+  // The newest message that supersedes this one.
+  supersededBy(id: number): number | null {
+    return (this.stmt('SELECT MAX(id) AS n FROM messages WHERE supersedes = ?').get(id) as { n: number | null }).n;
+  }
+
   // The group's current conversation: a send to just that group continues it.
-  setGroupThread(name: string, threadId: number): void {
+  setGroupThread(name: string, threadId: number | null): void {
     this.stmt('UPDATE groups SET thread_id = ? WHERE name = ?').run(threadId, name);
   }
 
@@ -891,6 +995,7 @@ export class Store {
     sender?: string;
     threadId?: number;
     sinceMs?: number;
+    group?: string;
     current: boolean;
     limit: number;
   }): Array<{ message: MessageRow; snippet: string }> {
@@ -915,6 +1020,10 @@ export class Store {
     if (arg.sinceMs !== undefined) {
       where.push('m.created_at >= ?');
       params.push(arg.sinceMs);
+    }
+    if (arg.group !== undefined) {
+      where.push('m.thread_id IN (' + GROUP_THREADS_SQL + ')');
+      params.push(arg.group);
     }
     if (arg.current) {
       where.push('NOT EXISTS (SELECT 1 FROM messages s WHERE s.supersedes = m.id)');
@@ -976,7 +1085,7 @@ export class Store {
     const where: string[] = [];
     const params: Array<string | number> = [];
     if (opts.group !== undefined) {
-      where.push('m.thread_id IN (SELECT g.thread_id FROM messages g, json_each(g.groups_json) j WHERE j.value = ?)');
+      where.push('m.thread_id IN (' + GROUP_THREADS_SQL + ')');
       params.push(opts.group);
     }
     if (opts.filter !== undefined) {

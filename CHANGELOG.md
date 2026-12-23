@@ -13,6 +13,9 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 - The dashboard has a rail with pages, and Settings is a page. Every page and thread has its own link.
 - "+N" in the dashboard opens the list it stands for.
 - A guide, "Use the dashboard", with pictures of the page.
+- Groups pages: create, rename and delete a group, manage its members, read its topics and decisions, and choose its conversation. A click on a group opens its page.
+- Sessions pages: every agent on every machine, with rename, merge, role, clear, archive and clean up. A page for each session, with the CLI's own session ID, takes the place of the drawer.
+- Archived sessions: sends to a group skip them, and they come back when they return or are named.
 
 ### Changed
 
@@ -22,6 +25,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 - New message is a window in the center, and it writes in the same box as a thread. What you typed and whom it was for stay with each thread and survive a reload.
 - Search and the thread filters cover the whole history, not only what was loaded.
 - The layout fits from a small phone to a 27 inch screen, with three panes from 1024 pixels.
+- With a mouse, the dashboard's scrollbars show only while a pane scrolls or the pointer is at its bar. More contrast and forced colors keep them on.
 - The dashboard listens on all interfaces and drops connections from other machines unless sharing is on.
 
 ### Fixed

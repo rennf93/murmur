@@ -16,6 +16,7 @@ import {
   MESSAGE_KINDS,
   MurmurError,
   NOTIFY_BATCH_MS,
+  PEER_ACTIONS,
   PROTOCOL_VERSION,
   THREADS_DEFAULT,
   THREAD_FILTERS,
@@ -41,6 +42,7 @@ import type {
   MessageKind,
   NotificationEvent,
   NotificationPayload,
+  PeerResult,
   PushEvent,
   PruneResult,
   PushPayload,
@@ -90,6 +92,8 @@ interface ConnState {
   // Handle this connection speaks as, or null. A second register (or
   // session) on one connection rebinds.
   handle: string | null;
+  // The names this connection was bound to before a rename, which an adapter may still send.
+  formerly: Set<string>;
   // The session the owner typed in, for an owner register that named its
   // ancestors; stamped on every message this connection sends.
   via: string | null;
@@ -139,7 +143,7 @@ const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'op
 const DELIVERY_MODES: readonly DeliveryMode[] = ['push', 'notify', 'silent'];
 const THREAD_STATES: readonly ThreadState[] = ['open', 'resolved'];
 const VERDICTS: readonly Verdict[] = ['agree', 'disagree', 'info', 'choice'];
-const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete'];
+const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete', 'rename', 'conversation'];
 const WAIT_UNTILS: readonly WaitUntil[] = ['all_replied', 'any_replied'];
 
 // What each answer counts as; a request not listed counts nothing.
@@ -349,8 +353,9 @@ export class Broker {
   private readonly notifyQueue = new Map<string, NotifyEntry>();
   // Thread id to waiters registered against that thread.
   private readonly waiters = new Map<number, Set<Waiter>>();
-  // Deliveries a push is sending right now (messageId:recipient): no other path hands them over.
-  private readonly inFlight = new Set<string>();
+  // Deliveries a push is sending right now: no other path hands them over. A
+  // rename meanwhile changes the recipient here too.
+  private readonly inFlight = new Set<{ messageId: number; recipient: string }>();
   // The whole body of each reply a wait hands over, for the count made once it was sent.
   private readonly fullBodies = new WeakMap<WaitReply, string>();
   private stopped = false;
@@ -453,6 +458,7 @@ export class Broker {
       reader: new LineReader(),
       authenticated: false,
       handle: null,
+      formerly: new Set<string>(),
       via: null,
       live: false,
       listening: false,
@@ -519,7 +525,7 @@ export class Broker {
     }
     // Replies held for the closed wait have no result to ride on: push them now.
     if (unresolved && conn.handle !== null && !this.stopped) {
-      void this.pushQueued(conn.handle).catch(() => {});
+      this.pushLater(conn.handle);
     }
     // An adapter (hummin, opencode) holds this connection for its session's
     // whole life, so it closing is the goodbye a killed process never sends;
@@ -669,10 +675,13 @@ export class Broker {
         this.handleWait(conn, rec, id);
         return;
       case 'groups':
-        this.answer(conn, id, type, this.handleGroups(rec));
+        this.answer(conn, id, type, this.handleGroups(conn, rec));
         return;
       case 'status':
         this.answer(conn, id, type, this.handleStatus(rec));
+        return;
+      case 'peer':
+        this.replyOk(conn.socket, id, this.handlePeer(conn, rec));
         return;
       case 'prune':
         this.replyOk(conn.socket, id, this.handlePrune());
@@ -681,7 +690,7 @@ export class Broker {
         this.replyOk(conn.socket, id, this.handleUsage(conn, rec));
         return;
       case 'fetch-push':
-        this.replyOk(conn.socket, id, this.handleFetchPush(rec));
+        this.replyOk(conn.socket, id, this.handleFetchPush(conn, rec));
         return;
       default:
         throw badRequest('unknown message type: ' + String(rec.type));
@@ -997,7 +1006,15 @@ export class Broker {
   private handleInbox(conn: ConnState, rec: Record<string, unknown>): InboxResult {
     const handle = this.requireBoundHandle(conn);
     const unreadOnly = reqBool(rec, 'unreadOnly');
-    return this.core.inbox(handle, unreadOnly);
+    const other = optString(rec, 'handle');
+    if (other === undefined || other === handle) {
+      return this.core.inbox(handle, unreadOnly);
+    }
+    this.requireOwner(conn, 'reads another inbox');
+    if (this.store.getPeer(other) === null) {
+      throw new MurmurError('unknown_handle', 'unknown handle: ' + other);
+    }
+    return this.core.inbox(other, unreadOnly, true);
   }
 
   private handleThread(conn: ConnState, rec: Record<string, unknown>): ThreadResult {
@@ -1061,6 +1078,10 @@ export class Broker {
     if (sinceMs !== undefined) {
       arg.sinceMs = sinceMs;
     }
+    const group = optString(rec, 'group');
+    if (group !== undefined) {
+      arg.group = group;
+    }
     const current = optBool(rec, 'current');
     if (current !== undefined) {
       arg.current = current;
@@ -1109,17 +1130,20 @@ export class Broker {
     return this.core.collect(threadId, conn.handle);
   }
 
-  private handleGroups(rec: Record<string, unknown>): GroupsResult[] {
+  private handleGroups(conn: ConnState, rec: Record<string, unknown>): GroupsResult[] {
     const action = reqEnum<GroupAction>(rec, 'action', GROUP_ACTIONS);
+    if (action === 'rename' || action === 'conversation') {
+      this.requireOwner(conn, 'renames a group or picks its conversation');
+    }
     const name = optString(rec, 'name');
     const members = optStringArray(rec, 'members');
-    if (name === undefined) {
-      return this.core.groups(action);
-    }
-    if (members === undefined) {
-      return this.core.groups(action, name);
-    }
-    return this.core.groups(action, name, members);
+    const to = optString(rec, 'to');
+    const detail = optBool(rec, 'detail');
+    return this.core.groups(action, name, members, {
+      ...(to === undefined ? {} : { to }),
+      ...(rec.threadId === undefined ? {} : { threadId: reqNumberOrNull(rec, 'threadId') }),
+      ...(detail === undefined ? {} : { detail }),
+    });
   }
 
   private handleStatus(rec: Record<string, unknown>): StatusResult {
@@ -1129,6 +1153,41 @@ export class Broker {
     }
     const peers = status.peers.filter((p) => p.presence !== 'offline' && p.presence !== 'presumed-offline');
     return { ...status, peers, offline: status.peers.length - peers.length };
+  }
+
+  private requireOwner(conn: ConnState, does: string): void {
+    if (conn.handle === null || this.store.getPeer(conn.handle)?.isOwner !== true) {
+      throw badRequest('only the owner ' + does);
+    }
+  }
+
+  private handlePeer(conn: ConnState, rec: Record<string, unknown>): PeerResult {
+    this.requireOwner(conn, 'manages sessions');
+    const action = reqEnum(rec, 'action', PEER_ACTIONS);
+    const handle = optString(rec, 'handle');
+    switch (action) {
+      case 'rename':
+      case 'merge': {
+        const to = action === 'rename' ? this.core.renamePeerByOwner(handle, reqString(rec, 'to')) : this.core.mergeByOwner(handle, reqString(rec, 'into'));
+        // No session holds the old name any more, so every connection of it moves.
+        this.rebind(handle as string, to, { hostPid: 0, hostStart: '', hostMachine: null });
+        // A merge can drop a delivery a wait was counting.
+        for (const threadId of [...this.waiters.keys()]) {
+          this.checkWaiters(threadId);
+        }
+        // An idle session would otherwise sleep on what now waits for it.
+        if (this.core.holdsHandle(to)) {
+          this.pushLater(to);
+        }
+        return { handle: to };
+      }
+      case 'role':
+        return { handle: this.core.setRole(handle, reqString(rec, 'role')) };
+      case 'clear':
+        return { cleared: this.core.clear(reqStringArray(rec, 'handles')) };
+      default:
+        return { handles: this.core.setArchive(reqStringArray(rec, 'handles'), action === 'archive') };
+    }
   }
 
   // Every handle with a connection, so a peer someone is talking through is
@@ -1143,8 +1202,9 @@ export class Broker {
     return { removed: this.core.prune(connected) };
   }
 
-  private handleFetchPush(rec: Record<string, unknown>): FetchPushResult {
-    const handle = reqString(rec, 'handle');
+  private handleFetchPush(conn: ConnState, rec: Record<string, unknown>): FetchPushResult {
+    const asked = reqString(rec, 'handle');
+    const handle = conn.formerly.has(asked) ? (conn.handle as string) : asked;
     const limit = reqNumber(rec, 'limit');
     if (!Number.isInteger(limit) || limit < 0) {
       throw badRequest('limit must be a non-negative integer');
@@ -1155,7 +1215,7 @@ export class Broker {
     if (!Number.isInteger(cards) || cards < 0) {
       throw badRequest('cards must be a non-negative integer');
     }
-    const result = this.core.pendingPush(handle, limit, (id) => this.inFlight.has(String(id) + ':' + handle));
+    const result = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle));
     if (cards > 0) {
       result.cards = this.core.pendingCards(handle, cards);
     }
@@ -1227,6 +1287,10 @@ export class Broker {
     text: string,
     payload: PushPayload,
   ): Promise<void> {
+    // Another push can have taken it, or a rename its name, since the caller read it.
+    if (this.isInFlight(messageId, recipient) || this.store.getDeliveries(messageId).find((d) => d.recipient === recipient)?.state !== 'queued') {
+      return;
+    }
     const listener = this.presence.get(recipient);
     if (listener !== undefined && listener.listening && !listener.socket.destroyed) {
       const event: PushEvent = { v: PROTOCOL_VERSION, type: 'event', event: 'push', payload };
@@ -1234,16 +1298,21 @@ export class Broker {
       this.markSent(messageId, threadId, recipient, payload.text);
       return;
     }
-    const key = String(messageId) + ':' + recipient;
-    this.inFlight.add(key);
+    const flight = { messageId, recipient };
+    this.inFlight.add(flight);
     try {
-      await this.pushVia(messageId, threadId, recipient, text);
+      await this.pushVia(threadId, flight, text);
     } finally {
-      this.inFlight.delete(key);
+      this.inFlight.delete(flight);
     }
   }
 
-  private async pushVia(messageId: number, threadId: number, recipient: string, text: string): Promise<void> {
+  private isInFlight(messageId: number, recipient: string): boolean {
+    return [...this.inFlight].some((f) => f.messageId === messageId && f.recipient === recipient);
+  }
+
+  private async pushVia(threadId: number, flight: { messageId: number; recipient: string }, text: string): Promise<void> {
+    const { messageId, recipient } = flight;
     const session = this.liveSessionOf(recipient);
     const transcript = session?.transcriptPath ?? null;
     const offset = transcript === null ? 0 : ProofWatcher.offsetOf(transcript);
@@ -1261,10 +1330,15 @@ export class Broker {
     if (!accepted || this.stopped) {
       return;
     }
-    this.markSent(messageId, threadId, recipient, text);
+    this.markSent(messageId, threadId, flight.recipient, text);
     if (transcript !== null) {
-      this.proof.watch(messageId, recipient, transcript, offset);
+      this.proof.watch(messageId, flight.recipient, transcript, offset);
     }
+  }
+
+  // For callers that do not wait: what fails to go stays queued.
+  private pushLater(handle: string): void {
+    void this.pushQueued(handle).catch(() => {});
   }
 
   // Pushes every queued push-mode message waiting for this handle, oldest
@@ -1472,7 +1546,7 @@ export class Broker {
     const ask = this.ownAsk(threadId, handle);
     for (const row of this.store.threadMessages(threadId, null)) {
       const delivery = this.store.getDeliveries(row.id).find((d) => d.recipient === handle);
-      if ((row.inReplyTo === ask || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.inFlight.has(String(row.id) + ':' + delivery.recipient)) {
+      if ((row.inReplyTo === ask || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.isInFlight(row.id, delivery.recipient)) {
         // A reply held for this wait never waited on a session that was down:
         // no queued_delivered notice, which would wake the replier for nothing.
         this.markDeliveredHop(row.id, delivery.recipient, held?.has(row.id) !== true);
@@ -1586,14 +1660,24 @@ export class Broker {
       return;
     }
     for (const conn of this.conns) {
+      // The owner's messages are stamped with the session they were typed in.
+      if (conn.via === from) {
+        conn.via = to;
+      }
       if (conn.handle === from && (!shared || (conn.host !== null && this.atRow(conn.host, moved)))) {
         this.bind(conn, to, conn.live);
+        conn.formerly.add(from);
       }
     }
     // A whole-identity rename moved the deliveries; pending proof and
     // batched notifications follow them.
     if (this.store.getPeer(from) === null) {
       this.proof.rename(from, to);
+      for (const flight of this.inFlight) {
+        if (flight.recipient === from) {
+          flight.recipient = to;
+        }
+      }
       const entry = this.notifyQueue.get(from);
       if (entry !== undefined) {
         clearTimeout(entry.timer);

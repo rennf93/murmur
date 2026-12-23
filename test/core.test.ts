@@ -1768,6 +1768,20 @@ describe('session titles', () => {
   });
 });
 
+describe('the name of a session the owner renamed', () => {
+  it('shows over the CLI title, until the session sets a display name itself', () => {
+    const start = (title: string): unknown => core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'c1', host: alive(1), title });
+    start('Fix login bug');
+    core.renamePeerByOwner('fix-login-bug', 'auth-owner');
+    expect(store.getPeer('auth-owner')?.display).toBeNull();
+    start('Another title');
+    expect(store.getPeer('auth-owner')?.display).toBeNull();
+    core.register({ handle: 'auth-owner', display: 'Auth' });
+    start('A third title');
+    expect(store.getPeer('auth-owner')?.display).toBe('Auth');
+  });
+});
+
 describe('prune', () => {
   it('removes only peers nothing refers to', () => {
     store.upsertPeer('boss', null, null, true, 1);
@@ -2324,5 +2338,277 @@ describe('status folder and machine', () => {
     advance(10);
     core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 's-old', host: { hostPid: 9001, hostStart: 'S9001' } });
     expect(peer('twin')?.cwd).toBe('/work/old');
+  });
+});
+
+describe('archived members of a group', () => {
+  // me and alpha and beta are around, old is archived; all four are in @crew.
+  function crew(): void {
+    register('me', 'alpha', 'beta', 'old');
+    core.groups('create', 'crew', ['me', 'alpha', 'beta', 'old']);
+    store.setArchived(['old'], now);
+  }
+  const say = (to: string[], extra: { body?: string; threadId?: number; newThread?: boolean } = {}): { messageId: number; threadId: number; to: string[] } => {
+    advance(1);
+    const { result } = core.send('me', { threadId: null, to, body: 'news ' + String(now), ...extra });
+    return { messageId: result.messageId, threadId: result.threadId, to: result.deliveries.map((d) => d.recipient) };
+  };
+
+  it('a full inbox of an archived member does not stop a send to the group', () => {
+    crew();
+    unreadDeliveries('old', UNREAD_CAP);
+    expect(say(['@crew']).to).toEqual(['alpha', 'beta']);
+    expectCoreError(() => say(['old']), 'cap_inbox', 'old');
+    expect(store.getPeer('old')?.archivedAt).not.toBeNull();
+    store.setArchived(['old'], null);
+    expectCoreError(() => say(['@crew']), 'cap_inbox', 'old');
+  });
+
+  it.each([
+    ['the group', ['@crew'], {}],
+    ['every member by name', ['alpha', 'beta', 'old'], {}],
+    ['every member that is not archived', ['alpha', 'beta'], {}],
+    ['every member by name, into the thread', ['alpha', 'beta', 'old'], { threadId: 1 }],
+    ['every member by name, in a new thread', ['alpha', 'beta', 'old'], { newThread: true }],
+  ])('a send to %s leaves the archived one asleep', (_what, to, extra) => {
+    crew();
+    const first = say(['@crew']);
+    const sent = say(to, extra);
+    expect(sent.to).toEqual(['alpha', 'beta']);
+    expect(sent.threadId === first.threadId).toBe(!('newThread' in extra));
+    expect(store.getPeer('old')?.archivedAt).not.toBeNull();
+  });
+
+  it('naming a member and an archived one brings that one back, also next to the group', () => {
+    crew();
+    expect(say(['alpha', 'old']).to).toEqual(['alpha', 'old']);
+    expect(store.getPeer('old')?.archivedAt).toBeNull();
+    store.setArchived(['old'], now);
+    expect(say(['@crew', 'old']).to).toEqual(['alpha', 'beta', 'old']);
+    expect(store.getPeer('old')?.archivedAt).toBeNull();
+  });
+
+  it('a list of only archived members is not the group, so they come back', () => {
+    crew();
+    store.setArchived(['alpha'], now);
+    const sent = say(['alpha', 'old']);
+    expect(sent.to).toEqual(['alpha', 'old']);
+    expect(store.messageById(sent.messageId)?.groupsJson).toBeNull();
+  });
+
+  it('a list with only some of the archived members is a list of names', () => {
+    crew();
+    store.setArchived(['beta'], now);
+    const sent = say(['alpha', 'old']);
+    expect(sent.to).toEqual(['alpha', 'old']);
+    expect(store.messageById(sent.messageId)?.groupsJson).toBeNull();
+    expect(store.getPeer('old')?.archivedAt).toBeNull();
+  });
+
+  it('keeps a stranger in the list, though it is archived', () => {
+    register('me', 'alpha', 'beta', 'old');
+    core.groups('create', 'pair', ['me', 'alpha']);
+    core.groups('create', 'elsewhere', ['old']);
+    store.setArchived(['old'], now);
+    expect(say(['alpha', 'old']).to).toEqual(['alpha', 'old']);
+  });
+
+  it('prefers the group whose members are listed exactly', () => {
+    crew();
+    core.groups('create', 'awake', ['alpha', 'beta']);
+    expect(store.messageById(say(['alpha', 'beta']).messageId)?.groupsJson).toBe('["awake"]');
+    expect(store.messageById(say(['alpha', 'beta', 'old']).messageId)?.groupsJson).toBe('["crew"]');
+  });
+
+  it('says so when everyone in the group is archived, and naming them brings them back', () => {
+    crew();
+    store.setArchived(['alpha', 'beta'], now);
+    expectCoreError(() => say(['@crew']), 'bad_request', 'everyone in @crew is archived; name a session to bring it back');
+    expect(say(['alpha', 'beta', 'old']).to).toEqual(['alpha', 'beta', 'old']);
+  });
+
+  it('a running member is not archived, whatever the column says', () => {
+    crew();
+    core.hasTools = (handle) => handle === 'old';
+    expect(say(['@crew']).to).toEqual(['alpha', 'beta', 'old']);
+  });
+
+  it('resolving a thread tells the others without waking the archived one', () => {
+    crew();
+    store.setArchived(['old'], null);
+    const sent = say(['@crew']);
+    store.setArchived(['old'], now);
+    unreadDeliveries('old', UNREAD_CAP);
+    const { pushes } = core.updateThread('me', { threadId: sent.threadId, state: 'resolved' });
+    expect(pushes.map((p) => p.recipient)).toEqual(['alpha', 'beta']);
+  });
+
+  it('a group conversation cleared by the owner starts anew with the next message', () => {
+    crew();
+    const first = say(['@crew']);
+    core.groups('conversation', 'crew', undefined, { threadId: null });
+    const second = say(['@crew']);
+    expect(second.threadId).not.toBe(first.threadId);
+    core.groups('conversation', '@crew', undefined, { threadId: first.threadId });
+    expect(say(['@crew']).threadId).toBe(first.threadId);
+    const private_ = say(['alpha']);
+    expectCoreError(() => core.groups('conversation', 'crew', undefined, { threadId: private_.threadId }), 'bad_request', 'is not a conversation of @crew');
+    expectCoreError(() => core.groups('conversation', 'crew'), 'bad_request', 'threadId required');
+  });
+
+  it('renames a group with its history and tells the members', () => {
+    core.register({ handle: 'me' });
+    register('alpha', 'beta', 'old', 'full');
+    store.upsertPeer('boss', null, null, true, now);
+    core.groups('create', 'crew', ['me', 'alpha', 'beta', 'old', 'full', 'boss']);
+    core.groups('create', 'other', ['alpha']);
+    const sent = say(['@crew', '@other'], { newThread: true });
+    const talk = say(['@crew']);
+    store.setArchived(['old'], now);
+    unreadDeliveries('full', UNREAD_CAP);
+    const groups = core.groups('rename', '@crew', undefined, { to: '@builders' });
+    expect(groups.map((g) => [g.name, g.members])).toEqual([['builders', ['alpha', 'beta', 'boss', 'full', 'me', 'old']], ['other', ['alpha']]]);
+    expect(groups[0]?.threadId).toBe(talk.threadId);
+    expect(store.messageById(sent.messageId)?.groupsJson).toBe('["builders","other"]');
+    expect(core.threadList(10, undefined, undefined, { group: 'builders' })).toHaveLength(2);
+    const note = store.threadMessages(talk.threadId, null).at(-1)!;
+    expect(note).toMatchObject({ sender: 'boss', body: '@crew is now @builders.', kind: 'status', mode: 'notify' });
+    expect(store.getDeliveries(note.id).map((d) => d.recipient)).toEqual(['alpha', 'beta', 'me']);
+    expectCoreError(() => say(['@crew']), 'unknown_group', 'unknown group: crew; the groups are: builders, other');
+  });
+
+  it.each([
+    ['onto a group there is', 'other', 'group already exists: other'],
+    ['to a bad name', 'Bad Name', 'invalid group name'],
+    ['to nothing', undefined, 'invalid group name'],
+  ])('refuses to rename a group %s', (_what, to, message) => {
+    crew();
+    core.groups('create', 'other');
+    expectCoreError(() => core.groups('rename', 'crew', undefined, to === undefined ? {} : { to }), 'bad_request', message);
+  });
+
+  it.each([
+    ['without a conversation', [] as string[]],
+    ['without an owner', ['alpha']],
+  ])('renames a group %s without a note', (_what, to) => {
+    register('me', 'alpha');
+    core.groups('create', 'crew', ['me', 'alpha']);
+    if (to.length > 0) {
+      say(['@crew']);
+    }
+    const before = store.messagesAfter(0, 10).length;
+    core.groups('rename', 'crew', undefined, { to: 'builders' });
+    expect(store.messagesAfter(0, 10)).toHaveLength(before);
+  });
+
+  it('refuses to rename a group onto a deleted one that has messages', () => {
+    crew();
+    core.groups('create', 'gone', ['alpha']);
+    say(['@gone']);
+    core.groups('delete', 'gone');
+    expectCoreError(() => core.groups('rename', 'crew', undefined, { to: 'gone' }), 'bad_request', 'the name gone belongs to a deleted group that has messages');
+  });
+
+  it('leaves no archived member out when the owner lists a group by name, and keeps it that group', () => {
+    store.upsertPeer('boss', null, null, true, now);
+    register('alpha', 'old');
+    core.groups('create', 'pair', ['alpha', 'old']);
+    store.setArchived(['old'], now);
+    const sent = core.send('boss', { threadId: null, to: ['alpha', 'old'], body: 'both' }).result;
+    expect(store.getDeliveries(sent.messageId).map((d) => d.recipient).sort()).toEqual(['alpha', 'old']);
+    expect(store.getPeer('old')?.archivedAt).toBeNull();
+    expect(core.groups('list')[0]?.threadId).toBe(sent.threadId);
+  });
+
+  it('creates a group with its members, or not at all', () => {
+    register('alpha', 'beta');
+    expectCoreError(() => core.groups('create', 'crew', ['alpha', 'ghost']), 'unknown_handle', 'ghost');
+    expect(core.groups('list')).toEqual([]);
+    expectCoreError(() => core.resolveRecipients(['@crew']), 'unknown_group', 'unknown group: crew');
+    expect(core.groups('create', 'crew', ['beta', 'alpha', 'beta'])[0]?.members).toEqual(['alpha', 'beta']);
+  });
+
+  it('names at most ten groups for an unknown one', () => {
+    for (let n = 10; n < 22; n += 1) {
+      core.groups('create', 'g' + String(n));
+    }
+    expectCoreError(() => core.groups('delete', 'nope'), 'unknown_group', 'the groups are: g10, g11, g12, g13, g14, g15, g16, g17, g18, g19');
+    expect(() => core.groups('delete', 'nope')).not.toThrow(/g20/);
+  });
+});
+
+describe('what the groups page reads', () => {
+  it('adds the last message, the week, the unanswered and the archived only when asked', () => {
+    register('me', 'alpha', 'old', 'outsider');
+    core.groups('create', 'crew', ['me', 'alpha', 'old']);
+    core.groups('create', 'quiet');
+    core.send('me', { threadId: null, to: ['@crew'], body: 'long ago' });
+    advance(8 * 24 * 60 * 60 * 1000);
+    const ask = core.send('me', { threadId: null, to: ['@crew'], body: 'ask\nmore', kind: 'question' }).result;
+    advance(1);
+    core.send('me', { threadId: ask.threadId, to: ['outsider', 'alpha'], body: 'fyi', kind: 'fyi' });
+    store.setArchived(['old'], now);
+    const [crew, quiet] = core.groups('list', undefined, undefined, { detail: true });
+    // unanswered: the first and the question, for alpha and old; the card and the outsider do not count.
+    expect(crew).toMatchObject({ lastAt: now, last: { sender: 'me', firstLine: 'fyi' }, week: 2, unanswered: 4, archived: ['old'] });
+    expect(quiet).toMatchObject({ lastAt: null, last: null, week: 0, unanswered: 0, archived: [] });
+    expect(Object.keys(core.groups('list')[0]!)).toEqual(['name', 'members', 'createdAt', 'threadId']);
+  });
+
+  it('adds backlog, archived, first seen and runs to status only with detail', () => {
+    register('alpha', 'old');
+    core.send('alpha', { threadId: null, to: ['old'], body: 'one', kind: 'fyi' });
+    store.setArchived(['old', 'alpha'], now);
+    const nobody = (): { online: boolean } => ({ online: false });
+    const of = (detail: boolean, live = nobody): Record<string, unknown> => core.status(live, detail).peers.find((p) => p.handle === 'old') as unknown as Record<string, unknown>;
+    expect(of(true)).toMatchObject({ unanswered: 0, backlog: 1, archived: true, createdAt: 1_000_000, runs: 0 });
+    expect(of(true, () => ({ online: true }))).toMatchObject({ archived: false });
+    expect(Object.keys(of(false))).toEqual(['handle', 'display', 'role', 'isOwner', 'presence', 'client', 'busySince', 'idleSince', 'lastActivityAgeMs', 'unread', 'cwd', 'machine']);
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'c1', host: alive(41), handle: 'old' });
+    expect(of(true)).toMatchObject({ archived: false, runs: 1 });
+  });
+
+  it('adds the session id of the row a name stands on, the live one before the newest, only with detail', () => {
+    register('old');
+    const of = (detail: boolean): Record<string, unknown> => core.status(() => ({ online: false }), detail).peers.find((p) => p.handle === 'old') as unknown as Record<string, unknown>;
+    const dead = (cliSessionId: string): void => {
+      advance(1);
+      store.insertSession({ client: 'claude', cliSessionId, handle: 'old', hostPid: 999, hostStart: 'gone', hostMachine: null, hostLabel: null, hostFingerprint: null, transcriptPath: null, cwd: null, now });
+    };
+    expect(of(true).sessionId).toBeNull();
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'run-live', host: alive(41), handle: 'old' });
+    dead('run-newer');
+    expect(of(true).sessionId).toBe('run-live');
+    core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'run-live', host: alive(41) });
+    dead('run-last');
+    expect(of(true).sessionId).toBe('run-last');
+    expect(of(false)).not.toHaveProperty('sessionId');
+  });
+
+  it('gives another the unanswered of a session, without cards', () => {
+    register('me', 'alpha');
+    core.send('me', { threadId: null, to: ['alpha'], body: 'ask' });
+    core.send('me', { threadId: null, to: ['alpha'], body: 'card', kind: 'fyi' });
+    const other = core.inbox('alpha', true, true);
+    expect(other.unreadTotal).toBe(1);
+    expect(other.threads.flatMap((t) => t.messages.map((m) => m.firstLine))).toEqual(['ask']);
+    expect(core.inbox('alpha', true).unreadTotal).toBe(2);
+  });
+
+  it('finds the decisions of a group since a time, the replaced ones marked', () => {
+    register('me', 'alpha');
+    core.groups('create', 'crew', ['me', 'alpha']);
+    core.send('me', { threadId: null, to: ['@crew'], body: 'too early', kind: 'decision' });
+    advance(10);
+    const since = now;
+    const old = core.send('me', { threadId: null, to: ['@crew'], body: 'use tabs', kind: 'decision' }).result;
+    advance(1);
+    const next = core.send('me', { threadId: old.threadId, to: ['alpha'], body: 'use spaces', kind: 'pivot', supersedes: old.messageId }).result;
+    core.send('me', { threadId: null, to: ['alpha'], body: 'elsewhere', kind: 'decision', newThread: true });
+    const hits = (query: string): Array<[number, number | undefined]> =>
+      core.search({ query, kinds: ['decision', 'pivot'], group: '@crew', sinceMs: since }).hits.map((h) => [h.id, h.supersededBy]);
+    expect(hits('')).toEqual([[next.messageId, undefined], [old.messageId, next.messageId]]);
+    expect(hits('tabs')).toEqual([[old.messageId, next.messageId]]);
+    expect(core.search({ query: 'tabs' }).hits[0]).not.toHaveProperty('supersededBy');
   });
 });

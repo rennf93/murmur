@@ -1924,9 +1924,9 @@ describe('groups and status over the wire', () => {
     await expect(req(alice.client, { type: 'groups', action: 'delete', name: 'dev' })).rejects.toMatchObject({
       code: 'unknown_group',
     });
-    await expect(req(alice.client, { type: 'groups', action: 'rename' })).rejects.toMatchObject({
+    await expect(req(alice.client, { type: 'groups', action: 'purge' })).rejects.toMatchObject({
       code: 'bad_request',
-      message: 'action must be one of: create, list, add, remove, delete',
+      message: 'action must be one of: create, list, add, remove, delete, rename, conversation',
     });
     await expect(req(alice.client, { type: 'groups', action: 'list', name: 4 })).rejects.toMatchObject({
       code: 'bad_request',
@@ -4111,5 +4111,361 @@ describe('usage reports', () => {
     await req(owner.client, { type: 'register', clientKind: 'cli', owner: true });
     await expect(req(owner.client, { type: 'usage', report: REPORT })).rejects.toMatchObject({ code: 'bad_request', message: 'report needs a session connection' });
     expect(spent(stack)).toEqual([]);
+  });
+});
+
+async function connectOwner(stack: Stack): Promise<Peer> {
+  addOwner(stack);
+  const owner = await connectPeer(stack);
+  await req(owner.client, { type: 'register', clientKind: 'cli', owner: true });
+  return owner;
+}
+
+// A session whose process is gone and whose connection is closed.
+async function offlineSession(stack: Stack, handle: string, pid: number, extra: Record<string, unknown> = {}): Promise<void> {
+  const hook = await connectPeer(stack);
+  await announce(stack, hook, pid, { handle, ...extra });
+  hook.client.close();
+  stack.proc.delete(pid);
+}
+
+describe('what the owner does to sessions', () => {
+  const peerReq = <T>(owner: Peer, msg: Record<string, unknown>): Promise<T> => req<T>(owner.client, { type: 'peer', ...msg });
+
+  it('renames a running session: its connection, waits and history follow, and nothing it says renames it back', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectAdapter(stack, 'alpha', 5300);
+    const host = hostRef(stack, 5301);
+    const hook = await connectPeer(stack);
+    // handle stands for MURMUR_HANDLE, sent again with every event; title is the CLI's own.
+    const event = { type: 'session', client: 'claude', cliSessionId: 'c-5301', host, handle: 'beta', title: 'Beta Work' };
+    await req<SessionResult>(hook.client, { ...event, event: 'session-start' });
+    const mcp = await connectPeer(stack);
+    const named = { type: 'register', clientKind: 'mcp', host, client: 'claude' };
+    await req(mcp.client, named);
+    const asked = await req<SendResult>(mcp.client, { type: 'send', threadId: null, to: ['alpha'], body: 'before the rename' });
+    const ask = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta'], body: 'ask beta' });
+    const waiting = req<WaitResult>(alpha.client, { type: 'wait', threadId: ask.threadId, until: 'all_replied', timeoutMs: 20000 });
+    await yieldTurn();
+    await expect(peerReq(owner, { action: 'rename', handle: 'beta', to: 'gamma' })).resolves.toEqual({ handle: 'gamma' });
+    expect((await req<ReplyResult>(alpha.client, { type: 'reply', messageId: asked.messageId, body: 'late answer' })).recipients).toEqual(['gamma']);
+    await req<ReplyResult>(mcp.client, { type: 'reply', messageId: ask.messageId, body: 'done' });
+    const result = await waiting;
+    expect(result).toMatchObject({ conditionMet: true, matrix: [{ recipient: 'gamma', state: 'replied' }] });
+    expect(senderOf(stack, ask.threadId)).toEqual(['alpha', 'gamma']);
+    expect((await req<SessionResult>(hook.client, { ...event, event: 'prompt' })).handle).toBe('gamma');
+    // The MCP server reconnecting with its old MURMUR_HANDLE is refused, so it registers without it.
+    const again = await connectPeer(stack);
+    await expect(req(again.client, { ...named, handle: 'beta' })).rejects.toMatchObject({ code: 'bad_request', message: 'the owner renamed this session from beta' });
+    await expect(req<RegisterResult>(again.client, named)).resolves.toMatchObject({ handle: 'gamma' });
+    // An adapter that still remembers the old name gets the cards of the new one.
+    await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['gamma'], body: 'note', kind: 'fyi' });
+    const pulled = await req<FetchPushResult>(hook.client, { type: 'fetch-push', handle: 'beta', limit: 0, cards: 5 });
+    expect(pulled.cards?.join()).toContain('note');
+    // Also after a second rename: an adapter may not have read a name since it joined.
+    await peerReq(owner, { action: 'rename', handle: 'gamma', to: 'delta' });
+    await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['delta'], body: 'second note', kind: 'fyi' });
+    expect((await req<FetchPushResult>(hook.client, { type: 'fetch-push', handle: 'beta', limit: 0, cards: 5 })).cards?.join()).toContain('second note');
+    await peerReq(owner, { action: 'rename', handle: 'delta', to: 'gamma' });
+    // Back to the old name is the owner's to decide, and then it may be claimed again.
+    await peerReq(owner, { action: 'rename', handle: 'gamma', to: 'beta' });
+    expect((await req<SessionResult>(hook.client, { ...event, event: 'stop' })).handle).toBe('beta');
+  });
+
+  it('forgets that a session was displaced once the owner names it', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'beta', 5302);
+    const row = stack.store.sessionsForHandle('beta')[0]!;
+    stack.store.updateSession(row.id, { displacedFrom: 'delta' });
+    // Another session lost this very name and waits to go back to it.
+    await offlineSession(stack, 'stand-in', 5321);
+    stack.store.updateSession(stack.store.sessionsForHandle('stand-in')[0]!.id, { displacedFrom: 'beta' });
+    await peerReq(owner, { action: 'rename', handle: 'beta', to: 'gamma' });
+    expect(stack.store.sessionsForHandle('stand-in')[0]?.displacedFrom).toBeNull();
+    expect(stack.store.sessionById(row.id)).toMatchObject({ handle: 'gamma', pinned: true, displacedFrom: null });
+  });
+
+  it('sends the owner stamp of a typed-in session under its new name', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await connectAdapter(stack, 'typed-in', 5303);
+    await connectAdapter(stack, 'target', 5304);
+    const cli = await connectPeer(stack);
+    await req(cli.client, { type: 'register', clientKind: 'cli', owner: true, ancestors: [5303] });
+    await peerReq(owner, { action: 'rename', handle: 'typed-in', to: 'renamed' });
+    expect((await req<SendResult>(cli.client, { type: 'send', threadId: null, to: ['target'], body: 'hi' })).via).toBe('renamed');
+  });
+
+  it.each([
+    ['rename', 'to a live session', { handle: 'idle-one', to: 'live-one' }, 'taken by a live session or the owner'],
+    ['rename', 'to the owner', { handle: 'idle-one', to: 'boss' }, 'taken by a live session or the owner'],
+    ['rename', 'to an offline session', { handle: 'live-one', to: 'idle-one' }, 'already exists: merge'],
+    ['rename', 'to a name with a space', { handle: 'idle-one', to: 'two words' }, 'invalid handle'],
+    ['rename', 'the owner', { handle: 'boss', to: 'other' }, 'the owner is not a session'],
+    ['rename', 'an unknown session', { handle: 'ghost', to: 'other' }, 'unknown handle: ghost'],
+    ['role', 'nobody', { role: 'x' }, 'handle required'],
+    ['merge', 'into a live session', { handle: 'idle-one', into: 'live-one' }, 'is live'],
+    ['merge', 'into the owner', { handle: 'idle-one', into: 'boss' }, 'the owner is not a session'],
+    ['merge', 'into itself', { handle: 'idle-one', into: 'idle-one' }, 'two different sessions'],
+    ['merge', 'into nothing', { handle: 'idle-one', into: 'ghost' }, 'unknown handle: ghost'],
+    ['clear', 'the owner', { handles: ['boss'] }, 'the owner is not a session'],
+    ['archive', 'an unknown session', { handles: ['idle-one', 'ghost'] }, 'unknown handle: ghost'],
+  ])('refuses to %s %s', async (action, _what, args, message) => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await connectAdapter(stack, 'live-one', 5305);
+    await offlineSession(stack, 'idle-one', 5306);
+    await expect(peerReq(owner, { action, ...args })).rejects.toMatchObject({ message: expect.stringContaining(message) });
+    expect(stack.store.listPeers().map((p) => [p.handle, p.archivedAt])).toEqual([['boss', null], ['idle-one', null], ['live-one', null]]);
+  });
+
+  it('keeps the same name without complaint', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'idle-one', 5307);
+    await expect(peerReq(owner, { action: 'rename', handle: 'idle-one', to: 'idle-one' })).resolves.toEqual({ handle: 'idle-one' });
+  });
+
+  it('merges a running session into an offline one, with groups, messages and usage', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'old', 5310, { native: { socketPath: '/tmp/gone.sock', token: 'x' } });
+    const host = hostRef(stack, 5311);
+    const hook = await connectPeer(stack);
+    const event = { type: 'session', client: 'claude', cliSessionId: 'c-5311', host, title: 'Fresh Start' };
+    await req(hook.client, { ...event, event: 'session-start' });
+    const mcp = await connectPeer(stack);
+    await req(mcp.client, { type: 'register', clientKind: 'mcp', host, client: 'claude' });
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await req(alpha.client, { type: 'groups', action: 'create', name: 'crew' });
+    await req(alpha.client, { type: 'groups', action: 'add', name: 'crew', members: ['fresh-start', 'alpha'] });
+    const ask = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['fresh-start'], body: 'ask' });
+    stack.store.addServed({ day: '2026-01-01', handle: 'fresh-start', kind: 'read', chars: 4, own: 1, plain: 4 });
+    const waiting = req<WaitResult>(alpha.client, { type: 'wait', threadId: ask.threadId, until: 'all_replied', timeoutMs: 20000 });
+    await yieldTurn();
+    stack.store.setArchived(['old'], 1);
+    await expect(peerReq(owner, { action: 'merge', handle: 'fresh-start', into: 'old' })).resolves.toEqual({ handle: 'old' });
+    expect(stack.store.getPeer('fresh-start')).toBeNull();
+    expect(stack.store.getPeer('old')).toMatchObject({ archivedAt: null });
+    expect(stack.store.getNativeTransport('old')).toBeNull();
+    expect(stack.store.listGroups()[0]?.members).toContain('old');
+    expect(usageRows(stack.paths.dbPath).served.map((r) => r.handle)).toContain('old');
+    await req<ReplyResult>(mcp.client, { type: 'reply', messageId: ask.messageId, body: 'from the merged one' });
+    expect((await waiting).matrix).toMatchObject([{ recipient: 'old', state: 'replied' }]);
+    // Neither the title nor a later event takes it back.
+    expect((await req<SessionResult>(hook.client, { ...event, event: 'prompt' })).handle).toBe('old');
+  });
+
+  it('ends a wait that a merge satisfies', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'old', 5322);
+    const neu = await connectAdapter(stack, 'neu', 5323);
+    const sender = await connectPeer(stack, { handle: 'sender' });
+    const ask = await req<SendResult>(sender.client, { type: 'send', threadId: null, to: ['old', 'neu'], body: 'both of you' });
+    await req(neu.client, { type: 'reply', messageId: ask.messageId, body: 'here' });
+    const waiting = req<WaitResult>(sender.client, { type: 'wait', threadId: ask.threadId, until: 'all_replied', timeoutMs: 20000 });
+    await yieldTurn();
+    await yieldTurn();
+    await peerReq(owner, { action: 'merge', handle: 'neu', into: 'old' });
+    expect(await waiting).toMatchObject({ conditionMet: true, matrix: [{ recipient: 'old', state: 'replied' }] });
+  });
+
+  // Every wake the broker asks for, by name; answer decides how each one ends.
+  function wakes(answer: (handle: string) => Promise<boolean>): { calls: string[]; wake: BrokerOptions['wake'] } {
+    const calls: string[] = [];
+    return { calls, wake: (session) => { calls.push(session.handle); return answer(session.handle); } };
+  }
+
+  it.each([
+    ['rename', { handle: 'idle-one', to: 'new-name' }, 'new-name'],
+    ['merge', { handle: 'idle-one', into: 'old' }, 'old'],
+  ])('wakes an idle session with what waits for it after a %s', async (action, args, name) => {
+    let up = false;
+    const { calls, wake } = wakes(async () => up);
+    const stack = await buildStack(undefined, { wake });
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'old', 5324);
+    const hook = await connectPeer(stack);
+    await announce(stack, hook, 5325, { handle: 'idle-one' });
+    const sender = await connectPeer(stack, { handle: 'sender' });
+    const sent = await req<SendResult>(sender.client, { type: 'send', threadId: null, to: [action === 'merge' ? 'old' : 'idle-one'], body: 'waiting' });
+    calls.length = 0;
+    up = true;
+    await peerReq(owner, { action, ...args });
+    await settle(() => stack.store.getDeliveries(sent.messageId)[0]?.state === 'sent', 'woken');
+    expect(calls).toEqual([name]);
+  });
+
+  it('wakes nobody for renaming a session that is not running', async () => {
+    const { calls, wake } = wakes(async () => false);
+    const stack = await buildStack(undefined, { wake });
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'gone', 5326);
+    const sender = await connectPeer(stack, { handle: 'sender' });
+    await req(sender.client, { type: 'send', threadId: null, to: ['gone'], body: 'waiting' });
+    calls.length = 0;
+    await peerReq(owner, { action: 'rename', handle: 'gone', to: 'still-gone' });
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['a later recipient, by the owner', 'qq', 'owner', ['pp', 'renamed']],
+    ['the one being woken, by the owner', 'pp', 'owner', ['pp', 'qq']],
+    ['the one being woken, by its title', 'pp', 'title', ['pp', 'qq']],
+  ])('wakes each once when a send is still pushing and one is renamed: %s', async (_what, renamed, how, woken) => {
+    let release: (value: boolean) => void = () => {};
+    let held = true;
+    const { calls, wake } = wakes((handle) => (handle === 'pp' && held ? new Promise<boolean>((resolve) => (release = resolve)) : Promise.resolve(true)));
+    const stack = await buildStack(undefined, { wake });
+    const owner = await connectOwner(stack);
+    const hook = await connectPeer(stack);
+    await announce(stack, hook, 5327, { handle: 'qq' });
+    const second = await connectPeer(stack);
+    await announce(stack, second, 5328);
+    // pp is named by its session start, without a pin, so a title can move it.
+    await peerReq(owner, { action: 'rename', handle: 'claude', to: 'pp' });
+    stack.store.updateSession(stack.store.sessionsForHandle('pp')[0]!.id, { pinned: 0 });
+    const sender = await connectPeer(stack, { handle: 'sender' });
+    const sending = req<SendResult>(sender.client, { type: 'send', threadId: null, to: ['pp', 'qq'], body: 'both' });
+    await settle(() => calls.length === 1, 'first wake under way');
+    if (how === 'owner') {
+      await peerReq(owner, { action: 'rename', handle: renamed, to: 'renamed' });
+    } else {
+      await announce(stack, second, 5328, { event: 'prompt', title: 'Renamed' });
+    }
+    held = false;
+    release(true);
+    const sent = await sending;
+    const names = ['pp', 'qq'].map((h) => (h === renamed ? 'renamed' : h));
+    await settle(() => stack.store.getDeliveries(sent.messageId).every((d) => d.state === 'sent'), 'all sent');
+    expect(stack.store.getDeliveries(sent.messageId).map((d) => d.recipient).sort()).toEqual([...names].sort());
+    expect(calls).toEqual(woken);
+  });
+
+  it('sets and clears a role', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'alpha', 5312);
+    await expect(peerReq(owner, { action: 'role', handle: 'alpha', role: ' reviewer ' })).resolves.toEqual({ handle: 'alpha' });
+    expect(stack.store.getPeer('alpha')?.role).toBe('reviewer');
+    await peerReq(owner, { action: 'role', handle: 'alpha', role: '' });
+    expect(stack.store.getPeer('alpha')?.role).toBeNull();
+  });
+
+  it.each(['rename', 'merge', 'role', 'clear', 'archive', 'unarchive'])('%s is for the owner only', async (action) => {
+    const stack = await buildStack();
+    addOwner(stack);
+    const live = await connectAdapter(stack, 'alpha', 5313);
+    const anonymous = await connectPeer(stack);
+    for (const peer of [live, anonymous]) {
+      await expect(req(peer.client, { type: 'peer', action, handle: 'alpha', handles: ['alpha'], to: 'b', into: 'b', role: 'r' })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner manages sessions' });
+    }
+  });
+
+  it('clears what waits for a session, and only for it', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await offlineSession(stack, 'beta', 5314);
+    await offlineSession(stack, 'gamma', 5315);
+    const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta', 'gamma'], body: 'both' });
+    await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta'], body: 'note', kind: 'fyi' });
+    await expect(peerReq(owner, { action: 'clear', handles: ['beta'] })).resolves.toEqual({ cleared: 2 });
+    expect(stack.store.getDeliveries(sent.messageId).map((d) => [d.recipient, d.state])).toEqual([['beta', 'acknowledged'], ['gamma', 'queued']]);
+    expect(stack.store.backlog('beta')).toBe(0);
+    await expect(peerReq(owner, { action: 'clear', handles: ['beta'] })).resolves.toEqual({ cleared: 0 });
+  });
+
+  it('archives several at once and leaves the live one out', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await connectAdapter(stack, 'running', 5316);
+    await connectPeer(stack, { handle: 'connected' });
+    await offlineSession(stack, 'gone', 5317);
+    await offlineSession(stack, 'left', 5318);
+    const all = ['running', 'connected', 'gone', 'left'];
+    await expect(peerReq(owner, { action: 'archive', handles: all })).resolves.toEqual({ handles: ['gone', 'left'] });
+    await expect(peerReq(owner, { action: 'archive', handles: all })).resolves.toEqual({ handles: [] });
+    await expect(peerReq(owner, { action: 'unarchive', handles: all })).resolves.toEqual({ handles: ['gone', 'left'] });
+    expect(stack.core.archived('gone')).toBe(false);
+  });
+
+  it.each([
+    ['its session returns', 'session'],
+    ['its connection returns', 'register'],
+    ['a lifecycle hook speaks for it', 'hook'],
+    ['someone names it', 'send'],
+    ['a reply reaches it', 'reply'],
+  ])('an archived session is back when %s', async (_what, how) => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const early = await connectPeer(stack, { handle: 'beta' });
+    const asked = await req<SendResult>(early.client, { type: 'send', threadId: null, to: ['alpha'], body: 'ask' });
+    early.client.close();
+    await settle(() => !stack.core.hasTools('beta'), 'beta gone');
+    await peerReq(owner, { action: 'archive', handles: ['beta'] });
+    expect(stack.core.archived('beta')).toBe(true);
+    const other = await connectPeer(stack);
+    const back: Record<string, () => Promise<unknown>> = {
+      session: () => announce(stack, other, 5319, { handle: 'beta' }),
+      register: () => req(other.client, { type: 'register', clientKind: 'cli', handle: 'beta' }),
+      hook: () => req(other.client, { type: 'hook', event: 'prompt', handle: 'beta' }),
+      send: () => req(alpha.client, { type: 'send', threadId: null, to: ['beta'], body: 'named' }),
+      reply: () => req(alpha.client, { type: 'reply', messageId: asked.messageId, body: 'answer' }),
+    };
+    await back[how]!();
+    expect(stack.store.getPeer('beta')?.archivedAt).toBeNull();
+  });
+
+  it('a late goodbye does not bring an archived session back', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await offlineSession(stack, 'beta', 5320);
+    await peerReq(owner, { action: 'archive', handles: ['beta'] });
+    const hook = await connectPeer(stack);
+    await req(hook.client, { type: 'session', event: 'session-end', client: 'claude', cliSessionId: 'cli-5320', host: { hostPid: 5320, hostStart: HOST_START } });
+    expect(stack.core.archived('beta')).toBe(true);
+  });
+});
+
+describe('what the groups and sessions pages ask for, over the wire', () => {
+  it('manages groups and reads details, inbox and group search only when asked', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await connectPeer(stack, { handle: 'beta' });
+    const groups = <T = GroupsResult[]>(msg: Record<string, unknown>): Promise<T> => req<T>(owner.client, { type: 'groups', ...msg });
+    await groups({ action: 'create', name: 'crew', members: ['alpha', 'beta'] });
+    const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['@crew'], body: 'use tabs', kind: 'decision' });
+    await groups({ action: 'rename', name: 'crew', to: 'builders' });
+    await groups({ action: 'conversation', name: 'builders', threadId: null });
+    await groups({ action: 'conversation', name: 'builders', threadId: sent.threadId });
+    const [detailed] = await groups({ action: 'list', detail: true });
+    expect(detailed).toMatchObject({ name: 'builders', threadId: sent.threadId, week: 2, archived: [] });
+    expect(Object.keys((await groups({ action: 'list' }))[0]!)).toEqual(['name', 'members', 'createdAt', 'threadId']);
+    const found = await req<SearchResult>(owner.client, { type: 'search', query: '', kinds: ['decision'], group: 'builders' });
+    expect(found.hits.map((h) => h.id)).toEqual([sent.messageId]);
+    const theirs = await req<InboxResult>(owner.client, { type: 'inbox', unreadOnly: true, handle: 'beta' });
+    expect(theirs).toMatchObject({ handle: 'beta', unreadTotal: 1 });
+    expect(await req<InboxResult>(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'alpha' })).toMatchObject({ handle: 'alpha' });
+    await expect(req(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'beta' })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads another inbox' });
+    await expect(req(owner.client, { type: 'inbox', unreadOnly: true, handle: 'ghost' })).rejects.toMatchObject({ code: 'unknown_handle' });
+    for (const bad of [{ action: 'rename', name: 'builders', to: 5 }, { action: 'conversation', name: 'builders' }, { action: 'list', detail: 1 }]) {
+      await expect(groups(bad)).rejects.toMatchObject({ code: 'bad_request' });
+    }
+  });
+
+  it.each([
+    { action: 'rename', to: 'hijacked' },
+    { action: 'conversation', threadId: null },
+  ])('refuses a session the group $action', async (change) => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await req(alpha.client, { type: 'groups', action: 'create', name: 'crew' });
+    await expect(req(alpha.client, { type: 'groups', name: 'crew', ...change })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner renames a group or picks its conversation' });
   });
 });

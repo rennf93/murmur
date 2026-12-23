@@ -114,6 +114,7 @@ describe('Store', () => {
       lastSeenAt: 10,
       lastHookActivityAt: null,
       hookState: null,
+      archivedAt: null,
     });
     store.upsertPeer('alpha', null, null, true, 20);
     expect(store.getPeer('alpha')).toMatchObject({ display: 'Alpha', role: 'dev', isOwner: true, lastSeenAt: 20 });
@@ -530,7 +531,7 @@ describe('Store', () => {
     });
     expect(store.sessionById(a)).toEqual({
       id: a, client: 'claude', cliSessionId: 'c1', handle: 'h', hostPid: 10, hostStart: 'T', hostMachine: null, hostLabel: null, hostFingerprint: null,
-      transcriptPath: '/t', cwd: '/w', state: null, stateAt: null, pinned: false, displacedFrom: null, startedAt: 5, updatedAt: 5,
+      transcriptPath: '/t', cwd: '/w', state: null, stateAt: null, pinned: false, displacedFrom: null, renamedFrom: null, startedAt: 5, updatedAt: 5,
     });
     expect(store.sessionById(999)).toBeNull();
     expect(store.sessionByCliId('claude', 'c1')?.id).toBe(a);
@@ -554,7 +555,7 @@ describe('Store', () => {
     });
     expect(store.sessionById(a)).toEqual({
       id: a, client: 'gemini', cliSessionId: 'c2', handle: 'h', hostPid: 11, hostStart: 'U', hostMachine: 'mac#1', hostLabel: 'mac', hostFingerprint: 'f'.repeat(32),
-      transcriptPath: null, cwd: null, state: 'busy', stateAt: 20, pinned: true, displacedFrom: 'old', startedAt: 5, updatedAt: 30,
+      transcriptPath: null, cwd: null, state: 'busy', stateAt: 20, pinned: true, displacedFrom: 'old', renamedFrom: null, startedAt: 5, updatedAt: 30,
     });
   });
 
@@ -967,5 +968,63 @@ describe('usage counts', () => {
     store.deletePeer('alpha');
     const { served, spent } = usageRows(dbPath);
     expect([served.length, spent.length]).toEqual([1, 1]);
+  });
+});
+
+describe('a database from 0.6.0', () => {
+  it('gains the archived and renamed-from columns and keeps its rows', () => {
+    store.upsertPeer('alpha', null, null, false, 1);
+    store.close();
+    const old = new Database(dbPath);
+    old.exec('ALTER TABLE peers DROP COLUMN archived_at; ALTER TABLE sessions DROP COLUMN renamed_from');
+    old.close();
+    store = Store.open(dbPath);
+    expect(store.getPeer('alpha')).toMatchObject({ handle: 'alpha', archivedAt: null });
+    store.setArchived(['alpha'], 5);
+    expect(store.getPeer('alpha')?.archivedAt).toBe(5);
+  });
+});
+
+describe('a merge of two names that share messages', () => {
+  const ask = (sender: string, recipients: string[]): number => {
+    const id = appendMessage(store.createThread(sender, 1), { sender }).id;
+    store.addDeliveries(id, recipients, 1);
+    return id;
+  };
+  const states = (id: number): Array<[string, string]> => store.getDeliveries(id).map((d) => [d.recipient, d.state]);
+  beforeEach(() => {
+    for (const handle of ['old', 'neu', 'other']) {
+      store.upsertPeer(handle, null, null, false, 1);
+    }
+  });
+
+  it.each([['old', 'neu'], ['neu', 'old']])('leaves no delivery of what %s sent to %s', (sender, recipient) => {
+    const id = ask(sender, [recipient, 'other']);
+    store.mergePeer('neu', 'old');
+    expect(states(id)).toEqual([['other', 'queued']]);
+  });
+
+  it.each([
+    ['the joining name', 'neu', 'replied', 'queued'],
+    ['the name that stays', 'old', 'replied', 'delivered'],
+    ['the joining name', 'neu', 'sent', 'queued'],
+    ['the name that stays', 'old', 'acknowledged', 'sent'],
+  ])('keeps the further state, with its columns, when it is %s that has it (%s %s over %s)', (_what, further, state, behind) => {
+    const id = ask('other', ['old', 'neu']);
+    store.updateDelivery(id, further, { state, repliedAt: 7, latencyMs: 6 });
+    store.updateDelivery(id, further === 'old' ? 'neu' : 'old', { state: behind });
+    store.mergePeer('neu', 'old');
+    expect(store.getDeliveries(id)).toMatchObject([{ recipient: 'old', state, repliedAt: 7, latencyMs: 6 }]);
+  });
+
+  it.each([
+    ['fills an empty role', null, 'reviewer'],
+    ['fills a blank role', '', 'reviewer'],
+    ['keeps a role it has', 'lead', 'lead'],
+  ])('%s', (_what, held, after) => {
+    store.setRole('old', held);
+    store.setRole('neu', 'reviewer');
+    store.mergePeer('neu', 'old');
+    expect(store.getPeer('old')?.role).toBe(after);
   });
 });
