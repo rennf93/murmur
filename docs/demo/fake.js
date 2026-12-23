@@ -1,6 +1,6 @@
 /* The demo in the docs: the real dashboard files, answered here from invented data.
-   It replaces fetch, EventSource and the browser's storage, so nothing leaves the page and nothing is kept.
-   Every name, path and message is made up. A reload starts over. */
+   It replaces fetch, EventSource and the browser's storage, so nothing leaves the page and nothing outlives the tab.
+   Every name, path and message is made up. The messages start over with every page. */
 (() => {
 'use strict';
 
@@ -739,17 +739,27 @@ window.EventSource = class {
   }
 };
 
-// Kept in memory: signed in from the start, and nothing lands in the storage this origin shares.
-const memory = (entries) => {
-  const map = new Map(entries);
-  return {
-    getItem: (k) => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => map.set(k, String(v)),
-    removeItem: (k) => map.delete(k),
-  };
-};
-Object.defineProperty(window, 'localStorage', { configurable: true, value: memory([['murmur-key', 'demo']]) });
-Object.defineProperty(window, 'sessionStorage', { configurable: true, value: memory([]) });
+// Kept for this tab only, under the demo's own names: it has to last from one page to the next, leaves nothing
+// behind when the tab closes, and never reads what else this origin keeps. Signed in from the start.
+const tab = (() => {
+  try {
+    const real = window.sessionStorage;
+    real.getItem('demo');
+    return real;
+  } catch (_) {
+    const map = new Map();
+    return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+  }
+})();
+const under = (prefix) => ({
+  getItem: (k) => tab.getItem(prefix + k),
+  setItem: (k, v) => tab.setItem(prefix + k, v),
+  removeItem: (k) => tab.removeItem(prefix + k),
+});
+const local = under('demo-local:');
+local.setItem('murmur-key', 'demo');
+Object.defineProperty(window, 'localStorage', { configurable: true, value: local });
+Object.defineProperty(window, 'sessionStorage', { configurable: true, value: under('demo-tab:') });
 
 /* ---------- life ---------- */
 
