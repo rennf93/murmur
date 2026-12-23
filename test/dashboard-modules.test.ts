@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { parseAst } from 'vite';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // The shape of the page's code: what imports what, and how big a piece may get.
 const DIR = new URL('../dashboard/', import.meta.url);
@@ -31,6 +31,40 @@ function written(node: Node): Node | undefined {
 }
 
 /** Whether it is state, or a property of it. A call on the way makes a copy, and ends the search. */
+// What the browser brings; anything else a module names is its own or imported.
+const GLOBALS = new Set([...Object.getOwnPropertyNames(globalThis), 'window', 'document', 'location', 'history', 'localStorage', 'sessionStorage',
+  'addEventListener', 'removeEventListener', 'dispatchEvent', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame',
+  'innerWidth', 'innerHeight', 'getSelection', 'open', 'Node', 'Element', 'HTMLElement', 'DocumentFragment', 'EventSource', 'ResizeObserver',
+  'IntersectionObserver', 'MutationObserver', 'CSS', 'scrollTo',
+  // theme.js, a plain script every page loads first.
+  'root', 'mqDark']);
+
+/** Names a module uses and neither declares nor imports. Coarse on purpose: a name declared anywhere in the file counts. */
+function unknownNames(all: Node[]): string[] {
+  const declared = new Set<unknown>();
+  const notUses = new Set<unknown>();
+  const declare = (p: unknown): void => {
+    if (p !== null && typeof p === 'object') {
+      for (const n of nodes(p as Node)) {
+        if (n.type === 'Identifier') declared.add(n.name);
+      }
+    }
+  };
+  for (const n of all) {
+    if (n.type === 'VariableDeclarator' || n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ClassDeclaration') declare(n.id);
+    if (/Function/.test(n.type)) (n.params as unknown[]).forEach(declare);
+    if (n.type === 'CatchClause') declare(n.param);
+    if (/^Import.*Specifier$/.test(n.type)) declare(n.local);
+    if (n.type === 'MemberExpression' && n.computed !== true) notUses.add(n.property);
+    if (/^(Property|MethodDefinition|PropertyDefinition)$/.test(n.type) && n.computed !== true && n.shorthand !== true) notUses.add(n.key);
+    if (n.type === 'ImportSpecifier') notUses.add(n.imported);
+    if (n.type === 'ExportSpecifier') notUses.add(n.exported);
+    if (/^(LabeledStatement|BreakStatement|ContinueStatement)$/.test(n.type)) notUses.add(n.label);
+  }
+  const used = all.filter((n) => n.type === 'Identifier' && !notUses.has(n)).map((n) => n.name as string);
+  return [...new Set(used)].filter((name) => !declared.has(name) && !GLOBALS.has(name));
+}
+
 function ofState(node: Node | undefined): boolean {
   let at = node as (Node & { name?: string; object?: Node }) | undefined;
   while (at?.type === 'MemberExpression') {
@@ -58,7 +92,7 @@ const code = new Map(files.map((file) => {
     .map((n) => 'line ' + String(line(n.start)));
   // A string or a regular expression too long for a line stays whole.
   const whole = new Set(all.filter((n) => n.type === 'Literal' && n.end - n.start > 120).map((n) => line(n.start)));
-  return [file, { lines: text.split('\n'), imports, long, writes, whole }] as const;
+  return [file, { lines: text.split('\n'), imports, long, writes, whole, unknown: unknownNames(all) }] as const;
 }));
 
 /** The first way from `file` back to itself, or null. */
@@ -93,9 +127,101 @@ describe('dashboard redraws', () => {
   });
 });
 
+describe('dashboard pages under traffic', () => {
+  // Status and groups come from the page's own load() where a round leaves them out.
+  it.each(['overview', 'health', 'usage', 'session', 'sessions', 'groups', 'group'])('%s paces its rounds and keeps the rail counted', (page) => {
+    const text = readFileSync(new URL('pages/' + page + '.js', DIR), 'utf8');
+    expect(text).toMatch(/every: 4000,/);
+    const asks = /asks: \[([^\]]*)\]/.exec(text)![1]!;
+    expect(asks).toContain("'inbox'");
+    if (!asks.includes("'status'")) expect(text).toMatch(/await load\(/);
+  });
+});
+
+describe('dashboard rounds under traffic', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  const store = async (page: { every?: number; asks?: string[] }): Promise<{ streamRound: () => void; roundRanLately: () => boolean; asked: string[] }> => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const asked: string[] = [];
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
+    vi.stubGlobal('document', { hidden: true, querySelector: () => null, documentElement: { dataset: {} } });
+    vi.stubGlobal('location', { pathname: '/', href: 'http://x/' });
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    vi.stubGlobal('fetch', (url: string) => {
+      asked.push(url.replace(/^.*api\/|\?.*$/g, ''));
+      return Promise.reject(new Error('away'));
+    });
+    // Builds its toast box as it loads, and no round says anything.
+    vi.doMock(new URL('windows.js', DIR).pathname, () => ({ toast: () => {} }));
+    const loaded = await import(new URL('store.js', DIR).href) as { streamRound: () => void; roundRanLately: () => boolean; setRound: (p: object) => void };
+    loaded.setRound(page);
+    return { streamRound: () => loaded.streamRound(), roundRanLately: loaded.roundRanLately, asked };
+  };
+
+  it('asks only for what the page shows, at once and then once at the end of its `every`', async () => {
+    const { streamRound, roundRanLately, asked } = await store({ every: 4000, asks: ['status', 'inbox'] });
+    streamRound();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toEqual(['status', 'inbox']);
+    for (let i = 0; i < 9; i += 1) {
+      await vi.advanceTimersByTimeAsync(330);
+      streamRound();
+    }
+    expect(asked).toHaveLength(2);
+    expect(roundRanLately()).toBe(true);
+    await vi.advanceTimersByTimeAsync(4000 - 9 * 330);
+    expect(asked).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(asked).toHaveLength(4);
+    expect(roundRanLately()).toBe(false);
+  });
+
+  it('is 500 ms after the last message, with everything, on a page that says nothing', async () => {
+    const { streamRound, roundRanLately, asked } = await store({});
+    streamRound();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(asked).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(asked).toEqual(['status', 'threads', 'inbox', 'groups']);
+    expect(roundRanLately()).toBe(false);
+  });
+});
+
+describe('dashboard pacing', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([
+    ['answers', () => Promise.resolve()],
+    ['fails', () => Promise.reject(new Error('away'))],
+  ])('loads again when nothing else has for that long, also after a load that %s', async (_, answer) => {
+    vi.useFakeTimers();
+    const load = vi.fn(answer);
+    const { notOlderThan } = await import(new URL('pace.js', DIR).href) as { notOlderThan: (ms: number, fn: () => Promise<unknown>) => () => void };
+    const loaded = notOlderThan(9_500, load);
+    loaded();
+    await vi.advanceTimersByTimeAsync(9_000);
+    loaded();
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(load).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(load).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(9_500);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('dashboard modules', () => {
   it.each(files)('%s imports files that exist', (file) => {
     expect(code.get(file)?.imports.filter((to) => !code.has(to))).toEqual([]);
+  });
+
+  it.each(files)('%s declares or imports every name it uses', (file) => {
+    expect(code.get(file)!.unknown).toEqual([]);
   });
 
   it.each(files)('%s is in no import cycle', (file) => {

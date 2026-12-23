@@ -18,7 +18,7 @@ import {
   THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
 } from '../src/protocol.js';
-import type { ErrorCode, MessageKind, ThreadListEntry, Verdict } from '../src/protocol.js';
+import type { DeliveryMode, ErrorCode, MessageKind, ServedKind, ThreadListEntry, UsageListResult, Verdict } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import type { DeliveryRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
@@ -34,6 +34,7 @@ let changes: Array<{ threadId: number; recipient: string; from: string; to: stri
 let core: MurmurCore;
 let procs: Map<number, ProcInfo>;
 let procThrows: boolean;
+let procReads: number;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'murmur-core-'));
@@ -52,7 +53,9 @@ beforeEach(() => {
   };
   procs = new Map();
   procThrows = false;
-  core = new MurmurCore(store, events, () => now, () => {
+  procReads = 0;
+  core = new MurmurCore(store, events, () => now, (pids) => {
+    procReads += pids.length > 0 ? 1 : 0;
     if (procThrows) {
       throw new Error('ps failed');
     }
@@ -100,6 +103,7 @@ function expectCoreError(fn: () => void, code: string, part?: string): void {
 }
 
 interface RawOpts {
+  kind?: MessageKind;
   sender?: string;
   body?: string;
   isReply?: boolean;
@@ -122,7 +126,7 @@ function appendRaw(threadId: number, opts: RawOpts = {}): { id: number; seq: num
     inReplyTo: opts.inReplyTo ?? null,
     verdict: opts.verdict ?? null,
     via: null,
-    kind: null,
+    kind: opts.kind ?? null,
     supersedes: null,
     createdAt: opts.createdAt ?? 1,
   });
@@ -202,9 +206,9 @@ describe('resolveRecipients', () => {
 
   it('expands groups, dedups against direct entries and rejects empty results', () => {
     register('alpha', 'beta', 'gamma');
-    core.groups('create', 'team');
-    core.groups('add', 'team', ['alpha', 'beta']);
-    expect(core.resolveRecipients(['@team', 'beta', 'gamma']).recipients).toEqual(['alpha', 'beta', 'gamma']);
+    core.groups('create', 'squad');
+    core.groups('add', 'squad', ['alpha', 'beta']);
+    expect(core.resolveRecipients(['@squad', 'beta', 'gamma']).recipients).toEqual(['alpha', 'beta', 'gamma']);
     expectCoreError(() => core.resolveRecipients(['@missing']), 'unknown_group', 'missing');
     core.groups('create', 'empty');
     expectCoreError(() => core.resolveRecipients(['@empty']), 'bad_request', 'no recipients resolved');
@@ -898,6 +902,166 @@ describe('countServed', () => {
   });
 });
 
+describe('usageList', () => {
+  const TODAY = '2026-12-22';
+  const serve = (kind: ServedKind, chars: number, own: number, plain: number, handle = 'beta', day = TODAY): void => {
+    store.addServed({ day, handle, kind, chars, own, plain });
+  };
+  const spend = (handle: string, fresh: number, cached: number, extra: { model?: string | null; intro?: number; day?: string; record?: string } = {}): void => {
+    const { model = 'opus', intro = 0, day = TODAY, record = handle } = extra;
+    store.putSpent(handle, { record, model, days: [{ day, fresh, cached, intro }] });
+  };
+  const net = (left: UsageListResult['left']): number => left.lookup + left.card + left.shortened - left.own;
+  // Counting began before the 7 days.
+  const counting = (): void => serve('lookup', 1, 0, 1, 'beta', '2026-12-10');
+  const row = (handle: string): UsageListResult['sessions'][number] | undefined => core.usageList(7).sessions.find((s) => s.handle === handle);
+
+  beforeEach(() => {
+    setNow(new Date(2026, 11, 22, 12).getTime());
+  });
+
+  it('shows the day a machine ahead in time zone has already begun', () => {
+    counting();
+    spend('beta', 500, 0, { day: '2026-12-23' });
+    const { days, sessions } = core.usageList(7);
+    expect(days.slice(-2).map((d) => [d.day, d.fresh])).toEqual([[TODAY, null], ['2026-12-23', 500]]);
+    expect(sessions[0]).toMatchObject({ fresh: 500 });
+  });
+
+  it('adds up to the net it shows, for the total and for each session', () => {
+    serve('push', 100, 40, 90);
+    serve('card', 50, 30, 200);
+    serve('notice', 20, 20, 0);
+    serve('lookup', 300, 0, 1000);
+    serve('read', 80, 0, 110);
+    serve('result', 60, 60, 0);
+    serve('lookup', 10, 0, 25, 'gamma');
+    spend('beta', 5, 6, { intro: 8777 });
+    const found = core.usageList(7);
+    expect(found.served).toEqual({ chars: 620 });
+    expect(found.left).toEqual({ lookup: 715, card: 180, shortened: 60, own: 8927 });
+    expect(found.sessions.map((s) => [s.handle, s.chars, s.left])).toEqual([['beta', 610, -7987], ['gamma', 10, 15]]);
+    expect(net(found.left)).toBe(found.sessions.reduce((n, s) => n + s.left, 0));
+  });
+
+  it.each<[string, () => void, Record<string, unknown>]>([
+    ['a session both sides know', () => {
+      core.sessionEvent({ event: 'session-start', client: 'codex', cliSessionId: 'c1', host: alive(5), handle: 'beta' });
+      serve('lookup', 10, 0, 30);
+      spend('beta', 7, 9);
+    }, { client: 'codex', model: 'opus', fresh: 7, cached: 9, chars: 10, left: 20 }],
+    ['one only served', () => serve('lookup', 10, 0, 30), { client: null, model: null, fresh: null, cached: null, chars: 10, left: 20 }],
+    ['one only reported', () => {
+      counting();
+      spend('beta', 7, 9, { intro: 4 });
+    }, { client: null, model: 'opus', fresh: 7, cached: 9, chars: 0, left: -4 }],
+    ['one with two models', () => {
+      counting();
+      spend('beta', 7, 1, { model: 'haiku', record: 'r1' });
+      spend('beta', 50, 1, { model: 'sonnet', record: 'r2' });
+      spend('beta', 40, 1, { model: 'haiku', record: 'r3', day: '2026-12-21' });
+      spend('beta', 90, 1, { model: null, record: 'r4' });
+      spend('beta', 2, 1, { model: 'small', record: 'r5' });
+    }, { model: 'sonnet', fresh: 189, cached: 5 }],
+    ['one renamed', () => {
+      store.upsertPeer('old', null, null, false, 1);
+      serve('lookup', 10, 0, 30, 'old');
+      spend('old', 7, 9);
+      store.renamePeer('old', 'beta');
+    }, { fresh: 7, chars: 10 }],
+  ])('usage of %s', (_n, make, expected) => {
+    make();
+    expect(core.usageList(7).sessions).toHaveLength(1);
+    expect(row('beta')).toMatchObject(expected);
+  });
+
+  it('starts at the first counted day and leaves nothing out after it', () => {
+    spend('beta', 1000, 1000, { day: '2026-12-10', intro: 500, record: 'old' });
+    serve('lookup', 10, 0, 30, 'beta', '2026-12-19');
+    spend('beta', 7, 9, { day: '2026-12-21' });
+    const found = core.usageList(7);
+    expect(found.since).toBe('2026-12-19');
+    expect(found.days.map((d) => [d.day, d.fresh, d.cached])).toEqual([
+      ['2026-12-16', null, null], ['2026-12-17', null, null], ['2026-12-18', null, null],
+      ['2026-12-19', null, null], ['2026-12-20', null, null], ['2026-12-21', 7, 9], ['2026-12-22', null, null],
+    ]);
+    expect(found.left.own).toBe(0);
+    expect(core.usageList(14).days).toHaveLength(14);
+    expect(core.usageList(0).days.map((d) => d.day)).toEqual(['2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22']);
+    expect(core.usageList(0).sessions[0]).toMatchObject({ fresh: 7 });
+  });
+
+  it('counts only the days of the period', () => {
+    serve('lookup', 10, 0, 30, 'beta', '2026-12-15');
+    serve('lookup', 10, 0, 40, 'beta', '2026-12-16');
+    expect([core.usageList(7).left.lookup, core.usageList(14).left.lookup]).toEqual([30, 50]);
+  });
+
+  it('reads 0 on a day only when a report says 0', () => {
+    counting();
+    spend('beta', 0, 0);
+    expect(core.usageList(7).days.slice(-2).map((d) => [d.fresh, d.cached])).toEqual([[null, null], [0, 0]]);
+  });
+
+  it('compares from the first full day of counting, not from the day it began', () => {
+    register('me', 'beta');
+    const say = (body: string): void => {
+      const { messageId, threadId } = core.send('me', { threadId: null, to: ['beta'], body, newThread: false }).result;
+      store.markDelivered(messageId, 'beta', now);
+      thread ??= threadId;
+    };
+    let thread: number | undefined;
+    say('before counting');
+    serve('push', 40, 30, 10);
+    expect(core.usageList(7)).toMatchObject({ since: TODAY, other: null });
+    advance(86_400_000);
+    const id = appendRaw(thread!, { body: 'after', createdAt: now }).id;
+    store.addDeliveries(id, ['beta'], now);
+    store.markDelivered(id, 'beta', now);
+    serve('push', 25, 20, 5, 'beta', '2026-12-23');
+    expect(core.usageList(7).other).toEqual({ since: '2026-12-23', murmur: 25, once: 5, last50: 20, whole: 20 });
+    expect(core.usageList(0).other).toEqual(core.usageList(7).other);
+    expect(core.usageList(7).served.chars).toBe(65);
+  });
+
+  it('counts no report while nothing was served', () => {
+    spend('beta', 7, 9, { day: '2026-12-21', intro: 4 });
+    expect(core.usageList(0)).toMatchObject({ since: null, days: [{ day: TODAY, fresh: null }], left: { own: 0 }, sessions: [], other: null });
+    expect(core.usageList(7).days.every((d) => d.fresh === null)).toBe(true);
+  });
+
+  it('knows nothing before anything was counted', () => {
+    register('alpha', 'beta');
+    core.send('alpha', { threadId: null, to: ['beta'], body: 'hello' });
+    expect(core.usageList(0)).toEqual({
+      since: null,
+      days: [{ day: TODAY, fresh: null, cached: null }],
+      served: { chars: 0 },
+      left: { lookup: 0, card: 0, shortened: 0, own: 0 },
+      other: null,
+      sessions: [],
+    });
+  });
+
+  it.each(['crew', '@crew'])('keeps the list to the group %s', (name) => {
+    register('me', 'alpha', 'beta');
+    core.groups('create', 'crew', ['alpha']);
+    const { messageId } = core.send('me', { threadId: null, to: ['alpha', 'beta'], body: 'hello' }).result;
+    store.markDelivered(messageId, 'alpha', now);
+    store.markDelivered(messageId, 'beta', now);
+    counting();
+    serve('lookup', 10, 0, 30, 'alpha');
+    serve('lookup', 10, 0, 90, 'beta');
+    spend('beta', 7, 9);
+    const found = core.usageList(7, name);
+    expect(found).toMatchObject({ served: { chars: 10 }, left: { lookup: 20 }, other: { since: '2026-12-16', murmur: 10, once: 5, last50: 5, whole: 5 } });
+    expect(found.sessions.map((s) => s.handle)).toEqual(['alpha']);
+    expect(found.days.at(-1)).toEqual({ day: TODAY, fresh: null, cached: null });
+    expect(core.usageList(7).other).toMatchObject({ murmur: 20, once: 10 });
+    expect(core.usageList(7, 'nobody').sessions).toEqual([]);
+  });
+});
+
 describe('pendingCards', () => {
   it('returns queued notify messages as one-line cards, oldest first, and marks them delivered without waking the pusher path', () => {
     register('sender', 'beta');
@@ -1027,6 +1191,24 @@ describe('search without words', () => {
     const hits = core.search({ query: '', kinds: ['decision'] }).hits;
     expect(hits.map((h) => [h.id, h.snippet])).toEqual([[young.result.messageId, 'use 9980'], [old.result.messageId, 'use 9975']]);
     expectCoreError(() => core.search({ query: '', kinds: [] }), 'bad_request', 'search term');
+  });
+
+  it('counts every kind since a time, for the same thread and group, only when asked since a time', () => {
+    register('sender', 'beta', 'gamma');
+    core.groups('create', 'crew');
+    core.groups('add', 'crew', ['beta']);
+    core.send('sender', { threadId: null, to: ['beta'], body: 'too old' });
+    advance(10);
+    core.send('sender', { threadId: null, to: ['gamma'], body: 'mark' });
+    const since = core.search({ query: 'mark' }).hits[0]!.createdAt;
+    const crew = core.send('sender', { threadId: null, to: ['@crew'], body: 'to the group' }).result;
+    core.send('sender', { threadId: crew.threadId, to: ['beta'], body: 'a decision', kind: 'decision' });
+    core.send('sender', { threadId: null, to: ['gamma'], body: 'a question', kind: 'question' });
+    const counts = (more: object): object | undefined => core.search({ query: '', kinds: ['decision'], sinceMs: since, ...more }).counts;
+    expect(counts({})).toEqual({ none: 2, decision: 1, question: 1 });
+    expect([counts({ group: '@crew' }), counts({ threadId: crew.threadId })]).toEqual([{ none: 1, decision: 1 }, { none: 1, decision: 1 }]);
+    expect(core.search({ query: '', kinds: ['decision'] })).not.toHaveProperty('counts');
+    expect(core.search({ query: 'decision', kinds: ['decision'], sinceMs: since })).not.toHaveProperty('counts');
   });
 });
 
@@ -1220,20 +1402,21 @@ describe('defensive store guards', () => {
 describe('resolveRecipients bare names and groups', () => {
   it('falls back to a group for a bare name no peer has', () => {
     register('alpha', 'beta');
-    core.groups('create', 'team');
-    core.groups('add', 'team', ['alpha', 'beta']);
-    expect(core.resolveRecipients(['team']).recipients).toEqual(['alpha', 'beta']);
+    core.groups('create', 'squad');
+    core.groups('add', 'squad', ['alpha', 'beta']);
+    expect(core.resolveRecipients(['squad']).recipients).toEqual(['alpha', 'beta']);
     expectCoreError(() => core.resolveRecipients(['ghost']), 'unknown_handle', 'ghost');
   });
 
   it('prefers the peer for a bare name but always uses the group for @name', () => {
-    register('alpha', 'team');
-    core.groups('create', 'team');
-    core.groups('add', 'team', ['alpha']);
-    expect(core.resolveRecipients(['team']).recipients).toEqual(['team']);
-    expect(core.resolveRecipients(['@team']).recipients).toEqual(['alpha']);
+    register('alpha', 'squad');
+    core.groups('create', 'squad');
+    core.groups('add', 'squad', ['alpha']);
+    expect(core.resolveRecipients(['squad']).recipients).toEqual(['squad']);
+    expect(core.resolveRecipients(['@squad']).recipients).toEqual(['alpha']);
     register('lonely');
-    expectCoreError(() => core.resolveRecipients(['@lonely']), 'unknown_group', 'lonely');
+    expect(core.resolveRecipients(['@lonely']).recipients).toEqual(['lonely']);
+    expectCoreError(() => core.resolveRecipients(['@nobody']), 'unknown_group', 'nobody');
   });
 });
 
@@ -1557,8 +1740,7 @@ describe('renameSession', () => {
     const row = session(1);
     const dead = session(2, 'codex');
     procs.delete(2);
-    store.createGroup('grp', now);
-    store.addMember('grp', row.handle, now);
+    appendRaw(store.createThread(row.handle, 1), { sender: row.handle });
     core.renameSession(row, dead.handle);
     expect(store.getPeer('claude-p1')).not.toBeNull();
 
@@ -1829,10 +2011,23 @@ describe('threadList', () => {
       name: null,
       state: 'open',
       archived: false,
+      group: null,
+      parent: null,
+      waitsFor: [],
     });
     expect(list[1]).toMatchObject({ participants: ['alpha', 'beta'], messages: 1, first: 'other', latest: { sender: 'beta', firstLine: 'other' } });
     expect(core.threadList(1).map((t) => t.threadId)).toEqual([t1]);
     expect(core.threadList(0)).toEqual([]);
+  });
+
+  it.each<[string, string, string, string[]]>([
+    ['an announcement later in a thread adds nobody', 'between us', '@everyone lunch', ['alpha', 'boss']],
+    ['a thread that began with one lists everyone it reached', '@everyone lunch', 'soon', ['alpha', 'beta', 'boss']],
+  ])('%s to its participants', (_, opening, next, participants) => {
+    register('boss', 'alpha', 'beta');
+    const say = (threadId: number | null, body: string) => core.send('boss', { threadId, to: ['alpha'], body, dashboard: true }).result.threadId;
+    say(say(null, opening), next);
+    expect(core.threadList(1)[0]!.participants).toEqual(participants);
   });
 
   it('pages by (lastAt, threadId), ties included, and counts what waits on a handle with the kinds used', () => {
@@ -1866,11 +2061,22 @@ describe('withDeliveries', () => {
     register('alpha', 'beta', 'gamma');
     const sent = core.send('alpha', { threadId: null, to: ['gamma', 'beta'], body: 'hi' }).result;
     store.updateDelivery(sent.messageId, 'beta', { state: 'acknowledged' });
-    const view = core.withDeliveries(core.threadView(sent.threadId, null, true));
+    const view = core.withDeliveries(core.threadView(sent.threadId, null, true), sent.threadId);
     expect(view.messages[0]?.deliveries).toEqual([
       { recipient: 'beta', state: 'acknowledged' },
       { recipient: 'gamma', state: 'queued' },
     ]);
+  });
+
+  it.each<[string, string, string[] | undefined]>([
+    ['names who wrote in a thread begun with an announcement', '@everyone lunch', ['alpha', 'boss']],
+    ['names no writers for any other thread', 'between us', undefined],
+  ])('%s', (_, opening, writers) => {
+    register('boss', 'alpha', 'beta');
+    const say = (from: string, threadId: number | null, body: string) => core.send(from, { threadId, to: ['alpha'], body, dashboard: true }).result.threadId;
+    const thread = say('boss', null, opening);
+    core.send('alpha', { threadId: thread, to: ['boss'], body: 'soon' });
+    expect(core.withDeliveries(core.threadView(thread, null, false), thread).writers).toEqual(writers);
   });
 });
 
@@ -1976,7 +2182,7 @@ describe('renaming a session that shares its handle', () => {
     expect(store.getPeer(local.handle)).toBeNull();
   });
 
-  it('leaves the group membership, the role and a queued delivery with the session that stays', () => {
+  it('leaves the group membership, which the new name joins, the role and a queued delivery with the session that stays', () => {
     const omen = alive(3816473);
     const mac = open('mac', MAC, '/Users/renzof/Documents/guard-core-ecosystem');
     const local = open('omen', omen, '/home/renzof/Documents/guard-core-ecosystem');
@@ -1987,7 +2193,7 @@ describe('renaming a session that shares its handle', () => {
     const sent = core.send('target', { threadId: null, to: [base], body: 'waiting for whoever holds the handle' });
     link();
     core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'omen', host: omen, title: 'Proveground S4c: bait' });
-    expect(store.listGroups().find((g) => g.name === 'crew')?.members).toEqual([base]);
+    expect(store.listGroups().find((g) => g.name === 'crew')?.members).toEqual([base, 'proveground-s4c-bait']);
     expect(store.getPeer(base)?.role).toBe('ledger for the 5.0.0 work');
     expect(store.getPeer('proveground-s4c-bait')?.role).toBeNull();
     expect(store.getDeliveries(sent.result.messageId).map((d) => [d.recipient, d.state])).toEqual([[base, 'queued']]);
@@ -2061,16 +2267,16 @@ describe('renaming a session that shares its handle', () => {
 describe('groups on messages and group conversations', () => {
   function team(): void {
     register('alpha', 'beta', 'gamma');
-    core.groups('create', 'team');
-    core.groups('add', 'team', ['alpha', 'beta', 'gamma']);
+    core.groups('create', 'squad');
+    core.groups('add', 'squad', ['alpha', 'beta', 'gamma']);
   }
 
   it('treats naming exactly one group\'s members as a send to that group', () => {
     team();
-    const first = core.send('alpha', { threadId: null, to: ['@team'], body: 'kickoff' }).result.threadId;
+    const first = core.send('alpha', { threadId: null, to: ['@squad'], body: 'kickoff' }).result.threadId;
     const byName = core.send('beta', { threadId: null, to: ['alpha', 'gamma'], body: 'members by name' }).result;
     expect(byName.threadId).toBe(first);
-    expect(core.threadView(first, null).messages.find((m) => m.id === byName.messageId)?.groups).toEqual(['team']);
+    expect(core.threadView(first, null).messages.find((m) => m.id === byName.messageId)?.groups).toEqual(['squad']);
     register('renn');
     expect(core.send('renn', { threadId: null, to: ['alpha', 'beta', 'gamma'], body: 'owner names them all' }).result.threadId).toBe(first);
     // One member, a stranger along, or newThread: not the group.
@@ -2087,24 +2293,24 @@ describe('groups on messages and group conversations', () => {
   it('records the groups a send went to and none for plain handles or replies', () => {
     team();
     register('delta');
-    const sent = core.send('delta', { threadId: null, to: ['@team', 'team', 'beta'], body: 'to the group' });
+    const sent = core.send('delta', { threadId: null, to: ['@squad', 'squad', 'beta'], body: 'to the group' });
     const plain = core.send('delta', { threadId: null, to: ['beta'], body: 'to one' });
     const reply = core.reply('beta', { messageId: sent.result.messageId, body: 'ack' });
     const groupsOf = (r: { threadId: number; messageId: number }): string[] | undefined => core.threadView(r.threadId, null).messages.find((m) => m.id === r.messageId)?.groups;
-    expect(groupsOf(sent.result)).toEqual(['team']);
-    expect(core.threadList(10).find((t) => t.threadId === sent.result.threadId)).toMatchObject({ groups: ['team'], latest: { sender: 'beta', firstLine: 'ack' } });
+    expect(groupsOf(sent.result)).toEqual(['squad']);
+    expect(core.threadList(10).find((t) => t.threadId === sent.result.threadId)).toMatchObject({ groups: ['squad'], latest: { sender: 'beta', firstLine: 'ack' } });
     expect(groupsOf(plain.result)).toEqual([]);
     expect(groupsOf(reply.result)).toEqual([]);
-    expect(core.resolveRecipients(['@team', 'delta'], 'delta')).toEqual({ recipients: ['alpha', 'beta', 'gamma', 'delta'], groups: ['team'] });
+    expect(core.resolveRecipients(['@squad', 'delta'], 'delta')).toEqual({ recipients: ['alpha', 'beta', 'gamma', 'delta'], groups: ['squad'] });
   });
 
   it('never delivers a group send to its own sender, unless it names itself', () => {
     team();
     register('outsider');
     const members = (sender: string, to: string[]): string[] => core.send(sender, { threadId: null, to, body: 'ping ' + to.join() + sender }).result.deliveries.map((d) => d.recipient);
-    expect(members('alpha', ['@team'])).toEqual(['beta', 'gamma']);
-    expect(members('outsider', ['@team'])).toEqual(['alpha', 'beta', 'gamma']);
-    expect(members('alpha', ['@team', 'alpha'])).toEqual(['alpha', 'beta', 'gamma']);
+    expect(members('alpha', ['@squad'])).toEqual(['beta', 'gamma']);
+    expect(members('outsider', ['@squad'])).toEqual(['alpha', 'beta', 'gamma']);
+    expect(members('alpha', ['@squad', 'alpha'])).toEqual(['alpha', 'beta', 'gamma']);
     core.groups('create', 'solo');
     core.groups('add', 'solo', ['alpha']);
     expectCoreError(() => core.send('alpha', { threadId: null, to: ['@solo'], body: 'nobody' }), 'bad_request', 'no recipients resolved');
@@ -2112,38 +2318,38 @@ describe('groups on messages and group conversations', () => {
 
   it('continues the group thread and lists it with the group', () => {
     team();
-    const first = core.send('alpha', { threadId: null, to: ['@team'], body: 'one' }).result;
+    const first = core.send('alpha', { threadId: null, to: ['@squad'], body: 'one' }).result;
     expect(core.groups('list')[0]?.threadId).toBe(first.threadId);
-    const second = core.send('beta', { threadId: null, to: ['@team', 'alpha'], body: 'two' }).result;
+    const second = core.send('beta', { threadId: null, to: ['@squad', 'alpha'], body: 'two' }).result;
     expect(second.threadId).toBe(first.threadId);
-    expect(core.threadList(10, undefined, undefined, { group: '@team' }).map((t) => t.threadId)).toEqual([first.threadId]);
-    expect(core.threadList(10, undefined, undefined, { group: 'team' })).toHaveLength(1);
+    expect(core.threadList(10, undefined, undefined, { group: '@squad' }).map((t) => t.threadId)).toEqual([first.threadId]);
+    expect(core.threadList(10, undefined, undefined, { group: 'squad' })).toHaveLength(1);
     expect(core.threadList(10, undefined, undefined, { group: 'nobody' })).toEqual([]);
   });
 
   it('newThread opens a separate thread and leaves the group pointer alone', () => {
     team();
-    const first = core.send('alpha', { threadId: null, to: ['@team'], body: 'one' }).result;
-    const side = core.send('alpha', { threadId: null, to: ['@team'], body: 'side topic', newThread: true }).result;
+    const first = core.send('alpha', { threadId: null, to: ['@squad'], body: 'one' }).result;
+    const side = core.send('alpha', { threadId: null, to: ['@squad'], body: 'side topic', newThread: true }).result;
     expect(side.threadId).not.toBe(first.threadId);
     expect(core.groups('list')[0]?.threadId).toBe(first.threadId);
-    expect(core.send('beta', { threadId: null, to: ['@team'], body: 'back' }).result.threadId).toBe(first.threadId);
-    expect(core.send('beta', { threadId: side.threadId, to: ['@team'], body: 'explicit' }).result.threadId).toBe(side.threadId);
+    expect(core.send('beta', { threadId: null, to: ['@squad'], body: 'back' }).result.threadId).toBe(first.threadId);
+    expect(core.send('beta', { threadId: side.threadId, to: ['@squad'], body: 'explicit' }).result.threadId).toBe(side.threadId);
   });
 
   it('starts a new conversation and moves the pointer when the group thread is resolved, archived or full', () => {
     team();
     store.upsertPeer('renn', null, null, true, now);
-    const a = core.send('alpha', { threadId: null, to: ['@team'], body: 'a' }).result.threadId;
+    const a = core.send('alpha', { threadId: null, to: ['@squad'], body: 'a' }).result.threadId;
     core.updateThread('beta', { threadId: a, state: 'resolved' });
-    const b = core.send('alpha', { threadId: null, to: ['@team'], body: 'b' }).result.threadId;
+    const b = core.send('alpha', { threadId: null, to: ['@squad'], body: 'b' }).result.threadId;
     expect(b).not.toBe(a);
     expect(core.groups('list')[0]?.threadId).toBe(b);
     core.updateThread('renn', { threadId: b, archived: true });
-    const c = core.send('alpha', { threadId: null, to: ['@team'], body: 'c' }).result.threadId;
+    const c = core.send('alpha', { threadId: null, to: ['@squad'], body: 'c' }).result.threadId;
     expect(c).not.toBe(b);
     fillThread(store, c);
-    const d = core.send('alpha', { threadId: null, to: ['@team'], body: 'd' }).result.threadId;
+    const d = core.send('alpha', { threadId: null, to: ['@squad'], body: 'd' }).result.threadId;
     expect(d).not.toBe(c);
     expect(core.groups('list')[0]?.threadId).toBe(d);
   });
@@ -2154,8 +2360,8 @@ describe('groups on messages and group conversations', () => {
     core.groups('add', 'other', ['alpha', 'beta']);
     const plain = core.send('alpha', { threadId: null, to: ['beta'], body: 'p' }).result.threadId;
     expect(core.send('alpha', { threadId: null, to: ['beta'], body: 'p2' }).result.threadId).not.toBe(plain);
-    const both = core.send('gamma', { threadId: null, to: ['@team', '@other'], body: 'both' }).result.threadId;
-    expect(core.send('gamma', { threadId: null, to: ['@team', '@other'], body: 'both2' }).result.threadId).not.toBe(both);
+    const both = core.send('gamma', { threadId: null, to: ['@squad', '@other'], body: 'both' }).result.threadId;
+    expect(core.send('gamma', { threadId: null, to: ['@squad', '@other'], body: 'both2' }).result.threadId).not.toBe(both);
     expect(core.groups('list').map((g) => g.threadId)).toEqual([null, null]);
     expect(core.threadList(10, undefined, undefined, { group: 'other' }).map((t) => t.threadId)).toHaveLength(2);
   });
@@ -2163,18 +2369,18 @@ describe('groups on messages and group conversations', () => {
   it('carries a group on a send that also names a plain handle', () => {
     team();
     register('delta');
-    const first = core.send('delta', { threadId: null, to: ['@team', 'alpha'], body: 'with a rider' }).result.threadId;
-    expect(core.send('delta', { threadId: null, to: ['@team'], body: 'again' }).result.threadId).toBe(first);
+    const first = core.send('delta', { threadId: null, to: ['@squad', 'alpha'], body: 'with a rider' }).result.threadId;
+    expect(core.send('delta', { threadId: null, to: ['@squad'], body: 'again' }).result.threadId).toBe(first);
   });
 });
 
 describe('full threads go on', () => {
   function team(): void {
     register('alpha', 'beta', 'gamma', 'delta');
-    core.groups('create', 'team');
-    core.groups('add', 'team', ['alpha', 'beta', 'gamma']);
+    core.groups('create', 'squad');
+    core.groups('add', 'squad', ['alpha', 'beta', 'gamma']);
   }
-  const send = (threadId: number | null, body: string, to = ['@team'], sender = 'alpha') => core.send(sender, { threadId, to, body }).result;
+  const send = (threadId: number | null, body: string, to = ['@squad'], sender = 'alpha') => core.send(sender, { threadId, to, body }).result;
   function full(): number {
     team();
     const id = send(null, 'kickoff\nmore').threadId;
@@ -2227,7 +2433,7 @@ describe('full threads go on', () => {
     const closed = send(old, 'next', ['beta']).threadId;
     store.updateThread(closed, how === 'resolved' ? { state: 'resolved' } : { archivedAt: now });
     // The owner chose the full thread as the conversation again.
-    store.setGroupThread('team', old);
+    store.setGroupThread('squad', old);
     const next = send(null, 'fresh');
     expect(next.threadId).not.toBe(closed);
     expect(next.continues).toBe(old);
@@ -2261,7 +2467,7 @@ describe('full threads go on', () => {
   });
 
   it.each([
-    ['@team', ['@team']],
+    ['@squad', ['@squad']],
     ['naming every member', ['beta', 'gamma']],
   ])('a group send by %s leaves out a member with a full inbox and says so', (_how, to) => {
     team();
@@ -2275,8 +2481,8 @@ describe('full threads go on', () => {
 
   it.each([
     ['a session named by itself', ['beta'], ['beta']],
-    ['a session named beside its group', ['@team', 'beta'], ['beta']],
-    ['every member full', ['@team'], ['beta', 'gamma']],
+    ['a session named beside its group', ['@squad', 'beta'], ['beta']],
+    ['every member full', ['@squad'], ['beta', 'gamma']],
   ])('a full inbox still refuses %s', (_what, to, hoarders) => {
     team();
     hoarders.forEach((h) => fillInbox(store, h));
@@ -2320,13 +2526,13 @@ describe('full threads go on', () => {
   });
 
   it.each([
-    ['@team with one full member', ['@team'], ['gamma'], ['alpha', 'beta'], ['gamma'], 'delta', ['delta']],
-    ["the group's bare name", ['team'], ['gamma'], ['alpha', 'beta'], ['gamma'], 'delta', ['delta']],
-    ['every member of the group full', ['@team'], ['beta', 'gamma'], ['alpha'], ['beta', 'gamma'], 'delta', ['delta']],
-    ['the full member also named by itself', ['@team', 'gamma'], ['gamma'], null, null, 'delta', ['delta']],
-    ['the full member being the asker', ['@team'], ['alpha'], null, null, 'delta', ['delta']],
-    ['its own message, one recipient full', [], ['gamma'], ['beta'], ['gamma'], 'alpha', ['@team']],
-    ['its own message, the full one named by itself', ['gamma'], ['gamma'], null, null, 'alpha', ['@team']],
+    ['@team with one full member', ['@squad'], ['gamma'], ['alpha', 'beta'], ['gamma'], 'delta', ['delta']],
+    ["the group's bare name", ['squad'], ['gamma'], ['alpha', 'beta'], ['gamma'], 'delta', ['delta']],
+    ['every member of the group full', ['@squad'], ['beta', 'gamma'], ['alpha'], ['beta', 'gamma'], 'delta', ['delta']],
+    ['the full member also named by itself', ['@squad', 'gamma'], ['gamma'], null, null, 'delta', ['delta']],
+    ['the full member being the asker', ['@squad'], ['alpha'], null, null, 'delta', ['delta']],
+    ['its own message, one recipient full', [], ['gamma'], ['beta'], ['gamma'], 'alpha', ['@squad']],
+    ['its own message, the full one named by itself', ['gamma'], ['gamma'], null, null, 'alpha', ['@squad']],
     ['its own message whose only recipient is full', [], ['gamma'], null, null, 'alpha', ['gamma']],
   ])('a reply to %s', (_what, to, hoarders, recipients, fullInbox, replier, askedTo) => {
     team();
@@ -2393,7 +2599,7 @@ describe('thread names, states and archiving', () => {
 
   it('reads a fresh thread as open and unnamed in the view and the list', () => {
     const t = pair();
-    const info = { name: null, state: 'open', stateAt: null, stateBy: null, archived: false };
+    const info = { name: null, state: 'open', stateAt: null, stateBy: null, archived: false, group: null, parent: null };
     expect(core.threadView(t, null)).toMatchObject({ threadId: t, ...info });
     expect(core.threadView(t, 0)).toMatchObject(info);
     expect(core.threadView(t, null, true, undefined, 0)).toMatchObject(info);
@@ -2652,7 +2858,8 @@ describe('archived members of a group', () => {
     expect(second.threadId).not.toBe(first.threadId);
     core.groups('conversation', '@crew', undefined, { threadId: first.threadId });
     expect(say(['@crew']).threadId).toBe(first.threadId);
-    const private_ = say(['alpha']);
+    register('stranger');
+    const private_ = core.send('stranger', { threadId: null, to: ['alpha'], body: 'aside' }).result;
     expectCoreError(() => core.groups('conversation', 'crew', undefined, { threadId: private_.threadId }), 'bad_request', 'is not a conversation of @crew');
     expectCoreError(() => core.groups('conversation', 'crew'), 'bad_request', 'threadId required');
   });
@@ -2671,7 +2878,7 @@ describe('archived members of a group', () => {
     expect(groups.map((g) => [g.name, g.members])).toEqual([['builders', ['alpha', 'beta', 'boss', 'full', 'me', 'old']], ['other', ['alpha']]]);
     expect(groups[0]?.threadId).toBe(talk.threadId);
     expect(store.messageById(sent.messageId)?.groupsJson).toBe('["builders","other"]');
-    expect(core.threadList(10, undefined, undefined, { group: 'builders' })).toHaveLength(2);
+    expect(core.threadList(10, undefined, undefined, { group: 'builders' }).filter((t) => !('asked' in t))).toHaveLength(2);
     const note = store.threadMessages(talk.threadId, null).at(-1)!;
     expect(note).toMatchObject({ sender: 'boss', body: '@crew is now @builders.', kind: 'status', mode: 'notify' });
     expect(store.getDeliveries(note.id).map((d) => d.recipient)).toEqual(['alpha', 'beta', 'me']);
@@ -2815,11 +3022,719 @@ describe('what the groups page reads', () => {
     const old = core.send('me', { threadId: null, to: ['@crew'], body: 'use tabs', kind: 'decision' }).result;
     advance(1);
     const next = core.send('me', { threadId: old.threadId, to: ['alpha'], body: 'use spaces', kind: 'pivot', supersedes: old.messageId }).result;
-    core.send('me', { threadId: null, to: ['alpha'], body: 'elsewhere', kind: 'decision', newThread: true });
+    const aside = core.send('me', { threadId: null, to: ['alpha'], body: 'elsewhere', kind: 'decision', newThread: true }).result;
     const hits = (query: string): Array<[number, number | undefined]> =>
       core.search({ query, kinds: ['decision', 'pivot'], group: '@crew', sinceMs: since }).hits.map((h) => [h.id, h.supersededBy]);
-    expect(hits('')).toEqual([[next.messageId, undefined], [old.messageId, next.messageId]]);
+    expect(hits('')).toEqual([[aside.messageId, undefined], [next.messageId, undefined], [old.messageId, next.messageId]]);
     expect(hits('tabs')).toEqual([[old.messageId, next.messageId]]);
     expect(core.search({ query: 'tabs' }).hits[0]).not.toHaveProperty('supersededBy');
+  });
+});
+
+describe('what is stuck, close to a limit or heard from', () => {
+  const MIN = 60_000;
+  const nobody = (): { online: boolean } => ({ online: false });
+  const health = (waits: Array<{ handle: string; threadId: number }> = []): ReturnType<MurmurCore['health']> => core.health(nobody, waits, []);
+  const ask = (from: string, to: string[], body = 'which port?', kind: MessageKind = 'question'): { messageId: number; threadId: number } =>
+    core.send(from, { threadId: null, to, body, kind }).result;
+  const stuck = (): Array<[string, string[]]> => health().waiting.map((w) => [w.from, w.on]);
+
+  it.each<[string, () => void, Array<[string, string[]]>]>([
+    ['a question of 6 minutes', () => { ask('alpha', ['beta']); advance(6 * MIN); }, [['alpha', ['beta']]]],
+    ['an action of 6 minutes', () => { ask('alpha', ['beta'], 'do it', 'action'); advance(6 * MIN); }, [['alpha', ['beta']]]],
+    ['a question of 4 minutes', () => { ask('alpha', ['beta']); advance(4 * MIN); }, []],
+    ['a status of an hour', () => { ask('alpha', ['beta'], 'working', 'status'); advance(60 * MIN); }, []],
+    ['a question answered by one of two', () => {
+      const q = ask('alpha', ['beta', 'gamma']);
+      core.reply('beta', { messageId: q.messageId, body: '80' });
+      advance(6 * MIN);
+    }, [['alpha', ['gamma']]]],
+    ['an answer in another thread', () => { ask('alpha', ['beta']); ask('beta', ['alpha'], '80', 'answer'); advance(6 * MIN); }, [['alpha', ['beta']]]],
+    ['two questions to one session', () => { ask('alpha', ['beta']); ask('alpha', ['beta', 'gamma'], 'and the host?'); advance(6 * MIN); }, [['alpha', ['beta']], ['alpha', ['gamma']]]],
+    ['a question the recipient took in hand', () => {
+      const q = ask('alpha', ['beta', 'gamma']);
+      core.read('beta', [q.messageId]);
+      core.ack('beta', [q.messageId]);
+      advance(6 * MIN);
+    }, [['alpha', ['gamma']]]],
+    ['a question the owner cleared', () => { ask('alpha', ['beta']); core.clear(['beta']); advance(6 * MIN); }, []],
+    ['an answer as a new message in the same thread', () => {
+      const q = ask('alpha', ['beta']);
+      core.send('beta', { threadId: q.threadId, to: ['alpha'], body: '80' });
+      advance(6 * MIN);
+    }, []],
+    ['a message the recipient sent in the thread before the question', () => {
+      const first = core.send('beta', { threadId: null, to: ['alpha'], body: 'hello' }).result;
+      core.send('alpha', { threadId: first.threadId, to: ['beta'], body: 'which port?', kind: 'question' });
+      advance(6 * MIN);
+    }, [['alpha', ['beta']]]],
+    ['a question of 25 hours', () => { ask('alpha', ['beta']); advance(25 * 60 * MIN); }, []],
+    ['a question to an archived session', () => { ask('alpha', ['beta']); store.setArchived(['beta'], now); advance(6 * MIN); }, []],
+    ['a question from an archived session', () => { ask('alpha', ['beta']); store.setArchived(['alpha'], now); advance(6 * MIN); }, []],
+    ['a question in a resolved thread', () => { core.updateThread('alpha', { threadId: ask('alpha', ['beta']).threadId, state: 'resolved' }); advance(6 * MIN); }, []],
+  ])('waiting on each other: %s', (_name, arrange, expected) => {
+    register('alpha', 'beta', 'gamma');
+    arrange();
+    expect(stuck()).toEqual(expected);
+  });
+
+  it('shows an open wait and its message as one paused row, before an older one, with the subject of the thread', () => {
+    register('alpha', 'beta', 'gamma');
+    const early = ask('gamma', ['beta'], 'x'.repeat(130) + '\nsecond line');
+    advance(1);
+    const named = ask('alpha', ['beta', 'gamma']);
+    core.updateThread('alpha', { threadId: named.threadId, name: 'Ports' });
+    core.reply('gamma', { messageId: named.messageId, body: '80' });
+    advance(6 * MIN);
+    const waits = [{ handle: 'alpha', threadId: named.threadId }, { handle: 'alpha', threadId: 999 }];
+    expect(health(waits).waiting).toEqual([
+      { from: 'alpha', on: ['beta'], messageId: named.messageId, threadId: named.threadId, subject: 'Ports', since: 1_000_001, paused: true },
+      { from: 'gamma', on: ['beta'], messageId: early.messageId, threadId: early.threadId, subject: 'x'.repeat(100), since: 1_000_000, paused: false },
+    ]);
+  });
+
+  it('lists a wait at once, one on another session\'s question beside the asker, and keeps the pair paused', () => {
+    register('alpha', 'beta', 'gamma', 'delta');
+    const old = ask('alpha', ['beta']);
+    advance(6 * MIN);
+    const fresh = ask('alpha', ['beta'], 'now?', 'fyi');
+    const theirs = ask('gamma', ['beta', 'delta']);
+    advance(6 * MIN);
+    // delta waits on the thread's latest ask, which is gamma's; delta is one of the asked.
+    const rows = health([{ handle: 'alpha', threadId: fresh.threadId }, { handle: 'delta', threadId: theirs.threadId }]).waiting;
+    expect(rows.map((w) => [w.from, w.on, w.messageId, w.paused])).toEqual([
+      ['alpha', ['beta'], old.messageId, true],
+      ['delta', ['beta'], theirs.messageId, true],
+      ['gamma', ['beta', 'delta'], theirs.messageId, false],
+    ]);
+  });
+
+  it('keeps one row for a question the owner typed into a waiting session', () => {
+    register('alpha', 'beta');
+    store.upsertPeer('boss', null, null, true, now);
+    const q = core.send('boss', { threadId: null, to: ['beta'], body: 'typed', kind: 'question', via: 'alpha' }).result;
+    advance(6 * MIN);
+    expect(health([{ handle: 'alpha', threadId: q.threadId }]).waiting.map((w) => [w.from, w.on, w.paused])).toEqual([['alpha', ['beta'], true]]);
+  });
+
+  it('puts paused rows first, then the longest, and says how many there were before the cut at 100', () => {
+    register('alpha', 'beta', 'gamma', ...Array.from({ length: 101 }, (_, i) => 'peer-' + String(i)));
+    for (let i = 0; i < 101; i += 1) {
+      const { id } = appendRaw(store.createThread('alpha', now), { sender: 'alpha', kind: 'question', createdAt: now + i });
+      store.addDeliveries(id, ['peer-' + String(i)], now);
+    }
+    advance(6 * MIN);
+    const late = ask('beta', ['gamma']);
+    const { waiting, waitingTotal } = health([{ handle: 'beta', threadId: late.threadId }]);
+    expect([waiting.length, waitingTotal]).toEqual([100, 102]);
+    expect(waiting.slice(0, 3).map((w) => [w.from, w.on, w.paused])).toEqual([['beta', ['gamma'], true], ['alpha', ['peer-0'], false], ['alpha', ['peer-1'], false]]);
+  });
+
+  it.each<[DeliveryMode, number]>([['push', 1], ['notify', 0], ['silent', 0]])('counts a %s message as waiting to be delivered: %i', (mode, messages) => {
+    register('alpha', 'beta');
+    core.send('alpha', { threadId: null, to: ['beta'], body: 'x', mode });
+    expect(health().undelivered).toEqual({ messages, sessions: messages });
+  });
+
+  it.each([[149, 0], [150, 1]])('warns of %i waiting messages: %i times', (count, warned) => {
+    register('alpha', 'beta');
+    core.groups('create', 'crew', ['beta']);
+    core.groups('create', 'other', ['alpha']);
+    fillInbox(store, 'beta', count);
+    const found = health();
+    expect(found.near.sessions).toEqual(warned === 0 ? [] : [{ handle: 'beta', backlog: 150, limit: UNREAD_CAP, groups: ['crew'] }]);
+    expect(found.undelivered).toEqual({ messages: count, sessions: 1 });
+  });
+
+  it('counts neither the owner\'s mail as undelivered nor an archived session\'s as anything', () => {
+    register('old');
+    store.upsertPeer('boss', null, null, true, now);
+    fillInbox(store, 'boss', 2);
+    fillInbox(store, 'old', 150);
+    store.setArchived(['old'], now);
+    expect(health()).toMatchObject({ undelivered: { messages: 0, sessions: 0 }, near: { sessions: [] } });
+  });
+
+  it('counts a pair both ways, for one hour', () => {
+    register('alpha', 'beta', 'gamma', 'old');
+    ask('gamma', ['alpha'], 'too early');
+    advance(60 * MIN + 1);
+    ask('beta', ['alpha']);
+    ask('alpha', ['beta', 'gamma', 'old']);
+    store.setArchived(['old'], now);
+    advance(60 * MIN);
+    expect(health().pairs).toEqual([{ a: 'alpha', b: 'beta', count: 2 }, { a: 'alpha', b: 'gamma', count: 1 }]);
+  });
+
+  it('leaves archived sessions out of the refusals', () => {
+    register('alpha', 'beta', 'old');
+    store.setArchived(['old'], now);
+    const refusal = (from: string, to: string[]): { at: number; from: string; to: string[]; code: 'duplicate' } => ({ at: now, from, to, code: 'duplicate' });
+    const found = core.health(nobody, [], [refusal('old', ['beta']), refusal('alpha', ['old']), refusal('alpha', ['old', 'beta']), refusal('alpha', [])]);
+    expect(found.refused).toEqual([refusal('alpha', ['beta']), refusal('alpha', [])]);
+  });
+
+  it('names one machine per fingerprint, and a machine nobody heard from has no live sessions and says when it was heard', () => {
+    const remote = (machine: string, pid: number, id: string, extra: Record<string, string> = {}): void => {
+      core.sessionEvent({ event: 'stop', client: 'claude', cliSessionId: id, host: { hostPid: pid, hostStart: 'S', machine, ...extra }, handle: id });
+    };
+    const bus = { name: hostname(), bus: true };
+    expect(health().machines).toEqual([{ ...bus, live: 0, heardAt: null }]);
+    const named = { machineName: 'studio', machineFingerprint: 'f1' };
+    remote('boot-1', 1, 'before-reboot', named);
+    advance(MIN);
+    remote('boot-2', 2, 'after-reboot', named);
+    remote('boot-3', 3, 'nameless');
+    remote('boot-4', 4, 'archived', { machineName: 'attic' });
+    store.setArchived(['archived'], now);
+    core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'archived', host: { hostPid: 4, hostStart: 'S', machine: 'boot-4' } });
+    core.sessionEvent({ event: 'stop', client: 'claude', cliSessionId: 'here', host: alive(7), handle: 'here' });
+    const heard = now;
+    const studio = { name: 'studio', bus: false, heardAt: heard };
+    expect(health().machines).toEqual(expect.arrayContaining([{ ...bus, live: 1, heardAt: heard }, { ...studio, live: 2 }, { name: 'unknown', bus: false, live: 1, heardAt: heard }]));
+    expect(health().machines).toHaveLength(3);
+    // Past the lease of another machine, status stops counting them, and so does this.
+    advance(13 * 60 * MIN);
+    expect(health().machines).toContainEqual({ ...studio, live: 0 });
+    expect(health()).toMatchObject({ now, startedAt: 1_000_000, machine: hostname() });
+  });
+});
+
+describe('a thread belongs to a group', () => {
+  beforeEach(() => {
+    register('ann', 'ben', 'dee', 'eli', 'twin', 'zed');
+    store.upsertPeer('boss', null, null, true, now);
+    core.groups('create', 'team-api', ['ann', 'ben', 'twin']);
+    core.groups('create', 'team-docs', ['dee', 'eli', 'twin']);
+  });
+
+  let posted = 0;
+  function post(sender: string, to: string[], body?: string, extra: { kind?: MessageKind; references?: string[]; threadId?: number; topic?: string; newThread?: boolean } = {}) {
+    posted += 1;
+    advance(1);
+    return core.send(sender, { threadId: null, to, body: body ?? 'note ' + String(posted), ...extra }).result;
+  }
+  const groupOf = (threadId: number): string | null => core.threadInfo(threadId).group;
+  const listed = (group: string): Array<[number, string | null | undefined]> =>
+    core.threadList(50, undefined, undefined, { group }).map((t) => [t.threadId, 'asked' in t ? t.asked : undefined] as [number, string | null | undefined]).sort((a, b) => a[0] - b[0]);
+
+  it.each<[string, string, string[], string | null]>([
+    ['one group, to a session', 'ann', ['zed'], 'team-api'],
+    ['one group, to its own group', 'ann', ['@team-api'], 'team-api'],
+    ['one group, to another group', 'ann', ['@team-docs'], 'team-api'],
+    ['two groups, to one of them', 'twin', ['@team-docs'], 'team-docs'],
+    ['two groups, to neither', 'twin', ['zed'], null],
+    ['no group, to a group', 'zed', ['@team-docs'], 'team-docs'],
+    ['no group, to a session', 'zed', ['ann'], null],
+    ['the owner, to a group', 'boss', ['@team-docs'], 'team-docs'],
+    ['the owner, to a session', 'boss', ['ann'], null],
+  ])('a thread belongs to the group of the session that starts it: %s', (_name, sender, to, group) => {
+    expect(groupOf(post(sender, to).threadId)).toBe(group);
+  });
+
+  it.each<[string, (ids: { mine: number; other: number; next: number }) => [string, string[]], boolean]>([
+    ['in the body', (i) => ['see m' + String(i.mine), []], true],
+    ['in the references', (i) => ['see', ['m' + String(i.mine)]], true],
+    ['in the body before the references', (i) => ['see m' + String(i.mine), ['m' + String(i.other + 1)]], true],
+    ['of another group', (i) => ['see m' + String(i.other), []], false],
+    ['that does not exist', () => ['see m999', []], false],
+    ['that is its own', (i) => ['see m' + String(i.next), []], false],
+  ])('a thread grows out of the message its opening names, %s', (_name, make, grows) => {
+    const mine = post('ann', ['ben']);
+    const other = post('dee', ['eli']);
+    const second = post('ben', ['ann']);
+    const [body, references] = make({ mine: mine.messageId, other: other.messageId, next: second.messageId + 1 });
+    const made = post('ann', ['ben'], body, { references });
+    expect(core.threadInfo(made.threadId).parent).toBe(grows ? mine.threadId : null);
+    expect(core.threadView(made.threadId, null).parent).toBe(grows ? mine.threadId : null);
+    expect(core.threadList(1)[0]?.parent).toBe(grows ? mine.threadId : null);
+  });
+
+  it('a thread that goes on from a full one keeps its group', () => {
+    const first = post('ann', ['ben']).threadId;
+    fillThread(store, first);
+    const next = post('dee', ['ben'], 'see m1', { threadId: first });
+    expect(next.continues).toBe(first);
+    expect(core.threadView(next.threadId, null)).toMatchObject({ group: 'team-api', parent: null, continues: first });
+  });
+
+  it('a group\'s threads are its own and those that asked it', () => {
+    const own = post('dee', ['eli']).threadId;
+    const asked = post('ann', ['@team-docs']).threadId;
+    const member = post('ben', ['eli']).threadId;
+    const outside = post('zed', ['eli']).threadId;
+    post('twin', ['eli']);
+    post('ann', ['twin']);
+    post('ann', ['ben']);
+    expect(listed('team-docs')).toEqual([[own, undefined], [asked, 'team-api'], [member, 'team-api'], [outside, null]]);
+    expect(listed('@team-api').map(([, a]) => a)).toEqual([undefined, undefined, undefined, undefined]);
+    core.groups('list', undefined, undefined, { detail: true });
+  });
+
+  it('a thread says it asked a group exactly when that group lists it as asked from this one', () => {
+    core.groups('create', 'team-ops', ['zed']);
+    post('ann', ['@team-docs']);
+    post('ben', ['eli', 'zed']);
+    post('ann', ['twin']);
+    post('dee', ['@team-api', '@team-ops']);
+    post('dee', ['eli']);
+    const lists = new Map(['team-api', 'team-docs', 'team-ops'].map((g) => [g, core.threadList(50, undefined, undefined, { group: g })]));
+    const asks: string[] = [];
+    const asked: string[] = [];
+    for (const [group, entries] of lists) {
+      for (const t of entries) {
+        if (t.group === group) {
+          asks.push(...t.asks!.map((to) => [t.threadId, group, to].join(' ')));
+          expect('asked' in t).toBe(false);
+        } else {
+          asked.push([t.threadId, t.asked, group].join(' '));
+          expect('asks' in t).toBe(false);
+        }
+      }
+    }
+    expect(asks.sort()).toEqual(asked.sort());
+    expect(asks).toEqual(['1 team-api team-docs', '2 team-api team-docs', '2 team-api team-ops', '4 team-docs team-api', '4 team-docs team-ops'].sort());
+    expect('asks' in core.threadList(1)[0]!).toBe(false);
+  });
+
+  it('counts a group\'s threads, what waits there and its decisions', () => {
+    const asked = post('ann', ['@team-docs'], 'which way?', { kind: 'question' });
+    core.reply('eli', { messageId: asked.messageId, body: 'docs: left', kind: 'decision' });
+    post('ann', ['@team-docs'], 'api: right', { kind: 'decision', threadId: asked.threadId });
+    const old = post('dee', ['eli'], 'docs: up', { kind: 'decision' });
+    advance(1);
+    core.send('dee', { threadId: old.threadId, to: ['eli'], body: 'docs: down', kind: 'pivot', supersedes: old.messageId });
+    post('eli', ['dee'], 'ready?', { kind: 'question' });
+    post('ann', ['@team-docs'], 'and this?', { kind: 'question' });
+    store.updateThread(post('dee', ['eli']).threadId, { archivedAt: now });
+    const docs = core.groups('list', undefined, undefined, { detail: true }).find((g) => g.name === 'team-docs')!;
+    expect(docs).toMatchObject({ threads: 2, waiting: 3, decisions: 2 });
+    expect(docs.decisions).toBe(core.search({ query: '', kinds: ['decision', 'pivot'], group: 'team-docs', current: true }).hits.length);
+    expect(docs.waiting).toBe(core.threadList(50, undefined, undefined, { group: 'team-docs', filter: 'waiting' }).length);
+  });
+
+  it('a group\'s decisions cover its own threads, and in threads that asked it only what its members decided', () => {
+    const asked = post('ann', ['@team-docs'], 'which way?');
+    const theirs = core.reply('eli', { messageId: asked.messageId, body: 'docs: left', kind: 'decision' }).result.messageId;
+    post('ann', ['@team-docs'], 'api: we go right', { kind: 'decision', threadId: asked.threadId });
+    const own = post('dee', ['eli'], 'docs: up', { kind: 'decision' }).messageId;
+    const hits = core.search({ query: '', kinds: ['decision', 'pivot'], group: 'team-docs' }).hits;
+    expect(hits.map((h) => [h.id, h.asked])).toEqual([[own, undefined], [theirs, 'team-api']]);
+    expect(core.search({ query: '', kinds: ['decision'], group: 'team-docs', sinceMs: 0 }).counts).toEqual({ none: 1, decision: 2 });
+    expect(core.search({ query: 'right', group: 'team-docs' }).hits).toEqual([]);
+    expect(core.search({ query: 'which', group: 'team-docs' }).hits.map((h) => h.id)).toEqual([asked.messageId]);
+  });
+
+  it.each<[string, MessageKind, 'nothing' | 'answered' | 'resolved' | 'archived', string[]]>([
+    ['an unread question', 'question', 'nothing', ['eli']],
+    ['an unread action', 'action', 'nothing', ['eli']],
+    ['an unread blocker', 'blocker', 'nothing', ['eli']],
+    ['an unread status', 'status', 'nothing', []],
+    ['a question its recipient wrote after', 'question', 'answered', []],
+    ['a resolved thread', 'question', 'resolved', []],
+    ['an archived thread', 'question', 'archived', []],
+  ])('waiting keeps a thread that waits for someone: %s', (_name, kind, then, waitsFor) => {
+    const t = post('dee', ['eli'], 'q', { kind }).threadId;
+    if (then === 'answered') {
+      post('eli', ['dee'], 'here', { threadId: t });
+    } else if (then === 'resolved') {
+      store.updateThread(t, { state: 'resolved' });
+    } else if (then === 'archived') {
+      store.updateThread(t, { archivedAt: now });
+    }
+    expect(core.threadList(10, undefined, undefined, { group: 'team-docs', filter: 'waiting' }).map((e) => e.threadId)).toEqual(waitsFor.length === 0 ? [] : [t]);
+    expect(core.threadList(10)[0]?.waitsFor).toEqual(waitsFor);
+  });
+
+  it('an archived session is waited for by nobody, in the list, the counts and Health alike', () => {
+    post('ann', ['dee'], 'q', { kind: 'question' });
+    store.setArchived(['dee'], now);
+    advance(6 * 60_000);
+    expect(core.threadList(10)[0]?.waitsFor).toEqual([]);
+    expect(core.threadList(10, undefined, undefined, { filter: 'waiting' })).toEqual([]);
+    expect(core.health(() => ({ online: false }), [], []).waiting).toEqual([]);
+    expect(core.groups('list', undefined, undefined, { detail: true }).map((g) => g.waiting)).toEqual([0, 0]);
+  });
+
+  it.each<[string, () => void]>([
+    ['a member who joined after the message', () => core.groups('add', 'team-docs', ['zed'])],
+    ['a group created after the send to its name', () => {
+      core.groups('delete', 'team-docs');
+      advance(1);
+      core.groups('create', 'team-docs', ['dee', 'eli', 'twin']);
+    }],
+  ])('does not count as asking: %s', (name, change) => {
+    const earlier = post('ann', [name.startsWith('a group') ? '@team-docs' : 'zed'], 'q', { kind: 'question' }).threadId;
+    advance(1);
+    change();
+    expect(listed('team-docs')).toEqual([]);
+    expect(core.threadList(10)[0]).toMatchObject({ threadId: earlier });
+    expect(core.groups('list', undefined, undefined, { detail: true }).find((g) => g.name === 'team-docs')).toMatchObject({ waiting: 0, decisions: 0, unanswered: 0 });
+    expect(core.threadList(10, undefined, undefined, { group: 'team-api' })[0]?.asks).toEqual([]);
+    const later = post('ann', ['@team-docs']).threadId;
+    expect(listed('team-docs')).toEqual([[later, 'team-api']]);
+  });
+
+  it('counts an answer in the thread that goes on from the question\'s as written since', () => {
+    const asked = post('ann', ['ben'], 'q', { kind: 'question' }).threadId;
+    fillThread(store, asked);
+    const next = post('ben', ['ann'], 'here', { threadId: asked });
+    expect(next.continues).toBe(asked);
+    expect(core.threadList(10, undefined, undefined, { filter: 'waiting' })).toEqual([]);
+  });
+
+  it.each(['the first part', 'the middle part', 'the last part'])('moves every part of a full thread from %s', (which) => {
+    const first = post('ann', ['ben']).threadId;
+    fillThread(store, first);
+    const second = post('ann', ['ben'], 'on', { threadId: first }).threadId;
+    fillThread(store, second);
+    const third = post('ann', ['ben'], 'further', { threadId: second }).threadId;
+    const parts = [first, second, third];
+    core.updateThread('ann', { threadId: parts[['the first part', 'the middle part', 'the last part'].indexOf(which)]!, group: 'team-docs' });
+    expect(parts.map(groupOf)).toEqual(['team-docs', 'team-docs', 'team-docs']);
+  });
+
+  it('a thread moves to another group and out of it', () => {
+    const first = post('ann', ['@team-api']);
+    const child = post('ann', ['ben'], 'see m' + String(first.messageId)).threadId;
+    const t = first.threadId;
+    const move = (by: string, group: string | null, threadId = t) => core.updateThread(by, { threadId, group }).info.group;
+    expect(move('ben', '@team-docs')).toBe('team-docs');
+    expect(store.listGroups().map((g) => g.threadId)).toEqual([null, null]);
+    expect(core.threadInfo(child).parent).toBeNull();
+    expect(move('boss', null)).toBeNull();
+    expect(move('boss', 'team-api')).toBe('team-api');
+    expect(core.threadInfo(child).parent).toBe(t);
+    expectCoreError(() => move('zed', 'team-docs'), 'bad_request', 'participants or the owner');
+    expectCoreError(() => move('ann', 'nope'), 'unknown_group', 'nope');
+  });
+
+  const at = (sender: string, to: string[], topic: string): number => post(sender, to, undefined, { topic }).threadId;
+
+  it('a topic goes on in the group\'s thread of that name, or starts it', () => {
+    const first = at('ann', ['ben'], '  Limits   page ');
+    expect(core.threadView(first, null)).toMatchObject({ name: 'Limits page', group: 'team-api' });
+    expect(at('ben', ['@team-docs'], 'limits  PAGE')).toBe(first);
+    // Composed and decomposed spellings are one name; each is stored as typed.
+    const accented = at('ann', ['ben'], 'n\u0303 page');
+    expect(at('ben', ['ann'], '\u00d1 page')).toBe(accented);
+    expect(core.threadInfo(accented).name).toBe('n\u0303 page');
+    const theirs = at('dee', ['eli'], 'limits page');
+    expect(theirs).not.toBe(first);
+    const named = post('ann', ['ben']).threadId;
+    core.updateThread('ann', { threadId: named, name: 'Error codes' });
+    expect(at('ben', ['ann'], 'error codes')).toBe(named);
+    core.updateThread('ann', { threadId: first, state: 'resolved' });
+    expect(at('ann', ['ben'], 'limits page')).toBe(first);
+    expect(core.threadInfo(first).state).toBe('open');
+    fillThread(store, first);
+    const next = at('ann', ['ben'], 'limits page');
+    expect(core.threadView(next, null)).toMatchObject({ continues: first, name: 'Limits page', group: 'team-api' });
+    expect(at('ben', ['ann'], 'limits page')).toBe(next);
+    expect(core.groups('list').map((g) => g.threadId)).toEqual([null, null]);
+  });
+
+  it('a topic without a group is matched among threads without a group the sender takes part in', () => {
+    register('yan');
+    const first = at('zed', ['yan'], 'lunch');
+    expect(at('yan', ['zed'], 'Lunch')).toBe(first);
+    register('wim', 'xia');
+    expect(at('wim', ['xia'], 'lunch')).not.toBe(first);
+  });
+
+  it.each<[string, { topic: string; threadId?: number }]>([
+    ['empty', { topic: '   ' }],
+    ['over 120 characters', { topic: 'x'.repeat(121) }],
+    ['with control characters', { topic: 'a\tb' }],
+    ['together with a thread', { topic: 'fine', threadId: 1 }],
+  ])('a topic is refused: %s', (_name, extra) => {
+    post('ann', ['ben']);
+    expectCoreError(() => core.send('ann', { threadId: null, to: ['ben'], body: 'x', ...extra }), 'bad_request', 'topic');
+  });
+
+  it('a session of another group does not write into the group\'s conversation', () => {
+    const main = post('dee', ['@team-docs']).threadId;
+    const asked = post('ann', ['@team-docs']).threadId;
+    expect(asked).not.toBe(main);
+    expect(post('ann', ['dee', 'eli', 'twin']).threadId).not.toBe(main);
+    expect(core.groups('list').find((g) => g.name === 'team-docs')?.threadId).toBe(main);
+    expect(post('zed', ['@team-docs']).threadId).toBe(main);
+    expect(post('boss', ['@team-docs']).threadId).toBe(main);
+    expect(post('twin', ['@team-docs']).threadId).toBe(main);
+  });
+
+  it.each<[string, () => { notes?: string[] }, string[] | undefined]>([
+    ['a topic', () => {
+      post('dee', ['eli'], undefined, { topic: 'limits page' });
+      return post('eli', ['dee'], undefined, { topic: 'limits page' });
+    }, ['in team-docs, topic limits page (2 messages)']],
+    ['the main conversation', () => post('dee', ['@team-docs']), ['in team-docs, main conversation (1 message)']],
+    ['a new thread without a topic', () => {
+      for (const topic of ['oldest', 'load test', 'error codes', 'limits page', 'closed']) {
+        post('dee', ['eli'], undefined, { topic });
+      }
+      core.updateThread('dee', { threadId: 5, state: 'resolved' });
+      return post('dee', ['eli']);
+    }, ['in team-docs, new thread without a topic. Open topics: limits page, error codes, load test']],
+    ['a new thread without a topic and no open one', () => post('dee', ['eli']), ['in team-docs, new thread without a topic']],
+    ['another group asked', () => post('ann', ['@team-docs']), ['in team-api, asked of team-docs: reply here or send with threadId 1 to go on, topic for another piece of work']],
+    ['another group asked, with open topics', () => {
+      post('ann', ['ben'], undefined, { topic: 'limits page' });
+      return post('ann', ['@team-docs']);
+    }, ['in team-api, asked of team-docs: reply here or send with threadId 2 to go on, topic for another piece of work. Open topics: limits page']],
+    ['more of a thread that asked another group', () => post('ann', ['@team-docs'], undefined, { threadId: post('ann', ['@team-docs']).threadId }), ['in team-api, asked of team-docs']],
+    ['no group for a sender in two', () => post('twin', ['zed']), ['in no group: you are in team-api and team-docs, send to one of them or set the group of the thread']],
+    ['nothing without a group', () => post('zed', ['boss']), undefined],
+    ['nothing for more of an unnamed thread', () => post('ben', ['ann'], undefined, { threadId: post('ann', ['ben']).threadId }), undefined],
+  ])('the answer says where it went: %s', (_name, send, notes) => {
+    expect(send().notes).toEqual(notes);
+  });
+
+  it.each<[number, number, string | null]>([
+    [59 * 60_000, 45, null],
+    [61 * 60_000, 45, 'zed is offline since 2026-12-22 13:20, 46 messages wait for it'],
+    [61 * 60_000, 0, 'zed is offline since 2026-12-22 13:20, 1 message waits for it'],
+  ])('the answer names a recipient whose session has ended, after %i ms with %i waiting', (age, waiting, note) => {
+    setNow(Date.parse('2026-12-22T13:20:00Z'));
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'z1', host: alive(61), handle: 'zed' });
+    procs.delete(61);
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'b1', host: alive(62), handle: 'ben' });
+    fillInbox(store, 'zed', waiting);
+    advance(age);
+    core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'b1', host: alive(62) });
+    procReads = 0;
+    expect(post('zed', ['ben'], 'quiet').notes).toBeUndefined();
+    expect(post('boss', ['zed', 'ben']).notes).toEqual(note === null ? undefined : [note]);
+    expect(procReads).toBe(note === null ? 0 : 1);
+    core.hasTools = () => true;
+    procReads = 0;
+    expect(post('boss', ['zed', 'ben'], 'again').notes).toBeUndefined();
+    expect(procReads).toBe(0);
+  });
+
+  it.each<[string, boolean, string[]]>([
+    ['the old name leaves them', false, ['taken']],
+    ['the old name stays while another live session holds it', true, ['before', 'taken']],
+  ])('a session that takes an existing name keeps its groups: %s', (_name, shared, members) => {
+    const row = core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'r1', host: alive(71), handle: 'before' });
+    if (shared) {
+      store.insertSession({ client: 'claude', cliSessionId: 'r2', handle: 'before', hostPid: alive(72).hostPid, hostStart: 'S72', hostMachine: null, hostLabel: null, hostFingerprint: null, transcriptPath: null, cwd: null, now });
+    }
+    register('taken');
+    core.groups('create', 'team-ops', ['before']);
+    core.renameSession(row, 'taken');
+    expect(core.groups('list').find((g) => g.name === 'team-ops')?.members).toEqual(members);
+  });
+
+  it('renaming and deleting a group carry its threads', () => {
+    const t = post('ann', ['ben']).threadId;
+    core.groups('rename', 'team-api', undefined, { to: 'team-core' });
+    expect(groupOf(t)).toBe('team-core');
+    core.groups('delete', 'team-core');
+    expect(groupOf(t)).toBeNull();
+    expect(core.threadList(10).map((e) => e.threadId)).toEqual([t]);
+  });
+});
+
+describe('a tag reaches what it names', () => {
+  beforeEach(() => {
+    register('ann', 'ben', 'cam', 'dee', 'zed');
+    store.upsertPeer('boss', null, null, true, now);
+    core.groups('create', 'team-api', ['ann', 'ben']);
+    core.groups('create', 'team-docs', ['cam', 'dee']);
+  });
+
+  const send = (sender: string, to: string[], body: string, extra: { threadId?: number; kind?: MessageKind } = {}) => {
+    advance(1);
+    return core.send(sender, { threadId: null, to, body, ...extra }).result;
+  };
+  const got = (messageId: number): string[] => store.getDeliveries(messageId).map((d) => d.recipient).sort();
+
+  it.each<[string, string, string[]]>([
+    ['a session', 'ask @cam', ['ben', 'cam']],
+    ['a group', 'ask @team-docs', ['ben', 'cam', 'dee']],
+    ['one already named', 'ask @ben', ['ben']],
+    ['the sender', 'I am @ann', ['ben']],
+    ['a name nobody has', 'ask @nobody', ['ben']],
+    ['a name in code', 'ask `@cam`', ['ben']],
+  ])('in a send: %s', (_name, body, reached) => {
+    const sent = send('ann', ['ben'], body);
+    expect(got(sent.messageId)).toEqual(reached);
+    expect(sent.tagged ?? []).toEqual(reached.filter((h) => h !== 'ben'));
+  });
+
+  it('in a reply, with the line for a session it brings in', () => {
+    const asked = send('ann', ['ben'], 'q');
+    const { result, pushes } = core.reply('ben', { messageId: asked.messageId, body: 'ask @cam' });
+    expect(result).toMatchObject({ recipients: ['ann', 'cam'], tagged: ['cam'] });
+    expect(pushes.map((p) => p.text.includes('you were added to this reply'))).toEqual([false, true]);
+  });
+
+  it('also an archived one, as when named in to', () => {
+    store.setArchived(['cam'], now);
+    expect(got(send('ann', ['ben'], 'ask @cam').messageId)).toEqual(['ben', 'cam']);
+    expect(core.archived('cam')).toBe(false);
+  });
+
+  it('a session can be named with @ in to', () => {
+    expect(got(send('ann', ['@cam'], 'hi').messageId)).toEqual(['cam']);
+  });
+
+  it('a name that is both a session and a group is the group', () => {
+    register('team-docs');
+    expect(got(send('ann', ['ben'], 'ask @team-docs').messageId)).toEqual(['ben', 'cam', 'dee']);
+  });
+
+  it('leaves the thread where the written list puts it, and shows it to the group it names', () => {
+    const first = send('ann', ['@team-api'], 'one');
+    const second = send('ann', ['@team-api'], 'for @team-docs');
+    expect(second.threadId).toBe(first.threadId);
+    expect(core.threadList(10, undefined, undefined, { group: 'team-docs' }).map((t) => t.threadId)).toEqual([first.threadId]);
+  });
+
+  it('alone is enough of a recipient list', () => {
+    expect(got(send('boss', [], '@cam hi').messageId)).toEqual(['cam']);
+    expectCoreError(() => send('boss', [], '@nobody hi'), 'bad_request', 'no recipients resolved');
+  });
+
+  it.each<[string, string, string[]]>([
+    ['an agent', 'zed', ['ann', 'ben']],
+    ['the owner', 'boss', ['ann', 'ben']],
+    ['a member, not to itself', 'ann', ['ben']],
+  ])('@team in a reply by %s is the thread\'s group', (_name, sender, reached) => {
+    const asked = send('ann', ['zed'], 'q');
+    const { result } = core.reply(sender, { messageId: asked.messageId, body: 'for @team' });
+    expect(reached.every((h) => result.recipients!.includes(h))).toBe(true);
+    expect(result.recipients).not.toContain(sender);
+  });
+
+  it('@team in a send into a group\'s thread, and in one that starts a thread', () => {
+    const thread = send('ann', ['ben'], 'start').threadId;
+    expect(got(send('zed', ['cam'], 'for @team', { threadId: thread }).messageId)).toEqual(['ann', 'ben', 'cam']);
+    expect(got(send('cam', ['zed'], 'also @team').messageId)).toEqual(['dee', 'zed']);
+  });
+
+  const noGroup = '@team reached nobody: this thread has no group';
+
+  it('@team without a group and nobody else is refused and nothing is stored', () => {
+    expectCoreError(() => send('zed', [], 'for @team'), 'bad_request', noGroup);
+    expect(store.messagesAfter(0, 50)).toHaveLength(0);
+  });
+
+  it.each<[string, string, string]>([
+    ['a group of the sender alone', 'for @ones', '@ones reached nobody'],
+    ['a group whose members are all archived', 'for @sleepy', '@sleepy reached nobody'],
+    ['a team of one', 'for @team', '@team reached nobody'],
+    ['no team at all', 'for @team', noGroup],
+  ])('a tag that brings nobody refuses no message that reaches someone: %s', (name, body, note) => {
+    register('solo', 'nap');
+    core.groups('create', 'ones', ['solo']);
+    core.groups('create', 'sleepy', ['nap']);
+    store.setArchived(['nap'], now);
+    // zed is in no group, so what it starts has none; ann's thread is its group's.
+    const asker = name === 'no team at all' ? 'zed' : 'ann';
+    const asked = send(asker, ['solo'], 'q');
+    if (name === 'a team of one') store.setThreadGroup(asked.threadId, 'ones');
+    const answer = core.reply('solo', { messageId: asked.messageId, body }).result;
+    expect(answer.recipients).toEqual([asker]);
+    expect(answer.notes).toEqual([note]);
+    const threadId = name === 'a team of one' ? asked.threadId : null;
+    const sent = send(asker === 'zed' ? 'zed' : 'solo', ['ben'], body + ' too', { threadId });
+    expect(got(sent.messageId)).toEqual(['ben']);
+    expect(sent.notes).toContain(note);
+  });
+
+  it('@everyone by the owner reaches all but the archived and the owner, past a full inbox', () => {
+    store.setArchived(['zed'], now);
+    fillInbox(store, 'cam', UNREAD_CAP);
+    const { result, pushes } = core.send('boss', { threadId: null, to: ['ben'], body: '@everyone read this', kind: 'fyi', dashboard: true });
+    expect(got(result.messageId)).toEqual(['ann', 'ben', 'cam', 'dee']);
+    expect(result.everyone).toBe(true);
+    expect(result.tagged).toBeUndefined();
+    expect(result.fullInbox).toBeUndefined();
+    expect(pushes.every((p) => p.text.includes(' to everyone]') && p.message.everyone === true && p.kind !== 'queued')).toBe(true);
+    expect(store.backlog('cam')).toBe(UNREAD_CAP);
+  });
+
+  it('@everyone makes nobody unanswered and no group asked', () => {
+    send('boss', ['ben'], '@everyone which way?', { kind: 'question' , dashboard: true });
+    advance(6 * 60_000);
+    expect(core.threadList(10)[0]?.waitsFor).toEqual([]);
+    expect(store.unansweredFor('cam')).toBe(0);
+    expect(core.threadList(10, undefined, undefined, { group: 'team-docs' })).toEqual([]);
+    expect(core.groups('list', undefined, undefined, { detail: true }).map((g) => g.unanswered)).toEqual([0, 0]);
+  });
+
+  it('a later @everyone in the thread replaces the one still waiting', () => {
+    const first = send('boss', ['ben'], '@everyone one', { dashboard: true });
+    const second = send('boss', ['ben'], '@everyone two', { threadId: first.threadId , dashboard: true });
+    const elsewhere = send('boss', ['ben'], '@everyone other thread', { dashboard: true });
+    const state = (id: number): string | undefined => store.getDeliveries(id).find((d) => d.recipient === 'cam')?.state;
+    expect([first, second, elsewhere].map((m) => state(m.messageId))).toEqual(['acknowledged', 'queued', 'queued']);
+  });
+
+  it.each(['ann', 'boss'])('@everyone outside the dashboard wakes nobody: %s', (sender) => {
+    const line = '@everyone works from the dashboard only: name a session or a group';
+    const sent = send(sender, ['ben'], '@everyone hi');
+    expect(got(sent.messageId)).toEqual(['ben']);
+    expect(sent.notes).toContain(line);
+    expect(sent.everyone).toBeUndefined();
+    expect(core.reply('ben', { messageId: sent.messageId, body: '@everyone no' }).result.notes).toEqual([line]);
+    expectCoreError(() => send(sender, [], '@everyone hi'), 'bad_request', line);
+    core.groups('create', 'solo', [sender === 'boss' ? 'ann' : sender]);
+    if (sender === 'ann') expectCoreError(() => send(sender, ['@solo'], '@everyone me'), 'bad_request', line);
+  });
+
+  it.each<[string, () => number, string[]]>([
+    ['the first message', () => send('boss', [], '@everyone read', { dashboard: true }).threadId, ['ann']],
+    ['a reply', () => {
+      const asked = send('boss', ['ann'], 'q');
+      advance(1);
+      core.reply('boss', { messageId: asked.messageId, body: '@everyone read', dashboard: true });
+      return asked.threadId;
+    }, ['ann']],
+    ['sent into a thread', () => {
+      const { threadId } = send('boss', ['ann'], 'q');
+      advance(1);
+      send('boss', [], '@everyone read', { threadId, dashboard: true });
+      return threadId;
+    }, ['ann']],
+    ['none', () => send('boss', ['ann', 'ben'], 'q').threadId, ['ann', 'ben']],
+  ])('closing a thread tells those concerned, not all an announcement reached: %s', (_name, make, told) => {
+    const threadId = make();
+    advance(1);
+    core.reply('ann', { messageId: store.messagesAfter(0, 50).at(-1)!.message.id, body: 'read' });
+    advance(1);
+    const { pushes } = core.updateThread('boss', { threadId, state: 'resolved' });
+    expect(pushes.map((p) => p.recipient).sort()).toEqual(told);
+  });
+
+  it('@everyone with no session to reach is refused', () => {
+    store.setArchived(['ann', 'ben', 'cam', 'dee', 'zed'], now);
+    expectCoreError(() => send('boss', [], '@everyone hi', { dashboard: true }), 'bad_request', 'no recipients resolved');
+  });
+
+  it('@everyone by the owner in a reply', () => {
+    const asked = send('ann', ['ben'], 'q');
+    advance(1);
+    const { result, pushes } = core.reply('boss', { messageId: asked.messageId, body: '@everyone stop', dashboard: true });
+    expect(result).toMatchObject({ everyone: true, recipients: ['ann', 'ben', 'cam', 'dee', 'zed'] });
+    expect(pushes.every((p) => p.text.includes(' to everyone]'))).toBe(true);
+  });
+
+  it.each<[string, () => unknown]>([
+    ['a new session', () => register('team')],
+    ['a new group', () => core.groups('create', 'everyone')],
+    ['a renamed group', () => core.groups('rename', 'team-api', undefined, { to: 'team' })],
+    ['a session renamed by the owner', () => core.renamePeerByOwner('zed', 'everyone')],
+  ])('the reserved names are refused: %s', (_name, act) => {
+    expect(act).toThrow(/reserved name/);
+  });
+
+  it('the reserved names are refused to a session that names itself, also by its title', () => {
+    const host = { hostPid: 1, hostStart: 'x' };
+    const row = core.sessionEvent({ client: 'claude', cliSessionId: 's1', event: 'prompt', host, title: 'Everyone' });
+    expect(row.handle).not.toBe('everyone');
+    expect(() => core.renameSession(row, 'team')).toThrow(/reserved name/);
   });
 });

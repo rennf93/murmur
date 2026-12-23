@@ -6,7 +6,7 @@ import { closePop, copyText, moved, toast } from './windows.js';
 import { redraw } from './state.js';
 import { hand } from './handover.js';
 import { keepAt, setReturning } from './nav.js';
-import { chat, groups, sessions, settings, thread, visit, where } from './links.js';
+import { chat, groups, health, overview, sessions, settings, thread, usage, visit, where } from './links.js';
 
 /** It is on screen: in Chat, or lent to the page that shows a conversation. */
 export const viewShown = () => where().page === 'chat' || el.view.parentElement !== el.viewPane;
@@ -39,9 +39,12 @@ export function goView(v) {
   visit(chat());
 }
 export const PLACES = [
+  { label: 'Overview', icon: 'home', key: 'o', at: overview },
   { label: 'Chat', icon: 'message', key: 'c', at: lastChat },
   { label: 'Groups', icon: 'users', key: 'r', at: groups },
   { label: 'Sessions', icon: 'screen', key: 's', at: sessions },
+  { label: 'Usage', icon: 'chart', key: 'u', at: usage },
+  { label: 'Health', icon: 'pulse', key: 'h', at: health },
   { label: 'Settings', icon: 'gear', key: null, at: settings },
 ];
 export const goPlace = (p) => (p.key === 'c' ? chatTo(p.at()) : visit(p.at()));

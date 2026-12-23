@@ -16,5 +16,6 @@ export const state = {
   stale: false, dock: null, themeDark: false,
   tfilter: 'unarchived', picked: new Set(),
   latest: new Map(), tgroups: new Map(), settings: null,
-  listFailed: false, groupsSeen: false,
+  health: null, healthError: null,
+  listFailed: false, groupsSeen: false, tags: false,
 };

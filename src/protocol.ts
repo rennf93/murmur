@@ -14,6 +14,9 @@ export const WAIT_DEFAULT_MS = 110000;
 export const FIRST_LINE_MAX = 120;
 export const HANDLE_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
 export const GROUP_NAME_RE = /^@?[a-z0-9][a-z0-9-]{1,31}$/;
+// Tags of their own (@team, @everyone), so no session or group may have one.
+export const RESERVED_NAMES: readonly string[] = ['team', 'everyone'];
+export const EVERYONE_IS_THE_OWNERS = '@everyone works from the dashboard only: name a session or a group';
 // How long the broker keeps polling a receiver's transcript for proof after
 // a push; later hook events of that session re-check without a deadline.
 export const PROOF_POLL_MS = 120000;
@@ -50,6 +53,25 @@ export interface UsageDay { day: string; fresh: number; cached: number; intro: n
 export interface UsageReport { record: string; model: string | null; days: UsageDay[] }
 export interface UsageRecord { id: string; client: string; path: string }
 export interface UsageResult { record: UsageRecord | null }
+
+// The owner's list: the days it can cover, today included; 0 is everything counted.
+export const USAGE_PERIODS: readonly number[] = [7, 14, 0];
+export interface UsageListResult {
+  // The first day anything was counted; nothing before it is in any number.
+  since: string | null;
+  // Tokens, measured. Every day of the period, null on a day nobody reported.
+  days: Array<{ day: string; fresh: number | null; cached: number | null }>;
+  // Everything else is in characters. served.chars: what reached the sessions.
+  served: { chars: number };
+  // lookup + card + shortened - own is what murmur left out; own is what it added.
+  left: { lookup: number; card: number; shortened: number; own: number };
+  // What reached a session since the first full day of counting, four ways: as
+  // murmur served it, in full once, with the last 50 messages, with the whole
+  // thread. null while there is no full day.
+  other: { since: string; murmur: number; once: number; last50: number; whole: number } | null;
+  // left is this session's share of the net. fresh and cached are null without a report.
+  sessions: Array<{ handle: string; client: string | null; model: string | null; fresh: number | null; cached: number | null; chars: number; left: number }>;
+}
 
 const DAY_FORMAT = new Intl.DateTimeFormat('sv-SE');
 
@@ -89,6 +111,8 @@ export interface MessageSummary {
   verdict: Verdict | null;
   // The session the owner typed this in (a /murmur message), else null.
   via: string | null;
+  // Set when the owner's @everyone sent it to every session.
+  everyone?: true;
   kind: MessageKind | null;
   // The earlier decision or pivot this message replaces.
   supersedes: number | null;
@@ -121,6 +145,12 @@ export interface SendResult {
   continues?: number;
   // Group members left out because their inbox is full.
   fullInbox?: string[];
+  // Whole lines a client shows as they are: where it landed, who is gone.
+  notes?: string[];
+  // Who got it only because the text names them with @ (not the list of @everyone).
+  tagged?: string[];
+  // Set when @everyone in the text sent it to every session.
+  everyone?: true;
 }
 
 export interface ReplyResult {
@@ -131,6 +161,10 @@ export interface ReplyResult {
   recipients?: string[];
   // Group members left out because their inbox is full.
   fullInbox?: string[];
+  // As on a send.
+  tagged?: string[];
+  everyone?: true;
+  notes?: string[];
 }
 
 export interface InboxThread {
@@ -148,8 +182,9 @@ export interface InboxResult {
 
 // Digest by default: summaries only. full: true adds every body.
 export type ThreadState = 'open' | 'resolved';
-export type ThreadFilter = 'unarchived' | 'open' | 'resolved' | 'archived';
-export const THREAD_FILTERS: readonly ThreadFilter[] = ['unarchived', 'open', 'resolved', 'archived'];
+// waiting: an unread question, action or blocker whose recipient has written nothing there since.
+export type ThreadFilter = 'unarchived' | 'open' | 'resolved' | 'archived' | 'waiting';
+export const THREAD_FILTERS: readonly ThreadFilter[] = ['unarchived', 'open', 'resolved', 'archived', 'waiting'];
 
 export interface ThreadInfo {
   threadId: number;
@@ -158,6 +193,9 @@ export interface ThreadInfo {
   stateAt: number | null;
   stateBy: string | null;
   archived: boolean;
+  // The group the thread belongs to, and the thread of that group it grew out of.
+  group: string | null;
+  parent: number | null;
 }
 
 export interface ThreadResult extends ThreadInfo {
@@ -170,6 +208,8 @@ export interface ThreadResult extends ThreadInfo {
   omitted?: number;
   // Only when asked for: who a reply from the caller would reach, the asker first.
   replyTo?: string[];
+  // With deliveries, for a thread that began with an announcement: everyone who wrote there.
+  writers?: string[];
   // Only when asked for: every reference in the thread, newest first, each once, at most 50.
   mentions?: string[];
 }
@@ -178,10 +218,14 @@ export interface SearchHit extends MessageSummary {
   snippet: string;
   // Only when a group is searched: the message that replaced this one.
   supersededBy?: number;
+  // Only when a group is searched and the thread asked it: the thread's group, null for none.
+  asked?: string | null;
 }
 
 export interface SearchResult {
   hits: SearchHit[];
+  // With no words and sinceMs: messages since then by kind, 'none' for those without one.
+  counts?: Record<string, number>;
 }
 
 export interface TailResult {
@@ -202,6 +246,14 @@ export interface ThreadListEntry {
   name: string | null;
   state: ThreadState;
   archived: boolean;
+  group: string | null;
+  parent: number | null;
+  // Who has an unread question, action or blocker here and has written nothing since.
+  waitsFor: string[];
+  // Only when a group is listed and the thread asked it: the thread's group, null for none.
+  asked?: string | null;
+  // Only when a group is listed, on its own threads: the groups the thread asked.
+  asks?: string[];
   // With pending: messages here delivered to the caller and not yet
   // acknowledged or replied to, and the kinds used in the thread.
   pending?: number;
@@ -258,6 +310,34 @@ export interface StatusResult {
   peers: PeerStatus[];
   // How many peers a live status left out.
   offline?: number;
+  // This broker follows @ tags in a text; an older one does not say so.
+  tags?: true;
+}
+
+export type RefusalCode = 'duplicate' | 'rate_limited' | 'cap_inbox';
+export const REFUSAL_CODES: readonly string[] = ['duplicate', 'rate_limited', 'cap_inbox'];
+export const REFUSALS_KEPT = 100;
+// A send or reply the limits turned down: never its text. full: the recipients whose inbox was full (cap_inbox).
+export interface Refusal { at: number; from: string; to: string[]; code: RefusalCode; full?: string[] }
+
+export interface HealthResult {
+  now: number;
+  version: string;
+  startedAt: number;
+  // The name of the machine that holds the bus.
+  machine: string;
+  machines: Array<{ name: string; live: number; heardAt: number | null; bus: boolean }>;
+  undelivered: { messages: number; sessions: number };
+  // Paused rows first, then longest first, at most 100; waitingTotal counts them before the cut.
+  waiting: Array<{ from: string; on: string[]; messageId: number; threadId: number; subject: string; since: number; paused: boolean }>;
+  waitingTotal: number;
+  near: {
+    sessions: Array<{ handle: string; backlog: number; limit: number; groups: string[] }>;
+  };
+  // Newest first; total counts since the broker started.
+  refused: { total: number; last: Refusal[] };
+  // Who wrote to whom in the last hour, both ways together.
+  pairs: Array<{ a: string; b: string; count: number }>;
 }
 
 export interface GroupsResult {
@@ -266,14 +346,19 @@ export interface GroupsResult {
   createdAt: number;
   // The group's current conversation, continued by a send to just this group.
   threadId: number | null;
-  // The rest only with detail. The messages are those of the threads anything
-  // was sent to the group in: the latest, how many in the last 7 days, and the
-  // deliveries of them a member has not answered, without fyi and status.
+  // The rest only with detail. The latest message and how many in the last 7
+  // days are of the group's own threads; unanswered counts the deliveries there
+  // and in threads that asked it that a member has not answered, without fyi and status.
   lastAt?: number | null;
   last?: { sender: string; firstLine: string } | null;
   week?: number;
   unanswered?: number;
   archived?: string[];
+  // Its own threads that are not archived; own and asked threads that wait for
+  // someone; the current decisions a search of the group lists.
+  threads?: number;
+  waiting?: number;
+  decisions?: number;
 }
 
 export interface ReadResult {
@@ -401,6 +486,8 @@ export interface RegisterMessage {
   client?: CliName;
   cwd?: string;
   owner?: boolean;
+  // The dashboard's own owner registration: @everyone counts only on such a connection.
+  dashboard?: boolean;
   listen?: boolean;
 }
 
@@ -446,6 +533,8 @@ export interface SendMessage {
   supersedes?: number;
   // A send to one group continues that group's conversation unless this is true.
   newThread?: boolean;
+  // Goes on in the thread of this name of the sender's group, or starts it.
+  topic?: string;
 }
 
 export interface ReplyMessage {
@@ -513,7 +602,7 @@ export interface SearchMessage {
   sender?: string;
   threadId?: number;
   sinceMs?: number;
-  // Only messages in threads where something was sent to this group.
+  // Only messages of this group's threads, and of those that asked it (there, only its members' decisions).
   group?: string;
   // Drop messages a later message supersedes.
   current?: boolean;
@@ -537,7 +626,7 @@ export interface ThreadsMessage {
   // Keyset page: only threads older than this one in the list order.
   before?: { lastAt: number; threadId: number };
   pending?: boolean;
-  // Only threads where some message was sent to this group (with or without @).
+  // Only this group's threads and those that asked it (with or without @).
   group?: string;
   filter?: ThreadFilter;
   // Threads where this handle wrote or received; that hold one of the kinds; whose
@@ -547,7 +636,7 @@ export interface ThreadsMessage {
   text?: string;
 }
 
-// Names or resolves a thread, or archives it (owner only). An absent key changes nothing.
+// Names, resolves or moves a thread, or archives it (owner only). An absent key changes nothing.
 export interface ThreadUpdateMessage {
   v: number;
   id: number;
@@ -556,6 +645,8 @@ export interface ThreadUpdateMessage {
   name?: string | null;
   state?: ThreadState;
   archived?: boolean;
+  // The group it belongs to from now on, null for none.
+  group?: string | null;
 }
 
 export interface CollectMessage {
@@ -596,6 +687,13 @@ export interface StatusMessage {
   live?: boolean;
   // Each peer also has unanswered.
   detail?: boolean;
+}
+
+// The owner's connection only.
+export interface HealthMessage {
+  v: number;
+  id: number;
+  type: 'health';
 }
 
 export type PeerAction = 'rename' | 'merge' | 'role' | 'clear' | 'archive' | 'unarchive';
@@ -658,6 +756,10 @@ export interface UsageMessage {
   id: number;
   type: 'usage';
   report?: UsageReport;
+  // The owner only: the list over days (one of USAGE_PERIODS), of one group.
+  list?: boolean;
+  days?: number;
+  group?: string;
 }
 
 export type ClientMessage =
@@ -679,6 +781,7 @@ export type ClientMessage =
   | WaitMessage
   | GroupsMessage
   | StatusMessage
+  | HealthMessage
   | PeerMessage
   | PruneMessage
   | HookMessage
@@ -723,6 +826,8 @@ export type ServerEvent = PushEvent | NotificationEvent;
 
 export class MurmurError extends Error {
   readonly code: ErrorCode;
+  // With cap_inbox, every recipient whose inbox is full. It stays in the broker: the wire carries code and message.
+  full?: string[];
 
   constructor(code: ErrorCode, message: string) {
     super(message);
@@ -841,7 +946,7 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, recipie
   if (m.verdict !== null) {
     head += ' ' + m.verdict.toUpperCase();
   }
-  head += ' to ' + recipients.join(', ') + ']';
+  head += ' to ' + (m.everyone === true ? 'everyone' : recipients.join(', ')) + ']';
   const refs = m.references.length > 0 ? '\nrefs: ' + m.references.join(', ') : '';
   return head + '\n' + deliveredBody + refs + '\n' + replyFooter(m, shell, added);
 }

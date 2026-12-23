@@ -28,11 +28,13 @@ export async function api(path, opts = {}) {
   try { data = await res.json(); } catch (_) { /* empty body */ }
   if (!res.ok) {
     const e = data && data.error;
-    if (e && e.code === 'broker_down') setConn('retry');
+    if (e && brokerAway(e)) setConn('retry');
     throw new ApiError(res.status, (e && e.code) || 'error', (e && e.message) || 'Request failed (' + res.status + ').');
   }
   return data;
 }
+/** Down, or dropped in the middle of a request (which it may have carried out). */
+export const brokerAway = (e) => e.code === 'broker_down' || e.code === 'broker_closed';
 export const KEPT = 'The broker is not running. Your message is still here.';
 // No answer at all: a lost connection, or the page reloaded under the send.
 export const UNSURE = 'No answer came back, so it may have arrived. Look in the thread before sending again.';

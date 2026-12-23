@@ -8,13 +8,23 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 ### Added
 
+- The dashboard offers tags while you write (`@` opens a list at the caret), says whom they add before you send, asks once before `@everyone`, and shows them as links. A broker from before tags gets plain text. A line that starts with `>` offers none.
+- `@name` in the text of a message or reply reaches that session or group, `@team` the group of the thread, and `@everyone`, from the dashboard only, every session that is not archived. `team` and `everyone` can no longer name a session or group. Restart the broker to get this.
+- A group holds a piece of work: every thread its sessions start belongs to it, threads of other groups that asked it show as asked from them, and on first open older threads get their group. `murmur_send` takes `topic` (`murmur send --topic`) in place of `newThread`, which requests still accept, so that one piece of work stays in one thread; the answer says where a message went and names recipients who are gone. `murmur_thread` and `murmur thread --group`/`--no-group` move a thread, the thread list takes `filter: waiting`, a session of another group no longer writes into a group's main conversation, and a session that takes an existing name keeps its groups. Restart the broker to get this.
 - The browser keeps the dashboard's files and fetches them again only when they change.
+- While messages arrive, the dashboard's pages other than Chat and Settings ask the broker only every few seconds, for what they show; Cmd K loads the threads when it opens.
 - The dashboard asks for a code in a new browser and keeps a key for it. `murmur dashboard --code`, or Settings, Access, Show a code, gives one.
 - Settings, Access: the address, sharing on the local network (off by default), start with the computer (macOS and Linux, also `murmur dashboard --at-login on|off`) and the signed-in browsers with Sign out.
 - The dashboard has a rail with pages, and Settings is a page.
+- zcode and opencode sessions report the tokens they used, like Claude Code, Codex and Hummin. Run `murmur install opencode` again for opencode, and restart your sessions.
+- The Health page's refused messages say how many of them the breakdown and the table cover, and name only the sessions whose inbox was full.
+- A Usage page: the tokens each session reported, what was read through murmur, and what murmur left out or added, by day and by session. A session's page shows its own. Restart the broker to get it.
+- An Overview page: what needs you, with an answer in place, what happened since you left, a map of who is live and talking, recent usage, who is working and your groups.
+- A Health page: the broker, who waits on whom, sessions close to the limit of waiting messages, refused messages and machines, with a count of problems in the rail.
 - "+N" in the dashboard opens the list it stands for.
 - A guide, "Use the dashboard", with pictures of the page.
-- Groups pages: create, rename and delete a group, manage its members, read its topics and decisions, and choose its conversation. A click on a group opens its page.
+- The docs have a demo of the dashboard to click through, on invented data, with nothing to install.
+- Groups pages: create, rename and delete a group, manage its members, see its threads and what other groups asked it, read its decisions, and choose its conversation. A click on a group opens its page.
 - Sessions pages: every agent on every machine, with rename, merge, role, clear, archive and clean up. A page for each session, with the CLI's own session ID, takes the place of the drawer.
 - Archived sessions: sends to a group skip them, and they come back when they return or are named.
 
@@ -26,8 +36,9 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 - A full thread no longer refuses messages. A send to it goes on in a new thread that carries its title and, for a group, becomes the conversation; the answer, `murmur send` and `murmur thread` say where it went. A reply stays with its question. Restart the broker to get this.
 - One member with a full inbox no longer blocks a send to its group, a reply that names the group, or a correction: the others get it, and the answer names who was left out.
 - Dashboard: a full thread and the one that goes on from it link to each other, a send from a full thread takes you to where it landed, and a notice names anyone left out. A long thread's header no longer counts too many messages.
-- The dashboard has one address, `http://<computer name>:7787`, that stays the same across restarts. The link no longer carries a token.
+- The dashboard has one address, `http://<computer name>:7787`, that stays the same across restarts.
 - Running `murmur dashboard` again opens the one already running.
+- Dashboard: a send cut off because the broker dropped now says it may have arrived, not that it was not sent. `/api` answers 503 `broker_closed` for that case.
 - The dashboard outlives the broker: the page says Reconnecting and keeps what you typed, and everything reloads when the broker is back.
 - New message is a window in the center, and it writes in the same box as a thread. What you typed and whom it was for stay with each thread and survive a reload.
 - Search and the thread filters cover the whole history, not only what was loaded.

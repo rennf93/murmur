@@ -1,10 +1,16 @@
 /* What the group and session pages share. */
 import { group, visit } from './links.js';
-import { elsewhere, empty, h, skRow } from './dom.js';
+import { brokerAway } from './api.js';
+import { elsewhere, empty, h, icon, skRow } from './dom.js';
 import { state } from './state.js';
 import { loadGroups, loadStatus, takeStart } from './store.js';
+import { copyText } from './windows.js';
 
 export const OLD = 'Restart the broker to use this.';
+/** In the place of a page an older broker cannot fill; a command only where there is one to run. */
+export const restartNote = (text = OLD, command = null) => h('div', { class: 'panel' }, h('div', { class: 'panel-b' }, h('p', { text }),
+  command && h('div', { class: 'set-ctl' }, h('code', { class: 'set-code', text: command }),
+    h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Copy command', onclick: () => copyText(command, 'command') }, icon('copy', 's')))));
 /** The row beside its links and controls: a click opens, Cmd-click and middle click open a tab, and selected text stays. */
 export function rowLink(row, address, before) {
   const open = (e) => {
@@ -23,6 +29,8 @@ export const clean = (v) => v.trim().replace(/^@/, '');
 export const href = group;
 export const note = (text) => h('p', { class: 'note-l', text });
 export const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
+/** As wide as its column, the whole text in the title. */
+export const clip = (text) => h('span', { class: 'clip', title: text, text });
 export const muted = (text) => h('span', { class: 'muted', text });
 /** A value kept to its column; the whole of it in the tooltip and to a screen reader. */
 export const cut = (text, title = text) => h('span', { class: 'cut', title, text });
@@ -52,8 +60,8 @@ export function draw(node, sig, make) {
   if (!back && at >= 0) back = kin()[Math.min(at, kin().length - 1)];
   if (back) back.focus({ preventScroll: true });
 }
-export const failure = (e, retry) => empty('alert', e.code === 'broker_down' ? 'The broker is not running' : 'Could not load this',
-  e.code === 'broker_down' ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry });
+export const failure = (e, retry) => empty('alert', brokerAway(e) ? 'The broker is not running' : 'Could not load this',
+  brokerAway(e) ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry });
 /** Groups and their members' state. What was loaded before stays, dimmed, while the broker is away. */
 export let loaded = false;
 export async function load(host) {
@@ -69,10 +77,10 @@ export async function load(host) {
 }
 export const STATE_WORD = { busy: 'Working', idle: 'Idle', online: 'Online', offline: 'Offline', 'presumed-offline': 'Offline' };
 export const CAP = 200; // waiting messages at which the broker refuses more
-export function meter(p) {
+export function meter(p, words) {
   const open = p.unanswered ?? p.unread ?? 0;
   if ((p.backlog || 0) < 100) return open ? h('span', { class: 'num', text: String(open) }) : muted('0');
   return h('span', { class: 'meter hot', title: p.backlog + ' of ' + CAP + ' messages waiting' },
     h('i', { 'aria-hidden': 'true' }, h('b', { style: { width: Math.min(100, (p.backlog / CAP) * 100) + '%' } })),
-    h('span', { class: 'num', text: String(p.backlog) }), h('span', { class: 'sr-only', text: ' of ' + CAP + ' messages waiting' }));
+    h('span', { class: 'num', text: words || p.backlog + ' waiting' }), words ? null : h('span', { class: 'sr-only', text: ', the limit is ' + CAP }));
 }

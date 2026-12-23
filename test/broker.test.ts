@@ -19,6 +19,8 @@ import {
   MAX_BODY_CHARS,
   NOTIFY_BATCH_MS,
   PROTOCOL_VERSION,
+  THREAD_CAP,
+  UNREAD_CAP,
   WAIT_MAX_MS,
   deliveryTag,
   encodeLine,
@@ -34,6 +36,8 @@ import type {
   SearchResult,
   TailResult,
   GroupsResult,
+  HealthResult,
+  UsageListResult,
   InboxResult,
   NotificationEvent,
   NotificationPayload,
@@ -52,7 +56,6 @@ import type {
 } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import { fillThread } from './fixtures/full.js';
-import { THREAD_CAP } from '../src/protocol.js';
 import { usageRows } from './fixtures/usage.js';
 
 // Broker tests boot a real Broker on a temp MURMUR_HOME with a real Store and
@@ -2018,17 +2021,17 @@ describe('groups and status over the wire', () => {
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectPeer(stack, { handle: 'bob' });
-    await req<GroupsResult[]>(alice.client, { type: 'groups', action: 'create', name: 'team' });
+    await req<GroupsResult[]>(alice.client, { type: 'groups', action: 'create', name: 'squad' });
     await req<GroupsResult[]>(alice.client, {
       type: 'groups',
       action: 'add',
-      name: 'team',
+      name: 'squad',
       members: ['bob', 'alice'],
     });
     const result = await req<SendResult>(alice.client, {
       type: 'send',
       threadId: null,
-      to: ['@team', 'bob'],
+      to: ['@squad', 'bob'],
       body: 'group ping',
       mode: 'silent',
     });
@@ -3662,10 +3665,10 @@ describe('thread state and groups over the wire', () => {
     const aa = await connectAdapter(stack, 'aa', 5201);
     const bb = await connectPeer(stack, { handle: 'bb' });
     const cc = await connectPeer(stack, { handle: 'cc' });
-    await req(aa.client, { type: 'groups', action: 'create', name: 'team' });
-    await req(aa.client, { type: 'groups', action: 'add', name: 'team', members: ['aa', 'bb', 'cc'] });
-    const m1 = await req<SendResult>(aa.client, { type: 'send', threadId: null, to: ['@team'], body: 'aa asks' });
-    const m2 = await req<SendResult>(bb.client, { type: 'send', threadId: null, to: ['@team'], body: 'bb asks' });
+    await req(aa.client, { type: 'groups', action: 'create', name: 'squad' });
+    await req(aa.client, { type: 'groups', action: 'add', name: 'squad', members: ['aa', 'bb', 'cc'] });
+    const m1 = await req<SendResult>(aa.client, { type: 'send', threadId: null, to: ['@squad'], body: 'aa asks' });
+    const m2 = await req<SendResult>(bb.client, { type: 'send', threadId: null, to: ['@squad'], body: 'bb asks' });
     expect(m2.threadId).toBe(m1.threadId);
     const pending = req<WaitResult>(aa.client, { type: 'wait', threadId: m1.threadId, until: 'any_replied', timeoutMs: 20000 });
     await yieldTurn();
@@ -3707,11 +3710,34 @@ describe('thread state and groups over the wire', () => {
     ['a name that is a number', { threadId: 1, name: 5 }],
     ['a state outside open and resolved', { threadId: 1, state: 'closed' }],
     ['an archived that is not a boolean', { threadId: 1, archived: 'yes' }],
+    ['a group that is a number', { threadId: 1, group: 5 }],
   ])('thread-update rejects %s', async (_name, extra) => {
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });
     await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'x' });
     await expect(req(alice.client, { type: 'thread-update', ...extra })).rejects.toMatchObject({ code: expect.stringMatching(/bad_request|unknown_thread/) });
+  });
+
+  it('thread-update moves a thread to a group, and threads lists what waits there', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    await connectPeer(stack, { handle: 'bob' });
+    await req(alice.client, { type: 'groups', action: 'create', name: 'crew' });
+    const sent = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'plan?', kind: 'question' });
+    await expect(req<ThreadInfo>(alice.client, { type: 'thread-update', threadId: sent.threadId, group: 'crew' })).resolves.toMatchObject({ group: 'crew', parent: null });
+    expect(await req<ThreadListEntry[]>(alice.client, { type: 'threads', group: 'crew', filter: 'waiting' })).toMatchObject([{ threadId: sent.threadId, group: 'crew', waitsFor: ['bob'] }]);
+    await expect(req<ThreadInfo>(alice.client, { type: 'thread-update', threadId: sent.threadId, group: null })).resolves.toMatchObject({ group: null });
+  });
+
+  it('send takes a topic and answers with notes', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    await connectPeer(stack, { handle: 'bob' });
+    await req(alice.client, { type: 'groups', action: 'create', name: 'crew', members: ['alice', 'bob'] });
+    const send = (body: string): Promise<SendResult> => req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body, topic: 'limits page' });
+    const first = await send('one');
+    expect(await send('two')).toMatchObject({ threadId: first.threadId, notes: ['in crew, topic limits page (2 messages)'] });
+    await expect(req(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'x', topic: 5 })).rejects.toMatchObject({ code: 'bad_request' });
   });
 
   it('threads filters by group and validates the filter and group types', async () => {
@@ -3721,9 +3747,9 @@ describe('thread state and groups over the wire', () => {
     await req(alice.client, { type: 'groups', action: 'create', name: 'crew' });
     await req(alice.client, { type: 'groups', action: 'add', name: 'crew', members: ['alice', 'bob'] });
     const crew = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['@crew'], body: 'hello crew' });
-    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'private' });
+    const private_ = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'private' });
     expect(crew.deliveries.map((d) => d.recipient)).toEqual(['bob']);
-    expect((await req<ThreadListEntry[]>(alice.client, { type: 'threads', group: '@crew' })).map((t) => t.threadId)).toEqual([crew.threadId]);
+    expect((await req<ThreadListEntry[]>(alice.client, { type: 'threads', group: '@crew' })).map((t) => t.threadId)).toEqual([private_.threadId, crew.threadId]);
     expect(await req<ThreadListEntry[]>(alice.client, { type: 'threads', group: 'nobody' })).toEqual([]);
     await expect(req(alice.client, { type: 'threads', filter: 'weird' })).rejects.toMatchObject({ code: 'bad_request' });
     await expect(req(alice.client, { type: 'threads', group: 5 })).rejects.toMatchObject({ code: 'bad_request' });
@@ -4102,6 +4128,9 @@ describe('usage reports', () => {
     ['days that are not a list', { days: 'x' }, 'days must be an array'],
     ['a day entry that is not an object', { days: [7] }, 'days entry must be an object'],
     ['a day that is not a day', { days: [{ ...DAY, day: 'today' }] }, 'day must be YYYY-MM-DD'],
+    ['a 30th of February', { days: [{ ...DAY, day: '2026-02-30' }] }, 'day must be YYYY-MM-DD'],
+    ['a 13th month', { days: [{ ...DAY, day: '2026-13-01' }] }, 'day must be YYYY-MM-DD'],
+    ['a count over a trillion', { days: [{ ...DAY, fresh: 1_000_000_000_001 }] }, 'fresh must be at most 1000000000000'],
     ['a negative count', { days: [{ ...DAY, fresh: -1 }] }, 'fresh must be a non-negative integer'],
     ['a fraction', { days: [{ ...DAY, cached: 0.5 }] }, 'cached must be a non-negative integer'],
     ['an unsafe integer', { days: [{ ...DAY, intro: 2 ** 53 }] }, 'intro must be a non-negative integer'],
@@ -4484,5 +4513,188 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const alpha = await connectPeer(stack, { handle: 'alpha' });
     await req(alpha.client, { type: 'groups', action: 'create', name: 'crew' });
     await expect(req(alpha.client, { type: 'groups', name: 'crew', ...change })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner renames a group or picks its conversation' });
+  });
+});
+
+describe('the usage list, over the wire', () => {
+  const room = async (): Promise<{ owner: Peer; alpha: Peer }> => {
+    const stack = await buildStack();
+    return { owner: await connectOwner(stack), alpha: await connectPeer(stack, { handle: 'alpha' }) };
+  };
+
+  it('answers the owner with what was served, and counts nothing for asking', async () => {
+    const { owner, alpha } = await room();
+    await req(alpha.client, { type: 'status' });
+    const ask = (): Promise<UsageListResult> => req<UsageListResult>(owner.client, { type: 'usage', list: true, days: 7 });
+    const first = await ask();
+    expect(first.sessions).toEqual([expect.objectContaining({ handle: 'alpha', fresh: null, chars: first.served.chars })]);
+    expect(first.served.chars).toBeGreaterThan(0);
+    expect(await ask()).toEqual(first);
+    expect((await req<UsageListResult>(owner.client, { type: 'usage', list: true, days: 0, group: 'none' })).sessions).toEqual([]);
+  });
+
+  it('is for the owner only', async () => {
+    const { alpha } = await room();
+    await expect(req(alpha.client, { type: 'usage', list: true, days: 7 })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads usage' });
+  });
+
+  it.each([[undefined], [1], ['7']])('refuses days %s', async (days) => {
+    const { owner } = await room();
+    await expect(req(owner.client, { type: 'usage', list: true, days })).rejects.toMatchObject({ code: 'bad_request' });
+  });
+});
+
+describe('what the health page asks for, over the wire', () => {
+  const healthOf = (owner: Peer): Promise<HealthResult> => req<HealthResult>(owner.client, { type: 'health' });
+  const BODY = 'sesame';
+  const say = (from: Peer, msg: Record<string, unknown> = {}): Promise<SendResult> =>
+    req<SendResult>(from.client, { type: 'send', threadId: null, to: ['beta'], body: BODY, ...msg });
+  const fill = (stack: Stack, threadId: number, count: number, recipients: string[] = []): void => {
+    for (let i = 0; i < count; i += 1) {
+      const { id } = stack.store.appendMessage({
+        threadId, sender: 'alpha', body: 'x', deliveredBody: 'x', truncated: false, refs: [], mode: 'silent',
+        isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: 1,
+      });
+      stack.store.addDeliveries(id, recipients, 1);
+    }
+  };
+  const room = async (): Promise<{ stack: Stack; owner: Peer; alpha: Peer; beta: Peer }> => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const beta = await connectPeer(stack, { handle: 'beta' });
+    return { stack, owner, alpha, beta };
+  };
+  type Room = Awaited<ReturnType<typeof room>>;
+
+  it.each<[string, (r: Room) => Promise<unknown>]>([
+    ['duplicate', async ({ alpha }) => {
+      await say(alpha);
+      return say(alpha);
+    }],
+    ['rate_limited', async ({ alpha }) => {
+      for (let i = 0; i < 20; i += 1) {
+        await say(alpha, { body: String(i) });
+      }
+      return say(alpha);
+    }],
+    ['cap_inbox', async ({ stack, alpha }) => {
+      fill(stack, stack.store.createThread('alpha', 1), UNREAD_CAP, ['beta']);
+      return say(alpha);
+    }],
+  ])('remembers a %s refusal without the text', async (code, refused) => {
+    const r = await room();
+    await expect(refused(r)).rejects.toMatchObject({ code });
+    const found = await healthOf(r.owner);
+    const full = code === 'cap_inbox' ? { full: ['beta'] } : {};
+    expect(found.refused).toEqual({ total: 1, last: [{ at: expect.any(Number), from: 'alpha', to: ['beta'], code, ...full }] });
+    expect(JSON.stringify(found)).not.toContain(BODY);
+  });
+
+  it('keeps which recipients were full with a refusal, and carries a rename to them', async () => {
+    const { stack, owner, alpha } = await room();
+    await connectPeer(stack, { handle: 'delta' });
+    fill(stack, stack.store.createThread('alpha', 1), UNREAD_CAP, ['beta']);
+    await expect(say(alpha, { to: ['delta', 'beta'] })).rejects.toMatchObject({ code: 'cap_inbox' });
+    await req(owner.client, { type: 'peer', action: 'rename', handle: 'beta', to: 'gamma' });
+    expect((await healthOf(owner)).refused.last.map((r) => [r.to, r.full])).toEqual([[['delta', 'gamma'], ['gamma']]]);
+  });
+
+  it('keeps 100 refusals, newest first, 20 targets each cut to the length of a handle, and whom a refused reply was for', async () => {
+    const { owner, alpha, beta } = await room();
+    const asked = await say(alpha);
+    for (let i = 0; i < 99; i += 1) {
+      await expect(say(alpha)).rejects.toMatchObject({ code: 'duplicate' });
+    }
+    // A name whose slug is a handle resolves, however long it is typed.
+    await expect(say(alpha, { to: ['Beta' + '!'.repeat(500), ...Array.from({ length: 24 }, () => 'beta')] })).rejects.toMatchObject({ code: 'duplicate' });
+    const reply = { type: 'reply', messageId: asked.messageId, body: 'ok' };
+    await req<ReplyResult>(beta.client, reply);
+    await expect(req(beta.client, reply)).rejects.toMatchObject({ code: 'duplicate' });
+    await expect(req(beta.client, { ...reply, to: ['alpha', 'boss'] })).rejects.toMatchObject({ code: 'duplicate' });
+    // Refused for another reason: not remembered.
+    await expect(say(alpha, { to: ['ghost'] })).rejects.toMatchObject({ code: 'unknown_handle' });
+    const { total, last } = (await healthOf(owner)).refused;
+    expect([total, last.length]).toEqual([102, 100]);
+    expect(last.slice(0, 2).map((e) => [e.from, e.to])).toEqual([['beta', ['alpha', 'boss']], ['beta', ['alpha']]]);
+    expect(last[2]?.to).toEqual(Array.from({ length: 20 }, () => 'beta'));
+  });
+
+  it.each<[string, string[], string[]]>([
+    ['a display name', ['Old Crow'], ['old-crow']],
+    ['a name whose slug is a handle', ['Old-Crow!'], ['old-crow']],
+    ['a group', ['@crew'], ['@crew']],
+    ['a group named without its mark', ['crew'], ['crew']],
+  ])('keeps the target of a refusal to %s as what it stands for', async (_name, to, kept) => {
+    const { stack, owner, alpha } = await room();
+    await connectPeer(stack, { handle: 'old-crow' });
+    stack.store.upsertPeer('old-crow', 'Old Crow', null, false, 1);
+    await req(owner.client, { type: 'groups', action: 'create', name: 'crew', members: ['old-crow'] });
+    await say(alpha, { to });
+    await expect(say(alpha, { to })).rejects.toMatchObject({ code: 'duplicate' });
+    expect((await healthOf(owner)).refused.last.map((r) => r.to)).toEqual([kept]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a rename', { action: 'rename', handle: 'alpha', to: 'gamma' }],
+    ['a merge', { action: 'merge', handle: 'alpha', into: 'gamma' }],
+  ])('carries the refusals of a session along through %s', async (_name, peer) => {
+    const { stack, owner, alpha } = await room();
+    if (peer.action === 'merge') {
+      stack.store.upsertPeer('gamma', null, null, false, 1);
+    }
+    for (const to of [['beta'], ['alpha', 'beta']]) {
+      await say(alpha, { to });
+      await expect(say(alpha, { to })).rejects.toMatchObject({ code: 'duplicate' });
+    }
+    const beta = await connectPeer(stack, { handle: 'delta' });
+    await say(beta, { to: ['alpha'] });
+    await expect(say(beta, { to: ['alpha'] })).rejects.toMatchObject({ code: 'duplicate' });
+    await req(owner.client, { type: 'peer', ...peer });
+    expect((await healthOf(owner)).refused.last.map((r) => [r.from, r.to])).toEqual([['delta', ['gamma']], ['gamma', ['gamma', 'beta']], ['gamma', ['beta']]]);
+  });
+
+  it('shows a paused session as waiting, once, and drops it when the answer comes', async () => {
+    const { stack, owner, alpha, beta } = await room();
+    const asked = await say(alpha, { kind: 'question' });
+    const waiting = req<WaitResult>(alpha.client, { type: 'wait', threadId: asked.threadId, until: 'all_replied', timeoutMs: 20000 });
+    // A connection that speaks for nobody can wait too, and nobody is stuck for it.
+    const stray = await connectPeer(stack);
+    void req(stray.client, { type: 'wait', threadId: asked.threadId, until: 'all_replied', timeoutMs: 20000 }).catch(() => {});
+    await yieldTurn();
+    const found = await healthOf(owner);
+    expect(found.waiting).toEqual([expect.objectContaining({ from: 'alpha', on: ['beta'], messageId: asked.messageId, subject: BODY, paused: true })]);
+    expect(found).toMatchObject({ version: expect.stringMatching(/^\d+\.\d+/), machine: hostname(), undelivered: { messages: 1, sessions: 1 }, pairs: [{ a: 'alpha', b: 'beta', count: 1 }] });
+    await req<ReplyResult>(beta.client, { type: 'reply', messageId: asked.messageId, body: 'ok' });
+    await waiting;
+    expect((await healthOf(owner)).waiting).toEqual([]);
+  });
+
+  it('answers the owner only', async () => {
+    const { alpha } = await room();
+    await expect(healthOf(alpha)).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads health' });
+  });
+});
+
+describe('tags over the broker', () => {
+  it('follows @everyone from the dashboard\'s registration alone, and says it follows tags', async () => {
+    const stack = await buildStack();
+    stack.store.upsertPeer('boss', null, null, true, Date.now());
+    const ann = await connectPeer(stack, { handle: 'ann' });
+    await connectPeer(stack, { handle: 'ben' });
+    const dash = await connectPeer(stack, { handle: 'ann' });
+    const say = (body: string): Promise<SendResult> => req<SendResult>(dash.client, { type: 'send', threadId: null, to: ['ben'], body });
+    const register = (extra: object): Promise<unknown> => req(dash.client, { type: 'register', clientKind: 'cli', ...extra });
+    await register({ owner: true, dashboard: true });
+    const all = await say('@everyone look');
+    expect(all.everyone).toBe(true);
+    expect(all.deliveries.map((d) => d.recipient).sort()).toEqual(['ann', 'ben']);
+    // The mark belongs to that registration: it follows the connection to no other.
+    for (const [i, again] of [{ handle: 'ann' }, { owner: true }, { handle: 'ann', dashboard: true }].entries()) {
+      await register({ owner: true, dashboard: true });
+      await register(again);
+      expect((await say('@everyone again ' + String(i))).everyone).toBeUndefined();
+    }
+    expect((await statusOf(ann.client)).tags).toBe(true);
   });
 });

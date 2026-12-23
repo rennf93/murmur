@@ -2,7 +2,7 @@
 // One long-lived socket per session, push events become promptAsync calls,
 // notify-mode cards ride along on the next user message (chat.message hook),
 // and the murmur_* tools talk over the calling session's connection.
-import { tool, type Plugin } from '@opencode-ai/plugin';
+import { tool, type Hooks, type Plugin } from '@opencode-ai/plugin';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readlinkSync } from 'node:fs';
@@ -15,9 +15,10 @@ const RETRY_MS = 5000;
 const CARDS_TIMEOUT_MS = 3000; // a slow broker must not hold a turn back
 // Mirrors CARDS_PER_PULL in murmur's src/protocol.ts (adapters cannot import src).
 const CARDS_PER_PULL = 20;
+const OLDER_THAN_TOPICS = 'This broker is older than topics: the message went to the main conversation. Restart the broker.';
 // Mirrors INSTRUCTIONS in murmur's src/mcp.ts: opencode does not load the MCP server.
 const INSTRUCTIONS =
-  'murmur is a group chat between the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post the same content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: everyone who got it gets the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. Read one message and its replies with murmur_thread messageId. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group\'s traffic in its one conversation; set newThread only for a separate topic. Make the first line the headline and set kind (a send with kind fyi or status arrives as a one-line card that wakes no one and lapses after 24 hours).';
+  'murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: all who got it get the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group\'s traffic in its one conversation; set topic for any other piece of work. @name in the text reaches that session or group, @team the thread\'s group, @everyone is for the dashboard; a bare name only talks about someone. Make the first line the headline and set kind (fyi and status are one-line cards that wake no one and lapse after 24 hours).';
 
 let hostStart = '';
 try {
@@ -104,6 +105,9 @@ const host = {
   },
 };
 
+// Mirrors count in murmur's src/usage.ts.
+const count = (n: unknown): number => (Number.isSafeInteger(n) ? Math.max(0, n as number) : 0);
+
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 
 interface Conn {
@@ -170,6 +174,46 @@ const plugin: Plugin = async ({ client, directory }) => {
       body: { parts: [{ type: 'text', text }] },
     });
     if (r && r.error) throw new Error('promptAsync failed');
+  };
+
+  // Characters of murmur's own text in each context: the instructions and the tools.
+  let intro = INSTRUCTIONS.length;
+
+  // A session and those it started, all levels.
+  const withChildren = async (session: any): Promise<any[]> => {
+    const kids: any[] = (await client.session.children({ path: { id: session.id } })).data ?? [];
+    return [session, ...(await Promise.all(kids.map(withChildren))).flat()];
+  };
+
+  // Running totals since the session began, children included: the broker keeps the highest per record and day.
+  const reportUsage = async (c: Conn) => {
+    await c.ready;
+    const own: any = (await client.session.get({ path: { id: c.sid } })).data;
+    // A child's tokens are in the report of the session that started it.
+    if (!own || own.parentID) return;
+    const days = new Map<string, { day: string; fresh: number; cached: number; intro: number }>();
+    let model: string | null = null;
+    for (const session of await withChildren(own)) {
+      let first = true;
+      for (const { info } of ((await client.session.messages({ path: { id: session.id } })).data ?? []) as any[]) {
+        // A fork keeps copies of its parent's answers, older than itself and counted under the parent.
+        if (info.role !== 'assistant' || info.time.created < session.time.created) continue;
+        const t = info.tokens;
+        const fresh = count(t?.input) + count(t?.output) + count(t?.reasoning) + count(t?.cache?.write);
+        const cached = count(t?.cache?.read);
+        if (fresh === 0 && cached === 0) continue;
+        if (session.id === c.sid) model = info.modelID;
+        const key = new Date(info.time.created).toLocaleDateString('sv-SE');
+        const day = days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };
+        days.set(key, day);
+        day.fresh += fresh;
+        day.cached += cached;
+        if (first) day.intro += intro;
+        first = false;
+      }
+    }
+    if (days.size === 0) return;
+    await rpc(c, { type: 'usage', report: { record: c.sid, model, days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)) } });
   };
 
   const onEvent = async (c: Conn, m: any) => {
@@ -279,7 +323,7 @@ const plugin: Plugin = async ({ client, directory }) => {
   const ctxCall = (msg: Record<string, unknown>, ctx: { sessionID: string; directory: string }, t?: number) =>
     call(ctx.sessionID, ctx.directory, msg, t);
 
-  return {
+  const hooks: Hooks = {
     event: async ({ event }) => {
       try {
         const e: any = event;
@@ -295,6 +339,8 @@ const plugin: Plugin = async ({ client, directory }) => {
             const c = ensure(p.sessionID);
             c.busy = false;
             send(p.sessionID, 'stop');
+            // Counting must never stand in the way of the session.
+            reportUsage(c).catch(() => {});
             break;
           }
           case 'session.deleted': {
@@ -345,7 +391,7 @@ const plugin: Plugin = async ({ client, directory }) => {
     },
     tool: {
       murmur_send: tool({
-        description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group\'s conversation; set newThread to start a separate topic.',
+        description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group\'s conversation; set topic for anything else.',
         args: {
           to: s.array(s.string()),
           body: s.string(),
@@ -354,27 +400,30 @@ const plugin: Plugin = async ({ client, directory }) => {
           mode: s.enum(['push', 'notify', 'silent']).optional(),
           kind: kind.optional(),
           supersedes: s.number().optional(),
-          newThread: s.boolean().optional(),
+          topic: s.string().optional().describe('One piece of work, one thread: goes on in your group\'s thread of this name, or starts it'),
           wait: s.enum(['all_replied', 'any_replied']).optional(),
           timeoutMs: s.number().optional(),
         },
         execute: async (a, ctx) => {
-          const msg = { type: 'send', threadId: a.threadId ?? null, to: a.to, body: a.body, references: a.references, mode: a.mode, kind: a.kind, supersedes: a.supersedes, newThread: a.newThread };
-          if (!a.wait) return ctxCall(msg, ctx);
+          const msg = { type: 'send', threadId: a.threadId ?? null, to: a.to, body: a.body, references: a.references, mode: a.mode, kind: a.kind, supersedes: a.supersedes, topic: a.topic };
+          if (!a.wait && a.topic === undefined) return ctxCall(msg, ctx);
           const sentText = await ctxCall(msg, ctx);
-          const sent = JSON.parse(sentText) as { threadId?: number; error?: string };
+          const sent = JSON.parse(sentText) as { threadId?: number; notes?: string[]; error?: string };
           if (sent.threadId === undefined) return sentText;
+          // An older broker ignores topic without a word; every broker with tags has topics.
+          if (a.topic !== undefined && sent.notes === undefined && (JSON.parse(await ctxCall({ type: 'status', live: true }, ctx)) as { tags?: boolean }).tags !== true) sent.notes = [OLDER_THAN_TOPICS];
+          if (!a.wait) return JSON.stringify(sent);
           const timeoutMs = Math.min(Math.max(a.timeoutMs ?? 110000, 0), 300000);
           const wait = JSON.parse(await ctxCall({ type: 'wait', threadId: sent.threadId, until: a.wait, timeoutMs }, ctx, timeoutMs + 10000));
           return JSON.stringify({ sent, wait });
         },
       }),
       murmur_reply: tool({
-        description: 'Reply to a message by id. The asker always gets it; to adds others (handles, session names or groups) and wakes them, so name only those whose next step it changes or who must coordinate with you. The result lists who got it, and anyone in the thread can read it with murmur_thread. Start the body with AGREE or DISAGREE (on a claim), CHOICE <option> (picking one of the options offered) or INFO, and set verdict to match.',
+        description: 'Reply to a message by id. The asker always gets it; to adds others and wakes them. The result lists who got it. Start the body with AGREE or DISAGREE (on a claim), CHOICE <option> (picking one of the options offered) or INFO, and set verdict to match.',
         args: {
           messageId: s.number(),
           body: s.string(),
-          to: s.array(s.string()).optional().describe('Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups'),
+          to: s.array(s.string()).optional().describe('Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message'),
           verdict: s.enum(['agree', 'disagree', 'info', 'choice']).optional(),
           references: refs,
           kind: kind.optional(),
@@ -406,7 +455,7 @@ const plugin: Plugin = async ({ client, directory }) => {
           ctxCall({ type: 'search', query: a.query, kinds: a.kinds, sender: a.sender, threadId: a.threadId, current: a.current, limit: a.limit }, ctx),
       }),
       murmur_thread: tool({
-        description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, only that message and the replies to it (the question you care about), full bodies. With threadId, read a thread: first lines by default, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name or state (open, resolved), it also names or resolves the thread; resolving posts a notice to the participants and marks your waiting messages done.',
+        description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, only that message and the replies to it, full bodies. With threadId, read a thread: first lines by default, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state (open, resolved) or group (empty for none), it also names, resolves or moves the thread; resolving posts a notice to the participants and marks your waiting messages done.',
         args: {
           threadId: s.number().optional(),
           limit: s.number().optional(),
@@ -417,11 +466,12 @@ const plugin: Plugin = async ({ client, directory }) => {
           radius: s.number().optional(),
           name: s.string().optional(),
           state: s.enum(['open', 'resolved']).optional(),
+          group: s.string().optional(),
         },
         execute: async (a, ctx) => {
           if (a.threadId === undefined && a.messageId === undefined) return ctxCall({ type: 'threads', ...(a.limit !== undefined ? { limit: a.limit } : {}) }, ctx);
-          if (a.threadId !== undefined && (a.name !== undefined || a.state !== undefined)) {
-            const updated = await ctxCall({ type: 'thread-update', threadId: a.threadId, name: a.name, state: a.state }, ctx);
+          if (a.threadId !== undefined && (a.name !== undefined || a.state !== undefined || a.group !== undefined)) {
+            const updated = await ctxCall({ type: 'thread-update', threadId: a.threadId, name: a.name, state: a.state, group: a.group === '' ? null : a.group }, ctx);
             if ((JSON.parse(updated) as { error?: string }).error !== undefined) return updated;
           }
           return ctxCall({ type: 'thread', threadId: a.threadId ?? null, sinceSeq: a.sinceSeq ?? null, full: a.full ?? false, messageId: a.messageId, around: a.around, radius: a.radius }, ctx);
@@ -440,7 +490,7 @@ const plugin: Plugin = async ({ client, directory }) => {
         },
       }),
       murmur_status: tool({
-        description: 'Live peers with presence (busy, idle, online), CLI and unread counts, and how many are offline; all: true lists everyone. Not needed before sending: messages wait for a session that is away.',
+        description: 'Live peers with presence (busy, idle, online), CLI and unread counts, and how many are offline; all: true lists everyone.',
         args: { all: s.boolean().optional() },
         execute: (a, ctx) => ctxCall({ type: 'status', ...(a.all ? {} : { live: true }) }, ctx),
       }),
@@ -461,6 +511,9 @@ const plugin: Plugin = async ({ client, directory }) => {
       }),
     },
   };
+  // shortcut: argument schemas are counted by their names only, if the estimate has to be closer.
+  for (const [name, t] of Object.entries(hooks.tool ?? {})) intro += JSON.stringify([name, t.description, Object.keys(t.args)]).length;
+  return hooks;
 };
 
 export default plugin;

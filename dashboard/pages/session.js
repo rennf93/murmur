@@ -1,10 +1,10 @@
 /* The page of one session. */
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
-import { DATE_SHORT, clientName, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts, timeEl } from '../format.js';
+import { DATE_SHORT, SHORT, clientName, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts, timeEl } from '../format.js';
 import { api } from '../api.js';
 import { confirmFresh, copyText, here, once, openMenu, toast } from '../windows.js';
-import { chat, group, sessions as listAt, settings, thread, visit } from '../links.js';
+import { chat, group, sessions as listAt, settings, thread, usage, visit } from '../links.js';
 import { hand, handed, tell } from '../handover.js';
 import { setPageName } from '../rail.js';
 import { avatar } from '../people.js';
@@ -152,7 +152,7 @@ function paintWaiting(p) {
   const rows = waiting && waiting.messages;
   const sig = JSON.stringify([p.unread, p.backlog, waiting && waiting.old, waiting && waiting.error, rows && rows.map((m) => m.id), one.more]);
   draw(nodes.waiting.body, sig, () => {
-    const full = p.backlog >= WARN ? h('div', { class: 'panel-b full-b' }, meter(p), h('span', { class: 'num', text: ' of ' + CAP }),
+    const full = p.backlog >= WARN ? h('div', { class: 'panel-b full-b' }, meter(p, p.backlog + ' of ' + CAP + ' messages waiting'),
       h('p', { class: 'muted',
         text: 'At ' + CAP + ', every message to it is refused, also one sent to a whole group it is in. Wake it, clear these, or archive it.' })) : null;
     if (!waiting) return [full, skRow(), skRow()];
@@ -177,7 +177,7 @@ function paintDetails(p) {
   if (one.editing === 'role') return;
   const old = oldBroker();
   draw(nodes.details.body, JSON.stringify([p.handle, p.display, p.role, p.client, p.cwd, p.machine, p.presence, presenceLine(p), p.createdAt, p.runs,
-    p.sessionId]), () => {
+    p.sessionId, one.usage]), () => {
     const kv = (k, ...v) => [h('dt', { text: k }), h('dd', null, v)];
     const copy = (value, what) => h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy-' + what, 'aria-label': 'Copy ' + what,
       onclick: () => copyText(value, what) }, icon('copy', 's'));
@@ -191,6 +191,7 @@ function paintDetails(p) {
       kv('Folder', p.cwd ? h('span', { class: 'pp-path' }, h('code', { title: p.cwd, text: p.cwd }), copy(p.cwd, 'folder path')) : muted('Unknown')),
       kv('Machine', p.machine ? machineOf(p.machine) : muted('Unknown')),
       kv('Status', presenceLine(p)),
+      one.usage ? kv('Usage', one.usage, ' ', h('a', { class: 'lk', href: usage(), 'data-k': 'usage', text: 'All usage' })) : null,
       p.createdAt ? kv('First seen', DATE_SHORT.format(p.createdAt)) : null,
       p.runs ? kv('Runs', plural(p.runs, 'session', 'sessions') + ' under this name') : null));
   });
@@ -311,10 +312,16 @@ function paintSession(error) {
   paintThreads(p);
 }
 
+const usageLine = (s) => (s?.fresh == null ? 'Tokens not reported in the last 14 days.'
+  : SHORT.format(s.fresh) + ' new tokens and ' + SHORT.format(s.cached) + ' from cache in the last 14 days.');
+
 async function fetchMore(mine) {
   const name = mine.name;
-  const [inbox, threads] = await Promise.allSettled([api('/api/inbox?handle=' + name), api('/api/threads?limit=5&participant=' + name)]);
+  // Usage is asked once per visit: the broker needs up to 100 ms for it, and this runs on every event.
+  const [inbox, threads, used] = await Promise.allSettled([api('/api/inbox?handle=' + name), api('/api/threads?limit=5&participant=' + name),
+    mine.usage === undefined ? api('/api/usage?days=14') : null]);
   if (mine !== one || mine.name !== name) return;
+  if (used.value?.days) mine.usage = usageLine(used.value.sessions.find((s) => s.handle === name));
   if (inbox.status === 'fulfilled') {
     // A broker of 0.6.0 ignores the handle and answers with the owner's own inbox: never show that here.
     const r = inbox.value;
@@ -354,6 +361,8 @@ function build() {
 
 export const sessionPage = {
   id: 'session',
+  every: 4000,
+  asks: ['inbox'],
   parent: 'sessions',
   up: () => h('a', { class: 'up', href: listAt() }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Sessions' })),
   open(node, args) {

@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { MurmurClient, connectBroker } from './client.js';
+import { MurmurClient, connectBroker, noteDroppedTopic } from './client.js';
 import { UsageReporter } from './usage.js';
 import { getPaths, isRemoteHome, readToken } from './config.js';
 import type { MurmurPaths } from './config.js';
@@ -55,23 +55,23 @@ import type {
 const VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 export const INSTRUCTIONS =
-  'murmur is a group chat between the agent sessions on this machine: post once, and everyone in the thread can read it. To consult ' +
+  'murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult ' +
   'several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive ' +
   'tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets ' +
   'your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post ' +
-  'the same content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on ' +
-  'it, and answer only to disagree or report a blocker. Correct your own message by replying to it: everyone who got it gets the ' +
+  'content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on ' +
+  'it, and answer only to disagree or report a blocker. Correct your own message by replying to it: all who got it get the ' +
   'correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, ' +
-  'decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. Read one message and its replies with ' +
-  'murmur_thread messageId. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group\'s traffic in its ' +
-  'one conversation; set newThread only for a separate topic. Make the first line the headline and set kind (a send with kind fyi or ' +
-  'status arrives as a one-line card that wakes no one and lapses after 24 hours).';
+  'decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. ' +
+  'A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group\'s traffic in its ' +
+  'one conversation; set topic for any other piece of work. @name in the text reaches that session or group, @team the thread\'s group, @everyone is for the dashboard; a bare name only talks about someone. Make the first line the headline and set kind (fyi and ' +
+  'status are one-line cards that wake no one and lapse after 24 hours).';
 
 // Characters of INSTRUCTIONS plus the tool list as JSON, which every context holds; a test gives the new number.
-export const INTRO_CHARS = 8836;
+export const INTRO_CHARS = 8936;
 
 export const REPLY_TO =
-  'Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups';
+  'Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message';
 
 // Claude Code never defers these tools behind ToolSearch.
 const META = { 'anthropic/alwaysLoad': true };
@@ -127,16 +127,16 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_send', {
     _meta: META,
-    description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group\'s conversation; set newThread to start a separate topic.',
+    description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group\'s conversation; set topic for anything else.',
     inputSchema: {
       threadId: z.number().int().optional().describe('A full thread goes on; the answer names it'),
       to: z.array(z.string().min(1)).min(1),
       body: z.string().min(1),
       references: z.array(z.string()).optional().describe('Topic label first, then ids: rows, decisions, m<id>, paths, commits'),
       mode: z.enum(['push', 'notify', 'silent']).optional(),
-      kind: z.enum(MESSAGE_KINDS as [MessageKind, ...MessageKind[]]).optional(),
+      kind: z.enum(MESSAGE_KINDS as [MessageKind, ...MessageKind[]]).optional().describe('If someone waits for this, reply to their message instead: a status or fyi wakes no one'),
       supersedes: z.number().int().optional(),
-      newThread: z.boolean().optional(),
+      topic: z.string().optional().describe('One piece of work, one thread: goes on in your group\'s thread of this name, or starts it'),
       wait: z.enum(['all_replied', 'any_replied']).optional(),
       timeoutMs: z.number().int().min(0).optional(),
     },
@@ -159,10 +159,13 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
     if (args.supersedes !== undefined) {
       msg.supersedes = args.supersedes;
     }
-    if (args.newThread !== undefined) {
-      msg.newThread = args.newThread;
+    if (args.topic !== undefined) {
+      msg.topic = args.topic;
     }
     const sent = await client.request<SendResult>(msg);
+    if (args.topic !== undefined) {
+      await noteDroppedTopic(client, sent);
+    }
     if (args.wait === undefined) {
       return textResult(sent);
     }
@@ -177,7 +180,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_reply', {
     _meta: META,
-    description: 'Reply to a message by id. The asker always gets it; to adds others (handles, session names or groups) and wakes them, so name only those whose next step it changes or who must coordinate with you. The result lists who got it, and anyone in the thread can read it with murmur_thread. Start the body with AGREE or DISAGREE (on a claim), CHOICE <option> (picking one of the options offered) or INFO, and set verdict to match.',
+    description: 'Reply to a message by id. The asker always gets it; to adds others and wakes them. The result lists who got it. Start the body with AGREE or DISAGREE (on a claim), CHOICE <option> (picking one of the options offered) or INFO, and set verdict to match.',
     inputSchema: {
       messageId: z.number().int(),
       body: z.string().min(1),
@@ -220,7 +223,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_thread', {
     _meta: META,
-    description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, only that message and the replies to it (the question you care about), full bodies. With threadId, read a thread: first lines by default, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name or state (open, resolved), it also names or resolves the thread; resolving posts a notice to the participants and marks your waiting messages done.',
+    description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, only that message and the replies to it, full bodies. With threadId, read a thread: first lines by default, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state (open, resolved) or group (empty for none), it also names, resolves or moves the thread; resolving posts a notice to the participants and marks your waiting messages done.',
     inputSchema: {
       threadId: z.number().int().optional(),
       limit: z.number().int().optional(),
@@ -231,18 +234,20 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
       radius: z.number().int().optional(),
       name: z.string().optional(),
       state: z.enum(['open', 'resolved']).optional(),
+      group: z.string().optional(),
     },
   }, async (args) => {
     if (args.threadId === undefined && args.messageId === undefined) {
       const list: Omit<ThreadsMessage, 'v' | 'id'> = { type: 'threads', ...(args.limit !== undefined ? { limit: args.limit } : {}) };
       return textResult(await client.request<ThreadListEntry[]>(list));
     }
-    if (args.threadId !== undefined && (args.name !== undefined || args.state !== undefined)) {
+    if (args.threadId !== undefined && (args.name !== undefined || args.state !== undefined || args.group !== undefined)) {
       const update: Omit<ThreadUpdateMessage, 'v' | 'id'> = {
         type: 'thread-update',
         threadId: args.threadId,
         ...(args.name !== undefined ? { name: args.name } : {}),
         ...(args.state !== undefined ? { state: args.state } : {}),
+        ...(args.group !== undefined ? { group: args.group === '' ? null : args.group } : {}),
       };
       await client.request<ThreadInfo>(update);
     }
@@ -322,7 +327,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_status', {
     _meta: META,
-    description: 'Live peers with presence (busy, idle, online), CLI and unread counts, and how many are offline; all: true lists everyone. Not needed before sending: messages wait for a session that is away.',
+    description: 'Live peers with presence (busy, idle, online), CLI and unread counts, and how many are offline; all: true lists everyone.',
     inputSchema: {
       all: z.boolean().optional(),
     },

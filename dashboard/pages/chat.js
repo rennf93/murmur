@@ -12,6 +12,7 @@ import { markDoneUi } from '../bulk.js';
 import { fitRows, listKeys, markOpenRow, renderList, setView } from '../threads.js';
 import { closeThread, loadThread, viewEmpty } from '../thread.js';
 import { renderPeers } from '../sidebar.js';
+import { followGroup } from '../thread-head.js';
 import { start } from '../frame.js';
 
 /** The chat page for an address: [], ['t214'] or ['t214', 'm6574']. */
@@ -100,4 +101,4 @@ function wire() {
   showPane('list');
 }
 
-start({ id: 'chat', wire, open: (host, args) => openChat(args), refresh() {} });
+start({ id: 'chat', wire, open: (host, args) => openChat(args), refresh: followGroup });

@@ -300,6 +300,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     const { sdk } = await pair(await buildStack());
     const { tools } = await sdk.listTools();
     expect(INTRO_CHARS).toBe(INSTRUCTIONS.length + JSON.stringify(tools).length);
+    expect(INTRO_CHARS).toBeLessThanOrEqual(8977);
   });
 
   it('completes initialize and lists exactly the 9 murmur tools with instructions', async () => {
@@ -314,7 +315,8 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(instructions).toContain('plain text never reaches the sender');
     expect(instructions).toContain('To offer options, ask for a CHOICE reply.');
     expect(instructions).toContain('set kind');
-    expect(instructions).toContain('newThread');
+    expect(instructions).toContain('set topic for any other piece of work');
+    expect(instructions).toContain('@name in the text reaches that session or group, @team the thread\'s group, @everyone is for the dashboard; a bare name only talks about someone.');
     // Every session carries this text: raise the budget only for a rule that earns it.
     expect(instructions.length).toBeLessThan(1400);
     expect(instructions).toContain('changes what they do next or you must coordinate with them');
@@ -325,9 +327,14 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(listed.tools).toHaveLength(9);
     const sendTool = listed.tools.find((t) => t.name === 'murmur_send');
     expect((sendTool?.inputSchema.properties?.threadId as { description?: string } | undefined)?.description).toBe('A full thread goes on; the answer names it');
+    const described = (name: string): string | undefined => (sendTool?.inputSchema.properties?.[name] as { description?: string } | undefined)?.description;
+    expect(described('topic')).toBe('One piece of work, one thread: goes on in your group\'s thread of this name, or starts it');
+    expect(described('kind')).toBe('If someone waits for this, reply to their message instead: a status or fyi wakes no one');
+    expect(sendTool?.inputSchema.properties).not.toHaveProperty('newThread');
     const replyTool = listed.tools.find((t) => t.name === 'murmur_reply');
     expect(replyTool?.description).toContain('CHOICE <option>');
     expect((replyTool?.inputSchema.properties?.to as { description?: string } | undefined)?.description).toContain('name them here');
+    expect((replyTool?.inputSchema.properties?.to as { description?: string } | undefined)?.description).toContain('Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message');
     expect((replyTool?.inputSchema.properties?.verdict as { enum?: string[] } | undefined)?.enum).toEqual(['agree', 'disagree', 'info', 'choice']);
     for (const tool of listed.tools) {
       expect(tool.description?.length ?? 0).toBeGreaterThan(0);
@@ -449,7 +456,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(stack.store.messageById(fyi.messageId)?.mode).toBe('notify');
   });
 
-  it('names or resolves a thread through murmur_thread, and newThread splits a group send', async () => {
+  it('names, resolves and moves a thread through murmur_thread, and a topic splits a group send', async () => {
     const stack = await buildStack();
     const { sdk } = await pair(stack);
     await connectRaw(stack, 'peerone');
@@ -463,7 +470,11 @@ describe('SDK conformance over InMemoryTransport', () => {
     await call<GroupsResult[]>(sdk, 'murmur_groups', { action: 'add', name: 'mcpcrew', members: ['peerone', 'mcpagent'] });
     const first = await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'one' });
     expect((await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'two' })).threadId).toBe(first.threadId);
-    expect((await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'three', newThread: true })).threadId).not.toBe(first.threadId);
+    const aside = await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'three', topic: 'limits page' });
+    expect(aside.threadId).not.toBe(first.threadId);
+    expect(aside.notes).toEqual(['in mcpcrew, topic limits page (1 message)']);
+    expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: aside.threadId, group: '' })).toMatchObject({ group: null });
+    expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: aside.threadId, group: 'mcpcrew' })).toMatchObject({ group: 'mcpcrew' });
   });
 
   it('exercises reply, ack, thread digest vs full, groups, status and a default-timeout wait', async () => {
@@ -561,6 +572,15 @@ describe('SDK conformance over InMemoryTransport', () => {
     const result = (await sdk.callTool({ name: 'murmur_reply', arguments: { messageId: 2, body: 'INFO: port 2', to: ['third'] } })) as CallToolResult;
     expect(result.isError).toBe(true);
     expect(result.content[0]).toMatchObject({ text: expect.stringContaining('m3 reached only the asker') });
+  });
+
+  it.each<[string, Record<string, unknown>, string[] | undefined]>([
+    ['an older one', {}, ['This broker is older than topics: the message went to the main conversation. Restart the broker.']],
+    ['one that has them', { tags: true }, undefined],
+  ])('says so when the broker dropped a topic: %s', async (_case, status, notes) => {
+    const { sdk, murmur } = await pair(await buildStack());
+    vi.spyOn(murmur, 'request').mockImplementation(async (msg) => (msg.type === 'status' ? status : { messageId: 3, threadId: 1, seq: 1 }) as never);
+    expect((await call<SendResult>(sdk, 'murmur_send', { to: ['third'], body: 'x', topic: 'limits' })).notes).toEqual(notes);
   });
 
   it('surfaces broker errors as tool errors and rejects invalid arguments', async () => {

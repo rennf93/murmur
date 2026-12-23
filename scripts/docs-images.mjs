@@ -1,8 +1,13 @@
-// The pictures in docs/dashboard.md, taken from the real page on invented data: node scripts/docs-images.mjs
+// The pictures in docs/dashboard.md, README.md and the demo page, taken from the real page on invented data: node scripts/docs-images.mjs
 // Needs a build (npm run build) and Chrome or Chromium; CHROME names the binary when it is not in a usual place.
 
 const DESKTOP = [1440, 900];
 const PHONE = [390, 844];
+// Heights that end a page between two rows, not through one.
+const OVERVIEW = [1440, 940];
+const GROUP = [1440, 930];
+const SESSION = [1440, 912];
+const PREVIEW = [1280, 800];
 const CONVERSATION = `click('#seg-all'); click(await find('#threadlist [role=option]', 'Errors are problem+json from now on')); await find('.msg');`;
 // The thread stays open; the list of what waits has no half-shown filter chip.
 const BESIDE_WAITING = `${CONVERSATION} click('#seg-waiting'); await find('#seg-waiting[aria-pressed="true"]');`;
@@ -21,8 +26,21 @@ const PICTURES = [
   ['group-members', 'group/team-api/members', DESKTOP, `await find('.tbl tbody tr', 'reviewer');`],
   ['group-decisions', 'group/team-api/decisions', DESKTOP, `await find('.att', 'Rate limit');`],
   ['sessions', 'sessions', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
-  ['session', 'session/load-tester', DESKTOP, `await find('h1', 'load-tester'); await find('.att');`],
+  ['session', 'session/load-tester', SESSION, `await find('h1', 'load-tester'); await find('.att');`],
   ['phone-chat', 'chat', PHONE, CONVERSATION],
+  ['overview', 'overview', OVERVIEW, `await find('.att', 'Which retry limit'); await find('.map-more, .node');`],
+  ['phone-overview', 'overview', [390, 876], `await find('.att', 'Which retry limit');`],
+  ['usage', 'usage', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
+  ['health', 'health', DESKTOP, `await find('.att', 'load-tester'); await find('.tbl tbody tr', 'studio');`],
+  ['group-threads', 'group/team-api', GROUP, `await find('.thread-row', 'Pagination'); await find('h2', 'Asked from other groups');`],
+  ['new-thread', 'group/team-api', GROUP, `click(await find('.ph-btns button', 'New thread'));
+    type('.compose .field.topic input', 'Export format');
+    type('.compose textarea', 'CSV or JSON for the order exports? Say which one your clients read.');`],
+  ['tags', 'chat', DESKTOP, `${BESIDE_WAITING}
+    const box = await find('.dock-ta'); box.focus(); box.value = 'Can you check this, @'; box.setSelectionRange(box.value.length, box.value.length);
+    box.dispatchEvent(new Event('input', { bubbles: true })); await find('.tag-list [role=option]');`],
+  // The picture on the demo's page, in docs/demo/ as PNG.
+  ['preview', 'overview', PREVIEW, `await find('.att', 'Which retry limit'); await find('.map-more, .node');`],
 ];
 
 import { spawn } from 'node:child_process';
@@ -88,7 +106,7 @@ const helpers = `
   const key = (x, k) => node(x).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 `;
 const settle = `
-  document.activeElement?.blur();
+  if (!document.querySelector('.tag-list:not([hidden])')) document.activeElement?.blur();
   const scroll = document.querySelector('.tv-scroll');
   if (scroll) scroll.scrollTop = scroll.scrollHeight;
   await document.fonts.ready;
@@ -149,7 +167,8 @@ try {
       const phone = width < 768;
       await page('Page.enable');
       await page('Runtime.enable');
-      await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: phone });
+      const preview = name === 'preview';
+      await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: preview ? 1 : 2, mobile: phone });
       await page('Emulation.setTouchEmulationEnabled', { enabled: phone });
       await page('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
       await page('Page.addScriptToEvaluateOnNewDocument', { source: quiet });
@@ -169,14 +188,15 @@ try {
         throw new Error(`${name}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
       }
       let picture;
-      for (let quality = 86; !picture || picture.length > MAX_BYTES; quality -= 8) {
+      for (let quality = 86; !picture || (!preview && picture.length > MAX_BYTES); quality -= 8) {
         if (quality < 30) {
           throw new Error(`${name}-${theme} does not fit in ${String(MAX_BYTES)} bytes`);
         }
-        picture = Buffer.from((await page('Page.captureScreenshot', { format: 'webp', quality })).data, 'base64');
+        picture = Buffer.from((await page('Page.captureScreenshot', preview ? { format: 'png' } : { format: 'webp', quality })).data, 'base64');
       }
-      writeFileSync(join(out, `${name}-${theme}.webp`), picture);
-      console.log(`${name}-${theme}.webp ${String(picture.length)}`);
+      const file = `${name}-${theme}.${preview ? 'png' : 'webp'}`;
+      writeFileSync(join(preview ? join(root, 'docs/demo') : out, file), picture);
+      console.log(`${file} ${String(picture.length)}`);
       await send('Target.closeTarget', { targetId });
     }
   }

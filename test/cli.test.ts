@@ -529,6 +529,58 @@ describe('thread', () => {
     expect(first).toMatch(new RegExp('^t' + String(threadId) + ' s0 \\d{4}-\\d\\d-\\d\\dT\\S+ alice,renn 1 listed$'));
   });
 
+  it('send and reply say who the text tagged', async () => {
+    await connectPeer('tag-a');
+    await connectPeer('tag-b');
+    const sent = capture();
+    expect(await runCli(['send', '--as', 'tag-b', 'tag-a', 'ask', '@tag-a'], sent.io)).toBe(0);
+    expect(sent.out.join('')).not.toContain('tagged');
+    const id = /message (\d+)/.exec(sent.out.join(''))?.[1] as string;
+    const replied = capture();
+    expect(await runCli(['reply', id, '--as', 'tag-a', 'and', '@renn'], replied.io)).toBe(0);
+    expect(replied.out.join('').split('\n').slice(1)).toEqual(['tagged: renn', '']);
+    // The owner's sends of this file share one rate window of real time.
+    (broker as unknown as { core: { sendTimes: Map<string, number[]> } }).core.sendTimes.clear();
+  });
+
+  it.each<[string, string[]]>([
+    ['send --as the owner', ['send', '--as', 'renn', 'all-b', '@everyone a']],
+    ['send from a process of no known session', ['send', 'all-b', '@everyone b']],
+    ['slash', ['slash', 'all-b', '@everyone c']],
+  ])('@everyone from a terminal reaches only who is named: %s', async (_way, argv) => {
+    await connectPeer('all-b');
+    await connectPeer('all-c');
+    const cap = capture();
+    expect(await runCli(argv, cap.io)).toBe(0);
+    expect(cap.out.join('')).toContain('@everyone works from the dashboard only: name a session or a group');
+    expect(cap.out.join('')).not.toContain('all-c');
+    (broker as unknown as { core: { sendTimes: Map<string, number[]> } }).core.sendTimes.clear();
+  });
+
+  it('sends with a topic, prints the notes and moves a thread between groups', async () => {
+    await connectPeer('tom');
+    expect(await runCli(['groups', 'create', 'lab'], capture().io)).toBe(0);
+    const sent = capture();
+    expect(await runCli(['send', '--topic', 'limits page', 'tom', 'go'], sent.io)).toBe(0);
+    const threadId = /thread (\d+) seq/.exec(sent.out.join(''))?.[1] as string;
+    expect(sent.out.join('').split('\n')).toHaveLength(3);
+    const moved = capture();
+    expect(await runCli(['thread', threadId, '--group', 'lab'], moved.io)).toBe(0);
+    expect(moved.out.join('')).toBe('thread ' + threadId + ' is in lab\n');
+    const again = capture();
+    expect(await runCli(['send', '--thread', threadId, 'tom', 'more'], again.io)).toBe(0);
+    expect(again.out.join('').split('\n').slice(2)).toEqual(['in lab, topic limits page (2 messages)', '']);
+    const out = capture();
+    expect(await runCli(['thread', threadId, '--no-group'], out.io)).toBe(0);
+    expect(out.out.join('')).toBe('thread ' + threadId + ' is in no group\n');
+    const bare = capture();
+    expect(await runCli(['thread', '--no-group'], bare.io)).toBe(1);
+    expect(await runCli(['thread', threadId, '--group'], bare.io)).toBe(1);
+    expect(bare.err.join('')).toContain('missing thread id');
+    expect(bare.err.join('')).toContain('--group needs a value');
+    expect(await runCli(['groups', 'delete', 'lab'], capture().io)).toBe(0);
+  });
+
   it('says where a full thread goes on and who was left out', async () => {
     await connectPeer('ann');
     await connectPeer('ben');
@@ -545,6 +597,7 @@ describe('thread', () => {
     expect(cap.out.join('').split('\n').slice(2)).toEqual([
       'thread ' + String(full) + ' is full, this went to thread ' + String(next) + ', which goes on from it',
       'left out, inbox full: ben',
+      'in studio, main conversation (1 message)',
       '',
     ]);
     const after = capture();
@@ -698,6 +751,7 @@ describe('slash', () => {
     expect(code).toBe(0);
     expect(cap.err).toEqual([]);
     const lines = cap.out.join('').split('\n').filter((l) => l.length > 0);
+    expect(lines.pop()).toBe('in demo, main conversation (1 message)');
     const last = lines[lines.length - 1] ?? '';
     expect(lines.slice(0, -1).sort()).toEqual(['alice: queued', 'bob: queued', 'slash-target: queued']);
     expect(last).toMatch(/^message \d+ thread \d+ seq 0$/);
@@ -1095,6 +1149,13 @@ describe('reply', () => {
     expect(old.err.join('')).toContain('m3 reached only the asker');
   });
 
+  it('send says so when an older broker dropped its topic', async () => {
+    vi.spyOn(MurmurClient.prototype, 'request').mockImplementation(async (msg) => (msg.type === 'send' ? { messageId: 3, threadId: 1, seq: 0, deliveries: [] } : {}) as never);
+    const cap = capture();
+    expect(await runCli(['send', '--topic', 'limits', 'x', 'y'], cap.io)).toBe(0);
+    expect(cap.out.join('')).toContain('This broker is older than topics: the message went to the main conversation. Restart the broker.\n');
+  });
+
   it('rejects bad input without reaching the broker, and relays broker errors', async () => {
     const noValue = capture();
     expect(await runCli(['reply', '1', 'x', '--verdict'], noValue.io)).toBe(1);
@@ -1394,6 +1455,25 @@ describe('dashboard command', () => {
     expect(second.opened).toHaveLength(flags.length === 0 ? 1 : 0);
     handlers.get('SIGINT')?.();
     expect(await run).toBe(0);
+  });
+
+  it('its @everyone reaches every session', async () => {
+    const { access } = await newHome();
+    const broker = await startBroker(process.env.MURMUR_HOME as string);
+    expect(await runCli(['send', '--as', 'dash-peer', 'renn', 'here'], capture().io)).toBe(0);
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', String(await loopbackPort())], cap.io);
+    const url = await urlOf(cap, run);
+    const res = await fetch('http://127.0.0.1:' + url.port + '/api/send', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + keyFor(access), 'content-type': 'application/json', connection: 'close' },
+      body: JSON.stringify({ to: [], body: '@everyone stop' }),
+    });
+    expect(await res.json()).toMatchObject({ everyone: true, deliveries: [{ recipient: 'dash-peer' }] });
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+    await broker.stop();
   });
 
   it.each(['SIGINT', 'SIGTERM'])('serves the page and the owner API until %s, then exits 0', async (signal) => {

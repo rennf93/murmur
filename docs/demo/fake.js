@@ -1,6 +1,6 @@
 /* The demo in the docs: the real dashboard files, answered here from invented data.
    It replaces fetch, EventSource and the browser's storage, so nothing leaves the page and nothing outlives the tab.
-   Every name, path and message is made up. The messages start over with every page. */
+   Every name, path and message is made up. What you do stays until the tab is closed. */
 (() => {
 'use strict';
 
@@ -57,9 +57,9 @@ const firstLine = (body) => body.split('\n')[0].trim().slice(0, 120);
 const byId = (id) => messages.find((m) => m.id === id);
 const inThread = (id) => messages.filter((m) => m.threadId === id);
 
-function newThread() {
+function newThread(group = null, parent = null, name = null) {
   const id = nextThread++;
-  threads.set(id, { name: null, state: 'open', stateAt: null, stateBy: null, archived: false });
+  threads.set(id, { name, state: 'open', stateAt: null, stateBy: null, archived: false, group, parent });
   return id;
 }
 
@@ -68,7 +68,7 @@ function post(threadId, sender, body, to, o = {}) {
   const m = {
     id: nextMessage++, threadId, seq: inThread(threadId).length, sender, body,
     references: o.references || [], inReplyTo: o.inReplyTo || null, verdict: o.verdict || null,
-    kind: o.kind || null, supersedes: o.supersedes || null, groups: o.groups || [],
+    kind: o.kind || null, supersedes: o.supersedes || null, groups: o.groups || [], ...(o.everyone ? { everyone: true } : {}),
     mode: o.mode || (o.kind === 'fyi' || o.kind === 'status' ? 'notify' : 'push'),
     createdAt: o.at || Date.now(),
     deliveries: Object.entries(to).map(([recipient, state]) => ({ recipient, state })),
@@ -86,12 +86,16 @@ function stream(m) {
   for (const s of streams) s.emit(data);
 }
 
+const homeOf = (handle) => groups.find((g) => g.members.includes(handle))?.name ?? null;
+
 /* One invented thread: [sender, addressee, minutes ago, kind, body, replies, extras].
    addressee: a handle, several, or @group. A reply is [sender, body, verdict]. */
 function seed([sender, to, at, kind, body, replies = [], o = {}]) {
   const group = typeof to === 'string' && to[0] === '@' ? groups.find((g) => g.name === to.slice(1)) : null;
   const handles = (group ? group.members : [].concat(to)).filter((h) => h !== sender);
-  const threadId = group && o.conversation ? (group.threadId ??= newThread()) : newThread();
+  const own = group ? group.name : homeOf(sender === OWNER ? [].concat(to)[0] : sender);
+  const parent = o.sub ? [...threads].find(([, t]) => t.name === o.sub)[0] : null;
+  const threadId = group && o.conversation ? (group.threadId ??= newThread(own)) : newThread(own, parent);
   const state = (recipient) => {
     if (!isLive(peer(recipient)) && at < peer(recipient).since) return 'queued';
     if (replies.some((r) => r[0] === recipient)) return 'replied';
@@ -126,7 +130,8 @@ const HISTORY = [
   ['old-importer', 'data-lead', 14000, 'status', 'Import of the old catalogue is done', [], { archive: true }],
   ['spike-cache', 'api-lead', 17500, 'answer', 'The cache spike saved 8 ms per request. Not worth the moving parts.', [], { archive: true }],
   ['docs-writer', 'reviewer', 3100, 'pivot', 'Quick start moves before the reference', [['reviewer', 'Good. New users never found it.', 'agree']]],
-  [OWNER, '@team-api', 2900, 'question', 'Is pagination done for every list?', [['api-builder', 'Orders and customers yes, exports by tonight.'], ['test-runner', 'Tests cover all three.']]],
+  [OWNER, '@team-api', 2900, 'question', 'Is pagination done for every list?', [['api-builder', 'Orders and customers yes, exports by tonight.'], ['test-runner', 'Tests cover all three.']], { name: 'Pagination' }],
+  ['api-builder', 'test-runner', 2700, 'question', 'Should exports page the same way?', [['test-runner', 'Yes, one rule for every list.']], { sub: 'Pagination' }],
   ['query-tuner', 'data-lead', 2600, 'answer', 'The nightly job now finishes in 4 minutes, down from 19'],
   ['web-builder', 'api-lead', 2300, 'question', 'Can the list endpoint return the total count?', [['api-lead', 'Not by default, it is slow on large tables. Ask with ?count=1.']]],
   ['reviewer', 'web-builder', 2000, 'action', 'Two buttons on the billing screen have no label for screen readers', [['web-builder', 'Fixed and checked with the keyboard.']], { resolved: true }],
@@ -188,7 +193,7 @@ threads.get(more.threadId).continues = soak.threadId;
 const summary = (m) => ({
   id: m.id, threadId: m.threadId, seq: m.seq, sender: m.sender, firstLine: firstLine(m.body), truncated: false,
   references: m.references, isReply: m.inReplyTo !== null, inReplyTo: m.inReplyTo, verdict: m.verdict, via: null,
-  kind: m.kind, supersedes: m.supersedes, groups: m.groups, createdAt: m.createdAt,
+  kind: m.kind, supersedes: m.supersedes, groups: m.groups, createdAt: m.createdAt, ...(m.everyone ? { everyone: true } : {}),
 });
 const full = (m) => ({ ...summary(m), body: m.body });
 const info = (threadId) => ({ threadId, ...threads.get(threadId) });
@@ -199,14 +204,43 @@ const subject = (threadId) => threads.get(threadId).name || firstLine(inThread(t
 const participants = (list) => [...new Set(list.flatMap((m) => [m.sender, ...m.deliveries.map((d) => d.recipient)]))].sort();
 const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
 
+// Who a thread waits for, by the broker's rule: asked something in an open thread and silent since, there or where it goes on.
+const WAITS = ['question', 'action', 'blocker'];
+function waitingIn(list) {
+  const meta = threads.get(list[0].threadId);
+  if (meta.state === 'resolved' || meta.archived) return [];
+  const answered = (m, who) => list.some((a) => a.sender === who && a.seq > m.seq)
+    || messages.some((a) => a.sender === who && a.id > m.id && threads.get(a.threadId).continues === m.threadId);
+  return [...new Set(list.filter((m) => WAITS.includes(m.kind) && !m.everyone).flatMap((m) => m.deliveries
+    .filter((d) => UNREAD.includes(d.state) && d.recipient !== m.sender && !peer(d.recipient).archived && !answered(m, d.recipient))
+    .map((d) => d.recipient)))].sort();
+}
+const members = (name) => groups.find((g) => g.name === name)?.members ?? [];
+// The other groups a thread asked: named there, or their member written to by one of its own.
+function askedOf(threadId) {
+  const own = threads.get(threadId).group;
+  const mine = members(own);
+  return groups.filter((g) => g.name !== own && inThread(threadId).some((m) => m.groups.includes(g.name)
+    || (!m.everyone && mine.includes(m.sender) && m.deliveries.some((d) => d.recipient !== OWNER && g.members.includes(d.recipient) && !mine.includes(d.recipient))))).map((g) => g.name);
+}
+const ofGroup = (threadId, group) => threads.get(threadId).group === group || askedOf(threadId).includes(group);
+// The same for every thread at once: asking it per message reads the whole history once for each.
+const threadsOf = (group) => new Set([...threads.keys()].filter((id) => ofGroup(id, group)));
+// A search of a group covers its threads and those that asked it; of the latter's decisions, only its members' own.
+const groupHit = (m, group, covered) => covered.has(m.threadId)
+  && (threads.get(m.threadId).group === group || !['decision', 'pivot'].includes(m.kind) || members(group).includes(m.sender));
+
 function threadEntry(threadId) {
   const list = inThread(threadId);
   const last = list[list.length - 1];
   const meta = threads.get(threadId);
+  // Who only heard a later announcement is not one of the thread's people.
+  const audience = list[0].everyone ? list : list.map((m) => (m.everyone ? { ...m, deliveries: [] } : m));
   return {
-    threadId, latestSeq: last.seq, lastAt: last.createdAt, participants: participants(list), messages: list.length,
+    threadId, latestSeq: last.seq, lastAt: last.createdAt, participants: participants(audience), messages: list.length,
     first: firstLine(list[0].body).slice(0, 100), latest: { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) },
     groups: list[0].groups, name: meta.name, state: meta.state, archived: meta.archived,
+    group: meta.group, parent: meta.parent, waitsFor: waitingIn(list),
     pending: list.filter((m) => m.deliveries.some((d) => d.recipient === OWNER && UNREAD.includes(d.state))).length,
     kinds: KINDS.filter((k) => list.some((m) => m.kind === k)),
   };
@@ -217,6 +251,7 @@ const FILTERS = {
   open: (t) => !t.archived && t.state === 'open',
   resolved: (t) => !t.archived && t.state === 'resolved',
   archived: (t) => t.archived,
+  waiting: (t) => !t.archived && t.waitsFor.length > 0,
 };
 
 function threadList(q) {
@@ -228,13 +263,19 @@ function threadList(q) {
   const beforeId = Number(q.get('beforeId') || Infinity);
   return [...threads.keys()].map(threadEntry)
     .filter((t) => (FILTERS[q.get('filter')] || (() => true))(t))
-    .filter((t) => !group || inThread(t.threadId).some((m) => m.groups.includes(group)))
-    .filter((t) => !person || t.participants.includes(person))
+    .filter((t) => !group || ofGroup(t.threadId, group))
+    .filter((t) => !person || participants(inThread(t.threadId)).includes(person))
     .filter((t) => !kinds.length || t.kinds.some((k) => kinds.includes(k)))
     .filter((t) => !text || subject(t.threadId).toLowerCase().includes(text) || text.replace(/^t/, '') === String(t.threadId))
     .filter((t) => t.lastAt < beforeAt || (t.lastAt === beforeAt && t.threadId < beforeId))
     .sort((a, b) => b.lastAt - a.lastAt || b.threadId - a.threadId)
-    .slice(0, Number(q.get('limit') || 30));
+    .slice(0, Number(q.get('limit') || 30))
+    .map((t) => {
+      if (!group) return t;
+      if (t.group !== group) return { ...t, asked: t.group };
+      const asked = askedOf(t.threadId);
+      return asked.length ? { ...t, asks: asked } : t;
+    });
 }
 
 function threadView(q) {
@@ -246,6 +287,7 @@ function threadView(q) {
   const body = messageId !== null || q.get('full') === '1';
   const view = (m) => ({ ...(body ? full(m) : summary(m)), deliveries: m.deliveries.map((d) => ({ ...d })) });
   const out = { ...info(threadId), latestSeq: list.length - 1 };
+  if (list[0].everyone) out.writers = [...new Set(list.map((m) => m.sender))].sort();
   if (messageId !== null) {
     const asked = byId(messageId);
     const waiting = asked.deliveries.filter((d) => d.state !== 'replied' && d.recipient !== OWNER).map((d) => d.recipient);
@@ -268,13 +310,13 @@ function search(q) {
   const kinds = (q.get('kinds') || '').split(',').filter(Boolean);
   if (!words.length && !kinds.length) return { hits: [] };
   const group = q.get('group');
-  const inGroup = (m) => inThread(m.threadId).some((x) => x.groups.includes(group));
+  const covered = group ? threadsOf(group) : null;
   const hits = messages
     .filter((m) => words.every((w) => m.body.toLowerCase().includes(w)))
     .filter((m) => !kinds.length || kinds.includes(m.kind))
     .filter((m) => !q.get('sender') || m.sender === q.get('sender'))
     .filter((m) => !q.get('threadId') || m.threadId === Number(q.get('threadId')))
-    .filter((m) => !group || inGroup(m))
+    .filter((m) => !group || groupHit(m, group, covered))
     .filter((m) => m.createdAt >= Number(q.get('since') || 0))
     .filter((m) => q.get('current') !== '1' || !messages.some((x) => x.supersedes === m.id))
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -286,7 +328,8 @@ function search(q) {
       const snippet = at < 0 ? firstLine(m.body)
         : m.body.slice(Math.max(0, at - 40), at) + '[' + m.body.slice(at, at + word.length) + ']' + m.body.slice(at + word.length, at + 80);
       const by = group ? messages.filter((x) => x.supersedes === m.id).pop() : null;
-      return { ...summary(m), snippet, ...(by ? { supersededBy: by.id } : {}) };
+      const own = threads.get(m.threadId).group;
+      return { ...summary(m), snippet, ...(by ? { supersededBy: by.id } : {}), ...(group && own !== group ? { asked: own } : {}) };
     }),
   };
 }
@@ -318,8 +361,8 @@ function statusOf(p) {
     idleSince: p.presence === 'idle' ? since : null,
     lastActivityAgeMs: p.presence === 'offline' ? at - since : 5000,
     unread: waiting.length,
-    unanswered: waiting.filter(asks).length,
-    backlog: waiting.filter((m) => m.deliveries.some((d) => d.recipient === p.handle && d.state !== 'delivered')).length,
+    unanswered: waiting.filter((m) => asks(m) && !m.everyone).length,
+    backlog: waiting.filter((m) => !m.everyone && m.deliveries.some((d) => d.recipient === p.handle && UNREAD.includes(d.state) && d.state !== 'delivered')).length,
     archived: p.archived,
     createdAt: ago(30 * 1440),
     runs: p.isOwner ? 0 : 1,
@@ -328,22 +371,27 @@ function statusOf(p) {
     machine: p.machine || null,
   };
 }
-const status = () => ({ now: Date.now(), peers: peers.map(statusOf) });
+const status = () => ({ now: Date.now(), peers: peers.map(statusOf), tags: true });
 
 function groupList(detail) {
   return groups.map((g) => {
     const out = { name: g.name, members: [...g.members].sort(), createdAt: g.createdAt, threadId: g.threadId };
     if (!detail) return out;
-    const ids = new Set(messages.filter((m) => m.groups.includes(g.name)).map((m) => m.threadId));
-    const theirs = messages.filter((m) => ids.has(m.threadId)).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
-    const last = theirs[theirs.length - 1];
+    // As the broker counts: the traffic of the group's own threads; unanswered also where it was asked.
+    const own = messages.filter((m) => threads.get(m.threadId).group === g.name).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+    const last = own[own.length - 1];
+    const covered = threadsOf(g.name);
     return {
       ...out,
       lastAt: last ? last.createdAt : null,
       last: last ? { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) } : null,
-      week: theirs.filter((m) => m.createdAt >= Date.now() - 7 * DAY).length,
-      unanswered: theirs.filter(asks).flatMap((m) => m.deliveries).filter((d) => g.members.includes(d.recipient) && UNREAD.includes(d.state)).length,
+      week: own.filter((m) => m.createdAt >= Date.now() - 7 * DAY).length,
+      unanswered: messages.filter((m) => asks(m) && !m.everyone && covered.has(m.threadId)).flatMap((m) => m.deliveries).filter((d) => g.members.includes(d.recipient) && UNREAD.includes(d.state)).length,
       archived: g.members.filter((h) => peer(h).archived).sort(),
+      threads: [...threads].filter(([, t]) => t.group === g.name && !t.archived).length,
+      waiting: [...covered].filter((id) => !threads.get(id).archived && waitingIn(inThread(id)).length).length,
+      decisions: messages.filter((m) => (m.kind === 'decision' || m.kind === 'pivot') && groupHit(m, g.name, covered)
+        && !messages.some((x) => x.supersedes === m.id)).length,
     };
   });
 }
@@ -388,7 +436,6 @@ function health() {
     waitingTotal: waiting.length,
     near: {
       sessions: sessions.filter((p) => p.backlog >= 150).map((p) => ({ handle: p.handle, backlog: p.backlog, limit: 200, groups: groups.filter((g) => g.members.includes(p.handle)).map((g) => g.name) })),
-      threads: [...threads.keys()].filter((id) => !threads.get(id).archived && inThread(id).length >= 400).map((threadId) => ({ threadId, subject: subject(threadId), messages: inThread(threadId).length, limit: 500 })),
     },
     refused: { total: refused.length, last: refused.filter((r) => here.has(r.from)) },
     pairs: [...pairs.values()].sort((x, y) => y.count - x.count),
@@ -396,15 +443,15 @@ function health() {
 }
 
 // The invented counts: 14 days, today last. Characters except fresh and cached, which are tokens.
-const MODELS = { claude: 'claude-sonnet', codex: 'gpt-codex', hummin: 'glm', gemini: 'gemini-pro', zcode: 'glm' };
+const MODELS = { claude: 'claude-sonnet', codex: 'gpt-codex', hummin: 'glm', zcode: 'glm', opencode: 'glm' };
 const NO_REPORT_DAY = 7;
 const spent = [];
 const dayOf = (ms) => new Intl.DateTimeFormat('sv-SE').format(ms);
 PEOPLE.filter((p) => !p[7]).forEach(([handle, client], j) => {
   for (let i = 0; i < 14; i += 1) {
     const size = 3 + ((i * 7 + j * 5) % 11);
-    // opencode here reports nothing: it is listed with what murmur served it, and no tokens.
-    const reports = client !== 'opencode' && i !== NO_REPORT_DAY;
+    // Gemini CLI keeps no counts: it is listed with what murmur served it, and no tokens.
+    const reports = client !== 'gemini' && i !== NO_REPORT_DAY;
     spent.push({
       day: i, handle,
       fresh: reports ? size * 2100 + j * 130 : null,
@@ -471,10 +518,51 @@ function resolve(to) {
       handles.push(entry);
     }
   }
-  const out = [...new Set(handles)].filter((h) => h !== OWNER);
-  need(out.length, 'no recipients resolved');
-  return { handles: out, named };
+  return { handles: [...new Set(handles)].filter((h) => h !== OWNER), named };
 }
+
+// The tags of a text, by the rules of the page's own tags.js (loaded in fetch, below). added: whom they bring in.
+function tagged(body, team, written) {
+  const { tagsIn, reachOf } = window.murmurTags;
+  const opts = { peers, groups, owner: OWNER, team, to: written };
+  const { added, everyone } = reachOf(body, opts);
+  const notes = tagsIn(body).flatMap((n) => {
+    if (n === 'team' && !team) return ['@team reached nobody: this thread has no group'];
+    const known = n === 'team' || groups.some((g) => g.name === n) || (n !== OWNER && peer(n));
+    return known && !reachOf('@' + n, opts).any ? ['@' + n + ' reached nobody'] : [];
+  });
+  // The groups the text names, as the broker records them on a send.
+  const named = tagsIn(body).map((n) => (n === 'team' ? team : n)).filter((n) => groups.some((g) => g.name === n) && reachOf('@' + n, opts).any);
+  const all = everyone ? peers.filter((p) => !p.isOwner && !p.archived && !written.includes(p.handle)).map((p) => p.handle) : [];
+  return { added: [...new Set([...added, ...all])], everyone: everyone !== null, notes, groups: named };
+}
+
+/* What the answer to a send or reply says about its tags: an @everyone names nobody. */
+const tagInfo = (tags, notes) => ({
+  ...(tags.everyone ? { everyone: true } : tags.added.length ? { tagged: tags.added } : {}), ...(notes.length ? { notes } : {}),
+});
+
+// A full thread takes nothing new: what is sent to it goes on in another, which a group's conversation moves to.
+function goOn(threadId) {
+  while (inThread(threadId).length >= 500) {
+    const meta = threads.get(threadId);
+    if (meta.continuedBy === undefined) {
+      meta.continuedBy = newThread(meta.group, null, meta.name ?? firstLine(inThread(threadId)[0].body));
+      threads.get(meta.continuedBy).continues = threadId;
+    }
+    for (const g of groups) if (g.threadId === threadId) g.threadId = meta.continuedBy;
+    threadId = meta.continuedBy;
+  }
+  return threadId;
+}
+
+const sameTopic = (a, b) => {
+  const key = (s) => String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+  return key(a) === key(b);
+};
+
+// Who is told of their absence, as the broker words it.
+const awayNotes = (handles) => handles.filter((h) => !isLive(peer(h))).map((h) => h + ' is offline: the message waits for it');
 
 const states = (handles) => Object.fromEntries(handles.map((h) => {
   peer(h).archived = false;
@@ -491,32 +579,48 @@ const ANSWERS = [
 let answered = 0;
 
 // The first live session addressed answers after a moment. forMe: what the answer to the owner starts as.
+let due = [];
 function answerSoon(m, forMe) {
-  const from = m.deliveries.map((d) => d.recipient).find((h) => isLive(peer(h)));
-  if (!from) return;
-  setTimeout(() => {
-    const d = m.deliveries.find((x) => x.recipient === from);
-    if (!d || !threads.has(m.threadId)) return;
-    d.state = 'replied';
-    post(m.threadId, from, ANSWERS[answered++ % ANSWERS.length], { [OWNER]: forMe }, { inReplyTo: m.id, kind: 'answer' });
-  }, 2500);
+  due.push([m.id, forMe]);
+  setTimeout(() => answerNow(m.id), 2500);
+}
+function answerNow(id) {
+  const at = due.findIndex((x) => x[0] === id);
+  if (at < 0) return;
+  const [[, forMe]] = due.splice(at, 1);
+  const m = byId(id);
+  const d = m?.deliveries.find((x) => isLive(peer(x.recipient) ?? { presence: 'offline' }));
+  if (!d || !threads.has(m.threadId)) return;
+  d.state = 'replied';
+  post(m.threadId, d.recipient, ANSWERS[answered++ % ANSWERS.length], { [OWNER]: forMe }, { inReplyTo: m.id, kind: 'answer' });
+  save();
 }
 
 function send(b) {
-  need(Array.isArray(b.to) && b.to.length, 'to must be a non-empty array of strings');
+  need(Array.isArray(b.to), 'to must be a non-empty array of strings');
   need(typeof b.body === 'string' && b.body.trim(), 'body must be a non-empty string');
   const { handles, named } = resolve(b.to);
   const group = b.to.length === 1 && named.length === 1 ? groups.find((g) => g.name === named[0]) : null;
-  let threadId = b.threadId;
-  if (typeof threadId !== 'number') {
-    threadId = group && !b.newThread && group.threadId !== null ? group.threadId : newThread();
+  let threadId = typeof b.threadId === 'number' ? b.threadId : null;
+  const tags = tagged(b.body, threadId === null ? group?.name : threads.get(threadId).group, handles);
+  const all = [...handles, ...tags.added];
+  need(all.length, tags.notes[0] ?? 'no recipients resolved');
+  // The written list alone says where a thread belongs: whom the text brings in does not.
+  const own = group ? group.name : handles.length ? homeOf(handles[0]) : null;
+  if (threadId === null && group && b.topic) {
+    threadId = [...threads].find(([, t]) => t.group === group.name && sameTopic(t.name, b.topic))?.[0] ?? newThread(own, null, b.topic);
+  } else if (threadId === null) {
+    threadId = group && !b.newThread && group.threadId !== null ? group.threadId : newThread(own);
     if (group && !b.newThread) group.threadId = threadId;
   }
-  const m = post(threadId, OWNER, b.body, states(handles), { ...b, groups: named });
+  threadId = goOn(threadId);
+  const m = post(threadId, OWNER, b.body, states(all), { ...b, groups: [...new Set([...named, ...tags.groups])], everyone: tags.everyone });
   answerSoon(m, 'delivered');
+  const notes = [...awayNotes(handles), ...tags.notes];
   return {
     messageId: m.id, threadId, seq: m.seq, via: null,
     deliveries: m.deliveries.map((d) => ({ recipient: d.recipient, state: d.state, sentAt: m.createdAt, deliveredAt: null, ackedAt: null, repliedAt: null, latencyMs: null })),
+    ...tagInfo(tags, notes),
   };
 }
 
@@ -526,11 +630,13 @@ function reply(b) {
   need(typeof b.body === 'string' && b.body.trim(), 'body must be a non-empty string');
   const mine = parent.deliveries.find((d) => d.recipient === OWNER);
   if (mine) mine.state = 'replied';
-  const to = parent.sender === OWNER ? parent.deliveries.map((d) => d.recipient) : [parent.sender];
-  const m = post(parent.threadId, OWNER, b.body, states(to), { inReplyTo: parent.id, verdict: b.verdict, kind: b.kind, references: b.references });
+  const asked = parent.sender === OWNER ? parent.deliveries.map((d) => d.recipient) : [parent.sender];
+  const tags = tagged(b.body, threads.get(parent.threadId).group, asked);
+  const to = [...asked, ...tags.added];
+  const m = post(parent.threadId, OWNER, b.body, states(to), { inReplyTo: parent.id, verdict: b.verdict, kind: b.kind, references: b.references, everyone: tags.everyone });
   // Read already, so the thread the owner just dealt with does not wait on them again.
   answerSoon(m, 'acknowledged');
-  return { messageId: m.id, threadId: m.threadId, seq: m.seq, recipients: to };
+  return { messageId: m.id, threadId: m.threadId, seq: m.seq, recipients: to, ...tagInfo(tags, tags.notes) };
 }
 
 function mark(ids, handle) {
@@ -548,12 +654,17 @@ function threadUpdate(b) {
   if (b.name !== undefined) meta.name = (b.name || '').trim() || null;
   if (b.state === 'resolved' && meta.state !== 'resolved') {
     const list = inThread(b.threadId);
-    const others = participants(list).filter((h) => h !== OWNER && !peer(h).archived);
-    post(b.threadId, OWNER, 'Resolved this thread.', states(others), { kind: 'status', quiet: true });
+    // Who only got an announcement here is not told.
+    const others = participants(list.filter((m) => !m.everyone)).filter((h) => h !== OWNER && !peer(h).archived);
+    if (others.length) post(b.threadId, OWNER, 'Resolved this thread.', states(others), { kind: 'status', quiet: true });
     mark(list.map((m) => m.id), OWNER);
   }
   if (b.state !== undefined) Object.assign(meta, { state: b.state, stateAt: Date.now(), stateBy: OWNER });
   if (b.archived !== undefined) meta.archived = b.archived;
+  if (b.group !== undefined) {
+    need(b.group === null || groups.some((g) => g.name === b.group.replace(/^@/, '')), 'unknown group: ' + b.group, 'unknown_group');
+    meta.group = b.group === null ? null : b.group.replace(/^@/, '');
+  }
   return info(b.threadId);
 }
 
@@ -573,13 +684,17 @@ function groupWrite(b) {
   }
   const group = groups.find((g) => g.name === String(b.name).replace(/^@/, ''));
   need(group, 'unknown group: ' + b.name, 'unknown_group');
-  if (b.action === 'delete') groups = groups.filter((g) => g !== group);
+  if (b.action === 'delete') {
+    groups = groups.filter((g) => g !== group);
+    for (const t of threads.values()) if (t.group === group.name) t.group = null;
+  }
   else if (b.action === 'add') group.members = [...new Set([...group.members, ...members])];
   else if (b.action === 'remove') group.members = group.members.filter((h) => !members.includes(h));
   else if (b.action === 'conversation') group.threadId = b.threadId;
   else if (b.action === 'rename') {
     const to = groupName(b.to);
     for (const m of messages) m.groups = m.groups.map((g) => (g === group.name ? to : g));
+    for (const t of threads.values()) if (t.group === group.name) t.group = to;
     group.name = to;
   } else need(false, 'unknown action: ' + b.action);
   return groupList(false);
@@ -712,7 +827,10 @@ window.fetch = async (path, o = {}) => {
   try {
     // Like a broker that is older than the page, which then says so.
     need(route, 'unknown message type: ' + url.pathname.slice(5));
-    return answer(200, route(url.searchParams, o.body ? JSON.parse(o.body) : {}));
+    if (o.method === 'POST') window.murmurTags ??= await import('./tags.js');
+    const out = route(url.searchParams, o.body ? JSON.parse(o.body) : {});
+    if (o.method === 'POST') save();
+    return answer(200, out);
   } catch (e) {
     if (!e.code) throw e;
     return answer(e.status, { error: { code: e.code, message: e.message } });
@@ -782,8 +900,33 @@ function tell() {
   const group = groups.find((g) => g.name === name);
   if (!group || group.threadId === null || !peer(sender) || !peer(to)) return;
   post(group.threadId, sender, body, { [to]: 'delivered' }, { kind });
+  save();
 }
 setInterval(tell, 7000);
+
+/* ---------- from one page to the next ---------- */
+
+// Every page of the dashboard is a document of its own, so what happened is put away and read back by the next.
+function save() {
+  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers };
+  try {
+    tab.setItem('demo-state', JSON.stringify(state));
+  } catch (_) { /* full: the next page starts over */ }
+}
+const saved = JSON.parse(tab.getItem('demo-state') || 'null');
+if (saved) {
+  messages.splice(0, messages.length, ...saved.messages);
+  threads.clear();
+  for (const [id, t] of saved.threads) threads.set(id, t);
+  Object.assign(owner, saved.peers[0]);
+  peers = [owner, ...saved.peers.slice(1)];
+  groups = saved.groups;
+  refused.splice(0, refused.length, ...saved.refused);
+  paused.splice(0, paused.length, ...saved.paused);
+  Object.assign(access, saved.access);
+  ({ nextMessage, nextThread, answered, told, browsers, due } = saved);
+  for (const [id] of due) setTimeout(() => answerNow(id), 2500);
+}
 
 window.murmurDemo = { routes: Object.keys(ROUTES), tell };
 })();

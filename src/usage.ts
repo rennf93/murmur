@@ -1,9 +1,29 @@
+import Database from 'better-sqlite3';
 import { open, readdir, stat } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { LineReader, dayOf, type UsageDay, type UsageMessage, type UsageRecord, type UsageReport, type UsageResult } from './protocol.js';
 
 const CHUNK_BYTES = 1024 * 1024;
+
+// A zcode record's path: this, then its database.
+export const ZCODE_DB = 'zcode-db:';
+
+// Every request of the session that started :id and of all its children. Numbers and ids only.
+const ZCODE_REQUESTS = `
+  WITH RECURSIVE
+    up(id) AS (SELECT :id UNION SELECT s.parent_id FROM session s JOIN up ON s.id = up.id WHERE s.parent_id IS NOT NULL),
+    root(id) AS (SELECT id FROM up WHERE NOT EXISTS (SELECT 1 FROM session s WHERE s.id = up.id AND s.parent_id IS NOT NULL) LIMIT 1),
+    tree(id) AS (SELECT id FROM root
+      UNION SELECT s.id FROM session s JOIN tree ON s.parent_id = tree.id
+      UNION SELECT l.child_session_id FROM session_task_link l JOIN tree ON l.parent_session_id = tree.id)
+  SELECT m.session_id AS session, m.model_id AS model, m.completed_at AS at, m.input_tokens AS input, m.output_tokens AS output,
+    m.cache_read_input_tokens AS read, m.cache_creation_input_tokens AS write, m.provider_total_tokens AS total, root.id AS root
+  FROM model_usage m, root WHERE m.session_id IN tree ORDER BY m.rowid`;
+
+interface ZcodeRow {
+  session: string; model: unknown; at: unknown; input: unknown; output: unknown; read: unknown; write: unknown; total: unknown; root: string;
+}
 
 // The fields read from either CLI's lines. Another program writes them, so no value is certain.
 interface Entry {
@@ -80,7 +100,7 @@ async function filesUnder(dir: string): Promise<string[]> {
 export class UsageReader {
   // Null for a CLI whose record murmur cannot read. intro: characters of murmur's own text in each context.
   static for(record: UsageRecord, intro: number): UsageReader | null {
-    return record.client === 'claude' || record.client === 'codex' ? new UsageReader(record, intro) : null;
+    return ['claude', 'codex', 'zcode'].includes(record.client) ? new UsageReader(record, intro) : null;
   }
 
   readonly id: string;
@@ -91,12 +111,13 @@ export class UsageReader {
   private readonly days = new Map<string, UsageDay>();
   private readonly seen = new Map<string, number>(); // Claude message id to the fresh tokens counted
   private readonly sessions = new Map<string, string | null>(); // Codex: rollout path to session_id
+  private root: string | undefined; // zcode: the session that started this one, or itself
 
   private constructor(private readonly record: UsageRecord, private readonly intro: number) {
     this.id = record.id;
   }
 
-  // Totals since the record began; reads only what was added since the last call.
+  // Totals since the record began. Files are read on from the last call, a database from its start.
   read(): Promise<UsageReport> {
     // Two passes over the same offsets would count a Codex step twice.
     this.reading ??= this.readAdded().finally(() => {
@@ -106,6 +127,14 @@ export class UsageReader {
   }
 
   private async readAdded(): Promise<UsageReport> {
+    if (this.record.client === 'zcode') this.zcodeRows();
+    else await this.readFiles();
+    const days = [...this.days.values()].sort((a, b) => a.day.localeCompare(b.day));
+    // A child names the record of the session that started it, so the same tokens are stored once.
+    return { record: this.root ?? this.id, model: this.model, days: days.map((day) => ({ ...day })) };
+  }
+
+  private async readFiles(): Promise<void> {
     const main = this.record.path;
     const claude = this.record.client === 'claude';
     const paths = claude ? await this.claudeFiles() : [main, ...(await this.rollouts())];
@@ -120,8 +149,36 @@ export class UsageReader {
         file.offset = end;
       }
     }
-    const days = [...this.days.values()].sort((a, b) => a.day.localeCompare(b.day));
-    return { record: this.id, model: this.model, days: days.map((day) => ({ ...day })) };
+  }
+
+  // Read only and closed after each look. A database that is missing, locked or of another shape adds nothing.
+  private zcodeRows(): void {
+    let db: Database.Database | undefined;
+    try {
+      db = new Database(this.record.path.slice(ZCODE_DB.length), { readonly: true, fileMustExist: true, timeout: 100 });
+      // A row is filled in when its request ends, maybe after later rows: nothing is kept from the last look.
+      const rows = db.prepare(ZCODE_REQUESTS).all({ id: this.id }) as ZcodeRow[];
+      this.days.clear();
+      this.files.clear();
+      for (const row of rows) this.zcodeRow(row);
+    } catch {
+      // the next look tries again
+    } finally {
+      db?.close();
+    }
+  }
+
+  private zcodeRow(row: ZcodeRow): void {
+    this.root = row.root;
+    const [input, output, read, write] = [count(row.input), count(row.output), count(row.read), count(row.write)];
+    // The input holds what was read from the cache, unless the provider's total counts the cache beside it.
+    const beside = read + write > 0 && row.total === input + output + read + write;
+    const fresh = (beside ? input + write : Math.max(0, input - read)) + output;
+    if (fresh + read === 0 || typeof row.at !== 'number') return;
+    if (row.session === row.root && typeof row.model === 'string') this.model = row.model;
+    const file = this.files.get(row.session) ?? { offset: 0, counted: false, total: 0 };
+    this.files.set(row.session, file);
+    this.add(file, new Date(row.at).toISOString(), fresh, read);
   }
 
   private async creationTime(): Promise<number | undefined> {

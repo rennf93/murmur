@@ -9,10 +9,10 @@ export function fillThread(store: Store, threadId: number, upTo = THREAD_CAP): v
   }
 }
 
-// UNREAD_CAP unread delivery rows for one handle, in a thread of their own.
-export function fillInbox(store: Store, handle: string): void {
+// Unread delivery rows for one handle, in a thread of their own.
+export function fillInbox(store: Store, handle: string, count = UNREAD_CAP): void {
   const threadId = store.createThread('builder', 1);
-  fillThread(store, threadId, UNREAD_CAP);
+  fillThread(store, threadId, count);
   for (const row of store.threadMessages(threadId, null)) {
     store.addDeliveries(row.id, [handle], 1);
   }

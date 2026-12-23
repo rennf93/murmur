@@ -32,6 +32,7 @@ let home: string;
 function answer(f: Frame): unknown {
   if (f.type === 'session') return { handle: 'alpha' };
   if (f.type === 'send') return { messageId: 4, threadId: 40, seq: 0, deliveries: [{ recipient: 'gamma', state: 'queued' }], ...moved };
+  if (f.type === 'status' && !oldBroker) return { tags: true };
   if (f.type === 'reply') return { messageId: 3, threadId: 1, seq: 2, ...(oldBroker ? {} : { recipients: ['beta'] }) };
   return {};
 }
@@ -140,6 +141,7 @@ describe.each([
   };
 
   it.each([
+    ['thread with a group moves it', 'murmur_thread', { threadId: 4, group: 'crew' }, { type: 'thread', threadId: 4 }],
     ['reply with to sends it', 'murmur_reply', { messageId: 1, body: 'ok', to: ['guide'] }, { type: 'reply', to: ['guide'] }],
     ['status asks for live peers', 'murmur_status', {}, { type: 'status', live: true }],
     ['thread with only messageId opens that message', 'murmur_thread', { messageId: 7 }, { type: 'thread', threadId: null, messageId: 7 }],
@@ -155,6 +157,18 @@ describe.each([
     expect(await last(tool, args)).not.toHaveProperty(absent);
   });
 
+  it.each([['crew', 'crew'], ['', null]])('moves a thread to the group "%s"', async (group, sent) => {
+    await host.run('murmur_thread', { threadId: 4, group });
+    expect(requests.at(-2)).toMatchObject({ type: 'thread-update', threadId: 4, group: sent });
+  });
+
+  it.each([[true, ['This broker is older than topics: the message went to the main conversation. Restart the broker.']], [false, undefined]])('a send with a topic says when the broker is older: %s', async (old, notes) => {
+    oldBroker = old;
+    const { text } = (await host.run('murmur_send', { to: ['guide'], body: 'x', topic: 'limits' })) as { text: string };
+    expect(requests.at(-2)).toMatchObject({ type: 'send', topic: 'limits' });
+    expect((JSON.parse(text) as { notes?: string[] }).notes).toEqual(notes);
+  });
+
   it('a reply with to reaching an older broker is an error, not its result', async () => {
     oldBroker = true;
     expect(await host.run('murmur_reply', { messageId: 1, body: 'ok', to: ['guide'] })).toEqual({
@@ -165,6 +179,64 @@ describe.each([
 
   it('gives the model the instructions the MCP server gives', async () => {
     expect(await host.instructions()).toContain(INSTRUCTIONS);
+  });
+});
+
+describe('opencode usage report', () => {
+  const at = (day: number): number => new Date(2026, 11, day, 12).getTime();
+  const answer = (created: number, tokens: number[], modelID = 'glm'): Frame => {
+    const [input = 0, output = 0, reasoning = 0, read = 0, write = 0] = tokens;
+    return { info: { role: 'assistant', modelID, time: { created }, tokens: { input, output, reasoning, cache: { read, write } } } };
+  };
+  const sessions: Record<string, { id: string; parentID?: string; time: { created: number } }> = {
+    root: { id: 'root', time: { created: at(21) } },
+    child: { id: 'child', parentID: 'root', time: { created: at(22) } },
+  };
+  const messages: Record<string, Frame[]> = {
+    // The first answer predates the session: a fork keeps copies of its parent's.
+    root: [answer(at(20), [900, 900]), { info: { role: 'user', time: { created: at(21) } } }, answer(at(22), [5, 7, 2, 90, 3], 'last'), answer(at(22), [])],
+    child: [answer(at(23), [1, 1], 'small')],
+  };
+  const get = async ({ path }: { path: { id: string } }): Promise<unknown> => ({ data: sessions[path.id] });
+  const client = {
+    session: {
+      get,
+      messages: async ({ path }: { path: { id: string } }) => ({ data: messages[path.id] }),
+      children: async ({ path }: { path: { id: string } }) => ({ data: Object.values(sessions).filter((s) => s.parentID === path.id) }),
+    },
+  };
+  let hooks: any;
+  const emit = (type: string, id: string): Promise<void> => hooks.event({ event: { type, properties: { sessionID: id, info: { id } } } });
+
+  beforeAll(async () => {
+    const { default: load } = await import('../adapters/opencode/murmur.js');
+    hooks = await load({ client, directory: home } as never);
+  });
+
+  afterAll(async () => {
+    for (const id of ['root', 'child']) {
+      const ended = new Promise<void>((resolve) => (announced = resolve));
+      await emit('session.deleted', id);
+      await ended;
+    }
+  });
+
+  it('counts a session with its children once, when the session itself goes idle', async () => {
+    const from = requests.length;
+    await emit('session.idle', 'child');
+    const report = new Promise<any>((resolve) => (arrived = (f) => void (f.type === 'usage' && resolve(f))));
+    await emit('session.idle', 'root');
+    expect((await report).report).toEqual({
+      record: 'root',
+      model: 'last',
+      days: [
+        { day: '2026-12-22', fresh: 17, cached: 90, intro: expect.any(Number) },
+        { day: '2026-12-23', fresh: 2, cached: 0, intro: expect.any(Number) },
+      ],
+    });
+    expect((await report).report.days[0].intro).toBeGreaterThanOrEqual(INSTRUCTIONS.length);
+    expect(requests.slice(from).filter((f) => f.type === 'usage')).toHaveLength(1);
+    arrived = () => {};
   });
 });
 
@@ -182,6 +254,8 @@ describe('hummin /murmur command', () => {
   it.each([
     ['nothing more for a plain send', {}, []],
     ['where a full thread goes on and who was left out', { continues: 12, fullInbox: ['alpha', 'beta'] }, ['thread 12 is full, this went to thread 40, which goes on from it', 'left out, inbox full: alpha, beta']],
+    ['whom the text tagged', { tagged: ['beta'] }, ['tagged: beta']],
+    ['the notes as they are', { notes: ['in crew, topic limits page (2 messages)', 'alpha is offline since 2026-12-22 13:20, 1 message waits for it'] }, ['in crew, topic limits page (2 messages)', 'alpha is offline since 2026-12-22 13:20, 1 message waits for it']],
   ])('prints %s', async (_what, fields, lines) => {
     moved = fields;
     let out = '';

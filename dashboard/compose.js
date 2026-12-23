@@ -11,6 +11,8 @@ import { nextUid } from './picker.js';
 import { refreshSoon } from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
 import { failHead } from './api.js';
+import { composerPreset } from './group-facts.js';
+import { answerNotes } from './tag-box.js';
 import { draftKey, drafts, keepDraft, makeComposer } from './box.js';
 
 export function openConversation(name) {
@@ -27,7 +29,7 @@ let opened = null; // the window that was opened last
 /* The window's parts share one object, win: what was opened (o), its draft's place and owner, the box and its tools. */
 const shown = (win) => el.sheetBody.contains(win.send) && el.sheetLayer.classList.contains('open');
 const lock = (on) => { for (const n of el.sheetBody.children) n.inert = on; };
-const dirty = ({ m, o }) => !!(m.body.value || m.refs.value || m.c.kind || m.c.mode) || m.c.to.join() !== (o.to || []).join();
+const dirty = ({ m, o }) => !!(m.body.value || m.refs.value || m.c.kind || m.c.mode || m.c.topic) || m.c.to.join() !== (o.to || []).join();
 function changed(win) {
   if (!win.tools) return;
   win.tools.paint();
@@ -49,7 +51,8 @@ onRedraw('drafts', () => {
 });
 function sent(win, res, payload) {
   const stays = !shown(win);
-  const said = [['Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length)], [leftOut(res), 'info'],
+  const said = [['Sent to ' + (res.everyone ? 'everyone' : fmtN((res.deliveries && res.deliveries.length) || payload.to.length))], [leftOut(res), 'info'],
+    ...answerNotes(res).map((note) => [note, 'info']),
     [!stays && res.continues ? WENT_ON : '', 'info']].filter(([msg]) => msg);
   refreshSoon();
   // Outside Chat the thread is another document: the notices go along and are said there.
@@ -81,7 +84,7 @@ function take(win, d) {
       }
       // The owner has moved on: nothing on screen changes, New message holds it.
       keepDraft(slot, Object.assign(d, { to, for: '', at, error: why }));
-      toast(failHead(why) + ' to ' + to.map(nameOf).join(', ') + ', kept under New message: ' + why, 'err');
+      toast(failHead(why) + (to.length ? ' to ' + to.map(nameOf).join(', ') : '') + ', kept under New message: ' + why, 'err');
     },
   };
 }
@@ -101,14 +104,16 @@ export function openComposer(o = {}) {
   opened = win;
   m.picker.input.placeholder = 'People or groups';
   m.body.classList.add('cm-ta');
-  m.load(Object.assign({}, kept, { to: kept.to || o.to }));
+  // Who asks for a new thread, or for the conversation, decides over what a draft kept.
+  m.load(Object.assign({}, kept, { to: kept.to || o.to }, composerPreset(o.newThread)));
   win.tools = makeToolbar(m, win.send, () => changed(win));
   win.tools.paint();
   el.sheetBody.replaceChildren(...[
     o.ctx ? h('p', { class: 'sheet-ctx', text: o.ctx }) : null,
     h('div', { class: 'cm-to' }, h('label', { class: 'to-lbl', for: m.picker.input.id, text: 'To' }), m.picker.el),
-    m.toErr, m.archivedLine, m.topicField, m.body, m.bodyErr, win.tools.el].filter(Boolean));
+    m.toErr, m.archivedLine, m.topicField, m.body, m.tagList, m.tagLine, m.bodyErr, win.tools.el].filter(Boolean));
   for (const n of el.sheetBody.children) n.inert = false;
-  openLayer(el.sheetLayer, m.c.to.length ? m.body : m.picker.input);
+  const named = o.newThread && !m.topicField.hidden && !m.topicIn.parentElement.hidden;
+  openLayer(el.sheetLayer, named ? m.topicIn : m.c.to.length ? m.body : m.picker.input);
   if (m.body.value) autogrow(m.body, 560);
 }

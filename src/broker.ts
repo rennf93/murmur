@@ -1,10 +1,10 @@
-import { chmodSync, existsSync, unlinkSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { Server, Socket, createConnection, createServer } from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 import { readToken } from './config.js';
 import { parseWireMachine, validBootId } from './machine.js';
 import type { MurmurPaths } from './config.js';
-import type { MurmurCore, PushTarget } from './core.js';
+import { isLive, type MurmurCore, type PushTarget } from './core.js';
 import { nativeSend } from './native.js';
 import type { NativeSendResult } from './native.js';
 import { ProofWatcher } from './proof.js';
@@ -18,6 +18,9 @@ import {
   NOTIFY_BATCH_MS,
   PEER_ACTIONS,
   PROTOCOL_VERSION,
+  USAGE_PERIODS,
+  REFUSALS_KEPT,
+  REFUSAL_CODES,
   THREADS_DEFAULT,
   THREAD_FILTERS,
   THREADS_MAX,
@@ -36,6 +39,7 @@ import type {
   FetchPushResult,
   GroupAction,
   GroupsResult,
+  HealthResult,
   HookEvent,
   HostRef,
   InboxResult,
@@ -48,6 +52,8 @@ import type {
   PushPayload,
   ReadResult,
   RecipientMatrix,
+  Refusal,
+  RefusalCode,
   RegisterResult,
   ReplyResult,
   ServedKind,
@@ -62,6 +68,7 @@ import type {
   ThreadResult,
   ThreadState,
   UsageDay,
+  UsageListResult,
   UsageReport,
   UsageResult,
   Verdict,
@@ -97,6 +104,8 @@ interface ConnState {
   // The session the owner typed in, for an owner register that named its
   // ancestors; stamped on every message this connection sends.
   via: string | null;
+  // The dashboard's own registration, gone with the next binding: it never passes to another identity.
+  dashboard: boolean;
   // Long-lived connections (mcp, adapter) count as presence; cli and hook
   // connections only carry an identity for their own requests.
   live: boolean;
@@ -161,6 +170,13 @@ const ANSWER_KINDS: Partial<Record<string, ServedKind>> = {
   groups: 'result',
   status: 'result',
 };
+
+// What a refusal keeps of its targets: at most this many, each cut to the length of a handle.
+const TARGETS_KEPT = 20;
+const TARGET_CHARS = 48;
+
+// No report counts more than this, so that sums of counts stay exact.
+const COUNT_MAX = 1_000_000_000_000;
 
 // Wire guard: no single request line may exceed 1 MiB.
 const MAX_LINE_BYTES = 1024 * 1024;
@@ -294,13 +310,18 @@ function reqUsageReport(value: unknown): UsageReport {
   const days = rec.days.map((entry: unknown): UsageDay => {
     const d = reqObject(entry, 'days entry');
     const day = reqString(d, 'day');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const at = Date.parse(day);
+    // Date.parse rolls 02-30 over into March, so the day has to come back as it was.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(at) || !new Date(at).toISOString().startsWith(day)) {
       throw badRequest('day must be YYYY-MM-DD');
     }
     const count = (key: string): number => {
       const n = reqNumber(d, key);
       if (!Number.isSafeInteger(n) || n < 0) {
         throw badRequest(key + ' must be a non-negative integer');
+      }
+      if (n > COUNT_MAX) {
+        throw badRequest(key + ' must be at most ' + String(COUNT_MAX));
       }
       return n;
     };
@@ -358,6 +379,10 @@ export class Broker {
   private readonly inFlight = new Set<{ messageId: number; recipient: string }>();
   // The whole body of each reply a wait hands over, for the count made once it was sent.
   private readonly fullBodies = new WeakMap<WaitReply, string>();
+  // Newest first, in memory: it starts empty with the broker.
+  private readonly refusals: Refusal[] = [];
+  private refusedTotal = 0;
+  private readonly version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   private stopped = false;
   private stopPromise: Promise<void> | null = null;
 
@@ -460,6 +485,7 @@ export class Broker {
       handle: null,
       formerly: new Set<string>(),
       via: null,
+      dashboard: false,
       live: false,
       listening: false,
       ownsSession: false,
@@ -573,11 +599,34 @@ export class Broker {
       await this.handleMessage(conn, rec, id);
     } catch (err) {
       if (err instanceof MurmurError) {
+        this.noteRefusal(conn, rec, err);
         this.replyErr(conn.socket, id, err.code, err.message);
       } else {
         this.replyErr(conn.socket, id, 'internal', err instanceof Error ? err.message : String(err));
       }
     }
+  }
+
+  // A limit refuses only after the request was read whole, so its fields are sound here.
+  private noteRefusal(conn: ConnState, rec: Record<string, unknown>, { code, full }: MurmurError): void {
+    if ((rec.type !== 'send' && rec.type !== 'reply') || !REFUSAL_CODES.includes(code)) {
+      return;
+    }
+    const from = conn.handle as string;
+    // Kept as handles, so that archive, rename and merge find them.
+    const typed = ((rec.to ?? []) as string[]).slice(0, TARGETS_KEPT).map((t) => this.core.namedHandle(t));
+    const to = rec.type === 'send' ? typed : [...new Set([...this.core.replyTo(rec.messageId as number, from), ...typed])];
+    // Copied: a cut string would keep all of what was typed in memory.
+    const kept = (handles: string[]): string[] => handles.slice(0, TARGETS_KEPT).map((t) => Buffer.from(t.slice(0, TARGET_CHARS)).toString());
+    this.refusedTotal += 1;
+    this.refusals.unshift({
+      at: Date.now(),
+      from,
+      to: kept(to),
+      code: code as RefusalCode,
+      ...(full === undefined ? {} : { full: kept(full) }),
+    });
+    this.refusals.length = Math.min(this.refusals.length, REFUSALS_KEPT);
   }
 
   private handleAuthLine(conn: ConnState, rec: Record<string, unknown>, id: number): void {
@@ -680,6 +729,9 @@ export class Broker {
       case 'status':
         this.answer(conn, id, type, this.handleStatus(rec));
         return;
+      case 'health':
+        this.replyOk(conn.socket, id, this.handleHealth(conn));
+        return;
       case 'peer':
         this.replyOk(conn.socket, id, this.handlePeer(conn, rec));
         return;
@@ -752,6 +804,7 @@ export class Broker {
       this.store.upsertPeer(resolved, display ?? null, role ?? null, peer?.isOwner === true, Date.now());
     }
     this.bind(conn, resolved, live);
+    conn.dashboard = owner && optBool(rec, 'dashboard') === true;
     this.core.touchSeen(resolved);
     if (live && listen === true) {
       // A listener that comes (back) up gets what waited for it.
@@ -860,7 +913,15 @@ export class Broker {
   }
 
   // Never requireBoundHandle here: it creates a session, and asking must not.
-  private handleUsage(conn: ConnState, rec: Record<string, unknown>): UsageResult {
+  private handleUsage(conn: ConnState, rec: Record<string, unknown>): UsageResult | UsageListResult {
+    if (optBool(rec, 'list') === true) {
+      this.requireOwner(conn, 'reads usage');
+      const days = reqNumber(rec, 'days');
+      if (!USAGE_PERIODS.includes(days)) {
+        throw badRequest('days must be 7, 14 or 0');
+      }
+      return this.core.usageList(days, optString(rec, 'group'));
+    }
     if (rec.report !== undefined) {
       const report = reqUsageReport(rec.report);
       if (conn.handle === null || this.store.getPeer(conn.handle)?.isOwner === true) {
@@ -902,12 +963,15 @@ export class Broker {
       kind?: MessageKind;
       supersedes?: number;
       newThread?: boolean;
+      topic?: string;
       via: string | null;
+      dashboard: boolean;
     } = {
       threadId,
       to,
       body,
       via: conn.via,
+      dashboard: conn.dashboard,
     };
     if (references !== undefined) {
       arg.references = references;
@@ -923,6 +987,10 @@ export class Broker {
     }
     if (newThread !== undefined) {
       arg.newThread = newThread;
+    }
+    const topic = optString(rec, 'topic');
+    if (topic !== undefined) {
+      arg.topic = topic;
     }
     const { result, pushes } = this.core.send(sender, arg);
     // Pushes run before the reply so the sender sees the states they left.
@@ -941,10 +1009,11 @@ export class Broker {
     const verdict = optEnum<Verdict>(rec, 'verdict', VERDICTS);
     const references = optStringArray(rec, 'references');
     const kind = optEnum<MessageKind>(rec, 'kind', MESSAGE_KINDS);
-    const arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via: string | null; to?: string[] } = {
+    const arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via: string | null; to?: string[]; dashboard: boolean } = {
       messageId,
       body,
       via: conn.via,
+      dashboard: conn.dashboard,
     };
     if (kind !== undefined) {
       arg.kind = kind;
@@ -1037,7 +1106,7 @@ export class Broker {
     if (optBool(rec, 'mentions') === true) {
       view.mentions = this.core.mentions(threadId);
     }
-    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(view) : view;
+    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(view, threadId) : view;
   }
 
   private async handleThreadUpdate(conn: ConnState, rec: Record<string, unknown>): Promise<ThreadInfo> {
@@ -1048,12 +1117,16 @@ export class Broker {
     if (rec.name !== undefined && rec.name !== null && typeof rec.name !== 'string') {
       throw badRequest('name must be a string or null');
     }
+    if (rec.group !== undefined && rec.group !== null && typeof rec.group !== 'string') {
+      throw badRequest('group must be a string or null');
+    }
     const { info, pushes } = this.core.updateThread(caller, {
       threadId,
       via: conn.via,
       ...(rec.name === undefined ? {} : { name: rec.name as string | null }),
       ...(state === undefined ? {} : { state }),
       ...(archived === undefined ? {} : { archived }),
+      ...(rec.group === undefined ? {} : { group: rec.group as string | null }),
     });
     await this.executePushes(pushes);
     this.checkWaiters(threadId);
@@ -1151,8 +1224,18 @@ export class Broker {
     if (optBool(rec, 'live') !== true) {
       return status;
     }
-    const peers = status.peers.filter((p) => p.presence !== 'offline' && p.presence !== 'presumed-offline');
+    const peers = status.peers.filter((p) => isLive(p.presence));
     return { ...status, peers, offline: status.peers.length - peers.length };
+  }
+
+  private handleHealth(conn: ConnState): HealthResult {
+    this.requireOwner(conn, 'reads health');
+    const waits = [...this.waiters.values()]
+      .flatMap((set) => [...set])
+      .filter((w) => w.conn.handle !== null)
+      .map((w) => ({ handle: w.conn.handle as string, threadId: w.threadId }));
+    const found = this.core.health((handle) => ({ online: this.presence.has(handle) }), waits, this.refusals);
+    return { ...found, version: this.version, refused: { total: this.refusedTotal, last: found.refused } };
   }
 
   private requireOwner(conn: ConnState, does: string): void {
@@ -1642,6 +1725,7 @@ export class Broker {
       this.presence.delete(conn.handle);
     }
     conn.handle = handle;
+    conn.dashboard = false;
     conn.live = live;
     conn.pendingHost = null;
     if (live) {
@@ -1673,6 +1757,16 @@ export class Broker {
     // batched notifications follow them.
     if (this.store.getPeer(from) === null) {
       this.proof.rename(from, to);
+      for (const refusal of this.refusals) {
+        if (refusal.from === from) {
+          refusal.from = to;
+        }
+        const renamed = (target: string): string => (target === from ? to : target);
+        refusal.to = refusal.to.map(renamed);
+        if (refusal.full !== undefined) {
+          refusal.full = refusal.full.map(renamed);
+        }
+      }
       for (const flight of this.inFlight) {
         if (flight.recipient === from) {
           flight.recipient = to;

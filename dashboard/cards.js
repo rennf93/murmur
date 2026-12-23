@@ -2,7 +2,7 @@
 import { thread } from './links.js';
 import { $, el, elsewhere, h, icon, nearBottom, reduced } from './dom.js';
 import { onRedraw, state } from './state.js';
-import { DATE_SHORT, nameOf, now, plural, timeEl } from './format.js';
+import { momentOf, nameOf, plural, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, copyText, toast } from './windows.js';
 import { isMsgRef, openMessage, openRef, viewShown } from './jump.js';
@@ -20,9 +20,7 @@ export async function visit() {
   } catch (_) { /* the next one tries again */ }
 }
 function sinceLabel(ts) {
-  const day = (d) => new Date(d).toDateString();
-  const when = day(ts) === day(now()) ? '' : day(ts) === day(now() - 86400000) ? 'yesterday ' : DATE_SHORT.format(ts) + ' ';
-  return 'New since ' + when + new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return 'New since ' + momentOf(ts);
 }
 function placeSince() {
   const t = state.thread;
@@ -145,7 +143,9 @@ function card(m) {
         'badge') : null) : null,
     h('div', { class: 'msg-foot' },
       grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }),
-        grps.map((g) => h('span', { class: 'badge grp', title: 'Addressed to the group ' + g, text: '@' + g })), delivRow(dels)) : null,
+        grps.map((g) => h('span', { class: 'badge grp', title: 'Addressed to the group ' + g, text: '@' + g })),
+        // An announcement would be a row of everyone.
+        m.everyone ? h('span', { class: 'foot-all', text: 'everyone' }) : delivRow(dels)) : null,
       h('div', { class: 'msg-acts' }, actButtons(m))));
 }
 function openReply(m, o) {

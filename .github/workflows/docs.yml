@@ -7,6 +7,8 @@ on:
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
+      - 'dashboard/**'
+      - 'scripts/docs_demo.py'
       - 'README.md'
       - 'CONTRIBUTING.md'
       - 'LICENSE'

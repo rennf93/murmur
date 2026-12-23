@@ -11,7 +11,7 @@ import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } f
 import type { Lookup } from './address.js';
 import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
-import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS } from './protocol.js';
+import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS, USAGE_PERIODS } from './protocol.js';
 import type { MessageFull, StatusResult, ThreadFilter, ThreadListEntry, ThreadResult } from './protocol.js';
 
 // The local web dashboard: a node:http server in front of one owner-registered
@@ -80,11 +80,14 @@ function quietly(tidy: () => void): void {
 // Which document answers which address. rail: the entry it marks; name: the
 // shape of the bracketed part, which is never checked for existence.
 const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: RegExp }> = [
+  { at: /^\/overview$/, page: 'overview', rail: 'overview' },
   { at: /^\/chat(?:\/t\d+(?:\/m\d+)?)?$/, page: 'chat', rail: 'chat' },
   { at: /^\/groups$/, page: 'groups', rail: 'groups' },
-  { at: /^\/group\/([^/]+)(?:\/(?:conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
+  { at: /^\/group\/([^/]+)(?:\/(?:threads|conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
   { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },
   { at: /^\/session\/([^/]+)(?:\/rename)?$/, page: 'session', rail: 'sessions', name: HANDLE_RE },
+  { at: /^\/usage$/, page: 'usage', rail: 'usage' },
+  { at: /^\/health$/, page: 'health', rail: 'health' },
   { at: /^\/settings$/, page: 'settings', rail: 'settings' },
 ];
 // The page of an address that has none.
@@ -444,6 +447,39 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     return { handle: owner.handle, display: owner.display ?? '', role: owner.role ?? '', version };
   };
 
+  // A broker older than this dashboard does not know the request; the page says what to do.
+  const health = async (): Promise<unknown> => {
+    try {
+      return { ...(await client.request<object>({ type: 'health' })), dashboard: version };
+    } catch (e) {
+      if (e instanceof MurmurError && e.message.startsWith('unknown message type')) {
+        return { dashboard: version, version: null };
+      }
+      throw e;
+    }
+  };
+
+  // A broker older than the list does not know usage, or ignores list and answers
+  // as to a session.
+  const usage = async (q: URLSearchParams): Promise<unknown> => {
+    const days = int(q, 'days') ?? 7;
+    if (!USAGE_PERIODS.includes(days)) {
+      throw new MurmurError('bad_request', 'days must be 7, 14 or 0');
+    }
+    const group = q.get('group') ?? '';
+    try {
+      const found = await client.request<object>({ type: 'usage', list: true, days, ...(group === '' ? {} : { group }) });
+      if ('days' in found) {
+        return found;
+      }
+    } catch (e) {
+      if (!(e instanceof MurmurError && e.message.startsWith('unknown message type'))) {
+        throw e;
+      }
+    }
+    return { days: null };
+  };
+
   const route = async (method: string, path: string, q: URLSearchParams, req: IncomingMessage): Promise<unknown> => {
     if (method === 'GET') {
       switch (path) {
@@ -521,6 +557,10 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             ...(limit === undefined ? {} : { limit }),
           });
         }
+        case '/api/health':
+          return health();
+        case '/api/usage':
+          return usage(q);
         case '/api/status':
           return client.request({ type: 'status', detail: true });
         case '/api/settings':
@@ -537,7 +577,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         Object.fromEntries(names.filter((n) => b[n] !== undefined).map((n) => [n, b[n]]));
       switch (path) {
         case '/api/reply':
-          return client.request({ type: 'reply', messageId: b.messageId, body: str(b.body, 'body'), ...optional('verdict', 'kind', 'references') });
+          return client.request({ type: 'reply', messageId: b.messageId, body: str(b.body, 'body'), ...optional('verdict', 'kind', 'references', 'to') });
         case '/api/ack':
         {
           // Nothing pulls the owner's mail, so it waits queued and ack would skip it:
@@ -558,7 +598,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         case '/api/prune':
           return client.request({ type: 'prune' });
         case '/api/thread-update':
-          return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived') });
+          return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived', 'group') });
         case '/api/settings': {
           // The owner register path sets both; an empty role is stored as '' and reads as none.
           const display = b.display === undefined ? undefined : setting(b.display, 'display', 1);
@@ -567,21 +607,23 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             type: 'register',
             clientKind: 'cli',
             owner: true,
+            dashboard: true,
             ...(display === undefined ? {} : { display }),
             ...(role === undefined ? {} : { role }),
           });
           return settings();
         }
         default:
-          if (!Array.isArray(b.to) || b.to.length === 0 || !b.to.every((t) => typeof t === 'string')) {
-            throw new MurmurError('bad_request', 'to must be a non-empty array of strings');
+          // Empty when the text tags someone; the broker refuses a send that reaches nobody.
+          if (!Array.isArray(b.to) || !b.to.every((t) => typeof t === 'string')) {
+            throw new MurmurError('bad_request', 'to must be an array of strings');
           }
           return client.request({
             type: 'send',
             threadId: typeof b.threadId === 'number' ? b.threadId : null,
             to: b.to,
             body: str(b.body, 'body'),
-            ...optional('kind', 'mode', 'references', 'supersedes', 'newThread'),
+            ...optional('kind', 'mode', 'references', 'supersedes', 'newThread', 'topic'),
           });
       }
     }
@@ -748,7 +790,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       } else if (e instanceof HttpError) {
         sendJson(res, e.status, { error: { code: e.code, message: e.message } });
       } else if (e instanceof MurmurError && isBrokerDown(e)) {
-        sendJson(res, 503, { error: { code: 'broker_down', message: e.message } });
+        sendJson(res, 503, { error: { code: e.code, message: e.message } });
       } else if (e instanceof MurmurError && !(e instanceof DamagedFile)) {
         sendJson(res, 400, { error: { code: e.code, message: e.message } });
       } else {

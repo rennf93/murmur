@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Access } from './access.js';
 import { defaultHost, leadsHere, leadsToUs, whoHolds } from './address.js';
 import { loginService } from './at-login.js';
-import { LastingClient, MurmurClient, connectBroker, isBrokerDown } from './client.js';
+import { LastingClient, MurmurClient, connectBroker, isBrokerDown, noteDroppedTopic } from './client.js';
 import { ensureHome, getPaths, isRemoteHome, readToken } from './config.js';
 import type { CoreEvents } from './core.js';
 import { HOOK_CLIENTS, runHook } from './hooks.js';
@@ -29,10 +29,12 @@ import type {
   SendMessage,
   SendResult,
   StatusResult,
+  ThreadInfo,
   ThreadListEntry,
   ThreadMessage,
   ThreadsMessage,
   ThreadResult,
+  ThreadUpdateMessage,
 } from './protocol.js';
 
 // The murmur command line. Every subcommand is a thin driver over the broker
@@ -50,10 +52,10 @@ type Sink = (s: string) => void;
 const OWNER_HANDLE = 'renn';
 
 const SEND_USAGE =
-  'usage: murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [--thread <id>]';
+  'usage: murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [--thread <id>] [--topic <name>]';
 const REPLY_USAGE = 'usage: murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>] [--to <a,b>]';
 const NAME_USAGE = 'usage: murmur name <handle>   (renames the agent session this runs in)';
-const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads)';
+const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads) | thread <id> --group <name> | thread <id> --no-group';
 const GROUPS_USAGE =
   'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name>';
 const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>] [--no-open] | dashboard --code | dashboard --at-login on|off';
@@ -327,7 +329,7 @@ function validAs(value: string | undefined, err: Sink): string | null | false {
 }
 
 async function cmdSend(args: string[], out: Sink, err: Sink, speaker: Speaker): Promise<number> {
-  const parsed = parseFlags(args, ['--as', '--mode', '--refs', '--thread'], SEND_USAGE, 'send', err);
+  const parsed = parseFlags(args, ['--as', '--mode', '--refs', '--thread', '--topic'], SEND_USAGE, 'send', err);
   if (parsed === null) {
     return 1;
   }
@@ -380,7 +382,14 @@ async function sendAs(
     if (refs !== undefined) {
       msg.references = refs;
     }
+    const topic = flags.get('--topic');
+    if (topic !== undefined) {
+      msg.topic = topic;
+    }
     const result = await client.request<SendResult>(msg);
+    if (topic !== undefined) {
+      await noteDroppedTopic(client, result);
+    }
     for (const delivery of result.deliveries) {
       out(delivery.recipient + ': ' + delivery.state + '\n');
     }
@@ -391,9 +400,24 @@ async function sendAs(
       out('thread ' + String(result.continues) + ' is full, this went to thread ' + String(result.threadId) + ', which goes on from it\n');
     }
     printLeftOut(result.fullInbox, out);
+    printTagged(result, out);
+    printNotes(result.notes, out);
     return 0;
   } finally {
     client.close();
+  }
+}
+
+function printTagged(result: { tagged?: string[] }, out: Sink): void {
+  const tagged = result.tagged ?? [];
+  if (tagged.length > 0) {
+    out('tagged: ' + tagged.join(', ') + '\n');
+  }
+}
+
+function printNotes(notes: string[] | undefined, out: Sink): void {
+  for (const note of notes ?? []) {
+    out(note + '\n');
   }
 }
 
@@ -442,6 +466,8 @@ async function cmdReply(args: string[], out: Sink, err: Sink): Promise<number> {
     }
     out('message ' + String(result.messageId) + ' thread ' + String(result.threadId) + ' seq ' + String(result.seq) + '\n');
     printLeftOut(result.fullInbox, out);
+    printTagged(result, out);
+    printNotes(result.notes, out);
     return 0;
   } finally {
     client.close();
@@ -588,7 +614,7 @@ async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: st
   }
   const client = new LastingClient({
     connect: () => MurmurClient.connect({ socketPath: paths.socketPath, token: readToken(paths) }),
-    hello: () => identityMessage(null, 'owner'),
+    hello: () => ({ ...identityMessage(null, 'owner'), dashboard: true }),
   });
   await client.open(() => connectBroker({ socketPath: paths.socketPath, token }));
   if (!client.up) {
@@ -678,6 +704,8 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
   let full = false;
   let sinceSeq: number | null = null;
   let messageId: number | undefined;
+  // Set by --group and --no-group: where the thread moves to.
+  let group: string | null | undefined;
   const positionals: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -686,6 +714,19 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
     }
     if (arg === '--full') {
       full = true;
+      continue;
+    }
+    if (arg === '--no-group') {
+      group = null;
+      continue;
+    }
+    if (arg === '--group') {
+      group = args[i + 1];
+      if (group === undefined) {
+        err('murmur thread: --group needs a value\n' + THREAD_USAGE + '\n');
+        return 1;
+      }
+      i += 1;
       continue;
     }
     if (arg === '--message') {
@@ -716,7 +757,7 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
     positionals.push(arg);
   }
   const idArg = positionals[0];
-  if (idArg === undefined && !full && sinceSeq === null && messageId === undefined) {
+  if (idArg === undefined && !full && sinceSeq === null && messageId === undefined && group === undefined) {
     const client = await connectCli();
     try {
       const list: Omit<ThreadsMessage, 'v' | 'id'> = { type: 'threads' };
@@ -740,6 +781,13 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
   }
   const client = await connectCli();
   try {
+    if (group !== undefined) {
+      await client.request<RegisterResult>(identityMessage(null, 'session'));
+      const update: Omit<ThreadUpdateMessage, 'v' | 'id'> = { type: 'thread-update', threadId, group };
+      const moved = await client.request<ThreadInfo>(update);
+      out('thread ' + String(threadId) + ' is in ' + (moved.group ?? 'no group') + '\n');
+      return 0;
+    }
     // A person reading a thread gets all of it; the newest-50 default is for agents.
     const msg: Omit<ThreadMessage, 'v' | 'id'> = { type: 'thread', threadId, sinceSeq: sinceSeq ?? -1, full, ...(messageId !== undefined ? { messageId } : {}) };
     const result = await client.request<ThreadResult>(msg);

@@ -3,11 +3,13 @@ import { basename } from 'node:path';
 import { thisMachine } from './machine.js';
 import { isAlive, liveTable } from './proc.js';
 import type { ProcTable } from './proc.js';
-import { Store, groupOfMembers, type ThreadFilters } from './store.js';
+import { Store, groupForStarter, groupOfMembers, type ThreadFilters } from './store.js';
 import type { DeliveryRow, MessageRow, PeerRow, SessionRow, ThreadMeta } from './store.js';
 import {
   DUP_WINDOW_MS,
   CARD_KINDS,
+  EVERYONE_IS_THE_OWNERS,
+  RESERVED_NAMES,
   GROUP_NAME_RE,
   HANDLE_RE,
   MESSAGE_KINDS,
@@ -31,6 +33,7 @@ import {
   replyFooter,
   truncateForDelivery,
 } from './protocol.js';
+import { tagsIn } from './tags.js';
 import type {
   CliName,
   CollectResult,
@@ -40,6 +43,7 @@ import type {
   FetchPushResult,
   GroupAction,
   GroupsResult,
+  HealthResult,
   HookEvent,
   HostRef,
   InboxResult,
@@ -50,6 +54,7 @@ import type {
   PeerStatus,
   PresenceKind,
   RecipientMatrix,
+  Refusal,
   RegisterResult,
   ReplyResult,
   SearchResult,
@@ -61,6 +66,7 @@ import type {
   ThreadListEntry,
   ThreadResult,
   ThreadState,
+  UsageListResult,
   Verdict,
 } from './protocol.js';
 
@@ -115,6 +121,17 @@ const STARTUP_GRACE_MS = 60 * 1000;
 const MENTIONS_MAX = 50;
 const GROUPS_NAMED_MAX = 10;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+// What the health answer warns of and lists.
+const BACKLOG_NEAR = 150;
+const WAITING_MAX = 100;
+const UNANSWERED_AFTER_MS = 5 * 60 * 1000;
+const UNANSWERED_FOR_MS = 24 * 60 * 60 * 1000;
+const PAIRS_FOR_MS = 60 * 60 * 1000;
+
+// The one way to say who counts as live, from the presence status gives.
+export function isLive(presence: PresenceKind): boolean {
+  return presence !== 'offline' && presence !== 'presumed-offline';
+}
 
 // A session title as a handle: lowercase, runs of anything else become one
 // hyphen, trimmed, cut to the handle limit. Not necessarily a valid handle.
@@ -208,6 +225,12 @@ function freshestOf(a: number | null, b: number | null): number | null {
   return Math.max(a, b);
 }
 
+function refuseReserved(name: string): void {
+  if (RESERVED_NAMES.includes(name)) {
+    throw new MurmurError('bad_request', 'reserved name: ' + name);
+  }
+}
+
 function stripGroupPrefix(name: string): string {
   return name.startsWith('@') ? name.slice(1) : name;
 }
@@ -225,6 +248,7 @@ function summaryOf(row: MessageRow): MessageSummary {
     inReplyTo: row.inReplyTo,
     verdict: parseVerdict(row.verdict),
     via: row.via,
+    ...(row.toAll ? { everyone: true as const } : {}),
     kind: parseKind(row.kind),
     supersedes: row.supersedes,
     groups: row.groupsJson === null ? [] : parseRefs(row.groupsJson),
@@ -246,6 +270,30 @@ function deliveryInfoOf(row: DeliveryRow): DeliveryInfo {
     repliedAt: row.repliedAt,
     latencyMs: row.latencyMs,
   };
+}
+
+const AWAY_AFTER_MS = 60 * 60 * 1000;
+
+// A topic is the name of a thread: the same rules, with its spacing tidied.
+function topicName(topic: string, threadId: number | null): string {
+  const name = topic.trim().replace(/ +/g, ' ');
+  if (threadId !== null) {
+    throw new MurmurError('bad_request', 'topic and threadId cannot go together');
+  }
+  if (name === '' || name.length > THREAD_NAME_MAX || /[\u0000-\u001f\u007f]/.test(topic)) {
+    throw new MurmurError('bad_request', 'topic must be 1 to ' + String(THREAD_NAME_MAX) + ' characters without control characters');
+  }
+  return name;
+}
+
+function sameTopic(a: string, b: string): boolean {
+  const key = (s: string): string => s.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+  return key(a) === key(b);
+}
+
+// For a list or search of one group: another's thread names its group, null for none.
+function askedBy(group: string | undefined, own: string | null): { asked?: string | null } {
+  return group === undefined || own === group ? {} : { asked: own };
 }
 
 export class MurmurCore {
@@ -387,6 +435,7 @@ export class MurmurCore {
     if (!HANDLE_RE.test(arg.handle)) {
       throw new MurmurError('bad_request', 'invalid handle: ' + arg.handle);
     }
+    refuseReserved(arg.handle);
     if (arg.existing !== undefined && arg.existing !== arg.handle) {
       if (this.store.getPeer(arg.existing) === null) {
         throw new MurmurError('unknown_handle', 'unknown handle: ' + arg.existing);
@@ -408,7 +457,8 @@ export class MurmurCore {
   // result. @name is always a group; a bare name is a handle, or a group when
   // no peer has that handle. groups lists the entries that resolved as groups.
   // direct collects the handles named by themselves.
-  resolveRecipients(to: string[], sender?: string, direct?: Set<string>): { recipients: string[]; groups: string[] } {
+  // allowNone: tags may still bring someone.
+  resolveRecipients(to: string[], sender?: string, direct?: Set<string>, allowNone = false): { recipients: string[]; groups: string[] } {
     const out: string[] = [];
     const groups: string[] = [];
     const seen = new Set<string>();
@@ -425,8 +475,11 @@ export class MurmurCore {
     for (const entry of to) {
       const stripped = stripGroupPrefix(entry);
       const group = this.store.listGroups().find((g) => g.name === stripped);
-      if (!entry.startsWith('@') && (group === undefined || this.store.getPeer(entry) !== null)) {
-        const handle = this.store.getPeer(entry) === null ? this.handleForName(entry) : entry;
+      // @name is the group of that name, else the session.
+      const session = group === undefined && entry.startsWith('@') && this.store.getPeer(stripped) !== null;
+      if (session || (!entry.startsWith('@') && (group === undefined || this.store.getPeer(entry) !== null))) {
+        const name = session ? stripped : entry;
+        const handle = this.store.getPeer(name) === null ? this.handleForName(name) : name;
         add(handle);
         direct?.add(handle);
         continue;
@@ -449,6 +502,9 @@ export class MurmurCore {
         }
       }
     }
+    if (out.length === 0 && allowNone) {
+      return { recipients: out, groups };
+    }
     if (out.length === 0 && emptied !== undefined) {
       throw new MurmurError('bad_request', 'everyone in @' + emptied + ' is archived; name a session to bring it back');
     }
@@ -456,6 +512,62 @@ export class MurmurCore {
       throw new MurmurError('bad_request', 'no recipients resolved');
     }
     return { recipients: out, groups };
+  }
+
+  // The names a text tags that mean something: a group, a session, the thread's
+  // group, or from the dashboard every session. Any other @everyone only earns a line.
+  private tagsFor(sender: string, body: string, dashboard = false): { names: string[]; everyone: boolean; notes: string[] } {
+    const groups = new Set(this.store.listGroups().map((g) => g.name));
+    const tags = tagsIn(body);
+    return {
+      names: tags.filter((n) => n === 'team' || (n !== sender && n !== 'everyone' && (groups.has(n) || this.store.getPeer(n) !== null))),
+      everyone: dashboard && tags.includes('everyone'),
+      notes: !dashboard && tags.includes('everyone') ? [EVERYONE_IS_THE_OWNERS] : [],
+    };
+  }
+
+  // The list a sender wrote plus whom the text tags, by the one rule of a list.
+  // team: the group of the thread. direct gets the sessions named by themselves.
+  // answered: someone gets the message whatever the tags bring (a reply's asker).
+  // A tag that brings nobody refuses nothing: it becomes a line in notes.
+  private withTags(
+    sender: string,
+    written: string[],
+    tags: ReturnType<MurmurCore['tagsFor']>,
+    team: string | null,
+    direct: Set<string>,
+    answered = false,
+  ): { recipients: string[]; groups: string[]; tagged: string[]; all: string[]; notes: string[] } {
+    const entries: string[] = [];
+    const notes = [...tags.notes];
+    for (const name of tags.names) {
+      if (name === 'team' && team === null) {
+        notes.push('@team reached nobody: this thread has no group');
+        continue;
+      }
+      const entry = '@' + (name === 'team' ? team : name);
+      if (this.resolveRecipients([entry], sender, undefined, true).recipients.length === 0) {
+        notes.push('@' + name + ' reached nobody');
+      } else {
+        entries.push(entry);
+      }
+    }
+    const some = entries.length > 0 || tags.everyone || tags.notes.length > 0;
+    const mine = written.length === 0 ? [] : this.resolveRecipients(written, sender, direct, some).recipients;
+    const named = written.length + entries.length === 0
+      ? { recipients: [], groups: [] }
+      : this.resolveRecipients([...written, ...entries], sender, direct, answered || tags.everyone || tags.notes.length > 0);
+    let all: string[] = [];
+    if (tags.everyone) {
+      const peers = this.store.listPeers().filter((p) => !p.isOwner && p.handle !== sender).map((p) => p.handle);
+      const away = this.archivedAmong(peers);
+      all = peers.filter((h) => !away.has(h) && !named.recipients.includes(h));
+    }
+    const recipients = [...named.recipients, ...all];
+    if (recipients.length === 0 && !answered) {
+      throw new MurmurError('bad_request', notes[0] ?? 'no recipients resolved');
+    }
+    return { recipients, groups: named.groups, tagged: named.recipients.filter((h) => !mine.includes(h)), all, notes };
   }
 
   private unknownGroup(name: string): MurmurError {
@@ -503,6 +615,15 @@ export class MurmurCore {
     return found[0] ?? name;
   }
 
+  // What a resolved target stands for: a group stays as typed, a name becomes
+  // its handle. Only for a send or reply whose targets did resolve.
+  namedHandle(entry: string): string {
+    if (entry.startsWith('@') || this.store.getPeer(entry) !== null || this.store.listGroups().some((g) => g.name === entry)) {
+      return entry;
+    }
+    return this.handleForName(entry);
+  }
+
   // Rate, duplicate and cap checks for one intended send. A send that passes
   // every check consumes one rate slot and one duplicate fingerprint; a send
   // rejected by any check consumes none.
@@ -529,19 +650,26 @@ export class MurmurCore {
         'identical message from ' + sender + ' already sent within ' + String(DUP_WINDOW_MS) + 'ms',
       );
     }
-    for (const recipient of recipients) {
-      // The inbox cap guards the backlog not yet proven in the session: a
-      // delivered message is in the session, and counting it would let replies that
-      // are never acked fill the cap and block every later reply to the asker.
-      const backlog = this.store.backlog(recipient);
-      if (backlog >= UNREAD_CAP) {
-        throw new MurmurError('cap_inbox', 'recipient ' + recipient + ' already has ' + String(backlog) + ' deliveries waiting (queued or sent)');
-      }
+    // The inbox cap guards the backlog not yet proven in the session: a
+    // delivered message is in the session, and counting it would let replies that
+    // are never acked fill the cap and block every later reply to the asker.
+    const full = recipients.filter((h) => this.store.backlog(h) >= UNREAD_CAP);
+    const [first] = full;
+    if (first !== undefined) {
+      const waiting = String(this.store.backlog(first));
+      const refused = new MurmurError('cap_inbox', 'recipient ' + first + ' already has ' + waiting + ' deliveries waiting (queued or sent)');
+      refused.full = full;
+      throw refused;
     }
     recent.push(ts);
     this.sendTimes.set(sender, recent);
     freshDups.push(ts);
     this.dupTimes.set(fingerprint, freshDups);
+  }
+
+  // The group a thread the starter sends to these groups belongs to.
+  groupFor(starter: string, sentTo: string[]): string | null {
+    return groupForStarter(this.store.listGroups(), this.store.getPeer(starter)?.isOwner === true, starter, sentTo);
   }
 
   send(
@@ -555,10 +683,14 @@ export class MurmurCore {
       kind?: MessageKind;
       supersedes?: number;
       newThread?: boolean;
+      topic?: string;
       via?: string | null;
+      // Sent from the dashboard's own connection: only there does @everyone count.
+      dashboard?: boolean;
     },
   ): { result: SendResult; pushes: PushTarget[] } {
     this.checkKind(arg.kind);
+    const topic = arg.topic === undefined ? undefined : topicName(arg.topic, arg.threadId);
     if (arg.supersedes !== undefined) {
       if (arg.kind !== 'decision' && arg.kind !== 'pivot') {
         throw new MurmurError('bad_request', 'supersedes needs kind decision or pivot');
@@ -567,21 +699,35 @@ export class MurmurCore {
         throw new MurmurError('bad_request', 'supersedes names an unknown message: ' + String(arg.supersedes));
       }
     }
-    const mode: DeliveryMode = arg.mode ?? (arg.kind !== undefined && CARD_KINDS.includes(arg.kind) ? 'notify' : 'push');
+    let mode: DeliveryMode = arg.mode ?? (arg.kind !== undefined && CARD_KINDS.includes(arg.kind) ? 'notify' : 'push');
     const direct = new Set<string>();
-    const resolved = this.resolveRecipients(arg.to, sender, direct);
+    const tags = this.tagsFor(sender, arg.body, arg.dashboard);
+    // An announcement wakes, whatever its kind: a card would lapse.
+    mode = tags.everyone ? arg.mode ?? 'push' : mode;
+    // The written list alone says where the message goes; tags only add readers.
+    const some = tags.names.length > 0 || tags.everyone || tags.notes.length > 0;
+    const resolved = arg.to.length === 0 && some ? { recipients: [], groups: [] } : this.resolveRecipients(arg.to, sender, direct, some);
     // Naming one group's members is talking to the group: it leaves the archived
     // ones asleep, and with no thread named it is a send to that group.
     const match = resolved.groups.length === 0 ? this.namedGroup(resolved.recipients, sender) : null;
     // The owner picking those names is naming them: nobody is left out.
     const away = match === null || this.store.getPeer(sender)?.isOwner === true ? null : this.archivedAmong(resolved.recipients);
     const awake = away === null ? [] : resolved.recipients.filter((h) => !away.has(h));
-    const recipients = awake.length === 0 ? resolved.recipients : awake;
-    const named = arg.threadId === null && arg.newThread !== true ? match : null;
+    const written = awake.length === 0 ? resolved.recipients : awake;
+    const plain = arg.threadId === null && arg.newThread !== true && topic === undefined;
+    const named = plain ? match : null;
     const groups = named === null ? resolved.groups : [named];
-    // A send to one group, with no thread named, continues that group's conversation.
-    const group = arg.threadId === null && arg.newThread !== true && groups.length === 1 ? (groups[0] as string) : null;
-    let existing = arg.threadId ?? (group === null ? null : this.openGroupThread(group));
+    // With a new thread asked for, naming a group's members still talks to it.
+    const owned = this.groupFor(sender, match === null ? resolved.groups : [match]);
+    // A send to one group, with no thread named, continues that group's conversation,
+    // unless the sender belongs to other groups only.
+    const group = plain && groups.length === 1 && this.writesInto(sender, groups[0] as string) ? (groups[0] as string) : null;
+    let existing = arg.threadId;
+    if (topic !== undefined) {
+      existing = this.store.namedThreads(owned, sender).find((t) => sameTopic(t.name, topic))?.id ?? null;
+    } else if (group !== null) {
+      existing = this.openGroupThread(group);
+    }
     const passed: number[] = [];
     while (existing !== null && this.store.messageCount(existing) >= THREAD_CAP) {
       passed.push(existing);
@@ -592,14 +738,23 @@ export class MurmurCore {
     if (group !== null && existing !== null && !this.continuable(existing)) {
       existing = null;
     }
-    const fullInbox = this.leftOut(recipients, (h) => match === null && direct.has(h));
+    const team = existing ?? continues;
+    const full = this.withTags(sender, arg.to, tags, team === undefined ? owned : this.store.threadMeta(team)?.group ?? null, direct);
+    // Sessions the written list leaves asleep stay asleep unless the text names them.
+    const recipients = [...new Set([...written, ...full.recipients.filter((h) => full.tagged.includes(h) || full.all.includes(h))])];
+    const announced = new Set(tags.everyone ? recipients : []);
+    const fullInbox = this.leftOut(recipients, (h) => announced.has(h) || (match === null && direct.has(h)));
     const reached = recipients.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, reached, recipients, 't' + String(arg.threadId));
+    this.checkLimits(sender, arg.body, reached.filter((h) => !announced.has(h)), some ? arg.to : recipients, 't' + String(arg.threadId) + (topic ?? ''));
     this.store.setArchived(reached, null);
     const ts = this.nowMs();
     let threadId: number;
     if (existing === null) {
-      threadId = this.store.createThread(sender, ts, continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) });
+      const from = continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) };
+      threadId = this.store.createThread(sender, ts, from, from === undefined ? owned : null);
+      if (topic !== undefined && from === undefined) {
+        this.store.updateThread(threadId, { name: topic });
+      }
     } else {
       if (this.store.messageCount(existing) === 0) {
         throw new MurmurError('unknown_thread', 'unknown thread: ' + String(existing));
@@ -621,9 +776,16 @@ export class MurmurCore {
       via: arg.via ?? null,
       kind: arg.kind ?? null,
       supersedes: arg.supersedes ?? null,
-      groups,
+      groups: [...new Set([...groups, ...full.groups])],
+      toAll: tags.everyone,
       createdAt: ts,
     });
+    if (tags.everyone) {
+      this.store.dropOlderAnnouncements(threadId, appended.id, reached, ts);
+    }
+    if (existing === null && continues === undefined) {
+      this.store.linkParent(threadId, arg.body, arg.references ?? []);
+    }
     if (existing !== null) {
       this.reopen(threadId, sender, ts);
     } else if (group !== null) {
@@ -640,6 +802,9 @@ export class MurmurCore {
       throw new MurmurError('internal', 'appended message vanished: ' + String(appended.id));
     }
     const deliveries = this.store.getDeliveries(appended.id).map(deliveryInfoOf);
+    const tagged = full.tagged.filter((h) => reached.includes(h));
+    // An announcement would list everyone who is gone.
+    const notes = [...this.placeNote(sender, threadId, existing === null), ...this.awayNotes(tags.everyone ? written : recipients, ts), ...full.notes];
     return {
       result: {
         messageId: appended.id,
@@ -649,9 +814,82 @@ export class MurmurCore {
         deliveries,
         ...(continues === undefined ? {} : { continues }),
         ...(fullInbox.length === 0 ? {} : { fullInbox }),
+        ...(notes.length === 0 ? {} : { notes }),
+        ...(tagged.length === 0 ? {} : { tagged }),
+        ...(tags.everyone ? { everyone: true as const } : {}),
       },
       pushes: this.pushesFor(row, reached, mode),
     };
+  }
+
+  // The groups a session is in; the owner counts as in none.
+  private groupsOf(handle: string): string[] {
+    return this.store.getPeer(handle)?.isOwner === true ? [] : this.store.listGroups().filter((g) => g.members.includes(handle)).map((g) => g.name);
+  }
+
+  private writesInto(sender: string, group: string): boolean {
+    const mine = this.groupsOf(sender);
+    return mine.length === 0 || mine.includes(group);
+  }
+
+  // The answer's one line on where the message landed.
+  private placeNote(sender: string, threadId: number, created: boolean): string[] {
+    const { group, name } = this.store.threadMeta(threadId) as ThreadMeta;
+    if (group === null) {
+      const mine = this.groupsOf(sender);
+      return created && mine.length > 1
+        ? ['in no group: you are in ' + mine.slice(0, -1).join(', ') + ' and ' + String(mine.at(-1)) + ', send to one of them or set the group of the thread']
+        : [];
+    }
+    const count = this.store.messageCount(threadId);
+    const size = ' (' + String(count) + (count === 1 ? ' message)' : ' messages)');
+    if (this.store.listGroups().some((g) => g.name === group && g.threadId === threadId)) {
+      return ['in ' + group + ', main conversation' + size];
+    }
+    if (name !== null) {
+      return ['in ' + group + ', topic ' + name + size];
+    }
+    const asked = this.store.askedGroups(threadId);
+    const across = asked.length > 0 ? 'in ' + group + ', asked of ' + asked.join(', ') : null;
+    if (!created) {
+      return across === null ? [] : [across];
+    }
+    const open = this.store.namedThreads(group, sender).filter((t) => t.open).slice(0, 3).map((t) => t.name);
+    // A follow-up to another group would otherwise open one more thread each time.
+    const line = across === null
+      ? 'in ' + group + ', new thread without a topic'
+      : across + ': reply here or send with threadId ' + String(threadId) + ' to go on, topic for another piece of work';
+    return [line + (open.length === 0 ? '' : '. Open topics: ' + open.join(', '))];
+  }
+
+  // One line per recipient whose session ended or went silent over an hour ago.
+  // The process table is read once, and only when someone looks gone.
+  private awayNotes(recipients: string[], ts: number): string[] {
+    const since = new Map<string, number>();
+    for (const handle of recipients) {
+      const peer = this.store.getPeer(handle) as PeerRow;
+      if (peer.isOwner || this.hasTools(handle)) {
+        continue;
+      }
+      const row = this.store.sessionsForHandle(handle)[0];
+      // A handle that never ran a session has no end to date.
+      if (row === undefined) {
+        continue;
+      }
+      const heard = Math.max(row.updatedAt, Number(peer.lastSeenAt), Number(peer.lastHookActivityAt));
+      if (ts - heard > AWAY_AFTER_MS) {
+        since.set(handle, heard);
+      }
+    }
+    if (since.size === 0) {
+      return [];
+    }
+    const running = this.running([...since.keys()]);
+    return [...since].filter(([handle]) => !running.has(handle)).map(([handle, at]) => {
+      const waiting = this.store.backlog(handle);
+      return handle + ' is offline since ' + new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ', ' +
+        String(waiting) + (waiting === 1 ? ' message waits for it' : ' messages wait for it');
+    });
   }
 
   // The group's conversation thread when a send may still continue it, full or
@@ -760,7 +998,7 @@ export class MurmurCore {
   // it. Everyone else in the thread reads it with the thread view.
   reply(
     sender: string,
-    arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via?: string | null; to?: string[] },
+    arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via?: string | null; to?: string[]; dashboard?: boolean },
   ): { result: ReplyResult; pushes: PushTarget[] } {
     this.checkKind(arg.kind);
     if (arg.verdict !== undefined && !VERDICTS.includes(arg.verdict)) {
@@ -771,15 +1009,22 @@ export class MurmurCore {
       throw new MurmurError('unknown_message', 'unknown message: ' + String(arg.messageId));
     }
     const direct = new Set<string>();
-    const added = arg.to !== undefined && arg.to.length > 0 ? this.resolveRecipients(arg.to, sender, direct).recipients : [];
+    const tags = this.tagsFor(sender, arg.body, arg.dashboard);
+    const to = arg.to ?? [];
     const asked = this.askedBy(parent, sender);
+    const full = to.length === 0 && tags.names.length === 0 && !tags.everyone
+      ? null
+      : this.withTags(sender, to, tags, this.store.threadMeta(parent.threadId)!.group, direct, asked.some((h) => h !== sender));
+    const added = full?.recipients ?? [];
+    const notes = full?.notes ?? tags.notes;
     const named = [...new Set([...asked, ...added])].filter((handle) => handle !== sender);
     // Whoever is being answered is kept; a correction of one's own message answers nobody.
-    const fullInbox = this.leftOut(named, (h) => direct.has(h) || (parent.sender !== sender && asked.includes(h)));
+    const announced = new Set(tags.everyone ? named : []);
+    const fullInbox = this.leftOut(named, (h) => announced.has(h) || direct.has(h) || (parent.sender !== sender && asked.includes(h)));
     const recipients = named.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, recipients, asked, 'm' + String(parent.id));
+    this.checkLimits(sender, arg.body, recipients.filter((h) => !announced.has(h)), asked, 'm' + String(parent.id));
     this.store.setArchived(recipients, null);
-    const mode: DeliveryMode = added.length > 0 ? 'push' : (parent.mode as DeliveryMode);
+    const mode: DeliveryMode = added.length > 0 || tags.everyone ? 'push' : (parent.mode as DeliveryMode);
     const ts = this.nowMs();
     const truncation = truncateForDelivery(arg.body);
     const appended = this.store.appendMessage({
@@ -796,8 +1041,12 @@ export class MurmurCore {
       via: arg.via ?? null,
       kind: arg.kind ?? null,
       supersedes: null,
+      toAll: tags.everyone,
       createdAt: ts,
     });
+    if (tags.everyone) {
+      this.store.dropOlderAnnouncements(parent.threadId, appended.id, recipients, ts);
+    }
     this.reopen(parent.threadId, sender, ts);
     // The sender's own delivery row on the parent message closes the loop:
     // replied, with latency measured from the parent's creation.
@@ -817,6 +1066,7 @@ export class MurmurCore {
     this.store.addDeliveries(appended.id, recipients, ts);
     this.events.onAppend({ threadId: parent.threadId, messageId: appended.id, isReply: true, sender });
     const row = this.store.messageById(appended.id) as MessageRow;
+    const tagged = (full?.tagged ?? []).filter((h) => recipients.includes(h) && !asked.includes(h));
     return {
       result: {
         messageId: appended.id,
@@ -824,6 +1074,9 @@ export class MurmurCore {
         seq: appended.seq,
         recipients,
         ...(fullInbox.length === 0 ? {} : { fullInbox }),
+        ...(tagged.length === 0 ? {} : { tagged }),
+        ...(tags.everyone ? { everyone: true as const } : {}),
+        ...(notes.length === 0 ? {} : { notes }),
       },
       pushes: this.pushesFor(row, recipients, mode),
     };
@@ -916,8 +1169,11 @@ export class MurmurCore {
 
   // With pendingFor, each thread also counts what waits on that handle and lists its kinds.
   threadList(limit: number, before?: { lastAt: number; threadId: number }, pendingFor?: string, opts: ThreadFilters = {}): ThreadListEntry[] {
-    return this.store.threadList(limit, before, { ...opts, ...(opts.group === undefined ? {} : { group: stripGroupPrefix(opts.group) }) }).map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
+    const group = opts.group === undefined ? undefined : stripGroupPrefix(opts.group);
+    return this.store.threadList(limit, before, { ...opts, ...(group === undefined ? {} : { group }) }).map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
       ...t,
+      ...askedBy(group, t.group),
+      ...(group === undefined || t.group !== group ? {} : { asks: this.store.askedGroups(t.threadId) }),
       first: firstLine(firstBody).slice(0, 100),
       latest: { sender: latestSender, firstLine: firstLine(latestBody).slice(0, 100) },
       groups: firstGroups,
@@ -941,9 +1197,12 @@ export class MurmurCore {
     return { ...this.threadInfo(threadId), ...(continues === null ? {} : { continues }), ...(continuedBy === null ? {} : { continuedBy }) };
   }
 
-  withDeliveries(view: ThreadResult): ThreadResult {
+  // What the dashboard asks of a thread view: who got each message, and who wrote where it began with an announcement.
+  withDeliveries(view: ThreadResult, threadId: number): ThreadResult {
+    const writers = this.store.announcedWriters(threadId);
     return {
       ...view,
+      ...(writers.length === 0 ? {} : { writers }),
       messages: view.messages.map((m) => ({ ...m, deliveries: this.store.getDeliveries(m.id).map((d) => ({ recipient: d.recipient, state: d.state as DeliveryState })) })),
     };
   }
@@ -1004,11 +1263,13 @@ export class MurmurCore {
     const limit = Math.min(Math.max(Math.trunc(arg.limit ?? SEARCH_DEFAULT), 1), SEARCH_MAX);
     const query = { ...arg, ...(arg.group === undefined ? {} : { group: stripGroupPrefix(arg.group) }), current: arg.current === true, limit };
     const hit = ({ message, snippet }: { message: MessageRow; snippet: string }): SearchResult['hits'][number] => {
-      const by = arg.group === undefined ? null : this.store.supersededBy(message.id);
-      return { ...summaryOf(message), snippet, ...(by === null ? {} : { supersededBy: by }) };
+      const by = query.group === undefined ? null : this.store.supersededBy(message.id);
+      const asked = query.group === undefined ? {} : askedBy(query.group, this.store.threadMeta(message.threadId)!.group);
+      return { ...summaryOf(message), snippet, ...(by === null ? {} : { supersededBy: by }), ...asked };
     };
     if (arg.query === '' && kinds !== undefined && kinds.length > 0) {
-      return { hits: this.store.search(query).map(({ message }) => hit({ message, snippet: firstLine(message.body) })) };
+      const counts = query.sinceMs === undefined ? {} : { counts: this.store.countByKind(query.sinceMs, query.threadId, query.group) };
+      return { hits: this.store.search(query).map(({ message }) => hit({ message, snippet: firstLine(message.body) })), ...counts };
     }
     const hits = this.store.search({ ...query, match: ftsMatch(arg.query) });
     // A question in plain words rarely has every word in the answer: top up with any-word matches.
@@ -1078,7 +1339,8 @@ export class MurmurCore {
   // is running) reports busy or idle from its last lifecycle event, or
   // online before any; then a live connection; then the legacy hook state;
   // then the five minute window over last_seen_at, then presumed-offline.
-  status(live: (handle: string) => { online: boolean }, detail = false): StatusResult {
+  // shownRows, when given, gets the session row each peer's folder and machine come from.
+  status(live: (handle: string) => { online: boolean }, detail = false, shownRows?: Map<string, SessionRow>): StatusResult {
     this.ownMachine();
     const ts = this.nowMs();
     const byHandle = new Map<string, SessionRow[]>();
@@ -1101,6 +1363,9 @@ export class MurmurCore {
       const sessions = byHandle.get(peer.handle) ?? [];
       const session = sessions.find((row) => row.state !== 'ended' && this.alive(table, row));
       const shown = sessions.find((row) => row.state !== 'ended') ?? sessions[0];
+      if (shown !== undefined) {
+        shownRows?.set(peer.handle, shown);
+      }
       let presence: PresenceKind;
       let busySince: number | null = null;
       let idleSince: number | null = null;
@@ -1150,15 +1415,135 @@ export class MurmurCore {
         machine: shown === undefined ? null : (shown.hostLabel ?? (shown.hostMachine === null ? hostname() : null)),
       });
     }
-    return { now: ts, peers };
+    return { now: ts, tags: true, peers };
   }
 
-  // Names, resolves, reopens or archives a thread. Resolving first tells the
+  // What is stuck, full or refused, for the owner. Archived sessions are in none
+  // of the lists. waits are the open ones, which only the broker knows.
+  health(
+    live: (handle: string) => { online: boolean },
+    waits: Array<{ handle: string; threadId: number }>,
+    refused: Refusal[],
+  ): Omit<HealthResult, 'version' | 'refused'> & { refused: Refusal[] } {
+    const shown = new Map<string, SessionRow>();
+    const { now, peers } = this.status(live, true, shown);
+    const away = new Set(peers.filter((p) => p.archived === true).map((p) => p.handle));
+    const kept = peers.filter((p) => !away.has(p.handle));
+    // Nothing pulls the owner's mail: it waits to be read, not to be delivered.
+    const sessions = new Set(kept.filter((p) => !p.isOwner).map((p) => p.handle));
+    const undelivered = this.store.undeliveredPushes().filter((u) => sessions.has(u.handle));
+    const groups = this.store.listGroups();
+    return {
+      now,
+      startedAt: this.startedAt,
+      machine: hostname(),
+      machines: this.machines(kept, shown, away),
+      undelivered: { messages: undelivered.reduce((n, u) => n + u.messages, 0), sessions: undelivered.length },
+      ...this.waitingRows(waits, away, now),
+      near: {
+        sessions: kept.filter((p) => (p.backlog as number) >= BACKLOG_NEAR).map((p) => ({
+          handle: p.handle,
+          backlog: p.backlog as number,
+          limit: UNREAD_CAP,
+          groups: groups.filter((g) => g.members.includes(p.handle)).map((g) => g.name),
+        })),
+      },
+      refused: refused.flatMap((r) => {
+        const to = r.to.filter((h) => !away.has(h));
+        const full = r.full === undefined ? {} : { full: r.full.filter((h) => !away.has(h)) };
+        return away.has(r.from) || (to.length === 0 && r.to.length > 0) ? [] : [{ ...r, to, ...full }];
+      }),
+      pairs: this.store.pairsSince(now - PAIRS_FOR_MS).filter((p) => !away.has(p.a) && !away.has(p.b)),
+    };
+  }
+
+  private machines(peers: PeerStatus[], shown: Map<string, SessionRow>, away: Set<string>): HealthResult['machines'] {
+    // A boot id changes with every reboot, so a machine that sends a fingerprint is told by that and its name.
+    const at = (row: SessionRow): string =>
+      row.hostMachine === null ? '' : row.hostFingerprint === null ? row.hostMachine : row.hostFingerprint + ' ' + String(row.hostLabel);
+    const found = new Map<string, HealthResult['machines'][number]>([['', { name: hostname(), live: 0, heardAt: null, bus: true }]]);
+    // Newest first, so the first row of a machine says when it was last heard.
+    for (const row of this.store.listSessions()) {
+      if (away.has(row.handle)) {
+        continue;
+      }
+      const machine = found.get(at(row));
+      if (machine === undefined) {
+        found.set(at(row), { name: row.hostLabel ?? 'unknown', live: 0, heardAt: row.updatedAt, bus: false });
+      } else {
+        machine.heardAt ??= row.updatedAt;
+      }
+    }
+    for (const peer of peers) {
+      const row = shown.get(peer.handle);
+      if (row !== undefined && isLive(peer.presence)) {
+        found.get(at(row))!.live += 1;
+      }
+    }
+    return [...found.values()];
+  }
+
+  // Open waits and unanswered questions as one list, paused rows first, then
+  // longest first: one asker and answerer once, with the oldest of what stands
+  // between them.
+  private waitingRows(waits: Array<{ handle: string; threadId: number }>, away: Set<string>, now: number): Pick<HealthResult, 'waiting' | 'waitingTotal'> {
+    const found: Array<{ from: string; on: string; messageId: number; threadId: number; since: number }> = [];
+    const paused = new Set<string>();
+    // What a waiting asker's own wait already stands for.
+    const covered = new Set<string>();
+    for (const { handle, threadId } of waits) {
+      const ask = this.store.latestAsk(threadId, handle);
+      if (ask === null) {
+        continue;
+      }
+      for (const { recipient, state } of this.store.getDeliveries(ask.id)) {
+        if (state === 'replied' || recipient === handle || away.has(recipient)) {
+          continue;
+        }
+        paused.add(handle + ' ' + recipient);
+        if (ask.sender === handle || ask.via === handle) {
+          covered.add(String(ask.id) + ' ' + recipient);
+        }
+        found.push({ from: handle, on: recipient, messageId: ask.id, threadId, since: ask.createdAt });
+      }
+    }
+    const old = this.store.unanswered(now - UNANSWERED_FOR_MS, now - UNANSWERED_AFTER_MS);
+    found.push(...old.filter((u) => !covered.has(String(u.messageId) + ' ' + u.on)));
+    found.sort((a, b) => a.since - b.since || a.messageId - b.messageId);
+    const pairs = new Set<string>();
+    const rows = new Map<string, Omit<HealthResult['waiting'][number], 'subject'>>();
+    for (const { from, on, messageId, threadId, since } of found) {
+      const pair = from + ' ' + on;
+      if (away.has(from) || pairs.has(pair)) {
+        continue;
+      }
+      pairs.add(pair);
+      const key = from + ' ' + String(messageId);
+      let row = rows.get(key);
+      if (row === undefined) {
+        row = { from, on: [], messageId, threadId, since, paused: false };
+        rows.set(key, row);
+      }
+      row.on.push(on);
+      row.paused ||= paused.has(pair);
+    }
+    // The sort is stable, so each half stays longest first.
+    const ordered = [...rows.values()].sort((a, b) => Number(b.paused) - Number(a.paused));
+    return { waiting: ordered.slice(0, WAITING_MAX).map((row) => ({ ...row, subject: this.subject(row.threadId) })), waitingTotal: ordered.length };
+  }
+
+  // A thread's name, else its first line cut as the thread list cuts it.
+  private subject(threadId: number): string {
+    const { name, first } = this.store.threadHeading(threadId);
+    return name ?? firstLine(first).slice(0, 100);
+  }
+
+  // Names, resolves, reopens, moves or archives a thread. Resolving first tells the
   // other participants (a status notice that does not reopen the thread), then
   // marks the caller's own waiting deliveries in it read and acknowledged.
   updateThread(
     caller: string,
-    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; via?: string | null },
+    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; group?: string | null; via?: string | null },
   ): { info: ThreadInfo; pushes: PushTarget[] } {
     const meta = this.store.threadMeta(arg.threadId);
     if (meta === null) {
@@ -1172,13 +1557,17 @@ export class MurmurCore {
     if (arg.archived !== undefined && !owner) {
       throw new MurmurError('bad_request', 'only the owner archives threads');
     }
-    if ((name !== undefined || arg.state !== undefined) && !owner && !this.store.threadParticipants(arg.threadId).includes(caller)) {
-      throw new MurmurError('bad_request', 'only the thread\'s participants or the owner name, resolve or reopen it');
+    if ((name !== undefined || arg.state !== undefined || arg.group !== undefined) && !owner && !this.store.threadParticipants(arg.threadId).includes(caller)) {
+      throw new MurmurError('bad_request', 'only the thread\'s participants or the owner name, resolve, reopen or move it');
     }
+    const group = arg.group === undefined || arg.group === null ? arg.group : this.requireGroup(arg.group);
     const ts = this.nowMs();
     let pushes: PushTarget[] = [];
     if (name !== undefined) {
       this.store.updateThread(arg.threadId, { name: name === '' ? null : name });
+    }
+    if (group !== undefined) {
+      this.store.setThreadGroup(arg.threadId, group);
     }
     if (arg.state === 'resolved') {
       if (meta.state !== 'resolved') {
@@ -1198,7 +1587,7 @@ export class MurmurCore {
   }
 
   private postResolveNotice(caller: string, threadId: number, via: string | null, ts: number): PushTarget[] {
-    const recipients = this.store.threadParticipants(threadId).filter((h) => h !== caller && this.store.getPeer(h) !== null);
+    const recipients = this.store.threadAudience(threadId).filter((h) => h !== caller && this.store.getPeer(h) !== null);
     const away = this.archivedAmong(recipients);
     return this.postNotice(caller, threadId, recipients.filter((h) => !away.has(h)), 'Resolved this thread.', via, ts);
   }
@@ -1305,23 +1694,26 @@ export class MurmurCore {
     }
     const listed = this.store.listGroups();
     const away = opts.detail === true ? this.archivedAmong([...new Set(listed.flatMap((g) => g.members))]) : null;
+    const asked = away === null ? null : this.store.askedByGroup();
+    const waiting = away === null ? '' : this.store.waitingThreads();
     return listed.map((g) => ({
       name: g.name,
       members: [...g.members].sort(),
       createdAt: g.createdAt,
       threadId: g.threadId,
-      ...(away === null ? {} : this.groupDetail(g.name, g.members, away, ts)),
+      ...(away === null ? {} : this.groupDetail(g.name, g.members, away, ts, asked!.get(g.name) ?? '[]', waiting)),
     }));
   }
 
-  private groupDetail(name: string, members: string[], away: Set<string>, ts: number): Pick<GroupsResult, 'lastAt' | 'last' | 'week' | 'unanswered' | 'archived'> {
-    const { latest, since, unanswered } = this.store.groupStats(name, members, ts - WEEK_MS);
+  private groupDetail(name: string, members: string[], away: Set<string>, ts: number, asked: string, waiting: string): Pick<GroupsResult, 'lastAt' | 'last' | 'week' | 'unanswered' | 'archived' | 'threads' | 'waiting' | 'decisions'> {
+    const { latest, since, unanswered } = this.store.groupStats(name, members, ts - WEEK_MS, asked);
     return {
       lastAt: latest?.createdAt ?? null,
       last: latest === null ? null : { sender: latest.sender, firstLine: firstLine(latest.body).slice(0, 100) },
       week: since,
       unanswered,
       archived: members.filter((m) => away.has(m)).sort(),
+      ...this.store.groupCounts(name, asked, waiting),
     };
   }
 
@@ -1343,6 +1735,7 @@ export class MurmurCore {
       throw new MurmurError('bad_request', 'invalid group name: ' + String(name));
     }
     const stripped = stripGroupPrefix(name);
+    refuseReserved(stripped);
     if (this.store.listGroups().some((g) => g.name === stripped)) {
       throw new MurmurError('bad_request', 'group already exists: ' + stripped);
     }
@@ -1571,6 +1964,7 @@ export class MurmurCore {
     if (handle === row.handle) {
       return handle;
     }
+    refuseReserved(handle);
     if (!this.claimable(handle, row.id)) {
       throw new MurmurError('bad_request', 'handle ' + handle + ' is taken by a live session or the owner');
     }
@@ -1591,6 +1985,7 @@ export class MurmurCore {
     }
     this.ensurePeer(handle);
     this.store.reassignSession(row.id, row.handle, handle, !shared);
+    this.store.moveMemberships(row.handle, handle, shared);
     if (others.length === 0 && !this.store.peerHasHistory(row.handle)) {
       this.store.moveUsage(row.handle, handle);
       this.store.deletePeer(row.handle);
@@ -1641,6 +2036,7 @@ export class MurmurCore {
     if (!HANDLE_RE.test(to)) {
       throw new MurmurError('bad_request', 'invalid handle: ' + to);
     }
+    refuseReserved(to);
     const holder = this.store.getPeer(to);
     if (holder !== null) {
       const taken = holder.isOwner || this.running([to]).has(to);
@@ -1734,7 +2130,7 @@ export class MurmurCore {
   // session other than exceptId holds it.
   claimable(handle: string, exceptId: number | null): boolean {
     this.ownMachine();
-    if (!HANDLE_RE.test(handle)) {
+    if (!HANDLE_RE.test(handle) || RESERVED_NAMES.includes(handle)) {
       return false;
     }
     const peer = this.store.getPeer(handle);
@@ -1873,6 +2269,83 @@ export class MurmurCore {
     } catch {
       // Counting must never fail a session: a failed write drops this count.
     }
+  }
+
+  // What the sessions spent and what murmur left out, over the period that ends
+  // today. Every number starts at the first counted day, and the rows add up:
+  // each kind's left out is plain minus the part of chars that is not murmur's
+  // own, and own is taken off once.
+  usageList(days: number, group?: string): UsageListResult {
+    const today = dayOf(this.nowMs());
+    const since = this.store.firstServedDay();
+    const shift = (day: string, by: number): string => new Date(Date.parse(day) + by * 86_400_000).toISOString().slice(0, 10);
+    const start = days === 0 ? (since ?? today) : shift(today, 1 - days);
+    // With nothing counted, from is tomorrow and no row is in the period.
+    const from = since === null ? shift(today, 1) : since > start ? since : start;
+    // The first counted day began part way through: what was sent before it did
+    // is stored and was not counted, so the comparison starts a day later.
+    const second = since === null ? from : shift(since, 1);
+    const full = second > start ? second : start;
+    const name = group?.replace(/^@/, '');
+    const members = name === undefined ? null : (this.store.listGroups().find((g) => g.name === name)?.members ?? []);
+    // A machine ahead in time zone has already begun a day the broker has not: it is shown too.
+    const spent = since === null ? [] : this.store.spentSums(from, shift(today, 2));
+    const end = spent.reduce((day, r) => (r.day > day ? r.day : day), today);
+    const byDay = new Map<string, { day: string; fresh: number | null; cached: number | null }>();
+    for (let day = start; day <= end; day = shift(day, 1)) {
+      byDay.set(day, { day, fresh: null, cached: null });
+    }
+    const served = { chars: 0 };
+    let murmur = 0;
+    const left = { lookup: 0, card: 0, shortened: 0, own: 0 };
+    const sessions = new Map<string, UsageListResult['sessions'][number]>();
+    const models = new Map<string, Map<string, number>>();
+    const session = (handle: string): UsageListResult['sessions'][number] => {
+      let found = sessions.get(handle);
+      if (found === undefined) {
+        const client = this.store.sessionsForHandle(handle)[0]?.client ?? null;
+        found = { handle, client, model: null, fresh: null, cached: null, chars: 0, left: 0 };
+        sessions.set(handle, found);
+      }
+      return found;
+    };
+    const counted = (handle: string): boolean => members === null || members.includes(handle);
+    for (const row of this.store.servedSums(from, full, today).filter((r) => counted(r.handle))) {
+      const out = row.plain - (row.chars - row.own);
+      served.chars += row.chars;
+      murmur += row.fullChars;
+      left[row.kind === 'lookup' || row.kind === 'card' ? row.kind : 'shortened'] += out;
+      left.own += row.own;
+      const s = session(row.handle);
+      s.chars += row.chars;
+      s.left += out - row.own;
+    }
+    for (const row of spent.filter((r) => counted(r.handle))) {
+      // intro is characters already, as the session's adapter measured its own text.
+      left.own += row.intro;
+      const s = session(row.handle);
+      s.left -= row.intro;
+      s.fresh = (s.fresh ?? 0) + row.fresh;
+      s.cached = (s.cached ?? 0) + row.cached;
+      const day = byDay.get(row.day) as UsageListResult['days'][number];
+      day.fresh = (day.fresh ?? 0) + row.fresh;
+      day.cached = (day.cached ?? 0) + row.cached;
+      if (row.model !== null) {
+        const own = models.get(row.handle) ?? new Map<string, number>();
+        models.set(row.handle, own.set(row.model, (own.get(row.model) ?? 0) + row.fresh));
+      }
+    }
+    for (const [handle, own] of models) {
+      session(handle).model = [...own].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+    }
+    return {
+      since,
+      days: [...byDay.values()],
+      served,
+      left,
+      other: since === null || full > today ? null : { since: full, murmur, ...this.store.otherWays(new Date(full + 'T00:00').getTime(), members) },
+      sessions: [...sessions.values()].sort((a, b) => a.handle.localeCompare(b.handle)),
+    };
   }
 
   // The sender's part of a push is the delivered body; of a card, the first line as shown.

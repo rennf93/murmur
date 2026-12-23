@@ -12,6 +12,7 @@ import {
   groupOfThread, isWaiting, loadGroups, markDone, noteMessage, refreshSoon, setDock, setFocusBox, showLatest, threadParticipants, threadSubject
 } from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
+import { answerNotes } from './tag-box.js';
 import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent } from './box.js';
 import { paintHead } from './thread-head.js';
 import { refreshDeliveries, renderCards, syncThread } from './cards.js';
@@ -25,6 +26,8 @@ const waiting = (dk) => { const msg = msgOf(dk); return msg ? isWaiting(msg) : d
 const save = (dk) => { const d = dk.m.save(); keepDraft(dk.t.id, occupied(d) ? d : null); };
 // A continued thread's box stays addressed to the group that went on.
 const boxGroup = (t) => groupOfThread(t.chainEnd || t.id);
+/** Whom a thread's box is about: its participants, but only who wrote where it began with an announcement to everyone. */
+const peopleOf = (t) => (t.writers ? [...new Set([...t.writers, ...t.messages.map((m) => m.sender)])] : threadParticipants(t));
 function paint(dk) {
   if (!dk.tools) return;
   const { t, m, toSum, reply } = dk;
@@ -39,7 +42,7 @@ function paint(dk) {
   const to = reply ? reply.to || [reply.sender] : m.c.to;
   m.note(to);
   const names = to.map(nameOf);
-  const gone = to.length || m.c.chosen ? [] : threadParticipants(t).filter(isArchived).map(nameOf);
+  const gone = to.length || m.c.chosen ? [] : peopleOf(t).filter(isArchived).map(nameOf);
   const none = reply ? 'Nobody is waiting for it. It stays in the thread.'
     : gone.length ? gone.join(', ') + (gone.length > 1 ? ' are' : ' is') + ' archived. Add a recipient.' : 'Add recipients';
   toSum.disabled = !!reply;
@@ -52,7 +55,7 @@ function paint(dk) {
 }
 function recipientsOf(t) {
   const g = boxGroup(t);
-  return g ? ['@' + g.name] : threadParticipants(t).filter((x) => x !== state.owner && !isArchived(x));
+  return g ? ['@' + g.name] : peopleOf(t).filter((x) => x !== state.owner && !isArchived(x));
 }
 function composer(dk) {
   const { t } = dk;
@@ -62,6 +65,8 @@ function composer(dk) {
     // A thread may be a group's conversation: nothing goes to single participants before the groups are known.
     pending: () => !state.groupsSeen || !!(t.continuedBy && !t.chainEnd),
     replying: () => dk.reply,
+    team: () => t.group || (boxGroup(t) || {}).name || null,
+    people: () => threadParticipants(t),
     onChange: () => { if (dk.tools) { paint(dk); save(dk); } },
     take: (d) => {
       restore(dk, {});
@@ -97,12 +102,13 @@ async function done(dk, res, payload, r, at) {
   const { t } = dk;
   const msg = r && t.messages.find((x) => x.id === r.id);
   const owed = !!r && (msg ? isWaiting(msg) : r.waiting);
-  if (!r) toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
+  if (!r) toast('Sent to ' + (res.everyone ? 'everyone' : fmtN((res.deliveries && res.deliveries.length) || payload.to.length)));
   else if (!owed) toast('Reply sent');
   else try {
     await markDone([r.id], { quiet: true, lenient: true });
     toast('Replied and marked done');
   } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
+  for (const note of answerNotes(res)) toast(note, 'info');
   leftOutNotice(res);
   refreshSoon();
   // A reply stays with its question, so only a send of its own can have landed elsewhere.
@@ -251,7 +257,7 @@ export function buildDock(t) {
   const node = h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
     h('div', { class: 'dock-surface' },
       dk.quote, h('div', { class: 'dock-to' }, dk.toSum), dk.editor,
-      m.archivedLine, m.body, m.bodyErr, dk.waitLine, dk.tools.el)));
+      m.archivedLine, m.body, m.tagList, m.tagLine, m.bodyErr, dk.waitLine, dk.tools.el)));
   new ResizeObserver(clearDock).observe(node);
   return node;
 }

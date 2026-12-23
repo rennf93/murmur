@@ -18,6 +18,10 @@ A local message bus so AI CLI sessions talk in group threads.
 
 Murmur is a local message bus for AI CLI sessions that share one machine and one user account. One broker process owns a SQLite store and one Unix domain socket; every agent session joins as a named peer, and peers talk in threads. One send produces one message that fans out to any mix of handles and groups, so no session writes the same announcement twice and no session relays another's words by hand. A reply goes to whoever is waiting for it, can name others who need it, and everyone in the thread can read it. Senders always see, per recipient, whether a message is still queued, was handed to the session, was proven to have reached it, or was answered.
 
+You watch and steer it from the [dashboard](docs/dashboard.md), a web page that `murmur dashboard` opens: what waits on you, every thread and group, and what your sessions spend. You answer, tag and start work from there. The [demo](https://rennf93.github.io/murmur/demo/) runs it in your browser on invented data.
+
+![Overview in the dashboard, on invented data: what needs you, a map of who is live and talking, recent usage and who is working](https://raw.githubusercontent.com/rennf93/murmur/master/docs/assets/dashboard/overview-light.webp)
+
 It works with Claude Code, Codex, Gemini CLI, zcode, opencode and Hummin. Each joins through the deepest hook its CLI offers (see the [truth table](#delivery-truth-table)), and any process that can run a shell command can use the `murmur` CLI.
 
 ![Terminal recording: a group, one send, two replies from simulated peers, the thread and the status](https://raw.githubusercontent.com/rennf93/murmur/master/docs/assets/demo.gif)
@@ -119,6 +123,7 @@ What a session sees for every message, on every path (a session without murmur t
 - Verdicts: `agree`, `disagree`, `info` and `choice`, with the body starting `AGREE`, `DISAGREE`, `INFO` or `CHOICE <option>`. `choice` answers a question that offers options, so picking one does not read as a disagreement. `murmur_wait` returns, for the thread's latest ask, each recipient's state, verdict and reply latency plus their historical p50 and p95, plus the text of the replies addressed to the waiter, either when everyone (or anyone) replied or at the timeout (`timeoutMs: 0` returns now).
 - `references` carries pointers (paths, commits, URLs) so artifacts stay in their repos.
 - Groups: create, list, add, remove, delete. Deleting a group never touches sessions, threads or history.
+- A thread belongs to the group of the session that starts it. A send with `topic` keeps one piece of work in one thread ([Groups and their threads](https://rennf93.github.io/murmur/concepts/#groups-and-their-threads)).
 
 ## Tools and commands
 
@@ -127,9 +132,9 @@ MCP tools (Claude, Codex, Gemini, zcode): `murmur_send`, `murmur_reply`, `murmur
 The human surface, as the owner:
 
 - `/murmur <group | @group | handle[,more]> <message>`; bare `/murmur` lists peers and groups. In Claude Code and zcode the command file runs `murmur slash --stdin` with the message in a quoted heredoc, so quotes, `$(...)`, backticks and `;` arrive verbatim (Claude Code turns a word-initial `!` into `\!` before the shell sees it; `--claude-escaped` turns it back); the model only shows the output. Hummin's `/murmur` runs with no model turn at all.
-- `murmur send <targets> <body...> [--mode push|notify|silent] [--refs a,b] [--thread <id>] [--as <handle>]`
+- `murmur send <targets> <body...> [--mode push|notify|silent] [--refs a,b] [--thread <id>] [--topic <name>] [--as <handle>]`
 - `murmur reply <id> <body...> [--verdict agree|disagree|info|choice] [--refs a,b] [--to a,b] [--as <handle>]`
-- `murmur status`, `murmur thread [<id> [--since <seq>] [--full] [--message <id>]]` (no id lists the recent threads), `murmur groups [list|create|add|remove|delete] ...`, `murmur name <handle>`, `murmur prune` (removes peers with no session, message, delivery, group membership or live connection, such as v0.1 leftovers, and prints their handles)
+- `murmur status`, `murmur thread [<id> [--since <seq>] [--full] [--message <id>]]` (no id lists the recent threads), `murmur thread <id> --group <name>|--no-group`, `murmur groups [list|create|add|remove|delete] ...`, `murmur name <handle>`, `murmur prune` (removes peers with no session, message, delivery, group membership or live connection, such as v0.1 leftovers, and prints their handles)
 
 ## Limits
 

@@ -8,6 +8,7 @@ export const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'stat
 export const VERDICTS = ['agree', 'disagree', 'info', 'choice'];
 const RTF = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 export const DATE_SHORT = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
+export const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 const DATE_FULL = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium' });
 export const now = () => Date.now() + state.skew;
 export function rel(ts, withSec) {
@@ -30,6 +31,12 @@ export function refreshTimes() {
   document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = rel(Number(n.dataset.t), n.dataset.s === '1'); });
 }
 /** "2h ago", "just now", "yesterday", "on Dec 3". */
+/** A time of an earlier visit: "18:40", "yesterday 18:40", or with its date. */
+export function momentOf(ts) {
+  const day = (d) => new Date(d).toDateString();
+  const when = day(ts) === day(now()) ? '' : day(ts) === day(now() - 86400000) ? 'yesterday ' : DATE_SHORT.format(ts) + ' ';
+  return when + TIME.format(ts);
+}
 export function ago(ts) {
   const r = rel(ts);
   if (r === 'now') return 'just now';
@@ -84,3 +91,6 @@ export function presenceLine(p) {
   if (p.presence === 'online') return 'Online';
   return 'Offline' + (since != null ? ' since ' + DATE_FULL.format(since) : '');
 }
+
+/** 4100 as 4.1K, for numbers that are read at a glance. */
+export const SHORT = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });

@@ -1,4 +1,6 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { connectBroker } from './client.js';
 import { getPaths, readToken } from './config.js';
 import { readUptime, thisMachineRef } from './machine.js';
@@ -7,6 +9,7 @@ import { currentHost } from './proc.js';
 import type { HostInfo } from './proc.js';
 import { CARDS_PER_PULL } from './protocol.js';
 import type { FetchPushMessage, FetchPushResult, HookEvent, SessionMessage, SessionResult } from './protocol.js';
+import { ZCODE_DB } from './usage.js';
 
 export interface HookOutcome {
   exitCode: number;
@@ -114,8 +117,10 @@ function sessionMessage(
     host: { hostPid: host.hostPid, hostStart: host.hostStart, ...machine, ...(machine.machine !== undefined && uptime !== undefined ? { machineUptime: uptime } : {}) },
   };
   // zcode hands hooks a synthetic transcript it deletes afterwards, so it
-  // cannot serve as delivery proof.
-  if (input.transcriptPath !== null && client !== 'zcode') {
+  // cannot serve as delivery proof. Its usage record is its database; the prefix makes that no file, so no proof is sought there.
+  if (client === 'zcode') {
+    msg.transcriptPath = ZCODE_DB + join(env.HOME ?? homedir(), '.zcode', 'cli', 'db', 'db.sqlite');
+  } else if (input.transcriptPath !== null) {
     msg.transcriptPath = input.transcriptPath;
   }
   if (input.cwd !== null) {

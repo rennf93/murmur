@@ -40,12 +40,12 @@ for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.
 mkdirSync(join(assetsPath, 'sub.js'));
 
 // An invented frame and its pages, in a folder.
-const PAGE_NAMES = ['chat', 'groups', 'group', 'sessions', 'session', 'settings', 'missing'];
+const PAGE_NAMES = ['overview', 'usage', 'health', 'chat', 'groups', 'group', 'sessions', 'session', 'settings', 'missing'];
 function writeSite(dir: string): void {
   writeFileSync(
     join(dir, 'frame.html'),
-    '<!doctype html><!--title--><a href="#threadlist">Skip to threads</a><a href="%ROOT%chat">Chat</a><a href="%ROOT%groups">Groups</a>' +
-      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%settings">Settings</a><div class="app" id="app"><nav id="side"></nav>' +
+    '<!doctype html><!--title--><a href="#threadlist">Skip to threads</a><a href="%ROOT%overview">Overview</a><a href="%ROOT%chat">Chat</a><a href="%ROOT%groups">Groups</a>' +
+      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%usage">Usage</a><a href="%ROOT%health">Health</a><a href="%ROOT%settings">Settings</a><div class="app" id="app"><nav id="side"></nav>' +
       '<h1><!--heading--></h1><!--main--></div><!--script-->',
   );
   mkdirSync(join(dir, 'pages'), { recursive: true });
@@ -527,6 +527,11 @@ describe('dashboard routes', () => {
     ['GET', '/api/inbox', undefined, { type: 'inbox', unreadOnly: true }],
     ['POST', '/api/thread-update', { threadId: 4, name: 'Plan', state: 'resolved', archived: true, stray: 1 }, { type: 'thread-update', threadId: 4, name: 'Plan', state: 'resolved', archived: true }],
     ['POST', '/api/thread-update', { threadId: 4, name: null }, { type: 'thread-update', threadId: 4, name: null }],
+    ['POST', '/api/thread-update', { threadId: 4, group: null }, { type: 'thread-update', threadId: 4, group: null }],
+    ['GET', '/api/threads?group=crew&filter=waiting', undefined, { type: 'threads', limit: 30, pending: true, group: 'crew', filter: 'waiting' }],
+    ['POST', '/api/send', { to: [], body: '@crew hi' }, { type: 'send', threadId: null, to: [], body: '@crew hi' }],
+    ['POST', '/api/reply', { messageId: 9, body: '@bob hi', to: [] }, { type: 'reply', messageId: 9, body: '@bob hi', to: [] }],
+    ['POST', '/api/send', { to: ['crew'], body: 'side', topic: 'limits' }, { type: 'send', threadId: null, to: ['crew'], body: 'side', topic: 'limits' }],
     ['POST', '/api/send', { to: ['crew'], body: 'side', newThread: true }, { type: 'send', threadId: null, to: ['crew'], body: 'side', newThread: true }],
     ['GET', '/api/thread?threadId=4', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false, deliveries: true }],
     [
@@ -618,7 +623,7 @@ describe('dashboard routes', () => {
     ['POST', '/', undefined, 404],
     ['POST', '/api/send', '{not json', 400],
     ['POST', '/api/send', '[]', 400],
-    ['POST', '/api/send', JSON.stringify({ to: [], body: 'x' }), 400],
+    ['POST', '/api/send', JSON.stringify({ to: 'a', body: 'x' }), 400],
     ['POST', '/api/send', JSON.stringify({ to: ['a'], body: '' }), 400],
     ['POST', '/api/reply', JSON.stringify({ messageId: 1 }), 400],
     ['POST', '/api/groups', JSON.stringify({ action: 'list', name: 'x' }), 400],
@@ -645,7 +650,7 @@ describe('dashboard routes', () => {
     expect(await get()).toEqual({ handle: 'renn', display: '', role: '', version });
     const post = await fetch(base + '/api/settings', { method: 'POST', headers: auth, body: JSON.stringify({ display: '  Renn F  ', role: 'lead' }) });
     expect(await post.json()).toEqual({ handle: 'renn', display: 'Renn F', role: 'lead', version });
-    expect(fake.request.mock.calls.map((c) => c[0])).toContainEqual({ type: 'register', clientKind: 'cli', owner: true, display: 'Renn F', role: 'lead' });
+    expect(fake.request.mock.calls.map((c) => c[0])).toContainEqual({ type: 'register', clientKind: 'cli', owner: true, dashboard: true, display: 'Renn F', role: 'lead' });
     await fetch(base + '/api/settings', { method: 'POST', headers: auth, body: JSON.stringify({ role: '' }) });
     expect(owner).toMatchObject({ display: 'Renn F', role: '' });
     expect(await get()).toMatchObject({ role: '' });
@@ -668,6 +673,15 @@ describe('dashboard routes', () => {
     expect(await res.json()).toEqual({ error: { code: 'unknown_thread', message: 'no thread 4' } });
   });
 
+  // A send the broker may have stored (it dropped before answering) must not read as one it never got.
+  it.each(['broker_down', 'broker_closed'] as const)('answers a send that meets %s with 503 and that code', async (which) => {
+    responder = () => {
+      throw new MurmurError(which, 'no broker');
+    };
+    const res = await call(dash, 'POST', '/api/send', { body: { to: ['alice'], body: 'hi' } });
+    expect([res.status, code(res)]).toEqual([503, which]);
+  });
+
   it('maps an unexpected failure to 500 without leaking its text', async () => {
     responder = () => {
       throw new Error('secret path /x');
@@ -675,6 +689,72 @@ describe('dashboard routes', () => {
     const res = await fetch(base + '/api/status', { headers: auth });
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toContain('secret');
+  });
+});
+
+// What these routes say, without the headers and the text call also hands back.
+const said = async (path: string): Promise<Pick<Answer, 'status' | 'body'>> => {
+  const { status, body } = await call(dash, 'GET', path);
+  return { status, body };
+};
+
+describe('dashboard health', () => {
+  const read = async (): Promise<Pick<Answer, 'status' | 'body'>> => said('/api/health');
+  const ours = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+
+  it.each<[string, () => unknown, Record<string, unknown>]>([
+    ['the broker\'s answer and our version', () => ({ version: '9.9.9', now: 5 }), { version: '9.9.9', now: 5, dashboard: ours }],
+    ['no version for a broker that does not know health', () => {
+      throw new MurmurError('bad_request', 'unknown message type: health');
+    }, { version: null, dashboard: ours }],
+  ])('says %s', async (_name, broker, body) => {
+    responder = broker;
+    expect(await read()).toEqual({ status: 200, body });
+    expect(fake.request).toHaveBeenCalledWith({ type: 'health' });
+  });
+
+  it('passes every other refusal on', async () => {
+    responder = () => {
+      throw new MurmurError('bad_request', 'only the owner reads health');
+    };
+    expect((await read()).status).toBe(400);
+  });
+});
+
+describe('dashboard usage', () => {
+  const read = async (query = ''): Promise<Pick<Answer, 'status' | 'body'>> => said('/api/usage' + query);
+  const LIST = { since: null, days: [] };
+
+  it.each<[string, Record<string, unknown>]>([
+    ['', { type: 'usage', list: true, days: 7 }],
+    ['?days=14&group=', { type: 'usage', list: true, days: 14 }],
+    ['?days=0&group=crew', { type: 'usage', list: true, days: 0, group: 'crew' }],
+  ])('passes days and group of "%s"', async (query, request) => {
+    responder = () => LIST;
+    expect(await read(query)).toEqual({ status: 200, body: LIST });
+    expect(fake.request).toHaveBeenCalledWith(request);
+  });
+
+  it.each(['?days=1', '?days=30', '?days=x'])('refuses %s', async (query) => {
+    expect((await read(query)).status).toBe(400);
+    expect(fake.request).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'usage' }));
+  });
+
+  it.each<[string, () => unknown]>([
+    ['one that does not know usage', () => {
+      throw new MurmurError('bad_request', 'unknown message type: usage');
+    }],
+    ['one that answers as to a session', () => ({ record: null })],
+  ])('says no days for an older broker: %s', async (_name, broker) => {
+    responder = broker;
+    expect(await read()).toEqual({ status: 200, body: { days: null } });
+  });
+
+  it('passes every other refusal on', async () => {
+    responder = () => {
+      throw new MurmurError('bad_request', 'only the owner reads usage');
+    };
+    expect((await read()).status).toBe(400);
   });
 });
 
@@ -697,12 +777,16 @@ describe('dashboard page', () => {
   });
 
   it.each([
+    ['/overview', 'overview', 'overview'],
+    ['/usage', 'usage', 'usage'],
+    ['/health', 'health', 'health'],
     ['/chat', 'chat', 'chat'],
     ['/chat/t214', 'chat', 'chat'],
     ['/chat/t214/m6574', 'chat', 'chat'],
     ['/groups', 'groups', 'groups'],
     ['/group/alpha', 'group', 'groups'],
     ['/group/%40alpha/members', 'group', 'groups'],
+    ['/group/alpha/threads', 'group', 'groups'],
     ['/sessions', 'sessions', 'sessions'],
     ['/sessions/archived', 'sessions', 'sessions'],
     ['/session/studio-2', 'session', 'sessions'],
@@ -821,6 +905,9 @@ describe('dashboard page', () => {
   it('builds every real page with one heading, one main, a title and no hash address', async () => {
     const own = await start(fake, { assetsDir: new URL('../dashboard/', import.meta.url) });
     for (const [path, rail] of [
+      ['/overview', 'overview'],
+      ['/usage', 'usage'],
+      ['/health', 'health'],
       ['/chat', 'chat'],
       ['/groups', 'groups'],
       ['/group/alpha', 'groups'],

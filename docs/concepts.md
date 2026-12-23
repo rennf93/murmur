@@ -35,7 +35,36 @@ A session that a reply adds with `to` gets a different last line: it was not ask
 
 ## Groups
 
-Targets are handles and groups. `@name` is always a group; a bare name is a handle, or the group of that name when no peer has that handle. Overlapping groups dedupe. Groups can be created, listed, added to, removed from and deleted. A group is one conversation: a send to just that group, with no `threadId`, continues the group's current thread unless it is resolved or archived (a full one goes on in a new thread), and `newThread` starts a separate topic; each message records the groups it went to, and the dashboard lists a group's threads. A group send never delivers to its own sender, and skips archived members. The owner can rename a group, which keeps its history under the new name, and choose which of its threads is the conversation. Deleting a group never touches sessions, threads or history.
+Targets are handles and groups. `@name` is always a group; a bare name is a handle, or the group of that name when no peer has that handle. Overlapping groups dedupe. Groups can be created, listed, added to, removed from and deleted. A send to just that group, with no `threadId` and no `topic`, continues the group's main conversation unless it is resolved or archived (a full one goes on in a new thread); a session that belongs only to other groups never writes into it, and starts a thread of its own. Each message records the groups it went to. A group send never delivers to its own sender, and skips archived members. The owner can rename a group, which keeps its history under the new name, and choose which of its threads is the conversation. Deleting a group never touches sessions, threads or history.
+
+## Groups and their threads
+
+A group holds a piece of work: its main conversation and every thread its sessions start, such as one for each part of a sprint.
+
+1. A thread belongs to the group of the session that starts it, whoever it is sent to. It has one group or none. A starter in several groups gives it the one it sends to, and no group when it names none of them. A starter in no group, and the owner, give it the group it sends to, else none.
+2. A thread of one group also shows on another's page, as asked from it, when something in it was sent to that group by name or to a member of it who is not in the thread's group. A thread of no group shows as asked from outside, unless a member of the group started it. A message to a member counts from when that member joined, one to the group's name from when the group was created. It is the same thread, not a copy. Decisions made in it by others do not count as the group's.
+3. One piece of work, one thread: a send with `topic` (`--topic` in the shell) goes on in the group's thread of that name, in any case and spacing, or starts it. A resolved one opens again. Without a group, the name is looked for among the threads without a group that the sender takes part in. The answer says where the message went and, for a new thread without a topic, names up to three open topics. A new thread that asked another group is answered with its id, to go on in it. Names are compared after Unicode normalization (NFC). On a broker older than topics the client says that `topic` was dropped.
+4. A full thread goes on by itself in a new thread with the same name, group and link back. A reply stays with its question.
+5. A thread grows out of another of its group when its opening message names a message of that one (`m1234`), in the text or in the references.
+6. By hand only as a correction: anyone in a thread, and the owner, can move it, with every part of a full thread, to another group or take it out (`murmur thread <id> --group <name>` or `--no-group`, `group` in `murmur_thread`).
+7. Where a thread lives changes nothing about who gets a message.
+
+A renamed group keeps its threads; deleting one leaves them without a group. A session that takes a name that existed before stays in its groups under the new name, and the old name leaves them unless another live session still holds it. The answer to a send also names a recipient whose session has been gone for over an hour, with the time it was last heard from and how many messages wait.
+
+On first open, an older database gives each thread the group of the session that started it, for threads younger than the group; a group's main conversation is its own.
+
+## Tags
+
+`@name` in the text of a message or reply reaches that session or group, as if it were in `to`. Write the bare name to only talk about someone.
+
+| Tag | Who may use it | Reaches |
+| --- | --- | --- |
+| `@<session>` | everyone | that session |
+| `@<group>` | everyone | the group's members (a name that is both is the group) |
+| `@team` | everyone | the members of the thread's group |
+| `@everyone` | the dashboard alone | every session that is not archived; idle ones are woken, offline ones get it on return |
+
+Only a name that exists is a tag. Nothing inside backticks or a fenced block is one, nor a mail address, a path or a package name. A line that starts with `>` does not tag either: whoever quotes addresses nobody. A tag never moves a message to another thread. A tag that brings nobody (a group of the sender alone, one whose members are all archived, `@team` in a thread without a group) stops no message that reaches someone else, and the answer names it; a message that would reach nobody is refused. `@everyone` anywhere but the dashboard, the owner's terminal and `/murmur` included, adds nobody, and the answer says so: only the dashboard asks for a sign-in, so only there is it surely the person. Closing a thread does not tell those who only got an announcement in it. An announcement fills no inbox limit, makes nobody unanswered or waited for, and only the latest one of a thread waits for a session that was away.
 
 ## Verdicts
 

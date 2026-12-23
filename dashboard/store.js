@@ -1,14 +1,16 @@
 /* The loaders of the shared data and what changes it. What draws it is above: see redraw in state.js. */
 import { debounce } from './dom.js';
+import { atMostEvery } from './pace.js';
 import { redraw, state } from './state.js';
 import { fmtN } from './format.js';
-import { api } from './api.js';
+import { api, brokerAway } from './api.js';
 import { toast } from './windows.js';
 
 export async function loadStatus() {
   const s = await api('/api/status');
   state.skew = s.now - Date.now();
   state.peers = s.peers;
+  state.tags = !!s.tags;
   state.peerMap = new Map(s.peers.map((p) => [p.handle, p]));
   const owner = s.peers.find((p) => p.isOwner);
   state.owner = owner ? owner.handle : null;
@@ -108,13 +110,14 @@ export async function reloadAll() {
   const threads = loadThreads();
   const inbox = loadInbox();
   const groups = loadGroups();
+  healthSoon();
   if (started === undefined) {
     started = Promise.all([status, groups]);
     started.catch(() => {}); // whoever takes it handles it
   }
   const results = await Promise.allSettled([status, threads, inbox, groups]);
   const failed = results.find((r) => r.status === 'rejected');
-  if (failed && failed.reason.code === 'broker_down') {
+  if (failed && brokerAway(failed.reason)) {
     // What is on screen stays; the sidebar is drawn anyway, so Settings can be opened.
     state.loading.peers = false; redraw('people');
   } else if (failed && failed.reason.status !== 401) {
@@ -122,12 +125,36 @@ export async function reloadAll() {
     redraw('list'); redraw('people');
   }
 }
-export const refreshSoon = debounce(() => { Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]); redraw('page'); }, 500);
+const LOADERS = { status: loadStatus, threads: loadThreads, inbox: loadInbox, groups: loadGroups };
+function round(asks = Object.keys(LOADERS)) {
+  Promise.allSettled(asks.map((a) => LOADERS[a]()));
+  healthSoon();
+  redraw('page');
+}
+export const refreshSoon = debounce(() => round(), 500);
+/* What the stream calls for each message. A page may give start() `every`, how often it wants a round under traffic,
+   and `asks`, what it shows. Without them it is refreshSoon, which everything the owner does calls on every page. */
+export let streamRound = refreshSoon;
+let every = 0;
+let asks = Object.keys(LOADERS);
+let roundAt = 0;
+export function setRound(page) {
+  if (!page.every) return;
+  every = page.every;
+  asks = page.asks || asks;
+  streamRound = atMostEvery(every, () => { roundAt = Date.now(); round(asks); });
+}
+export const roundRanLately = () => Date.now() - roundAt < every;
+/** Loads those of `parts` that this page's rounds leave out, for what is about to show them. null: none is left out. */
+export function loadUnasked(parts) {
+  const out = parts.filter((p) => !asks.includes(p));
+  return out.length ? Promise.allSettled(out.map((p) => LOADERS[p]())) : null;
+}
 export function threadParticipants(t) {
   const known = state.index.get(t.id);
   if (known) return known.participants;
   const set = new Set();
-  for (const m of t.messages) { set.add(m.sender); (m.deliveries || []).forEach((d) => set.add(d.recipient)); }
+  for (const m of t.messages) { set.add(m.sender); if (!m.everyone) (m.deliveries || []).forEach((d) => set.add(d.recipient)); }
   return [...set];
 }
 export function threadSubject(t) {
@@ -143,6 +170,7 @@ export const groupOfThread = (id) => state.groups.find((g) => g.threadId === id)
 function applyMeta(id, r) {
   const m = { name: r.name == null ? null : r.name, state: r.state === 'resolved' ? 'resolved' : 'open', stateAt: r.stateAt || null, stateBy: r.stateBy || null,
     archived: !!r.archived };
+  if (r.group !== undefined) Object.assign(m, { group: r.group, parent: r.parent });
   const e = state.index.get(id);
   if (e) Object.assign(e, m);
   if (state.thread && state.thread.id === id) Object.assign(state.thread, m);
@@ -184,6 +212,31 @@ export async function markDone(ids, opts = {}) {
   await loadInbox().catch(() => {});
   refreshSoon();
   return n;
+}
+/* The health answer: one loader for the rail's count and the pages that show it. The broker needs up to 60 ms for
+   it, so: once when a document starts, then at most every 5 seconds while something arrives, never while hidden. */
+const HEALTH_EVERY = 5000;
+let healthAt = 0;
+let healthTimer = 0;
+async function loadHealth() {
+  healthTimer = 0;
+  if (document.hidden) return;
+  healthAt = Date.now();
+  try {
+    state.health = await api('/api/health');
+    state.healthError = null;
+  } catch (e) { state.healthError = e; }
+  redraw('health');
+}
+export function healthSoon() {
+  if (!healthTimer && !document.hidden) healthTimer = setTimeout(loadHealth, Math.max(0, healthAt + HEALTH_EVERY - Date.now()));
+}
+/** What the rail counts: the broker away, a broker of another version, each thing close to a limit. An older broker: nothing. */
+export function problems() {
+  const a = state.health;
+  if (state.healthError && brokerAway(state.healthError)) return 1;
+  if (!a || a.version === null) return 0;
+  return Number(a.version !== a.dashboard) + a.near.sessions.length;
 }
 /* groups */
 export async function groupCall(action, name, members, more) {

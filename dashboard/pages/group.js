@@ -1,7 +1,7 @@
 /* The page of one group: its head, its tabs and the shown one. */
 import { el, h, icon } from '../dom.js';
 import { state } from '../state.js';
-import { DATE_SHORT, plural } from '../format.js';
+import { DATE_SHORT, peerOf, plural } from '../format.js';
 import { toast } from '../windows.js';
 import { groups, visit } from '../links.js';
 import { hand, handed } from '../handover.js';
@@ -9,11 +9,13 @@ import { setPageName } from '../rail.js';
 import { openComposer } from '../compose.js';
 import { draw, failure, follow, groupOf, href, load, loaded, skeleton } from '../rows.js';
 import { takeNamed } from '../new-group.js';
-import { conversationTab, decisionsTab, membersTab, oldBroker, topicsTab } from '../group-tabs.js';
+import { conversationTab, decisionsTab, membersTab, oldBroker } from '../group-tabs.js';
+import { topicsTab } from '../group-threads.js';
+import { unsettled } from '../group-facts.js';
 import { settingsTab } from '../group-settings.js';
 import { start } from '../frame.js';
 
-const TABS = [['conversation', 'Conversation'], ['topics', 'Topics'], ['decisions', 'Decisions'], ['members', 'Members'], ['settings', 'Settings']];
+const TABS = [['threads', 'Threads'], ['conversation', 'Conversation'], ['decisions', 'Decisions'], ['members', 'Members'], ['settings', 'Settings']];
 
 /** The tab's group was deleted: the page lets go of it, unless the owner has moved on. */
 function drop(at) {
@@ -22,7 +24,7 @@ function drop(at) {
   return true;
 }
 
-const MAKE = { conversation: conversationTab, topics: topicsTab, decisions: decisionsTab, members: membersTab, settings: (at) => settingsTab(at, drop) };
+const MAKE = { threads: topicsTab, conversation: conversationTab, decisions: decisionsTab, members: membersTab, settings: (at) => settingsTab(at, drop) };
 
 /* ---------- one group: the page ---------- */
 let one = null; // what the page shows: { name, tab, born, view }
@@ -32,8 +34,10 @@ let nodes = null;
 function build() {
   host.classList.add('grp');
   const meta = h('p', { class: 'num' });
-  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name] }) }, icon('send', 's'),
-    'Message group');
+  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name], newThread: false }) },
+    icon('send', 's'), 'Message group');
+  const fresh = h('button', { type: 'button', class: 'btn btn-primary btn-s', onclick: () => openComposer({ to: ['@' + one.name], newThread: true }) },
+    icon('plus', 's'), 'New thread');
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
   const edges = () => {
     tabs.classList.toggle('more-l', tabs.scrollLeft > 1);
@@ -53,7 +57,7 @@ function build() {
     visit(to.getAttribute('href'), { replace: true });
   });
   tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
-  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta), msg);
+  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta), h('div', { class: 'ph-btns' }, fresh, msg));
   const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
   const body = h('div', { class: 'ph-body' });
   host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));
@@ -65,6 +69,16 @@ function leaveView() {
 }
 
 const nameIt = (name, tab) => setPageName(name, ', ' + TABS.find((t) => t[0] === tab)[1]);
+
+/** What stands behind a tab's name. A broker that does not count leaves it bare. */
+const countOf = (g, id) => ({ threads: g.threads, decisions: g.decisions, members: g.members.length })[id];
+function paintTabs(g) {
+  draw(nodes.tabs, JSON.stringify([one.tab, one.name, g.threads, g.members.length, g.decisions]), () => TABS.map(([id, label]) => {
+    const n = countOf(g, id);
+    return h('a', { href: href(one.name, id), role: 'tab', 'data-k': id, 'aria-selected': String(id === one.tab), 'aria-controls': 'group-tab',
+      tabindex: id === one.tab ? '0' : '-1' }, label, n === undefined ? null : h('span', { class: 'num', text: ' ' + n }));
+  }));
+}
 
 /** Header, tabs and the shown tab. Called when the address changes and on every refresh. */
 function paintGroup(error) {
@@ -92,13 +106,11 @@ function paintGroup(error) {
   nodes.body.hidden = true;
   nameIt(g.name, one.tab);
   if (takeNamed(g.name)) { el.title.tabIndex = -1; el.title.focus({ preventScroll: true }); }
-  nodes.meta.textContent = [plural(g.members.length, 'member', 'members'),
-    ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', g.unanswered + ' unanswered']),
+  const gone = g.members.filter((hd) => (peerOf(hd) || {}).presence === 'offline').length;
+  nodes.meta.textContent = [plural(g.members.length, 'member', 'members') + (gone ? ', ' + gone + ' gone' : ''),
+    ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', unsettled(g).n + ' ' + unsettled(g).word]),
     'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ');
-  draw(nodes.tabs, one.tab + ':' + one.name + ':' + g.members.length, () => TABS.map(([id, label]) => h('a', {
-    href: href(one.name, id), role: 'tab', 'data-k': id, 'aria-selected': String(id === one.tab), 'aria-controls': 'group-tab',
-    tabindex: id === one.tab ? '0' : '-1',
-  }, label, id === 'members' ? h('span', { class: 'num', text: ' ' + g.members.length }) : null)));
+  paintTabs(g);
   const on = nodes.tabs.querySelector('[aria-selected="true"]');
   if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (on && handed.tab) { handed.tab = false; on.focus(); }
@@ -114,13 +126,16 @@ function paintGroup(error) {
 
 export const groupPage = {
   id: 'group',
+  every: 4000,
+  asks: ['inbox', 'threads'],
   parent: 'groups',
   up: () => h('a', { class: 'up', href: groups() }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Groups' })),
   open(node, args) {
     const name = args[0];
     if (!name) { visit(groups(), { replace: true }); return null; }
     if (!host) { host = node; build(); }
-    const tab = TABS.some((t) => t[0] === args[1]) ? args[1] : 'conversation';
+    const tab = TABS.some((t) => t[0] === args[1]) ? args[1] : 'threads';
+    if (args[1] === 'topics') history.replaceState(history.state, '', href(name, tab)); // the tab's former address
     if (!one || one.name !== name || one.tab !== tab) {
       leaveView();
       // The same group on another tab keeps what tells it apart after a rename.
