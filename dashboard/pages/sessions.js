@@ -115,9 +115,7 @@ function sessionRow(p) {
     cell('Unanswered', 'r', meter(p)),
     h('td', { class: 'r act-cell' }, h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'm:' + p.handle, 'aria-haspopup': 'menu',
       'aria-expanded': 'false', 'aria-label': 'Actions for ' + nameOf(p.handle), onclick: (e) => rowMenu(e.currentTarget, p) }, icon('dots', 's'))));
-  rowLink(row, link(p.handle), travel);
-  row.dataset.go = link(p.handle);
-  return row;
+  return rowLink(row, link(p.handle), travel);
 }
 function paintTable(error) {
   if (!table) return;

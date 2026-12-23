@@ -15,6 +15,8 @@ export function rowLink(row, address, before) {
   };
   row.addEventListener('click', open);
   row.addEventListener('auxclick', open);
+  row.dataset.go = address;
+  return row;
 }
 export const groupOf = (name) => state.groups.find((g) => g.name === name);
 export const clean = (v) => v.trim().replace(/^@/, '');

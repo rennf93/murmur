@@ -25,7 +25,7 @@ function paintList(host, body, error) {
     const stale = gs.some(oldBroker);
     const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
     const rows = gs.map((g) => {
-      const row = h('tr', { 'data-go': href(g.name) },
+      const row = h('tr', null,
         h('td', null, h('div', { class: 'who' }, groupAv(), h('div', null,
           h('a', { class: 'who-name', href: href(g.name), 'data-k': g.name, title: g.name }, h('span', { class: 'clip', text: g.name })),
           h('small', { text: g.members.length ? g.members.filter(live).length + ' live of ' + g.members.length : 'No members yet' })))),
@@ -40,8 +40,7 @@ function paintList(host, body, error) {
         cell('Unanswered', 'r', stale ? muted('-') : g.unanswered ? String(g.unanswered) : muted('0')),
         cell('This week', 'r xl', stale ? muted('-') : g.week ? String(g.week) : muted('0')),
         cell('Last message', 'r', stale ? muted('-') : g.lastAt ? timeEl(g.lastAt) : muted('None')));
-      rowLink(row, href(g.name));
-      return row;
+      return rowLink(row, href(g.name));
     });
     const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
     return [stale ? note(OLD) : null, h('section', { class: 'panel', 'aria-label': 'All groups' }, h('table', { class: 'tbl' },
