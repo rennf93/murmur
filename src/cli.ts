@@ -390,12 +390,16 @@ async function sendAs(
     if (result.continues !== undefined) {
       out('thread ' + String(result.continues) + ' is full, this went to thread ' + String(result.threadId) + ', which goes on from it\n');
     }
-    if (result.fullInbox !== undefined) {
-      out('left out, inbox full: ' + result.fullInbox.join(', ') + '\n');
-    }
+    printLeftOut(result.fullInbox, out);
     return 0;
   } finally {
     client.close();
+  }
+}
+
+function printLeftOut(fullInbox: string[] | undefined, out: Sink): void {
+  if (fullInbox !== undefined) {
+    out('left out, inbox full: ' + fullInbox.join(', ') + '\n');
   }
 }
 
@@ -437,6 +441,7 @@ async function cmdReply(args: string[], out: Sink, err: Sink): Promise<number> {
       out('to: ' + recipientsOf(result).join(', ') + '\n');
     }
     out('message ' + String(result.messageId) + ' thread ' + String(result.threadId) + ' seq ' + String(result.seq) + '\n');
+    printLeftOut(result.fullInbox, out);
     return 0;
   } finally {
     client.close();

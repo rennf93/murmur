@@ -2195,9 +2195,27 @@ describe('full threads go on', () => {
     expect(core.threadView(old, null)).not.toHaveProperty('continuedBy');
   });
 
+  it.each(['resolved', 'archived'])('a plain group send whose continuation is %s starts another from the full one', (how) => {
+    const old = full();
+    const closed = send(old, 'next', ['beta']).threadId;
+    store.updateThread(closed, how === 'resolved' ? { state: 'resolved' } : { archivedAt: now });
+    // The owner chose the full thread as the conversation again.
+    store.setGroupThread('team', old);
+    const next = send(null, 'fresh');
+    expect(next.threadId).not.toBe(closed);
+    expect(next.continues).toBe(old);
+    expect(core.groups('list')[0]?.threadId).toBe(next.threadId);
+    expect(core.threadView(closed, null)).toMatchObject(how === 'resolved' ? { state: 'resolved' } : { archived: true });
+    // By id the closed one still takes it, as any thread does.
+    store.updateThread(next.threadId, { state: 'resolved' });
+    expect(send(old, 'by id', ['beta']).threadId).toBe(next.threadId);
+  });
+
   it.each([
     ['the name of the full one', 'Release plan', 'kickoff', 'Release plan'],
     ['else its first line, cut', null, '  ' + 'x\ty'.repeat(60) + '\nsecond', 'x y'.repeat(40)],
+    ['no name for a blank first line', null, '\u0001 \u0002\nsecond', null],
+    ['no half of an emoji', null, 'x'.repeat(119) + '\u{1F600}', 'x'.repeat(119)],
   ])('a new thread carries %s as its title', (_what, name, body, title) => {
     team();
     const old = send(null, body).threadId;
@@ -2238,6 +2256,59 @@ describe('full threads go on', () => {
     expectCoreError(() => send(null, 'ping', to), 'cap_inbox', 'beta');
     hoarders.forEach((h) => store.markDelivered(store.inboxFor(h, true).messages[0]!.id, h, now));
     expect(send(null, 'ping', to)).not.toHaveProperty('fullInbox');
+  });
+
+  it('a refused send uses up no rate slot', () => {
+    team();
+    fillInbox(store, 'delta');
+    for (let i = 0; i <= RATE_MAX_SENDS; i++) {
+      expectCoreError(() => send(null, 'try ' + String(i), ['delta']), 'cap_inbox', 'delta');
+    }
+    expect(() => send(null, 'good', ['beta'])).not.toThrowError();
+  });
+
+  it.each([['left out first', true], ['left out second', false]])('the same text is a duplicate whether a member is %s or not', (_order, fullFirst) => {
+    team();
+    const free = () => store.inboxFor('beta', true).messages.forEach((m) => store.markDelivered(m.id, 'beta', now));
+    if (fullFirst) {
+      fillInbox(store, 'beta');
+    }
+    send(null, 'ping');
+    if (fullFirst) {
+      free();
+    } else {
+      fillInbox(store, 'beta');
+    }
+    expectCoreError(() => send(null, 'ping'), 'duplicate');
+  });
+
+  it('a member left out for a full inbox stays archived', () => {
+    team();
+    store.setArchived(['beta', 'gamma'], now);
+    fillInbox(store, 'beta');
+    // Listing only archived members names them, and naming brings them back.
+    expect(send(null, 'wake', ['beta', 'gamma']).fullInbox).toEqual(['beta']);
+    expect(store.getPeer('beta')?.archivedAt).not.toBeNull();
+    expect(store.getPeer('gamma')?.archivedAt).toBeNull();
+  });
+
+  it.each([
+    ['@team with one full member', ['@team'], ['gamma'], ['alpha', 'beta'], ['gamma']],
+    ["the group's bare name", ['team'], ['gamma'], ['alpha', 'beta'], ['gamma']],
+    ['every member of the group full', ['@team'], ['beta', 'gamma'], ['alpha'], ['beta', 'gamma']],
+    ['the full member also named by itself', ['@team', 'gamma'], ['gamma'], null, null],
+    ['the full member being the asker', ['@team'], ['alpha'], null, null],
+  ])('a reply to %s', (_what, to, hoarders, recipients, fullInbox) => {
+    team();
+    const asked = send(null, 'question', ['delta']);
+    hoarders.forEach((h) => fillInbox(store, h));
+    const reply = () => core.reply('delta', { messageId: asked.messageId, body: 'answer', to }).result;
+    if (recipients === null) {
+      expectCoreError(reply, 'cap_inbox', hoarders[0]);
+      return;
+    }
+    expect(reply()).toMatchObject({ recipients, fullInbox });
+    expect(store.getDeliveries(asked.messageId + 1 + hoarders.length * UNREAD_CAP).map((d) => d.recipient)).toEqual(recipients);
   });
 
   it('a full inbox still refuses a reply to its asker', () => {

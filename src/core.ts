@@ -585,9 +585,11 @@ export class MurmurCore {
       existing = this.store.continuationOf(existing);
     }
     const continues = passed.at(-1);
-    // A full inbox drops a member only a group brought in, and only while someone else remains.
-    const full = recipients.filter((h) => (match !== null || !direct.has(h)) && this.store.backlog(h) >= UNREAD_CAP);
-    const fullInbox = full.length < recipients.length ? full : [];
+    // Going on from a full conversation must not bring a closed one back.
+    if (group !== null && existing !== null && !this.continuable(existing)) {
+      existing = null;
+    }
+    const fullInbox = this.leftOut(recipients, (h) => match === null && direct.has(h));
     const reached = recipients.filter((h) => !fullInbox.includes(h));
     this.checkLimits(sender, arg.body, reached, recipients);
     this.store.setArchived(reached, null);
@@ -653,8 +655,18 @@ export class MurmurCore {
   // not: it is not resolved and not archived.
   private openGroupThread(group: string): number | null {
     const id = (this.store.listGroups().find((g) => g.name === group) as { threadId: number | null }).threadId;
-    const meta = id === null ? null : this.store.threadMeta(id);
-    return meta !== null && meta.state === 'open' && !meta.archived ? (id as number) : null;
+    return id !== null && this.continuable(id) ? id : null;
+  }
+
+  private continuable(threadId: number): boolean {
+    const meta = this.store.threadMeta(threadId);
+    return meta !== null && meta.state === 'open' && !meta.archived;
+  }
+
+  // The recipients a full inbox drops: not the ones to keep, and nobody when none would remain.
+  private leftOut(recipients: string[], keep: (handle: string) => boolean): string[] {
+    const full = recipients.filter((h) => !keep(h) && this.store.backlog(h) >= UNREAD_CAP);
+    return full.length < recipients.length ? full : [];
   }
 
   // What the thread that goes on from a full one is called: its name, else its first line.
@@ -664,7 +676,8 @@ export class MurmurCore {
       return name;
     }
     const first = (this.store.threadRange(threadId, 0, 0)[0] as MessageRow).body.trim().split('\n')[0] as string;
-    return first.replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, THREAD_NAME_MAX);
+    // The last replace drops the half of a pair the cut left.
+    return first.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, THREAD_NAME_MAX).replace(/[\ud800-\udbff]$/, '');
   }
 
   // A new message brings a resolved or archived thread back.
@@ -754,9 +767,12 @@ export class MurmurCore {
     if (parent === null) {
       throw new MurmurError('unknown_message', 'unknown message: ' + String(arg.messageId));
     }
-    const added = arg.to !== undefined && arg.to.length > 0 ? this.resolveRecipients(arg.to, sender).recipients : [];
+    const direct = new Set<string>();
+    const added = arg.to !== undefined && arg.to.length > 0 ? this.resolveRecipients(arg.to, sender, direct).recipients : [];
     const asked = this.askedBy(parent, sender);
-    const recipients = [...new Set([...asked, ...added])].filter((handle) => handle !== sender);
+    const named = [...new Set([...asked, ...added])].filter((handle) => handle !== sender);
+    const fullInbox = this.leftOut(named, (h) => direct.has(h) || asked.includes(h));
+    const recipients = named.filter((h) => !fullInbox.includes(h));
     this.checkLimits(sender, arg.body, recipients, asked);
     this.store.setArchived(recipients, null);
     const mode: DeliveryMode = added.length > 0 ? 'push' : (parent.mode as DeliveryMode);
@@ -798,7 +814,13 @@ export class MurmurCore {
     this.events.onAppend({ threadId: parent.threadId, messageId: appended.id, isReply: true, sender });
     const row = this.store.messageById(appended.id) as MessageRow;
     return {
-      result: { messageId: appended.id, threadId: parent.threadId, seq: appended.seq, recipients },
+      result: {
+        messageId: appended.id,
+        threadId: parent.threadId,
+        seq: appended.seq,
+        recipients,
+        ...(fullInbox.length === 0 ? {} : { fullInbox }),
+      },
       pushes: this.pushesFor(row, recipients, mode),
     };
   }

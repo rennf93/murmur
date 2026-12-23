@@ -128,6 +128,8 @@ export interface ReplyResult {
   seq: number;
   // Every handle that got a delivery row, the asker first. Absent from an older broker, which ignores to.
   recipients?: string[];
+  // Group members left out because their inbox is full.
+  fullInbox?: string[];
 }
 
 export interface InboxThread {

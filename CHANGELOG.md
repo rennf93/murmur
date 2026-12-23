@@ -20,7 +20,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 ### Changed
 
 - A full thread no longer refuses messages. A send to it goes on in a new thread that carries its title and, for a group, becomes the conversation; the answer, `murmur send` and `murmur thread` say where it went. A reply stays with its question. Restart the broker to get this.
-- One member with a full inbox no longer blocks a send to its group: the others get it, and the answer names who was left out.
+- One member with a full inbox no longer blocks a send to its group, or a reply that names the group: the others get it, and the answer names who was left out.
 - The dashboard has one address, `http://<computer name>:7787`, that stays the same across restarts. The link no longer carries a token.
 - Running `murmur dashboard` again opens the one already running.
 - The dashboard outlives the broker: the page says Reconnecting and keeps what you typed, and everything reloads when the broker is back.

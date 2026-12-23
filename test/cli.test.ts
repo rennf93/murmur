@@ -552,6 +552,12 @@ describe('thread', () => {
     const before = capture();
     expect(await runCli(['thread', String(full), '--since', String(THREAD_CAP - 2)], before.io)).toBe(0);
     expect(before.out.join('')).toBe('goes on in thread ' + String(next) + '\n' + String(THREAD_CAP - 1) + ' builder filler ' + String(THREAD_CAP - 1) + '\n');
+    const replied = capture();
+    const asked = Number(/message (\d+)/.exec(cap.out.join(''))?.[1]);
+    expect(await runCli(['reply', String(asked), '--as', 'ann', '--to', 'studio', 'done'], replied.io)).toBe(0);
+    expect(replied.out.join('').split('\n').slice(2)).toEqual(['left out, inbox full: ben', '']);
+    // Later tests count what waits on the owner.
+    store.inboxFor('renn', true).messages.forEach((m) => store.markDelivered(m.id, 'renn', 1));
     expect(await runCli(['groups', 'delete', 'studio'], capture().io)).toBe(0);
   });
 
