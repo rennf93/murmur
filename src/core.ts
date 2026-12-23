@@ -255,7 +255,7 @@ export class MurmurCore {
   // Sliding send-rate window per sender and duplicate fingerprints. Both are
   // in-memory by design: limits reset when the broker restarts.
   private readonly sendTimes = new Map<string, number[]>();
-  private readonly dupTimes = new Map<string, number[]>();
+  private readonly dupTimes = new Map<string, Array<{ ts: number; place: string | undefined }>>();
   // Current hook presence. The peers table columns hook_state and
   // last_hook_activity_at have no writer method in Store, so hook events are
   // tracked here for the process lifetime and status() falls back to the
@@ -507,7 +507,8 @@ export class MurmurCore {
   // every check consumes one rate slot and one duplicate fingerprint; a send
   // rejected by any check consumes none.
   // asked: the recipients that make a repeat a duplicate; a reply leaves out the ones it adds.
-  checkLimits(sender: string, body: string, recipients: string[], asked = recipients): void {
+  // place: 'm<id>' for a reply, 't<id>' for an owner's send that names a thread. The same text at two places of one kind is two messages.
+  checkLimits(sender: string, body: string, recipients: string[], asked = recipients, place?: string): void {
     const ts = this.nowMs();
     const times = this.sendTimes.get(sender) ?? [];
     const recent = times.filter((t) => ts - t < RATE_WINDOW_MS);
@@ -519,8 +520,8 @@ export class MurmurCore {
     }
     const fingerprint = sender + '\u0000' + body + '\u0000' + JSON.stringify(asked);
     const dups = this.dupTimes.get(fingerprint) ?? [];
-    const freshDups = dups.filter((t) => ts - t < DUP_WINDOW_MS);
-    if (freshDups.length > 0) {
+    const freshDups = dups.filter((d) => ts - d.ts < DUP_WINDOW_MS);
+    if (freshDups.some((d) => d.place === undefined || d.place === place || d.place[0] !== place?.[0])) {
       throw new MurmurError(
         'duplicate',
         'identical message from ' + sender + ' already sent within ' + String(DUP_WINDOW_MS) + 'ms',
@@ -537,7 +538,7 @@ export class MurmurCore {
     }
     recent.push(ts);
     this.sendTimes.set(sender, recent);
-    freshDups.push(ts);
+    freshDups.push({ ts, place });
     this.dupTimes.set(fingerprint, freshDups);
   }
 
@@ -591,7 +592,8 @@ export class MurmurCore {
     }
     const fullInbox = this.leftOut(recipients, (h) => match === null && direct.has(h));
     const reached = recipients.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, reached, recipients);
+    const place = arg.threadId !== null && this.store.getPeer(sender)?.isOwner === true ? 't' + String(arg.threadId) : undefined;
+    this.checkLimits(sender, arg.body, reached, recipients, place);
     this.store.setArchived(reached, null);
     const ts = this.nowMs();
     let threadId: number;
@@ -774,7 +776,7 @@ export class MurmurCore {
     // Whoever is being answered is kept; a correction of one's own message answers nobody.
     const fullInbox = this.leftOut(named, (h) => direct.has(h) || (parent.sender !== sender && asked.includes(h)));
     const recipients = named.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, recipients, asked);
+    this.checkLimits(sender, arg.body, recipients, asked, 'm' + String(parent.id));
     this.store.setArchived(recipients, null);
     const mode: DeliveryMode = added.length > 0 ? 'push' : (parent.mode as DeliveryMode);
     const ts = this.nowMs();
