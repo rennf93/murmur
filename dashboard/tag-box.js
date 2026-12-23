@@ -5,7 +5,7 @@ import { nameOf, plural } from './format.js';
 import { avatar, groupAv } from './people.js';
 import { confirmDialog } from './windows.js';
 import { nextUid } from './picker.js';
-import { choices, reachOf, writing } from './tags.js';
+import { choices, reachOf, tagEnd, writing } from './tags.js';
 
 const COPIED = ['width', 'boxSizing', 'padding', 'borderWidth', 'borderStyle', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing'];
 /** Where the character at this place of a textarea ends, measured on a hidden copy of its text. */
@@ -31,6 +31,14 @@ function place(ta, list, at) {
 const row = (c) => [c.peer ? avatar(c.peer.handle, 's', c.peer.presence) : c.group || c.name === 'team' ? groupAv('s') : null,
   h('span', { class: 'opt-name', text: '@' + c.name }), h('span', { class: 'opt-sub', text: c.peer ? c.label || '' : c.sub })];
 
+/** How many names the list holds, for screen readers: said when the number changes, not on every key. */
+function tagCount() {
+  const count = h('p', { class: 'sr-only', role: 'status' });
+  return { count, counted(n) {
+    const text = n ? plural(n, 'name', 'names') : '';
+    if (count.textContent !== text) count.textContent = text;
+  } };
+}
 /** The list of names for the tag being written. Its keys are read before the box's own. */
 function tagList(ta, who) {
   const id = 'tg' + nextUid();
@@ -42,17 +50,23 @@ function tagList(ta, who) {
   let items = [];
   let cur = 0;
   let tag = null;
-  const hide = () => { list.hidden = true; ta.removeAttribute('aria-activedescendant'); };
+  const { count, counted } = tagCount();
+  const hide = () => { list.hidden = true; ta.removeAttribute('aria-activedescendant'); counted(0); };
   const mark = () => {
     [...list.children].forEach((o, i) => o.setAttribute('aria-selected', String(i === cur)));
     ta.setAttribute('aria-activedescendant', id + '-' + cur);
     list.children[cur].scrollIntoView({ block: 'nearest' });
   };
   const take = (name) => {
-    const end = ta.selectionStart;
+    const end = tagEnd(ta.value, ta.selectionStart);
+    const text = '@' + name + (ta.value[end] === ' ' ? '' : ' ');
     hide();
-    ta.setRangeText('@' + name + (ta.value[end] === ' ' ? '' : ' '), tag.at, end, 'end');
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.setSelectionRange(tag.at, end);
+    // insertText keeps the box's undo history and says input itself; setRangeText does neither.
+    if (!document.execCommand('insertText', false, text)) {
+      ta.setRangeText(text, tag.at, end, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     hide();
   };
   const show = () => {
@@ -63,6 +77,7 @@ function tagList(ta, who) {
     list.replaceChildren(...items.map((c, i) => h('div', { class: 'opt', role: 'option', id: id + '-' + i,
       onmousedown: (e) => { e.preventDefault(); take(c.name); } }, row(c))));
     list.hidden = false;
+    counted(items.length);
     place(ta, list, tag.at);
     mark();
   };
@@ -80,7 +95,7 @@ function tagList(ta, who) {
   ta.addEventListener('click', show);
   ta.addEventListener('keyup', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') show(); });
   ta.addEventListener('blur', hide);
-  return { list, hide };
+  return { list, count, hide };
 }
 
 function says(r) {
@@ -103,7 +118,8 @@ export function makeTags(ta, who) {
   const paint = () => {
     const text = says(reach());
     if (line.textContent !== text) line.textContent = text;
-    line.hidden = !text;
+    // Empty, it stays for screen readers: a status that appears already filled can be missed.
+    line.classList.toggle('sr-only', !text);
   };
   let asking = false;
   /** Once, with the numbers of now. A second press while the question is open asks nothing. */
@@ -116,7 +132,7 @@ export function makeTags(ta, who) {
   };
   boxes.push({ ta, paint });
   paint();
-  return { list: menu.list, line, hide: menu.hide, reach, paint, ask };
+  return { list: menu.list, line: h('div', { class: 'tag-says' }, line, menu.count), hide: menu.hide, reach, paint, ask };
 }
 /** What the answer to a send or a reply adds about tags, as notices. */
 export const answerNotes = (res) => [...(res.tagged ? ['Also sent to ' + res.tagged.map(nameOf).join(', ')] : []), ...(res.notes || [])];
