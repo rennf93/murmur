@@ -5,6 +5,8 @@ import { ago, fmtN, nameOf, plural, subjectParts } from './format.js';
 import { api } from './api.js';
 import { closePop, copyText, openMenu, openPopover, openedPop, toast } from './windows.js';
 import { chat, group, thread, where } from './links.js';
+import { headGroups } from './group-facts.js';
+import { atMostEvery } from './pace.js';
 import { chatTo, openMessage, openRef } from './jump.js';
 import { groupItem, personItem, plusBtn, plusId, stack } from './people.js';
 import {
@@ -46,6 +48,24 @@ export async function relink(t) {
   repaintHeadFull();
   followChain(t);
 }
+/** The thread's own group, "No group" where it would stand, and apart from it the other groups it was sent to. */
+function groupBadges(own, sent) {
+  const badge = (name) => h('a', { class: 'badge grp', href: group(name), text: '@' + name });
+  const more = sent.length > 1
+    ? Object.assign(plusBtn(sent.length - 1, 'Groups', () => sent.map(groupItem), 'badge'), { id: 'tv-plus-groups' }) : null;
+  if (own === undefined) return sent.length ? [badge(sent[0]), more] : null;
+  return [own ? badge(own) : state.groups.length ? h('span', { class: 'no-group', text: 'No group' }) : null,
+    sent.length ? h('span', { class: 'sent-to' }, 'Sent to ', badge(sent[0]), more) : null];
+}
+/* A move made elsewhere sends no message, so the open thread is asked where it stands. */
+export const followGroup = atMostEvery(8000, async () => {
+  const t = state.thread;
+  if (!t || t.group === undefined || document.hidden) return;
+  const now = await api('/api/thread?threadId=' + t.id + '&around=0&radius=0').catch(() => null);
+  if (!now || state.thread !== t || (now.group === t.group && now.parent === t.parent)) return;
+  Object.assign(t, { group: now.group, parent: now.parent });
+  repaintHeadFull();
+});
 /** Where the thread belongs and what it grew out of, each a link. An older broker says neither. */
 function groupLines(t, g) {
   const link = (name) => h('a', { href: group(name), text: '@' + name });
@@ -82,8 +102,7 @@ export function buildHead(t) {
   const g = groupOfThread(t.id);
   const sp = subjectParts(t.name, threadSubject(t));
   const resolved = t.state === 'resolved';
-  // The thread's own group comes first, then what it was sent to.
-  const tg = [...new Set([t.group, ...(g ? [g.name] : (state.tgroups.get(t.id) || []))].filter(Boolean))];
+  const { own, sent } = headGroups(t.group, g ? [g.name] : (state.tgroups.get(t.id) || []));
   return h('div', { class: 'tv-head' },
     h('a', { href: chat(), class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: (e) => {
       if (elsewhere(e)) return;
@@ -110,8 +129,7 @@ export function buildHead(t) {
         h('span', { class: 'num', id: 'tv-count', text: plural(threadCount(t), 'message', 'messages') }),
         h('button', { type: 'button', class: 'idchip', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) },
           't' + t.id),
-        tg.length ? h('a', { class: 'badge grp', href: group(tg[0]), text: '@' + tg[0] }) : null,
-        tg.length > 1 ? Object.assign(plusBtn(tg.length - 1, 'Groups', () => tg.map(groupItem), 'badge'), { id: 'tv-plus-groups' }) : null,
+        groupBadges(own, sent),
         t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
         h('span', { class: 'wait-slot', id: 'tv-wait' }))),
     h('div', { class: 'tv-actions' },

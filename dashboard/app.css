@@ -893,10 +893,14 @@ a.att-t:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .att.old .att-t b { text-decoration: line-through; color: var(--fg-3); }
 .att .rt { font-size: 13px; }
 a.badge { text-decoration: none; }
+.sent-to { display: inline-flex; align-items: center; gap: 6px; }
 /* A group's threads: what waits or was asked stands in one column, a sub-thread is set in. */
 .thread-row.sub { padding-left: 44px; }
 .thread-st { display: flex; flex-wrap: wrap; flex: 0 1 240px; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--fg-3); }
 .thread-st > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long "waits for" is cut; the title says it all, and so does the row on keyboard focus. */
+.thread-st > .badge.waiting { display: block; flex: 0 1 auto; max-width: 100%; min-width: 0; line-height: 20px; }
+.thread-row:focus-visible .thread-st > .badge.waiting { height: auto; white-space: normal; overflow-wrap: anywhere; }
 .thread-row .hide-s { flex: 0 0 96px; }
 .thread-row > .num { flex: 0 0 40px; text-align: right; }
 .thread-row .rt { flex: 0 0 72px; text-align: right; color: var(--fg-3); }

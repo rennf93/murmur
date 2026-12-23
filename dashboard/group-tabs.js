@@ -9,7 +9,7 @@ import { session, thread } from './links.js';
 import { avatar } from './people.js';
 import { makePicker } from './picker.js';
 import { groupCall } from './store.js';
-import { renameThread } from './thread-head.js';
+import { followGroup, renameThread } from './thread-head.js';
 import { holdKeys, lendThread, returnThread } from './thread.js';
 import { openConversation } from './compose.js';
 import { OLD, STATE_WORD, cut, draw, failure, follow, groupOf, meter, muted, note, rowLink } from './rows.js';
@@ -133,6 +133,7 @@ export function conversationTab(at) {
   const line = h('p', { class: 'hint-l moved-l', role: 'status' }, said,
     h('button', { type: 'button', class: 'lk', text: 'Show it', onclick: () => refresh(true) }));
   function refresh(follow = false) {
+    followGroup();
     const name = at.name;
     const g = groupOf(name);
     const lent = !el.dataset.sig && !!el.firstChild && !!state.thread && state.thread.id !== g.threadId;
