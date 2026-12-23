@@ -1239,7 +1239,9 @@ async function followChain(t) {
   let end = t.continuedBy;
   try { for (let next = end; next; next = (await headOf(end)).continuedBy) end = next; } catch (_) { /* the last one reached */ }
   t.chainEnd = end;
-  if (state.thread === t && state.dock) state.dock.paint();
+  if (state.thread !== t || !state.dock) return;
+  state.dock.paint();
+  if (page !== chatPage) refreshPage(); // a group's line above the box depends on it
 }
 /** A new thread began while a full one is open: it may be the one that goes on from it. */
 async function relink(t) {
@@ -2487,6 +2489,7 @@ function buildDock(t) {
   }
   /** The thread was full. The owner who is still waiting here goes along; a busy one, or one who moved on, gets a link. */
   async function wentOn(to, at) {
+    if (viewShown() && state.sel === to) return toast(WENT_ON, 'info'); // the stream showed it before the answer
     const sc = $('.tv-scroll', el.view);
     const waiting = viewShown() && state.thread === t && state.sel === t.id && sc && sc.scrollTop === at && !m.body.value && !$('.layer.open');
     if (!waiting) return wentOnLink(to);

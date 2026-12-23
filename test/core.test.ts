@@ -2686,6 +2686,16 @@ describe('archived members of a group', () => {
     expect(core.groups('list')[0]?.threadId).toBe(sent.threadId);
   });
 
+  it('leaves out and names a full inbox when the owner lists a group by name', () => {
+    store.upsertPeer('boss', null, null, true, now);
+    register('alpha', 'old');
+    core.groups('create', 'pair', ['alpha', 'old']);
+    fillInbox(store, 'old');
+    const sent = core.send('boss', { threadId: null, to: ['alpha', 'old'], body: 'both' }).result;
+    expect(sent.fullInbox).toEqual(['old']);
+    expect(sent.deliveries.map((d) => d.recipient)).toEqual(['alpha']);
+  });
+
   it('creates a group with its members, or not at all', () => {
     register('alpha', 'beta');
     expectCoreError(() => core.groups('create', 'crew', ['alpha', 'ghost']), 'unknown_handle', 'ghost');
