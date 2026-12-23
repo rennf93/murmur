@@ -209,6 +209,8 @@ export interface SearchHit extends MessageSummary {
 
 export interface SearchResult {
   hits: SearchHit[];
+  // With no words and sinceMs: messages since then by kind, 'none' for those without one.
+  counts?: Record<string, number>;
 }
 
 export interface TailResult {

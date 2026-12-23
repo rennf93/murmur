@@ -1,5 +1,6 @@
 /* The loaders of the shared data and what changes it. What draws it is above: see redraw in state.js. */
 import { debounce } from './dom.js';
+import { atMostEvery } from './pace.js';
 import { redraw, state } from './state.js';
 import { fmtN } from './format.js';
 import { api, brokerAway } from './api.js';
@@ -123,7 +124,24 @@ export async function reloadAll() {
     redraw('list'); redraw('people');
   }
 }
-export const refreshSoon = debounce(() => { Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]); healthSoon(); redraw('page'); }, 500);
+const LOADERS = { status: loadStatus, threads: loadThreads, inbox: loadInbox, groups: loadGroups };
+function round(asks = Object.keys(LOADERS)) {
+  Promise.allSettled(asks.map((a) => LOADERS[a]()));
+  healthSoon();
+  redraw('page');
+}
+export const refreshSoon = debounce(() => round(), 500);
+/* What the stream calls for each message. A page may give start() `every`, how often it wants a round under traffic,
+   and `asks`, what it shows. Without them it is refreshSoon, which everything the owner does calls on every page. */
+export let streamRound = refreshSoon;
+let every = 0;
+let roundAt = 0;
+export function setRound(page) {
+  if (!page.every) return;
+  every = page.every;
+  streamRound = atMostEvery(every, () => { roundAt = Date.now(); round(page.asks); });
+}
+export const roundRanLately = () => Date.now() - roundAt < every;
 export function threadParticipants(t) {
   const known = state.index.get(t.id);
   if (known) return known.participants;

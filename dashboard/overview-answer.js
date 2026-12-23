@@ -1,13 +1,15 @@
 /* The answer box of Overview: the question in full over the message box of the thread, in its reply state. */
 import { autogrow, h, icon, radioGroup, reduced } from './dom.js';
 import { VERDICTS, nameOf } from './format.js';
-import { api } from './api.js';
+import { UNSURE, api } from './api.js';
+import { state } from './state.js';
 import { thread } from './links.js';
 import { toast } from './windows.js';
-import { markDone, refreshSoon } from './store.js';
+import { loadInbox, markDone, refreshSoon } from './store.js';
 import { bodyBlock } from './body.js';
 import { makeToolbar, sendButton } from './box-tools.js';
-import { BARE, KEYWORD, drafts, keepDraft, makeComposer } from './box.js';
+import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent } from './box.js';
+import { nextUid } from './picker.js';
 
 /* One box at a time. Its parts share one object, an, made in makeAnswer: an.item is the inbox message. The draft is the
    thread's own, so what is begun here is in Chat too. */
@@ -15,7 +17,7 @@ const touched = (an) => !!an.m.body.value && an.m.body.value !== an.reply.prefil
 export const answerTouched = touched;
 export function keepAnswer(an) {
   const d = an.m.save();
-  keepDraft(an.item.threadId, touched(an) || d.refs ? d : null);
+  keepDraft(an.key, touched(an) || d.refs ? d : null);
 }
 function paintWho(an) {
   const to = (an.reply.to || [an.reply.sender]).map(nameOf).join(', ');
@@ -54,6 +56,20 @@ async function loadQuestion(an) {
     paintVerdicts(an);
   } catch (e) { an.question.replaceChildren(h('p', { class: 'muted', text: e.message })); }
 }
+/** A message of its own that stays until it is dismissed, as Chat does for a send whose box has moved on. */
+function putAside(an, body, why) {
+  const k = 'u:' + Date.now() + '.' + nextUid();
+  keepDraft(k, { body, why, where: an.item.firstLine });
+  unsent(k);
+}
+/** The answer is out. What was typed since stays: in the thread's draft, unless that one is another question's. */
+function keepNewer(an) {
+  if (!touched(an)) { keepDraft(an.key, null); return; }
+  const d = an.m.save();
+  if (an.key !== an.item.threadId) { putAside(an, d.body, 'typed after you sent'); keepDraft(an.key, null); return; }
+  keepDraft(an.key, Object.assign(d, { reply: null }));
+  toast('What you typed after sending is kept in the thread.');
+}
 const takes = (an) => (d) => {
   const sent = an.reply;
   an.sending = true;
@@ -61,18 +77,27 @@ const takes = (an) => (d) => {
   return {
     done: async () => {
       try { await markDone([sent.id], { quiet: true, lenient: true }); } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
-      keepDraft(an.item.threadId, null);
+      keepNewer(an);
       refreshSoon();
       an.sent();
     },
     fail: (why) => {
       an.sending = false;
+      an.unsure = why === UNSURE;
+      // The inbox says whether it arrived: a row that leaves then says so.
+      if (an.unsure) refreshSoon();
+      if (touched(an)) { putAside(an, d.body, why); return; }
       const back = Object.assign(d, { error: why });
-      keepDraft(an.item.threadId, back);
+      keepDraft(an.key, back);
       if (an.node.isConnected) an.m.load(back); else toast('Not sent: ' + why, 'err');
     },
   };
 };
+/** Whether the question has left the inbox, as it does once it is answered. */
+async function arrived(item) {
+  try { await loadInbox(); } catch (_) { return false; }
+  return !state.inbox.threads.some((t) => t.messages.some((m) => m.id === item.id));
+}
 function composer(an) {
   const { item } = an;
   return makeComposer({
@@ -82,6 +107,7 @@ function composer(an) {
     replying: () => an.reply,
     onChange: () => { if (an.tools) { an.tools.paint(); an.tools.modeBtn.hidden = true; keepAnswer(an); } },
     take: takes(an),
+    arrived: () => arrived(item),
   });
 }
 function quick(an) {
@@ -92,10 +118,13 @@ function quick(an) {
 }
 /** sent: called once the reply is out; close: Escape. */
 export function makeAnswer(item, sent, close) {
-  const kept = drafts[item.threadId] || {};
+  // A thread has one draft. One begun for another question stays as it is, and this box keeps its own beside it.
+  const other = drafts[item.threadId]?.reply;
+  const key = other && other.id !== item.id ? item.threadId + '/' + item.id : item.threadId;
+  const kept = drafts[key] || {};
   const reply = { id: item.id, sender: item.sender, waiting: true, canChoice: item.kind === 'question', verdict: null, prefill: '', to: null };
   if (kept.reply && kept.reply.id === item.id) Object.assign(reply, kept.reply);
-  const an = { item, reply, sent, sending: false, tools: null, send: sendButton(), question: h('div', { class: 'ans-q' }),
+  const an = { item, key, reply, sent, sending: false, unsure: false, tools: null, send: sendButton(), question: h('div', { class: 'ans-q' }),
     label: h('span', { class: 'q-label' }), verdicts: h('div', { class: 'q-verdicts' }), gone: h('p', { class: 'note-l', role: 'status', hidden: true }) };
   const m = composer(an);
   an.m = m;
@@ -119,4 +148,7 @@ export function focusAnswer(an) {
   autogrow(an.m.body, Math.round(innerHeight * 0.4));
   an.node.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
 }
-export const answeredElsewhere = (an) => { an.gone.hidden = false; an.gone.textContent = 'This was answered in another window.'; };
+export const answeredElsewhere = (an) => {
+  an.gone.hidden = false;
+  an.gone.textContent = an.unsure ? 'Your answer may have arrived.' : 'This was answered in another window.';
+};

@@ -4,7 +4,9 @@ import { h, icon, empty, reduced } from './dom.js';
 import { brokerAway } from './api.js';
 import { state } from './state.js';
 import { ago, isArchived, nameOf, plural, subjectParts } from './format.js';
-import { health, session, thread } from './links.js';
+import { chat, health, session, thread } from './links.js';
+import { hand } from './handover.js';
+import { cut } from './overview-rules.js';
 import { announce } from './windows.js';
 import { answeredElsewhere, answerTouched, focusAnswer, keepAnswer, makeAnswer } from './overview-answer.js';
 
@@ -36,7 +38,7 @@ export function pairRows(now) {
     const on = w.on.filter((x) => x !== state.owner && !isArchived(x));
     if (w.from === state.owner || !on.length || now - w.since < PAIR_AFTER) return [];
     return [{ key: 'w:' + w.messageId, icon: 'clock', tone: 'warn', title: on.map(nameOf).join(', ') + (on.length > 1 ? ' have' : ' has')
-      + ' not answered ' + nameOf(w.from), sub: 'Question sent ' + ago(w.since), go: thread(w.threadId, w.messageId) }];
+      + ' not answered ' + nameOf(w.from) + ' in this thread', sub: 'Question sent ' + ago(w.since), go: thread(w.threadId, w.messageId) }];
   });
 }
 function askItem(m) {
@@ -47,10 +49,11 @@ function askItem(m) {
 function wanted(now) {
   const all = owed().map(askItem).concat(problemRows(), pairRows(now));
   const unseen = state.inbox ? state.inbox.unreadTotal - owed().length : 0;
-  return { shown: all.slice(0, MOST), more: Math.max(0, all.length - MOST) + Math.max(0, unseen) };
+  return cut(all, unseen, MOST);
 }
 /* One list: rows by key, at most one box open. */
-const list = { host: null, rows: new Map(), open: null, tail: h('a', { class: 'att att-more' }) };
+const list = { host: null, rows: new Map(), open: null,
+  mine: h('a', { class: 'att att-more', onclick: () => hand({ view: 'waiting' }) }), other: h('a', { class: 'att att-more' }) };
 function makeRow(item) {
   const title = h('b');
   const sub = h('small');
@@ -66,6 +69,7 @@ function makeRow(item) {
 }
 function fill(row, item) {
   row.item = item;
+  row.left = false;
   row.title.textContent = item.title;
   row.sub.textContent = item.sub;
   row.link.href = item.go;
@@ -81,6 +85,8 @@ export function closeBox() {
   row.button.setAttribute('aria-expanded', 'false');
   row.box.inert = true;
   if (row.box.contains(document.activeElement)) row.button.focus();
+  // What it asked was answered elsewhere: it stayed only for the text in the box.
+  if (row.left) drop(row);
 }
 function openBox(row) {
   closeBox();
@@ -115,13 +121,13 @@ function leave(row) {
   const a = row.answer;
   if (a && list.open === row) {
     if (a.sending) return;
-    if (answerTouched(a)) { answeredElsewhere(a); return; }
+    if (answerTouched(a)) { row.left = true; answeredElsewhere(a); return; }
   }
   drop(row);
 }
 /** Puts the rows in order around one that is on its way out, which stays where it is. */
-function place(host, nodes) {
-  const stays = (n) => !!n && !nodes.includes(n);
+function place(host, nodes, end) {
+  const stays = (n) => !!n && n !== end && !nodes.includes(n);
   let at = host.firstElementChild;
   for (const n of nodes) {
     while (stays(at)) at = at.nextElementSibling;
@@ -129,9 +135,21 @@ function place(host, nodes) {
     else host.insertBefore(n, at);
   }
 }
+/** The links under the rows stay where they are from one paint to the next, so one that has the focus keeps it. */
+function tails(host, mine, other) {
+  const want = [[list.mine, mine, plural(mine, 'more for you', 'more for you'), chat()],
+    [list.other, other, plural(other, 'more problem or question', 'more problems and questions'), health()]];
+  for (const [link, n, text, href] of want) {
+    if (!n) { link.remove(); continue; }
+    link.textContent = text;
+    link.setAttribute('href', href);
+    if (link.parentNode !== host) host.insertBefore(link, link === list.mine && list.other.parentNode === host ? list.other : null);
+  }
+}
+/** Returns how many rows there are, those shown and those behind the links. */
 export function paintAttention(host) {
   list.host = host;
-  const { shown, more } = wanted(Date.now() + state.skew);
+  const { shown, mine, other } = wanted(Date.now() + state.skew);
   const keys = new Set(shown.map((x) => x.key));
   for (const [key, row] of list.rows) if (!keys.has(key)) leave(row);
   const nodes = shown.map((item) => {
@@ -141,11 +159,8 @@ export function paintAttention(host) {
     return row.node;
   });
   host.querySelector(':scope > .empty')?.remove();
-  list.tail.remove();
-  place(host, nodes);
-  if (more) {
-    list.tail.href = health();
-    list.tail.textContent = 'And ' + plural(more, 'more', 'more');
-    host.append(list.tail);
-  } else if (!host.childElementCount) host.append(empty('check', 'Nothing needs you.'));
+  place(host, nodes, [list.mine, list.other].find((n) => n.parentNode === host));
+  tails(host, mine, other);
+  if (!host.childElementCount) host.append(empty('check', 'Nothing needs you.'));
+  return shown.length + mine + other;
 }

@@ -5,7 +5,9 @@ import { ago, fmtN, folderOf, isLive, machineOf, momentOf, nameOf, plural, rel, 
 import { api, brokerAway } from '../api.js';
 import { chat, group, groups as allGroups, health, session, sessions, thread, usage } from '../links.js';
 import { hand } from '../handover.js';
-import { healthSoon, loadInbox, problems, reloadAll } from '../store.js';
+import { healthSoon, loadInbox, loadThreads, problems, reloadAll } from '../store.js';
+import { atMostEvery, notOlderThan } from '../pace.js';
+import { counted, sinceLine, sinceTotal } from '../overview-rules.js';
 import { avatar } from '../people.js';
 import { openKinds } from '../palette.js';
 import { draw, failure, note } from '../rows.js';
@@ -15,13 +17,14 @@ import { paintMap, travel } from '../overview-map.js';
 import { short, usageSums } from '../usage-sums.js';
 
 const SKELETON_AFTER = 150;
-const USAGE_EVERY = 60 * 1000;
+// The frame's timer ticks every 10 s, so this asks on the sixth tick.
+const USAGE_EVERY = 55 * 1000;
 const SINCE_KINDS = ['decision', 'blocker', 'pivot'];
 const SINCE_SHOWN = 5;
 
 /** The parts of the document, filled as their answers arrive. */
 let parts = null;
-const got = { since: null, hits: null, usage: null, usageAt: 0 };
+const got = { since: null, hits: null, counts: undefined, usage: null, usageAt: 0, inbox: null, missed: false, unnamed: new Set() };
 
 function panel(title, link) {
   const count = h('span', { class: 'num' });
@@ -89,15 +92,6 @@ function paintGroups() {
       h('div', { class: 'att-t' }, h('b', { text: g.name }),
         h('small', { text: g.last ? nameOf(g.last.sender) + ': ' + g.last.firstLine : 'No messages yet' })), age(g.lastAt))));
 }
-/** "2 decisions, 1 blocker and 1 pivot". */
-function counted(hits) {
-  const said = SINCE_KINDS.flatMap((k) => {
-    const n = hits.filter((m) => m.kind === k).length;
-    return n ? [plural(n, k, k + 's')] : [];
-  });
-  const bold = said.map((text) => h('b', { text }));
-  return bold.flatMap((b, i) => [i === 0 ? null : i === bold.length - 1 ? ' and ' : ', ', b]);
-}
 /** "api-lead in Release 2.4", where the thread's name is known. */
 function saidIn(m) {
   const t = state.index.get(m.threadId);
@@ -111,19 +105,31 @@ function paintSince() {
   if (since.node.hidden) return;
   const hits = got.hits.slice().sort((a, b) => b.createdAt - a.createdAt);
   const at = momentOf(got.since);
-  since.count.textContent = hits.length ? fmtN(hits.length) : '';
-  const lead = () => (hits.length ? h('p', { class: 'lead' }, at.charAt(0).toUpperCase() + at.slice(1) + ' to now: ', counted(hits), '.')
+  // saidIn names threads from the list, which no round asks for here: once for each thread it does not know.
+  const unknown = hits.slice(0, SINCE_SHOWN).filter((m) => !state.index.has(m.threadId) && !got.unnamed.has(m.threadId));
+  if (unknown.length) {
+    unknown.forEach((m) => got.unnamed.add(m.threadId));
+    loadThreads().then(paint, () => {});
+  }
+  const total = sinceTotal(hits, got.counts);
+  since.count.textContent = total ? fmtN(total) : '';
+  const said = sinceLine(hits, got.counts);
+  const piece = (p) => (p.all ? h('a', { class: 'lk', href: chat(), 'data-k': 'all', onclick: () => hand({ view: 'all' }), text: p.text })
+    : p.bold ? h('b', { text: p.text }) : p.text);
+  const lead = () => (said ? h('p', { class: 'lead' }, at.charAt(0).toUpperCase() + at.slice(1) + ' to now: ', said.map(piece))
     : h('p', { class: 'lead', text: 'Nothing new since ' + at + '.' }));
-  draw(since.body, JSON.stringify([at, hits.map((m) => [m.id, saidIn(m)])]), () => [
+  draw(since.body, JSON.stringify([at, got.counts, hits.map((m) => [m.id, saidIn(m)])]), () => [
     lead(),
     ...hits.slice(0, SINCE_SHOWN).map((m) => h('a', { class: 'att', href: thread(m.threadId, m.id), 'data-k': 'm' + m.id },
       h('span', { class: 'kcol' }, h('span', { class: 'badge k-' + m.kind, text: m.kind })),
       h('div', { class: 'att-t' }, h('b', { text: subjectParts(null, m.firstLine).text }), h('small', { text: saidIn(m) })),
-      h('span', { class: 'muted num', text: rel(m.createdAt) })))]);
+      h('span', { class: 'muted num', text: rel(m.createdAt) }))),
+    total > SINCE_SHOWN ? h('button', { type: 'button', class: 'att att-more', 'data-k': 'more', onclick: () => openKinds(SINCE_KINDS) },
+      'All ' + fmtN(total) + ' decisions, blockers and pivots') : null].filter(Boolean));
 }
 function paintUsage() {
   const { spent } = parts.panels;
-  spent.node.hidden = !got.usage?.days;
+  spent.node.hidden = !counted(got.usage);
   if (spent.node.hidden) return;
   const sums = usageSums(got.usage);
   const top = Math.max(1, ...sums.days.map((v) => v || 0));
@@ -144,11 +150,17 @@ function paintMapPanel() {
 }
 function paintAway() {
   const down = (state.healthError && brokerAway(state.healthError)) || state.stale;
+  // What was sent meanwhile never arrived here.
+  if (down) got.missed = true;
   parts.host.classList.toggle('broker-away', down);
   parts.away.hidden = !down;
 }
 function paint() {
   if (!parts) return;
+  if (state.inbox !== got.inbox) {
+    got.inbox = state.inbox;
+    inboxLoaded();
+  }
   const ready = !!state.inbox && !state.loading.peers;
   if (!ready) {
     if (state.healthError && !parts.failed) {
@@ -162,18 +174,29 @@ function paint() {
   paintAway();
   paintNumbers();
   parts.panels.attention.node.hidden = false;
-  paintAttention(parts.panels.attention.body);
-  parts.panels.attention.count.textContent = fmtN(parts.panels.attention.body.querySelectorAll('.ask').length);
+  parts.panels.attention.count.textContent = fmtN(paintAttention(parts.panels.attention.body));
   paintSince();
   paintMapPanel();
   paintUsage();
   paintWorking();
   paintGroups();
 }
-async function loadSince() {
-  const { since } = await api('/api/visit', { method: 'POST', body: {} });
-  got.since = since;
-  if (since) got.hits = (await api('/api/search?q=&kinds=' + SINCE_KINDS.join(',') + '&since=' + since + '&limit=50')).hits;
+// Every load of the inbox counts, a round's too: only when none came for a while is it asked for here.
+const inboxLoaded = notOlderThan(9500, () => (document.hidden ? Promise.resolve() : loadInbox()));
+async function loadHits() {
+  if (!got.since) return;
+  const found = await api('/api/search?q=&kinds=' + SINCE_KINDS.join(',') + '&since=' + got.since + '&limit=50');
+  got.hits = found.hits;
+  got.counts = found.counts;
+  paint();
+}
+const hitsSoon = atMostEvery(5000, () => loadHits().catch(() => { got.missed = true; }));
+/** Only as the page opens and as its tab is seen again: a visit is written down. */
+async function visited() {
+  try {
+    got.since = (await api('/api/visit', { method: 'POST', body: {} })).since;
+    hitsSoon();
+  } catch (_) { got.missed = true; }
 }
 async function loadUsage() {
   if (Date.now() - got.usageAt < USAGE_EVERY) return;
@@ -185,8 +208,11 @@ async function refresh() {
   // With the broker away nothing arrives, so nothing else would ask.
   if (state.stale || state.healthError) healthSoon();
   paint();
-  // An answer given elsewhere sends no message, so the inbox is asked for too.
-  await Promise.allSettled([loadInbox(), loadSince(), loadUsage()]);
+  if (got.missed && !state.stale && !state.healthError) {
+    got.missed = false;
+    if (got.since) hitsSoon(); else visited();
+  }
+  await loadUsage().catch(() => {});
   paint();
 }
 function build() {
@@ -213,13 +239,16 @@ function build() {
 }
 start({
   id: 'overview',
+  every: 4000,
+  asks: ['status', 'inbox', 'groups'],
   open(host) {
     parts = Object.assign(build(), { host });
     host.replaceChildren(h('div', { class: 'page-in' }, parts.away, parts.wait, parts.all));
     setTimeout(() => {
       if (parts.all.hidden && !parts.wait.childElementCount) parts.wait.replaceChildren(h('div', { class: 'panel' }, sk('100%', '64px'), skRow(), skRow()));
     }, SKELETON_AFTER);
-    return refresh();
+    inboxLoaded();
+    return Promise.all([visited(), refresh()]);
   },
   refresh,
 });
@@ -227,3 +256,5 @@ onRedraw('list', paint);
 onRedraw('people', paint);
 onRedraw('health', paint);
 onRedraw('message', travel);
+onRedraw('message', () => hitsSoon());
+document.addEventListener('visibilitychange', () => { if (!document.hidden && parts) visited(); });
