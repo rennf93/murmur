@@ -1,9 +1,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { posix } from 'node:path';
 import { parseAst } from 'vite';
 import { describe, expect, it } from 'vitest';
 
-// The page's code: who draws again, and who changes the data.
+// The shape of the page's code: what imports what, and how big a piece may get.
 const DIR = new URL('../dashboard/', import.meta.url);
+/** The one file that wires the pages in. */
+const START = 'app.js';
 
 interface Node { type: string; start: number; end: number; [field: string]: unknown }
 
@@ -45,12 +48,38 @@ const WRITERS = ['state.js', 'store.js'];
 const files = (readdirSync(DIR, { recursive: true }) as string[]).filter((f) => f.endsWith('.js')).sort();
 const code = new Map(files.map((file) => {
   const text = readFileSync(new URL(file, DIR), 'utf8');
+  const all = nodes(parseAst(text) as unknown as Node);
   const line = (at: number): number => text.slice(0, at).split('\n').length;
-  const writes = nodes(parseAst(text) as unknown as Node)
+  const imports = all
+    .filter((n) => /^(Import|Export).*(Declaration|Expression)$/.test(n.type) && n.source)
+    .map((n) => posix.join(posix.dirname(file), (n.source as { value: string }).value));
+  const long = all
+    .filter((n) => /Function/.test(n.type) && line(n.end) - line(n.start) >= 60)
+    .map((n) => 'line ' + String(line(n.start)));
+  const writes = all
     .filter((n) => ofState(written(n)))
     .map((n) => 'line ' + String(line(n.start)));
-  return [file, { writes }] as const;
+  // A string or a regular expression too long for a line stays whole.
+  const whole = new Set(all.filter((n) => n.type === 'Literal' && n.end - n.start > 120).map((n) => line(n.start)));
+  return [file, { lines: text.split('\n'), imports, long, writes, whole }] as const;
 }));
+
+/** The first way from `file` back to itself, or null. */
+function cycle(file: string, path: string[] = [], seen = new Set<string>()): string[] | null {
+  for (const next of code.get(path.at(-1) ?? file)?.imports ?? []) {
+    if (next === file) {
+      return [file, ...path, file];
+    }
+    if (!seen.has(next)) {
+      seen.add(next);
+      const found = cycle(file, [...path, next], seen);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
 
 describe('dashboard redraws', () => {
   it('reach whoever draws the part, in the order they registered, and nobody is fine', async () => {
@@ -68,6 +97,25 @@ describe('dashboard redraws', () => {
 });
 
 describe('dashboard modules', () => {
+  it.each(files)('%s imports files that exist', (file) => {
+    expect(code.get(file)?.imports.filter((to) => !code.has(to))).toEqual([]);
+  });
+
+  it.each(files)('%s is in no import cycle', (file) => {
+    expect(cycle(file)).toBeNull();
+  });
+
+  it.each(files.filter((f) => f !== START))('%s imports no page: only the start does', (file) => {
+    expect(code.get(file)?.imports.filter((to) => to.startsWith('pages/'))).toEqual([]);
+  });
+
+  it.each(files)('%s stays under 500 lines, 60 to a function, 160 characters to a line', (file) => {
+    const { lines, long, whole } = code.get(file) as { lines: string[]; long: string[]; whole: Set<number> };
+    expect(lines.length).toBeLessThanOrEqual(501);
+    expect(long).toEqual([]);
+    expect(lines.flatMap((text, i) => (text.length > 160 && !whole.has(i + 1) ? ['line ' + String(i + 1)] : []))).toEqual([]);
+  });
+
   it.each(files.filter((f) => !WRITERS.includes(f)))('%s changes no shared data itself: store.js does', (file) => {
     expect(code.get(file)?.writes).toEqual([]);
   });

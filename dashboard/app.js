@@ -26,8 +26,10 @@ import { renderPeers } from './sidebar.js';
 import { onKey } from './keys.js';
 import { enter, linkCode, lostKey, signedIn, signinError, takeCode, trade } from './signin.js';
 import settings from './settings.js';
-import { groupPage, groupsPage } from './groups.js';
-import { sessionPage, sessionsPage } from './sessions.js';
+import { groupsPage } from './groups.js';
+import { groupPage } from './group.js';
+import { sessionsPage } from './sessions.js';
+import { sessionPage } from './session.js';
 
 /* ---------- the chat page ---------- */
 /** The chat page for an address: [], ['t214'] or ['t214', 'm6574']. */

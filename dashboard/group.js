@@ -1,0 +1,137 @@
+/* The page of one group: its head, its tabs and the shown one. */
+import { h, icon } from './dom.js';
+import { state } from './state.js';
+import { DATE_SHORT, plural } from './format.js';
+import { toast } from './windows.js';
+import { go } from './nav.js';
+import { openComposer } from './compose.js';
+import { draw, failure, follow, groupOf, href, load, loaded, skeleton } from './rows.js';
+import { takeNamed } from './new-group.js';
+import { conversationTab, decisionsTab, membersTab, oldBroker, topicsTab } from './group-tabs.js';
+import { settingsTab } from './group-settings.js';
+
+const TABS = [['conversation', 'Conversation'], ['topics', 'Topics'], ['decisions', 'Decisions'], ['members', 'Members'], ['settings', 'Settings']];
+
+/** The tab's group was deleted: the page lets go of it, unless the owner has moved on. */
+function drop(at) {
+  if (one !== at || host.hidden) return false;
+  one = null;
+  return true;
+}
+
+const MAKE = { conversation: conversationTab, topics: topicsTab, decisions: decisionsTab, members: membersTab, settings: (at) => settingsTab(at, drop) };
+
+/* ---------- one group: the page ---------- */
+let one = null; // what the page shows: { name, tab, born, view }
+let host = null;
+let nodes = null;
+
+function build() {
+  host.classList.add('grp');
+  const title = h('h2', { tabindex: '-1' });
+  const meta = h('p', { class: 'num' });
+  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name] }) }, icon('send', 's'),
+    'Message group');
+  const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
+  const edges = () => {
+    tabs.classList.toggle('more-l', tabs.scrollLeft > 1);
+    tabs.classList.toggle('more-r', tabs.scrollLeft < tabs.scrollWidth - tabs.clientWidth - 1);
+  };
+  tabs.addEventListener('scroll', edges, { passive: true });
+  new ResizeObserver(edges).observe(tabs);
+  tabs.addEventListener('keydown', (e) => {
+    const all = [...tabs.children];
+    const i = all.indexOf(e.target);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (i < 0 || next === undefined) return;
+    e.preventDefault();
+    const to = all[(next + all.length) % all.length];
+    go(to.getAttribute('href'), { replace: true });
+    // The tabs are built again for the new address: focus the one that is there now.
+    tabs.querySelector('[data-k="' + to.dataset.k + '"]').focus();
+  });
+  tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
+  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, title, meta), msg);
+  const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
+  const body = h('div', { class: 'ph-body' });
+  host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));
+  nodes = { title, meta, head, tabs, panel, body };
+}
+
+function leaveView() {
+  if (one && one.view) { one.view.leave(); one.view = null; }
+}
+
+/** Header, tabs and the shown tab. Called when the address changes and on every refresh. */
+function paintGroup(error) {
+  // Renamed elsewhere: the same group, told by when it was made, under its new name.
+  const g = loaded ? follow(state.groups, 'name', one.name, one.born) : null;
+  if (g && g.name !== one.name) {
+    if (!one.renaming) toast('@' + one.name + ' is now @' + g.name, 'info');
+    one.name = g.name;
+    history.replaceState(history.state, '', href(g.name, one.tab));
+  }
+  if (!g) {
+    leaveView();
+    host.classList.remove('fill');
+    nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = true;
+    nodes.body.hidden = false;
+    delete nodes.body.dataset.sig;
+    nodes.body.replaceChildren(!loaded ? (error ? failure(error, () => groupPage.refresh()) : skeleton())
+      : h('div', { class: 'empty fade-in' }, h('p', { class: 'empty-t', text: 'There is no group called ' + one.name + '.' }),
+        h('a', { class: 'lk', href: '#/groups', text: 'All groups' })));
+    return;
+  }
+  one.born = g.createdAt;
+  nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = false;
+  nodes.body.hidden = true;
+  nodes.title.textContent = g.name;
+  if (takeNamed(g.name)) nodes.title.focus({ preventScroll: true });
+  nodes.meta.textContent = [plural(g.members.length, 'member', 'members'),
+    ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', g.unanswered + ' unanswered']),
+    'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ');
+  draw(nodes.tabs, one.tab + ':' + one.name + ':' + g.members.length, () => TABS.map(([id, label]) => h('a', {
+    href: href(one.name, id), role: 'tab', 'data-k': id, 'aria-selected': String(id === one.tab), 'aria-controls': 'group-tab',
+    tabindex: id === one.tab ? '0' : '-1',
+  }, label, id === 'members' ? h('span', { class: 'num', text: ' ' + g.members.length }) : null)));
+  const on = nodes.tabs.querySelector('[aria-selected="true"]');
+  if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  nodes.tabs.dispatchEvent(new Event('scroll'));
+  host.classList.toggle('fill', one.tab === 'conversation');
+  if (!one.view) {
+    one.view = MAKE[one.tab](one);
+    nodes.panel.setAttribute('aria-label', TABS.find((t) => t[0] === one.tab)[1]);
+    nodes.panel.replaceChildren(one.view.el);
+  }
+  one.view.refresh();
+}
+
+export const groupPage = {
+  id: 'group',
+  parent: 'groups',
+  title: () => h('a', { class: 'up', href: '#/groups', text: 'Groups' }),
+  open(node, args) {
+    const name = args[0];
+    if (!name) { go('#/groups', { replace: true }); return null; }
+    if (!host) { host = node; build(); }
+    const tab = TABS.some((t) => t[0] === args[1]) ? args[1] : 'conversation';
+    if (!one || one.name !== name || one.tab !== tab) {
+      leaveView();
+      // The same group on another tab keeps what tells it apart after a rename.
+      one = { name, tab, born: one && one.name === name ? one.born : 0, view: null };
+      host.scrollTop = 0;
+    }
+    // What is known shows at once; the broker's answer follows.
+    if (!loaded || groupOf(name)) paintGroup(null);
+    return groupPage.refresh();
+  },
+  async refresh() {
+    if (!one) return;
+    const mine = one;
+    const error = await load(host);
+    if (mine === one && !host.hidden) paintGroup(error);
+  },
+  leave() {
+    leaveView();
+  },
+};
