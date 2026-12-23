@@ -255,7 +255,7 @@ export class MurmurCore {
   // Sliding send-rate window per sender and duplicate fingerprints. Both are
   // in-memory by design: limits reset when the broker restarts.
   private readonly sendTimes = new Map<string, number[]>();
-  private readonly dupTimes = new Map<string, Array<{ ts: number; place: string | undefined }>>();
+  private readonly dupTimes = new Map<string, number[]>();
   // Current hook presence. The peers table columns hook_state and
   // last_hook_activity_at have no writer method in Store, so hook events are
   // tracked here for the process lifetime and status() falls back to the
@@ -507,8 +507,9 @@ export class MurmurCore {
   // every check consumes one rate slot and one duplicate fingerprint; a send
   // rejected by any check consumes none.
   // asked: the recipients that make a repeat a duplicate; a reply leaves out the ones it adds.
-  // place: 'm<id>' for a reply, 't<id>' for an owner's send that names a thread. The same text at two places of one kind is two messages.
-  checkLimits(sender: string, body: string, recipients: string[], asked = recipients, place?: string): void {
+  // place: the message a reply answers or the thread a send names. It counts for the owner alone, whose dashboard takes a
+  // refused repeat as arrived. An agent's repeat is refused anywhere: two that answer each other with the same words must stop.
+  checkLimits(sender: string, body: string, recipients: string[], asked = recipients, place = ''): void {
     const ts = this.nowMs();
     const times = this.sendTimes.get(sender) ?? [];
     const recent = times.filter((t) => ts - t < RATE_WINDOW_MS);
@@ -518,10 +519,11 @@ export class MurmurCore {
         'sender ' + sender + ' already sent ' + String(recent.length) + ' messages within ' + String(RATE_WINDOW_MS) + 'ms',
       );
     }
-    const fingerprint = sender + '\u0000' + body + '\u0000' + JSON.stringify(asked);
+    const at = this.store.getPeer(sender)?.isOwner === true ? place : '';
+    const fingerprint = sender + '\u0000' + body + '\u0000' + JSON.stringify(asked) + '\u0000' + at;
     const dups = this.dupTimes.get(fingerprint) ?? [];
-    const freshDups = dups.filter((d) => ts - d.ts < DUP_WINDOW_MS);
-    if (freshDups.some((d) => d.place === undefined || d.place === place || d.place[0] !== place?.[0])) {
+    const freshDups = dups.filter((t) => ts - t < DUP_WINDOW_MS);
+    if (freshDups.length > 0) {
       throw new MurmurError(
         'duplicate',
         'identical message from ' + sender + ' already sent within ' + String(DUP_WINDOW_MS) + 'ms',
@@ -538,7 +540,7 @@ export class MurmurCore {
     }
     recent.push(ts);
     this.sendTimes.set(sender, recent);
-    freshDups.push({ ts, place });
+    freshDups.push(ts);
     this.dupTimes.set(fingerprint, freshDups);
   }
 
@@ -592,8 +594,7 @@ export class MurmurCore {
     }
     const fullInbox = this.leftOut(recipients, (h) => match === null && direct.has(h));
     const reached = recipients.filter((h) => !fullInbox.includes(h));
-    const place = arg.threadId !== null && this.store.getPeer(sender)?.isOwner === true ? 't' + String(arg.threadId) : undefined;
-    this.checkLimits(sender, arg.body, reached, recipients, place);
+    this.checkLimits(sender, arg.body, reached, recipients, 't' + String(arg.threadId));
     this.store.setArchived(reached, null);
     const ts = this.nowMs();
     let threadId: number;
