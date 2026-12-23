@@ -5,11 +5,13 @@ const DESKTOP = [1440, 900];
 const PHONE = [390, 844];
 const open = (title) => `click('#seg-all'); click(await find('#threadlist [role=option]', ${JSON.stringify(title)})); await find('.msg');`;
 const CONVERSATION = open('Errors are problem+json from now on');
+// The thread stays open; the list of what waits has no half-shown filter chip.
+const BESIDE_WAITING = `${CONVERSATION} click('#seg-waiting'); await find('#seg-waiting[aria-pressed="true"]');`;
 
 // name, link, size, what to do before the picture (runs in the page: find, click, type)
 const PICTURES = [
-  ['chat', '#/chat', DESKTOP, CONVERSATION],
-  ['new-message', '#/chat', DESKTOP, `${CONVERSATION}
+  ['chat', '#/chat', DESKTOP, BESIDE_WAITING],
+  ['new-message', '#/chat', DESKTOP, `${BESIDE_WAITING}
     click('#new-btn');
     for (const who of ['@team-api', 'docs-writer']) { type('.compose .picker input', who); key('.compose .picker input', 'Enter'); }
     type('.compose textarea', 'Freeze the API on Friday\\n\\nLast call for changes to the limits headers. Reply here if you still need one.');`],

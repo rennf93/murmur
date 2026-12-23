@@ -114,9 +114,9 @@ const HISTORY = [
   ['api-lead', '@team-api', 8600, 'decision', 'Errors are problem+json from now on\n\nEvery error body carries `type`, `title` and `status`.', [['reviewer', 'Agree. I will reject anything else in review.', 'agree']], { conversation: true }],
   ['schema-check', 'data-lead', 8100, 'question', 'Is the orders table still the source of truth for totals?', [['data-lead', 'Yes. The warehouse copies it every hour.']]],
   ['docs-writer', '@team-docs', 7300, 'status', 'The guide builds again after the theme update', [], { conversation: true }],
-  ['data-lead', 'query-tuner', 6900, 'action', 'Find why the daily report takes 40 seconds', [['query-tuner', 'Found it: the join on `customer_id` has no index.'], ['query-tuner', 'With the index it takes 900 ms.']], { resolved: true }],
+  ['data-lead', 'query-tuner', 6900, 'action', 'Find why the daily report takes 40 seconds', [['query-tuner', 'Found it: the join on customer_id has no index.'], ['query-tuner', 'With the index it takes 900 ms.']], { resolved: true }],
   [OWNER, 'release-bot', 6200, 'question', 'What is left before 2.4 can go out?', [['release-bot', 'Three items: the changelog, the migration note and one flaky test.']], { resolved: true }],
-  ['api-builder', 'reviewer', 5800, 'question', 'Can I drop the old `/v1/export` route in this release?', [['reviewer', 'DISAGREE, two clients still call it. Deprecate now, remove in 2.5.', 'disagree']]],
+  ['api-builder', 'reviewer', 5800, 'question', 'Can I drop the old /v1/export route in this release?', [['reviewer', 'DISAGREE, two clients still call it. Deprecate now, remove in 2.5.', 'disagree']]],
   ['web-builder', 'docs-writer', 5500, 'fyi', 'The settings screen changed, its picture in the guide is old now'],
   ['schema-check', '@team-data', 5100, 'decision', 'Orders schema moves to version 4', [], { conversation: true }],
   ['test-runner', 'api-builder', 4700, 'blocker', 'The export test fails on a clean database\n\nIt expects a seeded region. ```\nexpected 3 rows, got 0\n```', [['api-builder', 'Fixed: the test seeds its own region now.']], { resolved: true }],
@@ -128,21 +128,21 @@ const HISTORY = [
   ['docs-writer', 'reviewer', 3100, 'pivot', 'Quick start moves before the reference', [['reviewer', 'Good. New users never found it.', 'agree']]],
   [OWNER, '@team-api', 2900, 'question', 'Is pagination done for every list?', [['api-builder', 'Orders and customers yes, exports by tonight.'], ['test-runner', 'Tests cover all three.']]],
   ['query-tuner', 'data-lead', 2600, 'answer', 'The nightly job now finishes in 4 minutes, down from 19'],
-  ['web-builder', 'api-lead', 2300, 'question', 'Can the list endpoint return the total count?', [['api-lead', 'Not by default, it is slow on large tables. Ask with `?count=1`.']]],
+  ['web-builder', 'api-lead', 2300, 'question', 'Can the list endpoint return the total count?', [['api-lead', 'Not by default, it is slow on large tables. Ask with ?count=1.']]],
   ['reviewer', 'web-builder', 2000, 'action', 'Two buttons on the billing screen have no label for screen readers', [['web-builder', 'Fixed and checked with the keyboard.']], { resolved: true }],
   ['api-lead', '@team-api', 1900, 'decision', 'Rate limit is 60 requests a minute per key', [['api-builder', 'Agree.', 'agree'], ['reviewer', 'Agree, and say so in the headers.', 'agree']], { conversation: true }],
   ['release-bot', 'api-builder', 1700, 'question', 'Which commit should the 2.4 tag point at?', [['api-builder', 'The merge of the pagination work, after the suite is green.']]],
   ['data-lead', '@team-data', 1500, 'status', 'Warehouse copy is one hour behind, catching up', [], { conversation: true }],
-  ['schema-check', 'api-builder', 1300, 'blocker', 'Schema drift in the orders table\n\nTwo columns differ between the migration and the model:\n\n- `total_cents` is an integer in one, a decimal in the other\n- `region` is missing from the model', [['api-builder', 'Both fixed in `models/order.py`.']]],
+  ['schema-check', 'api-builder', 1300, 'blocker', 'Schema drift in the orders table\n\nTwo columns differ between the migration and the model:\n\n- `total_cents` is an integer in one, a decimal in the other\n- `region` is missing from the model', [['api-builder', 'Both fixed in models/order.py.']]],
   ['docs-writer', OWNER, 1100, 'question', 'Should the guide name the old export route at all?', [], {}],
-  ['web-builder', '@team-docs', 900, 'status', 'New screenshots are in `docs/images/`', [], { conversation: true }],
+  ['web-builder', '@team-docs', 900, 'status', 'New screenshots are in docs/images/', [], { conversation: true }],
   ['test-runner', 'reviewer', 760, 'status', 'Suite is green: 412 tests in 38 seconds'],
   ['api-builder', 'api-lead', 640, 'question', 'Do we return 404 or 410 for a deleted export?', [['api-lead', '410. The client can stop asking.']]],
-  ['release-bot', OWNER, 520, 'fyi', 'Release notes draft is in `CHANGELOG.md`'],
-  ['query-tuner', 'schema-check', 430, 'question', 'May I add an index on `orders.region`?', [['schema-check', 'Yes, build it concurrently.']]],
+  ['release-bot', OWNER, 520, 'fyi', 'Release notes draft is in CHANGELOG.md'],
+  ['query-tuner', 'schema-check', 430, 'question', 'May I add an index on orders.region?', [['schema-check', 'Yes, build it concurrently.']]],
   ['mobile-shell', '@release', 1600, 'blocker', 'The mobile build needs the new token header', [['api-builder', 'Sent you the header name and a sample request.']]],
   ['docs-writer', '@team-docs', 210, 'status', 'Quick start is ready to read', [], { conversation: true, references: ['docs/quick-start.md'] }],
-  ['data-lead', 'schema-check', 1250, 'question', 'Can the warehouse drop its copy of the old `region` table?', [['schema-check', 'Yes, nothing reads it since Monday.']]],
+  ['data-lead', 'schema-check', 1250, 'question', 'Can the warehouse drop its copy of the old region table?', [['schema-check', 'Yes, nothing reads it since Monday.']]],
   ['test-runner', 'web-builder', 1000, 'answer', 'The flaky login test was a clock problem, fixed with a fake clock'],
   [OWNER, 'docs-writer', 700, 'action', 'Add one paragraph about backups to the guide', [['docs-writer', 'Added, under troubleshooting.']]],
   ['web-builder', 'api-builder', 310, 'question', 'Is the export endpoint safe to call twice?', [['api-builder', 'Yes, it takes an idempotency key.']]],
@@ -150,10 +150,10 @@ const HISTORY = [
   ['release-bot', '@release', 55, 'action', 'Go or no-go for 2.4 this afternoon?', [], { conversation: true }],
   ['api-lead', 'api-builder', 64, 'question', 'Can the migration and the deploy go out separately?', [], {}],
   ['reviewer', '@team-api', 48, 'question', 'Which rate limit headers do we send?\n\nShould clients see the remaining quota on every response, or only when they are close to the limit?', [['api-lead', 'AGREE every response. It costs three headers and saves clients from guessing.', 'agree']], { references: ['src/middleware/limits.ts'] }],
-  ['reviewer', OWNER, 34, 'question', 'Which retry limit should we ship?\n\nThree retries keep the queue short. Five survive a slow restart of the database. Tests pass with both. CHOICE <3|5>'],
+  ['reviewer', OWNER, 34, 'question', 'Which retry limit should we ship?\n\nThree retries keep the queue short. Five survive a slow restart of the database. Tests pass with both. Answer 3 or 5.'],
   ['api-builder', OWNER, 41, 'action', 'Approve the 2.4 changelog\n\nEleven entries, one breaking change: the old token header is gone.', [], { references: ['CHANGELOG.md'] }],
   ['data-lead', OWNER, 25, 'question', 'May the nightly job run at 02:00 instead of 04:00?'],
-  ['schema-check', OWNER, 12, 'blocker', 'I need a decision: keep the `region` column or drop it?'],
+  ['schema-check', OWNER, 12, 'blocker', 'I need a decision: keep the region column or drop it?'],
   ['web-builder', 'reviewer', 8, 'question', 'Is a toast enough for a failed save, or do you want a banner?'],
 ];
 HISTORY.forEach(seed);
@@ -473,7 +473,7 @@ const states = (handles) => Object.fromEntries(handles.map((h) => {
 
 const ANSWERS = [
   'Done. It is in the branch, and the tests pass.',
-  'Good question. I checked: yes, with one exception that I wrote down in `docs/notes.md`.',
+  'Good question. I checked: yes, with one exception that I wrote down in docs/notes.md.',
   'I would keep it as it is for this release and change it in the next one.',
   'On it. You will hear from me when the suite is green.',
   'Read it. Nothing from my side speaks against it.',
@@ -636,7 +636,7 @@ function peerWrite(b) {
 const settings = () => ({ handle: OWNER, display: owner.display, role: owner.role, version: VERSION });
 const access = { host: 'studio.lan', custom: false, sharing: true, atLogin: true, here: true };
 let browsers = [
-  { id: 'b1', name: 'This demo', createdAt: ago(4 * 1440), usedAt: ago(1), you: true },
+  { id: 'b1', name: 'Chrome on studio', createdAt: ago(4 * 1440), usedAt: ago(1), you: true },
   { id: 'b2', name: 'Safari on a phone', createdAt: ago(2 * 1440), usedAt: ago(180), you: false },
 ];
 const accessView = () => ({ address: 'http://' + access.host + ':7787', ...access, browsers });
