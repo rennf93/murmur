@@ -36,6 +36,8 @@ export async function api(path, opts = {}) {
 export const KEPT = 'The broker is not running. Your message is still here.';
 // No answer at all: a lost connection, or the page reloaded under the send.
 export const UNSURE = 'No answer came back, so it may have arrived. Look in the thread before sending again.';
+/** How a notice about a send that failed begins, by its reason. */
+export const failHead = (why) => (why === UNSURE ? 'Not confirmed' : 'Not sent');
 let setConn;
 let lostKey;
 /** The connection pill and the sign-in screen are above this module: they are handed in. */

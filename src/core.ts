@@ -1357,7 +1357,7 @@ export class MurmurCore {
     // Rate, duplicate and inbox limits apply, and a full thread still takes it;
     // over a limit what it tells of still happens, only without the notice.
     try {
-      this.checkLimits(caller, body, recipients);
+      this.checkLimits(caller, body, recipients, recipients, 't' + String(threadId));
     } catch {
       return [];
     }

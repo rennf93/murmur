@@ -22,7 +22,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 ### Changed
 
-- Every page of the dashboard has an ordinary address: open it in a new tab with Cmd-click or a middle click, bookmark it, send it, go Back. Old `#/` links still lead to the right place.
+- Every page of the dashboard has an ordinary address: open it in a new tab with Cmd-click or a middle click, bookmark it, send it, go Back. Old `#/` links still lead to the right place, and an address that does not exist shows a "Page not found" page.
 - Dashboard: moving between pages keeps the list's view, filter and place, what you typed and, after Back, where you were reading; a message still on its way is sent by the next page. The tab's title and the heading name the page, group or session.
 - Dashboard: Cmd-click and Ctrl-click on a thread no longer select it, they open it in a new tab. Select with the tick box, `x` or Shift-click.
 - A full thread no longer refuses messages. A send to it goes on in a new thread that carries its title and, for a group, becomes the conversation; the answer, `murmur send` and `murmur thread` say where it went. A reply stays with its question. Restart the broker to get this.

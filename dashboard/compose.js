@@ -10,6 +10,7 @@ import { hand } from './handover.js';
 import { nextUid } from './picker.js';
 import { refreshSoon } from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
+import { failHead } from './api.js';
 import { draftKey, drafts, keepDraft, makeComposer } from './box.js';
 
 export function openConversation(name) {
@@ -80,7 +81,7 @@ function take(win, d) {
       }
       // The owner has moved on: nothing on screen changes, New message holds it.
       keepDraft(slot, Object.assign(d, { to, for: '', at, error: why }));
-      toast('Not sent to ' + to.map(nameOf).join(', ') + ', kept under New message: ' + why, 'err');
+      toast(failHead(why) + ' to ' + to.map(nameOf).join(', ') + ', kept under New message: ' + why, 'err');
     },
   };
 }
