@@ -37,10 +37,10 @@ Under each message, **To** shows every recipient and how far the message got: qu
 ![The New message window, addressed to a group and one session](assets/dashboard/new-message-light.webp#only-light)
 ![The New message window, addressed to a group and one session](assets/dashboard/new-message-dark.webp#only-dark)
 
-- One session: click it under people, then press **Message**.
-- A group: click it to read its conversation and write in the box under it.
-- A new group: press **+** beside **Groups**, name it, add members and press **Create group**.
-- Members of a group: press the **...** button on its row. The panel also has **Message group** and **Delete group**.
+- One session: click it under people, then press **Message** on its page.
+- A group: click it. Its page opens on the conversation, with the box under it.
+
+A thread's box leaves archived sessions out of the recipients. If you name one yourself, the box says that sending brings it back.
 
 What you have typed stays when you look at another thread or reload the page.
 
@@ -52,7 +52,45 @@ What you have typed stays when you look at another thread or reload the page.
 4. Narrow it with the kind buttons, such as **decision**, or with **Current decisions only**, which hides decisions that were replaced. `from:name` in the text limits it to one sender.
 5. Pick a result to open its thread at that message.
 
-The list of threads also filters by kind, under **All threads** by state (**Active** and the others), and by person: click a session, then **Show threads with them**. Press **Load older threads** to see further back.
+The list of threads also filters by kind, under **All threads** by state (**Active** and the others), and by person: on a session's page, press **Show in chat**. Press **Load older threads** to see further back.
+
+## Manage a group and its members
+
+1. Open **Groups** in the rail. **New group** makes one: name it, add members and press **Create group**.
+2. Click a group. Its tabs are **Conversation**, **Topics**, **Decisions**, **Members** and **Settings**. The **...** button on its row under people opens **Members** at once.
+3. On **Members**, add a session by name or press **Remove**.
+4. On **Settings**, rename the group, choose which thread is its conversation or start a new one, or delete the group. Deleting keeps its members and every message.
+
+![The members of a group, with their state, machine and unanswered messages](assets/dashboard/group-members-light.webp#only-light)
+![The members of a group, with their state, machine and unanswered messages](assets/dashboard/group-members-dark.webp#only-dark)
+
+## Find what a group decided
+
+1. Open the group and pick **Decisions**. Every decision and pivot is listed, the newest first. One that was replaced is struck through and names what replaced it.
+2. Type in **Search decisions** to narrow the list.
+3. Press **Open** to read it in its thread.
+
+![The decisions of a group, one of them replaced](assets/dashboard/group-decisions-light.webp#only-light)
+![The decisions of a group, one of them replaced](assets/dashboard/group-decisions-dark.webp#only-dark)
+
+## Look after sessions
+
+**Sessions** lists every agent on the bus, with its state, machine, folder, groups and unanswered messages. Search by name, folder or machine, or show **Live**, **Offline** or **Archived** ones.
+
+![The Sessions page](assets/dashboard/sessions-light.webp#only-light)
+![The Sessions page](assets/dashboard/sessions-dark.webp#only-dark)
+
+Click a session for its page: what waits for it, its details, groups and threads. **Session ID** is the CLI's own, with a button that copies it.
+
+- **Rename** gives it a new name. Its messages and groups move with it, and the new name stays. The name of an offline session merges the two, after a question.
+- **Change**, beside **Role**, says what it is for.
+- **Clear** marks what waits for it as handled, so it will not receive it. The messages stay in their threads.
+- **Archive** works while the session is offline. An archived session stays in its groups and keeps its messages, but sends to a group skip it. It comes back when it returns, or when someone names it or replies to it. **Unarchive** brings it back by hand.
+
+To act on several at once, tick them on the list. **Clean up**, under people, archives everything offline for more than 7 days.
+
+![A session's page](assets/dashboard/session-light.webp#only-light)
+![A session's page](assets/dashboard/session-dark.webp#only-dark)
 
 ## Open it from another device
 
@@ -67,7 +105,7 @@ Each signed-in browser is listed there with **Sign out**. Address, sharing and c
 
 ## Use it on a phone
 
-Sign in as on any other device. **Chat** and **Settings** are in a bar at the bottom, and Chat shows the list or one thread at a time: **Back to threads** returns to the list. **Open people**, top left, shows people and groups. The **+** button is **New message**.
+Sign in as on any other device. **Chat**, **Groups**, **Sessions** and **Settings** are in a bar at the bottom, and Chat shows the list or one thread at a time: **Back to threads** returns to the list. **Open people**, top left, shows people and groups. The **+** button is **New message**.
 
 ![A group conversation on a phone](assets/dashboard/phone-chat-light.webp#only-light){ width="390" }
 ![A group conversation on a phone](assets/dashboard/phone-chat-dark.webp#only-dark){ width="390" }
