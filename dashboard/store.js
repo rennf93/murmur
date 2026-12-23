@@ -2,7 +2,7 @@
 import { debounce } from './dom.js';
 import { redraw, state } from './state.js';
 import { fmtN } from './format.js';
-import { api } from './api.js';
+import { api, brokerAway } from './api.js';
 import { toast } from './windows.js';
 
 export async function loadStatus() {
@@ -115,7 +115,7 @@ export async function reloadAll() {
   }
   const results = await Promise.allSettled([status, threads, inbox, groups]);
   const failed = results.find((r) => r.status === 'rejected');
-  if (failed && failed.reason.code === 'broker_down') {
+  if (failed && brokerAway(failed.reason)) {
     // What is on screen stays; the sidebar is drawn anyway, so Settings can be opened.
     state.loading.peers = false; redraw('people');
   } else if (failed && failed.reason.status !== 401) {
@@ -207,7 +207,7 @@ export function healthSoon() {
 /** What the rail counts: the broker away, a broker of another version, each thing close to a limit. An older broker: nothing. */
 export function problems() {
   const a = state.health;
-  if (state.healthError?.code === 'broker_down') return 1;
+  if (state.healthError && brokerAway(state.healthError)) return 1;
   if (!a || a.version === null) return 0;
   return Number(a.version !== a.dashboard) + a.near.sessions.length;
 }

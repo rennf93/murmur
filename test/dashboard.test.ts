@@ -668,6 +668,15 @@ describe('dashboard routes', () => {
     expect(await res.json()).toEqual({ error: { code: 'unknown_thread', message: 'no thread 4' } });
   });
 
+  // A send the broker may have stored (it dropped before answering) must not read as one it never got.
+  it.each(['broker_down', 'broker_closed'] as const)('answers a send that meets %s with 503 and that code', async (which) => {
+    responder = () => {
+      throw new MurmurError(which, 'no broker');
+    };
+    const res = await call(dash, 'POST', '/api/send', { body: { to: ['alice'], body: 'hi' } });
+    expect([res.status, code(res)]).toEqual([503, which]);
+  });
+
   it('maps an unexpected failure to 500 without leaking its text', async () => {
     responder = () => {
       throw new Error('secret path /x');

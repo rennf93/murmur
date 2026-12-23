@@ -94,7 +94,8 @@ async function post(k, s) {
     if (keepalive) flying -= size; else if (!--holding) window.removeEventListener('beforeunload', askToStay);
   }
 }
-const whyNot = (e) => (e.code === 'broker_down' ? KEPT : e.code === 'network' ? UNSURE : e.message);
+const NO_ANSWER = ['network', 'broker_closed'];
+const whyNot = (e) => (e.code === 'broker_down' ? KEPT : NO_ANSWER.includes(e.code) ? UNSURE : e.message);
 function keepUnsent(k, s, why) {
   const u = 'u:' + k.slice(2);
   keepDraft(k, null);

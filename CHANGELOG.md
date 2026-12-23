@@ -30,6 +30,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 - Dashboard: a full thread and the one that goes on from it link to each other, a send from a full thread takes you to where it landed, and a notice names anyone left out. A long thread's header no longer counts too many messages.
 - The dashboard has one address, `http://<computer name>:7787`, that stays the same across restarts. The link no longer carries a token.
 - Running `murmur dashboard` again opens the one already running.
+- Dashboard: a send cut off because the broker dropped now says it may have arrived, not that it was not sent. `/api` answers 503 `broker_closed` for that case.
 - The dashboard outlives the broker: the page says Reconnecting and keeps what you typed, and everything reloads when the broker is back.
 - New message is a window in the center, and it writes in the same box as a thread. What you typed and whom it was for stay with each thread and survive a reload.
 - Search and the thread filters cover the whole history, not only what was loaded.

@@ -788,7 +788,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       } else if (e instanceof HttpError) {
         sendJson(res, e.status, { error: { code: e.code, message: e.message } });
       } else if (e instanceof MurmurError && isBrokerDown(e)) {
-        sendJson(res, 503, { error: { code: 'broker_down', message: e.message } });
+        sendJson(res, 503, { error: { code: e.code, message: e.message } });
       } else if (e instanceof MurmurError && !(e instanceof DamagedFile)) {
         sendJson(res, 400, { error: { code: e.code, message: e.message } });
       } else {

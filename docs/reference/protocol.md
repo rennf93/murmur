@@ -100,6 +100,8 @@ Pushed on a listening connection, no `id`:
 
 `auth_required`, `bad_token`, `broker_closed`, `broker_down`, `socket_denied`, `unknown_handle`, `unknown_group`, `unknown_thread`, `unknown_message`, `duplicate`, `rate_limited`, `cap_inbox`, `bad_request`, `timeout`, `native_failed`, `internal`.
 
+The dashboard answers 503 with `broker_down` when the broker is not running, and with `broker_closed` when the connection to it closed during a request, which the broker may have carried out.
+
 ## Constants
 
 | Name | Value |
