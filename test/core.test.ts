@@ -3155,15 +3155,18 @@ describe('what is stuck, close to a limit or heard from', () => {
     expect(health()).toMatchObject({ undelivered: { messages: 0, sessions: 0 }, near: { sessions: [] } });
   });
 
-  it('counts a pair both ways, for one hour', () => {
+  it('counts a pair both ways, for one hour, and says where the newest of them went', () => {
     register('alpha', 'beta', 'gamma', 'old');
     ask('gamma', ['alpha'], 'too early');
     advance(60 * MIN + 1);
     ask('beta', ['alpha']);
-    ask('alpha', ['beta', 'gamma', 'old']);
+    advance(1);
+    const newest = ask('alpha', ['beta', 'gamma', 'old'], 'Ship it?\n\nToday.');
     store.setArchived(['old'], now);
-    advance(60 * MIN);
-    expect(health().pairs).toEqual([{ a: 'alpha', b: 'beta', count: 2 }, { a: 'alpha', b: 'gamma', count: 1 }]);
+    const at = now;
+    advance(60 * MIN - 1);
+    const last = { at, threadId: newest.threadId, messageId: newest.messageId, subject: 'Ship it?' };
+    expect(health().pairs).toEqual([{ a: 'alpha', b: 'beta', count: 2, ...last }, { a: 'alpha', b: 'gamma', count: 1, ...last }]);
   });
 
   it('leaves archived sessions out of the refusals', () => {

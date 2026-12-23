@@ -1,4 +1,4 @@
-/* The people and groups beside the thread list. */
+/* The people and groups: a tab of the thread list, and the line under all three. */
 import { $, el, h, icon, rolls, skPeer } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { PRES_WORD, clientName, fmtN, folderOf, isLive, machineOf, peerSince, plural, timeEl } from './format.js';
@@ -6,7 +6,7 @@ import { openKeys } from './windows.js';
 import { group, groups, session, sessions, visit } from './links.js';
 import { hand } from './handover.js';
 import { avatar } from './people.js';
-import { goWaiting } from './threads.js';
+import { goWaiting, showPeople } from './threads.js';
 import { cleanUp } from './session-actions.js';
 import { setOfflineOpen } from './store.js';
 
@@ -22,7 +22,7 @@ function peerRow(p) {
   // "You" changes the view and has no address of its own: a button.
   return h(you ? 'button' : 'a', { href: you ? null : session(p.handle), type: you ? 'button' : null,
     class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''),
-    title: full, 'data-handle': p.handle, onclick: you ? goWaiting : null },
+    title: full, 'data-handle': p.handle, onclick: you ? () => { goWaiting(); el.segWaiting.focus(); } : null },
     avatar(p.handle, '', p.presence),
     h('span', { class: 'peer-text' },
       h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: you ? 'You' : (p.display || p.handle) }),
@@ -48,12 +48,13 @@ let offlineAnim = false;
 function paintSideFoot() {
   const live = state.peers.filter(isLive).length;
   const busy = state.peers.filter((p) => p.presence === 'busy').length;
-  const footKeep = document.activeElement && el.sideFoot.contains(document.activeElement) ? (document.activeElement.id || 'k') : null;
+  const footKeep = el.sideFoot.contains(document.activeElement) ? document.activeElement.id : null;
   el.sideFoot.replaceChildren(
-    h('span', null, h('b', { class: 'num', text: fmtN(live) }), ' live'),
-    h('span', null, h('b', { class: 'num', text: fmtN(busy) }), ' working'),
-    h('button', { type: 'button', class: 'foot-btn', tip: 'Keyboard shortcuts', onclick: openKeys }, icon('keyboard', 'xs'), h('span', { text: 'Shortcuts' })));
-  if (footKeep) { const f = footKeep === 'k' ? $('.foot-btn', el.sideFoot) : document.getElementById(footKeep); if (f) f.focus({ preventScroll: true }); }
+    h('button', { type: 'button', class: 'foot-btn', id: 'foot-people', tip: 'Show people', onclick: showPeople },
+      h('span', null, h('b', { class: 'num', text: fmtN(live) }), ' live, ', h('b', { class: 'num', text: fmtN(busy) }), ' working')),
+    h('button', { type: 'button', class: 'foot-btn', id: 'foot-keys', tip: 'Keyboard shortcuts', onclick: openKeys },
+      icon('keyboard', 'xs'), h('span', { text: 'Shortcuts' })));
+  if (footKeep) document.getElementById(footKeep)?.focus({ preventScroll: true });
 }
 export function renderPeers() {
   const host = el.people;

@@ -1,15 +1,15 @@
-/* Chat: the thread list, the people beside it, and the open thread. Choosing a thread swaps it beside the list. */
+/* Chat: the list of threads and people, and the open thread. Choosing a thread swaps it beside the list. */
 import { $, el, elsewhere, signedOut } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import { chat, where } from '../links.js';
 import { handed } from '../handover.js';
 import { moved } from '../windows.js';
-import { keepAt, keptList, mqNarrow, setReturning, showPane } from '../nav.js';
+import { keepAt, keptList, mqNarrow, setReturning, showList, showPane } from '../nav.js';
 import { chatTo, keepChat, scrollToMsg } from '../jump.js';
-import { selectThread, setFilter, setPeerQuery, setPersonFilter, setShown, setViewName, toggleKind } from '../store.js';
+import { selectThread, setFilter, setPeerQuery, setPeopleTab, setPersonFilter, setShown, setViewName, toggleKind } from '../store.js';
 import { hideRowAct } from '../picks.js';
 import { markDoneUi } from '../bulk.js';
-import { fitRows, listKeys, markOpenRow, renderList, setView } from '../threads.js';
+import { fitRows, listKeys, markOpenRow, renderList, setView, showPeople } from '../threads.js';
 import { closeThread, loadThread, viewEmpty } from '../thread.js';
 import { renderPeers } from '../sidebar.js';
 import { followGroup } from '../thread-head.js';
@@ -48,6 +48,9 @@ function wireList() {
   });
   el.segWaiting.addEventListener('click', () => setView('waiting'));
   el.segAll.addEventListener('click', () => setView('all'));
+  el.segPeople.addEventListener('click', showPeople);
+  // Before the link moves focus there: the list may be folded away, or behind People.
+  el.skip.addEventListener('click', () => { showList(); if (state.people) setView(state.view); }, true);
   el.list.addEventListener('keydown', listKeys);
   new ResizeObserver(fitRows).observe(el.list);
 }
@@ -78,15 +81,17 @@ function followChatLink(e) {
 function restoreList() {
   if (keptList) {
     setViewName(keptList.view);
+    setPeopleTab(!!keptList.people);
     setFilter(keptList.tfilter);
     keptList.kinds.forEach(toggleKind);
     setPersonFilter(keptList.person);
   }
   if (handed.view) setViewName(handed.view);
   if (handed.person) { setPersonFilter(handed.person); setViewName('all'); }
+  if (handed.view || handed.person) { setPeopleTab(false); showList(); }
   // Another page sent the reader to a list of its own: that one starts at the top.
   let scroll = handed.view || handed.person ? 0 : keptList?.scroll;
-  onRedraw('loaded', () => { if (scroll) { $('#threadlist-wrap').scrollTop = scroll; scroll = 0; } });
+  onRedraw('loaded', () => { if (scroll) { el.threadlistWrap.scrollTop = scroll; scroll = 0; } });
 }
 function wire() {
   wireList();

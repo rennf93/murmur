@@ -261,6 +261,7 @@ export function setDock(d) { state.dock = d; }
 export function setFocusBox(id) { state.focusBox = id; }
 export function setPane(p) { state.pane = p; }
 export function setViewName(v) { state.view = v; }
+export function setPeopleTab(on) { state.people = on; }
 export function setPersonFilter(handle) { state.person = handle; }
 export function toggleKind(k) { if (state.kinds.has(k)) state.kinds.delete(k); else state.kinds.add(k); }
 export function clearFilters() { state.person = null; state.kinds.clear(); }

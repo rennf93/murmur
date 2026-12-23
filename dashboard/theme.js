@@ -9,3 +9,9 @@ let storedDensity = null;
 try { storedTheme = localStorage.getItem('murmur-theme'); storedDensity = localStorage.getItem('murmur-density'); } catch (_) { /* private mode */ }
 root.dataset.theme = storedTheme === 'light' || storedTheme === 'dark' ? storedTheme : (mqDark.matches ? 'dark' : 'light');
 root.dataset.density = storedDensity === 'compact' ? 'compact' : 'comfortable';
+// What of Chat is folded, or it would be painted open and slide shut. nav.js keeps it from here on.
+let storedList = null;
+let storedInfo = null;
+try { storedList = localStorage.getItem('murmur-list-open'); storedInfo = localStorage.getItem('murmur-info-open'); } catch (_) { /* private mode */ }
+root.dataset.list = storedList === '0' ? 'shut' : 'open';
+root.dataset.info = storedInfo === '1' || (storedInfo !== '0' && window.matchMedia('(min-width: 1600px)').matches) ? 'open' : 'shut';

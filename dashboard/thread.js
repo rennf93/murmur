@@ -3,7 +3,7 @@ import { $, MOD, el, empty, h, icon, nearBottom, reduced, sk, skCard } from './d
 import { redraw, state } from './state.js';
 import { api } from './api.js';
 import { toast } from './windows.js';
-import { restoreAt } from './nav.js';
+import { listButton, paintFolds, restoreAt } from './nav.js';
 import { chat } from './links.js';
 import { chatTo } from './jump.js';
 import { dropThread, noteMessage, openingThread, setDock, setFocusBox, setShown, setThread } from './store.js';
@@ -37,11 +37,17 @@ export function returnThread() {
 function viewSkeleton() {
   setDock(null);
   el.view.replaceChildren(h('div', { class: 'tv' },
-    h('div', { class: 'tv-head' }, h('div', { class: 'tv-head-main' }, sk('55%', '22px'), sk('35%', '14px', { marginTop: '12px' }))),
+    h('div', { class: 'tv-head' }, listButton(), h('div', { class: 'tv-head-main' }, sk('55%', '22px'), sk('35%', '14px', { marginTop: '12px' }))),
     h('div', { class: 'tv-scroll' }, h('div', { class: 'tv-col' }, skCard(), skCard(), skCard()))));
+  paintFolds();
+}
+/** What stands where no thread does: the list can still be brought back from there. */
+function viewAlone(...what) {
+  el.view.replaceChildren(h('div', { class: 'tv-alone' }, listButton(), empty(...what)));
+  paintFolds();
 }
 export function viewEmpty() {
-  el.view.replaceChildren(empty('message', 'No thread selected', 'Pick a thread from the list. Press c to start a new one, or ' + MOD + ' K to search.'));
+  viewAlone('message', 'No thread selected', 'Pick a thread from the list. Press c to start a new one, or ' + MOD + ' K to search.');
 }
 export function closeThread() {
   loadSeq++;
@@ -99,7 +105,7 @@ async function readThread(id, msg) {
     setShown(null);
     setFocusBox(null);
     if (e.code === 'unknown_thread') { closeThread(); toast('Thread t' + id + ' does not exist.', 'info'); chatTo(chat(), { replace: true }); return; }
-    el.view.replaceChildren(empty('alert', 'Could not open this thread', e.message, { label: 'Try again', run: () => loadThread(id, msg) }));
+    viewAlone('alert', 'Could not open this thread', e.message, { label: 'Try again', run: () => loadThread(id, msg) });
   }
 }
 function renderThread() {
@@ -112,8 +118,9 @@ function renderThread() {
   } }, icon('down2', 's'), 'New messages');
   scroll.addEventListener('scroll', () => { if (nearBottom(scroll)) pill.hidden = true; }, { passive: true });
   el.view.replaceChildren(h('div', { class: 'tv' }, buildHead(t), h('div', { class: 'tv-body' }, scroll, pill), buildDock(t)),
-    h('aside', { class: 'tv-info', id: 'tv-info', 'aria-label': 'Thread details', tabindex: '0' }, infoNodes(t)));
+    h('aside', { class: 'tv-info', id: 'tv-info', 'aria-label': 'Thread details' }, h('div', { tabindex: '0' }, infoNodes(t))));
   paintHead();
+  paintFolds();
   renderCards();
   loadInfo();
 }

@@ -69,7 +69,7 @@ export function initials(handle) {
 }
 export const isArchived = (hd) => !!(peerOf(hd) && peerOf(hd).archived);
 export const plural = (n, one, many) => fmtN(n) + ' ' + (n === 1 ? one : many);
-export const PRES_WORD = { busy: 'busy', idle: 'idle', online: 'online', offline: 'offline', 'presumed-offline': 'presumed offline' };
+export const PRES_WORD = { busy: 'working', idle: 'idle', online: 'online', offline: 'offline', 'presumed-offline': 'presumed offline' };
 const CLIENTS = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', zcode: 'zcode', opencode: 'opencode', hummin: 'Hummin' };
 /** A client the way people know it; one not listed as it is. */
 export const clientName = (c) => (c ? CLIENTS[c] || c : '');

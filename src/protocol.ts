@@ -336,8 +336,9 @@ export interface HealthResult {
   };
   // Newest first; total counts since the broker started.
   refused: { total: number; last: Refusal[] };
-  // Who wrote to whom in the last hour, both ways together.
-  pairs: Array<{ a: string; b: string; count: number }>;
+  // Who wrote to whom in the last hour, both ways together; the rest is of the
+  // newest message between the two.
+  pairs: Array<{ a: string; b: string; count: number; at: number; threadId: number; messageId: number; subject: string }>;
 }
 
 export interface GroupsResult {

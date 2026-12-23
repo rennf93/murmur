@@ -1,13 +1,13 @@
 /* Health: is anything stuck, full or refused. */
-import { h, rolls, sk, skRow } from '../dom.js';
+import { h, icon, rolls, sk, skRow } from '../dom.js';
 import { brokerAway } from '../api.js';
 import { onRedraw, state } from '../state.js';
 import { ago, fmtN, momentOf, nameOf, peerOf, plural, rel, timeEl } from '../format.js';
 import { session, thread } from '../links.js';
 import { healthSoon } from '../store.js';
-import { avatar } from '../people.js';
+import { avatar, personItem, plusBtn } from '../people.js';
 import { archive, live, setRepaint } from '../session-actions.js';
-import { clip, draw, restartNote } from '../rows.js';
+import { draw, restartNote } from '../rows.js';
 import { start } from '../frame.js';
 
 const START = 'murmur serve --daemon';
@@ -71,19 +71,32 @@ function paintNumbers(a, down) {
 }
 function waitRow(w) {
   const subject = (w.subject || '(no subject)') + (w.paused ? ', paused until answered' : '');
-  const line = nameOf(w.from) + ' waits for ' + w.on.map(who).join(', ');
+  const line = (w.from === state.owner ? 'You wait for ' : nameOf(w.from) + ' waits for ') + w.on.map(who).join(', ');
   return h('div', { class: 'att' }, avatar(w.from),
     h('div', { class: 'att-t' }, h('b', { title: line, text: line }), h('small', { title: subject, text: subject })),
     h('span', { class: 'muted' }, timeEl(w.since, 'num')),
     h('a', { class: 'btn btn-outline btn-s', href: thread(w.threadId, w.messageId), 'data-k': 'w' + w.messageId,
       'aria-label': 'Open: ' + subject }, 'Open'));
 }
+/** The first `most` rows and, until it is pressed, a row that opens the rest where they are. */
+function upTo(name, list, most, row) {
+  if (parts.open.has(name) || list.length <= most) return list.map(row);
+  return [...list.slice(0, most).map(row), h('button', { type: 'button', class: 'att att-more', 'data-k': 'all', onclick: () => {
+    parts.open.add(name);
+    paint();
+    // The button went: the focus goes to the first row it brought, or to what that row opens.
+    const first = parts.panels[name].body.children[most];
+    (first.querySelector('a') || first).focus();
+  } }, 'Show all ' + fmtN(list.length))];
+}
 function paintWaiting(a) {
   const { waiting } = parts.panels;
   waiting.count.textContent = fmtN(a.waitingTotal);
   const more = a.waitingTotal - a.waiting.length;
-  draw(waiting.body, JSON.stringify([a.waiting, more, state.peers.length]), () => (a.waiting.length
-    ? a.waiting.map(waitRow).concat(more > 0 ? [h('p', { class: 'lead muted', text: 'And ' + fmtN(more) + ' more.' })] : [])
+  const open = parts.open.has('waiting');
+  draw(waiting.body, JSON.stringify([a.waiting, more, open, state.peers.length]), () => (a.waiting.length
+    ? upTo('waiting', a.waiting, 8, waitRow).concat(more > 0 && (open || a.waiting.length <= 8)
+      ? [h('p', { class: 'lead muted', text: 'And ' + fmtN(more) + ' more.' })] : [])
     : [none('Nobody is waiting on anybody.')]));
 }
 /** Open, and Archive for a session that is away. The owner's own row has neither. */
@@ -93,6 +106,7 @@ function nearRow(s) {
   return h('div', { class: 'att' }, avatar(s.handle),
     h('div', { class: 'att-t' }, h('b', { title: s.handle, text: own ? 'You' : nameOf(s.handle) }),
       h('small', { text: fmtN(s.backlog) + ' of ' + fmtN(s.limit) + ' messages waiting' })),
+    h('span', { class: 'fill', 'aria-hidden': 'true' }, h('i', { style: { width: Math.min(100, (s.backlog / s.limit) * 100) + '%' } })),
     own || !p || live(p) ? null : h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'a' + s.handle,
       'aria-label': 'Archive ' + nameOf(s.handle), onclick: () => archive([s.handle]) }, 'Archive'),
     own ? null : h('a', { class: 'btn btn-outline btn-s', href: session(s.handle), 'data-k': 'o' + s.handle,
@@ -105,32 +119,41 @@ function paintNear(a) {
   draw(near.body, JSON.stringify(list.map((s) => [s, s.handle === state.owner, peerOf(s.handle)?.presence])),
     () => (list.length ? list.map(nearRow) : [none('Nothing is close to a limit.')]));
 }
-const cell = (label, ...kids) => h('td', { 'data-l': label }, ...kids);
-const table = (heads, rows) => h('div', { class: 'tw' }, h('table', { class: 'tbl' },
-  h('thead', null, h('tr', null, heads.map(([text, cls]) => h('th', { class: cls || null, scope: 'col', text })))), h('tbody', null, rows)));
+function refusedRow(r) {
+  const line = nameOf(r.from) + ' to ' + r.to.map(nameOf).join(', ');
+  const why = REASONS[r.code] ? REASONS[r.code](r) : r.code;
+  return h('div', { class: 'att', tabindex: '-1', 'data-k': 'r:' + r.at + ':' + r.from }, avatar(r.from),
+    h('div', { class: 'att-t' }, h('b', { title: line, text: line }), h('small', { title: why, text: why })),
+    h('span', { class: 'muted num', text: momentOf(r.at) }));
+}
 function paintRefused(a) {
   const { refused } = parts.panels;
   const { last, total } = a.refused;
   refused.count.textContent = fmtN(total);
   refused.said.textContent = total > last.length ? 'The last ' + fmtN(last.length) : 'Since the broker started';
-  draw(refused.body, JSON.stringify(last), () => [last.length ? table([['When'], ['From'], ['To'], ['Why']], last.map((r) =>
-    h('tr', null, h('td', { text: momentOf(r.at) }), cell('From', clip(nameOf(r.from))), cell('To', clip(r.to.map(nameOf).join(', '))),
-      cell('Why', REASONS[r.code] ? REASONS[r.code](r) : r.code))))
-    : none('Nothing was refused.')]);
+  draw(refused.body, JSON.stringify([last, parts.open.has('refused'), state.peers.length]),
+    () => (last.length ? upTo('refused', last, 6, refusedRow) : [none('Nothing was refused.')]));
 }
 /** The broker's own machine is running whether or not a session on it was heard. */
 function heard(m) {
   if (!m.heardAt) return m.bus ? 'running now' : 'not yet';
   return rel(m.heardAt) === 'now' ? 'just now' : ago(m.heardAt);
 }
+function machineRow(m) {
+  const on = state.peers.filter((p) => !p.isOwner && live(p) && p.machine === m.name).map((p) => p.handle);
+  const when = m.heardAt ? 'heard ' + heard(m) : heard(m);
+  const sub = m.bus ? 'Holds the bus, ' + when : m.heardAt ? 'Heard ' + heard(m) : 'Not heard yet';
+  return h('div', { class: 'att mach' }, h('span', { class: 'att-i' }, icon('screen', 's')),
+    h('div', { class: 'att-t' }, h('b', { title: m.name, text: m.name }), h('small', { text: sub })),
+    h('span', { class: 'stack' }, on.slice(0, 4).map((x) => avatar(x)),
+      on.length > 4 ? plusBtn(on.length - 4, 'Sessions', () => on.map(personItem), 'more') : null),
+    h('span', { class: 'muted num', text: fmtN(m.live) + ' live' }));
+}
 function paintMachines(a) {
   const { machines } = parts.panels;
   machines.count.textContent = fmtN(a.machines.length);
-  draw(machines.body, JSON.stringify([a.machines.map((m) => [m, m.heardAt && ago(m.heardAt)])]), () => [
-    table([['Machine'], ['Live sessions', 'r'], ['Last heard', 'r']], a.machines.map((m) => h('tr', null,
-      h('td', null, h('b', null, clip(m.name)), m.bus ? h('span', { class: 'muted', text: ' holds the bus' }) : null),
-      h('td', { class: 'r', 'data-l': 'Live sessions', text: fmtN(m.live) }),
-      h('td', { class: 'r', 'data-l': 'Last heard', text: heard(m) }))))]);
+  draw(machines.body, JSON.stringify([a.machines.map((m) => [m, m.heardAt && ago(m.heardAt)]),
+    state.peers.map((p) => [p.handle, p.machine, p.presence])]), () => a.machines.map(machineRow));
 }
 /** Broker away, or of another version: what to run, above everything. */
 function paintTop(a, down) {
@@ -170,9 +193,14 @@ function build() {
   const numbers = { broker: number('Broker'), machines: number('Machines'), undelivered: number('Waiting to be delivered'), refused: number('Refused') };
   const panels = { waiting: panel('Who is waiting on whom'), near: panel('Close to a limit'),
     refused: panel('Refused messages', 'Since the broker started'), machines: panel('Machines') };
+  for (const { node, body } of [panels.waiting, panels.refused]) {
+    node.classList.add('tiled');
+    body.classList.add('tiles');
+  }
+  const col = (p) => h('div', { class: 'col' }, p.node);
   const all = h('div', { class: 'hl-all', hidden: true }, h('div', { class: 'kpis' }, Object.values(numbers).map((k) => k.node)),
-    h('div', { class: 'two' }, panels.waiting.node, panels.near.node), panels.refused.node, panels.machines.node);
-  return { numbers, panels, all, top: h('div', { class: 'hl-top' }), wait: h('div', { class: 'ov-wait' }), downSince: 0 };
+    panels.waiting.node, h('div', { class: 'duo' }, col(panels.near), col(panels.machines)), panels.refused.node);
+  return { numbers, panels, all, open: new Set(), top: h('div', { class: 'hl-top' }), wait: h('div', { class: 'ov-wait' }), downSince: 0 };
 }
 /* A refusal sends no event, and with the broker away nothing arrives: the frame's ten seconds ask again. */
 function refresh() {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type Fake, fakeBrowser, page } from './fixtures/dom.js';
+import { Fake, type FakeEvent, fakeBrowser, page } from './fixtures/dom.js';
 
 interface Item { key: string; ask?: object }
 interface Piece { text: string; bold?: boolean; all?: boolean }
@@ -230,27 +230,249 @@ describe('dashboard overview answer box', () => {
     Object.assign(state, { health: { version: '1', dashboard: '1', near: { sessions: names }, waiting: [] } });
     expect(p.paint()).toBe(13);
     const tails = p.host.querySelectorAll('.att-more');
-    expect(tails.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['3 more for you', '/chat'], ['2 more problems and questions', '/health']]);
+    expect(tails.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['5 more for you', '/chat'], ['2 more problems and questions', '/health']]);
     tails[0]!.focus();
     p.paint();
     expect(page.activeElement).toBe(tails[0]);
   });
 });
 
-describe('dashboard overview map', () => {
-  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+interface Pair { a: string; b: string; count: number; at?: number; threadId?: number; messageId?: number; subject?: string }
+interface Map_ {
+  host: Fake;
+  paint: (pairs: Pair[]) => void;
+  travel: (m: { sender: string; recipients: string[] }) => void;
+  rows: () => string[];
+  row: (handle: string) => Fake;
+  caption: () => string;
+  lit: () => string[];
+  /** A key or a click that reaches the document. */
+  hear: (type: string, e: FakeEvent & { target?: Fake }) => void;
+}
+const peer = (handle: string, presence = 'idle', cwd = '/dev/app', age = 0): object => ({ handle, presence, cwd, machine: 'studio', lastActivityAgeMs: age });
 
-  it('says no presence of the owner, who has no session', async () => {
+/** "Right now" with real modules over a fake DOM; the owner is sam. */
+async function rightNow(peers: object[], still = true): Promise<Map_> {
+  vi.resetModules();
+  fakeBrowser();
+  if (!still) vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), addEventListener: () => {} });
+  const heard: Record<string, Array<(e: object) => void>> = {};
+  vi.stubGlobal('document', Object.assign(document, { hidden: false,
+    addEventListener: (type: string, fn: (e: object) => void) => { (heard[type] ??= []).push(fn); } }));
+  const { state } = await load<{ state: Record<string, unknown> }>('state.js');
+  const all = [{ handle: 'sam', isOwner: true, presence: 'presumed-offline' }, ...peers] as Array<{ handle: string }>;
+  Object.assign(state, { owner: 'sam', skew: 0, peers: all, peerMap: new Map(all.map((p) => [p.handle, p])) });
+  const map = await load<{ paintMap: (h: Fake, p: Pair[]) => void; travel: Map_['travel'] }>('overview-map.js');
+  const host = document.createElement('div') as unknown as Fake;
+  const all_ = (): Fake[] => host.querySelectorAll('.talk-r');
+  return {
+    host, travel: map.travel,
+    hear: (type, e) => { for (const fn of heard[type] ?? []) fn(e); },
+    paint: (pairs) => map.paintMap(host, pairs),
+    rows: () => all_().map((r) => r.attrs['data-k']!),
+    row: (handle) => all_().find((r) => r.attrs['data-k'] === handle)!,
+    caption: () => host.querySelector('.talk-c')!.textContent,
+    lit: () => all_().filter((r) => r.classList.contains('hot')).map((r) => r.attrs['data-k']!),
+  };
+}
+
+describe('dashboard overview "Right now"', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.resetModules(); });
+  const pair = { a: 'alpha', b: 'beta', count: 3 };
+
+  it('says no presence of the owner, who has no session, and says what the others do and with whom', async () => {
+    const m = await rightNow([peer('alpha', 'busy'), peer('beta')]);
+    m.paint([pair]);
+    expect(m.row('sam').textContent).not.toContain('offline');
+    expect(m.row('alpha').textContent).toContain(', working, talked with beta 3');
+    expect(m.row('beta').textContent).toContain(', idle, talked with alpha 3');
+  });
+
+  it.each([
+    ['under a minute, without the time', 59_000, 'idle'],
+    ['from a minute on, with it', 300_000, 'idle 5m'],
+  ])('says the state %s', async (_, age, said) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const m = await rightNow([peer('alpha', 'idle', '/dev/app', age)]);
+    m.paint([]);
+    expect(m.row('alpha').querySelector('.st')!.textContent).toBe(said);
+  });
+
+  it('orders by folder and name, keeps those with a line or working among the 14, and lists the rest behind a row', async () => {
+    const many = Array.from({ length: 15 }, (_, i) => peer('s' + String(i + 10), 'idle', '/dev/m', i));
+    const m = await rightNow([...many, peer('quiet-worker', 'busy', '/dev/z', 900), peer('alpha', 'idle', '/dev/b', 901), peer('beta', 'idle', '/dev/a', 902)]);
+    m.paint([pair]);
+    expect(m.rows().slice(0, 4)).toEqual(['sam', 'beta', 'alpha', 's10']);
+    expect(m.rows().slice(-3)).toEqual(['s20', 'quiet-worker', 'more']);
+    expect(m.row('more').textContent).toBe('4 more');
+  });
+
+  it('keeps one line when nobody is live', async () => {
+    const m = await rightNow([peer('alpha', 'offline')]);
+    m.paint([]);
+    expect(m.host.textContent).toBe('Nobody is live right now.');
+  });
+
+  it.each<[string, Pair[], string, string | undefined]>([
+    ['the pair that wrote most, and where', [{ ...pair, at: 1_000_000 - 120_000, threadId: 4, messageId: 9, subject: 'Release' }],
+      'alpha and beta3 messages in the last hour, the last 2m ago, in ReleaseOpen', '/chat/t4/m9'],
+    ['only the count of an older broker', [pair], 'alpha and beta3 messages in the last hour', undefined],
+    ['that nobody talked', [], 'Nobody has talked in the last hour.', undefined],
+  ])('says %s', async (_, pairs, said, href) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const m = await rightNow([peer('alpha'), peer('beta')]);
+    m.paint(pairs);
+    expect(m.caption()).toBe(said);
+    expect(m.host.querySelector('.talk-c')!.querySelector('a')?.getAttribute('href')).toBe(href);
+  });
+
+  it('lights the chosen session and whom it talked with, through a repaint, until the pointer leaves', async () => {
+    const m = await rightNow([peer('alpha'), peer('beta'), peer('gamma')]);
+    m.paint([pair]);
+    m.row('beta').dispatch('pointerenter');
+    m.paint([pair]);
+    expect(m.lit()).toEqual(['alpha', 'beta']);
+    expect(m.caption()).toBe('beta talked with alpha (3)3 messages in the last hour');
+    m.row('gamma').dispatch('focus');
+    expect([m.lit(), m.caption()]).toEqual([['gamma'], 'gamma has not talked with anyone in the last hour.']);
+    m.host.querySelector('.talk')!.dispatch('pointerleave');
+    expect(m.lit()).toEqual([]);
+  });
+
+  const talked = { ...pair, at: 1_000_000, threadId: 4, messageId: 9, subject: 'Release' };
+  const open = (m: Map_): Fake => m.host.querySelector('.talk-c')!.querySelector('a')!;
+
+  it.each<[string, (m: Map_) => void, boolean]>([
+    ['nothing is chosen', () => {}, true],
+    ['the pointer is on a row', (m) => m.row('beta').dispatch('pointerenter'), false],
+    ['a press focuses the row under the pointer', (m) => { m.row('beta').dispatch('pointerenter'); m.row('beta').dispatch('focus'); }, false],
+    ['the pointer is on a line', (m) => m.host.querySelector('.hit')!.dispatch('pointerenter'), false],
+    ['the keyboard is on a row', (m) => m.row('beta').dispatch('focus'), true],
+    ['a line was clicked', (m) => { m.host.querySelector('.hit')!.dispatch('pointerenter'); m.host.querySelector('.arc')!.dispatch('click'); }, true],
+  ])('offers Open or not when %s', async (_, act, offered) => {
+    const m = await rightNow([peer('alpha'), peer('beta')]);
+    m.paint([talked]);
+    act(m);
+    expect(open(m).classList.contains('gone')).toBe(!offered);
+  });
+
+  it('goes back to what was chosen at rest when Open takes the focus', async () => {
+    const m = await rightNow([peer('alpha'), peer('beta'), peer('gamma')]);
+    m.paint([talked, { a: 'beta', b: 'gamma', count: 1, at: 1_000_000, threadId: 5, messageId: 12, subject: 'Other' }]);
+    m.row('gamma').dispatch('focus');
+    expect(open(m).getAttribute('href')).toBe('/chat/t5/m12');
+    open(m).dispatch('focus');
+    expect([open(m).getAttribute('href'), m.lit()]).toEqual(['/chat/t4/m9', []]);
+  });
+
+  it('keeps Open and its focus while the pointer visits a row', async () => {
+    const m = await rightNow([peer('alpha'), peer('beta'), peer('gamma')]);
+    m.paint([talked, { a: 'beta', b: 'gamma', count: 1, at: 1_000_000, threadId: 5, messageId: 12, subject: 'Other' }]);
+    const now = (): unknown[] => [open(m).getAttribute('href'), open(m).classList.contains('gone'), page.activeElement === open(m), m.lit()];
+    open(m).focus();
+    m.row('gamma').dispatch('pointerenter');
+    expect(now()).toEqual(['/chat/t5/m12', false, true, ['beta', 'gamma']]);
+    m.host.querySelector('.talk')!.dispatch('pointerleave');
+    expect(now()).toEqual(['/chat/t4/m9', false, true, []]);
+  });
+
+  it('keeps the focus on Open when a new pair changes the map', async () => {
+    const m = await rightNow([peer('alpha'), peer('beta'), peer('gamma')]);
+    m.paint([talked]);
+    open(m).focus();
+    m.paint([talked, { a: 'beta', b: 'gamma', count: 1, at: 1_000_000, threadId: 5, messageId: 12, subject: 'Other' }]);
+    expect([m.host.querySelectorAll('.arc').length, page.activeElement === open(m), open(m).getAttribute('href')]).toEqual([2, true, '/chat/t4/m9']);
+  });
+
+  it('keeps a clicked line chosen through a repaint, until Escape', async () => {
+    const m = await rightNow([peer('alpha'), peer('beta'), peer('gamma')]);
+    m.paint([pair]);
+    m.host.querySelector('.arc')!.dispatch('click');
+    m.paint([pair]);
+    expect(m.lit()).toEqual(['alpha', 'beta']);
+    m.hear('keydown', { key: 'Escape' });
+    expect(m.lit()).toEqual([]);
+  });
+
+  it.each([
+    ['two', 2, 'You talked with p0 (9), p1 (8)', 'You talked with p0 (9), p1 (8)'],
+    ['the two busiest of four', 4, 'You talked with p0 (9), p1 (8) and 2 more', 'You talked with p0 (9), p1 (8), p2 (7), p3 (6)'],
+  ])('names %s partners in the line and all of them in its title', async (_, partners, line, whole) => {
+    const names = Array.from({ length: partners }, (_p, i) => 'p' + String(i));
+    const m = await rightNow(names.map((n) => peer(n)));
+    m.paint(names.map((n, i) => ({ a: 'sam', b: n, count: 9 - i })).reverse());
+    m.row('sam').dispatch('focus');
+    const p = m.host.querySelector('.talk-c')!.querySelector('p')!;
+    expect([p.textContent, p.getAttribute('title')]).toEqual([line, whole]);
+  });
+
+  it('says state and time in the list behind "N more" as a row does', async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    let listed: Array<{ label: string; sub: string }> = [];
+    vi.doMock('../dashboard/people.js', async (original) => ({ ...await original<object>(),
+      showList: (_a: unknown, _t: string, items: typeof listed) => { listed = items; } }));
+    const many = Array.from({ length: 14 }, (_p, i) => peer('s' + String(i + 10), 'busy', '/dev/m', 1));
+    const m = await rightNow([...many, peer('old', 'idle', '/dev/z', 300_000), peer('new', 'idle', '/dev/z', 59_000)]);
+    m.paint([]);
+    m.row('more').click();
+    expect(listed.map((x) => x.label + ': ' + x.sub)).toEqual(['new: idle', 'old: idle 5m']);
+    vi.doUnmock('../dashboard/people.js');
+  });
+
+  it.each([
+    ['blue at both lines that end on a row when one is recent', 1_000_000, ['now', 'now', 'now', '']],
+    ['grey when none is', 0, ['', '', '', '']],
+  ])('colors the end points %s', async (_, at, ends) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const m = await rightNow([peer('alpha'), peer('beta'), peer('gamma')]);
+    m.paint([{ a: 'alpha', b: 'beta', count: 2, at: at || 1 }, { a: 'beta', b: 'gamma', count: 1, at: 1 }]);
+    expect(m.host.querySelectorAll('.port').map((c) => (c.classList.contains('now') ? 'now' : ''))).toEqual(ends);
+  });
+
+  it.each([
+    ['runs a streak and counts the message', false, 4],
+    ['does nothing with reduced motion', true, 3],
+  ])('%s', async (_, still, count) => {
+    const animate = (): object => ({ finished: Promise.resolve() });
+    Object.assign(Fake.prototype, { animate, getTotalLength: () => 100,  });
+    const m = await rightNow([peer('alpha'), peer('beta')], still);
+    const pairs = [{ ...pair }];
+    m.paint(pairs);
+    m.travel({ sender: 'alpha', recipients: ['beta'] });
+    await new Promise((r) => { queueMicrotask(() => r(null)); });
+    expect(m.host.querySelector('.arc-n')!.textContent).toBe(String(count));
+    for (const k of ['animate', 'getTotalLength']) delete (Fake.prototype as unknown as Record<string, unknown>)[k];
+  });
+
+  it('gives each arc the lowest lane free among those it touches, short ones first', async () => {
+    fakeBrowser();
+    const { lanes } = await load<{ lanes: (spans: number[][]) => number[] }>('overview-map.js');
+    expect(lanes([[0, 5], [1, 2], [3, 4], [2, 3]])).toEqual([2, 0, 0, 1]);
+  });
+});
+
+describe('dashboard overview Groups', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.doUnmock('../dashboard/frame.js'); vi.resetModules(); });
+
+  it.each<[string, number, number, string | undefined]>([
+    ['none, and says so', 0, 0, undefined],
+    ['four, with no row for the rest', 4, 4, undefined],
+    ['the four newest of six, and a row for all', 6, 4, 'All 6 groups'],
+  ])('shows %s', async (_, made, rows, all) => {
     vi.resetModules();
     fakeBrowser();
+    vi.stubGlobal('fetch', async () => json({ threads: [], unreadTotal: 0, hits: [], days: [], since: null }));
+    let shown: { open: (host: Fake) => Promise<unknown> } | undefined;
+    vi.doMock('../dashboard/frame.js', () => ({ start: (it: typeof shown) => { shown = it; } }));
     const { state } = await load<{ state: Record<string, unknown> }>('state.js');
-    const you = { handle: 'sam', isOwner: true, presence: 'presumed-offline' };
-    const lead = { handle: 'lead', isOwner: false, presence: 'busy', machine: 'studio' };
-    Object.assign(state, { owner: 'sam', peers: [you, lead], peerMap: new Map([['sam', you], ['lead', lead]]) });
-    const { paintMap } = await load<{ paintMap: (h: unknown, p: unknown[]) => boolean }>('overview-map.js');
-    const host = document.createElement('div') as unknown as Fake;
-    paintMap(host, []);
-    expect(host.textContent).toContain('lead, busy');
-    expect(host.textContent).not.toContain('presumed-offline');
+    const groups = Array.from({ length: made }, (_g, i) => ({ name: 'g' + String(i), lastAt: i + 1, last: null, members: [] }));
+    Object.assign(state, { owner: 'sam', skew: 0, groups, peers: [], peerMap: new Map(), inbox: { threads: [], unreadTotal: 0 }, loading: {} });
+    await load('pages/overview.js');
+    const host = document.createElement('main') as unknown as Fake;
+    await shown!.open(host);
+    const panel = host.querySelectorAll('.panel').find((n) => n.attrs['aria-label'] === 'Groups')!;
+    expect(panel.querySelectorAll('b').map((n) => n.textContent)).toEqual(Array.from({ length: rows }, (_g, i) => 'g' + String(made - 1 - i)));
+    expect(panel.querySelectorAll('.att-more').map((n) => n.textContent)).toEqual(all ? [all] : []);
+    expect(panel.textContent.includes('No groups yet.')).toBe(!made);
   });
 });

@@ -3,7 +3,6 @@ import { autogrow, el, h } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { fmtN, isGroupName, nameOf } from './format.js';
 import { closeLayer, closePop, openLayer, toast } from './windows.js';
-import { closeNav, mqNarrow } from './nav.js';
 import { WENT_ON, leftOut, openThread, wentOnLink } from './jump.js';
 import { where } from './links.js';
 import { hand } from './handover.js';
@@ -17,7 +16,6 @@ import { draftKey, drafts, keepDraft, makeComposer } from './box.js';
 
 export function openConversation(name) {
   const g = state.groups.find((x) => x.name === name);
-  if (mqNarrow.matches) closeNav();
   if (g && g.threadId) { openThread(g.threadId); return; }
   openComposer({ to: ['@' + name], ctx: '@' + name + ' has no conversation yet. Your first message starts it.' });
 }

@@ -1,14 +1,13 @@
 /* Overview: what needs the owner, and what is going on. */
 import { h, icon, rolls, sk, skRow } from '../dom.js';
 import { onRedraw, state } from '../state.js';
-import { ago, fmtN, folderOf, isLive, machineOf, momentOf, nameOf, plural, rel, subjectParts, timeEl } from '../format.js';
+import { ago, fmtN, isLive, momentOf, nameOf, plural, rel, subjectParts, timeEl } from '../format.js';
 import { api, brokerAway } from '../api.js';
 import { chat, group, groups as allGroups, health, session, sessions, thread, usage } from '../links.js';
 import { hand } from '../handover.js';
 import { healthSoon, loadInbox, loadThreads, problems, reloadAll } from '../store.js';
 import { atMostEvery, notOlderThan } from '../pace.js';
 import { counted, sinceLine, sinceTotal } from '../overview-rules.js';
-import { avatar } from '../people.js';
 import { openKinds } from '../palette.js';
 import { draw, failure, note } from '../rows.js';
 import { unsettled } from '../group-facts.js';
@@ -22,6 +21,7 @@ const SKELETON_AFTER = 150;
 const USAGE_EVERY = 55 * 1000;
 const SINCE_KINDS = ['decision', 'blocker', 'pivot'];
 const SINCE_SHOWN = 5;
+const GROUPS_SHOWN = 4;
 
 /** The parts of the document, filled as their answers arrive. */
 let parts = null;
@@ -72,30 +72,28 @@ function troubleLine() {
   return a.version === a.dashboard ? 'all is well' : 'the broker needs a restart';
 }
 const age = (ts) => (ts ? timeEl(ts, 'muted num') : null);
-function paintWorking() {
-  const { working } = parts.panels;
-  const busy = state.peers.filter((p) => !p.isOwner && p.presence === 'busy').sort((a, b) => a.handle.localeCompare(b.handle));
-  working.node.hidden = false;
-  working.count.textContent = fmtN(busy.length);
-  draw(working.body, JSON.stringify(busy.map((p) => [p.handle, p.cwd, p.machine, p.busySince])), () => (busy.length ? busy.map((p) =>
-    h('a', { class: 'att', href: session(p.handle), 'data-k': p.handle }, avatar(p.handle, '', p.presence),
-      h('div', { class: 'att-t' }, h('b', { text: nameOf(p.handle) }),
-        h('small', { text: [folderOf(p.cwd), machineOf(p.machine)].filter(Boolean).join(' on ') })), age(p.busySince)))
-    : [h('p', { class: 'lead muted', text: 'Nobody is working right now.' })]));
-}
 const openIn = (g) => {
   const { n, word } = unsettled(g);
   return n ? h('span', { class: 'badge waiting num', text: fmtN(n) + ' ' + word }) : null;
 };
+function groupRow(g) {
+  const last = g.last ? nameOf(g.last.sender) + ': ' + g.last.firstLine : 'No messages yet';
+  return h('a', { class: 'att', href: group(g.name), 'data-k': g.name }, h('span', { class: 'att-i you' }, icon('users', 's')),
+    h('div', { class: 'att-t' }, h('b', { text: g.name }), h('small', { text: last })), openIn(g), age(g.lastAt));
+}
+/* Shown with no group too: the column would leave Needs attention alone, mostly blank. */
 function paintGroups() {
   const { groups } = parts.panels;
   const list = state.groups.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
-  groups.node.hidden = !list.length;
+  const shown = list.slice(0, GROUPS_SHOWN);
+  groups.node.hidden = false;
   groups.count.textContent = fmtN(list.length);
-  draw(groups.body, JSON.stringify(list.map((g) => [g.name, g.lastAt, g.last, unsettled(g)])), () => list.map((g) =>
-    h('a', { class: 'att', href: group(g.name), 'data-k': g.name }, h('span', { class: 'att-i you' }, icon('users', 's')),
-      h('div', { class: 'att-t' }, h('b', { text: g.name }),
-        h('small', { text: g.last ? nameOf(g.last.sender) + ': ' + g.last.firstLine : 'No messages yet' })), openIn(g), age(g.lastAt))));
+  draw(groups.body, JSON.stringify([list.length, shown.map((g) => [g.name, g.lastAt, g.last, unsettled(g)])]), () => {
+    if (!list.length) return h('p', { class: 'lead muted', text: 'No groups yet.' });
+    const all = list.length > GROUPS_SHOWN
+      ? h('a', { class: 'att att-more', href: allGroups(), 'data-k': 'all', text: 'All ' + fmtN(list.length) + ' groups' }) : null;
+    return [...shown.map(groupRow), all];
+  });
 }
 /** "api-lead in Release 2.4", where the thread's name is known. */
 function saidIn(m) {
@@ -149,9 +147,9 @@ function paintUsage() {
 }
 function paintMapPanel() {
   const { map } = parts.panels;
-  const live = state.peers.filter((p) => !p.isOwner && isLive(p)).length;
-  map.count.textContent = fmtN(live) + ' live';
-  map.node.hidden = !paintMap(map.body, state.health?.pairs || []);
+  map.count.textContent = fmtN(state.peers.filter((p) => !p.isOwner && isLive(p)).length) + ' live';
+  map.node.hidden = false;
+  paintMap(map.body, state.health?.pairs || []);
 }
 function paintAway() {
   const down = (state.healthError && brokerAway(state.healthError)) || state.stale;
@@ -183,7 +181,6 @@ function paint() {
   paintSince();
   paintMapPanel();
   paintUsage();
-  paintWorking();
   paintGroups();
 }
 // Every load of the inbox counts, a round's too: only when none came for a while is it asked for here.
@@ -228,15 +225,14 @@ function build() {
   const panels = {
     attention: panel('Needs attention'),
     since: panel('Since you left', h('button', { type: 'button', class: 'text-btn lk', onclick: () => openKinds(['decision']) }, 'All decisions')),
-    map: panel('Right now', h('span', { class: 'muted map-note', text: 'Lines: last hour' })),
+    map: panel('Right now', [h('span', { class: 'legend' }, h('span', null, h('i', { class: 'now' }), 'Last 5 min'), h('span', null, h('i'), 'Last hour')),
+      headLink('All sessions', sessions())]),
     spent: panel('Usage, last 14 days', headLink('Details', usage())),
-    working: panel('Working now', headLink('All sessions', sessions())),
     groups: panel('Groups', headLink('All groups', allGroups())),
   };
-  const col = (name, ...of) => h('div', { class: 'col ' + name }, of.map((x) => x.node));
+  const col = (...of) => h('div', { class: 'col' }, of.map((x) => x.node));
   const all = h('div', { class: 'ov-all', hidden: true }, h('div', { class: 'kpis' }, need.node, working.node, waiting.node, trouble.node),
-    h('div', { class: 'cols' }, col('c1', panels.attention, panels.since), col('c2', panels.map, panels.spent),
-      col('c3', panels.working, panels.groups)));
+    h('div', { class: 'duo' }, col(panels.attention, panels.since, panels.groups), col(panels.map, panels.spent)));
   const away = note('The broker is not running. This is what was loaded before.');
   away.hidden = true;
   away.classList.add('ov-away');

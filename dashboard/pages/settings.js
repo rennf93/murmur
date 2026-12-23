@@ -1,5 +1,5 @@
 /* Settings: how the dashboard is reached, who you are, and how this browser looks and writes. */
-import { MOD, h, icon, radioGroup, reduced } from '../dom.js';
+import { MOD, h, icon, radioGroup } from '../dom.js';
 import { lsSet, prefs, themePref } from '../prefs.js';
 import { redraw, state } from '../state.js';
 import { DATE_SHORT, ago, now, peerOf } from '../format.js';
@@ -19,7 +19,8 @@ function switchEl(label, on, onChange) {
   b.addEventListener('click', () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); onChange(v); });
   return b;
 }
-const section = (name, ...rows) => h('section', { class: 'set-sec', id: 'set-' + name.toLowerCase(), 'aria-label': name }, h('h2', { text: name }),
+const section = (name, ...rows) => h('section', { class: 'set-sec', id: 'set-' + name.toLowerCase().replace(' ', '-'), 'aria-label': name },
+  h('h2', { text: name }),
   h('div', { class: 'set-card' }, rows));
 
 /* Access: the address, sharing, start with the computer, signed-in browsers and codes.
@@ -186,7 +187,7 @@ function profileSections() {
   for (const i of [dispIn, roleIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSave(); } });
   save.addEventListener('click', doSave);
   const profile = section('Profile',
-    row('Display name', 'Shown to other agents and in the sidebar.', h('div', { class: 'field' }, dispIn, dErr), true),
+    row('Display name', 'Shown to other agents and in the People list.', h('div', { class: 'field' }, dispIn, dErr), true),
     row('Role', 'Optional. What you do here.', h('div', { class: 'field' }, roleIn, rErr), true),
     row('Handle', 'Your address on the bus. It cannot be changed.', handle),
     h('div', { class: 'set-row end' }, save));
@@ -210,9 +211,7 @@ function build(host) {
   const mine = profileSections();
   const pick = (value, label, options, onChange) => radioGroup(options, value, onChange, label, 'seg2');
   const delivery = [{ value: 'push', label: 'Push' }, { value: 'notify', label: 'Notify' }, { value: 'silent', label: 'Silent' }];
-  const sections = [
-    access.sec,
-    mine.profile,
+  const left = [access.sec,
     section('Appearance',
       row('Theme', null, pick(themePref(), 'Theme', [{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' },
         { value: 'dark', label: 'Dark' }], setThemePref)),
@@ -221,6 +220,8 @@ function build(host) {
         root.dataset.density = v;
         lsSet('murmur-density', v);
       }))),
+    mine.about];
+  const right = [mine.profile,
     section('Composer',
       row('Default delivery', 'Used when you do not pick one. fyi and status still default to notify.', pick(prefs.mode, 'Default delivery', delivery, (v) => {
         prefs.mode = v;
@@ -232,31 +233,15 @@ function build(host) {
           lsSet('murmur-send', v === 'enter' ? 'enter' : null);
           paintSendHints();
         }))),
-    section('Sidebar',
+    section('People list',
       row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => {
         prefs.offline = v;
         lsSet('murmur-offline', v ? '1' : null);
         setOfflineOpen(v);
         redraw('people');
-      }))),
-    mine.about,
-  ];
-  // Section links: buttons, since an address after # names a page.
-  const links = sections.map((sec) => h('button', { type: 'button', text: sec.getAttribute('aria-label'), onclick: () => {
-    sec.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
-    mark(sec);
-  } }));
-  const mark = (sec) => sections.forEach((s, i) => {
-    if (s === sec) links[i].setAttribute('aria-current', 'true'); else links[i].removeAttribute('aria-current');
-  });
-  host.addEventListener('scroll', () => {
-    const end = host.scrollTop + host.clientHeight >= host.scrollHeight - 2;
-    const top = host.getBoundingClientRect().top + 80;
-    mark(end && host.scrollTop ? sections[sections.length - 1] : sections.filter((s) => s.getBoundingClientRect().top <= top).pop() || sections[0]);
-  }, { passive: true });
-  mark(sections[0]);
-  host.append(h('div', { class: 'page-in' }, h('p', { class: 'muted', text: 'For this machine and this browser.' }),
-    h('div', { class: 'setw' }, h('nav', { 'aria-label': 'Sections' }, links), h('div', null, sections))));
+      })))];
+  host.append(h('div', { class: 'page-in' }, h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'For this machine and this browser.' }))),
+    h('div', { class: 'duo' }, h('div', { class: 'col' }, left), h('div', { class: 'col' }, right))));
   return () => Promise.all([access.refresh(), mine.refresh()]);
 }
 

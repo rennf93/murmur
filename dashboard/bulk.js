@@ -2,6 +2,7 @@
 import { redraw, state } from './state.js';
 import { plural } from './format.js';
 import { where } from './links.js';
+import { listSeen } from './nav.js';
 import { toast } from './windows.js';
 import { loadInbox, markDone, refreshSoon, threadUpdate } from './store.js';
 
@@ -38,8 +39,8 @@ export async function bulkApply(action, ids) {
 }
 /** Threads an action key applies to: the selection, else the focused row, else the open thread, else the selected row. */
 export function targetThreads() {
-  // Off Chat the selection is out of sight: only the thread on screen.
-  if (where().page !== 'chat') return state.thread ? [state.thread.id] : [];
+  // Off Chat, or with the list not shown, the selection is out of sight: only the thread on screen.
+  if (where().page !== 'chat' || !listSeen()) return state.thread ? [state.thread.id] : [];
   if (state.picked.size) return [...state.picked];
   const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
   if (f) return [Number(f.dataset.id)];
