@@ -163,6 +163,18 @@ describe('Store', () => {
     expect(store.getNativeTransport('home')?.socketPath).toBe('/standin.sock');
   });
 
+  it.each([['the merged one', 5, 9], ['the kept one', 9, 5]])('a merged membership began when the earlier of the two did: %s', (_name, standin, home) => {
+    store.upsertPeer('home', null, null, false, 1);
+    store.upsertPeer('standin', null, null, false, 2);
+    store.upsertPeer('third', null, null, false, 3);
+    store.createGroup('both', 1);
+    store.addMember('both', 'third', 7);
+    store.addMember('both', 'home', home);
+    store.addMember('both', 'standin', standin);
+    store.mergePeer('standin', 'home');
+    expect(store.listGroups()[0]?.members).toEqual(['home', 'third']);
+  });
+
   it('refuses to rename onto an occupied handle and allows a same-handle rename', () => {
     store.upsertPeer('a', null, null, false, 1);
     store.upsertPeer('b', null, null, false, 2);

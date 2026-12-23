@@ -574,6 +574,15 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(result.content[0]).toMatchObject({ text: expect.stringContaining('m3 reached only the asker') });
   });
 
+  it.each<[string, Record<string, unknown>, string[] | undefined]>([
+    ['an older one', {}, ['This broker is older than topics: the message went to the main conversation. Restart the broker.']],
+    ['one that has them', { tags: true }, undefined],
+  ])('says so when the broker dropped a topic: %s', async (_case, status, notes) => {
+    const { sdk, murmur } = await pair(await buildStack());
+    vi.spyOn(murmur, 'request').mockImplementation(async (msg) => (msg.type === 'status' ? status : { messageId: 3, threadId: 1, seq: 1 }) as never);
+    expect((await call<SendResult>(sdk, 'murmur_send', { to: ['third'], body: 'x', topic: 'limits' })).notes).toEqual(notes);
+  });
+
   it('surfaces broker errors as tool errors and rejects invalid arguments', async () => {
     const stack = await buildStack();
     const { sdk } = await pair(stack);

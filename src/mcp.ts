@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { MurmurClient, connectBroker } from './client.js';
+import { MurmurClient, connectBroker, noteDroppedTopic } from './client.js';
 import { UsageReporter } from './usage.js';
 import { getPaths, isRemoteHome, readToken } from './config.js';
 import type { MurmurPaths } from './config.js';
@@ -163,6 +163,9 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
       msg.topic = args.topic;
     }
     const sent = await client.request<SendResult>(msg);
+    if (args.topic !== undefined) {
+      await noteDroppedTopic(client, sent);
+    }
     if (args.wait === undefined) {
       return textResult(sent);
     }

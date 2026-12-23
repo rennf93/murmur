@@ -1141,6 +1141,13 @@ describe('reply', () => {
     expect(old.err.join('')).toContain('m3 reached only the asker');
   });
 
+  it('send says so when an older broker dropped its topic', async () => {
+    vi.spyOn(MurmurClient.prototype, 'request').mockImplementation(async (msg) => (msg.type === 'send' ? { messageId: 3, threadId: 1, seq: 0, deliveries: [] } : {}) as never);
+    const cap = capture();
+    expect(await runCli(['send', '--topic', 'limits', 'x', 'y'], cap.io)).toBe(0);
+    expect(cap.out.join('')).toContain('This broker is older than topics: the message went to the main conversation. Restart the broker.\n');
+  });
+
   it('rejects bad input without reaching the broker, and relays broker errors', async () => {
     const noValue = capture();
     expect(await runCli(['reply', '1', 'x', '--verdict'], noValue.io)).toBe(1);

@@ -287,7 +287,7 @@ function topicName(topic: string, threadId: number | null): string {
 }
 
 function sameTopic(a: string, b: string): boolean {
-  const key = (s: string): string => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  const key = (s: string): string => s.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
   return key(a) === key(b);
 }
 
@@ -835,14 +835,16 @@ export class MurmurCore {
       return ['in ' + group + ', topic ' + name + size];
     }
     const asked = this.store.askedGroups(threadId);
-    if (asked.length > 0) {
-      return ['in ' + group + ', asked of ' + asked.join(', ')];
-    }
+    const across = asked.length > 0 ? 'in ' + group + ', asked of ' + asked.join(', ') : null;
     if (!created) {
-      return [];
+      return across === null ? [] : [across];
     }
     const open = this.store.namedThreads(group, sender).filter((t) => t.open).slice(0, 3).map((t) => t.name);
-    return ['in ' + group + ', new thread without a topic' + (open.length === 0 ? '' : '. Open topics: ' + open.join(', '))];
+    // A follow-up to another group would otherwise open one more thread each time.
+    const line = across === null
+      ? 'in ' + group + ', new thread without a topic'
+      : across + ': reply here or send with threadId ' + String(threadId) + ' to go on, topic for another piece of work';
+    return [line + (open.length === 0 ? '' : '. Open topics: ' + open.join(', '))];
   }
 
   // One line per recipient whose session ended or went silent over an hour ago.

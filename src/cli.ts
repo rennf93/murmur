@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Access } from './access.js';
 import { defaultHost, leadsHere, leadsToUs, whoHolds } from './address.js';
 import { loginService } from './at-login.js';
-import { LastingClient, MurmurClient, connectBroker, isBrokerDown } from './client.js';
+import { LastingClient, MurmurClient, connectBroker, isBrokerDown, noteDroppedTopic } from './client.js';
 import { ensureHome, getPaths, isRemoteHome, readToken } from './config.js';
 import type { CoreEvents } from './core.js';
 import { HOOK_CLIENTS, runHook } from './hooks.js';
@@ -387,6 +387,9 @@ async function sendAs(
       msg.topic = topic;
     }
     const result = await client.request<SendResult>(msg);
+    if (topic !== undefined) {
+      await noteDroppedTopic(client, result);
+    }
     for (const delivery of result.deliveries) {
       out(delivery.recipient + ': ' + delivery.state + '\n');
     }

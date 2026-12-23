@@ -3394,6 +3394,10 @@ describe('a thread belongs to a group', () => {
     const first = at('ann', ['ben'], '  Limits   page ');
     expect(core.threadView(first, null)).toMatchObject({ name: 'Limits page', group: 'team-api' });
     expect(at('ben', ['@team-docs'], 'limits  PAGE')).toBe(first);
+    // Composed and decomposed spellings are one name; each is stored as typed.
+    const accented = at('ann', ['ben'], 'n\u0303 page');
+    expect(at('ben', ['ann'], '\u00d1 page')).toBe(accented);
+    expect(core.threadInfo(accented).name).toBe('n\u0303 page');
     const theirs = at('dee', ['eli'], 'limits page');
     expect(theirs).not.toBe(first);
     const named = post('ann', ['ben']).threadId;
@@ -3452,7 +3456,12 @@ describe('a thread belongs to a group', () => {
       return post('dee', ['eli']);
     }, ['in team-docs, new thread without a topic. Open topics: limits page, error codes, load test']],
     ['a new thread without a topic and no open one', () => post('dee', ['eli']), ['in team-docs, new thread without a topic']],
-    ['another group asked', () => post('ann', ['@team-docs']), ['in team-api, asked of team-docs']],
+    ['another group asked', () => post('ann', ['@team-docs']), ['in team-api, asked of team-docs: reply here or send with threadId 1 to go on, topic for another piece of work']],
+    ['another group asked, with open topics', () => {
+      post('ann', ['ben'], undefined, { topic: 'limits page' });
+      return post('ann', ['@team-docs']);
+    }, ['in team-api, asked of team-docs: reply here or send with threadId 2 to go on, topic for another piece of work. Open topics: limits page']],
+    ['more of a thread that asked another group', () => post('ann', ['@team-docs'], undefined, { threadId: post('ann', ['@team-docs']).threadId }), ['in team-api, asked of team-docs']],
     ['no group for a sender in two', () => post('twin', ['zed']), ['in no group: you are in team-api and team-docs, send to one of them or set the group of the thread']],
     ['nothing without a group', () => post('zed', ['boss']), undefined],
     ['nothing for more of an unnamed thread', () => post('ben', ['ann'], undefined, { threadId: post('ann', ['ben']).threadId }), undefined],
