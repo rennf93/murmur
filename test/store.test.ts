@@ -1067,7 +1067,12 @@ describe('what SendMessage would do with the same messages', () => {
     session('cody', 'codex');
     const asked = say('alpha', ['beta', 'cody'], { kind: 'question' }, 1000 + 90_000);
     say('beta', ['alpha'], { inReplyTo: asked, isReply: true });
-    say('beta', ['alpha'], { kind: 'question' });
+    const open = say('beta', ['alpha'], { kind: 'question' });
+    // What the asker adds is no answer, and a silent question is no news, nor is its answer.
+    say('beta', ['alpha'], { inReplyTo: open, isReply: true });
+    const silent = say('beta', ['alpha'], { kind: 'question', mode: 'notify' });
+    say('alpha', ['beta'], { kind: 'answer', mode: 'notify', inReplyTo: silent, isReply: true });
+    say('alpha', ['beta'], { kind: 'fyi', mode: 'notify', inReplyTo: silent, isReply: true });
     say('cody', ['beta'], { mode: 'notify' }, 1000 + 120_000);
     // Nothing is known of who ghost runs.
     say('ghost', ['beta'], {}, 1000 + 60_000);
@@ -1078,7 +1083,7 @@ describe('what SendMessage would do with the same messages', () => {
   });
 
   it.each<[string, string[] | null, object]>([
-    ['every session', null, { messages: 5, copies: 6, tools: 2, quiet: 1, waited: 2, longestMs: 90_000, asked: 2, answered: 1 }],
+    ['every session', null, { messages: 9, copies: 10, tools: 2, quiet: 2, waited: 1, longestMs: 90_000, asked: 3, answered: 2 }],
     ['the messages one of them sent or got', ['cody'], { messages: 2, copies: 2, tools: 2, quiet: 1, waited: 1, longestMs: 90_000, asked: 1, answered: 1 }],
     ['nobody', [], NONE],
   ])('counts %s', (_n, members, expected) => {

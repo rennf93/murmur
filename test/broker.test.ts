@@ -1885,8 +1885,14 @@ describe('groups and status over the wire', () => {
     expect((await req<GroupsResult[]>(alpha.client, { type: 'groups', action: 'list' }))[0]!.starters).toBe('owner');
     const hook = await connectPeer(stack);
     const started = await req<SessionResult>(hook.client, { type: 'session', event: 'session-start', client: 'claude', cliSessionId: 'c-1', host: hostRef(stack, 7), handle: 'alpha' });
-    expect(started).toMatchObject({ groups: ['news'], answerOnly: ['news'], owner: (await req<RegisterResult>(owner.client, { type: 'register', clientKind: 'cli', owner: true })).handle });
+    const boss = (await req<RegisterResult>(owner.client, { type: 'register', clientKind: 'cli', owner: true })).handle;
+    expect(started).toEqual({ handle: 'alpha', intro: 'murmur: you are alpha, in @news (only ' + boss + ' starts threads there). Write to a group by that name.' });
+    // Deleted and made again by a member, it would be open to all.
+    const drop = (who: Peer): Promise<GroupsResult[]> => req(who.client, { type: 'groups', action: 'delete', name: '@news' });
+    await expect(drop(alpha)).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner deletes a group in which only they start threads' });
     expect((await set(owner, 'all'))[0]).not.toHaveProperty('starters');
+    await set(owner, 'owner');
+    expect(await drop(owner)).toEqual([]);
   });
 
   it('creates, lists, adds to, removes from and deletes groups', async () => {
@@ -2602,7 +2608,7 @@ describe('session handler', () => {
       transcriptPath: '/tmp/none.jsonl',
       cwd: '/home/dev/api',
     });
-    expect(start).toEqual({ handle: 'gemini-api', groups: [] });
+    expect(start).toEqual({ handle: 'gemini-api' });
     expect(stack.store.getNativeTransport('gemini-api')).toMatchObject(native);
     const state = (): string | undefined => stack.store.sessionsForHandle('gemini-api')[0]?.state;
     expect(state()).toBe('idle');

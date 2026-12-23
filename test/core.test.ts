@@ -1715,6 +1715,17 @@ describe('the tag line names groups, not their members', () => {
     const { pushes } = core.send(from, { threadId: null, to, body: 'x' });
     expect(pushes[0]!.text.split('\n')[0]!.split(' from ')[1]).toBe(from + ' ' + head + ']');
   });
+
+  it.each<[string, () => void, string]>([
+    ['not a group one of whose members was left out', () => fillInbox(store, 'gamma'), 'to beta in @crew]'],
+    ['a group whose only missing member is archived', () => store.setArchived(['gamma'], 1), 'to @crew]'],
+  ])('%s', (_name, before, head) => {
+    register('alpha', 'beta', 'gamma');
+    core.groups('create', 'crew', ['alpha', 'beta', 'gamma']);
+    before();
+    const { pushes } = core.send('alpha', { threadId: null, to: ['@crew'], body: 'x' });
+    expect(pushes.map((p) => p.text.split('\n')[0]!.split(' from alpha ')[1])).toEqual([head]);
+  });
 });
 
 describe('contract: a reply that adds recipients', () => {

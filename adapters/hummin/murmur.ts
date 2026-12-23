@@ -287,6 +287,9 @@ export default function murmur(pi: ExtensionAPI): void {
 	let busy = false;
 	let handle = "";
 	let announcedHandle = false;
+	// The broker's line on the session's name and groups, and the one the model has read.
+	let whoami = "";
+	let told = "";
 	let sessionId = "";
 	let sessionCtx: ExtensionContext | undefined;
 	let host: Host | undefined;
@@ -381,8 +384,9 @@ export default function murmur(pi: ExtensionAPI): void {
 				scheduleReconnect();
 			});
 			client = c;
-			const r = (await c.request(sessionFrame("session-start"))) as { handle?: string } | null;
+			const r = (await c.request(sessionFrame("session-start"))) as { handle?: string; intro?: string } | null;
 			if (r?.handle) handle = r.handle;
+			whoami = r?.intro ?? "";
 			if (busy) quiet(c.request(sessionFrame("prompt")));
 			if (handle && !announcedHandle) {
 				announcedHandle = true;
@@ -436,8 +440,10 @@ export default function murmur(pi: ExtensionAPI): void {
 		try {
 			const r = (await client.request({ type: "fetch-push", handle, limit: 0, cards: CARDS_PER_PULL }, CARDS_TIMEOUT_MS)) as { cards?: unknown } | null;
 			const cards = Array.isArray(r?.cards) ? r.cards.filter((c): c is string => typeof c === "string") : [];
-			if (cards.length === 0) return;
-			return { message: { customType: "murmur-cards", content: "[murmur cards]\n" + cards.join("\n"), display: false } };
+			const parts = [...(whoami === told ? [] : [whoami]), ...(cards.length === 0 ? [] : ["[murmur cards]\n" + cards.join("\n")])].filter(Boolean);
+			told = whoami;
+			if (parts.length === 0) return;
+			return { message: { customType: "murmur-cards", content: parts.join("\n\n"), display: false } };
 		} catch {
 			// cards stay queued on the broker for the next turn
 		}

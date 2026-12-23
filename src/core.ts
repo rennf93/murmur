@@ -853,7 +853,11 @@ export class MurmurCore {
 
   // The one rule of a group set to "only the owner starts threads".
   private onlyOwnerStarts(sender: string, group: string | null): boolean {
-    return group !== null && this.store.getPeer(sender)?.isOwner !== true && this.store.listGroups().some((g) => g.name === group && g.starters === 'owner');
+    return group !== null && this.store.getPeer(sender)?.isOwner !== true && this.ownerStarts(group);
+  }
+
+  ownerStarts(name = ''): boolean {
+    return this.store.listGroups().some((g) => g.name === stripGroupPrefix(name) && g.starters === 'owner');
   }
 
   private checkStarts(sender: string, groups: Array<string | null>): void {
@@ -988,15 +992,17 @@ export class MurmurCore {
     const message = fullOf(row);
     const shell = !this.hasTools(recipient);
     const added = this.wasAdded(row, recipient);
-    const { to, group } = this.addressed(row.threadId, message.groups, recipients);
+    const { to, group } = this.addressed(row, message.groups, recipients);
     const text = renderDelivery(message, row.deliveredBody, to, shell, added, group);
     return { message, footer: replyFooter(message, shell, added), text };
   }
 
   // Groups by name, so that readers learn it, then the sessions in none of them; last the thread's own group unless named.
-  private addressed(threadId: number, groups: string[], recipients: string[]): { to: string[]; group: string | null } {
-    const named = this.store.listGroups().filter((g) => groups.includes(g.name));
-    const { group } = this.store.threadMeta(threadId) as ThreadMeta;
+  // A group one of whose members did not get the message is not named: its readers would take it as told. Archived ones aside.
+  private addressed(row: MessageRow, groups: string[], recipients: string[]): { to: string[]; group: string | null } {
+    const told = (h: string): boolean => h === row.sender || recipients.includes(h) || (this.store.getPeer(h)?.archivedAt ?? null) !== null;
+    const named = this.store.listGroups().filter((g) => groups.includes(g.name) && g.members.every(told));
+    const { group } = this.store.threadMeta(row.threadId) as ThreadMeta;
     return {
       to: [...named.map((g) => '@' + g.name), ...recipients.filter((r) => !named.some((g) => g.members.includes(r)))],
       group: named.some((g) => g.name === group) ? null : group,

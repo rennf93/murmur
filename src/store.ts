@@ -934,12 +934,12 @@ export class Store {
     return this.stmt(
       `WITH cli AS MATERIALIZED (SELECT handle, client FROM sessions WHERE id IN (SELECT MAX(id) FROM sessions GROUP BY handle)),
          m AS MATERIALIZED (SELECT id, sender, mode, kind, created_at, in_reply_to FROM messages WHERE created_at >= ?),
-         q AS MATERIALIZED (SELECT DISTINCT in_reply_to AS id FROM m WHERE in_reply_to IS NOT NULL)
+         q AS MATERIALIZED (SELECT DISTINCT asked.id FROM m JOIN messages asked ON asked.id = m.in_reply_to AND asked.sender <> m.sender)
        SELECT COUNT(DISTINCT m.id) AS messages, COUNT(*) AS copies,
          coalesce(SUM((SELECT client FROM cli WHERE handle = m.sender) <> 'claude'
            OR (SELECT client FROM cli WHERE handle = d.recipient) <> 'claude'), 0) AS tools,
-         coalesce(SUM(m.mode <> 'push'), 0) AS quiet,
-         coalesce(SUM(m.mode = 'push' AND d.sent_at - m.created_at > 60000), 0) AS waited,
+         coalesce(SUM(m.mode <> 'push' AND (m.kind IN ('fyi', 'status') OR (m.in_reply_to IS NULL AND coalesce(m.kind, '') <> 'question'))), 0) AS quiet,
+         COUNT(DISTINCT CASE WHEN m.mode = 'push' AND d.sent_at - m.created_at > 60000 THEN m.id END) AS waited,
          coalesce(MAX(CASE WHEN m.mode = 'push' THEN d.sent_at - m.created_at END), 0) AS longestMs,
          COUNT(DISTINCT CASE WHEN m.kind = 'question' THEN m.id END) AS asked,
          COUNT(DISTINCT CASE WHEN m.kind = 'question' AND m.id IN q THEN m.id END) AS answered

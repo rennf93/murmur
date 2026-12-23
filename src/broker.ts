@@ -1254,6 +1254,10 @@ export class Broker {
     }
     const starters = action === 'starters' ? reqEnum(rec, 'starters', ['all', 'owner'] as const) : undefined;
     const name = optString(rec, 'name');
+    // Deleted and made again, the group would have lost its setting.
+    if (action === 'delete' && this.core.ownerStarts(name)) {
+      this.requireOwner(conn, 'deletes a group in which only they start threads');
+    }
     const members = optStringArray(rec, 'members');
     const to = optString(rec, 'to');
     const detail = optBool(rec, 'detail');
@@ -1284,9 +1288,14 @@ export class Broker {
     return { ...found, version: this.version, refused: { total: this.refusedTotal, last: found.refused } };
   }
 
-  private groupsAtStart(handle: string): Pick<SessionResult, 'groups' | 'answerOnly' | 'owner'> {
+  private groupsAtStart(handle: string): Pick<SessionResult, 'intro'> {
+    const groups = this.core.groupsOf(handle);
+    if (groups.length === 0) {
+      return {};
+    }
     const answerOnly = this.core.answerOnly(handle);
-    return { groups: this.core.groupsOf(handle), ...(answerOnly.length === 0 ? {} : { answerOnly, owner: this.ownerHandle() }) };
+    const named = groups.map((g) => '@' + g + (answerOnly.includes(g) ? ' (only ' + this.ownerHandle() + ' starts threads there)' : ''));
+    return { intro: 'murmur: you are ' + handle + ', in ' + named.join(', ') + '. Write to a group by that name.' };
   }
 
   private requireOwner(conn: ConnState, does: string): void {

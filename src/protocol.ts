@@ -418,11 +418,8 @@ export interface PruneResult {
 
 export interface SessionResult {
   handle: string;
-  // At session-start: the groups it is in.
-  groups?: string[];
-  // Those of them in which only the owner starts threads, and the owner's handle.
-  answerOnly?: string[];
-  owner?: string;
+  // At session-start: its name and its groups in one line, for the model. Absent in no group.
+  intro?: string;
 }
 
 export interface DeliveredResult {

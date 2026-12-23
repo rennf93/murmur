@@ -115,6 +115,9 @@ interface Conn {
   cwd: string;
   alive: boolean;
   busy: boolean;
+  // The broker's line on the session's name and groups, and the one the model has read.
+  intro: string;
+  told: string;
   handle: string | null;
   sock: Socket | null;
   buf: string;
@@ -276,6 +279,7 @@ const plugin: Plugin = async ({ client, directory }) => {
       await rpc(c, { type: 'auth', token });
       const r = await lifecycle(c, 'session-start');
       c.handle = r?.handle ?? c.handle;
+      c.intro = r?.intro ?? '';
     } catch {
       drop(c);
     }
@@ -285,7 +289,7 @@ const plugin: Plugin = async ({ client, directory }) => {
     let c = conns.get(sid);
     if (!c) {
       c = {
-        sid, cwd: cwd || directory, alive: true, busy: false, handle: null, sock: null,
+        sid, cwd: cwd || directory, alive: true, busy: false, intro: '', told: '', handle: null, sock: null,
         buf: '', nextId: 1, pending: new Map(), retry: null, ready: Promise.resolve(),
       };
       conns.set(sid, c);
@@ -372,7 +376,9 @@ const plugin: Plugin = async ({ client, directory }) => {
         if (!c.handle) return;
         const r = await rpc(c, { type: 'fetch-push', handle: c.handle, limit: 0, cards: CARDS_PER_PULL }, CARDS_TIMEOUT_MS);
         const cards = Array.isArray(r?.cards) ? r.cards.filter((x: unknown) => typeof x === 'string') : [];
-        if (cards.length === 0) return;
+        const parts = [...(c.intro === c.told ? [] : [c.intro]), ...(cards.length === 0 ? [] : ['[murmur cards]\n' + cards.join('\n')])].filter(Boolean);
+        c.told = c.intro;
+        if (parts.length === 0) return;
         // Parts sort by id; 0xfff is the highest same-millisecond counter, so this part comes last.
         // opencode keeps the low 48 bits of now * 4096 as 12 hex digits (its Identifier.create).
         const stamp = ((BigInt(Date.now()) * 0x1000n + 0xfffn) & 0xffffffffffffn).toString(16).padStart(12, '0');
@@ -382,7 +388,7 @@ const plugin: Plugin = async ({ client, directory }) => {
           sessionID,
           messageID: output.message.id,
           type: 'text',
-          text: '[murmur cards]\n' + cards.join('\n'),
+          text: parts.join('\n\n'),
           synthetic: true,
         } as any);
       } catch {
