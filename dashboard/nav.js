@@ -15,7 +15,8 @@ export const mqNarrow = window.matchMedia('(max-width: 1023.98px)');
 export function syncSide() { el.side.inert = el.side.hidden || (mqNarrow.matches && !el.app.classList.contains('nav-open')); }
 export function openNav() { el.app.classList.add('nav-open'); el.menuBtn.setAttribute('aria-expanded', 'true'); syncSide(); el.peerFilter.focus(); }
 export function closeNav() { el.app.classList.remove('nav-open'); el.menuBtn.setAttribute('aria-expanded', 'false'); syncSide(); }
-export const chatPage = { id: 'chat', label: 'Chat', icon: 'message', key: 'c', title: () => (state.view === 'waiting' ? 'Waiting on you' : 'All threads'), open: null, refresh: () => {} };
+export const chatPage = { id: 'chat', label: 'Chat', icon: 'message', key: 'c', title: () => (state.view === 'waiting' ? 'Waiting on you' : 'All threads'),
+  open: null, refresh: () => {} };
 // A page with a parent has no rail entry of its own: the parent's stands for it. The start fills the list.
 export const PAGES = [];
 let paintRail;
@@ -101,7 +102,8 @@ try { at = JSON.parse(sessionStorage.getItem('murmur-at')); } catch (_) { /* not
 export function keepAt() {
   if (!page) return;
   const s = page === chatPage ? $('.tv-scroll', el.view) : page.host;
-  const kept = { hash: location.hash, view: state.view, list: $('#threadlist-wrap').scrollTop, top: s ? s.scrollTop : 0, bottom: !!s && page === chatPage && nearBottom(s) };
+  const kept = { hash: location.hash, view: state.view, list: $('#threadlist-wrap').scrollTop, top: s ? s.scrollTop : 0,
+    bottom: !!s && page === chatPage && nearBottom(s) };
   try { sessionStorage.setItem('murmur-at', JSON.stringify(kept)); } catch (_) { /* private mode */ }
 }
 /** Once, when what was on screen has loaded: the reader goes back to their place in it. */

@@ -18,7 +18,8 @@ export function inline(text) {
     if (m[1]) out.push(h('code', { text: tok.slice(1, -1) }));
     else if (m[2]) out.push(h('strong', { text: tok.slice(2, -2) }));
     else if (m[3]) out.push(h('code', { class: 'path', text: tok }));
-    else if (tok[0] === 'm') out.push(h('button', { type: 'button', class: 'ref', title: 'Open message ' + tok, onclick: () => openMessage(Number(tok.slice(1))), text: tok }));
+    else if (tok[0] === 'm') out.push(h('button', { type: 'button', class: 'ref', title: 'Open message ' + tok,
+      onclick: () => openMessage(Number(tok.slice(1))), text: tok }));
     else out.push(h('button', { type: 'button', class: 'ref', title: 'Open thread ' + tok, onclick: () => openThread(Number(tok.slice(1))), text: tok }));
     last = m.index + tok.length;
   }
@@ -65,7 +66,8 @@ export function bodyBlock(text) {
   const id = 'body-' + (++bodySeq);
   prose.id = id;
   const wrap = h('div', { class: 'body-wrap collapsed' }, prose);
-  const btn = h('button', { type: 'button', class: 'toggle-more', 'aria-expanded': 'false', 'aria-controls': id }, h('span', { text: 'Show more' }), icon('down', 'xs'));
+  const btn = h('button', { type: 'button', class: 'toggle-more', 'aria-expanded': 'false', 'aria-controls': id }, h('span', { text: 'Show more' }),
+    icon('down', 'xs'));
   btn.addEventListener('click', () => {
     const open = wrap.classList.toggle('collapsed') === false;
     btn.setAttribute('aria-expanded', String(open));

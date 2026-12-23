@@ -125,7 +125,8 @@ export function threadCount(t) {
 }
 export const groupOfThread = (id) => state.groups.find((g) => g.threadId === id) || null;
 function applyMeta(id, r) {
-  const m = { name: r.name == null ? null : r.name, state: r.state === 'resolved' ? 'resolved' : 'open', stateAt: r.stateAt || null, stateBy: r.stateBy || null, archived: !!r.archived };
+  const m = { name: r.name == null ? null : r.name, state: r.state === 'resolved' ? 'resolved' : 'open', stateAt: r.stateAt || null, stateBy: r.stateBy || null,
+    archived: !!r.archived };
   const e = state.index.get(id);
   if (e) Object.assign(e, m);
   if (state.thread && state.thread.id === id) Object.assign(state.thread, m);
@@ -220,7 +221,8 @@ export function addEarlier(t, fresh) {
   t.hasEarlier = fresh.length > 0 && (t.mode === 'latest' ? t.omitted > 0 : t.topSeq > 0);
 }
 export function showLatest(t, messages, data) {
-  Object.assign(t, { messages, latestSeq: data.latestSeq, omitted: data.omitted || 0, mode: 'latest', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: (data.omitted || 0) > 0 });
+  Object.assign(t, { messages, latestSeq: data.latestSeq, omitted: data.omitted || 0, mode: 'latest', topSeq: messages.length ? messages[0].seq : 0,
+    hasEarlier: (data.omitted || 0) > 0 });
 }
 export function appendMessage(t, m) {
   t.messages.push(m);

@@ -7,7 +7,10 @@ import { closePop, copyText, openMenu, openPopover, openedPop, toast } from './w
 import { chatPage, go, page } from './nav.js';
 import { openMessage, openRef } from './jump.js';
 import { groupItem, personItem, plusBtn, plusId, stack } from './people.js';
-import { groupOfThread, markDone, oldBroker, setChainEnd, setContinuedBy, setThreadInfo, statusKnown, threadCount, threadParticipants, threadSubject, threadUpdate, threadWaitingIds } from './store.js';
+import {
+  groupOfThread, markDone, oldBroker, setChainEnd, setContinuedBy, setThreadInfo, statusKnown, threadCount, threadParticipants, threadSubject,
+  threadUpdate, threadWaitingIds
+} from './store.js';
 import { bulkApply, markDoneUi } from './bulk.js';
 
 /** A thread's facts and its first message. */
@@ -50,31 +53,41 @@ export function buildHead(t) {
   const resolved = t.state === 'resolved';
   const tg = g ? [g.name] : (state.tgroups.get(t.id) || []);
   return h('div', { class: 'tv-head' },
-    h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: () => { if (history.state && history.state.list) history.back(); else go('#/chat', { replace: true }); } }, icon('left')),
+    h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: () => {
+      if (history.state && history.state.list) history.back(); else go('#/chat', { replace: true });
+    } }, icon('left')),
     h('div', { class: 'tv-head-main' },
       h('div', { class: 'tv-title', id: 'tv-titlebox' },
-        h('h2', { id: 'tv-title', title: sp.full }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, h('span', { class: 'tv-t', title: sp.full, onclick: startRename, text: sp.text || 'Thread t' + t.id })),
+        h('h2', { id: 'tv-title', title: sp.full }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
+          h('span', { class: 'tv-t', title: sp.full, onclick: startRename, text: sp.text || 'Thread t' + t.id })),
         h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename }, icon('pencil', 's'))),
       g ? h('p', { class: 'tv-sub' }, icon('users', 'xs'), 'Conversation of ', h('b', { text: '@' + g.name })) : null,
       linkLine('Goes on from', t.continues),
       linkLine('Goes on in', t.continuedBy),
-      resolved ? h('p', { class: 'tv-sub ok' }, icon('ccheck', 'xs'), 'Resolved' + (t.stateBy ? ' by ' + nameOf(t.stateBy) : '') + (t.stateAt ? ', ' + ago(t.stateAt) : '')) : null,
+      resolved ? h('p', { class: 'tv-sub ok' }, icon('ccheck', 'xs'),
+        'Resolved' + (t.stateBy ? ' by ' + nameOf(t.stateBy) : '') + (t.stateAt ? ', ' + ago(t.stateAt) : '')) : null,
       h('div', { class: 'tv-meta' },
         plusId(stack(parts, 6), 'tv-plus-people'),
         h('span', { class: 'who' },
           h('span', { class: 'names', title: parts.map(nameOf).join(', '), text: parts.slice(0, 3).map(nameOf).join(', ') }),
-          parts.length > 3 ? Object.assign(plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem), 'names-more'), { id: 'tv-plus-names' }) : null),
+          parts.length > 3 ? Object.assign(plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem), 'names-more'), { id: 'tv-plus-names' })
+            : null),
         h('span', { class: 'num', id: 'tv-count', text: plural(threadCount(t), 'message', 'messages') }),
-        h('button', { type: 'button', class: 'idchip', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) }, 't' + t.id),
+        h('button', { type: 'button', class: 'idchip', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) },
+          't' + t.id),
         tg.length ? h('span', { class: 'badge grp', text: '@' + tg[0] }) : null,
         tg.length > 1 ? Object.assign(plusBtn(tg.length - 1, 'Groups', () => tg.map(groupItem), 'badge'), { id: 'tv-plus-groups' }) : null,
         t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
         h('span', { class: 'wait-slot', id: 'tv-wait' }))),
     h('div', { class: 'tv-actions' },
       h('span', { class: 'wait-slot', id: 'tv-done' }),
-      h('button', { type: 'button', class: 'icon-btn sm info-btn', id: 'tv-info-btn', 'aria-label': 'Thread details', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: (e) => openPopover(e.currentTarget, infoNodes(state.thread), { label: 'Thread details', cls: 'tv-pop', align: 'end' }) }, icon('info')),
-      h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-resolve', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve', [t.id]) }, icon(resolved ? 'undo' : 'ccheck', 's'), h('span', { class: 'btn-text', text: resolved ? 'Reopen' : 'Resolve' })),
-      h('button', { type: 'button', class: 'icon-btn sm', id: 'tv-more', 'aria-label': 'More thread actions', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => openMenu(e.currentTarget, [
+      h('button', { type: 'button', class: 'icon-btn sm info-btn', id: 'tv-info-btn', 'aria-label': 'Thread details', 'aria-haspopup': 'dialog',
+        'aria-expanded': 'false', onclick: (e) => openPopover(e.currentTarget, infoNodes(state.thread),
+          { label: 'Thread details', cls: 'tv-pop', align: 'end' }) }, icon('info')),
+      h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-resolve', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve', [t.id]) },
+        icon(resolved ? 'undo' : 'ccheck', 's'), h('span', { class: 'btn-text', text: resolved ? 'Reopen' : 'Resolve' })),
+      h('button', { type: 'button', class: 'icon-btn sm', id: 'tv-more', 'aria-label': 'More thread actions', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+        onclick: (e) => openMenu(e.currentTarget, [
         { label: 'Rename', icon: 'pencil', run: startRename },
         { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
         { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
@@ -103,7 +116,8 @@ function startRename() {
   const box = $('#tv-titlebox', el.view);
   if (!t || !box || box.dataset.editing) return;
   box.dataset.editing = '1';
-  const input = h('input', { type: 'text', class: 'tv-rename', 'aria-label': 'Thread name', maxlength: '120', placeholder: subjectParts(null, threadSubject(t)).text || 'Name this thread', autocomplete: 'off', spellcheck: 'false' });
+  const input = h('input', { type: 'text', class: 'tv-rename', 'aria-label': 'Thread name', maxlength: '120',
+    placeholder: subjectParts(null, threadSubject(t)).text || 'Name this thread', autocomplete: 'off', spellcheck: 'false' });
   input.value = t.name || '';
   let done = false;
   const finish = async (save) => {
@@ -111,10 +125,18 @@ function startRename() {
     done = true;
     const v = input.value.trim();
     if (save && v !== (t.name || '')) {
-      try { await threadUpdate(t.id, { name: v || null }, { quiet: true }); toast(v ? 'Thread renamed' : 'Name cleared'); redraw('list'); } catch (e) { toast(e.message, 'err'); }
+      try {
+        await threadUpdate(t.id, { name: v || null }, { quiet: true });
+        toast(v ? 'Thread renamed' : 'Name cleared');
+        redraw('list');
+      } catch (e) { toast(e.message, 'err'); }
     }
     delete box.dataset.editing;
-    if (state.thread && state.thread.id === t.id) { repaintHeadFull(); const b = $('#tv-edit', el.view); if (b && save !== null) b.focus({ preventScroll: true }); }
+    if (state.thread && state.thread.id === t.id) {
+      repaintHeadFull();
+      const b = $('#tv-edit', el.view);
+      if (b && save !== null) b.focus({ preventScroll: true });
+    }
   };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); finish(true); }
@@ -129,10 +151,16 @@ export function infoNodes(t) {
   const info = t.info || {};
   const people = threadParticipants(t).map(personItem);
   const decided = info.decided && [h('h2', { text: 'Decided here' }), info.decided.length
-    ? info.decided.map((d) => h('button', { type: 'button', class: 'ti two-l', onclick: () => { closePop(false); openMessage(d.id); } }, h('b', { text: d.firstLine }), h('small', { text: 'm' + d.id + ', ' + nameOf(d.sender) })))
+    ? info.decided.map((d) => h('button', { type: 'button', class: 'ti two-l', onclick: () => {
+      closePop(false);
+      openMessage(d.id);
+    } }, h('b', { text: d.firstLine }), h('small', { text: 'm' + d.id + ', ' + nameOf(d.sender) })))
     : h('p', { class: 'ti-none', text: 'No decisions yet.' })];
-  const files = info.mentions && info.mentions.length ? [h('h2', { text: 'Files and messages' }), h('div', { class: 'ti-refs' }, info.mentions.map((r) => h('button', { type: 'button', class: 'badge mono', title: r, onclick: () => openRef(r), text: r })))] : null;
-  return [h('h2', { text: 'People' }), people.map((it) => h(it.run ? 'button' : 'div', { type: it.run ? 'button' : null, class: 'ti', onclick: it.run }, it.av, h('b', { title: it.label, text: it.label }), h('small', { text: it.sub }))), decided, files].filter(Boolean).flat(Infinity);
+  const files = info.mentions && info.mentions.length ? [h('h2', { text: 'Files and messages' }),
+    h('div', { class: 'ti-refs' }, info.mentions.map((r) => h('button', { type: 'button', class: 'badge mono', title: r,
+      onclick: () => openRef(r), text: r })))] : null;
+  return [h('h2', { text: 'People' }), people.map((it) => h(it.run ? 'button' : 'div', { type: it.run ? 'button' : null, class: 'ti', onclick: it.run }, it.av,
+    h('b', { title: it.label, text: it.label }), h('small', { text: it.sub }))), decided, files].filter(Boolean).flat(Infinity);
 }
 /** The shown thread's group has a new name: the head and the box repaint their own names, nothing is rebuilt. */
 export function renameThread() {
@@ -162,10 +190,12 @@ export function paintHead() {
   const actSlot = $('#tv-done', el.view);
   if (!t || !pillSlot || !actSlot) return;
   const ids = threadWaitingIds(t);
-  pillSlot.replaceChildren(ids.length ? h('span', { class: 'badge waiting num', title: plural(ids.length, 'message', 'messages') + ' waiting on you', text: 'Waiting on you: ' + fmtN(ids.length) }) : '');
+  pillSlot.replaceChildren(ids.length ? h('span', { class: 'badge waiting num', title: plural(ids.length, 'message', 'messages') + ' waiting on you',
+    text: 'Waiting on you: ' + fmtN(ids.length) }) : '');
   const had = actSlot.contains(document.activeElement);
   actSlot.dataset.n = String(ids.length);
-  actSlot.replaceChildren(ids.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-done-btn', onclick: () => markDone(threadWaitingIds(t)) }, icon('check2', 's'), h('span', { class: 'btn-text', text: 'Mark done' })) : '');
+  actSlot.replaceChildren(ids.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-done-btn',
+    onclick: () => markDone(threadWaitingIds(t)) }, icon('check2', 's'), h('span', { class: 'btn-text', text: 'Mark done' })) : '');
   if (had && !ids.length) { const d = $('.dock textarea', el.view); if (d) d.focus(); }
   if (state.dock) state.dock.paint();
 }

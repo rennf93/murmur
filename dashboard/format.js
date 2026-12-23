@@ -23,7 +23,8 @@ export function rel(ts, withSec) {
   return DATE_SHORT.format(ts);
 }
 export function timeEl(ts, cls, withSec) {
-  return h('time', { class: 'rt ' + (cls || ''), 'data-t': ts, 'data-s': withSec ? 1 : null, title: DATE_FULL.format(ts), datetime: new Date(ts).toISOString(), text: rel(ts, withSec) });
+  return h('time', { class: 'rt ' + (cls || ''), 'data-t': ts, 'data-s': withSec ? 1 : null, title: DATE_FULL.format(ts), datetime: new Date(ts).toISOString(),
+    text: rel(ts, withSec) });
 }
 export function refreshTimes() {
   document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = rel(Number(n.dataset.t), n.dataset.s === '1'); });

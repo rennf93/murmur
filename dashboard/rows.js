@@ -38,7 +38,8 @@ export function draw(node, sig, make) {
   if (!back && at >= 0) back = kin()[Math.min(at, kin().length - 1)];
   if (back) back.focus({ preventScroll: true });
 }
-export const failure = (e, retry) => empty('alert', e.code === 'broker_down' ? 'The broker is not running' : 'Could not load this', e.code === 'broker_down' ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry });
+export const failure = (e, retry) => empty('alert', e.code === 'broker_down' ? 'The broker is not running' : 'Could not load this',
+  e.code === 'broker_down' ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry });
 /** Groups and their members' state. What was loaded before stays, dimmed, while the broker is away. */
 export let loaded = false;
 export async function load(host) {

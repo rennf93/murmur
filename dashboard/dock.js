@@ -8,7 +8,9 @@ import { chatPage, page, refreshPage } from './nav.js';
 import { WENT_ON, leftOutNotice, openThread, viewShown, wentOnLink } from './jump.js';
 import { avatar, groupAv } from './people.js';
 import { nextUid } from './picker.js';
-import { groupOfThread, isWaiting, loadGroups, markDone, noteMessage, refreshSoon, setDock, setFocusBox, showLatest, threadParticipants, threadSubject } from './store.js';
+import {
+  groupOfThread, isWaiting, loadGroups, markDone, noteMessage, refreshSoon, setDock, setFocusBox, showLatest, threadParticipants, threadSubject
+} from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
 import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent } from './box.js';
 import { paintHead } from './thread-head.js';
@@ -38,11 +40,13 @@ function paint(dk) {
   m.note(to);
   const names = to.map(nameOf);
   const gone = to.length || m.c.chosen ? [] : threadParticipants(t).filter(isArchived).map(nameOf);
-  const none = reply ? 'Nobody is waiting for it. It stays in the thread.' : gone.length ? gone.join(', ') + (gone.length > 1 ? ' are' : ' is') + ' archived. Add a recipient.' : 'Add recipients';
+  const none = reply ? 'Nobody is waiting for it. It stays in the thread.'
+    : gone.length ? gone.join(', ') + (gone.length > 1 ? ' are' : ' is') + ' archived. Add a recipient.' : 'Add recipients';
   toSum.disabled = !!reply;
   toSum.replaceChildren(...[h('span', { class: 'to-lbl', text: 'To' }),
     to.length ? h('span', { class: 'stack' }, to.slice(0, 3).map((x) => (isGroupName(x) ? groupAv('s') : avatar(x)))) : null,
-    h('span', { class: 'to-names' + (to.length ? '' : ' muted'), title: names.join(', ') || null, text: !to.length ? none : reply ? names.join(', ') : names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '') }),
+    h('span', { class: 'to-names' + (to.length ? '' : ' muted'), title: names.join(', ') || null,
+      text: !to.length ? none : reply ? names.join(', ') : names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '') }),
     reply ? null : icon('down', 'xs'), reply ? null : h('span', { class: 'sr-only', text: ', edit recipients' })].filter(Boolean));
   if (reply ? dk.toOpen : !to.length && !dk.toOpen && m.c.chosen) setTo(dk, !reply);
 }
@@ -95,7 +99,10 @@ async function done(dk, res, payload, r, at) {
   const owed = !!r && (msg ? isWaiting(msg) : r.waiting);
   if (!r) toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
   else if (!owed) toast('Reply sent');
-  else try { await markDone([r.id], { quiet: true, lenient: true }); toast('Replied and marked done'); } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
+  else try {
+    await markDone([r.id], { quiet: true, lenient: true });
+    toast('Replied and marked done');
+  } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
   leftOutNotice(res);
   refreshSoon();
   // A reply stays with its question, so only a send of its own can have landed elsewhere.
@@ -188,7 +195,9 @@ function setReply(dk, msg, o = {}) {
   // Text the owner typed stays; an empty box or an untouched prefilled word takes the new one.
   const untouched = !m.body.value || (!!dk.reply && m.body.value === dk.reply.prefill);
   const text = String(msg.body || '');
-  dk.reply = { id: msg.id, sender: msg.sender, waiting: isWaiting(msg), canChoice: msg.kind === 'question' || /^\s*CHOICE\b/i.test(text) || /CHOICE\s*</.test(text), verdict: o.verdict || null, prefill: untouched ? o.prefill || '' : '', to: null };
+  dk.reply = { id: msg.id, sender: msg.sender, waiting: isWaiting(msg),
+    canChoice: msg.kind === 'question' || /^\s*CHOICE\b/i.test(text) || /CHOICE\s*</.test(text), verdict: o.verdict || null,
+    prefill: untouched ? o.prefill || '' : '', to: null };
   if (untouched) m.body.value = dk.reply.prefill;
   setTo(dk, false); showReply(dk); m.paintMore(); m.notify();
   autogrow(m.body, Math.round(innerHeight * 0.4));
@@ -213,7 +222,8 @@ function dropReply(dk, toMessage) {
 function handle(dk) {
   const { t, m } = dk;
   // An open recipient list counts as touched: a failed message must not change the names under it.
-  return { id: t.id, reply: (msg, o) => setReply(dk, msg, o), paint: () => paint(dk), touched: () => dk.toOpen || occupied(m.save()), chosen: () => m.c.chosen || !!dk.reply, restore: (d) => { restore(dk, d); paint(dk); } };
+  return { id: t.id, reply: (msg, o) => setReply(dk, msg, o), paint: () => paint(dk), touched: () => dk.toOpen || occupied(m.save()),
+    chosen: () => m.c.chosen || !!dk.reply, restore: (d) => { restore(dk, d); paint(dk); } };
 }
 
 export function buildDock(t) {
@@ -228,7 +238,9 @@ export function buildDock(t) {
   dk.m = m;
   m.body.classList.add('dock-ta', 'grow');
   recipientsLine(dk);
-  for (const n of [m.body, dk.quote]) n.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dk.reply) { e.preventDefault(); e.stopPropagation(); dropReply(dk, true); } });
+  for (const n of [m.body, dk.quote]) n.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && dk.reply) { e.preventDefault(); e.stopPropagation(); dropReply(dk, true); }
+  });
 
   dk.tools = makeToolbar(m, send, () => paint(dk));
   restore(dk, kept);

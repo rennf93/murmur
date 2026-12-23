@@ -52,7 +52,8 @@ function threadFinder(name, { filters, row, emptyText, searchable }) {
   const list = h('div', { class: 'rows' });
   const input = h('input', { type: 'search', 'aria-label': 'Search topics', placeholder: 'Search topics', autocomplete: 'off', spellcheck: 'false' });
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { q = input.value.trim(); load(); }, 200); });
-  const chips = filters ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' }, [['', 'All'], ['open', 'Open'], ['resolved', 'Resolved'], ['archived', 'Archived']].map(([v, label]) => h('button', {
+  const chips = filters ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' },
+    [['', 'All'], ['open', 'Open'], ['resolved', 'Resolved'], ['archived', 'Archived']].map(([v, label]) => h('button', {
     type: 'button', class: 'chip', 'aria-pressed': String(v === filter), text: label,
     onclick: (e) => { filter = v; for (const c of chips.children) c.setAttribute('aria-pressed', String(c === e.currentTarget)); load(); },
   }))) : null;
@@ -75,7 +76,8 @@ function threadFinder(name, { filters, row, emptyText, searchable }) {
   const paint = () => {
     foot.hidden = !more;
     moreBtn.disabled = false;
-    draw(list, JSON.stringify([rows, filter, q]), () => (rows.length ? rows.map(row) : h('p', { class: 'rows-none', text: q ? 'No topic matches "' + q + '".' : emptyText(filter) })));
+    draw(list, JSON.stringify([rows, filter, q]), () => (rows.length ? rows.map(row)
+      : h('p', { class: 'rows-none', text: q ? 'No topic matches "' + q + '".' : emptyText(filter) })));
   };
   async function load(keep) {
     const mine = ++seq;
@@ -92,7 +94,8 @@ function threadFinder(name, { filters, row, emptyText, searchable }) {
   }
   list.append(skRow(), skRow(), skRow());
   foot.hidden = true;
-  const bar = h('div', { class: 'tbar' }, searchable ? h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), input) : null, h('span', { class: 'spacer' }), chips);
+  const bar = h('div', { class: 'tbar' }, searchable ? h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), input) : null,
+    h('span', { class: 'spacer' }), chips);
   return { nodes: [bar, list, foot], input, refresh: () => load(true) };
 }
 
@@ -108,8 +111,10 @@ function chooseConversation(g, done) {
   const finder = threadFinder(name, {
     searchable: true,
     emptyText: () => 'Nothing was sent to this group yet.',
-    row: (t) => h('button', { type: 'button', class: 'att pick', 'data-k': 't' + t.threadId, 'aria-current': t.threadId === g.threadId ? 'true' : null, onclick: () => (t.threadId === g.threadId ? closeWin() : set(t.threadId)) },
-      h('span', { class: 'att-t' }, h('b', { text: t.name || subjectParts(null, t.first).text || '(no subject)' }), h('small', null, plural(t.messages, 'message', 'messages') + ', ', timeEl(t.lastAt))),
+    row: (t) => h('button', { type: 'button', class: 'att pick', 'data-k': 't' + t.threadId, 'aria-current': t.threadId === g.threadId ? 'true' : null,
+      onclick: () => (t.threadId === g.threadId ? closeWin() : set(t.threadId)) },
+      h('span', { class: 'att-t' }, h('b', { text: t.name || subjectParts(null, t.first).text || '(no subject)' }),
+        h('small', null, plural(t.messages, 'message', 'messages') + ', ', timeEl(t.lastAt))),
       t.threadId === g.threadId ? h('span', { class: 'badge', text: 'Current' }) : null),
   });
   win('Choose the conversation', finder.nodes, finder.input);
@@ -127,7 +132,8 @@ function paintList(host, body, error) {
   const live = (hd) => ['busy', 'idle', 'online'].includes((peerOf(hd) || {}).presence);
   const sig = JSON.stringify([!!error, gs, gs.map((g) => [g.threadId && titleOf(g.threadId), g.members.map((hd) => [live(hd), nameOf(hd)])])]);
   draw(body, sig, () => {
-    if (!gs.length) return h('div', { class: 'panel' }, empty('users', 'No groups yet', 'Make one to message several sessions at once.', { label: 'New group', run: () => newGroup() }));
+    if (!gs.length) return h('div', { class: 'panel' }, empty('users', 'No groups yet', 'Make one to message several sessions at once.',
+      { label: 'New group', run: () => newGroup() }));
     const stale = gs.some(oldBroker);
     const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
     const rows = gs.map((g) => {
@@ -136,7 +142,8 @@ function paintList(host, body, error) {
           h('a', { class: 'who-name', href: href(g.name), 'data-k': g.name, title: g.name }, h('span', { class: 'clip', text: g.name })),
           h('small', { text: g.members.length ? g.members.filter(live).length + ' live of ' + g.members.length : 'No members yet' })))),
         cell('Members', 'm-cell', g.members.length
-          ? h('button', { type: 'button', class: 'stack-btn', 'data-k': 'm:' + g.name, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: (e) => showList(e.currentTarget, 'Members', g.members.map(personItem)) },
+          ? h('button', { type: 'button', class: 'stack-btn', 'data-k': 'm:' + g.name, 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+            onclick: (e) => showList(e.currentTarget, 'Members', g.members.map(personItem)) },
             h('span', { class: 'stack', 'aria-hidden': 'true' }, g.members.slice(0, 4).map((hd) => avatar(hd))),
             g.members.length > 4 ? h('span', { class: 'muted num', 'aria-hidden': 'true', text: '+' + (g.members.length - 4) }) : null,
             h('span', { class: 'sr-only', text: 'Show the ' + plural(g.members.length, 'member', 'members') + ' of ' + g.name }))
@@ -197,7 +204,8 @@ function conversationTab(at) {
   const el = h('div', { class: 'conv' });
   // The group's conversation moved while the box held work: the owner says when to follow.
   const said = h('span');
-  const line = h('p', { class: 'hint-l moved-l', role: 'status' }, said, h('button', { type: 'button', class: 'lk', text: 'Show it', onclick: () => refresh(true) }));
+  const line = h('p', { class: 'hint-l moved-l', role: 'status' }, said,
+    h('button', { type: 'button', class: 'lk', text: 'Show it', onclick: () => refresh(true) }));
   function refresh(follow = false) {
     const name = at.name;
     const g = groupOf(name);
@@ -228,7 +236,8 @@ function conversationTab(at) {
     // Nothing to type into: keys stay held until the owner goes somewhere.
     if (typing) holdKeys(new Promise((done) => { for (const on of ['pointerdown', 'focusin']) document.addEventListener(on, done, { once: true }); }));
     returnThread();
-    draw(el, 'none:' + name, () => empty('message', 'No conversation yet', 'Your first message to @' + name + ' starts it.', { label: 'Start the conversation', run: () => openConversation(at.name) }));
+    draw(el, 'none:' + name, () => empty('message', 'No conversation yet', 'Your first message to @' + name + ' starts it.',
+      { label: 'Start the conversation', run: () => openConversation(at.name) }));
   }
   // The line sits in the shared dock: it must not travel on into Chat.
   return { el, refresh: () => refresh(), leave: () => { line.remove(); returnThread(); } };
@@ -257,7 +266,8 @@ function topicsTab(at) {
         h('a', { class: 'btn btn-outline btn-s', href: link, 'aria-label': 'Open t' + t.threadId, text: 'Open' }));
     },
   });
-  const el = h('div', null, oldBroker(groupOf(at.name)) ? note('Search: ' + OLD) : null, h('section', { class: 'panel', 'aria-label': 'Topics' }, finder.nodes));
+  const el = h('div', null, oldBroker(groupOf(at.name)) ? note('Search: ' + OLD) : null,
+    h('section', { class: 'panel', 'aria-label': 'Topics' }, finder.nodes));
   return { el, refresh: finder.refresh, leave() {} };
 }
 
@@ -277,12 +287,14 @@ function decisionsTab(at) {
     h('div', { class: 'att-t' },
       h('b', { title: m.firstLine, text: m.firstLine }),
       h('small', null, nameOf(m.sender) + ', ', when(m.createdAt), m.kind === 'pivot' ? ', pivot' : '',
-        m.supersededBy ? [', ', h('button', { type: 'button', class: 'lk', 'data-k': 'r' + m.id, onclick: () => openMessage(m.supersededBy), text: 'replaced by m' + m.supersededBy })] : null)),
+        m.supersededBy ? [', ', h('button', { type: 'button', class: 'lk', 'data-k': 'r' + m.id, onclick: () => openMessage(m.supersededBy),
+          text: 'replaced by m' + m.supersededBy })] : null)),
     h('a', { class: 'btn btn-outline btn-s', href: '#/chat/t' + m.threadId + '/m' + m.id, 'data-k': 'm' + m.id, 'aria-label': 'Open m' + m.id, text: 'Open' }));
   const paint = () => {
     foot.hidden = hits.length < DECISIONS_MAX;
     foot.textContent = 'The ' + DECISIONS_MAX + (q ? ' best matches.' : ' newest. Search to find an older one.');
-    draw(listEl, JSON.stringify([q, hits]), () => (hits.length ? hits.map(row) : h('p', { class: 'rows-none', text: q ? 'No decision matches "' + q + '".' : 'No decisions yet. A message of kind decision or pivot shows up here.' })));
+    draw(listEl, JSON.stringify([q, hits]), () => (hits.length ? hits.map(row)
+      : h('p', { class: 'rows-none', text: q ? 'No decision matches "' + q + '".' : 'No decisions yet. A message of kind decision or pivot shows up here.' })));
   };
   async function load() {
     const mine = ++seq;
@@ -295,13 +307,15 @@ function decisionsTab(at) {
   }
   const stale = oldBroker(groupOf(at.name));
   const el = stale ? h('div', null, note(OLD))
-    : h('section', { class: 'panel', 'aria-label': 'Decisions' }, h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), input)), listEl, foot);
+    : h('section', { class: 'panel', 'aria-label': 'Decisions' },
+      h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), input)), listEl, foot);
   return { el, refresh: stale ? () => {} : load, leave() {} };
 }
 
 function membersTab(at) {
   const err = h('p', { class: 'err', role: 'alert' });
-  const picker = makePicker({ label: 'Add a session', placeholder: 'Add a session by name', exclude: () => (groupOf(at.name) || { members: [] }).members, onError: (m) => { err.textContent = m; },
+  const picker = makePicker({ label: 'Add a session', placeholder: 'Add a session by name', exclude: () => (groupOf(at.name) || { members: [] }).members,
+    onError: (m) => { err.textContent = m; },
     onPick: (hd) => change('add', hd, 'Added ' + nameOf(hd), () => picker.input.focus()) });
   async function change(action, hd, done, then) {
     err.textContent = '';
@@ -322,7 +336,8 @@ function membersTab(at) {
     const g = groupOf(name);
     if (!g) return;
     const peers = g.members.map((hd) => Object.assign({ handle: hd, presence: 'offline' }, peerOf(hd)));
-    const sig = JSON.stringify([name, peers.map((p) => [p.handle, p.display, p.presence, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine, p.unanswered, p.backlog, p.archived, (g.archived || []).includes(p.handle)])]);
+    const sig = JSON.stringify([name, peers.map((p) => [p.handle, p.display, p.presence, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine,
+      p.unanswered, p.backlog, p.archived, (g.archived || []).includes(p.handle)])]);
     draw(body, sig, () => {
       if (!peers.length) return h('p', { class: 'rows-none', text: 'No members yet.' });
       const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
@@ -331,18 +346,24 @@ function membersTab(at) {
         const archived = p.archived || (g.archived || []).includes(p.handle);
         return h('tr', null,
           h('td', null, h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
-            h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: '#/session/' + p.handle, title: nameOf(p.handle) }, h('span', { class: 'clip', text: nameOf(p.handle) })),
-            h('small', null, h('span', { class: 'clip', title: p.display ? p.handle : null, text: p.display ? p.handle : clientName(p.client) || 'Unknown client' }), archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null)))),
-          h('td', { 'data-l': 'State' }, h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence, since != null ? timeEl(since, 'muted num', true) : null)),
+            h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: '#/session/' + p.handle, title: nameOf(p.handle) },
+              h('span', { class: 'clip', text: nameOf(p.handle) })),
+            h('small', null, h('span', { class: 'clip', title: p.display ? p.handle : null,
+              text: p.display ? p.handle : clientName(p.client) || 'Unknown client' }),
+              archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null)))),
+          h('td', { 'data-l': 'State' }, h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence,
+            since != null ? timeEl(since, 'muted num', true) : null)),
           h('td', { 'data-l': 'Machine' }, p.machine ? cut(p.machine.replace(/\.(lan|local)$/i, '')) : muted('Unknown')),
           h('td', { 'data-l': 'Unanswered', class: 'r' }, meter(p)),
-          h('td', { class: 'r' }, h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'x:' + p.handle, 'aria-label': 'Remove ' + nameOf(p.handle) + ' from ' + name, text: 'Remove',
+          h('td', { class: 'r' }, h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'x:' + p.handle,
+            'aria-label': 'Remove ' + nameOf(p.handle) + ' from ' + name, text: 'Remove',
             onclick: once(() => change('remove', p.handle, 'Removed ' + nameOf(p.handle), () => {
               const left = body.querySelectorAll('[data-k^="x:"]');
               if (left.length) left[Math.min(i, left.length - 1)].focus(); else picker.input.focus();
             })) })));
       });
-      return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('State'), th('Machine'), th('Unanswered', 'r'), h('th', { scope: 'col' }, h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, rows));
+      return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('State'), th('Machine'), th('Unanswered', 'r'),
+        h('th', { scope: 'col' }, h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, rows));
     });
   };
   const stale = state.peers.length && state.peers[0].archived === undefined;
@@ -355,7 +376,8 @@ function membersTab(at) {
 const sayUses = ({ at, uses }) => { uses.textContent = 'Members use @' + at.name + '. Renaming updates past messages too.'; };
 function nameField(tb) {
   const { at, stale } = tb;
-  const nameIn = h('input', { type: 'text', id: 'gs-name', 'aria-label': 'Group name', 'aria-describedby': 'gs-err', maxlength: '33', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', disabled: stale });
+  const nameIn = h('input', { type: 'text', id: 'gs-name', 'aria-label': 'Group name', 'aria-describedby': 'gs-err', maxlength: '33', autocomplete: 'off',
+    autocapitalize: 'off', spellcheck: 'false', disabled: stale });
   nameIn.value = tb.was;
   const hint = h('p', { class: 'muted' });
   const uses = h('span', { class: 'set-d' });
@@ -390,7 +412,8 @@ function nameField(tb) {
 function conversationButtons(tb) {
   const { at, stale } = tb;
   const current = h('span', { class: 'set-d' });
-  const choose = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: stale, 'aria-haspopup': 'dialog', text: 'Choose another', onclick: () => chooseConversation(groupOf(at.name), () => paintSettings(tb)) });
+  const choose = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: stale, 'aria-haspopup': 'dialog', text: 'Choose another',
+    onclick: () => chooseConversation(groupOf(at.name), () => paintSettings(tb)) });
   const fresh = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Start a new one', onclick: once(async () => {
     const name = at.name;
     try {
@@ -417,7 +440,8 @@ function deleteButton(at) {
         const confirmLabel = 'Delete group';
         if (!g) return { id: 0, title, confirmLabel, text: 'There is no group called ' + name + ' any more.', off: true };
         return { id: g.createdAt, title, confirmLabel, text: (g.createdAt === born ? '' : 'This is another group under the same name, made since. ')
-          + 'The group goes away. ' + (g.members.length ? 'Its ' + plural(g.members.length, 'member stays', 'members stay') + ' and nothing' : 'Nothing') + ' already sent changes.' };
+          + 'The group goes away. ' + (g.members.length ? 'Its ' + plural(g.members.length, 'member stays', 'members stay') + ' and nothing' : 'Nothing')
+          + ' already sent changes.' };
       });
       if (!sure) return;
       await groupCall('delete', name);
@@ -458,8 +482,10 @@ function settingsTab(at) {
     section('Group',
       h('div', { class: 'set-row full' }, h('div', { class: 'set-t' }, h('label', { class: 'set-l', for: 'gs-name', text: 'Name' }), uses),
         h('div', { class: 'field' }, h('div', { class: 'inline-new' }, nameIn, save), err, hint)),
-      h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Current conversation' }), current), h('div', { class: 'set-ctl' }, choose, fresh))),
-    section('Delete', h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Delete this group' }), h('span', { class: 'set-d', text: 'Its members and every message stay.' })), del)));
+      h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Current conversation' }), current),
+        h('div', { class: 'set-ctl' }, choose, fresh))),
+    section('Delete', h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Delete this group' }),
+      h('span', { class: 'set-d', text: 'Its members and every message stay.' })), del)));
   return { el, refresh: () => paintSettings(tb), leave() {} };
 }
 
@@ -474,7 +500,8 @@ function build() {
   host.classList.add('grp');
   const title = h('h2', { tabindex: '-1' });
   const meta = h('p', { class: 'num' });
-  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name] }) }, icon('send', 's'), 'Message group');
+  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name] }) }, icon('send', 's'),
+    'Message group');
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
   const edges = () => {
     tabs.classList.toggle('more-l', tabs.scrollLeft > 1);
@@ -521,7 +548,8 @@ function paintGroup(error) {
     nodes.body.hidden = false;
     delete nodes.body.dataset.sig;
     nodes.body.replaceChildren(!loaded ? (error ? failure(error, () => groupPage.refresh()) : skeleton())
-      : h('div', { class: 'empty fade-in' }, h('p', { class: 'empty-t', text: 'There is no group called ' + one.name + '.' }), h('a', { class: 'lk', href: '#/groups', text: 'All groups' })));
+      : h('div', { class: 'empty fade-in' }, h('p', { class: 'empty-t', text: 'There is no group called ' + one.name + '.' }),
+        h('a', { class: 'lk', href: '#/groups', text: 'All groups' })));
     return;
   }
   one.born = g.createdAt;
@@ -533,7 +561,8 @@ function paintGroup(error) {
     ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', g.unanswered + ' unanswered']),
     'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ');
   draw(nodes.tabs, one.tab + ':' + one.name + ':' + g.members.length, () => TABS.map(([id, label]) => h('a', {
-    href: href(one.name, id), role: 'tab', 'data-k': id, 'aria-selected': String(id === one.tab), 'aria-controls': 'group-tab', tabindex: id === one.tab ? '0' : '-1',
+    href: href(one.name, id), role: 'tab', 'data-k': id, 'aria-selected': String(id === one.tab), 'aria-controls': 'group-tab',
+    tabindex: id === one.tab ? '0' : '-1',
   }, label, id === 'members' ? h('span', { class: 'num', text: ' ' + g.members.length }) : null)));
   const on = nodes.tabs.querySelector('[aria-selected="true"]');
   if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });

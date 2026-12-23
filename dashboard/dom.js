@@ -118,7 +118,11 @@ export const nearBottom = (s) => s.scrollHeight - s.scrollTop - s.clientHeight <
 export function radioGroup(options, value, onChange, label, cls) {
   const wrap = h('div', { class: 'pills' + (cls ? ' ' + cls : ''), role: 'radiogroup', 'aria-label': label });
   const btns = options.map((o) => h('button', { type: 'button', class: 'pill', role: 'radio', text: o.label }));
-  const paint = (v) => btns.forEach((b, i) => { const on = options[i].value === v; b.setAttribute('aria-checked', String(on)); b.setAttribute('tabindex', on ? '0' : '-1'); });
+  const paint = (v) => btns.forEach((b, i) => {
+    const on = options[i].value === v;
+    b.setAttribute('aria-checked', String(on));
+    b.setAttribute('tabindex', on ? '0' : '-1');
+  });
   btns.forEach((b, i) => {
     b.addEventListener('click', () => { paint(options[i].value); onChange(options[i].value); });
     b.addEventListener('keydown', (e) => {

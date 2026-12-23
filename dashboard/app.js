@@ -50,17 +50,18 @@ function openChat(host, args) {
   if (state.thread && state.thread.id === id && state.shown === location.hash) return;
   selectThread(id);
   markOpenRow(id);
-  if (msg && state.thread && state.thread.id === id && $('#m-' + msg, el.view)) { setShown(location.hash); scrollToMsg(msg, true, 'instant'); return; } // a link lands at once: navigating cuts a smooth scroll short
+  // a link lands at once: navigating cuts a smooth scroll short
+  if (msg && state.thread && state.thread.id === id && $('#m-' + msg, el.view)) { setShown(location.hash); scrollToMsg(msg, true, 'instant'); return; }
   loadThread(id, msg);
 }
 
 /* ---------- boot ---------- */
 function grabElements() {
-  for (const id of ['rail', 'favicon', 'skip', 'app', 'side', 'people', 'peer-filter', 'side-foot', 'conn', 'conn-text', 'menu-btn', 'page-title', 'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn',
-    'seg-waiting', 'seg-waiting-n', 'seg-all', 'chips', 'threadlist', 'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list',
-    'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters', 'row-act',
-    'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok',
-    'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live', 'signin', 'signin-form', 'signin-title', 'signin-code', 'signin-err', 'scrim', 'bulk', 'main']) {
+  for (const id of ['rail', 'favicon', 'skip', 'app', 'side', 'people', 'peer-filter', 'side-foot', 'conn', 'conn-text', 'menu-btn', 'page-title', 'cmdk-btn',
+    'cmdk-kbd', 'theme-btn', 'new-btn', 'seg-waiting', 'seg-waiting-n', 'seg-all', 'chips', 'threadlist', 'list-state', 'list-more', 'view', 'palette-layer',
+    'pal-input', 'pal-list', 'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters', 'row-act', 'confirm-layer', 'confirm-title',
+    'confirm-text', 'confirm-cancel', 'confirm-ok', 'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live', 'signin', 'signin-form', 'signin-title',
+    'signin-code', 'signin-err', 'scrim', 'bulk', 'main']) {
     el[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
   }
   el.title = el.pageTitle; el.list = el.threadlist; el.palLayer = el.paletteLayer;
@@ -91,7 +92,9 @@ function wireShell() {
 }
 function wireList() {
   el.peerFilter.addEventListener('input', () => { setPeerQuery(el.peerFilter.value); renderPeers(); });
-  el.peerFilter.addEventListener('keydown', (e) => { if (e.key === 'Escape' && el.peerFilter.value) { e.stopPropagation(); el.peerFilter.value = ''; setPeerQuery(''); renderPeers(); } });
+  el.peerFilter.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && el.peerFilter.value) { e.stopPropagation(); el.peerFilter.value = ''; setPeerQuery(''); renderPeers(); }
+  });
   el.segWaiting.addEventListener('click', () => setView('waiting'));
   el.segAll.addEventListener('click', () => setView('all'));
   el.list.addEventListener('keydown', listKeys);
@@ -120,7 +123,11 @@ function wireRowActions() {
   el.rowAct.addEventListener('click', () => {
     const id = Number(el.rowAct.dataset.id);
     const ent = state.inbox && state.inbox.threads.find((x) => x.threadId === id);
-    if (ent) { const row = $('[data-id="' + id + '"]', el.list); markDoneUi((ent.messages || []).map((m) => m.id)); if (row) row.focus({ preventScroll: true }); }
+    if (ent) {
+      const row = $('[data-id="' + id + '"]', el.list);
+      markDoneUi((ent.messages || []).map((m) => m.id));
+      if (row) row.focus({ preventScroll: true });
+    }
   });
   el.rowAct.addEventListener('mouseleave', () => hideRowAct());
   el.rowAct.addEventListener('focusout', () => hideRowAct());

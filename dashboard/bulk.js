@@ -9,7 +9,11 @@ import { currentRows } from './list-rows.js';
 
 /* Selection: aria-selected on rows is the bulk selection (listbox is multiselectable); aria-current marks the open thread. */
 function paintPicks() {
-  el.list.querySelectorAll('[role="option"]').forEach((o) => { const on = state.picked.has(Number(o.dataset.id)); o.setAttribute('aria-selected', String(on)); o.classList.toggle('picked', on); });
+  el.list.querySelectorAll('[role="option"]').forEach((o) => {
+    const on = state.picked.has(Number(o.dataset.id));
+    o.setAttribute('aria-selected', String(on));
+    o.classList.toggle('picked', on);
+  });
   el.list.classList.toggle('picking', state.picked.size > 0);
   renderBulk();
 }
@@ -33,7 +37,10 @@ export function clearPicks(quiet) {
 }
 function pickedWaitingIds() {
   const ids = [];
-  for (const id of state.picked) { const e = state.inbox && state.inbox.threads.find((x) => x.threadId === id); if (e) (e.messages || []).forEach((m) => ids.push(m.id)); }
+  for (const id of state.picked) {
+    const e = state.inbox && state.inbox.threads.find((x) => x.threadId === id);
+    if (e) (e.messages || []).forEach((m) => ids.push(m.id));
+  }
   return ids;
 }
 export function renderBulk() {
@@ -47,9 +54,14 @@ export function renderBulk() {
   el.bulk.replaceChildren(
     h('span', { class: 'bulk-n num', text: fmtN(n) + ' selected' }),
     h('span', { class: 'spacer' }),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: resolved ? 'Reopen' : 'Resolve', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve') }, icon(resolved ? 'undo' : 'ccheck', 's'), h('span', { class: 'bt', text: resolved ? 'Reopen' : 'Resolve' })),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: archived ? 'Unarchive' : 'Archive', onclick: () => bulkApply(archived ? 'unarchive' : 'archive') }, icon('archive', 's'), h('span', { class: 'bt', text: archived ? 'Unarchive' : 'Archive' })),
-    waiting ? h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: 'Mark done', onclick: () => bulkApply('done') }, icon('check2', 's'), h('span', { class: 'bt', text: 'Done' })) : '',
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: resolved ? 'Reopen' : 'Resolve',
+      onclick: () => bulkApply(resolved ? 'reopen' : 'resolve') }, icon(resolved ? 'undo' : 'ccheck', 's'),
+      h('span', { class: 'bt', text: resolved ? 'Reopen' : 'Resolve' })),
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: archived ? 'Unarchive' : 'Archive',
+      onclick: () => bulkApply(archived ? 'unarchive' : 'archive') }, icon('archive', 's'),
+      h('span', { class: 'bt', text: archived ? 'Unarchive' : 'Archive' })),
+    waiting ? h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: 'Mark done', onclick: () => bulkApply('done') }, icon('check2', 's'),
+      h('span', { class: 'bt', text: 'Done' })) : '',
     h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Clear selection', onclick: () => clearPicks() }, icon('x', 's')));
 }
 /** Whether every one of these threads is already resolved, and already archived: the actions then undo. */
@@ -63,7 +75,10 @@ export async function bulkApply(action, ids) {
   if (!ids.length) return;
   try {
     if (action === 'done') {
-      const n = await markDone(ids.flatMap((id) => { const e = state.inbox && state.inbox.threads.find((x) => x.threadId === id); return e ? (e.messages || []).map((m) => m.id) : []; }));
+      const n = await markDone(ids.flatMap((id) => {
+        const e = state.inbox && state.inbox.threads.find((x) => x.threadId === id);
+        return e ? (e.messages || []).map((m) => m.id) : [];
+      }));
       if (n) clearPicks();
       return;
     }
@@ -107,7 +122,13 @@ let rowActTimer = 0;
 // force: the rows are about to move, so a hovered or focused button would end up over another thread.
 export function hideRowAct(now, force) {
   clearTimeout(rowActTimer);
-  const go = () => { if (force || (!el.rowAct.contains(document.activeElement) && !el.rowAct.matches(':hover'))) { el.rowAct.hidden = true; delete el.rowAct.dataset.id; el.list.querySelectorAll('.has-act').forEach((r) => r.classList.remove('has-act')); } };
+  const go = () => {
+    if (force || (!el.rowAct.contains(document.activeElement) && !el.rowAct.matches(':hover'))) {
+      el.rowAct.hidden = true;
+      delete el.rowAct.dataset.id;
+      el.list.querySelectorAll('.has-act').forEach((r) => r.classList.remove('has-act'));
+    }
+  };
   if (now) go(); else rowActTimer = setTimeout(go, 120);
 }
 export async function markDoneUi(ids) {

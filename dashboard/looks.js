@@ -38,7 +38,8 @@ export function clickThrough(e) {
 /** A change of theme spreads from the control that asked for it. */
 function spread(change) {
   if (reduced || !document.startViewTransition || root.classList.contains('theme-wave')) { change(); return; }
-  const at = (document.activeElement && document.activeElement !== document.body && document.activeElement.offsetParent ? document.activeElement : el.themeBtn).getBoundingClientRect();
+  const at = (document.activeElement && document.activeElement !== document.body && document.activeElement.offsetParent ? document.activeElement
+    : el.themeBtn).getBoundingClientRect();
   root.style.setProperty('--tx', (at.left + at.width / 2) + 'px');
   root.style.setProperty('--ty', (at.top + at.height / 2) + 'px');
   root.classList.add('theme-wave');

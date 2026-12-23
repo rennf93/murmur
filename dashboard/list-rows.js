@@ -30,8 +30,13 @@ function waitingRows() {
     }, metaOf(known));
   }).sort((a, b) => b.lastAt - a.lastAt);
 }
-const passes = (r) => { const f = state.tfilter; return f === 'all' || (f === 'archived' ? r.archived : f === 'unarchived' ? !r.archived : !r.archived && r.tstate === f); };
-const allRows = () => state.threads.map((t) => Object.assign({ id: t.threadId, subject: t.first, participants: t.participants, count: t.messages, lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: previewOf(t.threadId, t.messages), groups: (t.groups && t.groups.length ? t.groups : state.tgroups.get(t.threadId)) || [] }, metaOf(t))).filter(passes);
+const passes = (r) => {
+  const f = state.tfilter;
+  return f === 'all' || (f === 'archived' ? r.archived : f === 'unarchived' ? !r.archived : !r.archived && r.tstate === f);
+};
+const allRows = () => state.threads.map((t) => Object.assign({ id: t.threadId, subject: t.first, participants: t.participants, count: t.messages,
+  lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: previewOf(t.threadId, t.messages),
+  groups: (t.groups && t.groups.length ? t.groups : state.tgroups.get(t.threadId)) || [] }, metaOf(t))).filter(passes);
 export function baseRows() {
   const rows = state.view === 'waiting' ? waitingRows() : allRows();
   return state.person ? rows.filter((r) => r.participants.includes(state.person)) : rows;

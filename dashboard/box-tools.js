@@ -12,13 +12,17 @@ const MODE_LABEL = { push: 'Push', notify: 'Notify', silent: 'Silent' };
 export const sendButton = () => h('button', { type: 'button', class: 'send-btn', disabled: true }, icon('send', 's'), h('span', { text: 'Send' }));
 /** Kind, Delivery, References, the send key and Send. */
 export function makeToolbar(m, send, onClose) {
-  const tool = (label, popup, onclick) => h('button', { type: 'button', class: 'tb', 'aria-label': label, 'aria-haspopup': popup, 'aria-expanded': 'false', onclick });
+  const tool = (label, popup, onclick) => h('button', { type: 'button', class: 'tb', 'aria-label': label, 'aria-haspopup': popup, 'aria-expanded': 'false',
+    onclick });
   const kindBtn = tool('Kind', 'menu', (e) => openMenu(e.currentTarget,
-    [{ label: 'No kind', dot: 'none', checked: !m.c.kind, run: () => m.setKind(null) }].concat(KINDS.map((k) => ({ label: k, dot: k, checked: m.c.kind === k, run: () => m.setKind(k) }))), { label: 'Kind' }));
+    [{ label: 'No kind', dot: 'none', checked: !m.c.kind, run: () => m.setKind(null) }].concat(
+      KINDS.map((k) => ({ label: k, dot: k, checked: m.c.kind === k, run: () => m.setKind(k) }))), { label: 'Kind' }));
   const modeBtn = tool('Delivery', 'menu', (e) => openMenu(e.currentTarget,
-    ['push', 'notify', 'silent'].map((v) => ({ label: MODE_LABEL[v], sub: MODE_HINT[v], icon: MODE_ICON[v], checked: m.effMode() === v, run: () => m.setMode(v) })), { label: 'Delivery' }));
+    ['push', 'notify', 'silent'].map((v) => ({ label: MODE_LABEL[v], sub: MODE_HINT[v], icon: MODE_ICON[v], checked: m.effMode() === v,
+      run: () => m.setMode(v) })), { label: 'Delivery' }));
   const refsBtn = tool('References', 'dialog', (e) => openPopover(e.currentTarget, [
-    h('div', { class: 'field' }, h('label', { for: m.refs.id, text: 'References' }), m.refs, h('p', { class: 'hint-l', text: 'Paths or message ids, separated by commas or new lines.' })),
+    h('div', { class: 'field' }, h('label', { for: m.refs.id, text: 'References' }), m.refs,
+      h('p', { class: 'hint-l', text: 'Paths or message ids, separated by commas or new lines.' })),
     m.replField,
   ], { label: 'References', onClose }));
   m.showRefs = () => { if (refsBtn.getAttribute('aria-expanded') !== 'true') refsBtn.click(); m.repl.focus(); };

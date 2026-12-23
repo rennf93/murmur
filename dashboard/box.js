@@ -61,13 +61,18 @@ const notify = (bx) => { bx.cfg.button.disabled = !valid(bx); };
 function note(bx, to) {
   const names = to.filter(isArchived).map(nameOf);
   bx.archivedLine.hidden = !names.length;
-  bx.archivedLine.textContent = names.length ? names.join(', ') + (names.length > 1 ? ' are archived. Sending brings them back.' : ' is archived. Sending brings it back.') : '';
+  bx.archivedLine.textContent = names.length ? names.join(', ')
+    + (names.length > 1 ? ' are archived. Sending brings them back.' : ' is archived. Sending brings it back.') : '';
 }
 function drawTo(bx) {
   const { c, chips } = bx;
   note(bx, c.to);
   chips.replaceChildren(...c.to.map((hd) => h('span', { class: 'to-chip' }, isGroupName(hd) ? groupAv() : avatar(hd), nameOf(hd),
-    h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { c.to = c.to.filter((x) => x !== hd); choose(bx); bx.picker.input.focus(); } }, icon('x', 'xs')))));
+    h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => {
+      c.to = c.to.filter((x) => x !== hd);
+      choose(bx);
+      bx.picker.input.focus();
+    } }, icon('x', 'xs')))));
   paintTopic(bx);
   notify(bx);
 }
@@ -89,8 +94,10 @@ function recipients(bx) {
 }
 function fields(bx) {
   const { id, cfg } = bx;
-  bx.body = h('textarea', { id: id + '-body', rows: cfg.rows, 'aria-label': cfg.bodyLabel || 'Message', placeholder: cfg.placeholder || 'Write plainly. Blank lines make paragraphs.' });
-  bx.refs = h('textarea', { id: id + '-refs', class: 'sm', rows: 2, 'aria-label': 'References', placeholder: 'Paths or message ids, separated by commas or new lines' });
+  bx.body = h('textarea', { id: id + '-body', rows: cfg.rows, 'aria-label': cfg.bodyLabel || 'Message',
+    placeholder: cfg.placeholder || 'Write plainly. Blank lines make paragraphs.' });
+  bx.refs = h('textarea', { id: id + '-refs', class: 'sm', rows: 2, 'aria-label': 'References',
+    placeholder: 'Paths or message ids, separated by commas or new lines' });
   bx.repl = h('input', { id: id + '-repl', type: 'text', 'aria-label': 'Replaces decision', placeholder: 'm123', autocomplete: 'off', spellcheck: 'false' });
   bx.replField = h('div', { class: 'field', hidden: true }, h('label', { for: bx.repl.id, text: 'Replaces decision' }), bx.repl, bx.replErr);
 }
@@ -105,9 +112,11 @@ const soloGroup = ({ cfg, c }) => (!cfg.threadId && c.to.length === 1 && isGroup
 function newTopicField(bx) {
   const { id, c } = bx;
   bx.topicHint = h('p', { class: 'hint-l', id: id + '-th' });
-  bx.topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New topic', 'aria-describedby': id + '-th' }, h('i', { class: 'sw-k' }));
+  bx.topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New topic', 'aria-describedby': id + '-th' },
+    h('i', { class: 'sw-k' }));
   bx.topicSw.addEventListener('click', () => { c.newTopic = !c.newTopic; paintTopic(bx); change(bx); });
-  bx.topicField = h('div', { class: 'field topic', hidden: true }, h('div', { class: 'sw-row' }, h('span', { class: 'label', text: 'New topic' }), bx.topicSw), bx.topicHint);
+  bx.topicField = h('div', { class: 'field topic', hidden: true }, h('div', { class: 'sw-row' }, h('span', { class: 'label', text: 'New topic' }), bx.topicSw),
+    bx.topicHint);
 }
 function paintTopic(bx) {
   const { c } = bx;
@@ -133,7 +142,8 @@ function payloadOf(bx, r) {
     if (c.mode) payload.mode = c.mode;
     if (!bx.replField.hidden && repl.value.trim()) {
       const mm = /^m?(\d+)$/i.exec(repl.value.trim());
-      if (!mm) { bx.replErr.textContent = 'Use a message id like m123.'; setTimeout(() => bx.api.showRefs(), 0); return null; } // after the click, which closes popovers
+      // after the click, which closes popovers
+      if (!mm) { bx.replErr.textContent = 'Use a message id like m123.'; setTimeout(() => bx.api.showRefs(), 0); return null; }
       payload.supersedes = Number(mm[1]);
     }
   }
@@ -171,7 +181,12 @@ function load(bx, d) {
 }
 function listen(bx) {
   const { cfg, body, refs, repl } = bx;
-  body.addEventListener('input', () => { autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : 560); bx.bodyErr.textContent = ''; notify(bx); change(bx); });
+  body.addEventListener('input', () => {
+    autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : 560);
+    bx.bodyErr.textContent = '';
+    notify(bx);
+    change(bx);
+  });
   for (const n of [refs, repl]) n.addEventListener('input', () => change(bx));
   for (const n of [body, refs, repl]) n.addEventListener('keydown', (e) => { if (isSendKey(e)) { e.preventDefault(); send(bx); } });
   cfg.button.addEventListener('click', () => send(bx));
@@ -185,9 +200,10 @@ export function makeComposer(cfg) {
   newTopicField(bx);
   listen(bx);
   const { archivedLine, picker, toErr, bodyErr, body, topicField, refs, repl, replField } = bx;
-  bx.api = { c, note: (to) => note(bx, to), archivedLine, picker, toErr, bodyErr, body, topicField, send: () => send(bx), valid: () => valid(bx), notify: () => notify(bx),
-    follow: () => follow(bx), save: () => save(bx), load: (d) => load(bx, d), paintMore: () => paintMore(bx), refs, repl, replField, effMode: () => c.mode || dflt(c),
-    setKind: (v) => { c.kind = v; paintMore(bx); notify(bx); }, setMode: (v) => { c.mode = v; paintMore(bx); }, showRefs: () => {} };
+  bx.api = { c, note: (to) => note(bx, to), archivedLine, picker, toErr, bodyErr, body, topicField, send: () => send(bx), valid: () => valid(bx),
+    notify: () => notify(bx), follow: () => follow(bx), save: () => save(bx), load: (d) => load(bx, d), paintMore: () => paintMore(bx), refs, repl,
+    replField, effMode: () => c.mode || dflt(c), setKind: (v) => { c.kind = v; paintMore(bx); notify(bx); }, setMode: (v) => { c.mode = v; paintMore(bx); },
+    showRefs: () => {} };
   drawTo(bx); paintMore(bx);
   return bx.api;
 }

@@ -14,7 +14,8 @@ export function copyText(text, label) {
 }
 export function toast(msg, kind, action) {
   if (signedOut()) return;
-  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'), h('span', { text: msg }),
+  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'),
+    h('span', { text: msg }),
     action ? h('button', { type: 'button', class: 'toast-act', onclick: () => { t.remove(); action.run(); }, text: action.label }) : null);
   clearDock();
   el.toasts.append(t);
@@ -72,7 +73,8 @@ function placePop(node, anchor, align) {
   let side = 'bottom';
   if (top + hh > innerHeight - 8) { if (r.top - 6 - hh > 8) { top = r.top - 6 - hh; side = 'top'; } else top = Math.max(8, innerHeight - 8 - hh); }
   const left = Math.max(8, Math.min(align === 'end' ? r.right - w : r.left, innerWidth - w - 8));
-  Object.assign(node.style, { top: top + 'px', left: left + 'px', transformOrigin: (side === 'top' ? 'bottom ' : 'top ') + (align === 'end' ? 'right' : 'left'), visibility: '' });
+  Object.assign(node.style, { top: top + 'px', left: left + 'px', transformOrigin: (side === 'top' ? 'bottom ' : 'top ') + (align === 'end' ? 'right' : 'left'),
+    visibility: '' });
   node.dataset.side = side;
 }
 /** Show `node` next to `anchor`. One at a time; outside click, Esc, resize close it and focus goes back. */
@@ -94,7 +96,8 @@ export function openMenu(anchor, items, o = {}) {
   items.forEach((it) => {
     if (it.sep) { node.append(h('div', { class: 'menu-sep', role: 'separator' })); return; }
     const radio = it.checked != null;
-    node.append(h('button', { type: 'button', class: 'mi' + (it.danger ? ' danger' : ''), role: radio ? 'menuitemradio' : 'menuitem', tabindex: '-1', 'aria-checked': radio ? String(!!it.checked) : null, disabled: it.disabled || null,
+    node.append(h('button', { type: 'button', class: 'mi' + (it.danger ? ' danger' : ''), role: radio ? 'menuitemradio' : 'menuitem', tabindex: '-1',
+      'aria-checked': radio ? String(!!it.checked) : null, disabled: it.disabled || null,
       onclick: () => { closePop(true); if (it.run) it.run(); } },
       it.dot ? h('i', { class: 'mdot k-' + it.dot }) : it.icon ? icon(it.icon, 's') : null,
       h('span', { class: 'mi-t' }, h('span', { class: 'mi-l', text: it.label }), it.sub ? h('span', { class: 'mi-s', text: it.sub }) : null),
@@ -152,7 +155,8 @@ function showTip(n) {
   const r = n.getBoundingClientRect();
   const w = tipEl.offsetWidth;
   const below = r.top < 44;
-  Object.assign(tipEl.style, { left: Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px', top: (below ? r.bottom + 6 : r.top - tipEl.offsetHeight - 6) + 'px', transformOrigin: below ? 'top center' : 'bottom center' });
+  Object.assign(tipEl.style, { left: Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px',
+    top: (below ? r.bottom + 6 : r.top - tipEl.offsetHeight - 6) + 'px', transformOrigin: below ? 'top center' : 'bottom center' });
   tipEl.classList.remove('in'); void tipEl.offsetWidth; tipEl.classList.add('in');
   n.setAttribute('aria-describedby', 'tip');
 }
@@ -165,7 +169,12 @@ export function hideTip() {
 export function wireTips() {
   el.main.append(tipEl); // inside the main landmark so a visible tip never counts as stray page content
   const target = (e) => e.target.closest && e.target.closest('[data-tip], .icon-btn[aria-label]');
-  document.addEventListener('mouseover', (e) => { const n = target(e); if (!n || n === tipFor) return; hideTip(); tipTimer = setTimeout(() => showTip(n), 350); });
+  document.addEventListener('mouseover', (e) => {
+    const n = target(e);
+    if (!n || n === tipFor) return;
+    hideTip();
+    tipTimer = setTimeout(() => showTip(n), 350);
+  });
   document.addEventListener('mouseout', (e) => { const n = target(e); if (n && !n.contains(e.relatedTarget)) hideTip(); });
   document.addEventListener('focusin', (e) => { const n = target(e); if (n && n.matches(':focus-visible')) showTip(n); else hideTip(); });
   document.addEventListener('focusout', hideTip);
@@ -201,7 +210,8 @@ export function closeLayer(layer) {
   if (l.onClose) l.onClose();
 }
 export function trapTab(e, layer) {
-  const f = [...layer.querySelectorAll('button:not([disabled]), input, textarea, [tabindex="0"]')].filter((n) => !n.closest('[hidden]') && n.offsetParent !== null);
+  const f = [...layer.querySelectorAll('button:not([disabled]), input, textarea, [tabindex="0"]')].filter((n) => !n.closest('[hidden]')
+    && n.offsetParent !== null);
   if (!f.length) return;
   const first = f[0];
   const last = f[f.length - 1];
@@ -264,9 +274,11 @@ const ask = once(async (read) => {
 });
 /* shortcuts dialog */
 const KEYS = [
-  [['j', 'k'], 'Next and previous thread'], [['Enter'], 'Open the focused thread'], [['x'], 'Select or deselect a thread'], [['Shift', 'R'], 'Resolve the selected or open thread'], [['Shift', 'E'], 'Archive the selected or open thread'],
+  [['j', 'k'], 'Next and previous thread'], [['Enter'], 'Open the focused thread'], [['x'], 'Select or deselect a thread'],
+  [['Shift', 'R'], 'Resolve the selected or open thread'], [['Shift', 'E'], 'Archive the selected or open thread'],
   [['r'], 'Reply to the last message'], [['c'], 'New message'], [['e'], 'Mark the open thread done'], [['a'], 'Approve the newest waiting message'],
-  [['g', 'c'], 'Chat'], [['g', 'r'], 'Groups'], [['g', 's'], 'Sessions'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'], [[MOD, 'K'], 'Search and commands'], [['/'], 'Search and commands'], [['?'], 'This dialog'], [['Esc'], 'Close the top layer'],
+  [['g', 'c'], 'Chat'], [['g', 'r'], 'Groups'], [['g', 's'], 'Sessions'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'],
+  [[MOD, 'K'], 'Search and commands'], [['/'], 'Search and commands'], [['?'], 'This dialog'], [['Esc'], 'Close the top layer'],
 ];
 export function openKeys() {
   el.keysList.replaceChildren(...KEYS.flatMap(([ks, d]) => [h('dt', null, ks.map((k) => h('kbd', { text: k }))), h('dd', { text: d })]));

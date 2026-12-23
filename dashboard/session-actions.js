@@ -16,7 +16,10 @@ export const groupsOf = (handle) => state.groups.filter((g) => g.members.include
 const words = (list) => (list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1]);
 export const post = (body) => api('/api/peer', { method: 'POST', body });
 /** After a window closed or a row went away, focus never stays on the page's body. */
-export const landOn = (node) => { if (node && (!document.activeElement || document.activeElement === document.body || !document.activeElement.offsetParent)) node.focus({ preventScroll: true }); };
+export const landOn = (node) => {
+  if (node && (!document.activeElement || document.activeElement === document.body
+    || !document.activeElement.offsetParent)) node.focus({ preventScroll: true });
+};
 let repaint = () => {};
 /** The shown page says how it is painted again: an importer cannot assign it. */
 export function setRepaint(fn) { repaint = fn; }
@@ -88,7 +91,9 @@ export async function cleanUp() {
       return {
         id: stale.join(),
         title: 'Clean up offline sessions?',
-        text: (stale.length ? 'Archive ' + plural(stale.length, 'session', 'sessions') + ' offline for more than 7 days. Their groups and messages stay, and each comes back by itself. ' : 'No session has been offline for more than 7 days. ')
+        text: (stale.length ? 'Archive ' + plural(stale.length, 'session', 'sessions')
+          + ' offline for more than 7 days. Their groups and messages stay, and each comes back by itself. '
+          : 'No session has been offline for more than 7 days. ')
           + 'Names that nothing refers to are removed: no session, message, delivery or group.',
         confirmLabel: 'Clean up',
       };
@@ -97,7 +102,8 @@ export async function cleanUp() {
     const done = stale.length ? (await post({ action: 'archive', handles: stale })).handles : [];
     const gone = await api('/api/prune', { method: 'POST', body: {} });
     const n = ((Array.isArray(gone) ? gone : gone.removed) || []).length;
-    const said = [done.length ? 'Archived ' + plural(done.length, 'session', 'sessions') : '', n ? 'removed ' + plural(n, 'unused name', 'unused names') : ''].filter(Boolean).join(', ');
+    const said = [done.length ? 'Archived ' + plural(done.length, 'session', 'sessions') : '',
+      n ? 'removed ' + plural(n, 'unused name', 'unused names') : ''].filter(Boolean).join(', ');
     toast(said || 'Nothing to clean up', null, done.length ? { label: 'Undo', run: () => archive(done, false) } : null);
     await changed();
   } catch (e) { toast('Could not clean up: ' + e.message, 'err'); }

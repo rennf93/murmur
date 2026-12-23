@@ -12,33 +12,41 @@ import { forgetDrafts } from './box.js';
 import { renderPeers } from './sidebar.js';
 import { lostKey } from './signin.js';
 
-const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
+const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') },
+  h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
 function switchEl(label, on, onChange) {
   const b = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(on), 'aria-label': label }, h('i', { class: 'sw-k' }));
   b.addEventListener('click', () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); onChange(v); });
   return b;
 }
-const section = (name, ...rows) => h('section', { class: 'set-sec', id: 'set-' + name.toLowerCase(), 'aria-label': name }, h('h2', { text: name }), h('div', { class: 'set-card' }, rows));
+const section = (name, ...rows) => h('section', { class: 'set-sec', id: 'set-' + name.toLowerCase(), 'aria-label': name }, h('h2', { text: name }),
+  h('div', { class: 'set-card' }, rows));
 
 /* Access: the address, sharing, start with the computer, signed-in browsers and codes.
    Its parts share one object, ac: the card, what the broker last said (a) and what is being done with it. */
 const post = (path, body) => api(path, { method: 'POST', body });
 const reload = async (ac) => { ac.a = await api('/api/access'); paintAccess(ac); };
 const fail = (ac, e) => { toast(e.message, 'err'); paintAccess(ac); reload(ac).catch(() => {}); };
-const btn = (k, text, onclick, cls, label) => h('button', { type: 'button', class: 'btn btn-s ' + (cls || 'btn-outline'), 'data-k': k, 'aria-label': label, onclick, text });
-const focusK = ({ card }, k) => { const n = card.querySelector('[data-k="' + k + '"]') || card.querySelector('[data-k]'); if (n) n.focus({ preventScroll: true }); };
+const btn = (k, text, onclick, cls, label) => h('button', { type: 'button', class: 'btn btn-s ' + (cls || 'btn-outline'), 'data-k': k, 'aria-label': label,
+  onclick, text });
+const focusK = ({ card }, k) => {
+  const n = card.querySelector('[data-k="' + k + '"]') || card.querySelector('[data-k]');
+  if (n) n.focus({ preventScroll: true });
+};
 function addressRow(ac) {
   const { a } = ac;
   const out = row('Address', 'Bookmark this. It never changes.', h('div', { class: 'set-ctl' },
     h('code', { class: 'set-code', text: a.address }),
-    h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy', 'aria-label': 'Copy address', onclick: () => copyText(a.address, 'address') }, icon('copy', 's')),
+    h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy', 'aria-label': 'Copy address', onclick: () => copyText(a.address, 'address') },
+      icon('copy', 's')),
     a.here ? btn('change', 'Change', () => { ac.editing = !ac.editing; paintAccess(ac); if (ac.editing) focusK(ac, 'host'); }, 'btn-ghost') : null));
   if (ac.moved) out.append(h('p', { class: 'set-d set-more', text: 'Open it and sign in there once. This one keeps working.' }));
   if (ac.editing && a.here) out.append(hostForm(ac));
   return out;
 }
 function hostForm(ac) {
-  const input = h('input', { type: 'text', 'data-k': 'host', 'aria-label': 'Computer name', 'aria-describedby': 'st-host-err', maxlength: '253', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const input = h('input', { type: 'text', 'data-k': 'host', 'aria-label': 'Computer name', 'aria-describedby': 'st-host-err', maxlength: '253',
+    autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   input.value = ac.a.host;
   const err = h('p', { class: 'err', id: 'st-host-err', role: 'alert' });
   const save = once(async (host) => {
@@ -55,7 +63,8 @@ function hostForm(ac) {
   const typed = () => { if (input.value.trim()) save(input.value.trim()); };
   input.addEventListener('input', () => { err.textContent = ''; input.removeAttribute('aria-invalid'); });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
-  return h('div', { class: 'field set-more' }, input, err, h('div', { class: 'set-ctl' }, btn('save', 'Save', typed, 'btn-outline', 'Save name'), btn('default', 'Use the default', () => save(null), 'btn-ghost')));
+  return h('div', { class: 'field set-more' }, input, err, h('div', { class: 'set-ctl' }, btn('save', 'Save', typed, 'btn-outline', 'Save name'),
+    btn('default', 'Use the default', () => save(null), 'btn-ghost')));
 }
 function toggle(ac, name, label, on) {
   if (!ac.a.here) return h('span', { class: 'muted', text: on ? 'On' : 'Off' });
@@ -65,13 +74,15 @@ function toggle(ac, name, label, on) {
 }
 async function signOut(ac, b) {
   const used = key;
-  if (b.you && !(await confirmDialog({ title: 'Sign out this browser?', text: 'You need a new code to sign in here again.', confirmLabel: 'Sign out' }))) return;
+  if (b.you && !(await confirmDialog({ title: 'Sign out this browser?', text: 'You need a new code to sign in here again.',
+    confirmLabel: 'Sign out' }))) return;
   try { await post('/api/access/signout', { id: b.id }); } catch (e) { if (e.status !== 404) { fail(ac, e); return; } }
   if (b.you) { forgetDrafts(); lostKey(used); return; }
   toast('Signed out ' + b.name);
   reload(ac).catch((e) => fail(ac, e));
 }
-const browserRow = (ac, b) => row(b.name, (b.you ? 'This browser, signed in ' : 'Signed in ') + DATE_SHORT.format(b.createdAt) + (b.you ? '' : ', last used ' + ago(b.usedAt)),
+const browserRow = (ac, b) => row(b.name, (b.you ? 'This browser, signed in ' : 'Signed in ') + DATE_SHORT.format(b.createdAt)
+  + (b.you ? '' : ', last used ' + ago(b.usedAt)),
   h('div', { class: 'set-ctl' }, b.you ? h('span', { class: 'muted', text: 'now' }) : null,
     ac.a.here || b.you ? btn('out:' + b.id, 'Sign out', () => signOut(ac, b), 'btn-ghost', 'Sign out ' + b.name) : null));
 function deviceRow(ac) {
@@ -82,7 +93,8 @@ function deviceRow(ac) {
     announce('Code ' + ac.code.code.split('').join(' ') + '. Works once, for 10 minutes');
   }) : null);
   const { code } = ac;
-  if (code && code.expiresAt > now()) out.append(h('div', { class: 'set-more' }, h('p', { class: 'code', text: code.code }), h('p', { class: 'set-d', text: 'Works once, for 10 minutes' })));
+  if (code && code.expiresAt > now()) out.append(h('div', { class: 'set-more' }, h('p', { class: 'code', text: code.code }),
+    h('p', { class: 'set-d', text: 'Works once, for 10 minutes' })));
   if (!a.sharing) out.append(h('p', { class: 'set-d set-more', text: 'Turn on sharing so other devices can reach this computer.' }));
   return out;
 }
@@ -92,8 +104,11 @@ function paintAccess(ac) {
   const had = card.contains(document.activeElement) ? document.activeElement.dataset.k : null;
   card.replaceChildren(...[
     addressRow(ac),
-    row('Share on the local network', 'Other devices can open this address and sign in with a code. Traffic is not encrypted, so use it on a network you trust.', toggle(ac, 'sharing', 'Share on the local network', a.sharing)),
-    a.atLogin == null ? null : row('Start with the computer', 'Keeps this page available after a restart. Takes effect at your next login.', toggle(ac, 'atLogin', 'Start with the computer', a.atLogin)),
+    row('Share on the local network',
+      'Other devices can open this address and sign in with a code. Traffic is not encrypted, so use it on a network you trust.',
+      toggle(ac, 'sharing', 'Share on the local network', a.sharing)),
+    a.atLogin == null ? null : row('Start with the computer', 'Keeps this page available after a restart. Takes effect at your next login.',
+      toggle(ac, 'atLogin', 'Start with the computer', a.atLogin)),
     ...a.browsers.slice().sort((x, y) => y.you - x.you).map((b) => browserRow(ac, b)),
     deviceRow(ac),
     a.here ? null : h('p', { class: 'set-note', text: 'Change these on the computer that runs murmur.' }),
@@ -146,8 +161,10 @@ function saver(pf) {
 }
 /** Display name and role. A refresh never overwrites what is being typed. */
 function profileSections() {
-  const dispIn = h('input', { id: 'st-display', 'aria-label': 'Display name', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'st-display-err' });
-  const roleIn = h('input', { id: 'st-role', 'aria-label': 'Role', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false', placeholder: 'For example product owner', 'aria-describedby': 'st-role-err' });
+  const dispIn = h('input', { id: 'st-display', 'aria-label': 'Display name', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false',
+    'aria-describedby': 'st-display-err' });
+  const roleIn = h('input', { id: 'st-role', 'aria-label': 'Role', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false',
+    placeholder: 'For example product owner', 'aria-describedby': 'st-role-err' });
   const dErr = h('p', { class: 'err', id: 'st-display-err', role: 'alert' });
   const rErr = h('p', { class: 'err', id: 'st-role-err', role: 'alert' });
   const save = h('button', { type: 'button', class: 'btn btn-primary', id: 'st-save', disabled: true, text: 'Save profile' });
@@ -197,18 +214,41 @@ function build(host) {
     access.sec,
     mine.profile,
     section('Appearance',
-      row('Theme', null, pick(themePref(), 'Theme', [{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }], setThemePref)),
-      row('Density', null, pick(prefs.density, 'Density', [{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }], (v) => { prefs.density = v; root.dataset.density = v; lsSet('murmur-density', v); }))),
+      row('Theme', null, pick(themePref(), 'Theme', [{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' },
+        { value: 'dark', label: 'Dark' }], setThemePref)),
+      row('Density', null, pick(prefs.density, 'Density', [{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }], (v) => {
+        prefs.density = v;
+        root.dataset.density = v;
+        lsSet('murmur-density', v);
+      }))),
     section('Composer',
-      row('Default delivery', 'Used when you do not pick one. fyi and status still default to notify.', pick(prefs.mode, 'Default delivery', delivery, (v) => { prefs.mode = v; lsSet('murmur-mode', v); })),
-      row('Send with', 'Shift Enter always adds a line.', pick(prefs.send, 'Send with', [{ value: 'mod', label: MOD + ' Enter' }, { value: 'enter', label: 'Enter' }], (v) => { prefs.send = v; lsSet('murmur-send', v === 'enter' ? 'enter' : null); paintSendHints(); }))),
+      row('Default delivery', 'Used when you do not pick one. fyi and status still default to notify.', pick(prefs.mode, 'Default delivery', delivery, (v) => {
+        prefs.mode = v;
+        lsSet('murmur-mode', v);
+      })),
+      row('Send with', 'Shift Enter always adds a line.', pick(prefs.send, 'Send with',
+        [{ value: 'mod', label: MOD + ' Enter' }, { value: 'enter', label: 'Enter' }], (v) => {
+          prefs.send = v;
+          lsSet('murmur-send', v === 'enter' ? 'enter' : null);
+          paintSendHints();
+        }))),
     section('Sidebar',
-      row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => { prefs.offline = v; lsSet('murmur-offline', v ? '1' : null); setOfflineOpen(v); renderPeers(); }))),
+      row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => {
+        prefs.offline = v;
+        lsSet('murmur-offline', v ? '1' : null);
+        setOfflineOpen(v);
+        renderPeers();
+      }))),
     mine.about,
   ];
   // Section links: buttons, since an address after # names a page.
-  const links = sections.map((sec) => h('button', { type: 'button', text: sec.getAttribute('aria-label'), onclick: () => { sec.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' }); mark(sec); } }));
-  const mark = (sec) => sections.forEach((s, i) => { if (s === sec) links[i].setAttribute('aria-current', 'true'); else links[i].removeAttribute('aria-current'); });
+  const links = sections.map((sec) => h('button', { type: 'button', text: sec.getAttribute('aria-label'), onclick: () => {
+    sec.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
+    mark(sec);
+  } }));
+  const mark = (sec) => sections.forEach((s, i) => {
+    if (s === sec) links[i].setAttribute('aria-current', 'true'); else links[i].removeAttribute('aria-current');
+  });
   host.addEventListener('scroll', () => {
     const end = host.scrollTop + host.clientHeight >= host.scrollHeight - 2;
     const top = host.getBoundingClientRect().top + 80;

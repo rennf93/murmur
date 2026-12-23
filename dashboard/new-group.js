@@ -27,14 +27,19 @@ export function newGroup(preset = []) {
   const members = preset.slice();
   const nameErr = h('p', { class: 'err', id: 'ng-err', role: 'alert' });
   const memberErr = h('p', { class: 'err', role: 'alert' });
-  const nameIn = h('input', { id: 'ng-name', type: 'text', maxlength: '33', placeholder: 'For example reviewers', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-describedby': 'ng-err' });
+  const nameIn = h('input', { id: 'ng-name', type: 'text', maxlength: '33', placeholder: 'For example reviewers', autocomplete: 'off', autocapitalize: 'off',
+    spellcheck: 'false', 'aria-describedby': 'ng-err' });
   const chips = h('span', { class: 'to-chips' });
   const hint = h('p', { class: 'muted' });
   const create = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, text: 'Create group' });
   const say = (text) => { nameErr.textContent = text; if (text) nameIn.setAttribute('aria-invalid', 'true'); else nameIn.removeAttribute('aria-invalid'); };
   const paint = () => {
     chips.replaceChildren(...members.map((hd) => h('span', { class: 'to-chip' }, avatar(hd), h('span', { class: 'clip', title: nameOf(hd), text: nameOf(hd) }),
-      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { members.splice(members.indexOf(hd), 1); paint(); picker.input.focus(); } }, icon('x', 'xs')))));
+      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => {
+        members.splice(members.indexOf(hd), 1);
+        paint();
+        picker.input.focus();
+      } }, icon('x', 'xs')))));
     const taken = groupOf(clean(nameIn.value));
     say(taken ? 'A group called ' + taken.name + ' already exists.' : '');
     hint.textContent = taken ? '' : twin(clean(nameIn.value), true);

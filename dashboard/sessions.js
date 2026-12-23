@@ -20,7 +20,8 @@ const view = { q: '', show: 'all', machine: null, group: null, picked: new Set()
 let opened = null; // the session last opened from the table: its avatar travels
 let table = null;
 
-const SHOWS = [['all', 'All', (p) => !p.archived], ['live', 'Live', live], ['offline', 'Offline', (p) => !live(p) && !p.archived], ['archived', 'Archived', (p) => !!p.archived]];
+const SHOWS = [['all', 'All', (p) => !p.archived], ['live', 'Live', live], ['offline', 'Offline', (p) => !live(p) && !p.archived],
+  ['archived', 'Archived', (p) => !!p.archived]];
 const ORDER = { busy: 0, idle: 1, online: 2 };
 const rank = (p) => (p.archived ? 4 : ORDER[p.presence] ?? 3);
 function shown() {
@@ -33,7 +34,8 @@ function shown() {
 }
 const stateCell = (p) => {
   const since = peerSince(p);
-  return h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence, since != null ? timeEl(since, 'muted num', true) : null,
+  return h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence,
+    since != null ? timeEl(since, 'muted num', true) : null,
     p.archived ? h('span', { class: 'badge', text: 'Archived' }) : null);
 };
 
@@ -44,7 +46,9 @@ function rowMenu(anchor, p) {
     { label: 'Add to group', icon: 'userplus', run: () => addToGroup(anchor, [p.handle]) },
     { label: 'Clear waiting messages', icon: 'check2', disabled: !(p.unread > 0), run: () => clearWaiting([p.handle]) },
     p.archived ? { label: 'Unarchive', icon: 'archive', run: async () => { if (await archive([p.handle], false)) landOn(table.search); } }
-      : { label: 'Archive', icon: 'archive', disabled: oldBroker() || live(p), sub: live(p) ? 'Only while offline' : null, run: async () => { if (await archive([p.handle])) landOn(table.search); } },
+      : { label: 'Archive', icon: 'archive', disabled: oldBroker() || live(p), sub: live(p) ? 'Only while offline' : null, run: async () => {
+        if (await archive([p.handle])) landOn(table.search);
+      } },
   ], { label: 'Actions for ' + nameOf(p.handle) });
 }
 
@@ -64,9 +68,11 @@ function bulkBar(list) {
   table.bulk.hidden = !picked.length;
   if (!picked.length) { delete table.bulk.dataset.sig; table.bulk.replaceChildren(); return; }
   const archived = picked.every((x) => peerOf(x).archived);
-  const btn = (k, ic, text, label, run) => h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': k, 'aria-label': label, onclick: (e) => run(e.currentTarget) }, icon(ic, 's'), h('span', { text }));
+  const btn = (k, ic, text, label, run) => h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': k, 'aria-label': label,
+    onclick: (e) => run(e.currentTarget) }, icon(ic, 's'), h('span', { text }));
   draw(table.bulk, JSON.stringify([picked, hidden, archived, oldBroker()]), () => [
-    h('span', { class: 'bulk-n num', text: plural(picked.length, 'selected', 'selected') + (hidden ? ', ' + hidden + ' hidden' : '') }), h('span', { class: 'spacer' }),
+    h('span', { class: 'bulk-n num', text: plural(picked.length, 'selected', 'selected') + (hidden ? ', ' + hidden + ' hidden' : '') }),
+    h('span', { class: 'spacer' }),
     btn('add', 'userplus', 'Group', 'Add to group', (a) => addToGroup(a, picked)),
     oldBroker() ? null : btn('clear', 'check2', 'Clear', 'Clear waiting messages', () => clearWaiting(picked)),
     oldBroker() ? null : btn('arch', 'archive', archived ? 'Unarchive' : 'Archive', archived ? 'Unarchive' : 'Archive', once(async () => {
@@ -75,7 +81,11 @@ function bulkBar(list) {
       paintTable();
       landOn(table.search);
     })),
-    h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'none', 'aria-label': 'Clear selection', onclick: () => { view.picked.clear(); paintTable(); landOn(table.search); } }, icon('x', 's')),
+    h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'none', 'aria-label': 'Clear selection', onclick: () => {
+      view.picked.clear();
+      paintTable();
+      landOn(table.search);
+    } }, icon('x', 's')),
   ]);
 }
 
@@ -84,6 +94,33 @@ function filterMenu(anchor, label, key, values) {
     ...values.map((v) => ({ label: v, checked: view[key] === v, run: () => { view[key] = v; paintTable(); } }))], { label });
 }
 
+const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
+function sessionRow(p) {
+  const gs = groupsOf(p.handle).map((g) => g.name);
+  const av = avatar(p.handle, '', p.presence);
+  if (p.handle === opened) av.classList.add('hero');
+  const travel = () => { for (const x of table.body.querySelectorAll('.hero')) x.classList.remove('hero'); av.classList.add('hero'); opened = p.handle; };
+  const row = h('tr', { class: view.picked.has(p.handle) ? 'on' : null },
+    h('td', { class: 'pick-cell' }, h('input', { type: 'checkbox', class: 'cb', 'data-k': 'c:' + p.handle, 'aria-label': 'Select ' + nameOf(p.handle),
+      checked: view.picked.has(p.handle), onclick: (e) => pick(p.handle, e.shiftKey) })),
+    h('td', { class: 'who-cell' }, h('div', { class: 'who' }, av, h('div', null,
+      h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, title: nameOf(p.handle) },
+        h('span', { class: 'clip', text: nameOf(p.handle) })),
+      h('small', { class: 'clip', title: p.display ? p.handle : null, text: p.display ? p.handle : clientName(p.client) || 'Unknown client' })))),
+    cell('State', 's-cell', stateCell(p)),
+    cell('Machine', null, p.machine ? cut(machineOf(p.machine)) : muted('Unknown')),
+    cell('Folder', 'xl', p.cwd ? cut(baseName(p.cwd), p.cwd) : muted('Unknown')),
+    cell('Groups', null, gs.length ? [h('a', { class: 'badge', href: '#/group/' + gs[0], title: gs[0] }, cut(gs[0])),
+      gs.length > 1 ? h('button', { type: 'button', class: 'badge num', 'data-k': 'g:' + p.handle, 'aria-label': (gs.length - 1) + ' more, show all groups',
+        text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', run: () => go('#/group/' + g) })),
+          { label: 'Groups' }) }) : null] : muted('None')),
+    cell('Unanswered', 'r', meter(p)),
+    h('td', { class: 'r act-cell' }, h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'm:' + p.handle, 'aria-haspopup': 'menu',
+      'aria-expanded': 'false', 'aria-label': 'Actions for ' + nameOf(p.handle), onclick: (e) => rowMenu(e.currentTarget, p) }, icon('dots', 's'))));
+  row.addEventListener('click', (e) => { if (!e.target.closest('a, button, input')) { travel(); go(link(p.handle)); } });
+  row.dataset.go = link(p.handle);
+  return row;
+}
 function paintTable(error) {
   if (!table) return;
   if (!loaded) {
@@ -95,51 +132,42 @@ function paintTable(error) {
   const list = shown();
   for (const x of view.picked) if (!all.some((p) => p.handle === x)) view.picked.delete(x);
   draw(table.chips, JSON.stringify([view.show, SHOWS.map((s) => all.filter(s[2]).length)]), () => SHOWS.map(([id, label, is]) => h('button', {
-    type: 'button', class: 'chip', 'data-k': id, 'aria-pressed': String(view.show === id), onclick: () => { go(id === 'archived' ? '#/sessions/archived' : '#/sessions', { replace: true }); view.show = id; paintTable(); },
+    type: 'button', class: 'chip', 'data-k': id, 'aria-pressed': String(view.show === id), onclick: () => {
+      go(id === 'archived' ? '#/sessions/archived' : '#/sessions', { replace: true });
+      view.show = id;
+      paintTable();
+    },
   }, label + ' ', h('span', { class: 'num', text: String(all.filter(is).length) }))));
   table.machine.firstChild.textContent = view.machine || 'Machine';
   table.group.firstChild.textContent = view.group || 'Group';
   table.old.hidden = !oldBroker();
-  const sig = JSON.stringify([view.show, list.map((p) => [p.handle, p.display, p.presence, p.client, p.machine, p.cwd, p.unanswered ?? p.unread, p.unread, p.backlog, p.archived, view.picked.has(p.handle), groupsOf(p.handle).map((g) => g.name)])]);
+  const sig = JSON.stringify([view.show, list.map((p) => [p.handle, p.display, p.presence, p.client, p.machine, p.cwd, p.unanswered ?? p.unread, p.unread,
+    p.backlog, p.archived, view.picked.has(p.handle), groupsOf(p.handle).map((g) => g.name)])]);
   draw(table.body, sig, () => {
-    if (!list.length) return h('p', { class: 'rows-none', text: !all.length ? 'No sessions yet. An agent shows up here once it connects.' : view.q ? 'No session matches "' + view.q.trim() + '".' : 'No ' + (view.show === 'all' ? '' : view.show + ' ') + 'sessions.' });
+    if (!list.length) return h('p', { class: 'rows-none', text: !all.length ? 'No sessions yet. An agent shows up here once it connects.'
+      : view.q ? 'No session matches "' + view.q.trim() + '".' : 'No ' + (view.show === 'all' ? '' : view.show + ' ') + 'sessions.' });
     const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
-    const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
     const allOn = list.every((p) => view.picked.has(p.handle));
-    const rows = list.map((p) => {
-      const gs = groupsOf(p.handle).map((g) => g.name);
-      const av = avatar(p.handle, '', p.presence);
-      if (p.handle === opened) av.classList.add('hero');
-      const travel = () => { for (const x of table.body.querySelectorAll('.hero')) x.classList.remove('hero'); av.classList.add('hero'); opened = p.handle; };
-      const row = h('tr', { class: view.picked.has(p.handle) ? 'on' : null },
-        h('td', { class: 'pick-cell' }, h('input', { type: 'checkbox', class: 'cb', 'data-k': 'c:' + p.handle, 'aria-label': 'Select ' + nameOf(p.handle), checked: view.picked.has(p.handle), onclick: (e) => pick(p.handle, e.shiftKey) })),
-        h('td', { class: 'who-cell' }, h('div', { class: 'who' }, av, h('div', null,
-          h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, title: nameOf(p.handle) }, h('span', { class: 'clip', text: nameOf(p.handle) })),
-          h('small', { class: 'clip', title: p.display ? p.handle : null, text: p.display ? p.handle : clientName(p.client) || 'Unknown client' })))),
-        cell('State', 's-cell', stateCell(p)),
-        cell('Machine', null, p.machine ? cut(machineOf(p.machine)) : muted('Unknown')),
-        cell('Folder', 'xl', p.cwd ? cut(baseName(p.cwd), p.cwd) : muted('Unknown')),
-        cell('Groups', null, gs.length ? [h('a', { class: 'badge', href: '#/group/' + gs[0], title: gs[0] }, cut(gs[0])),
-          gs.length > 1 ? h('button', { type: 'button', class: 'badge num', 'data-k': 'g:' + p.handle, 'aria-label': (gs.length - 1) + ' more, show all groups', text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', run: () => go('#/group/' + g) })), { label: 'Groups' }) }) : null] : muted('None')),
-        cell('Unanswered', 'r', meter(p)),
-        h('td', { class: 'r act-cell' }, h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'm:' + p.handle, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Actions for ' + nameOf(p.handle), onclick: (e) => rowMenu(e.currentTarget, p) }, icon('dots', 's'))));
-      row.addEventListener('click', (e) => { if (!e.target.closest('a, button, input')) { travel(); go(link(p.handle)); } });
-      row.dataset.go = link(p.handle);
-      return row;
-    });
+    const rows = list.map(sessionRow);
     return h('table', { class: 'tbl' }, h('thead', null, h('tr', null,
-      th(h('input', { type: 'checkbox', class: 'cb', 'data-k': 'all', 'aria-label': 'Select all shown', checked: allOn, onclick: () => { for (const p of list) if (allOn) view.picked.delete(p.handle); else view.picked.add(p.handle); paintTable(); } }), 'pick-cell'),
-      th('Session'), th('State'), th('Machine'), th('Folder', 'xl'), th('Groups'), th('Unanswered', 'r'), th(h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, rows));
+      th(h('input', { type: 'checkbox', class: 'cb', 'data-k': 'all', 'aria-label': 'Select all shown', checked: allOn, onclick: () => {
+        for (const p of list) if (allOn) view.picked.delete(p.handle); else view.picked.add(p.handle);
+        paintTable();
+      } }), 'pick-cell'),
+      th('Session'), th('State'), th('Machine'), th('Folder', 'xl'), th('Groups'), th('Unanswered', 'r'),
+      th(h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, rows));
   });
   bulkBar(list);
 }
 
 function buildTable(host) {
   host.classList.add('grp', 'ses');
-  const search = h('input', { type: 'search', 'aria-label': 'Search sessions by name, folder or machine', placeholder: 'Name, folder or machine', autocomplete: 'off', spellcheck: 'false' });
+  const search = h('input', { type: 'search', 'aria-label': 'Search sessions by name, folder or machine', placeholder: 'Name, folder or machine',
+    autocomplete: 'off', spellcheck: 'false' });
   search.addEventListener('input', () => { view.q = search.value; paintTable(); });
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' });
-  const menuBtn = (label, key, values) => h('button', { type: 'button', class: 'chip', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => filterMenu(e.currentTarget, label, key, values()) }, h('span'), icon('down', 'xs'));
+  const menuBtn = (label, key, values) => h('button', { type: 'button', class: 'chip', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    onclick: (e) => filterMenu(e.currentTarget, label, key, values()) }, h('span'), icon('down', 'xs'));
   const machine = menuBtn('machine', 'machine', () => [...new Set(sessions().map((p) => machineOf(p.machine || 'Unknown')))].sort());
   const group = menuBtn('group', 'group', () => state.groups.map((g) => g.name));
   const body = h('div');
@@ -147,7 +175,9 @@ function buildTable(host) {
   const old = h('p', { class: 'note-l', hidden: true, text: 'Archive, clear and rename: ' + OLD });
   host.append(h('div', { class: 'page-in' },
     h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'Every agent on the bus, on every machine.' }))), old,
-    h('section', { class: 'panel', 'aria-label': 'All sessions' }, h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), search), chips, h('span', { class: 'spacer' }), h('div', { class: 'chips' }, machine, group)), body),
+    h('section', { class: 'panel', 'aria-label': 'All sessions' },
+      h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), search), chips,
+        h('span', { class: 'spacer' }), h('div', { class: 'chips' }, machine, group)), body),
     bulk));
   table = { host, search, chips, machine, group, body, bulk, old };
 }
@@ -182,7 +212,8 @@ const panel = (title) => {
   const count = h('span', { class: 'muted num' });
   const act = h('span', { class: 'panel-act' });
   const body = h('div');
-  return { el: h('section', { class: 'panel', 'aria-label': title }, h('div', { class: 'panel-h' }, h('h3', { text: title }), count, h('span', { class: 'spacer' }), act), body), count, act, body };
+  return { el: h('section', { class: 'panel', 'aria-label': title },
+    h('div', { class: 'panel-h' }, h('h3', { text: title }), count, h('span', { class: 'spacer' }), act), body), count, act, body };
 };
 
 async function rename(to, say, field) {
@@ -206,7 +237,8 @@ async function rename(to, say, field) {
           id: mine.createdAt + ':' + other.createdAt,
           title,
           confirmLabel,
-          text: from + ' takes the name ' + to + '. Its ' + plural(mine.unread || 0, 'waiting message', 'waiting messages') + ' and ' + plural(groupsOf(from).length, 'group', 'groups')
+          text: from + ' takes the name ' + to + '. Its ' + plural(mine.unread || 0, 'waiting message', 'waiting messages') + ' and '
+            + plural(groupsOf(from).length, 'group', 'groups')
             + ' move to ' + to + ', which has ' + (other.unread || 0) + ' waiting, and the two become one session. Messages they sent each other stop waiting.'
             + (other.archived ? ' ' + to + ' is archived: the merge brings it back.' : '') + ' This cannot be undone.',
         };
@@ -230,7 +262,8 @@ async function rename(to, say, field) {
 
 function editName() {
   one.editing = 'name';
-  const input = h('input', { type: 'text', 'aria-label': 'New name', 'aria-describedby': 'sn-err', maxlength: '48', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const input = h('input', { type: 'text', 'aria-label': 'New name', 'aria-describedby': 'sn-err', maxlength: '48', autocomplete: 'off', autocapitalize: 'off',
+    spellcheck: 'false' });
   input.value = one.name;
   const err = h('p', { class: 'err', id: 'sn-err', role: 'alert' });
   const hint = h('p', { class: 'muted' });
@@ -245,17 +278,22 @@ function editName() {
     const typed = input.value.trim();
     err.textContent = ''; input.removeAttribute('aria-invalid');
     const t = sessions().find((p) => p.handle === typed && p.handle !== one.name);
-    hint.textContent = !t ? (typed === one.name ? '' : twin(typed, false)) : live(t) ? t.handle + ' is a running session: pick another name.' : t.handle + ' is an offline session: saving offers to merge the two.';
+    hint.textContent = !t ? (typed === one.name ? '' : twin(typed, false))
+      : live(t) ? t.handle + ' is a running session: pick another name.' : t.handle + ' is an offline session: saving offers to merge the two.';
     save.textContent = t && !live(t) ? 'Merge with it' : 'Save';
     save.disabled = !!t && live(t);
   });
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); if (!save.disabled) submit(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!save.disabled) submit();
+    } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); }
   });
   save.addEventListener('click', submit);
   nodes.name.hidden = true;
   nodes.form.hidden = false;
-  nodes.form.replaceChildren(h('div', { class: 'inline-new' }, input, save, h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: done, text: 'Cancel' })), hint, err);
+  nodes.form.replaceChildren(h('div', { class: 'inline-new' }, input, save,
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: done, text: 'Cancel' })), hint, err);
   input.focus();
   input.select();
 }
@@ -264,7 +302,13 @@ function editRole(p) {
   one.editing = 'role';
   const input = h('input', { type: 'text', 'aria-label': 'Role', maxlength: '60', autocomplete: 'off', spellcheck: 'false', placeholder: 'What it does' });
   input.value = p.role || '';
-  const done = () => { one.editing = null; delete nodes.details.body.dataset.sig; paintSession(); const b = nodes.details.body.querySelector('[data-k="role"]'); if (b) b.focus(); };
+  const done = () => {
+    one.editing = null;
+    delete nodes.details.body.dataset.sig;
+    paintSession();
+    const b = nodes.details.body.querySelector('[data-k="role"]');
+    if (b) b.focus();
+  };
   const save = once(async () => {
     const at = one;
     const name = at.name;
@@ -275,9 +319,12 @@ function editRole(p) {
       if (at === one && here(input)) done();
     } catch (e) { toast('Could not save the role of ' + name + ': ' + e.message, 'err'); }
   });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); }
+  });
   nodes.details.body.querySelector('[data-role]').replaceChildren(h('div', { class: 'inline-new' }, input,
-    h('button', { type: 'button', class: 'btn btn-primary btn-s', onclick: save, text: 'Save' }), h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: done, text: 'Cancel' })));
+    h('button', { type: 'button', class: 'btn btn-primary btn-s', onclick: save, text: 'Save' }),
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: done, text: 'Cancel' })));
   input.focus();
 }
 
@@ -285,28 +332,42 @@ function paintWaiting(p) {
   const { waiting } = one;
   const count = p.unanswered ?? p.unread ?? 0;
   nodes.waiting.count.textContent = String(count);
-  draw(nodes.waiting.act, String(p.unread > 0), () => (p.unread > 0 ? h('button', { type: 'button', class: 'lk', 'data-k': 'clear', onclick: async () => { await clearWaiting([one.name]); landOn(nodes.rename); }, text: 'Clear all' }) : null));
+  draw(nodes.waiting.act, String(p.unread > 0), () => (p.unread > 0 ? h('button', { type: 'button', class: 'lk', 'data-k': 'clear', onclick: async () => {
+    await clearWaiting([one.name]);
+    landOn(nodes.rename);
+  }, text: 'Clear all' }) : null));
   const rows = waiting && waiting.messages;
-  draw(nodes.waiting.body, JSON.stringify([p.unread, p.backlog, waiting && waiting.old, waiting && waiting.error, rows && rows.map((m) => m.id), one.more]), () => {
+  const sig = JSON.stringify([p.unread, p.backlog, waiting && waiting.old, waiting && waiting.error, rows && rows.map((m) => m.id), one.more]);
+  draw(nodes.waiting.body, sig, () => {
     const full = p.backlog >= WARN ? h('div', { class: 'panel-b full-b' }, meter(p), h('span', { class: 'num', text: ' of ' + CAP }),
-      h('p', { class: 'muted', text: 'At ' + CAP + ', every message to it is refused, also one sent to a whole group it is in. Wake it, clear these, or archive it.' })) : null;
+      h('p', { class: 'muted',
+        text: 'At ' + CAP + ', every message to it is refused, also one sent to a whole group it is in. Wake it, clear these, or archive it.' })) : null;
     if (!waiting) return [full, skRow(), skRow()];
     if (waiting.old) return h('p', { class: 'panel-b note-l', text: OLD });
     if (waiting.error) return [full, h('p', { class: 'panel-b muted', text: waiting.error })];
-    if (!rows.length) return [full, h('p', { class: 'panel-b muted', text: p.backlog > 0 ? 'Nothing needs an answer. ' + plural(p.backlog, 'notice is', 'notices are') + ' waiting for it.' : 'Nothing is waiting for this session.' })];
+    if (!rows.length) return [full, h('p', { class: 'panel-b muted',
+      text: p.backlog > 0 ? 'Nothing needs an answer. ' + plural(p.backlog, 'notice is', 'notices are') + ' waiting for it.'
+        : 'Nothing is waiting for this session.' })];
     return [full, ...rows.slice(0, one.more).map((m) => h('div', { class: 'att' }, avatar(m.sender),
-      h('div', { class: 'att-t' }, h('b', { title: m.firstLine, text: m.firstLine || '(no text)' }), h('small', null, nameOf(m.sender) + ', ', timeEl(m.createdAt))),
-      h('a', { class: 'btn btn-outline btn-s', href: '#/chat/t' + m.threadId + '/m' + m.id, 'data-k': 'w' + m.id, 'aria-label': 'Open m' + m.id, text: 'Open' }))),
-    rows.length > one.more ? h('div', { class: 'rows-foot' }, h('button', { type: 'button', class: 'text-btn', 'data-k': 'more', onclick: () => { one.more += 20; paintSession(); }, text: 'Show more' })) : null];
+      h('div', { class: 'att-t' }, h('b', { title: m.firstLine, text: m.firstLine || '(no text)' }),
+        h('small', null, nameOf(m.sender) + ', ', timeEl(m.createdAt))),
+      h('a', { class: 'btn btn-outline btn-s', href: '#/chat/t' + m.threadId + '/m' + m.id, 'data-k': 'w' + m.id, 'aria-label': 'Open m' + m.id,
+        text: 'Open' }))),
+    rows.length > one.more ? h('div', { class: 'rows-foot' }, h('button', { type: 'button', class: 'text-btn', 'data-k': 'more', onclick: () => {
+      one.more += 20;
+      paintSession();
+    }, text: 'Show more' })) : null];
   });
 }
 
 function paintDetails(p) {
   if (one.editing === 'role') return;
   const old = oldBroker();
-  draw(nodes.details.body, JSON.stringify([p.handle, p.display, p.role, p.client, p.cwd, p.machine, p.presence, presenceLine(p), p.createdAt, p.runs, p.sessionId]), () => {
+  draw(nodes.details.body, JSON.stringify([p.handle, p.display, p.role, p.client, p.cwd, p.machine, p.presence, presenceLine(p), p.createdAt, p.runs,
+    p.sessionId]), () => {
     const kv = (k, ...v) => [h('dt', { text: k }), h('dd', null, v)];
-    const copy = (value, what) => h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy-' + what, 'aria-label': 'Copy ' + what, onclick: () => copyText(value, what) }, icon('copy', 's'));
+    const copy = (value, what) => h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy-' + what, 'aria-label': 'Copy ' + what,
+      onclick: () => copyText(value, what) }, icon('copy', 's'));
     return h('div', { class: 'panel-b' }, h('dl', { class: 'kv' },
       kv('Handle', h('span', { class: 'pp-path' }, h('code', { text: p.handle }), copy(p.handle, 'handle'))),
       kv('Role', h('div', { 'data-role': true }, p.role ? p.role + ' ' : null, old ? (p.role ? null : muted('None'))
@@ -324,7 +385,8 @@ function paintDetails(p) {
 
 /** The field of the Groups panel: built once per page, so what is typed outlives a repaint. */
 function newGroupField(at) {
-  const input = h('input', { type: 'text', 'data-k': 'gname', 'aria-label': 'New group name', placeholder: 'New group name', maxlength: '33', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const input = h('input', { type: 'text', 'data-k': 'gname', 'aria-label': 'New group name', placeholder: 'New group name', maxlength: '33',
+    autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const make = h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'gmake', disabled: true, text: 'Create' });
   const hint = h('p', { class: 'muted' });
   const create = once(async () => {
@@ -357,11 +419,13 @@ function paintGroups(p) {
   const mine = groupsOf(p.handle).map((g) => g.name);
   const at = one;
   nodes.groups.count.textContent = String(mine.length);
-  draw(nodes.groups.act, 'add', () => h('button', { type: 'button', class: 'lk', 'data-k': 'add', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => addToGroup(e.currentTarget, [one.name]), text: 'Add to group' }));
+  draw(nodes.groups.act, 'add', () => h('button', { type: 'button', class: 'lk', 'data-k': 'add', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    onclick: (e) => addToGroup(e.currentTarget, [one.name]), text: 'Add to group' }));
   draw(nodes.groups.body, JSON.stringify(mine), () => {
     at.field = at.field || newGroupField(at);
     return h('div', { class: 'panel-b' },
-      mine.length ? h('div', { class: 'chips' }, mine.map((g, i) => h('span', { class: 'to-chip' }, h('a', { href: '#/group/' + g, 'data-k': 'g:' + g, title: g }, cut(g)),
+      mine.length ? h('div', { class: 'chips' }, mine.map((g, i) => h('span', { class: 'to-chip' },
+        h('a', { href: '#/group/' + g, 'data-k': 'g:' + g, title: g }, cut(g)),
         h('button', { type: 'button', 'data-k': 'x:' + g, 'aria-label': 'Remove from ' + g, onclick: once(async () => {
           try {
             await groupCall('remove', g, [at.name]);
@@ -377,7 +441,8 @@ function paintGroups(p) {
 }
 
 function paintThreads(p) {
-  draw(nodes.threads.act, 'show', () => h('button', { type: 'button', class: 'lk', 'data-k': 'show', onclick: () => setPerson(one.name), text: 'Show in chat' }));
+  draw(nodes.threads.act, 'show', () => h('button', { type: 'button', class: 'lk', 'data-k': 'show', onclick: () => setPerson(one.name),
+    text: 'Show in chat' }));
   const rows = one.threads;
   draw(nodes.threads.body, JSON.stringify(rows && rows.map((t) => [t.threadId, t.name, t.first, t.latest, t.lastAt])), () => {
     if (!rows) return [skRow(), skRow()];
@@ -410,7 +475,8 @@ function paintSession(error) {
     nodes.all.hidden = true;
     nodes.gone.hidden = false;
     nodes.gone.replaceChildren(!loaded ? (error ? failure(error, () => sessionPage.refresh()) : skeleton())
-      : h('div', { class: 'empty fade-in' }, h('p', { class: 'empty-t', text: 'There is no session called ' + one.name + '.' }), h('a', { class: 'lk', href: '#/sessions', text: 'All sessions' })));
+      : h('div', { class: 'empty fade-in' }, h('p', { class: 'empty-t', text: 'There is no session called ' + one.name + '.' }),
+        h('a', { class: 'lk', href: '#/sessions', text: 'All sessions' })));
     return;
   }
   one.born = p.createdAt;
@@ -451,7 +517,8 @@ function build() {
   const meta = h('p', { class: 'num' });
   const renameBtn = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: editName }, icon('pencil', 's'), 'Rename');
   const msg = h('button', { type: 'button', class: 'btn btn-primary btn-s', onclick: () => openComposer({ to: [one.name] }) }, icon('message', 's'), 'Message');
-  const more = h('button', { type: 'button', class: 'icon-btn sm', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More actions', onclick: (e) => {
+  const more = h('button', { type: 'button', class: 'icon-btn sm', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More actions',
+    onclick: (e) => {
     const p = peerOf(one.name);
     openMenu(e.currentTarget, [
       { label: 'Clear waiting messages', icon: 'check2', disabled: !(p.unread > 0), run: () => clearWaiting([p.handle]) },
@@ -509,6 +576,12 @@ export const sessionPage = {
     if (mine === one && !host.hidden) paintSession();
   },
   leave() {
-    if (one && one.editing) { one.editing = null; nodes.form.hidden = true; nodes.form.replaceChildren(); nodes.name.hidden = false; delete nodes.details.body.dataset.sig; }
+    if (one && one.editing) {
+      one.editing = null;
+      nodes.form.hidden = true;
+      nodes.form.replaceChildren();
+      nodes.name.hidden = false;
+      delete nodes.details.body.dataset.sig;
+    }
   },
 };

@@ -16,8 +16,10 @@ export function avatar(handle, size, presence) {
 }
 /** The whole list behind a "+N". An item: { label, sub, av, dot, mono, run }. */
 export function showList(anchor, title, items) {
-  openPopover(anchor, [h('h2', { text: title }), items.map((it) => h(it.run ? 'button' : 'div', { type: it.run ? 'button' : null, class: 'ti', onclick: it.run ? () => { closePop(true); it.run(); } : null },
-    it.av || null, it.dot ? h('i', { class: 'mdot k-' + it.dot }) : null, h('b', { class: it.mono ? 'mono' : null, title: it.label, text: it.label }), it.sub ? h('small', { text: it.sub }) : null))], { label: title, cls: 'tv-pop' });
+  openPopover(anchor, [h('h2', { text: title }), items.map((it) => h(it.run ? 'button' : 'div',
+    { type: it.run ? 'button' : null, class: 'ti', onclick: it.run ? () => { closePop(true); it.run(); } : null },
+    it.av || null, it.dot ? h('i', { class: 'mdot k-' + it.dot }) : null, h('b', { class: it.mono ? 'mono' : null, title: it.label, text: it.label }),
+    it.sub ? h('small', { text: it.sub }) : null))], { label: title, cls: 'tv-pop' });
 }
 /* In a list row it cannot be a button (a row holds no controls): it takes focus from the row's arrow keys instead. */
 export function plusBtn(n, title, items, cls, inRow) {
@@ -25,13 +27,15 @@ export function plusBtn(n, title, items, cls, inRow) {
   const onclick = (e) => { e.stopPropagation(); showList(e.currentTarget, title, items()); };
   const cl = 'plus num' + (cls ? ' ' + cls : '');
   return inRow
-    ? h('span', { class: cl, tabindex: '-1', title: say, onclick }, h('span', { 'aria-hidden': 'true', text: '+' + n }), h('span', { class: 'sr-only', text: say }))
+    ? h('span', { class: cl, tabindex: '-1', title: say, onclick }, h('span', { 'aria-hidden': 'true', text: '+' + n }),
+      h('span', { class: 'sr-only', text: say }))
     : h('button', { type: 'button', class: cl, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': say, text: '+' + n, onclick });
 }
 export const plusId = (node, id) => { const b = node.querySelector('.plus'); if (b) b.id = id; return node; };
 export const personItem = (hd) => {
   const p = peerOf(hd);
-  return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '', run: p && !p.isOwner ? () => go('#/session/' + hd) : null };
+  return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '',
+    run: p && !p.isOwner ? () => go('#/session/' + hd) : null };
 };
 export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, run: () => go('#/group/' + g) });
 export function stack(handles, max, inRow) {

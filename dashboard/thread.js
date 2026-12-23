@@ -80,8 +80,11 @@ async function readThread(id, msg) {
     const messages = data.messages.slice().sort((a, b) => a.seq - b.seq);
     const omitted = around === null ? (data.omitted || 0) : 0;
     const known = state.index.get(id);
-    setThread(Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around === null ? 'latest' : 'around', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around === null ? omitted > 0 : (messages.length > 0 && messages[0].seq > 0) },
-      { continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null, state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null, stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) }));
+    setThread(Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around === null ? 'latest' : 'around',
+      topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around === null ? omitted > 0 : (messages.length > 0 && messages[0].seq > 0) },
+      { continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null,
+        state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null,
+        stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) }));
     messages.forEach(noteMessage);
     renderThread();
     const scroll = $('.tv-scroll', el.view);
@@ -104,7 +107,10 @@ function renderThread() {
   const t = state.thread;
   const col = h('div', { class: 'tv-col', id: 'tv-col' });
   const scroll = h('div', { class: 'tv-scroll' }, col);
-  const pill = h('button', { type: 'button', class: 'newpill', id: 'newpill', hidden: true, onclick: () => { scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' }); pill.hidden = true; } }, icon('down2', 's'), 'New messages');
+  const pill = h('button', { type: 'button', class: 'newpill', id: 'newpill', hidden: true, onclick: () => {
+    scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
+    pill.hidden = true;
+  } }, icon('down2', 's'), 'New messages');
   scroll.addEventListener('scroll', () => { if (nearBottom(scroll)) pill.hidden = true; }, { passive: true });
   el.view.replaceChildren(h('div', { class: 'tv' }, buildHead(t), h('div', { class: 'tv-body' }, scroll, pill), buildDock(t)),
     h('aside', { class: 'tv-info', id: 'tv-info', 'aria-label': 'Thread details', tabindex: '0' }, infoNodes(t)));

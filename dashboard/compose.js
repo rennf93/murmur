@@ -18,7 +18,8 @@ export function openConversation(name) {
 }
 /* new-message window */
 // Nobody is gone before the groups and the people are known.
-const gone = (x) => (isGroupName(x) ? state.groupsSeen && !state.groups.some((g) => '@' + g.name === x) : state.peers.length > 0 && !state.peers.some((p) => p.handle === x));
+const gone = (x) => (isGroupName(x) ? state.groupsSeen && !state.groups.some((g) => '@' + g.name === x)
+  : state.peers.length > 0 && !state.peers.some((p) => p.handle === x));
 /* The window's parts share one object, win: what was opened (o), its draft's place and owner, the box and its tools. */
 const shown = (win) => el.sheetBody.contains(win.send) && el.sheetLayer.classList.contains('open');
 const lock = (on) => { for (const n of el.sheetBody.children) n.inert = on; };
