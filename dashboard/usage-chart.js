@@ -39,7 +39,7 @@ export function bars(days, since, dateOf, short, animate) {
       tip: said(d, since, dateOf), onclick: show, onfocus: show, onmouseenter: show, onkeydown: walk },
     d.fresh ? h('i', { style: { height: height + '%' } }) : null);
     // The texts are drawn by CSS, so the button's name is the whole sentence and nothing else.
-    if (d.fresh && (i === best || i === last)) button.dataset.top = short(d.fresh);
+    if (d.fresh && i === best) button.dataset.top = short(d.fresh);
     // The month is named on the first label and when it changes.
     const month = i - step < 0 || d.day.slice(0, 7) !== days[i - step].day.slice(0, 7);
     if (Number.isInteger(nth)) button.dataset[nth % 4 ? 'more' : 'day'] = month ? dateOf(d.day) : String(Number(d.day.slice(8)));
@@ -51,7 +51,7 @@ export function bars(days, since, dateOf, short, animate) {
   plot.style.minWidth = (days.length * 6) + 'px';
   const scroll = h('div', { class: 'u-scroll' }, plot);
   requestAnimationFrame(() => { scroll.scrollLeft = scroll.scrollWidth; });
-  return h('div', null, h('div', { class: 'u-chart' + (animate ? ' u-draw' : '') },
+  return h('div', { class: 'u-plot' }, h('div', { class: 'u-chart' + (animate ? ' u-draw' : '') },
     h('div', { class: 'u-scale', 'aria-hidden': 'true' }, [4, 3, 2, 1, 0].map((q) => h('span', { text: short((top * q) / 4) }))), scroll), read);
 }
 

@@ -2,7 +2,7 @@
    the group changes and on request, never on an event: the broker needs up to 100 ms for it on a large bus. */
 import { empty, h, radioGroup } from '../dom.js';
 import { state } from '../state.js';
-import { DATE_SHORT, SHORT, clientName, fmtN, nameOf, peerOf, plural } from '../format.js';
+import { DATE_SHORT, SHORT, TIME, clientName, fmtN, nameOf, peerOf, plural } from '../format.js';
 import { api } from '../api.js';
 import { openMenu } from '../windows.js';
 import { session } from '../links.js';
@@ -28,7 +28,6 @@ let drawn = false;
 /** Characters become tokens here and nowhere else: an estimate, and every number made this way says so. */
 const tokens = (chars) => Math.round(chars / 4);
 const LONG_AGO = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' });
-const TIME = new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit' });
 const dateOf = (day) => (day.slice(0, 4) === String(new Date().getFullYear()) ? DATE_SHORT : LONG_AGO).format(new Date(day + 'T00:00'));
 const dayAfter = (day) => new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
 /** null is what nobody reported, and never a zero. */
@@ -75,10 +74,12 @@ function tiles() {
 function chartPanel() {
   const swap = h('button', { type: 'button', class: 'text-btn', 'data-k': 'table', 'aria-pressed': String(view.table),
     text: view.table ? 'Show as chart' : 'Show as table', onclick: () => { view.table = !view.table; keep(); paint(); } });
-  return panel('New tokens per day', [h('span', { class: 'badge ok', text: 'Measured' }), swap], h('div', { class: 'panel-b' },
+  const el = panel('New tokens per day', [h('span', { class: 'badge ok', text: 'Measured' }), swap], h('div', { class: 'panel-b' },
     view.table ? dayTable(data.days, data.since, dateOf, num) : bars(data.days, data.since, dateOf, (n) => SHORT.format(n), !drawn),
     how('Each session reports the token counts its own CLI writes down. Only numbers leave the session, never text. '
       + 'Subagents count toward the session that started them.')));
+  el.classList.add('u-days');
+  return el;
 }
 
 function barRow(label, value, max, line, cls) {
@@ -139,12 +140,14 @@ const sortChip = () => chip('sort', 'Sort: ' + SORTS.find((s) => s[0] === view.s
 function sessionRow(s) {
   const peer = peerOf(s.handle);
   const cell = (label, ...kids) => h('td', { 'data-l': label, class: label === 'Model' ? null : 'r' }, kids);
+  // On a phone there is no heading row, so the value itself says it is an estimate.
+  const estimated = (label, chars) => cell(label, h('span', null, num(tokens(chars)), h('span', { class: 'u-est muted', text: ' estimate' })));
   const row = h('tr', null,
     h('td', { class: 'who-cell' }, h('div', { class: 'who' }, avatar(s.handle, '', peer?.presence), h('div', null,
       h('a', { class: 'who-name', href: session(s.handle), 'data-k': 's:' + s.handle }, h('span', { class: 'clip', text: nameOf(s.handle) })),
       h('small', { class: 'clip', text: clientName(s.client) || 'Unknown client' })))),
     cell('Model', s.model ? s.model : muted('Not reported')), cell('New', num(s.fresh)), cell('From cache', num(s.cached)),
-    cell('Through murmur (estimate)', num(tokens(s.chars))), cell('Left out (estimate)', num(tokens(s.left))));
+    estimated('Through murmur', s.chars), estimated('Left out', s.left));
   return rowLink(row, session(s.handle));
 }
 function sessionPanel() {

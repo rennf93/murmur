@@ -8,6 +8,7 @@ export const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'stat
 export const VERDICTS = ['agree', 'disagree', 'info', 'choice'];
 const RTF = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 export const DATE_SHORT = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
+export const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 const DATE_FULL = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium' });
 export const now = () => Date.now() + state.skew;
 export function rel(ts, withSec) {

@@ -2,7 +2,7 @@
 import { thread } from './links.js';
 import { $, el, elsewhere, h, icon, nearBottom, reduced } from './dom.js';
 import { onRedraw, state } from './state.js';
-import { DATE_SHORT, nameOf, now, plural, timeEl } from './format.js';
+import { DATE_SHORT, TIME, nameOf, now, plural, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, copyText, toast } from './windows.js';
 import { isMsgRef, openMessage, openRef, viewShown } from './jump.js';
@@ -22,7 +22,7 @@ export async function visit() {
 function sinceLabel(ts) {
   const day = (d) => new Date(d).toDateString();
   const when = day(ts) === day(now()) ? '' : day(ts) === day(now() - 86400000) ? 'yesterday ' : DATE_SHORT.format(ts) + ' ';
-  return 'New since ' + when + new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return 'New since ' + when + TIME.format(ts);
 }
 function placeSince() {
   const t = state.thread;
