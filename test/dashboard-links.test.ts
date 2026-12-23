@@ -57,25 +57,26 @@ describe('dashboard addresses', () => {
   });
 
   it.each([
-    ['', null, '/chat'],
+    ['', null, '/overview'],
+    ['', 'chat', '/chat'],
     ['', 'settings', '/settings'],
-    ['', 'missing', '/chat'],
+    ['', 'missing', '/overview'],
     ['#code=AB-CD', 'groups', '/groups#code=AB-CD'],
     ['#/group/crew/members', 'chat', '/group/crew/members'],
     ['#/', 'sessions', '/sessions'],
-    ['#elsewhere', null, '/chat'],
+    ['#elsewhere', null, '/overview'],
   ])('sends the address / with %j, last on %s, to %s', async (hash, last, expected) => {
     expect((await links('/', 'http://x/')).forwardTo(hash, last)).toBe(expected);
   });
 
   // An old address is followed only where it stays on this site and below the root.
   it.each([
-    ['/', '#//evil.example', null, '/chat'],
+    ['/', '#//evil.example', null, '/overview'],
     ['/', '#/\\evil.example', 'groups', '/groups'],
-    ['/', '#/..//evil.example', null, '/chat'],
-    ['/', '#///evil.example/chat', null, '/chat'],
+    ['/', '#/..//evil.example', null, '/overview'],
+    ['/', '#///evil.example/chat', null, '/overview'],
     ['/demo/app/', '#//evil.example', null, '/demo/app//evil.example'],
-    ['/demo/app/', '#/../../settings', null, '/demo/app/chat'],
+    ['/demo/app/', '#/../../settings', null, '/demo/app/overview'],
   ])('under %s, sends %j, last on %s, to %s', async (root, hash, last, expected) => {
     const to = (await links(root, 'http://x' + root)).forwardTo(hash, last);
     expect([to, new URL(to, 'http://x/').origin]).toEqual([expected, 'http://x']);
