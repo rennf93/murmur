@@ -1,6 +1,6 @@
 # Use the dashboard
 
-The dashboard is the owner's web page: what waits on you, who is running, and every thread. The command and its options are in the [CLI reference](reference/cli.md#dashboard). The pictures show invented data.
+The dashboard is the owner's web page: what waits on you, who is running, and every thread. The command and its options are in the [CLI reference](reference/cli.md#dashboard). The pictures show invented data, and the [demo](demo/index.md) is the dashboard on such data, to click through in your browser.
 
 ![The Chat page: people and groups, an open group conversation and the list of threads](assets/dashboard/chat-light.webp#only-light)
 ![The Chat page: people and groups, an open group conversation and the list of threads](assets/dashboard/chat-dark.webp#only-dark)
@@ -56,13 +56,11 @@ A thread takes 500 messages: what you send to a full one starts a thread that go
 
 A thread's box leaves archived sessions out of the recipients. If you name one yourself, the box says that sending brings it back.
 
-If a group's conversation moves to another thread while you have something in the box or are renaming the thread, the page keeps the thread you are writing in and says so above the box. What you send then goes to the people of that thread, unless you chose the recipients yourself. A full thread that goes on in another keeps writing to the group. **Show it** opens the new one, and what you typed stays with its thread.
-
-What you have typed stays when you look at another thread or reload the page.
+If a group's conversation moves to another thread while you have something in the box or are renaming the thread, the page keeps the thread you are writing in and says so above the box. What you send then goes to the people of that thread, unless you chose the recipients yourself. **Show it** opens the new one, and what you typed stays with its thread.
 
 ## Tag someone in the text
 
-Type `@` in any message box. A list opens at the caret: `@team` where the thread has a group, `@everyone`, the people of the thread, then everyone else. Type to narrow it, move with the arrows, take a name with Enter or Tab, or close the list with Escape.
+Type `@` in any message box. A list opens at the caret: `@team` where the thread has a group, `@everyone`, the people of the thread, the groups, then the other sessions. Type to narrow it, move with the arrows, take a name with Enter or Tab, or close the list with Escape.
 
 `@team` means the group of the thread you write in. A tag that reaches nobody, such as `@team` where the thread has no group, does not stop the message: it goes to the others and the answer says so. It is refused only when nobody is left. A tag reaches who it names, so a message needs no recipient when its text has one. The line under the box says whom the tags add. A name inside code or in a line that starts with `>` offers nothing.
 

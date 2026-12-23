@@ -12,10 +12,10 @@
 const say = () => { document.getElementById('note').textContent = 'This browser cannot run the demo: it needs service workers, which a private window may turn off.'; };
 if (!navigator.serviceWorker) say();
 else {
-  const go = () => location.replace('overview');
+  // ?to= is the address 404.js found no page for. The './' keeps whatever it says below this folder.
+  const go = () => location.replace('./' + (new URLSearchParams(location.search).get('to') || 'overview'));
   setTimeout(say, 8000); // a blocked worker may answer neither way
-  navigator.serviceWorker.register('sw.js').then(() => (navigator.serviceWorker.controller ? go()
-    : navigator.serviceWorker.addEventListener('controllerchange', go))).catch(say);
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(go).catch(say);
 }
 </script>
 </body>

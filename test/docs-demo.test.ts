@@ -31,6 +31,8 @@ const win: Json = createContext({
 win.window = win;
 const source = readFileSync(new URL('../docs/demo/fake.js', import.meta.url), 'utf8');
 runInContext(source, win);
+// The demo takes its tag rules from the page's own file, which a browser loads for it.
+win.murmurTags = await import(new URL('../dashboard/tags.js', import.meta.url).href);
 
 async function demo(path: string, body?: unknown): Promise<Json> {
   const res = await win.fetch(path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
@@ -217,27 +219,58 @@ describe('the demo in the docs', () => {
     expect(moved.group).toBe('release');
   });
 
-  it.each<[string, string[], Json]>([
-    ['@reviewer in the text', ['reviewer'], { tagged: ['reviewer'] }],
-    ['a tag inside code', [], {}],
-    ['@everyone', [], { everyone: true }],
-  ])('adds whom %s names', async (what, _added, want) => {
-    const body = what === 'a tag inside code' ? 'Type `@reviewer`' : what === '@everyone' ? '@everyone stop' : '@reviewer please look';
+  const thread = async (id: number): Promise<Json> => demo('/api/thread?full=1&threadId=' + String(id));
+
+  it('goes on in a new thread when the one written to is full', async () => {
+    const full = (await demo('/api/threads?limit=200&text=soak')).find((t: Json) => t.messages >= 500);
+    const first = await demo('/api/send', { to: ['api-builder'], threadId: full.threadId, body: 'One more round' });
+    expect(first.threadId).not.toBe(full.threadId);
+    expect((await thread(full.threadId)).latestSeq).toBe(499);
+    const grown = await demo('/api/send', { to: ['api-builder'], body: 'Fill', topic: 'x' });
+    for (let i = 0; i < 499; i += 1) await demo('/api/send', { to: ['api-builder'], threadId: grown.threadId, body: 'fill ' + String(i) });
+    const next = await demo('/api/send', { to: ['api-builder'], threadId: grown.threadId, body: 'Past the end' });
+    expect((await thread(next.threadId)).continues).toBe(grown.threadId);
+    expect((await thread(grown.threadId)).continuedBy).toBe(next.threadId);
+  });
+
+  it.each<[string, string, Json]>([
+    ['a session in the text', '@reviewer please look', { tagged: ['reviewer'] }],
+    ['an archived session', '@old-importer back to work', { tagged: ['old-importer'] }],
+    ['inside an unclosed fence', '~~~\n@reviewer', {}],
+    ['inside code', 'Type `@reviewer`', {}],
+    ['@everyone', '@everyone stop', { everyone: true }],
+  ])('adds whom a tag reaches: %s', async (_, body, want) => {
     const out = await demo('/api/send', { to: ['docs-writer'], body });
-    expect({ tagged: out.tagged && want.tagged, everyone: out.everyone }).toEqual({ tagged: want.tagged, everyone: want.everyone });
+    expect({ tagged: out.tagged, everyone: out.everyone }).toEqual({ tagged: want.tagged, everyone: want.everyone });
+    // A message brings an archived session back: put it away again for the tests after this one.
+    if (body.startsWith('@old-importer')) await demo('/api/peer', { action: 'archive', handles: ['old-importer'] });
+  });
+
+  it('says to everyone on the card as it arrives', async () => {
+    const got: Json[] = [];
+    const stream = new win.EventSource('/api/stream?t=demo');
+    stream.addEventListener('message', (e: { data: string }) => got.push(JSON.parse(e.data)));
+    await demo('/api/send', { to: [], body: '@everyone news' });
+    stream.close();
+    expect(got[0].everyone).toBe(true);
+  });
+
+  it('matches a topic in any case and spacing', async () => {
+    const one = await demo('/api/send', { to: ['@team-api'], body: 'First', topic: 'Cursor paging' });
+    const two = await demo('/api/send', { to: ['@team-api'], body: 'Second', topic: 'cursor  PAGING' });
+    expect(two.threadId).toBe(one.threadId);
+  });
+
+  it('adds no notice to a resolved thread that holds only an announcement', async () => {
+    const sent = await demo('/api/send', { to: [], body: '@everyone rest' });
+    await demo('/api/thread-update', { threadId: sent.threadId, state: 'resolved' });
+    expect((await thread(sent.threadId)).messages.map((m: Json) => m.body)).toEqual(['@everyone rest']);
   });
 
   it('says which tag reached nobody, and refuses only a message with nobody left', async () => {
     const sent = await demo('/api/send', { to: ['api-lead'], body: '@team look' });
     expect(sent.notes).toContain('this thread has no group: name the sessions or a group');
     expect((await demo('/api/send', { to: [], body: '@team look' })).error.message).toBe('this thread has no group: name the sessions or a group');
-  });
-
-  it('keeps the resolving of an announcement from those who only got the announcement', async () => {
-    const sent = await demo('/api/send', { to: ['docs-writer'], body: '@everyone stop' });
-    await demo('/api/thread-update', { threadId: sent.threadId, state: 'resolved' });
-    const told = (await demo('/api/thread?full=1&threadId=' + String(sent.threadId))).messages.at(-1);
-    expect(told.deliveries.map((d: Json) => d.recipient)).not.toContain('api-lead');
   });
 
   it('keeps what you did for the next page of the tab', async () => {
@@ -247,6 +280,7 @@ describe('the demo in the docs', () => {
       const ctx: Json = createContext({ URL, console, document: { hidden: false }, sessionStorage: storage, setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {} });
       ctx.window = ctx;
       runInContext(source, ctx);
+      ctx.murmurTags = win.murmurTags;
       return ctx;
     };
     await page().fetch('/api/send', { method: 'POST', body: JSON.stringify({ to: ['api-lead'], body: 'Remember me' }) });
@@ -254,16 +288,43 @@ describe('the demo in the docs', () => {
     expect(found.hits).toHaveLength(1);
   });
 
+  const script = (path: string): string => readFileSync(new URL('../docs/demo/' + path, import.meta.url), 'utf8');
+  /** Runs app.html as the browser at `search` would; gives the address it goes to, or what it says. */
+  async function loader(navigator: Json, search = ''): Promise<{ went: string[]; said: string }> {
+    const note = { textContent: 'Loading the demo.' };
+    const went: string[] = [];
+    const later: Array<() => void> = [];
+    runInContext(/<script>([\s\S]*)<\/script>/.exec(script('app.html'))![1]!, createContext({ navigator, URLSearchParams,
+      location: { search, replace: (to: string) => went.push(to) }, document: { getElementById: () => note }, setTimeout: (fn: () => void) => later.push(fn) }));
+    await new Promise((done) => setImmediate(done));
+    if (!went.length) later.forEach((fn) => fn());
+    return { went, said: note.textContent };
+  }
+  const works = { serviceWorker: { register: async () => {}, ready: Promise.resolve() } };
+
   it.each<[string, Json]>([
     ['has no service workers', {}],
     ['never answers the registration', { serviceWorker: { register: () => new Promise(() => {}) } }],
-  ])('says so where the browser %s', (_, navigator) => {
-    const note = { textContent: 'Loading the demo.' };
-    const later: Array<() => void> = [];
-    const html = readFileSync(new URL('../docs/demo/app.html', import.meta.url), 'utf8');
-    runInContext(/<script>([\s\S]*)<\/script>/.exec(html)![1]!, createContext({ navigator, document: { getElementById: () => note }, setTimeout: (fn: () => void) => later.push(fn) }));
-    later.forEach((fn) => fn());
-    expect(note.textContent).toContain('cannot run the demo');
+  ])('says so where the browser %s', async (_, navigator) => {
+    expect((await loader(navigator)).said).toContain('cannot run the demo');
+  });
+
+  it.each([
+    ['', './overview'],
+    ['?to=chat%2Ft180%2Fm6101', './chat/t180/m6101'],
+    ['?to=%2F%2Fexample.com', './//example.com'],
+  ])('goes on from the folder with "%s" to %s', async (search, to) => {
+    expect((await loader(works, search)).went).toEqual([to]);
+  });
+
+  it.each([
+    ['/murmur/demo/app/chat/t180', '', ['/murmur/demo/app/?to=chat%2Ft180']],
+    ['/demo/app/settings', '#code=1', ['/demo/app/?to=settings%23code%3D1']],
+    ['/murmur/reference/nothing', '', []],
+  ])('sends the lost address %s of the site back into the demo', (pathname, hash, to) => {
+    const went: string[] = [];
+    runInContext(script('404.js'), createContext({ location: { pathname, search: '', hash, replace: (at: string) => went.push(at) } }));
+    expect(went).toEqual(to);
   });
 
   it('tells news for a while, then is quiet', () => {

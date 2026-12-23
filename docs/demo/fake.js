@@ -68,7 +68,7 @@ function post(threadId, sender, body, to, o = {}) {
   const m = {
     id: nextMessage++, threadId, seq: inThread(threadId).length, sender, body,
     references: o.references || [], inReplyTo: o.inReplyTo || null, verdict: o.verdict || null,
-    kind: o.kind || null, supersedes: o.supersedes || null, groups: o.groups || [],
+    kind: o.kind || null, supersedes: o.supersedes || null, groups: o.groups || [], ...(o.everyone ? { everyone: true } : {}),
     mode: o.mode || (o.kind === 'fyi' || o.kind === 'status' ? 'notify' : 'push'),
     createdAt: o.at || Date.now(),
     deliveries: Object.entries(to).map(([recipient, state]) => ({ recipient, state })),
@@ -503,26 +503,43 @@ function resolve(to) {
   return { handles: [...new Set(handles)].filter((h) => h !== OWNER), named };
 }
 
-// What a text addresses with @: code and quoted lines do not count.
+// The tags of a text, by the rules of the page's own tags.js (loaded in fetch, below). added: whom they bring in.
 function tagged(body, team, written) {
-  const text = body.replace(/^ {0,3}>.*$/gm, ' ').replace(/```[\s\S]*?```|`[^`]*`/g, ' ');
-  const names = [...new Set([...text.matchAll(/(?<![\w/.@])@([a-z0-9][a-z0-9-]*)(?![\w/-])/gi)].map((x) => x[1].toLowerCase()))];
-  const everyone = names.includes('everyone');
-  const notes = [];
-  const found = names.flatMap((n) => {
-    if (n === 'everyone') return [];
-    if (n === 'team' && !team) {
-      notes.push('this thread has no group: name the sessions or a group');
-      return [];
-    }
-    const group = members(n === 'team' ? team : n);
-    const reached = group.length ? group.filter((h) => !peer(h).archived) : peer(n) && !peer(n).archived ? [n] : [];
-    if (!reached.length && (group.length || peer(n) || n === 'team')) notes.push('@' + n + ' reached nobody');
-    return reached;
-  }).concat(everyone ? peers.map((p) => p.handle) : []);
-  const added = [...new Set(found)].filter((h) => h !== OWNER && !written.includes(h) && !peer(h).archived);
-  return { added, everyone, notes };
+  const { tagsIn, reachOf } = window.murmurTags;
+  const opts = { peers, groups, owner: OWNER, team, to: written };
+  const { added, everyone } = reachOf(body, opts);
+  const notes = tagsIn(body).flatMap((n) => {
+    if (n === 'team' && !team) return ['this thread has no group: name the sessions or a group'];
+    const known = n === 'team' || groups.some((g) => g.name === n) || (n !== OWNER && peer(n));
+    return known && !reachOf('@' + n, opts).any ? ['@' + n + ' reached nobody'] : [];
+  });
+  const all = everyone ? peers.filter((p) => !p.isOwner && !p.archived && !written.includes(p.handle)).map((p) => p.handle) : [];
+  return { added: [...new Set([...added, ...all])], everyone: everyone !== null, notes };
 }
+
+/* What the answer to a send or reply says about its tags: an @everyone names nobody. */
+const tagInfo = (tags, notes) => ({
+  ...(tags.everyone ? { everyone: true } : tags.added.length ? { tagged: tags.added } : {}), ...(notes.length ? { notes } : {}),
+});
+
+// A full thread takes nothing new: what is sent to it goes on in another, which a group's conversation moves to.
+function goOn(threadId) {
+  while (inThread(threadId).length >= 500) {
+    const meta = threads.get(threadId);
+    if (meta.continuedBy === undefined) {
+      meta.continuedBy = newThread(meta.group, null, meta.name ?? firstLine(inThread(threadId)[0].body));
+      threads.get(meta.continuedBy).continues = threadId;
+    }
+    for (const g of groups) if (g.threadId === threadId) g.threadId = meta.continuedBy;
+    threadId = meta.continuedBy;
+  }
+  return threadId;
+}
+
+const sameTopic = (a, b) => {
+  const key = (s) => String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+  return key(a) === key(b);
+};
 
 // Who is told of their absence, as the broker words it.
 const awayNotes = (handles) => handles.filter((h) => !isLive(peer(h))).map((h) => h + ' is offline: the message waits for it');
@@ -570,19 +587,19 @@ function send(b) {
   need(all.length, tags.notes[0] ?? 'no recipients resolved');
   const own = group ? group.name : homeOf(all[0]);
   if (threadId === null && group && b.topic) {
-    threadId = [...threads].find(([, t]) => t.group === group.name && t.name === b.topic)?.[0] ?? newThread(own, null, b.topic);
+    threadId = [...threads].find(([, t]) => t.group === group.name && sameTopic(t.name, b.topic))?.[0] ?? newThread(own, null, b.topic);
   } else if (threadId === null) {
     threadId = group && !b.newThread && group.threadId !== null ? group.threadId : newThread(own);
     if (group && !b.newThread) group.threadId = threadId;
   }
-  const m = post(threadId, OWNER, b.body, states(all), { ...b, groups: named });
-  if (tags.everyone) m.everyone = true;
+  threadId = goOn(threadId);
+  const m = post(threadId, OWNER, b.body, states(all), { ...b, groups: named, everyone: tags.everyone });
   answerSoon(m, 'delivered');
   const notes = [...awayNotes(handles), ...tags.notes];
   return {
     messageId: m.id, threadId, seq: m.seq, via: null,
     deliveries: m.deliveries.map((d) => ({ recipient: d.recipient, state: d.state, sentAt: m.createdAt, deliveredAt: null, ackedAt: null, repliedAt: null, latencyMs: null })),
-    ...(tags.added.length ? { tagged: tags.added } : {}), ...(tags.everyone ? { everyone: true } : {}), ...(notes.length ? { notes } : {}),
+    ...tagInfo(tags, notes),
   };
 }
 
@@ -595,11 +612,10 @@ function reply(b) {
   const asked = parent.sender === OWNER ? parent.deliveries.map((d) => d.recipient) : [parent.sender];
   const tags = tagged(b.body, threads.get(parent.threadId).group, asked);
   const to = [...asked, ...tags.added];
-  const m = post(parent.threadId, OWNER, b.body, states(to), { inReplyTo: parent.id, verdict: b.verdict, kind: b.kind, references: b.references });
-  if (tags.everyone) m.everyone = true;
+  const m = post(parent.threadId, OWNER, b.body, states(to), { inReplyTo: parent.id, verdict: b.verdict, kind: b.kind, references: b.references, everyone: tags.everyone });
   // Read already, so the thread the owner just dealt with does not wait on them again.
   answerSoon(m, 'acknowledged');
-  return { messageId: m.id, threadId: m.threadId, seq: m.seq, recipients: to, ...(tags.added.length ? { tagged: tags.added } : {}), ...(tags.everyone ? { everyone: true } : {}), ...(tags.notes.length ? { notes: tags.notes } : {}) };
+  return { messageId: m.id, threadId: m.threadId, seq: m.seq, recipients: to, ...tagInfo(tags, tags.notes) };
 }
 
 function mark(ids, handle) {
@@ -619,7 +635,7 @@ function threadUpdate(b) {
     const list = inThread(b.threadId);
     // Who only got an announcement here is not told.
     const others = participants(list.filter((m) => !m.everyone)).filter((h) => h !== OWNER && !peer(h).archived);
-    post(b.threadId, OWNER, 'Resolved this thread.', states(others), { kind: 'status', quiet: true });
+    if (others.length) post(b.threadId, OWNER, 'Resolved this thread.', states(others), { kind: 'status', quiet: true });
     mark(list.map((m) => m.id), OWNER);
   }
   if (b.state !== undefined) Object.assign(meta, { state: b.state, stateAt: Date.now(), stateBy: OWNER });
@@ -790,6 +806,7 @@ window.fetch = async (path, o = {}) => {
   try {
     // Like a broker that is older than the page, which then says so.
     need(route, 'unknown message type: ' + url.pathname.slice(5));
+    if (o.method === 'POST') window.murmurTags ??= await import('./tags.js');
     const out = route(url.searchParams, o.body ? JSON.parse(o.body) : {});
     if (o.method === 'POST') save();
     return answer(200, out);
