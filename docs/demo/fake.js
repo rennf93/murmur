@@ -224,8 +224,10 @@ function askedOf(threadId) {
     || (!m.everyone && mine.includes(m.sender) && m.deliveries.some((d) => d.recipient !== OWNER && g.members.includes(d.recipient) && !mine.includes(d.recipient))))).map((g) => g.name);
 }
 const ofGroup = (threadId, group) => threads.get(threadId).group === group || askedOf(threadId).includes(group);
+// The same for every thread at once: asking it per message reads the whole history once for each.
+const threadsOf = (group) => new Set([...threads.keys()].filter((id) => ofGroup(id, group)));
 // A search of a group covers its threads and those that asked it; of the latter's decisions, only its members' own.
-const groupHit = (m, group) => ofGroup(m.threadId, group)
+const groupHit = (m, group, covered) => covered.has(m.threadId)
   && (threads.get(m.threadId).group === group || !['decision', 'pivot'].includes(m.kind) || members(group).includes(m.sender));
 
 function threadEntry(threadId) {
@@ -307,12 +309,13 @@ function search(q) {
   const kinds = (q.get('kinds') || '').split(',').filter(Boolean);
   if (!words.length && !kinds.length) return { hits: [] };
   const group = q.get('group');
+  const covered = group ? threadsOf(group) : null;
   const hits = messages
     .filter((m) => words.every((w) => m.body.toLowerCase().includes(w)))
     .filter((m) => !kinds.length || kinds.includes(m.kind))
     .filter((m) => !q.get('sender') || m.sender === q.get('sender'))
     .filter((m) => !q.get('threadId') || m.threadId === Number(q.get('threadId')))
-    .filter((m) => !group || groupHit(m, group))
+    .filter((m) => !group || groupHit(m, group, covered))
     .filter((m) => m.createdAt >= Number(q.get('since') || 0))
     .filter((m) => q.get('current') !== '1' || !messages.some((x) => x.supersedes === m.id))
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -376,16 +379,17 @@ function groupList(detail) {
     // As the broker counts: the traffic of the group's own threads; unanswered also where it was asked.
     const own = messages.filter((m) => threads.get(m.threadId).group === g.name).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
     const last = own[own.length - 1];
+    const covered = threadsOf(g.name);
     return {
       ...out,
       lastAt: last ? last.createdAt : null,
       last: last ? { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) } : null,
       week: own.filter((m) => m.createdAt >= Date.now() - 7 * DAY).length,
-      unanswered: messages.filter((m) => asks(m) && !m.everyone && ofGroup(m.threadId, g.name)).flatMap((m) => m.deliveries).filter((d) => g.members.includes(d.recipient) && UNREAD.includes(d.state)).length,
+      unanswered: messages.filter((m) => asks(m) && !m.everyone && covered.has(m.threadId)).flatMap((m) => m.deliveries).filter((d) => g.members.includes(d.recipient) && UNREAD.includes(d.state)).length,
       archived: g.members.filter((h) => peer(h).archived).sort(),
       threads: [...threads].filter(([, t]) => t.group === g.name && !t.archived).length,
-      waiting: [...threads.keys()].filter((id) => ofGroup(id, g.name) && !threads.get(id).archived && waitingIn(inThread(id)).length).length,
-      decisions: messages.filter((m) => (m.kind === 'decision' || m.kind === 'pivot') && groupHit(m, g.name)
+      waiting: [...covered].filter((id) => !threads.get(id).archived && waitingIn(inThread(id)).length).length,
+      decisions: messages.filter((m) => (m.kind === 'decision' || m.kind === 'pivot') && groupHit(m, g.name, covered)
         && !messages.some((x) => x.supersedes === m.id)).length,
     };
   });

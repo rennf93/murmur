@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Access } from '../src/access.js';
 import { Broker } from '../src/broker.js';
 import { MurmurClient } from '../src/client.js';
@@ -156,6 +156,9 @@ runInContext(readFileSync(new URL('../docs/demo/sw.js', import.meta.url), 'utf8'
 const file = (name: string): string => readFileSync(new URL('../dashboard/' + name, import.meta.url), 'utf8');
 
 describe('the demo in the docs', () => {
+  // A case answers only what it queued itself: hundreds of sends elsewhere each leave an answer waiting.
+  beforeEach(() => { timers.length = 0; });
+
   it.each(['overview', 'chat', 'chat/t3/m9', 'groups', 'group/crew/members', 'sessions/archived', 'session/lead', 'usage', 'health', 'settings', 'nope'])(
     'puts the document of /%s together as the dashboard does', async (path) => {
       const at = sw.of.pageAt(path);
