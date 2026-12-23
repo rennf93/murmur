@@ -596,7 +596,7 @@ export class Broker {
       await this.handleMessage(conn, rec, id);
     } catch (err) {
       if (err instanceof MurmurError) {
-        this.noteRefusal(conn, rec, err.code);
+        this.noteRefusal(conn, rec, err);
         this.replyErr(conn.socket, id, err.code, err.message);
       } else {
         this.replyErr(conn.socket, id, 'internal', err instanceof Error ? err.message : String(err));
@@ -605,7 +605,7 @@ export class Broker {
   }
 
   // A limit refuses only after the request was read whole, so its fields are sound here.
-  private noteRefusal(conn: ConnState, rec: Record<string, unknown>, code: ErrorCode): void {
+  private noteRefusal(conn: ConnState, rec: Record<string, unknown>, { code, full }: MurmurError): void {
     if ((rec.type !== 'send' && rec.type !== 'reply') || !REFUSAL_CODES.includes(code)) {
       return;
     }
@@ -613,13 +613,15 @@ export class Broker {
     // Kept as handles, so that archive, rename and merge find them.
     const typed = ((rec.to ?? []) as string[]).slice(0, TARGETS_KEPT).map((t) => this.core.namedHandle(t));
     const to = rec.type === 'send' ? typed : [...new Set([...this.core.replyTo(rec.messageId as number, from), ...typed])];
+    // Copied: a cut string would keep all of what was typed in memory.
+    const kept = (handles: string[]): string[] => handles.slice(0, TARGETS_KEPT).map((t) => Buffer.from(t.slice(0, TARGET_CHARS)).toString());
     this.refusedTotal += 1;
     this.refusals.unshift({
       at: Date.now(),
       from,
-      // Copied: a cut string would keep all of what was typed in memory.
-      to: to.slice(0, TARGETS_KEPT).map((t) => Buffer.from(t.slice(0, TARGET_CHARS)).toString()),
+      to: kept(to),
       code: code as RefusalCode,
+      ...(full === undefined ? {} : { full: kept(full) }),
     });
     this.refusals.length = Math.min(this.refusals.length, REFUSALS_KEPT);
   }
@@ -1746,7 +1748,11 @@ export class Broker {
         if (refusal.from === from) {
           refusal.from = to;
         }
-        refusal.to = refusal.to.map((target) => (target === from ? to : target));
+        const renamed = (target: string): string => (target === from ? to : target);
+        refusal.to = refusal.to.map(renamed);
+        if (refusal.full !== undefined) {
+          refusal.full = refusal.full.map(renamed);
+        }
       }
       for (const flight of this.inFlight) {
         if (flight.recipient === from) {

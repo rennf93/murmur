@@ -29,6 +29,8 @@ export const clean = (v) => v.trim().replace(/^@/, '');
 export const href = group;
 export const note = (text) => h('p', { class: 'note-l', text });
 export const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
+/** As wide as its column, the whole text in the title. */
+export const clip = (text) => h('span', { class: 'clip', title: text, text });
 export const muted = (text) => h('span', { class: 'muted', text });
 /** A value kept to its column; the whole of it in the tooltip and to a screen reader. */
 export const cut = (text, title = text) => h('span', { class: 'cut', title, text });

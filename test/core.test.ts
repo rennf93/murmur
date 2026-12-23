@@ -917,6 +917,14 @@ describe('usageList', () => {
     setNow(new Date(2026, 11, 22, 12).getTime());
   });
 
+  it('shows the day a machine ahead in time zone has already begun', () => {
+    counting();
+    spend('beta', 500, 0, { day: '2026-12-23' });
+    const { days, sessions } = core.usageList(7);
+    expect(days.slice(-2).map((d) => [d.day, d.fresh])).toEqual([[TODAY, null], ['2026-12-23', 500]]);
+    expect(sessions[0]).toMatchObject({ fresh: 500 });
+  });
+
   it('adds up to the net it shows, for the total and for each session', () => {
     serve('push', 100, 40, 90);
     serve('card', 50, 30, 200);
@@ -1180,6 +1188,24 @@ describe('search without words', () => {
     const hits = core.search({ query: '', kinds: ['decision'] }).hits;
     expect(hits.map((h) => [h.id, h.snippet])).toEqual([[young.result.messageId, 'use 9980'], [old.result.messageId, 'use 9975']]);
     expectCoreError(() => core.search({ query: '', kinds: [] }), 'bad_request', 'search term');
+  });
+
+  it('counts every kind since a time, for the same thread and group, only when asked since a time', () => {
+    register('sender', 'beta', 'gamma');
+    core.groups('create', 'crew');
+    core.groups('add', 'crew', ['beta']);
+    core.send('sender', { threadId: null, to: ['beta'], body: 'too old' });
+    advance(10);
+    core.send('sender', { threadId: null, to: ['gamma'], body: 'mark' });
+    const since = core.search({ query: 'mark' }).hits[0]!.createdAt;
+    const crew = core.send('sender', { threadId: null, to: ['@crew'], body: 'to the group' }).result;
+    core.send('sender', { threadId: crew.threadId, to: ['beta'], body: 'a decision', kind: 'decision' });
+    core.send('sender', { threadId: null, to: ['gamma'], body: 'a question', kind: 'question' });
+    const counts = (more: object): object | undefined => core.search({ query: '', kinds: ['decision'], sinceMs: since, ...more }).counts;
+    expect(counts({})).toEqual({ none: 2, decision: 1, question: 1 });
+    expect([counts({ group: '@crew' }), counts({ threadId: crew.threadId })]).toEqual([{ none: 1, decision: 1 }, { none: 1, decision: 1 }]);
+    expect(core.search({ query: '', kinds: ['decision'] })).not.toHaveProperty('counts');
+    expect(core.search({ query: 'decision', kinds: ['decision'], sinceMs: since })).not.toHaveProperty('counts');
   });
 });
 

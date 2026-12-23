@@ -207,6 +207,8 @@ export interface SearchHit extends MessageSummary {
 
 export interface SearchResult {
   hits: SearchHit[];
+  // With no words and sinceMs: messages since then by kind, 'none' for those without one.
+  counts?: Record<string, number>;
 }
 
 export interface TailResult {
@@ -296,8 +298,8 @@ export interface StatusResult {
 export type RefusalCode = 'duplicate' | 'rate_limited' | 'cap_inbox';
 export const REFUSAL_CODES: readonly string[] = ['duplicate', 'rate_limited', 'cap_inbox'];
 export const REFUSALS_KEPT = 100;
-// A send or reply the limits turned down: never its text.
-export interface Refusal { at: number; from: string; to: string[]; code: RefusalCode }
+// A send or reply the limits turned down: never its text. full: the recipients whose inbox was full (cap_inbox).
+export interface Refusal { at: number; from: string; to: string[]; code: RefusalCode; full?: string[] }
 
 export interface HealthResult {
   now: number;
@@ -801,6 +803,8 @@ export type ServerEvent = PushEvent | NotificationEvent;
 
 export class MurmurError extends Error {
   readonly code: ErrorCode;
+  // With cap_inbox, every recipient whose inbox is full. It stays in the broker: the wire carries code and message.
+  full?: string[];
 
   constructor(code: ErrorCode, message: string) {
     super(message);
