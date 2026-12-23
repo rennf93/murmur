@@ -84,3 +84,6 @@ export function presenceLine(p) {
   if (p.presence === 'online') return 'Online';
   return 'Offline' + (since != null ? ' since ' + DATE_FULL.format(since) : '');
 }
+
+/** 4100 as 4.1K, for numbers that are read at a glance. */
+export const SHORT = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });

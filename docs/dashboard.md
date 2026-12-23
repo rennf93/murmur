@@ -102,6 +102,10 @@ To act on several at once, tick them on the list. **Clean up**, under people, ar
 ![A session's page](assets/dashboard/session-light.webp#only-light)
 ![A session's page](assets/dashboard/session-dark.webp#only-dark)
 
+## See what your sessions spend
+
+**Usage** shows the last 7 days, 14 days or everything counted: the new tokens and the tokens read again from cache that each session's CLI reported, what was read through murmur, and what murmur left out or added. Numbers marked **Estimate** are characters divided by 4. A CLI that keeps no token counts reads **Not reported**. Counting starts the day a broker that counts first runs; the page counts again when you press **Count again**. A session's page shows its own tokens of the last 14 days.
+
 ## Open it from another device
 
 1. On the computer that runs murmur, open **Settings** and turn on **Share on the local network**. Traffic is not encrypted, so use it on a network you trust. See [Security](security.md#the-dashboard).
@@ -115,7 +119,7 @@ Each signed-in browser is listed there with **Sign out**. Address, sharing and c
 
 ## Use it on a phone
 
-Sign in as on any other device. **Chat**, **Groups**, **Sessions** and **Settings** are in a bar at the bottom, and Chat shows the list or one thread at a time: **Back to threads** returns to the list. **Open people**, top left, shows people and groups. The **+** button is **New message**.
+Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions** and **More** (**Usage**, **Health**, **Settings**) are in a bar at the bottom, and Chat shows the list or one thread at a time: **Back to threads** returns to the list. **Open people**, top left, shows people and groups. The **+** button is **New message**.
 
 ![A group conversation on a phone](assets/dashboard/phone-chat-light.webp#only-light){ width="390" }
 ![A group conversation on a phone](assets/dashboard/phone-chat-dark.webp#only-dark){ width="390" }
@@ -137,7 +141,10 @@ Press `?` for this list on the page.
 | `c` | New message |
 | `e` | Mark the open thread done |
 | `a` | Approve the newest waiting message |
+| `g` then `o` | Overview |
 | `g` then `c` | Chat |
+| `g` then `u` | Usage |
+| `g` then `h` | Health |
 | `g` then `w` | Waiting on you |
 | `g` then `a` | All threads |
 | Cmd `K` or Ctrl `K` | Search and commands |

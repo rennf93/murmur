@@ -1,0 +1,65 @@
+/* New tokens per day: the bars, and the same numbers as a table. */
+import { h } from './dom.js';
+import { fmtN } from './format.js';
+
+const UNKNOWN = (day, since) => (day < since ? 'Not counted' : 'Nothing reported');
+const said = (d, since, dateOf) => dateOf(d.day) + ': ' + (d.fresh == null ? UNKNOWN(d.day, since)
+  : fmtN(d.fresh) + ' new tokens, ' + fmtN(d.cached) + ' from cache');
+
+/** A round number at or above the highest day, so the lines of the scale read well. */
+function ceiling(n) {
+  const unit = 10 ** Math.floor(Math.log10(Math.max(1, n)));
+  return [1, 2, 4, 5, 8, 10].map((x) => x * unit).find((x) => x >= n) || 1;
+}
+
+/** One stop for Tab; the arrow keys walk the days. */
+function walk(e) {
+  const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key];
+  if (!to) return;
+  e.preventDefault();
+  e.target.tabIndex = -1;
+  to.tabIndex = 0;
+  to.focus();
+}
+
+export function bars(days, since, dateOf, short, animate) {
+  const highest = Math.max(0, ...days.map((d) => d.fresh || 0));
+  const top = ceiling(highest);
+  const step = Math.ceil(days.length / 14);
+  const last = days.length - 1;
+  const best = days.findIndex((d) => d.fresh === highest);
+  const shown = days.findLast((d) => d.fresh != null) || days[last];
+  const read = h('p', { class: 'u-read muted', 'aria-live': 'polite', text: said(shown, since, dateOf) });
+  const bar = (d, i) => {
+    const height = ((d.fresh || 0) / top) * 100;
+    const show = () => { read.textContent = said(d, since, dateOf); };
+    // A label is kept every `step` days, and on a phone every fourth of those; the last day always has one.
+    const nth = (last - i) / step;
+    const button = h('button', { type: 'button', class: 'bar', tabindex: i === last ? '0' : '-1', 'aria-label': said(d, since, dateOf),
+      tip: said(d, since, dateOf), onclick: show, onfocus: show, onmouseenter: show, onkeydown: walk },
+    d.fresh ? h('i', { style: { height: height + '%' } }) : null);
+    // The texts are drawn by CSS, so the button's name is the whole sentence and nothing else.
+    if (d.fresh && (i === best || i === last)) button.dataset.top = short(d.fresh);
+    // The month is named on the first label and when it changes.
+    const month = i - step < 0 || d.day.slice(0, 7) !== days[i - step].day.slice(0, 7);
+    if (Number.isInteger(nth)) button.dataset[nth % 4 ? 'more' : 'day'] = month ? dateOf(d.day) : String(Number(d.day.slice(8)));
+    button.style.setProperty('--i', String(i));
+    button.style.setProperty('--h', height + '%');
+    return button;
+  };
+  const plot = h('div', { class: 'u-bars', role: 'group', 'aria-label': 'New tokens per day, arrow keys move between days' }, days.map(bar));
+  plot.style.minWidth = (days.length * 6) + 'px';
+  const scroll = h('div', { class: 'u-scroll' }, plot);
+  requestAnimationFrame(() => { scroll.scrollLeft = scroll.scrollWidth; });
+  return h('div', null, h('div', { class: 'u-chart' + (animate ? ' u-draw' : '') },
+    h('div', { class: 'u-scale', 'aria-hidden': 'true' }, [4, 3, 2, 1, 0].map((q) => h('span', { text: short((top * q) / 4) }))), scroll), read);
+}
+
+export function dayTable(days, since, dateOf, num) {
+  const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
+  const cell = (label, d, value) => h('td', { 'data-l': label, class: 'r' },
+    d.fresh == null ? h('span', { class: 'muted', text: UNKNOWN(d.day, since) }) : num(value));
+  return h('div', { class: 'u-table', tabindex: '0', role: 'region', 'aria-label': 'New tokens per day as a table' },
+    h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Day'), th('New', 'r'), th('From cache', 'r'))),
+      h('tbody', null, days.map((d) => h('tr', null, h('td', { text: dateOf(d.day) }), cell('New', d, d.fresh), cell('From cache', d, d.cached))))));
+}
