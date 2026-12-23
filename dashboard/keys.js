@@ -13,6 +13,27 @@ import { openPalette } from './palette.js';
 
 let gPending = false;
 let gTimer = null;
+const focusedRow = () => document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
+function markOpenDone() {
+  // The open thread is what the owner is reading; a focused row only counts when nothing is open.
+  const f = focusedRow();
+  const id = state.thread ? state.thread.id : f ? Number(f.dataset.id) : null;
+  const ent = id != null && state.inbox && state.inbox.threads.find((x) => x.threadId === id);
+  if (ent) markDoneUi((ent.messages || []).map((m) => m.id)); else toast('Nothing waiting on you in this thread.', 'info');
+}
+function pickFocused(e) {
+  const f = focusedRow();
+  const id = f ? Number(f.dataset.id) : state.sel;
+  if (id != null) { e.preventDefault(); togglePick(id, false); }
+}
+/** R and E on the picked threads, or the one at hand: resolve or archive, and back again. */
+function resolveOrArchive(e) {
+  const ids = targetThreads();
+  if (!ids.length) return;
+  e.preventDefault();
+  const { resolved, archived } = allIn(ids);
+  if (e.key === 'R') bulkApply(resolved ? 'reopen' : 'resolve', ids); else bulkApply(archived ? 'unarchive' : 'archive', ids);
+}
 export function onKey(e) {
   if (signedOut()) return;
   if (openedPop && menuKeys(e)) return;
@@ -45,29 +66,10 @@ export function onKey(e) {
     case 'k': stepThread(-1); break;
     case 'r': e.preventDefault(); replyToLast(); break;
     case 'c': e.preventDefault(); openComposer(); break;
-    case 'e': {
-      // The open thread is what the owner is reading; a focused row only counts when nothing is open.
-      const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
-      const id = state.thread ? state.thread.id : f ? Number(f.dataset.id) : null;
-      const ent = id != null && state.inbox && state.inbox.threads.find((x) => x.threadId === id);
-      if (ent) markDoneUi((ent.messages || []).map((m) => m.id)); else toast('Nothing waiting on you in this thread.', 'info');
-      break;
-    }
+    case 'e': markOpenDone(); break;
     case 'a': e.preventDefault(); approveNewest(); break;
-    case 'x': {
-      const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
-      const id = f ? Number(f.dataset.id) : state.sel;
-      if (id != null) { e.preventDefault(); togglePick(id, false); }
-      break;
-    }
-    case 'R': case 'E': {
-      const ids = targetThreads();
-      if (!ids.length) break;
-      e.preventDefault();
-      const { resolved, archived } = allIn(ids);
-      if (e.key === 'R') bulkApply(resolved ? 'reopen' : 'resolve', ids); else bulkApply(archived ? 'unarchive' : 'archive', ids);
-      break;
-    }
+    case 'x': pickFocused(e); break;
+    case 'R': case 'E': resolveOrArchive(e); break;
     case 'g': gPending = true; gTimer = setTimeout(() => { gPending = false; }, 1000); break;
     case '?': e.preventDefault(); openKeys(); break;
     case '/': e.preventDefault(); openPalette(); break;

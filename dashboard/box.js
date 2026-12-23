@@ -44,116 +44,150 @@ export function showKept() {
   el.toasts.querySelectorAll('.sticky').forEach((n) => n.remove());
   Object.keys(drafts).filter((k) => k.startsWith('u:')).forEach(unsent);
 }
-export function makeComposer(cfg) {
-  const id = 'cp' + nextUid();
-  // cfg.to() is who it goes to while the owner has not chosen; `chosen` once they did.
-  const c = { to: cfg.to().slice(), chosen: false, kind: null, mode: null, newTopic: false };
-  const replying = () => (cfg.replying ? cfg.replying() : null);
-  const change = () => { if (cfg.onChange) cfg.onChange(); };
+/* The parts of one message box share one object, bx, made in makeComposer.
+   bx.c.to is who it goes to while the owner has not chosen (cfg.to()); c.chosen once they did. */
+const replying = (bx) => (bx.cfg.replying ? bx.cfg.replying() : null);
+const change = (bx) => { if (bx.cfg.onChange) bx.cfg.onChange(); };
+function valid(bx) {
+  const { c, cfg } = bx;
+  const r = replying(bx);
+  const text = bx.body.value.trim();
+  if (r) return !!text && !(r.verdict === 'choice' && BARE.test(text));
+  if (cfg.pending && !c.chosen && cfg.pending()) return false;
+  return c.to.length > 0 && text.length > 0;
+}
+const notify = (bx) => { bx.cfg.button.disabled = !valid(bx); };
+/** Naming an archived session brings it back: say so. */
+function note(bx, to) {
+  const names = to.filter(isArchived).map(nameOf);
+  bx.archivedLine.hidden = !names.length;
+  bx.archivedLine.textContent = names.length ? names.join(', ') + (names.length > 1 ? ' are archived. Sending brings them back.' : ' is archived. Sending brings it back.') : '';
+}
+function drawTo(bx) {
+  const { c, chips } = bx;
+  note(bx, c.to);
+  chips.replaceChildren(...c.to.map((hd) => h('span', { class: 'to-chip' }, isGroupName(hd) ? groupAv() : avatar(hd), nameOf(hd),
+    h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { c.to = c.to.filter((x) => x !== hd); choose(bx); bx.picker.input.focus(); } }, icon('x', 'xs')))));
+  paintTopic(bx);
+  notify(bx);
+}
+function choose(bx) { bx.c.chosen = true; drawTo(bx); change(bx); }
+/** The default moved (groups arrived, somebody joined): only the chips change, never the text or the focus. */
+function follow(bx) {
+  const { c, cfg } = bx;
+  if (!c.chosen && cfg.to().join() !== c.to.join()) { c.to = cfg.to().slice(); drawTo(bx); } else notify(bx);
+}
+function recipients(bx) {
+  const { c } = bx;
   const chips = h('span', { class: 'to-chips' });
   const toErr = h('p', { class: 'err', role: 'alert' });
-  const bodyErr = h('p', { class: 'err', role: 'alert' });
-  const replErr = h('p', { class: 'err', role: 'alert' });
-  const notify = () => { cfg.button.disabled = !valid(); };
   const archivedLine = h('p', { class: 'hint-l archived-l', role: 'status', hidden: true });
-  /** Naming an archived session brings it back: say so. */
-  const note = (to) => {
-    const names = to.filter(isArchived).map(nameOf);
-    archivedLine.hidden = !names.length;
-    archivedLine.textContent = names.length ? names.join(', ') + (names.length > 1 ? ' are archived. Sending brings them back.' : ' is archived. Sending brings it back.') : '';
-  };
-  const drawTo = () => {
-    note(c.to);
-    chips.replaceChildren(...c.to.map((hd) => h('span', { class: 'to-chip' }, isGroupName(hd) ? groupAv() : avatar(hd), nameOf(hd),
-      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { c.to = c.to.filter((x) => x !== hd); choose(); picker.input.focus(); } }, icon('x', 'xs')))));
-    paintTopic();
-    notify();
-  };
-  const choose = () => { c.chosen = true; drawTo(); change(); };
-  /** The default moved (groups arrived, somebody joined): only the chips change, never the text or the focus. */
-  const follow = () => {
-    if (!c.chosen && cfg.to().join() !== c.to.join()) { c.to = cfg.to().slice(); drawTo(); } else notify();
-  };
   const picker = makePicker({ chips, exclude: () => c.to, groups: true, onError: (m) => { toErr.textContent = m; },
-    onPick: (v) => { if (!c.to.includes(v)) c.to.push(v); toErr.textContent = ''; choose(); },
-    onBackspace: () => { if (c.to.length) { c.to.pop(); choose(); } } });
-  const body = h('textarea', { id: id + '-body', rows: cfg.rows, 'aria-label': cfg.bodyLabel || 'Message', placeholder: cfg.placeholder || 'Write plainly. Blank lines make paragraphs.' });
-  const dflt = () => (c.kind === 'fyi' || c.kind === 'status' ? 'notify' : prefs.mode);
-  const effMode = () => c.mode || dflt();
-  const refs = h('textarea', { id: id + '-refs', class: 'sm', rows: 2, 'aria-label': 'References', placeholder: 'Paths or message ids, separated by commas or new lines' });
-  const repl = h('input', { id: id + '-repl', type: 'text', 'aria-label': 'Replaces decision', placeholder: 'm123', autocomplete: 'off', spellcheck: 'false' });
-  const replField = h('div', { class: 'field', hidden: true }, h('label', { for: repl.id, text: 'Replaces decision' }), repl, replErr);
-  // A reply takes its delivery and its place from the message it answers.
-  function paintMore() {
-    replField.hidden = !!replying() || !(c.kind === 'decision' || c.kind === 'pivot');
-    change();
-  }
-  /* Addressing one group continues that group's conversation; "New topic" starts a separate thread. */
-  const soloGroup = () => (!cfg.threadId && c.to.length === 1 && isGroupName(c.to[0]) ? c.to[0].replace(/^@/, '') : null);
-  const topicHint = h('p', { class: 'hint-l', id: id + '-th' });
-  const topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New topic', 'aria-describedby': id + '-th' }, h('i', { class: 'sw-k' }));
-  topicSw.addEventListener('click', () => { c.newTopic = !c.newTopic; paintTopic(); change(); });
-  const topicField = h('div', { class: 'field topic', hidden: true }, h('div', { class: 'sw-row' }, h('span', { class: 'label', text: 'New topic' }), topicSw), topicHint);
-  function paintTopic() {
-    const g = soloGroup();
-    topicField.hidden = !g;
-    if (!g) c.newTopic = false;
-    topicSw.setAttribute('aria-checked', String(c.newTopic));
-    topicHint.textContent = g ? (c.newTopic ? 'Starts a separate thread for @' + g + '.' : 'Continues the @' + g + ' conversation.') : '';
-  }
-  function valid() {
-    const r = replying();
-    const text = body.value.trim();
-    if (r) return !!text && !(r.verdict === 'choice' && BARE.test(text));
-    if (cfg.pending && !c.chosen && cfg.pending()) return false;
-    return c.to.length > 0 && text.length > 0;
-  }
-  async function send() {
-    if (!valid()) return;
-    bodyErr.textContent = ''; replErr.textContent = '';
-    const r = replying();
-    let text = body.value;
-    if (r && r.verdict && !new RegExp('^\\s*' + KEYWORD[r.verdict], 'i').test(text)) text = KEYWORD[r.verdict] + ' ' + text;
-    const payload = r ? { messageId: r.id, body: text } : { to: c.to.slice(), body: text };
-    if (r && r.verdict) payload.verdict = r.verdict;
-    if (c.kind) payload.kind = c.kind;
-    const refList = refs.value.split(/[,\n]+/).map((x) => x.trim()).filter(Boolean);
-    if (refList.length) payload.references = refList;
-    if (!r) {
-      if (soloGroup() && c.newTopic) payload.newThread = true;
-      if (cfg.threadId) payload.threadId = cfg.threadId;
-      if (c.mode) payload.mode = c.mode;
-      if (!replField.hidden && repl.value.trim()) {
-        const mm = /^m?(\d+)$/i.exec(repl.value.trim());
-        if (!mm) { replErr.textContent = 'Use a message id like m123.'; setTimeout(() => api2.showRefs(), 0); return; } // after the click, which closes popovers
-        payload.supersedes = Number(mm[1]);
-      }
+    onPick: (v) => { if (!c.to.includes(v)) c.to.push(v); toErr.textContent = ''; choose(bx); },
+    onBackspace: () => { if (c.to.length) { c.to.pop(); choose(bx); } } });
+  Object.assign(bx, { chips, toErr, archivedLine, picker });
+}
+function fields(bx) {
+  const { id, cfg } = bx;
+  bx.body = h('textarea', { id: id + '-body', rows: cfg.rows, 'aria-label': cfg.bodyLabel || 'Message', placeholder: cfg.placeholder || 'Write plainly. Blank lines make paragraphs.' });
+  bx.refs = h('textarea', { id: id + '-refs', class: 'sm', rows: 2, 'aria-label': 'References', placeholder: 'Paths or message ids, separated by commas or new lines' });
+  bx.repl = h('input', { id: id + '-repl', type: 'text', 'aria-label': 'Replaces decision', placeholder: 'm123', autocomplete: 'off', spellcheck: 'false' });
+  bx.replField = h('div', { class: 'field', hidden: true }, h('label', { for: bx.repl.id, text: 'Replaces decision' }), bx.repl, bx.replErr);
+}
+const dflt = (c) => (c.kind === 'fyi' || c.kind === 'status' ? 'notify' : prefs.mode);
+// A reply takes its delivery and its place from the message it answers.
+function paintMore(bx) {
+  bx.replField.hidden = !!replying(bx) || !(bx.c.kind === 'decision' || bx.c.kind === 'pivot');
+  change(bx);
+}
+/* Addressing one group continues that group's conversation; "New topic" starts a separate thread. */
+const soloGroup = ({ cfg, c }) => (!cfg.threadId && c.to.length === 1 && isGroupName(c.to[0]) ? c.to[0].replace(/^@/, '') : null);
+function newTopicField(bx) {
+  const { id, c } = bx;
+  bx.topicHint = h('p', { class: 'hint-l', id: id + '-th' });
+  bx.topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New topic', 'aria-describedby': id + '-th' }, h('i', { class: 'sw-k' }));
+  bx.topicSw.addEventListener('click', () => { c.newTopic = !c.newTopic; paintTopic(bx); change(bx); });
+  bx.topicField = h('div', { class: 'field topic', hidden: true }, h('div', { class: 'sw-row' }, h('span', { class: 'label', text: 'New topic' }), bx.topicSw), bx.topicHint);
+}
+function paintTopic(bx) {
+  const { c } = bx;
+  const g = soloGroup(bx);
+  bx.topicField.hidden = !g;
+  if (!g) c.newTopic = false;
+  bx.topicSw.setAttribute('aria-checked', String(c.newTopic));
+  bx.topicHint.textContent = g ? (c.newTopic ? 'Starts a separate thread for @' + g + '.' : 'Continues the @' + g + ' conversation.') : '';
+}
+/** What goes to the broker; null when a field is wrong, which is then said on screen. */
+function payloadOf(bx, r) {
+  const { c, cfg, refs, repl } = bx;
+  let text = bx.body.value;
+  if (r && r.verdict && !new RegExp('^\\s*' + KEYWORD[r.verdict], 'i').test(text)) text = KEYWORD[r.verdict] + ' ' + text;
+  const payload = r ? { messageId: r.id, body: text } : { to: c.to.slice(), body: text };
+  if (r && r.verdict) payload.verdict = r.verdict;
+  if (c.kind) payload.kind = c.kind;
+  const refList = refs.value.split(/[,\n]+/).map((x) => x.trim()).filter(Boolean);
+  if (refList.length) payload.references = refList;
+  if (!r) {
+    if (soloGroup(bx) && c.newTopic) payload.newThread = true;
+    if (cfg.threadId) payload.threadId = cfg.threadId;
+    if (c.mode) payload.mode = c.mode;
+    if (!bx.replField.hidden && repl.value.trim()) {
+      const mm = /^m?(\d+)$/i.exec(repl.value.trim());
+      if (!mm) { bx.replErr.textContent = 'Use a message id like m123.'; setTimeout(() => bx.api.showRefs(), 0); return null; } // after the click, which closes popovers
+      payload.supersedes = Number(mm[1]);
     }
-    // The message leaves the box now; what the owner does next is a new one.
-    const epoch = signOuts;
-    const job = cfg.take(save());
-    let res;
-    try { res = await api(r ? '/api/reply' : '/api/send', { method: 'POST', body: payload }); } catch (e) {
-      if (epoch === signOuts) job.fail(e.code === 'broker_down' ? KEPT : e.code === 'network' ? UNSURE : e.message);
-      return;
-    }
-    if (epoch === signOuts) await job.done(res, payload, r);
   }
-  /** What a draft keeps, and how it comes back. */
-  const save = () => ({ body: body.value, kind: c.kind, mode: c.mode, refs: refs.value, repl: repl.value, newTopic: c.newTopic,
-    reply: replying(), to: c.chosen ? c.to.slice() : null, error: bodyErr.textContent });
-  function load(d) {
-    body.value = d.body || ''; body.style.height = ''; refs.value = d.refs || ''; repl.value = d.repl || '';
-    c.kind = d.kind || null; c.mode = d.mode || null; c.newTopic = !!d.newTopic;
-    c.chosen = !!d.to; c.to = (d.to || cfg.to()).slice();
-    bodyErr.textContent = d.error || ''; replErr.textContent = '';
-    drawTo(); paintMore();
+  return payload;
+}
+async function send(bx) {
+  if (!valid(bx)) return;
+  bx.bodyErr.textContent = ''; bx.replErr.textContent = '';
+  const r = replying(bx);
+  const payload = payloadOf(bx, r);
+  if (!payload) return;
+  // The message leaves the box now; what the owner does next is a new one.
+  const epoch = signOuts;
+  const job = bx.cfg.take(save(bx));
+  let res;
+  try { res = await api(r ? '/api/reply' : '/api/send', { method: 'POST', body: payload }); } catch (e) {
+    if (epoch === signOuts) job.fail(e.code === 'broker_down' ? KEPT : e.code === 'network' ? UNSURE : e.message);
+    return;
   }
-  body.addEventListener('input', () => { autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : 560); bodyErr.textContent = ''; notify(); change(); });
-  for (const n of [refs, repl]) n.addEventListener('input', change);
-  for (const n of [body, refs, repl]) n.addEventListener('keydown', (e) => { if (isSendKey(e)) { e.preventDefault(); send(); } });
-  cfg.button.addEventListener('click', send);
-  const api2 = { c, note, archivedLine, picker, toErr, bodyErr, body, topicField, send, valid, notify, follow, save, load, paintMore, refs, repl, replField, effMode, setKind: (v) => { c.kind = v; paintMore(); notify(); }, setMode: (v) => { c.mode = v; paintMore(); }, showRefs: () => {} };
-  drawTo(); paintMore();
-  return api2;
+  if (epoch === signOuts) await job.done(res, payload, r);
+}
+/** What a draft keeps, and how it comes back. */
+function save(bx) {
+  const { c } = bx;
+  return { body: bx.body.value, kind: c.kind, mode: c.mode, refs: bx.refs.value, repl: bx.repl.value, newTopic: c.newTopic,
+    reply: replying(bx), to: c.chosen ? c.to.slice() : null, error: bx.bodyErr.textContent };
+}
+function load(bx, d) {
+  const { c, body } = bx;
+  body.value = d.body || ''; body.style.height = ''; bx.refs.value = d.refs || ''; bx.repl.value = d.repl || '';
+  c.kind = d.kind || null; c.mode = d.mode || null; c.newTopic = !!d.newTopic;
+  c.chosen = !!d.to; c.to = (d.to || bx.cfg.to()).slice();
+  bx.bodyErr.textContent = d.error || ''; bx.replErr.textContent = '';
+  drawTo(bx); paintMore(bx);
+}
+function listen(bx) {
+  const { cfg, body, refs, repl } = bx;
+  body.addEventListener('input', () => { autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : 560); bx.bodyErr.textContent = ''; notify(bx); change(bx); });
+  for (const n of [refs, repl]) n.addEventListener('input', () => change(bx));
+  for (const n of [body, refs, repl]) n.addEventListener('keydown', (e) => { if (isSendKey(e)) { e.preventDefault(); send(bx); } });
+  cfg.button.addEventListener('click', () => send(bx));
+}
+export function makeComposer(cfg) {
+  const id = 'cp' + nextUid();
+  const c = { to: cfg.to().slice(), chosen: false, kind: null, mode: null, newTopic: false };
+  const bx = { cfg, id, c, bodyErr: h('p', { class: 'err', role: 'alert' }), replErr: h('p', { class: 'err', role: 'alert' }) };
+  recipients(bx);
+  fields(bx);
+  newTopicField(bx);
+  listen(bx);
+  const { archivedLine, picker, toErr, bodyErr, body, topicField, refs, repl, replField } = bx;
+  bx.api = { c, note: (to) => note(bx, to), archivedLine, picker, toErr, bodyErr, body, topicField, send: () => send(bx), valid: () => valid(bx), notify: () => notify(bx),
+    follow: () => follow(bx), save: () => save(bx), load: (d) => load(bx, d), paintMore: () => paintMore(bx), refs, repl, replField, effMode: () => c.mode || dflt(c),
+    setKind: (v) => { c.kind = v; paintMore(bx); notify(bx); }, setMode: (v) => { c.mode = v; paintMore(bx); }, showRefs: () => {} };
+  drawTo(bx); paintMore(bx);
+  return bx.api;
 }

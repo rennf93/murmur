@@ -55,7 +55,7 @@ function openChat(host, args) {
 }
 
 /* ---------- boot ---------- */
-function boot() {
+function grabElements() {
   for (const id of ['rail', 'favicon', 'skip', 'app', 'side', 'people', 'peer-filter', 'side-foot', 'conn', 'conn-text', 'menu-btn', 'page-title', 'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn',
     'seg-waiting', 'seg-waiting-n', 'seg-all', 'chips', 'threadlist', 'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list',
     'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters', 'row-act',
@@ -68,18 +68,14 @@ function boot() {
   el.viewPane = el.view.parentElement;
   el.brand = el.conn.parentElement;
   chatPage.host = el.chatMain;
-  buildRail();
-  if (at && at.view === 'all') setViewName('all');
-  hydrateIcons(document);
-  el.cmdkKbd.textContent = MOD + ' K';
+}
+function followViewport() {
   // A centered window follows what is visible, so it stays above a phone's keyboard.
   const vv = window.visualViewport;
   const fit = () => { root.style.setProperty('--vv-top', vv.offsetTop + 'px'); root.style.setProperty('--vv-h', vv.height + 'px'); };
   if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit(); }
-  setOfflineOpen(prefs.offline);
-  wireTips();
-  paintTheme();
-
+}
+function wireShell() {
   el.themeBtn.addEventListener('click', toggleTheme);
   document.addEventListener('click', clickThrough);
   mqDark.addEventListener('change', (e) => {
@@ -92,6 +88,8 @@ function boot() {
   mqNarrow.addEventListener('change', closeNav);
   new ResizeObserver(fitRows).observe(el.list);
   syncSide();
+}
+function wireList() {
   el.peerFilter.addEventListener('input', () => { setPeerQuery(el.peerFilter.value); renderPeers(); });
   el.peerFilter.addEventListener('keydown', (e) => { if (e.key === 'Escape' && el.peerFilter.value) { e.stopPropagation(); el.peerFilter.value = ''; setPeerQuery(''); renderPeers(); } });
   el.segWaiting.addEventListener('click', () => setView('waiting'));
@@ -99,6 +97,8 @@ function boot() {
   el.list.addEventListener('keydown', listKeys);
   el.cmdkBtn.addEventListener('click', openPalette);
   el.newBtn.addEventListener('click', () => openComposer());
+}
+function wireHistoryAndKeys() {
   window.addEventListener('popstate', () => { moved(); });
   window.addEventListener('popstate', route);
   window.addEventListener('pagehide', keepAt);
@@ -106,7 +106,8 @@ function boot() {
   el.skip.addEventListener('click', (e) => { e.preventDefault(); (page === chatPage ? $('#threadlist-wrap') : el.main).focus(); });
   document.addEventListener('keydown', onKey);
   watchScrollbars();
-
+}
+function wireLayers() {
   for (const layer of [el.paletteLayer, el.sheetLayer, el.keysLayer, el.confirmLayer]) {
     layer.addEventListener('click', (e) => { if (e.target.hasAttribute('data-close')) closeLayer(layer); });
   }
@@ -114,6 +115,8 @@ function boot() {
   el.sheetClose.addEventListener('click', () => closeLayer(el.sheetLayer));
   el.palInput.addEventListener('input', () => { pal.mode = 'normal'; buildPalette(); palFilterVis(); findThreads(); });
   el.palInput.addEventListener('keydown', palKeys);
+}
+function wireRowActions() {
   el.rowAct.addEventListener('click', () => {
     const id = Number(el.rowAct.dataset.id);
     const ent = state.inbox && state.inbox.threads.find((x) => x.threadId === id);
@@ -124,7 +127,8 @@ function boot() {
   el.list.addEventListener('mouseleave', () => hideRowAct());
   el.list.addEventListener('focusout', () => hideRowAct());
   buildPalFilters();
-
+}
+function wireSignin() {
   el.signinForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const code = el.signinCode.value.trim();
@@ -138,15 +142,37 @@ function boot() {
     if (signedOut()) signedIn(e.newValue); else setKey(e.newValue);
   });
   window.addEventListener('hashchange', () => { const code = takeCode(); if (code) enter(code); });
+}
+function startTimers() {
+  setInterval(refreshTimes, 30000);
+  setInterval(() => { if (key && !document.hidden) { loadStatus().catch(() => {}); refreshPage(); } }, 10000);
+  setInterval(() => { if (key && !document.hidden) visit(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshTimes(); if (key) { refreshSoon(); visit(); } } });
+}
+function boot() {
+  grabElements();
+  buildRail();
+  if (at && at.view === 'all') setViewName('all');
+  hydrateIcons(document);
+  el.cmdkKbd.textContent = MOD + ' K';
+  followViewport();
+  setOfflineOpen(prefs.offline);
+  wireTips();
+  paintTheme();
+
+  wireShell();
+  wireList();
+  wireHistoryAndKeys();
+  wireLayers();
+  wireRowActions();
+  buildPalFilters();
+  wireSignin();
 
   renderPeers();
   renderList();
   viewEmpty();
   showPane('list');
-  setInterval(refreshTimes, 30000);
-  setInterval(() => { if (key && !document.hidden) { loadStatus().catch(() => {}); refreshPage(); } }, 10000);
-  setInterval(() => { if (key && !document.hidden) visit(); }, 60000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshTimes(); if (key) { refreshSoon(); visit(); } } });
+  startTimers();
   enter(linkCode);
 }
 onTrouble(setConn, lostKey);

@@ -142,6 +142,33 @@ function renderChips() {
   el.chips.replaceChildren(...parts);
   if (keepFocus) { const f = [...el.chips.children].find((c) => (c.id || c.textContent) === keepFocus); if (f) f.focus({ preventScroll: true }); }
 }
+function sayNoRows(box) {
+  // Never "nothing matches" while there are threads the filter has not been asked about.
+  const unread = state.view === 'all' && (state.hasMore || state.listFailed) && (state.person || state.kinds.size);
+  const filtered = state.person || state.kinds.size;
+  const f = state.tfilter;
+  if (state.listFailed) box.replaceChildren(empty('alert', 'Could not load threads', 'The list is not up to date.', { label: 'Try again', run: refilter }));
+  else if (unread) box.replaceChildren(empty('message', 'No match in the loaded threads', 'Older threads have not been searched yet.', { label: 'Load older threads', run: loadOlder }));
+  else if (state.view === 'waiting' && !filtered) box.replaceChildren(empty('inbox', 'Nothing is waiting on you', 'Questions and replies addressed to you will show up here.', { label: 'Browse all threads', run: () => setView('all') }));
+  else if (state.view === 'all' && !filtered && f !== 'unarchived') box.replaceChildren(empty('archive', 'No ' + (f === 'all' ? '' : TFILTERS.find((x) => x[0] === f)[1].toLowerCase() + ' ') + 'threads', 'Nothing matches this view yet.', { label: 'Show active threads', run: () => setTFilter('unarchived') }));
+  else box.replaceChildren(empty('message', 'No threads here', filtered ? 'Nothing matches the current filters.' : 'Threads appear once agents start talking.', filtered ? { label: 'Clear filters', run: () => { clearFilters(); redraw('people'); refilter(); } } : null));
+}
+function showRows(host, rows, focused, listed) {
+  const tabId = rows.some((r) => r.id === state.sel) ? state.sel : rows[0].id;
+  // A thread that rose moves there: where each row was, then a transform from it.
+  const was = new Map(rowsEnter || reduced ? [] : [...host.children].map((n) => [n.dataset.id, n.offsetTop]));
+  host.replaceChildren(...rows.map((r, i) => rowEl(r, r.id === tabId, i)));
+  for (const n of was.size ? host.children : []) {
+    const d = was.has(n.dataset.id) ? was.get(n.dataset.id) - n.offsetTop : 0;
+    if (d) n.animate([{ transform: 'translateY(' + d + 'px)' }, { transform: 'none' }], { duration: 250, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+  }
+  rowsEnter = false;
+  fitRows();
+  const f = focused && $(focused, host);
+  if (f) f.focus({ preventScroll: true });
+  const a = listed && $(listed, host);
+  if (a) openedPop.anchor = a;
+}
 export function renderList() {
   hideRowAct(true, true);
   renderSeg();
@@ -172,31 +199,10 @@ export function renderList() {
   rows.forEach((r) => seenRows.add(r.id));
   if (!rows.length) {
     host.replaceChildren(); host.hidden = true;
-    // Never "nothing matches" while there are threads the filter has not been asked about.
-    const unread = state.view === 'all' && (state.hasMore || state.listFailed) && (state.person || state.kinds.size);
-    const filtered = state.person || state.kinds.size;
-    const f = state.tfilter;
-    if (state.listFailed) box.replaceChildren(empty('alert', 'Could not load threads', 'The list is not up to date.', { label: 'Try again', run: refilter }));
-    else if (unread) box.replaceChildren(empty('message', 'No match in the loaded threads', 'Older threads have not been searched yet.', { label: 'Load older threads', run: loadOlder }));
-    else if (state.view === 'waiting' && !filtered) box.replaceChildren(empty('inbox', 'Nothing is waiting on you', 'Questions and replies addressed to you will show up here.', { label: 'Browse all threads', run: () => setView('all') }));
-    else if (state.view === 'all' && !filtered && f !== 'unarchived') box.replaceChildren(empty('archive', 'No ' + (f === 'all' ? '' : TFILTERS.find((x) => x[0] === f)[1].toLowerCase() + ' ') + 'threads', 'Nothing matches this view yet.', { label: 'Show active threads', run: () => setTFilter('unarchived') }));
-    else box.replaceChildren(empty('message', 'No threads here', filtered ? 'Nothing matches the current filters.' : 'Threads appear once agents start talking.', filtered ? { label: 'Clear filters', run: () => { clearFilters(); redraw('people'); refilter(); } } : null));
+    sayNoRows(box);
   } else {
     box.replaceChildren(); host.hidden = false;
-    const tabId = rows.some((r) => r.id === state.sel) ? state.sel : rows[0].id;
-    // A thread that rose moves there: where each row was, then a transform from it.
-    const was = new Map(rowsEnter || reduced ? [] : [...host.children].map((n) => [n.dataset.id, n.offsetTop]));
-    host.replaceChildren(...rows.map((r, i) => rowEl(r, r.id === tabId, i)));
-    for (const n of was.size ? host.children : []) {
-      const d = was.has(n.dataset.id) ? was.get(n.dataset.id) - n.offsetTop : 0;
-      if (d) n.animate([{ transform: 'translateY(' + d + 'px)' }, { transform: 'none' }], { duration: 250, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
-    }
-    rowsEnter = false;
-    fitRows();
-    const f = focused && $(focused, host);
-    if (f) f.focus({ preventScroll: true });
-    const a = listed && $(listed, host);
-    if (a) openedPop.anchor = a;
+    showRows(host, rows, focused, listed);
   }
   host.classList.toggle('picking', state.picked.size > 0);
   renderBulk();

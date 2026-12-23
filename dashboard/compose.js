@@ -19,6 +19,55 @@ export function openConversation(name) {
 /* new-message window */
 // Nobody is gone before the groups and the people are known.
 const gone = (x) => (isGroupName(x) ? state.groupsSeen && !state.groups.some((g) => '@' + g.name === x) : state.peers.length > 0 && !state.peers.some((p) => p.handle === x));
+/* The window's parts share one object, win: what was opened (o), its draft's place and owner, the box and its tools. */
+const shown = (win) => el.sheetBody.contains(win.send) && el.sheetLayer.classList.contains('open');
+const lock = (on) => { for (const n of el.sheetBody.children) n.inert = on; };
+const dirty = ({ m, o }) => !!(m.body.value || m.refs.value || m.c.kind || m.c.mode) || m.c.to.join() !== (o.to || []).join();
+function changed(win) {
+  if (!win.tools) return;
+  win.tools.paint();
+  if (win.sending) return;
+  const { m } = win;
+  // Once the recipients change, the draft is New message's.
+  if (win.owner && draftKey(m.c.to) !== win.owner) win.owner = '';
+  keepDraft(win.slot, dirty(win) ? Object.assign(m.save(), { to: m.c.to.slice(), for: win.owner, at: Date.now() }) : null);
+}
+function sent(win, res, payload) {
+  toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
+  leftOutNotice(res);
+  refreshSoon();
+  if (!shown(win)) { if (res.continues) wentOnLink(res.threadId); return; }
+  win.tools = null;
+  closeLayer(el.sheetLayer);
+  openThread(res.threadId);
+  if (res.continues) toast(WENT_ON, 'info');
+}
+/** The message leaves the window: what comes of it, sent or not. */
+function take(win, d) {
+  const { m, slot } = win;
+  const at = Date.now();
+  const to = m.c.to.slice();
+  const had = document.activeElement; // inert drops it
+  win.sending = true;
+  keepDraft(slot, null);
+  closePop(false);
+  lock(true);
+  win.send.disabled = true;
+  return {
+    done: (res, payload) => sent(win, res, payload),
+    fail: (why) => {
+      if (shown(win)) {
+        win.sending = false;
+        lock(false); m.bodyErr.textContent = why; m.notify(); changed(win);
+        if (document.activeElement === document.body) (el.sheetBody.contains(had) ? had : m.body).focus();
+        return;
+      }
+      // The owner has moved on: nothing on screen changes, New message holds it.
+      keepDraft(slot, Object.assign(d, { to, for: '', at, error: why }));
+      toast('Not sent to ' + to.map(nameOf).join(', ') + ', kept under New message: ' + why, 'err');
+    },
+  };
+}
 export function openComposer(o = {}) {
   const forKey = o.to ? draftKey(o.to) : '';
   // New message also takes over a draft whose recipient is no longer there to be asked for.
@@ -26,66 +75,21 @@ export function openComposer(o = {}) {
     .sort((a, b) => drafts[b].at - drafts[a].at);
   const slot = mine[0] || 'w:' + Date.now() + '.' + nextUid();
   const kept = drafts[slot] || {};
-  let owner = kept.for || forKey;
-  const send = sendButton();
-  const shown = () => el.sheetBody.contains(send) && el.sheetLayer.classList.contains('open');
-  const lock = (on) => { for (const n of el.sheetBody.children) n.inert = on; };
-  let tools = null;
-  let sending = false;
-  const dirty = () => !!(m.body.value || m.refs.value || m.c.kind || m.c.mode) || m.c.to.join() !== (o.to || []).join();
-  const changed = () => {
-    if (!tools) return;
-    tools.paint();
-    if (sending) return;
-    // Once the recipients change, the draft is New message's.
-    if (owner && draftKey(m.c.to) !== owner) owner = '';
-    keepDraft(slot, dirty() ? Object.assign(m.save(), { to: m.c.to.slice(), for: owner, at: Date.now() }) : null);
-  };
+  const win = { o, slot, owner: kept.for || forKey, send: sendButton(), tools: null, sending: false, m: null };
   const m = makeComposer({
-    to: () => o.to || [], rows: 5, button: send, onChange: () => changed(), placeholder: 'Start with the headline. Blank lines make paragraphs.',
-    take: (d) => {
-      const at = Date.now();
-      const to = m.c.to.slice();
-      const had = document.activeElement; // inert drops it
-      sending = true;
-      keepDraft(slot, null);
-      closePop(false);
-      lock(true);
-      send.disabled = true;
-      return {
-        done: (res, payload) => {
-          toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
-          leftOutNotice(res);
-          refreshSoon();
-          if (!shown()) { if (res.continues) wentOnLink(res.threadId); return; }
-          tools = null;
-          closeLayer(el.sheetLayer);
-          openThread(res.threadId);
-          if (res.continues) toast(WENT_ON, 'info');
-        },
-        fail: (why) => {
-          if (shown()) {
-            sending = false;
-            lock(false); m.bodyErr.textContent = why; m.notify(); changed();
-            if (document.activeElement === document.body) (el.sheetBody.contains(had) ? had : m.body).focus();
-            return;
-          }
-          // The owner has moved on: nothing on screen changes, New message holds it.
-          keepDraft(slot, Object.assign(d, { to, for: '', at, error: why }));
-          toast('Not sent to ' + to.map(nameOf).join(', ') + ', kept under New message: ' + why, 'err');
-        },
-      };
-    },
+    to: () => o.to || [], rows: 5, button: win.send, onChange: () => changed(win), placeholder: 'Start with the headline. Blank lines make paragraphs.',
+    take: (d) => take(win, d),
   });
+  win.m = m;
   m.picker.input.placeholder = 'People or groups';
   m.body.classList.add('cm-ta');
   m.load(Object.assign({}, kept, { to: kept.to || o.to }));
-  tools = makeToolbar(m, send, () => changed());
-  tools.paint();
+  win.tools = makeToolbar(m, win.send, () => changed(win));
+  win.tools.paint();
   el.sheetBody.replaceChildren(...[
     o.ctx ? h('p', { class: 'sheet-ctx', text: o.ctx }) : null,
     h('div', { class: 'cm-to' }, h('label', { class: 'to-lbl', for: m.picker.input.id, text: 'To' }), m.picker.el),
-    m.toErr, m.archivedLine, m.topicField, m.body, m.bodyErr, tools.el].filter(Boolean));
+    m.toErr, m.archivedLine, m.topicField, m.body, m.bodyErr, win.tools.el].filter(Boolean));
   for (const n of el.sheetBody.children) n.inert = false;
   openLayer(el.sheetLayer, m.c.to.length ? m.body : m.picker.input);
   if (m.body.value) autogrow(m.body, 560);

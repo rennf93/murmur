@@ -20,98 +20,130 @@ function switchEl(label, on, onChange) {
 }
 const section = (name, ...rows) => h('section', { class: 'set-sec', id: 'set-' + name.toLowerCase(), 'aria-label': name }, h('h2', { text: name }), h('div', { class: 'set-card' }, rows));
 
-/** Access: the address, sharing, start with the computer, signed-in browsers and codes. */
+/* Access: the address, sharing, start with the computer, signed-in browsers and codes.
+   Its parts share one object, ac: the card, what the broker last said (a) and what is being done with it. */
+const post = (path, body) => api(path, { method: 'POST', body });
+const reload = async (ac) => { ac.a = await api('/api/access'); paintAccess(ac); };
+const fail = (ac, e) => { toast(e.message, 'err'); paintAccess(ac); reload(ac).catch(() => {}); };
+const btn = (k, text, onclick, cls, label) => h('button', { type: 'button', class: 'btn btn-s ' + (cls || 'btn-outline'), 'data-k': k, 'aria-label': label, onclick, text });
+const focusK = ({ card }, k) => { const n = card.querySelector('[data-k="' + k + '"]') || card.querySelector('[data-k]'); if (n) n.focus({ preventScroll: true }); };
+function addressRow(ac) {
+  const { a } = ac;
+  const out = row('Address', 'Bookmark this. It never changes.', h('div', { class: 'set-ctl' },
+    h('code', { class: 'set-code', text: a.address }),
+    h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy', 'aria-label': 'Copy address', onclick: () => copyText(a.address, 'address') }, icon('copy', 's')),
+    a.here ? btn('change', 'Change', () => { ac.editing = !ac.editing; paintAccess(ac); if (ac.editing) focusK(ac, 'host'); }, 'btn-ghost') : null));
+  if (ac.moved) out.append(h('p', { class: 'set-d set-more', text: 'Open it and sign in there once. This one keeps working.' }));
+  if (ac.editing && a.here) out.append(hostForm(ac));
+  return out;
+}
+function hostForm(ac) {
+  const input = h('input', { type: 'text', 'data-k': 'host', 'aria-label': 'Computer name', 'aria-describedby': 'st-host-err', maxlength: '253', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  input.value = ac.a.host;
+  const err = h('p', { class: 'err', id: 'st-host-err', role: 'alert' });
+  const save = once(async (host) => {
+    const old = ac.a.address;
+    try { ac.a = await post('/api/access', { host }); } catch (e) {
+      if (!here(input)) { toast('Could not change the address: ' + e.message, 'err'); return; }
+      err.textContent = e.message; input.setAttribute('aria-invalid', 'true'); input.focus(); return;
+    }
+    ac.editing = false;
+    ac.moved = ac.a.address !== old;
+    paintAccess(ac); focusK(ac, 'change');
+    if (ac.moved) announce('The address is now ' + ac.a.address + '. Open it and sign in there once. This one keeps working.');
+  });
+  const typed = () => { if (input.value.trim()) save(input.value.trim()); };
+  input.addEventListener('input', () => { err.textContent = ''; input.removeAttribute('aria-invalid'); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
+  return h('div', { class: 'field set-more' }, input, err, h('div', { class: 'set-ctl' }, btn('save', 'Save', typed, 'btn-outline', 'Save name'), btn('default', 'Use the default', () => save(null), 'btn-ghost')));
+}
+function toggle(ac, name, label, on) {
+  if (!ac.a.here) return h('span', { class: 'muted', text: on ? 'On' : 'Off' });
+  const sw = switchEl(label, on, (v) => post('/api/access', { [name]: v }).then((next) => { ac.a = next; paintAccess(ac); }).catch((e) => fail(ac, e)));
+  sw.dataset.k = name;
+  return sw;
+}
+async function signOut(ac, b) {
+  const used = key;
+  if (b.you && !(await confirmDialog({ title: 'Sign out this browser?', text: 'You need a new code to sign in here again.', confirmLabel: 'Sign out' }))) return;
+  try { await post('/api/access/signout', { id: b.id }); } catch (e) { if (e.status !== 404) { fail(ac, e); return; } }
+  if (b.you) { forgetDrafts(); lostKey(used); return; }
+  toast('Signed out ' + b.name);
+  reload(ac).catch((e) => fail(ac, e));
+}
+const browserRow = (ac, b) => row(b.name, (b.you ? 'This browser, signed in ' : 'Signed in ') + DATE_SHORT.format(b.createdAt) + (b.you ? '' : ', last used ' + ago(b.usedAt)),
+  h('div', { class: 'set-ctl' }, b.you ? h('span', { class: 'muted', text: 'now' }) : null,
+    ac.a.here || b.you ? btn('out:' + b.id, 'Sign out', () => signOut(ac, b), 'btn-ghost', 'Sign out ' + b.name) : null));
+function deviceRow(ac) {
+  const { a } = ac;
+  const out = row('Add a device', 'Open the address there and enter a code.', a.here ? btn('code', 'Show a code', async () => {
+    try { ac.code = await post('/api/access/code', {}); } catch (e) { fail(ac, e); return; }
+    paintAccess(ac);
+    announce('Code ' + ac.code.code.split('').join(' ') + '. Works once, for 10 minutes');
+  }) : null);
+  const { code } = ac;
+  if (code && code.expiresAt > now()) out.append(h('div', { class: 'set-more' }, h('p', { class: 'code', text: code.code }), h('p', { class: 'set-d', text: 'Works once, for 10 minutes' })));
+  if (!a.sharing) out.append(h('p', { class: 'set-d set-more', text: 'Turn on sharing so other devices can reach this computer.' }));
+  return out;
+}
+function paintAccess(ac) {
+  const { a, card } = ac;
+  ac.drawn = JSON.stringify(a);
+  const had = card.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  card.replaceChildren(...[
+    addressRow(ac),
+    row('Share on the local network', 'Other devices can open this address and sign in with a code. Traffic is not encrypted, so use it on a network you trust.', toggle(ac, 'sharing', 'Share on the local network', a.sharing)),
+    a.atLogin == null ? null : row('Start with the computer', 'Keeps this page available after a restart. Takes effect at your next login.', toggle(ac, 'atLogin', 'Start with the computer', a.atLogin)),
+    ...a.browsers.slice().sort((x, y) => y.you - x.you).map((b) => browserRow(ac, b)),
+    deviceRow(ac),
+    a.here ? null : h('p', { class: 'set-note', text: 'Change these on the computer that runs murmur.' }),
+  ].filter(Boolean));
+  if (had) focusK(ac, had);
+}
+async function refreshAccess(ac) {
+  let next;
+  try { next = await api('/api/access'); } catch (e) { if (!ac.a) ac.card.replaceChildren(row('Not available', e.message, null)); return; }
+  // A repaint would drop the name being typed; an unchanged answer is not worth one.
+  if (ac.editing || JSON.stringify(next) === ac.drawn) return;
+  ac.a = next;
+  paintAccess(ac);
+}
 function accessSection() {
   const sec = section('Access');
-  const card = sec.lastChild;
-  let a = null;
-  let drawn = '';
-  let editing = false;
-  let moved = false;
-  let code = null;
-  const post = (path, body) => api(path, { method: 'POST', body });
-  const reload = async () => { a = await api('/api/access'); paint(); };
-  const fail = (e) => { toast(e.message, 'err'); paint(); reload().catch(() => {}); };
-  const btn = (k, text, onclick, cls, label) => h('button', { type: 'button', class: 'btn btn-s ' + (cls || 'btn-outline'), 'data-k': k, 'aria-label': label, onclick, text });
-  const focusK = (k) => { const n = card.querySelector('[data-k="' + k + '"]') || card.querySelector('[data-k]'); if (n) n.focus({ preventScroll: true }); };
-  function addressRow() {
-    const out = row('Address', 'Bookmark this. It never changes.', h('div', { class: 'set-ctl' },
-      h('code', { class: 'set-code', text: a.address }),
-      h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy', 'aria-label': 'Copy address', onclick: () => copyText(a.address, 'address') }, icon('copy', 's')),
-      a.here ? btn('change', 'Change', () => { editing = !editing; paint(); if (editing) focusK('host'); }, 'btn-ghost') : null));
-    if (moved) out.append(h('p', { class: 'set-d set-more', text: 'Open it and sign in there once. This one keeps working.' }));
-    if (!editing || !a.here) return out;
-    const input = h('input', { type: 'text', 'data-k': 'host', 'aria-label': 'Computer name', 'aria-describedby': 'st-host-err', maxlength: '253', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-    input.value = a.host;
-    const err = h('p', { class: 'err', id: 'st-host-err', role: 'alert' });
-    const save = once(async (host) => {
-      const old = a.address;
-      try { a = await post('/api/access', { host }); } catch (e) {
-        if (!here(input)) { toast('Could not change the address: ' + e.message, 'err'); return; }
-        err.textContent = e.message; input.setAttribute('aria-invalid', 'true'); input.focus(); return;
-      }
-      editing = false;
-      moved = a.address !== old;
-      paint(); focusK('change');
-      if (moved) announce('The address is now ' + a.address + '. Open it and sign in there once. This one keeps working.');
-    });
-    const typed = () => { if (input.value.trim()) save(input.value.trim()); };
-    input.addEventListener('input', () => { err.textContent = ''; input.removeAttribute('aria-invalid'); });
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
-    out.append(h('div', { class: 'field set-more' }, input, err, h('div', { class: 'set-ctl' }, btn('save', 'Save', typed, 'btn-outline', 'Save name'), btn('default', 'Use the default', () => save(null), 'btn-ghost'))));
-    return out;
-  }
-  function toggle(name, label, on) {
-    if (!a.here) return h('span', { class: 'muted', text: on ? 'On' : 'Off' });
-    const sw = switchEl(label, on, (v) => post('/api/access', { [name]: v }).then((next) => { a = next; paint(); }).catch(fail));
-    sw.dataset.k = name;
-    return sw;
-  }
-  async function signOut(b) {
-    const used = key;
-    if (b.you && !(await confirmDialog({ title: 'Sign out this browser?', text: 'You need a new code to sign in here again.', confirmLabel: 'Sign out' }))) return;
-    try { await post('/api/access/signout', { id: b.id }); } catch (e) { if (e.status !== 404) { fail(e); return; } }
-    if (b.you) { forgetDrafts(); lostKey(used); return; }
-    toast('Signed out ' + b.name);
-    reload().catch(fail);
-  }
-  const browserRow = (b) => row(b.name, (b.you ? 'This browser, signed in ' : 'Signed in ') + DATE_SHORT.format(b.createdAt) + (b.you ? '' : ', last used ' + ago(b.usedAt)),
-    h('div', { class: 'set-ctl' }, b.you ? h('span', { class: 'muted', text: 'now' }) : null,
-      a.here || b.you ? btn('out:' + b.id, 'Sign out', () => signOut(b), 'btn-ghost', 'Sign out ' + b.name) : null));
-  function deviceRow() {
-    const out = row('Add a device', 'Open the address there and enter a code.', a.here ? btn('code', 'Show a code', async () => {
-      try { code = await post('/api/access/code', {}); } catch (e) { fail(e); return; }
-      paint();
-      announce('Code ' + code.code.split('').join(' ') + '. Works once, for 10 minutes');
-    }) : null);
-    if (code && code.expiresAt > now()) out.append(h('div', { class: 'set-more' }, h('p', { class: 'code', text: code.code }), h('p', { class: 'set-d', text: 'Works once, for 10 minutes' })));
-    if (!a.sharing) out.append(h('p', { class: 'set-d set-more', text: 'Turn on sharing so other devices can reach this computer.' }));
-    return out;
-  }
-  function paint() {
-    drawn = JSON.stringify(a);
-    const had = card.contains(document.activeElement) ? document.activeElement.dataset.k : null;
-    card.replaceChildren(...[
-      addressRow(),
-      row('Share on the local network', 'Other devices can open this address and sign in with a code. Traffic is not encrypted, so use it on a network you trust.', toggle('sharing', 'Share on the local network', a.sharing)),
-      a.atLogin == null ? null : row('Start with the computer', 'Keeps this page available after a restart. Takes effect at your next login.', toggle('atLogin', 'Start with the computer', a.atLogin)),
-      ...a.browsers.slice().sort((x, y) => y.you - x.you).map(browserRow),
-      deviceRow(),
-      a.here ? null : h('p', { class: 'set-note', text: 'Change these on the computer that runs murmur.' }),
-    ].filter(Boolean));
-    if (had) focusK(had);
-  }
-  async function refresh() {
-    let next;
-    try { next = await api('/api/access'); } catch (e) { if (!a) card.replaceChildren(row('Not available', e.message, null)); return; }
-    // A repaint would drop the name being typed; an unchanged answer is not worth one.
-    if (editing || JSON.stringify(next) === drawn) return;
-    a = next;
-    paint();
-  }
-  return { sec, refresh };
+  const ac = { card: sec.lastChild, a: null, drawn: '', editing: false, moved: false, code: null };
+  return { sec, refresh: () => refreshAccess(ac) };
 }
 
+/* The profile form's fields and what the broker holds (st) share one object, pf. */
+const dirty = ({ save, dispIn, roleIn, st }) => { save.disabled = dispIn.value.trim() === (st.display || '') && roleIn.value.trim() === (st.role || ''); };
+function saver(pf) {
+  return once(async () => {
+    if (pf.save.disabled) return;
+    const { dispIn, roleIn, dErr, rErr } = pf;
+    const d = dispIn.value.trim();
+    const r = roleIn.value.trim();
+    dErr.textContent = ''; rErr.textContent = '';
+    dispIn.removeAttribute('aria-invalid'); roleIn.removeAttribute('aria-invalid');
+    if (!d) { dErr.textContent = 'Enter the name other agents should see.'; dispIn.setAttribute('aria-invalid', 'true'); dispIn.focus(); return; }
+    if (d.length > 60) { dErr.textContent = 'Keep the name to 60 characters or fewer.'; dispIn.setAttribute('aria-invalid', 'true'); dispIn.focus(); return; }
+    if (r.length > 60) { rErr.textContent = 'Keep the role to 60 characters or fewer.'; roleIn.setAttribute('aria-invalid', 'true'); roleIn.focus(); return; }
+    pf.save.disabled = true;
+    try {
+      const body = {};
+      if (d !== (pf.st.display || '')) body.display = d;
+      if (r !== (pf.st.role || '')) body.role = r;
+      pf.st = await api('/api/settings', { method: 'POST', body });
+      setProfile(pf.st);
+      renderPeers();
+      toast('Profile saved');
+      loadStatus().catch(() => {});
+    } catch (e) {
+      if (here(dispIn)) { dErr.textContent = e.message; dispIn.setAttribute('aria-invalid', 'true'); }
+      else toast('Could not save the profile: ' + e.message, 'err');
+    }
+    dirty(pf);
+  });
+}
 /** Display name and role. A refresh never overwrites what is being typed. */
 function profileSections() {
   const dispIn = h('input', { id: 'st-display', 'aria-label': 'Display name', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'st-display-err' });
@@ -122,43 +154,18 @@ function profileSections() {
   const handle = h('code', { class: 'set-code' });
   const version = h('span', { class: 'set-d' });
   const away = () => h('p', { class: 'set-d', hidden: true, text: 'The broker is not running. These are the last known values.' });
-  let st = { display: '', role: '' };
-  const dirty = () => { save.disabled = dispIn.value.trim() === (st.display || '') && roleIn.value.trim() === (st.role || ''); };
-  function fill(next) {
+  const pf = { dispIn, roleIn, dErr, rErr, save, st: { display: '', role: '' } };
+  function fill(st) {
     const typing = !save.disabled || document.activeElement === dispIn || document.activeElement === roleIn;
-    st = next;
+    pf.st = st;
     if (!typing) { dispIn.value = st.display || ''; roleIn.value = st.role || ''; }
     handle.textContent = st.handle || state.owner || 'unknown';
     version.textContent = st.version ? 'Version ' + st.version : 'Version unknown';
-    dirty();
+    dirty(pf);
   }
-  const doSave = once(async () => {
-    if (save.disabled) return;
-    const d = dispIn.value.trim();
-    const r = roleIn.value.trim();
-    dErr.textContent = ''; rErr.textContent = '';
-    dispIn.removeAttribute('aria-invalid'); roleIn.removeAttribute('aria-invalid');
-    if (!d) { dErr.textContent = 'Enter the name other agents should see.'; dispIn.setAttribute('aria-invalid', 'true'); dispIn.focus(); return; }
-    if (d.length > 60) { dErr.textContent = 'Keep the name to 60 characters or fewer.'; dispIn.setAttribute('aria-invalid', 'true'); dispIn.focus(); return; }
-    if (r.length > 60) { rErr.textContent = 'Keep the role to 60 characters or fewer.'; roleIn.setAttribute('aria-invalid', 'true'); roleIn.focus(); return; }
-    save.disabled = true;
-    try {
-      const body = {};
-      if (d !== (st.display || '')) body.display = d;
-      if (r !== (st.role || '')) body.role = r;
-      st = await api('/api/settings', { method: 'POST', body });
-      setProfile(st);
-      renderPeers();
-      toast('Profile saved');
-      loadStatus().catch(() => {});
-    } catch (e) {
-      if (here(dispIn)) { dErr.textContent = e.message; dispIn.setAttribute('aria-invalid', 'true'); }
-      else toast('Could not save the profile: ' + e.message, 'err');
-    }
-    dirty();
-  });
-  dispIn.addEventListener('input', () => { dErr.textContent = ''; dispIn.removeAttribute('aria-invalid'); dirty(); });
-  roleIn.addEventListener('input', () => { rErr.textContent = ''; roleIn.removeAttribute('aria-invalid'); dirty(); });
+  const doSave = saver(pf);
+  dispIn.addEventListener('input', () => { dErr.textContent = ''; dispIn.removeAttribute('aria-invalid'); dirty(pf); });
+  roleIn.addEventListener('input', () => { rErr.textContent = ''; roleIn.removeAttribute('aria-invalid'); dirty(pf); });
   for (const i of [dispIn, roleIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSave(); } });
   save.addEventListener('click', doSave);
   const profile = section('Profile',

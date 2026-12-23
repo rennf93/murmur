@@ -351,18 +351,19 @@ function membersTab(at) {
   return { el, refresh: paint, leave() {} };
 }
 
-function settingsTab(at) {
-  let was = at.name; // the name the tab last showed
-  const g0 = groupOf(was);
-  const stale = oldBroker(g0);
+/* The Settings tab. Its parts share one object, tb: the group's tab (at), the name it last showed (was) and the fields. */
+const sayUses = ({ at, uses }) => { uses.textContent = 'Members use @' + at.name + '. Renaming updates past messages too.'; };
+function nameField(tb) {
+  const { at, stale } = tb;
   const nameIn = h('input', { type: 'text', id: 'gs-name', 'aria-label': 'Group name', 'aria-describedby': 'gs-err', maxlength: '33', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', disabled: stale });
-  nameIn.value = was;
+  nameIn.value = tb.was;
   const hint = h('p', { class: 'muted' });
   const uses = h('span', { class: 'set-d' });
-  const sayUses = () => { uses.textContent = 'Members use @' + at.name + '. Renaming updates past messages too.'; };
-  sayUses();
+  Object.assign(tb, { nameIn, hint, uses });
+  sayUses(tb);
   const err = h('p', { class: 'err', id: 'gs-err', role: 'alert' });
   const save = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Rename' });
+  Object.assign(tb, { err, save });
   const rename = once(async () => {
     if (save.disabled) return;
     const to = clean(nameIn.value);
@@ -385,19 +386,25 @@ function settingsTab(at) {
   });
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rename(); } });
   save.addEventListener('click', rename);
+}
+function conversationButtons(tb) {
+  const { at, stale } = tb;
   const current = h('span', { class: 'set-d' });
-  const choose = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: stale, 'aria-haspopup': 'dialog', text: 'Choose another', onclick: () => chooseConversation(groupOf(at.name), () => paint()) });
+  const choose = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: stale, 'aria-haspopup': 'dialog', text: 'Choose another', onclick: () => chooseConversation(groupOf(at.name), () => paintSettings(tb)) });
   const fresh = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Start a new one', onclick: once(async () => {
     const name = at.name;
     try {
       await groupCall('conversation', name, null, { threadId: null });
       toast('The next message to @' + name + ' starts a new conversation');
       if (!here(fresh)) return;
-      paint();
+      paintSettings(tb);
       choose.focus();
     } catch (e) { toast('Could not start a new conversation for @' + name + ': ' + e.message, 'err'); }
   }) });
-  const del = h('button', { type: 'button', class: 'btn btn-ghost btn-s btn-danger-t', onclick: once(async () => {
+  Object.assign(tb, { current, choose, fresh });
+}
+function deleteButton(at) {
+  return h('button', { type: 'button', class: 'btn btn-ghost btn-s btn-danger-t', onclick: once(async () => {
     const clicked = at.name;
     const born = at.born;
     let name = clicked;
@@ -421,22 +428,31 @@ function settingsTab(at) {
       go('#/groups', { replace: true });
     } catch (e) { toast('Could not delete @' + name + ': ' + e.message, 'err'); }
   }) }, icon('trash', 's'), 'Delete group');
-  async function paint() {
-    const name = at.name;
-    const g = groupOf(name);
-    if (!g) return;
-    if (name !== was) {
-      // Renamed elsewhere: a name being typed stays as typed.
-      if (nameIn.value === was) nameIn.value = name;
-      was = name;
-      save.disabled = !clean(nameIn.value) || clean(nameIn.value) === name;
-      sayUses();
-    }
-    fresh.disabled = stale || !g.threadId;
-    if (!g.threadId) { current.textContent = 'None. The next message to @' + name + ' starts one.'; return; }
-    const t = await threadOf(g.threadId).catch(() => null);
-    current.textContent = titleOf(g.threadId) + (t ? ', ' + plural(t.messages, 'message', 'messages') : '');
+}
+async function paintSettings(tb) {
+  const { at, stale, nameIn, save, fresh, current } = tb;
+  const name = at.name;
+  const g = groupOf(name);
+  if (!g) return;
+  if (name !== tb.was) {
+    // Renamed elsewhere: a name being typed stays as typed.
+    if (nameIn.value === tb.was) nameIn.value = name;
+    tb.was = name;
+    save.disabled = !clean(nameIn.value) || clean(nameIn.value) === name;
+    sayUses(tb);
   }
+  fresh.disabled = stale || !g.threadId;
+  if (!g.threadId) { current.textContent = 'None. The next message to @' + name + ' starts one.'; return; }
+  const t = await threadOf(g.threadId).catch(() => null);
+  current.textContent = titleOf(g.threadId) + (t ? ', ' + plural(t.messages, 'message', 'messages') : '');
+}
+function settingsTab(at) {
+  const tb = { at, was: at.name };
+  tb.stale = oldBroker(groupOf(tb.was));
+  nameField(tb);
+  conversationButtons(tb);
+  const del = deleteButton(at);
+  const { stale, nameIn, hint, uses, err, save, current, choose, fresh } = tb;
   const section = (title, ...rows) => h('section', { class: 'set-sec', 'aria-label': title }, h('h3', { text: title }), h('div', { class: 'set-card' }, rows));
   const el = h('div', { class: 'gset' }, stale ? note('Renaming and the conversation: ' + OLD) : null,
     section('Group',
@@ -444,7 +460,7 @@ function settingsTab(at) {
         h('div', { class: 'field' }, h('div', { class: 'inline-new' }, nameIn, save), err, hint)),
       h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Current conversation' }), current), h('div', { class: 'set-ctl' }, choose, fresh))),
     section('Delete', h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Delete this group' }), h('span', { class: 'set-d', text: 'Its members and every message stay.' })), del)));
-  return { el, refresh: paint, leave() {} };
+  return { el, refresh: () => paintSettings(tb), leave() {} };
 }
 
 const MAKE = { conversation: conversationTab, topics: topicsTab, decisions: decisionsTab, members: membersTab, settings: settingsTab };
