@@ -595,9 +595,7 @@ textarea.sm { min-height: 56px; }
 .toast.err { background: var(--danger); color: oklch(1 0 0); }
 .toast.sticky { pointer-events: auto; }
 .toast.sticky span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-/* Why Send is off, only once it has been off for a second. */
-.wait-line { margin: 0; padding: 0 12px 4px; font-size: 12.5px; color: var(--fg-3); animation: wait-line 1ms 1s backwards; }
-@keyframes wait-line { from { visibility: hidden; height: 0; padding: 0; overflow: hidden; } }
+.wait-line { margin: 0; padding: 0 12px 4px; font-size: 12.5px; color: var(--fg-3); }
 .toast.sticky .text-btn, .toast.sticky .icon-btn { flex: none; color: inherit; }
 .toast.sticky .text-btn { text-decoration: underline; }
 [data-theme="dark"] .toast.err { color: oklch(0.18 0.01 265); }

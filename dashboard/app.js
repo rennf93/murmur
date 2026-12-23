@@ -186,6 +186,9 @@ function showSignin() {
   closePop(false); hideTip();
   // The message sheet and the reply boxes stay as they are, so typed text is there after signing in.
   closeLayer(el.confirmLayer); closeLayer(el.panelLayer);
+  // Nothing of a thread may show here: no notice, no count in the tab. Kept notices come back with the sign-in.
+  el.toasts.replaceChildren();
+  for (const p of PAGES) setCount(p.id, 0);
   el.signinTitle.textContent = 'Sign in to murmur on ' + location.hostname;
   el.signinCode.value = '';
   signinError('');
@@ -251,6 +254,8 @@ function start() {
   syncThread();
   refreshDeliveries();
   visit();
+  // Only a sign-in the server has just accepted brings the kept notices out.
+  api('/api/access').then(showKept, () => {});
   return reloadAll().then(() => { if (at && at.list != null) { $('#threadlist-wrap').scrollTop = at.list; at.list = null; } });
 }
 
@@ -369,6 +374,7 @@ export function copyText(text, label) {
   }
 }
 export function toast(msg, kind) {
+  if (signedOut()) return;
   const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'), h('span', { text: msg }));
   clearDock();
   el.toasts.append(t);
@@ -781,7 +787,9 @@ function fitRow(row) {
   if (!row.clientWidth) return;
   const tags = $('.tags', row);
   const plus = $('.plus.badge', row);
-  const over = () => [...tags.children].filter((n) => !n.hidden).reduce((w, n) => w + n.offsetWidth + 4, -4) > tags.clientWidth;
+  // Hover, focus and picking indent the row to 34px: fit for that, so the line never changes under the pointer.
+  const room = () => tags.clientWidth - (34 - parseFloat(getComputedStyle(row).paddingLeft));
+  const over = () => [...tags.children].filter((n) => !n.hidden).reduce((w, n) => w + n.offsetWidth + 4, -4) > room();
   const count = (n) => {
     const say = n + ' more, show all groups and kinds';
     plus.hidden = !n;
@@ -1979,12 +1987,17 @@ export function forgetDrafts() {
 }
 /** A failed message whose thread box holds newer text: it stays, across a reload too, until it is dismissed. */
 function unsent(k) {
+  if (signedOut()) return;
   const u = drafts[k];
   const n = h('div', { class: 'toast err sticky' }, icon('alert', 's'), h('span', { text: 'Not sent in "' + u.where + '": ' + u.why }),
     h('button', { type: 'button', class: 'text-btn', onclick: () => copyText(u.body, 'the unsent text') }, 'Copy text'),
     h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Dismiss', onclick: () => { n.remove(); keepDraft(k, null); } }, icon('x', 's')));
   clearDock();
   el.toasts.append(n);
+}
+function showKept() {
+  el.toasts.querySelectorAll('.sticky').forEach((n) => n.remove());
+  Object.keys(drafts).filter((k) => k.startsWith('u:')).forEach(unsent);
 }
 const MODE_HINT = { push: 'Wake them now', notify: 'They see it at their next turn', silent: 'Stored, no notice' };
 const MODE_ICON = { push: 'bolt', notify: 'bell', silent: 'belloff' };
@@ -2217,10 +2230,13 @@ function buildDock(t) {
   const occupied = (d) => !!(d && (d.body || d.refs || d.kind || d.mode || d.reply || d.to));
   const waitLine = h('p', { class: 'wait-line', role: 'status', hidden: true, text: 'Send is off until the groups have loaded.' });
   const save = () => { const d = m.save(); keepDraft(t.id, occupied(d) ? d : null); };
+  // Why Send is off, only once it has been off for a second.
+  let late = false;
+  if (!state.groupsSeen) setTimeout(() => { late = true; paint(); }, 1000);
   const paint = () => {
     if (!tools) return;
     m.follow();
-    waitLine.hidden = !!(reply || m.c.chosen || state.groupsSeen);
+    waitLine.hidden = !late || !!(reply || m.c.chosen || state.groupsSeen);
     const g = groupOfThread(t.id);
     m.body.placeholder = g ? 'Message @' + g.name : 'Reply in this thread';
     tools.paint();
@@ -2914,7 +2930,6 @@ function boot() {
   window.addEventListener('hashchange', () => { const code = takeCode(); if (code) enter(code); });
 
   renderPeers();
-  Object.keys(drafts).filter((k) => k.startsWith('u:')).forEach(unsent);
   renderList();
   viewEmpty();
   showPane('list');
