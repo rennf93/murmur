@@ -1033,7 +1033,8 @@ export class MurmurCore {
       return { ...summaryOf(message), snippet, ...(by === null ? {} : { supersededBy: by }) };
     };
     if (arg.query === '' && kinds !== undefined && kinds.length > 0) {
-      return { hits: this.store.search(query).map(({ message }) => hit({ message, snippet: firstLine(message.body) })) };
+      const counts = query.sinceMs === undefined ? {} : { counts: this.store.countByKind(query.sinceMs, query.threadId, query.group) };
+      return { hits: this.store.search(query).map(({ message }) => hit({ message, snippet: firstLine(message.body) })), ...counts };
     }
     const hits = this.store.search({ ...query, match: ftsMatch(arg.query) });
     // A question in plain words rarely has every word in the answer: top up with any-word matches.

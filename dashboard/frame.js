@@ -15,7 +15,7 @@ import { clickThrough, paintTheme, toggleTheme } from './looks.js';
 import { closeNav, keepAt, mqNarrow, openNav, restoreAt, syncSide } from './nav.js';
 import { lastChat, openMessage } from './jump.js';
 import { linkRefs } from './body.js';
-import { loadStatus, problems, refreshSoon, setOfflineOpen } from './store.js';
+import { loadStatus, problems, refreshSoon, roundRanLately, setOfflineOpen, setRound } from './store.js';
 import { closeStream, setConn } from './stream.js';
 import { setCount, setProblems, wireMore } from './rail.js';
 import { visit } from './cards.js';
@@ -24,7 +24,7 @@ import { buildPalFilters, buildPalette, findThreads, openPalette, pal, palFilter
 import { onKey } from './keys.js';
 import { enter, linkCode, lostKey, returned, signedIn, signinError, takeCode, trade } from './signin.js';
 
-/** The page of this document: { id, parent, open(host, args), refresh(), up(), wire() }. */
+/** The page of this document: { id, parent, open(host, args), refresh(), up(), wire(), every, asks }. */
 let page = null;
 
 function grabElements() {
@@ -106,7 +106,7 @@ function wireSignin() {
 const refresh = () => { if (key && !signedOut()) page.refresh(); };
 function startTimers() {
   setInterval(refreshTimes, 30000);
-  setInterval(() => { if (key && !document.hidden) { loadStatus().catch(() => {}); refresh(); } }, 10000);
+  setInterval(() => { if (key && !document.hidden) { if (!roundRanLately()) loadStatus().catch(() => {}); refresh(); } }, 10000);
   setInterval(() => { if (key && !document.hidden) visit(); }, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshTimes(); if (key) { refreshSoon(); visit(); } } });
 }
@@ -120,6 +120,7 @@ function open() {
 }
 export function start(it) {
   page = it;
+  setRound(it);
   onTrouble(setConn, lostKey);
   linkRefs(openMessage);
   onRedraw('route', open);

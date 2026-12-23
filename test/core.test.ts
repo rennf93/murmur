@@ -1189,6 +1189,24 @@ describe('search without words', () => {
     expect(hits.map((h) => [h.id, h.snippet])).toEqual([[young.result.messageId, 'use 9980'], [old.result.messageId, 'use 9975']]);
     expectCoreError(() => core.search({ query: '', kinds: [] }), 'bad_request', 'search term');
   });
+
+  it('counts every kind since a time, for the same thread and group, only when asked since a time', () => {
+    register('sender', 'beta', 'gamma');
+    core.groups('create', 'crew');
+    core.groups('add', 'crew', ['beta']);
+    core.send('sender', { threadId: null, to: ['beta'], body: 'too old' });
+    advance(10);
+    core.send('sender', { threadId: null, to: ['gamma'], body: 'mark' });
+    const since = core.search({ query: 'mark' }).hits[0]!.createdAt;
+    const crew = core.send('sender', { threadId: null, to: ['@crew'], body: 'to the group' }).result;
+    core.send('sender', { threadId: crew.threadId, to: ['beta'], body: 'a decision', kind: 'decision' });
+    core.send('sender', { threadId: null, to: ['gamma'], body: 'a question', kind: 'question' });
+    const counts = (more: object): object | undefined => core.search({ query: '', kinds: ['decision'], sinceMs: since, ...more }).counts;
+    expect(counts({})).toEqual({ none: 2, decision: 1, question: 1 });
+    expect([counts({ group: '@crew' }), counts({ threadId: crew.threadId })]).toEqual([{ none: 1, decision: 1 }, { none: 1, decision: 1 }]);
+    expect(core.search({ query: '', kinds: ['decision'] })).not.toHaveProperty('counts');
+    expect(core.search({ query: 'decision', kinds: ['decision'], sinceMs: since })).not.toHaveProperty('counts');
+  });
 });
 
 describe('mentions', () => {

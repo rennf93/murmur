@@ -102,13 +102,14 @@ function keepUnsent(k, s, why) {
   keepDraft(u, { body: s.payload.body, why, where: s.where });
   unsent(u);
 }
+// The broker refuses an identical message for a while: a repeat so refused had arrived the first time.
+const hadArrived = (e) => e.code === 'duplicate';
+// Neither of these says whether an earlier one did.
+const stillOpen = (e) => e.code === 'rate_limited' || e.code === 'broker_down';
 async function again(k, s) {
   const epoch = signOuts;
   try { await post(k, s); } catch (e) {
-    // Refused as a repeat: it had arrived.
-    // A rate limit or a stopped broker does not say whether the first one arrived.
-    const open = e.code === 'rate_limited' || e.code === 'broker_down';
-    if (e.code !== 'duplicate') { if (epoch === signOuts) keepUnsent(k, s, open ? UNSURE : whyNot(e)); return; }
+    if (!hadArrived(e)) { if (epoch === signOuts) keepUnsent(k, s, stillOpen(e) ? UNSURE : whyNot(e)); return; }
   }
   if (epoch !== signOuts) return;
   if (s.owed) await markDone([s.owed], { quiet: true, lenient: true }).catch((e) => toast('Replied, but could not mark done: ' + e.message, 'err'));
@@ -237,9 +238,19 @@ async function send(bx) {
   let res;
   const where = r ? 'reply to m' + r.id : payload.threadId ? 't' + payload.threadId : payload.to.map(nameOf).join(', ');
   const s = { path: r ? '/api/reply' : '/api/send', payload, at: Date.now(), where, owed: r && r.waiting ? r.id : null };
-  try { res = await post('s:' + s.at + '.' + nextUid(), s); } catch (e) {
-    if (epoch === signOuts) job.fail(whyNot(e));
-    return;
+  // The same message again after one that got no answer. A box that can look (cfg.arrived) does so first.
+  const said = JSON.stringify(payload);
+  const repeat = !!bx.cfg.arrived && bx.doubt === said;
+  if (repeat && await bx.cfg.arrived()) res = {};
+  else {
+    try { res = await post('s:' + s.at + '.' + nextUid(), s); } catch (e) {
+      if (!(repeat && hadArrived(e))) {
+        if (!stillOpen(e)) bx.doubt = whyNot(e) === UNSURE ? said : null;
+        if (epoch === signOuts) job.fail(whyNot(e));
+        return;
+      }
+      res = {};
+    }
   }
   if (epoch === signOuts) await job.done(res, payload, r);
 }
