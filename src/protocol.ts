@@ -140,6 +140,8 @@ export interface SendResult {
   continues?: number;
   // Group members left out because their inbox is full.
   fullInbox?: string[];
+  // Whole lines a client shows as they are: where it landed, who is gone.
+  notes?: string[];
 }
 
 export interface ReplyResult {
@@ -327,9 +329,9 @@ export interface GroupsResult {
   createdAt: number;
   // The group's current conversation, continued by a send to just this group.
   threadId: number | null;
-  // The rest only with detail. The messages are those of the threads anything
-  // was sent to the group in: the latest, how many in the last 7 days, and the
-  // deliveries of them a member has not answered, without fyi and status.
+  // The rest only with detail. The latest message and how many in the last 7
+  // days are of the group's own threads; unanswered counts the deliveries there
+  // and in threads that asked it that a member has not answered, without fyi and status.
   lastAt?: number | null;
   last?: { sender: string; firstLine: string } | null;
   week?: number;
@@ -512,6 +514,8 @@ export interface SendMessage {
   supersedes?: number;
   // A send to one group continues that group's conversation unless this is true.
   newThread?: boolean;
+  // Goes on in the thread of this name of the sender's group, or starts it.
+  topic?: string;
 }
 
 export interface ReplyMessage {

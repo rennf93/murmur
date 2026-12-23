@@ -621,7 +621,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             threadId: typeof b.threadId === 'number' ? b.threadId : null,
             to: b.to,
             body: str(b.body, 'body'),
-            ...optional('kind', 'mode', 'references', 'supersedes', 'newThread'),
+            ...optional('kind', 'mode', 'references', 'supersedes', 'newThread', 'topic'),
           });
       }
     }

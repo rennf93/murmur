@@ -1042,6 +1042,26 @@ export class Store {
     linkParent(this.db, threadId, body, refs);
   }
 
+  // The named threads of a group, the one with the newest message first; without
+  // a group, those of none that the participant wrote or received in.
+  namedThreads(group: string | null, participant: string): Array<{ id: number; name: string; open: boolean }> {
+    const mine = group !== null ? '' :
+      ' AND t.id IN (SELECT thread_id FROM messages WHERE sender = ? UNION SELECT r.thread_id FROM deliveries d JOIN messages r ON r.id = d.message_id WHERE d.recipient = ?)';
+    const rows = this.stmt(
+      'SELECT t.id, t.name, t.state, t.archived_at FROM threads t WHERE t.group_name IS ? AND t.name IS NOT NULL' + mine +
+      ' ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.thread_id = t.id) DESC',
+    ).all(group, ...(group !== null ? [] : [participant, participant])) as Array<{ id: number; name: string; state: string | null; archived_at: number | null }>;
+    return rows.map((r) => ({ id: r.id, name: r.name, open: r.state === null && r.archived_at === null }));
+  }
+
+  // Both names are in the groups of from: the new one gets them too, and the old one leaves unless it stays in use.
+  moveMemberships(from: string, to: string, keep: boolean): void {
+    this.stmt('INSERT OR IGNORE INTO group_members (group_name, handle, added_at) SELECT group_name, ?, added_at FROM group_members WHERE handle = ?').run(to, from);
+    if (!keep) {
+      this.stmt('DELETE FROM group_members WHERE handle = ?').run(from);
+    }
+  }
+
   // The thread's group, or none; the group pointer of another group no longer names it.
   setThreadGroup(threadId: number, group: string | null): void {
     this.stmt('UPDATE threads SET group_name = ? WHERE id = ?').run(group, threadId);

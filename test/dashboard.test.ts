@@ -529,6 +529,7 @@ describe('dashboard routes', () => {
     ['POST', '/api/thread-update', { threadId: 4, name: null }, { type: 'thread-update', threadId: 4, name: null }],
     ['POST', '/api/thread-update', { threadId: 4, group: null }, { type: 'thread-update', threadId: 4, group: null }],
     ['GET', '/api/threads?group=crew&filter=waiting', undefined, { type: 'threads', limit: 30, pending: true, group: 'crew', filter: 'waiting' }],
+    ['POST', '/api/send', { to: ['crew'], body: 'side', topic: 'limits' }, { type: 'send', threadId: null, to: ['crew'], body: 'side', topic: 'limits' }],
     ['POST', '/api/send', { to: ['crew'], body: 'side', newThread: true }, { type: 'send', threadId: null, to: ['crew'], body: 'side', newThread: true }],
     ['GET', '/api/thread?threadId=4', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false, deliveries: true }],
     [
