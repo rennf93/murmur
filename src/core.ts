@@ -771,7 +771,8 @@ export class MurmurCore {
     const added = arg.to !== undefined && arg.to.length > 0 ? this.resolveRecipients(arg.to, sender, direct).recipients : [];
     const asked = this.askedBy(parent, sender);
     const named = [...new Set([...asked, ...added])].filter((handle) => handle !== sender);
-    const fullInbox = this.leftOut(named, (h) => direct.has(h) || asked.includes(h));
+    // Whoever is being answered is kept; a correction of one's own message answers nobody.
+    const fullInbox = this.leftOut(named, (h) => direct.has(h) || (parent.sender !== sender && asked.includes(h)));
     const recipients = named.filter((h) => !fullInbox.includes(h));
     this.checkLimits(sender, arg.body, recipients, asked);
     this.store.setArchived(recipients, null);

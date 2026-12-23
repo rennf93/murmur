@@ -2293,16 +2293,19 @@ describe('full threads go on', () => {
   });
 
   it.each([
-    ['@team with one full member', ['@team'], ['gamma'], ['alpha', 'beta'], ['gamma']],
-    ["the group's bare name", ['team'], ['gamma'], ['alpha', 'beta'], ['gamma']],
-    ['every member of the group full', ['@team'], ['beta', 'gamma'], ['alpha'], ['beta', 'gamma']],
-    ['the full member also named by itself', ['@team', 'gamma'], ['gamma'], null, null],
-    ['the full member being the asker', ['@team'], ['alpha'], null, null],
-  ])('a reply to %s', (_what, to, hoarders, recipients, fullInbox) => {
+    ['@team with one full member', ['@team'], ['gamma'], ['alpha', 'beta'], ['gamma'], 'delta', ['delta']],
+    ["the group's bare name", ['team'], ['gamma'], ['alpha', 'beta'], ['gamma'], 'delta', ['delta']],
+    ['every member of the group full', ['@team'], ['beta', 'gamma'], ['alpha'], ['beta', 'gamma'], 'delta', ['delta']],
+    ['the full member also named by itself', ['@team', 'gamma'], ['gamma'], null, null, 'delta', ['delta']],
+    ['the full member being the asker', ['@team'], ['alpha'], null, null, 'delta', ['delta']],
+    ['its own message, one recipient full', [], ['gamma'], ['beta'], ['gamma'], 'alpha', ['@team']],
+    ['its own message, the full one named by itself', ['gamma'], ['gamma'], null, null, 'alpha', ['@team']],
+    ['its own message whose only recipient is full', [], ['gamma'], null, null, 'alpha', ['gamma']],
+  ])('a reply to %s', (_what, to, hoarders, recipients, fullInbox, replier, askedTo) => {
     team();
-    const asked = send(null, 'question', ['delta']);
+    const asked = send(null, 'question', askedTo);
     hoarders.forEach((h) => fillInbox(store, h));
-    const reply = () => core.reply('delta', { messageId: asked.messageId, body: 'answer', to }).result;
+    const reply = () => core.reply(replier, { messageId: asked.messageId, body: 'answer', to }).result;
     if (recipients === null) {
       expectCoreError(reply, 'cap_inbox', hoarders[0]);
       return;
