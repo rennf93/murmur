@@ -334,7 +334,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     const replyTool = listed.tools.find((t) => t.name === 'murmur_reply');
     expect(replyTool?.description).toContain('CHOICE <option>');
     expect((replyTool?.inputSchema.properties?.to as { description?: string } | undefined)?.description).toContain('name them here');
-    expect((replyTool?.inputSchema.properties?.to as { description?: string } | undefined)?.description).toContain('@name in body works too');
+    expect((replyTool?.inputSchema.properties?.to as { description?: string } | undefined)?.description).toContain('Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message');
     expect((replyTool?.inputSchema.properties?.verdict as { enum?: string[] } | undefined)?.enum).toEqual(['agree', 'disagree', 'info', 'choice']);
     for (const tool of listed.tools) {
       expect(tool.description?.length ?? 0).toBeGreaterThan(0);

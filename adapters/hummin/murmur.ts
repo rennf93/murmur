@@ -551,7 +551,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		parameters: Type.Object({
 			messageId: Type.Number({ description: "Id from the [murmur m<id>] tag" }),
 			body: Type.String({ minLength: 1 }),
-			to: Type.Optional(Type.Array(Type.String(), { description: "Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups; @name in body works too" })),
+			to: Type.Optional(Type.Array(Type.String(), { description: "Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message" })),
 			verdict: Type.Optional(Type.Union([Type.Literal("agree"), Type.Literal("disagree"), Type.Literal("info"), Type.Literal("choice")])),
 			references: Type.Optional(Type.Array(Type.String(), { description: "Topic label first, then ids: rows, decisions, m<id>, paths, commits" })),
 			kind: Type.Optional(KIND),
