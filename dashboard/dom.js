@@ -1,6 +1,8 @@
 /* Elements, icons and small DOM helpers. */
 
 export const $ = (s, r = document) => r.querySelector(s);
+/** A click that asks for a new tab or window: the link does that itself. */
+export const elsewhere = (e) => !!(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button);
 export const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 export const MOD = isMac ? 'Cmd' : 'Ctrl';

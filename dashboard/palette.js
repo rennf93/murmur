@@ -1,11 +1,11 @@
 /* Search and commands. */
-import { $, debounce, el, empty, h, icon, sk } from './dom.js';
+import { $, debounce, el, elsewhere, empty, h, icon, sk } from './dom.js';
 import { state } from './state.js';
 import { KINDS, PRES_ORDER, PRES_WORD, nameOf, plural, rel } from './format.js';
 import { api } from './api.js';
 import { closeLayer, openKeys, openLayer, toast } from './windows.js';
 import { toggleTheme } from './looks.js';
-import { group, session, visit } from './links.js';
+import { chat, group, session, thread, visit } from './links.js';
 import { PLACES, goPlace, goView, openThread } from './jump.js';
 import { oldBroker, statusKnown } from './store.js';
 import { openComposer } from './compose.js';
@@ -49,19 +49,20 @@ function paletteItems(q) {
   if (ql && pal.foundFor === ql) for (const t of pal.found) if (!th.some((x) => x.id === t.threadId)) th.push({ id: t.threadId, name: t.name, first: t.first,
     lastAt: t.lastAt });
   if (th.length) groups.push({ label: 'Threads', items: th.slice(0, ql ? 6 : 5)
-    .map((t) => ({ icon: 'message', title: t.name || t.first || '(no subject)', right: t.lastAt ? rel(t.lastAt) : '', run: () => openThread(t.id) })) });
+    .map((t) => ({ icon: 'message', title: t.name || t.first || '(no subject)', right: t.lastAt ? rel(t.lastAt) : '',
+      href: thread(t.id), run: () => openThread(t.id) })) });
   const gs = ql ? state.groups.filter((g) => g.name.toLowerCase().includes(ql.replace(/^@/, ''))).slice(0, 6) : [];
   if (gs.length) groups.push({ label: 'Groups', items: gs.map((g) => ({ icon: 'users', title: '@' + g.name,
-    right: plural(g.members.length, 'member', 'members'), run: () => visit(group(g.name)) })) });
+    right: plural(g.members.length, 'member', 'members'), href: group(g.name) })) });
   const ppl = state.peers.filter((p) => !p.isOwner && (!ql || (p.handle + ' ' + (p.display || '')).toLowerCase().includes(ql)))
     .sort((a, b) => PRES_ORDER[a.presence] - PRES_ORDER[b.presence]).slice(0, ql ? 6 : 4);
   if (ppl.length) groups.push({ label: 'People', items: ppl.map((p) => ({ icon: 'users', title: p.display || p.handle, sub: p.display ? p.handle : null,
-    right: PRES_WORD[p.presence], run: () => visit(session(p.handle)) })) });
+    right: PRES_WORD[p.presence], href: session(p.handle) })) });
   const acts = [
     { icon: 'plus', title: 'New message', right: 'c', run: () => openComposer() },
-    { icon: 'inbox', title: 'Waiting on you', right: 'g w', run: () => goView('waiting') },
-    { icon: 'message', title: 'All threads', right: 'g a', run: () => goView('all') },
-    ...PLACES.map((x) => ({ icon: x.icon, title: x.label, right: x.key ? 'g ' + x.key : '', run: () => goPlace(x) })),
+    { icon: 'inbox', title: 'Waiting on you', right: 'g w', href: chat(), run: () => goView('waiting') },
+    { icon: 'message', title: 'All threads', right: 'g a', href: chat(), run: () => goView('all') },
+    ...PLACES.map((x) => ({ icon: x.icon, title: x.label, right: x.key ? 'g ' + x.key : '', href: x.at(), run: () => goPlace(x) })),
     { icon: state.themeDark ? 'sun' : 'moon', title: 'Switch theme', run: toggleTheme },
     { icon: 'keyboard', title: 'Keyboard shortcuts', right: '?', run: () => setTimeout(openKeys, 270) },
   ].filter((a) => !ql || a.title.toLowerCase().includes(ql));
@@ -73,7 +74,8 @@ export function buildPalette() {
   if (pal.mode === 'hits') {
     groups = pal.hits.length ? [{ label: 'Messages matching \u201c' + pal.q + '\u201d',
       items: pal.hits.map((hit) => ({ icon: 'message', title: hit.firstLine || '(no subject)', snippet: hit.snippet,
-        right: nameOf(hit.sender) + ' \u00b7 ' + rel(hit.createdAt), run: () => openThread(hit.threadId, { msg: hit.id }) })) }] : [];
+        right: nameOf(hit.sender) + ' \u00b7 ' + rel(hit.createdAt),
+        href: thread(hit.threadId, hit.id), run: () => openThread(hit.threadId, { msg: hit.id }) })) }] : [];
   } else groups = paletteItems(el.palInput.value);
   pal.items = [];
   const parts = [];
@@ -85,8 +87,10 @@ export function buildPalette() {
       g.items.map((it) => {
         const idx = pal.items.length;
         pal.items.push(it);
-        return h('div', { class: 'pal-item', role: 'option', id: 'pal-opt-' + idx, 'aria-selected': 'false', 'data-i': idx,
-          onmousedown: (e) => e.preventDefault(), onmousemove: () => { if (pal.active !== idx) setPalActive(idx, false); }, onclick: () => runPalItem(idx) },
+        return h(it.href ? 'a' : 'div', { href: it.href || null, class: 'pal-item', role: 'option', id: 'pal-opt-' + idx, 'aria-selected': 'false',
+          'data-i': idx, tabindex: it.href ? '-1' : null, onmousedown: (e) => e.preventDefault(),
+          onmousemove: () => { if (pal.active !== idx) setPalActive(idx, false); },
+          onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); runPalItem(idx); } },
           h('span', { class: 'pal-ic' }, icon(it.icon, 's')),
           h('span', { class: 'pal-t' }, h('b', { title: it.title, text: it.title }),
             it.snippet ? h('small', null, markText(it.snippet)) : (it.sub ? h('small', { text: it.sub }) : null)),
@@ -115,7 +119,7 @@ function runPalItem(i) {
   if (!it) return;
   if (it.keep) { it.run(); return; }
   closeLayer(el.palLayer);
-  setTimeout(it.run, 0);
+  setTimeout(it.run || (() => visit(it.href)), 0);
 }
 export const findThreads = debounce(async () => {
   const ql = el.palInput.value.trim().toLowerCase();

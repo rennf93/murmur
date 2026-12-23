@@ -123,6 +123,8 @@ Press `?` for this list on the page.
 | `j`, `k` | Next and previous thread |
 | Enter | Open the focused thread |
 | `x` | Select or deselect a thread |
+| Shift-click | Select a range of threads |
+| Cmd-click or Ctrl-click | Open a thread or a page in a new tab |
 | Shift `R` | Resolve the selected or open thread |
 | Shift `E` | Archive the selected or open thread |
 | `r` | Reply to the last message |

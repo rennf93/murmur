@@ -3,7 +3,7 @@ import { h, icon } from './dom.js';
 import { state } from './state.js';
 import { PRES_WORD, initials, nameOf, peerOf } from './format.js';
 import { closePop, openPopover } from './windows.js';
-import { group, session, visit } from './links.js';
+import { group, session } from './links.js';
 
 export function avatar(handle, size, presence) {
   const p = peerOf(handle);
@@ -14,17 +14,17 @@ export function avatar(handle, size, presence) {
     h('span', { class: 'ini' }, ini[0], ini.length > 1 ? h('span', { class: 'a2', text: ini.slice(1) }) : null),
     presence ? h('i', { class: 'pd ' + presence }) : null);
 }
-/** The whole list behind a "+N". An item: { label, sub, av, dot, mono, run }. */
+/** The whole list behind a "+N". An item: { label, sub, av, dot, mono, href or run }. */
 export function showList(anchor, title, items) {
-  openPopover(anchor, [h('h2', { text: title }), items.map((it) => h(it.run ? 'button' : 'div',
-    { type: it.run ? 'button' : null, class: 'ti', onclick: it.run ? () => { closePop(true); it.run(); } : null },
+  openPopover(anchor, [h('h2', { text: title }), items.map((it) => h(it.href ? 'a' : it.run ? 'button' : 'div',
+    { href: it.href || null, type: it.run ? 'button' : null, class: 'ti', onclick: it.href || it.run ? () => { closePop(true); if (it.run) it.run(); } : null },
     it.av || null, it.dot ? h('i', { class: 'mdot k-' + it.dot }) : null, h('b', { class: it.mono ? 'mono' : null, title: it.label, text: it.label }),
     it.sub ? h('small', { text: it.sub }) : null))], { label: title, cls: 'tv-pop' });
 }
 /* In a list row it cannot be a button (a row holds no controls): it takes focus from the row's arrow keys instead. */
 export function plusBtn(n, title, items, cls, inRow) {
   const say = n + ' more, show all ' + title.toLowerCase();
-  const onclick = (e) => { e.stopPropagation(); showList(e.currentTarget, title, items()); };
+  const onclick = (e) => { e.preventDefault(); e.stopPropagation(); showList(e.currentTarget, title, items()); };
   const cl = 'plus num' + (cls ? ' ' + cls : '');
   return inRow
     ? h('span', { class: cl, tabindex: '-1', title: say, onclick }, h('span', { 'aria-hidden': 'true', text: '+' + n }),
@@ -35,9 +35,9 @@ export const plusId = (node, id) => { const b = node.querySelector('.plus'); if 
 export const personItem = (hd) => {
   const p = peerOf(hd);
   return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '',
-    run: p && !p.isOwner ? () => visit(session(hd)) : null };
+    href: p && !p.isOwner ? session(hd) : null };
 };
-export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, run: () => visit(group(g)) });
+export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, href: group(g) });
 export function stack(handles, max, inRow) {
   const owner = state.owner;
   const sorted = handles.filter((x) => x !== owner).concat(handles.filter((x) => x === owner));

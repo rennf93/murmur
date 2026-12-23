@@ -1,5 +1,5 @@
 /* Chat: the thread list, the people beside it, and the open thread. Choosing a thread swaps it beside the list. */
-import { $, el, signedOut } from '../dom.js';
+import { $, el, elsewhere, signedOut } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import { chat, where } from '../links.js';
 import { handed } from '../handover.js';
@@ -68,7 +68,7 @@ function wireRowActions() {
 /** A link to a chat address is followed inside this document. */
 function followChatLink(e) {
   const a = e.target.closest && e.target.closest('a[href]');
-  if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target || a.origin !== location.origin) return;
+  if (!a || e.defaultPrevented || elsewhere(e) || a.target || a.origin !== location.origin) return;
   if (a.pathname !== chat() && !a.pathname.startsWith(chat() + '/')) return;
   e.preventDefault();
   chatTo(a.pathname);

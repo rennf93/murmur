@@ -1,9 +1,9 @@
 /* The people and groups beside the thread list. */
-import { $, el, h, icon, rolls, skPeer } from './dom.js';
+import { $, el, elsewhere, h, icon, rolls, skPeer } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { PRES_WORD, clientName, fmtN, folderOf, isLive, machineOf, peerSince, plural, timeEl } from './format.js';
 import { openKeys } from './windows.js';
-import { group, groups, session, sessions, visit } from './links.js';
+import { chat, group, groups, session, sessions, visit } from './links.js';
 import { hand } from './handover.js';
 import { avatar } from './people.js';
 import { goWaiting } from './threads.js';
@@ -19,8 +19,8 @@ function peerRow(p) {
     + (p.machine ? '\n' + p.machine : '');
   const subTxt = you ? (p.display || 'Owner') : (place || clientName(p.client) || PRES_WORD[p.presence] || p.presence);
   const tip = you ? plural(unread, 'message', 'messages') + ' waiting on you' : plural(unread, 'message', 'messages') + ' they have not answered';
-  return h('button', { type: 'button', class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''), title: full,
-    'data-handle': p.handle, onclick: () => (you ? goWaiting() : visit(session(p.handle))) },
+  return h('a', { href: you ? chat() : session(p.handle), class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''),
+    title: full, 'data-handle': p.handle, onclick: you ? (e) => { if (elsewhere(e)) return; e.preventDefault(); goWaiting(); } : null },
     avatar(p.handle, '', p.presence),
     h('span', { class: 'peer-text' },
       h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: you ? 'You' : (p.display || p.handle) }),
@@ -33,14 +33,13 @@ function peerRow(p) {
 function groupRow(g) {
   const n = g.members.length;
   return h('div', { class: 'peer-wrap' },
-    h('button', { type: 'button', class: 'peer grp', title: g.name + ' (' + plural(n, 'member', 'members') + ')', 'data-group': g.name,
-      onclick: () => visit(group(g.name)) },
+    h('a', { href: group(g.name), class: 'peer grp', title: g.name + ' (' + plural(n, 'member', 'members') + ')', 'data-group': g.name },
       h('span', { class: 'av gi', 'aria-hidden': 'true' }, icon('users', 's')),
       h('span', { class: 'peer-text' },
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: g.name })),
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub num', text: plural(n, 'member', 'members') }),
           h('span', { class: 'stack mini', 'aria-hidden': 'true' }, g.members.slice(0, 3).map((x) => avatar(x)))))),
-    h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Members of ' + g.name, onclick: () => visit(group(g.name, 'members')) },
+    h('a', { href: group(g.name, 'members'), class: 'icon-btn sm peer-more', 'aria-label': 'Members of ' + g.name },
       icon('dots', 's')));
 }
 let offlineAnim = false;

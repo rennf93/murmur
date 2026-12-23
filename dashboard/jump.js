@@ -48,7 +48,7 @@ export function leftOutNotice(res) {
   const names = (res.fullInbox || []).map(nameOf);
   if (names.length) toast('Not delivered to ' + names.join(', ') + (names.length > 1 ? ': their inboxes are full.' : ': its inbox is full.'), 'info');
 }
-export const wentOnLink = (id) => toast(WENT_ON, 'info', { label: 'Open', run: () => openThread(id) });
+export const wentOnLink = (id) => toast(WENT_ON, 'info', { label: 'Open', href: thread(id) });
 export const isMsgRef = (r) => /^m\d+$/.test(r);
 export function openRef(r) { closePop(false); if (isMsgRef(r)) openMessage(Number(r.slice(1))); else copyText(r, r); }
 /** A message wherever it is: here, or in the thread the broker names. */

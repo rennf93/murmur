@@ -5,7 +5,7 @@ import { KINDS, fmtN, nameOf, plural, subjectParts, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, openMenu, openedPop, toast } from './windows.js';
 import { closeNav, mqNarrow } from './nav.js';
-import { chat, where } from './links.js';
+import { chat, thread, where } from './links.js';
 import { chatTo, openThread } from './jump.js';
 import { groupItem, plusBtn, stack } from './people.js';
 import {
@@ -36,7 +36,7 @@ async function loadOlder() {
 }
 export function goWaiting() {
   clearFilters();
-  goView('waiting'); redraw('people');
+  setView('waiting'); redraw('people');
   if (mqNarrow.matches) closeNav();
 }
 function setPerson(handle) {
@@ -54,12 +54,13 @@ function rowEl(r, tabbable, idx) {
   const hidden = Math.max(0, r.groups.length - 1) + r.kinds.length - shown.length;
   const labels = () => r.groups.map(groupItem).concat(r.kinds.map((k) => ({ dot: k, label: k })));
   const fresh = freshRows.has(r.id);
-  const node = h('div', { class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '')
+  const node = h('a', { href: thread(r.id), draggable: 'false', class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '')
     + (rowsEnter && idx < 10 ? ' row-in' : ''), role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked),
     'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
-    onclick: (e) => { if (e.shiftKey || e.metaKey || e.ctrlKey) { e.preventDefault(); togglePick(r.id, e.shiftKey); } else openThread(r.id); },
+    onclick: (e) => { if (e.shiftKey) { e.preventDefault(); togglePick(r.id, true); } },
     onmouseenter: () => showRowAct(r.id), onfocus: () => showRowAct(r.id), style: rowsEnter && idx < 10 ? { animationDelay: idx * 28 + 'ms' } : null },
-    h('span', { class: 'chk', 'aria-hidden': 'true', onclick: (e) => { e.stopPropagation(); togglePick(r.id, e.shiftKey); } }, icon('check', 'xs')),
+    h('span', { class: 'chk', 'aria-hidden': 'true', onclick: (e) => { e.preventDefault(); e.stopPropagation(); togglePick(r.id, e.shiftKey); } },
+      icon('check', 'xs')),
     h('div', { class: 'row-top' },
       sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
       h('span', { class: 'row-subject', title: sp.full, text: sp.text || '(no subject)' }),
@@ -238,9 +239,6 @@ export function setView(v) {
   announce(v === 'waiting' ? 'Waiting on you' : 'All threads');
   if (state.pane === 'view' && mqNarrow.matches) chatTo(chat());
 }
-function goView(v) {
-  setView(v);
-}
 function stepThread(dir) {
   const rows = currentRows();
   if (!rows.length) return;
@@ -270,7 +268,8 @@ export function listKeys(e) {
   else if (e.key === 'ArrowUp') n = opts[Math.max(0, i - 1)];
   else if (e.key === 'Home') n = opts[0];
   else if (e.key === 'End') n = opts[opts.length - 1];
-  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openThread(Number(opt.dataset.id)); return; }
+  // Cmd+Enter is the link's own: a new tab.
+  else if ((e.key === 'Enter' && !e.metaKey && !e.ctrlKey) || e.key === ' ') { e.preventDefault(); openThread(Number(opt.dataset.id)); return; }
   if (n) {
     e.preventDefault();
     opts.forEach((o) => o.setAttribute('tabindex', '-1'));
@@ -285,6 +284,6 @@ export function markOpenRow(id) {
   });
 }
 onRedraw('list', renderList);
-onRedraw('view', goView);
+onRedraw('view', setView);
 onRedraw('step', stepThread);
 onRedraw('row', markOpenRow);

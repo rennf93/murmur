@@ -1,5 +1,5 @@
 /* One thread's header and details. */
-import { $, debounce, el, h, icon } from './dom.js';
+import { $, debounce, el, elsewhere, h, icon } from './dom.js';
 import { onRedraw, redraw, state } from './state.js';
 import { ago, fmtN, nameOf, plural, subjectParts } from './format.js';
 import { api } from './api.js';
@@ -53,7 +53,9 @@ export function buildHead(t) {
   const resolved = t.state === 'resolved';
   const tg = g ? [g.name] : (state.tgroups.get(t.id) || []);
   return h('div', { class: 'tv-head' },
-    h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: () => {
+    h('a', { href: chat(), class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: (e) => {
+      if (elsewhere(e)) return;
+      e.preventDefault();
       if (history.state && history.state.list) history.back(); else chatTo(chat(), { replace: true });
     } }, icon('left')),
     h('div', { class: 'tv-head-main' },

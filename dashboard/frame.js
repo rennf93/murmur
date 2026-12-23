@@ -13,7 +13,7 @@ import { closeLayer, toast, wireTips } from './windows.js';
 import { watchScrollbars } from './scrollbars.js';
 import { clickThrough, paintTheme, toggleTheme } from './looks.js';
 import { at, closeNav, keepAt, mqNarrow, openNav, restoreAt, syncSide } from './nav.js';
-import { lastChat, openMessage, openThread } from './jump.js';
+import { lastChat, openMessage } from './jump.js';
 import { linkRefs } from './body.js';
 import { loadStatus, refreshSoon, setOfflineOpen, setViewName } from './store.js';
 import { setConn } from './stream.js';
@@ -119,7 +119,7 @@ function open() {
 export function start(it) {
   page = it;
   onTrouble(setConn, lostKey);
-  linkRefs(openMessage, openThread);
+  linkRefs(openMessage);
   onRedraw('route', open);
   onRedraw('page', refresh);
   onRedraw('list', () => setCount(state.inbox ? state.inbox.unreadTotal : 0));

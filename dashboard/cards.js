@@ -1,10 +1,11 @@
 /* One thread's messages: the cards, delivery marks, live arrivals, where the owner left off. */
+import { thread } from './links.js';
 import { $, el, h, icon, nearBottom, reduced } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { DATE_SHORT, nameOf, now, plural, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, copyText, toast } from './windows.js';
-import { isMsgRef, openMessage, openRef, openThread, viewShown } from './jump.js';
+import { isMsgRef, openMessage, openRef, viewShown } from './jump.js';
 import { bodyBlock, inline } from './body.js';
 import { avatar, personItem, plusBtn } from './people.js';
 import { addEarlier, appendMessage, isWaiting, markDone, reopenThread, resolveThread, setBody, setDeliveries, threadCount } from './store.js';
@@ -36,7 +37,7 @@ export function renderCards() {
   const kids = [];
   if (t.mode === 'around') {
     kids.push(h('div', { class: 'banner' }, 'Showing messages around your search result.',
-      h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openThread(t.id), text: 'Show latest' })));
+      h('a', { class: 'btn btn-outline btn-s', href: thread(t.id), text: 'Show latest' })));
   }
   if (t.hasEarlier) {
     const n = t.mode === 'latest' ? t.omitted : 0;

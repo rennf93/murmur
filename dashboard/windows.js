@@ -16,7 +16,8 @@ export function toast(msg, kind, action) {
   if (signedOut()) return;
   const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'),
     h('span', { text: msg }),
-    action ? h('button', { type: 'button', class: 'toast-act', onclick: () => { t.remove(); action.run(); }, text: action.label }) : null);
+    action ? h(action.href ? 'a' : 'button', { href: action.href || null, type: action.href ? null : 'button', class: 'toast-act',
+      onclick: () => { t.remove(); if (action.run) action.run(); }, text: action.label }) : null);
   clearDock();
   el.toasts.append(t);
   const passing = el.toasts.querySelectorAll('.toast:not(.sticky)');
@@ -90,13 +91,15 @@ function openPop(node, anchor, o = {}) {
   openedPop = { node, anchor, outside, away, onClose: o.onClose, menu: !!o.menu };
   return node;
 }
-/** items: { label, sub, icon, dot, checked (radio), danger, disabled, kbd, run } or { sep: true } */
+/** items: { label, sub, icon, dot, checked (radio), danger, disabled, kbd, href or run } or { sep: true } */
 export function openMenu(anchor, items, o = {}) {
   const node = h('div', { class: 'menu', role: 'menu', 'aria-label': o.label || null });
   items.forEach((it) => {
     if (it.sep) { node.append(h('div', { class: 'menu-sep', role: 'separator' })); return; }
     const radio = it.checked != null;
-    node.append(h('button', { type: 'button', class: 'mi' + (it.danger ? ' danger' : ''), role: radio ? 'menuitemradio' : 'menuitem', tabindex: '-1',
+    const link = it.href && !it.disabled;
+    node.append(h(link ? 'a' : 'button', { href: link ? it.href : null, type: link ? null : 'button', class: 'mi' + (it.danger ? ' danger' : ''),
+      role: radio ? 'menuitemradio' : 'menuitem', tabindex: '-1',
       'aria-checked': radio ? String(!!it.checked) : null, disabled: it.disabled || null,
       onclick: () => { closePop(true); if (it.run) it.run(); } },
       it.dot ? h('i', { class: 'mdot k-' + it.dot }) : it.icon ? icon(it.icon, 's') : null,
@@ -123,6 +126,7 @@ export function menuKeys(e) {
   else if (e.key === 'ArrowUp') n = live[(i - 1 + live.length) % live.length];
   else if (e.key === 'Home') n = live[0];
   else if (e.key === 'End') n = live[live.length - 1];
+  else if (e.key === ' ' && i >= 0 && live[i].href) { e.preventDefault(); live[i].click(); return true; }
   else if (e.key === 'Tab') { closePop(false); return false; }
   else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && e.key !== ' ') {
     taBuf += e.key.toLowerCase();
@@ -275,6 +279,7 @@ const ask = once(async (read) => {
 /* shortcuts dialog */
 const KEYS = [
   [['j', 'k'], 'Next and previous thread'], [['Enter'], 'Open the focused thread'], [['x'], 'Select or deselect a thread'],
+  [['Shift', 'Click'], 'Select a range of threads'], [[MOD, 'Click'], 'Open a thread or a page in a new tab'],
   [['Shift', 'R'], 'Resolve the selected or open thread'], [['Shift', 'E'], 'Archive the selected or open thread'],
   [['r'], 'Reply to the last message'], [['c'], 'New message'], [['e'], 'Mark the open thread done'], [['a'], 'Approve the newest waiting message'],
   [['g', 'c'], 'Chat'], [['g', 'r'], 'Groups'], [['g', 's'], 'Sessions'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'],

@@ -1,10 +1,10 @@
 /* Sessions: the table of every agent on the bus. */
-import { h, icon, skRow } from '../dom.js';
+import { elsewhere, h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
 import { clientName, machineOf, nameOf, peerOf, peerSince, plural, timeEl } from '../format.js';
 import { once, openMenu } from '../windows.js';
 import { group, session, sessions as listAt, visit } from '../links.js';
-import { hand, handed } from '../handover.js';
+import { handed } from '../handover.js';
 import { avatar } from '../people.js';
 import { openComposer } from '../compose.js';
 import { OLD, STATE_WORD, cut, draw, failure, load, loaded, meter, muted } from '../rows.js';
@@ -40,7 +40,7 @@ const stateCell = (p) => {
 function rowMenu(anchor, p) {
   openMenu(anchor, [
     { label: 'Message', icon: 'message', run: () => openComposer({ to: [p.handle] }) },
-    { label: 'Rename', icon: 'pencil', disabled: oldBroker(), run: () => visit(session(p.handle, true)) },
+    { label: 'Rename', icon: 'pencil', disabled: oldBroker(), href: session(p.handle, true) },
     { label: 'Add to group', icon: 'userplus', run: () => addToGroup(anchor, [p.handle]) },
     { label: 'Clear waiting messages', icon: 'check2', disabled: !(p.unread > 0), run: () => clearWaiting([p.handle]) },
     p.archived ? { label: 'Unarchive', icon: 'archive', run: async () => { if (await archive([p.handle], false)) landOn(table.search); } }
@@ -110,12 +110,12 @@ function sessionRow(p) {
     cell('Folder', 'xl', p.cwd ? cut(baseName(p.cwd), p.cwd) : muted('Unknown')),
     cell('Groups', null, gs.length ? [h('a', { class: 'badge', href: group(gs[0]), title: gs[0] }, cut(gs[0])),
       gs.length > 1 ? h('button', { type: 'button', class: 'badge num', 'data-k': 'g:' + p.handle, 'aria-label': (gs.length - 1) + ' more, show all groups',
-        text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', run: () => visit(group(g)) })),
+        text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', href: group(g) })),
           { label: 'Groups' }) }) : null] : muted('None')),
     cell('Unanswered', 'r', meter(p)),
     h('td', { class: 'r act-cell' }, h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'm:' + p.handle, 'aria-haspopup': 'menu',
       'aria-expanded': 'false', 'aria-label': 'Actions for ' + nameOf(p.handle), onclick: (e) => rowMenu(e.currentTarget, p) }, icon('dots', 's'))));
-  row.addEventListener('click', (e) => { if (!e.target.closest('a, button, input')) { travel(); visit(link(p.handle)); } });
+  row.addEventListener('click', (e) => { if (!elsewhere(e) && !e.target.closest('a, button, input')) { travel(); visit(link(p.handle)); } });
   row.dataset.go = link(p.handle);
   return row;
 }

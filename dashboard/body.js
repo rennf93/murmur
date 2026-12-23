@@ -1,4 +1,5 @@
 /* The message body formatter. Security: agent text only ever reaches the DOM through textContent / text nodes. */
+import { thread } from './links.js';
 import { h, icon } from './dom.js';
 
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|((?<![\w/.~-])(?:~|\.{1,2})?\/[\w.@+~-]+(?:\/[\w.@+~-]*)*|(?<![\w/.@-])[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z]\w{0,7})|(?<!\w)([mt]\d{1,9})(?!\w)/g;
@@ -20,7 +21,7 @@ export function inline(text) {
     else if (m[3]) out.push(h('code', { class: 'path', text: tok }));
     else if (tok[0] === 'm') out.push(h('button', { type: 'button', class: 'ref', title: 'Open message ' + tok,
       onclick: () => openMessage(Number(tok.slice(1))), text: tok }));
-    else out.push(h('button', { type: 'button', class: 'ref', title: 'Open thread ' + tok, onclick: () => openThread(Number(tok.slice(1))), text: tok }));
+    else out.push(h('a', { href: thread(Number(tok.slice(1))), class: 'ref', title: 'Open thread ' + tok, text: tok }));
     last = m.index + tok.length;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -77,6 +78,5 @@ export function bodyBlock(text) {
   return wrap;
 }
 let openMessage;
-let openThread;
-/** Where the m and t links of a body lead: handed in, since the thread view uses this module. */
-export function linkRefs(message, thread) { openMessage = message; openThread = thread; }
+/** Where the m references of a body lead: handed in, since the thread view uses this module. */
+export function linkRefs(message) { openMessage = message; }
