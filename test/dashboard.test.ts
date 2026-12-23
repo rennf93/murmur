@@ -469,6 +469,12 @@ describe('dashboard access', () => {
     remove.mockRestore();
   });
 
+  it('reports the port it got when started with port 0', async () => {
+    const d = await start(fake, { port: 0 });
+    expect(d.port).toBeGreaterThan(0);
+    await d.close();
+  });
+
   it('takes the forwarding page with it when it closes', async () => {
     const d = await start();
     const page = access.forwardPage('http://localhost:1');
