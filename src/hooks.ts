@@ -264,7 +264,8 @@ function askFields(msg: Omit<SessionMessage, 'v' | 'id'>, event: HookEvent, payl
   }
 }
 
-const HEADLINE_CHARS = 200;
+// What every list of the dashboard shows whole.
+const HEADLINE_CHARS = 100;
 // No pattern sees more than this much of a paragraph (its end) or of a line (its start), so a long one costs little.
 const PARAGRAPH_CHARS = 4000;
 const LINE_CHARS = 1000;
@@ -297,7 +298,7 @@ function withoutFences(text: string): string {
 // The paragraphs that are not indented code. Under a list item the same indent is the item's own text.
 function proseBlocks(text: string): string[] {
   let inList = false;
-  return text.split(/\n[ \t]*\n/).filter((block) => {
+  return text.replace(/^(?:[ \t]*\n)+/, '').split(/\n(?:[ \t]*\n)+/).filter((block) => {
     if (!inList && /^(?:(?: {4}|\t).*(?:\n|$))+$/.test(block)) {
       return false;
     }
@@ -318,11 +319,11 @@ function oneLine(text: string): string {
 
 // A headline keeps its start, or its end for a question, which comes after what may be a long lead.
 function headStart(line: string): string {
-  return line.length <= HEADLINE_CHARS ? line : line.slice(0, HEADLINE_CHARS - 3).replace(/[\ud800-\udbff]$/, '') + '...';
+  return line.length <= HEADLINE_CHARS ? line : line.slice(0, HEADLINE_CHARS - 3).replace(/\s\S{0,20}$|[\ud800-\udbff]$/, '') + '...';
 }
 
 function headEnd(line: string): string {
-  return line.length <= HEADLINE_CHARS ? line : '...' + line.slice(3 - HEADLINE_CHARS).replace(/^[\udc00-\udfff]/, '');
+  return line.length <= HEADLINE_CHARS ? line : '...' + line.slice(3 - HEADLINE_CHARS).replace(/^\S{0,20}\s|^[\udc00-\udfff]/, '');
 }
 
 // The last sentence of a paragraph that ends in a question mark.

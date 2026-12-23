@@ -27,7 +27,8 @@ const metaOf = (t) => ({ name: (t && t.name) || null, tstate: t && t.state === '
 function previewOf(id, count) {
   const e = state.index.get(id);
   const l = e && e.latest ? { sender: e.latest.sender, text: e.latest.firstLine } : state.latest.get(id);
-  return l && count > 1 && l.text ? nameOf(l.sender) + ': ' + l.text : '';
+  // The title of a named thread does not say what its one message is about.
+  return l && (count > 1 || (e && e.name)) && l.text ? nameOf(l.sender) + ': ' + l.text : '';
 }
 function waitingRows() {
   if (!state.inbox) return [];

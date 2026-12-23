@@ -926,7 +926,6 @@ export class Broker {
         const sent = this.core.askOwner(sessionId, ask);
         if (sent !== null) {
           await this.executePushes(sent.pushes);
-          this.checkWaiters(sent.threadId);
         }
       } else if ((event === 'prompt' && typed) || event === 'answered' || event === 'session-end') {
         this.core.settleAsk(sessionId);

@@ -4102,7 +4102,7 @@ describe('a session asking its user', () => {
     const one = open()!;
     expect(store.messageById(one)).toMatchObject({ kind: 'question', body: 'Ask @beta first?' });
     expect(store.getDeliveries(one).map((d) => d.recipient)).toEqual(['boss']);
-    expect(store.threadMeta(first.threadId)!.name).toBe('Asked in its window');
+    expect(store.threadMeta(first.threadId)!.name).toBe('Questions from ' + store.sessionById(id)!.handle);
     expect(core.askOwner(id, 'Ask @beta first?')).toBeNull();
     core.askOwner(id, 'Or second?');
     expect(state(one)).toBe('acknowledged');
@@ -4157,7 +4157,7 @@ describe('a session asking its user', () => {
     core.groups('starters', 'crew', undefined, { starters });
     const first = core.askOwner(id, 'Go?')!;
     const next = core.askOwner(id, 'Now?')!;
-    expect(store.threadMeta(first.threadId)).toMatchObject({ group: null, name: 'Asked in its window' });
+    expect(store.threadMeta(first.threadId)).toMatchObject({ group: null, name: 'Questions from ' + asker });
     expect(next.threadId).toBe(first.threadId);
   });
 

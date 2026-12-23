@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // What a chat address says about the thread list, both ways.
-interface State { view: string; people: boolean; tfilter: string; kinds: Set<string>; person: string | null; peerQ: string }
+interface State { threads: object[]; index: Map<number, object>; view: string; people: boolean; tfilter: string; kinds: Set<string>; person: string | null; peerQ: string }
 interface Rows {
   listAsk: () => Record<string, string | null>;
   listAddress: (path: string) => string;
   readList: (params: Record<string, string>) => void;
+  baseRows: () => Array<{ preview: string }>;
 }
 let rows: Rows;
 let state: State;
@@ -45,6 +46,20 @@ describe('the list in a chat address', () => {
     expect([state.people, state.view, state.tfilter, state.kinds.size, state.person, state.peerQ]).toEqual([true, 'all', 'unarchived', 0, null, '']);
     rows.readList({});
     expect([state.people, state.view]).toEqual([false, 'waiting']);
+  });
+});
+
+describe('the line under a thread', () => {
+  it.each([
+    ['one message, whose first line is the title', null, 1, ''],
+    ['one message under a name', 'Questions from ann', 1, 'ann: Which port?'],
+    ['two messages', null, 2, 'ann: Which port?'],
+  ])('with %s', (_, name, messages, preview) => {
+    const thread = { threadId: 7, first: name ?? 'Which port?', name, messages, participants: ['ann'], kinds: [], latest: { sender: 'ann', firstLine: 'Which port?' } };
+    rows.readList({ list: 'threads' });
+    state.threads = [thread];
+    state.index = new Map([[7, thread]]);
+    expect(rows.baseRows().map((r) => r.preview)).toEqual([preview]);
   });
 });
 

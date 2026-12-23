@@ -550,6 +550,8 @@ describe('what a reply asks', () => {
     ['an open fence', 'Done.\n\n~~~\nok?'],
     ['an indented block', 'Done.\n\n    ok?\n    NEEDS Sam'],
     ['a reply that is only an indented block', '    ok?'],
+    ['an indented block after a fenced one', '```\nx\n```\n    ok?'],
+    ['an indented block after a list that a fence ended', '- a\n\n```\nx\n```\nAll done.\n\n    ok?'],
     ['needs in lower case', 'NEEDS more work.'],
   ])('finds no question in %s', (_name, text) => {
     expect(askOf(text)).toBeNull();
@@ -579,12 +581,12 @@ describe('what a reply asks', () => {
   });
 
   it.each([
-    ['a long question keeps its end', 'so '.repeat(100) + 'shall I?', /^\.\.\..{180,197}shall I\?$/],
-    ['a long NEEDS line keeps its start', 'NEEDS Sam ' + 'and '.repeat(100), /^NEEDS Sam .{180,187}\.\.\.$/],
+    ['a long question keeps its end', 'so '.repeat(100) + 'shall I?', /^\.\.\.(so ){25,30}shall I\?$/],
+    ['a long NEEDS line keeps its start', 'NEEDS Sam ' + 'and '.repeat(100), /^NEEDS Sam (and ){18,22}and\.\.\.$/],
   ])('%s, and the reply follows', (_name, text, headline) => {
     const [first, ...rest] = (askOf(text) as string).split('\n\n');
     expect(first).toMatch(headline);
-    expect(first!.length).toBeLessThanOrEqual(200);
+    expect(first!.length).toBeLessThanOrEqual(100);
     expect(rest.join('\n\n')).toBe(text.trimEnd());
   });
 
@@ -592,7 +594,7 @@ describe('what a reply asks', () => {
     const ask = askOf('\u{1F600}'.repeat(3000) + '\n\nShall I ' + '\u{1F600}'.repeat(150) + ' stop?') as string;
     const headline = ask.slice(0, ask.indexOf('\n\n'));
     const rest = ask.slice(headline.length + 2);
-    expect(headline.length).toBeLessThanOrEqual(200);
+    expect(headline.length).toBeLessThanOrEqual(100);
     expect(headline.startsWith('...')).toBe(true);
     expect(headline.endsWith('stop?')).toBe(true);
     expect(rest.startsWith('...')).toBe(true);

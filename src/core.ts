@@ -1180,7 +1180,7 @@ export class MurmurCore {
       this.store.getDeliveries(row.askId).some((d) => d.recipient === owner && ['queued', 'sent', 'delivered'].includes(d.state))) {
       return null;
     }
-    const { result, pushes } = this.send(row.handle, { threadId: null, to: [owner], body, kind: 'question', topic: 'Asked in its window', quoted: true });
+    const { result, pushes } = this.send(row.handle, { threadId: null, to: [owner], body, kind: 'question', topic: 'Questions from ' + row.handle, quoted: true });
     // Only now: a refused question leaves the open one.
     this.settleAsk(sessionId);
     this.store.updateSession(sessionId, { askId: result.messageId });
