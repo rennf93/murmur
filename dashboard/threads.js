@@ -10,7 +10,7 @@ import { groupItem, plusBtn, stack } from './people.js';
 import { PAGE, filterQS, listError, listQS, loadThreads, refilter, reloadAll } from './store.js';
 import { baseRows, currentRows } from './list-rows.js';
 import { clearPicks, hideRowAct, renderBulk, showRowAct, togglePick } from './bulk.js';
-import { setCount } from './app.js';
+import { setCount } from './rail.js';
 
 async function loadOlder() {
   const last = state.threads[state.threads.length - 1];
