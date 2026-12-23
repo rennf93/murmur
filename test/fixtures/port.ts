@@ -1,14 +1,19 @@
+import { randomInt } from 'node:crypto';
 import { createServer } from 'node:net';
-import type { AddressInfo } from 'node:net';
 
-// Port 0 on all addresses can give a port that another program holds on 127.0.0.1 alone (macOS), and a
-// request to 127.0.0.1 then reaches that program. Asked on 127.0.0.1, the system gives none of those.
-export async function loopbackPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', resolve);
+const free = (port: number, host?: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const server = createServer();
+    server.once('error', () => resolve(false));
+    server.listen({ port, host }, () => server.close(() => resolve(true)));
   });
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+
+// Below the ports that systems hand out by themselves (from 32768 on Linux, 49152 on macOS), so no other
+// program is given it before the test uses it. A program may hold a port on 127.0.0.1 alone or on every
+// address, and one does not show on the other (macOS), so both are asked.
+export async function loopbackPort(): Promise<number> {
+  for (;;) {
+    const port = randomInt(20_000, 32_768);
+    if ((await free(port)) && (await free(port, '127.0.0.1'))) return port;
+  }
 }
