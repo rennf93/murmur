@@ -13,6 +13,7 @@ const say = () => { document.getElementById('note').textContent = 'This browser 
 if (!navigator.serviceWorker) say();
 else {
   const go = () => location.replace('overview');
+  setTimeout(say, 8000); // a blocked worker may answer neither way
   navigator.serviceWorker.register('sw.js').then(() => (navigator.serviceWorker.controller ? go()
     : navigator.serviceWorker.addEventListener('controllerchange', go))).catch(say);
 }

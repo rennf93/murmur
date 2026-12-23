@@ -241,6 +241,18 @@ describe('the demo in the docs', () => {
     expect(found.hits).toHaveLength(1);
   });
 
+  it.each<[string, Json]>([
+    ['has no service workers', {}],
+    ['never answers the registration', { serviceWorker: { register: () => new Promise(() => {}) } }],
+  ])('says so where the browser %s', (_, navigator) => {
+    const note = { textContent: 'Loading the demo.' };
+    const later: Array<() => void> = [];
+    const html = readFileSync(new URL('../docs/demo/app.html', import.meta.url), 'utf8');
+    runInContext(/<script>([\s\S]*)<\/script>/.exec(html)![1]!, createContext({ navigator, document: { getElementById: () => note }, setTimeout: (fn: () => void) => later.push(fn) }));
+    later.forEach((fn) => fn());
+    expect(note.textContent).toContain('cannot run the demo');
+  });
+
   it('tells news for a while, then is quiet', () => {
     let heard = 0;
     const stream = new win.EventSource('/api/stream?t=demo');
