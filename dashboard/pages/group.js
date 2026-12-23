@@ -1,10 +1,11 @@
 /* The page of one group: its head, its tabs and the shown one. */
-import { h, icon } from '../dom.js';
+import { el, h, icon } from '../dom.js';
 import { state } from '../state.js';
 import { DATE_SHORT, plural } from '../format.js';
 import { toast } from '../windows.js';
 import { groups, visit } from '../links.js';
 import { hand, handed } from '../handover.js';
+import { setPageName } from '../rail.js';
 import { openComposer } from '../compose.js';
 import { draw, failure, follow, groupOf, href, load, loaded, skeleton } from '../rows.js';
 import { takeNamed } from '../new-group.js';
@@ -30,7 +31,6 @@ let nodes = null;
 
 function build() {
   host.classList.add('grp');
-  const title = h('h2', { tabindex: '-1' });
   const meta = h('p', { class: 'num' });
   const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name] }) }, icon('send', 's'),
     'Message group');
@@ -53,16 +53,18 @@ function build() {
     visit(to.getAttribute('href'), { replace: true });
   });
   tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
-  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, title, meta), msg);
+  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta), msg);
   const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
   const body = h('div', { class: 'ph-body' });
   host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));
-  nodes = { title, meta, head, tabs, panel, body };
+  nodes = { meta, head, tabs, panel, body };
 }
 
 function leaveView() {
   if (one && one.view) { one.view.leave(); one.view = null; }
 }
+
+const nameIt = (name, tab) => setPageName(name, ', ' + TABS.find((t) => t[0] === tab)[1]);
 
 /** Header, tabs and the shown tab. Called when the address changes and on every refresh. */
 function paintGroup(error) {
@@ -75,6 +77,7 @@ function paintGroup(error) {
   }
   if (!g) {
     leaveView();
+    nameIt(one.name, one.tab);
     host.classList.remove('fill');
     nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = true;
     nodes.body.hidden = false;
@@ -87,8 +90,8 @@ function paintGroup(error) {
   one.born = g.createdAt;
   nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = false;
   nodes.body.hidden = true;
-  nodes.title.textContent = g.name;
-  if (takeNamed(g.name)) nodes.title.focus({ preventScroll: true });
+  nameIt(g.name, one.tab);
+  if (takeNamed(g.name)) { el.title.tabIndex = -1; el.title.focus({ preventScroll: true }); }
   nodes.meta.textContent = [plural(g.members.length, 'member', 'members'),
     ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', g.unanswered + ' unanswered']),
     'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ');
@@ -112,7 +115,7 @@ function paintGroup(error) {
 export const groupPage = {
   id: 'group',
   parent: 'groups',
-  title: () => h('a', { class: 'up', href: groups(), text: 'Groups' }),
+  up: () => h('a', { class: 'up', href: groups(), text: 'Groups' }),
   open(node, args) {
     const name = args[0];
     if (!name) { visit(groups(), { replace: true }); return null; }
@@ -124,6 +127,7 @@ export const groupPage = {
       one = { name, tab, born: one && one.name === name ? one.born : 0, view: null };
       host.scrollTop = 0;
     }
+    nameIt(name, tab);
     // What is known shows at once; the broker's answer follows.
     if (!loaded || groupOf(name)) paintGroup(null);
     return groupPage.refresh();

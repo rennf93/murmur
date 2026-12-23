@@ -109,7 +109,7 @@ export function settingsTab(at, drop) {
   conversationButtons(tb);
   const del = deleteButton(at, drop);
   const { stale, nameIn, hint, uses, err, save, current, choose, fresh } = tb;
-  const section = (title, ...rows) => h('section', { class: 'set-sec', 'aria-label': title }, h('h3', { text: title }), h('div', { class: 'set-card' }, rows));
+  const section = (title, ...rows) => h('section', { class: 'set-sec', 'aria-label': title }, h('h2', { text: title }), h('div', { class: 'set-card' }, rows));
   const el = h('div', { class: 'gset' }, stale ? note('Renaming and the conversation: ' + OLD) : null,
     section('Group',
       h('div', { class: 'set-row full' }, h('div', { class: 'set-t' }, h('label', { class: 'set-l', for: 'gs-name', text: 'Name' }), uses),

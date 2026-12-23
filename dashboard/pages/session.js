@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { confirmFresh, copyText, here, once, openMenu, toast } from '../windows.js';
 import { chat, group, sessions as listAt, settings, thread, visit } from '../links.js';
 import { hand, handed, tell } from '../handover.js';
+import { setPageName } from '../rail.js';
 import { avatar } from '../people.js';
 import { groupCall, loadGroups, loadStatus } from '../store.js';
 import { openComposer } from '../compose.js';
@@ -25,7 +26,7 @@ const panel = (title) => {
   const act = h('span', { class: 'panel-act' });
   const body = h('div');
   return { el: h('section', { class: 'panel', 'aria-label': title },
-    h('div', { class: 'panel-h' }, h('h3', { text: title }), count, h('span', { class: 'spacer' }), act), body), count, act, body };
+    h('div', { class: 'panel-h' }, h('h2', { text: title }), count, h('span', { class: 'spacer' }), act), body), count, act, body };
 };
 
 async function rename(to, say, field) {
@@ -81,7 +82,7 @@ function editName() {
   const err = h('p', { class: 'err', id: 'sn-err', role: 'alert' });
   const hint = h('p', { class: 'muted' });
   const save = h('button', { type: 'button', class: 'btn btn-primary btn-s', text: 'Save' });
-  const done = () => { one.editing = null; nodes.name.hidden = false; nodes.form.hidden = true; nodes.form.replaceChildren(); nodes.rename.focus(); };
+  const done = () => { one.editing = null; nodes.form.hidden = true; nodes.form.replaceChildren(); nodes.rename.focus(); };
   const submit = once(async () => {
     const to = input.value.trim();
     if (!to || to === one.name) { done(); return; }
@@ -103,7 +104,6 @@ function editName() {
     } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); }
   });
   save.addEventListener('click', submit);
-  nodes.name.hidden = true;
   nodes.form.hidden = false;
   nodes.form.replaceChildren(h('div', { class: 'inline-new' }, input, save,
     h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: done, text: 'Cancel' })), hint, err);
@@ -297,7 +297,7 @@ function paintSession(error) {
   nodes.all.hidden = false;
   nodes.gone.hidden = true;
   draw(nodes.av, p.handle + p.presence, () => { const a = avatar(p.handle, 'l', p.presence); a.classList.add('hero'); return a; });
-  nodes.name.textContent = nameOf(p.handle);
+  setPageName(nameOf(p.handle));
   const since = peerSince(p);
   draw(nodes.meta, JSON.stringify([p.presence, since && Math.round(since / 60000), p.client, p.machine, p.archived]), () => [
     STATE_WORD[p.presence] || p.presence, since != null ? [' ', timeEl(since, 'num', true)] : null,
@@ -326,7 +326,6 @@ async function fetchMore(mine) {
 function build() {
   host.classList.add('grp', 'ses');
   const av = h('span', { class: 'ph-av' });
-  const name = h('h2');
   const form = h('div', { class: 'ph-form', hidden: true });
   const meta = h('p', { class: 'num' });
   const renameBtn = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: editName }, icon('pencil', 's'), 'Rename');
@@ -346,17 +345,17 @@ function build() {
   const groups = panel('Groups');
   const threads = panel('Threads');
   const all = h('div', { class: 'ph-body wide' },
-    h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, name, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, more)), old,
+    h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, more)), old,
     h('div', { class: 'two' }, waiting.el, h('div', { class: 'ph-body' }, details.el, groups.el)), threads.el);
   const gone = h('div', { class: 'ph-body', hidden: true });
   host.append(h('div', { class: 'page-in' }, all, gone));
-  nodes = { all, gone, av, name, form, meta, rename: renameBtn, old, waiting, details, groups, threads };
+  nodes = { all, gone, av, form, meta, rename: renameBtn, old, waiting, details, groups, threads };
 }
 
 export const sessionPage = {
   id: 'session',
   parent: 'sessions',
-  title: () => h('a', { class: 'up', href: listAt(), text: 'Sessions' }),
+  up: () => h('a', { class: 'up', href: listAt(), text: 'Sessions' }),
   open(node, args) {
     const name = args[0];
     if (!name) { visit(listAt(), { replace: true }); return null; }
@@ -365,11 +364,11 @@ export const sessionPage = {
       one = { name, born: 0, waiting: null, threads: null, more: 10, editing: null, renaming: false, field: null };
       nodes.form.hidden = true;
       nodes.form.replaceChildren();
-      nodes.name.hidden = false;
       for (const x of [nodes.waiting, nodes.details, nodes.groups, nodes.threads]) { delete x.body.dataset.sig; delete x.act.dataset.sig; }
       host.scrollTop = 0;
     }
     hand({ opened: name });
+    setPageName(nameOf(name));
     setRepaint(() => sessionPage.refresh());
     paintSession();
     const want = args[1] === 'rename';

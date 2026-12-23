@@ -224,7 +224,7 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 
 /* Header ----------------------------------------------------------------- */
 .top { position: relative; z-index: 5; display: flex; align-items: center; gap: 10px; height: 56px; flex: none; padding: 0 20px; background: color-mix(in oklch, var(--surface-0) 86%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-.top h1 { font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: -0.005em; margin-right: auto; white-space: nowrap; }
+.top h1 { font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: -0.005em; margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmdk { display: flex; align-items: center; gap: 8px; width: 300px; height: 34px; padding: 0 8px 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-1); color: var(--fg-3); box-shadow: var(--shadow-1); text-align: left; transition: border-color var(--fast); }
 .cmdk:hover { border-color: var(--line-strong); }
 .cmdk-text { flex: 1; }
@@ -850,7 +850,6 @@ button.badge { cursor: pointer; }
 .ph { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .ph-t { flex: 1 1 200px; min-width: 0; }
 .ph-form { flex: 1 1 100%; min-width: 0; }
-.ph h2 { font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .ph p { margin-top: 2px; color: var(--fg-3); overflow-wrap: anywhere; }
 .ph-body, .tab-panel > div { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .panel { border-radius: var(--radius); background: var(--surface-1); box-shadow: 0 0 0 1px var(--line), var(--shadow-1); min-width: 0; --stack-bg: var(--surface-1); }
@@ -929,7 +928,6 @@ a.btn { text-decoration: none; }
 @media (max-width: 519.98px) { .tabs { gap: 0; justify-content: space-between; } .tabs a { padding-inline: 3px; font-size: 13px; } }
 .tab-panel { min-width: 0; }
 .gset { max-width: 640px; gap: 24px !important; }
-.set-sec h3 { padding: 0 2px; font-size: 12px; font-weight: 500; color: var(--fg-3); }
 .gset .inline-new input { height: 38px; font-size: inherit; }
 .gset .inline-new .btn { height: 38px; }
 .win .win-body { display: flex; flex-direction: column; gap: 16px; padding: 16px 20px 20px; }
@@ -939,9 +937,11 @@ a.btn { text-decoration: none; }
 .win .win-body:has(> .rows) { gap: 0; padding: 0; min-height: 0; }
 .win .rows { min-height: 0; max-height: min(420px, 55dvh); overflow-y: auto; }
 .win .tbar .side-search { flex: 1 1 auto; }
-.top h1 a { color: inherit; text-decoration: none; }
-.top h1 a:hover { text-decoration: underline; }
-.top h1 a::before { content: "\2039"; margin-right: 8px; color: var(--fg-3); }
+.top .up { font-size: 15px; line-height: 20px; color: var(--fg-3); white-space: nowrap; text-decoration: none; }
+.top .up:hover { color: var(--fg); text-decoration: underline; }
+.top .up::before { content: "\2039"; margin-right: 8px; }
+/* Narrow, the way up is its mark alone; the name beside it needs the room. */
+@media (max-width: 519.98px) { .top .up { font-size: 0; } .top .up::before { font-size: 20px; margin: 0; padding: 0 4px; } }
 /* The conversation takes the height that is left, with the thread view inside it. */
 .page.fill { overflow: hidden; }
 .page.fill .page-in { height: 100%; padding-bottom: 16px; }
@@ -969,11 +969,6 @@ a.btn { text-decoration: none; }
   .topic-row .att-t { flex: 1 1 100%; }
   .topic-row .btn { margin-left: auto; }
   .att-t b, .att-t small { white-space: normal; overflow-wrap: anywhere; }
-  /* The name and its button share a line; what is said about the group takes the width. */
-  .ph:has(h2) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; }
-  .ph:has(h2) .ph-t { display: contents; }
-  .ph:has(h2) p { grid-column: 1 / -1; grid-row: 2; }
-  .ph:has(h2) .btn { grid-area: 1 / 2; }
   .tbar .side-search { flex: 1 1 100%; }
   .tbar .spacer { display: none; }
   .tbar.add .field { flex: 1 1 100%; }
@@ -1031,7 +1026,7 @@ a.btn { text-decoration: none; }
 .ph-body[hidden] { display: none; }
 .two { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .panel-h { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 14px 0 18px; border-bottom: 1px solid var(--line); }
-.panel-h h3 { font-size: 13.5px; font-weight: 600; }
+.panel-h h2 { font-size: 13.5px; font-weight: 600; }
 .panel-h .lk { font-size: 13px; }
 .panel-b { display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; min-width: 0; }
 .panel-b .kv { border: 0; padding: 0; }
@@ -1043,11 +1038,6 @@ a.btn { text-decoration: none; }
 ::view-transition-group(hero) { animation-duration: 380ms; }
 @media (max-width: 1023.98px) { .two { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 767.98px) {
-  .ses .ph:has(h2) { grid-template-columns: auto minmax(0, 1fr); }
-  .ses .ph:has(h2) .ph-av { grid-area: 1 / 1; }
-  .ses .ph:has(h2) h2, .ses .ph:has(h2) .ph-form { grid-area: 1 / 2; }
-  .ses .ph:has(h2) p { grid-column: 1 / -1; grid-row: 2; }
-  .ses .ph:has(h2) .ph-btns { grid-column: 1 / -1; grid-row: 3; margin-top: 6px; }
   .ses .tbl td.pick-cell { position: absolute; top: 16px; right: 52px; width: auto; flex: none; }
   .ses .tbl td.who-cell { flex: 1 1 100%; padding-right: 84px; font-size: 14px; }
   .ses .tbl td.act-cell { position: absolute; top: 10px; right: 10px; }

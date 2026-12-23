@@ -25,7 +25,7 @@ export function chatTo(address, o = {}) {
     if (!o.replace) moved();
     keepAt();
     setReturning(false);
-    history[o.replace ? 'replaceState' : 'pushState'](o.replace ? history.state : { list: location.pathname === chat() }, '', address);
+    history[o.replace ? 'replaceState' : 'pushState'](o.replace ? history.state : { list: !where().args.length }, '', address);
   }
   redraw('address');
 }

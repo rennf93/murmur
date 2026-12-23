@@ -24,7 +24,7 @@ import { buildPalFilters, buildPalette, findThreads, openPalette, pal, palFilter
 import { onKey } from './keys.js';
 import { enter, linkCode, lostKey, returned, signedIn, signinError, takeCode, trade } from './signin.js';
 
-/** The page of this document: { id, parent, open(host, args), refresh(), title(args), wire() }. */
+/** The page of this document: { id, parent, open(host, args), refresh(), up(), wire() }. */
 let page = null;
 
 function grabElements() {
@@ -116,7 +116,7 @@ function open() {
   const { args } = where();
   const opened = page.open(el.main, args);
   if (page.id !== 'chat') Promise.resolve(opened).then(() => restoreAt(el.main));
-  if (page.title) el.title.replaceChildren(page.title(args));
+  if (page.up && !$('.top .up')) el.title.before(page.up());
 }
 export function start(it) {
   page = it;
