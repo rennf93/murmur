@@ -340,6 +340,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['sessions', 'displaced_from', 'TEXT'],
   ['sessions', 'renamed_from', 'TEXT'],
   ['peers', 'archived_at', 'INTEGER'],
+  // The full thread this one goes on from.
+  ['threads', 'continues', 'INTEGER'],
 ];
 
 // External-content index over messages. Messages are never deleted or have
@@ -836,9 +838,26 @@ export class Store {
     this.stmt('UPDATE groups SET thread_id = ? WHERE name = ?').run(threadId, name);
   }
 
-  createThread(createdBy: string, now: number): number {
-    const info = this.stmt('INSERT INTO threads (created_at, created_by) VALUES (?, ?)').run(now, createdBy);
+  createThread(createdBy: string, now: number, from?: { threadId: number; name: string }): number {
+    const info = this.stmt('INSERT INTO threads (created_at, created_by, continues, name) VALUES (?, ?, ?, ?)')
+      .run(now, createdBy, from?.threadId ?? null, from?.name || null);
     return Number(info.lastInsertRowid);
+  }
+
+  // The thread this one goes on from.
+  continuesOf(threadId: number): number | null {
+    const rec = this.stmt('SELECT continues AS n FROM threads WHERE id = ?').get(threadId) as { n: number | null } | undefined;
+    return rec?.n ?? null;
+  }
+
+  // The newest thread that goes on from this one.
+  continuationOf(threadId: number): number | null {
+    return (this.stmt('SELECT MAX(id) AS n FROM threads WHERE continues = ?').get(threadId) as { n: number | null }).n;
+  }
+
+  // Every group whose conversation is from gets to.
+  moveGroupThread(from: number, to: number): void {
+    this.stmt('UPDATE groups SET thread_id = ? WHERE thread_id = ?').run(to, from);
   }
 
   appendMessage(arg: {

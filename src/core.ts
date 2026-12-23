@@ -407,7 +407,8 @@ export class MurmurCore {
   // validates every handle, dedups while preserving order, and rejects an empty
   // result. @name is always a group; a bare name is a handle, or a group when
   // no peer has that handle. groups lists the entries that resolved as groups.
-  resolveRecipients(to: string[], sender?: string): { recipients: string[]; groups: string[] } {
+  // direct collects the handles named by themselves.
+  resolveRecipients(to: string[], sender?: string, direct?: Set<string>): { recipients: string[]; groups: string[] } {
     const out: string[] = [];
     const groups: string[] = [];
     const seen = new Set<string>();
@@ -425,7 +426,9 @@ export class MurmurCore {
       const stripped = stripGroupPrefix(entry);
       const group = this.store.listGroups().find((g) => g.name === stripped);
       if (!entry.startsWith('@') && (group === undefined || this.store.getPeer(entry) !== null)) {
-        add(this.store.getPeer(entry) === null ? this.handleForName(entry) : entry);
+        const handle = this.store.getPeer(entry) === null ? this.handleForName(entry) : entry;
+        add(handle);
+        direct?.add(handle);
         continue;
       }
       if (group === undefined) {
@@ -504,7 +507,7 @@ export class MurmurCore {
   // every check consumes one rate slot and one duplicate fingerprint; a send
   // rejected by any check consumes none.
   // asked: the recipients that make a repeat a duplicate; a reply leaves out the ones it adds.
-  checkLimits(sender: string, body: string, recipients: string[], threadId: number | null, asked = recipients): void {
+  checkLimits(sender: string, body: string, recipients: string[], asked = recipients): void {
     const ts = this.nowMs();
     const times = this.sendTimes.get(sender) ?? [];
     const recent = times.filter((t) => ts - t < RATE_WINDOW_MS);
@@ -522,9 +525,6 @@ export class MurmurCore {
         'duplicate',
         'identical message from ' + sender + ' already sent within ' + String(DUP_WINDOW_MS) + 'ms',
       );
-    }
-    if (threadId !== null && this.store.messageCount(threadId) >= THREAD_CAP) {
-      throw new MurmurError('cap_thread', 'thread ' + String(threadId) + ' already holds ' + String(THREAD_CAP) + ' messages');
     }
     for (const recipient of recipients) {
       // The inbox cap guards the backlog not yet proven in the session: a
@@ -565,7 +565,8 @@ export class MurmurCore {
       }
     }
     const mode: DeliveryMode = arg.mode ?? (arg.kind !== undefined && CARD_KINDS.includes(arg.kind) ? 'notify' : 'push');
-    const resolved = this.resolveRecipients(arg.to, sender);
+    const direct = new Set<string>();
+    const resolved = this.resolveRecipients(arg.to, sender, direct);
     // Naming one group's members is talking to the group: it leaves the archived
     // ones asleep, and with no thread named it is a send to that group.
     const match = resolved.groups.length === 0 ? this.namedGroup(resolved.recipients, sender) : null;
@@ -577,13 +578,23 @@ export class MurmurCore {
     const groups = named === null ? resolved.groups : [named];
     // A send to one group, with no thread named, continues that group's conversation.
     const group = arg.threadId === null && arg.newThread !== true && groups.length === 1 ? (groups[0] as string) : null;
-    const existing = arg.threadId ?? (group === null ? null : this.openGroupThread(group));
-    this.checkLimits(sender, arg.body, recipients, existing);
-    this.store.setArchived(recipients, null);
+    let existing = arg.threadId ?? (group === null ? null : this.openGroupThread(group));
+    const passed: number[] = [];
+    while (existing !== null && this.store.messageCount(existing) >= THREAD_CAP) {
+      passed.push(existing);
+      existing = this.store.continuationOf(existing);
+    }
+    const continues = passed.at(-1);
+    // A full inbox drops a member only a group brought in, and only while someone else remains.
+    const full = recipients.filter((h) => (match !== null || !direct.has(h)) && this.store.backlog(h) >= UNREAD_CAP);
+    const fullInbox = full.length < recipients.length ? full : [];
+    const reached = recipients.filter((h) => !fullInbox.includes(h));
+    this.checkLimits(sender, arg.body, reached, recipients);
+    this.store.setArchived(reached, null);
     const ts = this.nowMs();
     let threadId: number;
     if (existing === null) {
-      threadId = this.store.createThread(sender, ts);
+      threadId = this.store.createThread(sender, ts, continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) });
     } else {
       if (this.store.messageCount(existing) === 0) {
         throw new MurmurError('unknown_thread', 'unknown thread: ' + String(existing));
@@ -614,7 +625,10 @@ export class MurmurCore {
       // Only once the message is stored, so the pointer never names an empty thread.
       this.store.setGroupThread(group, threadId);
     }
-    this.store.addDeliveries(appended.id, recipients, ts);
+    for (const id of passed) {
+      this.store.moveGroupThread(id, threadId);
+    }
+    this.store.addDeliveries(appended.id, reached, ts);
     this.events.onAppend({ threadId, messageId: appended.id, isReply: false, sender });
     const row = this.store.messageById(appended.id);
     if (row === null) {
@@ -622,17 +636,35 @@ export class MurmurCore {
     }
     const deliveries = this.store.getDeliveries(appended.id).map(deliveryInfoOf);
     return {
-      result: { messageId: appended.id, threadId, seq: appended.seq, via: row.via, deliveries },
-      pushes: this.pushesFor(row, recipients, mode),
+      result: {
+        messageId: appended.id,
+        threadId,
+        seq: appended.seq,
+        via: row.via,
+        deliveries,
+        ...(continues === undefined ? {} : { continues }),
+        ...(fullInbox.length === 0 ? {} : { fullInbox }),
+      },
+      pushes: this.pushesFor(row, reached, mode),
     };
   }
 
-  // The group's conversation thread when a send may still continue it: it holds
-  // room, is not resolved and not archived.
+  // The group's conversation thread when a send may still continue it, full or
+  // not: it is not resolved and not archived.
   private openGroupThread(group: string): number | null {
     const id = (this.store.listGroups().find((g) => g.name === group) as { threadId: number | null }).threadId;
     const meta = id === null ? null : this.store.threadMeta(id);
-    return meta !== null && meta.state === 'open' && !meta.archived && this.store.messageCount(id as number) < THREAD_CAP ? (id as number) : null;
+    return meta !== null && meta.state === 'open' && !meta.archived ? (id as number) : null;
+  }
+
+  // What the thread that goes on from a full one is called: its name, else its first line.
+  private titleOf(threadId: number): string {
+    const name = this.store.threadMeta(threadId)!.name;
+    if (name !== null) {
+      return name;
+    }
+    const first = (this.store.threadRange(threadId, 0, 0)[0] as MessageRow).body.trim().split('\n')[0] as string;
+    return first.replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, THREAD_NAME_MAX);
   }
 
   // A new message brings a resolved or archived thread back.
@@ -725,7 +757,7 @@ export class MurmurCore {
     const added = arg.to !== undefined && arg.to.length > 0 ? this.resolveRecipients(arg.to, sender).recipients : [];
     const asked = this.askedBy(parent, sender);
     const recipients = [...new Set([...asked, ...added])].filter((handle) => handle !== sender);
-    this.checkLimits(sender, arg.body, recipients, parent.threadId, asked);
+    this.checkLimits(sender, arg.body, recipients, asked);
     this.store.setArchived(recipients, null);
     const mode: DeliveryMode = added.length > 0 ? 'push' : (parent.mode as DeliveryMode);
     const ts = this.nowMs();
@@ -876,6 +908,13 @@ export class MurmurCore {
     return { threadId, ...(this.store.threadMeta(threadId) as ThreadMeta) };
   }
 
+  // A view also links the threads it goes on from and in.
+  private viewHead(threadId: number): ThreadInfo & Pick<ThreadResult, 'continues' | 'continuedBy'> {
+    const continues = this.store.continuesOf(threadId);
+    const continuedBy = this.store.continuationOf(threadId);
+    return { ...this.threadInfo(threadId), ...(continues === null ? {} : { continues }), ...(continuedBy === null ? {} : { continuedBy }) };
+  }
+
   withDeliveries(view: ThreadResult): ThreadResult {
     return {
       ...view,
@@ -902,19 +941,19 @@ export class MurmurCore {
       if (!asked.some((row) => row.id === messageId)) {
         throw new MurmurError('bad_request', 'message ' + String(messageId) + ' is not in thread ' + String(threadId));
       }
-      return { ...this.threadInfo(threadId), latestSeq, messages: asked.map((row) => ({ ...summaryOf(row), body: row.deliveredBody })) };
+      return { ...this.viewHead(threadId), latestSeq, messages: asked.map((row) => ({ ...summaryOf(row), body: row.deliveredBody })) };
     }
     const render = full ? fullOf : summaryOf;
     if (around !== undefined) {
       const r = Math.min(Math.max(Math.trunc(radius), 0), RADIUS_MAX);
-      return { ...this.threadInfo(threadId), latestSeq, messages: this.store.threadRange(threadId, around - r, around + r).map(render) };
+      return { ...this.viewHead(threadId), latestSeq, messages: this.store.threadRange(threadId, around - r, around + r).map(render) };
     }
     if (sinceSeq !== null) {
-      return { ...this.threadInfo(threadId), latestSeq, messages: this.store.threadMessages(threadId, sinceSeq).map(render) };
+      return { ...this.viewHead(threadId), latestSeq, messages: this.store.threadMessages(threadId, sinceSeq).map(render) };
     }
     const rows = this.store.threadTail(threadId, THREAD_WINDOW_DEFAULT);
     const omitted = this.store.messageCount(threadId) - rows.length;
-    return { ...this.threadInfo(threadId), latestSeq, messages: rows.map(render), ...(omitted > 0 ? { omitted } : {}) };
+    return { ...this.viewHead(threadId), latestSeq, messages: rows.map(render), ...(omitted > 0 ? { omitted } : {}) };
   }
 
   mentions(threadId: number): string[] {
@@ -1143,10 +1182,10 @@ export class MurmurCore {
     if (recipients.length === 0) {
       return [];
     }
-    // Rate, duplicate and inbox limits apply (not the thread cap: a full thread still takes it);
+    // Rate, duplicate and inbox limits apply, and a full thread still takes it;
     // over a limit what it tells of still happens, only without the notice.
     try {
-      this.checkLimits(caller, body, recipients, null);
+      this.checkLimits(caller, body, recipients);
     } catch {
       return [];
     }

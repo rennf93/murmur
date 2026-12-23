@@ -69,7 +69,6 @@ export type ErrorCode =
   | 'unknown_message'
   | 'duplicate'
   | 'rate_limited'
-  | 'cap_thread'
   | 'cap_inbox'
   | 'bad_request'
   | 'timeout'
@@ -117,6 +116,10 @@ export interface SendResult {
   seq: number;
   via: string | null;
   deliveries: DeliveryInfo[];
+  // Set when the send was moved: the full thread its thread goes on from.
+  continues?: number;
+  // Group members left out because their inbox is full.
+  fullInbox?: string[];
 }
 
 export interface ReplyResult {
@@ -156,6 +159,9 @@ export interface ThreadInfo {
 
 export interface ThreadResult extends ThreadInfo {
   latestSeq: number;
+  // The full thread this one goes on from, and the one it goes on in.
+  continues?: number;
+  continuedBy?: number;
   messages: Array<MessageSummary & { body?: string; deliveries?: Array<{ recipient: string; state: DeliveryState }> }>;
   // Default view only: how many older rows were left out.
   omitted?: number;

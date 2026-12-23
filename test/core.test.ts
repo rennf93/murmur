@@ -23,6 +23,7 @@ import { Store } from '../src/store.js';
 import type { DeliveryRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
 import { usageRows } from './fixtures/usage.js';
+import { fillInbox, fillThread } from './fixtures/full.js';
 
 let dir: string;
 let dbPath: string;
@@ -127,15 +128,6 @@ function appendRaw(threadId: number, opts: RawOpts = {}): { id: number; seq: num
   });
 }
 
-// UNREAD_CAP unread delivery rows for one handle, for inbox cap tests.
-function unreadDeliveries(handle: string, count: number): void {
-  const tid = store.createThread('builder', 1);
-  for (let i = 0; i < count; i++) {
-    const { id } = appendRaw(tid, { createdAt: i + 1 });
-    store.addDeliveries(id, [handle], i + 1);
-  }
-}
-
 describe('percentile', () => {
   it('returns null for an empty list', () => {
     expect(percentile([], 0.5)).toBeNull();
@@ -223,44 +215,35 @@ describe('resolveRecipients', () => {
 describe('checkLimits', () => {
   it('enforces the sliding send rate window', () => {
     for (let i = 0; i < RATE_MAX_SENDS; i++) {
-      core.checkLimits('spammer', 'body ' + String(i), ['r'], null);
+      core.checkLimits('spammer', 'body ' + String(i), ['r']);
     }
-    expectCoreError(() => core.checkLimits('spammer', 'one more', ['r'], null), 'rate_limited', 'within 60000ms');
+    expectCoreError(() => core.checkLimits('spammer', 'one more', ['r']), 'rate_limited', 'within 60000ms');
     advance(RATE_WINDOW_MS + 1);
-    expect(() => core.checkLimits('spammer', 'after the window', ['r'], null)).not.toThrowError();
+    expect(() => core.checkLimits('spammer', 'after the window', ['r'])).not.toThrowError();
   });
 
   it('enforces the duplicate window per fingerprint', () => {
-    core.checkLimits('dupe', 'same body', ['r'], null);
-    expectCoreError(() => core.checkLimits('dupe', 'same body', ['r'], null), 'duplicate', 'identical message');
-    core.checkLimits('dupe', 'other body', ['r'], null);
+    core.checkLimits('dupe', 'same body', ['r']);
+    expectCoreError(() => core.checkLimits('dupe', 'same body', ['r']), 'duplicate', 'identical message');
+    core.checkLimits('dupe', 'other body', ['r']);
     advance(DUP_WINDOW_MS + 1);
-    expect(() => core.checkLimits('dupe', 'same body', ['r'], null)).not.toThrowError();
-  });
-
-  it('enforces the thread cap and skips it for new threads', () => {
-    const tid = store.createThread('builder', 1);
-    for (let i = 0; i < THREAD_CAP; i++) {
-      appendRaw(tid, { createdAt: i + 1, body: 'm' + String(i) });
-    }
-    expectCoreError(() => core.checkLimits('s', 'x', ['r'], tid), 'cap_thread');
-    expect(() => core.checkLimits('s', 'x', ['r'], null)).not.toThrowError();
+    expect(() => core.checkLimits('dupe', 'same body', ['r'])).not.toThrowError();
   });
 
   it('enforces the inbox cap per recipient', () => {
     register('free-peer');
-    unreadDeliveries('hoarder', UNREAD_CAP);
-    expectCoreError(() => core.checkLimits('s', 'x', ['free-peer', 'hoarder'], null), 'cap_inbox', 'hoarder');
-    expect(() => core.checkLimits('s2', 'x', ['free-peer'], null)).not.toThrowError();
+    fillInbox(store, 'hoarder');
+    expectCoreError(() => core.checkLimits('s', 'x', ['free-peer', 'hoarder']), 'cap_inbox', 'hoarder');
+    expect(() => core.checkLimits('s2', 'x', ['free-peer'])).not.toThrowError();
   });
 
   it('counts only deliveries that have not reached the session toward the inbox cap', () => {
     // A reply handed over in a wait, or read, stays delivered until an ack.
-    unreadDeliveries('asker', UNREAD_CAP);
+    fillInbox(store, 'asker');
     for (const row of store.inboxFor('asker', true).messages) {
       store.markDelivered(row.id, 'asker', 5_000);
     }
-    expect(() => core.checkLimits('s', 'x', ['asker'], null)).not.toThrowError();
+    expect(() => core.checkLimits('s', 'x', ['asker'])).not.toThrowError();
   });
 });
 
@@ -1293,7 +1276,7 @@ describe('reply routing', () => {
     const ask = core.send('alpha', { threadId: null, to: ['beta'], body: 'q' });
     core.reply('beta', { messageId: ask.result.messageId, body: 'same' });
     expectCoreError(() => core.reply('beta', { messageId: ask.result.messageId, body: 'same' }), 'duplicate');
-    unreadDeliveries('alpha', UNREAD_CAP);
+    fillInbox(store, 'alpha');
     expectCoreError(() => core.reply('beta', { messageId: ask.result.messageId, body: 'other' }), 'cap_inbox', 'alpha');
   });
 });
@@ -1385,7 +1368,7 @@ describe('contract: a reply that adds recipients', () => {
   it('checks the inbox cap of an added recipient', () => {
     register('alpha', 'beta', 'gamma');
     const ask = core.send('alpha', { threadId: null, to: ['beta'], body: 'q' });
-    unreadDeliveries('gamma', UNREAD_CAP);
+    fillInbox(store, 'gamma');
     expectCoreError(() => core.reply('beta', { messageId: ask.result.messageId, body: 'r', to: ['gamma'] }), 'cap_inbox', 'gamma');
   });
 });
@@ -2132,9 +2115,7 @@ describe('groups on messages and group conversations', () => {
     core.updateThread('renn', { threadId: b, archived: true });
     const c = core.send('alpha', { threadId: null, to: ['@team'], body: 'c' }).result.threadId;
     expect(c).not.toBe(b);
-    for (let i = 0; i < THREAD_CAP - 1; i++) {
-      appendRaw(c, { createdAt: i + 1, body: 'filler ' + String(i) });
-    }
+    fillThread(store, c);
     const d = core.send('alpha', { threadId: null, to: ['@team'], body: 'd' }).result.threadId;
     expect(d).not.toBe(c);
     expect(core.groups('list')[0]?.threadId).toBe(d);
@@ -2157,6 +2138,116 @@ describe('groups on messages and group conversations', () => {
     register('delta');
     const first = core.send('delta', { threadId: null, to: ['@team', 'alpha'], body: 'with a rider' }).result.threadId;
     expect(core.send('delta', { threadId: null, to: ['@team'], body: 'again' }).result.threadId).toBe(first);
+  });
+});
+
+describe('full threads go on', () => {
+  function team(): void {
+    register('alpha', 'beta', 'gamma', 'delta');
+    core.groups('create', 'team');
+    core.groups('add', 'team', ['alpha', 'beta', 'gamma']);
+  }
+  const send = (threadId: number | null, body: string, to = ['@team'], sender = 'alpha') => core.send(sender, { threadId, to, body }).result;
+  function full(): number {
+    team();
+    const id = send(null, 'kickoff\nmore').threadId;
+    fillThread(store, id);
+    return id;
+  }
+
+  it('a send to a full thread goes on in a new one', () => {
+    const old = full();
+    const moved = send(old, 'next', ['beta']);
+    expect(moved.threadId).not.toBe(old);
+    expect(moved).toMatchObject({ continues: old, seq: 0 });
+    expect(store.messageCount(old)).toBe(THREAD_CAP);
+    expect(core.threadView(old, null)).toMatchObject({ continuedBy: moved.threadId });
+    expect(core.threadView(old, null)).not.toHaveProperty('continues');
+    expect(core.threadView(moved.threadId, null)).toMatchObject({ continues: old });
+    expect(core.threadView(moved.threadId, null)).not.toHaveProperty('continuedBy');
+    expect(send(moved.threadId, 'room here', ['beta'])).not.toHaveProperty('continues');
+    expect(() => send(999, 'nowhere', ['beta'])).toThrowError('unknown thread: 999');
+  });
+
+  it('a chain is followed to the thread that has room', () => {
+    const first = full();
+    const second = send(first, 'two').threadId;
+    fillThread(store, second);
+    const third = send(first, 'three');
+    expect(third.continues).toBe(second);
+    expect(send(first, 'four')).toMatchObject({ threadId: third.threadId, continues: second, seq: 1 });
+  });
+
+  it.each([['a plain group send', false], ['a send by thread id', true]])("a group's conversation moves with it, started by %s", (_how, byId) => {
+    const old = full();
+    const moved = send(byId ? old : null, 'next');
+    expect(moved.continues).toBe(old);
+    expect(core.groups('list')[0]?.threadId).toBe(moved.threadId);
+    expect(send(null, 'after').threadId).toBe(moved.threadId);
+  });
+
+  it('a full conversation that was resolved starts a new one without a link', () => {
+    const old = full();
+    core.updateThread('alpha', { threadId: old, state: 'resolved' });
+    const next = send(null, 'fresh');
+    expect(next.threadId).not.toBe(old);
+    expect(next).not.toHaveProperty('continues');
+    expect(core.threadView(old, null)).not.toHaveProperty('continuedBy');
+  });
+
+  it.each([
+    ['the name of the full one', 'Release plan', 'kickoff', 'Release plan'],
+    ['else its first line, cut', null, '  ' + 'x\ty'.repeat(60) + '\nsecond', 'x y'.repeat(40)],
+  ])('a new thread carries %s as its title', (_what, name, body, title) => {
+    team();
+    const old = send(null, body).threadId;
+    store.updateThread(old, { name });
+    fillThread(store, old);
+    expect(core.threadView(send(old, 'next').threadId, null).name).toBe(title);
+  });
+
+  it('a reply to a message of a full thread stays there', () => {
+    team();
+    const asked = send(null, 'question');
+    fillThread(store, asked.threadId);
+    const reply = core.reply('beta', { messageId: asked.messageId, body: 'answer' }).result;
+    expect(reply).toMatchObject({ threadId: asked.threadId, seq: THREAD_CAP });
+    expect(reply).not.toHaveProperty('continues');
+  });
+
+  it.each([
+    ['@team', ['@team']],
+    ['naming every member', ['beta', 'gamma']],
+  ])('a group send by %s leaves out a member with a full inbox and says so', (_how, to) => {
+    team();
+    fillInbox(store, 'beta');
+    const { result, pushes } = core.send('alpha', { threadId: null, to, body: 'ping' });
+    expect(result.fullInbox).toEqual(['beta']);
+    expect(result.deliveries.map((d) => d.recipient)).toEqual(['gamma']);
+    expect(pushes.map((p) => p.recipient)).toEqual(['gamma']);
+    expectCoreError(() => send(null, 'ping', to), 'duplicate');
+  });
+
+  it.each([
+    ['a session named by itself', ['beta'], ['beta']],
+    ['a session named beside its group', ['@team', 'beta'], ['beta']],
+    ['every member full', ['@team'], ['beta', 'gamma']],
+  ])('a full inbox still refuses %s', (_what, to, hoarders) => {
+    team();
+    hoarders.forEach((h) => fillInbox(store, h));
+    expectCoreError(() => send(null, 'ping', to), 'cap_inbox', 'beta');
+    hoarders.forEach((h) => store.markDelivered(store.inboxFor(h, true).messages[0]!.id, h, now));
+    expect(send(null, 'ping', to)).not.toHaveProperty('fullInbox');
+  });
+
+  it('a full inbox still refuses a reply to its asker', () => {
+    team();
+    const asked = send(null, 'question', ['beta']);
+    fillInbox(store, 'alpha');
+    const reply = () => core.reply('beta', { messageId: asked.messageId, body: 'answer' });
+    expectCoreError(reply, 'cap_inbox', 'alpha');
+    store.markDelivered(store.inboxFor('alpha', true).messages[0]!.id, 'alpha', now);
+    expect(reply).not.toThrowError();
   });
 });
 
@@ -2356,12 +2447,13 @@ describe('archived members of a group', () => {
 
   it('a full inbox of an archived member does not stop a send to the group', () => {
     crew();
-    unreadDeliveries('old', UNREAD_CAP);
+    fillInbox(store, 'old');
     expect(say(['@crew']).to).toEqual(['alpha', 'beta']);
     expectCoreError(() => say(['old']), 'cap_inbox', 'old');
     expect(store.getPeer('old')?.archivedAt).not.toBeNull();
     store.setArchived(['old'], null);
-    expectCoreError(() => say(['@crew']), 'cap_inbox', 'old');
+    // Awake again, it is left out for its inbox like any member.
+    expect(say(['@crew']).to).toEqual(['alpha', 'beta']);
   });
 
   it.each([
@@ -2438,7 +2530,7 @@ describe('archived members of a group', () => {
     store.setArchived(['old'], null);
     const sent = say(['@crew']);
     store.setArchived(['old'], now);
-    unreadDeliveries('old', UNREAD_CAP);
+    fillInbox(store, 'old');
     const { pushes } = core.updateThread('me', { threadId: sent.threadId, state: 'resolved' });
     expect(pushes.map((p) => p.recipient)).toEqual(['alpha', 'beta']);
   });
@@ -2465,7 +2557,7 @@ describe('archived members of a group', () => {
     const sent = say(['@crew', '@other'], { newThread: true });
     const talk = say(['@crew']);
     store.setArchived(['old'], now);
-    unreadDeliveries('full', UNREAD_CAP);
+    fillInbox(store, 'full');
     const groups = core.groups('rename', '@crew', undefined, { to: '@builders' });
     expect(groups.map((g) => [g.name, g.members])).toEqual([['builders', ['alpha', 'beta', 'boss', 'full', 'me', 'old']], ['other', ['alpha']]]);
     expect(groups[0]?.threadId).toBe(talk.threadId);
