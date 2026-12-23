@@ -2,7 +2,7 @@
 import { h, icon, rolls, sk, skRow } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import { ago, fmtN, folderOf, isLive, machineOf, momentOf, nameOf, plural, rel, subjectParts, timeEl } from '../format.js';
-import { api } from '../api.js';
+import { api, brokerAway } from '../api.js';
 import { chat, group, groups as allGroups, health, session, sessions, thread, usage } from '../links.js';
 import { hand } from '../handover.js';
 import { healthSoon, loadInbox, problems, reloadAll } from '../store.js';
@@ -60,7 +60,7 @@ function paintNumbers() {
 }
 function troubleLine() {
   const a = state.health;
-  if (state.healthError?.code === 'broker_down') return 'the broker is not running';
+  if ((state.healthError && brokerAway(state.healthError))) return 'the broker is not running';
   if (!a) return '';
   if (a.version === null) return 'restart the broker';
   const near = a.near.sessions.length;
@@ -143,7 +143,7 @@ function paintMapPanel() {
   map.node.hidden = !paintMap(map.body, state.health?.pairs || []);
 }
 function paintAway() {
-  const down = state.healthError?.code === 'broker_down' || state.stale;
+  const down = (state.healthError && brokerAway(state.healthError)) || state.stale;
   parts.host.classList.toggle('broker-away', down);
   parts.away.hidden = !down;
 }

@@ -1,5 +1,6 @@
 /* Health: is anything stuck, full or refused. */
 import { h, rolls, sk, skRow } from '../dom.js';
+import { brokerAway } from '../api.js';
 import { onRedraw, state } from '../state.js';
 import { ago, fmtN, momentOf, nameOf, peerOf, plural, rel, timeEl } from '../format.js';
 import { session, thread } from '../links.js';
@@ -129,7 +130,7 @@ function paintTop(a, down) {
 function paint() {
   if (!parts) return;
   const a = state.health;
-  const down = state.healthError?.code === 'broker_down';
+  const down = (state.healthError && brokerAway(state.healthError));
   parts.downSince = down ? parts.downSince || Date.now() + state.skew : 0;
   parts.host.classList.toggle('broker-away', down);
   if (a && a.version === null) {
