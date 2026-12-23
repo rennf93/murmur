@@ -10,6 +10,7 @@ import { avatar } from '../people.js';
 import { draw, failure, muted, restartNote, rowLink, skeleton } from '../rows.js';
 import { start } from '../frame.js';
 import { bars, dayTable } from '../usage-chart.js';
+import { tokens, usageSums } from '../usage-sums.js';
 
 const KEPT_AS = 'murmur-usage';
 const view = { days: 14, group: null, sort: 'fresh', table: false };
@@ -25,15 +26,12 @@ let asked = 0;
 let renders = 0;
 let drawn = false;
 
-/** Characters become tokens here and nowhere else: an estimate, and every number made this way says so. */
-const tokens = (chars) => Math.round(chars / 4);
 const LONG_AGO = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' });
 const dateOf = (day) => (day.slice(0, 4) === String(new Date().getFullYear()) ? DATE_SHORT : LONG_AGO).format(new Date(day + 'T00:00'));
 const dayAfter = (day) => new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
 /** null is what nobody reported, and never a zero. */
 const num = (n) => (n == null ? muted('Not reported') : h('span', { class: 'num', title: fmtN(n), text: SHORT.format(n) }));
 const sum = (list) => list.reduce((a, b) => (b == null ? a : (a || 0) + b), null);
-const net = (left) => left.lookup + left.card + left.shortened - left.own;
 
 async function count() {
   const mine = ++asked;
@@ -62,9 +60,9 @@ function tile(label, value, kind, line) {
     h('span', null, h('em', { class: 'badge ' + (kind === 'Measured' ? 'ok' : ''), text: kind }), ' ', h('span', { class: 'kpi-say', text: line })));
 }
 function tiles() {
-  const n = tokens(net(data.left));
+  const { fresh, left: n } = usageSums(data);
   return h('div', { class: 'kpis' },
-    tile('New tokens', num(sum(data.days.map((d) => d.fresh))), 'Measured', 'Read or written for the first time'),
+    tile('New tokens', num(fresh), 'Measured', 'Read or written for the first time'),
     tile('Read again from cache', num(sum(data.days.map((d) => d.cached))), 'Measured', 'Re-read at every step, priced lower'),
     tile('Read through murmur', num(tokens(data.served.chars)), 'Estimate', 'What murmur put in front of your sessions'),
     n < 0 ? tile('Added by murmur', num(-n), 'Estimate', 'murmur cost more tokens than it left out')
@@ -94,7 +92,7 @@ function leftPanel() {
     ['One-line cards', tokens(left.card), 'fyi and status arrive as their first line'],
     ['Shortened messages', tokens(left.shortened), 'Only the first 4,000 characters are sent'],
     ['murmur itself', -tokens(left.own), 'Its headers, reminders and tool descriptions']];
-  const total = tokens(net(left));
+  const total = usageSums(data).left;
   const max = Math.max(1, Math.abs(total), ...rows.map((r) => Math.abs(r[1])));
   const said = total < 0 ? 'murmur added ' + SHORT.format(-total) + ' more than it left out' : 'Net left out';
   return panel('Left out by murmur', estimate(), h('div', { class: 'panel-b u-left' },
