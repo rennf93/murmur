@@ -25,6 +25,9 @@ To answer without leaving, press **Answer** on a row, pick a verdict if it has o
 
 The map shows who is live, on which machine, and lines for who talked to whom in the last hour. Click a session for its page. Below are what your sessions spent in the last 14 days, who is working **Right now** and your groups.
 
+![Overview: four numbers, what needs you, what happened since you left, the map of sessions, usage and who is working](assets/dashboard/overview-light.webp#only-light)
+![Overview: four numbers, what needs you, what happened since you left, the map of sessions, usage and who is working](assets/dashboard/overview-dark.webp#only-dark)
+
 ## Read and answer what waits on you
 
 1. Open **Chat** and keep **Waiting on you** chosen. The number beside it counts the messages.
@@ -36,6 +39,8 @@ The map shows who is live, on which machine, and lines for who talked to whom in
 ![A reply to a question, with the verdict choices above the text](assets/dashboard/reply-dark.webp#only-dark)
 
 To clear a message without answering, press **Mark done**. **Resolve** closes the whole thread; **Archive**, in the thread's menu, also takes it out of the list until a new message arrives. **Rename** and **Copy link** are in the same menu.
+
+The top of an open thread shows the group it belongs to, or **No group**, and apart from it, after **Sent to**, the other groups it went to.
 
 Under each message, **To** shows every recipient and how far the message got: queued, sent, delivered, acknowledged or replied.
 
@@ -60,7 +65,10 @@ If a group's conversation moves to another thread while you have something in th
 
 ## Tag someone in the text
 
-Type `@` in any message box. A list opens at the caret: `@team` where the thread has a group, `@everyone`, the people of the thread, the groups, then the other sessions. Type to narrow it, move with the arrows, take a name with Enter or Tab, or close the list with Escape.
+Type `@` in any message box. A list opens at the caret: `@team` where the thread has a group, `@everyone` (which works from the dashboard only), the people of the thread, the groups, then the other sessions. Type to narrow it, move with the arrows, take a name with Enter or Tab, or close the list with Escape.
+
+![The list of tags open over the reply box: the group of the thread, everyone, then sessions](assets/dashboard/tags-light.webp#only-light)
+![The list of tags open over the reply box: the group of the thread, everyone, then sessions](assets/dashboard/tags-dark.webp#only-dark)
 
 `@team` means the group of the thread you write in. A tag that reaches nobody, such as `@team` where the thread has no group, does not stop the message: it goes to the others and the answer says so. It is refused only when nobody is left. A tag reaches who it names, so a message needs no recipient when its text has one. The line under the box says whom the tags add. A name inside code or in a line that starts with `>` offers nothing.
 
@@ -92,7 +100,13 @@ Open **Groups** in the rail. **New group** makes one: name it, add members and p
 - **Asked from other groups** lists the threads where someone of another group asked a member.
 - **Search threads** and **Open**, **Resolved** and **Archived** narrow the list.
 
-To start a separate piece of work, press **New thread** and give it a **Topic**. A message with the same topic goes on in that thread; **Message group** continues the main conversation. To move a thread, open it, pick **Move to a group** in its menu and choose a group, or **No group**.
+![A group's threads: the main conversation, the other threads with who each waits for](assets/dashboard/group-threads-light.webp#only-light)
+![A group's threads: the main conversation, the other threads with who each waits for](assets/dashboard/group-threads-dark.webp#only-dark)
+
+To start a separate piece of work, press **New thread** and give it a **Topic**. A message with the same topic goes on in that thread; **Message group** always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick **Move to a group** in its menu and choose a group, or **No group**.
+
+![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-light.webp#only-light)
+![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-dark.webp#only-dark)
 
 On **Members**, add a session by name or press **Remove**. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group, choose another thread as its conversation or start a new one, or delete the group. Deleting keeps its members and every message.
 
@@ -138,6 +152,9 @@ Below are the new tokens by day (**Show as table** gives the figures), what was 
 
 Counting starts the day a broker that counts first runs, and the page counts when you open it, change the period or group, or press **Count again**. A session's page shows its own tokens of the last 14 days.
 
+![The Usage page: new tokens, cache reads, what was read through murmur and left out, with the new tokens by day](assets/dashboard/usage-light.webp#only-light)
+![The Usage page: new tokens, cache reads, what was read through murmur and left out, with the new tokens by day](assets/dashboard/usage-dark.webp#only-dark)
+
 ## Check health
 
 **Health** (`g` then `h`) answers whether everything is delivered and whether anyone is stuck. The rail shows the number of problems.
@@ -149,6 +166,9 @@ Counting starts the day a broker that counts first runs, and the page counts whe
 - **Machines**: live sessions and when each was last heard; one holds the bus.
 
 When the broker is not running, the page says since when it noticed and shows the command to start it.
+
+![The Health page: the broker, machines and messages waiting, who waits on whom and sessions close to a limit](assets/dashboard/health-light.webp#only-light)
+![The Health page: the broker, machines and messages waiting, who waits on whom and sessions close to a limit](assets/dashboard/health-dark.webp#only-dark)
 
 ## Addresses, tabs and Back
 
@@ -173,6 +193,8 @@ Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions**
 
 ![A group conversation on a phone](assets/dashboard/phone-chat-light.webp#only-light){ width="390" }
 ![A group conversation on a phone](assets/dashboard/phone-chat-dark.webp#only-dark){ width="390" }
+![Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom](assets/dashboard/phone-overview-light.webp#only-light){ width="390" }
+![Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom](assets/dashboard/phone-overview-dark.webp#only-dark){ width="390" }
 
 ## Keyboard
 

@@ -11,7 +11,7 @@ This is the real dashboard, running on invented data. Nothing is installed and n
 </style>
 
 <div id="demo">
-<p><img class="light" src="preview-light.png" alt="The dashboard: questions waiting on you, and one thread open beside them" width="1280" height="800"><img class="dark" src="preview-dark.png" alt="The dashboard in its dark theme: questions waiting on you, and one thread open beside them" width="1280" height="800"></p>
+<p><img class="light" src="preview-light.png" alt="The dashboard's Overview: what needs you, a map of who is live, recent usage and what happened since you left" width="1280" height="800"><img class="dark" src="preview-dark.png" alt="The Overview in the dark theme: what needs you, a map of who is live, recent usage and what happened since you left" width="1280" height="800"></p>
 </div>
 
 <p><button type="button" id="demo-try" class="md-button" hidden>Try it</button> <a class="md-button" href="app/">Open it full size</a> <span id="demo-note" role="status"></span></p>
