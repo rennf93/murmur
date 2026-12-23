@@ -577,7 +577,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         Object.fromEntries(names.filter((n) => b[n] !== undefined).map((n) => [n, b[n]]));
       switch (path) {
         case '/api/reply':
-          return client.request({ type: 'reply', messageId: b.messageId, body: str(b.body, 'body'), ...optional('verdict', 'kind', 'references') });
+          return client.request({ type: 'reply', messageId: b.messageId, body: str(b.body, 'body'), ...optional('verdict', 'kind', 'references', 'to') });
         case '/api/ack':
         {
           // Nothing pulls the owner's mail, so it waits queued and ack would skip it:
@@ -613,8 +613,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           return settings();
         }
         default:
-          if (!Array.isArray(b.to) || b.to.length === 0 || !b.to.every((t) => typeof t === 'string')) {
-            throw new MurmurError('bad_request', 'to must be a non-empty array of strings');
+          // Empty when the text tags someone; the broker refuses a send that reaches nobody.
+          if (!Array.isArray(b.to) || !b.to.every((t) => typeof t === 'string')) {
+            throw new MurmurError('bad_request', 'to must be an array of strings');
           }
           return client.request({
             type: 'send',

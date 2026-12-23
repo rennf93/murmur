@@ -529,6 +529,26 @@ describe('thread', () => {
     expect(first).toMatch(new RegExp('^t' + String(threadId) + ' s0 \\d{4}-\\d\\d-\\d\\dT\\S+ alice,renn 1 listed$'));
   });
 
+  it('send and reply say who the text tagged', async () => {
+    await connectPeer('tag-a');
+    await connectPeer('tag-b');
+    const sent = capture();
+    expect(await runCli(['send', '--as', 'tag-b', 'tag-a', 'ask', '@tag-a'], sent.io)).toBe(0);
+    expect(sent.out.join('')).not.toContain('tagged');
+    const id = /message (\d+)/.exec(sent.out.join(''))?.[1] as string;
+    const replied = capture();
+    expect(await runCli(['reply', id, '--as', 'tag-a', 'and', '@renn'], replied.io)).toBe(0);
+    expect(replied.out.join('').split('\n').slice(1)).toEqual(['tagged: renn', '']);
+    const refused = capture();
+    expect(await runCli(['reply', id, '--as', 'tag-a', '@everyone'], refused.io)).toBe(0);
+    expect(refused.out.join('')).toContain('@everyone is the owner\'s: name a session or a group\n');
+    const all = capture();
+    expect(await runCli(['send', 'tag-a', '@everyone', 'stop'], all.io)).toBe(0);
+    expect(all.out.join('').split('\n')).toContain('tagged: everyone');
+    // The owner's sends of this file share one rate window of real time.
+    (broker as unknown as { core: { sendTimes: Map<string, number[]> } }).core.sendTimes.clear();
+  });
+
   it('sends with a topic, prints the notes and moves a thread between groups', async () => {
     await connectPeer('tom');
     expect(await runCli(['groups', 'create', 'lab'], capture().io)).toBe(0);
