@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+To update: restart the broker and the dashboard.
+
 ### Changed
 
 - Chat has one list at the left with three tabs, Waiting, Threads and People, in place of a list at the right and people at the left. The kinds are a menu beside the filter. The details of a thread are a column at the right with sections that fold. The list and the details fold away with a button or with `[` and `]`, and the browser remembers it. On a phone the people are a tab, not a drawer.
@@ -389,7 +393,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/rennf93/murmur/releases/tag/v0.8.0
 [0.7.0]: https://github.com/rennf93/murmur/releases/tag/v0.7.0
 [0.6.0]: https://github.com/rennf93/murmur/releases/tag/v0.6.0
 [0.5.2]: https://github.com/rennf93/murmur/releases/tag/v0.5.2
