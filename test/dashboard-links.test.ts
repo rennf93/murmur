@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// The page's addresses: built from the root of the document, and read back.
+interface Links {
+  ROOT: string;
+  thread: (id: number, msg?: number) => string;
+  chat: () => string;
+  groups: () => string;
+  group: (name: string, tab?: string) => string;
+  sessions: (archived?: boolean) => string;
+  session: (handle: string, rename?: boolean) => string;
+  settings: () => string;
+  where: () => { page: string; args: string[] };
+  forwardTo: (hash: string, last: string | null) => string;
+  visit: (address: string, how?: { replace?: boolean }) => void;
+}
+
+const assign = vi.fn();
+const replace = vi.fn();
+
+async function links(root: string | undefined, href: string): Promise<Links> {
+  vi.resetModules();
+  vi.stubGlobal('document', { documentElement: { dataset: { root } } });
+  vi.stubGlobal('location', { href, origin: new URL(href).origin, pathname: new URL(href).pathname, assign, replace });
+  return await import(new URL('../dashboard/links.js', import.meta.url).href) as Links;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe('dashboard addresses', () => {
+  it.each([
+    ['/', 'http://x/group/crew/members', '/'],
+    ['../../', 'http://x/demo/app/group/crew/', '/demo/app/'],
+    [undefined, 'http://x/demo/app/', '/demo/app/'],
+  ])('the root %s at %s is %s', async (root, href, expected) => {
+    expect((await links(root, href)).ROOT).toBe(expected);
+  });
+
+  it('start with the root', async () => {
+    const l = await links('/', 'http://x/chat');
+    expect([l.thread(4), l.thread(4, 9), l.chat(), l.groups(), l.group('crew'), l.group('crew', 'members'), l.sessions(), l.sessions(true), l.session('alpha'),
+      l.session('alpha', true), l.settings()]).toEqual(['/chat/t4', '/chat/t4/m9', '/chat', '/groups', '/group/crew', '/group/crew/members', '/sessions',
+      '/sessions/archived', '/session/alpha', '/session/alpha/rename', '/settings']);
+  });
+
+  it.each([
+    ['/', 'http://x/chat/t4/m9', 'chat', ['t4', 'm9']],
+    ['/', 'http://x/sessions/', 'sessions', []],
+    ['../', 'http://x/demo/app/group/crew', 'group', ['crew']],
+    ['/', 'http://x/session/a%2Eb', 'session', ['a.b']],
+    ['/', 'http://x/', '', []],
+  ])('reads under %s the address %s', async (root, href, page, args) => {
+    expect((await links(root, href)).where()).toEqual({ page, args });
+  });
+
+  it.each([
+    ['', null, '/chat'],
+    ['', 'settings', '/settings'],
+    ['', 'missing', '/chat'],
+    ['#code=AB-CD', 'groups', '/groups#code=AB-CD'],
+    ['#/group/crew/members', 'chat', '/group/crew/members'],
+    ['#/', 'sessions', '/sessions'],
+    ['#elsewhere', null, '/chat'],
+  ])('sends the address / with %j, last on %s, to %s', async (hash, last, expected) => {
+    expect((await links('/', 'http://x/')).forwardTo(hash, last)).toBe(expected);
+  });
+
+  // An old address is followed only where it stays on this site and below the root.
+  it.each([
+    ['/', '#//evil.example', null, '/chat'],
+    ['/', '#/\\evil.example', 'groups', '/groups'],
+    ['/', '#/..//evil.example', null, '/chat'],
+    ['/', '#///evil.example/chat', null, '/chat'],
+    ['/demo/app/', '#//evil.example', null, '/demo/app//evil.example'],
+    ['/demo/app/', '#/../../settings', null, '/demo/app/chat'],
+  ])('under %s, sends %j, last on %s, to %s', async (root, hash, last, expected) => {
+    const to = (await links(root, 'http://x' + root)).forwardTo(hash, last);
+    expect([to, new URL(to, 'http://x/').origin]).toEqual([expected, 'http://x']);
+  });
+
+  it.each([[false, assign], [true, replace]])('visits, replacing: %s', async (replacing, used) => {
+    (await links('/', 'http://x/chat')).visit('/settings', { replace: replacing });
+    expect(used).toHaveBeenCalledExactlyOnceWith('/settings');
+  });
+});

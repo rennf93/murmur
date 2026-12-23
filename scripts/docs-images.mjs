@@ -1,5 +1,5 @@
 // The pictures in docs/dashboard.md, taken from the real page on invented data: node scripts/docs-images.mjs
-// Needs Chrome or Chromium; CHROME names the binary when it is not in a usual place.
+// Needs a build (npm run build) and Chrome or Chromium; CHROME names the binary when it is not in a usual place.
 
 const DESKTOP = [1440, 900];
 const PHONE = [390, 844];
@@ -9,33 +9,32 @@ const BESIDE_WAITING = `${CONVERSATION} click('#seg-waiting'); await find('#seg-
 
 // name, link, size, what to do before the picture (runs in the page: find, click, type)
 const PICTURES = [
-  ['chat', '#/chat', DESKTOP, BESIDE_WAITING],
-  ['new-message', '#/chat', DESKTOP, `${BESIDE_WAITING}
+  ['chat', 'chat', DESKTOP, BESIDE_WAITING],
+  ['new-message', 'chat', DESKTOP, `${BESIDE_WAITING}
     click('#new-btn');
     for (const who of ['@team-api', 'docs-writer']) { type('.compose .picker input', who); key('.compose .picker input', 'Enter'); }
     type('.compose textarea', 'Freeze the API on Friday\\n\\nLast call for changes to the limits headers. Reply here if you still need one.');`],
-  ['reply', '#/chat', DESKTOP, `click(await find('#threadlist [role=option]', 'Which retry limit should we ship?'));
+  ['reply', 'chat', DESKTOP, `click(await find('#threadlist [role=option]', 'Which retry limit should we ship?'));
     click(await find('[aria-label^="Answer m"]'));
     type('.dock-ta', 'Five. A slow restart of the database is the case that matters.');`],
-  ['settings-access', '#/settings', DESKTOP, `await find('.set-row', 'Add a device');`],
-  ['group-members', '#/group/team-api/members', DESKTOP, `await find('.tbl tbody tr', 'reviewer');`],
-  ['group-decisions', '#/group/team-api/decisions', DESKTOP, `await find('.att', 'Rate limit');`],
-  ['sessions', '#/sessions', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
-  ['session', '#/session/load-tester', DESKTOP, `await find('.ph h2', 'load-tester'); await find('.att');`],
-  ['phone-chat', '#/chat', PHONE, CONVERSATION],
+  ['settings-access', 'settings', DESKTOP, `await find('.set-row', 'Add a device');`],
+  ['group-members', 'group/team-api/members', DESKTOP, `await find('.tbl tbody tr', 'reviewer');`],
+  ['group-decisions', 'group/team-api/decisions', DESKTOP, `await find('.att', 'Rate limit');`],
+  ['sessions', 'sessions', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
+  ['session', 'session/load-tester', DESKTOP, `await find('h1', 'load-tester'); await find('.att');`],
+  ['phone-chat', 'chat', PHONE, CONVERSATION],
 ];
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { extname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out = join(root, 'docs/assets/dashboard');
 const MAX_BYTES = 150_000;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 
 const chrome = process.env.CHROME || [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -46,21 +45,21 @@ if (!chrome) {
   throw new Error('No Chrome found. Name the binary in CHROME.');
 }
 
-// The dashboard's own files, with the demo's invented bus in front of the page.
-const server = createServer((req, res) => {
-  const path = new URL(req.url, 'http://x').pathname.slice(1) || 'index.html';
-  const file = path === 'fake.js' ? join(root, 'docs/demo/fake.js') : join(root, 'dashboard', path.replace(/\.\./g, ''));
-  let body;
-  try {
-    body = readFileSync(file);
-  } catch {
-    res.writeHead(404).end();
+// The real dashboard serves the pages; the demo's invented bus goes in front of each and answers for its API.
+const { startDashboard } = await import('../dist/dashboard.js');
+const dashboard = await startDashboard({ request: async () => ({}) }, { port: 0, access: {}, busToken: '' });
+const server = createServer(async (req, res) => {
+  if (req.url === '/fake.js') {
+    res.writeHead(200, { 'content-type': 'text/javascript' }).end(readFileSync(join(root, 'docs/demo/fake.js')));
     return;
   }
-  if (path === 'index.html') {
-    body = body.toString().replace('<script', '<script src="fake.js"></script>\n<script');
+  const answer = await fetch(`http://127.0.0.1:${String(dashboard.port)}${req.url}`);
+  const type = answer.headers.get('content-type');
+  let body = Buffer.from(await answer.arrayBuffer());
+  if (type.startsWith('text/html')) {
+    body = body.toString().replace('<head>', '<head><script src="/fake.js"></script>');
   }
-  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(body);
+  res.writeHead(answer.status, { 'content-type': type }).end(body);
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const base = `http://127.0.0.1:${String(server.address().port)}/`;
@@ -191,5 +190,6 @@ try {
   await exited;
   server.closeAllConnections();
   server.close();
+  await dashboard.close();
   rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
 }

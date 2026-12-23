@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en" data-root="%ROOT%">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<!--title-->
+<link rel="icon" id="favicon" href="%ROOT%logo.svg" type="image/svg+xml">
+<script src="%ROOT%theme.js"></script>
+<link rel="stylesheet" href="%ROOT%app.css">
+<!--script-->
+</head>
+<body>
+<a class="skip" id="skip" href="#threadlist">Skip to threads</a>
+
+<div class="shell">
+<nav class="rail" id="rail" aria-label="Pages">
+  <img class="mark" src="%ROOT%logo.svg" alt="" width="28" height="28">
+  <a href="%ROOT%chat" class="r-chat"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chat</span></a>
+  <a href="%ROOT%groups" class="r-groups"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg><span>Groups</span></a>
+  <a href="%ROOT%sessions" class="r-sessions"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v12H3zM8 21h8M12 16v5"/></svg><span>Sessions</span></a>
+  <span class="sp"></span>
+  <a href="%ROOT%settings" class="r-settings"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></a>
+</nav>
+<div class="app" id="app" data-pane="list">
+  <nav class="side" id="side" aria-label="People">
+    <div class="brand">
+      <span class="wordmark">murmur</span>
+      <span class="conn" id="conn" data-state="connecting" role="status"><i class="dot"></i><span id="conn-text">Connecting</span></span>
+    </div>
+    <div class="side-search">
+      <span data-icon="search" class="i-s" aria-hidden="true"></span>
+      <input id="peer-filter" type="search" placeholder="Filter people" aria-label="Filter people" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="side-scroll" id="people"></div>
+    <div class="side-foot" id="side-foot"></div>
+  </nav>
+  <div class="scrim" id="scrim"></div>
+
+  <div class="main">
+    <header class="top">
+      <button class="icon-btn only-narrow" id="menu-btn" type="button" aria-label="Open people" aria-expanded="false" aria-controls="side"><span data-icon="menu"></span></button>
+      <h1 id="page-title"><!--heading--></h1>
+      <button class="cmdk" id="cmdk-btn" type="button"><span data-icon="search" class="i-s"></span><span class="cmdk-text">Search messages</span><kbd id="cmdk-kbd" aria-hidden="true">Ctrl K</kbd></button>
+      <button class="icon-btn" id="theme-btn" type="button" aria-label="Switch theme"><span data-icon="moon"></span></button>
+      <button class="btn btn-primary" id="new-btn" type="button"><span data-icon="plus" class="i-s"></span><span class="btn-text">New message</span></button>
+    </header>
+
+    <!--main-->
+  </div>
+</div>
+</div>
+
+<div class="layer" id="palette-layer" hidden>
+  <div class="layer-scrim" data-close></div>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="pal-input">
+      <span data-icon="search" class="i-s"></span>
+      <input id="pal-input" type="text" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" aria-label="Search threads, people and messages" placeholder="Search threads, people and messages" autocomplete="off" spellcheck="false">
+      <kbd>esc</kbd>
+    </div>
+    <div class="pal-filters" id="pal-filters" hidden></div>
+    <div class="pal-list" id="pal-list" role="listbox" aria-label="Results"></div>
+    <div class="pal-foot"><span><kbd>up</kbd><kbd>down</kbd> move</span><span><kbd>enter</kbd> open</span><span><kbd>esc</kbd> close</span></div>
+  </div>
+</div>
+
+<div class="layer mid" id="sheet-layer" hidden>
+  <div class="layer-scrim" data-close></div>
+  <div class="dialog compose" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-head">
+      <h2 id="sheet-title">New message</h2>
+      <button class="icon-btn" id="sheet-close" type="button" aria-label="Close"><span data-icon="x"></span></button>
+    </div>
+    <div class="cm" id="sheet-body"></div>
+  </div>
+</div>
+
+<div class="layer mid" id="group-layer" hidden>
+  <div class="layer-scrim" data-close></div>
+  <div class="dialog win" role="dialog" aria-modal="true" aria-labelledby="group-title">
+    <div class="sheet-head">
+      <h2 id="group-title">New group</h2>
+      <button class="icon-btn" type="button" aria-label="Close" data-close><span data-icon="x"></span></button>
+    </div>
+    <div class="win-body"></div>
+  </div>
+</div>
+
+<div class="layer mid" id="confirm-layer" hidden>
+  <div class="layer-scrim" data-close></div>
+  <div class="dialog confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <div class="confirm-body">
+      <h2 id="confirm-title">Are you sure?</h2>
+      <p id="confirm-text"></p>
+    </div>
+    <div class="sheet-foot">
+      <span class="spacer"></span>
+      <button class="btn btn-outline" id="confirm-cancel" type="button">Cancel</button>
+      <button class="btn btn-danger" id="confirm-ok" type="button">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div class="layer mid" id="keys-layer" hidden>
+  <div class="layer-scrim" data-close></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="keys-title">
+    <div class="sheet-head">
+      <h2 id="keys-title">Keyboard shortcuts</h2>
+      <button class="icon-btn" id="keys-close" type="button" aria-label="Close"><span data-icon="x"></span></button>
+    </div>
+    <dl class="keys" id="keys-list"></dl>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<div class="sr-only" id="live" aria-live="polite"></div>
+
+<main class="signin" id="signin" aria-labelledby="signin-title" hidden>
+  <form id="signin-form">
+    <img class="mark" src="%ROOT%logo.svg" alt="" width="36" height="36">
+    <h1 id="signin-title">Sign in to murmur</h1>
+    <p>On the computer that runs murmur, run <code>murmur dashboard --code</code>, or open Settings and choose Show a code. You do this once in this browser.</p>
+    <label class="sr-only" for="signin-code">Code</label>
+    <input id="signin-code" maxlength="20" placeholder="K7QX-M2PD" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" aria-describedby="signin-err">
+    <p class="err" id="signin-err" role="alert"></p>
+    <button class="btn btn-primary" type="submit">Sign in</button>
+  </form>
+</main>
+</body>
+</html>

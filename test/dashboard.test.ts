@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
+import type { IncomingHttpHeaders } from 'node:http';
 import { Socket } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,8 +13,9 @@ import { runCli } from '../src/cli.js';
 import { startDashboard } from '../src/dashboard.js';
 import type { Dashboard, DashboardClient, DashboardOptions } from '../src/dashboard.js';
 import { MurmurError } from '../src/protocol.js';
+import { loopbackPort } from './fixtures/port.js';
 
-// Real HTTP to 127.0.0.1 port 0 against a fake broker client. The poll timer
+// Real HTTP to 127.0.0.1 against a fake broker client. The poll timer
 // is set far out of reach; tests drive dash.poll() themselves, so no sleeps.
 
 const TOKEN = 'a'.repeat(64);
@@ -36,11 +38,34 @@ for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.
   writeFileSync(join(assetsPath, file as string), text as string);
 }
 mkdirSync(join(assetsPath, 'sub.js'));
+
+// An invented frame and its pages, in a folder.
+const PAGE_NAMES = ['chat', 'groups', 'group', 'sessions', 'session', 'settings', 'missing'];
+function writeSite(dir: string): void {
+  writeFileSync(
+    join(dir, 'frame.html'),
+    '<!doctype html><!--title--><a href="#threadlist">Skip to threads</a><a href="%ROOT%chat">Chat</a><a href="%ROOT%groups">Groups</a>' +
+      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%settings">Settings</a><div class="app" id="app"><nav id="side"></nav>' +
+      '<h1><!--heading--></h1><!--main--></div><!--script-->',
+  );
+  mkdirSync(join(dir, 'pages'), { recursive: true });
+  for (const name of PAGE_NAMES) {
+    const main = name === 'missing' ? '<main>This page does not exist <a href="%ROOT%chat">Chat</a></main>' : '<main>' + name + '</main>';
+    writeFileSync(
+      join(dir, 'pages', name + '.html'),
+      '<title>' + name + ' - murmur</title>\n' + main + '\n<link rel="modulepreload" href="%ROOT%app.js">\n<script type="module" src="%ROOT%pages/' + name + '.js"></script>\n',
+    );
+  }
+}
+writeSite(assetsPath);
+writeFileSync(join(assetsPath, 'pages', 'chat.js'), 'chat;');
+writeFileSync(join(assetsPath, 'pages', '.hidden.js'), 'h;');
+mkdirSync(join(assetsPath, 'pages', 'sub.js'));
 const assetsDir = pathToFileURL(assetsPath + '/');
 
 const signedIn = (): string => (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
-const start = (client: DashboardClient = fake, o: Partial<DashboardOptions> = {}): Promise<Dashboard> =>
-  startDashboard(client, { port: 0, access, busToken: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir, lookup, ...o });
+const start = async (client: DashboardClient = fake, o: Partial<DashboardOptions> = {}): Promise<Dashboard> =>
+  startDashboard(client, { port: await loopbackPort(), access, busToken: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir, lookup, ...o });
 let extra = '';
 const lookup = async (name: string): Promise<string[]> => (name === 'studio.lan' ? ['127.0.0.1'] : []);
 
@@ -62,7 +87,10 @@ beforeEach(() => {
 
 interface Answer {
   status: number;
+  // Empty unless the answer is JSON.
   body: Record<string, unknown>;
+  text: string;
+  headers: IncomingHttpHeaders;
 }
 
 const fakeAddress = (s: Socket): void => {
@@ -97,7 +125,8 @@ function call(
           text += chunk.toString('utf8');
         });
         res.on('end', () => {
-          resolve({ status: res.statusCode ?? 0, body: JSON.parse(text) as Record<string, unknown> });
+          const isJson = res.headers['content-type']?.startsWith('application/json') === true && text !== '';
+          resolve({ status: res.statusCode ?? 0, body: isJson ? (JSON.parse(text) as Record<string, unknown>) : {}, text, headers: res.headers });
         });
       },
     );
@@ -440,6 +469,12 @@ describe('dashboard access', () => {
     remove.mockRestore();
   });
 
+  it('reports the port it got when started with port 0', async () => {
+    const d = await start(fake, { port: 0 });
+    expect(d.port).toBeGreaterThan(0);
+    await d.close();
+  });
+
   it('takes the forwarding page with it when it closes', async () => {
     const d = await start();
     const page = access.forwardPage('http://localhost:1');
@@ -456,7 +491,7 @@ describe('dashboard access', () => {
     const d = await start(fake, { access: new Access(damaged) });
     writeFileSync(join(damaged, 'dashboard.json'), '[]');
     const res = await call(d, method, path, method === 'POST' ? { body: { code: 'AAAA-AAAA' }, key: null } : {});
-    expect(res).toEqual({ status: 500, body: { error: { code: 'internal', message: 'internal error' } } });
+    expect([res.status, res.body]).toEqual([500, { error: { code: 'internal', message: 'internal error' } }]);
     await d.close();
     rmSync(damaged, { recursive: true, force: true });
   });
@@ -570,7 +605,6 @@ describe('dashboard routes', () => {
 
   it.each([
     ['GET', '/api/nope', undefined, 404],
-    ['GET', '/nope', undefined, 404],
     ['DELETE', '/api/status', undefined, 404],
     ['GET', '/api/thread', undefined, 400],
     ['GET', '/api/thread?threadId=abc', undefined, 400],
@@ -662,8 +696,160 @@ describe('dashboard page', () => {
     expect(await res.text()).toBe(body);
   });
 
-  it.each(['/notes.md', '/../package.json', '/..%2Fpackage.json', '/.hidden.js', '/noext', '/sub.js'])('does not serve %s', async (path) => {
+  it.each([
+    ['/chat', 'chat', 'chat'],
+    ['/chat/t214', 'chat', 'chat'],
+    ['/chat/t214/m6574', 'chat', 'chat'],
+    ['/groups', 'groups', 'groups'],
+    ['/group/alpha', 'group', 'groups'],
+    ['/group/%40alpha/members', 'group', 'groups'],
+    ['/sessions', 'sessions', 'sessions'],
+    ['/sessions/archived', 'sessions', 'sessions'],
+    ['/session/studio-2', 'session', 'sessions'],
+    ['/session/studio/rename', 'session', 'sessions'],
+    ['/settings?x=1', 'settings', 'settings'],
+    ['/chat/', 'chat', 'chat'],
+    ['/chat/t214/', 'chat', 'chat'],
+    ['/groups/', 'groups', 'groups'],
+    ['/group/alpha/', 'group', 'groups'],
+    ['/group/alpha/members/', 'group', 'groups'],
+    ['/sessions/', 'sessions', 'sessions'],
+    ['/session/studio/', 'session', 'sessions'],
+    ['/settings/', 'settings', 'settings'],
+  ])('answers %s with the page %s', async (path, page, rail) => {
+    const { status, text } = await call(dash, 'GET', path, { key: null });
+    expect(status).toBe(200);
+    expect(text).toContain('<title>' + page + ' - murmur</title>');
+    expect(text).toContain('<h1>' + page + '</h1><main>' + page + '</main>');
+    expect(text).toContain('<link rel="modulepreload" href="/app.js">\n<script type="module" src="/pages/' + page + '.js"></script>');
+    expect(text.match(/\S+" aria-current="page"/g)).toEqual(['href="/' + rail + '" aria-current="page"']);
+    expect(text).toContain(page === 'chat' ? '<nav id="side">' : '<div class="app solo" id="app"><nav id="side" hidden>');
+    expect(text).toContain(page === 'chat' ? 'href="#threadlist">Skip to threads' : 'href="#page-' + page + '">Skip to content');
+    expect(text).not.toContain('%ROOT%');
+  });
+
+  it.each([
+    '/group/%zz',
+    '/session/%',
+    '/group/..%2Falpha',
+    '/pages/..%2F..%2Fpackage.json',
+    '/../package.json',
+    '/group/a%2Fb',
+    '/session/a%2Fb',
+    '/group/Alpha',
+    '/session/a',
+    '/group/alpha/nope',
+    '/session/alpha/nope',
+    '/groups/alpha',
+    '/chat//',
+    '/nope/',
+    '/group/alpha/nope/',
+    '/app.css/',
+    '/chat/214',
+    '/chat/m5',
+    '/.hidden.js',
+    '/pages/.hidden.js',
+    '/pages/',
+    '/sub.js',
+    '/pages/sub.js',
+    '/frame.html',
+    '/pages/chat.html',
+    '/notes.md',
+    '/noext',
+  ])('does not serve %s', async (path) => {
     expect((await call(dash, 'GET', path, { key: null })).status).toBe(404);
+  });
+
+  it.each(['/app.css', '/pages/chat.js', '/chat'])('lets the browser keep %s until it changes', async (path) => {
+    const first = await call(dash, 'GET', path, { key: null });
+    const tag = first.headers.etag as string;
+    expect(tag).toMatch(/^"[\w-]+"$/);
+    expect(first.headers['cache-control']).toBe('no-cache');
+    for (const known of [tag, 'W/' + tag, '"other", ' + tag]) {
+      const again = await call(dash, 'GET', path, { key: null, headers: { 'if-none-match': known } });
+      expect([again.status, again.text, again.headers.etag]).toEqual([304, '', tag]);
+    }
+    expect((await call(dash, 'GET', path, { key: null, headers: { 'if-none-match': '"other"' } })).text).toBe(first.text);
+    const head = await call(dash, 'HEAD', path, { key: null });
+    expect([head.status, head.text, head.headers.etag]).toEqual([200, '', tag]);
+  });
+
+  it.each([
+    ['/nope', 'text/html; charset=utf-8', 'This page does not exist <a href="/chat">Chat</a>'],
+    ['/api/nope', 'application/json; charset=utf-8', '"code":"not_found"'],
+  ])('answers the unknown address %s with 404 as %s', async (path, type, text) => {
+    const res = await call(dash, 'GET', path);
+    expect([res.status, res.headers['content-type']]).toEqual([404, type]);
+    expect(res.text).toContain(text);
+    expect(res.text).not.toContain('aria-current');
+  });
+
+  it.each(['/chat', '/group/alpha', '/nope'])('gives %s the headers of /', async (path) => {
+    const headers = async (p: string): Promise<IncomingHttpHeaders> => {
+      const { etag, date, 'content-length': length, ...rest } = (await call(dash, 'GET', p, { key: null })).headers;
+      return rest;
+    };
+    expect(await headers(path)).toEqual(await headers('/'));
+  });
+
+  // Each row: the file, what goes from it (all of it: null), and its new text.
+  it.each([
+    ['frame.html', null, ''],
+    ['pages/group.html', null, ''],
+    ['pages/session.html', /<main>.*<\/main>/, ''],
+    ['frame.html', '<!--heading-->', ''],
+    ['frame.html', 'href="%ROOT%sessions"', 'href="%ROOT%elsewhere"'],
+    ['frame.html', 'class="app" id="app"', 'id="app"'],
+    ['frame.html', 'id="side"', ''],
+    ['frame.html', 'Skip to threads', 'Skip'],
+  ])('does not start when %s lacks a piece (%#)', async (file, from, to) => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-dash-site-'));
+    writeSite(dir);
+    const path = join(dir, file);
+    if (from === null) {
+      rmSync(path);
+    } else {
+      const text = readFileSync(path, 'utf8');
+      expect(text.replace(from, to)).not.toBe(text);
+      writeFileSync(path, text.replace(from, to));
+    }
+    await expect(start(fake, { assetsDir: pathToFileURL(dir + '/') })).rejects.toThrow(file);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // The real frame and pages, as shipped.
+  it('builds every real page with one heading, one main, a title and no hash address', async () => {
+    const own = await start(fake, { assetsDir: new URL('../dashboard/', import.meta.url) });
+    for (const [path, rail] of [
+      ['/chat', 'chat'],
+      ['/groups', 'groups'],
+      ['/group/alpha', 'groups'],
+      ['/group/alpha/members/', 'groups'],
+      ['/sessions', 'sessions'],
+      ['/session/studio', 'sessions'],
+      ['/settings', 'settings'],
+      ['/nope', null],
+    ] as const) {
+      const { text } = await call(own, 'GET', path);
+      expect(text.match(/aria-current="page"/g)?.length ?? 0, path).toBe(rail === null ? 0 : 1);
+      if (rail !== null) {
+        expect(text, path).toContain('href="/' + rail + '" aria-current="page" class="r-' + rail + '"');
+      }
+      expect(text.includes('class="app solo" id="app"'), path).toBe(path !== '/chat');
+      expect(/<nav [^>]*id="side" hidden/.test(text), path).toBe(path !== '/chat');
+      const target = /id="skip" href="#([^"]+)"/.exec(text)?.[1];
+      expect(text, path).toContain(' id="' + String(target) + '"');
+      // The sign-in screen is hidden until it is all there is to use.
+      const page = text.replace(/<main class="signin"[^>]* hidden>[\s\S]*?<\/main>/, '');
+      expect(page).not.toBe(text);
+      expect(page.match(/<h1[\s>]/g), path).toHaveLength(1);
+      expect(page.match(/<main[\s>]/g), path).toHaveLength(1);
+      expect(text, path).toMatch(/<title>[^<]+ - murmur<\/title>/);
+      expect(text, path).not.toMatch(/#\/|%ROOT%|<!--/);
+      expect(text, path).toContain('data-root="/"');
+      expect(text.match(/(?:src|href)="(?![/#])[^"]*"/g), path).toBeNull();
+    }
+    await own.close();
   });
 
   it('gives any signed-in browser the time of the last visit, without the broker', async () => {
@@ -678,14 +864,16 @@ describe('dashboard page', () => {
   // The real page, as shipped: agent text must only ever become text, and nothing loads from elsewhere.
   it('ships a page with no inline script or style, no HTML sinks and no outside URLs', () => {
     const dir = new URL('../dashboard/', import.meta.url);
-    const files = new Map(readdirSync(dir).map((f) => [f, readFileSync(new URL(f, dir), 'utf8')]));
+    const names = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => /\.(?:html|js|css|svg)$/.test(f));
+    const files = new Map(names.map((f) => [f, readFileSync(new URL(f, dir), 'utf8')]));
+    const markup = [...files].filter(([f]) => f.endsWith('.html')).map(([, text]) => text).join('\n');
     const html = files.get('index.html') as string;
     const js = [...files].filter(([f]) => f.endsWith('.js')).map(([, text]) => text).join('\n');
     // theme.js alone blocks, so the first paint has the theme; everything else loads as modules.
-    expect(html.match(/<script[^>]*>/gi)).toEqual(['<script src="theme.js">', '<script type="module" src="app.js">']);
+    expect(html.match(/<script[^>]*>/gi)).toEqual(['<script src="theme.js">', '<script type="module" src="forward.js">']);
     expect(html.indexOf('theme.js')).toBeLessThan(html.indexOf('<link rel="stylesheet" href="app.css">'));
     expect(html).toContain('<link rel="stylesheet" href="app.css">');
-    expect(html).not.toMatch(/<script>|<script(?![^>]*\bsrc=)[^>]*>|<style|\sstyle=|\son[a-z]+=/i);
+    expect(markup).not.toMatch(/<script>|<script(?![^>]*\bsrc=)[^>]*>|<style|\sstyle=|\son[a-z]+=/i);
     expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
     expect(js).toContain('createTextNode');
     for (const text of files.values()) {

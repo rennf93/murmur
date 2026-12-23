@@ -47,21 +47,24 @@ Every page handles these:
 
 Keyboard, focus and screen reader behavior are part of each state.
 
-## Adding a page
+## How a page is made
 
-A page is a module whose default export is an object; `dashboard/settings.js` is the example.
+Every page is a document of its own, and a page change is a link the browser follows.
 
-| Field | Use |
+| File | What it holds |
 |---|---|
-| `id` | Its address is `#/<id>`. |
-| `label`, `icon` | Its entry on the rail. |
-| `key` | The letter after `g` that opens it, or `null`. |
-| `title(args)` | The heading. `args` are the parts of the address after the id. |
-| `open(host, args)` | Draws into `host`. It may return a promise; the scroll position is restored after it. |
-| `refresh()` | Called when the data may have changed. |
-| `leave()` | Called when another page takes over. |
+| `pages/<name>.html` | The page's `<title>`, `<main>` and `<script>`. The server puts them into `frame.html`, which is everything the pages share, and marks the page's entry on the rail. |
+| `pages/<name>.js` | Calls `start(page)` from `frame.js`, which does what every document does (sign-in, live updates, windows, keys) and hands the page the parts of its address. `open(host, args)` draws the page and `refresh()` runs when the data may have changed. |
+| `links.js` | The only file with addresses. Build a link with it, read the current address with `where()` and leave with `visit()`. |
+| `handover.js` | What one page leaves for the next, such as the notice of what was just done. It is read once. |
+| `state.js` | The shared data, and `redraw` and `onRedraw`: the module that draws a part registers it, and code below it asks for a redraw without importing it. |
+| `store.js` | Loads the shared data and is the only module that changes it. |
 
-Add it to `PAGES` in `app.js`. Change page only through `go(hash)`, so links, Back and the transition work. What a page needs from the shell is exported by `app.js`.
+A new page needs its two files in `pages/`, its address in `links.js` and its route in `src/dashboard.ts`. No page script imports another page script.
+
+Chat alone changes what it shows without a new document: choosing a thread swaps it beside the list and moves the address with `history.pushState`.
+
+`test/dashboard-modules.test.ts` holds the shape: every import exists, no import cycle, no import of a page, the limits on the size of files and functions, and no change to shared data outside `store.js`. `test/dashboard-links.test.ts` holds the addresses.
 
 ## The message box
 

@@ -8,9 +8,10 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 ### Added
 
+- The browser keeps the dashboard's files and fetches them again only when they change.
 - The dashboard asks for a code in a new browser and keeps a key for it. `murmur dashboard --code`, or Settings, Access, Show a code, gives one.
 - Settings, Access: the address, sharing on the local network (off by default), start with the computer (macOS and Linux, also `murmur dashboard --at-login on|off`) and the signed-in browsers with Sign out.
-- The dashboard has a rail with pages, and Settings is a page. Every page and thread has its own link.
+- The dashboard has a rail with pages, and Settings is a page.
 - "+N" in the dashboard opens the list it stands for.
 - A guide, "Use the dashboard", with pictures of the page.
 - Groups pages: create, rename and delete a group, manage its members, read its topics and decisions, and choose its conversation. A click on a group opens its page.
@@ -19,6 +20,9 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 ### Changed
 
+- Every page of the dashboard has an ordinary address: open it in a new tab with Cmd-click or a middle click, bookmark it, send it, go Back. Old `#/` links still lead to the right place, and an address that does not exist shows a "Page not found" page.
+- Dashboard: moving between pages keeps the list's view, filter and place, what you typed and, after Back, where you were reading; a message still on its way is sent by the next page. The tab's title and the heading name the page, group or session.
+- Dashboard: Cmd-click and Ctrl-click on a thread no longer select it, they open it in a new tab. Select with the tick box, `x` or Shift-click.
 - A full thread no longer refuses messages. A send to it goes on in a new thread that carries its title and, for a group, becomes the conversation; the answer, `murmur send` and `murmur thread` say where it went. A reply stays with its question. Restart the broker to get this.
 - One member with a full inbox no longer blocks a send to its group, a reply that names the group, or a correction: the others get it, and the answer names who was left out.
 - Dashboard: a full thread and the one that goes on from it link to each other, a send from a full thread takes you to where it landed, and a notice names anyone left out. A long thread's header no longer counts too many messages.
@@ -33,7 +37,9 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 ### Fixed
 
+- Dashboard: in a New message window opened before the sessions had loaded, the list of recipients now appears once they arrive.
 - Dashboard: after using "Skip to threads", a reload signed the tab out.
+- Dashboard: the same answer to two different messages or in two different threads within a minute was refused as a duplicate, so the second of two "yes" answers could be lost. Restart the broker to get this.
 
 ## [0.6.0] - 2026-12-22
 

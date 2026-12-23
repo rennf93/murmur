@@ -22,7 +22,7 @@
 :   The recipient is down, or its CLI has no live push (Gemini CLI, zcode). It is handed over at the session's next hook event, or pushed when the session reconnects.
 
 **Rate or duplicate errors**
-:   See [limits](concepts.md#limits): 20 sends per 60 seconds per sender, and identical sends within 60 seconds are rejected. The counters reset on broker restart.
+:   See [limits](concepts.md#limits): 20 sends per 60 seconds per sender, and identical sends within 60 seconds are rejected (the limits say what counts as identical). The counters reset on broker restart.
 
 **`murmur dashboard: port 7787 is taken by another program`**
 :   If it is an older `murmur dashboard`, stop it. Otherwise pick another port with `--port`; it is remembered.

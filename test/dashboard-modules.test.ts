@@ -1,0 +1,153 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { posix } from 'node:path';
+import { parseAst } from 'vite';
+import { describe, expect, it } from 'vitest';
+
+// The shape of the page's code: what imports what, and how big a piece may get.
+const DIR = new URL('../dashboard/', import.meta.url);
+interface Node { type: string; start: number; end: number; [field: string]: unknown }
+
+function nodes(node: Node): Node[] {
+  const kids = Object.values(node).flat().filter((v): v is Node => typeof (v as Node | null)?.type === 'string');
+  return [node, ...kids.flatMap(nodes)];
+}
+
+/** What a node changes: an assignment's target, or what a mutating call is made on. */
+function written(node: Node): Node | undefined {
+  const { type, operator, left, argument, callee } = node as Node & { operator?: string; left?: Node; argument?: Node; callee?: Node & { object?: Node & { name?: string }; property?: { name?: string } } };
+  if (type === 'AssignmentExpression') {
+    return left;
+  }
+  if (type === 'UpdateExpression' || operator === 'delete') {
+    return argument;
+  }
+  if (type !== 'CallExpression' || !callee?.object) {
+    return undefined;
+  }
+  if (callee.object.name === 'Object' && callee.property?.name === 'assign') {
+    return (node as Node & { arguments: Node[] }).arguments[0];
+  }
+  return /^(set|add|delete|clear|push|pop|shift|unshift|splice|sort|reverse|fill)$/.test(callee.property?.name ?? '') ? callee.object : undefined;
+}
+
+/** Whether it is state, or a property of it. A call on the way makes a copy, and ends the search. */
+function ofState(node: Node | undefined): boolean {
+  let at = node as (Node & { name?: string; object?: Node }) | undefined;
+  while (at?.type === 'MemberExpression') {
+    at = at.object;
+  }
+  return at?.type === 'Identifier' && at.name === 'state';
+}
+
+/** The data and what changes it. */
+const WRITERS = ['state.js', 'store.js'];
+
+const files = (readdirSync(DIR, { recursive: true }) as string[]).filter((f) => f.endsWith('.js')).sort();
+const code = new Map(files.map((file) => {
+  const text = readFileSync(new URL(file, DIR), 'utf8');
+  const all = nodes(parseAst(text) as unknown as Node);
+  const line = (at: number): number => text.slice(0, at).split('\n').length;
+  const imports = all
+    .filter((n) => /^(Import|Export).*(Declaration|Expression)$/.test(n.type) && n.source)
+    .map((n) => posix.join(posix.dirname(file), (n.source as { value: string }).value));
+  const long = all
+    .filter((n) => /Function/.test(n.type) && line(n.end) - line(n.start) >= 60)
+    .map((n) => 'line ' + String(line(n.start)));
+  const writes = all
+    .filter((n) => ofState(written(n)))
+    .map((n) => 'line ' + String(line(n.start)));
+  // A string or a regular expression too long for a line stays whole.
+  const whole = new Set(all.filter((n) => n.type === 'Literal' && n.end - n.start > 120).map((n) => line(n.start)));
+  return [file, { lines: text.split('\n'), imports, long, writes, whole }] as const;
+}));
+
+/** The first way from `file` back to itself, or null. */
+function cycle(file: string, path: string[] = [], seen = new Set<string>()): string[] | null {
+  for (const next of code.get(path.at(-1) ?? file)?.imports ?? []) {
+    if (next === file) {
+      return [file, ...path, file];
+    }
+    if (!seen.has(next)) {
+      seen.add(next);
+      const found = cycle(file, [...path, next], seen);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+describe('dashboard redraws', () => {
+  it('reach whoever draws the part, in the order they registered, and nobody is fine', async () => {
+    const { onRedraw, redraw } = await import(new URL('state.js', DIR).href) as {
+      onRedraw: (part: string, fn: (value: string) => void) => void;
+      redraw: (part: string, value: string) => void;
+    };
+    const seen: string[] = [];
+    redraw('nobody', 'a');
+    onRedraw('foot', (value) => seen.push('first ' + value));
+    onRedraw('foot', (value) => seen.push('second ' + value));
+    redraw('foot', 'b');
+    expect(seen).toEqual(['first b', 'second b']);
+  });
+});
+
+describe('dashboard modules', () => {
+  it.each(files)('%s imports files that exist', (file) => {
+    expect(code.get(file)?.imports.filter((to) => !code.has(to))).toEqual([]);
+  });
+
+  it.each(files)('%s is in no import cycle', (file) => {
+    expect(cycle(file)).toBeNull();
+  });
+
+  it.each(files)('%s imports no page: a document loads its own', (file) => {
+    expect(code.get(file)?.imports.filter((to) => to.startsWith('pages/'))).toEqual([]);
+  });
+
+  it.each(files)('%s stays under 500 lines, 60 to a function, 160 characters to a line', (file) => {
+    const { lines, long, whole } = code.get(file) as { lines: string[]; long: string[]; whole: Set<number> };
+    expect(lines.length).toBeLessThanOrEqual(501);
+    expect(long).toEqual([]);
+    expect(lines.flatMap((text, i) => (text.length > 160 && !whole.has(i + 1) ? ['line ' + String(i + 1)] : []))).toEqual([]);
+  });
+
+  it.each(files.filter((f) => !WRITERS.includes(f)))('%s changes no shared data itself: store.js does', (file) => {
+    expect(code.get(file)?.writes).toEqual([]);
+  });
+});
+
+/** Everything `file` imports, through all levels. */
+function needs(file: string, seen = new Set<string>()): Set<string> {
+  for (const next of code.get(file)?.imports ?? []) {
+    if (!seen.has(next)) {
+      seen.add(next);
+      needs(next, seen);
+    }
+  }
+  return seen;
+}
+
+describe('dashboard preload lists', () => {
+  it.each(files.filter((f) => f.startsWith('pages/')))('the piece of %s names what it imports, once each', (file) => {
+    const html = readFileSync(new URL(file.replace(/js$/, 'html'), DIR), 'utf8');
+    const listed = [...html.matchAll(/<link rel="modulepreload" href="%ROOT%([^"]+)">/g)].map((m) => m[1] as string);
+    const wanted = [...needs(file)];
+    const line = (to: string): string => '<link rel="modulepreload" href="%ROOT%' + to + '">';
+    expect({
+      missing: wanted.filter((to) => !listed.includes(to)).map(line),
+      tooMuch: listed.filter((to, i) => !wanted.includes(to) || listed.indexOf(to) !== i).map(line),
+    }).toEqual({ missing: [], tooMuch: [] });
+  });
+});
+
+describe('dashboard addresses', () => {
+  const others = (readdirSync(DIR, { recursive: true }) as string[]).filter((f) => /\.(?:js|html|css|svg)$/.test(f) && f !== 'links.js').sort();
+
+  it.each(others)('%s names no address of a page: links.js does', (file) => {
+    const found = readFileSync(new URL(file, DIR), 'utf8').split('\n')
+      .flatMap((text, i) => (/['"`](?:#\/|\/(?:chat|group|session|settings))/.test(text) ? ['line ' + String(i + 1) + ': ' + text.trim()] : []));
+    expect(found).toEqual([]);
+  });
+});
