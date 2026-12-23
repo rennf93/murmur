@@ -3710,11 +3710,23 @@ describe('thread state and groups over the wire', () => {
     ['a name that is a number', { threadId: 1, name: 5 }],
     ['a state outside open and resolved', { threadId: 1, state: 'closed' }],
     ['an archived that is not a boolean', { threadId: 1, archived: 'yes' }],
+    ['a group that is a number', { threadId: 1, group: 5 }],
   ])('thread-update rejects %s', async (_name, extra) => {
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });
     await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'x' });
     await expect(req(alice.client, { type: 'thread-update', ...extra })).rejects.toMatchObject({ code: expect.stringMatching(/bad_request|unknown_thread/) });
+  });
+
+  it('thread-update moves a thread to a group, and threads lists what waits there', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    await connectPeer(stack, { handle: 'bob' });
+    await req(alice.client, { type: 'groups', action: 'create', name: 'crew' });
+    const sent = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'plan?', kind: 'question' });
+    await expect(req<ThreadInfo>(alice.client, { type: 'thread-update', threadId: sent.threadId, group: 'crew' })).resolves.toMatchObject({ group: 'crew', parent: null });
+    expect(await req<ThreadListEntry[]>(alice.client, { type: 'threads', group: 'crew', filter: 'waiting' })).toMatchObject([{ threadId: sent.threadId, group: 'crew', waitsFor: ['bob'] }]);
+    await expect(req<ThreadInfo>(alice.client, { type: 'thread-update', threadId: sent.threadId, group: null })).resolves.toMatchObject({ group: null });
   });
 
   it('threads filters by group and validates the filter and group types', async () => {
@@ -3724,9 +3736,9 @@ describe('thread state and groups over the wire', () => {
     await req(alice.client, { type: 'groups', action: 'create', name: 'crew' });
     await req(alice.client, { type: 'groups', action: 'add', name: 'crew', members: ['alice', 'bob'] });
     const crew = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['@crew'], body: 'hello crew' });
-    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'private' });
+    const private_ = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'private' });
     expect(crew.deliveries.map((d) => d.recipient)).toEqual(['bob']);
-    expect((await req<ThreadListEntry[]>(alice.client, { type: 'threads', group: '@crew' })).map((t) => t.threadId)).toEqual([crew.threadId]);
+    expect((await req<ThreadListEntry[]>(alice.client, { type: 'threads', group: '@crew' })).map((t) => t.threadId)).toEqual([private_.threadId, crew.threadId]);
     expect(await req<ThreadListEntry[]>(alice.client, { type: 'threads', group: 'nobody' })).toEqual([]);
     await expect(req(alice.client, { type: 'threads', filter: 'weird' })).rejects.toMatchObject({ code: 'bad_request' });
     await expect(req(alice.client, { type: 'threads', group: 5 })).rejects.toMatchObject({ code: 'bad_request' });

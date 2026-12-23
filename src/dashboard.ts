@@ -83,7 +83,7 @@ const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: Reg
   { at: /^\/overview$/, page: 'overview', rail: 'overview' },
   { at: /^\/chat(?:\/t\d+(?:\/m\d+)?)?$/, page: 'chat', rail: 'chat' },
   { at: /^\/groups$/, page: 'groups', rail: 'groups' },
-  { at: /^\/group\/([^/]+)(?:\/(?:conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
+  { at: /^\/group\/([^/]+)(?:\/(?:threads|conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
   { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },
   { at: /^\/session\/([^/]+)(?:\/rename)?$/, page: 'session', rail: 'sessions', name: HANDLE_RE },
   { at: /^\/usage$/, page: 'usage', rail: 'usage' },
@@ -598,7 +598,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         case '/api/prune':
           return client.request({ type: 'prune' });
         case '/api/thread-update':
-          return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived') });
+          return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived', 'group') });
         case '/api/settings': {
           // The owner register path sets both; an empty role is stored as '' and reads as none.
           const display = b.display === undefined ? undefined : setting(b.display, 'display', 1);

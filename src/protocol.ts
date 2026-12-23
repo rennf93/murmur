@@ -167,8 +167,9 @@ export interface InboxResult {
 
 // Digest by default: summaries only. full: true adds every body.
 export type ThreadState = 'open' | 'resolved';
-export type ThreadFilter = 'unarchived' | 'open' | 'resolved' | 'archived';
-export const THREAD_FILTERS: readonly ThreadFilter[] = ['unarchived', 'open', 'resolved', 'archived'];
+// waiting: an unread question, action or blocker whose recipient has written nothing there since.
+export type ThreadFilter = 'unarchived' | 'open' | 'resolved' | 'archived' | 'waiting';
+export const THREAD_FILTERS: readonly ThreadFilter[] = ['unarchived', 'open', 'resolved', 'archived', 'waiting'];
 
 export interface ThreadInfo {
   threadId: number;
@@ -177,6 +178,9 @@ export interface ThreadInfo {
   stateAt: number | null;
   stateBy: string | null;
   archived: boolean;
+  // The group the thread belongs to, and the thread of that group it grew out of.
+  group: string | null;
+  parent: number | null;
 }
 
 export interface ThreadResult extends ThreadInfo {
@@ -197,6 +201,8 @@ export interface SearchHit extends MessageSummary {
   snippet: string;
   // Only when a group is searched: the message that replaced this one.
   supersededBy?: number;
+  // Only when a group is searched and the thread asked it: the thread's group, null for none.
+  asked?: string | null;
 }
 
 export interface SearchResult {
@@ -221,6 +227,12 @@ export interface ThreadListEntry {
   name: string | null;
   state: ThreadState;
   archived: boolean;
+  group: string | null;
+  parent: number | null;
+  // Who has an unread question, action or blocker here and has written nothing since.
+  waitsFor: string[];
+  // Only when a group is listed and the thread asked it: the thread's group, null for none.
+  asked?: string | null;
   // With pending: messages here delivered to the caller and not yet
   // acknowledged or replied to, and the kinds used in the thread.
   pending?: number;
@@ -558,7 +570,7 @@ export interface SearchMessage {
   sender?: string;
   threadId?: number;
   sinceMs?: number;
-  // Only messages in threads where something was sent to this group.
+  // Only messages of this group's threads, and of those that asked it (there, only its members' decisions).
   group?: string;
   // Drop messages a later message supersedes.
   current?: boolean;
@@ -582,7 +594,7 @@ export interface ThreadsMessage {
   // Keyset page: only threads older than this one in the list order.
   before?: { lastAt: number; threadId: number };
   pending?: boolean;
-  // Only threads where some message was sent to this group (with or without @).
+  // Only this group's threads and those that asked it (with or without @).
   group?: string;
   filter?: ThreadFilter;
   // Threads where this handle wrote or received; that hold one of the kinds; whose
@@ -592,7 +604,7 @@ export interface ThreadsMessage {
   text?: string;
 }
 
-// Names or resolves a thread, or archives it (owner only). An absent key changes nothing.
+// Names, resolves or moves a thread, or archives it (owner only). An absent key changes nothing.
 export interface ThreadUpdateMessage {
   v: number;
   id: number;
@@ -601,6 +613,8 @@ export interface ThreadUpdateMessage {
   name?: string | null;
   state?: ThreadState;
   archived?: boolean;
+  // The group it belongs to from now on, null for none.
+  group?: string | null;
 }
 
 export interface CollectMessage {

@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { thisMachine } from './machine.js';
 import { isAlive, liveTable } from './proc.js';
 import type { ProcTable } from './proc.js';
-import { Store, groupOfMembers, type ThreadFilters } from './store.js';
+import { Store, groupForStarter, groupOfMembers, type ThreadFilters } from './store.js';
 import type { DeliveryRow, MessageRow, PeerRow, SessionRow, ThreadMeta } from './store.js';
 import {
   DUP_WINDOW_MS,
@@ -260,6 +260,11 @@ function deliveryInfoOf(row: DeliveryRow): DeliveryInfo {
     repliedAt: row.repliedAt,
     latencyMs: row.latencyMs,
   };
+}
+
+// For a list or search of one group: another's thread names its group, null for none.
+function askedBy(group: string | undefined, own: string | null): { asked?: string | null } {
+  return group === undefined || own === group ? {} : { asked: own };
 }
 
 export class MurmurCore {
@@ -567,6 +572,11 @@ export class MurmurCore {
     this.dupTimes.set(fingerprint, freshDups);
   }
 
+  // The group a thread the starter sends to these groups belongs to.
+  groupFor(starter: string, sentTo: string[]): string | null {
+    return groupForStarter(this.store.listGroups(), this.store.getPeer(starter)?.isOwner === true, starter, sentTo);
+  }
+
   send(
     sender: string,
     arg: {
@@ -622,7 +632,9 @@ export class MurmurCore {
     const ts = this.nowMs();
     let threadId: number;
     if (existing === null) {
-      threadId = this.store.createThread(sender, ts, continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) });
+      const from = continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) };
+      // With a new thread asked for, naming a group's members still talks to it.
+      threadId = this.store.createThread(sender, ts, from, from === undefined ? this.groupFor(sender, match === null ? resolved.groups : [match]) : null);
     } else {
       if (this.store.messageCount(existing) === 0) {
         throw new MurmurError('unknown_thread', 'unknown thread: ' + String(existing));
@@ -647,6 +659,9 @@ export class MurmurCore {
       groups,
       createdAt: ts,
     });
+    if (existing === null && continues === undefined) {
+      this.store.linkParent(threadId, arg.body, arg.references ?? []);
+    }
     if (existing !== null) {
       this.reopen(threadId, sender, ts);
     } else if (group !== null) {
@@ -939,8 +954,10 @@ export class MurmurCore {
 
   // With pendingFor, each thread also counts what waits on that handle and lists its kinds.
   threadList(limit: number, before?: { lastAt: number; threadId: number }, pendingFor?: string, opts: ThreadFilters = {}): ThreadListEntry[] {
-    return this.store.threadList(limit, before, { ...opts, ...(opts.group === undefined ? {} : { group: stripGroupPrefix(opts.group) }) }).map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
+    const group = opts.group === undefined ? undefined : stripGroupPrefix(opts.group);
+    return this.store.threadList(limit, before, { ...opts, ...(group === undefined ? {} : { group }) }).map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
       ...t,
+      ...askedBy(group, t.group),
       first: firstLine(firstBody).slice(0, 100),
       latest: { sender: latestSender, firstLine: firstLine(latestBody).slice(0, 100) },
       groups: firstGroups,
@@ -1027,8 +1044,9 @@ export class MurmurCore {
     const limit = Math.min(Math.max(Math.trunc(arg.limit ?? SEARCH_DEFAULT), 1), SEARCH_MAX);
     const query = { ...arg, ...(arg.group === undefined ? {} : { group: stripGroupPrefix(arg.group) }), current: arg.current === true, limit };
     const hit = ({ message, snippet }: { message: MessageRow; snippet: string }): SearchResult['hits'][number] => {
-      const by = arg.group === undefined ? null : this.store.supersededBy(message.id);
-      return { ...summaryOf(message), snippet, ...(by === null ? {} : { supersededBy: by }) };
+      const by = query.group === undefined ? null : this.store.supersededBy(message.id);
+      const asked = query.group === undefined ? {} : askedBy(query.group, this.store.threadMeta(message.threadId)!.group);
+      return { ...summaryOf(message), snippet, ...(by === null ? {} : { supersededBy: by }), ...asked };
     };
     if (arg.query === '' && kinds !== undefined && kinds.length > 0) {
       return { hits: this.store.search(query).map(({ message }) => hit({ message, snippet: firstLine(message.body) })) };
@@ -1299,12 +1317,12 @@ export class MurmurCore {
     return name ?? firstLine(first).slice(0, 100);
   }
 
-  // Names, resolves, reopens or archives a thread. Resolving first tells the
+  // Names, resolves, reopens, moves or archives a thread. Resolving first tells the
   // other participants (a status notice that does not reopen the thread), then
   // marks the caller's own waiting deliveries in it read and acknowledged.
   updateThread(
     caller: string,
-    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; via?: string | null },
+    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; group?: string | null; via?: string | null },
   ): { info: ThreadInfo; pushes: PushTarget[] } {
     const meta = this.store.threadMeta(arg.threadId);
     if (meta === null) {
@@ -1318,13 +1336,17 @@ export class MurmurCore {
     if (arg.archived !== undefined && !owner) {
       throw new MurmurError('bad_request', 'only the owner archives threads');
     }
-    if ((name !== undefined || arg.state !== undefined) && !owner && !this.store.threadParticipants(arg.threadId).includes(caller)) {
-      throw new MurmurError('bad_request', 'only the thread\'s participants or the owner name, resolve or reopen it');
+    if ((name !== undefined || arg.state !== undefined || arg.group !== undefined) && !owner && !this.store.threadParticipants(arg.threadId).includes(caller)) {
+      throw new MurmurError('bad_request', 'only the thread\'s participants or the owner name, resolve, reopen or move it');
     }
+    const group = arg.group === undefined || arg.group === null ? arg.group : this.requireGroup(arg.group);
     const ts = this.nowMs();
     let pushes: PushTarget[] = [];
     if (name !== undefined) {
       this.store.updateThread(arg.threadId, { name: name === '' ? null : name });
+    }
+    if (group !== undefined) {
+      this.store.setThreadGroup(arg.threadId, group);
     }
     if (arg.state === 'resolved') {
       if (meta.state !== 'resolved') {

@@ -527,6 +527,8 @@ describe('dashboard routes', () => {
     ['GET', '/api/inbox', undefined, { type: 'inbox', unreadOnly: true }],
     ['POST', '/api/thread-update', { threadId: 4, name: 'Plan', state: 'resolved', archived: true, stray: 1 }, { type: 'thread-update', threadId: 4, name: 'Plan', state: 'resolved', archived: true }],
     ['POST', '/api/thread-update', { threadId: 4, name: null }, { type: 'thread-update', threadId: 4, name: null }],
+    ['POST', '/api/thread-update', { threadId: 4, group: null }, { type: 'thread-update', threadId: 4, group: null }],
+    ['GET', '/api/threads?group=crew&filter=waiting', undefined, { type: 'threads', limit: 30, pending: true, group: 'crew', filter: 'waiting' }],
     ['POST', '/api/send', { to: ['crew'], body: 'side', newThread: true }, { type: 'send', threadId: null, to: ['crew'], body: 'side', newThread: true }],
     ['GET', '/api/thread?threadId=4', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false, deliveries: true }],
     [
@@ -781,6 +783,7 @@ describe('dashboard page', () => {
     ['/groups', 'groups', 'groups'],
     ['/group/alpha', 'group', 'groups'],
     ['/group/%40alpha/members', 'group', 'groups'],
+    ['/group/alpha/threads', 'group', 'groups'],
     ['/sessions', 'sessions', 'sessions'],
     ['/sessions/archived', 'sessions', 'sessions'],
     ['/session/studio-2', 'session', 'sessions'],

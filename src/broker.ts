@@ -1103,12 +1103,16 @@ export class Broker {
     if (rec.name !== undefined && rec.name !== null && typeof rec.name !== 'string') {
       throw badRequest('name must be a string or null');
     }
+    if (rec.group !== undefined && rec.group !== null && typeof rec.group !== 'string') {
+      throw badRequest('group must be a string or null');
+    }
     const { info, pushes } = this.core.updateThread(caller, {
       threadId,
       via: conn.via,
       ...(rec.name === undefined ? {} : { name: rec.name as string | null }),
       ...(state === undefined ? {} : { state }),
       ...(archived === undefined ? {} : { archived }),
+      ...(rec.group === undefined ? {} : { group: rec.group as string | null }),
     });
     await this.executePushes(pushes);
     this.checkWaiters(threadId);

@@ -828,7 +828,7 @@ describe('Store', () => {
     old.close();
     Store.open(dbPath).close();
     store = Store.open(dbPath);
-    expect(store.threadMeta(1)).toEqual({ name: null, state: 'open', stateAt: null, stateBy: null, archived: false });
+    expect(store.threadMeta(1)).toEqual({ name: null, state: 'open', stateAt: null, stateBy: null, archived: false, group: null, parent: null });
     expect(store.messageById(1)?.groupsJson).toBeNull();
     expect(store.listGroups()).toEqual([{ name: 'crew', createdAt: 5, threadId: null, members: [] }]);
     expect(store.threadList(10)).toMatchObject([{ threadId: 1, name: null, state: 'open', archived: false }]);
@@ -842,7 +842,7 @@ describe('Store', () => {
     expect(store.threadList(10, undefined, { group: 'ops' }).map((t) => t.threadId)).toEqual([tid]);
     expect(store.threadList(10, undefined, { group: 'nope' })).toEqual([]);
     store.updateThread(tid, { name: 'n', state: 'resolved', stateAt: 9, stateBy: 'bob', archivedAt: 10 });
-    expect(store.threadMeta(tid)).toEqual({ name: 'n', state: 'resolved', stateAt: 9, stateBy: 'bob', archived: true });
+    expect(store.threadMeta(tid)).toEqual({ name: 'n', state: 'resolved', stateAt: 9, stateBy: 'bob', archived: true, group: null, parent: null });
     store.updateThread(tid, { archivedAt: null });
     expect(store.threadMeta(tid)).toMatchObject({ name: 'n', archived: false });
     store.createGroup('crew', 1);
@@ -1082,5 +1082,47 @@ describe('a merge of two names that share messages', () => {
     store.setRole('neu', 'reviewer');
     store.mergePeer('neu', 'old');
     expect(store.getPeer('old')?.role).toBe(after);
+  });
+});
+
+describe('a database from before threads had groups', () => {
+  it('an older database gets its threads\' groups once', () => {
+    store.upsertPeer('boss', null, null, true, 1);
+    const thread = (by: string, at: number, groups?: string[], body = 'x'): { threadId: number; id: number } => {
+      const threadId = store.createThread(by, at);
+      return { threadId, id: appendMessage(threadId, { sender: by, createdAt: at, body, ...(groups === undefined ? {} : { groups }) }).id };
+    };
+    const older = thread('a', 5);
+    store.createGroup('api', 10);
+    store.createGroup('docs', 10);
+    for (const [group, handle] of [['api', 'a'], ['api', 'two'], ['docs', 'd'], ['docs', 'two']] as const) {
+      store.addMember(group, handle, 10);
+    }
+    const conversation = thread('d', 20, ['api']);
+    store.setGroupThread('api', conversation.threadId);
+    const own = thread('a', 21, ['docs']);
+    const child = thread('a', 22, undefined, 'see m' + String(own.id));
+    const both = thread('two', 23, ['docs']);
+    const neither = thread('two', 24);
+    const owner = thread('boss', 25, ['docs']);
+    const loose = thread('z', 26);
+    const onward = store.createThread('z', 27, { threadId: own.threadId, name: 'x' });
+    appendMessage(onward, { sender: 'z', createdAt: 27 });
+    store.close();
+    const reopen = (sql: string): void => {
+      const raw = new Database(dbPath);
+      raw.exec(sql);
+      raw.close();
+      store = Store.open(dbPath);
+    };
+    reopen('UPDATE threads SET group_name = NULL, parent = NULL; PRAGMA user_version = 1;');
+    const groups = () => [older.threadId, conversation.threadId, own.threadId, child.threadId, both.threadId, neither.threadId, owner.threadId, loose.threadId, onward]
+      .map((t) => store.threadMeta(t)?.group);
+    expect(groups()).toEqual([null, 'api', 'api', 'api', 'docs', null, 'docs', null, 'api']);
+    expect(store.threadMeta(child.threadId)?.parent).toBe(own.threadId);
+    store.setThreadGroup(own.threadId, 'docs');
+    store.close();
+    reopen('SELECT 1');
+    expect(store.threadMeta(own.threadId)?.group).toBe('docs');
   });
 });
