@@ -614,7 +614,7 @@ async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: st
   }
   const client = new LastingClient({
     connect: () => MurmurClient.connect({ socketPath: paths.socketPath, token: readToken(paths) }),
-    hello: () => identityMessage(null, 'owner'),
+    hello: () => ({ ...identityMessage(null, 'owner'), dashboard: true }),
   });
   await client.open(() => connectBroker({ socketPath: paths.socketPath, token }));
   if (!client.up) {

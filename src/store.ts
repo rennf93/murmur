@@ -1487,6 +1487,15 @@ export class Store {
   }
 
   // Every sender and recipient of the thread.
+  // Who closing a thread is news to: everyone in it, but in one that began with an announcement only who wrote there.
+  threadAudience(threadId: number): string[] {
+    const first = this.stmt('SELECT to_all FROM messages WHERE thread_id = ? ORDER BY seq LIMIT 1').get(threadId) as { to_all: number } | undefined;
+    if (first?.to_all !== 1) {
+      return this.threadParticipants(threadId);
+    }
+    return (this.stmt('SELECT DISTINCT sender AS handle FROM messages WHERE thread_id = ? ORDER BY 1').all(threadId) as HandleRecord[]).map((r) => r.handle);
+  }
+
   threadParticipants(threadId: number): string[] {
     const recs = this.stmt(
       'SELECT sender AS handle FROM messages WHERE thread_id = ? UNION ' +

@@ -104,6 +104,8 @@ interface ConnState {
   // The session the owner typed in, for an owner register that named its
   // ancestors; stamped on every message this connection sends.
   via: string | null;
+  // The dashboard's own registration, gone with the next binding: it never passes to another identity.
+  dashboard: boolean;
   // Long-lived connections (mcp, adapter) count as presence; cli and hook
   // connections only carry an identity for their own requests.
   live: boolean;
@@ -483,6 +485,7 @@ export class Broker {
       handle: null,
       formerly: new Set<string>(),
       via: null,
+      dashboard: false,
       live: false,
       listening: false,
       ownsSession: false,
@@ -801,6 +804,7 @@ export class Broker {
       this.store.upsertPeer(resolved, display ?? null, role ?? null, peer?.isOwner === true, Date.now());
     }
     this.bind(conn, resolved, live);
+    conn.dashboard = owner && optBool(rec, 'dashboard') === true;
     this.core.touchSeen(resolved);
     if (live && listen === true) {
       // A listener that comes (back) up gets what waited for it.
@@ -961,11 +965,13 @@ export class Broker {
       newThread?: boolean;
       topic?: string;
       via: string | null;
+      dashboard: boolean;
     } = {
       threadId,
       to,
       body,
       via: conn.via,
+      dashboard: conn.dashboard,
     };
     if (references !== undefined) {
       arg.references = references;
@@ -1003,10 +1009,11 @@ export class Broker {
     const verdict = optEnum<Verdict>(rec, 'verdict', VERDICTS);
     const references = optStringArray(rec, 'references');
     const kind = optEnum<MessageKind>(rec, 'kind', MESSAGE_KINDS);
-    const arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via: string | null; to?: string[] } = {
+    const arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via: string | null; to?: string[]; dashboard: boolean } = {
       messageId,
       body,
       via: conn.via,
+      dashboard: conn.dashboard,
     };
     if (kind !== undefined) {
       arg.kind = kind;
@@ -1718,6 +1725,7 @@ export class Broker {
       this.presence.delete(conn.handle);
     }
     conn.handle = handle;
+    conn.dashboard = false;
     conn.live = live;
     conn.pendingHost = null;
     if (live) {

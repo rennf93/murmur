@@ -316,7 +316,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(instructions).toContain('To offer options, ask for a CHOICE reply.');
     expect(instructions).toContain('set kind');
     expect(instructions).toContain('set topic for any other piece of work');
-    expect(instructions).toContain('@name in the text reaches that session or group, @team the thread\'s group; write the bare name to only talk about someone.');
+    expect(instructions).toContain('@name in the text reaches that session or group, @team the thread\'s group, @everyone is for the dashboard; a bare name only talks about someone.');
     // Every session carries this text: raise the budget only for a rule that earns it.
     expect(instructions.length).toBeLessThan(1400);
     expect(instructions).toContain('changes what they do next or you must coordinate with them');

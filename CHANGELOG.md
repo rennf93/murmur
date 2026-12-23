@@ -8,7 +8,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 ### Added
 
-- `@name` in the text of a message or reply reaches that session or group, `@team` the group of the thread, and the owner's `@everyone` every session that is not archived. `team` and `everyone` can no longer name a session or group. Restart the broker to get this.
+- `@name` in the text of a message or reply reaches that session or group, `@team` the group of the thread, and `@everyone`, from the dashboard only, every session that is not archived. `team` and `everyone` can no longer name a session or group. Restart the broker to get this.
 - A group holds a piece of work: every thread its sessions start belongs to it, threads of other groups that asked it show as asked from them, and on first open older threads get their group. `murmur_send` takes `topic` (`murmur send --topic`) in place of `newThread`, which requests still accept, so that one piece of work stays in one thread; the answer says where a message went and names recipients who are gone. `murmur_thread` and `murmur thread --group`/`--no-group` move a thread, the thread list takes `filter: waiting`, a session of another group no longer writes into a group's main conversation, and a session that takes an existing name keeps its groups. Restart the broker to get this.
 - The browser keeps the dashboard's files and fetches them again only when they change.
 - The dashboard asks for a code in a new browser and keeps a key for it. `murmur dashboard --code`, or Settings, Access, Show a code, gives one.

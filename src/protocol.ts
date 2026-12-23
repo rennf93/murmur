@@ -16,7 +16,7 @@ export const HANDLE_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
 export const GROUP_NAME_RE = /^@?[a-z0-9][a-z0-9-]{1,31}$/;
 // Tags of their own (@team, @everyone), so no session or group may have one.
 export const RESERVED_NAMES: readonly string[] = ['team', 'everyone'];
-export const EVERYONE_IS_THE_OWNERS = '@everyone is the owner\'s: name a session or a group';
+export const EVERYONE_IS_THE_OWNERS = '@everyone works from the dashboard only: name a session or a group';
 // How long the broker keeps polling a receiver's transcript for proof after
 // a push; later hook events of that session re-check without a deadline.
 export const PROOF_POLL_MS = 120000;
@@ -484,6 +484,8 @@ export interface RegisterMessage {
   client?: CliName;
   cwd?: string;
   owner?: boolean;
+  // The dashboard's own owner registration: @everyone counts only on such a connection.
+  dashboard?: boolean;
   listen?: boolean;
 }
 

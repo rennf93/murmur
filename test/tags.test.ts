@@ -20,6 +20,9 @@ describe('tags in a text', () => {
     ['with more letters than a name has', '@a_b @zoé @bob/x', []],
     ['48 characters long', '@' + 'a'.repeat(48), ['a'.repeat(48)]],
     ['49 characters long', '@' + 'a'.repeat(49), []],
+    ['in a quoted line', '> @ann said\n  > so @ben did\nask @cam', ['cam']],
+    ['after a > inside a line', 'a > b, @ann', ['ann']],
+    ['after a quoted line opening a fence', '> ```\n@ann', ['ann']],
   ])('%s', (_name, body, found) => {
     expect(tagsIn(body)).toEqual(found);
   });

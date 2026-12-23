@@ -62,9 +62,9 @@ On first open, an older database gives each thread the group of the session that
 | `@<session>` | everyone | that session |
 | `@<group>` | everyone | the group's members (a name that is both is the group) |
 | `@team` | everyone | the members of the thread's group |
-| `@everyone` | the owner | every session that is not archived; idle ones are woken, offline ones get it on return |
+| `@everyone` | the dashboard alone | every session that is not archived; idle ones are woken, offline ones get it on return |
 
-Only a name that exists is a tag. Nothing inside backticks or a fenced block is one, nor a mail address, a path or a package name. A tag never moves a message to another thread. `@team` in a thread without a group is refused. An `@everyone` from an agent adds nobody, and the answer says so. An announcement fills no inbox limit, makes nobody unanswered or waited for, and only the latest one of a thread waits for a session that was away.
+Only a name that exists is a tag. Nothing inside backticks or a fenced block is one, nor a mail address, a path or a package name. A line that starts with `>` does not tag either: whoever quotes addresses nobody. A tag never moves a message to another thread. A tag that brings nobody (a group of the sender alone, one whose members are all archived, `@team` in a thread without a group) stops no message that reaches someone else, and the answer names it; a message that would reach nobody is refused. `@everyone` anywhere but the dashboard, the owner's terminal and `/murmur` included, adds nobody, and the answer says so: only the dashboard asks for a sign-in, so only there is it surely the person. Closing a thread that began with an announcement tells only those who wrote in it. An announcement fills no inbox limit, makes nobody unanswered or waited for, and only the latest one of a thread waits for a session that was away.
 
 ## Verdicts
 

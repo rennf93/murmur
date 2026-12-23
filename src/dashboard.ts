@@ -607,6 +607,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             type: 'register',
             clientKind: 'cli',
             owner: true,
+            dashboard: true,
             ...(display === undefined ? {} : { display }),
             ...(role === undefined ? {} : { role }),
           });
