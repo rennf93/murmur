@@ -34,6 +34,7 @@ let changes: Array<{ threadId: number; recipient: string; from: string; to: stri
 let core: MurmurCore;
 let procs: Map<number, ProcInfo>;
 let procThrows: boolean;
+let procReads: number;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'murmur-core-'));
@@ -52,7 +53,9 @@ beforeEach(() => {
   };
   procs = new Map();
   procThrows = false;
-  core = new MurmurCore(store, events, () => now, () => {
+  procReads = 0;
+  core = new MurmurCore(store, events, () => now, (pids) => {
+    procReads += pids.length > 0 ? 1 : 0;
     if (procThrows) {
       throw new Error('ps failed');
     }
@@ -1710,8 +1713,7 @@ describe('renameSession', () => {
     const row = session(1);
     const dead = session(2, 'codex');
     procs.delete(2);
-    store.createGroup('grp', now);
-    store.addMember('grp', row.handle, now);
+    appendRaw(store.createThread(row.handle, 1), { sender: row.handle });
     core.renameSession(row, dead.handle);
     expect(store.getPeer('claude-p1')).not.toBeNull();
 
@@ -2132,7 +2134,7 @@ describe('renaming a session that shares its handle', () => {
     expect(store.getPeer(local.handle)).toBeNull();
   });
 
-  it('leaves the group membership, the role and a queued delivery with the session that stays', () => {
+  it('leaves the group membership, which the new name joins, the role and a queued delivery with the session that stays', () => {
     const omen = alive(3816473);
     const mac = open('mac', MAC, '/Users/renzof/Documents/guard-core-ecosystem');
     const local = open('omen', omen, '/home/renzof/Documents/guard-core-ecosystem');
@@ -2143,7 +2145,7 @@ describe('renaming a session that shares its handle', () => {
     const sent = core.send('target', { threadId: null, to: [base], body: 'waiting for whoever holds the handle' });
     link();
     core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'omen', host: omen, title: 'Proveground S4c: bait' });
-    expect(store.listGroups().find((g) => g.name === 'crew')?.members).toEqual([base]);
+    expect(store.listGroups().find((g) => g.name === 'crew')?.members).toEqual([base, 'proveground-s4c-bait']);
     expect(store.getPeer(base)?.role).toBe('ledger for the 5.0.0 work');
     expect(store.getPeer('proveground-s4c-bait')?.role).toBeNull();
     expect(store.getDeliveries(sent.result.messageId).map((d) => [d.recipient, d.state])).toEqual([[base, 'queued']]);
@@ -3159,7 +3161,7 @@ describe('a thread belongs to a group', () => {
   });
 
   let posted = 0;
-  function post(sender: string, to: string[], body?: string, extra: { kind?: MessageKind; references?: string[]; threadId?: number } = {}) {
+  function post(sender: string, to: string[], body?: string, extra: { kind?: MessageKind; references?: string[]; threadId?: number; topic?: string; newThread?: boolean } = {}) {
     posted += 1;
     advance(1);
     return core.send(sender, { threadId: null, to, body: body ?? 'note ' + String(posted), ...extra }).result;
@@ -3258,7 +3260,7 @@ describe('a thread belongs to a group', () => {
     post('ann', ['@team-docs'], 'and this?', { kind: 'question' });
     store.updateThread(post('dee', ['eli']).threadId, { archivedAt: now });
     const docs = core.groups('list', undefined, undefined, { detail: true }).find((g) => g.name === 'team-docs')!;
-    expect(docs).toMatchObject({ threads: 2, waiting: 2, decisions: 2 });
+    expect(docs).toMatchObject({ threads: 2, waiting: 3, decisions: 2 });
     expect(docs.decisions).toBe(core.search({ query: '', kinds: ['decision', 'pivot'], group: 'team-docs', current: true }).hits.length);
     expect(docs.waiting).toBe(core.threadList(50, undefined, undefined, { group: 'team-docs', filter: 'waiting' }).length);
   });
@@ -3308,6 +3310,114 @@ describe('a thread belongs to a group', () => {
     expect(core.threadInfo(child).parent).toBe(t);
     expectCoreError(() => move('zed', 'team-docs'), 'bad_request', 'participants or the owner');
     expectCoreError(() => move('ann', 'nope'), 'unknown_group', 'nope');
+  });
+
+  const at = (sender: string, to: string[], topic: string): number => post(sender, to, undefined, { topic }).threadId;
+
+  it('a topic goes on in the group\'s thread of that name, or starts it', () => {
+    const first = at('ann', ['ben'], '  Limits   page ');
+    expect(core.threadView(first, null)).toMatchObject({ name: 'Limits page', group: 'team-api' });
+    expect(at('ben', ['@team-docs'], 'limits  PAGE')).toBe(first);
+    const theirs = at('dee', ['eli'], 'limits page');
+    expect(theirs).not.toBe(first);
+    const named = post('ann', ['ben']).threadId;
+    core.updateThread('ann', { threadId: named, name: 'Error codes' });
+    expect(at('ben', ['ann'], 'error codes')).toBe(named);
+    core.updateThread('ann', { threadId: first, state: 'resolved' });
+    expect(at('ann', ['ben'], 'limits page')).toBe(first);
+    expect(core.threadInfo(first).state).toBe('open');
+    fillThread(store, first);
+    const next = at('ann', ['ben'], 'limits page');
+    expect(core.threadView(next, null)).toMatchObject({ continues: first, name: 'Limits page', group: 'team-api' });
+    expect(at('ben', ['ann'], 'limits page')).toBe(next);
+    expect(core.groups('list').map((g) => g.threadId)).toEqual([null, null]);
+  });
+
+  it('a topic without a group is matched among threads without a group the sender takes part in', () => {
+    register('yan');
+    const first = at('zed', ['yan'], 'lunch');
+    expect(at('yan', ['zed'], 'Lunch')).toBe(first);
+    register('wim', 'xia');
+    expect(at('wim', ['xia'], 'lunch')).not.toBe(first);
+  });
+
+  it.each<[string, { topic: string; threadId?: number }]>([
+    ['empty', { topic: '   ' }],
+    ['over 120 characters', { topic: 'x'.repeat(121) }],
+    ['with control characters', { topic: 'a\tb' }],
+    ['together with a thread', { topic: 'fine', threadId: 1 }],
+  ])('a topic is refused: %s', (_name, extra) => {
+    post('ann', ['ben']);
+    expectCoreError(() => core.send('ann', { threadId: null, to: ['ben'], body: 'x', ...extra }), 'bad_request', 'topic');
+  });
+
+  it('a session of another group does not write into the group\'s conversation', () => {
+    const main = post('dee', ['@team-docs']).threadId;
+    const asked = post('ann', ['@team-docs']).threadId;
+    expect(asked).not.toBe(main);
+    expect(post('ann', ['dee', 'eli', 'twin']).threadId).not.toBe(main);
+    expect(core.groups('list').find((g) => g.name === 'team-docs')?.threadId).toBe(main);
+    expect(post('zed', ['@team-docs']).threadId).toBe(main);
+    expect(post('boss', ['@team-docs']).threadId).toBe(main);
+    expect(post('twin', ['@team-docs']).threadId).toBe(main);
+  });
+
+  it.each<[string, () => { notes?: string[] }, string[] | undefined]>([
+    ['a topic', () => {
+      post('dee', ['eli'], undefined, { topic: 'limits page' });
+      return post('eli', ['dee'], undefined, { topic: 'limits page' });
+    }, ['in team-docs, topic limits page (2 messages)']],
+    ['the main conversation', () => post('dee', ['@team-docs']), ['in team-docs, main conversation (1 message)']],
+    ['a new thread without a topic', () => {
+      for (const topic of ['oldest', 'load test', 'error codes', 'limits page', 'closed']) {
+        post('dee', ['eli'], undefined, { topic });
+      }
+      core.updateThread('dee', { threadId: 5, state: 'resolved' });
+      return post('dee', ['eli']);
+    }, ['in team-docs, new thread without a topic. Open topics: limits page, error codes, load test']],
+    ['a new thread without a topic and no open one', () => post('dee', ['eli']), ['in team-docs, new thread without a topic']],
+    ['another group asked', () => post('ann', ['@team-docs']), ['in team-api, asked of team-docs']],
+    ['no group for a sender in two', () => post('twin', ['zed']), ['in no group: you are in team-api and team-docs, send to one of them or set the group of the thread']],
+    ['nothing without a group', () => post('zed', ['boss']), undefined],
+    ['nothing for more of an unnamed thread', () => post('ben', ['ann'], undefined, { threadId: post('ann', ['ben']).threadId }), undefined],
+  ])('the answer says where it went: %s', (_name, send, notes) => {
+    expect(send().notes).toEqual(notes);
+  });
+
+  it.each<[number, number, string | null]>([
+    [59 * 60_000, 45, null],
+    [61 * 60_000, 45, 'zed is offline since 2026-12-22 13:20, 46 messages wait for it'],
+    [61 * 60_000, 0, 'zed is offline since 2026-12-22 13:20, 1 message waits for it'],
+  ])('the answer names a recipient whose session has ended, after %i ms with %i waiting', (age, waiting, note) => {
+    setNow(Date.parse('2026-12-22T13:20:00Z'));
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'z1', host: alive(61), handle: 'zed' });
+    procs.delete(61);
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'b1', host: alive(62), handle: 'ben' });
+    fillInbox(store, 'zed', waiting);
+    advance(age);
+    core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'b1', host: alive(62) });
+    procReads = 0;
+    expect(post('zed', ['ben'], 'quiet').notes).toBeUndefined();
+    expect(post('boss', ['zed', 'ben']).notes).toEqual(note === null ? undefined : [note]);
+    expect(procReads).toBe(note === null ? 0 : 1);
+    core.hasTools = () => true;
+    procReads = 0;
+    expect(post('boss', ['zed', 'ben'], 'again').notes).toBeUndefined();
+    expect(procReads).toBe(0);
+  });
+
+  it.each<[string, boolean, string[]]>([
+    ['the old name leaves them', false, ['taken']],
+    ['the old name stays while another live session holds it', true, ['before', 'taken']],
+  ])('a session that takes an existing name keeps its groups: %s', (_name, shared, members) => {
+    const row = core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'r1', host: alive(71), handle: 'before' });
+    if (shared) {
+      store.insertSession({ client: 'claude', cliSessionId: 'r2', handle: 'before', hostPid: alive(72).hostPid, hostStart: 'S72', hostMachine: null, hostLabel: null, hostFingerprint: null, transcriptPath: null, cwd: null, now });
+    }
+    register('taken');
+    core.groups('create', 'team-ops', ['before']);
+    core.renameSession(row, 'taken');
+    expect(core.groups('list').find((g) => g.name === 'team-ops')?.members).toEqual(members);
   });
 
   it('renaming and deleting a group carry its threads', () => {

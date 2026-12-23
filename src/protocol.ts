@@ -140,6 +140,8 @@ export interface SendResult {
   continues?: number;
   // Group members left out because their inbox is full.
   fullInbox?: string[];
+  // Whole lines a client shows as they are: where it landed, who is gone.
+  notes?: string[];
 }
 
 export interface ReplyResult {
@@ -510,6 +512,8 @@ export interface SendMessage {
   supersedes?: number;
   // A send to one group continues that group's conversation unless this is true.
   newThread?: boolean;
+  // Goes on in the thread of this name of the sender's group, or starts it.
+  topic?: string;
 }
 
 export interface ReplyMessage {

@@ -957,6 +957,7 @@ export class Broker {
       kind?: MessageKind;
       supersedes?: number;
       newThread?: boolean;
+      topic?: string;
       via: string | null;
     } = {
       threadId,
@@ -978,6 +979,10 @@ export class Broker {
     }
     if (newThread !== undefined) {
       arg.newThread = newThread;
+    }
+    const topic = optString(rec, 'topic');
+    if (topic !== undefined) {
+      arg.topic = topic;
     }
     const { result, pushes } = this.core.send(sender, arg);
     // Pushes run before the reply so the sender sees the states they left.

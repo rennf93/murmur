@@ -3729,6 +3729,17 @@ describe('thread state and groups over the wire', () => {
     await expect(req<ThreadInfo>(alice.client, { type: 'thread-update', threadId: sent.threadId, group: null })).resolves.toMatchObject({ group: null });
   });
 
+  it('send takes a topic and answers with notes', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    await connectPeer(stack, { handle: 'bob' });
+    await req(alice.client, { type: 'groups', action: 'create', name: 'crew', members: ['alice', 'bob'] });
+    const send = (body: string): Promise<SendResult> => req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body, topic: 'limits page' });
+    const first = await send('one');
+    expect(await send('two')).toMatchObject({ threadId: first.threadId, notes: ['in crew, topic limits page (2 messages)'] });
+    await expect(req(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'x', topic: 5 })).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
   it('threads filters by group and validates the filter and group types', async () => {
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });
