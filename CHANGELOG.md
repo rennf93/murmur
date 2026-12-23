@@ -26,6 +26,7 @@ To update: restart the broker and the dashboard.
 - A reload, Back and a copied link keep the tab, filters, search words and sort of a page. The tabs of Chat are links.
 - "Right now" on Overview: a click on a session opens the map on it, not its page.
 - An empty list says so in one line in the middle of its panel.
+- Chat: a thread with a name shows its message under the name also when it has only one.
 - Sessions learn the names of their groups: a message says `to @group`, or `in @group` in one of its threads, in place of a list of members, and a session is told its groups when it starts.
 - The message box of a thread names the group when all of it is in the thread, not each member.
 - The search window lists the first matching messages while you type, Enter opens the first line, and all results are on the Search page.
