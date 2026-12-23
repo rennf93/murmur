@@ -221,7 +221,7 @@ function askedOf(threadId) {
   const own = threads.get(threadId).group;
   const mine = members(own);
   return groups.filter((g) => g.name !== own && inThread(threadId).some((m) => m.groups.includes(g.name)
-    || (mine.includes(m.sender) && m.deliveries.some((d) => d.recipient !== OWNER && g.members.includes(d.recipient) && !mine.includes(d.recipient))))).map((g) => g.name);
+    || (!m.everyone && mine.includes(m.sender) && m.deliveries.some((d) => d.recipient !== OWNER && g.members.includes(d.recipient) && !mine.includes(d.recipient))))).map((g) => g.name);
 }
 const ofGroup = (threadId, group) => threads.get(threadId).group === group || askedOf(threadId).includes(group);
 // A search of a group covers its threads and those that asked it; of the latter's decisions, only its members' own.

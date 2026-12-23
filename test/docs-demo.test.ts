@@ -267,6 +267,15 @@ describe('the demo in the docs', () => {
     expect((await demo('/api/threads?limit=1'))[0].threadId).toBe(all.threadId);
   });
 
+  it('counts an announcement as asking no other group', async () => {
+    const own = (await demo('/api/threads?limit=200&group=release')).find((t: Json) => t.group === 'release');
+    const asked = async (): Promise<string[]> => (await Promise.all(['team-api', 'team-docs', 'team-data'].map(async (g) =>
+      (await demo('/api/threads?limit=200&group=' + g)).some((t: Json) => t.threadId === own.threadId) ? [g] : []))).flat();
+    const before = await asked();
+    await demo('/api/send', { to: [], threadId: own.threadId, body: '@everyone lunch' });
+    expect(await asked()).toEqual(before);
+  });
+
   it('matches a topic in any case and spacing', async () => {
     const one = await demo('/api/send', { to: ['@team-api'], body: 'First', topic: 'Cursor paging' });
     const two = await demo('/api/send', { to: ['@team-api'], body: 'Second', topic: 'cursor  PAGING' });
