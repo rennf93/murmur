@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { open, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MurmurError, type UsageMessage, type UsageResult } from '../src/protocol.js';
 import { UsageReader, UsageReporter } from '../src/usage.js';
@@ -311,13 +312,25 @@ describe('a zcode database', () => {
     expect(await reader('grandchild').read()).toEqual(report);
   });
 
-  it('reads only the rows added since the last look, every attempt of them', async () => {
+  it('adds what later looks find, every attempt once', async () => {
     zcodeDb(file(), { sessions: [['main']], requests: [{ session: 'main', output: 3 }] });
     const kept = reader();
     await kept.read();
     const at = new Date(2026, 11, 23, 12).getTime();
     zcodeDb(file(), { requests: [{ session: 'main', output: 4, at }, { session: 'main', output: 4, at }, { session: 'main' }] });
     expect((await kept.read()).days).toEqual([day(3, 0), day(8, 0, 0, '2026-12-23')]);
+  });
+
+  it('counts a request that finishes after a later one did, and keeps the totals while the database is unreadable', async () => {
+    zcodeDb(file(), { sessions: [['main']], requests: [{ session: 'main', model: 'late', at: null as never }, { session: 'main', output: 3 }] });
+    const kept = reader();
+    expect((await kept.read()).days).toEqual([day(3, 0)]);
+    const db = new Database(file());
+    db.prepare("UPDATE model_usage SET output_tokens = 4, completed_at = ? WHERE model_id = 'late'").run(new Date(2026, 11, 22, 13).getTime());
+    db.close();
+    expect((await kept.read()).days).toEqual([day(7, 0)]);
+    writeFileSync(file(), 'not a database');
+    expect((await kept.read()).days).toEqual([day(7, 0)]);
   });
 
   it.each([
