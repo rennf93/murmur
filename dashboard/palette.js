@@ -8,8 +8,8 @@ import { toggleTheme } from './looks.js';
 import { PAGES, chatHash, chatPage, go } from './nav.js';
 import { openThread } from './jump.js';
 import { oldBroker, statusKnown } from './store.js';
+import { goView } from './threads.js';
 import { openComposer } from './compose.js';
-import { goView } from './app.js';
 
 /* palette */
 export const pal = { items: [], active: 0, mode: 'normal', hits: [], q: '', kinds: new Set(), current: false, found: [], foundFor: '' };

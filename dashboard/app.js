@@ -3,11 +3,11 @@
    layers (palette, composer, shortcuts), live, boot.
    Security: agent text only ever reaches the DOM through textContent / text nodes. */
 
-import { $, MOD, debounce, el, empty, h, hydrateIcons, icon, nearBottom, reduced, rolls, signedOut, sk, skCard, skPeer, skRow, typing } from './dom.js';
+import { $, MOD, debounce, el, empty, h, hydrateIcons, icon, nearBottom, reduced, rolls, signedOut, sk, skCard, skPeer, typing } from './dom.js';
 import { lsGet, lsSet, prefs } from './prefs.js';
 import { onRedraw, state } from './state.js';
 import {
-  DATE_SHORT, KINDS, PRES_WORD, ago, clientName, fmtN, folderOf, isLive, machineOf, nameOf, now, peerSince, plural, refreshTimes, subjectParts, timeEl,
+  DATE_SHORT, PRES_WORD, ago, clientName, fmtN, folderOf, isLive, machineOf, nameOf, now, peerSince, plural, refreshTimes, subjectParts, timeEl,
 } from './format.js';
 import { KEY, api, key, onTrouble, setKey } from './api.js';
 import {
@@ -22,11 +22,13 @@ import { isMsgRef, openMessage, openRef, openThread, scrollToMsg, viewShown } fr
 import { bodyBlock, inline, linkRefs } from './body.js';
 import { avatar, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
 import {
-  PAGE, filterQS, groupOfThread, isWaiting, listError, listQS, loadInbox, loadSettings, loadStatus, loadThreads, markDone, noteMessage, oldBroker,
-  refilter, refreshSoon, reloadAll, statusKnown, threadCount, threadParticipants, threadSubject, threadUpdate, threadWaitingIds,
+  groupOfThread, isWaiting, loadSettings, loadStatus, markDone, noteMessage, oldBroker, refreshSoon, reloadAll, statusKnown, threadCount,
+  threadParticipants, threadSubject, threadUpdate, threadWaitingIds,
 } from './store.js';
 import { connectSSE, es, retryTimer, setConn } from './stream.js';
 import { showKept } from './box.js';
+import { allIn, bulkApply, clearPicks, hideRowAct, markDoneUi, targetThreads, togglePick } from './bulk.js';
+import { fitRows, goView, goWaiting, listKeys, markOpenRow, renderList, setView, stepThread } from './threads.js';
 import { buildDock } from './dock.js';
 import { openComposer } from './compose.js';
 import { buildPalFilters, buildPalette, findThreads, openPalette, pal, palFilterVis, palKeys } from './palette.js';
@@ -138,23 +140,6 @@ function start() {
   return reloadAll().then(() => { if (at && at.list != null) { $('#threadlist-wrap').scrollTop = at.list; at.list = null; } });
 }
 
-/* ---------- data loading ---------- */
-async function loadOlder() {
-  const last = state.threads[state.threads.length - 1];
-  if (!last) return;
-  const qs = filterQS();
-  const btn = $('button', el.listMore);
-  if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
-  try {
-    const page = await api('/api/threads?limit=' + PAGE + qs + '&beforeAt=' + last.lastAt + '&beforeId=' + last.threadId);
-    if (qs !== filterQS()) return;
-    const seen = new Set(state.threads.map((t) => t.threadId));
-    for (const t of page) if (!seen.has(t.threadId)) { state.threads.push(t); state.index.set(t.threadId, t); }
-    state.hasMore = page.length === PAGE;
-  } catch (e) { toast(e.message, 'err'); }
-  renderList();
-}
-
 /* ---------- people sidebar ---------- */
 function peerRow(p) {
   const you = p.isOwner;
@@ -235,368 +220,6 @@ export function renderPeers() {
     h('button', { type: 'button', class: 'foot-btn', tip: 'Keyboard shortcuts', onclick: openKeys }, icon('keyboard', 'xs'), h('span', { text: 'Shortcuts' })));
   if (footKeep) { const f = footKeep === 'k' ? $('.foot-btn', el.sideFoot) : document.getElementById(footKeep); if (f) f.focus({ preventScroll: true }); }
 }
-function goWaiting() {
-  state.person = null; state.kinds.clear();
-  goView('waiting'); renderPeers();
-  if (mqNarrow.matches) closeNav();
-}
-export function setPerson(handle) {
-  state.person = handle;
-  if (page !== chatPage) go(chatHash);
-  renderPeers();
-  if (handle && state.view === 'waiting') setView('all'); else refilter();
-  if (mqNarrow.matches) closeNav();
-}
-/* ---------- thread list ---------- */
-const metaOf = (t) => ({ name: (t && t.name) || null, tstate: t && t.state === 'resolved' ? 'resolved' : 'open', archived: !!(t && t.archived) });
-function previewOf(id, count) {
-  const e = state.index.get(id);
-  const l = e && e.latest ? { sender: e.latest.sender, text: e.latest.firstLine } : state.latest.get(id);
-  return l && count > 1 && l.text ? nameOf(l.sender) + ': ' + l.text : '';
-}
-function waitingRows() {
-  if (!state.inbox) return [];
-  return state.inbox.threads.map((t) => {
-    const known = state.index.get(t.threadId);
-    const msgs = t.messages || [];
-    const last = msgs.reduce((a, m) => Math.max(a, m.createdAt), 0);
-    const senders = [...new Set(msgs.map((m) => m.sender))];
-    const oldest = msgs.slice().sort((a, b) => a.seq - b.seq)[0];
-    const count = known ? known.messages : msgs.length;
-    return Object.assign({
-      id: t.threadId,
-      subject: known ? known.first : (oldest ? oldest.firstLine : ''),
-      participants: known ? known.participants : senders,
-      count,
-      lastAt: known ? Math.max(known.lastAt, last) : last,
-      kinds: known ? known.kinds : [...new Set(msgs.map((m) => m.kind).filter(Boolean))],
-      pending: t.unread,
-      preview: previewOf(t.threadId, count),
-      groups: (known && known.groups && known.groups.length ? known.groups : state.tgroups.get(t.threadId)) || [],
-    }, metaOf(known));
-  }).sort((a, b) => b.lastAt - a.lastAt);
-}
-const passes = (r) => { const f = state.tfilter; return f === 'all' || (f === 'archived' ? r.archived : f === 'unarchived' ? !r.archived : !r.archived && r.tstate === f); };
-const allRows = () => state.threads.map((t) => Object.assign({ id: t.threadId, subject: t.first, participants: t.participants, count: t.messages, lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: previewOf(t.threadId, t.messages), groups: (t.groups && t.groups.length ? t.groups : state.tgroups.get(t.threadId)) || [] }, metaOf(t))).filter(passes);
-function baseRows() {
-  const rows = state.view === 'waiting' ? waitingRows() : allRows();
-  return state.person ? rows.filter((r) => r.participants.includes(state.person)) : rows;
-}
-function currentRows() {
-  const rows = baseRows();
-  return state.kinds.size ? rows.filter((r) => r.kinds.some((k) => state.kinds.has(k))) : rows;
-}
-function rowEl(r, tabbable, idx) {
-  const picked = state.picked.has(r.id);
-  const sp = subjectParts(r.name, r.subject);
-  const extra = (r.groups.length ? 1 : 0) + (r.tstate === 'resolved' ? 1 : 0) + (r.archived ? 1 : 0);
-  // A waiting count and a group leave no room for a kind: it goes behind the "+N".
-  const shown = r.kinds.slice(0, r.pending && r.groups.length ? 0 : extra ? 1 : 2);
-  const hidden = Math.max(0, r.groups.length - 1) + r.kinds.length - shown.length;
-  const labels = () => r.groups.map(groupItem).concat(r.kinds.map((k) => ({ dot: k, label: k })));
-  const fresh = state.fresh.has(r.id);
-  const node = h('div', { class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '') + (state.enter && idx < 10 ? ' row-in' : ''), role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked), 'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
-    onclick: (e) => { if (e.shiftKey || e.metaKey || e.ctrlKey) { e.preventDefault(); togglePick(r.id, e.shiftKey); } else openThread(r.id); },
-    onmouseenter: () => showRowAct(r.id), onfocus: () => showRowAct(r.id), style: state.enter && idx < 10 ? { animationDelay: idx * 28 + 'ms' } : null },
-    h('span', { class: 'chk', 'aria-hidden': 'true', onclick: (e) => { e.stopPropagation(); togglePick(r.id, e.shiftKey); } }, icon('check', 'xs')),
-    h('div', { class: 'row-top' },
-      sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
-      h('span', { class: 'row-subject', title: sp.full, text: sp.text || '(no subject)' }),
-      timeEl(r.lastAt, 'row-time')),
-    r.preview ? h('div', { class: 'row-prev', text: r.preview }) : null,
-    h('div', { class: 'row-bot' }, stack(r.participants, 3, true), h('span', { class: 'num count-l' }, icon('message', 'xs'), fmtN(r.count), h('span', { class: 'count-w', text: r.count === 1 ? ' message' : ' messages' })),
-      h('span', { class: 'tags' },
-        r.pending ? rolls(h('span', { class: 'badge ink num', title: plural(r.pending, 'message', 'messages') + ' waiting on you', text: fmtN(r.pending) + ' waiting' }), 'row:' + r.id) : null,
-        r.groups.length ? h('span', { class: 'badge grp', title: 'Addressed to @' + r.groups[0], text: '@' + r.groups[0] }) : null,
-        r.tstate === 'resolved' ? h('span', { class: 'badge ok', title: 'Resolved' }, icon('check', 'xs'), 'Resolved') : null,
-        r.archived ? h('span', { class: 'badge', title: 'Archived', text: 'Archived' }) : null,
-        shown.map((k) => h('span', { class: 'badge k-' + k, title: k, text: k }))),
-      Object.assign(plusBtn(hidden, 'Groups and kinds', labels, 'badge', true), { hidden: !hidden })));
-  $('.plus.badge', node).dataset.n = String(hidden);
-  return node;
-}
-/* A badge is never cut. A line too narrow gives up the word behind the count, then moves the group, then kinds, behind
-   the "+N". */
-function fitRow(row) {
-  if (!row.clientWidth) return;
-  const tags = $('.tags', row);
-  const plus = $('.plus.badge', row);
-  // Hover, focus and picking indent the row to 34px: fit for that, so the line never changes under the pointer.
-  const room = () => tags.clientWidth - (34 - parseFloat(getComputedStyle(row).paddingLeft));
-  const over = () => [...tags.children].filter((n) => !n.hidden).reduce((w, n) => w + n.offsetWidth + 4, -4) > room();
-  const count = (n) => {
-    const say = n + ' more, show all groups and kinds';
-    plus.hidden = !n;
-    plus.title = say;
-    plus.firstChild.textContent = '+' + n;
-    plus.lastChild.textContent = say;
-  };
-  let n = Number(plus.dataset.n);
-  row.classList.remove('tight');
-  for (const b of tags.children) b.hidden = false;
-  count(n);
-  if (over()) row.classList.add('tight');
-  for (const b of [tags.querySelector('.grp'), ...[...tags.querySelectorAll('[class*="k-"]')].reverse()]) {
-    if (!b || !over()) continue;
-    b.hidden = true;
-    count(++n);
-  }
-}
-const fitRows = () => el.list.querySelectorAll('[role="option"]').forEach(fitRow);
-function renderSeg() {
-  const n = state.inbox ? state.inbox.unreadTotal : 0;
-  setCount('chat', n);
-  el.segWaitingN.textContent = n ? fmtN(n) : '';
-  el.segWaitingN.classList.remove('roll');
-  if (state.inbox) { void el.segWaitingN.offsetWidth; rolls(el.segWaitingN, 'seg'); }
-  el.segWaiting.title = plural(n, 'message', 'messages') + ' waiting on you';
-  el.segWaiting.setAttribute('aria-pressed', String(state.view === 'waiting'));
-  el.segAll.setAttribute('aria-pressed', String(state.view === 'all'));
-  if (page === chatPage) el.title.textContent = chatPage.title();
-}
-const TFILTERS = [['unarchived', 'Active', 'Everything except archived'], ['open', 'Open', 'Not resolved yet'], ['resolved', 'Resolved', 'Marked resolved'], ['archived', 'Archived', 'Hidden from the default list'], ['all', 'Everything', 'Including archived']];
-function setTFilter(v) {
-  if (state.tfilter === v) return;
-  state.tfilter = v; state.threads = []; state.hasMore = false; state.loading.list = true; state.enter = true; state.fresh.clear(); state.seen.clear();
-  clearPicks(true);
-  renderList();
-  loadThreads().catch(listError);
-}
-function renderChips() {
-  const rows = baseRows();
-  // Kinds seen without a kind filter, plus the chosen ones: a filtered page holds little else.
-  const inRows = new Set(rows.flatMap((r) => r.kinds));
-  if (!state.kinds.size) state.seenKinds = inRows;
-  const present = KINDS.filter((k) => state.kinds.has(k) || (state.kinds.size ? state.seenKinds : inRows).has(k));
-  const parts = [];
-  if (state.view === 'all') {
-    const cur = TFILTERS.find((f) => f[0] === state.tfilter);
-    parts.push(h('button', { type: 'button', class: 'chip fchip' + (state.tfilter === 'unarchived' ? '' : ' on'), id: 'tfilter-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Show: ' + cur[1],
-      onclick: (e) => openMenu(e.currentTarget, TFILTERS.map((f) => ({ label: f[1], sub: f[2], checked: f[0] === state.tfilter, run: () => setTFilter(f[0]) })), { label: 'Show threads' }) },
-      icon('filter', 'xs'), cur[1], icon('down', 'xs')));
-  }
-  if (state.person) {
-    parts.push(h('button', { type: 'button', class: 'chip on', 'aria-label': 'Clear filter, with ' + nameOf(state.person), onclick: () => setPerson(null) }, 'With ' + nameOf(state.person), icon('x', 'xs')));
-  }
-  for (const k of present) {
-    parts.push(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.kinds.has(k)), onclick: () => { if (state.kinds.has(k)) state.kinds.delete(k); else state.kinds.add(k); refilter(); } }, h('i', { class: 'mdot k-' + k }), k));
-  }
-  const keepFocus = document.activeElement && el.chips.contains(document.activeElement) ? document.activeElement.id || document.activeElement.textContent : null;
-  el.chips.replaceChildren(...parts);
-  if (keepFocus) { const f = [...el.chips.children].find((c) => (c.id || c.textContent) === keepFocus); if (f) f.focus({ preventScroll: true }); }
-}
-/* Selection: aria-selected on rows is the bulk selection (listbox is multiselectable); aria-current marks the open thread. */
-function paintPicks() {
-  el.list.querySelectorAll('[role="option"]').forEach((o) => { const on = state.picked.has(Number(o.dataset.id)); o.setAttribute('aria-selected', String(on)); o.classList.toggle('picked', on); });
-  el.list.classList.toggle('picking', state.picked.size > 0);
-  renderBulk();
-}
-function togglePick(id, range) {
-  if (range && state.anchorPick != null) {
-    const ids = currentRows().map((r) => r.id);
-    const a = ids.indexOf(state.anchorPick);
-    const b = ids.indexOf(id);
-    if (a >= 0 && b >= 0) for (let i = Math.min(a, b); i <= Math.max(a, b); i++) state.picked.add(ids[i]);
-  } else {
-    if (state.picked.has(id)) state.picked.delete(id); else state.picked.add(id);
-    state.anchorPick = id;
-  }
-  paintPicks();
-}
-function clearPicks(quiet) {
-  if (!state.picked.size) return;
-  state.picked.clear(); state.anchorPick = null;
-  if (!quiet) paintPicks(); else renderBulk();
-}
-function pickedWaitingIds() {
-  const ids = [];
-  for (const id of state.picked) { const e = state.inbox && state.inbox.threads.find((x) => x.threadId === id); if (e) (e.messages || []).forEach((m) => ids.push(m.id)); }
-  return ids;
-}
-function renderBulk() {
-  const n = state.picked.size;
-  const had = el.bulk.contains(document.activeElement);
-  el.bulk.hidden = !n;
-  el.bulk.classList.toggle('on', n > 0);
-  if (!n) { el.bulk.replaceChildren(); if (had) el.list.querySelector('[tabindex="0"]')?.focus({ preventScroll: true }); return; }
-  const waiting = pickedWaitingIds().length;
-  const { resolved, archived } = allIn([...state.picked]);
-  el.bulk.replaceChildren(
-    h('span', { class: 'bulk-n num', text: fmtN(n) + ' selected' }),
-    h('span', { class: 'spacer' }),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: resolved ? 'Reopen' : 'Resolve', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve') }, icon(resolved ? 'undo' : 'ccheck', 's'), h('span', { class: 'bt', text: resolved ? 'Reopen' : 'Resolve' })),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: archived ? 'Unarchive' : 'Archive', onclick: () => bulkApply(archived ? 'unarchive' : 'archive') }, icon('archive', 's'), h('span', { class: 'bt', text: archived ? 'Unarchive' : 'Archive' })),
-    waiting ? h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: 'Mark done', onclick: () => bulkApply('done') }, icon('check2', 's'), h('span', { class: 'bt', text: 'Done' })) : '',
-    h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Clear selection', onclick: () => clearPicks() }, icon('x', 's')));
-}
-/** Whether every one of these threads is already resolved, and already archived: the actions then undo. */
-function allIn(ids) {
-  const meta = (id) => (state.thread && state.thread.id === id ? state.thread : state.index.get(id)) || {};
-  return { resolved: ids.every((id) => meta(id).state === 'resolved'), archived: ids.every((id) => meta(id).archived === true) };
-}
-const PATCH = { resolve: { state: 'resolved' }, reopen: { state: 'open' }, archive: { archived: true }, unarchive: { archived: false } };
-async function bulkApply(action, ids) {
-  ids = ids || [...state.picked];
-  if (!ids.length) return;
-  try {
-    if (action === 'done') {
-      const n = await markDone(ids.flatMap((id) => { const e = state.inbox && state.inbox.threads.find((x) => x.threadId === id); return e ? (e.messages || []).map((m) => m.id) : []; }));
-      if (n) clearPicks();
-      return;
-    }
-    const res = await Promise.allSettled(ids.map((id) => threadUpdate(id, PATCH[action], { quiet: true })));
-    const ok = res.filter((r) => r.status === 'fulfilled').length;
-    const bad = res.find((r) => r.status === 'rejected');
-    const word = { resolve: 'Resolved', reopen: 'Reopened', archive: 'Archived', unarchive: 'Unarchived' }[action];
-    if (ok) toast(word + ' ' + plural(ok, 'thread', 'threads'));
-    if (bad) toast(bad.reason.message, 'err');
-    if (ok && [...state.picked].every((x) => ids.includes(x))) clearPicks(true);
-    renderList();
-    if (state.thread && ids.includes(state.thread.id)) { repaintHeadFull(); setTimeout(() => { syncThread(); refreshDeliveries(); }, 400); }
-    loadInbox().catch(() => {});
-    refreshSoon();
-  } catch (e) { toast(e.message, 'err'); }
-}
-/** Threads an action key applies to: the selection, else the focused row, else the open thread, else the selected row. */
-function targetThreads() {
-  // Off Chat the selection is out of sight: only the thread on screen.
-  if (page !== chatPage) return state.thread ? [state.thread.id] : [];
-  if (state.picked.size) return [...state.picked];
-  const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
-  if (f) return [Number(f.dataset.id)];
-  return state.thread ? [state.thread.id] : [];
-}
-/* One floating "Mark done" per list, parked over the hovered or focused waiting row. It sits outside the
-   listbox so options stay free of nested controls; Tab from a focused row lands on it. */
-function showRowAct(id) {
-  const row = $('[data-id="' + id + '"]', el.list);
-  const entry = state.inbox && state.inbox.threads.find((t) => t.threadId === id);
-  if (state.view !== 'waiting' || !row || !entry || state.picked.size) { hideRowAct(true); return; }
-  clearTimeout(rowActTimer);
-  el.list.querySelectorAll('.has-act').forEach((r) => r.classList.remove('has-act'));
-  row.classList.add('has-act');
-  el.rowAct.dataset.id = id;
-  el.rowAct.setAttribute('aria-label', 'Mark done, thread t' + id);
-  el.rowAct.style.top = row.offsetTop + 8 + 'px';
-  el.rowAct.hidden = false;
-}
-let rowActTimer = 0;
-// force: the rows are about to move, so a hovered or focused button would end up over another thread.
-function hideRowAct(now, force) {
-  clearTimeout(rowActTimer);
-  const go = () => { if (force || (!el.rowAct.contains(document.activeElement) && !el.rowAct.matches(':hover'))) { el.rowAct.hidden = true; delete el.rowAct.dataset.id; el.list.querySelectorAll('.has-act').forEach((r) => r.classList.remove('has-act')); } };
-  if (now) go(); else rowActTimer = setTimeout(go, 120);
-}
-function renderList() {
-  hideRowAct(true, true);
-  renderSeg();
-  const host = el.list;
-  const box = el.listState;
-  const ae = document.activeElement;
-  // The row, or a "+N" in it, found again after the repaint: for the focus and for an open list.
-  const inRow = (n) => (n && host.contains(n) ? '[data-id="' + n.closest('[data-id]').dataset.id + '"]' + (n.classList.contains('plus') ? (n.classList.contains('badge') ? ' .plus.badge' : ' .plus.more') : '') : null);
-  const focused = inRow(ae);
-  const listed = openedPop && inRow(openedPop.anchor);
-  el.listMore.replaceChildren();
-  if (state.offline) {
-    host.replaceChildren(); host.hidden = true; el.chips.replaceChildren();
-    box.replaceChildren(empty('offline', 'The broker is offline', 'The dashboard is not answering. If murmur dashboard stopped, run it again.', { label: 'Try again', run: () => reloadAll() }));
-    return;
-  }
-  const waits = state.view === 'all' && filterQS() !== listQS;
-  if (state.loading.list || (state.view === 'waiting' && !state.inbox) || (waits && !state.listFailed && !currentRows().length)) {
-    host.replaceChildren(); host.hidden = true; el.chips.replaceChildren();
-    box.replaceChildren(skRow(), skRow(), skRow(), skRow(), skRow(), skRow());
-    return;
-  }
-  renderChips();
-  const rows = currentRows();
-  for (const id of [...state.picked]) if (!rows.some((r) => r.id === id)) state.picked.delete(id);
-  const prevSeen = state.seen.size > 0;
-  state.fresh = new Set(prevSeen ? rows.filter((r) => !state.seen.has(r.id)).map((r) => r.id) : []);
-  rows.forEach((r) => state.seen.add(r.id));
-  if (!rows.length) {
-    host.replaceChildren(); host.hidden = true;
-    // Never "nothing matches" while there are threads the filter has not been asked about.
-    const unread = state.view === 'all' && (state.hasMore || state.listFailed) && (state.person || state.kinds.size);
-    const filtered = state.person || state.kinds.size;
-    const f = state.tfilter;
-    if (state.listFailed) box.replaceChildren(empty('alert', 'Could not load threads', 'The list is not up to date.', { label: 'Try again', run: refilter }));
-    else if (unread) box.replaceChildren(empty('message', 'No match in the loaded threads', 'Older threads have not been searched yet.', { label: 'Load older threads', run: loadOlder }));
-    else if (state.view === 'waiting' && !filtered) box.replaceChildren(empty('inbox', 'Nothing is waiting on you', 'Questions and replies addressed to you will show up here.', { label: 'Browse all threads', run: () => setView('all') }));
-    else if (state.view === 'all' && !filtered && f !== 'unarchived') box.replaceChildren(empty('archive', 'No ' + (f === 'all' ? '' : TFILTERS.find((x) => x[0] === f)[1].toLowerCase() + ' ') + 'threads', 'Nothing matches this view yet.', { label: 'Show active threads', run: () => setTFilter('unarchived') }));
-    else box.replaceChildren(empty('message', 'No threads here', filtered ? 'Nothing matches the current filters.' : 'Threads appear once agents start talking.', filtered ? { label: 'Clear filters', run: () => { state.person = null; state.kinds.clear(); renderPeers(); refilter(); } } : null));
-  } else {
-    box.replaceChildren(); host.hidden = false;
-    const tabId = rows.some((r) => r.id === state.sel) ? state.sel : rows[0].id;
-    // A thread that rose moves there: where each row was, then a transform from it.
-    const was = new Map(state.enter || reduced ? [] : [...host.children].map((n) => [n.dataset.id, n.offsetTop]));
-    host.replaceChildren(...rows.map((r, i) => rowEl(r, r.id === tabId, i)));
-    for (const n of was.size ? host.children : []) {
-      const d = was.has(n.dataset.id) ? was.get(n.dataset.id) - n.offsetTop : 0;
-      if (d) n.animate([{ transform: 'translateY(' + d + 'px)' }, { transform: 'none' }], { duration: 250, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
-    }
-    state.enter = false;
-    fitRows();
-    const f = focused && $(focused, host);
-    if (f) f.focus({ preventScroll: true });
-    const a = listed && $(listed, host);
-    if (a) openedPop.anchor = a;
-  }
-  host.classList.toggle('picking', state.picked.size > 0);
-  renderBulk();
-  if (state.view === 'all' && state.hasMore && filterQS() === listQS) {
-    el.listMore.append(h('button', { type: 'button', class: 'btn btn-outline btn-s more-btn', onclick: loadOlder, text: 'Load older threads' }));
-  }
-}
-function setView(v) {
-  state.view = v; state.enter = true; state.seen.clear(); state.fresh.clear();
-  clearPicks(true);
-  refilter();
-  announce(v === 'waiting' ? 'Waiting on you' : 'All threads');
-  if (state.pane === 'view' && mqNarrow.matches) go('#/chat');
-}
-export function goView(v) {
-  if (page !== chatPage) go(mqNarrow.matches ? '#/chat' : chatHash);
-  setView(v);
-}
-function stepThread(dir) {
-  const rows = currentRows();
-  if (!rows.length) return;
-  const i = rows.findIndex((r) => r.id === state.sel);
-  const next = rows[Math.min(rows.length - 1, Math.max(0, i < 0 ? (dir > 0 ? 0 : rows.length - 1) : i + dir))];
-  // Stepping replaces the entry, so Back leaves the thread and does not walk through every one stepped over.
-  openThread(next.id, { replace: /^#\/chat\/t/.test(location.hash) });
-  const n = $('[data-id="' + next.id + '"]', el.list);
-  if (n) n.scrollIntoView({ block: 'nearest' });
-}
-function listKeys(e) {
-  const opt = e.target.closest('[role="option"]');
-  if (!opt) return;
-  // Right and Left walk from a row to its "+N" buttons and back; Enter on one opens its list, not the thread.
-  const plus = [...opt.querySelectorAll('.plus:not([hidden])')];
-  const at = plus.indexOf(e.target);
-  if (e.key === 'ArrowRight' || (e.key === 'ArrowLeft' && at >= 0)) {
-    const to = e.key === 'ArrowRight' ? plus[at + 1] : plus[at - 1] || opt;
-    if (to) { e.preventDefault(); to.focus(); }
-    return;
-  }
-  if (at >= 0 && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); return; }
-  const opts = [...el.list.querySelectorAll('[role="option"]')];
-  const i = opts.indexOf(opt);
-  let n = null;
-  if (e.key === 'ArrowDown') n = opts[Math.min(opts.length - 1, i + 1)];
-  else if (e.key === 'ArrowUp') n = opts[Math.max(0, i - 1)];
-  else if (e.key === 'Home') n = opts[0];
-  else if (e.key === 'End') n = opts[opts.length - 1];
-  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openThread(Number(opt.dataset.id)); return; }
-  if (n) {
-    e.preventDefault();
-    opts.forEach((o) => o.setAttribute('tabindex', '-1'));
-    n.setAttribute('tabindex', '0'); n.focus(); n.scrollIntoView({ block: 'nearest' });
-  }
-}
-
 /* ---------- thread view ---------- */
 /** The one thread view, moved into a page while it shows a conversation; again: built anew. */
 export function lendThread(slot, id, again = false) {
@@ -632,9 +255,6 @@ function viewSkeleton() {
 }
 function viewEmpty() {
   el.view.replaceChildren(empty('message', 'No thread selected', 'Pick a thread from the list. Press c to start a new one, or ' + MOD + ' K to search.'));
-}
-function markOpenRow(id) {
-  el.list.querySelectorAll('[role="option"]').forEach((r) => { const on = Number(r.dataset.id) === id; if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current'); r.setAttribute('tabindex', on ? '0' : '-1'); });
 }
 function closeThread() {
   state.loadSeq++;
@@ -951,9 +571,6 @@ export function paintHead() {
   actSlot.replaceChildren(ids.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-done-btn', onclick: () => markDone(threadWaitingIds(t)) }, icon('check2', 's'), h('span', { class: 'btn-text', text: 'Mark done' })) : '');
   if (had && !ids.length) { const d = $('.dock textarea', el.view); if (d) d.focus(); }
   if (state.dock) state.dock.paint();
-}
-async function markDoneUi(ids) {
-  try { await markDone(ids); hideRowAct(true); } catch (e) { toast(e.message, 'err'); }
 }
 function actButtons(m) {
   if (!isWaiting(m)) return [h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reply to m' + m.id, onclick: () => openReply(m) }, icon('reply', 's'), 'Reply')];
@@ -1296,7 +913,6 @@ function boot() {
 }
 onTrouble(setConn, lostKey);
 onRedraw('people', renderPeers);
-onRedraw('list', renderList);
 onRedraw('head', paintHead);
 onRedraw('thread-head', repaintHeadFull);
 onRedraw('foot', paintFoot);

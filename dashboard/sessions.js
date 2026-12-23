@@ -7,9 +7,9 @@ import { announce, confirmFresh, copyText, here, once, openMenu, toast } from '.
 import { go } from './nav.js';
 import { avatar } from './people.js';
 import { groupCall, loadGroups, loadStatus } from './store.js';
+import { setPerson } from './threads.js';
 import { openComposer } from './compose.js';
 import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, newGroup, skeleton, twin } from './groups.js';
-import { setPerson } from './app.js';
 
 const WARN = 150; // waiting messages from which the page says what happens at the cap
 const WEEK = 7 * 24 * 3600 * 1000;
