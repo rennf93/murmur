@@ -12,17 +12,17 @@ import { handed } from './handover.js';
 import { closeLayer, toast, wireTips } from './windows.js';
 import { watchScrollbars } from './scrollbars.js';
 import { clickThrough, paintTheme, toggleTheme } from './looks.js';
-import { at, closeNav, keepAt, mqNarrow, openNav, restoreAt, syncSide } from './nav.js';
+import { closeNav, keepAt, mqNarrow, openNav, restoreAt, syncSide } from './nav.js';
 import { lastChat, openMessage } from './jump.js';
 import { linkRefs } from './body.js';
-import { loadStatus, refreshSoon, setOfflineOpen, setViewName } from './store.js';
-import { setConn } from './stream.js';
+import { loadStatus, refreshSoon, setOfflineOpen } from './store.js';
+import { closeStream, setConn } from './stream.js';
 import { setCount } from './rail.js';
 import { visit } from './cards.js';
 import { openComposer } from './compose.js';
 import { buildPalFilters, buildPalette, findThreads, openPalette, pal, palFilterVis, palKeys } from './palette.js';
 import { onKey } from './keys.js';
-import { enter, linkCode, lostKey, signedIn, signinError, takeCode, trade } from './signin.js';
+import { enter, linkCode, lostKey, returned, signedIn, signinError, takeCode, trade } from './signin.js';
 
 /** The page of this document: { id, parent, open(host, args), refresh(), title(args), wire() }. */
 let page = null;
@@ -70,7 +70,9 @@ function wireShell() {
   el.newBtn.addEventListener('click', () => openComposer());
 }
 function wireDocument() {
-  window.addEventListener('pagehide', keepAt);
+  // The stream is closed for a page that is left, and opened again for one that comes back from the browser's page cache.
+  window.addEventListener('pagehide', () => { keepAt(); closeStream(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) returned(); });
   // The skip link moves focus and leaves the address alone.
   el.skip.addEventListener('click', (e) => { e.preventDefault(); ($('#threadlist-wrap') || el.main).focus(); });
   document.addEventListener('keydown', onKey);
@@ -124,7 +126,6 @@ export function start(it) {
   onRedraw('page', refresh);
   onRedraw('list', () => setCount(state.inbox ? state.inbox.unreadTotal : 0));
   grabElements();
-  if (at && at.view === 'all') setViewName('all');
   if (page.id !== 'missing') lsSet('murmur-page', page.parent || page.id);
   hydrateIcons(document);
   el.cmdkKbd.textContent = MOD + ' K';
@@ -143,4 +144,5 @@ export function start(it) {
   startTimers();
   enter(linkCode);
   if (handed.toast) toast(handed.toast);
+  for (const [msg, kind] of handed.notices || []) toast(msg, kind);
 }

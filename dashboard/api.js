@@ -17,6 +17,7 @@ export async function api(path, opts = {}) {
       headers: Object.assign(opts.open ? {} : { Authorization: 'Bearer ' + used }, opts.body ? { 'Content-Type': 'application/json' } : {}),
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       cache: 'no-store',
+      keepalive: !!opts.keepalive,
     });
   } catch (_) {
     setConn('offline');

@@ -16,9 +16,12 @@ export function setConn(s) {
 }
 // The stream is back, so "the broker is not running" is no longer true; the typed text stays.
 const dropKept = () => document.querySelectorAll('.err').forEach((n) => { if (n.textContent === KEPT) n.textContent = ''; });
-export function connectSSE() {
+export function closeStream() {
   if (es) es.close();
   clearTimeout(retryTimer);
+}
+export function connectSSE() {
+  closeStream();
   if (!state.stale) setConn('connecting');
   es = new EventSource(ROOT + 'api/stream?t=' + encodeURIComponent(key));
   es.onopen = () => { setConn('live'); if (state.stale) { setStale(false); dropKept(); reloadAll(); syncThread(); refreshDeliveries(); redraw('page'); } };

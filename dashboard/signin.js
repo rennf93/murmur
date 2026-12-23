@@ -6,8 +6,8 @@ import { closeLayer, closePop, hideTip, layers } from './windows.js';
 import { viewShown } from './jump.js';
 import { redraw } from './state.js';
 import { loadSettings, reloadAll, setStale } from './store.js';
-import { connectSSE, es, retryTimer } from './stream.js';
-import { showKept } from './box.js';
+import { closeStream, connectSSE } from './stream.js';
+import { draftsBack, resume, showKept } from './box.js';
 import { refreshDeliveries, syncThread, visit } from './cards.js';
 import { setCount } from './rail.js';
 
@@ -33,8 +33,7 @@ function setBehind(on) {
   for (const n of document.body.children) if (n !== el.signin && n !== el.toasts && n !== el.live) n.inert = on;
 }
 function showSignin() {
-  if (es) es.close();
-  clearTimeout(retryTimer);
+  closeStream();
   if (signedOut()) return;
   closePop(false); hideTip();
   // The message sheet and the reply boxes stay as they are, so typed text is there after signing in.
@@ -99,6 +98,19 @@ export async function enter(code) {
   if (code && !key) { await trade(code); return; }
   if (key) { start(); redraw('route'); } else showSignin();
 }
+// A browser that keeps nothing has its key in memory only: no key stored says nothing there.
+const keeps = () => { try { localStorage.setItem('murmur-probe', ''); localStorage.removeItem('murmur-probe'); return true; } catch (_) { return false; } };
+/** Back from the browser's page cache: what other pages of this tab kept is read again, and what happened meanwhile is loaded. */
+export function returned() {
+  draftsBack();
+  const stored = lsGet(KEY);
+  if (stored && stored !== key) { signedIn(stored); return; }
+  if (!key) return;
+  // Signed out meanwhile: covered here and now, not when a request is refused.
+  if (!stored && keeps()) { lostKey(key); return; }
+  start();
+  redraw('page');
+}
 function start() {
   setStale(false);
   connectSSE();
@@ -107,7 +119,7 @@ function start() {
   syncThread();
   refreshDeliveries();
   visit();
-  // Only a sign-in the server has just accepted brings the kept notices out.
-  api('/api/access').then(showKept, () => {});
+  // Only a sign-in the server has just accepted sends on what was under way, and brings the kept notices out.
+  api('/api/access').then(() => { resume(); showKept(); }, () => {});
   return reloadAll().then(() => redraw('loaded'));
 }

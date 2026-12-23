@@ -4,7 +4,8 @@ import { prefs } from './prefs.js';
 import { state } from './state.js';
 import { isArchived, isGroupName, nameOf } from './format.js';
 import { KEPT, UNSURE, api } from './api.js';
-import { clearDock, closeLayer, copyText } from './windows.js';
+import { clearDock, closeLayer, copyText, toast } from './windows.js';
+import { markDone, refreshSoon } from './store.js';
 import { avatar, groupAv } from './people.js';
 import { makePicker, nextUid } from './picker.js';
 import { isSendKey } from './box-tools.js';
@@ -16,17 +17,36 @@ export const BARE = /^\s*(AGREE|DISAGREE|INFO|CHOICE)?\s*$/i;
    `for` ('' is New message, else the recipients it was opened for) and `at`; the newest one for a place is shown first. */
 export const draftKey = (to) => 'to:' + to.map((x) => (isGroupName(x) ? '@' + x.replace(/^@/, '') : x)).sort().join();
 export let drafts = {};
-try { drafts = JSON.parse(sessionStorage.getItem('murmur-drafts')) || {}; } catch (_) { /* nothing kept */ }
+function readDrafts() {
+  try { drafts = JSON.parse(sessionStorage.getItem('murmur-drafts')) || {}; } catch (_) { /* nothing kept */ }
+}
+readDrafts();
 export function keepDraft(k, d) {
   if (d) drafts[k] = d; else delete drafts[k];
   try { sessionStorage.setItem('murmur-drafts', JSON.stringify(drafts)); } catch (_) { /* private mode */ }
 }
 /** Signing out drops every draft, and whatever a send still under way would bring back. */
 let signOuts = 0;
+// Which sign-out of this tab this document has seen.
+const lastOut = () => { try { return sessionStorage.getItem('murmur-out'); } catch (_) { return null; } };
+let seenOut = lastOut();
 export function forgetDrafts() {
   signOuts++;
+  try { sessionStorage.setItem('murmur-out', String(Date.now())); } catch (_) { /* private mode */ }
+  seenOut = lastOut();
   if (state.dock) state.dock.restore({});
   for (const k of Object.keys(drafts)) keepDraft(k, null);
+  el.toasts.querySelectorAll('.sticky').forEach((n) => n.remove());
+  closeLayer(el.sheetLayer);
+}
+/** Back from the browser's page cache: other pages of this tab have written since, or dropped everything with a sign-out. */
+export function draftsBack() {
+  readDrafts();
+  // The box shows what is kept; writing it back from memory would undo the pages in between.
+  if (state.dock) state.dock.restore(drafts[state.dock.id] || {});
+  if (lastOut() === seenOut) return;
+  seenOut = lastOut();
+  signOuts++;
   el.toasts.querySelectorAll('.sticky').forEach((n) => n.remove());
   closeLayer(el.sheetLayer);
 }
@@ -43,6 +63,58 @@ export function unsent(k) {
 export function showKept() {
   el.toasts.querySelectorAll('.sticky').forEach((n) => n.remove());
   Object.keys(drafts).filter((k) => k.startsWith('u:')).forEach(unsent);
+}
+/* A message on its way is kept as 's:...' until its answer is in: a page that is left cannot hear it, so the next one asks
+   again. The broker refuses an identical message for 60 s, so a repeat in time is sent once. */
+const RESEND_MS = 45000;
+const KEEPALIVE_MAX = 65536; // the browser's limit for requests that outlive their page
+const LEAVING_MS = 1000;
+const sending = new Set(); // the keys this document is waiting for
+let flying = 0;
+let holding = 0;
+const askToStay = (e) => { e.preventDefault(); e.returnValue = ''; };
+async function post(k, s) {
+  const size = new Blob([JSON.stringify(s.payload)]).size;
+  const keepalive = flying + size <= KEEPALIVE_MAX;
+  sending.add(k);
+  keepDraft(k, s);
+  if (keepalive) flying += size; else if (!holding++) window.addEventListener('beforeunload', askToStay);
+  try {
+    const res = await api(s.path, { method: 'POST', body: s.payload, keepalive });
+    keepDraft(k, null);
+    return res;
+  } catch (e) {
+    // Without the page cache a page that is left has its requests fail under it. It is gone before this moment is over,
+    // and the record stays for the next one.
+    if (e.code === 'network') await new Promise((done) => setTimeout(done, LEAVING_MS));
+    keepDraft(k, null);
+    throw e;
+  } finally {
+    if (keepalive) flying -= size; else if (!--holding) window.removeEventListener('beforeunload', askToStay);
+  }
+}
+const whyNot = (e) => (e.code === 'broker_down' ? KEPT : e.code === 'network' ? UNSURE : e.message);
+function keepUnsent(k, s, why) {
+  const u = 'u:' + k.slice(2);
+  keepDraft(k, null);
+  keepDraft(u, { body: s.payload.body, why, where: s.where });
+  unsent(u);
+}
+async function again(k, s) {
+  const epoch = signOuts;
+  try { await post(k, s); } catch (e) {
+    // Refused as a repeat: it had arrived.
+    if (e.code !== 'duplicate') { if (epoch === signOuts) keepUnsent(k, s, whyNot(e)); return; }
+  }
+  if (epoch !== signOuts) return;
+  if (s.owed) await markDone([s.owed], { quiet: true, lenient: true }).catch((e) => toast('Replied, but could not mark done: ' + e.message, 'err'));
+  refreshSoon();
+}
+/** What an earlier page of this tab was still sending. */
+export function resume() {
+  for (const k of Object.keys(drafts).filter((x) => x.startsWith('s:') && !sending.has(x))) {
+    if (Date.now() - drafts[k].at < RESEND_MS) again(k, drafts[k]); else keepUnsent(k, drafts[k], UNSURE);
+  }
 }
 /* The parts of one message box share one object, bx, made in makeComposer.
    bx.c.to is who it goes to while the owner has not chosen (cfg.to()); c.chosen once they did. */
@@ -150,7 +222,7 @@ function payloadOf(bx, r) {
   return payload;
 }
 async function send(bx) {
-  if (!valid(bx)) return;
+  if (bx.cfg.button.disabled || !valid(bx)) return;
   bx.bodyErr.textContent = ''; bx.replErr.textContent = '';
   const r = replying(bx);
   const payload = payloadOf(bx, r);
@@ -159,8 +231,10 @@ async function send(bx) {
   const epoch = signOuts;
   const job = bx.cfg.take(save(bx));
   let res;
-  try { res = await api(r ? '/api/reply' : '/api/send', { method: 'POST', body: payload }); } catch (e) {
-    if (epoch === signOuts) job.fail(e.code === 'broker_down' ? KEPT : e.code === 'network' ? UNSURE : e.message);
+  const where = r ? 'reply to m' + r.id : payload.threadId ? 't' + payload.threadId : payload.to.map(nameOf).join(', ');
+  const s = { path: r ? '/api/reply' : '/api/send', payload, at: Date.now(), where, owed: r && r.waiting ? r.id : null };
+  try { res = await post('s:' + s.at + '.' + nextUid(), s); } catch (e) {
+    if (epoch === signOuts) job.fail(whyNot(e));
     return;
   }
   if (epoch === signOuts) await job.done(res, payload, r);

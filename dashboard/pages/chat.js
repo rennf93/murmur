@@ -4,9 +4,9 @@ import { onRedraw, state } from '../state.js';
 import { chat, where } from '../links.js';
 import { handed } from '../handover.js';
 import { moved } from '../windows.js';
-import { at, mqNarrow, showPane } from '../nav.js';
+import { keepAt, keptList, mqNarrow, setReturning, showPane } from '../nav.js';
 import { chatTo, keepChat, scrollToMsg } from '../jump.js';
-import { selectThread, setPeerQuery, setPersonFilter, setShown, setViewName } from '../store.js';
+import { selectThread, setFilter, setPeerQuery, setPersonFilter, setShown, setViewName, toggleKind } from '../store.js';
 import { hideRowAct } from '../picks.js';
 import { markDoneUi } from '../bulk.js';
 import { fitRows, listKeys, markOpenRow, renderList, setView } from '../threads.js';
@@ -73,16 +73,27 @@ function followChatLink(e) {
   e.preventDefault();
   chatTo(a.pathname);
 }
+/** The list as this tab left it: view, filter, kinds and person now, the scroll place once the rows are there. */
+function restoreList() {
+  if (keptList) {
+    setViewName(keptList.view);
+    setFilter(keptList.tfilter);
+    keptList.kinds.forEach(toggleKind);
+    setPersonFilter(keptList.person);
+  }
+  if (handed.view) setViewName(handed.view);
+  if (handed.person) { setPersonFilter(handed.person); setViewName('all'); }
+  // Another page sent the reader to a list of its own: that one starts at the top.
+  let scroll = handed.view || handed.person ? 0 : keptList?.scroll;
+  onRedraw('loaded', () => { if (scroll) { $('#threadlist-wrap').scrollTop = scroll; scroll = 0; } });
+}
 function wire() {
   wireList();
   wireRowActions();
   document.addEventListener('click', followChatLink);
-  window.addEventListener('popstate', () => { moved(); openChat(where().args); });
+  window.addEventListener('popstate', () => { keepAt(); setReturning(true); moved(); openChat(where().args); });
   onRedraw('address', () => openChat(where().args));
-  // Once: the list goes back to where the reader left it.
-  onRedraw('loaded', () => { if (at && at.list != null) { $('#threadlist-wrap').scrollTop = at.list; at.list = null; } });
-  if (handed.view) setViewName(handed.view);
-  if (handed.person) { setPersonFilter(handed.person); setViewName('all'); }
+  restoreList();
   renderPeers();
   renderList();
   viewEmpty();

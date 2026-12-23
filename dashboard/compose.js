@@ -4,7 +4,9 @@ import { state } from './state.js';
 import { fmtN, isGroupName, nameOf } from './format.js';
 import { closeLayer, closePop, openLayer, toast } from './windows.js';
 import { closeNav, mqNarrow } from './nav.js';
-import { WENT_ON, leftOutNotice, openThread, wentOnLink } from './jump.js';
+import { WENT_ON, leftOut, openThread, wentOnLink } from './jump.js';
+import { where } from './links.js';
+import { hand } from './handover.js';
 import { nextUid } from './picker.js';
 import { refreshSoon } from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
@@ -34,14 +36,16 @@ function changed(win) {
   keepDraft(win.slot, dirty(win) ? Object.assign(m.save(), { to: m.c.to.slice(), for: win.owner, at: Date.now() }) : null);
 }
 function sent(win, res, payload) {
-  toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
-  leftOutNotice(res);
+  const stays = !shown(win);
+  const said = [['Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length)], [leftOut(res), 'info'],
+    [!stays && res.continues ? WENT_ON : '', 'info']].filter(([msg]) => msg);
   refreshSoon();
-  if (!shown(win)) { if (res.continues) wentOnLink(res.threadId); return; }
+  // Outside Chat the thread is another document: the notices go along and are said there.
+  if (!stays && where().page !== 'chat') hand({ notices: said }); else said.forEach(([msg, kind]) => toast(msg, kind));
+  if (stays) { if (res.continues) wentOnLink(res.threadId); return; }
   win.tools = null;
   closeLayer(el.sheetLayer);
   openThread(res.threadId);
-  if (res.continues) toast(WENT_ON, 'info');
 }
 /** The message leaves the window: what comes of it, sent or not. */
 function take(win, d) {

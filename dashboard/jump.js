@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { closePop, copyText, moved, toast } from './windows.js';
 import { redraw } from './state.js';
 import { hand } from './handover.js';
+import { keepAt, setReturning } from './nav.js';
 import { chat, groups, sessions, settings, thread, visit, where } from './links.js';
 
 /** It is on screen: in Chat, or lent to the page that shows a conversation. */
@@ -22,6 +23,8 @@ export function chatTo(address, o = {}) {
   if (where().page !== 'chat') { visit(address, o); return; }
   if (address !== location.pathname) {
     if (!o.replace) moved();
+    keepAt();
+    setReturning(false);
     history[o.replace ? 'replaceState' : 'pushState'](o.replace ? history.state : { list: location.pathname === chat() }, '', address);
   }
   redraw('address');
@@ -43,10 +46,14 @@ export const PLACES = [
 ];
 export const goPlace = (p) => (p.key === 'c' ? chatTo(p.at()) : visit(p.at()));
 export const WENT_ON = 'That thread was full. This one goes on from it.';
-/** Some of a group were not reached. */
-export function leftOutNotice(res) {
+/** Some of a group were not reached: what to say, or nothing. */
+export function leftOut(res) {
   const names = (res.fullInbox || []).map(nameOf);
-  if (names.length) toast('Not delivered to ' + names.join(', ') + (names.length > 1 ? ': their inboxes are full.' : ': its inbox is full.'), 'info');
+  return names.length ? 'Not delivered to ' + names.join(', ') + (names.length > 1 ? ': their inboxes are full.' : ': its inbox is full.') : '';
+}
+export function leftOutNotice(res) {
+  const say = leftOut(res);
+  if (say) toast(say, 'info');
 }
 export const wentOnLink = (id) => toast(WENT_ON, 'info', { label: 'Open', href: thread(id) });
 export const isMsgRef = (r) => /^m\d+$/.test(r);
