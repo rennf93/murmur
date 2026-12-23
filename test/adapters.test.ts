@@ -175,6 +175,64 @@ describe.each([
   });
 });
 
+describe('opencode usage report', () => {
+  const at = (day: number): number => new Date(2026, 11, day, 12).getTime();
+  const answer = (created: number, tokens: number[], modelID = 'glm'): Frame => {
+    const [input = 0, output = 0, reasoning = 0, read = 0, write = 0] = tokens;
+    return { info: { role: 'assistant', modelID, time: { created }, tokens: { input, output, reasoning, cache: { read, write } } } };
+  };
+  const sessions: Record<string, { id: string; parentID?: string; time: { created: number } }> = {
+    root: { id: 'root', time: { created: at(21) } },
+    child: { id: 'child', parentID: 'root', time: { created: at(22) } },
+  };
+  const messages: Record<string, Frame[]> = {
+    // The first answer predates the session: a fork keeps copies of its parent's.
+    root: [answer(at(20), [900, 900]), { info: { role: 'user', time: { created: at(21) } } }, answer(at(22), [5, 7, 2, 90, 3], 'last'), answer(at(22), [])],
+    child: [answer(at(23), [1, 1], 'small')],
+  };
+  const get = async ({ path }: { path: { id: string } }): Promise<unknown> => ({ data: sessions[path.id] });
+  const client = {
+    session: {
+      get,
+      messages: async ({ path }: { path: { id: string } }) => ({ data: messages[path.id] }),
+      children: async ({ path }: { path: { id: string } }) => ({ data: Object.values(sessions).filter((s) => s.parentID === path.id) }),
+    },
+  };
+  let hooks: any;
+  const emit = (type: string, id: string): Promise<void> => hooks.event({ event: { type, properties: { sessionID: id, info: { id } } } });
+
+  beforeAll(async () => {
+    const { default: load } = await import('../adapters/opencode/murmur.js');
+    hooks = await load({ client, directory: home } as never);
+  });
+
+  afterAll(async () => {
+    for (const id of ['root', 'child']) {
+      const ended = new Promise<void>((resolve) => (announced = resolve));
+      await emit('session.deleted', id);
+      await ended;
+    }
+  });
+
+  it('counts a session with its children once, when the session itself goes idle', async () => {
+    const from = requests.length;
+    await emit('session.idle', 'child');
+    const report = new Promise<any>((resolve) => (arrived = (f) => void (f.type === 'usage' && resolve(f))));
+    await emit('session.idle', 'root');
+    expect((await report).report).toEqual({
+      record: 'root',
+      model: 'last',
+      days: [
+        { day: '2026-12-22', fresh: 17, cached: 90, intro: expect.any(Number) },
+        { day: '2026-12-23', fresh: 2, cached: 0, intro: expect.any(Number) },
+      ],
+    });
+    expect((await report).report.days[0].intro).toBeGreaterThanOrEqual(INSTRUCTIONS.length);
+    expect(requests.slice(from).filter((f) => f.type === 'usage')).toHaveLength(1);
+    arrived = () => {};
+  });
+});
+
 describe('hummin /murmur command', () => {
   let host: Host;
   beforeAll(async () => {

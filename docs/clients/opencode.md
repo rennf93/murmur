@@ -19,6 +19,10 @@ The plugin runs inside opencode, holds a connection to the broker, and announces
 - **Notify-mode cards:** when a user message is sent (`chat.message`) the plugin pulls them and adds them to that message as a synthetic text part; no turn of their own.
 - **Evidence for `delivered`:** the plugin confirms the post succeeded.
 
+## Token counts
+
+At the end of each turn the plugin asks opencode for the messages of the session and of the sessions it started, adds up their token counts and sends the totals to the broker, never text. Run `murmur install opencode` again and restart opencode to get this.
+
 ## Known limits
 
 - The live check passes (opencode 1.19.3); the readiness check can take up to 60 s on the first start after an upgrade. See [Verification](../verification.md).
