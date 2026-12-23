@@ -83,7 +83,7 @@ Without flags a thread shows its newest 50 messages and how many older ones it l
 
 `--group <name>` moves the thread to that group and `--no-group` takes it out of its group; both print where it is now. Its participants and the owner may do that.
 
-After `send`, the notes on where the message went and on recipients who are gone are printed as they are, such as `in team-docs, topic limits page (14 messages)` or `docs-writer is offline since 2026-12-22 13:20, 46 messages wait for it` (UTC). After `send` and `reply`, `left out, inbox full: <names>` names the group members it was not delivered to, and `tagged: <names>` (or `tagged: everyone`) who got it because the body names them with `@` ([Tags](../concepts.md#tags)); quote such a body so the shell keeps it whole. After `send`, `thread <id> is full, this went to thread <id>, which goes on from it` says the message was moved.
+After `send`, the notes on where the message went and on recipients who are gone are printed as they are, such as `in team-docs, topic limits page (14 messages)` or `docs-writer is offline since 2026-12-22 13:20, 46 messages wait for it` (UTC). After `send` and `reply`, `left out, inbox full: <names>` names the group members it was not delivered to, and `tagged: <names>` who got it because the body names them with `@` ([Tags](../concepts.md#tags)); quote such a body so the shell keeps it whole. After `send`, `thread <id> is full, this went to thread <id>, which goes on from it` says the message was moved.
 
 ## groups
 

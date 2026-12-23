@@ -15,9 +15,10 @@ const RETRY_MS = 5000;
 const CARDS_TIMEOUT_MS = 3000; // a slow broker must not hold a turn back
 // Mirrors CARDS_PER_PULL in murmur's src/protocol.ts (adapters cannot import src).
 const CARDS_PER_PULL = 20;
+const OLDER_THAN_TOPICS = 'This broker is older than topics: the message went to the main conversation. Restart the broker.';
 // Mirrors INSTRUCTIONS in murmur's src/mcp.ts: opencode does not load the MCP server.
 const INSTRUCTIONS =
-  'murmur is a group chat between the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post the same content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: everyone who got it gets the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group\'s traffic in its one conversation; set topic for any other piece of work. @name in the text reaches that session or group, @team the thread\'s group; write the bare name to only talk about someone. Make the first line the headline and set kind (fyi and status sends are one-line cards that wake no one and lapse after 24 hours).';
+  'murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: all who got it get the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group\'s traffic in its one conversation; set topic for any other piece of work. @name in the text reaches that session or group, @team the thread\'s group, @everyone is for the dashboard; a bare name only talks about someone. Make the first line the headline and set kind (fyi and status are one-line cards that wake no one and lapse after 24 hours).';
 
 let hostStart = '';
 try {
@@ -405,10 +406,13 @@ const plugin: Plugin = async ({ client, directory }) => {
         },
         execute: async (a, ctx) => {
           const msg = { type: 'send', threadId: a.threadId ?? null, to: a.to, body: a.body, references: a.references, mode: a.mode, kind: a.kind, supersedes: a.supersedes, topic: a.topic };
-          if (!a.wait) return ctxCall(msg, ctx);
+          if (!a.wait && a.topic === undefined) return ctxCall(msg, ctx);
           const sentText = await ctxCall(msg, ctx);
-          const sent = JSON.parse(sentText) as { threadId?: number; error?: string };
+          const sent = JSON.parse(sentText) as { threadId?: number; notes?: string[]; error?: string };
           if (sent.threadId === undefined) return sentText;
+          // An older broker ignores topic without a word; every broker with tags has topics.
+          if (a.topic !== undefined && sent.notes === undefined && (JSON.parse(await ctxCall({ type: 'status', live: true }, ctx)) as { tags?: boolean }).tags !== true) sent.notes = [OLDER_THAN_TOPICS];
+          if (!a.wait) return JSON.stringify(sent);
           const timeoutMs = Math.min(Math.max(a.timeoutMs ?? 110000, 0), 300000);
           const wait = JSON.parse(await ctxCall({ type: 'wait', threadId: sent.threadId, until: a.wait, timeoutMs }, ctx, timeoutMs + 10000));
           return JSON.stringify({ sent, wait });
@@ -419,7 +423,7 @@ const plugin: Plugin = async ({ client, directory }) => {
         args: {
           messageId: s.number(),
           body: s.string(),
-          to: s.array(s.string()).optional().describe('Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups; @name in body works too'),
+          to: s.array(s.string()).optional().describe('Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message'),
           verdict: s.enum(['agree', 'disagree', 'info', 'choice']).optional(),
           references: refs,
           kind: kind.optional(),

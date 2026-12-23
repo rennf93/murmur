@@ -650,7 +650,7 @@ describe('dashboard routes', () => {
     expect(await get()).toEqual({ handle: 'renn', display: '', role: '', version });
     const post = await fetch(base + '/api/settings', { method: 'POST', headers: auth, body: JSON.stringify({ display: '  Renn F  ', role: 'lead' }) });
     expect(await post.json()).toEqual({ handle: 'renn', display: 'Renn F', role: 'lead', version });
-    expect(fake.request.mock.calls.map((c) => c[0])).toContainEqual({ type: 'register', clientKind: 'cli', owner: true, display: 'Renn F', role: 'lead' });
+    expect(fake.request.mock.calls.map((c) => c[0])).toContainEqual({ type: 'register', clientKind: 'cli', owner: true, dashboard: true, display: 'Renn F', role: 'lead' });
     await fetch(base + '/api/settings', { method: 'POST', headers: auth, body: JSON.stringify({ role: '' }) });
     expect(owner).toMatchObject({ display: 'Renn F', role: '' });
     expect(await get()).toMatchObject({ role: '' });

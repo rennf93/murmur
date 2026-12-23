@@ -771,13 +771,17 @@ export class Store {
 
   // Folds one identity into another that already exists: everything addressed
   // to, sent by or held by `from` becomes `into`'s, and `from` is deleted. Where
-  // both hold a membership, `into`'s row is kept, and of a delivery the one that
+  // both hold a membership, `into`'s row is kept (from the earlier start), and of a delivery the one that
   // came further. What one sent to the other is no longer anyone's to answer.
   mergePeer(from: string, into: string): void {
     const merge = this.db.transaction(() => {
       this.stmt('DELETE FROM native_transports WHERE owner = ? AND EXISTS (SELECT 1 FROM native_transports WHERE owner = ?)').run(into, from);
       this.stmt('UPDATE native_transports SET owner = ? WHERE owner = ?').run(into, from);
       this.stmt('UPDATE sessions SET handle = ? WHERE handle = ?').run(into, from);
+      this.stmt(
+        'UPDATE group_members SET added_at = MIN(added_at, coalesce((SELECT f.added_at FROM group_members f ' +
+        'WHERE f.group_name = group_members.group_name AND f.handle = ?), added_at)) WHERE handle = ?',
+      ).run(from, into);
       this.stmt('UPDATE OR IGNORE group_members SET handle = ? WHERE handle = ?').run(into, from);
       this.stmt('DELETE FROM group_members WHERE handle = ?').run(from);
       this.stmt(
@@ -1483,6 +1487,15 @@ export class Store {
   }
 
   // Every sender and recipient of the thread.
+  // Who closing a thread is news to: whoever wrote in it, and whoever got more than an announcement.
+  threadAudience(threadId: number): string[] {
+    const recs = this.stmt(
+      'SELECT sender AS handle FROM messages WHERE thread_id = ? UNION ' +
+      'SELECT d.recipient FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE m.thread_id = ? AND m.to_all = 0 ORDER BY 1',
+    ).all(threadId, threadId) as HandleRecord[];
+    return recs.map((r) => r.handle);
+  }
+
   threadParticipants(threadId: number): string[] {
     const recs = this.stmt(
       'SELECT sender AS handle FROM messages WHERE thread_id = ? UNION ' +

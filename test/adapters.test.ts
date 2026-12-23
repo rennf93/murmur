@@ -32,6 +32,7 @@ let home: string;
 function answer(f: Frame): unknown {
   if (f.type === 'session') return { handle: 'alpha' };
   if (f.type === 'send') return { messageId: 4, threadId: 40, seq: 0, deliveries: [{ recipient: 'gamma', state: 'queued' }], ...moved };
+  if (f.type === 'status' && !oldBroker) return { tags: true };
   if (f.type === 'reply') return { messageId: 3, threadId: 1, seq: 2, ...(oldBroker ? {} : { recipients: ['beta'] }) };
   return {};
 }
@@ -140,7 +141,6 @@ describe.each([
   };
 
   it.each([
-    ['send with a topic sends it', 'murmur_send', { to: ['guide'], body: 'x', topic: 'limits page' }, { type: 'send', topic: 'limits page' }],
     ['thread with a group moves it', 'murmur_thread', { threadId: 4, group: 'crew' }, { type: 'thread', threadId: 4 }],
     ['reply with to sends it', 'murmur_reply', { messageId: 1, body: 'ok', to: ['guide'] }, { type: 'reply', to: ['guide'] }],
     ['status asks for live peers', 'murmur_status', {}, { type: 'status', live: true }],
@@ -160,6 +160,13 @@ describe.each([
   it.each([['crew', 'crew'], ['', null]])('moves a thread to the group "%s"', async (group, sent) => {
     await host.run('murmur_thread', { threadId: 4, group });
     expect(requests.at(-2)).toMatchObject({ type: 'thread-update', threadId: 4, group: sent });
+  });
+
+  it.each([[true, ['This broker is older than topics: the message went to the main conversation. Restart the broker.']], [false, undefined]])('a send with a topic says when the broker is older: %s', async (old, notes) => {
+    oldBroker = old;
+    const { text } = (await host.run('murmur_send', { to: ['guide'], body: 'x', topic: 'limits' })) as { text: string };
+    expect(requests.at(-2)).toMatchObject({ type: 'send', topic: 'limits' });
+    expect((JSON.parse(text) as { notes?: string[] }).notes).toEqual(notes);
   });
 
   it('a reply with to reaching an older broker is an error, not its result', async () => {
@@ -248,7 +255,6 @@ describe('hummin /murmur command', () => {
     ['nothing more for a plain send', {}, []],
     ['where a full thread goes on and who was left out', { continues: 12, fullInbox: ['alpha', 'beta'] }, ['thread 12 is full, this went to thread 40, which goes on from it', 'left out, inbox full: alpha, beta']],
     ['whom the text tagged', { tagged: ['beta'] }, ['tagged: beta']],
-    ['that the text tagged everyone', { everyone: true }, ['tagged: everyone']],
     ['the notes as they are', { notes: ['in crew, topic limits page (2 messages)', 'alpha is offline since 2026-12-22 13:20, 1 message waits for it'] }, ['in crew, topic limits page (2 messages)', 'alpha is offline since 2026-12-22 13:20, 1 message waits for it']],
   ])('prints %s', async (_what, fields, lines) => {
     moved = fields;

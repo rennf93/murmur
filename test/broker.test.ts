@@ -4677,18 +4677,24 @@ describe('what the health page asks for, over the wire', () => {
 });
 
 describe('tags over the broker', () => {
-  it('follows the owner\'s @everyone, not an agent\'s, and says it follows tags', async () => {
+  it('follows @everyone from the dashboard\'s registration alone, and says it follows tags', async () => {
     const stack = await buildStack();
     stack.store.upsertPeer('boss', null, null, true, Date.now());
     const ann = await connectPeer(stack, { handle: 'ann' });
     await connectPeer(stack, { handle: 'ben' });
-    const boss = await connectPeer(stack, { handle: 'boss' });
-    const agent = await req<SendResult>(ann.client, { type: 'send', threadId: null, to: ['boss'], body: '@everyone look' });
-    expect(agent.deliveries.map((d) => d.recipient)).toEqual(['boss']);
-    expect(agent.notes).toEqual(['@everyone is the owner\'s: name a session or a group']);
-    const owner = await req<SendResult>(boss.client, { type: 'send', threadId: null, to: [], body: '@everyone look' });
-    expect(owner).toMatchObject({ everyone: true });
-    expect(owner.deliveries.map((d) => d.recipient).sort()).toEqual(['ann', 'ben']);
+    const dash = await connectPeer(stack, { handle: 'ann' });
+    const say = (body: string): Promise<SendResult> => req<SendResult>(dash.client, { type: 'send', threadId: null, to: ['ben'], body });
+    const register = (extra: object): Promise<unknown> => req(dash.client, { type: 'register', clientKind: 'cli', ...extra });
+    await register({ owner: true, dashboard: true });
+    const all = await say('@everyone look');
+    expect(all.everyone).toBe(true);
+    expect(all.deliveries.map((d) => d.recipient).sort()).toEqual(['ann', 'ben']);
+    // The mark belongs to that registration: it follows the connection to no other.
+    for (const [i, again] of [{ handle: 'ann' }, { owner: true }, { handle: 'ann', dashboard: true }].entries()) {
+      await register({ owner: true, dashboard: true });
+      await register(again);
+      expect((await say('@everyone again ' + String(i))).everyone).toBeUndefined();
+    }
     expect((await statusOf(ann.client)).tags).toBe(true);
   });
 });

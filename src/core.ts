@@ -287,7 +287,7 @@ function topicName(topic: string, threadId: number | null): string {
 }
 
 function sameTopic(a: string, b: string): boolean {
-  const key = (s: string): string => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  const key = (s: string): string => s.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
   return key(a) === key(b);
 }
 
@@ -515,35 +515,48 @@ export class MurmurCore {
   }
 
   // The names a text tags that mean something: a group, a session, the thread's
-  // group, or for the owner every session. An agent's @everyone only earns a line.
-  private tagsFor(sender: string, body: string): { names: string[]; everyone: boolean; notes: string[] } {
+  // group, or from the dashboard every session. Any other @everyone only earns a line.
+  private tagsFor(sender: string, body: string, dashboard = false): { names: string[]; everyone: boolean; notes: string[] } {
     const groups = new Set(this.store.listGroups().map((g) => g.name));
     const tags = tagsIn(body);
-    const owner = this.store.getPeer(sender)?.isOwner === true;
     return {
       names: tags.filter((n) => n === 'team' || (n !== sender && n !== 'everyone' && (groups.has(n) || this.store.getPeer(n) !== null))),
-      everyone: owner && tags.includes('everyone'),
-      notes: !owner && tags.includes('everyone') ? [EVERYONE_IS_THE_OWNERS] : [],
+      everyone: dashboard && tags.includes('everyone'),
+      notes: !dashboard && tags.includes('everyone') ? [EVERYONE_IS_THE_OWNERS] : [],
     };
   }
 
   // The list a sender wrote plus whom the text tags, by the one rule of a list.
   // team: the group of the thread. direct gets the sessions named by themselves.
+  // answered: someone gets the message whatever the tags bring (a reply's asker).
+  // A tag that brings nobody refuses nothing: it becomes a line in notes.
   private withTags(
     sender: string,
     written: string[],
     tags: ReturnType<MurmurCore['tagsFor']>,
     team: string | null,
     direct: Set<string>,
-  ): { recipients: string[]; groups: string[]; tagged: string[]; all: string[] } {
-    if (tags.names.includes('team') && team === null) {
-      throw new MurmurError('bad_request', 'this thread has no group: name the sessions or a group');
+    answered = false,
+  ): { recipients: string[]; groups: string[]; tagged: string[]; all: string[]; notes: string[] } {
+    const entries: string[] = [];
+    const notes = [...tags.notes];
+    for (const name of tags.names) {
+      if (name === 'team' && team === null) {
+        notes.push('this thread has no group: name the sessions or a group');
+        continue;
+      }
+      const entry = '@' + (name === 'team' ? team : name);
+      if (this.resolveRecipients([entry], sender, undefined, true).recipients.length === 0) {
+        notes.push('@' + name + ' reached nobody');
+      } else {
+        entries.push(entry);
+      }
     }
-    const entries = tags.names.map((n) => '@' + (n === 'team' ? team : n));
-    const aside = tags.everyone || tags.notes.length > 0;
-    const some = entries.length > 0 || aside;
+    const some = entries.length > 0 || tags.everyone || tags.notes.length > 0;
     const mine = written.length === 0 ? [] : this.resolveRecipients(written, sender, direct, some).recipients;
-    const named = written.length + entries.length === 0 ? { recipients: [], groups: [] } : this.resolveRecipients([...written, ...entries], sender, direct, aside);
+    const named = written.length + entries.length === 0
+      ? { recipients: [], groups: [] }
+      : this.resolveRecipients([...written, ...entries], sender, direct, answered || tags.everyone || tags.notes.length > 0);
     let all: string[] = [];
     if (tags.everyone) {
       const peers = this.store.listPeers().filter((p) => !p.isOwner && p.handle !== sender).map((p) => p.handle);
@@ -551,10 +564,10 @@ export class MurmurCore {
       all = peers.filter((h) => !away.has(h) && !named.recipients.includes(h));
     }
     const recipients = [...named.recipients, ...all];
-    if (recipients.length === 0) {
-      throw new MurmurError('bad_request', tags.notes[0] ?? 'no recipients resolved');
+    if (recipients.length === 0 && !answered) {
+      throw new MurmurError('bad_request', notes[0] ?? 'no recipients resolved');
     }
-    return { recipients, groups: named.groups, tagged: named.recipients.filter((h) => !mine.includes(h)), all };
+    return { recipients, groups: named.groups, tagged: named.recipients.filter((h) => !mine.includes(h)), all, notes };
   }
 
   private unknownGroup(name: string): MurmurError {
@@ -672,6 +685,8 @@ export class MurmurCore {
       newThread?: boolean;
       topic?: string;
       via?: string | null;
+      // Sent from the dashboard's own connection: only there does @everyone count.
+      dashboard?: boolean;
     },
   ): { result: SendResult; pushes: PushTarget[] } {
     this.checkKind(arg.kind);
@@ -686,7 +701,7 @@ export class MurmurCore {
     }
     let mode: DeliveryMode = arg.mode ?? (arg.kind !== undefined && CARD_KINDS.includes(arg.kind) ? 'notify' : 'push');
     const direct = new Set<string>();
-    const tags = this.tagsFor(sender, arg.body);
+    const tags = this.tagsFor(sender, arg.body, arg.dashboard);
     // An announcement wakes, whatever its kind: a card would lapse.
     mode = tags.everyone ? arg.mode ?? 'push' : mode;
     // The written list alone says where the message goes; tags only add readers.
@@ -789,7 +804,7 @@ export class MurmurCore {
     const deliveries = this.store.getDeliveries(appended.id).map(deliveryInfoOf);
     const tagged = full.tagged.filter((h) => reached.includes(h));
     // An announcement would list everyone who is gone.
-    const notes = [...this.placeNote(sender, threadId, existing === null), ...this.awayNotes(tags.everyone ? written : recipients, ts), ...tags.notes];
+    const notes = [...this.placeNote(sender, threadId, existing === null), ...this.awayNotes(tags.everyone ? written : recipients, ts), ...full.notes];
     return {
       result: {
         messageId: appended.id,
@@ -835,14 +850,16 @@ export class MurmurCore {
       return ['in ' + group + ', topic ' + name + size];
     }
     const asked = this.store.askedGroups(threadId);
-    if (asked.length > 0) {
-      return ['in ' + group + ', asked of ' + asked.join(', ')];
-    }
+    const across = asked.length > 0 ? 'in ' + group + ', asked of ' + asked.join(', ') : null;
     if (!created) {
-      return [];
+      return across === null ? [] : [across];
     }
     const open = this.store.namedThreads(group, sender).filter((t) => t.open).slice(0, 3).map((t) => t.name);
-    return ['in ' + group + ', new thread without a topic' + (open.length === 0 ? '' : '. Open topics: ' + open.join(', '))];
+    // A follow-up to another group would otherwise open one more thread each time.
+    const line = across === null
+      ? 'in ' + group + ', new thread without a topic'
+      : across + ': reply here or send with threadId ' + String(threadId) + ' to go on, topic for another piece of work';
+    return [line + (open.length === 0 ? '' : '. Open topics: ' + open.join(', '))];
   }
 
   // One line per recipient whose session ended or went silent over an hour ago.
@@ -981,7 +998,7 @@ export class MurmurCore {
   // it. Everyone else in the thread reads it with the thread view.
   reply(
     sender: string,
-    arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via?: string | null; to?: string[] },
+    arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via?: string | null; to?: string[]; dashboard?: boolean },
   ): { result: ReplyResult; pushes: PushTarget[] } {
     this.checkKind(arg.kind);
     if (arg.verdict !== undefined && !VERDICTS.includes(arg.verdict)) {
@@ -992,13 +1009,14 @@ export class MurmurCore {
       throw new MurmurError('unknown_message', 'unknown message: ' + String(arg.messageId));
     }
     const direct = new Set<string>();
-    const tags = this.tagsFor(sender, arg.body);
+    const tags = this.tagsFor(sender, arg.body, arg.dashboard);
     const to = arg.to ?? [];
+    const asked = this.askedBy(parent, sender);
     const full = to.length === 0 && tags.names.length === 0 && !tags.everyone
       ? null
-      : this.withTags(sender, to, tags, this.store.threadMeta(parent.threadId)!.group, direct);
+      : this.withTags(sender, to, tags, this.store.threadMeta(parent.threadId)!.group, direct, asked.some((h) => h !== sender));
     const added = full?.recipients ?? [];
-    const asked = this.askedBy(parent, sender);
+    const notes = full?.notes ?? tags.notes;
     const named = [...new Set([...asked, ...added])].filter((handle) => handle !== sender);
     // Whoever is being answered is kept; a correction of one's own message answers nobody.
     const announced = new Set(tags.everyone ? named : []);
@@ -1058,7 +1076,7 @@ export class MurmurCore {
         ...(fullInbox.length === 0 ? {} : { fullInbox }),
         ...(tagged.length === 0 ? {} : { tagged }),
         ...(tags.everyone ? { everyone: true as const } : {}),
-        ...(tags.notes.length === 0 ? {} : { notes: tags.notes }),
+        ...(notes.length === 0 ? {} : { notes }),
       },
       pushes: this.pushesFor(row, recipients, mode),
     };
@@ -1566,7 +1584,7 @@ export class MurmurCore {
   }
 
   private postResolveNotice(caller: string, threadId: number, via: string | null, ts: number): PushTarget[] {
-    const recipients = this.store.threadParticipants(threadId).filter((h) => h !== caller && this.store.getPeer(h) !== null);
+    const recipients = this.store.threadAudience(threadId).filter((h) => h !== caller && this.store.getPeer(h) !== null);
     const away = this.archivedAmong(recipients);
     return this.postNotice(caller, threadId, recipients.filter((h) => !away.has(h)), 'Resolved this thread.', via, ts);
   }
