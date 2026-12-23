@@ -27,6 +27,8 @@ To clear a message without answering, press **Mark done**. **Resolve** closes th
 
 Under each message, **To** shows every recipient and how far the message got: queued, sent, delivered, acknowledged or replied.
 
+A thread takes 500 messages: what you send to a full one starts a thread that goes on from it, and the two link to each other under their titles (**Goes on from**, **Goes on in**). A notice also names anyone in a group who was left out because their inbox is full.
+
 ## Write to a session or a group
 
 1. Press **New message**.
