@@ -1,7 +1,10 @@
 /* Sessions: the table of every agent on the bus, one page per session, and what an owner can do to them. */
+import { h, icon, skRow } from './dom.js';
+import { state } from './state.js';
+import { DATE_SHORT, clientName, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts, timeEl } from './format.js';
+import { api } from './api.js';
 import {
-  DATE_SHORT, announce, api, avatar, clientName, confirmFresh, copyText, empty, go, groupCall, h, here, icon, loadGroups, loadStatus, machineOf, nameOf, once, openComposer,
-  openMenu, peerOf, peerSince, plural, presenceLine, setPerson, skRow, state, subjectParts, timeEl, toast,
+  announce, avatar, confirmFresh, copyText, go, groupCall, here, loadGroups, loadStatus, once, openComposer, openMenu, setPerson, toast,
 } from './app.js';
 import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, newGroup, note, skeleton, twin } from './groups.js';
 

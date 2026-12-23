@@ -1,7 +1,12 @@
 /* Settings: how the dashboard is reached, who you are, and how this browser looks and writes. */
+import { MOD, h, icon, radioGroup, reduced } from './dom.js';
+import { lsSet, prefs, themePref } from './prefs.js';
+import { state } from './state.js';
+import { DATE_SHORT, ago, now, peerOf } from './format.js';
+import { api, key } from './api.js';
 import {
-  DATE_SHORT, MOD, ago, announce, api, confirmDialog, copyText, forgetDrafts, h, here, icon, key, loadSettings, loadStatus, lostKey, now, once,
-  openKeys, paintSendHints, peerOf, radioGroup, reduced, renderPeers, setThemePref, state, themePref, toast,
+  announce, confirmDialog, copyText, forgetDrafts, here, loadSettings, loadStatus, lostKey, once, openKeys, paintSendHints, renderPeers, setThemePref,
+  toast,
 } from './app.js';
 
 const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);

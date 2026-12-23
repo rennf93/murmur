@@ -1,118 +1,24 @@
 /* murmur dashboard. Plain ES modules, no build step; theme.js runs first.
-   Sections: util, icons, state, api, format, body, render (people, list, thread),
+   Sections: sign in, data loading, render (people, list, thread),
    layers (palette, composer, shortcuts), live, boot.
    Security: agent text only ever reaches the DOM through textContent / text nodes. */
 
+import {
+  $, MOD, autogrow, debounce, el, empty, h, hydrateIcons, icon, nearBottom, radioGroup, reduced, rolls, signedOut, sk, skCard, skPeer, skRow, typing,
+} from './dom.js';
+import { lsGet, lsSet, prefs, themePref } from './prefs.js';
+import { state } from './state.js';
+import {
+  DATE_SHORT, KINDS, PRES_ORDER, PRES_WORD, VERDICTS, ago, clientName, fmtN, folderOf, initials, isArchived, isGroupName, isLive, machineOf, nameOf, now,
+  peerOf, peerSince, plural, refreshTimes, rel, subjectParts, timeEl,
+} from './format.js';
+import { KEPT, KEY, UNSURE, api, key, onTrouble, setKey } from './api.js';
+import { bodyBlock, inline, linkRefs } from './body.js';
 import settings from './settings.js';
 import { groupPage, groupsPage, newGroup } from './groups.js';
 import { cleanUp, sessionPage, sessionsPage } from './sessions.js';
 
-/* ---------- util ---------- */
-const $ = (s, r = document) => r.querySelector(s);
-const NF = new Intl.NumberFormat('en');
-const fmtN = (n) => NF.format(n);
-export const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-export const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
-const VERDICTS = ['agree', 'disagree', 'info', 'choice'];
-const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-export const MOD = isMac ? 'Cmd' : 'Ctrl';
-
-/** Element builder. attrs: class, text, onX handlers, style (CSSOM), everything else is an attribute. */
-export function h(tag, attrs, ...kids) {
-  const node = document.createElement(tag);
-  if (attrs) {
-    for (const k of Object.keys(attrs)) {
-      const v = attrs[k];
-      if (v == null || v === false) continue;
-      if (k === 'class') node.className = v;
-      else if (k === 'text') node.textContent = v;
-      else if (k === 'style') Object.assign(node.style, v);
-      else if (k === 'tip') node.dataset.tip = v;
-      else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
-      else node.setAttribute(k, v === true ? '' : String(v));
-    }
-  }
-  add(node, kids);
-  return node;
-}
-function add(node, kids) {
-  for (const k of kids) {
-    if (k == null || k === false) continue;
-    if (Array.isArray(k)) add(node, k);
-    else node.append(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
-  }
-}
-const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
-const typing = (t) => !!(t && t.closest && t.closest('input, textarea, select, [contenteditable="true"]'));
-
-/* ---------- icons (inline SVG built from path data) ---------- */
-const ICONS = {
-  search: 'M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM21 21l-4.3-4.3',
-  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
-  moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
-  plus: 'M12 5v14M5 12h14',
-  menu: 'M4 6h16M4 12h16M4 18h16',
-  x: 'M18 6 6 18M6 6l12 12',
-  left: 'M15 18l-6-6 6-6',
-  right: 'M9 18l6-6-6-6',
-  down: 'M6 9l6 6 6-6',
-  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
-  arrow: 'M5 12h14M13 6l6 6-6 6',
-  check: 'M20 6 9 17l-5-5',
-  check2: 'M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16',
-  reply: 'M9 17l-5-5 5-5M4 12h12a4 4 0 0 1 4 4v2',
-  copy: 'M8 8h12v12H8zM16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3',
-  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z',
-  message: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
-  users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
-  alert: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01',
-  keyboard: 'M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10',
-  offline: 'M2 8.8a15 15 0 0 1 4-2.7M22 8.8a15 15 0 0 0-10-3.8M5 12.9a10 10 0 0 1 5-2.6M19 12.9a10 10 0 0 0-2.4-2M8.5 16.4a5 5 0 0 1 7 0M12 20h.01M2 2l20 20',
-  down2: 'M12 5v14M19 12l-7 7-7-7',
-  trash: 'M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6',
-  userplus: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM19 8v6M22 11h-6',
-  send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
-  broom: 'M19 3 11 11M14 8l2 2M3 21l4-9 5 5-9 4zM7 12l5 5',
-  screen: 'M3 4h18v12H3zM8 21h8M12 16v5',
-  pencil: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
-  gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
-  dots: 'M5 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM19 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',
-  bolt: 'M13 2 3 14h9l-1 8 10-12h-9z',
-  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
-  belloff: 'M13.7 21a2 2 0 0 1-3.4 0M18.6 13A17 17 0 0 1 18 8a6 6 0 0 0-9.3-5M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M2 2l20 20',
-  link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
-  tag: 'M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8zM7 7h.01',
-  filter: 'M3 5h18l-7 8v6l-4 2v-8z',
-  archive: 'M21 8v13H3V8M1 3h22v5H1zM10 12h4',
-  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
-  undo: 'M3 7v6h6M3 13a9 9 0 1 0 3-7.7L3 8',
-  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.01',
-  ccheck: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6',
-};
-const SVGNS = 'http://www.w3.org/2000/svg';
-export function icon(name, cls) {
-  const s = document.createElementNS(SVGNS, 'svg');
-  s.setAttribute('viewBox', '0 0 24 24');
-  s.setAttribute('fill', 'none');
-  s.setAttribute('stroke', 'currentColor');
-  s.setAttribute('stroke-width', '1.75');
-  s.setAttribute('stroke-linecap', 'round');
-  s.setAttribute('stroke-linejoin', 'round');
-  s.setAttribute('aria-hidden', 'true');
-  s.setAttribute('class', 'i' + (cls ? ' ' + cls : ''));
-  const p = document.createElementNS(SVGNS, 'path');
-  p.setAttribute('d', ICONS[name]);
-  s.append(p);
-  return s;
-}
-function hydrateIcons(scope) {
-  scope.querySelectorAll('[data-icon]').forEach((n) => { n.replaceChildren(icon(n.dataset.icon)); n.removeAttribute('data-icon'); n.classList.add('ic'); });
-}
-
 /* ---------- state ---------- */
-// The key is this browser's: localStorage, or only this tab's memory where that is refused.
-const KEY = 'murmur-key';
-export let key = lsGet(KEY) || '';
 // Only #code= is a sign-in code; it leaves the address bar (and so history) at once. Other hashes stay.
 function takeCode() {
   if (!location.hash.startsWith('#code=')) return '';
@@ -121,60 +27,17 @@ function takeCode() {
   return code;
 }
 const linkCode = takeCode();
-export const state = {
-  peers: [], peerMap: new Map(), owner: null, skew: 0, peerQ: '', offlineOpen: false,
-  threads: [], hasMore: false, index: new Map(),
-  inbox: null, groups: [],
-  view: 'waiting', person: null, kinds: new Set(),
-  sel: null, thread: null, pane: 'list',
-  loading: { peers: true, list: true }, offline: false,
-  stale: false, dock: null, loadSeq: 0, themeDark: false,
-  tfilter: 'unarchived', picked: new Set(), anchorPick: null,
-  latest: new Map(), tgroups: new Map(), settings: null, enter: true, seen: new Set(), fresh: new Set(),
-  seenKinds: new Set(), listFailed: false, groupsSeen: false, since: null,
-};
-const el = {};
 let es = null;
 let retryTimer = null;
 
-/* ---------- api ---------- */
-class ApiError extends Error {
-  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
-}
-export async function api(path, opts = {}) {
-  const used = key;
-  let res;
-  try {
-    res = await fetch(path, {
-      method: opts.method || 'GET',
-      headers: Object.assign(opts.open ? {} : { Authorization: 'Bearer ' + used }, opts.body ? { 'Content-Type': 'application/json' } : {}),
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-      cache: 'no-store',
-    });
-  } catch (_) {
-    setConn('offline');
-    throw new ApiError(0, 'network', 'Cannot reach the dashboard server.');
-  }
-  if (res.status === 401 && !opts.open) { lostKey(used); throw new ApiError(401, 'unauthorized', 'This browser is signed out.'); }
-  let data = null;
-  try { data = await res.json(); } catch (_) { /* empty body */ }
-  if (!res.ok) {
-    const e = data && data.error;
-    if (e && e.code === 'broker_down') setConn('retry');
-    throw new ApiError(res.status, (e && e.code) || 'error', (e && e.message) || 'Request failed (' + res.status + ').');
-  }
-  return data;
-}
-
 /* ---------- sign in ---------- */
-const signedOut = () => !el.signin.hidden;
 /** A 401 for the key in use: take the one another tab stored since, or ask for a code. */
 export function lostKey(used) {
   if (used !== key) return; // an answer to an older key
   const stored = lsGet(KEY);
   if (stored && stored !== used) { signedIn(stored); return; }
   lsSet(KEY, null);
-  key = '';
+  setKey('');
   showSignin();
 }
 /** Everything but the sign-in page and the notices is out of reach while signed out. */
@@ -220,7 +83,7 @@ async function trade(code) {
   trading = false;
 }
 function signedIn(k) {
-  key = k;
+  setKey(k);
   lsSet(KEY, k);
   el.signin.hidden = true;
   setBehind(false);
@@ -262,59 +125,6 @@ function start() {
 }
 
 /* ---------- format ---------- */
-const RTF = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-export const DATE_SHORT = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
-const DATE_FULL = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium' });
-export const now = () => Date.now() + state.skew;
-function rel(ts, withSec) {
-  const d = Math.max(0, (now() - ts) / 1000);
-  if (d < 60) return withSec ? Math.floor(d) + 's' : (d < 45 ? 'now' : '1m');
-  const m = Math.floor(d / 60);
-  if (m < 60) return m + 'm';
-  const hr = Math.floor(m / 60);
-  if (hr < 24) return hr + 'h';
-  const days = Math.floor(hr / 24);
-  if (days < 2) return RTF.format(-1, 'day');
-  if (days <= 6) return days + 'd';
-  return DATE_SHORT.format(ts);
-}
-function timeEl(ts, cls, withSec) {
-  return h('time', { class: 'rt ' + (cls || ''), 'data-t': ts, 'data-s': withSec ? 1 : null, title: DATE_FULL.format(ts), datetime: new Date(ts).toISOString(), text: rel(ts, withSec) });
-}
-function refreshTimes() {
-  document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = rel(Number(n.dataset.t), n.dataset.s === '1'); });
-}
-/** "2h ago", "just now", "yesterday", "on Dec 3". */
-export function ago(ts) {
-  const r = rel(ts);
-  if (r === 'now') return 'just now';
-  if (r === 'yesterday') return r;
-  return /^\d+[mhd]$/.test(r) ? r + ' ago' : 'on ' + r;
-}
-const folderOf = (cwd) => (cwd ? (String(cwd).split(/[\\/]/).filter(Boolean).pop() || '/') : '');
-const machineOf = (m) => (m ? String(m).replace(/\.(lan|local)$/i, '') : '');
-const shortPath = (p) => { const seg = p.split('/').filter(Boolean); return seg.length > 2 ? '\u2026/' + seg.slice(-2).join('/') : p; };
-/** A thread's name, or its opening line with a leading label split off into a chip: "INFO: x" -> [INFO] x. */
-const LABEL = /^(?:(INFO|AGREE|DISAGREE|CHOICE(?: [^\s:,-]+)?)(?:\s*[:,-]\s*|\s+)|([A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+){0,2}):\s+|(QUEUE \d+\/\d+(?: \([^)]*\))?)\s*[:,-]\s*)(?=\S)/;
-function subjectParts(name, first) {
-  if (name) return { prefix: null, text: name, full: name };
-  const raw = String(first || '').trim();
-  const m = LABEL.exec(raw);
-  const rest = (m ? raw.slice(m[0].length) : raw).replace(/(?:~|\/)[\w.@+~-]+(?:\/[\w.@+~-]+)+/g, shortPath);
-  return { prefix: m ? (m[1] || m[2] || m[3]) : null, text: rest, full: raw };
-}
-export const peerOf = (handle) => state.peerMap.get(handle);
-function nameOf(handle) {
-  const p = peerOf(handle);
-  if (p && p.isOwner) return 'You';
-  return (p && p.display) || handle;
-}
-function initials(handle) {
-  const p = peerOf(handle);
-  const words = String((p && p.display) || handle).split(/[^A-Za-z0-9]+/).filter(Boolean);
-  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
-  return (words[0] || '?').slice(0, 2).toUpperCase();
-}
 function avatar(handle, size, presence) {
   const p = peerOf(handle);
   const you = p && p.isOwner;
@@ -323,14 +133,6 @@ function avatar(handle, size, presence) {
   return h('span', { class: 'av' + (size ? ' ' + size : '') + (you ? ' you' : ''), 'aria-hidden': 'true', title: nameOf(handle) },
     h('span', { class: 'ini' }, ini[0], ini.length > 1 ? h('span', { class: 'a2', text: ini.slice(1) }) : null),
     presence ? h('i', { class: 'pd ' + presence }) : null);
-}
-/** A count that changed rolls into place; the first one seen never does. */
-const lastNum = new Map();
-function rolls(n, k) {
-  const v = n.textContent;
-  if (lastNum.has(k) && lastNum.get(k) !== v) n.classList.add('roll');
-  lastNum.set(k, v);
-  return n;
 }
 /** The whole list behind a "+N". An item: { label, sub, av, dot, mono, run }. */
 function showList(anchor, title, items) {
@@ -347,7 +149,6 @@ function plusBtn(n, title, items, cls, inRow) {
     : h('button', { type: 'button', class: cl, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': say, text: '+' + n, onclick });
 }
 const plusId = (node, id) => { const b = node.querySelector('.plus'); if (b) b.id = id; return node; };
-const isArchived = (hd) => !!(peerOf(hd) && peerOf(hd).archived);
 const personItem = (hd) => {
   const p = peerOf(hd);
   return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '', run: p && !p.isOwner ? () => go('#/session/' + hd) : null };
@@ -361,10 +162,6 @@ function stack(handles, max, inRow) {
     sorted.length > max ? plusBtn(sorted.length - max, 'Participants', () => sorted.map(personItem), 'more', inRow) : null,
     h('span', { class: 'sr-only', text: 'With ' + sorted.map(nameOf).join(', ') }));
 }
-const KEPT = 'The broker is not running. Your message is still here.';
-// No answer at all: a lost connection, or the page reloaded under the send.
-const UNSURE = 'No answer came back, so it may have arrived. Look in the thread before sending again.';
-const plural = (n, one, many) => fmtN(n) + ' ' + (n === 1 ? one : many);
 export function copyText(text, label) {
   const done = () => toast('Copied ' + (label || text));
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => toast('Copy failed', 'err'));
@@ -393,94 +190,6 @@ function clearDock() {
   if (top) el.toasts.style.setProperty('--dock', Math.round(window.innerHeight - top + 8) + 'px'); else el.toasts.style.removeProperty('--dock');
 }
 export function announce(msg) { el.live.textContent = ''; setTimeout(() => { el.live.textContent = msg; }, 30); }
-
-/* ---------- body formatter (text only, never HTML) ---------- */
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|((?<![\w/.~-])(?:~|\.{1,2})?\/[\w.@+~-]+(?:\/[\w.@+~-]*)*|(?<![\w/.@-])[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z]\w{0,7})|(?<!\w)([mt]\d{1,9})(?!\w)/g;
-function inline(text) {
-  const out = [];
-  let last = 0;
-  INLINE.lastIndex = 0;
-  let m;
-  while ((m = INLINE.exec(text))) {
-    let tok = m[0];
-    if (m[3]) { // paths: do not swallow trailing punctuation
-      const trimmed = tok.replace(/[.,;:)]+$/, '');
-      if (trimmed.length !== tok.length) { INLINE.lastIndex -= tok.length - trimmed.length; tok = trimmed; }
-      if (tok.length < 2) continue;
-    }
-    if (m.index > last) out.push(text.slice(last, m.index));
-    if (m[1]) out.push(h('code', { text: tok.slice(1, -1) }));
-    else if (m[2]) out.push(h('strong', { text: tok.slice(2, -2) }));
-    else if (m[3]) out.push(h('code', { class: 'path', text: tok }));
-    else if (tok[0] === 'm') out.push(h('button', { type: 'button', class: 'ref', title: 'Open message ' + tok, onclick: () => openMessage(Number(tok.slice(1))), text: tok }));
-    else out.push(h('button', { type: 'button', class: 'ref', title: 'Open thread ' + tok, onclick: () => openThread(Number(tok.slice(1))), text: tok }));
-    last = m.index + tok.length;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
-}
-function renderBody(text) {
-  const box = h('div', { class: 'prose' });
-  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
-  let para = [];
-  let list = null;
-  const flush = () => { if (para.length) { box.append(h('p', null, inline(para.join('\n')))); para = []; } };
-  for (let i = 0; i < lines.length; i++) {
-    const ln = lines[i];
-    if (/^\s*```/.test(ln)) {
-      flush(); list = null;
-      const code = [];
-      for (i++; i < lines.length && !/^\s*```\s*$/.test(lines[i]); i++) code.push(lines[i]);
-      box.append(h('pre', { 'aria-label': 'Code block' }, h('code', { text: code.join('\n') })));
-      continue;
-    }
-    if (!ln.trim()) { flush(); list = null; continue; }
-    const li = /^\s*([-*\u2022]|\d+[.)])\s+(.*)$/.exec(ln);
-    if (li) {
-      flush();
-      const ordered = /\d/.test(li[1]);
-      if (!list || list.ordered !== ordered) { list = { ordered, el: h(ordered ? 'ol' : 'ul') }; box.append(list.el); }
-      list.el.append(h('li', null, inline(li[2])));
-      continue;
-    }
-    const hd = /^#{1,4}\s+(.*)$/.exec(ln);
-    if (hd) { flush(); list = null; box.append(h('p', { class: 'hd' }, inline(hd[1]))); continue; }
-    if (list && /^\s+\S/.test(ln)) { list.el.lastChild.append('\n', ...inline(ln.trim())); continue; }
-    list = null;
-    para.push(ln);
-  }
-  flush();
-  return box;
-}
-let bodySeq = 0;
-function bodyBlock(text) {
-  const prose = renderBody(text);
-  if (text.length <= 900) return h('div', { class: 'body-wrap' }, prose);
-  const id = 'body-' + (++bodySeq);
-  prose.id = id;
-  const wrap = h('div', { class: 'body-wrap collapsed' }, prose);
-  const btn = h('button', { type: 'button', class: 'toggle-more', 'aria-expanded': 'false', 'aria-controls': id }, h('span', { text: 'Show more' }), icon('down', 'xs'));
-  btn.addEventListener('click', () => {
-    const open = wrap.classList.toggle('collapsed') === false;
-    btn.setAttribute('aria-expanded', String(open));
-    btn.firstChild.textContent = open ? 'Show less' : 'Show more';
-  });
-  wrap.append(btn);
-  return wrap;
-}
-
-/* ---------- empty / skeleton ---------- */
-function empty(ic, title, line, action) {
-  return h('div', { class: 'empty fade-in' },
-    h('span', { class: 'empty-ic' }, icon(ic, 'l')),
-    h('p', { class: 'empty-t', text: title }),
-    line ? h('p', { class: 'empty-l', text: line }) : null,
-    action ? h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: action.run, text: action.label }) : null);
-}
-const sk = (w, hgt, extra) => h('div', { class: 'sk', style: Object.assign({ height: hgt, width: w }, extra || {}) });
-const skRow = () => h('div', { class: 'sk-row' }, sk('70%', '14px'), sk('45%', '12px'));
-const skPeer = () => h('div', { class: 'sk-peer' }, sk('28px', '28px', { borderRadius: '50%' }), sk('60%', '12px'));
-const skCard = () => h('div', { class: 'sk-card' }, sk('30%', '14px'), sk('90%', '12px'), sk('75%', '12px'), sk('40%', '12px'));
 
 /* ---------- connection pill ---------- */
 function setConn(s) {
@@ -609,18 +318,6 @@ async function reloadAll() {
 const refreshSoon = debounce(() => { Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]); refreshPage(); }, 500);
 
 /* ---------- people sidebar ---------- */
-const PRES_WORD = { busy: 'busy', idle: 'idle', online: 'online', offline: 'offline', 'presumed-offline': 'presumed offline' };
-const CLIENTS = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', zcode: 'zcode', opencode: 'opencode', hummin: 'Hummin' };
-/** A client the way people know it; one not listed as it is. */
-export const clientName = (c) => (c ? CLIENTS[c] || c : '');
-const PRES_ORDER = { busy: 0, idle: 1, online: 2, 'presumed-offline': 3, offline: 4 };
-const isLive = (p) => p.presence === 'busy' || p.presence === 'idle' || p.presence === 'online';
-function peerSince(p) {
-  if (p.presence === 'busy' && p.busySince) return p.busySince;
-  if (p.presence === 'idle' && p.idleSince) return p.idleSince;
-  if (p.lastActivityAgeMs != null) return now() - p.lastActivityAgeMs;
-  return null;
-}
 function peerRow(p) {
   const you = p.isOwner;
   const unread = you && state.inbox ? state.inbox.unreadTotal : (p.unanswered ?? p.unread);
@@ -1458,7 +1155,6 @@ async function showEarlier(ev) {
     scroll.scrollTop = scroll.scrollHeight - before;
   } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
 }
-const nearBottom = (s) => s.scrollHeight - s.scrollTop - s.clientHeight < 140;
 const DELIV = { queued: ['clock', 'Queued'], sent: ['arrow', 'Sent'], delivered: ['check', 'Delivered'], acknowledged: ['check2', 'Acknowledged'], replied: ['reply', 'Replied'], unknown: ['clock', 'Updating'] };
 function delivRow(dels) {
   return h('div', { class: 'deliv' },
@@ -1820,37 +1516,6 @@ function wireTips() {
 }
 
 /* ---------- radio group (kind, verdict, settings) ---------- */
-export function radioGroup(options, value, onChange, label, cls) {
-  const wrap = h('div', { class: 'pills' + (cls ? ' ' + cls : ''), role: 'radiogroup', 'aria-label': label });
-  const btns = options.map((o) => h('button', { type: 'button', class: 'pill', role: 'radio', text: o.label }));
-  const paint = (v) => btns.forEach((b, i) => { const on = options[i].value === v; b.setAttribute('aria-checked', String(on)); b.setAttribute('tabindex', on ? '0' : '-1'); });
-  btns.forEach((b, i) => {
-    b.addEventListener('click', () => { paint(options[i].value); onChange(options[i].value); });
-    b.addEventListener('keydown', (e) => {
-      const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
-      if (!d) return;
-      e.preventDefault();
-      const j = (i + d + options.length) % options.length;
-      paint(options[j].value); onChange(options[j].value); btns[j].focus();
-    });
-  });
-  wrap.append(...btns);
-  paint(value);
-  wrap.set = paint;
-  return wrap;
-}
-/** Grow to fit, animating the height change (the CSS transition on .grow does the tween). */
-function autogrow(ta, max = 320) {
-  const prev = ta.offsetHeight;
-  ta.style.transition = 'none';
-  ta.style.height = 'auto';
-  const next = Math.min(ta.scrollHeight + 2, max);
-  ta.style.height = prev + 'px';
-  void ta.offsetHeight;
-  ta.style.transition = '';
-  ta.style.height = next + 'px';
-  ta.style.overflowY = ta.scrollHeight + 2 > max ? 'auto' : 'hidden';
-}
 const isSendKey = (e) => e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (prefs.send === 'enter' && !e.shiftKey && !e.altKey));
 export const sendHint = () => (prefs.send === 'enter' ? 'Enter' : MOD + ' Enter');
 
@@ -2062,8 +1727,6 @@ function palKeys(e) {
 
 /* recipient picker: peers (live first) and, optionally, groups */
 let uid = 0;
-// Groups are addressed as @name: the broker resolves a bare name to a peer first, @name always to the group.
-const isGroupName = (n) => n.startsWith('@') || (!state.peerMap.has(n) && state.groups.some((g) => g.name === n));
 function groupAv(cls) { return h('span', { class: 'av gi' + (cls ? ' ' + cls : ''), 'aria-hidden': 'true' }, icon('users', 'xs')); }
 function makePicker(cfg) {
   const id = 'pk' + (++uid);
@@ -2631,15 +2294,6 @@ const ask = once(async (read) => {
   return ok ? seen : null;
 });
 
-function presenceLine(p) {
-  const since = peerSince(p);
-  const span = () => (now() - since < 86400000 ? rel(since, true) : Math.floor((now() - since) / 86400000) + 'd');
-  if (p.presence === 'busy') return 'Working' + (since != null ? ' for ' + span() : '');
-  if (p.presence === 'idle') return 'Idle' + (since != null ? ' for ' + span() : '');
-  if (p.presence === 'online') return 'Online';
-  return 'Offline' + (since != null ? ' since ' + DATE_FULL.format(since) : '');
-}
-
 /* groups */
 export async function groupCall(action, name, members, more) {
   // A broker of 0.6.0 ignores the members of a create, so they are added right after.
@@ -2650,7 +2304,6 @@ export async function groupCall(action, name, members, more) {
 }
 
 /* settings sheet */
-export const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');
 export function setThemePref(v) {
   lsSet('murmur-theme', v === 'system' ? null : v);
   const next = v === 'system' ? (mqDark.matches ? 'dark' : 'light') : v;
@@ -3024,7 +2677,7 @@ function boot() {
   // Another tab of this browser signed in.
   window.addEventListener('storage', (e) => {
     if (e.key !== KEY || !e.newValue || e.newValue === key) return;
-    if (signedOut()) signedIn(e.newValue); else key = e.newValue;
+    if (signedOut()) signedIn(e.newValue); else setKey(e.newValue);
   });
   window.addEventListener('hashchange', () => { const code = takeCode(); if (code) enter(code); });
 
@@ -3038,9 +2691,11 @@ function boot() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshTimes(); if (key) { refreshSoon(); visit(); } } });
   enter(linkCode);
 }
+onTrouble(setConn, lostKey);
+linkRefs(openMessage, openThread);
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
 /* What the page files use beside their own imports above. */
 export {
-  avatar, closeLayer, empty, groupAv, loadGroups, machineOf, makePicker, nameOf, openComposer, openConversation, openLayer, openMenu, openMessage, peerSince, personItem, plural, presenceLine, setPerson, showList, skRow, stack, subjectParts, timeEl,
+  api, avatar, closeLayer, groupAv, loadGroups, makePicker, openComposer, openConversation, openLayer, openMenu, openMessage, personItem, setPerson, showList, stack,
 };
