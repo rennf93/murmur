@@ -373,7 +373,7 @@ function paintWaiting(p) {
 function paintDetails(p) {
   if (one.editing === 'role') return;
   const old = oldBroker();
-  draw(nodes.details.body, JSON.stringify([p.handle, p.display, p.role, p.client, p.cwd, p.machine, p.presence, presenceLine(p), p.createdAt, p.runs]), () => {
+  draw(nodes.details.body, JSON.stringify([p.handle, p.display, p.role, p.client, p.cwd, p.machine, p.presence, presenceLine(p), p.createdAt, p.runs, p.sessionId]), () => {
     const kv = (k, ...v) => [h('dt', { text: k }), h('dd', null, v)];
     const copy = (value, what) => h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy-' + what, 'aria-label': 'Copy ' + what, onclick: () => copyText(value, what) }, icon('copy', 's'));
     return h('div', { class: 'panel-b' }, h('dl', { class: 'kv' },
@@ -381,6 +381,8 @@ function paintDetails(p) {
       kv('Role', h('div', { 'data-role': true }, p.role ? p.role + ' ' : null, old ? (p.role ? null : muted('None'))
         : h('button', { type: 'button', class: 'lk', 'data-k': 'role', onclick: () => editRole(p), text: p.role ? 'Change' : 'Add a role' }))),
       kv('Client', clientName(p.client) || 'Unknown'),
+      // A broker that does not send it, and a name no CLI session stands on: no row.
+      p.sessionId ? kv('Session ID', h('span', { class: 'pp-path' }, h('code', { text: p.sessionId }), copy(p.sessionId, 'session ID'))) : null,
       kv('Folder', p.cwd ? h('span', { class: 'pp-path' }, h('code', { title: p.cwd, text: p.cwd }), copy(p.cwd, 'folder path')) : muted('Unknown')),
       kv('Machine', p.machine ? machineOf(p.machine) : muted('Unknown')),
       kv('Status', presenceLine(p)),
