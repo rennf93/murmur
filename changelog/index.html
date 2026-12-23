@@ -537,6 +537,8 @@
       
         
       
+        
+      
     
     
     
@@ -859,6 +861,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../dashboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use the dashboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../consult/" class="md-nav__link">
         
   
@@ -1141,6 +1171,8 @@
       
         
       
+        
+      
     
     
     
@@ -1229,6 +1261,34 @@
     
   
     Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dashboard-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dashboard design
   
 
     
@@ -3277,12 +3337,18 @@
 <ul>
 <li>The dashboard asks for a code in a new browser and keeps a key for it. <code>murmur dashboard --code</code>, or Settings, Access, Show a code, gives one.</li>
 <li>Settings, Access: the address, sharing on the local network (off by default), start with the computer (macOS and Linux, also <code>murmur dashboard --at-login on|off</code>) and the signed-in browsers with Sign out.</li>
+<li>The dashboard has a rail with pages, and Settings is a page. Every page and thread has its own link.</li>
+<li>"+N" in the dashboard opens the list it stands for.</li>
+<li>A guide, "Use the dashboard", with pictures of the page.</li>
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
 <li>The dashboard has one address, <code>http://&lt;computer name&gt;:7787</code>, that stays the same across restarts. The link no longer carries a token.</li>
 <li>Running <code>murmur dashboard</code> again opens the one already running.</li>
 <li>The dashboard outlives the broker: the page says Reconnecting and keeps what you typed, and everything reloads when the broker is back.</li>
+<li>New message is a window in the center, and it writes in the same box as a thread. What you typed and whom it was for stay with each thread and survive a reload.</li>
+<li>Search and the thread filters cover the whole history, not only what was loaded.</li>
+<li>The layout fits from a small phone to a 27 inch screen, with three panes from 1024 pixels.</li>
 <li>The dashboard listens on all interfaces and drops connections from other machines unless sharing is on.</li>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>

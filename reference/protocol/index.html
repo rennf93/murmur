@@ -539,6 +539,8 @@
       
         
       
+        
+      
     
     
     
@@ -841,6 +843,34 @@
     
   
     Use /murmur and groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dashboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use the dashboard
   
 
     
@@ -1250,6 +1280,8 @@
       
         
       
+        
+      
     
     
     
@@ -1338,6 +1370,34 @@
     
   
     Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dashboard-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dashboard design
   
 
     
@@ -1633,13 +1693,13 @@
 </tr>
 <tr>
 <td><code>thread</code></td>
-<td><code>threadId</code> (null only with <code>messageId</code>: opens that message's thread; <code>unknown_message</code> for an unknown id), <code>sinceSeq</code> (or null), <code>full</code>, <code>messageId?</code> (only that message and its replies, full bodies; <code>bad_request</code> if not in the thread), <code>around?</code> (a seq) and <code>radius?</code> (default 10, max 50): the rows with seq within radius of it, <code>deliveries?</code> (each message also gets <code>deliveries: [{recipient, state}]</code>). With none of <code>sinceSeq</code>, <code>messageId</code>, <code>around</code>: the newest 50 rows</td>
-<td><code>{threadId, name, state, stateAt, stateBy, archived, latestSeq, messages, omitted?}</code> (<code>omitted</code>: older rows left out of the default view)</td>
+<td><code>threadId</code> (null only with <code>messageId</code>: opens that message's thread; <code>unknown_message</code> for an unknown id), <code>sinceSeq</code> (or null), <code>full</code>, <code>messageId?</code> (only that message and its replies, full bodies; <code>bad_request</code> if not in the thread), <code>around?</code> (a seq) and <code>radius?</code> (default 10, max 50): the rows with seq within radius of it, <code>deliveries?</code> (each message also gets <code>deliveries: [{recipient, state}]</code>), <code>replyTo?</code> (with <code>messageId</code>: the result also gets <code>replyTo: string[]</code>, who a reply from the caller to that message would reach, the asker first; needs a registered caller), <code>mentions?</code> (the result also gets <code>mentions: string[]</code>, every reference in the thread, newest first, each once, at most 50). With none of <code>sinceSeq</code>, <code>messageId</code>, <code>around</code>: the newest 50 rows</td>
+<td><code>{threadId, name, state, stateAt, stateBy, archived, latestSeq, messages, omitted?, replyTo?, mentions?}</code> (<code>omitted</code>: older rows left out of the default view)</td>
 </tr>
 <tr>
 <td><code>search</code></td>
 <td><code>query</code> (each word quoted, <code>word*</code> a prefix; all-word matches first, topped up with any-word matches; porter stemming), <code>kinds?</code>, <code>sender?</code>, <code>threadId?</code>, <code>sinceMs?</code>, <code>current?</code> (drop messages another message supersedes), <code>limit?</code> (default 10, max 50)</td>
-<td><code>{hits}</code>: message summaries with <code>snippet</code> (matched words in <code>[</code> <code>]</code>), best match first; <code>bad_request</code> for a query with no letter or digit</td>
+<td><code>{hits}</code>: message summaries with <code>snippet</code> (matched words in <code>[</code> <code>]</code>), best match first; <code>bad_request</code> for a query with no letter or digit. With <code>query: ""</code> and a non-empty <code>kinds</code>: every match of the filters, newest first, <code>snippet</code> the first line</td>
 </tr>
 <tr>
 <td><code>tail</code></td>
@@ -1648,7 +1708,7 @@
 </tr>
 <tr>
 <td><code>threads</code></td>
-<td><code>limit?</code> (positive integer, default 10, capped at 50), <code>before?</code> (<code>{lastAt, threadId}</code> of the last entry seen: the next page, threads strictly older in the list order), <code>pending?</code> (each entry also gets <code>pending</code>, the messages there delivered to the caller and not yet acknowledged or replied to, and <code>kinds</code>, the kinds used in the thread; needs a registered caller), <code>group?</code> (a group name, with or without <code>@</code>: only threads where some message was sent to it; an unknown group gives an empty list), <code>filter?</code> (<code>unarchived</code>, <code>open</code>, <code>resolved</code> or <code>archived</code>; absent lists all; <code>open</code> and <code>resolved</code> leave archived threads out)</td>
+<td><code>limit?</code> (positive integer, default 10, capped at 50), <code>before?</code> (<code>{lastAt, threadId}</code> of the last entry seen: the next page, threads strictly older in the list order), <code>pending?</code> (each entry also gets <code>pending</code>, the messages there delivered to the caller and not yet acknowledged or replied to, and <code>kinds</code>, the kinds used in the thread; needs a registered caller), <code>group?</code> (a group name, with or without <code>@</code>: only threads where some message was sent to it; an unknown group gives an empty list), <code>filter?</code> (<code>unarchived</code>, <code>open</code>, <code>resolved</code> or <code>archived</code>; absent lists all; <code>open</code> and <code>resolved</code> leave archived threads out), <code>participant?</code> (only threads where that handle wrote or received a message), <code>kinds?</code> (only threads holding a message of one of these kinds), <code>text?</code> (only threads whose name or opening line contains it, ASCII case ignored, or whose id it is, as <code>t123</code> or <code>123</code>); all filters combine</td>
 <td><code>[{threadId, latestSeq, lastAt, participants, messages, first, name, state, archived}]</code>, newest activity first, over every thread on the bus (no membership check, like <code>thread</code>); <code>participants</code> are senders and recipients sorted, <code>first</code> is the opening message's first line cut to 100 characters, <code>lastAt</code> is epoch ms</td>
 </tr>
 <tr>
@@ -1673,7 +1733,7 @@
 </tr>
 <tr>
 <td><code>status</code></td>
-<td><code>live?</code></td>
+<td><code>live?</code>, <code>detail?</code> (each peer also gets <code>unanswered</code>: its unread messages without those of kind <code>fyi</code> and <code>status</code>)</td>
 <td><code>{now, peers, offline?}</code> (with <code>live: true</code>, <code>peers</code> holds only <code>busy</code>, <code>idle</code> and <code>online</code> ones and <code>offline</code> counts the rest); each peer has <code>cwd</code> (the folder of its newest live session, else its newest session) and <code>machine</code> (that session's host name label, null for the broker's own machine)</td>
 </tr>
 <tr>
