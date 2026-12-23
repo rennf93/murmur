@@ -260,6 +260,20 @@ const NOT_PROSE = /(`+)[\s\S]*?\1|https?:\/\/\S+?(?=[.,!?;:)\]"'*_>]*(?:\s|$))/g
 const SENTENCE_END = /[.!?]+["'\u201d\u2019\u00bb)\]}*_`]*(?=\s|$)|\n(?=[ \t]*(?:[-*+>#|]|\d+[.)])[ \t])/g;
 const NEEDS_LINE = /^[ \t>#*_`+-]*(?:\d+[.)] )?[*_`]*(NEEDS [A-Z].*)$/m;
 
+// The paragraphs that are not indented code. Under a list item the same indent is the item's own text.
+function proseBlocks(text: string): string[] {
+  let inList = false;
+  return text.split(/\n[ \t]*\n/).filter((block) => {
+    if (!inList && /^(?:(?: {4}|\t).*(?:\n|$))+$/.test(block)) {
+      return false;
+    }
+    if (/^\S/.test(block)) {
+      inList = /^ {0,3}(?:[-*+]|\d+[.)]) /m.test(block);
+    }
+    return block.trim() !== '';
+  });
+}
+
 // One line without the markup around it.
 function oneLine(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim()
@@ -271,9 +285,10 @@ function oneLine(text: string): string {
 
 // What a reply asks its user, as the message for the owner's inbox, or null.
 export function askOf(text: string): string | null {
-  const reply = text.replace(/\r\n?/g, '\n').trim();
-  const prose = reply.replace(FENCED, '\n');
-  const last = prose.trim().split(/\n[ \t]*\n/).at(-1) as string;
+  const reply = text.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
+  const blocks = proseBlocks(reply.replace(FENCED, '\n'));
+  const prose = blocks.join('\n\n');
+  const last = blocks.at(-1) ?? '';
   const masked = last.replace(NOT_PROSE, (hidden) => 'x'.repeat(hidden.length));
   let question: string | null = null;
   let from = 0;

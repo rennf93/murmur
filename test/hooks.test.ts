@@ -532,6 +532,7 @@ describe('what a reply asks', () => {
     ['a question before a code block', 'Run this?\n\n```sh\nls\n```', reply('Run this?', 'Run this?\n\n```sh\nls\n```')],
     ['code in the question', 'Keep `a ? b : c`?', 'Keep `a ? b : c`?'],
     ['a link that ends the question', 'Did you see https://example.test/a?b=1?', 'Did you see https://example.test/a?b=1?'],
+    ['a list item\'s own paragraph', '- Keep it\n\n    Or drop it?', reply('Or drop it?', '- Keep it\n\n    Or drop it?')],
     ['a NEEDS line', '> **NEEDS Sam**: a key.\n\nThe rest is done.', reply('NEEDS Sam: a key.', '> **NEEDS Sam**: a key.\n\nThe rest is done.')],
   ])('takes %s', (_name, text, ask) => {
     expect(askOf(text)).toBe(ask);
@@ -545,6 +546,8 @@ describe('what a reply asks', () => {
     ['a link', 'See https://example.test/find?q=1 for it.'],
     ['a fenced block', 'Done.\n\n```\nok?\nNEEDS Sam\n```'],
     ['an open fence', 'Done.\n\n~~~\nok?'],
+    ['an indented block', 'Done.\n\n    ok?\n    NEEDS Sam'],
+    ['a reply that is only an indented block', '    ok?'],
     ['needs in lower case', 'NEEDS more work.'],
   ])('finds no question in %s', (_name, text) => {
     expect(askOf(text)).toBeNull();
