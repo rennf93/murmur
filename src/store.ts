@@ -1497,6 +1497,15 @@ export class Store {
     return recs.map((r) => r.handle);
   }
 
+  // Everyone who wrote in a thread that began with an announcement; none in any other.
+  announcedWriters(threadId: number): string[] {
+    const recs = this.stmt(
+      'SELECT DISTINCT sender AS handle FROM messages WHERE thread_id = ? AND ' +
+      'EXISTS (SELECT 1 FROM messages o WHERE o.thread_id = ? AND o.seq = 0 AND o.to_all = 1) ORDER BY 1',
+    ).all(threadId, threadId) as HandleRecord[];
+    return recs.map((r) => r.handle);
+  }
+
   threadParticipants(threadId: number): string[] {
     const recs = this.stmt(
       'SELECT sender AS handle FROM messages WHERE thread_id = ? UNION ' +

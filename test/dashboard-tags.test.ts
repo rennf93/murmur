@@ -5,6 +5,8 @@ interface Rules {
   reachOf: (text: string, ctx: object) => { added: string[]; everyone: object | null; any: boolean };
   writing: (text: string, caret: number) => { at: number; typed: string } | null;
   tagEnd: (text: string, caret: number) => number;
+  takes: (name: string, after: string) => string;
+  finished: (text: string, caret: number, ctx: object) => boolean;
   choices: (typed: string, ctx: object) => Array<{ name: string }>;
 }
 const rules = await import(new URL('../dashboard/tags.js', import.meta.url).href) as Rules;
@@ -59,6 +61,29 @@ describe('where the tag around the caret ends', () => {
   ])('%s', (_, marked, ended) => {
     const text = marked.replace('|', '');
     expect(rules.tagEnd(text, marked.indexOf('|'))).toBe(ended.indexOf('|'));
+  });
+});
+
+describe('what a taken name puts in', () => {
+  it.each<[string, string, string]>([
+    ['a space at the end of the text', '', '@ann '],
+    ['a space before a word', 'now', '@ann '],
+    ['a space before a number', '2 things', '@ann '],
+    ['none before a space', ' now', '@ann'],
+    ['none before a comma', ', ok', '@ann'],
+    ['none before a bracket', ')', '@ann'],
+    ['none before a new line', '\nnext', '@ann'],
+  ])('%s', (_, after, text) => {
+    expect(rules.takes('ann', after)).toBe(text);
+  });
+});
+
+describe('a finished tag the caret only moved into', () => {
+  it.each<[string, string, boolean]>([
+    ['a session', '@a|nn', true], ['a group', 'see @ap|i, please', true], ['the team', '@|team', true], ['everyone', '@every|one', true],
+    ['not at its end', '@ann|', false], ['not a name nobody has', '@an|x', false], ['not an archived session', '@o|ld', false],
+  ])('%s', (_, marked, is) => {
+    expect(rules.finished(marked.replace('|', ''), marked.indexOf('|'), ctx)).toBe(is);
   });
 });
 

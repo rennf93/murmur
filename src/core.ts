@@ -1197,9 +1197,12 @@ export class MurmurCore {
     return { ...this.threadInfo(threadId), ...(continues === null ? {} : { continues }), ...(continuedBy === null ? {} : { continuedBy }) };
   }
 
-  withDeliveries(view: ThreadResult): ThreadResult {
+  // What the dashboard asks of a thread view: who got each message, and who wrote where it began with an announcement.
+  withDeliveries(view: ThreadResult, threadId: number): ThreadResult {
+    const writers = this.store.announcedWriters(threadId);
     return {
       ...view,
+      ...(writers.length === 0 ? {} : { writers }),
       messages: view.messages.map((m) => ({ ...m, deliveries: this.store.getDeliveries(m.id).map((d) => ({ recipient: d.recipient, state: d.state as DeliveryState })) })),
     };
   }

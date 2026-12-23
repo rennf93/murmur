@@ -58,6 +58,18 @@ export function writing(text, caret) {
 /** Where the name around the caret ends: what follows it belongs to the same tag. */
 export const tagEnd = (text, caret) => caret + /^[a-z0-9-]*/i.exec(text.slice(caret))[0].length;
 
+/** What taking a name puts in its place: with a space only where a word or the end of the text follows. */
+export const takes = (name, after) => '@' + name + (/^($|[\p{L}\p{N}])/u.test(after) ? ' ' : '');
+
+/** Whether the caret stands inside a name that can be tagged as it is: moving there is not writing it. */
+export function finished(text, caret, { peers, groups }) {
+  const end = tagEnd(text, caret);
+  const at = text.lastIndexOf('@', caret - 1);
+  const name = text.slice(at + 1, end).toLowerCase();
+  return end > caret && (name === 'team' || name === 'everyone' || groups.some((g) => g.name === name)
+    || peers.some((p) => !p.isOwner && !p.archived && p.handle === name));
+}
+
 /** What the list offers: @team where the thread has a group, @everyone, the people of the thread, then the others. */
 export function choices(typed, { peers, groups, team, people }) {
   const here = new Set(people);

@@ -208,6 +208,8 @@ export interface ThreadResult extends ThreadInfo {
   omitted?: number;
   // Only when asked for: who a reply from the caller would reach, the asker first.
   replyTo?: string[];
+  // With deliveries, for a thread that began with an announcement: everyone who wrote there.
+  writers?: string[];
   // Only when asked for: every reference in the thread, newest first, each once, at most 50.
   mentions?: string[];
 }
