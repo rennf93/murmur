@@ -1357,8 +1357,8 @@ export class Store {
     return rec === undefined ? null : toMessageRow(rec);
   }
 
-  // Most recently active threads first. Participants are every sender and
-  // every recipient; first is the body of the opening message. group keeps the
+  // Most recently active threads first. Participants are the thread's audience,
+  // every recipient too where it began with an announcement; first is the body of the opening message. group keeps the
   // threads where some message went to that group; filter is by thread state
   // (open and resolved exclude archived ones). participant wrote or received
   // there, kinds are any of the thread's messages, and text is part of the name
@@ -1426,9 +1426,10 @@ export class Store {
       thread_id: number; latest_seq: number; last_at: number; n: number;
     } & ThreadRecord>;
     return recs.map((r) => {
-      const opening = this.stmt('SELECT body, groups_json FROM messages WHERE thread_id = ? AND seq = 0').get(r.thread_id) as {
+      const opening = this.stmt('SELECT body, groups_json, to_all FROM messages WHERE thread_id = ? AND seq = 0').get(r.thread_id) as {
         body: string;
         groups_json: string | null;
+        to_all: number;
       };
       const latest = this.stmt('SELECT sender, body FROM messages WHERE thread_id = ? AND seq = ?').get(r.thread_id, r.latest_seq) as {
         sender: string;
@@ -1439,7 +1440,7 @@ export class Store {
         latestSeq: r.latest_seq,
         lastAt: r.last_at,
         messages: r.n,
-        participants: this.threadParticipants(r.thread_id),
+        participants: opening.to_all ? this.threadParticipants(r.thread_id) : this.threadAudience(r.thread_id),
         firstBody: opening.body,
         firstGroups: opening.groups_json === null ? [] : (JSON.parse(opening.groups_json) as string[]),
         latestSender: latest.sender,

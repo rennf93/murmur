@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 interface Rules {
   reachOf: (text: string, ctx: object) => { added: string[]; everyone: object | null; any: boolean };
   writing: (text: string, caret: number) => { at: number; typed: string } | null;
+  tagEnd: (text: string, caret: number) => number;
   choices: (typed: string, ctx: object) => Array<{ name: string }>;
 }
 const rules = await import(new URL('../dashboard/tags.js', import.meta.url).href) as Rules;
@@ -12,7 +13,7 @@ const peers = [
   { handle: 'owner', presence: 'online', isOwner: true }, { handle: 'ann', presence: 'idle' }, { handle: 'ben', presence: 'busy' },
   { handle: 'cam', presence: 'offline' }, { handle: 'old', presence: 'offline', archived: true }, { handle: 'A_b', presence: 'idle' },
 ];
-const groups = [{ name: 'api', members: ['ann', 'cam', 'old'] }];
+const groups = [{ name: 'api', members: ['ann', 'cam', 'old'] }, { name: 'own', members: ['owner'] }];
 const ctx = { peers, groups, owner: 'owner', team: 'api', people: ['ben'] };
 
 describe('whom the tags bring in', () => {
@@ -24,6 +25,8 @@ describe('whom the tags bring in', () => {
     ['an archived session named by itself', '@old', {}, ['old'], true],
     ['nobody twice who is listed', '@ann @ben', { to: ['@api'] }, ['ben'], true],
     ['nothing for a name nobody has', '@nobody and @owner', {}, [], false],
+    ['nothing for a group of the owner alone', '@own look', {}, [], false],
+    ['an archived member of a listed group who is named', '@old too', { to: ['@api'] }, ['old'], true],
   ])('%s', (_, text, more, added, any) => {
     expect(rules.reachOf(text, { ...ctx, ...more })).toMatchObject({ added, any, everyone: null });
   });
@@ -48,10 +51,21 @@ describe('a tag being written', () => {
   });
 });
 
+describe('where the tag around the caret ends', () => {
+  it.each<[string, string, string]>([
+    ['the rest of a written name belongs to it', 'ask @re|viewer now', 'ask @reviewer| now'],
+    ['nothing after the caret', 'ask @re| now', 'ask @re| now'],
+    ['punctuation does not', '@re|-v2, please', '@re-v2|, please'],
+  ])('%s', (_, marked, ended) => {
+    const text = marked.replace('|', '');
+    expect(rules.tagEnd(text, marked.indexOf('|'))).toBe(ended.indexOf('|'));
+  });
+});
+
 describe('what the list offers', () => {
   it.each<[string, string, object, string[]]>([
-    ['the team, everyone, the thread, groups, the others', '', {}, ['team', 'everyone', 'ben', 'api', 'ann', 'cam']],
-    ['no team where the thread has no group', '', { team: null }, ['everyone', 'ben', 'api', 'ann', 'cam']],
+    ['the team, everyone, the thread, groups, the others', '', {}, ['team', 'everyone', 'ben', 'api', 'own', 'ann', 'cam']],
+    ['no team where the thread has no group', '', { team: null }, ['everyone', 'ben', 'api', 'own', 'ann', 'cam']],
     ['what matches what is typed', 'an', {}, ['ann']],
   ])('%s', (_, typed, more, names) => {
     expect(rules.choices(typed, { ...ctx, ...more }).map((c) => c.name)).toEqual(names);

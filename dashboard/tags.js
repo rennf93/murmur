@@ -40,8 +40,10 @@ export function reachOf(text, { peers, groups, owner, team, to = [], mode }) {
     if (members) members.filter((h) => !asleep.has(h)).forEach((h) => found.add(h));
     else if (known.has(tag)) found.add(tag);
   }
-  const listed = new Set(to.flatMap((x) => membersOf(x.replace(/^@/, '')) || [x]));
-  const added = [...found].filter((h) => h !== owner && !listed.has(h)).sort();
+  // The owner is the sender here, and a listed group brings none of its archived: naming one does.
+  found.delete(owner);
+  const listed = new Set(to.flatMap((x) => membersOf(x.replace(/^@/, ''))?.filter((h) => !asleep.has(h)) || [x]));
+  const added = [...found].filter((h) => !listed.has(h)).sort();
   return { added, everyone, any: found.size > 0 || everyone !== null };
 }
 
@@ -52,6 +54,9 @@ export function writing(text, caret) {
   if (!m || outsideCode(text)[m.index] !== '@') return null;
   return { at: m.index, typed: m[1].toLowerCase() };
 }
+
+/** Where the name around the caret ends: what follows it belongs to the same tag. */
+export const tagEnd = (text, caret) => caret + /^[a-z0-9-]*/i.exec(text.slice(caret))[0].length;
 
 /** What the list offers: @team where the thread has a group, @everyone, the people of the thread, then the others. */
 export function choices(typed, { peers, groups, team, people }) {

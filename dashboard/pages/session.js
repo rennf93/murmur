@@ -152,7 +152,7 @@ function paintWaiting(p) {
   const rows = waiting && waiting.messages;
   const sig = JSON.stringify([p.unread, p.backlog, waiting && waiting.old, waiting && waiting.error, rows && rows.map((m) => m.id), one.more]);
   draw(nodes.waiting.body, sig, () => {
-    const full = p.backlog >= WARN ? h('div', { class: 'panel-b full-b' }, meter(p), h('span', { class: 'num', text: ' of ' + CAP }),
+    const full = p.backlog >= WARN ? h('div', { class: 'panel-b full-b' }, meter(p, p.backlog + ' of ' + CAP + ' messages waiting'),
       h('p', { class: 'muted',
         text: 'At ' + CAP + ', every message to it is refused, also one sent to a whole group it is in. Wake it, clear these, or archive it.' })) : null;
     if (!waiting) return [full, skRow(), skRow()];

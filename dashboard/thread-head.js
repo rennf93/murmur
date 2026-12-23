@@ -121,7 +121,7 @@ export function buildHead(t) {
         'Resolved' + (t.stateBy ? ' by ' + nameOf(t.stateBy) : '') + (t.stateAt ? ', ' + ago(t.stateAt) : '')) : null,
       h('div', { class: 'tv-meta' },
         // An announcement would be a row of everyone.
-        t.messages.some((m) => m.everyone) ? h('span', { class: 'who', text: 'To everyone' }) : [plusId(stack(parts, 6), 'tv-plus-people'),
+        t.announced ? h('span', { class: 'who', text: 'To everyone' }) : [plusId(stack(parts, 6), 'tv-plus-people'),
         h('span', { class: 'who' },
           h('span', { class: 'names', title: parts.map(nameOf).join(', '), text: parts.slice(0, 3).map(nameOf).join(', ') }),
           parts.length > 3 ? Object.assign(plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem), 'names-more'), { id: 'tv-plus-names' })
