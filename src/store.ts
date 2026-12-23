@@ -1302,10 +1302,10 @@ export class Store {
       params.push(threadId);
     }
     if (group !== undefined) {
-      where.push('thread_id IN (' + GROUP_THREADS_SQL + ')');
-      params.push(group);
+      where.push(GROUP_MESSAGES_SQL());
+      params.push(group, group, group);
     }
-    const rows = this.db.prepare("SELECT COALESCE(kind, 'none') AS kind, COUNT(*) AS n FROM messages WHERE " + where.join(' AND ') + ' GROUP BY 1')
+    const rows = this.db.prepare("SELECT COALESCE(kind, 'none') AS kind, COUNT(*) AS n FROM messages m WHERE " + where.join(' AND ') + ' GROUP BY 1')
       .all(...params) as Array<{ kind: string; n: number }>;
     return Object.fromEntries(rows.map((r) => [r.kind, r.n]));
   }

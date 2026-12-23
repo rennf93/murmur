@@ -3298,6 +3298,7 @@ describe('a thread belongs to a group', () => {
     const own = post('dee', ['eli'], 'docs: up', { kind: 'decision' }).messageId;
     const hits = core.search({ query: '', kinds: ['decision', 'pivot'], group: 'team-docs' }).hits;
     expect(hits.map((h) => [h.id, h.asked])).toEqual([[own, undefined], [theirs, 'team-api']]);
+    expect(core.search({ query: '', kinds: ['decision'], group: 'team-docs', sinceMs: 0 }).counts).toEqual({ none: 1, decision: 2 });
     expect(core.search({ query: 'right', group: 'team-docs' }).hits).toEqual([]);
     expect(core.search({ query: 'which', group: 'team-docs' }).hits.map((h) => h.id)).toEqual([asked.messageId]);
   });
