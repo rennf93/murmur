@@ -2021,17 +2021,17 @@ describe('groups and status over the wire', () => {
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectPeer(stack, { handle: 'bob' });
-    await req<GroupsResult[]>(alice.client, { type: 'groups', action: 'create', name: 'team' });
+    await req<GroupsResult[]>(alice.client, { type: 'groups', action: 'create', name: 'squad' });
     await req<GroupsResult[]>(alice.client, {
       type: 'groups',
       action: 'add',
-      name: 'team',
+      name: 'squad',
       members: ['bob', 'alice'],
     });
     const result = await req<SendResult>(alice.client, {
       type: 'send',
       threadId: null,
-      to: ['@team', 'bob'],
+      to: ['@squad', 'bob'],
       body: 'group ping',
       mode: 'silent',
     });
@@ -3665,10 +3665,10 @@ describe('thread state and groups over the wire', () => {
     const aa = await connectAdapter(stack, 'aa', 5201);
     const bb = await connectPeer(stack, { handle: 'bb' });
     const cc = await connectPeer(stack, { handle: 'cc' });
-    await req(aa.client, { type: 'groups', action: 'create', name: 'team' });
-    await req(aa.client, { type: 'groups', action: 'add', name: 'team', members: ['aa', 'bb', 'cc'] });
-    const m1 = await req<SendResult>(aa.client, { type: 'send', threadId: null, to: ['@team'], body: 'aa asks' });
-    const m2 = await req<SendResult>(bb.client, { type: 'send', threadId: null, to: ['@team'], body: 'bb asks' });
+    await req(aa.client, { type: 'groups', action: 'create', name: 'squad' });
+    await req(aa.client, { type: 'groups', action: 'add', name: 'squad', members: ['aa', 'bb', 'cc'] });
+    const m1 = await req<SendResult>(aa.client, { type: 'send', threadId: null, to: ['@squad'], body: 'aa asks' });
+    const m2 = await req<SendResult>(bb.client, { type: 'send', threadId: null, to: ['@squad'], body: 'bb asks' });
     expect(m2.threadId).toBe(m1.threadId);
     const pending = req<WaitResult>(aa.client, { type: 'wait', threadId: m1.threadId, until: 'any_replied', timeoutMs: 20000 });
     await yieldTurn();
@@ -4673,5 +4673,22 @@ describe('what the health page asks for, over the wire', () => {
   it('answers the owner only', async () => {
     const { alpha } = await room();
     await expect(healthOf(alpha)).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads health' });
+  });
+});
+
+describe('tags over the broker', () => {
+  it('follows the owner\'s @everyone, not an agent\'s, and says it follows tags', async () => {
+    const stack = await buildStack();
+    stack.store.upsertPeer('boss', null, null, true, Date.now());
+    const ann = await connectPeer(stack, { handle: 'ann' });
+    await connectPeer(stack, { handle: 'ben' });
+    const boss = await connectPeer(stack, { handle: 'boss' });
+    const agent = await req<SendResult>(ann.client, { type: 'send', threadId: null, to: ['boss'], body: '@everyone look' });
+    expect(agent.deliveries.map((d) => d.recipient)).toEqual(['boss']);
+    expect(agent.notes).toEqual(['@everyone is the owner\'s: name a session or a group']);
+    const owner = await req<SendResult>(boss.client, { type: 'send', threadId: null, to: [], body: '@everyone look' });
+    expect(owner).toMatchObject({ everyone: true });
+    expect(owner.deliveries.map((d) => d.recipient).sort()).toEqual(['ann', 'ben']);
+    expect((await statusOf(ann.client)).tags).toBe(true);
   });
 });

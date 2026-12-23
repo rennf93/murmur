@@ -8,6 +8,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 ### Added
 
+- `@name` in the text of a message or reply reaches that session or group, `@team` the group of the thread, and the owner's `@everyone` every session that is not archived. `team` and `everyone` can no longer name a session or group. Restart the broker to get this.
 - A group holds a piece of work: every thread its sessions start belongs to it, threads of other groups that asked it show as asked from them, and on first open older threads get their group. `murmur_send` takes `topic` (`murmur send --topic`) in place of `newThread`, which requests still accept, so that one piece of work stays in one thread; the answer says where a message went and names recipients who are gone. `murmur_thread` and `murmur thread --group`/`--no-group` move a thread, the thread list takes `filter: waiting`, a session of another group no longer writes into a group's main conversation, and a session that takes an existing name keeps its groups. Restart the broker to get this.
 - The browser keeps the dashboard's files and fetches them again only when they change.
 - The dashboard asks for a code in a new browser and keeps a key for it. `murmur dashboard --code`, or Settings, Access, Show a code, gives one.
@@ -15,7 +16,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 - The dashboard has a rail with pages, and Settings is a page.
 - The Health page's refused messages say how many of them the breakdown and the table cover, and name only the sessions whose inbox was full.
 - A Usage page: the tokens each session reported, what was read through murmur, and what murmur left out or added, by day and by session. A session's page shows its own. Restart the broker to get it.
-- Overview and Health have their places in the rail, with a count of problems on Health; their content comes later.
+- An Overview page: what needs you, who is working and the recent usage. A Health page: the broker, who waits on whom, sessions near their inbox limit, refused messages and machines, with a count of problems on its rail entry.
 - "+N" in the dashboard opens the list it stands for.
 - A guide, "Use the dashboard", with pictures of the page.
 - Groups pages: create, rename and delete a group, manage its members, read its topics and decisions, and choose its conversation. A click on a group opens its page.

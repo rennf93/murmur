@@ -79,6 +79,8 @@ export interface MessageRow {
   supersedes: number | null;
   // JSON array of the group names the message was sent to, null when none.
   groupsJson: string | null;
+  // Set when the owner's @everyone sent it.
+  toAll: boolean;
   createdAt: number;
 }
 
@@ -133,6 +135,7 @@ interface MessageRecord {
   kind: string | null;
   supersedes: number | null;
   groups_json: string | null;
+  to_all: number;
   created_at: number;
 }
 
@@ -211,6 +214,7 @@ interface AppendMessageArgs {
   kind: string | null;
   supersedes: number | null;
   groups?: string[];
+  toAll?: boolean;
   createdAt: number;
 }
 
@@ -332,6 +336,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['messages', 'kind', 'TEXT'],
   ['messages', 'supersedes', 'INTEGER'],
   ['messages', 'groups_json', 'TEXT'],
+  ['messages', 'to_all', 'INTEGER NOT NULL DEFAULT 0'],
   ['groups', 'thread_id', 'INTEGER'],
   ['threads', 'name', 'TEXT'],
   ['threads', 'state', 'TEXT'],
@@ -366,10 +371,13 @@ END;
 `;
 
 // A question, action or blocker (m) still unread by a recipient (d) that has
-// written nothing in the thread (t) since. A resolved or archived thread asks nothing.
+// written nothing in the thread (t), or the one that goes on from it, since. A
+// resolved or archived thread asks nothing, and nobody waits for an archived session.
 const WAITING_SQL =
-  "m.kind IN ('question', 'action', 'blocker') AND d.state IN ('queued','sent','delivered') " +
+  "m.to_all = 0 AND m.kind IN ('question', 'action', 'blocker') AND d.state IN ('queued','sent','delivered') " +
   'AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.thread_id AND a.seq > m.seq AND a.sender = d.recipient) ' +
+  'AND NOT EXISTS (SELECT 1 FROM threads c JOIN messages a ON a.thread_id = c.id WHERE c.continues = m.thread_id AND a.id > m.id AND a.sender = d.recipient) ' +
+  'AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.handle = d.recipient AND p.archived_at IS NOT NULL) ' +
   'AND m.sender != d.recipient AND t.state IS NULL AND t.archived_at IS NULL';
 
 const WAITING_FROM_SQL = 'FROM messages m JOIN deliveries d ON d.message_id = m.id LEFT JOIN threads t ON t.id = m.thread_id';
@@ -390,13 +398,14 @@ const ELSEWHERE_SQL = (g: string): string =>
   'a.group_name IS NOT ' + g + ' AND (a.group_name IS NOT NULL OR NOT EXISTS (SELECT 1 FROM group_members z WHERE z.group_name = ' + g + ' AND z.handle = a.created_by))';
 
 // Who asked whom: a group g and a thread of others where something was sent to it,
-// or to a member of it who is not in the thread's group. One rule for both sides.
+// or to a member of it who is not in the thread's group, no earlier than the group
+// and the membership began. One rule for both sides.
 const ASKS_SQL =
   'SELECT x.group_name AS g, r.thread_id AS thread_id FROM group_members x JOIN deliveries d ON d.recipient = x.handle ' +
   'JOIN messages r ON r.id = d.message_id JOIN threads a ON a.id = r.thread_id ' +
-  'WHERE ' + ELSEWHERE_SQL('x.group_name') + ' AND NOT EXISTS (SELECT 1 FROM group_members y WHERE y.group_name = a.group_name AND y.handle = d.recipient) ' +
-  'UNION SELECT j.value, r.thread_id FROM messages r JOIN json_each(r.groups_json) j JOIN threads a ON a.id = r.thread_id ' +
-  'WHERE ' + ELSEWHERE_SQL('j.value');
+  'WHERE r.to_all = 0 AND r.created_at >= x.added_at AND ' + ELSEWHERE_SQL('x.group_name') + ' AND NOT EXISTS (SELECT 1 FROM group_members y WHERE y.group_name = a.group_name AND y.handle = d.recipient) ' +
+  'UNION SELECT j.value, r.thread_id FROM messages r JOIN json_each(r.groups_json) j JOIN groups n ON n.name = j.value JOIN threads a ON a.id = r.thread_id ' +
+  'WHERE r.created_at >= n.created_at AND ' + ELSEWHERE_SQL('j.value');
 
 // The threads of others that asked a group.
 const ASKED_THREADS_SQL = 'SELECT thread_id FROM (' + ASKS_SQL + ') WHERE g = ?';
@@ -484,6 +493,7 @@ function toMessageRow(r: MessageRecord): MessageRow {
     kind: r.kind,
     supersedes: r.supersedes,
     groupsJson: r.groups_json,
+    toAll: r.to_all === 1,
     createdAt: r.created_at,
   };
 }
@@ -682,6 +692,7 @@ export class Store {
         db.pragma('user_version = 1');
       }
       db.exec('CREATE INDEX IF NOT EXISTS idx_threads_group ON threads (group_name)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_threads_continues ON threads (continues) WHERE continues IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_messages_kind ON messages (kind, thread_id) WHERE kind IS NOT NULL');
       if ((db.pragma('user_version', { simple: true }) as number) < 2) {
         backfillThreadGroups(db);
@@ -906,8 +917,20 @@ export class Store {
   }
 
   // The deliveries that count toward the inbox cap.
+  // An announcement to everyone takes none of the room left for others.
   backlog(handle: string): number {
-    return this.deliveryStatesForRecipient(handle, ['queued', 'sent']);
+    return (this.stmt(
+      "SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.recipient = ? AND d.state IN ('queued','sent') AND m.to_all = 0",
+    ).get(handle) as CountRecord).n;
+  }
+
+  // Of a thread's announcements before this one, those a session has not been
+  // handed yet count as handled: it gets the last one only.
+  dropOlderAnnouncements(threadId: number, messageId: number, recipients: string[], now: number): void {
+    this.stmt(
+      "UPDATE deliveries SET state = 'acknowledged', acked_at = ? WHERE state = 'queued' " +
+      'AND message_id IN (SELECT id FROM messages WHERE thread_id = ? AND to_all = 1 AND id < ?) AND recipient IN (SELECT value FROM json_each(?))',
+    ).run(now, threadId, messageId, JSON.stringify(recipients));
   }
 
   // Everything waiting for the handle counts as handled. Returns how many.
@@ -987,7 +1010,7 @@ export class Store {
     const unanswered = this.stmt(
       'SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id ' +
       'WHERE ' + OWN_OR_ASKED_SQL('m.thread_id', LISTED_THREADS_SQL) + ' AND d.recipient IN (SELECT value FROM json_each(?)) AND d.state IN ' + UNREAD_STATES_SQL +
-      ' AND (m.kind IS NULL OR m.kind NOT IN (' + placeholders(CARD_KINDS.length) + '))',
+      ' AND m.to_all = 0 AND (m.kind IS NULL OR m.kind NOT IN (' + placeholders(CARD_KINDS.length) + '))',
     ).get(group, asked, JSON.stringify(members), ...CARD_KINDS) as CountRecord;
     return { latest: latest === undefined ? null : toMessageRow(latest), since: since.n, unanswered: unanswered.n };
   }
@@ -1016,7 +1039,7 @@ export class Store {
 
   // The groups a thread asked.
   askedGroups(threadId: number): string[] {
-    return (this.stmt('SELECT DISTINCT g AS handle FROM (' + ASKS_SQL + ') WHERE thread_id = ? AND g IN (SELECT name FROM groups) ORDER BY g').all(threadId) as HandleRecord[]).map((r) => r.handle);
+    return (this.stmt('SELECT DISTINCT g AS handle FROM (' + ASKS_SQL + ') WHERE thread_id = ? ORDER BY g').all(threadId) as HandleRecord[]).map((r) => r.handle);
   }
 
   // The newest message that supersedes this one.
@@ -1062,10 +1085,16 @@ export class Store {
     }
   }
 
-  // The thread's group, or none; the group pointer of another group no longer names it.
+  // The thread's group, or none, for every part of its chain; the group pointer
+  // of another group no longer names one of them.
   setThreadGroup(threadId: number, group: string | null): void {
-    this.stmt('UPDATE threads SET group_name = ? WHERE id = ?').run(group, threadId);
-    this.stmt('UPDATE groups SET thread_id = NULL WHERE thread_id = ? AND name IS NOT ?').run(threadId, group);
+    const parts = (this.stmt(
+      'WITH RECURSIVE chain(id) AS (VALUES (?) ' +
+      'UNION SELECT t.continues FROM threads t JOIN chain c ON t.id = c.id WHERE t.continues IS NOT NULL ' +
+      'UNION SELECT t.id FROM threads t JOIN chain c ON t.continues = c.id) SELECT json_group_array(id) AS ids FROM chain',
+    ).get(threadId) as { ids: string }).ids;
+    this.stmt('UPDATE threads SET group_name = ? WHERE id IN (SELECT value FROM json_each(?))').run(group, parts);
+    this.stmt('UPDATE groups SET thread_id = NULL WHERE thread_id IN (SELECT value FROM json_each(?)) AND name IS NOT ?').run(parts, group);
   }
 
   // The thread this one goes on from.
@@ -1099,6 +1128,7 @@ export class Store {
     kind: string | null;
     supersedes: number | null;
     groups?: string[];
+    toAll?: boolean;
     createdAt: number;
   }): { id: number; seq: number } {
     return this.appendMessageTx(arg);
@@ -1109,8 +1139,8 @@ export class Store {
       .get(arg.threadId) as NextSeqRecord | undefined;
     const seq = seqRec === undefined ? 0 : seqRec.next_seq;
     const info = this.stmt(
-      `INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, verdict, via, kind, supersedes, groups_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, verdict, via, kind, supersedes, groups_json, to_all, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       arg.threadId,
       seq,
@@ -1127,6 +1157,7 @@ export class Store {
       arg.kind,
       arg.supersedes,
       arg.groups === undefined || arg.groups.length === 0 ? null : JSON.stringify(arg.groups),
+      arg.toAll === true ? 1 : 0,
       arg.createdAt,
     );
     return { id: Number(info.lastInsertRowid), seq };
@@ -1291,10 +1322,10 @@ export class Store {
       params.push(threadId);
     }
     if (group !== undefined) {
-      where.push('thread_id IN (' + GROUP_THREADS_SQL + ')');
-      params.push(group);
+      where.push(GROUP_MESSAGES_SQL());
+      params.push(group, group, group);
     }
-    const rows = this.db.prepare("SELECT COALESCE(kind, 'none') AS kind, COUNT(*) AS n FROM messages WHERE " + where.join(' AND ') + ' GROUP BY 1')
+    const rows = this.db.prepare("SELECT COALESCE(kind, 'none') AS kind, COUNT(*) AS n FROM messages m WHERE " + where.join(' AND ') + ' GROUP BY 1')
       .all(...params) as Array<{ kind: string; n: number }>;
     return Object.fromEntries(rows.map((r) => [r.kind, r.n]));
   }
@@ -1594,7 +1625,7 @@ export class Store {
     const rec = this.stmt(
       'SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id ' +
       'WHERE d.recipient = ? AND d.state IN ' + UNREAD_STATES_SQL +
-      ' AND (m.kind IS NULL OR m.kind NOT IN (' + placeholders(CARD_KINDS.length) + '))',
+      ' AND m.to_all = 0 AND (m.kind IS NULL OR m.kind NOT IN (' + placeholders(CARD_KINDS.length) + '))',
     ).get(recipient, ...CARD_KINDS) as CountRecord;
     return rec.n;
   }

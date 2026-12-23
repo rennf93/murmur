@@ -240,6 +240,7 @@ describe('Store', () => {
       kind: null,
       supersedes: null,
       groupsJson: null,
+      toAll: false,
       createdAt: 7,
     });
     expect(store.messageById(99999)).toBeNull();
@@ -642,9 +643,9 @@ describe('Store', () => {
     }
   });
   it('marks older messages a group\'s members got as sent to that group, once, and points the group at the earliest', () => {
-    store.createGroup('team', 10);
+    store.createGroup('squad', 10);
     for (const h of ['a', 'b', 'c']) {
-      store.addMember('team', h, 10);
+      store.addMember('squad', h, 10);
     }
     store.createGroup('pair', 10);
     store.addMember('pair', 'a', 10);
@@ -671,8 +672,8 @@ describe('Store', () => {
     reset();
     store = Store.open(dbPath);
     const groupsOf = (id: number): string[] => JSON.parse(store.messageById(id)?.groupsJson ?? '[]') as string[];
-    expect([before, owner, reply, member, withSelf, dm, toPair].map(groupsOf)).toEqual([[], ['team'], [], ['team'], ['team'], [], ['pair']]);
-    expect(store.listGroups().map((g) => [g.name, g.threadId])).toEqual([['pair', store.messageById(toPair)?.threadId], ['team', t1]]);
+    expect([before, owner, reply, member, withSelf, dm, toPair].map(groupsOf)).toEqual([[], ['squad'], [], ['squad'], ['squad'], [], ['pair']]);
+    expect(store.listGroups().map((g) => [g.name, g.threadId])).toEqual([['pair', store.messageById(toPair)?.threadId], ['squad', t1]]);
     // It runs once: a database already at version 1 is left alone.
     store.close();
     const raw = new Database(dbPath);
@@ -836,6 +837,7 @@ describe('Store', () => {
   });
 
   it('stores groups on a message and applies a thread patch key by key', () => {
+    store.createGroup('ops', 1);
     const tid = store.createThread('s', 1);
     const { id } = appendMessage(tid, { groups: ['crew', 'ops'] });
     expect(store.messageById(id)?.groupsJson).toBe('["crew","ops"]');
@@ -1034,10 +1036,20 @@ describe('a database from before threads went on', () => {
     const id = store.createThread('alpha', 1);
     store.close();
     const old = new Database(dbPath);
-    old.exec('ALTER TABLE threads DROP COLUMN continues');
+    old.exec('DROP INDEX idx_threads_continues; ALTER TABLE threads DROP COLUMN continues');
     old.close();
     store = Store.open(dbPath);
     expect([store.continuesOf(id), store.continuationOf(id)]).toEqual([null, null]);
+  });
+
+  it('opens an older database that has no column for announcements', () => {
+    store.close();
+    const old = new Database(dbPath);
+    old.exec('ALTER TABLE messages DROP COLUMN to_all');
+    old.close();
+    store = Store.open(dbPath);
+    const tid = store.createThread('alpha', 1);
+    expect(store.messageById(appendMessage(tid).id)?.toAll).toBe(false);
   });
 });
 
