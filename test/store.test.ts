@@ -985,6 +985,18 @@ describe('a database from 0.6.0', () => {
   });
 });
 
+describe('a database from before threads went on', () => {
+  it('opens and its threads continue nothing', () => {
+    const id = store.createThread('alpha', 1);
+    store.close();
+    const old = new Database(dbPath);
+    old.exec('ALTER TABLE threads DROP COLUMN continues');
+    old.close();
+    store = Store.open(dbPath);
+    expect([store.continuesOf(id), store.continuationOf(id)]).toEqual([null, null]);
+  });
+});
+
 describe('a merge of two names that share messages', () => {
   const ask = (sender: string, recipients: string[]): number => {
     const id = appendMessage(store.createThread(sender, 1), { sender }).id;

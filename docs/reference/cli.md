@@ -76,7 +76,9 @@ murmur thread [<id> [--since <n>] [--full] [--message <id>]]
 
 With no id (and no flags) it lists the 10 most recent threads, newest activity first, one per line: `t<id> s<latestSeq> <last activity ISO time> <participants> <message count> <opening first line>`.
 
-Without flags a thread shows its newest 50 messages and how many older ones it left out. `--since <n>` returns only messages with `seq` newer than n; `--full` includes bodies; `--message <id>` returns only that message and the replies to it (full bodies), the per-question read. An id that is not in the thread is an error.
+Without flags a thread shows its newest 50 messages and how many older ones it left out. `--since <n>` returns only messages with `seq` newer than n; `--full` includes bodies; `--message <id>` returns only that message and the replies to it (full bodies), the per-question read. An id that is not in the thread is an error. A thread linked to a full one starts with `goes on from thread <id>`, `goes on in thread <id>` or both.
+
+After `send` and `reply`, `left out, inbox full: <names>` names the group members it was not delivered to. After `send`, `thread <id> is full, this went to thread <id>, which goes on from it` says the message was moved.
 
 ## groups
 

@@ -68,7 +68,7 @@ export const INSTRUCTIONS =
   'status arrives as a one-line card that wakes no one and lapses after 24 hours).';
 
 // Characters of INSTRUCTIONS plus the tool list as JSON, which every context holds; a test gives the new number.
-export const INTRO_CHARS = 8777;
+export const INTRO_CHARS = 8836;
 
 export const REPLY_TO =
   'Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups';
@@ -129,7 +129,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
     _meta: META,
     description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group\'s conversation; set newThread to start a separate topic.',
     inputSchema: {
-      threadId: z.number().int().optional(),
+      threadId: z.number().int().optional().describe('A full thread goes on; the answer names it'),
       to: z.array(z.string().min(1)).min(1),
       body: z.string().min(1),
       references: z.array(z.string()).optional().describe('Topic label first, then ids: rows, decisions, m<id>, paths, commits'),

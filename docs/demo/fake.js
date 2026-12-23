@@ -174,6 +174,15 @@ for (let i = 1; i <= 411; i += 1) {
     { kind: i % 2 ? 'status' : null, mode: 'push', at: ago(at) });
 }
 
+// A full thread and the one that goes on from it.
+const soak = seed(['test-runner', 'api-builder', 4000, 'status', 'Soak test of the rate limiter', [], { name: 'Soak test' }]);
+for (let i = 1; i < 500; i += 1) {
+  post(soak.threadId, i % 2 ? 'api-builder' : 'test-runner', 'Round ' + String(i) + ': ' + String(58 + (i % 5)) + ' requests a minute held', { [i % 2 ? 'test-runner' : 'api-builder']: 'acknowledged' }, { at: ago(4000 - i) });
+}
+const more = seed(['test-runner', 'api-builder', 3400, 'status', 'Round 500: still holding', [], { name: 'Soak test' }]);
+threads.get(soak.threadId).continuedBy = more.threadId;
+threads.get(more.threadId).continues = soak.threadId;
+
 /* ---------- what one message or thread looks like ---------- */
 
 const summary = (m) => ({

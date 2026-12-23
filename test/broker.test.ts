@@ -51,6 +51,8 @@ import type {
   WaitResult,
 } from '../src/protocol.js';
 import { Store } from '../src/store.js';
+import { fillThread } from './fixtures/full.js';
+import { THREAD_CAP } from '../src/protocol.js';
 import { usageRows } from './fixtures/usage.js';
 
 // Broker tests boot a real Broker on a temp MURMUR_HOME with a real Store and
@@ -1086,6 +1088,21 @@ describe('wait', () => {
     const result = await pending;
     expect(result).toMatchObject({ threadId: ask.threadId, conditionMet: true, timedOut: false });
     expect(result.matrix.map((r) => r.recipient).sort()).toEqual(['bob', 'carol']);
+  });
+
+  it('ends a wait on the last question of a full thread with its answer', async () => {
+    const stack = await buildStack();
+    const alice = await connectAdapter(stack, 'alice', 5088);
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const first = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'open' });
+    fillThread(stack.store, first.threadId, THREAD_CAP - 1);
+    const ask = await req<SendResult>(alice.client, { type: 'send', threadId: first.threadId, to: ['bob'], body: 'last one' });
+    const pending = req<WaitResult>(alice.client, { type: 'wait', threadId: ask.threadId, until: 'all_replied', timeoutMs: 20000 });
+    await yieldTurn();
+    await yieldTurn();
+    const reply = await req<ReplyResult>(bob.client, { type: 'reply', messageId: ask.messageId, body: 'yes' });
+    expect(reply).toMatchObject({ threadId: first.threadId, seq: THREAD_CAP });
+    expect(await pending).toMatchObject({ conditionMet: true, replies: [{ body: 'yes' }] });
   });
 
   it('accepts a choice verdict over the wire and hands it to the waiting asker', async () => {

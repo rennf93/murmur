@@ -360,6 +360,8 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .tv-sub { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 13px; color: var(--fg-2); }
 .tv-sub.ok { color: var(--success); }
 .tv-sub b { font-weight: 600; }
+.tv-sub span { flex: none; }
+.tv-sub a { min-width: 0; min-height: 24px; line-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .tv-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; font-size: 13px; color: var(--fg-3); }
 .tv-meta { min-width: 0; }
 .tv-meta .who { display: flex; min-width: 0; align-items: center; gap: 2px; }
@@ -812,9 +814,9 @@ button.ti:hover { background: var(--surface-sunken); }
   .tv-head h2 { -webkit-line-clamp: 1; font-size: 16px; }
   .tv-edit { display: none; } /* Rename is in the menu beside it. */
   .tv-sub { grid-column: 1 / -1; margin: 0; }
-  .tv-sub:not(.ok) { display: none; } /* The group badge below says the same. */
-  .tv-meta { grid-area: 3 / 1 / 4 / 3; margin: 0; }
-  .tv-actions { grid-area: 3 / 3; align-self: end; }
+  .tv-sub:not(.ok, .tv-link) { display: none; } /* The group badge below says the same. */
+  .tv-meta { grid-column: 1 / 3; margin: 0; } /* after the lines above, however many */
+  .tv-actions { grid-column: 3; align-self: end; }
   .tv-actions .btn-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* One waiting message: its own card offers Mark done. */
   #tv-done[data-n="1"] { display: none; }
@@ -941,7 +943,7 @@ a.btn { text-decoration: none; }
 .page.fill .tab-panel { flex: 1; min-height: 0; }
 .conv { position: relative; height: 100%; min-height: 0; overflow: hidden; border-radius: var(--radius); background: var(--surface-0); box-shadow: 0 0 0 1px var(--line); }
 .conv .empty { height: 100%; }
-.conv .back-btn, .conv .tv-sub:not(.ok) { display: none; }
+.conv .back-btn, .conv .tv-sub:not(.ok, .tv-link) { display: none; }
 @media (min-width: 1760px) {
   .grp .page-in { max-width: 1760px; padding: 32px 40px 64px; gap: 24px; }
   .grp.fill .page-in { padding-bottom: 24px; }

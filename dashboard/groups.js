@@ -298,7 +298,10 @@ function conversationTab(at) {
     const lent = !el.dataset.sig && !!el.firstChild && !!state.thread && state.thread.id !== g.threadId;
     // A thread name being typed is work too.
     if (lent && !follow && state.dock && state.dock.id === state.thread.id && (state.dock.touched() || el.querySelector('#tv-titlebox[data-editing]'))) {
-      const text = 'The conversation of @' + name + ' moved on. ' + (state.dock.chosen() ? '' : 'This goes to the people of this thread. ');
+      // A full thread's box goes on writing to the group that went on.
+      const { continuedBy, chainEnd } = state.thread;
+      const along = continuedBy && (!chainEnd || chainEnd === g.threadId);
+      const text = 'The conversation of @' + name + ' moved on. ' + (along || state.dock.chosen() ? '' : 'This goes to the people of this thread. ');
       if (said.textContent !== text) said.textContent = text; // role=status reads every write aloud
       const dock = el.querySelector('.dock-in');
       if (dock && line.parentElement !== dock) dock.prepend(line);

@@ -1194,7 +1194,7 @@ async function readThread(id, msg) {
     const omitted = around === null ? (data.omitted || 0) : 0;
     const known = state.index.get(id);
     state.thread = Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around === null ? 'latest' : 'around', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around === null ? omitted > 0 : (messages.length > 0 && messages[0].seq > 0) },
-      { name: data.name !== undefined ? data.name : (known && known.name) || null, state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null, stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) });
+      { continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null, state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null, stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) });
     messages.forEach(noteMessage);
     renderThread();
     const scroll = $('.tv-scroll', el.view);
@@ -1202,15 +1202,61 @@ async function readThread(id, msg) {
     if (hit) { hit.classList.add('hit', 'flash'); hit.scrollIntoView({ block: 'center' }); }
     else scroll.scrollTop = scroll.scrollHeight;
     restoreAt(scroll);
+    if (state.focusBox === id) $('.dock textarea', el.view)?.focus({ preventScroll: true });
+    state.focusBox = null;
+    if (state.thread.continuedBy) followChain(state.thread);
   } catch (e) {
     if (seq !== state.loadSeq) return;
     state.shown = null;
+    state.focusBox = null;
     if (e.code === 'unknown_thread') { closeThread(); toast('Thread t' + id + ' does not exist.', 'info'); go('#/chat', { replace: true }); return; }
     el.view.replaceChildren(empty('alert', 'Could not open this thread', e.message, { label: 'Try again', run: () => loadThread(id, msg) }));
   }
 }
 
 const groupOfThread = (id) => state.groups.find((g) => g.threadId === id) || null;
+
+/* ---------- a full thread goes on in another ---------- */
+const WENT_ON = 'That thread was full. This one goes on from it.';
+/** A thread's facts and its first message. */
+const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
+/** A link with the other thread's title, in the title's own style. */
+function threadLink(id) {
+  const a = h('a', { href: '#/chat/t' + id });
+  const paint = (name, first) => {
+    const sp = subjectParts(name, first);
+    a.title = sp.full;
+    a.replaceChildren(...[sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || 'Thread t' + id].filter(Boolean));
+  };
+  const known = state.index.get(id);
+  if (known) paint(known.name, known.first);
+  else { paint(null, 'Thread t' + id); headOf(id).then((d) => paint(d.name, d.messages[0] && d.messages[0].firstLine), () => {}); }
+  return a;
+}
+const linkLine = (text, id) => (id ? h('p', { class: 'tv-sub tv-link' }, h('span', { text }), threadLink(id)) : null);
+/** The last thread of the chain: the box of a continued thread writes to the group whose conversation that is. */
+async function followChain(t) {
+  let end = t.continuedBy;
+  try { for (let next = end; next; next = (await headOf(end)).continuedBy) end = next; } catch (_) { /* the last one reached */ }
+  t.chainEnd = end;
+  if (state.thread !== t || !state.dock) return;
+  state.dock.paint();
+  if (page !== chatPage) refreshPage(); // a group's line above the box depends on it
+}
+/** A new thread began while a full one is open: it may be the one that goes on from it. */
+async function relink(t) {
+  const d = await headOf(t.id).catch(() => null);
+  if (!d || !d.continuedBy || state.thread !== t) return;
+  t.continuedBy = d.continuedBy;
+  repaintHeadFull();
+  followChain(t);
+}
+/** Some of a group were not reached. */
+function leftOutNotice(res) {
+  const names = (res.fullInbox || []).map(nameOf);
+  if (names.length) toast('Not delivered to ' + names.join(', ') + (names.length > 1 ? ': their inboxes are full.' : ': its inbox is full.'), 'info');
+}
+const wentOnLink = (id) => toast(WENT_ON, 'info', { label: 'Open', run: () => openThread(id) });
 function buildHead(t) {
   const parts = threadParticipants(t);
   const g = groupOfThread(t.id);
@@ -1224,6 +1270,8 @@ function buildHead(t) {
         h('h2', { id: 'tv-title', title: sp.full }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, h('span', { class: 'tv-t', title: sp.full, onclick: startRename, text: sp.text || 'Thread t' + t.id })),
         h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename }, icon('pencil', 's'))),
       g ? h('p', { class: 'tv-sub' }, icon('users', 'xs'), 'Conversation of ', h('b', { text: '@' + g.name })) : null,
+      linkLine('Goes on from', t.continues),
+      linkLine('Goes on in', t.continuedBy),
       resolved ? h('p', { class: 'tv-sub ok' }, icon('ccheck', 'xs'), 'Resolved' + (t.stateBy ? ' by ' + nameOf(t.stateBy) : '') + (t.stateAt ? ', ' + ago(t.stateAt) : '')) : null,
       h('div', { class: 'tv-meta' },
         plusId(stack(parts, 6), 'tv-plus-people'),
@@ -1591,7 +1639,8 @@ async function showLive(m) {
 }
 function appendLive(m) {
   const t = state.thread;
-  if (!t || t.mode !== 'latest' || m.threadId !== t.id || t.messages.some((x) => x.id === m.id)) return;
+  // The stream replays old messages when the dashboard starts: what is above the window belongs to "Show earlier".
+  if (!t || t.mode !== 'latest' || m.threadId !== t.id || m.seq < t.topSeq || t.messages.some((x) => x.id === m.id)) return;
   // Any new message reopens and unarchives a thread; the server's own resolve notice is the one exception.
   // A notice older than the thread's last change of state says nothing new.
   const late = m.createdAt <= (t.stateAt || 0);
@@ -2291,11 +2340,13 @@ function openComposer(o = {}) {
       return {
         done: (res, payload) => {
           toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
+          leftOutNotice(res);
           refreshSoon();
-          if (!shown()) return;
+          if (!shown()) { if (res.continues) wentOnLink(res.threadId); return; }
           tools = null;
           closeLayer(el.sheetLayer);
           openThread(res.threadId);
+          if (res.continues) toast(WENT_ON, 'info');
         },
         fail: (why) => {
           if (shown()) {
@@ -2342,6 +2393,8 @@ function buildDock(t) {
   const occupied = (d) => !!(d && (d.body || d.refs || d.kind || d.mode || d.reply || d.to));
   const waitLine = h('p', { class: 'wait-line', role: 'status', hidden: true, text: 'Send is off until the groups have loaded.' });
   const save = () => { const d = m.save(); keepDraft(t.id, occupied(d) ? d : null); };
+  // A continued thread's box stays addressed to the group that went on.
+  const boxGroup = () => groupOfThread(t.chainEnd || t.id);
   // Why Send is off, only once it has been off for a second.
   let late = false;
   if (!state.groupsSeen) setTimeout(() => { late = true; paint(); }, 1000);
@@ -2349,7 +2402,7 @@ function buildDock(t) {
     if (!tools) return;
     m.follow();
     waitLine.hidden = !late || !!(reply || m.c.chosen || state.groupsSeen);
-    const g = groupOfThread(t.id);
+    const g = boxGroup();
     m.body.placeholder = g ? 'Message @' + g.name : 'Reply in this thread';
     tools.paint();
     tools.modeBtn.hidden = !!reply;
@@ -2370,9 +2423,9 @@ function buildDock(t) {
   const changed = () => { if (tools) { paint(); save(); } };
   const m = makeComposer({
     dock: true, button: send, threadId: t.id, rows: 1, bodyLabel: 'Reply in this thread',
-    to: () => { const g = groupOfThread(t.id); return g ? ['@' + g.name] : threadParticipants(t).filter((x) => x !== state.owner && !isArchived(x)); },
+    to: () => { const g = boxGroup(); return g ? ['@' + g.name] : threadParticipants(t).filter((x) => x !== state.owner && !isArchived(x)); },
     // A thread may be a group's conversation: nothing goes to single participants before the groups are known.
-    pending: () => !state.groupsSeen,
+    pending: () => !state.groupsSeen || !!(t.continuedBy && !t.chainEnd),
     replying: () => reply,
     onChange: () => changed(),
     take: (d) => {
@@ -2408,7 +2461,10 @@ function buildDock(t) {
     if (!r) toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
     else if (!owed) toast('Reply sent');
     else try { await markDone([r.id], { quiet: true, lenient: true }); toast('Replied and marked done'); } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
+    leftOutNotice(res);
     refreshSoon();
+    // A reply stays with its question, so only a send of its own can have landed elsewhere.
+    if (!r && res.continues && res.threadId !== t.id) return wentOn(res.threadId, at);
     const now = state.thread;
     if (!now || now.id !== t.id) return;
     const sc = $('.tv-scroll', el.view);
@@ -2430,6 +2486,18 @@ function buildDock(t) {
       if (!stayed()) return;
     }
     sc.scrollTop = sc.scrollHeight;
+  }
+  /** The thread was full. The owner who is still waiting here goes along; a busy one, or one who moved on, gets a link. */
+  async function wentOn(to, at) {
+    if (viewShown() && state.sel === to) return toast(WENT_ON, 'info'); // the stream showed it before the answer
+    const sc = $('.tv-scroll', el.view);
+    const waiting = viewShown() && state.thread === t && state.sel === t.id && sc && sc.scrollTop === at && !m.body.value && !$('.layer.open');
+    if (!waiting) return wentOnLink(to);
+    toast(WENT_ON, 'info');
+    state.focusBox = to;
+    if (page === chatPage) return openThread(to);
+    await loadGroups();
+    refreshPage();
   }
   m.body.classList.add('dock-ta', 'grow');
 
@@ -2668,7 +2736,9 @@ function connectSSE() {
     let m;
     try { m = JSON.parse(ev.data); } catch (_) { return; }
     noteMessage(m);
-    if (state.thread && m.threadId === state.thread.id) showLive(m);
+    const open = state.thread;
+    if (open && m.threadId === open.id) showLive(m);
+    else if (open && m.seq === 0 && threadCount(open) >= 500) relink(open);
     refreshSoon();
   });
   es.onerror = () => {

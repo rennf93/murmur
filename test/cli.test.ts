@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fillInbox, fillThread } from './fixtures/full.js';
+import { THREAD_CAP } from '../src/protocol.js';
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
 import { identityMessage, nameMessage } from '../src/cli-identity.js';
@@ -524,6 +526,39 @@ describe('thread', () => {
     expect(await runCli(['thread'], list.io)).toBe(0);
     const first = list.out.join('').split('\n')[0] ?? '';
     expect(first).toMatch(new RegExp('^t' + String(threadId) + ' s0 \\d{4}-\\d\\d-\\d\\dT\\S+ alice,renn 1 listed$'));
+  });
+
+  it('says where a full thread goes on and who was left out', async () => {
+    await connectPeer('ann');
+    await connectPeer('ben');
+    expect(await runCli(['groups', 'create', 'studio'], capture().io)).toBe(0);
+    expect(await runCli(['groups', 'add', 'studio', 'ann', 'ben'], capture().io)).toBe(0);
+    const open = capture();
+    expect(await runCli(['send', 'studio', 'open', 'it'], open.io)).toBe(0);
+    const full = Number(/thread (\d+) seq/.exec(open.out.join(''))?.[1]);
+    fillThread(store, full);
+    fillInbox(store, 'ben');
+    const cap = capture();
+    expect(await runCli(['send', '--thread', String(full), 'studio', 'go', 'on'], cap.io)).toBe(0);
+    const next = Number(/thread (\d+) seq/.exec(cap.out.join(''))?.[1]);
+    expect(cap.out.join('').split('\n').slice(2)).toEqual([
+      'thread ' + String(full) + ' is full, this went to thread ' + String(next) + ', which goes on from it',
+      'left out, inbox full: ben',
+      '',
+    ]);
+    const after = capture();
+    expect(await runCli(['thread', String(next)], after.io)).toBe(0);
+    expect(after.out.join('')).toBe('goes on from thread ' + String(full) + '\n0 renn go on\n');
+    const before = capture();
+    expect(await runCli(['thread', String(full), '--since', String(THREAD_CAP - 2)], before.io)).toBe(0);
+    expect(before.out.join('')).toBe('goes on in thread ' + String(next) + '\n' + String(THREAD_CAP - 1) + ' builder filler ' + String(THREAD_CAP - 1) + '\n');
+    const replied = capture();
+    const asked = Number(/message (\d+)/.exec(cap.out.join(''))?.[1]);
+    expect(await runCli(['reply', String(asked), '--as', 'ann', '--to', 'studio', 'done'], replied.io)).toBe(0);
+    expect(replied.out.join('').split('\n').slice(2)).toEqual(['left out, inbox full: ben', '']);
+    // Later tests count what waits on the owner.
+    store.inboxFor('renn', true).messages.forEach((m) => store.markDelivered(m.id, 'renn', 1));
+    expect(await runCli(['groups', 'delete', 'studio'], capture().io)).toBe(0);
   });
 
   it('reads one question and its replies with --message', async () => {
