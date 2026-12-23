@@ -1818,6 +1818,39 @@ function trapTab(e, layer) {
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 }
 
+/* ---------- scrollbars: drawn only while a pane scrolls, or the pointer is at its bar ---------- */
+function watchScrollbars() {
+  const timers = new WeakMap();
+  let held = null; // the pane whose bar the pointer is on
+  const hold = (node) => {
+    if (node === held) return;
+    if (held) held.classList.remove('at-bar');
+    held = node;
+    if (held) held.classList.add('at-bar');
+  };
+  document.addEventListener('scroll', (e) => {
+    const node = e.target === document ? document.documentElement : e.target;
+    node.classList.add('scrolling');
+    clearTimeout(timers.get(node));
+    timers.set(node, setTimeout(() => node.classList.remove('scrolling'), 1000));
+  }, { capture: true, passive: true });
+  const scrolls = (overflow) => overflow === 'auto' || overflow === 'scroll';
+  document.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    let node = e.target;
+    for (; node instanceof Element; node = node.parentElement) {
+      const down = node.scrollHeight > node.clientHeight;
+      const across = node.scrollWidth > node.clientWidth;
+      if (!down && !across) continue;
+      const box = node.getBoundingClientRect();
+      const css = getComputedStyle(node);
+      if ((down && box.right - e.clientX <= 14 && scrolls(css.overflowY)) || (across && box.bottom - e.clientY <= 14 && scrolls(css.overflowX))) break;
+    }
+    hold(node instanceof Element ? node : null);
+  }, { passive: true });
+  document.documentElement.addEventListener('pointerleave', () => hold(null));
+}
+
 /* palette */
 const pal = { items: [], active: 0, mode: 'normal', hits: [], q: '', kinds: new Set(), current: false, found: [], foundFor: '' };
 function markText(snippet) {
@@ -2874,6 +2907,7 @@ function boot() {
   // The skip link moves focus and leaves the address alone, which names the page.
   el.skip.addEventListener('click', (e) => { e.preventDefault(); (page === chatPage ? $('#threadlist-wrap') : el.main).focus(); });
   document.addEventListener('keydown', onKey);
+  watchScrollbars();
 
   for (const layer of [el.paletteLayer, el.sheetLayer, el.keysLayer, el.confirmLayer]) {
     layer.addEventListener('click', (e) => { if (e.target.hasAttribute('data-close')) closeLayer(layer); });

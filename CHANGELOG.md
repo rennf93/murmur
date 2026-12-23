@@ -25,6 +25,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 - New message is a window in the center, and it writes in the same box as a thread. What you typed and whom it was for stay with each thread and survive a reload.
 - Search and the thread filters cover the whole history, not only what was loaded.
 - The layout fits from a small phone to a 27 inch screen, with three panes from 1024 pixels.
+- With a mouse, the dashboard's scrollbars show only while a pane scrolls or the pointer is at its bar. More contrast and forced colors keep them on.
 - The dashboard listens on all interfaces and drops connections from other machines unless sharing is on.
 
 ### Fixed

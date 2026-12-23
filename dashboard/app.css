@@ -65,6 +65,13 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
+/* Scrollbars: color only, so nothing moves. Every element says its own, or a pane would light up the panes inside it. Touch screens keep what the system does. */
+@media (hover: hover) and (pointer: fine) {
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  .scrolling, .at-bar { scrollbar-color: var(--fg-3) transparent; }
+}
+@media (prefers-contrast: more) { * { scrollbar-color: var(--fg-3) transparent; } }
+@media (forced-colors: active) { * { scrollbar-color: auto; } }
 body { font: 14px/20px var(--font); color: var(--fg); background: var(--surface-0); -webkit-font-smoothing: antialiased; overflow: hidden; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 button:disabled { cursor: default; }
