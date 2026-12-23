@@ -29,6 +29,7 @@ export function connectSSE() {
     let m;
     try { m = JSON.parse(ev.data); } catch (_) { return; }
     noteMessage(m);
+    redraw('message', m);
     const open = state.thread;
     if (open && m.threadId === open.id) showLive(m);
     else if (open && m.seq === 0 && threadCount(open) >= 500) relink(open);

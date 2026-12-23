@@ -31,6 +31,12 @@ export function refreshTimes() {
   document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = rel(Number(n.dataset.t), n.dataset.s === '1'); });
 }
 /** "2h ago", "just now", "yesterday", "on Dec 3". */
+/** A time of an earlier visit: "18:40", "yesterday 18:40", or with its date. */
+export function momentOf(ts) {
+  const day = (d) => new Date(d).toDateString();
+  const when = day(ts) === day(now()) ? '' : day(ts) === day(now() - 86400000) ? 'yesterday ' : DATE_SHORT.format(ts) + ' ';
+  return when + TIME.format(ts);
+}
 export function ago(ts) {
   const r = rel(ts);
   if (r === 'now') return 'just now';

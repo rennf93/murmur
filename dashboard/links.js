@@ -20,7 +20,8 @@ export function where() {
 }
 /** Where the address `/` goes: a sign-in code comes along, an address of the old form goes to its new one. */
 export function forwardTo(hash, last) {
-  const page = ['overview', 'groups', 'sessions', 'usage', 'health', 'settings'].includes(last) ? ROOT + last : chat();
+  const known = ['chat', 'groups', 'sessions', 'usage', 'health', 'settings'].includes(last);
+  const page = known ? ROOT + last : overview();
   if (hash.startsWith('#/') && hash.length > 2) {
     // Whoever made the link wrote the rest: `//host` and `\host` would leave for that site.
     const to = new URL(ROOT + hash.slice(2), location.href);

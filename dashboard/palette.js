@@ -72,7 +72,7 @@ function paletteItems(q) {
 export function buildPalette() {
   let groups;
   if (pal.mode === 'hits') {
-    groups = pal.hits.length ? [{ label: 'Messages matching \u201c' + pal.q + '\u201d',
+    groups = pal.hits.length ? [{ label: pal.q ? 'Messages matching \u201c' + pal.q + '\u201d' : 'Messages: ' + [...pal.kinds].join(', '),
       items: pal.hits.map((hit) => ({ icon: 'message', title: hit.firstLine || '(no subject)', snippet: hit.snippet,
         right: nameOf(hit.sender) + ' \u00b7 ' + rel(hit.createdAt),
         href: thread(hit.threadId, hit.id), run: () => openThread(hit.threadId, { msg: hit.id }) })) }] : [];
@@ -138,10 +138,10 @@ export const findThreads = debounce(async () => {
 }, 150);
 /** Filters apply to searches: shown once there is text to search for or results on screen. */
 export function palFilterVis() { el.palFilters.hidden = !(pal.mode === 'hits' || el.palInput.value.trim()); }
+const paintKinds = () => el.palFilters.querySelectorAll('[data-k]')
+  .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === '__cur' ? pal.current : pal.kinds.has(b.dataset.k))));
 export function buildPalFilters() {
-  const paint = () => el.palFilters.querySelectorAll('[data-k]')
-    .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === '__cur' ? pal.current : pal.kinds.has(b.dataset.k))));
-  const change = () => { paint(); if (pal.mode === 'hits') runSearch(el.palInput.value.trim()); };
+  const change = () => { paintKinds(); if (pal.mode === 'hits') runSearch(el.palInput.value.trim()); };
   el.palFilters.replaceChildren(
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Kinds' },
       KINDS.map((k) => h('button', { type: 'button', class: 'chip', 'data-k': k, 'aria-pressed': 'false', onclick: () => {
@@ -154,8 +154,16 @@ export function buildPalFilters() {
     } }, 'Current decisions only'),
     h('span', { class: 'f-hint' }, 'Tip: from:name limits to one sender'));
 }
+/** The palette on the hits of these kinds, without a word to search for. */
+export function openKinds(kinds) {
+  openPalette();
+  pal.kinds = new Set(kinds);
+  buildPalFilters();
+  paintKinds();
+  runSearch('');
+}
 async function runSearch(raw) {
-  if (!raw) return;
+  if (!raw && !pal.kinds.size) return;
   let q = raw;
   let sender = '';
   const fm = /(?:^|\s)from:(\S+)/i.exec(q);
@@ -164,7 +172,7 @@ async function runSearch(raw) {
   try {
     const qs = '&limit=20' + (pal.kinds.size ? '&kinds=' + [...pal.kinds].join(',') : '') + (sender ? '&sender=' + encodeURIComponent(sender) : '')
       + (pal.current ? '&current=1' : '');
-    const data = q ? await api('/api/search?q=' + encodeURIComponent(q) + qs) : { hits: [] };
+    const data = q || pal.kinds.size ? await api('/api/search?q=' + encodeURIComponent(q) + qs) : { hits: [] };
     if (el.palInput.value.trim() !== raw) return;
     pal.mode = 'hits'; pal.hits = data.hits || []; pal.q = q || raw;
     buildPalette();

@@ -1,13 +1,227 @@
-/* Overview: what needs the owner. Its parts are not built yet. */
-import { h } from '../dom.js';
-import { skeleton } from '../rows.js';
+/* Overview: what needs the owner, and what is going on. */
+import { h, icon, rolls, sk, skRow } from '../dom.js';
+import { onRedraw, state } from '../state.js';
+import { ago, fmtN, folderOf, isLive, machineOf, momentOf, nameOf, plural, rel, subjectParts, timeEl } from '../format.js';
+import { api } from '../api.js';
+import { chat, group, groups as allGroups, health, session, sessions, thread, usage } from '../links.js';
+import { hand } from '../handover.js';
+import { loadInbox, problems, reloadAll } from '../store.js';
+import { avatar } from '../people.js';
+import { openKinds } from '../palette.js';
+import { draw, failure, note } from '../rows.js';
 import { start } from '../frame.js';
+import { owed, paintAttention } from '../overview-attention.js';
+import { paintMap, travel } from '../overview-map.js';
+import { short, usageSums } from '../usage-sums.js';
 
+const SKELETON_AFTER = 150;
+const USAGE_EVERY = 60 * 1000;
+const SINCE_KINDS = ['decision', 'blocker', 'pivot'];
+const SINCE_SHOWN = 5;
+
+/** The parts of the document, filled as their answers arrive. */
+let parts = null;
+const got = { since: null, hits: null, usage: null, usageAt: 0 };
+
+function panel(title, link) {
+  const count = h('span', { class: 'num' });
+  const body = h('div', { class: 'panel-rows' });
+  const node = h('section', { class: 'panel', 'aria-label': title, hidden: true },
+    h('div', { class: 'panel-h' }, h('h2', { text: title, tabindex: '-1' }), count, h('span', { class: 'spacer' }), link), body);
+  return { node, body, count };
+}
+const headLink = (text, href) => h('a', { class: 'lk', href, text });
+function number(label, href, onclick) {
+  const value = h('b');
+  const line = h('span');
+  return { node: h('a', { class: 'kpi', href, onclick }, h('small', { text: label }), value, line), value, line };
+}
+function setNumber(k, key, value, line) {
+  k.value.textContent = value;
+  k.line.textContent = line;
+  rolls(k.value, key);
+}
+function paintNumbers() {
+  const { need, working, waiting, trouble } = parts;
+  const list = owed();
+  const total = state.inbox.unreadTotal;
+  setNumber(need, 'ov-need', fmtN(total), list.length ? 'oldest from ' + ago(list[0].createdAt) : 'nothing waiting');
+  const live = state.peers.filter((p) => !p.isOwner && isLive(p));
+  const busy = live.filter((p) => p.presence === 'busy').length;
+  setNumber(working, 'ov-busy', fmtN(busy), 'of ' + plural(live.length, 'live session', 'live sessions'));
+  const a = state.health;
+  if (a && a.version === null) {
+    setNumber(waiting, 'ov-wait', '-', 'restart the broker');
+  } else if (a) {
+    const oldest = Math.min(...a.waiting.map((w) => w.since));
+    setNumber(waiting, 'ov-wait', fmtN(a.waitingTotal), a.waiting.length ? 'longest since ' + ago(oldest) : 'nobody is waiting');
+  }
+  if (a || state.healthError) setNumber(trouble, 'ov-bad', a?.version === null ? '-' : fmtN(problems()), troubleLine());
+}
+function troubleLine() {
+  const a = state.health;
+  if (state.healthError?.code === 'broker_down') return 'the broker is not running';
+  if (!a) return '';
+  if (a.version === null) return 'restart the broker';
+  const near = a.near.sessions.length;
+  if (near) return near > 1 ? fmtN(near) + ' inboxes are nearly full' : 'an inbox is nearly full';
+  return a.version === a.dashboard ? 'all is well' : 'the broker needs a restart';
+}
+const age = (ts) => (ts ? timeEl(ts, 'muted num') : null);
+function paintWorking() {
+  const { working } = parts.panels;
+  const busy = state.peers.filter((p) => !p.isOwner && p.presence === 'busy').sort((a, b) => a.handle.localeCompare(b.handle));
+  working.node.hidden = false;
+  working.count.textContent = fmtN(busy.length);
+  draw(working.body, JSON.stringify(busy.map((p) => [p.handle, p.cwd, p.machine, p.busySince])), () => (busy.length ? busy.map((p) =>
+    h('a', { class: 'att', href: session(p.handle), 'data-k': p.handle }, avatar(p.handle, '', p.presence),
+      h('div', { class: 'att-t' }, h('b', { text: nameOf(p.handle) }),
+        h('small', { text: [folderOf(p.cwd), machineOf(p.machine)].filter(Boolean).join(' on ') })), age(p.busySince)))
+    : [h('p', { class: 'lead muted', text: 'Nobody is working right now.' })]));
+}
+function paintGroups() {
+  const { groups } = parts.panels;
+  const list = state.groups.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+  groups.node.hidden = !list.length;
+  groups.count.textContent = fmtN(list.length);
+  draw(groups.body, JSON.stringify(list.map((g) => [g.name, g.lastAt, g.last])), () => list.map((g) =>
+    h('a', { class: 'att', href: group(g.name), 'data-k': g.name }, h('span', { class: 'att-i you' }, icon('users', 's')),
+      h('div', { class: 'att-t' }, h('b', { text: g.name }),
+        h('small', { text: g.last ? nameOf(g.last.sender) + ': ' + g.last.firstLine : 'No messages yet' })), age(g.lastAt))));
+}
+/** "2 decisions, 1 blocker and 1 pivot". */
+function counted(hits) {
+  const said = SINCE_KINDS.flatMap((k) => {
+    const n = hits.filter((m) => m.kind === k).length;
+    return n ? [plural(n, k, k + 's')] : [];
+  });
+  const bold = said.map((text) => h('b', { text }));
+  return bold.flatMap((b, i) => [i === 0 ? null : i === bold.length - 1 ? ' and ' : ', ', b]);
+}
+/** "api-lead in Release 2.4", where the thread's name is known. */
+function saidIn(m) {
+  const t = state.index.get(m.threadId);
+  const name = t && (t.name || subjectParts(null, t.first).text);
+  const own = !name || name === subjectParts(null, m.firstLine).text;
+  return nameOf(m.sender) + (own ? '' : ' in ' + name);
+}
+function paintSince() {
+  const { since } = parts.panels;
+  since.node.hidden = !got.since || !got.hits;
+  if (since.node.hidden) return;
+  const hits = got.hits.slice().sort((a, b) => b.createdAt - a.createdAt);
+  const at = momentOf(got.since);
+  since.count.textContent = hits.length ? fmtN(hits.length) : '';
+  const lead = () => (hits.length ? h('p', { class: 'lead' }, at.charAt(0).toUpperCase() + at.slice(1) + ' to now: ', counted(hits), '.')
+    : h('p', { class: 'lead', text: 'Nothing new since ' + at + '.' }));
+  draw(since.body, JSON.stringify([at, hits.map((m) => [m.id, saidIn(m)])]), () => [
+    lead(),
+    ...hits.slice(0, SINCE_SHOWN).map((m) => h('a', { class: 'att', href: thread(m.threadId, m.id), 'data-k': 'm' + m.id },
+      h('span', { class: 'kcol' }, h('span', { class: 'badge k-' + m.kind, text: m.kind })),
+      h('div', { class: 'att-t' }, h('b', { text: subjectParts(null, m.firstLine).text }), h('small', { text: saidIn(m) })),
+      h('span', { class: 'muted num', text: rel(m.createdAt) })))]);
+}
+function paintUsage() {
+  const { spent } = parts.panels;
+  spent.node.hidden = !got.usage?.days;
+  if (spent.node.hidden) return;
+  const sums = usageSums(got.usage);
+  const top = Math.max(1, ...sums.days.map((v) => v || 0));
+  const fresh = sums.fresh === null ? 'not reported' : short(sums.fresh);
+  const net = sums.left < 0 ? 'Added by murmur' : 'Left out by murmur';
+  const amount = short(Math.abs(sums.left));
+  draw(spent.body, JSON.stringify(sums), () => [h('a', { class: 'ucard', href: usage(), 'data-k': 'usage' },
+  h('span', { class: 'spark', 'aria-hidden': 'true' }, sums.days.map((v, i) => h('i', { class: i === sums.days.length - 1 ? 'now' : '',
+    style: { height: ((v || 0) / top) * 100 + '%' } }))),
+  h('span', { class: 'upair' }, h('span', null, h('small', { text: 'New tokens' }), h('b', { text: fresh })),
+    h('span', null, h('small', { text: net }), h('b', { text: amount }), h('em', { text: 'estimate' }))))]);
+}
+function paintMapPanel() {
+  const { map } = parts.panels;
+  const live = state.peers.filter((p) => !p.isOwner && isLive(p)).length;
+  map.count.textContent = fmtN(live) + ' live';
+  map.node.hidden = !paintMap(map.body, state.health?.pairs || []);
+}
+function paintAway() {
+  const down = state.healthError?.code === 'broker_down' || state.stale;
+  parts.host.classList.toggle('away', down);
+  parts.away.hidden = !down;
+}
+function paint() {
+  if (!parts) return;
+  const ready = !!state.inbox && !state.loading.peers;
+  if (!ready) {
+    if (state.healthError && !parts.failed) {
+      parts.failed = failure(state.healthError, () => reloadAll());
+      parts.wait.replaceChildren(parts.failed);
+    }
+    return;
+  }
+  parts.wait.replaceChildren();
+  parts.all.hidden = false;
+  paintAway();
+  paintNumbers();
+  parts.panels.attention.node.hidden = false;
+  paintAttention(parts.panels.attention.body);
+  parts.panels.attention.count.textContent = fmtN(parts.panels.attention.body.querySelectorAll('.ask').length);
+  paintSince();
+  paintMapPanel();
+  paintUsage();
+  paintWorking();
+  paintGroups();
+}
+async function loadSince() {
+  const { since } = await api('/api/visit', { method: 'POST', body: {} });
+  got.since = since;
+  if (since) got.hits = (await api('/api/search?q=&kinds=' + SINCE_KINDS.join(',') + '&since=' + since + '&limit=50')).hits;
+}
+async function loadUsage() {
+  if (Date.now() - got.usageAt < USAGE_EVERY) return;
+  got.usageAt = Date.now();
+  got.usage = await api('/api/usage?days=14');
+}
+/* What fails keeps what it showed; the next round asks again. */
+async function refresh() {
+  paint();
+  // An answer given elsewhere sends no message, so the inbox is asked for too.
+  await Promise.allSettled([loadInbox(), loadSince(), loadUsage()]);
+  paint();
+}
+function build() {
+  const need = number('Need you', chat(), () => hand({ view: 'waiting' }));
+  const working = number('Working now', sessions());
+  const waiting = number('Waiting on each other', health());
+  const trouble = number('Problems', health());
+  const panels = {
+    attention: panel('Needs attention'),
+    since: panel('Since you left', h('button', { type: 'button', class: 'text-btn lk', onclick: () => openKinds(['decision']) }, 'All decisions')),
+    map: panel('Right now', h('span', { class: 'muted map-note', text: 'Lines: last hour' })),
+    spent: panel('Usage, last 14 days', headLink('Details', usage())),
+    working: panel('Working now', headLink('All sessions', sessions())),
+    groups: panel('Groups', headLink('All groups', allGroups())),
+  };
+  const col = (name, ...of) => h('div', { class: 'col ' + name }, of.map((x) => x.node));
+  const all = h('div', { class: 'ov-all', hidden: true }, h('div', { class: 'kpis' }, need.node, working.node, waiting.node, trouble.node),
+    h('div', { class: 'cols' }, col('c1', panels.attention, panels.since), col('c2', panels.map, panels.spent),
+      col('c3', panels.working, panels.groups)));
+  const away = note('The broker is not running. This is what was loaded before.');
+  away.hidden = true;
+  away.classList.add('ov-away');
+  return { need, working, waiting, trouble, panels, all, away, wait: h('div'), failed: null };
+}
 start({
   id: 'overview',
   open(host) {
-    host.replaceChildren(h('div', { class: 'page-in' },
-      h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'What needs you, and what is going on.' }))), skeleton()));
+    parts = Object.assign(build(), { host });
+    host.replaceChildren(h('div', { class: 'page-in' }, parts.away, parts.wait, parts.all));
+    setTimeout(() => {
+      if (parts.all.hidden && !parts.wait.childElementCount) parts.wait.replaceChildren(h('div', { class: 'panel' }, sk('100%', '64px'), skRow(), skRow()));
+    }, SKELETON_AFTER);
+    return refresh();
   },
-  refresh() {},
+  refresh,
 });
+onRedraw('list', paint);
+onRedraw('people', paint);
+onRedraw('health', paint);
+onRedraw('message', travel);
