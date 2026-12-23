@@ -1768,6 +1768,20 @@ describe('session titles', () => {
   });
 });
 
+describe('the name of a session the owner renamed', () => {
+  it('shows over the CLI title, until the session sets a display name itself', () => {
+    const start = (title: string): unknown => core.sessionEvent({ event: 'prompt', client: 'claude', cliSessionId: 'c1', host: alive(1), title });
+    start('Fix login bug');
+    core.renamePeerByOwner('fix-login-bug', 'auth-owner');
+    expect(store.getPeer('auth-owner')?.display).toBeNull();
+    start('Another title');
+    expect(store.getPeer('auth-owner')?.display).toBeNull();
+    core.register({ handle: 'auth-owner', display: 'Auth' });
+    start('A third title');
+    expect(store.getPeer('auth-owner')?.display).toBe('Auth');
+  });
+});
+
 describe('prune', () => {
   it('removes only peers nothing refers to', () => {
     store.upsertPeer('boss', null, null, true, 1);
@@ -2485,6 +2499,25 @@ describe('archived members of a group', () => {
     const before = store.messagesAfter(0, 10).length;
     core.groups('rename', 'crew', undefined, { to: 'builders' });
     expect(store.messagesAfter(0, 10)).toHaveLength(before);
+  });
+
+  it('refuses to rename a group onto a deleted one that has messages', () => {
+    crew();
+    core.groups('create', 'gone', ['alpha']);
+    say(['@gone']);
+    core.groups('delete', 'gone');
+    expectCoreError(() => core.groups('rename', 'crew', undefined, { to: 'gone' }), 'bad_request', 'the name gone belongs to a deleted group that has messages');
+  });
+
+  it('leaves no archived member out when the owner lists a group by name, and keeps it that group', () => {
+    store.upsertPeer('boss', null, null, true, now);
+    register('alpha', 'old');
+    core.groups('create', 'pair', ['alpha', 'old']);
+    store.setArchived(['old'], now);
+    const sent = core.send('boss', { threadId: null, to: ['alpha', 'old'], body: 'both' }).result;
+    expect(store.getDeliveries(sent.messageId).map((d) => d.recipient).sort()).toEqual(['alpha', 'old']);
+    expect(store.getPeer('old')?.archivedAt).toBeNull();
+    expect(core.groups('list')[0]?.threadId).toBe(sent.threadId);
   });
 
   it('creates a group with its members, or not at all', () => {

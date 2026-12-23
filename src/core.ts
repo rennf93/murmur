@@ -569,7 +569,8 @@ export class MurmurCore {
     // Naming one group's members is talking to the group: it leaves the archived
     // ones asleep, and with no thread named it is a send to that group.
     const match = resolved.groups.length === 0 ? this.namedGroup(resolved.recipients, sender) : null;
-    const away = match === null ? null : this.archivedAmong(resolved.recipients);
+    // The owner picking those names is naming them: nobody is left out.
+    const away = match === null || this.store.getPeer(sender)?.isOwner === true ? null : this.archivedAmong(resolved.recipients);
     const awake = away === null ? [] : resolved.recipients.filter((h) => !away.has(h));
     const recipients = awake.length === 0 ? resolved.recipients : awake;
     const named = arg.threadId === null && arg.newThread !== true ? match : null;
@@ -1213,7 +1214,13 @@ export class MurmurCore {
         break;
       }
       case 'rename': {
-        this.renameGroup(this.requireGroup(name), this.newGroupName(opts.to), ts);
+        const from = this.requireGroup(name);
+        const to = this.newGroupName(opts.to);
+        // The rename rewrites stored names, so it would merge the two histories for good.
+        if (this.store.groupInHistory(to)) {
+          throw new MurmurError('bad_request', 'the name ' + to + ' belongs to a deleted group that has messages');
+        }
+        this.renameGroup(from, to, ts);
         break;
       }
       case 'conversation': {
@@ -1404,7 +1411,8 @@ export class MurmurCore {
       this.moveSession(row, slug);
       current = this.store.sessionById(row.id) as SessionRow;
     }
-    this.store.upsertPeer(current.handle, title, null, false, this.nowMs());
+    // A session the owner renamed keeps showing its new name, not the CLI's title.
+    this.store.upsertPeer(current.handle, row.renamedFrom ? null : title, null, false, this.nowMs());
     return current;
   }
 
@@ -1575,6 +1583,7 @@ export class MurmurCore {
     }
     this.store.ownerNames(from, to);
     this.store.renamePeer(from, to);
+    this.store.clearDisplay(to);
     return to;
   }
 

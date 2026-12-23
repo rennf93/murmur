@@ -675,7 +675,7 @@ export class Broker {
         this.handleWait(conn, rec, id);
         return;
       case 'groups':
-        this.answer(conn, id, type, this.handleGroups(rec));
+        this.answer(conn, id, type, this.handleGroups(conn, rec));
         return;
       case 'status':
         this.answer(conn, id, type, this.handleStatus(rec));
@@ -1130,8 +1130,11 @@ export class Broker {
     return this.core.collect(threadId, conn.handle);
   }
 
-  private handleGroups(rec: Record<string, unknown>): GroupsResult[] {
+  private handleGroups(conn: ConnState, rec: Record<string, unknown>): GroupsResult[] {
     const action = reqEnum<GroupAction>(rec, 'action', GROUP_ACTIONS);
+    if (action === 'rename' || action === 'conversation') {
+      this.requireOwner(conn, 'renames a group or picks its conversation');
+    }
     const name = optString(rec, 'name');
     const members = optStringArray(rec, 'members');
     const to = optString(rec, 'to');

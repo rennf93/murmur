@@ -601,6 +601,16 @@ export class Store {
     ).run(handle, display, role, isOwner ? 1 : 0, now, now);
   }
 
+  // upsertPeer keeps the old value on null, so dropping a display name is its own write.
+  clearDisplay(handle: string): void {
+    this.stmt('UPDATE peers SET display = NULL WHERE handle = ?').run(handle);
+  }
+
+  // A group of this name has messages, whether or not it still exists.
+  groupInHistory(name: string): boolean {
+    return this.stmt('SELECT 1 FROM messages WHERE instr(groups_json, ?) > 0 LIMIT 1').get(JSON.stringify(name)) !== undefined;
+  }
+
   // A handle is a name for one identity, so a rename moves every reference
   // with it (peer row, sessions, native transport, group membership,
   // deliveries, sent messages, created threads, usage counts), atomically. Throws a plain

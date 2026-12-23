@@ -4458,4 +4458,14 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
       await expect(groups(bad)).rejects.toMatchObject({ code: 'bad_request' });
     }
   });
+
+  it.each([
+    { action: 'rename', to: 'hijacked' },
+    { action: 'conversation', threadId: null },
+  ])('refuses a session the group $action', async (change) => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await req(alpha.client, { type: 'groups', action: 'create', name: 'crew' });
+    await expect(req(alpha.client, { type: 'groups', name: 'crew', ...change })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner renames a group or picks its conversation' });
+  });
 });

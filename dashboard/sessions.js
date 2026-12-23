@@ -3,9 +3,8 @@ import {
   DATE_SHORT, announce, api, avatar, clientName, confirmFresh, copyText, empty, go, groupCall, h, here, icon, loadGroups, loadStatus, machineOf, nameOf, once, openComposer,
   openMenu, peerOf, peerSince, plural, presenceLine, setPerson, skRow, state, subjectParts, timeEl, toast,
 } from './app.js';
-import { OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, newGroup, note, skeleton, twin } from './groups.js';
+import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, newGroup, note, skeleton, twin } from './groups.js';
 
-const CAP = 200;
 const WARN = 150; // waiting messages from which the page says what happens at the cap
 const WEEK = 7 * 24 * 3600 * 1000;
 const sessions = () => state.peers.filter((p) => !p.isOwner);
@@ -29,7 +28,7 @@ async function changed() {
 
 /** Marks the waiting messages handled. Asks first, with the numbers: there is no way back. */
 export async function clearWaiting(handles) {
-  const waiting = () => handles.map(peerOf).filter((p) => p && p.backlog > 0);
+  const waiting = () => handles.map(peerOf).filter((p) => p && p.unread > 0);
   if (!waiting().length) { toast('Nothing is waiting for ' + (handles.length === 1 ? nameOf(handles[0]) : 'them'), 'info'); return; }
   let full = [];
   try {
@@ -38,13 +37,13 @@ export async function clearWaiting(handles) {
       full = waiting();
       const confirmLabel = 'Clear messages';
       if (!full.length) return { id: '', confirmLabel, off: true, title: 'Clear waiting messages?', text: 'Nothing is waiting any more.' };
-      const n = full.reduce((sum, p) => sum + p.backlog, 0);
+      const n = full.reduce((sum, p) => sum + p.unread, 0);
       const one = full.length === 1;
       const who = one ? nameOf(full[0].handle) : plural(full.length, 'session', 'sessions');
       return {
         id: full.map((p) => p.handle + ':' + p.createdAt).join(),
         title: 'Clear ' + plural(n, 'waiting message', 'waiting messages') + ' for ' + who + '?',
-        text: (one ? '' : words(full.map((p) => nameOf(p.handle) + ' (' + p.backlog + ')')) + '. ')
+        text: (one ? '' : words(full.map((p) => nameOf(p.handle) + ' (' + p.unread + ')')) + '. ')
           + 'They are marked handled, so ' + (one ? who + ' will not receive them' : 'these sessions will not receive them')
           + '. The messages stay in their threads and other recipients still get them. This cannot be undone.',
         confirmLabel,
@@ -111,7 +110,7 @@ function rowMenu(anchor, p) {
     { label: 'Message', icon: 'message', run: () => openComposer({ to: [p.handle] }) },
     { label: 'Rename', icon: 'pencil', disabled: oldBroker(), run: () => { opened = p.handle; go(link(p.handle) + '/rename'); } },
     { label: 'Add to group', icon: 'userplus', run: () => addToGroup(anchor, [p.handle]) },
-    { label: 'Clear waiting messages', icon: 'check2', disabled: !(p.backlog > 0), run: () => clearWaiting([p.handle]) },
+    { label: 'Clear waiting messages', icon: 'check2', disabled: !(p.unread > 0), run: () => clearWaiting([p.handle]) },
     p.archived ? { label: 'Unarchive', icon: 'archive', run: async () => { if (await archive([p.handle], false)) landOn(table.search); } }
       : { label: 'Archive', icon: 'archive', disabled: oldBroker() || live(p), sub: live(p) ? 'Only while offline' : null, run: async () => { if (await archive([p.handle])) landOn(table.search); } },
   ], { label: 'Actions for ' + nameOf(p.handle) });
@@ -169,7 +168,7 @@ function paintTable(error) {
   table.machine.firstChild.textContent = view.machine || 'Machine';
   table.group.firstChild.textContent = view.group || 'Group';
   table.old.hidden = !oldBroker();
-  const sig = JSON.stringify([view.show, list.map((p) => [p.handle, p.display, p.presence, p.client, p.machine, p.cwd, p.unanswered ?? p.unread, p.backlog, p.archived, view.picked.has(p.handle), groupsOf(p.handle).map((g) => g.name)])]);
+  const sig = JSON.stringify([view.show, list.map((p) => [p.handle, p.display, p.presence, p.client, p.machine, p.cwd, p.unanswered ?? p.unread, p.unread, p.backlog, p.archived, view.picked.has(p.handle), groupsOf(p.handle).map((g) => g.name)])]);
   draw(table.body, sig, () => {
     if (!list.length) return h('p', { class: 'rows-none', text: !all.length ? 'No sessions yet. An agent shows up here once it connects.' : view.q ? 'No session matches "' + view.q.trim() + '".' : 'No ' + (view.show === 'all' ? '' : view.show + ' ') + 'sessions.' });
     const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
@@ -275,8 +274,8 @@ async function rename(to, say, field) {
           id: mine.createdAt + ':' + other.createdAt,
           title,
           confirmLabel,
-          text: from + ' takes the name ' + to + '. Its ' + plural(mine.backlog || 0, 'waiting message', 'waiting messages') + ' and ' + plural(groupsOf(from).length, 'group', 'groups')
-            + ' move to ' + to + ', which has ' + (other.backlog || 0) + ' waiting, and the two become one session. Messages they sent each other stop waiting.'
+          text: from + ' takes the name ' + to + '. Its ' + plural(mine.unread || 0, 'waiting message', 'waiting messages') + ' and ' + plural(groupsOf(from).length, 'group', 'groups')
+            + ' move to ' + to + ', which has ' + (other.unread || 0) + ' waiting, and the two become one session. Messages they sent each other stop waiting.'
             + (other.archived ? ' ' + to + ' is archived: the merge brings it back.' : '') + ' This cannot be undone.',
         };
       });
@@ -354,9 +353,9 @@ function paintWaiting(p) {
   const { waiting } = one;
   const count = p.unanswered ?? p.unread ?? 0;
   nodes.waiting.count.textContent = String(count);
-  draw(nodes.waiting.act, String(p.backlog > 0), () => (p.backlog > 0 ? h('button', { type: 'button', class: 'lk', 'data-k': 'clear', onclick: async () => { await clearWaiting([one.name]); landOn(nodes.rename); }, text: 'Clear all' }) : null));
+  draw(nodes.waiting.act, String(p.unread > 0), () => (p.unread > 0 ? h('button', { type: 'button', class: 'lk', 'data-k': 'clear', onclick: async () => { await clearWaiting([one.name]); landOn(nodes.rename); }, text: 'Clear all' }) : null));
   const rows = waiting && waiting.messages;
-  draw(nodes.waiting.body, JSON.stringify([p.backlog, waiting && waiting.old, waiting && waiting.error, rows && rows.map((m) => m.id), one.more]), () => {
+  draw(nodes.waiting.body, JSON.stringify([p.unread, p.backlog, waiting && waiting.old, waiting && waiting.error, rows && rows.map((m) => m.id), one.more]), () => {
     const full = p.backlog >= WARN ? h('div', { class: 'panel-b full-b' }, meter(p), h('span', { class: 'num', text: ' of ' + CAP }),
       h('p', { class: 'muted', text: 'At ' + CAP + ', every message to it is refused, also one sent to a whole group it is in. Wake it, clear these, or archive it.' })) : null;
     if (!waiting) return [full, skRow(), skRow()];
@@ -523,7 +522,7 @@ function build() {
   const more = h('button', { type: 'button', class: 'icon-btn sm', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More actions', onclick: (e) => {
     const p = peerOf(one.name);
     openMenu(e.currentTarget, [
-      { label: 'Clear waiting messages', icon: 'check2', disabled: !(p.backlog > 0), run: () => clearWaiting([p.handle]) },
+      { label: 'Clear waiting messages', icon: 'check2', disabled: !(p.unread > 0), run: () => clearWaiting([p.handle]) },
       p.archived ? { label: 'Unarchive', icon: 'archive', run: () => archive([p.handle], false) }
         : { label: 'Archive', icon: 'archive', disabled: oldBroker() || live(p), sub: live(p) ? 'Only while offline' : null, run: () => archive([p.handle]) },
     ], { label: 'More actions' });

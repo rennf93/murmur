@@ -376,7 +376,7 @@ function decisionsTab(at) {
 }
 
 export const STATE_WORD = { busy: 'Working', idle: 'Idle', online: 'Online', offline: 'Offline', 'presumed-offline': 'Offline' };
-const CAP = 200; // waiting messages at which the broker refuses more
+export const CAP = 200; // waiting messages at which the broker refuses more
 export function meter(p) {
   const open = p.unanswered ?? p.unread ?? 0;
   if ((p.backlog || 0) < 100) return open ? h('span', { class: 'num', text: String(open) }) : muted('0');
