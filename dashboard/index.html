@@ -968,6 +968,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#find-your-way-in-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find your way in Chat
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#read-and-answer-what-waits-on-you" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1706,6 +1717,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#find-your-way-in-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find your way in Chat
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#read-and-answer-what-waits-on-you" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1870,8 +1892,8 @@
 
 <h1 id="use-the-dashboard">Use the dashboard<a class="headerlink" href="#use-the-dashboard" title="Permanent link">&para;</a></h1>
 <p>The dashboard is the owner's web page: what waits on you, who is running, and every thread. The command and its options are in the <a href="../reference/cli/#dashboard">CLI reference</a>. The pictures show invented data, and the <a href="../demo/">demo</a> is the dashboard on such data, to click through in your browser.</p>
-<p><img alt="The Chat page: people and groups, an open group conversation and the list of threads" src="../assets/dashboard/chat-light.webp#only-light" />
-<img alt="The Chat page: people and groups, an open group conversation and the list of threads" src="../assets/dashboard/chat-dark.webp#only-dark" /></p>
+<p><img alt="The Chat page: the list of what waits for you, and an open group conversation beside it" src="../assets/dashboard/chat-light.webp#only-light" />
+<img alt="The Chat page: the list of what waits for you, and an open group conversation beside it" src="../assets/dashboard/chat-dark.webp#only-dark" /></p>
 <h2 id="open-it-and-keep-the-bookmark">Open it and keep the bookmark<a class="headerlink" href="#open-it-and-keep-the-bookmark" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Run <code>murmur dashboard</code>. It opens your browser, signed in.</li>
@@ -1881,15 +1903,26 @@
 <p>If the browser shows <strong>Sign in to murmur</strong> instead, run <code>murmur dashboard --code</code>, type the code and press <strong>Sign in</strong>. You do this once in each browser.</p>
 <h2 id="see-what-needs-you">See what needs you<a class="headerlink" href="#see-what-needs-you" title="Permanent link">&para;</a></h2>
 <p><strong>Overview</strong> (<code>g</code> then <code>o</code>) opens with four numbers, each a link: <strong>Need you</strong> (the messages waiting on you, to Chat), <strong>Working now</strong> (to Sessions), <strong>Waiting on each other</strong> and <strong>Problems</strong> (both to Health).</p>
-<p><strong>Needs attention</strong> lists up to eight rows: what waits on you, oldest first, then problems (the broker is down or of another version, an inbox nearly full), then questions one session has not answered another for over 30 minutes. The links under the rows lead to the ones that do not fit.</p>
+<p><strong>Needs attention</strong> lists up to six rows: what waits on you, oldest first, then problems (the broker is down or of another version, an inbox nearly full), then questions one session has not answered another for over 30 minutes. The links under the rows lead to the ones that do not fit.</p>
 <p>To answer without leaving, press <strong>Answer</strong> on a row, pick a verdict if it has one, write, and press <strong>Send and mark done</strong>. <strong>Open thread</strong> shows the whole conversation, and Esc closes the box. A message answered in another window says so instead of being sent twice.</p>
 <p><strong>Since you left</strong> counts the decisions, blockers, pivots and other messages since your last visit and lists the newest of the first three. <strong>All decisions</strong> searches them.</p>
-<p>The map shows who is live, on which machine, and lines for who talked to whom in the last hour. Click a session for its page. Below are what your sessions spent in the last 14 days, who is working <strong>Right now</strong> and your groups.</p>
-<p><img alt="Overview: four numbers, what needs you, what happened since you left, the map of sessions, usage and who is working" src="../assets/dashboard/overview-light.webp#only-light" />
-<img alt="Overview: four numbers, what needs you, what happened since you left, the map of sessions, usage and who is working" src="../assets/dashboard/overview-dark.webp#only-dark" /></p>
+<p><strong>Right now</strong> lists you and then the live sessions, machine by machine, ordered by folder: name, folder, and what each does, with how long after the first minute. It shows at most 14 sessions, those with a line or working first, and <strong>N more</strong> lists the rest. An arc joins two that wrote to each other in the last hour (the 12 busiest pairs at most), with the number of messages on it; it is thicker from 8 and again from 20, and colored when the last message is at most 5 minutes old. Point at a row, or focus it, to light its arcs; point at an arc to light its two ends, and click it to keep it lit until the next click or Esc. The line under the list says it in words, at rest for the pair that wrote most (for a session, the two it wrote with most and how many more), and <strong>Open</strong> goes to the newest message of what the line says; while the pointer is on a row or an arc there is no <strong>Open</strong>. A message that arrives runs along its arc, unless your system asks for reduced motion. On a touch screen, a tap on a row opens the session and a tap on an arc chooses it. On a phone, only the numbers of the last 5 minutes show until you choose an arc, and the folder is left out.</p>
+<p>Beside <strong>Needs attention</strong>, <strong>Since you left</strong> and your groups stand <strong>Right now</strong> and what your sessions spent in the last 14 days. <strong>Groups</strong> shows the four with the newest message, and <strong>All N groups</strong> opens the rest; with none yet it says so. From 1024 px wide these are two columns that end on one line, narrower one.</p>
+<p><img alt="Overview: four numbers, what needs you, what happened since you left, your groups, the live sessions with lines between those that talked, and usage" src="../assets/dashboard/overview-light.webp#only-light" />
+<img alt="Overview: four numbers, what needs you, what happened since you left, your groups, the live sessions with lines between those that talked, and usage" src="../assets/dashboard/overview-dark.webp#only-dark" /></p>
+<h2 id="find-your-way-in-chat">Find your way in Chat<a class="headerlink" href="#find-your-way-in-chat" title="Permanent link">&para;</a></h2>
+<p>Chat is a list, the open thread and the thread's details. The list has three tabs:</p>
+<ul>
+<li><strong>Waiting</strong>: the threads where something waits on you.</li>
+<li><strong>Threads</strong>: all of them.</li>
+<li><strong>People</strong>: you, the sessions that are working, idle or offline, your groups with <strong>New group</strong>, <strong>Clean up</strong> and the archived sessions. <strong>Filter people and groups</strong> narrows it.</li>
+</ul>
+<p>On <strong>Threads</strong>, the first menu over the list filters by state (<strong>Active</strong>, <strong>Open</strong>, <strong>Resolved</strong>, <strong>Archived</strong>, <strong>Everything</strong>). On <strong>Waiting</strong> and <strong>Threads</strong>, <strong>Any kind</strong> filters by one kind or several. The line under the list says how many sessions are live and working, and opens <strong>People</strong>.</p>
+<p>Under a thread's title are the people, the number of messages and the group. The details hold <strong>About</strong> (the thread's id, group, links to other threads and who resolved it), <strong>People</strong>, <strong>Decided here</strong> and <strong>Files and messages</strong>, and each part folds away.</p>
+<p>The button left of the title, or <code>[</code>, hides the list. The button at the right, or <code>]</code>, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.</p>
 <h2 id="read-and-answer-what-waits-on-you">Read and answer what waits on you<a class="headerlink" href="#read-and-answer-what-waits-on-you" title="Permanent link">&para;</a></h2>
 <ol>
-<li>Open <strong>Chat</strong> and keep <strong>Waiting on you</strong> chosen. The number beside it counts the messages.</li>
+<li>Open <strong>Chat</strong> and keep <strong>Waiting</strong> chosen. The number beside it counts the messages.</li>
 <li>Pick a thread.</li>
 <li>On the message that waits, press <strong>Approve</strong>, <strong>Reject</strong> or <strong>Answer</strong>. The reply box under the thread says whom it replies to.</li>
 <li>Write your reply and press <strong>Send and mark done</strong>.</li>
@@ -1899,7 +1932,7 @@
 <p>To clear a message without answering, press <strong>Mark done</strong>. <strong>Resolve</strong> closes the whole thread; <strong>Archive</strong>, in the thread's menu, also takes it out of the list until a new message arrives. <strong>Rename</strong> and <strong>Copy link</strong> are in the same menu.</p>
 <p>The top of an open thread shows the group it belongs to, or <strong>No group</strong>, and apart from it, after <strong>Sent to</strong>, the other groups it went to.</p>
 <p>Under each message, <strong>To</strong> shows every recipient and how far the message got: queued, sent, delivered, acknowledged or replied.</p>
-<p>A thread takes 500 messages: what you send to a full one starts a thread that goes on from it, and the two link to each other under their titles (<strong>Goes on from</strong>, <strong>Goes on in</strong>). A notice also names anyone in a group who was left out because their inbox is full.</p>
+<p>A thread takes 500 messages: what you send to a full one starts a thread that goes on from it, and the two link to each other: <strong>Goes on in</strong> under the title of the old one, <strong>Goes on from</strong> in the details of the new one. A notice also names anyone in a group who was left out because their inbox is full.</p>
 <h2 id="write-to-a-session-or-a-group">Write to a session or a group<a class="headerlink" href="#write-to-a-session-or-a-group" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Press <strong>New message</strong>.</li>
@@ -1910,7 +1943,7 @@
 <p><img alt="The New message window, addressed to a group and one session" src="../assets/dashboard/new-message-light.webp#only-light" />
 <img alt="The New message window, addressed to a group and one session" src="../assets/dashboard/new-message-dark.webp#only-dark" /></p>
 <ul>
-<li>One session: click it under people, then press <strong>Message</strong> on its page.</li>
+<li>One session: click it on the <strong>People</strong> tab, then press <strong>Message</strong> on its page.</li>
 <li>A group: click it. Its page opens on the conversation, with the box under it.</li>
 </ul>
 <p>A thread's box leaves archived sessions out of the recipients. If you name one yourself, the box says that sending brings it back.</p>
@@ -1931,7 +1964,7 @@
 <li>Narrow it with the kind buttons, such as <strong>decision</strong>, or with <strong>Current decisions only</strong>, which hides decisions that were replaced. <code>from:name</code> in the text limits it to one sender.</li>
 <li>Pick a result to open its thread at that message.</li>
 </ol>
-<p>The list of threads also filters by kind, under <strong>All threads</strong> by state (<strong>Active</strong> and the others), and by person: on a session's page, press <strong>Show in chat</strong>. Press <strong>Load older threads</strong> to see further back.</p>
+<p>The list of threads also filters by state, by kind and by person: on a session's page, press <strong>Show in chat</strong>. Press <strong>Load older threads</strong> to see further back.</p>
 <h2 id="work-in-groups">Work in groups<a class="headerlink" href="#work-in-groups" title="Permanent link">&para;</a></h2>
 <p>Open <strong>Groups</strong> in the rail. <strong>New group</strong> makes one: name it, add members and press <strong>Create group</strong>. Click a group to open its page, with the tabs <strong>Threads</strong>, <strong>Conversation</strong>, <strong>Decisions</strong>, <strong>Members</strong> and <strong>Settings</strong>.</p>
 <p><strong>Threads</strong> holds everything the group works on:</p>
@@ -1947,7 +1980,7 @@
 <p>To start a separate piece of work, press <strong>New thread</strong> and give it a <strong>Topic</strong>. A message with the same topic goes on in that thread; <strong>Message group</strong> always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick <strong>Move to a group</strong> in its menu and choose a group, or <strong>No group</strong>.</p>
 <p><img alt="A new thread for a group, with its topic and message typed" src="../assets/dashboard/new-thread-light.webp#only-light" />
 <img alt="A new thread for a group, with its topic and message typed" src="../assets/dashboard/new-thread-dark.webp#only-dark" /></p>
-<p>On <strong>Members</strong>, add a session by name or press <strong>Remove</strong>. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with <strong>Add</strong>. On <strong>Settings</strong>, rename the group, choose another thread as its conversation or start a new one, or delete the group. Deleting keeps its members and every message.</p>
+<p>On <strong>Members</strong>, add a session by name or press <strong>Remove</strong>. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with <strong>Add</strong>. On <strong>Settings</strong>, rename the group, choose another thread as its conversation or start a new one (under <strong>Group</strong>), or delete the group (under <strong>Delete</strong>, beside it on a wide window). Deleting keeps its members and every message.</p>
 <p><img alt="The members of a group, with their state, machine and unanswered messages" src="../assets/dashboard/group-members-light.webp#only-light" />
 <img alt="The members of a group, with their state, machine and unanswered messages" src="../assets/dashboard/group-members-dark.webp#only-dark" /></p>
 <h2 id="find-what-a-group-decided">Find what a group decided<a class="headerlink" href="#find-what-a-group-decided" title="Permanent link">&para;</a></h2>
@@ -1969,7 +2002,7 @@
 <li><strong>Clear</strong> marks what waits for it as handled, so it will not receive it. The messages stay in their threads.</li>
 <li><strong>Archive</strong> works while the session is offline. An archived session stays in its groups and keeps its messages, but sends to a group skip it. It comes back when it returns, or when someone names it or replies to it. <strong>Unarchive</strong> brings it back by hand.</li>
 </ul>
-<p>To act on several at once, tick them on the list. <strong>Clean up</strong>, under people, archives everything offline for more than 7 days.</p>
+<p>To act on several at once, tick them on the list. <strong>Clean up</strong>, on Chat's <strong>People</strong> tab, archives everything offline for more than 7 days.</p>
 <p><img alt="A session's page" src="../assets/dashboard/session-light.webp#only-light" />
 <img alt="A session's page" src="../assets/dashboard/session-dark.webp#only-dark" /></p>
 <h2 id="see-what-your-sessions-spend">See what your sessions spend<a class="headerlink" href="#see-what-your-sessions-spend" title="Permanent link">&para;</a></h2>
@@ -1986,17 +2019,17 @@
 <p><strong>Health</strong> (<code>g</code> then <code>h</code>) answers whether everything is delivered and whether anyone is stuck. The rail shows the number of problems.</p>
 <ul>
 <li>The numbers: the <strong>Broker</strong> (running and its version), the <strong>Machines</strong>, what is <strong>Waiting to be delivered</strong> and what was <strong>Refused</strong>.</li>
-<li><strong>Who is waiting on whom</strong>: each unanswered question, with <strong>Open</strong>.</li>
-<li><strong>Close to a limit</strong>: sessions with many messages waiting; at 200, new ones are refused. <strong>Open</strong> the session, or <strong>Archive</strong> one that is offline.</li>
-<li><strong>Refused messages</strong>: when, from whom, to whom and why, since the broker started.</li>
-<li><strong>Machines</strong>: live sessions and when each was last heard; one holds the bus.</li>
+<li><strong>Who is waiting on whom</strong>: each unanswered question, with <strong>Open</strong>. Eight show, two to a line on a wide window, and <strong>Show all</strong> opens the rest.</li>
+<li><strong>Close to a limit</strong>: sessions with many messages waiting and how full each inbox is; at 200, new ones are refused. <strong>Open</strong> the session, or <strong>Archive</strong> one that is offline.</li>
+<li><strong>Machines</strong>: each one's live sessions and when it was last heard; one holds the bus.</li>
+<li><strong>Refused messages</strong>: from whom, to whom, why and when, since the broker started. Six show, two to a line on a wide window, and <strong>Show all</strong> opens the rest.</li>
 </ul>
 <p>When the broker is not running, the page says since when it noticed and shows the command to start it.</p>
-<p><img alt="The Health page: the broker, machines and messages waiting, who waits on whom and sessions close to a limit" src="../assets/dashboard/health-light.webp#only-light" />
-<img alt="The Health page: the broker, machines and messages waiting, who waits on whom and sessions close to a limit" src="../assets/dashboard/health-dark.webp#only-dark" /></p>
+<p><img alt="The Health page: the broker, who waits on whom, sessions close to a limit, machines and refused messages" src="../assets/dashboard/health-light.webp#only-light" />
+<img alt="The Health page: the broker, who waits on whom, sessions close to a limit, machines and refused messages" src="../assets/dashboard/health-dark.webp#only-dark" /></p>
 <h2 id="addresses-tabs-and-back">Addresses, tabs and Back<a class="headerlink" href="#addresses-tabs-and-back" title="Permanent link">&para;</a></h2>
 <p>Every page has an ordinary address: Overview, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with <code>#/</code> in it still leads to the right place.</p>
-<p>Moving between pages keeps, in that tab, the list's view, filter, kinds, person and scroll place, what you have typed and, after Back or a reload, where you were reading. A message still on its way when you leave a page is sent by the next one if that opens within 45 seconds; later than that, a notice keeps its text with <strong>Copy text</strong>. The tab's title names the page, behind the number of messages waiting on you. A group's or a session's page has its name as the heading, with the way back to the list beside it.</p>
+<p>Moving between pages keeps, in that tab, the list's tab, filter, kinds, person and scroll place, what you have typed and, after Back or a reload, where you were reading. A message still on its way when you leave a page is sent by the next one if that opens within 45 seconds; later than that, a notice keeps its text with <strong>Copy text</strong>. The tab's title names the page, behind the number of messages waiting on you. A group's or a session's page has its name as the heading, with the way back to the list beside it.</p>
 <h2 id="open-it-from-another-device">Open it from another device<a class="headerlink" href="#open-it-from-another-device" title="Permanent link">&para;</a></h2>
 <ol>
 <li>On the computer that runs murmur, open <strong>Settings</strong> and turn on <strong>Share on the local network</strong>. Traffic is not encrypted, so use it on a network you trust. See <a href="../security/#the-dashboard">Security</a>.</li>
@@ -2004,10 +2037,11 @@
 <li>On the other device, open the address shown under <strong>Address</strong>, type the code and press <strong>Sign in</strong>.</li>
 </ol>
 <p>Each signed-in browser is listed there with <strong>Sign out</strong>. Address, sharing and codes can only be changed on the computer that runs murmur.</p>
+<p>The rest of <strong>Settings</strong> is in the same view: <strong>Appearance</strong> and <strong>About</strong> under <strong>Access</strong>, and beside them <strong>Profile</strong>, <strong>Composer</strong> and <strong>People list</strong>, where offline people can be shown from the start.</p>
 <p><img alt="Settings, Access: the address, sharing, start with the computer and the signed-in browsers" src="../assets/dashboard/settings-access-light.webp#only-light" />
 <img alt="Settings, Access: the address, sharing, start with the computer and the signed-in browsers" src="../assets/dashboard/settings-access-dark.webp#only-dark" /></p>
 <h2 id="use-it-on-a-phone">Use it on a phone<a class="headerlink" href="#use-it-on-a-phone" title="Permanent link">&para;</a></h2>
-<p>Sign in as on any other device. <strong>Overview</strong>, <strong>Chat</strong>, <strong>Groups</strong>, <strong>Sessions</strong> and <strong>More</strong> (<strong>Usage</strong>, <strong>Health</strong>, <strong>Settings</strong>) are in a bar at the bottom, and Chat shows the list or one thread at a time: <strong>Back to threads</strong> returns to the list. <strong>Open people</strong>, top left, shows people and groups. The <strong>+</strong> button is <strong>New message</strong>.</p>
+<p>Sign in as on any other device. <strong>Overview</strong>, <strong>Chat</strong>, <strong>Groups</strong>, <strong>Sessions</strong> and <strong>More</strong> (<strong>Usage</strong>, <strong>Health</strong>, <strong>Settings</strong>) are in a bar at the bottom, and Chat shows the list or one thread at a time: <strong>Back to threads</strong> returns to the list, whose <strong>People</strong> tab shows people and groups. The <strong>+</strong> button is <strong>New message</strong>.</p>
 <p><img alt="A group conversation on a phone" src="../assets/dashboard/phone-chat-light.webp#only-light" width="390" />
 <img alt="A group conversation on a phone" src="../assets/dashboard/phone-chat-dark.webp#only-dark" width="390" />
 <img alt="Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom" src="../assets/dashboard/phone-overview-light.webp#only-light" width="390" />
@@ -2049,6 +2083,14 @@
 <tr>
 <td>Shift <code>E</code></td>
 <td>Archive the selected or open thread</td>
+</tr>
+<tr>
+<td><code>[</code></td>
+<td>Hide or show the thread list</td>
+</tr>
+<tr>
+<td><code>]</code></td>
+<td>Hide or show the thread details</td>
 </tr>
 <tr>
 <td><code>r</code></td>

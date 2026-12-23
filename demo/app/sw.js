@@ -18,8 +18,6 @@ function assemble(frame, piece, { page, rail }, root) {
   let html = frame;
   if (rail) html = swap(html, ' href="%ROOT%' + rail + '"', ' href="%ROOT%' + rail + '" aria-current="page"');
   if (page !== 'chat') {
-    html = swap(html, 'class="app" id="app"', 'class="app solo" id="app"');
-    html = swap(html, 'id="side"', 'id="side" hidden');
     html = swap(html, 'href="#threadlist">Skip to threads', 'href="#page-' + page + '">Skip to content');
   }
   html = swap(html, '<!--title-->', /<title>.*<\/title>/.exec(piece)[0]);

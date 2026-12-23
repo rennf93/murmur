@@ -12,7 +12,7 @@ import { handed } from './handover.js';
 import { closeLayer, toast, wireTips } from './windows.js';
 import { watchScrollbars } from './scrollbars.js';
 import { clickThrough, paintTheme, toggleTheme } from './looks.js';
-import { closeNav, keepAt, mqNarrow, openNav, restoreAt, syncSide } from './nav.js';
+import { keepAt, restoreAt, watchFolds } from './nav.js';
 import { lastChat, openMessage } from './jump.js';
 import { linkRefs } from './body.js';
 import { loadStatus, problems, refreshSoon, roundRanLately, setOfflineOpen, setRound } from './store.js';
@@ -28,11 +28,11 @@ import { enter, linkCode, lostKey, returned, signedIn, signinError, takeCode, tr
 let page = null;
 
 function grabElements() {
-  for (const id of ['rail', 'favicon', 'skip', 'app', 'side', 'people', 'peer-filter', 'side-foot', 'conn', 'conn-text', 'menu-btn', 'page-title', 'cmdk-btn',
-    'cmdk-kbd', 'theme-btn', 'new-btn', 'seg-waiting', 'seg-waiting-n', 'seg-all', 'chips', 'threadlist', 'list-state', 'list-more', 'view', 'palette-layer',
-    'pal-input', 'pal-list', 'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters', 'row-act', 'confirm-layer', 'confirm-title',
-    'confirm-text', 'confirm-cancel', 'confirm-ok', 'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live', 'signin', 'signin-form', 'signin-title',
-    'signin-code', 'signin-err', 'scrim', 'bulk']) {
+  for (const id of ['rail', 'favicon', 'skip', 'app', 'fold-list', 'people', 'peer-search', 'peer-filter', 'side-foot', 'conn', 'conn-text', 'page-title',
+    'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn', 'seg-waiting', 'seg-waiting-n', 'seg-all', 'seg-people', 'chips', 'threadlist-wrap', 'threadlist',
+    'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list', 'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters',
+    'row-act', 'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok', 'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live',
+    'signin', 'signin-form', 'signin-title', 'signin-code', 'signin-err', 'bulk']) {
     // What only Chat's markup has stands detached elsewhere, so shared code can write to it unseen.
     el[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id) || h('div', { id });
   }
@@ -51,8 +51,6 @@ function wireRail() {
   $('[aria-current="page"]', el.rail)?.prepend(h('i', { class: 'rail-on', 'aria-hidden': 'true' }));
   // Chat opens where it was left; on Chat itself the entry goes to the list.
   if (page.id !== 'chat') $('.r-chat', el.rail).href = lastChat();
-  // The connection pill sits in the sidebar, and in the header where there is none.
-  if (page.id !== 'chat') el.themeBtn.before(el.conn);
 }
 function wireShell() {
   el.themeBtn.addEventListener('click', toggleTheme);
@@ -62,10 +60,7 @@ function wireShell() {
     try { s = localStorage.getItem('murmur-theme'); } catch (_) { /* ignore */ }
     if (!s) { root.dataset.theme = e.matches ? 'dark' : 'light'; paintTheme(); }
   });
-  el.menuBtn.addEventListener('click', () => (el.app.classList.contains('nav-open') ? closeNav() : openNav()));
-  el.scrim.addEventListener('click', closeNav);
-  mqNarrow.addEventListener('change', closeNav);
-  syncSide();
+  watchFolds();
   el.cmdkBtn.addEventListener('click', openPalette);
   el.newBtn.addEventListener('click', () => openComposer());
 }
@@ -73,7 +68,7 @@ function wireDocument() {
   // The stream is closed for a page that is left, and opened again for one that comes back from the browser's page cache.
   window.addEventListener('pagehide', () => { keepAt(); closeStream(); });
   window.addEventListener('pageshow', (e) => { if (e.persisted) returned(); });
-  // The skip link moves focus and leaves the address alone.
+  // The skip link moves focus and leaves the address alone. Chat first brings its list back.
   el.skip.addEventListener('click', (e) => { e.preventDefault(); ($('#threadlist-wrap') || el.main).focus(); });
   document.addEventListener('keydown', onKey);
   watchScrollbars();

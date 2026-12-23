@@ -1,14 +1,16 @@
 /* One thread's header and details. */
-import { $, debounce, el, elsewhere, h, icon } from './dom.js';
+import { $, cutName, debounce, el, elsewhere, h, icon } from './dom.js';
 import { onRedraw, redraw, state } from './state.js';
-import { ago, fmtN, nameOf, plural, subjectParts } from './format.js';
+import { ago, fmtN, nameOf, peerOf, plural, subjectParts } from './format.js';
 import { api } from './api.js';
 import { closePop, copyText, openMenu, openPopover, openedPop, toast } from './windows.js';
 import { chat, group, thread, where } from './links.js';
 import { headGroups } from './group-facts.js';
 import { atMostEvery } from './pace.js';
 import { chatTo, openMessage, openRef } from './jump.js';
-import { groupItem, personItem, plusBtn, plusId, stack } from './people.js';
+import { avatar, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
+import { listButton, paintFolds, toggleInfo } from './nav.js';
+import { foldSection, prefs } from './prefs.js';
 import {
   groupOfThread, markDone, oldBroker, setChainEnd, setContinuedBy, setThreadInfo, statusKnown, threadCount, threadParticipants, threadSubject,
   refreshSoon, threadUpdate, threadWaitingIds
@@ -66,14 +68,6 @@ export const followGroup = atMostEvery(8000, async () => {
   Object.assign(t, { group: now.group, parent: now.parent });
   repaintHeadFull();
 });
-/** Where the thread belongs and what it grew out of, each a link. An older broker says neither. */
-function groupLines(t, g) {
-  const link = (name) => h('a', { href: group(name), text: '@' + name });
-  return [
-    g ? h('p', { class: 'tv-sub' }, icon('users', 'xs'), 'Conversation of ', link(g.name)) : null,
-    linkLine('Grew out of', t.parent),
-  ];
-}
 async function moveTo(t, name) {
   try {
     await threadUpdate(t.id, { group: name });
@@ -97,14 +91,19 @@ function actions(t) {
     { label: 'Copy thread id', icon: 'copy', run: () => copyText('t' + t.id) },
   ].filter(Boolean);
 }
+const detailsButton = () => h('button', { type: 'button', class: 'icon-btn sm info-btn', id: 'tv-info-btn', 'aria-label': 'Thread details',
+  tip: 'Hide or show the details ( ] )', onclick: (e) => {
+    if (window.matchMedia('(min-width: 1280px)').matches) toggleInfo();
+    else openPopover(e.currentTarget, infoNodes(state.thread), { label: 'Thread details', cls: 'tv-pop', align: 'end' });
+  } }, icon('panelr', 's'));
 export function buildHead(t) {
-  const parts = threadParticipants(t);
-  const g = groupOfThread(t.id);
   const sp = subjectParts(t.name, threadSubject(t));
   const resolved = t.state === 'resolved';
+  const g = groupOfThread(t.id);
   const { own, sent } = headGroups(t.group, g ? [g.name] : (state.tgroups.get(t.id) || []));
   return h('div', { class: 'tv-head' },
-    h('a', { href: chat(), class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: (e) => {
+    listButton(),
+    h('a', { href: chat(), class: 'icon-btn back-btn', id: 'tv-back-btn', 'aria-label': 'Back to threads', onclick: (e) => {
       if (elsewhere(e)) return;
       e.preventDefault();
       if (history.state && history.state.list) history.back(); else chatTo(chat(), { replace: true });
@@ -114,33 +113,23 @@ export function buildHead(t) {
         h('h2', { id: 'tv-title', title: sp.full }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
           h('span', { class: 'tv-t', title: sp.full, onclick: startRename, text: sp.text || 'Thread t' + t.id })),
         h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename }, icon('pencil', 's'))),
-      groupLines(t, g),
-      linkLine('Goes on from', t.continues),
-      linkLine('Goes on in', t.continuedBy),
-      resolved ? h('p', { class: 'tv-sub ok' }, icon('ccheck', 'xs'),
-        'Resolved' + (t.stateBy ? ' by ' + nameOf(t.stateBy) : '') + (t.stateAt ? ', ' + ago(t.stateAt) : '')) : null,
       h('div', { class: 'tv-meta' },
         // An announcement would be a row of everyone.
-        t.writers ? h('span', { class: 'who', text: 'To everyone' }) : [plusId(stack(parts, 6), 'tv-plus-people'),
-        h('span', { class: 'who' },
-          h('span', { class: 'names', title: parts.map(nameOf).join(', '), text: parts.slice(0, 3).map(nameOf).join(', ') }),
-          parts.length > 3 ? Object.assign(plusBtn(parts.length - 3, 'Participants', () => parts.map(personItem), 'names-more'), { id: 'tv-plus-names' })
-            : null)],
+        t.writers ? h('span', { class: 'who', text: 'To everyone' }) : plusId(stack(threadParticipants(t), 6), 'tv-plus-people'),
         h('span', { class: 'num', id: 'tv-count', text: plural(threadCount(t), 'message', 'messages') }),
-        h('button', { type: 'button', class: 'idchip', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) },
-          't' + t.id),
         groupBadges(own, sent),
+        resolved ? h('span', { class: 'badge ok' }, icon('check', 'xs'), 'Resolved') : null,
         t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
-        h('span', { class: 'wait-slot', id: 'tv-wait' }))),
+        h('span', { class: 'wait-slot', id: 'tv-wait' })),
+      // It says where to write: a line of its own.
+      linkLine('Goes on in', t.continuedBy)),
     h('div', { class: 'tv-actions' },
       h('span', { class: 'wait-slot', id: 'tv-done' }),
-      h('button', { type: 'button', class: 'icon-btn sm info-btn', id: 'tv-info-btn', 'aria-label': 'Thread details', 'aria-haspopup': 'dialog',
-        'aria-expanded': 'false', onclick: (e) => openPopover(e.currentTarget, infoNodes(state.thread),
-          { label: 'Thread details', cls: 'tv-pop', align: 'end' }) }, icon('info')),
       h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-resolve', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve', [t.id]) },
         icon(resolved ? 'undo' : 'ccheck', 's'), h('span', { class: 'btn-text', text: resolved ? 'Reopen' : 'Resolve' })),
       h('button', { type: 'button', class: 'icon-btn sm', id: 'tv-more', 'aria-label': 'More thread actions', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
-        onclick: (e) => openMenu(e.currentTarget, actions(t), { align: 'end', label: 'Thread actions' }) }, icon('dots'))));
+        onclick: (e) => openMenu(e.currentTarget, actions(t), { align: 'end', label: 'Thread actions' }) }, icon('dots')),
+      detailsButton()));
 }
 export function repaintHeadFull() {
   const t = state.thread;
@@ -150,6 +139,8 @@ export function repaintHeadFull() {
   const head = buildHead(t);
   old.replaceWith(head);
   paintHead();
+  paintFolds();
+  paintInfo();
   // An open list stays tied to its button in the new header.
   if (openedPop && openedPop.anchor.id && old.contains(openedPop.anchor)) {
     openedPop.anchor = head.querySelector('#' + openedPop.anchor.id) || openedPop.anchor;
@@ -193,22 +184,78 @@ function startRename() {
   input.focus();
 }
 /* Details of a thread: a column on wide screens, a popover from the header elsewhere. */
+/** One part of the details, folded by its title; which are folded is remembered. */
+function section(id, title, n, ...body) {
+  const box = h('div', { class: 'sec-b', hidden: prefs.shut.has(id) }, body);
+  const btn = h('button', { type: 'button', 'data-k': id, 'aria-expanded': String(!box.hidden), onclick: () => {
+    box.hidden = !box.hidden;
+    btn.setAttribute('aria-expanded', String(!box.hidden));
+    foldSection(id, box.hidden);
+  } }, title, n == null ? null : h('span', { class: 'num', text: fmtN(n) }), icon('right', 'xs'));
+  return h('section', { class: 'sec' }, h('h2', null, btn), box);
+}
+/** Where the thread belongs, what it grew out of and how it goes on. An older broker says nothing of groups. */
+function about(t) {
+  const row = (label, ...value) => [h('dt', { text: label }), h('dd', null, value)];
+  const link = (name) => h('a', { href: group(name), 'data-k': 'g:' + name, text: '@' + name });
+  const of = groupOfThread(t.id);
+  const own = t.group ? link(t.group) : t.group === null && state.groups.length ? 'No group' : null;
+  const chain = [['Grew out of', t.parent], ['Goes on from', t.continues], ['Goes on in', t.continuedBy]];
+  const by = [t.stateBy && nameOf(t.stateBy), t.stateAt && ago(t.stateAt)].filter(Boolean).join(', ');
+  return h('dl', { class: 'kv' },
+    row('Thread', h('button', { type: 'button', class: 'idchip', 'data-k': 'tid', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id,
+      onclick: () => copyText('t' + t.id) }, 't' + t.id)),
+    own ? row('Group', own) : null,
+    of ? row('Conversation of', link(of.name)) : null,
+    chain.map(([label, id]) => (id ? row(label, threadLink(id)) : null)),
+    t.state === 'resolved' ? row(t.stateBy ? 'Resolved by' : 'Resolved', by || 'Yes') : null,
+    row('Messages', fmtN(threadCount(t))));
+}
+function personRow(handle) {
+  const it = personItem(handle);
+  const p = peerOf(handle);
+  return h(it.href ? 'a' : 'div', { class: 'ti', href: it.href, 'data-k': 'p:' + handle }, avatar(handle, 's', p && !p.isOwner ? p.presence : null),
+    cutName(it.label), h('small', { text: it.sub }));
+}
+const decidedRow = (t) => (d) => h('a', { href: thread(t.id, d.id), class: 'ti two-l', 'data-k': 'd' + d.id, onclick: (e) => {
+  if (elsewhere(e)) return;
+  e.preventDefault();
+  closePop(false);
+  openMessage(d.id);
+} }, h('b', { text: d.firstLine }), h('small', { text: 'm' + d.id + ', ' + nameOf(d.sender) }));
+const FILES_SHOWN = 8;
+let allFilesOf = null; // the thread whose files are all shown
+function files(t, refs) {
+  const chip = (r) => h('button', { type: 'button', class: 'badge mono', title: r, 'data-k': 'f:' + r, onclick: () => openRef(r), text: r });
+  const box = h('div', { class: 'ti-refs' }, refs.slice(0, allFilesOf === t.id ? refs.length : FILES_SHOWN).map(chip));
+  const more = refs.length > box.children.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s sec-more', 'data-k': 'all', onclick: () => {
+    allFilesOf = t.id;
+    const first = chip(refs[FILES_SHOWN]);
+    box.append(first, ...refs.slice(FILES_SHOWN + 1).map(chip));
+    more.remove();
+    first.focus({ preventScroll: true });
+  }, text: 'Show all ' + fmtN(refs.length) }) : null;
+  return [box, more];
+}
 export function infoNodes(t) {
   const info = t.info || {};
-  const people = threadParticipants(t).map(personItem);
-  const decided = info.decided && [h('h2', { text: 'Decided here' }), info.decided.length
-    ? info.decided.map((d) => h('a', { href: thread(t.id, d.id), class: 'ti two-l', onclick: (e) => {
-      if (elsewhere(e)) return;
-      e.preventDefault();
-      closePop(false);
-      openMessage(d.id);
-    } }, h('b', { text: d.firstLine }), h('small', { text: 'm' + d.id + ', ' + nameOf(d.sender) })))
-    : h('p', { class: 'ti-none', text: 'No decisions yet.' })];
-  const files = info.mentions && info.mentions.length ? [h('h2', { text: 'Files and messages' }),
-    h('div', { class: 'ti-refs' }, info.mentions.map((r) => h('button', { type: 'button', class: 'badge mono', title: r,
-      onclick: () => openRef(r), text: r })))] : null;
-  return [h('h2', { text: 'People' }), people.map((it) => h(it.run ? 'button' : 'div', { type: it.run ? 'button' : null, class: 'ti', onclick: it.run }, it.av,
-    h('b', { title: it.label, text: it.label }), h('small', { text: it.sub }))), decided, files].filter(Boolean).flat(Infinity);
+  const people = threadParticipants(t);
+  return [
+    section('about', 'About', null, about(t)),
+    section('people', 'People', people.length, people.map(personRow)),
+    info.decided ? section('decided', 'Decided here', info.decided.length,
+      info.decided.length ? info.decided.map(decidedRow(t)) : h('p', { class: 'ti-none', text: 'No decisions yet.' })) : null,
+    info.mentions && info.mentions.length ? section('files', 'Files and messages', info.mentions.length, files(t, info.mentions)) : null,
+  ].filter(Boolean);
+}
+/** The column painted again, with the focus where it was. */
+export function paintInfo() {
+  const t = state.thread;
+  const host = $('#tv-info > div', el.view);
+  if (!t || !host) return;
+  const k = host.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  host.replaceChildren(...infoNodes(t));
+  if (k) $('[data-k="' + CSS.escape(k) + '"]', host)?.focus({ preventScroll: true });
 }
 /** The shown thread's group has a new name: the head and the box repaint their own names, nothing is rebuilt. */
 export function renameThread() {
@@ -227,8 +274,7 @@ export async function loadInfo() {
     ]);
     if (state.thread !== t) return;
     setThreadInfo(t, { decided: found.hits || [], mentions: view.mentions });
-    const host = $('#tv-info', el.view);
-    if (host) host.replaceChildren(...infoNodes(t));
+    paintInfo();
   } catch (_) { /* the next message tries again */ }
 }
 export const loadInfoSoon = debounce(loadInfo, 1500);

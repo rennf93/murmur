@@ -1,15 +1,16 @@
 /* The thread list. */
-import { $, el, empty, h, icon, reduced, rolls, skRow } from './dom.js';
+import { $, cutName, el, empty, h, icon, reduced, rolls, skRow } from './dom.js';
 import { onRedraw, redraw, state } from './state.js';
 import { KINDS, fmtN, nameOf, plural, subjectParts, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, openMenu, openedPop, toast } from './windows.js';
-import { closeNav, mqNarrow } from './nav.js';
+import { mqNarrow, showList } from './nav.js';
 import { chat, thread, where } from './links.js';
 import { chatTo, openThread } from './jump.js';
 import { groupItem, plusBtn, stack } from './people.js';
 import {
-  addOlder, clearFilters, filterQS, listError, listQS, loadThreads, PAGE, refilter, reloadAll, setFilter, setPersonFilter, setViewName, toggleKind,
+  addOlder, clearFilters, filterQS, listError, listQS, loadThreads, PAGE, refilter, reloadAll, setFilter, setPeopleTab, setPersonFilter, setViewName,
+  toggleKind,
   unpickThread
 } from './store.js';
 import { baseRows, currentRows } from './list-rows.js';
@@ -37,13 +38,11 @@ async function loadOlder() {
 export function goWaiting() {
   clearFilters();
   setView('waiting'); redraw('people');
-  if (mqNarrow.matches) closeNav();
 }
 function setPerson(handle) {
   setPersonFilter(handle);
   redraw('people');
   if (handle && state.view === 'waiting') setView('all'); else refilter();
-  if (mqNarrow.matches) closeNav();
 }
 function rowEl(r, tabbable, idx) {
   const picked = state.picked.has(r.id);
@@ -114,9 +113,21 @@ function renderSeg() {
   el.segWaitingN.classList.remove('roll');
   if (state.inbox) { void el.segWaitingN.offsetWidth; rolls(el.segWaitingN, 'seg'); }
   el.segWaiting.title = plural(n, 'message', 'messages') + ' waiting on you';
-  el.segWaiting.setAttribute('aria-pressed', String(state.view === 'waiting'));
-  el.segAll.setAttribute('aria-pressed', String(state.view === 'all'));
-  el.title.textContent = state.view === 'waiting' ? 'Waiting on you' : 'All threads';
+  el.segWaiting.setAttribute('aria-label', 'Waiting on you' + (n ? ', ' + fmtN(n) : ''));
+  const tab = tabNow();
+  el.segWaiting.setAttribute('aria-pressed', String(tab === 'waiting'));
+  el.segAll.setAttribute('aria-pressed', String(tab === 'all'));
+  el.segPeople.setAttribute('aria-pressed', String(tab === 'people'));
+  // Both lists keep their place: the other one is only out of sight.
+  el.threadlistWrap.classList.toggle('off', state.people);
+  el.people.classList.toggle('off', !state.people);
+  el.chips.hidden = state.people;
+  el.peerSearch.hidden = !state.people;
+}
+const tabNow = () => (state.people ? 'people' : state.view);
+function fadeFrom(was) {
+  if (reduced || was === tabNow()) return;
+  (state.people ? el.people : el.threadlistWrap).animate([{ opacity: 0, transform: 'translateY(4px)' }, {}], { duration: 200, easing: 'ease-out' });
 }
 const TFILTERS = [['unarchived', 'Active', 'Everything except archived'], ['open', 'Open', 'Not resolved yet'], ['resolved', 'Resolved', 'Marked resolved'],
   ['archived', 'Archived', 'Hidden from the default list'], ['all', 'Everything', 'Including archived']];
@@ -127,35 +138,35 @@ function setTFilter(v) {
   renderList();
   loadThreads().catch(listError);
 }
+const menuChip = (id, on, ic, text, label, items, title) => h('button', { type: 'button', class: 'chip fchip' + (on ? ' on' : ''), id,
+  'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': label, onclick: (e) => openMenu(e.currentTarget, items(), { label: title }) },
+  icon(ic, 'xs'), text, icon('down', 'xs'));
+/** The one line under the tabs: which threads, which kinds, with whom, and how many that makes. */
 function renderChips() {
   const rows = baseRows();
   // Kinds seen without a kind filter, plus the chosen ones: a filtered page holds little else.
   const inRows = new Set(rows.flatMap((r) => r.kinds));
   if (!state.kinds.size) kindsSeen = inRows;
   const present = KINDS.filter((k) => state.kinds.has(k) || (state.kinds.size ? kindsSeen : inRows).has(k));
-  const parts = [];
-  if (state.view === 'all') {
-    const cur = TFILTERS.find((f) => f[0] === state.tfilter);
-    parts.push(h('button', { type: 'button', class: 'chip fchip' + (state.tfilter === 'unarchived' ? '' : ' on'), id: 'tfilter-btn', 'aria-haspopup': 'menu',
-      'aria-expanded': 'false', 'aria-label': 'Show: ' + cur[1],
-      onclick: (e) => openMenu(e.currentTarget, TFILTERS.map((f) => ({ label: f[1], sub: f[2], checked: f[0] === state.tfilter, run: () => setTFilter(f[0]) })),
-        { label: 'Show threads' }) },
-      icon('filter', 'xs'), cur[1], icon('down', 'xs')));
-  }
-  if (state.person) {
-    parts.push(h('button', { type: 'button', class: 'chip on', 'aria-label': 'Clear filter, with ' + nameOf(state.person), onclick: () => setPerson(null) },
-      'With ' + nameOf(state.person), icon('x', 'xs')));
-  }
-  for (const k of present) {
-    parts.push(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.kinds.has(k)), onclick: () => {
-      toggleKind(k);
-      refilter();
-    } }, h('i', { class: 'mdot k-' + k }), k));
-  }
-  const keepFocus = document.activeElement && el.chips.contains(document.activeElement) ? document.activeElement.id || document.activeElement.textContent
-    : null;
-  el.chips.replaceChildren(...parts);
-  if (keepFocus) { const f = [...el.chips.children].find((c) => (c.id || c.textContent) === keepFocus); if (f) f.focus({ preventScroll: true }); }
+  const cur = TFILTERS.find((f) => f[0] === state.tfilter);
+  const chosen = state.kinds.size > 1 ? state.kinds.size + ' kinds' : [...state.kinds][0];
+  const kinds = () => (present.length ? present.map((k) => ({ label: k, dot: k, many: true, checked: state.kinds.has(k),
+    run: () => { toggleKind(k); refilter(); } })) : [{ label: 'No kinds in this list', disabled: true }]);
+  const shown = currentRows().length;
+  const parts = [
+    // What waits on the owner is shown whatever its state.
+    state.view === 'all' ? menuChip('tfilter-btn', state.tfilter !== 'unarchived', 'filter', cur[1], 'Show: ' + cur[1],
+      () => TFILTERS.map((f) => ({ label: f[1], sub: f[2], checked: f[0] === state.tfilter, run: () => setTFilter(f[0]) })), 'Show threads') : null,
+    menuChip('kind-btn', !!state.kinds.size, 'tag', chosen || 'Any kind', chosen ? 'Kinds: ' + [...state.kinds].join(', ') : 'Any kind', kinds, 'Kinds'),
+    state.person ? h('button', { type: 'button', class: 'chip on person', id: 'person-btn', 'aria-label': 'Clear filter, with ' + nameOf(state.person),
+      title: 'With ' + nameOf(state.person), onclick: () => { setPerson(null); $('#kind-btn', el.chips)?.focus({ preventScroll: true }); } },
+    h('span', { class: 'with', text: 'With' }), cutName(nameOf(state.person)), icon('x', 'xs')) : null,
+    h('span', { class: 'tally' },
+      h('span', { class: 'total num', text: state.view === 'all' && state.hasMore ? fmtN(shown) + '+ threads' : plural(shown, 'thread', 'threads') })),
+  ];
+  const keepFocus = el.chips.contains(document.activeElement) ? document.activeElement.id : null;
+  el.chips.replaceChildren(...parts.filter(Boolean));
+  if (keepFocus) $('#' + keepFocus, el.chips)?.focus({ preventScroll: true });
 }
 function sayNoRows(box) {
   // Never "nothing matches" while there are threads the filter has not been asked about.
@@ -233,11 +244,24 @@ export function renderList() {
   }
 }
 export function setView(v) {
+  const was = tabNow();
+  setPeopleTab(false);
   setViewName(v); rowsEnter = true; seenRows.clear(); freshRows.clear();
   clearPicks(true);
+  showList();
   refilter();
+  fadeFrom(was);
   announce(v === 'waiting' ? 'Waiting on you' : 'All threads');
   if (state.pane === 'view' && mqNarrow.matches) chatTo(chat());
+}
+export function showPeople() {
+  const was = tabNow();
+  setPeopleTab(true);
+  clearPicks(true);
+  showList();
+  renderSeg();
+  fadeFrom(was);
+  announce('People');
 }
 function stepThread(dir) {
   const rows = currentRows();

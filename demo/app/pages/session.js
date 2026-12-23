@@ -167,8 +167,10 @@ function paintWaiting(p) {
       h('a', { class: 'btn btn-outline btn-s', href: thread(m.threadId, m.id), 'data-k': 'w' + m.id, 'aria-label': 'Open m' + m.id,
         text: 'Open' }))),
     rows.length > one.more ? h('div', { class: 'rows-foot' }, h('button', { type: 'button', class: 'text-btn', 'data-k': 'more', onclick: () => {
+      const shown = one.more;
       one.more += 20;
       paintSession();
+      nodes.waiting.body.querySelectorAll('a.btn')[shown]?.focus();
     }, text: 'Show more' })) : null];
   });
 }
@@ -351,9 +353,10 @@ function build() {
   const details = panel('Details');
   const groups = panel('Groups');
   const threads = panel('Threads');
-  const all = h('div', { class: 'ph-body wide' },
+  waiting.body.className = 'panel-rows';
+  const all = h('div', { class: 'ph-body' },
     h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, more)), old,
-    h('div', { class: 'two' }, waiting.el, h('div', { class: 'ph-body' }, details.el, groups.el)), threads.el);
+    h('div', { class: 'duo' }, h('div', { class: 'col' }, waiting.el, groups.el), h('div', { class: 'col' }, details.el)), threads.el);
   const gone = h('div', { class: 'ph-body', hidden: true });
   host.append(h('div', { class: 'page-in' }, all, gone));
   nodes = { all, gone, av, form, meta, rename: renameBtn, old, waiting, details, groups, threads };
@@ -370,7 +373,7 @@ export const sessionPage = {
     if (!name) { visit(listAt(), { replace: true }); return null; }
     if (!host) { host = node; build(); }
     if (!one || one.name !== name) {
-      one = { name, born: 0, waiting: null, threads: null, more: 10, editing: null, renaming: false, field: null };
+      one = { name, born: 0, waiting: null, threads: null, more: 6, editing: null, renaming: false, field: null };
       nodes.form.hidden = true;
       nodes.form.replaceChildren();
       for (const x of [nodes.waiting, nodes.details, nodes.groups, nodes.threads]) { delete x.body.dataset.sig; delete x.act.dataset.sig; }
