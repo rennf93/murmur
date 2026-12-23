@@ -1,6 +1,6 @@
 /* Settings: how the dashboard is reached, who you are, and how this browser looks and writes. */
 import {
-  DATE_SHORT, MOD, ago, announce, api, confirmDialog, copyText, forgetDrafts, h, icon, key, loadSettings, loadStatus, lostKey, now,
+  DATE_SHORT, MOD, ago, announce, api, confirmDialog, copyText, forgetDrafts, h, here, icon, key, loadSettings, loadStatus, lostKey, now, once,
   openKeys, paintSendHints, peerOf, radioGroup, reduced, renderPeers, setThemePref, state, themePref, toast,
 } from './app.js';
 
@@ -36,14 +36,17 @@ function accessSection() {
     const input = h('input', { type: 'text', 'data-k': 'host', 'aria-label': 'Computer name', 'aria-describedby': 'st-host-err', maxlength: '253', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
     input.value = a.host;
     const err = h('p', { class: 'err', id: 'st-host-err', role: 'alert' });
-    const save = async (host) => {
+    const save = once(async (host) => {
       const old = a.address;
-      try { a = await post('/api/access', { host }); } catch (e) { err.textContent = e.message; input.setAttribute('aria-invalid', 'true'); input.focus(); return; }
+      try { a = await post('/api/access', { host }); } catch (e) {
+        if (!here(input)) { toast('Could not change the address: ' + e.message, 'err'); return; }
+        err.textContent = e.message; input.setAttribute('aria-invalid', 'true'); input.focus(); return;
+      }
       editing = false;
       moved = a.address !== old;
       paint(); focusK('change');
       if (moved) announce('The address is now ' + a.address + '. Open it and sign in there once. This one keeps working.');
-    };
+    });
     const typed = () => { if (input.value.trim()) save(input.value.trim()); };
     input.addEventListener('input', () => { err.textContent = ''; input.removeAttribute('aria-invalid'); });
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
@@ -121,7 +124,7 @@ function profileSections() {
     version.textContent = st.version ? 'Version ' + st.version : 'Version unknown';
     dirty();
   }
-  const doSave = async () => {
+  const doSave = once(async () => {
     if (save.disabled) return;
     const d = dispIn.value.trim();
     const r = roleIn.value.trim();
@@ -142,9 +145,12 @@ function profileSections() {
       renderPeers();
       toast('Profile saved');
       loadStatus().catch(() => {});
-    } catch (e) { dErr.textContent = e.message; dispIn.setAttribute('aria-invalid', 'true'); }
+    } catch (e) {
+      if (here(dispIn)) { dErr.textContent = e.message; dispIn.setAttribute('aria-invalid', 'true'); }
+      else toast('Could not save the profile: ' + e.message, 'err');
+    }
     dirty();
-  };
+  });
   dispIn.addEventListener('input', () => { dErr.textContent = ''; dispIn.removeAttribute('aria-invalid'); dirty(); });
   roleIn.addEventListener('input', () => { rErr.textContent = ''; roleIn.removeAttribute('aria-invalid'); dirty(); });
   for (const i of [dispIn, roleIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSave(); } });

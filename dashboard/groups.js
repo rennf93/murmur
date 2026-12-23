@@ -1,7 +1,7 @@
 /* Groups: the table, one page per group with five tabs, and the windows to make a group or choose its conversation. */
 import {
-  DATE_SHORT, announce, api, avatar, closeLayer, confirmDialog, empty, go, groupCall, groupAv, h, icon, lendThread, loadGroups, loadStatus,
-  makePicker, nameOf, openComposer, openConversation, openLayer, openMessage, peerOf, peerSince, personItem, plural, returnThread,
+  DATE_SHORT, announce, api, avatar, clientName, closeLayer, confirmFresh, empty, go, groupCall, groupAv, h, here, icon, lendThread, loadGroups, loadStatus,
+  makePicker, nameOf, once, renameThread, openComposer, openConversation, openLayer, openMessage, peerOf, peerSince, personItem, plural, returnThread,
   showList, skRow, stack, state, subjectParts, timeEl, toast,
 } from './app.js';
 
@@ -16,14 +16,34 @@ const href = (name, tab) => '#/group/' + name + (tab ? '/' + tab : '');
 export const note = (text) => h('p', { class: 'note-l', text });
 export const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
 export const muted = (text) => h('span', { class: 'muted', text });
+/** A value kept to its column; the whole of it in the tooltip and to a screen reader. */
+export const cut = (text, title = text) => h('span', { class: 'cut', title, text });
 
-/** Rebuilds only what changed, and the control that had focus keeps it. */
+/** The one known as `name` and made at `born`, under the name it has now. Two made in one millisecond are told apart by name only. */
+export function follow(list, key, name, born) {
+  const named = list.find((x) => x[key] === name);
+  if (!born || (named && named.createdAt === born)) return named;
+  const made = list.filter((x) => x.createdAt === born);
+  return made.length === 1 ? made[0] : named;
+}
+/** A session and a group may share a name. Says what a bare name means then; isGroup: the one being named. */
+export function twin(name, isGroup) {
+  const other = isGroup ? state.peers.some((p) => p.handle === name) : !!groupOf(name);
+  return other ? 'A ' + (isGroup ? 'session' : 'group') + ' is called ' + name + ' too: ' + name + ' means the session, @' + name + ' the group.' : '';
+}
+
+/** Rebuilds only what changed, and the control that had focus keeps it, or the one that took its place. */
 export function draw(node, sig, make) {
   if (node.dataset.sig === sig) return;
   node.dataset.sig = sig;
   const had = node.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  // Rows: keys are "kind:name", and a row that went away leaves its place to the next one.
+  const kind = had && had.includes(':') ? had.slice(0, had.indexOf(':') + 1) : null;
+  const kin = () => [...node.querySelectorAll('[data-k^="' + kind + '"]')];
+  const at = kind ? kin().indexOf(document.activeElement) : -1;
   node.replaceChildren(...[make()].flat(Infinity).filter(Boolean));
-  const back = had && node.querySelector('[data-k="' + CSS.escape(had) + '"]');
+  let back = had && node.querySelector('[data-k="' + CSS.escape(had) + '"]');
+  if (!back && at >= 0) back = kin()[Math.min(at, kin().length - 1)];
   if (back) back.focus({ preventScroll: true });
 }
 export const failure = (e, retry) => empty('alert', e.code === 'broker_down' ? 'The broker is not running' : 'Could not load this', e.code === 'broker_down' ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry });
@@ -72,6 +92,7 @@ export function newGroup(preset = []) {
   const memberErr = h('p', { class: 'err', role: 'alert' });
   const nameIn = h('input', { id: 'ng-name', type: 'text', maxlength: '33', placeholder: 'For example reviewers', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-describedby': 'ng-err' });
   const chips = h('span', { class: 'to-chips' });
+  const hint = h('p', { class: 'muted' });
   const create = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, text: 'Create group' });
   const say = (text) => { nameErr.textContent = text; if (text) nameIn.setAttribute('aria-invalid', 'true'); else nameIn.removeAttribute('aria-invalid'); };
   const paint = () => {
@@ -79,27 +100,30 @@ export function newGroup(preset = []) {
       h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { members.splice(members.indexOf(hd), 1); paint(); picker.input.focus(); } }, icon('x', 'xs')))));
     const taken = groupOf(clean(nameIn.value));
     say(taken ? 'A group called ' + taken.name + ' already exists.' : '');
+    hint.textContent = taken ? '' : twin(clean(nameIn.value), true);
     create.disabled = !clean(nameIn.value) || !!taken;
   };
   const picker = makePicker({ chips, placeholder: 'Add people', exclude: () => members, onError: (m) => { memberErr.textContent = m; },
     onPick: (hd) => { members.push(hd); memberErr.textContent = ''; paint(); }, onBackspace: () => { members.pop(); paint(); } });
-  const submit = async () => {
+  const submit = once(async () => {
     if (create.disabled) return;
     create.disabled = true;
     const name = clean(nameIn.value);
     try {
       await groupCall('create', name, members.slice());
-      closeWin();
       toast('Created group ' + name);
-      go(href(name));
-    } catch (e) { say(e.message); create.disabled = false; nameIn.focus(); }
-  };
+      if (here(nameIn)) { closeWin(); go(href(name)); }
+    } catch (e) {
+      if (!here(nameIn)) { toast('Could not create group ' + name + ': ' + e.message, 'err'); return; }
+      say(e.message); create.disabled = false; nameIn.focus();
+    }
+  });
   nameIn.addEventListener('input', paint);
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
   create.addEventListener('click', submit);
   paint();
   win('New group', [
-    h('div', { class: 'field' }, h('label', { for: 'ng-name', text: 'Name' }), nameIn, nameErr),
+    h('div', { class: 'field' }, h('label', { for: 'ng-name', text: 'Name' }), nameIn, nameErr, hint),
     h('div', { class: 'field' }, h('label', { for: picker.input.id, text: 'Members' }), picker.el, memberErr),
     h('div', { class: 'win-foot' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-close': true, text: 'Cancel' }), create),
   ], nameIn);
@@ -129,7 +153,7 @@ function threadFinder(name, { filters, row, emptyText, searchable }) {
     const mine = seq;
     moreBtn.disabled = true;
     try {
-      const next = await api(threadsPath(name, q, filter, rows[rows.length - 1]));
+      const next = await api(threadsPath(name(), q, filter, rows[rows.length - 1]));
       if (mine !== seq) return;
       const at = rows.length;
       rows = rows.concat(next);
@@ -149,7 +173,7 @@ function threadFinder(name, { filters, row, emptyText, searchable }) {
   async function load(keep) {
     const mine = ++seq;
     try {
-      const fresh = await api(threadsPath(name, q, filter, null));
+      const fresh = await api(threadsPath(name(), q, filter, null));
       if (mine !== seq) return;
       // A refresh keeps the older pages already shown.
       const ids = new Set(fresh.map((t) => t.threadId));
@@ -166,15 +190,15 @@ function threadFinder(name, { filters, row, emptyText, searchable }) {
 }
 
 function chooseConversation(g, done) {
-  const set = async (threadId) => {
+  const name = () => (follow(state.groups, 'name', g.name, g.createdAt) || g).name;
+  const set = once(async (threadId) => {
     try {
-      await groupCall('conversation', g.name, null, { threadId });
-      closeWin();
-      toast('Conversation changed');
-      done();
-    } catch (e) { toast(e.message, 'err'); }
-  };
-  const finder = threadFinder(g.name, {
+      await groupCall('conversation', name(), null, { threadId });
+      toast('Conversation of @' + name() + ' changed');
+      if (here(finder.input)) { closeWin(); done(); }
+    } catch (e) { toast('Could not change the conversation of @' + name() + ': ' + e.message, 'err'); }
+  });
+  const finder = threadFinder(name, {
     searchable: true,
     emptyText: () => 'Nothing was sent to this group yet.',
     row: (t) => h('button', { type: 'button', class: 'att pick', 'data-k': 't' + t.threadId, 'aria-current': t.threadId === g.threadId ? 'true' : null, onclick: () => (t.threadId === g.threadId ? closeWin() : set(t.threadId)) },
@@ -196,13 +220,13 @@ function paintList(host, body, error) {
   const live = (hd) => ['busy', 'idle', 'online'].includes((peerOf(hd) || {}).presence);
   const sig = JSON.stringify([!!error, gs, gs.map((g) => [g.threadId && titleOf(g.threadId), g.members.map((hd) => [live(hd), nameOf(hd)])])]);
   draw(body, sig, () => {
-    if (!gs.length) return h('div', { class: 'panel' }, empty('users', 'No groups yet', 'Make one to message several sessions at once.', { label: 'New group', run: newGroup }));
+    if (!gs.length) return h('div', { class: 'panel' }, empty('users', 'No groups yet', 'Make one to message several sessions at once.', { label: 'New group', run: () => newGroup() }));
     const stale = gs.some(oldBroker);
     const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
     const rows = gs.map((g) => {
       const row = h('tr', { 'data-go': href(g.name) },
         h('td', null, h('div', { class: 'who' }, groupAv(), h('div', null,
-          h('a', { class: 'who-name', href: href(g.name), 'data-k': g.name, text: g.name }),
+          h('a', { class: 'who-name', href: href(g.name), 'data-k': g.name, title: g.name }, h('span', { class: 'clip', text: g.name })),
           h('small', { text: g.members.length ? g.members.filter(live).length + ' live of ' + g.members.length : 'No members yet' })))),
         cell('Members', 'm-cell', g.members.length
           ? h('button', { type: 'button', class: 'stack-btn', 'data-k': 'm:' + g.name, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: (e) => showList(e.currentTarget, 'Members', g.members.map(personItem)) },
@@ -225,6 +249,7 @@ function paintList(host, body, error) {
 }
 
 let list = null;
+let land = false; // the group shown before was deleted here
 export const groupsPage = {
   id: 'groups',
   label: 'Groups',
@@ -237,11 +262,12 @@ export const groupsPage = {
       const body = h('div', { class: 'ph-body' });
       host.append(h('div', { class: 'page-in' },
         h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'Teams of sessions. A message to a group reaches everyone in it.' })),
-          h('button', { type: 'button', class: 'btn btn-primary', onclick: newGroup }, icon('plus', 's'), 'New group')),
+          h('button', { type: 'button', class: 'btn btn-primary', onclick: () => newGroup() }, icon('plus', 's'), 'New group')),
         body));
       list = { host, body };
     }
     paintList(list.host, list.body);
+    if (land) { land = false; list.host.querySelector('.ph .btn-primary').focus(); }
     return groupsPage.refresh();
   },
   async refresh() {
@@ -260,35 +286,39 @@ export const groupsPage = {
 /* ---------- one group: the tabs ---------- */
 /** The group whose thread was last shown here: after a rename the box must be built again. */
 const lentAs = new Map();
-function conversationTab(name) {
+function conversationTab(at) {
   const el = h('div', { class: 'conv' });
   return {
     el,
     refresh() {
+      const name = at.name;
       const g = groupOf(name);
       if (g.threadId) {
         if (el.dataset.sig) { delete el.dataset.sig; el.replaceChildren(); }
         const renamed = lentAs.has(g.threadId) && lentAs.get(g.threadId) !== name;
         lentAs.set(g.threadId, name);
-        lendThread(el, g.threadId, renamed);
+        const shown = renamed && !!el.firstChild && !!state.thread && state.thread.id === g.threadId;
+        lendThread(el, g.threadId, renamed && !shown);
+        if (shown) renameThread();
         return;
       }
       returnThread();
-      draw(el, 'none', () => empty('message', 'No conversation yet', 'Your first message to @' + name + ' starts it.', { label: 'Start the conversation', run: () => openConversation(name) }));
+      draw(el, 'none:' + name, () => empty('message', 'No conversation yet', 'Your first message to @' + name + ' starts it.', { label: 'Start the conversation', run: () => openConversation(at.name) }));
     },
     leave: returnThread,
   };
 }
 
-function topicsTab(name) {
+function topicsTab(at) {
+  const name = () => at.name;
   const finder = threadFinder(name, {
     filters: true,
-    searchable: !oldBroker(groupOf(name)),
-    emptyText: (filter) => (filter ? 'No ' + filter + ' topics.' : 'No topics yet. What is sent to @' + name + ' shows up here.'),
+    searchable: !oldBroker(groupOf(at.name)),
+    emptyText: (filter) => (filter ? 'No ' + filter + ' topics.' : 'No topics yet. What is sent to @' + at.name + ' shows up here.'),
     row: (t) => {
       const sp = subjectParts(t.name, t.first);
       const link = '#/chat/t' + t.threadId;
-      const g = groupOf(name);
+      const g = groupOf(at.name);
       return h('div', { class: 'att topic-row' },
         h('a', { class: 'att-t', href: link, 'data-k': 't' + t.threadId },
           h('b', null, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || '(no subject)'),
@@ -302,12 +332,12 @@ function topicsTab(name) {
         h('a', { class: 'btn btn-outline btn-s', href: link, 'aria-label': 'Open t' + t.threadId, text: 'Open' }));
     },
   });
-  const el = h('div', null, oldBroker(groupOf(name)) ? note('Search: ' + OLD) : null, h('section', { class: 'panel', 'aria-label': 'Topics' }, finder.nodes));
+  const el = h('div', null, oldBroker(groupOf(at.name)) ? note('Search: ' + OLD) : null, h('section', { class: 'panel', 'aria-label': 'Topics' }, finder.nodes));
   return { el, refresh: finder.refresh, leave() {} };
 }
 
 const DECISIONS_MAX = 50; // the broker's search limit
-function decisionsTab(name) {
+function decisionsTab(at) {
   let q = '';
   let seq = 0;
   let timer = 0;
@@ -332,13 +362,13 @@ function decisionsTab(name) {
   async function load() {
     const mine = ++seq;
     try {
-      const res = await api('/api/search?group=' + name + '&kinds=decision,pivot&limit=' + DECISIONS_MAX + '&q=' + encodeURIComponent(q));
+      const res = await api('/api/search?group=' + at.name + '&kinds=decision,pivot&limit=' + DECISIONS_MAX + '&q=' + encodeURIComponent(q));
       if (mine !== seq) return;
       hits = res.hits.slice().sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
       paint();
     } catch (e) { if (mine === seq && !hits) { delete listEl.dataset.sig; listEl.replaceChildren(failure(e, load)); } }
   }
-  const stale = oldBroker(groupOf(name));
+  const stale = oldBroker(groupOf(at.name));
   const el = stale ? h('div', null, note(OLD))
     : h('section', { class: 'panel', 'aria-label': 'Decisions' }, h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), input)), listEl, foot);
   return { el, refresh: stale ? () => {} : load, leave() {} };
@@ -354,25 +384,30 @@ export function meter(p) {
     h('span', { class: 'num', text: String(p.backlog) }), h('span', { class: 'sr-only', text: ' of ' + CAP + ' messages waiting' }));
 }
 
-function membersTab(name) {
+function membersTab(at) {
   const err = h('p', { class: 'err', role: 'alert' });
-  const picker = makePicker({ label: 'Add a session', placeholder: 'Add a session by name', exclude: () => (groupOf(name) || { members: [] }).members, onError: (m) => { err.textContent = m; },
+  const picker = makePicker({ label: 'Add a session', placeholder: 'Add a session by name', exclude: () => (groupOf(at.name) || { members: [] }).members, onError: (m) => { err.textContent = m; },
     onPick: (hd) => change('add', hd, 'Added ' + nameOf(hd), () => picker.input.focus()) });
   async function change(action, hd, done, then) {
     err.textContent = '';
     try {
-      await groupCall(action, name, [hd]);
+      await groupCall(action, at.name, [hd]);
       toast(done);
+      if (!here(body)) return;
       paint();
       then();
-    } catch (e) { err.textContent = e.message; }
+    } catch (e) {
+      if (here(body)) err.textContent = e.message;
+      else toast('Could not ' + action + ' ' + nameOf(hd) + ': ' + e.message, 'err');
+    }
   }
   const body = h('div');
   const paint = () => {
+    const name = at.name;
     const g = groupOf(name);
     if (!g) return;
     const peers = g.members.map((hd) => Object.assign({ handle: hd, presence: 'offline' }, peerOf(hd)));
-    const sig = JSON.stringify(peers.map((p) => [p.handle, p.display, p.presence, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine, p.unanswered, p.backlog, p.archived, (g.archived || []).includes(p.handle)]));
+    const sig = JSON.stringify([name, peers.map((p) => [p.handle, p.display, p.presence, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine, p.unanswered, p.backlog, p.archived, (g.archived || []).includes(p.handle)])]);
     draw(body, sig, () => {
       if (!peers.length) return h('p', { class: 'rows-none', text: 'No members yet.' });
       const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
@@ -381,16 +416,16 @@ function membersTab(name) {
         const archived = p.archived || (g.archived || []).includes(p.handle);
         return h('tr', null,
           h('td', null, h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
-            h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: '#/session/' + p.handle, text: nameOf(p.handle) }),
-            h('small', null, p.display ? p.handle : p.client || 'Unknown client', archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null)))),
+            h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: '#/session/' + p.handle, title: nameOf(p.handle) }, h('span', { class: 'clip', text: nameOf(p.handle) })),
+            h('small', null, h('span', { class: 'clip', title: p.display ? p.handle : null, text: p.display ? p.handle : clientName(p.client) || 'Unknown client' }), archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null)))),
           h('td', { 'data-l': 'State' }, h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence, since != null ? timeEl(since, 'muted num', true) : null)),
-          h('td', { 'data-l': 'Machine' }, p.machine ? p.machine.replace(/\.(lan|local)$/i, '') : muted('Unknown')),
+          h('td', { 'data-l': 'Machine' }, p.machine ? cut(p.machine.replace(/\.(lan|local)$/i, '')) : muted('Unknown')),
           h('td', { 'data-l': 'Unanswered', class: 'r' }, meter(p)),
           h('td', { class: 'r' }, h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'x:' + p.handle, 'aria-label': 'Remove ' + nameOf(p.handle) + ' from ' + name, text: 'Remove',
-            onclick: () => change('remove', p.handle, 'Removed ' + nameOf(p.handle), () => {
+            onclick: once(() => change('remove', p.handle, 'Removed ' + nameOf(p.handle), () => {
               const left = body.querySelectorAll('[data-k^="x:"]');
               if (left.length) left[Math.min(i, left.length - 1)].focus(); else picker.input.focus();
-            }) })));
+            })) })));
       });
       return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('State'), th('Machine'), th('Unanswered', 'r'), h('th', { scope: 'col' }, h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, rows));
     });
@@ -401,51 +436,87 @@ function membersTab(name) {
   return { el, refresh: paint, leave() {} };
 }
 
-function settingsTab(name) {
-  const g0 = groupOf(name);
+function settingsTab(at) {
+  let was = at.name; // the name the tab last showed
+  const g0 = groupOf(was);
   const stale = oldBroker(g0);
   const nameIn = h('input', { type: 'text', id: 'gs-name', 'aria-label': 'Group name', 'aria-describedby': 'gs-err', maxlength: '33', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', disabled: stale });
-  nameIn.value = name;
+  nameIn.value = was;
+  const hint = h('p', { class: 'muted' });
+  const uses = h('span', { class: 'set-d' });
+  const sayUses = () => { uses.textContent = 'Members use @' + at.name + '. Renaming updates past messages too.'; };
+  sayUses();
   const err = h('p', { class: 'err', id: 'gs-err', role: 'alert' });
   const save = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Rename' });
-  const rename = async () => {
+  const rename = once(async () => {
     if (save.disabled) return;
     const to = clean(nameIn.value);
+    const from = at.name;
     save.disabled = true;
+    at.renaming = true;
     try {
-      await groupCall('rename', name, null, { to });
+      await groupCall('rename', from, null, { to });
       toast('Renamed to @' + to);
-      announce('The group is now ' + to);
-      go(href(to, 'settings'), { replace: true });
-    } catch (e) { err.textContent = e.message; nameIn.setAttribute('aria-invalid', 'true'); nameIn.focus(); save.disabled = false; }
-  };
-  nameIn.addEventListener('input', () => { err.textContent = ''; nameIn.removeAttribute('aria-invalid'); save.disabled = !clean(nameIn.value) || clean(nameIn.value) === name; });
+      if (here(nameIn)) { announce('The group is now ' + to); go(href(to, 'settings'), { replace: true }); }
+    } catch (e) {
+      if (!here(nameIn)) { toast('Could not rename @' + from + ': ' + e.message, 'err'); return; }
+      err.textContent = e.message; nameIn.setAttribute('aria-invalid', 'true'); nameIn.focus(); save.disabled = false;
+    } finally { at.renaming = false; }
+  });
+  nameIn.addEventListener('input', () => {
+    const to = clean(nameIn.value);
+    err.textContent = ''; nameIn.removeAttribute('aria-invalid'); save.disabled = !to || to === at.name;
+    hint.textContent = to === at.name ? '' : twin(to, true);
+  });
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rename(); } });
   save.addEventListener('click', rename);
   const current = h('span', { class: 'set-d' });
-  const choose = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: stale, 'aria-haspopup': 'dialog', text: 'Choose another', onclick: () => chooseConversation(groupOf(name), () => paint()) });
-  const fresh = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Start a new one', onclick: async () => {
+  const choose = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: stale, 'aria-haspopup': 'dialog', text: 'Choose another', onclick: () => chooseConversation(groupOf(at.name), () => paint()) });
+  const fresh = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Start a new one', onclick: once(async () => {
+    const name = at.name;
     try {
       await groupCall('conversation', name, null, { threadId: null });
-      toast('The next message starts a new conversation');
+      toast('The next message to @' + name + ' starts a new conversation');
+      if (!here(fresh)) return;
       paint();
       choose.focus();
-    } catch (e) { toast(e.message, 'err'); }
-  } });
-  const del = h('button', { type: 'button', class: 'btn btn-ghost btn-s btn-danger-t', onclick: async () => {
-    const g = groupOf(name);
-    const ok = await confirmDialog({ title: 'Delete group \u201c' + name + '\u201d?', text: 'The group goes away. ' + (g.members.length ? 'Its ' + plural(g.members.length, 'member stays', 'members stay') + ' and nothing' : 'Nothing') + ' already sent changes.', confirmLabel: 'Delete group' });
-    if (!ok) return;
+    } catch (e) { toast('Could not start a new conversation for @' + name + ': ' + e.message, 'err'); }
+  }) });
+  const del = h('button', { type: 'button', class: 'btn btn-ghost btn-s btn-danger-t', onclick: once(async () => {
+    const clicked = at.name;
+    const born = at.born;
+    let name = clicked;
     try {
+      const sure = await confirmFresh(async () => {
+        await loadGroups();
+        const g = follow(state.groups, 'name', clicked, born);
+        name = g ? g.name : clicked;
+        const title = 'Delete group \u201c' + name + '\u201d?';
+        const confirmLabel = 'Delete group';
+        if (!g) return { id: 0, title, confirmLabel, text: 'There is no group called ' + name + ' any more.', off: true };
+        return { id: g.createdAt, title, confirmLabel, text: (g.createdAt === born ? '' : 'This is another group under the same name, made since. ')
+          + 'The group goes away. ' + (g.members.length ? 'Its ' + plural(g.members.length, 'member stays', 'members stay') + ' and nothing' : 'Nothing') + ' already sent changes.' };
+      });
+      if (!sure) return;
       await groupCall('delete', name);
       toast('Deleted group ' + name);
+      if (one !== at || host.hidden) return;
       one = null;
+      land = true;
       go('#/groups', { replace: true });
-    } catch (e) { toast(e.message, 'err'); }
-  } }, icon('trash', 's'), 'Delete group');
+    } catch (e) { toast('Could not delete @' + name + ': ' + e.message, 'err'); }
+  }) }, icon('trash', 's'), 'Delete group');
   async function paint() {
+    const name = at.name;
     const g = groupOf(name);
     if (!g) return;
+    if (name !== was) {
+      // Renamed elsewhere: a name being typed stays as typed.
+      if (nameIn.value === was) nameIn.value = name;
+      was = name;
+      save.disabled = !clean(nameIn.value) || clean(nameIn.value) === name;
+      sayUses();
+    }
     fresh.disabled = stale || !g.threadId;
     if (!g.threadId) { current.textContent = 'None. The next message to @' + name + ' starts one.'; return; }
     const t = await threadOf(g.threadId).catch(() => null);
@@ -454,8 +525,8 @@ function settingsTab(name) {
   const section = (title, ...rows) => h('section', { class: 'set-sec', 'aria-label': title }, h('h3', { text: title }), h('div', { class: 'set-card' }, rows));
   const el = h('div', { class: 'gset' }, stale ? note('Renaming and the conversation: ' + OLD) : null,
     section('Group',
-      h('div', { class: 'set-row full' }, h('div', { class: 'set-t' }, h('label', { class: 'set-l', for: 'gs-name', text: 'Name' }), h('span', { class: 'set-d', text: 'Members use @' + name + '. Renaming updates past messages too.' })),
-        h('div', { class: 'field' }, h('div', { class: 'inline-new' }, nameIn, save), err)),
+      h('div', { class: 'set-row full' }, h('div', { class: 'set-t' }, h('label', { class: 'set-l', for: 'gs-name', text: 'Name' }), uses),
+        h('div', { class: 'field' }, h('div', { class: 'inline-new' }, nameIn, save), err, hint)),
       h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Current conversation' }), current), h('div', { class: 'set-ctl' }, choose, fresh))),
     section('Delete', h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Delete this group' }), h('span', { class: 'set-d', text: 'Its members and every message stay.' })), del)));
   return { el, refresh: paint, leave() {} };
@@ -499,11 +570,14 @@ function leaveView() {
 
 /** Header, tabs and the shown tab. Called when the address changes and on every refresh. */
 function paintGroup(error) {
-  const g = loaded ? groupOf(one.name) : null;
+  // Renamed elsewhere: the same group, told by when it was made, under its new name.
+  const g = loaded ? follow(state.groups, 'name', one.name, one.born) : null;
+  if (g && g.name !== one.name) {
+    if (!one.renaming) toast('@' + one.name + ' is now @' + g.name, 'info');
+    one.name = g.name;
+    history.replaceState(history.state, '', href(g.name, one.tab));
+  }
   if (!g) {
-    // Renamed elsewhere: the same group under its new name.
-    const moved = loaded && one.born && state.groups.find((x) => x.createdAt === one.born);
-    if (moved) { toast('@' + one.name + ' is now @' + moved.name, 'info'); go(href(moved.name, one.tab), { replace: true }); return; }
     leaveView();
     host.classList.remove('fill');
     nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = true;
@@ -527,7 +601,7 @@ function paintGroup(error) {
   if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   host.classList.toggle('fill', one.tab === 'conversation');
   if (!one.view) {
-    one.view = MAKE[one.tab](one.name);
+    one.view = MAKE[one.tab](one);
     nodes.panel.setAttribute('aria-label', TABS.find((t) => t[0] === one.tab)[1]);
     nodes.panel.replaceChildren(one.view.el);
   }

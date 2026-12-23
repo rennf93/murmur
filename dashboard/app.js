@@ -351,7 +351,7 @@ const personItem = (hd) => {
   const p = peerOf(hd);
   return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '', run: p && !p.isOwner ? () => go('#/session/' + hd) : null };
 };
-const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, run: () => openConversation(g) });
+const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, run: () => go('#/group/' + g) });
 function stack(handles, max, inRow) {
   const owner = state.owner;
   const sorted = handles.filter((x) => x !== owner).concat(handles.filter((x) => x === owner));
@@ -608,6 +608,9 @@ const refreshSoon = debounce(() => { Promise.allSettled([loadStatus(), loadThrea
 
 /* ---------- people sidebar ---------- */
 const PRES_WORD = { busy: 'busy', idle: 'idle', online: 'online', offline: 'offline', 'presumed-offline': 'presumed offline' };
+const CLIENTS = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', zcode: 'zcode', opencode: 'opencode', hummin: 'Hummin' };
+/** A client the way people know it; one not listed as it is. */
+export const clientName = (c) => (c ? CLIENTS[c] || c : '');
 const PRES_ORDER = { busy: 0, idle: 1, online: 2, 'presumed-offline': 3, offline: 4 };
 const isLive = (p) => p.presence === 'busy' || p.presence === 'idle' || p.presence === 'online';
 function peerSince(p) {
@@ -622,7 +625,7 @@ function peerRow(p) {
   const since = peerSince(p);
   const place = [folderOf(p.cwd), machineOf(p.machine)].filter(Boolean).join(' \u00b7 ');
   const full = (you ? 'You (' + p.handle + ')' : (p.display ? p.display + ' (' + p.handle + ')' : p.handle)) + (p.cwd ? '\n' + p.cwd : '') + (p.machine ? '\n' + p.machine : '');
-  const subTxt = you ? (p.display || 'Owner') : (place || p.client || PRES_WORD[p.presence] || p.presence);
+  const subTxt = you ? (p.display || 'Owner') : (place || clientName(p.client) || PRES_WORD[p.presence] || p.presence);
   const tip = you ? plural(unread, 'message', 'messages') + ' waiting on you' : plural(unread, 'message', 'messages') + ' they have not answered';
   return h('button', { type: 'button', class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''), title: full, 'data-handle': p.handle, onclick: () => (you ? goWaiting() : go('#/session/' + p.handle)) },
     avatar(p.handle, '', p.presence),
@@ -635,18 +638,18 @@ function peerRow(p) {
 function groupRow(g) {
   const n = g.members.length;
   return h('div', { class: 'peer-wrap' },
-    h('button', { type: 'button', class: 'peer grp', title: g.name + ' (' + plural(n, 'member', 'members') + '). Opens the conversation.', 'data-group': g.name, onclick: () => openConversation(g.name) },
+    h('button', { type: 'button', class: 'peer grp', title: g.name + ' (' + plural(n, 'member', 'members') + ')', 'data-group': g.name, onclick: () => go('#/group/' + g.name) },
       h('span', { class: 'av gi', 'aria-hidden': 'true' }, icon('users', 's')),
       h('span', { class: 'peer-text' },
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: g.name })),
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub num', text: plural(n, 'member', 'members') }), h('span', { class: 'stack mini', 'aria-hidden': 'true' }, g.members.slice(0, 3).map((x) => avatar(x)))))),
-    h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Group details for ' + g.name, onclick: () => go('#/group/' + g.name) }, icon('dots', 's')));
+    h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Members of ' + g.name, onclick: () => go('#/group/' + g.name + '/members') }, icon('dots', 's')));
 }
 export function renderPeers() {
   const host = el.people;
   if (state.loading.peers) { host.replaceChildren(skPeer(), skPeer(), skPeer(), skPeer(), skPeer()); return; }
   const q = state.peerQ.trim().toLowerCase();
-  const match = (p) => !q || (p.handle + ' ' + (p.display || '') + ' ' + (p.role || '') + ' ' + (p.client || '')).toLowerCase().includes(q);
+  const match = (p) => !q || (p.handle + ' ' + (p.display || '') + ' ' + (p.role || '') + ' ' + (p.client || '') + ' ' + clientName(p.client)).toLowerCase().includes(q);
   const ps = state.peers.filter(match);
   const gs = state.groups.filter((g) => !q || g.name.toLowerCase().includes(q));
   const byActivity = (a, b) => (a.lastActivityAgeMs ?? Infinity) - (b.lastActivityAgeMs ?? Infinity) || a.handle.localeCompare(b.handle);
@@ -916,7 +919,7 @@ async function bulkApply(action, ids) {
     const word = { resolve: 'Resolved', reopen: 'Reopened', archive: 'Archived', unarchive: 'Unarchived' }[action];
     if (ok) toast(word + ' ' + plural(ok, 'thread', 'threads'));
     if (bad) toast(bad.reason.message, 'err');
-    clearPicks(true);
+    if (ok && [...state.picked].every((x) => ids.includes(x))) clearPicks(true);
     renderList();
     if (state.thread && ids.includes(state.thread.id)) { repaintHeadFull(); setTimeout(() => { syncThread(); refreshDeliveries(); }, 400); }
     loadInbox().catch(() => {});
@@ -925,6 +928,8 @@ async function bulkApply(action, ids) {
 }
 /** Threads an action key applies to: the selection, else the focused row, else the open thread, else the selected row. */
 function targetThreads() {
+  // Off Chat the selection is out of sight: only the thread on screen.
+  if (page !== chatPage) return state.thread ? [state.thread.id] : [];
   if (state.picked.size) return [...state.picked];
   const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
   if (f) return [Number(f.dataset.id)];
@@ -1290,6 +1295,22 @@ function renderThread() {
   renderCards();
   loadInfo();
 }
+/** The shown thread's group has a new name: head and box say it, the draft and the caret stay. */
+export function renameThread() {
+  const body = $('.tv-body', el.view);
+  if (!state.thread || !body) return;
+  const dock = body.nextElementSibling;
+  const had = dock.contains(document.activeElement);
+  const a = document.activeElement;
+  const caret = had && a.classList.contains('dock-ta') ? [a.selectionStart, a.selectionEnd] : null;
+  repaintHeadFull();
+  dock.replaceWith(buildDock(state.thread));
+  if (state.dock) state.dock.paint();
+  if (!had) return;
+  const to = $('.dock-ta', el.view);
+  to.focus({ preventScroll: true });
+  if (caret) to.setSelectionRange(caret[0], caret[1]);
+}
 /* Details of a thread: a column on wide screens, a popover from the header elsewhere. */
 function infoNodes(t) {
   const info = t.info || {};
@@ -1591,6 +1612,25 @@ function appendLive(m) {
 
 /* ---------- popovers, menus, tooltips ---------- */
 let openedPop = null;
+/** On screen and able to take the focus. */
+const shows = (n) => !!n && document.contains(n) && !n.closest('[inert], [hidden]') && n.getClientRects().length > 0;
+/** The control focus goes back to: itself, the same one painted again since, else the page's first action. */
+function comeBack(node) {
+  const k = !shows(node) && node && node.dataset && node.dataset.k;
+  const to = shows(node) ? node : (k && el.main.querySelector('[data-k="' + CSS.escape(k) + '"]')) || el.main.querySelector('.ph .btn-primary') || el.main;
+  to.focus({ preventScroll: true });
+}
+/** True while the owner is still where this was asked: the same page, the same window. */
+export const here = (node) => node.isConnected && !node.closest('[hidden], .layer:not(.open)');
+/** One at a time: a second press while the first is being answered does nothing. */
+export function once(fn) {
+  let busy = false;
+  return async (...args) => {
+    if (busy) return;
+    busy = true;
+    try { await fn(...args); } finally { busy = false; }
+  };
+}
 function closePop(restore) {
   const p = openedPop;
   if (!p) return;
@@ -1600,7 +1640,7 @@ function closePop(restore) {
   if (p.anchor.tagName === 'BUTTON') p.anchor.setAttribute('aria-expanded', 'false');
   p.node.classList.add('out');
   setTimeout(() => p.node.remove(), reduced ? 0 : 90);
-  if (restore && document.contains(p.anchor)) p.anchor.focus({ preventScroll: true });
+  if (restore) comeBack(p.anchor);
   if (p.onClose) p.onClose();
 }
 function placePop(node, anchor, align) {
@@ -1773,7 +1813,7 @@ function closeLayer(layer) {
   const [l] = layers.splice(i, 1);
   layer.classList.remove('open');
   setTimeout(() => { if (!layers.some((x) => x.el === layer)) layer.hidden = true; }, reduced ? 0 : 260);
-  if (l.opener && l.opener.focus && document.contains(l.opener)) l.opener.focus();
+  if (l.opener && l.opener !== document.body) comeBack(l.opener);
   if (l.onClose) l.onClose();
 }
 function trapTab(e, layer) {
@@ -2419,21 +2459,56 @@ function buildDock(t) {
 export function confirmDialog(o) {
   return new Promise((resolve) => {
     let ok = false;
-    el.confirmTitle.textContent = o.title;
-    el.confirmText.textContent = o.text;
-    el.confirmOk.textContent = o.confirmLabel || 'Confirm';
-    el.confirmOk.onclick = () => { ok = true; closeLayer(el.confirmLayer); };
+    let open = true;
+    const show = (x) => {
+      el.confirmTitle.textContent = x.title;
+      el.confirmText.textContent = x.text;
+      el.confirmOk.textContent = x.confirmLabel || 'Confirm';
+      el.confirmOk.disabled = !!x.off;
+    };
+    show(o);
+    el.confirmOk.onclick = async () => {
+      if (o.check) {
+        el.confirmOk.disabled = true;
+        let now;
+        try { now = await o.check(); } catch (e) { toast(e.message, 'err'); el.confirmOk.disabled = false; return; }
+        if (!open) return;
+        if (now) { show(now); el.confirmCancel.focus(); return; }
+        el.confirmOk.disabled = false;
+      }
+      ok = true; closeLayer(el.confirmLayer);
+    };
     el.confirmCancel.onclick = () => closeLayer(el.confirmLayer);
-    openLayer(el.confirmLayer, el.confirmCancel, () => resolve(ok));
+    openLayer(el.confirmLayer, el.confirmCancel, () => { open = false; resolve(ok); });
   });
+}
+/**
+ * The window before what cannot be undone. read() says what it would do now:
+ * { id, title, text, confirmLabel, off }. It is read again on the press; if it is
+ * not what the window said, the window stays and shows that instead. Resolves to
+ * what was agreed to, or null.
+ */
+export async function confirmFresh(read) {
+  const said = (x) => JSON.stringify([x.id, x.title, x.text, x.off]);
+  let seen = await read();
+  const ok = await confirmDialog(Object.assign({}, seen, {
+    check: async () => {
+      const now = await read();
+      if (said(now) === said(seen)) return null;
+      seen = now;
+      return Object.assign({}, now, { text: now.text + ' This changed while the window was open.' });
+    },
+  }));
+  return ok ? seen : null;
 }
 
 function presenceLine(p) {
   const since = peerSince(p);
-  if (p.presence === 'busy') return 'busy' + (since != null ? ' for ' + rel(since, true) : '');
-  if (p.presence === 'idle') return 'idle' + (since != null ? ' ' + rel(since, true) : '');
-  if (p.presence === 'online') return 'online';
-  return 'offline' + (since != null ? ' since ' + DATE_FULL.format(since) : '');
+  const span = () => (now() - since < 86400000 ? rel(since, true) : Math.floor((now() - since) / 86400000) + 'd');
+  if (p.presence === 'busy') return 'Working' + (since != null ? ' for ' + span() : '');
+  if (p.presence === 'idle') return 'Idle' + (since != null ? ' for ' + span() : '');
+  if (p.presence === 'online') return 'Online';
+  return 'Offline' + (since != null ? ' since ' + DATE_FULL.format(since) : '');
 }
 
 /* groups */
@@ -2552,7 +2627,7 @@ function onKey(e) {
   const top = layers[layers.length - 1];
   if (e.key === 'Escape') {
     if (top) { e.preventDefault(); closeLayer(top.el); }
-    else if (state.picked.size && !typing(e.target)) clearPicks();
+    else if (state.picked.size && page === chatPage && !typing(e.target)) clearPicks();
     else if (el.app.classList.contains('nav-open')) closeNav();
     return;
   }

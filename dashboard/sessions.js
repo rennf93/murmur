@@ -1,9 +1,9 @@
 /* Sessions: the table of every agent on the bus, one page per session, and what an owner can do to them. */
 import {
-  DATE_SHORT, announce, api, avatar, confirmDialog, copyText, empty, go, groupCall, h, icon, loadStatus, machineOf, nameOf, openComposer,
+  DATE_SHORT, announce, api, avatar, clientName, confirmFresh, copyText, empty, go, groupCall, h, here, icon, loadGroups, loadStatus, machineOf, nameOf, once, openComposer,
   openMenu, peerOf, peerSince, plural, presenceLine, setPerson, skRow, state, subjectParts, timeEl, toast,
 } from './app.js';
-import { OLD, STATE_WORD, draw, failure, load, loaded, meter, muted, newGroup, note, skeleton } from './groups.js';
+import { OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, newGroup, note, skeleton, twin } from './groups.js';
 
 const CAP = 200;
 const WARN = 150; // waiting messages from which the page says what happens at the cap
@@ -29,26 +29,35 @@ async function changed() {
 
 /** Marks the waiting messages handled. Asks first, with the numbers: there is no way back. */
 export async function clearWaiting(handles) {
-  const full = handles.map(peerOf).filter((p) => p && p.backlog > 0);
-  if (!full.length) { toast('Nothing is waiting for ' + (handles.length === 1 ? nameOf(handles[0]) : 'them'), 'info'); return; }
-  const n = full.reduce((sum, p) => sum + p.backlog, 0);
-  const one = full.length === 1;
-  const who = one ? nameOf(full[0].handle) : plural(full.length, 'session', 'sessions');
-  const ok = await confirmDialog({
-    title: 'Clear ' + plural(n, 'waiting message', 'waiting messages') + ' for ' + who + '?',
-    text: (one ? '' : words(full.map((p) => nameOf(p.handle) + ' (' + p.backlog + ')')) + '. ')
-      + 'They are marked handled, so ' + (one ? who + ' will not receive them' : 'these sessions will not receive them')
-      + '. The messages stay in their threads and other recipients still get them. This cannot be undone.',
-    confirmLabel: 'Clear messages',
-  });
-  if (!ok) return;
+  const waiting = () => handles.map(peerOf).filter((p) => p && p.backlog > 0);
+  if (!waiting().length) { toast('Nothing is waiting for ' + (handles.length === 1 ? nameOf(handles[0]) : 'them'), 'info'); return; }
+  let full = [];
   try {
+    const sure = await confirmFresh(async () => {
+      await loadStatus();
+      full = waiting();
+      const confirmLabel = 'Clear messages';
+      if (!full.length) return { id: '', confirmLabel, off: true, title: 'Clear waiting messages?', text: 'Nothing is waiting any more.' };
+      const n = full.reduce((sum, p) => sum + p.backlog, 0);
+      const one = full.length === 1;
+      const who = one ? nameOf(full[0].handle) : plural(full.length, 'session', 'sessions');
+      return {
+        id: full.map((p) => p.handle + ':' + p.createdAt).join(),
+        title: 'Clear ' + plural(n, 'waiting message', 'waiting messages') + ' for ' + who + '?',
+        text: (one ? '' : words(full.map((p) => nameOf(p.handle) + ' (' + p.backlog + ')')) + '. ')
+          + 'They are marked handled, so ' + (one ? who + ' will not receive them' : 'these sessions will not receive them')
+          + '. The messages stay in their threads and other recipients still get them. This cannot be undone.',
+        confirmLabel,
+      };
+    });
+    if (!sure) return;
     const res = await post({ action: 'clear', handles: full.map((p) => p.handle) });
     toast('Cleared ' + plural(res.cleared, 'message', 'messages'));
     await changed();
-  } catch (e) { toast(e.message, 'err'); }
+  } catch (e) { toast('Could not clear: ' + e.message, 'err'); }
 }
 
+/** True when something was done: what was selected has then been used. */
 export async function archive(handles, on = true) {
   try {
     const res = await post({ action: on ? 'archive' : 'unarchive', handles });
@@ -60,7 +69,8 @@ export async function archive(handles, on = true) {
       toast(msg, null, on ? { label: 'Undo', run: () => archive(done, false) } : null);
     } else toast(left.trim() || 'Nothing changed', 'info');
     await changed();
-  } catch (e) { toast(e.message, 'err'); }
+    return done.length > 0;
+  } catch (e) { toast('Could not ' + (on ? 'archive' : 'unarchive') + ': ' + e.message, 'err'); return false; }
 }
 
 export function addToGroup(anchor, handles) {
@@ -102,8 +112,8 @@ function rowMenu(anchor, p) {
     { label: 'Rename', icon: 'pencil', disabled: oldBroker(), run: () => { opened = p.handle; go(link(p.handle) + '/rename'); } },
     { label: 'Add to group', icon: 'userplus', run: () => addToGroup(anchor, [p.handle]) },
     { label: 'Clear waiting messages', icon: 'check2', disabled: !(p.backlog > 0), run: () => clearWaiting([p.handle]) },
-    p.archived ? { label: 'Unarchive', icon: 'archive', run: () => archive([p.handle], false) }
-      : { label: 'Archive', icon: 'archive', disabled: oldBroker() || live(p), sub: live(p) ? 'Only while offline' : null, run: () => archive([p.handle]) },
+    p.archived ? { label: 'Unarchive', icon: 'archive', run: async () => { if (await archive([p.handle], false)) landOn(table.search); } }
+      : { label: 'Archive', icon: 'archive', disabled: oldBroker() || live(p), sub: live(p) ? 'Only while offline' : null, run: async () => { if (await archive([p.handle])) landOn(table.search); } },
   ], { label: 'Actions for ' + nameOf(p.handle) });
 }
 
@@ -118,21 +128,22 @@ function pick(handle, range) {
 }
 
 function bulkBar(list) {
-  const picked = list.filter((p) => view.picked.has(p.handle)).map((p) => p.handle);
+  const picked = [...view.picked];
+  const hidden = picked.filter((x) => !list.some((p) => p.handle === x)).length;
   table.bulk.hidden = !picked.length;
   if (!picked.length) { delete table.bulk.dataset.sig; table.bulk.replaceChildren(); return; }
   const archived = picked.every((x) => peerOf(x).archived);
   const btn = (k, ic, text, label, run) => h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': k, 'aria-label': label, onclick: (e) => run(e.currentTarget) }, icon(ic, 's'), h('span', { text }));
-  draw(table.bulk, JSON.stringify([picked, archived, oldBroker()]), () => [
-    h('span', { class: 'bulk-n num', text: plural(picked.length, 'selected', 'selected') }), h('span', { class: 'spacer' }),
+  draw(table.bulk, JSON.stringify([picked, hidden, archived, oldBroker()]), () => [
+    h('span', { class: 'bulk-n num', text: plural(picked.length, 'selected', 'selected') + (hidden ? ', ' + hidden + ' hidden' : '') }), h('span', { class: 'spacer' }),
     btn('add', 'userplus', 'Group', 'Add to group', (a) => addToGroup(a, picked)),
     oldBroker() ? null : btn('clear', 'check2', 'Clear', 'Clear waiting messages', () => clearWaiting(picked)),
-    oldBroker() ? null : btn('arch', 'archive', archived ? 'Unarchive' : 'Archive', archived ? 'Unarchive' : 'Archive', async () => {
-      await archive(picked, !archived);
+    oldBroker() ? null : btn('arch', 'archive', archived ? 'Unarchive' : 'Archive', archived ? 'Unarchive' : 'Archive', once(async () => {
+      if (!(await archive(picked, !archived))) return;
       view.picked.clear();
       paintTable();
       landOn(table.search);
-    }),
+    })),
     h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'none', 'aria-label': 'Clear selection', onclick: () => { view.picked.clear(); paintTable(); landOn(table.search); } }, icon('x', 's')),
   ]);
 }
@@ -151,7 +162,7 @@ function paintTable(error) {
   }
   const all = sessions();
   const list = shown();
-  for (const x of view.picked) if (!list.some((p) => p.handle === x)) view.picked.delete(x);
+  for (const x of view.picked) if (!all.some((p) => p.handle === x)) view.picked.delete(x);
   draw(table.chips, JSON.stringify([view.show, SHOWS.map((s) => all.filter(s[2]).length)]), () => SHOWS.map(([id, label, is]) => h('button', {
     type: 'button', class: 'chip', 'data-k': id, 'aria-pressed': String(view.show === id), onclick: () => { go(id === 'archived' ? '#/sessions/archived' : '#/sessions', { replace: true }); view.show = id; paintTable(); },
   }, label + ' ', h('span', { class: 'num', text: String(all.filter(is).length) }))));
@@ -172,12 +183,12 @@ function paintTable(error) {
       const row = h('tr', { class: view.picked.has(p.handle) ? 'on' : null },
         h('td', { class: 'pick-cell' }, h('input', { type: 'checkbox', class: 'cb', 'data-k': 'c:' + p.handle, 'aria-label': 'Select ' + nameOf(p.handle), checked: view.picked.has(p.handle), onclick: (e) => pick(p.handle, e.shiftKey) })),
         h('td', { class: 'who-cell' }, h('div', { class: 'who' }, av, h('div', null,
-          h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, text: nameOf(p.handle) }),
-          h('small', { text: p.display ? p.handle : p.client || 'Unknown client' })))),
+          h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, title: nameOf(p.handle) }, h('span', { class: 'clip', text: nameOf(p.handle) })),
+          h('small', { class: 'clip', title: p.display ? p.handle : null, text: p.display ? p.handle : clientName(p.client) || 'Unknown client' })))),
         cell('State', 's-cell', stateCell(p)),
-        cell('Machine', null, p.machine ? machineOf(p.machine) : muted('Unknown')),
-        cell('Folder', 'xl', p.cwd ? h('span', { title: p.cwd, text: baseName(p.cwd) }) : muted('Unknown')),
-        cell('Groups', null, gs.length ? [h('a', { class: 'badge', href: '#/group/' + gs[0], text: gs[0] }),
+        cell('Machine', null, p.machine ? cut(machineOf(p.machine)) : muted('Unknown')),
+        cell('Folder', 'xl', p.cwd ? cut(baseName(p.cwd), p.cwd) : muted('Unknown')),
+        cell('Groups', null, gs.length ? [h('a', { class: 'badge', href: '#/group/' + gs[0], title: gs[0] }, cut(gs[0])),
           gs.length > 1 ? h('button', { type: 'button', class: 'badge num', 'data-k': 'g:' + p.handle, 'aria-label': (gs.length - 1) + ' more, show all groups', text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', run: () => go('#/group/' + g) })), { label: 'Groups' }) }) : null] : muted('None')),
         cell('Unanswered', 'r', meter(p)),
         h('td', { class: 'r act-cell' }, h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'm:' + p.handle, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Actions for ' + nameOf(p.handle), onclick: (e) => rowMenu(e.currentTarget, p) }, icon('dots', 's'))));
@@ -243,53 +254,67 @@ const panel = (title) => {
   return { el: h('section', { class: 'panel', 'aria-label': title }, h('div', { class: 'panel-h' }, h('h3', { text: title }), count, h('span', { class: 'spacer' }), act), body), count, act, body };
 };
 
-async function rename(to, say) {
-  const from = one.name;
+async function rename(to, say, field) {
+  const at = one;
+  const from = at.name;
   const target = sessions().find((p) => p.handle === to);
-  const mine = peerOf(from);
-  if (target && !live(target)) {
-    const g = groupsOf(from).length;
-    const ok = await confirmDialog({
-      title: 'Merge ' + from + ' into ' + to + '?',
-      text: from + ' takes the name ' + to + '. Its ' + plural(mine.backlog || 0, 'waiting message', 'waiting messages') + ' and ' + plural(g, 'group', 'groups')
-        + ' move to ' + to + ', which has ' + (target.backlog || 0) + ' waiting, and the two become one session. Messages they sent each other stop waiting.'
-        + (target.archived ? ' ' + to + ' is archived: the merge brings it back.' : '') + ' This cannot be undone.',
-      confirmLabel: 'Merge with ' + to,
-    });
-    if (!ok) return;
-  }
-  one.renaming = true;
+  const merge = !!target && !live(target);
   try {
-    const res = await post(target && !live(target) ? { action: 'merge', handle: from, into: to } : { action: 'rename', handle: from, to });
+    if (merge) {
+      const sure = await confirmFresh(async () => {
+        await Promise.all([loadStatus(), loadGroups()]);
+        const mine = peerOf(from);
+        const other = sessions().find((p) => p.handle === to);
+        const title = 'Merge ' + from + ' into ' + to + '?';
+        const confirmLabel = 'Merge with ' + to;
+        const no = (text) => ({ id: '', title, confirmLabel, text, off: true });
+        if (!mine) return no('There is no session called ' + from + ' any more.');
+        if (!other) return no('There is no session called ' + to + ' any more. Save again to rename.');
+        if (live(other)) return no(to + ' is running now: pick another name.');
+        return {
+          id: mine.createdAt + ':' + other.createdAt,
+          title,
+          confirmLabel,
+          text: from + ' takes the name ' + to + '. Its ' + plural(mine.backlog || 0, 'waiting message', 'waiting messages') + ' and ' + plural(groupsOf(from).length, 'group', 'groups')
+            + ' move to ' + to + ', which has ' + (other.backlog || 0) + ' waiting, and the two become one session. Messages they sent each other stop waiting.'
+            + (other.archived ? ' ' + to + ' is archived: the merge brings it back.' : '') + ' This cannot be undone.',
+        };
+      });
+      if (!sure) return;
+    }
+    at.renaming = true;
+    const res = await post(merge ? { action: 'merge', handle: from, into: to } : { action: 'rename', handle: from, to });
     await loadStatus();
-    toast(target && !live(target) ? 'Merged ' + from + ' into ' + res.handle : 'Renamed to ' + res.handle);
+    toast(merge ? 'Merged ' + from + ' into ' + res.handle : 'Renamed ' + from + ' to ' + res.handle);
+    if (at !== one || !here(field)) return;
     announce('This session is now ' + res.handle);
-    one.editing = null;
+    at.editing = null;
     go(link(res.handle), { replace: true });
     nodes.rename.focus();
   } catch (e) {
-    one.renaming = false;
-    say(e.message);
-  }
+    if (at === one && here(field)) say(e.message);
+    else toast('Could not ' + (merge ? 'merge ' : 'rename ') + from + ': ' + e.message, 'err');
+  } finally { at.renaming = false; }
 }
 
 function editName() {
   one.editing = 'name';
-  const input = h('input', { type: 'text', 'aria-label': 'New name', 'aria-describedby': 'sn-err', maxlength: '32', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const input = h('input', { type: 'text', 'aria-label': 'New name', 'aria-describedby': 'sn-err', maxlength: '48', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   input.value = one.name;
   const err = h('p', { class: 'err', id: 'sn-err', role: 'alert' });
   const hint = h('p', { class: 'muted' });
   const save = h('button', { type: 'button', class: 'btn btn-primary btn-s', text: 'Save' });
   const done = () => { one.editing = null; nodes.name.hidden = false; nodes.form.hidden = true; nodes.form.replaceChildren(); nodes.rename.focus(); };
-  const submit = () => {
+  const submit = once(async () => {
     const to = input.value.trim();
     if (!to || to === one.name) { done(); return; }
-    rename(to, (m) => { err.textContent = m; input.setAttribute('aria-invalid', 'true'); input.focus(); });
-  };
+    await rename(to, (m) => { err.textContent = m; input.setAttribute('aria-invalid', 'true'); input.focus(); }, input);
+  });
   input.addEventListener('input', () => {
+    const typed = input.value.trim();
     err.textContent = ''; input.removeAttribute('aria-invalid');
-    const t = sessions().find((p) => p.handle === input.value.trim() && p.handle !== one.name);
-    hint.textContent = !t ? '' : live(t) ? t.handle + ' is a running session: pick another name.' : t.handle + ' is an offline session: saving offers to merge the two.';
+    const t = sessions().find((p) => p.handle === typed && p.handle !== one.name);
+    hint.textContent = !t ? (typed === one.name ? '' : twin(typed, false)) : live(t) ? t.handle + ' is a running session: pick another name.' : t.handle + ' is an offline session: saving offers to merge the two.';
     save.textContent = t && !live(t) ? 'Merge with it' : 'Save';
     save.disabled = !!t && live(t);
   });
@@ -309,14 +334,16 @@ function editRole(p) {
   const input = h('input', { type: 'text', 'aria-label': 'Role', maxlength: '60', autocomplete: 'off', spellcheck: 'false', placeholder: 'What it does' });
   input.value = p.role || '';
   const done = () => { one.editing = null; delete nodes.details.body.dataset.sig; paintSession(); const b = nodes.details.body.querySelector('[data-k="role"]'); if (b) b.focus(); };
-  const save = async () => {
+  const save = once(async () => {
+    const at = one;
+    const name = at.name;
     try {
-      await post({ action: 'role', handle: p.handle, role: input.value });
+      await post({ action: 'role', handle: name, role: input.value });
       await loadStatus();
-      toast('Role saved');
-      done();
-    } catch (e) { toast(e.message, 'err'); }
-  };
+      toast('Role of ' + name + ' saved');
+      if (at === one && here(input)) done();
+    } catch (e) { toast('Could not save the role of ' + name + ': ' + e.message, 'err'); }
+  });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } });
   nodes.details.body.querySelector('[data-role]').replaceChildren(h('div', { class: 'inline-new' }, input,
     h('button', { type: 'button', class: 'btn btn-primary btn-s', onclick: save, text: 'Save' }), h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: done, text: 'Cancel' })));
@@ -327,7 +354,7 @@ function paintWaiting(p) {
   const { waiting } = one;
   const count = p.unanswered ?? p.unread ?? 0;
   nodes.waiting.count.textContent = String(count);
-  draw(nodes.waiting.act, String(p.backlog > 0), () => (p.backlog > 0 ? h('button', { type: 'button', class: 'lk', 'data-k': 'clear', onclick: async () => { await clearWaiting([p.handle]); landOn(nodes.rename); }, text: 'Clear all' }) : null));
+  draw(nodes.waiting.act, String(p.backlog > 0), () => (p.backlog > 0 ? h('button', { type: 'button', class: 'lk', 'data-k': 'clear', onclick: async () => { await clearWaiting([one.name]); landOn(nodes.rename); }, text: 'Clear all' }) : null));
   const rows = waiting && waiting.messages;
   draw(nodes.waiting.body, JSON.stringify([p.backlog, waiting && waiting.old, waiting && waiting.error, rows && rows.map((m) => m.id), one.more]), () => {
     const full = p.backlog >= WARN ? h('div', { class: 'panel-b full-b' }, meter(p), h('span', { class: 'num', text: ' of ' + CAP }),
@@ -353,7 +380,7 @@ function paintDetails(p) {
       kv('Handle', h('span', { class: 'pp-path' }, h('code', { text: p.handle }), copy(p.handle, 'handle'))),
       kv('Role', h('div', { 'data-role': true }, p.role ? p.role + ' ' : null, old ? (p.role ? null : muted('None'))
         : h('button', { type: 'button', class: 'lk', 'data-k': 'role', onclick: () => editRole(p), text: p.role ? 'Change' : 'Add a role' }))),
-      kv('Client', p.client || 'Unknown'),
+      kv('Client', clientName(p.client) || 'Unknown'),
       kv('Folder', p.cwd ? h('span', { class: 'pp-path' }, h('code', { title: p.cwd, text: p.cwd }), copy(p.cwd, 'folder path')) : muted('Unknown')),
       kv('Machine', p.machine ? machineOf(p.machine) : muted('Unknown')),
       kv('Status', presenceLine(p)),
@@ -362,44 +389,62 @@ function paintDetails(p) {
   });
 }
 
+/** The field of the Groups panel: built once per page, so what is typed outlives a repaint. */
+function newGroupField(at) {
+  const input = h('input', { type: 'text', 'data-k': 'gname', 'aria-label': 'New group name', placeholder: 'New group name', maxlength: '33', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const make = h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'gmake', disabled: true, text: 'Create' });
+  const hint = h('p', { class: 'muted' });
+  const create = once(async () => {
+    const name = input.value.trim().replace(/^@/, '');
+    const who = at.name;
+    if (!name) return;
+    try {
+      await groupCall(state.groups.some((g) => g.name === name) ? 'add' : 'create', name, [who]);
+      toast('Added ' + nameOf(who) + ' to ' + name);
+      input.value = ''; make.disabled = true; hint.textContent = '';
+      if (at !== one || !here(input)) return;
+      paintSession();
+      input.focus();
+    } catch (e) {
+      toast('Could not add ' + nameOf(who) + ' to ' + name + ': ' + e.message, 'err');
+      if (at === one && here(input)) input.focus();
+    }
+  });
+  input.addEventListener('input', () => {
+    const name = input.value.trim().replace(/^@/, '');
+    make.disabled = !name;
+    hint.textContent = twin(name, true);
+  });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
+  make.addEventListener('click', create);
+  return [h('div', { class: 'inline-new' }, input, make), hint];
+}
+
 function paintGroups(p) {
   const mine = groupsOf(p.handle).map((g) => g.name);
+  const at = one;
   nodes.groups.count.textContent = String(mine.length);
-  draw(nodes.groups.act, p.handle, () => h('button', { type: 'button', class: 'lk', 'data-k': 'add', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => addToGroup(e.currentTarget, [p.handle]), text: 'Add to group' }));
-  draw(nodes.groups.body, JSON.stringify([p.handle, mine]), () => {
-    const nameIn = h('input', { type: 'text', 'aria-label': 'New group name', placeholder: 'New group name', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-    const make = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Create' });
-    const create = async () => {
-      const name = nameIn.value.trim().replace(/^@/, '');
-      if (!name) return;
-      try {
-        if (state.groups.some((g) => g.name === name)) await groupCall('add', name, [p.handle]); else await groupCall('create', name, [p.handle]);
-        toast('Added ' + nameOf(p.handle) + ' to ' + name);
-        paintSession();
-        const next = nodes.groups.body.querySelector('input');
-        if (next) next.focus();
-      } catch (e) { toast(e.message, 'err'); nameIn.focus(); }
-    };
-    nameIn.addEventListener('input', () => { make.disabled = !nameIn.value.trim(); });
-    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
-    make.addEventListener('click', create);
+  draw(nodes.groups.act, 'add', () => h('button', { type: 'button', class: 'lk', 'data-k': 'add', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => addToGroup(e.currentTarget, [one.name]), text: 'Add to group' }));
+  draw(nodes.groups.body, JSON.stringify(mine), () => {
+    at.field = at.field || newGroupField(at);
     return h('div', { class: 'panel-b' },
-      mine.length ? h('div', { class: 'chips' }, mine.map((g, i) => h('span', { class: 'to-chip' }, h('a', { href: '#/group/' + g, 'data-k': 'g:' + g, text: g }),
-        h('button', { type: 'button', 'data-k': 'x:' + g, 'aria-label': 'Remove from ' + g, onclick: async () => {
+      mine.length ? h('div', { class: 'chips' }, mine.map((g, i) => h('span', { class: 'to-chip' }, h('a', { href: '#/group/' + g, 'data-k': 'g:' + g, title: g }, cut(g)),
+        h('button', { type: 'button', 'data-k': 'x:' + g, 'aria-label': 'Remove from ' + g, onclick: once(async () => {
           try {
-            await groupCall('remove', g, [p.handle]);
-            toast('Removed ' + nameOf(p.handle) + ' from ' + g);
+            await groupCall('remove', g, [at.name]);
+            toast('Removed ' + nameOf(at.name) + ' from ' + g);
+            if (at !== one || !here(nodes.groups.body)) return;
             paintSession();
             const left = nodes.groups.body.querySelectorAll('.to-chip button');
             if (left.length) left[Math.min(i, left.length - 1)].focus(); else nodes.groups.act.querySelector('button').focus();
-          } catch (e) { toast(e.message, 'err'); }
-        } }, icon('x', 'xs'))))) : h('p', { class: 'muted', text: 'Not in any group.' }),
-      h('div', { class: 'inline-new' }, nameIn, make));
+          } catch (e) { toast('Could not remove ' + nameOf(at.name) + ' from ' + g + ': ' + e.message, 'err'); }
+        }) }, icon('x', 'xs'))))) : h('p', { class: 'muted', text: 'Not in any group.' }),
+      at.field);
   });
 }
 
 function paintThreads(p) {
-  draw(nodes.threads.act, p.handle, () => h('button', { type: 'button', class: 'lk', 'data-k': 'show', onclick: () => setPerson(p.handle), text: 'Show in chat' }));
+  draw(nodes.threads.act, 'show', () => h('button', { type: 'button', class: 'lk', 'data-k': 'show', onclick: () => setPerson(one.name), text: 'Show in chat' }));
   const rows = one.threads;
   draw(nodes.threads.body, JSON.stringify(rows && rows.map((t) => [t.threadId, t.name, t.first, t.latest, t.lastAt])), () => {
     if (!rows) return [skRow(), skRow()];
@@ -418,12 +463,17 @@ function paintThreads(p) {
 
 function paintSession(error) {
   if (!one) return;
-  const p = loaded ? sessions().find((x) => x.handle === one.name) : null;
+  const p = loaded ? sessions().find((x) => x.handle === one.name) || (one.renaming ? null : follow(sessions(), 'handle', one.name, one.born)) : null;
+  if (!p && loaded && one.renaming) return;
+  // Renamed elsewhere: the same session, told by when it was made. What is open and typed stays.
+  if (p && p.handle !== one.name) {
+    toast(one.name + ' is now ' + p.handle, 'info');
+    const input = one.editing === 'name' ? nodes.form.querySelector('input') : null;
+    if (input && input.value === one.name) input.value = p.handle;
+    one.name = p.handle;
+    history.replaceState(history.state, '', link(p.handle));
+  }
   if (!p) {
-    if (loaded && one.renaming) return;
-    // Renamed by its own CLI: the same session under its new name.
-    const moved = loaded && one.born && sessions().find((x) => x.createdAt === one.born);
-    if (moved) { toast(one.name + ' is now ' + moved.handle, 'info'); go(link(moved.handle), { replace: true }); return; }
     nodes.all.hidden = true;
     nodes.gone.hidden = false;
     nodes.gone.replaceChildren(!loaded ? (error ? failure(error, () => sessionPage.refresh()) : skeleton())
@@ -438,7 +488,7 @@ function paintSession(error) {
   const since = peerSince(p);
   draw(nodes.meta, JSON.stringify([p.presence, since && Math.round(since / 60000), p.client, p.machine, p.archived]), () => [
     STATE_WORD[p.presence] || p.presence, since != null ? [' ', timeEl(since, 'num', true)] : null,
-    ' \u00b7 ' + (p.client || 'Unknown client') + ' on ' + (p.machine ? machineOf(p.machine) : 'an unknown machine'),
+    ' \u00b7 ' + (clientName(p.client) || 'Unknown client') + ' on ' + (p.machine ? machineOf(p.machine) : 'an unknown machine'),
     p.archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null]);
   nodes.old.hidden = !oldBroker();
   nodes.rename.disabled = oldBroker();
@@ -449,12 +499,13 @@ function paintSession(error) {
 }
 
 async function fetchMore(mine) {
-  const [inbox, threads] = await Promise.allSettled([api('/api/inbox?handle=' + mine.name), api('/api/threads?limit=5&participant=' + mine.name)]);
-  if (mine !== one) return;
+  const name = mine.name;
+  const [inbox, threads] = await Promise.allSettled([api('/api/inbox?handle=' + name), api('/api/threads?limit=5&participant=' + name)]);
+  if (mine !== one || mine.name !== name) return;
   if (inbox.status === 'fulfilled') {
     // A broker of 0.6.0 ignores the handle and answers with the owner's own inbox: never show that here.
     const r = inbox.value;
-    mine.waiting = r.handle !== mine.name ? { old: true } : { messages: r.threads.flatMap((t) => t.messages).sort((a, b) => b.id - a.id) };
+    mine.waiting = r.handle !== name ? { old: true } : { messages: r.threads.flatMap((t) => t.messages).sort((a, b) => b.id - a.id) };
   } else if (!mine.waiting) mine.waiting = { error: inbox.reason.message };
   if (threads.status === 'fulfilled') mine.threads = threads.value;
 }
@@ -498,7 +549,7 @@ export const sessionPage = {
     if (state.owner && name === state.owner) { go('#/settings', { replace: true }); return null; }
     if (!host) { host = node; build(); }
     if (!one || one.name !== name) {
-      one = { name, born: 0, waiting: null, threads: null, more: 10, editing: null, renaming: false };
+      one = { name, born: 0, waiting: null, threads: null, more: 10, editing: null, renaming: false, field: null };
       nodes.form.hidden = true;
       nodes.form.replaceChildren();
       nodes.name.hidden = false;
@@ -531,20 +582,25 @@ export const sessionPage = {
 
 /** "Clean up" in the sidebar: archive what has been away for a week, and drop names nothing refers to. */
 export async function cleanUp() {
-  const stale = oldBroker() ? [] : sessions().filter((p) => !p.archived && !live(p) && p.lastActivityAgeMs > WEEK).map((p) => p.handle);
-  const ok = await confirmDialog({
-    title: 'Clean up offline sessions?',
-    text: (stale.length ? 'Archive ' + plural(stale.length, 'session', 'sessions') + ' offline for more than 7 days. Their groups and messages stay, and each comes back by itself. ' : 'No session has been offline for more than 7 days. ')
-      + 'Names that nothing refers to are removed: no session, message, delivery or group.',
-    confirmLabel: 'Clean up',
-  });
-  if (!ok) return;
+  let stale = [];
   try {
+    const sure = await confirmFresh(async () => {
+      await loadStatus();
+      stale = oldBroker() ? [] : sessions().filter((p) => !p.archived && !live(p) && p.lastActivityAgeMs > WEEK).map((p) => p.handle).sort();
+      return {
+        id: stale.join(),
+        title: 'Clean up offline sessions?',
+        text: (stale.length ? 'Archive ' + plural(stale.length, 'session', 'sessions') + ' offline for more than 7 days. Their groups and messages stay, and each comes back by itself. ' : 'No session has been offline for more than 7 days. ')
+          + 'Names that nothing refers to are removed: no session, message, delivery or group.',
+        confirmLabel: 'Clean up',
+      };
+    });
+    if (!sure) return;
     const done = stale.length ? (await post({ action: 'archive', handles: stale })).handles : [];
     const gone = await api('/api/prune', { method: 'POST', body: {} });
     const n = ((Array.isArray(gone) ? gone : gone.removed) || []).length;
     const said = [done.length ? 'Archived ' + plural(done.length, 'session', 'sessions') : '', n ? 'removed ' + plural(n, 'unused name', 'unused names') : ''].filter(Boolean).join(', ');
     toast(said || 'Nothing to clean up', null, done.length ? { label: 'Undo', run: () => archive(done, false) } : null);
     await changed();
-  } catch (e) { toast(e.message, 'err'); }
+  } catch (e) { toast('Could not clean up: ' + e.message, 'err'); }
 }
