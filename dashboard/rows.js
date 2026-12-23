@@ -1,4 +1,5 @@
 /* What the group and session pages share. */
+import { group } from './links.js';
 import { empty, h, skRow } from './dom.js';
 import { state } from './state.js';
 import { loadGroups, loadStatus } from './store.js';
@@ -6,7 +7,7 @@ import { loadGroups, loadStatus } from './store.js';
 export const OLD = 'Restart the broker to use this.';
 export const groupOf = (name) => state.groups.find((g) => g.name === name);
 export const clean = (v) => v.trim().replace(/^@/, '');
-export const href = (name, tab) => '#/group/' + name + (tab ? '/' + tab : '');
+export const href = group;
 export const note = (text) => h('p', { class: 'note-l', text });
 export const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
 export const muted = (text) => h('span', { class: 'muted', text });

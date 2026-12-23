@@ -1,10 +1,10 @@
 /* The message box docked at the foot of a thread, and replying in it. */
 import { $, autogrow, el, h, icon, radioGroup } from './dom.js';
-import { state } from './state.js';
+import { redraw, state } from './state.js';
 import { VERDICTS, fmtN, isArchived, isGroupName, nameOf, subjectParts } from './format.js';
 import { api } from './api.js';
 import { clearDock, openedPop, toast } from './windows.js';
-import { chatPage, page, refreshPage } from './nav.js';
+import { where } from './links.js';
 import { WENT_ON, leftOutNotice, openThread, viewShown, wentOnLink } from './jump.js';
 import { avatar, groupAv } from './people.js';
 import { nextUid } from './picker.js';
@@ -138,9 +138,9 @@ async function wentOn(dk, to, at) {
   if (!waiting) return wentOnLink(to);
   toast(WENT_ON, 'info');
   setFocusBox(to);
-  if (page === chatPage) return openThread(to);
+  if (where().page === 'chat') return openThread(to);
   await loadGroups();
-  refreshPage();
+  redraw('page');
 }
 function recipientsLine(dk) {
   const { t, m } = dk;

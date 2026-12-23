@@ -1,9 +1,8 @@
 /* The live stream and the connection pill. */
 import { el } from './dom.js';
-import { state } from './state.js';
+import { redraw, state } from './state.js';
 import { KEPT, api, key } from './api.js';
 import { ROOT } from './links.js';
-import { refreshPage } from './nav.js';
 import { noteMessage, refreshSoon, reloadAll, setStale, threadCount } from './store.js';
 import { relink } from './thread-head.js';
 import { refreshDeliveries, showLive, syncThread } from './cards.js';
@@ -22,7 +21,7 @@ export function connectSSE() {
   clearTimeout(retryTimer);
   if (!state.stale) setConn('connecting');
   es = new EventSource(ROOT + 'api/stream?t=' + encodeURIComponent(key));
-  es.onopen = () => { setConn('live'); if (state.stale) { setStale(false); dropKept(); reloadAll(); syncThread(); refreshDeliveries(); refreshPage(); } };
+  es.onopen = () => { setConn('live'); if (state.stale) { setStale(false); dropKept(); reloadAll(); syncThread(); refreshDeliveries(); redraw('page'); } };
   es.addEventListener('message', (ev) => {
     let m;
     try { m = JSON.parse(ev.data); } catch (_) { return; }

@@ -1,19 +1,21 @@
 /* Sessions: the table of every agent on the bus. */
-import { h, icon, skRow } from './dom.js';
-import { state } from './state.js';
-import { clientName, machineOf, nameOf, peerOf, peerSince, plural, timeEl } from './format.js';
-import { once, openMenu } from './windows.js';
-import { go } from './nav.js';
-import { avatar } from './people.js';
-import { openComposer } from './compose.js';
-import { OLD, STATE_WORD, cut, draw, failure, load, loaded, meter, muted } from './rows.js';
-import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, sessions, setRepaint } from './session-actions.js';
+import { h, icon, skRow } from '../dom.js';
+import { state } from '../state.js';
+import { clientName, machineOf, nameOf, peerOf, peerSince, plural, timeEl } from '../format.js';
+import { once, openMenu } from '../windows.js';
+import { group, session, sessions as listAt, visit } from '../links.js';
+import { hand, handed } from '../handover.js';
+import { avatar } from '../people.js';
+import { openComposer } from '../compose.js';
+import { OLD, STATE_WORD, cut, draw, failure, load, loaded, meter, muted } from '../rows.js';
+import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, sessions, setRepaint } from '../session-actions.js';
+import { start } from '../frame.js';
 
 const baseName = (path) => (path ? path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() : '');
 
 /* ---------- the table ---------- */
 const view = { q: '', show: 'all', machine: null, group: null, picked: new Set(), last: null };
-let opened = null; // the session last opened from the table: its avatar travels
+let opened = handed.opened || null; // the session last opened from the table: its avatar travels
 let table = null;
 
 const SHOWS = [['all', 'All', (p) => !p.archived], ['live', 'Live', live], ['offline', 'Offline', (p) => !live(p) && !p.archived],
@@ -38,7 +40,7 @@ const stateCell = (p) => {
 function rowMenu(anchor, p) {
   openMenu(anchor, [
     { label: 'Message', icon: 'message', run: () => openComposer({ to: [p.handle] }) },
-    { label: 'Rename', icon: 'pencil', disabled: oldBroker(), run: () => { opened = p.handle; go(link(p.handle) + '/rename'); } },
+    { label: 'Rename', icon: 'pencil', disabled: oldBroker(), run: () => visit(session(p.handle, true)) },
     { label: 'Add to group', icon: 'userplus', run: () => addToGroup(anchor, [p.handle]) },
     { label: 'Clear waiting messages', icon: 'check2', disabled: !(p.unread > 0), run: () => clearWaiting([p.handle]) },
     p.archived ? { label: 'Unarchive', icon: 'archive', run: async () => { if (await archive([p.handle], false)) landOn(table.search); } }
@@ -106,14 +108,14 @@ function sessionRow(p) {
     cell('State', 's-cell', stateCell(p)),
     cell('Machine', null, p.machine ? cut(machineOf(p.machine)) : muted('Unknown')),
     cell('Folder', 'xl', p.cwd ? cut(baseName(p.cwd), p.cwd) : muted('Unknown')),
-    cell('Groups', null, gs.length ? [h('a', { class: 'badge', href: '#/group/' + gs[0], title: gs[0] }, cut(gs[0])),
+    cell('Groups', null, gs.length ? [h('a', { class: 'badge', href: group(gs[0]), title: gs[0] }, cut(gs[0])),
       gs.length > 1 ? h('button', { type: 'button', class: 'badge num', 'data-k': 'g:' + p.handle, 'aria-label': (gs.length - 1) + ' more, show all groups',
-        text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', run: () => go('#/group/' + g) })),
+        text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', run: () => visit(group(g)) })),
           { label: 'Groups' }) }) : null] : muted('None')),
     cell('Unanswered', 'r', meter(p)),
     h('td', { class: 'r act-cell' }, h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'm:' + p.handle, 'aria-haspopup': 'menu',
       'aria-expanded': 'false', 'aria-label': 'Actions for ' + nameOf(p.handle), onclick: (e) => rowMenu(e.currentTarget, p) }, icon('dots', 's'))));
-  row.addEventListener('click', (e) => { if (!e.target.closest('a, button, input')) { travel(); go(link(p.handle)); } });
+  row.addEventListener('click', (e) => { if (!e.target.closest('a, button, input')) { travel(); visit(link(p.handle)); } });
   row.dataset.go = link(p.handle);
   return row;
 }
@@ -129,7 +131,7 @@ function paintTable(error) {
   for (const x of view.picked) if (!all.some((p) => p.handle === x)) view.picked.delete(x);
   draw(table.chips, JSON.stringify([view.show, SHOWS.map((s) => all.filter(s[2]).length)]), () => SHOWS.map(([id, label, is]) => h('button', {
     type: 'button', class: 'chip', 'data-k': id, 'aria-pressed': String(view.show === id), onclick: () => {
-      go(id === 'archived' ? '#/sessions/archived' : '#/sessions', { replace: true });
+      history.replaceState(history.state, '', listAt(id === 'archived'));
       view.show = id;
       paintTable();
     },
@@ -180,10 +182,6 @@ function buildTable(host) {
 
 export const sessionsPage = {
   id: 'sessions',
-  label: 'Sessions',
-  icon: 'screen',
-  key: 's',
-  title: () => 'Sessions',
   open(host, args) {
     if (!table) buildTable(host);
     view.show = args[0] === 'archived' ? 'archived' : view.show === 'archived' ? 'all' : view.show;
@@ -196,5 +194,6 @@ export const sessionsPage = {
     const error = await load(table.host);
     paintTable(error);
   },
-  leave() {},
 };
+
+start(sessionsPage);

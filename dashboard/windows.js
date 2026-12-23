@@ -142,7 +142,7 @@ export function openPopover(anchor, kids, o = {}) {
   ((o.cls !== 'tv-pop' && node.querySelector('textarea, input, button')) || node).focus({ preventScroll: true });
 }
 /* Tooltip: icon buttons carry data-tip (or just an aria-label); shown on hover after a beat and at once on keyboard focus. */
-export const tipEl = h('div', { class: 'tip', role: 'tooltip', id: 'tip', hidden: true });
+const tipEl = h('div', { class: 'tip', role: 'tooltip', id: 'tip', hidden: true });
 let tipFor = null;
 let tipTimer = 0;
 const tipText = (n) => n.dataset.tip || (n.classList.contains('icon-btn') ? n.getAttribute('aria-label') : null);

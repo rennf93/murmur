@@ -15,6 +15,16 @@ export function where() {
   const [page, ...args] = location.pathname.slice(ROOT.length).replace(/\/$/, '').split('/').map(decodeURIComponent);
   return { page, args };
 }
+/** Where the address `/` goes: a sign-in code comes along, an address of the old form goes to its new one. */
+export function forwardTo(hash, last) {
+  const page = ['groups', 'sessions', 'settings'].includes(last) ? ROOT + last : chat();
+  if (hash.startsWith('#/') && hash.length > 2) {
+    // Whoever made the link wrote the rest: `//host` and `\host` would leave for that site.
+    const to = new URL(ROOT + hash.slice(2), location.href);
+    return to.origin === location.origin && to.pathname.startsWith(ROOT) && !to.pathname.startsWith('//') ? to.pathname : page;
+  }
+  return hash.startsWith('#code=') ? page + hash : page;
+}
 export function visit(address, { replace = false } = {}) {
   location[replace ? 'replace' : 'assign'](address);
 }

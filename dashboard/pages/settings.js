@@ -1,16 +1,16 @@
 /* Settings: how the dashboard is reached, who you are, and how this browser looks and writes. */
-import { MOD, h, icon, radioGroup, reduced } from './dom.js';
-import { lsSet, prefs, themePref } from './prefs.js';
-import { state } from './state.js';
-import { DATE_SHORT, ago, now, peerOf } from './format.js';
-import { api, key } from './api.js';
-import { announce, confirmDialog, copyText, here, once, openKeys, toast } from './windows.js';
-import { setThemePref } from './looks.js';
-import { loadSettings, loadStatus, setOfflineOpen, setProfile } from './store.js';
-import { paintSendHints } from './box-tools.js';
-import { forgetDrafts } from './box.js';
-import { renderPeers } from './sidebar.js';
-import { lostKey } from './signin.js';
+import { MOD, h, icon, radioGroup, reduced } from '../dom.js';
+import { lsSet, prefs, themePref } from '../prefs.js';
+import { redraw, state } from '../state.js';
+import { DATE_SHORT, ago, now, peerOf } from '../format.js';
+import { api, key } from '../api.js';
+import { announce, confirmDialog, copyText, here, once, openKeys, toast } from '../windows.js';
+import { setThemePref } from '../looks.js';
+import { loadSettings, loadStatus, setOfflineOpen, setProfile } from '../store.js';
+import { paintSendHints } from '../box-tools.js';
+import { forgetDrafts } from '../box.js';
+import { lostKey } from '../signin.js';
+import { start } from '../frame.js';
 
 const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') },
   h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
@@ -149,7 +149,7 @@ function saver(pf) {
       if (r !== (pf.st.role || '')) body.role = r;
       pf.st = await api('/api/settings', { method: 'POST', body });
       setProfile(pf.st);
-      renderPeers();
+      redraw('people');
       toast('Profile saved');
       loadStatus().catch(() => {});
     } catch (e) {
@@ -237,7 +237,7 @@ function build(host) {
         prefs.offline = v;
         lsSet('murmur-offline', v ? '1' : null);
         setOfflineOpen(v);
-        renderPeers();
+        redraw('people');
       }))),
     mine.about,
   ];
@@ -261,13 +261,11 @@ function build(host) {
 }
 
 let refresh = null;
-export default {
+const page = {
   id: 'settings',
-  label: 'Settings',
-  icon: 'gear',
-  key: null,
-  title: () => 'Settings',
   open(host) { if (!refresh) refresh = build(host); return refresh(); },
   refresh() { if (refresh) refresh(); },
-  leave() {},
 };
+export default page;
+
+start(page);

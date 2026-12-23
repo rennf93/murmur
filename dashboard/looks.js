@@ -21,7 +21,7 @@ export function paintTheme() {
 }
 /* While a view transition runs Chrome hands every click to the root: end it and press what was under the pointer. */
 let moving = null;
-export function lands(t) {
+function lands(t) {
   moving = t;
   t.finished.catch(() => {}).then(() => { if (moving === t) moving = null; });
 }

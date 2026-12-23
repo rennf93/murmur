@@ -1,14 +1,16 @@
 /* The page of one group: its head, its tabs and the shown one. */
-import { h, icon } from './dom.js';
-import { state } from './state.js';
-import { DATE_SHORT, plural } from './format.js';
-import { toast } from './windows.js';
-import { go } from './nav.js';
-import { openComposer } from './compose.js';
-import { draw, failure, follow, groupOf, href, load, loaded, skeleton } from './rows.js';
-import { takeNamed } from './new-group.js';
-import { conversationTab, decisionsTab, membersTab, oldBroker, topicsTab } from './group-tabs.js';
-import { settingsTab } from './group-settings.js';
+import { h, icon } from '../dom.js';
+import { state } from '../state.js';
+import { DATE_SHORT, plural } from '../format.js';
+import { toast } from '../windows.js';
+import { groups, visit } from '../links.js';
+import { hand, handed } from '../handover.js';
+import { openComposer } from '../compose.js';
+import { draw, failure, follow, groupOf, href, load, loaded, skeleton } from '../rows.js';
+import { takeNamed } from '../new-group.js';
+import { conversationTab, decisionsTab, membersTab, oldBroker, topicsTab } from '../group-tabs.js';
+import { settingsTab } from '../group-settings.js';
+import { start } from '../frame.js';
 
 const TABS = [['conversation', 'Conversation'], ['topics', 'Topics'], ['decisions', 'Decisions'], ['members', 'Members'], ['settings', 'Settings']];
 
@@ -46,9 +48,9 @@ function build() {
     if (i < 0 || next === undefined) return;
     e.preventDefault();
     const to = all[(next + all.length) % all.length];
-    go(to.getAttribute('href'), { replace: true });
-    // The tabs are built again for the new address: focus the one that is there now.
-    tabs.querySelector('[data-k="' + to.dataset.k + '"]').focus();
+    // The page that comes puts the focus on its tab.
+    hand({ tab: true });
+    visit(to.getAttribute('href'), { replace: true });
   });
   tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
   const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, title, meta), msg);
@@ -79,7 +81,7 @@ function paintGroup(error) {
     delete nodes.body.dataset.sig;
     nodes.body.replaceChildren(!loaded ? (error ? failure(error, () => groupPage.refresh()) : skeleton())
       : h('div', { class: 'empty fade-in' }, h('p', { class: 'empty-t', text: 'There is no group called ' + one.name + '.' }),
-        h('a', { class: 'lk', href: '#/groups', text: 'All groups' })));
+        h('a', { class: 'lk', href: groups(), text: 'All groups' })));
     return;
   }
   one.born = g.createdAt;
@@ -96,6 +98,7 @@ function paintGroup(error) {
   }, label, id === 'members' ? h('span', { class: 'num', text: ' ' + g.members.length }) : null)));
   const on = nodes.tabs.querySelector('[aria-selected="true"]');
   if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (on && handed.tab) { handed.tab = false; on.focus(); }
   nodes.tabs.dispatchEvent(new Event('scroll'));
   host.classList.toggle('fill', one.tab === 'conversation');
   if (!one.view) {
@@ -109,10 +112,10 @@ function paintGroup(error) {
 export const groupPage = {
   id: 'group',
   parent: 'groups',
-  title: () => h('a', { class: 'up', href: '#/groups', text: 'Groups' }),
+  title: () => h('a', { class: 'up', href: groups(), text: 'Groups' }),
   open(node, args) {
     const name = args[0];
-    if (!name) { go('#/groups', { replace: true }); return null; }
+    if (!name) { visit(groups(), { replace: true }); return null; }
     if (!host) { host = node; build(); }
     const tab = TABS.some((t) => t[0] === args[1]) ? args[1] : 'conversation';
     if (!one || one.name !== name || one.tab !== tab) {
@@ -131,7 +134,6 @@ export const groupPage = {
     const error = await load(host);
     if (mine === one && !host.hidden) paintGroup(error);
   },
-  leave() {
-    leaveView();
-  },
 };
+
+start(groupPage);

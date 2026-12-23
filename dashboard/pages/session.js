@@ -1,16 +1,17 @@
 /* The page of one session. */
-import { h, icon, skRow } from './dom.js';
-import { state } from './state.js';
-import { DATE_SHORT, clientName, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts, timeEl } from './format.js';
-import { api } from './api.js';
-import { announce, confirmFresh, copyText, here, once, openMenu, toast } from './windows.js';
-import { go } from './nav.js';
-import { avatar } from './people.js';
-import { groupCall, loadGroups, loadStatus } from './store.js';
-import { setPerson } from './threads.js';
-import { openComposer } from './compose.js';
-import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, skeleton, twin } from './rows.js';
-import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, post, sessions, setRepaint } from './session-actions.js';
+import { h, icon, skRow } from '../dom.js';
+import { state } from '../state.js';
+import { DATE_SHORT, clientName, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts, timeEl } from '../format.js';
+import { api } from '../api.js';
+import { confirmFresh, copyText, here, once, openMenu, toast } from '../windows.js';
+import { chat, group, sessions as listAt, settings, thread, visit } from '../links.js';
+import { hand, handed, tell } from '../handover.js';
+import { avatar } from '../people.js';
+import { groupCall, loadGroups, loadStatus } from '../store.js';
+import { openComposer } from '../compose.js';
+import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, skeleton, twin } from '../rows.js';
+import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, post, sessions, setRepaint } from '../session-actions.js';
+import { start } from '../frame.js';
 
 const WARN = 150; // waiting messages from which the page says what happens at the cap
 
@@ -59,12 +60,10 @@ async function rename(to, say, field) {
     at.renaming = true;
     const res = await post(merge ? { action: 'merge', handle: from, into: to } : { action: 'rename', handle: from, to });
     await loadStatus();
-    toast(merge ? 'Merged ' + from + ' into ' + res.handle : 'Renamed ' + from + ' to ' + res.handle);
-    if (at !== one || !here(field)) return;
-    announce('This session is now ' + res.handle);
-    at.editing = null;
-    go(link(res.handle), { replace: true });
-    nodes.rename.focus();
+    const leaving = at === one && here(field);
+    if (leaving) at.editing = null;
+    tell(merge ? 'Merged ' + from + ' into ' + res.handle : 'Renamed ' + from + ' to ' + res.handle,
+      leaving && { to: link(res.handle), replace: true, rename: true });
   } catch (e) {
     if (at === one && here(field)) say(e.message);
     else toast('Could not ' + (merge ? 'merge ' : 'rename ') + from + ': ' + e.message, 'err');
@@ -165,7 +164,7 @@ function paintWaiting(p) {
     return [full, ...rows.slice(0, one.more).map((m) => h('div', { class: 'att' }, avatar(m.sender),
       h('div', { class: 'att-t' }, h('b', { title: m.firstLine, text: m.firstLine || '(no text)' }),
         h('small', null, nameOf(m.sender) + ', ', timeEl(m.createdAt))),
-      h('a', { class: 'btn btn-outline btn-s', href: '#/chat/t' + m.threadId + '/m' + m.id, 'data-k': 'w' + m.id, 'aria-label': 'Open m' + m.id,
+      h('a', { class: 'btn btn-outline btn-s', href: thread(m.threadId, m.id), 'data-k': 'w' + m.id, 'aria-label': 'Open m' + m.id,
         text: 'Open' }))),
     rows.length > one.more ? h('div', { class: 'rows-foot' }, h('button', { type: 'button', class: 'text-btn', 'data-k': 'more', onclick: () => {
       one.more += 20;
@@ -239,7 +238,7 @@ function paintGroups(p) {
     at.field = at.field || newGroupField(at);
     return h('div', { class: 'panel-b' },
       mine.length ? h('div', { class: 'chips' }, mine.map((g, i) => h('span', { class: 'to-chip' },
-        h('a', { href: '#/group/' + g, 'data-k': 'g:' + g, title: g }, cut(g)),
+        h('a', { href: group(g), 'data-k': 'g:' + g, title: g }, cut(g)),
         h('button', { type: 'button', 'data-k': 'x:' + g, 'aria-label': 'Remove from ' + g, onclick: once(async () => {
           try {
             await groupCall('remove', g, [at.name]);
@@ -255,7 +254,8 @@ function paintGroups(p) {
 }
 
 function paintThreads(p) {
-  draw(nodes.threads.act, 'show', () => h('button', { type: 'button', class: 'lk', 'data-k': 'show', onclick: () => setPerson(one.name),
+  draw(nodes.threads.act, 'show', () => h('button', { type: 'button', class: 'lk', 'data-k': 'show',
+    onclick: () => { hand({ person: one.name }); visit(chat()); },
     text: 'Show in chat' }));
   const rows = one.threads;
   draw(nodes.threads.body, JSON.stringify(rows && rows.map((t) => [t.threadId, t.name, t.first, t.latest, t.lastAt])), () => {
@@ -264,11 +264,11 @@ function paintThreads(p) {
     return rows.map((t) => {
       const sp = subjectParts(t.name, t.first);
       return h('div', { class: 'att' }, h('span', { class: 'att-ic' }, icon('message', 's')),
-        h('a', { class: 'att-t', href: '#/chat/t' + t.threadId, 'data-k': 't' + t.threadId },
+        h('a', { class: 'att-t', href: thread(t.threadId), 'data-k': 't' + t.threadId },
           h('b', null, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || '(no subject)'),
           h('small', { text: t.latest && t.latest.firstLine ? nameOf(t.latest.sender) + ': ' + t.latest.firstLine : '' })),
         timeEl(t.lastAt, 'muted num'),
-        h('a', { class: 'btn btn-outline btn-s', href: '#/chat/t' + t.threadId, 'aria-label': 'Open t' + t.threadId, text: 'Open' }));
+        h('a', { class: 'btn btn-outline btn-s', href: thread(t.threadId), 'aria-label': 'Open t' + t.threadId, text: 'Open' }));
     });
   });
 }
@@ -290,7 +290,7 @@ function paintSession(error) {
     nodes.gone.hidden = false;
     nodes.gone.replaceChildren(!loaded ? (error ? failure(error, () => sessionPage.refresh()) : skeleton())
       : h('div', { class: 'empty fade-in' }, h('p', { class: 'empty-t', text: 'There is no session called ' + one.name + '.' }),
-        h('a', { class: 'lk', href: '#/sessions', text: 'All sessions' })));
+        h('a', { class: 'lk', href: listAt(), text: 'All sessions' })));
     return;
   }
   one.born = p.createdAt;
@@ -356,11 +356,10 @@ function build() {
 export const sessionPage = {
   id: 'session',
   parent: 'sessions',
-  title: () => h('a', { class: 'up', href: '#/sessions', text: 'Sessions' }),
+  title: () => h('a', { class: 'up', href: listAt(), text: 'Sessions' }),
   open(node, args) {
     const name = args[0];
-    if (!name) { go('#/sessions', { replace: true }); return null; }
-    if (state.owner && name === state.owner) { go('#/settings', { replace: true }); return null; }
+    if (!name) { visit(listAt(), { replace: true }); return null; }
     if (!host) { host = node; build(); }
     if (!one || one.name !== name) {
       one = { name, born: 0, waiting: null, threads: null, more: 10, editing: null, renaming: false, field: null };
@@ -370,12 +369,13 @@ export const sessionPage = {
       for (const x of [nodes.waiting, nodes.details, nodes.groups, nodes.threads]) { delete x.body.dataset.sig; delete x.act.dataset.sig; }
       host.scrollTop = 0;
     }
+    hand({ opened: name });
     setRepaint(() => sessionPage.refresh());
     paintSession();
     const want = args[1] === 'rename';
     return sessionPage.refresh().then(() => {
       if (!want || !one || one.name !== name) return;
-      go(link(name), { replace: true });
+      history.replaceState(history.state, '', link(name));
       if (peerOf(name) && !oldBroker()) editName();
     });
   },
@@ -384,19 +384,15 @@ export const sessionPage = {
     const mine = one;
     const error = await load(host);
     if (mine !== one || host.hidden) return;
+    // The owner has no page of its own here; who the owner is comes with the first answer.
+    if (mine.name === state.owner) { visit(settings(), { replace: true }); return; }
     paintSession(error);
+    if (handed.rename) { handed.rename = false; nodes.rename.focus(); }
     // During a rename a status answer may still list the old name, and asking with it is refused.
     if (error || mine.renaming || !sessions().some((p) => p.handle === mine.name)) return;
     await fetchMore(mine);
     if (mine === one && !host.hidden) paintSession();
   },
-  leave() {
-    if (one && one.editing) {
-      one.editing = null;
-      nodes.form.hidden = true;
-      nodes.form.replaceChildren();
-      nodes.name.hidden = false;
-      delete nodes.details.body.dataset.sig;
-    }
-  },
 };
+
+start(sessionPage);

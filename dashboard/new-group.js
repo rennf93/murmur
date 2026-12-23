@@ -2,7 +2,7 @@
 import { h, icon } from './dom.js';
 import { nameOf } from './format.js';
 import { closeLayer, here, once, openLayer, toast } from './windows.js';
-import { go } from './nav.js';
+import { handed, tell } from './handover.js';
 import { avatar } from './people.js';
 import { makePicker } from './picker.js';
 import { groupCall } from './store.js';
@@ -16,11 +16,10 @@ export function win(title, body, focus) {
   openLayer(layer, focus);
 }
 export const closeWin = () => closeLayer(document.getElementById('group-layer'));
-let atName = null; // the group just made here: its page takes the focus to its name
-/** True once for the group just made. */
+/** True once for the group just made: its page takes the focus to its name. */
 export function takeNamed(name) {
-  if (atName !== name) return false;
-  atName = null;
+  if (handed.named !== name) return false;
+  handed.named = null;
   return true;
 }
 export function newGroup(preset = []) {
@@ -53,8 +52,9 @@ export function newGroup(preset = []) {
     const name = clean(nameIn.value);
     try {
       await groupCall('create', name, members.slice());
-      toast('Created group ' + name);
-      if (here(nameIn)) { closeWin(); atName = name; go(href(name)); }
+      const leaving = here(nameIn);
+      if (leaving) closeWin();
+      tell('Created group ' + name, leaving && { to: href(name), named: name });
     } catch (e) {
       if (!here(nameIn)) { toast('Could not create group ' + name + ': ' + e.message, 'err'); return; }
       say(e.message); create.disabled = false; nameIn.focus();

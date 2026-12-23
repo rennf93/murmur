@@ -2,11 +2,11 @@
 import { h, icon } from './dom.js';
 import { state } from './state.js';
 import { plural } from './format.js';
-import { announce, confirmFresh, here, once, toast } from './windows.js';
-import { go } from './nav.js';
+import { confirmFresh, here, once, toast } from './windows.js';
+import { groups } from './links.js';
+import { tell } from './handover.js';
 import { groupCall, loadGroups } from './store.js';
 import { OLD, clean, follow, groupOf, href, note, twin } from './rows.js';
-import { landOnList } from './groups.js';
 import { chooseConversation, oldBroker, threadOf, titleOf } from './group-tabs.js';
 
 /* The Settings tab. Its parts share one object, tb: the group's tab (at), the name it last showed (was) and the fields. */
@@ -31,8 +31,7 @@ function nameField(tb) {
     at.renaming = true;
     try {
       await groupCall('rename', from, null, { to });
-      toast('Renamed to @' + to);
-      if (here(nameIn)) { announce('The group is now ' + to); go(href(to, 'settings'), { replace: true }); }
+      tell('Renamed to @' + to, here(nameIn) && { to: href(to, 'settings'), replace: true });
     } catch (e) {
       if (!here(nameIn)) { toast('Could not rename @' + from + ': ' + e.message, 'err'); return; }
       err.textContent = e.message; nameIn.setAttribute('aria-invalid', 'true'); nameIn.focus(); save.disabled = false;
@@ -82,10 +81,7 @@ function deleteButton(at, drop) {
       });
       if (!sure) return;
       await groupCall('delete', name);
-      toast('Deleted group ' + name);
-      if (!drop(at)) return;
-      landOnList();
-      go('#/groups', { replace: true });
+      tell('Deleted group ' + name, drop(at) && { to: groups(), replace: true, land: true });
     } catch (e) { toast('Could not delete @' + name + ': ' + e.message, 'err'); }
   }) }, icon('trash', 's'), 'Delete group');
 }

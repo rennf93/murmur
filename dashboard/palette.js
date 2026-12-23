@@ -5,10 +5,9 @@ import { KINDS, PRES_ORDER, PRES_WORD, nameOf, plural, rel } from './format.js';
 import { api } from './api.js';
 import { closeLayer, openKeys, openLayer, toast } from './windows.js';
 import { toggleTheme } from './looks.js';
-import { PAGES, chatHash, chatPage, go } from './nav.js';
-import { openThread } from './jump.js';
+import { group, session, visit } from './links.js';
+import { PLACES, goPlace, goView, openThread } from './jump.js';
 import { oldBroker, statusKnown } from './store.js';
-import { goView } from './threads.js';
 import { openComposer } from './compose.js';
 
 /* palette */
@@ -53,17 +52,16 @@ function paletteItems(q) {
     .map((t) => ({ icon: 'message', title: t.name || t.first || '(no subject)', right: t.lastAt ? rel(t.lastAt) : '', run: () => openThread(t.id) })) });
   const gs = ql ? state.groups.filter((g) => g.name.toLowerCase().includes(ql.replace(/^@/, ''))).slice(0, 6) : [];
   if (gs.length) groups.push({ label: 'Groups', items: gs.map((g) => ({ icon: 'users', title: '@' + g.name,
-    right: plural(g.members.length, 'member', 'members'), run: () => go('#/group/' + g.name) })) });
+    right: plural(g.members.length, 'member', 'members'), run: () => visit(group(g.name)) })) });
   const ppl = state.peers.filter((p) => !p.isOwner && (!ql || (p.handle + ' ' + (p.display || '')).toLowerCase().includes(ql)))
     .sort((a, b) => PRES_ORDER[a.presence] - PRES_ORDER[b.presence]).slice(0, ql ? 6 : 4);
   if (ppl.length) groups.push({ label: 'People', items: ppl.map((p) => ({ icon: 'users', title: p.display || p.handle, sub: p.display ? p.handle : null,
-    right: PRES_WORD[p.presence], run: () => go('#/session/' + p.handle) })) });
+    right: PRES_WORD[p.presence], run: () => visit(session(p.handle)) })) });
   const acts = [
     { icon: 'plus', title: 'New message', right: 'c', run: () => openComposer() },
     { icon: 'inbox', title: 'Waiting on you', right: 'g w', run: () => goView('waiting') },
     { icon: 'message', title: 'All threads', right: 'g a', run: () => goView('all') },
-    ...PAGES.filter((x) => !x.parent).map((x) => ({ icon: x.icon, title: x.label, right: x.key ? 'g ' + x.key : '',
-      run: () => go(x === chatPage ? chatHash : '#/' + x.id) })),
+    ...PLACES.map((x) => ({ icon: x.icon, title: x.label, right: x.key ? 'g ' + x.key : '', run: () => goPlace(x) })),
     { icon: state.themeDark ? 'sun' : 'moon', title: 'Switch theme', run: toggleTheme },
     { icon: 'keyboard', title: 'Keyboard shortcuts', right: '?', run: () => setTimeout(openKeys, 270) },
   ].filter((a) => !ql || a.title.toLowerCase().includes(ql));

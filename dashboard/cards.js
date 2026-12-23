@@ -4,7 +4,6 @@ import { onRedraw, state } from './state.js';
 import { DATE_SHORT, nameOf, now, plural, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, copyText, toast } from './windows.js';
-import { kept } from './nav.js';
 import { isMsgRef, openMessage, openRef, openThread, viewShown } from './jump.js';
 import { bodyBlock, inline } from './body.js';
 import { avatar, personItem, plusBtn } from './people.js';
@@ -217,7 +216,7 @@ function appendLive(m) {
   const scroll = $('.tv-scroll', el.view);
   const col = $('#tv-col', el.view);
   if (!scroll || !col) return;
-  const stick = viewShown() ? nearBottom(scroll) : !!(kept.find((k) => k.node === scroll) || {}).bottom;
+  const stick = viewShown() && nearBottom(scroll);
   appendMessage(t, m);
   const c = card(m);
   c.classList.add('flash');

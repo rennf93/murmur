@@ -11,6 +11,7 @@ interface Links {
   session: (handle: string, rename?: boolean) => string;
   settings: () => string;
   where: () => { page: string; args: string[] };
+  forwardTo: (hash: string, last: string | null) => string;
   visit: (address: string, how?: { replace?: boolean }) => void;
 }
 
@@ -20,7 +21,7 @@ const replace = vi.fn();
 async function links(root: string | undefined, href: string): Promise<Links> {
   vi.resetModules();
   vi.stubGlobal('document', { documentElement: { dataset: { root } } });
-  vi.stubGlobal('location', { href, pathname: new URL(href).pathname, assign, replace });
+  vi.stubGlobal('location', { href, origin: new URL(href).origin, pathname: new URL(href).pathname, assign, replace });
   return await import(new URL('../dashboard/links.js', import.meta.url).href) as Links;
 }
 
@@ -53,6 +54,31 @@ describe('dashboard addresses', () => {
     ['/', 'http://x/', '', []],
   ])('reads under %s the address %s', async (root, href, page, args) => {
     expect((await links(root, href)).where()).toEqual({ page, args });
+  });
+
+  it.each([
+    ['', null, '/chat'],
+    ['', 'settings', '/settings'],
+    ['', 'missing', '/chat'],
+    ['#code=AB-CD', 'groups', '/groups#code=AB-CD'],
+    ['#/group/crew/members', 'chat', '/group/crew/members'],
+    ['#/', 'sessions', '/sessions'],
+    ['#elsewhere', null, '/chat'],
+  ])('sends the address / with %j, last on %s, to %s', async (hash, last, expected) => {
+    expect((await links('/', 'http://x/')).forwardTo(hash, last)).toBe(expected);
+  });
+
+  // An old address is followed only where it stays on this site and below the root.
+  it.each([
+    ['/', '#//evil.example', null, '/chat'],
+    ['/', '#/\\evil.example', 'groups', '/groups'],
+    ['/', '#/..//evil.example', null, '/chat'],
+    ['/', '#///evil.example/chat', null, '/chat'],
+    ['/demo/app/', '#//evil.example', null, '/demo/app//evil.example'],
+    ['/demo/app/', '#/../../settings', null, '/demo/app/chat'],
+  ])('under %s, sends %j, last on %s, to %s', async (root, hash, last, expected) => {
+    const to = (await links(root, 'http://x' + root)).forwardTo(hash, last);
+    expect([to, new URL(to, 'http://x/').origin]).toEqual([expected, 'http://x']);
   });
 
   it.each([[false, assign], [true, replace]])('visits, replacing: %s', async (replacing, used) => {

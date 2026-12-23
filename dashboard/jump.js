@@ -2,14 +2,46 @@
 import { $, el, reduced } from './dom.js';
 import { nameOf } from './format.js';
 import { api } from './api.js';
-import { closePop, copyText, toast } from './windows.js';
-import { chatPage, go, page } from './nav.js';
+import { closePop, copyText, moved, toast } from './windows.js';
+import { redraw } from './state.js';
+import { hand } from './handover.js';
+import { chat, groups, sessions, settings, thread, visit, where } from './links.js';
 
 /** It is on screen: in Chat, or lent to the page that shows a conversation. */
-export const viewShown = () => page === chatPage || el.view.parentElement !== el.viewPane;
-export function openThread(id, o = {}) {
-  if (Number.isFinite(id)) go('#/chat/t' + id + (o.msg ? '/m' + o.msg : ''), o);
+export const viewShown = () => where().page === 'chat' || el.view.parentElement !== el.viewPane;
+const LAST_CHAT = 'murmur-chat';
+/** The chat address the reader left, for the way back to it. */
+export function lastChat() {
+  try { return sessionStorage.getItem(LAST_CHAT) || chat(); } catch (_) { return chat(); }
 }
+export function keepChat() {
+  try { sessionStorage.setItem(LAST_CHAT, location.pathname); } catch (_) { /* private mode */ }
+}
+/** A chat address: Chat swaps the thread beside the list, any other page goes there. */
+export function chatTo(address, o = {}) {
+  if (where().page !== 'chat') { visit(address, o); return; }
+  if (address !== location.pathname) {
+    if (!o.replace) moved();
+    history[o.replace ? 'replaceState' : 'pushState'](o.replace ? history.state : { list: location.pathname === chat() }, '', address);
+  }
+  redraw('address');
+}
+export function openThread(id, o = {}) {
+  if (Number.isFinite(id)) chatTo(thread(id, o.msg), o);
+}
+/** Waiting on you, or all threads: the list is in Chat. */
+export function goView(v) {
+  if (where().page === 'chat') { redraw('view', v); return; }
+  hand({ view: v });
+  visit(chat());
+}
+export const PLACES = [
+  { label: 'Chat', icon: 'message', key: 'c', at: lastChat },
+  { label: 'Groups', icon: 'users', key: 'r', at: groups },
+  { label: 'Sessions', icon: 'screen', key: 's', at: sessions },
+  { label: 'Settings', icon: 'gear', key: null, at: settings },
+];
+export const goPlace = (p) => (p.key === 'c' ? chatTo(p.at()) : visit(p.at()));
 export const WENT_ON = 'That thread was full. This one goes on from it.';
 /** Some of a group were not reached. */
 export function leftOutNotice(res) {

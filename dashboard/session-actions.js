@@ -1,4 +1,5 @@
 /* What an owner does to sessions, from their pages and from the sidebar. */
+import { session } from './links.js';
 import { state } from './state.js';
 import { nameOf, peerOf, plural } from './format.js';
 import { api } from './api.js';
@@ -11,7 +12,7 @@ export const sessions = () => state.peers.filter((p) => !p.isOwner);
 export const live = (p) => p.presence === 'busy' || p.presence === 'idle' || p.presence === 'online';
 /** A broker of 0.6.0 sends no archive, no waiting counts and takes no changes to sessions. */
 export const oldBroker = () => sessions().length > 0 && sessions()[0].archived === undefined;
-export const link = (handle) => '#/session/' + handle;
+export const link = (handle) => session(handle);
 export const groupsOf = (handle) => state.groups.filter((g) => g.members.includes(handle));
 const words = (list) => (list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1]);
 export const post = (body) => api('/api/peer', { method: 'POST', body });

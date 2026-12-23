@@ -3,7 +3,7 @@ import { h, icon } from './dom.js';
 import { state } from './state.js';
 import { PRES_WORD, initials, nameOf, peerOf } from './format.js';
 import { closePop, openPopover } from './windows.js';
-import { go } from './nav.js';
+import { group, session, visit } from './links.js';
 
 export function avatar(handle, size, presence) {
   const p = peerOf(handle);
@@ -35,9 +35,9 @@ export const plusId = (node, id) => { const b = node.querySelector('.plus'); if 
 export const personItem = (hd) => {
   const p = peerOf(hd);
   return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '',
-    run: p && !p.isOwner ? () => go('#/session/' + hd) : null };
+    run: p && !p.isOwner ? () => visit(session(hd)) : null };
 };
-export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, run: () => go('#/group/' + g) });
+export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, run: () => visit(group(g)) });
 export function stack(handles, max, inRow) {
   const owner = state.owner;
   const sorted = handles.filter((x) => x !== owner).concat(handles.filter((x) => x === owner));

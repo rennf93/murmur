@@ -5,6 +5,7 @@ import { DATE_SHORT, clientName, nameOf, peerOf, peerSince, plural, subjectParts
 import { api } from './api.js';
 import { here, once, toast } from './windows.js';
 import { openMessage } from './jump.js';
+import { session, thread } from './links.js';
 import { avatar, stack } from './people.js';
 import { makePicker } from './picker.js';
 import { groupCall } from './store.js';
@@ -174,7 +175,7 @@ export function topicsTab(at) {
     emptyText: (filter) => (filter ? 'No ' + filter + ' topics.' : 'No topics yet. What is sent to @' + at.name + ' shows up here.'),
     row: (t) => {
       const sp = subjectParts(t.name, t.first);
-      const link = '#/chat/t' + t.threadId;
+      const link = thread(t.threadId);
       const g = groupOf(at.name);
       return h('div', { class: 'att topic-row' },
         h('a', { class: 'att-t', href: link, 'data-k': 't' + t.threadId },
@@ -212,7 +213,7 @@ export function decisionsTab(at) {
       h('small', null, nameOf(m.sender) + ', ', when(m.createdAt), m.kind === 'pivot' ? ', pivot' : '',
         m.supersededBy ? [', ', h('button', { type: 'button', class: 'lk', 'data-k': 'r' + m.id, onclick: () => openMessage(m.supersededBy),
           text: 'replaced by m' + m.supersededBy })] : null)),
-    h('a', { class: 'btn btn-outline btn-s', href: '#/chat/t' + m.threadId + '/m' + m.id, 'data-k': 'm' + m.id, 'aria-label': 'Open m' + m.id, text: 'Open' }));
+    h('a', { class: 'btn btn-outline btn-s', href: thread(m.threadId, m.id), 'data-k': 'm' + m.id, 'aria-label': 'Open m' + m.id, text: 'Open' }));
   const paint = () => {
     foot.hidden = hits.length < DECISIONS_MAX;
     foot.textContent = 'The ' + DECISIONS_MAX + (q ? ' best matches.' : ' newest. Search to find an older one.');
@@ -269,7 +270,7 @@ export function membersTab(at) {
         const archived = p.archived || (g.archived || []).includes(p.handle);
         return h('tr', null,
           h('td', null, h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
-            h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: '#/session/' + p.handle, title: nameOf(p.handle) },
+            h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: session(p.handle), title: nameOf(p.handle) },
               h('span', { class: 'clip', text: nameOf(p.handle) })),
             h('small', null, h('span', { class: 'clip', title: p.display ? p.handle : null,
               text: p.display ? p.handle : clientName(p.client) || 'Unknown client' }),

@@ -1,11 +1,12 @@
 /* One thread: opening it, the reading place, lending the view to a page. */
 import { $, MOD, el, empty, h, icon, nearBottom, reduced, sk, skCard } from './dom.js';
-import { state } from './state.js';
+import { redraw, state } from './state.js';
 import { api } from './api.js';
 import { toast } from './windows.js';
-import { chatHash, go, kept, restoreAt, setAt } from './nav.js';
+import { restoreAt } from './nav.js';
+import { chat } from './links.js';
+import { chatTo } from './jump.js';
 import { dropThread, noteMessage, openingThread, setDock, setFocusBox, setShown, setThread } from './store.js';
-import { markOpenRow } from './threads.js';
 import { buildHead, followChain, infoNodes, loadInfo, paintHead } from './thread-head.js';
 import { renderCards } from './cards.js';
 import { buildDock } from './dock.js';
@@ -13,9 +14,6 @@ import { buildDock } from './dock.js';
 /** The one thread view, moved into a page while it shows a conversation; again: built anew. */
 export function lendThread(slot, id, again = false) {
   if (el.view.parentElement !== slot) {
-    // Where the reader was in Chat, for the way back when another thread is loaded here.
-    const was = state.shown === chatHash && kept.find((k) => k.node === $('.tv-scroll', el.view));
-    if (was) setAt({ hash: chatHash, top: was.top, bottom: was.bottom });
     slot.append(el.view);
     const s = $('.tv-scroll', el.view);
     if (s) s.scrollTop = s.scrollHeight; // a moved scroller starts at the top
@@ -48,7 +46,7 @@ export function viewEmpty() {
 export function closeThread() {
   loadSeq++;
   dropThread();
-  markOpenRow(null);
+  redraw('row', null);
   const first = $('[role="option"]', el.list);
   if (first) first.setAttribute('tabindex', '0');
   viewEmpty();
@@ -61,7 +59,7 @@ export function loadThread(id, msg) {
   return loaded;
 }
 async function readThread(id, msg) {
-  openingThread(id, location.hash);
+  openingThread(id, location.pathname);
   viewSkeleton();
   const seq = ++loadSeq;
   try {
@@ -99,7 +97,7 @@ async function readThread(id, msg) {
     if (seq !== loadSeq) return;
     setShown(null);
     setFocusBox(null);
-    if (e.code === 'unknown_thread') { closeThread(); toast('Thread t' + id + ' does not exist.', 'info'); go('#/chat', { replace: true }); return; }
+    if (e.code === 'unknown_thread') { closeThread(); toast('Thread t' + id + ' does not exist.', 'info'); chatTo(chat(), { replace: true }); return; }
     el.view.replaceChildren(empty('alert', 'Could not open this thread', e.message, { label: 'Try again', run: () => loadThread(id, msg) }));
   }
 }

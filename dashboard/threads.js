@@ -4,16 +4,16 @@ import { onRedraw, redraw, state } from './state.js';
 import { KINDS, fmtN, nameOf, plural, subjectParts, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, openMenu, openedPop, toast } from './windows.js';
-import { chatHash, chatPage, closeNav, go, mqNarrow, page } from './nav.js';
-import { openThread } from './jump.js';
+import { closeNav, mqNarrow } from './nav.js';
+import { chat, where } from './links.js';
+import { chatTo, openThread } from './jump.js';
 import { groupItem, plusBtn, stack } from './people.js';
 import {
   addOlder, clearFilters, filterQS, listError, listQS, loadThreads, PAGE, refilter, reloadAll, setFilter, setPersonFilter, setViewName, toggleKind,
   unpickThread
 } from './store.js';
 import { baseRows, currentRows } from './list-rows.js';
-import { clearPicks, hideRowAct, renderBulk, showRowAct, togglePick } from './bulk.js';
-import { setCount } from './rail.js';
+import { clearPicks, hideRowAct, renderBulk, showRowAct, togglePick } from './picks.js';
 
 /* What the list showed last: which rows are new, and which kinds to offer. */
 let rowsEnter = true;
@@ -39,9 +39,8 @@ export function goWaiting() {
   goView('waiting'); redraw('people');
   if (mqNarrow.matches) closeNav();
 }
-export function setPerson(handle) {
+function setPerson(handle) {
   setPersonFilter(handle);
-  if (page !== chatPage) go(chatHash);
   redraw('people');
   if (handle && state.view === 'waiting') setView('all'); else refilter();
   if (mqNarrow.matches) closeNav();
@@ -110,14 +109,13 @@ function fitRow(row) {
 export const fitRows = () => el.list.querySelectorAll('[role="option"]').forEach(fitRow);
 function renderSeg() {
   const n = state.inbox ? state.inbox.unreadTotal : 0;
-  setCount('chat', n);
   el.segWaitingN.textContent = n ? fmtN(n) : '';
   el.segWaitingN.classList.remove('roll');
   if (state.inbox) { void el.segWaitingN.offsetWidth; rolls(el.segWaitingN, 'seg'); }
   el.segWaiting.title = plural(n, 'message', 'messages') + ' waiting on you';
   el.segWaiting.setAttribute('aria-pressed', String(state.view === 'waiting'));
   el.segAll.setAttribute('aria-pressed', String(state.view === 'all'));
-  if (page === chatPage) el.title.textContent = chatPage.title();
+  el.title.textContent = state.view === 'waiting' ? 'Waiting on you' : 'All threads';
 }
 const TFILTERS = [['unarchived', 'Active', 'Everything except archived'], ['open', 'Open', 'Not resolved yet'], ['resolved', 'Resolved', 'Marked resolved'],
   ['archived', 'Archived', 'Hidden from the default list'], ['all', 'Everything', 'Including archived']];
@@ -238,19 +236,18 @@ export function setView(v) {
   clearPicks(true);
   refilter();
   announce(v === 'waiting' ? 'Waiting on you' : 'All threads');
-  if (state.pane === 'view' && mqNarrow.matches) go('#/chat');
+  if (state.pane === 'view' && mqNarrow.matches) chatTo(chat());
 }
-export function goView(v) {
-  if (page !== chatPage) go(mqNarrow.matches ? '#/chat' : chatHash);
+function goView(v) {
   setView(v);
 }
-export function stepThread(dir) {
+function stepThread(dir) {
   const rows = currentRows();
   if (!rows.length) return;
   const i = rows.findIndex((r) => r.id === state.sel);
   const next = rows[Math.min(rows.length - 1, Math.max(0, i < 0 ? (dir > 0 ? 0 : rows.length - 1) : i + dir))];
   // Stepping replaces the entry, so Back leaves the thread and does not walk through every one stepped over.
-  openThread(next.id, { replace: /^#\/chat\/t/.test(location.hash) });
+  openThread(next.id, { replace: where().args.length > 0 });
   const n = $('[data-id="' + next.id + '"]', el.list);
   if (n) n.scrollIntoView({ block: 'nearest' });
 }
@@ -288,3 +285,6 @@ export function markOpenRow(id) {
   });
 }
 onRedraw('list', renderList);
+onRedraw('view', goView);
+onRedraw('step', stepThread);
+onRedraw('row', markOpenRow);

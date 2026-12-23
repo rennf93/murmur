@@ -4,8 +4,8 @@ import { onRedraw, redraw, state } from './state.js';
 import { ago, fmtN, nameOf, plural, subjectParts } from './format.js';
 import { api } from './api.js';
 import { closePop, copyText, openMenu, openPopover, openedPop, toast } from './windows.js';
-import { chatPage, go, page } from './nav.js';
-import { openMessage, openRef } from './jump.js';
+import { chat, thread, where } from './links.js';
+import { chatTo, openMessage, openRef } from './jump.js';
 import { groupItem, personItem, plusBtn, plusId, stack } from './people.js';
 import {
   groupOfThread, markDone, oldBroker, setChainEnd, setContinuedBy, setThreadInfo, statusKnown, threadCount, threadParticipants, threadSubject,
@@ -17,7 +17,7 @@ import { bulkApply, markDoneUi } from './bulk.js';
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
 /** A link with the other thread's title, in the title's own style. */
 function threadLink(id) {
-  const a = h('a', { href: '#/chat/t' + id });
+  const a = h('a', { href: thread(id) });
   const paint = (name, first) => {
     const sp = subjectParts(name, first);
     a.title = sp.full;
@@ -36,7 +36,7 @@ export async function followChain(t) {
   setChainEnd(t, end);
   if (state.thread !== t || !state.dock) return;
   state.dock.paint();
-  if (page !== chatPage) redraw('page'); // a group's line above the box depends on it
+  if (where().page !== 'chat') redraw('page'); // a group's line above the box depends on it
 }
 /** A new thread began while a full one is open: it may be the one that goes on from it. */
 export async function relink(t) {
@@ -54,7 +54,7 @@ export function buildHead(t) {
   const tg = g ? [g.name] : (state.tgroups.get(t.id) || []);
   return h('div', { class: 'tv-head' },
     h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: () => {
-      if (history.state && history.state.list) history.back(); else go('#/chat', { replace: true });
+      if (history.state && history.state.list) history.back(); else chatTo(chat(), { replace: true });
     } }, icon('left')),
     h('div', { class: 'tv-head-main' },
       h('div', { class: 'tv-title', id: 'tv-titlebox' },
@@ -92,7 +92,7 @@ export function buildHead(t) {
         { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
         { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
         { sep: true },
-        { label: 'Copy link', icon: 'link', run: () => copyText(location.origin + location.pathname + '#/chat/t' + t.id, 'link') },
+        { label: 'Copy link', icon: 'link', run: () => copyText(location.origin + thread(t.id), 'link') },
         { label: 'Copy thread id', icon: 'copy', run: () => copyText('t' + t.id) },
       ], { align: 'end', label: 'Thread actions' }) }, icon('dots'))));
 }

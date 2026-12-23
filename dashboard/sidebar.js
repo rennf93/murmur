@@ -3,10 +3,10 @@ import { $, el, h, icon, rolls, skPeer } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { PRES_WORD, clientName, fmtN, folderOf, isLive, machineOf, peerSince, plural, timeEl } from './format.js';
 import { openKeys } from './windows.js';
-import { go } from './nav.js';
+import { group, groups, session, sessions, visit } from './links.js';
+import { hand } from './handover.js';
 import { avatar } from './people.js';
 import { goWaiting } from './threads.js';
-import { newGroup } from './new-group.js';
 import { cleanUp } from './session-actions.js';
 import { setOfflineOpen } from './store.js';
 
@@ -20,7 +20,7 @@ function peerRow(p) {
   const subTxt = you ? (p.display || 'Owner') : (place || clientName(p.client) || PRES_WORD[p.presence] || p.presence);
   const tip = you ? plural(unread, 'message', 'messages') + ' waiting on you' : plural(unread, 'message', 'messages') + ' they have not answered';
   return h('button', { type: 'button', class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''), title: full,
-    'data-handle': p.handle, onclick: () => (you ? goWaiting() : go('#/session/' + p.handle)) },
+    'data-handle': p.handle, onclick: () => (you ? goWaiting() : visit(session(p.handle))) },
     avatar(p.handle, '', p.presence),
     h('span', { class: 'peer-text' },
       h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: you ? 'You' : (p.display || p.handle) }),
@@ -34,13 +34,13 @@ function groupRow(g) {
   const n = g.members.length;
   return h('div', { class: 'peer-wrap' },
     h('button', { type: 'button', class: 'peer grp', title: g.name + ' (' + plural(n, 'member', 'members') + ')', 'data-group': g.name,
-      onclick: () => go('#/group/' + g.name) },
+      onclick: () => visit(group(g.name)) },
       h('span', { class: 'av gi', 'aria-hidden': 'true' }, icon('users', 's')),
       h('span', { class: 'peer-text' },
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: g.name })),
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub num', text: plural(n, 'member', 'members') }),
           h('span', { class: 'stack mini', 'aria-hidden': 'true' }, g.members.slice(0, 3).map((x) => avatar(x)))))),
-    h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Members of ' + g.name, onclick: () => go('#/group/' + g.name + '/members') },
+    h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Members of ' + g.name, onclick: () => visit(group(g.name, 'members')) },
       icon('dots', 's')));
 }
 let offlineAnim = false;
@@ -81,7 +81,7 @@ export function renderPeers() {
     h('div', { class: 'group', role: 'group', 'aria-label': 'Groups' },
       h('div', { class: 'group-label' }, 'Groups', h('span', { class: 'num', text: fmtN(gs.length) }),
         h('button', { type: 'button', class: 'mini-btn', id: 'new-group-btn', 'aria-label': 'New group', tip: 'New group', 'aria-haspopup': 'dialog',
-          onclick: () => { go('#/groups'); newGroup(); } }, icon('plus', 'xs'))),
+          onclick: () => { hand({ newGroup: true }); visit(groups()); } }, icon('plus', 'xs'))),
       gs.length ? gs.map(groupRow) : h('p', { class: 'group-empty',
         text: q ? 'No group matches.' : 'No groups yet. Make one to message several people at once.' })),
     off.length ? h('div', { class: 'group' },
@@ -95,7 +95,7 @@ export function renderPeers() {
         cleanBtn()),
       h('div', { id: 'offline-list', class: offlineAnim ? 'fade-in' : null, hidden: !offOpen }, offOpen ? off.map(peerRow) : null)) : null,
     // With no offline row the button stands here: unused names still need a way out.
-    archived ? h('div', { class: 'disclose-row' }, h('a', { class: 'peer-arch', id: 'archived-link', href: '#/sessions/archived' },
+    archived ? h('div', { class: 'disclose-row' }, h('a', { class: 'peer-arch', id: 'archived-link', href: sessions(true) },
       'Archived (' + fmtN(archived) + ')'), off.length ? null : cleanBtn()) : null,
     !ps.length && !gs.length ? h('p', { class: 'empty-l', style: { padding: '24px 10px', textAlign: 'center', margin: '0 auto' },
       text: state.peerQ.trim() ? 'Nobody matches "' + state.peerQ.trim() + '".' : 'No one to show yet.' }) : null,

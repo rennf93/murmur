@@ -3,8 +3,8 @@ import { $, el, signedOut } from './dom.js';
 import { lsGet, lsSet } from './prefs.js';
 import { KEY, api, key, setKey } from './api.js';
 import { closeLayer, closePop, hideTip, layers } from './windows.js';
-import { PAGES, at, chatPage, page, refreshPage, route } from './nav.js';
 import { viewShown } from './jump.js';
+import { redraw } from './state.js';
 import { loadSettings, reloadAll, setStale } from './store.js';
 import { connectSSE, es, retryTimer } from './stream.js';
 import { showKept } from './box.js';
@@ -41,7 +41,7 @@ function showSignin() {
   closeLayer(el.confirmLayer);
   // Nothing of a thread may show here: no notice, no count in the tab. Kept notices come back with the sign-in.
   el.toasts.replaceChildren();
-  for (const p of PAGES) setCount(p.id, 0);
+  setCount(0);
   el.signinTitle.textContent = 'Sign in to murmur on ' + location.hostname;
   el.signinCode.value = '';
   signinError('');
@@ -76,15 +76,15 @@ export function signedIn(k) {
   el.signin.hidden = true;
   setBehind(false);
   const loaded = start();
-  route();
-  refreshPage();
+  redraw('route');
+  redraw('page');
   const top = layers[layers.length - 1];
   if (top) { const f = $('textarea, input, button', top.el); if (f) f.focus(); return; }
   // A reply that is on screen keeps the person in its thread; opening the thread again would drop the text.
   const reply = viewShown() && $('.quote:not([hidden]) ~ .dock-ta', el.view);
   if (reply && reply.offsetParent) { reply.focus(); return; }
-  if (page !== chatPage) { page.host.focus(); return; }
   const wrap = $('#threadlist-wrap');
+  if (!wrap) { el.main.focus(); return; }
   wrap.focus();
   loaded.then(() => {
     const row = $('[role="option"][tabindex="0"]', el.list);
@@ -97,7 +97,7 @@ export async function enter(code) {
     try { await api('/api/access'); } catch (_) { /* a 401 has dropped the key */ }
   }
   if (code && !key) { await trade(code); return; }
-  if (key) { start(); route(); } else showSignin();
+  if (key) { start(); redraw('route'); } else showSignin();
 }
 function start() {
   setStale(false);
@@ -109,5 +109,5 @@ function start() {
   visit();
   // Only a sign-in the server has just accepted brings the kept notices out.
   api('/api/access').then(showKept, () => {});
-  return reloadAll().then(() => { if (at && at.list != null) { $('#threadlist-wrap').scrollTop = at.list; at.list = null; } });
+  return reloadAll().then(() => redraw('loaded'));
 }

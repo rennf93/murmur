@@ -5,9 +5,6 @@ import { describe, expect, it } from 'vitest';
 
 // The shape of the page's code: what imports what, and how big a piece may get.
 const DIR = new URL('../dashboard/', import.meta.url);
-/** The one file that wires the pages in. */
-const START = 'app.js';
-
 interface Node { type: string; start: number; end: number; [field: string]: unknown }
 
 function nodes(node: Node): Node[] {
@@ -105,7 +102,7 @@ describe('dashboard modules', () => {
     expect(cycle(file)).toBeNull();
   });
 
-  it.each(files.filter((f) => f !== START))('%s imports no page: only the start does', (file) => {
+  it.each(files)('%s imports no page: a document loads its own', (file) => {
     expect(code.get(file)?.imports.filter((to) => to.startsWith('pages/'))).toEqual([]);
   });
 

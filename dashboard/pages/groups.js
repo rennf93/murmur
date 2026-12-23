@@ -1,12 +1,14 @@
 /* Groups: the table of them. */
-import { empty, h, icon } from './dom.js';
-import { state } from './state.js';
-import { nameOf, peerOf, plural, timeEl } from './format.js';
-import { go } from './nav.js';
-import { avatar, groupAv, personItem, showList } from './people.js';
-import { OLD, draw, failure, href, load, loaded, muted, note, skeleton } from './rows.js';
-import { newGroup } from './new-group.js';
-import { oldBroker, threadOf, threads, titleOf } from './group-tabs.js';
+import { empty, h, icon } from '../dom.js';
+import { state } from '../state.js';
+import { nameOf, peerOf, plural, timeEl } from '../format.js';
+import { visit } from '../links.js';
+import { handed } from '../handover.js';
+import { avatar, groupAv, personItem, showList } from '../people.js';
+import { OLD, draw, failure, href, load, loaded, muted, note, skeleton } from '../rows.js';
+import { newGroup } from '../new-group.js';
+import { oldBroker, threadOf, threads, titleOf } from '../group-tabs.js';
+import { start } from '../frame.js';
 
 /* ---------- the table ---------- */
 function paintList(host, body, error) {
@@ -39,7 +41,7 @@ function paintList(host, body, error) {
         cell('Unanswered', 'r', stale ? muted('-') : g.unanswered ? String(g.unanswered) : muted('0')),
         cell('This week', 'r xl', stale ? muted('-') : g.week ? String(g.week) : muted('0')),
         cell('Last message', 'r', stale ? muted('-') : g.lastAt ? timeEl(g.lastAt) : muted('None')));
-      row.addEventListener('click', (e) => { if (!e.target.closest('a, button')) go(href(g.name)); });
+      row.addEventListener('click', (e) => { if (!e.target.closest('a, button')) visit(href(g.name)); });
       return row;
     });
     const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
@@ -50,13 +52,8 @@ function paintList(host, body, error) {
 }
 
 let list = null;
-let land = false; // the group shown before was deleted here
 export const groupsPage = {
   id: 'groups',
-  label: 'Groups',
-  icon: 'users',
-  key: 'r',
-  title: () => 'Groups',
   open(host) {
     if (!list) {
       host.classList.add('grp');
@@ -68,7 +65,9 @@ export const groupsPage = {
       list = { host, body };
     }
     paintList(list.host, list.body);
-    if (land) { land = false; list.host.querySelector('.ph .btn-primary').focus(); }
+    // The group shown before was deleted on its page.
+    if (handed.land) { handed.land = false; list.host.querySelector('.ph .btn-primary').focus(); }
+    if (handed.newGroup) { handed.newGroup = false; newGroup(); }
     return groupsPage.refresh();
   },
   async refresh() {
@@ -81,8 +80,6 @@ export const groupsPage = {
     await Promise.allSettled(missing.map((g) => threadOf(g.threadId)));
     paintList(list.host, list.body);
   },
-  leave() {},
 };
 
-/** A group shown on its own page was deleted there: the table takes the focus when it opens. */
-export function landOnList() { land = true; }
+start(groupsPage);
