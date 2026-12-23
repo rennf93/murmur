@@ -576,14 +576,16 @@ export class MurmurCore {
         'identical message from ' + sender + ' already sent within ' + String(DUP_WINDOW_MS) + 'ms',
       );
     }
-    for (const recipient of recipients) {
-      // The inbox cap guards the backlog not yet proven in the session: a
-      // delivered message is in the session, and counting it would let replies that
-      // are never acked fill the cap and block every later reply to the asker.
-      const backlog = this.store.backlog(recipient);
-      if (backlog >= UNREAD_CAP) {
-        throw new MurmurError('cap_inbox', 'recipient ' + recipient + ' already has ' + String(backlog) + ' deliveries waiting (queued or sent)');
-      }
+    // The inbox cap guards the backlog not yet proven in the session: a
+    // delivered message is in the session, and counting it would let replies that
+    // are never acked fill the cap and block every later reply to the asker.
+    const full = recipients.filter((h) => this.store.backlog(h) >= UNREAD_CAP);
+    const [first] = full;
+    if (first !== undefined) {
+      const waiting = String(this.store.backlog(first));
+      const refused = new MurmurError('cap_inbox', 'recipient ' + first + ' already has ' + waiting + ' deliveries waiting (queued or sent)');
+      refused.full = full;
+      throw refused;
     }
     recent.push(ts);
     this.sendTimes.set(sender, recent);
@@ -1333,7 +1335,8 @@ export class MurmurCore {
       },
       refused: refused.flatMap((r) => {
         const to = r.to.filter((h) => !away.has(h));
-        return away.has(r.from) || (to.length === 0 && r.to.length > 0) ? [] : [{ ...r, to }];
+        const full = r.full === undefined ? {} : { full: r.full.filter((h) => !away.has(h)) };
+        return away.has(r.from) || (to.length === 0 && r.to.length > 0) ? [] : [{ ...r, to, ...full }];
       }),
       pairs: this.store.pairsSince(now - PAIRS_FOR_MS).filter((p) => !away.has(p.a) && !away.has(p.b)),
     };
@@ -2167,8 +2170,11 @@ export class MurmurCore {
     const full = second > start ? second : start;
     const name = group?.replace(/^@/, '');
     const members = name === undefined ? null : (this.store.listGroups().find((g) => g.name === name)?.members ?? []);
+    // A machine ahead in time zone has already begun a day the broker has not: it is shown too.
+    const spent = since === null ? [] : this.store.spentSums(from, shift(today, 2));
+    const end = spent.reduce((day, r) => (r.day > day ? r.day : day), today);
     const byDay = new Map<string, { day: string; fresh: number | null; cached: number | null }>();
-    for (let day = start; day <= today; day = shift(day, 1)) {
+    for (let day = start; day <= end; day = shift(day, 1)) {
       byDay.set(day, { day, fresh: null, cached: null });
     }
     const served = { chars: 0 };
@@ -2196,7 +2202,7 @@ export class MurmurCore {
       s.chars += row.chars;
       s.left += out - row.own;
     }
-    for (const row of this.store.spentSums(from, today).filter((r) => counted(r.handle))) {
+    for (const row of spent.filter((r) => counted(r.handle))) {
       // intro is characters already, as the session's adapter measured its own text.
       left.own += row.intro;
       const s = session(row.handle);

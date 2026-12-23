@@ -53,7 +53,7 @@ function layout(shown) {
     }
   });
   if (state.owner && at.size) at.set(state.owner, { p: state.peerMap.get(state.owner), x: 50, y: OWNER_Y });
-  return { at, zones: machines.map((name, z) => ({ name, left: width * z, width })), height: Math.max(MIN_H, TOP_Y + (rows - 1) * ROW_H + 56) };
+  return { at, zones: machines.map((name, z) => ({ name, left: width * z, width })), height: Math.max(MIN_H, TOP_Y + (rows - 1) * ROW_H + 72) };
 }
 const step = (count) => (count >= 20 ? 4 : count >= 8 ? 3 : count >= 3 ? 2 : 1);
 /** The control point of a line, the same whichever end is named first. */

@@ -1,12 +1,16 @@
 /* What the group and session pages share. */
 import { group, visit } from './links.js';
 import { brokerAway } from './api.js';
-import { elsewhere, empty, h, skRow } from './dom.js';
+import { elsewhere, empty, h, icon, skRow } from './dom.js';
 import { state } from './state.js';
 import { loadGroups, loadStatus, takeStart } from './store.js';
+import { copyText } from './windows.js';
 
 export const OLD = 'Restart the broker to use this.';
-export const restartNote = () => h('div', { class: 'panel' }, h('div', { class: 'panel-b' }, h('p', { text: OLD })));
+/** In the place of a page an older broker cannot fill; a command only where there is one to run. */
+export const restartNote = (text = OLD, command = null) => h('div', { class: 'panel' }, h('div', { class: 'panel-b' }, h('p', { text }),
+  command && h('div', { class: 'set-ctl' }, h('code', { class: 'set-code', text: command }),
+    h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Copy command', onclick: () => copyText(command, 'command') }, icon('copy', 's')))));
 /** The row beside its links and controls: a click opens, Cmd-click and middle click open a tab, and selected text stays. */
 export function rowLink(row, address, before) {
   const open = (e) => {
@@ -25,6 +29,8 @@ export const clean = (v) => v.trim().replace(/^@/, '');
 export const href = group;
 export const note = (text) => h('p', { class: 'note-l', text });
 export const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
+/** As wide as its column, the whole text in the title. */
+export const clip = (text) => h('span', { class: 'clip', title: text, text });
 export const muted = (text) => h('span', { class: 'muted', text });
 /** A value kept to its column; the whole of it in the tooltip and to a screen reader. */
 export const cut = (text, title = text) => h('span', { class: 'cut', title, text });

@@ -920,6 +920,14 @@ describe('usageList', () => {
     setNow(new Date(2026, 11, 22, 12).getTime());
   });
 
+  it('shows the day a machine ahead in time zone has already begun', () => {
+    counting();
+    spend('beta', 500, 0, { day: '2026-12-23' });
+    const { days, sessions } = core.usageList(7);
+    expect(days.slice(-2).map((d) => [d.day, d.fresh])).toEqual([[TODAY, null], ['2026-12-23', 500]]);
+    expect(sessions[0]).toMatchObject({ fresh: 500 });
+  });
+
   it('adds up to the net it shows, for the total and for each session', () => {
     serve('push', 100, 40, 90);
     serve('card', 50, 30, 200);
