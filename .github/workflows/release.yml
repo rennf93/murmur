@@ -32,11 +32,34 @@ jobs:
 
   release:
     needs: checks
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
       id-token: write
     steps:
+      # GitHub cancels a job it finds no machine for: no runner and no steps.
+      # Only a macOS job may end that way; any other result stops the release.
+      - name: Require the checks
+        if: needs.checks.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" > jobs.json
+          jq -r '.jobs[] | select(.name | startswith("checks / ")) | "\(.conclusion)\t\(.name)"' jobs.json
+          jq -e '
+            [.jobs[] | select(.name | startswith("checks / "))]
+            | any(.conclusion == "success") and all(
+                .conclusion == "success"
+                or (.conclusion == "cancelled" and .runner_id == 0 and (.steps | length) == 0
+                    and (.labels | index("macos-latest")) != null))
+          ' jobs.json || {
+            echo "::error::a check failed or did not run"
+            exit 1
+          }
+          echo "::warning::GitHub had no machine for some macOS checks"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
