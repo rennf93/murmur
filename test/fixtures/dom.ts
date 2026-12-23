@@ -48,6 +48,7 @@ export class Fake {
     if (name === 'disabled') this.disabled = true;
     if (name === 'hidden') this.hidden = true;
     if (name === 'class') this.className = v;
+    if (name.startsWith('data-')) this.dataset[name.slice(5)] = v;
   }
   getAttribute(name: string): string | null { return this.attrs[name] ?? null; }
   removeAttribute(name: string): void { delete this.attrs[name]; }
@@ -72,10 +73,10 @@ export class Fake {
   }
   contains(other: Fake | null): boolean { return other !== null && (other === this || this.contains(other.parent)); }
   private matches(selector: string): boolean {
-    const found = /^(?::scope > )?(\w*)((?:\.[\w-]+)*)$/.exec(selector);
+    const found = /^(?::scope > )?(\w*)((?:\.[\w-]+)*)(?:\[data-k="(.*)"\])?$/.exec(selector);
     if (!found) return false;
-    const [, tag, classes] = found as unknown as [string, string, string];
-    return (!tag || this.tag === tag) && classes.split('.').filter(Boolean).every((c) => this.classList.contains(c));
+    const [, tag, classes, key] = found as unknown as [string, string, string, string | undefined];
+    return (!tag || this.tag === tag) && (key === undefined || this.dataset.k === key) && classes.split('.').filter(Boolean).every((c) => this.classList.contains(c));
   }
   querySelectorAll(selector: string): Fake[] {
     return this.children.flatMap((c) => [...(c.matches(selector) ? [c] : []), ...c.querySelectorAll(selector)]);
@@ -87,7 +88,11 @@ export class Fake {
   dispatch(type: string, e: FakeEvent = {}): void { for (const fn of this.listeners[type] ?? []) fn({ preventDefault() {}, stopPropagation() {}, ...e }); }
   click(): void { if (!this.disabled) this.dispatch('click'); }
   type(value: string): void { this.value = value; this.dispatch('input'); }
-  focus(): void { page.activeElement = this; }
+  focus(): void {
+    if (page.activeElement === this) return;
+    page.activeElement = this;
+    this.dispatch('focus');
+  }
   scrollIntoView(): void {}
   getClientRects(): number[] { return this.isConnected ? [1] : []; }
 }
@@ -119,6 +124,7 @@ export function fakeBrowser(): Fake {
     get body() { return page.body; },
     hidden: true,
   });
+  vi.stubGlobal('CSS', { escape: (s: string) => s });
   vi.stubGlobal('location', { pathname: '/', href: 'http://x/' });
   vi.stubGlobal('localStorage', storage);
   vi.stubGlobal('sessionStorage', storage);

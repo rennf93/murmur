@@ -91,7 +91,7 @@ function openPop(node, anchor, o = {}) {
   openedPop = { node, anchor, outside, away, onClose: o.onClose, menu: !!o.menu };
   return node;
 }
-/** items: { label, sub, icon, dot, checked (radio), danger, disabled, kbd, href or run } or { sep: true } */
+/** items: { label, sub, icon, dot, checked (radio, or with many one of several), danger, disabled, kbd, href or run } or { sep: true } */
 export function openMenu(anchor, items, o = {}) {
   const node = h('div', { class: 'menu', role: 'menu', 'aria-label': o.label || null });
   items.forEach((it) => {
@@ -99,7 +99,7 @@ export function openMenu(anchor, items, o = {}) {
     const radio = it.checked != null;
     const link = it.href && !it.disabled;
     node.append(h(link ? 'a' : 'button', { href: link ? it.href : null, type: link ? null : 'button', class: 'mi' + (it.danger ? ' danger' : ''),
-      role: radio ? 'menuitemradio' : 'menuitem', tabindex: '-1',
+      role: radio ? (it.many ? 'menuitemcheckbox' : 'menuitemradio') : 'menuitem', tabindex: '-1',
       'aria-checked': radio ? String(!!it.checked) : null, disabled: it.disabled || null,
       onclick: () => { closePop(true); if (it.run) it.run(); } },
       it.dot ? h('i', { class: 'mdot k-' + it.dot }) : it.icon ? icon(it.icon, 's') : null,
@@ -281,6 +281,7 @@ const KEYS = [
   [['j', 'k'], 'Next and previous thread'], [['Enter'], 'Open the focused thread'], [['x'], 'Select or deselect a thread'],
   [['Shift', 'Click'], 'Select a range of threads'], [[MOD, 'Click'], 'Open a thread or a page in a new tab'],
   [['Shift', 'R'], 'Resolve the selected or open thread'], [['Shift', 'E'], 'Archive the selected or open thread'],
+  [['['], 'Hide or show the thread list'], [[']'], 'Hide or show the thread details'],
   [['r'], 'Reply to the last message'], [['c'], 'New message'], [['e'], 'Mark the open thread done'], [['a'], 'Approve the newest waiting message'],
   [['g', 'o'], 'Overview'], [['g', 'c'], 'Chat'], [['g', 'r'], 'Groups'], [['g', 's'], 'Sessions'], [['g', 'u'], 'Usage'],
   [['g', 'h'], 'Health'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'],

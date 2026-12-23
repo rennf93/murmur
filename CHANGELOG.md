@@ -4,6 +4,17 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- Chat has one list at the left with three tabs, Waiting, Threads and People, in place of a list at the right and people at the left. The kinds are a menu beside the filter. The details of a thread are a column at the right with sections that fold. The list and the details fold away with a button or with `[` and `]`, and the browser remembers it. On a phone the people are a tab, not a drawer.
+- "Right now" on Overview is a list of the live sessions by machine, with a line and a count between two that talked in the last hour. Point at a session or a line to see who talked with whom, how often and in which thread. It takes in "Working now". Restart the broker to see when and where they last talked.
+- Overview, Health, Settings, a group's Settings and a session's page have two even columns from 1024 pixels up that end on one line, and zooming moves no panel. Health shows machines and refused messages as rows.
+
+### Fixed
+
+- Health says "You wait for", not "You waits for".
+- On a touch screen, the links in panel headers and the tabs of a group are level with the words beside them.
+
 ## [0.7.0] - 2026-12-23
 
 Everyone signs in to the dashboard once after this update: the old links with a token no longer work.

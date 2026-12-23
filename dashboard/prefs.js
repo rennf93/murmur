@@ -2,11 +2,18 @@
 
 export const lsGet = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
 export const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (_) { /* private mode */ } };
-// Local preferences: density, composer defaults, sidebar. Theme keeps its own key.
+// Local preferences: density, composer defaults, what of Chat is folded away. Theme keeps its own key.
 export const prefs = {
   density: lsGet('murmur-density') === 'compact' ? 'compact' : 'comfortable',
   mode: ['push', 'notify', 'silent'].includes(lsGet('murmur-mode')) ? lsGet('murmur-mode') : 'push',
   send: lsGet('murmur-send') === 'enter' ? 'enter' : 'mod',
   offline: lsGet('murmur-offline') === '1',
+  list: lsGet('murmur-list-open') !== '0',
+  info: { 1: true, 0: false }[lsGet('murmur-info-open')] ?? null, // null: as wide as the window says
+  shut: new Set((lsGet('murmur-sections') || '').split(' ').filter(Boolean)), // folded sections of the details
 };
+export function foldSection(id, shut) {
+  if (shut) prefs.shut.add(id); else prefs.shut.delete(id);
+  lsSet('murmur-sections', [...prefs.shut].join(' '));
+}
 export const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');

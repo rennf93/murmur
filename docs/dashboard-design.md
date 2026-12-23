@@ -29,12 +29,13 @@ A browser without view transitions changes pages and themes at once. Nothing els
 
 | Width | Layout |
 |---|---|
-| 320 to 767 | The rail is a bar at the bottom. One column, one pane of Chat at a time. Text fields use 16 px, so a phone does not zoom in. |
-| 768 to 1023 | The rail is at the side. Chat still shows one pane at a time. |
-| 1024 to 1759 | Chat has three panes: people, thread, list. The side columns narrow below 1356 and again below 1100. |
-| 1760 and up | Thread details become a fourth pane, the lists are wider and message text is at most 880 px wide. |
+| 320 to 767 | The rail is a bar at the bottom. One column, one pane of Chat at a time. Text fields use 16 px, so a phone does not zoom in. Pages are one column, 12 px between blocks, numbers two to a line; Right now leaves out folder and legend. |
+| 768 to 1023 | The rail is at the side. Chat still shows one pane at a time. Pages are one column, 16 px between blocks. |
+| 1024 to 1279 | Chat has two panes: the list, 312 px wide, and the thread. The details open over the thread. From here up, Overview, Health, Settings, a group's settings and a session are two equal columns that end on one line, the panels sharing what is left over (Health sets who is waiting and what was refused over the full width, two rows to a line), and no panel moves as the width changes; pages are at most 1744 px wide. |
+| 1280 to 1759 | Chat's list is 352 px wide and the details are a 300 px column in the thread view, open from the start at 1600 px. |
+| 1760 and up | Message text is at most 880 px wide. |
 
-Below 1024 the list of people slides over the page. On a touch screen every control has at least 36 px to hit.
+From 1024 the list and the details fold away with their buttons or `[` and `]`. On a touch screen every control has at least 36 px to hit.
 
 ## States
 

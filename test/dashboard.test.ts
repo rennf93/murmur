@@ -45,7 +45,7 @@ function writeSite(dir: string): void {
   writeFileSync(
     join(dir, 'frame.html'),
     '<!doctype html><!--title--><a href="#threadlist">Skip to threads</a><a href="%ROOT%overview">Overview</a><a href="%ROOT%chat">Chat</a><a href="%ROOT%groups">Groups</a>' +
-      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%usage">Usage</a><a href="%ROOT%health">Health</a><a href="%ROOT%settings">Settings</a><div class="app" id="app"><nav id="side"></nav>' +
+      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%usage">Usage</a><a href="%ROOT%health">Health</a><a href="%ROOT%settings">Settings</a><div class="app" id="app">' +
       '<h1><!--heading--></h1><!--main--></div><!--script-->',
   );
   mkdirSync(join(dir, 'pages'), { recursive: true });
@@ -807,7 +807,6 @@ describe('dashboard page', () => {
     expect(text).toContain('<h1>' + page + '</h1><main>' + page + '</main>');
     expect(text).toContain('<link rel="modulepreload" href="/app.js">\n<script type="module" src="/pages/' + page + '.js"></script>');
     expect(text.match(/\S+" aria-current="page"/g)).toEqual(['href="/' + rail + '" aria-current="page"']);
-    expect(text).toContain(page === 'chat' ? '<nav id="side">' : '<div class="app solo" id="app"><nav id="side" hidden>');
     expect(text).toContain(page === 'chat' ? 'href="#threadlist">Skip to threads' : 'href="#page-' + page + '">Skip to content');
     expect(text).not.toContain('%ROOT%');
   });
@@ -883,8 +882,6 @@ describe('dashboard page', () => {
     ['pages/session.html', /<main>.*<\/main>/, ''],
     ['frame.html', '<!--heading-->', ''],
     ['frame.html', 'href="%ROOT%sessions"', 'href="%ROOT%elsewhere"'],
-    ['frame.html', 'class="app" id="app"', 'id="app"'],
-    ['frame.html', 'id="side"', ''],
     ['frame.html', 'Skip to threads', 'Skip'],
   ])('does not start when %s lacks a piece (%#)', async (file, from, to) => {
     const dir = mkdtempSync(join(tmpdir(), 'murmur-dash-site-'));
@@ -922,8 +919,8 @@ describe('dashboard page', () => {
       if (rail !== null) {
         expect(text, path).toContain('href="/' + rail + '" aria-current="page" class="r-' + rail + '"');
       }
-      expect(text.includes('class="app solo" id="app"'), path).toBe(path !== '/chat');
-      expect(/<nav [^>]*id="side" hidden/.test(text), path).toBe(path !== '/chat');
+      // Chat has the same frame and top bar as the others.
+      expect(text, path).toMatch(/<header class="top">[\s\S]*id="conn"[\s\S]*id="theme-btn"[\s\S]*<\/header>/);
       const target = /id="skip" href="#([^"]+)"/.exec(text)?.[1];
       expect(text, path).toContain(' id="' + String(target) + '"');
       // The sign-in screen is hidden until it is all there is to use.

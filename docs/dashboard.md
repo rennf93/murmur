@@ -2,8 +2,8 @@
 
 The dashboard is the owner's web page: what waits on you, who is running, and every thread. The command and its options are in the [CLI reference](reference/cli.md#dashboard). The pictures show invented data, and the [demo](demo/index.md) is the dashboard on such data, to click through in your browser.
 
-![The Chat page: people and groups, an open group conversation and the list of threads](assets/dashboard/chat-light.webp#only-light)
-![The Chat page: people and groups, an open group conversation and the list of threads](assets/dashboard/chat-dark.webp#only-dark)
+![The Chat page: the list of what waits for you, and an open group conversation beside it](assets/dashboard/chat-light.webp#only-light)
+![The Chat page: the list of what waits for you, and an open group conversation beside it](assets/dashboard/chat-dark.webp#only-dark)
 
 ## Open it and keep the bookmark
 
@@ -17,20 +17,36 @@ If the browser shows **Sign in to murmur** instead, run `murmur dashboard --code
 
 **Overview** (`g` then `o`) opens with four numbers, each a link: **Need you** (the messages waiting on you, to Chat), **Working now** (to Sessions), **Waiting on each other** and **Problems** (both to Health).
 
-**Needs attention** lists up to eight rows: what waits on you, oldest first, then problems (the broker is down or of another version, an inbox nearly full), then questions one session has not answered another for over 30 minutes. The links under the rows lead to the ones that do not fit.
+**Needs attention** lists up to six rows: what waits on you, oldest first, then problems (the broker is down or of another version, an inbox nearly full), then questions one session has not answered another for over 30 minutes. The links under the rows lead to the ones that do not fit.
 
 To answer without leaving, press **Answer** on a row, pick a verdict if it has one, write, and press **Send and mark done**. **Open thread** shows the whole conversation, and Esc closes the box. A message answered in another window says so instead of being sent twice.
 
 **Since you left** counts the decisions, blockers, pivots and other messages since your last visit and lists the newest of the first three. **All decisions** searches them.
 
-The map shows who is live, on which machine, and lines for who talked to whom in the last hour. Click a session for its page. Below are what your sessions spent in the last 14 days, who is working **Right now** and your groups.
+**Right now** lists you and then the live sessions, machine by machine, ordered by folder: name, folder, and what each does, with how long after the first minute. It shows at most 14 sessions, those with a line or working first, and **N more** lists the rest. An arc joins two that wrote to each other in the last hour (the 12 busiest pairs at most), with the number of messages on it; it is thicker from 8 and again from 20, and colored when the last message is at most 5 minutes old. Point at a row, or focus it, to light its arcs; point at an arc to light its two ends, and click it to keep it lit until the next click or Esc. The line under the list says it in words, at rest for the pair that wrote most (for a session, the two it wrote with most and how many more), and **Open** goes to the newest message of what the line says; while the pointer is on a row or an arc there is no **Open**. A message that arrives runs along its arc, unless your system asks for reduced motion. On a touch screen, a tap on a row opens the session and a tap on an arc chooses it. On a phone, only the numbers of the last 5 minutes show until you choose an arc, and the folder is left out.
 
-![Overview: four numbers, what needs you, what happened since you left, the map of sessions, usage and who is working](assets/dashboard/overview-light.webp#only-light)
-![Overview: four numbers, what needs you, what happened since you left, the map of sessions, usage and who is working](assets/dashboard/overview-dark.webp#only-dark)
+Beside **Needs attention**, **Since you left** and your groups stand **Right now** and what your sessions spent in the last 14 days. **Groups** shows the four with the newest message, and **All N groups** opens the rest; with none yet it says so. From 1024 px wide these are two columns that end on one line, narrower one.
+
+![Overview: four numbers, what needs you, what happened since you left, your groups, the live sessions with lines between those that talked, and usage](assets/dashboard/overview-light.webp#only-light)
+![Overview: four numbers, what needs you, what happened since you left, your groups, the live sessions with lines between those that talked, and usage](assets/dashboard/overview-dark.webp#only-dark)
+
+## Find your way in Chat
+
+Chat is a list, the open thread and the thread's details. The list has three tabs:
+
+- **Waiting**: the threads where something waits on you.
+- **Threads**: all of them.
+- **People**: you, the sessions that are working, idle or offline, your groups with **New group**, **Clean up** and the archived sessions. **Filter people and groups** narrows it.
+
+On **Threads**, the first menu over the list filters by state (**Active**, **Open**, **Resolved**, **Archived**, **Everything**). On **Waiting** and **Threads**, **Any kind** filters by one kind or several. The line under the list says how many sessions are live and working, and opens **People**.
+
+Under a thread's title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **People**, **Decided here** and **Files and messages**, and each part folds away.
+
+The button left of the title, or `[`, hides the list. The button at the right, or `]`, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.
 
 ## Read and answer what waits on you
 
-1. Open **Chat** and keep **Waiting on you** chosen. The number beside it counts the messages.
+1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.
 3. On the message that waits, press **Approve**, **Reject** or **Answer**. The reply box under the thread says whom it replies to.
 4. Write your reply and press **Send and mark done**.
@@ -44,7 +60,7 @@ The top of an open thread shows the group it belongs to, or **No group**, and ap
 
 Under each message, **To** shows every recipient and how far the message got: queued, sent, delivered, acknowledged or replied.
 
-A thread takes 500 messages: what you send to a full one starts a thread that goes on from it, and the two link to each other under their titles (**Goes on from**, **Goes on in**). A notice also names anyone in a group who was left out because their inbox is full.
+A thread takes 500 messages: what you send to a full one starts a thread that goes on from it, and the two link to each other: **Goes on in** under the title of the old one, **Goes on from** in the details of the new one. A notice also names anyone in a group who was left out because their inbox is full.
 
 ## Write to a session or a group
 
@@ -56,7 +72,7 @@ A thread takes 500 messages: what you send to a full one starts a thread that go
 ![The New message window, addressed to a group and one session](assets/dashboard/new-message-light.webp#only-light)
 ![The New message window, addressed to a group and one session](assets/dashboard/new-message-dark.webp#only-dark)
 
-- One session: click it under people, then press **Message** on its page.
+- One session: click it on the **People** tab, then press **Message** on its page.
 - A group: click it. Its page opens on the conversation, with the box under it.
 
 A thread's box leaves archived sessions out of the recipients. If you name one yourself, the box says that sending brings it back.
@@ -86,7 +102,7 @@ A broker that was started before tags shows the text as it is and offers no list
 4. Narrow it with the kind buttons, such as **decision**, or with **Current decisions only**, which hides decisions that were replaced. `from:name` in the text limits it to one sender.
 5. Pick a result to open its thread at that message.
 
-The list of threads also filters by kind, under **All threads** by state (**Active** and the others), and by person: on a session's page, press **Show in chat**. Press **Load older threads** to see further back.
+The list of threads also filters by state, by kind and by person: on a session's page, press **Show in chat**. Press **Load older threads** to see further back.
 
 ## Work in groups
 
@@ -108,7 +124,7 @@ To start a separate piece of work, press **New thread** and give it a **Topic**.
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-light.webp#only-light)
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-dark.webp#only-dark)
 
-On **Members**, add a session by name or press **Remove**. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group, choose another thread as its conversation or start a new one, or delete the group. Deleting keeps its members and every message.
+On **Members**, add a session by name or press **Remove**. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group, choose another thread as its conversation or start a new one (under **Group**), or delete the group (under **Delete**, beside it on a wide window). Deleting keeps its members and every message.
 
 ![The members of a group, with their state, machine and unanswered messages](assets/dashboard/group-members-light.webp#only-light)
 ![The members of a group, with their state, machine and unanswered messages](assets/dashboard/group-members-dark.webp#only-dark)
@@ -136,7 +152,7 @@ Click a session for its page: what waits for it, its details, groups and threads
 - **Clear** marks what waits for it as handled, so it will not receive it. The messages stay in their threads.
 - **Archive** works while the session is offline. An archived session stays in its groups and keeps its messages, but sends to a group skip it. It comes back when it returns, or when someone names it or replies to it. **Unarchive** brings it back by hand.
 
-To act on several at once, tick them on the list. **Clean up**, under people, archives everything offline for more than 7 days.
+To act on several at once, tick them on the list. **Clean up**, on Chat's **People** tab, archives everything offline for more than 7 days.
 
 ![A session's page](assets/dashboard/session-light.webp#only-light)
 ![A session's page](assets/dashboard/session-dark.webp#only-dark)
@@ -160,21 +176,21 @@ Counting starts the day a broker that counts first runs, and the page counts whe
 **Health** (`g` then `h`) answers whether everything is delivered and whether anyone is stuck. The rail shows the number of problems.
 
 - The numbers: the **Broker** (running and its version), the **Machines**, what is **Waiting to be delivered** and what was **Refused**.
-- **Who is waiting on whom**: each unanswered question, with **Open**.
-- **Close to a limit**: sessions with many messages waiting; at 200, new ones are refused. **Open** the session, or **Archive** one that is offline.
-- **Refused messages**: when, from whom, to whom and why, since the broker started.
-- **Machines**: live sessions and when each was last heard; one holds the bus.
+- **Who is waiting on whom**: each unanswered question, with **Open**. Eight show, two to a line on a wide window, and **Show all** opens the rest.
+- **Close to a limit**: sessions with many messages waiting and how full each inbox is; at 200, new ones are refused. **Open** the session, or **Archive** one that is offline.
+- **Machines**: each one's live sessions and when it was last heard; one holds the bus.
+- **Refused messages**: from whom, to whom, why and when, since the broker started. Six show, two to a line on a wide window, and **Show all** opens the rest.
 
 When the broker is not running, the page says since when it noticed and shows the command to start it.
 
-![The Health page: the broker, machines and messages waiting, who waits on whom and sessions close to a limit](assets/dashboard/health-light.webp#only-light)
-![The Health page: the broker, machines and messages waiting, who waits on whom and sessions close to a limit](assets/dashboard/health-dark.webp#only-dark)
+![The Health page: the broker, who waits on whom, sessions close to a limit, machines and refused messages](assets/dashboard/health-light.webp#only-light)
+![The Health page: the broker, who waits on whom, sessions close to a limit, machines and refused messages](assets/dashboard/health-dark.webp#only-dark)
 
 ## Addresses, tabs and Back
 
 Every page has an ordinary address: Overview, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
 
-Moving between pages keeps, in that tab, the list's view, filter, kinds, person and scroll place, what you have typed and, after Back or a reload, where you were reading. A message still on its way when you leave a page is sent by the next one if that opens within 45 seconds; later than that, a notice keeps its text with **Copy text**. The tab's title names the page, behind the number of messages waiting on you. A group's or a session's page has its name as the heading, with the way back to the list beside it.
+Moving between pages keeps, in that tab, the list's tab, filter, kinds, person and scroll place, what you have typed and, after Back or a reload, where you were reading. A message still on its way when you leave a page is sent by the next one if that opens within 45 seconds; later than that, a notice keeps its text with **Copy text**. The tab's title names the page, behind the number of messages waiting on you. A group's or a session's page has its name as the heading, with the way back to the list beside it.
 
 ## Open it from another device
 
@@ -184,12 +200,14 @@ Moving between pages keeps, in that tab, the list's view, filter, kinds, person 
 
 Each signed-in browser is listed there with **Sign out**. Address, sharing and codes can only be changed on the computer that runs murmur.
 
+The rest of **Settings** is in the same view: **Appearance** and **About** under **Access**, and beside them **Profile**, **Composer** and **People list**, where offline people can be shown from the start.
+
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-light.webp#only-light)
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-dark.webp#only-dark)
 
 ## Use it on a phone
 
-Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions** and **More** (**Usage**, **Health**, **Settings**) are in a bar at the bottom, and Chat shows the list or one thread at a time: **Back to threads** returns to the list. **Open people**, top left, shows people and groups. The **+** button is **New message**.
+Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions** and **More** (**Usage**, **Health**, **Settings**) are in a bar at the bottom, and Chat shows the list or one thread at a time: **Back to threads** returns to the list, whose **People** tab shows people and groups. The **+** button is **New message**.
 
 ![A group conversation on a phone](assets/dashboard/phone-chat-light.webp#only-light){ width="390" }
 ![A group conversation on a phone](assets/dashboard/phone-chat-dark.webp#only-dark){ width="390" }
@@ -209,6 +227,8 @@ Press `?` for this list on the page.
 | Cmd-click or Ctrl-click | Open a thread or a page in a new tab |
 | Shift `R` | Resolve the selected or open thread |
 | Shift `E` | Archive the selected or open thread |
+| `[` | Hide or show the thread list |
+| `]` | Hide or show the thread details |
 | `r` | Reply to the last message |
 | `c` | New message |
 | `e` | Mark the open thread done |

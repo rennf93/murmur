@@ -19,8 +19,13 @@ class El {
   replaceChildren(...kids: Array<El | string>): void { this.kids = kids; }
   setAttribute(k: string, v: string): void { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; }
   getAttribute(k: string): string | null { return this.attrs[k] ?? null; }
-  addEventListener(): void {}
+  listeners: Record<string, () => void> = {};
+  addEventListener(type: string, fn: () => void): void { this.listeners[type] = fn; }
   contains(): boolean { return false; }
+  get children(): El[] { return this.kids.filter((k): k is El => k instanceof El); }
+  querySelector(tag: string): El | null { return this.find((n) => n !== this && n.tag === tag)[0] ?? null; }
+  static focused: El | null = null;
+  focus(): void { El.focused = this; }
   find(want: (n: El) => boolean): El[] { return (want(this) ? [this] : []).concat(this.kids.flatMap((k) => (k instanceof El ? k.find(want) : []))); }
 }
 
@@ -115,9 +120,32 @@ describe('the Health page', () => {
 
   it.each([
     ['the machine that holds the bus', true, 'running now'],
-    ['another machine', false, 'not yet'],
+    ['another machine', false, 'Not heard yet'],
   ])('says when %s was last heard before any session was', async (_n, bus, said) => {
     expect(await shown(health(0, [], { bus }))).toContain(said);
+  });
+
+  it('shows eight who wait, then all of them once asked, and speaks to the owner as you', async () => {
+    vi.useFakeTimers();
+    const waiting = Array.from({ length: 10 }, (_, i) => ({ from: i ? 'alpha' : 'sam', on: ['beta'], messageId: i, threadId: 1, subject: 's', since: 1, paused: false }));
+    const answer = { ...(health(0, []) as object), waiting, waitingTotal: 10 };
+    const { host, page } = await open('health', answer, (s) => { s.health = answer; Object.assign(s, { owner: 'sam' }); });
+    const rows = (): number => host.find((n) => n.tag === 'a' && n.attrs['aria-label'] === 'Open: s').length;
+    expect([rows(), host.textContent.includes('You wait for beta')]).toEqual([8, true]);
+    const all = host.find((n) => n.textContent === 'Show all 10')[0]!;
+    all.listeners.click!();
+    // The button is gone: the ninth row's own link has the focus.
+    expect(El.focused).toBe(host.find((n) => n.tag === 'a' && n.attrs['aria-label'] === 'Open: s')[8]);
+    page.refresh();
+    expect([rows(), host.find((n) => n.textContent === 'Show all 10')]).toEqual([10, []]);
+  });
+
+  it('puts the focus on the seventh refused message once all are shown', async () => {
+    vi.useFakeTimers();
+    const answer = health(8, Array.from({ length: 8 }, () => refusal('duplicate', ['beta'])));
+    const { host } = await open('health', answer, (s) => { s.health = answer; });
+    host.find((n) => n.textContent === 'Show all 8')[0]!.listeners.click!();
+    expect(El.focused).toBe(host.find((n) => n.attrs.tabindex === '-1' && n.attrs['data-k']?.startsWith('r:') === true)[6]);
   });
 
   it('asks again every time the frame refreshes it, so a refusal alone shows up', async () => {

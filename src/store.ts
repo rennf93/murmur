@@ -1678,13 +1678,15 @@ export class Store {
     ).all() as Array<{ handle: string; messages: number }>;
   }
 
-  // Messages between two handles since then, both directions together, the busiest pair first.
-  pairsSince(sinceMs: number): Array<{ a: string; b: string; count: number }> {
+  // Messages between two handles since then, both directions together, the busiest
+  // pair first. SQLite takes the bare columns from the row of the one MAX(), the newest.
+  pairsSince(sinceMs: number): Array<{ a: string; b: string; count: number; at: number; threadId: number; messageId: number }> {
     return this.stmt(
-      'SELECT min(m.sender, d.recipient) AS a, max(m.sender, d.recipient) AS b, COUNT(*) AS count ' +
+      'SELECT min(m.sender, d.recipient) AS a, max(m.sender, d.recipient) AS b, COUNT(*) AS count, ' +
+      'MAX(m.id) AS messageId, m.thread_id AS threadId, m.created_at AS at ' +
       'FROM messages m JOIN deliveries d ON d.message_id = m.id WHERE m.created_at >= ? AND m.sender != d.recipient ' +
       'GROUP BY a, b ORDER BY count DESC, a, b',
-    ).all(sinceMs) as Array<{ a: string; b: string; count: number }>;
+    ).all(sinceMs) as Array<{ a: string; b: string; count: number; at: number; threadId: number; messageId: number }>;
   }
 
   // Every recipient that has a delivery row for any message in the thread.

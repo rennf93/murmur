@@ -1453,7 +1453,8 @@ export class MurmurCore {
         const full = r.full === undefined ? {} : { full: r.full.filter((h) => !away.has(h)) };
         return away.has(r.from) || (to.length === 0 && r.to.length > 0) ? [] : [{ ...r, to, ...full }];
       }),
-      pairs: this.store.pairsSince(now - PAIRS_FOR_MS).filter((p) => !away.has(p.a) && !away.has(p.b)),
+      pairs: this.store.pairsSince(now - PAIRS_FOR_MS).filter((p) => !away.has(p.a) && !away.has(p.b))
+        .map((p) => ({ ...p, subject: this.subject(p.threadId) })),
     };
   }
 

@@ -423,8 +423,9 @@ function health() {
     for (const d of m.deliveries) {
       if (!here.has(m.sender) || !here.has(d.recipient) || d.recipient === m.sender) continue;
       const [a, b] = [m.sender, d.recipient].sort();
-      const pair = pairs.get(a + ' ' + b) || { a, b, count: 0 };
+      const pair = pairs.get(a + ' ' + b) || { a, b, count: 0, at: 0 };
       pair.count += 1;
+      if (m.createdAt >= pair.at) Object.assign(pair, { at: m.createdAt, threadId: m.threadId, messageId: m.id, subject: subject(m.threadId) });
       pairs.set(a + ' ' + b, pair);
     }
   }

@@ -4588,7 +4588,8 @@ describe('what the health page asks for, over the wire', () => {
     const found = await healthOf(r.owner);
     const full = code === 'cap_inbox' ? { full: ['beta'] } : {};
     expect(found.refused).toEqual({ total: 1, last: [{ at: expect.any(Number), from: 'alpha', to: ['beta'], code, ...full }] });
-    expect(JSON.stringify(found)).not.toContain(BODY);
+    // A pair names its thread by the first line, as a waiting row does; a refusal carries no text.
+    expect(JSON.stringify(found.refused)).not.toContain(BODY);
   });
 
   it('keeps which recipients were full with a refusal, and carries a rename to them', async () => {

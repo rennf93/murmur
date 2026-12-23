@@ -27,25 +27,11 @@
   <button type="button" class="r-more" aria-haspopup="menu" aria-expanded="false"><span data-icon="dots"></span><span>More</span></button>
 </nav>
 <div class="app" id="app" data-pane="list">
-  <nav class="side" id="side" aria-label="People">
-    <div class="brand">
-      <span class="wordmark">murmur</span>
-      <span class="conn" id="conn" data-state="connecting" role="status"><i class="dot"></i><span id="conn-text">Connecting</span></span>
-    </div>
-    <div class="side-search">
-      <span data-icon="search" class="i-s" aria-hidden="true"></span>
-      <input id="peer-filter" type="search" placeholder="Filter people" aria-label="Filter people" autocomplete="off" spellcheck="false">
-    </div>
-    <div class="side-scroll" id="people"></div>
-    <div class="side-foot" id="side-foot"></div>
-  </nav>
-  <div class="scrim" id="scrim"></div>
-
   <div class="main">
     <header class="top">
-      <button class="icon-btn only-narrow" id="menu-btn" type="button" aria-label="Open people" aria-expanded="false" aria-controls="side"><span data-icon="menu"></span></button>
       <h1 id="page-title"><!--heading--></h1>
       <button class="cmdk" id="cmdk-btn" type="button"><span data-icon="search" class="i-s"></span><span class="cmdk-text">Search messages</span><kbd id="cmdk-kbd" aria-hidden="true">Ctrl K</kbd></button>
+      <span class="conn" id="conn" data-state="connecting" role="status"><i class="dot"></i><span id="conn-text">Connecting</span></span>
       <button class="icon-btn" id="theme-btn" type="button" aria-label="Switch theme"><span data-icon="moon"></span></button>
       <button class="btn btn-primary" id="new-btn" type="button"><span data-icon="plus" class="i-s"></span><span class="btn-text">New message</span></button>
     </header>

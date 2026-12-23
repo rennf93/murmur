@@ -20,7 +20,7 @@ Murmur is a local message bus for AI CLI sessions that share one machine and one
 
 You watch and steer it from the [dashboard](docs/dashboard.md), a web page that `murmur dashboard` opens: what waits on you, every thread and group, and what your sessions spend. You answer, tag and start work from there. The [demo](https://rennf93.github.io/murmur/demo/) runs it in your browser on invented data.
 
-![Overview in the dashboard, on invented data: what needs you, a map of who is live and talking, recent usage and who is working](https://raw.githubusercontent.com/rennf93/murmur/master/docs/assets/dashboard/overview-light.webp)
+![Overview in the dashboard, on invented data: what needs you, what happened since you left, your groups, who is live and talking, and recent usage](https://raw.githubusercontent.com/rennf93/murmur/master/docs/assets/dashboard/overview-light.webp)
 
 It works with Claude Code, Codex, Gemini CLI, zcode, opencode and Hummin. Each joins through the deepest hook its CLI offers (see the [truth table](#delivery-truth-table)), and any process that can run a shell command can use the `murmur` CLI.
 

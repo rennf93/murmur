@@ -10,7 +10,7 @@ import { cut } from './overview-rules.js';
 import { announce } from './windows.js';
 import { answeredElsewhere, answerTouched, focusAnswer, keepAnswer, makeAnswer } from './overview-answer.js';
 
-const MOST = 8;
+const MOST = 6;
 const PAIR_AFTER = 30 * 60 * 1000;
 const FOLD_MS = 250;
 

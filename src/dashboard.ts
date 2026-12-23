@@ -157,10 +157,8 @@ function loadPages(dir: string): Map<string, Asset> {
       const link = ' href="%ROOT%' + rail + '"';
       html = swap(html, link, link + ' aria-current="page"');
     }
-    // Only Chat has the list of people, and its threads to skip to.
+    // Only Chat has threads to skip to.
     if (page !== 'chat') {
-      html = swap(html, 'class="app" id="app"', 'class="app solo" id="app"');
-      html = swap(html, 'id="side"', 'id="side" hidden');
       html = swap(html, 'href="#threadlist">Skip to threads', 'href="#page-' + page + '">Skip to content');
     }
     for (const [name, part] of PARTS) {

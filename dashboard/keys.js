@@ -2,7 +2,7 @@
 import { el, signedOut, typing } from './dom.js';
 import { redraw, state } from './state.js';
 import { closeLayer, layers, menuKeys, openKeys, openedPop, toast, trapTab } from './windows.js';
-import { closeNav } from './nav.js';
+import { listSeen, toggleInfo, toggleList } from './nav.js';
 import { where } from './links.js';
 import { PLACES, goPlace, goView, viewShown } from './jump.js';
 import { allIn, bulkApply, markDoneUi, targetThreads } from './bulk.js';
@@ -36,7 +36,6 @@ export function onKey(e) {
   if (e.key === 'Escape') {
     if (top) { e.preventDefault(); closeLayer(top.el); }
     else if (state.picked.size && !typing(e.target)) redraw('unpick');
-    else if (el.app.classList.contains('nav-open')) closeNav();
     return;
   }
   if (e.key === 'Tab' && top) { trapTab(e, top.el.querySelector('[role="dialog"]') || top.el); return; }
@@ -55,7 +54,7 @@ export function onKey(e) {
   }
   // The keys that act on a thread belong to the chat page: elsewhere it is not on screen.
   // A conversation lent to another page takes the keys of one thread, not those of the list.
-  if (where().page !== 'chat' && !['c', 'g', '?', '/'].includes(e.key) && !(viewShown() && ['r', 'a', 'e', 'R', 'E'].includes(e.key))) return;
+  if (where().page !== 'chat' && !['c', 'g', '?', '/'].includes(e.key) && !(viewShown() && ['r', 'a', 'e', 'R', 'E', ']'].includes(e.key))) return;
   switch (e.key) {
     case 'j': redraw('step', 1); break;
     case 'k': redraw('step', -1); break;
@@ -63,7 +62,9 @@ export function onKey(e) {
     case 'c': e.preventDefault(); openComposer(); break;
     case 'e': markOpenDone(); break;
     case 'a': e.preventDefault(); approveNewest(); break;
-    case 'x': redraw('pick', e); break;
+    case 'x': if (listSeen()) redraw('pick', e); break;
+    case '[': if (where().page === 'chat') toggleList(); break;
+    case ']': toggleInfo(); break;
     case 'R': case 'E': resolveOrArchive(e); break;
     case 'g': gPending = true; gTimer = setTimeout(() => { gPending = false; }, 1000); break;
     case '?': e.preventDefault(); openKeys(); break;

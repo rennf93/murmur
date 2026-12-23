@@ -110,13 +110,14 @@ export function settingsTab(at, drop) {
   const del = deleteButton(at, drop);
   const { stale, nameIn, hint, uses, err, save, current, choose, fresh } = tb;
   const section = (title, ...rows) => h('section', { class: 'set-sec', 'aria-label': title }, h('h2', { text: title }), h('div', { class: 'set-card' }, rows));
-  const el = h('div', { class: 'gset' }, stale ? note('Renaming and the conversation: ' + OLD) : null,
-    section('Group',
+  const col = (sec) => h('div', { class: 'col' }, sec);
+  const el = h('div', { class: 'gset' }, stale ? note('Renaming and the conversation: ' + OLD) : null, h('div', { class: 'duo' },
+    col(section('Group',
       h('div', { class: 'set-row full' }, h('div', { class: 'set-t' }, h('label', { class: 'set-l', for: 'gs-name', text: 'Name' }), uses),
         h('div', { class: 'field' }, h('div', { class: 'inline-new' }, nameIn, save), err, hint)),
       h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Current conversation' }), current),
-        h('div', { class: 'set-ctl' }, choose, fresh))),
-    section('Delete', h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Delete this group' }),
-      h('span', { class: 'set-d', text: 'Its members and every message stay.' })), del)));
+        h('div', { class: 'set-ctl' }, choose, fresh)))),
+    col(section('Delete', h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Delete this group' }),
+      h('span', { class: 'set-d', text: 'Its members and every message stay.' })), del)))));
   return { el, refresh: () => paintSettings(tb), leave() {} };
 }
