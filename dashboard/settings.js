@@ -6,7 +6,8 @@ import { DATE_SHORT, ago, now, peerOf } from './format.js';
 import { api, key } from './api.js';
 import { announce, confirmDialog, copyText, here, once, openKeys, toast } from './windows.js';
 import { setThemePref } from './looks.js';
-import { forgetDrafts, loadSettings, loadStatus, lostKey, paintSendHints, renderPeers } from './app.js';
+import { loadSettings, loadStatus } from './store.js';
+import { forgetDrafts, lostKey, paintSendHints, renderPeers } from './app.js';
 
 const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
 function switchEl(label, on, onChange) {

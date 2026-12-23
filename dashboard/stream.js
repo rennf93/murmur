@@ -1,0 +1,39 @@
+/* The live stream and the connection pill. */
+import { el } from './dom.js';
+import { state } from './state.js';
+import { KEPT, api, key } from './api.js';
+import { refreshPage } from './nav.js';
+import { noteMessage, refreshSoon, reloadAll, threadCount } from './store.js';
+import { refreshDeliveries, relink, showLive, syncThread } from './app.js';
+
+export let es = null;
+export let retryTimer = null;
+export function setConn(s) {
+  const labels = { live: 'Live', retry: 'Reconnecting', offline: 'Offline', connecting: 'Connecting' };
+  el.conn.dataset.state = s;
+  el.connText.textContent = labels[s] || s;
+}
+// The stream is back, so "the broker is not running" is no longer true; the typed text stays.
+const dropKept = () => document.querySelectorAll('.err').forEach((n) => { if (n.textContent === KEPT) n.textContent = ''; });
+export function connectSSE() {
+  if (es) es.close();
+  clearTimeout(retryTimer);
+  if (!state.stale) setConn('connecting');
+  es = new EventSource('/api/stream?t=' + encodeURIComponent(key));
+  es.onopen = () => { setConn('live'); if (state.stale) { state.stale = false; dropKept(); reloadAll(); syncThread(); refreshDeliveries(); refreshPage(); } };
+  es.addEventListener('message', (ev) => {
+    let m;
+    try { m = JSON.parse(ev.data); } catch (_) { return; }
+    noteMessage(m);
+    const open = state.thread;
+    if (open && m.threadId === open.id) showLive(m);
+    else if (open && m.seq === 0 && threadCount(open) >= 500) relink(open);
+    refreshSoon();
+  });
+  es.onerror = () => {
+    state.stale = true;
+    setConn('retry');
+    api('/api/status').catch(() => {}); // a 401 asks for a code, an unreachable server says Offline
+    if (es.readyState === EventSource.CLOSED) { clearTimeout(retryTimer); retryTimer = setTimeout(connectSSE, 3000); }
+  };
+}

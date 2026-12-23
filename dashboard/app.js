@@ -7,7 +7,7 @@ import {
   $, MOD, autogrow, debounce, el, empty, h, hydrateIcons, icon, nearBottom, radioGroup, reduced, rolls, signedOut, sk, skCard, skPeer, skRow, typing,
 } from './dom.js';
 import { lsGet, lsSet, prefs } from './prefs.js';
-import { state } from './state.js';
+import { onRedraw, state } from './state.js';
 import {
   DATE_SHORT, KINDS, PRES_ORDER, PRES_WORD, VERDICTS, ago, clientName, fmtN, folderOf, isArchived, isGroupName, isLive, machineOf, nameOf, now,
   peerSince, plural, refreshTimes, rel, subjectParts, timeEl,
@@ -20,13 +20,17 @@ import {
 import { watchScrollbars } from './scrollbars.js';
 import { clickThrough, paintTheme, toggleTheme } from './looks.js';
 import {
-  PAGES, at, chatHash, chatPage, closeNav, go, keepAt, kept, mqNarrow, openNav, page, refreshPage, restoreAt, route, setAt, showPane,
-  syncSide, wire,
+  PAGES, at, chatHash, chatPage, closeNav, go, keepAt, kept, mqNarrow, openNav, page, refreshPage, restoreAt, route, setAt, showPane, syncSide, wire,
 } from './nav.js';
 import { WENT_ON, isMsgRef, leftOutNotice, openMessage, openRef, openThread, scrollToMsg, viewShown, wentOnLink } from './jump.js';
 import { bodyBlock, inline, linkRefs } from './body.js';
 import { avatar, groupAv, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
 import { makePicker, nextUid } from './picker.js';
+import {
+  PAGE, filterQS, groupOfThread, isWaiting, listError, listQS, loadGroups, loadInbox, loadSettings, loadStatus, loadThreads, markDone, noteMessage,
+  oldBroker, refilter, refreshSoon, reloadAll, statusKnown, threadCount, threadParticipants, threadSubject, threadUpdate, threadWaitingIds,
+} from './store.js';
+import { connectSSE, es, retryTimer, setConn } from './stream.js';
 import settings from './settings.js';
 import { groupPage, groupsPage, newGroup } from './groups.js';
 import { cleanUp, sessionPage, sessionsPage } from './sessions.js';
@@ -40,8 +44,6 @@ function takeCode() {
   return code;
 }
 const linkCode = takeCode();
-let es = null;
-let retryTimer = null;
 
 /* ---------- sign in ---------- */
 /** A 401 for the key in use: take the one another tab stored since, or ask for a code. */
@@ -137,104 +139,7 @@ function start() {
   return reloadAll().then(() => { if (at && at.list != null) { $('#threadlist-wrap').scrollTop = at.list; at.list = null; } });
 }
 
-/* ---------- connection pill ---------- */
-function setConn(s) {
-  const labels = { live: 'Live', retry: 'Reconnecting', offline: 'Offline', connecting: 'Connecting' };
-  el.conn.dataset.state = s;
-  el.connText.textContent = labels[s] || s;
-}
-
 /* ---------- data loading ---------- */
-export async function loadStatus() {
-  const s = await api('/api/status');
-  state.skew = s.now - Date.now();
-  state.peers = s.peers;
-  state.peerMap = new Map(s.peers.map((p) => [p.handle, p]));
-  const owner = s.peers.find((p) => p.isOwner);
-  state.owner = owner ? owner.handle : null;
-  state.loading.peers = false;
-  haveStatus = true;
-  gotStatus();
-  renderPeers();
-  if (state.dock) state.dock.paint();
-}
-/** Remember what the live feed and the inbox tell us about threads: the latest line and the groups addressed. */
-function noteMessage(m) {
-  const cur = state.latest.get(m.threadId);
-  if (!cur || m.createdAt >= cur.at) state.latest.set(m.threadId, { sender: m.sender, text: m.firstLine || '', at: m.createdAt });
-  if (m.groups && m.groups.length && m.seq === 0) state.tgroups.set(m.threadId, m.groups.slice());
-}
-async function loadInbox() {
-  state.inbox = await api('/api/inbox');
-  state.inbox.threads.forEach((t) => (t.messages || []).forEach(noteMessage));
-  renderPeers();
-  renderList();
-  if (state.thread) paintHead();
-}
-let groupsAgain = 0;
-export async function loadGroups() {
-  try { state.groups = await api('/api/groups'); } catch (e) {
-    // Send waits for them, so they are asked for until they come.
-    if (!state.groupsSeen && e.status !== 401) { clearTimeout(groupsAgain); groupsAgain = setTimeout(() => loadGroups().catch(() => {}), 3000); }
-    throw e;
-  }
-  state.groupsSeen = true;
-  renderPeers();
-  if (state.thread) repaintHeadFull();
-  if (state.dock) state.dock.paint();
-}
-export async function loadSettings() {
-  state.settings = await api('/api/settings');
-  return state.settings;
-}
-/* A broker of 0.6.0 ignores what it does not know. It is told apart by its status: no peer has "unanswered". */
-let gotStatus;
-const statusKnown = new Promise((done) => { gotStatus = done; });
-let haveStatus = false;
-const oldBroker = () => haveStatus && !state.peers.some((p) => p.unanswered !== undefined);
-function filterQS() {
-  let qs = state.tfilter === 'all' ? '' : '&filter=' + state.tfilter;
-  if (state.view === 'all') {
-    if (state.person) qs += '&participant=' + encodeURIComponent(state.person);
-    if (state.kinds.size) qs += '&kinds=' + [...state.kinds].sort().join(',');
-  }
-  return qs;
-}
-/** The query the rows in state.threads answer. */
-let listQS = '';
-/** After a change of person, kinds or view: the loaded rows stay, filtered here, until the broker's page arrives. */
-function refilter() {
-  state.listFailed = false;
-  if (filterQS() !== listQS) loadThreads().catch(listError);
-  renderList();
-}
-function listError(e) { toast(e.message, 'err'); state.listFailed = true; state.loading.list = false; renderList(); }
-const cmpOlder = (a, b) => a.lastAt < b.lastAt || (a.lastAt === b.lastAt && a.threadId < b.threadId);
-const PAGE = 30;
-async function loadThreads() {
-  const qs = filterQS();
-  const fp = await api('/api/threads?limit=' + PAGE + qs);
-  if (qs !== filterQS()) return;
-  // An old broker answers every query with the same rows, so what is loaded stays.
-  const same = qs === listQS || (oldBroker() && state.threads.length > 0);
-  listQS = qs;
-  state.listFailed = false;
-  let tail = [];
-  let more = fp.length === PAGE;
-  if (same && fp.length === PAGE) {
-    const last = fp[fp.length - 1];
-    // A thread that moved up into the fresh first page must not stay in the tail too.
-    const fresh = new Set(fp.map((t) => t.threadId));
-    tail = state.threads.filter((t) => !fresh.has(t.threadId) && cmpOlder(t, last));
-    if (tail.length) more = state.hasMore;
-  }
-  state.threads = fp.concat(tail);
-  state.hasMore = more;
-  state.threads.forEach((t) => state.index.set(t.threadId, t));
-  state.loading.list = false;
-  state.offline = false;
-  renderList();
-}
 async function loadOlder() {
   const last = state.threads[state.threads.length - 1];
   if (!last) return;
@@ -250,18 +155,6 @@ async function loadOlder() {
   } catch (e) { toast(e.message, 'err'); }
   renderList();
 }
-async function reloadAll() {
-  const results = await Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]);
-  const failed = results.find((r) => r.status === 'rejected');
-  if (failed && failed.reason.code === 'broker_down') {
-    // What is on screen stays; the sidebar is drawn anyway, so Settings can be opened.
-    state.loading.peers = false; renderPeers();
-  } else if (failed && failed.reason.status !== 401) {
-    state.offline = true; state.loading.list = false; state.loading.peers = false;
-    renderList(); renderPeers();
-  }
-}
-const refreshSoon = debounce(() => { Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]); refreshPage(); }, 500);
 
 /* ---------- people sidebar ---------- */
 function peerRow(p) {
@@ -738,22 +631,6 @@ export function holdKeys(loaded) {
 export function returnThread() {
   if (el.view.parentElement !== el.viewPane) el.viewPane.append(el.view);
 }
-function threadParticipants(t) {
-  const known = state.index.get(t.id);
-  if (known) return known.participants;
-  const set = new Set();
-  for (const m of t.messages) { set.add(m.sender); (m.deliveries || []).forEach((d) => set.add(d.recipient)); }
-  return [...set];
-}
-function threadSubject(t) {
-  const known = state.index.get(t.id);
-  if (known && known.first) return known.first;
-  return t.messages[0] ? t.messages[0].firstLine : 'Thread t' + t.id;
-}
-function threadCount(t) {
-  const known = state.index.get(t.id);
-  return Math.max(known ? known.messages : 0, t.messages.length + t.omitted);
-}
 function viewSkeleton() {
   state.dock = null;
   el.view.replaceChildren(h('div', { class: 'tv' },
@@ -846,8 +723,6 @@ async function readThread(id, msg) {
   }
 }
 
-const groupOfThread = (id) => state.groups.find((g) => g.threadId === id) || null;
-
 /* ---------- a full thread goes on in another ---------- */
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
@@ -875,7 +750,7 @@ async function followChain(t) {
   if (page !== chatPage) refreshPage(); // a group's line above the box depends on it
 }
 /** A new thread began while a full one is open: it may be the one that goes on from it. */
-async function relink(t) {
+export async function relink(t) {
   const d = await headOf(t.id).catch(() => null);
   if (!d || !d.continuedBy || state.thread !== t) return;
   t.continuedBy = d.continuedBy;
@@ -962,18 +837,6 @@ function startRename() {
   input.addEventListener('blur', () => finish(null));
   box.replaceChildren(input);
   input.focus();
-}
-function applyMeta(id, r) {
-  const m = { name: r.name == null ? null : r.name, state: r.state === 'resolved' ? 'resolved' : 'open', stateAt: r.stateAt || null, stateBy: r.stateBy || null, archived: !!r.archived };
-  const e = state.index.get(id);
-  if (e) Object.assign(e, m);
-  if (state.thread && state.thread.id === id) Object.assign(state.thread, m);
-}
-async function threadUpdate(id, patch, o = {}) {
-  const r = await api('/api/thread-update', { method: 'POST', body: Object.assign({ threadId: id }, patch) });
-  applyMeta(id, r);
-  if (!o.quiet) { renderList(); repaintHeadFull(); }
-  return r;
 }
 function renderThread() {
   const t = state.thread;
@@ -1083,16 +946,6 @@ function delivRow(dels) {
     }),
     dels.length > 8 ? plusBtn(dels.length - 8, 'Recipients', () => dels.map((d) => Object.assign(personItem(d.recipient), { sub: (DELIV[d.state] || ['', d.state])[1] })), 'dchip more') : null);
 }
-/* Waiting on the owner: delivered to them and not yet acknowledged or replied to. 'unknown' is a live message
-   whose states are still being read; the owner being a recipient means it is waiting. */
-const WAIT_STATES = new Set(['queued', 'sent', 'delivered', 'unknown']);
-const isWaiting = (m) => !!state.owner && (m.deliveries || []).some((d) => d.recipient === state.owner && WAIT_STATES.has(d.state));
-function threadWaitingIds(t) {
-  const ids = new Set(t.messages.filter(isWaiting).map((m) => m.id));
-  const e = state.inbox && state.inbox.threads.find((x) => x.threadId === t.id);
-  if (e) (e.messages || []).forEach((m) => ids.add(m.id));
-  return [...ids];
-}
 function paintHead() {
   const t = state.thread;
   const pillSlot = $('#tv-wait', el.view);
@@ -1105,28 +958,6 @@ function paintHead() {
   actSlot.replaceChildren(ids.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-done-btn', onclick: () => markDone(threadWaitingIds(t)) }, icon('check2', 's'), h('span', { class: 'btn-text', text: 'Mark done' })) : '');
   if (had && !ids.length) { const d = $('.dock textarea', el.view); if (d) d.focus(); }
   if (state.dock) state.dock.paint();
-}
-/** Ack message ids for the owner, patch what is on screen, refresh the queue. Returns how many were marked. */
-async function markDone(ids, opts = {}) {
-  if (!ids.length) return 0;
-  const res = await api('/api/ack', { method: 'POST', body: { ids } });
-  const acked = res && res.acknowledged ? res.acknowledged : [];
-  const n = acked.length;
-  // The bus only acknowledges deliveries it has handed over (sent or delivered); say so rather than claim success.
-  // After a reply the delivery is already 'replied', so that path accepts an empty result.
-  if (!n && !opts.lenient) throw new Error('The bus did not mark these done. They may still be queued.');
-  if (n && !opts.quiet) toast('Marked ' + fmtN(n) + ' done');
-  const done = new Set(acked);
-  if (state.thread) {
-    for (const m of state.thread.messages) {
-      if (!done.has(m.id)) continue;
-      (m.deliveries || []).forEach((d) => { if (d.recipient === state.owner && WAIT_STATES.has(d.state)) d.state = 'acknowledged'; });
-      paintFoot(m);
-    }
-  }
-  await loadInbox().catch(() => {});
-  refreshSoon();
-  return n;
 }
 async function markDoneUi(ids) {
   try { await markDone(ids); hideRowAct(true); } catch (e) { toast(e.message, 'err'); }
@@ -1205,7 +1036,7 @@ function approveNewest() {
   openReply(m, { verdict: 'agree', prefill: 'AGREE ' });
 }
 /** Fetch the newest window and append anything not yet shown. */
-async function syncThread() {
+export async function syncThread() {
   const t = state.thread;
   if (!t || t.mode !== 'latest') return;
   try {
@@ -1221,7 +1052,7 @@ function refreshDeliveriesSoon() {
   delivTimer = setTimeout(refreshDeliveries, 1500);
 }
 /** Re-read the open window and repaint each card's delivery chips in place. */
-async function refreshDeliveries() {
+export async function refreshDeliveries() {
   const t = state.thread;
   if (!t || t.mode !== 'latest') return;
   try {
@@ -1236,7 +1067,7 @@ async function refreshDeliveries() {
   } catch (_) { /* the next live message tries again */ }
 }
 /** The stream carries what agents were sent; a cut message is read whole before it is shown. */
-async function showLive(m) {
+export async function showLive(m) {
   if (m.truncated) {
     try {
       const r = await api('/api/thread?threadId=' + m.threadId + '&full=1&around=' + m.seq + '&radius=0');
@@ -1882,43 +1713,8 @@ function buildDock(t) {
   return node;
 }
 
-/* groups */
-export async function groupCall(action, name, members, more) {
-  // A broker of 0.6.0 ignores the members of a create, so they are added right after.
-  let r = await api('/api/groups', { method: 'POST', body: Object.assign({ action, name }, action !== 'create' && members ? { members } : {}, more) });
-  if (action === 'create' && members && members.length) r = await api('/api/groups', { method: 'POST', body: { action: 'add', name, members } });
-  await loadGroups();
-  return r;
-}
-
 export function paintSendHints() {
   document.querySelectorAll('[data-sendkbd]').forEach((k) => { k.textContent = sendHint(); });
-}
-
-/* ---------- live stream ---------- */
-// The stream is back, so "the broker is not running" is no longer true; the typed text stays.
-const dropKept = () => document.querySelectorAll('.err').forEach((n) => { if (n.textContent === KEPT) n.textContent = ''; });
-function connectSSE() {
-  if (es) es.close();
-  clearTimeout(retryTimer);
-  if (!state.stale) setConn('connecting');
-  es = new EventSource('/api/stream?t=' + encodeURIComponent(key));
-  es.onopen = () => { setConn('live'); if (state.stale) { state.stale = false; dropKept(); reloadAll(); syncThread(); refreshDeliveries(); refreshPage(); } };
-  es.addEventListener('message', (ev) => {
-    let m;
-    try { m = JSON.parse(ev.data); } catch (_) { return; }
-    noteMessage(m);
-    const open = state.thread;
-    if (open && m.threadId === open.id) showLive(m);
-    else if (open && m.seq === 0 && threadCount(open) >= 500) relink(open);
-    refreshSoon();
-  });
-  es.onerror = () => {
-    state.stale = true;
-    setConn('retry');
-    api('/api/status').catch(() => {}); // a 401 asks for a code, an unreachable server says Offline
-    if (es.readyState === EventSource.CLOSED) { clearTimeout(retryTimer); retryTimer = setTimeout(connectSSE, 3000); }
-  };
 }
 
 /* ---------- keyboard ---------- */
@@ -2119,6 +1915,13 @@ function boot() {
   enter(linkCode);
 }
 onTrouble(setConn, lostKey);
+onRedraw('people', renderPeers);
+onRedraw('list', renderList);
+onRedraw('head', paintHead);
+onRedraw('thread-head', repaintHeadFull);
+onRedraw('foot', paintFoot);
+onRedraw('thread', syncThread);
+onRedraw('deliveries', refreshDeliveries);
 PAGES.push(chatPage, groupsPage, groupPage, sessionsPage, sessionPage, settings);
 wire(openChat, paintRail);
 linkRefs(openMessage, openThread);
