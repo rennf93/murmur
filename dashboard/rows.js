@@ -1,7 +1,8 @@
 /* What the group and session pages share. */
 import { group, visit } from './links.js';
 import { brokerAway } from './api.js';
-import { elsewhere, empty, h, icon, skRow } from './dom.js';
+import { elsewhere, empty, h, icon, radioGroup, reduced, skRow } from './dom.js';
+import { prefs, setLayout } from './prefs.js';
 import { state } from './state.js';
 import { loadGroups, loadStatus, takeStart } from './store.js';
 import { copyText } from './windows.js';
@@ -28,6 +29,36 @@ export const groupOf = (name) => state.groups.find((g) => g.name === name);
 export const clean = (v) => v.trim().replace(/^@/, '');
 export const href = group;
 export const note = (text) => h('p', { class: 'note-l', text });
+/** The one line that stands where a list or a table has nothing: in the middle of the room there is. */
+export const none = (text, action) => h('p', { class: 'none', text }, action);
+/* Who starts threads in a group: the setting's choices and the words of a group only the owner starts them in. */
+const STARTS = [{ label: 'Everyone in it', value: 'all' }, { label: 'Only you', value: 'owner' }];
+export const whoStarts = (value, onPick) => radioGroup(STARTS, value, onPick, 'Who starts threads');
+export const WHO_SAYS = 'Members reply and write in your threads, and cannot start one.';
+export const youStart = (g) => (g.starters ? ' \u00b7 you start threads' : '');
+/** Table or cards: a taste of this browser, not part of an address. The content fades over, the switch keeps the focus. */
+export function layoutSwitch(page, content, paint) {
+  return radioGroup([{ label: 'Table', value: 'table' }, { label: 'Cards', value: 'cards' }], prefs.layout[page], (as) => {
+    if (as === prefs.layout[page]) return;
+    setLayout(page, as);
+    paint();
+    if (!reduced) content.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+  }, 'Show as', 'seg2');
+}
+/** A tile that leads to its panel: its name is the link, and the link covers the tile. */
+export const tileLink = (label, href, go) => h('a', { class: 'kpi-go', href, 'data-k': 'go:' + label, text: label, onclick: (e) => {
+  if (elsewhere(e)) return;
+  e.preventDefault();
+  go();
+} });
+/** Where a tile leads: the panel's heading takes the focus and the wash of a linked message. */
+export function landAt(heading) {
+  heading.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+  heading.focus({ preventScroll: true });
+  heading.classList.remove('flash');
+  void heading.offsetWidth;
+  heading.classList.add('flash');
+}
 export const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
 /** As wide as its column, the whole text in the title. */
 export const clip = (text) => h('span', { class: 'clip', title: text, text });

@@ -6,7 +6,7 @@ import { handed, tell } from './handover.js';
 import { avatar } from './people.js';
 import { makePicker } from './picker.js';
 import { groupCall } from './store.js';
-import { clean, groupOf, href, twin } from './rows.js';
+import { WHO_SAYS, clean, groupOf, href, twin, whoStarts } from './rows.js';
 
 export function win(title, body, focus) {
   const layer = document.getElementById('group-layer');
@@ -46,12 +46,18 @@ export function newGroup(preset = []) {
   };
   const picker = makePicker({ chips, placeholder: 'Add people', exclude: () => members, onError: (m) => { memberErr.textContent = m; },
     onPick: (hd) => { members.push(hd); memberErr.textContent = ''; paint(); }, onBackspace: () => { members.pop(); paint(); } });
+  let starters = 'all';
+  const who = whoStarts(starters, (v) => { starters = v; });
   const submit = once(async () => {
     if (create.disabled) return;
     create.disabled = true;
     const name = clean(nameIn.value);
     try {
       await groupCall('create', name, members.slice());
+      if (starters === 'owner') {
+        await groupCall('starters', name, null, { starters })
+          .catch((e) => toast('Group ' + name + ' was made, but everyone in it still starts threads: ' + e.message, 'err'));
+      }
       const leaving = here(nameIn);
       if (leaving) closeWin();
       tell('Created group ' + name, leaving && { to: href(name), named: name });
@@ -67,6 +73,7 @@ export function newGroup(preset = []) {
   win('New group', [
     h('div', { class: 'field' }, h('label', { for: 'ng-name', text: 'Name' }), nameIn, nameErr, hint),
     h('div', { class: 'field' }, h('label', { for: picker.input.id, text: 'Members' }), picker.el, memberErr),
+    h('div', { class: 'field' }, h('span', { class: 'set-l', text: 'Who starts threads' }), who, h('p', { class: 'muted', text: WHO_SAYS })),
     h('div', { class: 'win-foot' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-close': true, text: 'Cancel' }), create),
   ], nameIn);
 }

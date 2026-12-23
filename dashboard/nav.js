@@ -82,17 +82,19 @@ const stored = (name) => { try { return JSON.parse(sessionStorage.getItem(name))
 const store = (name, value) => { try { sessionStorage.setItem(name, JSON.stringify(value)); } catch (_) { /* private mode */ } };
 const LIST = 'murmur-list';
 const AT = 'murmur-at';
-/** The list as this tab left it: { view, people, tfilter, kinds, person, scroll }, or null. */
+/** Where this tab left the list: { scroll }, or null. What it showed is in the last chat address. */
 export const keptList = stored(LIST);
 const places = () => { const all = stored(AT); return Array.isArray(all) ? all : []; };
 // Back, Forward and reload land where the reader was; a link that is followed starts at the top.
-let returning = ['back_forward', 'reload'].includes(performance.getEntriesByType('navigation')[0]?.type);
+export let returning = ['back_forward', 'reload'].includes(performance.getEntriesByType('navigation')[0]?.type);
 export function setReturning(v) { returning = v; }
 function keepList(wrap) {
   // A hidden list reads as scrolled to the top.
   const scroll = wrap.getClientRects().length ? wrap.scrollTop : stored(LIST)?.scroll || 0;
-  store(LIST, { view: state.view, people: state.people, tfilter: state.tfilter, kinds: [...state.kinds], person: state.person, scroll });
+  store(LIST, { scroll });
 }
+// A thread keeps its place under its path, a page one for each of its views.
+const whole = () => location.pathname + location.search;
 /** The place in what is on screen, under its address: the last 20 are kept. */
 export function keepAt() {
   const wrap = $('#threadlist-wrap');
@@ -101,12 +103,13 @@ export function keepAt() {
   let place = null;
   // By the address of the thread shown: after Back the location is already the next one.
   if (s && state.shown && s.getClientRects().length) place = { address: state.shown, top: s.scrollTop, bottom: nearBottom(s) };
-  else if (!wrap) place = { address: location.pathname, top: el.main.scrollTop };
+  else if (!wrap) place = { address: whole(), top: el.main.scrollTop };
   if (place) store(AT, places().filter((p) => p.address !== place.address).concat(place).slice(-20));
 }
 /** When what was on screen has loaded: the reader goes back to their place in it. */
 export function restoreAt(scroll) {
   if (!returning) return;
-  const place = places().find((p) => p.address === location.pathname);
+  const address = scroll === el.main ? whole() : location.pathname;
+  const place = places().find((p) => p.address === address);
   if (place && !place.bottom) scroll.scrollTop = place.top;
 }

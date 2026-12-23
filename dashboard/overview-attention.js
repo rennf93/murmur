@@ -5,7 +5,7 @@ import { brokerAway } from './api.js';
 import { state } from './state.js';
 import { ago, isArchived, nameOf, plural, subjectParts } from './format.js';
 import { chat, health, session, thread } from './links.js';
-import { hand } from './handover.js';
+import { toList } from './jump.js';
 import { cut } from './overview-rules.js';
 import { announce } from './windows.js';
 import { answeredElsewhere, answerTouched, focusAnswer, keepAnswer, makeAnswer } from './overview-answer.js';
@@ -54,7 +54,7 @@ function wanted(now) {
 }
 /* One list: rows by key, at most one box open. */
 const list = { host: null, rows: new Map(), open: null,
-  mine: h('a', { class: 'att att-more', onclick: () => hand({ view: 'waiting' }) }), other: h('a', { class: 'att att-more' }) };
+  mine: h('a', { class: 'att att-more', onclick: () => toList({}) }), other: h('a', { class: 'att att-more' }) };
 function makeRow(item) {
   const title = h('b');
   const sub = h('small');

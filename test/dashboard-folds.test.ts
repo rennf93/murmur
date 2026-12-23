@@ -10,7 +10,7 @@ const NARROW = '(max-width: 1023.98px)';
 const COLUMN = '(min-width: 1280px)';
 const WIDE = '(min-width: 1600px)';
 
-interface Nav { watchFolds: () => void; toggleInfo: () => void; listSeen: () => boolean }
+interface Nav { keepAt: () => void; restoreAt: (scroll: object) => void; setReturning: (v: boolean) => void; watchFolds: () => void; toggleInfo: () => void; listSeen: () => boolean }
 
 /** nav.js over a fake page whose window matches `on`; `resize` changes what it matches. */
 async function chat(on: string[], stored: Record<string, string> = {}) {
@@ -95,6 +95,25 @@ describe('the focus when the window closes a side', () => {
     c[from].focus();
     c.resize([...after]);
     expect(page.activeElement).toBe(c[to]);
+  });
+});
+
+describe('where the reader was on a page', () => {
+  it('is kept for each of its views, not for its path alone', async () => {
+    const c = await chat([]);
+    const main = { scrollTop: 900 };
+    const { el } = await load<{ el: Record<string, unknown> }>('dom.js');
+    el.main = main;
+    const go = (search: string): void => { Object.assign(location, { pathname: '/usage', search }); };
+    go('');
+    c.nav.keepAt();
+    go('?session=bob');
+    main.scrollTop = 0;
+    c.nav.keepAt();
+    go('');
+    c.nav.setReturning(true);
+    c.nav.restoreAt(main);
+    expect(main.scrollTop).toBe(900);
   });
 });
 

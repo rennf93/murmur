@@ -37,6 +37,7 @@ import type {
   TailResult,
   GroupsResult,
   HealthResult,
+  MapResult,
   UsageListResult,
   InboxResult,
   NotificationEvent,
@@ -1872,6 +1873,22 @@ describe('dead peer and queued delivery', () => {
 });
 
 describe('groups and status over the wire', () => {
+  it('lets only the owner set who starts threads, and tells a starting session', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await req(owner.client, { type: 'groups', action: 'create', name: 'news', members: ['alpha'] });
+    const set = (who: Peer, starters: string): Promise<GroupsResult[]> => req(who.client, { type: 'groups', action: 'starters', name: 'news', starters });
+    await expect(set(alpha, 'owner')).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner sets who starts threads in a group' });
+    await expect(set(owner, 'nobody')).rejects.toMatchObject({ code: 'bad_request', message: 'starters must be one of: all, owner' });
+    expect(await set(owner, 'owner')).toMatchObject([{ name: 'news', starters: 'owner' }]);
+    expect((await req<GroupsResult[]>(alpha.client, { type: 'groups', action: 'list' }))[0]!.starters).toBe('owner');
+    const hook = await connectPeer(stack);
+    const started = await req<SessionResult>(hook.client, { type: 'session', event: 'session-start', client: 'claude', cliSessionId: 'c-1', host: hostRef(stack, 7), handle: 'alpha' });
+    expect(started).toMatchObject({ groups: ['news'], answerOnly: ['news'], owner: (await req<RegisterResult>(owner.client, { type: 'register', clientKind: 'cli', owner: true })).handle });
+    expect((await set(owner, 'all'))[0]).not.toHaveProperty('starters');
+  });
+
   it('creates, lists, adds to, removes from and deletes groups', async () => {
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });
@@ -1946,7 +1963,7 @@ describe('groups and status over the wire', () => {
     });
     await expect(req(alice.client, { type: 'groups', action: 'purge' })).rejects.toMatchObject({
       code: 'bad_request',
-      message: 'action must be one of: create, list, add, remove, delete, rename, conversation',
+      message: 'action must be one of: create, list, add, remove, delete, rename, conversation, starters',
     });
     await expect(req(alice.client, { type: 'groups', action: 'list', name: 4 })).rejects.toMatchObject({
       code: 'bad_request',
@@ -2585,7 +2602,7 @@ describe('session handler', () => {
       transcriptPath: '/tmp/none.jsonl',
       cwd: '/home/dev/api',
     });
-    expect(start).toEqual({ handle: 'gemini-api' });
+    expect(start).toEqual({ handle: 'gemini-api', groups: [] });
     expect(stack.store.getNativeTransport('gemini-api')).toMatchObject(native);
     const state = (): string | undefined => stack.store.sessionsForHandle('gemini-api')[0]?.state;
     expect(state()).toBe('idle');
@@ -4582,12 +4599,17 @@ describe('what the health page asks for, over the wire', () => {
       fill(stack, stack.store.createThread('alpha', 1), UNREAD_CAP, ['beta']);
       return say(alpha);
     }],
+    ['owner_starts', async ({ owner, alpha }) => {
+      await req(owner.client, { type: 'groups', action: 'create', name: 'news', members: ['alpha', 'beta'] });
+      await req(owner.client, { type: 'groups', action: 'starters', name: 'news', starters: 'owner' });
+      return say(alpha, { to: ['@news'] });
+    }],
   ])('remembers a %s refusal without the text', async (code, refused) => {
     const r = await room();
     await expect(refused(r)).rejects.toMatchObject({ code });
     const found = await healthOf(r.owner);
     const full = code === 'cap_inbox' ? { full: ['beta'] } : {};
-    expect(found.refused).toEqual({ total: 1, last: [{ at: expect.any(Number), from: 'alpha', to: ['beta'], code, ...full }] });
+    expect(found.refused).toEqual({ total: 1, last: [{ at: expect.any(Number), from: 'alpha', to: [code === 'owner_starts' ? '@news' : 'beta'], code, ...full }] });
     // A pair names its thread by the first line, as a waiting row does; a refusal carries no text.
     expect(JSON.stringify(found.refused)).not.toContain(BODY);
   });
@@ -4674,6 +4696,92 @@ describe('what the health page asks for, over the wire', () => {
   it('answers the owner only', async () => {
     const { alpha } = await room();
     await expect(healthOf(alpha)).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads health' });
+  });
+});
+
+describe('what the search, map and health pages ask for, over the wire', () => {
+  const room = async (): Promise<{ stack: Stack; owner: Peer; alpha: Peer }> => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await connectPeer(stack, { handle: 'beta' });
+    return { stack, owner, alpha };
+  };
+  const word = (alpha: Peer, body = 'the word', to = ['beta']): Promise<SendResult> =>
+    req<SendResult>(alpha.client, { type: 'send', threadId: null, to, body, newThread: true });
+
+  it('pages a search and filters it without words', async () => {
+    const { owner, alpha } = await room();
+    const first = await word(alpha);
+    const second = await word(alpha, 'the word again');
+    const found = await req<SearchResult>(owner.client, { type: 'search', query: 'word', offset: 1, limit: 1, sort: 'new' });
+    expect(found).toMatchObject({ total: 2, hits: [{ id: first.messageId }], threads: { [first.threadId]: { messages: 1 } } });
+    const listed = await req<SearchResult>(owner.client, { type: 'search', query: '', sender: 'alpha', offset: 0 });
+    expect(listed.hits.map((h) => h.id)).toEqual([second.messageId, first.messageId]);
+  });
+
+  it('answers a session no more than it did', async () => {
+    const { alpha } = await room();
+    await word(alpha);
+    expect(Object.keys(await req<object>(alpha.client, { type: 'search', query: 'word' }))).toEqual(['hits']);
+  });
+
+  it('serves the map, narrowed on request', async () => {
+    const { owner, alpha } = await room();
+    const sent = await word(alpha);
+    const map = await req<MapResult>(owner.client, { type: 'map', sinceMs: 0 });
+    expect(map).toMatchObject({ pairs: [{ a: 'alpha', b: 'beta', count: 1 }], threads: [{ threadId: sent.threadId }], threadsTotal: 1 });
+    expect(await req<MapResult>(owner.client, { type: 'map', sinceMs: 0, handle: 'ghost', group: 'none' })).toMatchObject({ threads: [], threadsTotal: 0 });
+  });
+
+  it('serves usage of one day and one session', async () => {
+    const { stack, owner } = await room();
+    stack.store.addServed({ day: '2026-12-20', handle: 'alpha', kind: 'lookup', chars: 1, own: 0, plain: 2 });
+    const found = await req<UsageListResult>(owner.client, { type: 'usage', list: true, days: 7, day: '2026-12-20', handle: 'alpha' });
+    expect(found).toMatchObject({ day: '2026-12-20', handle: 'alpha', served: { chars: 1 } });
+  });
+
+  it('lists what waits to be delivered, the most first and at most 100', async () => {
+    const { stack, owner } = await room();
+    const thread = stack.store.createThread('alpha', 1);
+    const handles = Array.from({ length: 101 }, (_, i) => 's' + String(100 + i));
+    for (const handle of handles) {
+      stack.store.upsertPeer(handle, null, null, false, Date.now());
+    }
+    for (const [i, to] of [handles, ['s150']].entries()) {
+      const { id } = stack.store.appendMessage({ threadId: thread, sender: 'alpha', body: String(i), deliveredBody: 'x', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: 1 });
+      stack.store.addDeliveries(id, to, 1);
+    }
+    const { undelivered } = await req<HealthResult>(owner.client, { type: 'health' });
+    expect(undelivered).toMatchObject({ messages: 102, sessions: 101 });
+    expect(undelivered.list).toHaveLength(100);
+    expect(undelivered.list.slice(0, 2)).toEqual([{ handle: 's150', messages: 2 }, { handle: 's100', messages: 1 }]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a paged search', { type: 'search', query: 'x', offset: 0 }],
+    ['the map', { type: 'map', sinceMs: 0 }],
+  ])('keeps %s for the owner', async (_n, msg) => {
+    const { alpha } = await room();
+    await expect(req(alpha.client, msg)).rejects.toMatchObject({ code: 'bad_request', message: expect.stringMatching(/^only the owner /) });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['offset below 0', { type: 'search', query: 'x', offset: -1 }],
+    ['offset in parts', { type: 'search', query: 'x', offset: 1.5 }],
+    ['offset as text', { type: 'search', query: 'x', offset: '0' }],
+    ['a sort nobody knows', { type: 'search', query: 'x', offset: 0, sort: 'old' }],
+    ['no since', { type: 'map' }],
+    ['since below 0', { type: 'map', sinceMs: -1 }],
+    ['a handle as number', { type: 'map', sinceMs: 0, handle: 1 }],
+    ['a group as number', { type: 'map', sinceMs: 0, group: 1 }],
+    ['a day that is none', { type: 'usage', list: true, days: 7, day: '2026-02-30' }],
+    ['a day past any month', { type: 'usage', list: true, days: 7, day: '2026-13-01' }],
+    ['a day spelled otherwise', { type: 'usage', list: true, days: 7, day: '20 Dec' }],
+    ['a usage handle as number', { type: 'usage', list: true, days: 7, handle: 1 }],
+  ])('refuses %s', async (_n, msg) => {
+    const { owner } = await room();
+    await expect(req(owner.client, msg)).rejects.toMatchObject({ code: 'bad_request' });
   });
 });
 

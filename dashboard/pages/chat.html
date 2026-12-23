@@ -4,9 +4,9 @@
         <div class="list-pane">
           <div class="list-head">
             <div class="seg" role="group" aria-label="List view">
-              <button type="button" id="seg-waiting" aria-pressed="true">Waiting <span class="seg-n" id="seg-waiting-n"></span></button>
-              <button type="button" id="seg-all" aria-pressed="false" aria-label="All threads">Threads</button>
-              <button type="button" id="seg-people" aria-pressed="false">People</button>
+              <a href="%ROOT%chat" rel="noopener" id="seg-waiting">Waiting <span class="seg-n" id="seg-waiting-n"></span></a>
+              <a href="%ROOT%chat?list=threads" rel="noopener" id="seg-all" aria-label="All threads">Threads</a>
+              <a href="%ROOT%chat?list=people" rel="noopener" id="seg-people">People</a>
             </div>
             <div class="filters" id="chips"></div>
             <div class="side-search" id="peer-search" hidden>
@@ -65,4 +65,5 @@
 <link rel="modulepreload" href="%ROOT%threads.js">
 <link rel="modulepreload" href="%ROOT%windows.js">
 <link rel="modulepreload" href="%ROOT%group-facts.js">
+<link rel="modulepreload" href="%ROOT%search-query.js">
 <script type="module" blocking="render" src="%ROOT%pages/chat.js"></script>

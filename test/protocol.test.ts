@@ -184,6 +184,14 @@ describe('v0.2 helpers', () => {
     );
   });
 
+  it.each([
+    [false, 'to bob in @crew]'],
+    [true, 'to everyone]'],
+  ])('renderDelivery names the group of the thread, not for an announcement (%s)', (everyone, head) => {
+    const text = renderDelivery({ ...base, ...(everyone ? { everyone } : {}) } as MessageSummary, 'body', ['bob'], true, false, 'crew');
+    expect(text.split('\n')[0]).toBe('[murmur m5 t2 s1 from alice ' + head);
+  });
+
   it('renderDelivery puts the kind after the sender and before the verdict, behind the delivery tag', () => {
     const text = renderDelivery({ ...base, kind: 'decision', verdict: 'agree' }, 'body', ['bob']);
     expect(text.startsWith(deliveryTag(5))).toBe(true);

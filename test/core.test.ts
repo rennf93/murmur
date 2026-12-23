@@ -8,6 +8,7 @@ import type { CoreEvents } from '../src/core.js';
 import {
   CARD_MAX_AGE_MS,
   DUP_WINDOW_MS,
+  MAP_THREADS,
   SEARCH_MAX_TERMS,
   MAX_BODY_CHARS,
   MurmurError,
@@ -1019,7 +1020,7 @@ describe('usageList', () => {
     store.addDeliveries(id, ['beta'], now);
     store.markDelivered(id, 'beta', now);
     serve('push', 25, 20, 5, 'beta', '2026-12-23');
-    expect(core.usageList(7).other).toEqual({ since: '2026-12-23', murmur: 25, once: 5, last50: 20, whole: 20 });
+    expect(core.usageList(7).other).toEqual({ since: '2026-12-23', murmur: 25, once: 5, last50: 20, whole: 20, written: 5, copied: 5 });
     expect(core.usageList(0).other).toEqual(core.usageList(7).other);
     expect(core.usageList(7).served.chars).toBe(65);
   });
@@ -1039,6 +1040,7 @@ describe('usageList', () => {
       served: { chars: 0 },
       left: { lookup: 0, card: 0, shortened: 0, own: 0 },
       other: null,
+      versus: { messages: 0, copies: 0, tools: 0, quiet: 0, waited: 0, longestMs: 0, asked: 0, answered: 0, found: 0 },
       sessions: [],
     });
   });
@@ -1059,6 +1061,68 @@ describe('usageList', () => {
     expect(found.days.at(-1)).toEqual({ day: TODAY, fresh: null, cached: null });
     expect(core.usageList(7).other).toMatchObject({ murmur: 20, once: 10 });
     expect(core.usageList(7, 'nobody').sessions).toEqual([]);
+  });
+});
+
+describe('usage of one day or one session', () => {
+  const served = (handle: string, day: string, plain: number): void => store.addServed({ day, handle, kind: 'lookup', chars: 10, own: 0, plain });
+  const spent = (handle: string, day: string, fresh: number): void => store.putSpent(handle, { record: handle + day, model: 'opus', days: [{ day, fresh, cached: 1, intro: 0 }] });
+  beforeEach(() => {
+    setNow(new Date(2026, 11, 22, 12).getTime());
+    served('beta', '2026-12-19', 30);
+    served('beta', '2026-12-20', 50);
+    served('gamma', '2026-12-20', 70);
+    spent('beta', '2026-12-18', 3);
+    spent('beta', '2026-12-20', 5);
+    spent('gamma', '2026-12-21', 7);
+  });
+
+  it('gives every number of that day alone', () => {
+    expect(core.usageList(7, undefined, { day: '2026-12-20' })).toMatchObject({
+      day: '2026-12-20',
+      days: [{ day: '2026-12-20', fresh: 5, cached: 1 }],
+      served: { chars: 20 },
+      left: { lookup: 100 },
+      other: null,
+      sessions: [{ handle: 'beta', fresh: 5, left: 40 }, { handle: 'gamma', fresh: null, left: 60 }],
+    });
+  });
+
+  it.each<[string, { day?: string; handle?: string }, number, number]>([
+    ['the whole period', {}, 1, 5],
+    ['one day without a message', { day: '2026-12-20' }, 0, 2],
+    ['today', { day: '2026-12-22' }, 1, 0],
+    ['one session', { handle: 'gamma' }, 0, 1],
+  ])('counts the messages and the lookups of %s', (_n, only, messages, found) => {
+    register('me', 'beta');
+    core.send('me', { threadId: null, to: ['beta'], body: 'hello' });
+    store.addServed({ day: '2026-12-20', handle: 'beta', kind: 'card', chars: 1, own: 0, plain: 1 });
+    served('beta', '2026-12-19', 30);
+    store.addServed({ day: '2026-12-21', handle: 'beta', kind: 'read', chars: 1, own: 0, plain: 1 });
+    expect(core.usageList(7, undefined, only).versus).toMatchObject({ messages, found });
+  });
+
+  it('has nothing of a day before counting began', () => {
+    expect(core.usageList(7, undefined, { day: '2026-12-18' })).toMatchObject({ days: [{ day: '2026-12-18', fresh: null }], served: { chars: 0 }, sessions: [] });
+  });
+
+  it('answers the last day of the calendar as one day with nothing counted', () => {
+    expect(core.usageList(7, undefined, { day: '9999-12-31' }).days).toEqual([{ day: '9999-12-31', fresh: null, cached: null }]);
+  });
+
+  it('gives every number of that session alone, the other ways too', () => {
+    register('me', 'beta', 'gamma');
+    advance(86_400_000);
+    for (const handle of ['beta', 'gamma']) {
+      const { messageId } = core.send('me', { threadId: null, to: [handle], body: handle, newThread: true }).result;
+      store.markDelivered(messageId, handle, now);
+    }
+    const found = core.usageList(7, undefined, { handle: 'gamma' });
+    expect(found).toMatchObject({ handle: 'gamma', served: { chars: 10 }, left: { lookup: 60 }, other: { once: 5 }, sessions: [{ handle: 'gamma' }] });
+    expect(found.sessions).toHaveLength(1);
+    expect(found.days.find((d) => d.day === '2026-12-21')).toMatchObject({ fresh: 7 });
+    core.groups('create', 'crew', ['beta']);
+    expect(core.usageList(7, 'crew', { handle: 'gamma' }).sessions).toEqual([]);
   });
 });
 
@@ -1209,6 +1273,154 @@ describe('search without words', () => {
     expect([counts({ group: '@crew' }), counts({ threadId: crew.threadId })]).toEqual([{ none: 1, decision: 1 }, { none: 1, decision: 1 }]);
     expect(core.search({ query: '', kinds: ['decision'] })).not.toHaveProperty('counts');
     expect(core.search({ query: 'decision', kinds: ['decision'], sinceMs: since })).not.toHaveProperty('counts');
+  });
+});
+
+describe('search, a page at a time', () => {
+  const say = (body: string, extra: Partial<Parameters<MurmurCore['send']>[1]> = {}): { messageId: number; threadId: number } => {
+    advance(1);
+    return core.send('sender', { threadId: null, to: ['beta'], body, newThread: true, ...extra }).result;
+  };
+  const page = (arg: Partial<Parameters<MurmurCore['search']>[0]> & { query: string }) => core.search({ offset: 0, ...arg });
+  beforeEach(() => register('sender', 'beta'));
+
+  it('counts every match and hands them out a page at a time, with their threads', () => {
+    const sent = [1, 2, 3].map((n) => say('the model server, take ' + String(n)));
+    const reply = say('server again', { threadId: sent[0]!.threadId, newThread: false });
+    store.updateThread(sent[1]!.threadId, { state: 'resolved', archivedAt: now });
+    const first = page({ query: 'server', limit: 3 });
+    const rest = page({ query: 'server', limit: 3, offset: 3 });
+    expect([first.total, rest.total, first.any]).toEqual([4, 4, undefined]);
+    expect(new Set([...first.hits, ...rest.hits].map((h) => h.id))).toEqual(new Set([...sent, reply].map((s) => s.messageId)));
+    expect({ ...first.threads, ...rest.threads }).toEqual({
+      [sent[0]!.threadId]: { title: 'the model server, take 1', group: null, state: 'open', archived: false, messages: 2 },
+      [sent[1]!.threadId]: { title: 'the model server, take 2', group: null, state: 'resolved', archived: true, messages: 1 },
+      [sent[2]!.threadId]: { title: 'the model server, take 3', group: null, state: 'open', archived: false, messages: 1 },
+    });
+  });
+
+  it('takes messages with any word only when none has them all, and says so', () => {
+    const both = say('model server');
+    const one = say('server only');
+    expect(page({ query: 'model server' })).toMatchObject({ total: 1, hits: [{ id: both.messageId }] });
+    expect(page({ query: 'model server' })).not.toHaveProperty('any');
+    const loose = page({ query: 'server banana' });
+    expect([loose.total, loose.any, loose.hits.map((h) => h.id).sort()]).toEqual([2, true, [both.messageId, one.messageId]]);
+    expect(page({ query: 'banana mango' })).toEqual({ hits: [], total: 0, threads: {} });
+  });
+
+  it('orders by relevance, or newest first on request', () => {
+    const strong = say('nas nas nas');
+    const weak = say('the nas is one word among a good many others in this long line');
+    expect(page({ query: 'nas' }).hits.map((h) => h.id)).toEqual([strong.messageId, weak.messageId]);
+    expect(page({ query: 'nas', sort: 'new' }).hits.map((h) => h.id)).toEqual([weak.messageId, strong.messageId]);
+  });
+
+  it('leaves the order alone when a sort comes without a page', () => {
+    say('nas nas nas');
+    say('the nas is one word among a good many others in this long line');
+    expect(core.search({ query: 'nas', sort: 'new' })).toEqual(core.search({ query: 'nas' }));
+  });
+
+  it('marks the words in a longer snippet, and shows the start of the body for a match in the references', () => {
+    const words = Array.from({ length: 80 }, (_, i) => 'w' + String(i)).join(' ');
+    say(words, { references: ['ticket-zulu'] });
+    const marked = page({ query: 'w40' }).hits[0]!.snippet;
+    expect(marked).toContain('\u0002w40\u0003');
+    expect(marked.split(' ')).toHaveLength(32);
+    expect(page({ query: 'zulu' }).hits[0]!.snippet).toMatch(/^w0 w1 [^\u0002]*\.\.\.$/);
+  });
+
+  it.each<[string, () => Partial<Parameters<MurmurCore['search']>[0]>]>([
+    ['kinds', () => ({ kinds: ['decision'] })],
+    ['a sender', () => ({ sender: 'beta' })],
+    ['a group', () => ({ group: '@crew' })],
+    ['a thread', () => ({ threadId: 1 })],
+    ['a time', () => ({ sinceMs: now })],
+  ])('lists newest first without words, given %s', (_n, filter) => {
+    core.groups('create', 'crew', ['beta', 'sender']);
+    say('old');
+    core.send('beta', { threadId: null, to: ['@crew'], body: 'new\nmore', kind: 'decision', newThread: true });
+    const found = page({ query: '', ...filter() });
+    expect(found.total).toBe(found.hits.length);
+    expect(found.hits[0]).toBeDefined();
+    expect(found.hits[0]!.snippet).toBe(found.hits[0]!.firstLine);
+  });
+
+  it('still refuses no words and no filter', () => {
+    expectCoreError(() => page({ query: '', current: true }), 'bad_request', 'search term');
+  });
+});
+
+describe('map', () => {
+  const send = (from: string, to: string[], extra: Partial<Parameters<MurmurCore['send']>[1]> = {}): { messageId: number; threadId: number } => {
+    advance(1);
+    return core.send(from, { threadId: null, to, body: 'note ' + String(now), newThread: true, ...extra }).result;
+  };
+  beforeEach(() => register('alpha', 'beta', 'gamma', 'delta'));
+
+  it('says who wrote to whom, what each sent and the threads of the period', () => {
+    send('alpha', ['beta']);
+    advance(1000);
+    const since = now;
+    const one = send('alpha', ['beta', 'gamma']);
+    send('beta', ['alpha'], { threadId: one.threadId, newThread: false });
+    const two = send('beta', ['alpha']);
+    const found = core.map({ sinceMs: since });
+    expect(found.pairs).toEqual([
+      { a: 'alpha', b: 'beta', count: 3, threads: 2, at: now },
+      { a: 'alpha', b: 'gamma', count: 1, threads: 1, at: since + 1 },
+    ]);
+    expect(found.sessions).toEqual([
+      { handle: 'alpha', sent: 1, threads: 2, at: now },
+      { handle: 'beta', sent: 2, threads: 2, at: now },
+      { handle: 'gamma', sent: 0, threads: 1, at: since + 1 },
+    ]);
+    expect(found.threads).toEqual([
+      { threadId: two.threadId, title: 'note ' + String(now), group: null, state: 'open', archived: false, messages: 1, at: now, participants: ['alpha', 'beta'] },
+      { threadId: one.threadId, title: 'note ' + String(since + 1), group: null, state: 'open', archived: false, messages: 2, at: now - 1, participants: ['alpha', 'beta', 'gamma'] },
+    ]);
+    expect(found.threadsTotal).toBe(2);
+    expect(core.map({ sinceMs: 0 }).pairs[0]).toMatchObject({ count: 4, threads: 3 });
+  });
+
+  it('leaves archived sessions out of all of it', () => {
+    send('alpha', ['beta', 'gamma']);
+    store.setArchived(['gamma'], now);
+    const found = core.map({ sinceMs: 0 });
+    expect(found.pairs.map((p) => p.b)).toEqual(['beta']);
+    expect(found.sessions.map((s) => s.handle)).toEqual(['alpha', 'beta']);
+    expect(found.threads[0]!.participants).toEqual(['alpha', 'beta']);
+  });
+
+  it.each<[string, { handle?: string; group?: string }, string[]]>([
+    ['a session', { handle: 'delta' }, ['asked']],
+    ['a group, its own and those that asked it', { group: '@crew' }, ['asked', 'own']],
+    ['both', { handle: 'alpha', group: 'crew' }, ['own']],
+  ])('narrows the threads to %s, and nothing else', (_n, only, expected) => {
+    core.groups('create', 'crew', ['gamma']);
+    send('alpha', ['beta']);
+    const ids = { own: send('alpha', ['@crew']).threadId, asked: send('delta', ['beta']).threadId };
+    send('delta', ['gamma'], { threadId: ids.asked, newThread: false });
+    const found = core.map({ sinceMs: 0, ...only });
+    expect(found.threads.map((t) => t.threadId)).toEqual(expected.map((k) => ids[k as keyof typeof ids]));
+    expect(found.threadsTotal).toBe(expected.length);
+    expect(found.pairs).toEqual(core.map({ sinceMs: 0 }).pairs);
+  });
+
+  it('counts everyone reached by the announcement that opened a thread', () => {
+    store.upsertPeer('boss', null, null, true, now);
+    const { threadId } = send('boss', ['beta'], { body: '@everyone lunch', dashboard: true });
+    store.updateThread(threadId, { state: 'resolved' });
+    expect(core.map({ sinceMs: 0 }).threads[0]).toMatchObject({ state: 'resolved', participants: ['alpha', 'beta', 'boss', 'delta', 'gamma'] });
+  });
+
+  it('keeps the newest MAP_THREADS threads and counts them all', () => {
+    for (let i = 0; i < MAP_THREADS + 1; i += 1) {
+      appendRaw(store.createThread('alpha', i), { createdAt: i + 1 });
+    }
+    const found = core.map({ sinceMs: 0 });
+    expect([found.threads.length, found.threadsTotal, found.threads[0]!.at]).toEqual([MAP_THREADS, MAP_THREADS + 1, MAP_THREADS + 1]);
   });
 });
 
@@ -1491,6 +1703,20 @@ describe('reply routing', () => {
   });
 });
 
+describe('the tag line names groups, not their members', () => {
+  it.each<[string, string, string[], string]>([
+    ['sent to the group', 'alpha', ['@crew'], 'to @crew'],
+    ['sent to the group and one more', 'alpha', ['@crew', 'delta'], 'to @crew, delta'],
+    ['sent to one member in a thread of the group', 'alpha', ['beta'], 'to beta in @crew'],
+    ['sent to one session in a thread of no group', 'delta', ['alpha'], 'to alpha'],
+  ])('%s', (_name, from, to, head) => {
+    register('alpha', 'beta', 'gamma', 'delta');
+    core.groups('create', 'crew', ['alpha', 'beta', 'gamma']);
+    const { pushes } = core.send(from, { threadId: null, to, body: 'x' });
+    expect(pushes[0]!.text.split('\n')[0]!.split(' from ')[1]).toBe(from + ' ' + head + ']');
+  });
+});
+
 describe('contract: a reply that adds recipients', () => {
   it('wakes the asker and the ones it names once each, asker first, in one stored message', () => {
     register('alpha', 'beta', 'gamma', 'delta');
@@ -1501,7 +1727,7 @@ describe('contract: a reply that adds recipients', () => {
     const { result, pushes } = core.reply('beta', { messageId: ask.result.messageId, body: 'ruling', to: ['@crew', 'delta', 'gamma', 'beta'] });
     expect(result.recipients).toEqual(['alpha', 'gamma', 'delta']);
     expect(pushes.map((p) => [p.recipient, p.kind])).toEqual([['alpha', 'connection'], ['gamma', 'connection'], ['delta', 'connection']]);
-    expect(pushes[1]?.text).toContain(' re m' + String(ask.result.messageId) + ' to alpha, gamma, delta]');
+    expect(pushes[1]?.text).toContain(' re m' + String(ask.result.messageId) + ' to alpha, gamma, delta in @crew]');
     expect(core.deliveriesOf(result.messageId).map((d) => d.recipient).sort()).toEqual(['alpha', 'delta', 'gamma']);
     expect(store.messageCount(ask.result.threadId)).toBe(before + 1);
     expect(core.deliveriesOf(ask.result.messageId)[0]?.state).toBe('replied');
@@ -3028,6 +3254,7 @@ describe('what the groups page reads', () => {
     expect(hits('')).toEqual([[aside.messageId, undefined], [next.messageId, undefined], [old.messageId, next.messageId]]);
     expect(hits('tabs')).toEqual([[old.messageId, next.messageId]]);
     expect(core.search({ query: 'tabs' }).hits[0]).not.toHaveProperty('supersededBy');
+    expect(core.search({ query: 'tabs', offset: 0 }).hits[0]).toHaveProperty('supersededBy', next.messageId);
   });
 });
 
@@ -3133,7 +3360,7 @@ describe('what is stuck, close to a limit or heard from', () => {
   it.each<[DeliveryMode, number]>([['push', 1], ['notify', 0], ['silent', 0]])('counts a %s message as waiting to be delivered: %i', (mode, messages) => {
     register('alpha', 'beta');
     core.send('alpha', { threadId: null, to: ['beta'], body: 'x', mode });
-    expect(health().undelivered).toEqual({ messages, sessions: messages });
+    expect(health().undelivered).toMatchObject({ messages, sessions: messages });
   });
 
   it.each([[149, 0], [150, 1]])('warns of %i waiting messages: %i times', (count, warned) => {
@@ -3143,7 +3370,7 @@ describe('what is stuck, close to a limit or heard from', () => {
     fillInbox(store, 'beta', count);
     const found = health();
     expect(found.near.sessions).toEqual(warned === 0 ? [] : [{ handle: 'beta', backlog: 150, limit: UNREAD_CAP, groups: ['crew'] }]);
-    expect(found.undelivered).toEqual({ messages: count, sessions: 1 });
+    expect(found.undelivered).toMatchObject({ messages: count, sessions: 1 });
   });
 
   it('counts neither the owner\'s mail as undelivered nor an archived session\'s as anything', () => {
@@ -3739,5 +3966,110 @@ describe('a tag reaches what it names', () => {
     const row = core.sessionEvent({ client: 'claude', cliSessionId: 's1', event: 'prompt', host, title: 'Everyone' });
     expect(row.handle).not.toBe('everyone');
     expect(() => core.renameSession(row, 'team')).toThrow(/reserved name/);
+  });
+});
+
+describe('groups only the owner starts threads in', () => {
+  type Ids = { main: number; open: number; done: number; lab: number };
+  const say = (who: string, to: string[], more: object = {}): number =>
+    core.send(who, { threadId: null, to, body: 'note ' + String((now += 1000)), ...more }).result.threadId;
+  const answer = (who: string, threadId: number, more: object = {}): number =>
+    core.reply(who, { messageId: store.threadRange(threadId, 0, 0)[0]!.id, body: 'ok ' + String((now += 1000)), ...more }).result.threadId;
+  const groupOf = (threadId: number): string | null => store.threadMeta(threadId)!.group;
+  const stored = (): number => (new Database(dbPath, { readonly: true }).prepare('SELECT COUNT(*) AS n FROM messages').get() as { n: number }).n;
+
+  function newsroom(): Ids {
+    register('boss', 'ann', 'ben', 'cat', 'dan');
+    store.upsertPeer('boss', null, null, true, now);
+    core.groups('create', 'news', ['ann', 'ben', 'cat']);
+    core.groups('create', 'lab', ['dan']);
+    const main = say('boss', ['@news']);
+    const open = say('boss', ['@news'], { topic: 'deploys' });
+    const done = say('boss', ['@news'], { topic: 'old' });
+    core.updateThread('boss', { threadId: done, state: 'resolved' });
+    core.groups('starters', 'news', undefined, { starters: 'owner' });
+    return { main, open, done, lab: say('dan', ['ann']) };
+  }
+
+  it.each<[string, (ids: Ids) => unknown]>([
+    ['a send to the group, though it would continue the conversation', () => say('ann', ['@news'])],
+    ['a send that names all its other members', () => say('ann', ['ben', 'cat'])],
+    ['a new thread for all its other members', () => say('ann', ['ben', 'cat'], { newThread: true })],
+    ['a new thread', () => say('ann', ['@news'], { newThread: true })],
+    ['an unknown topic', () => say('ann', ['@news'], { topic: 'lunch' })],
+    ['the topic of a resolved thread', () => say('ann', ['@news'], { topic: 'old' })],
+    ['a send from outside the group', () => say('dan', ['@news'])],
+    ['a send from outside to it and another group', () => say('dan', ['@news', '@lab'], { newThread: true })],
+    ['a send that brings the group into another thread', (ids) => say('ann', ['@news'], { threadId: ids.lab })],
+    ['a tag to one member that brings the group', () => say('ann', ['ben'], { body: 'see @news' })],
+    ['a reply that brings the group into another thread', (ids) => answer('ann', ids.lab, { to: ['@news'] })],
+    ['a reply that tags the group in another thread', (ids) => answer('ann', ids.lab, { body: 'see @news' })],
+    ['moving a thread into the group', (ids) => core.updateThread('ann', { threadId: ids.lab, group: 'news', name: 'moved' })],
+  ])('refuses %s, and stores nothing', (_, act) => {
+    const ids = newsroom();
+    const before = stored();
+    expectCoreError(() => act(ids), 'owner_starts', 'only boss starts threads in @news: write in one of its open threads, t' +
+      String(ids.open) + ' deploys, t' + String(ids.main) + ' note ');
+    expect(stored()).toBe(before);
+    expect(store.threadMeta(ids.lab)).toMatchObject({ group: 'lab', name: null });
+  });
+
+  it.each<[string, (ids: Ids) => number, (ids: Ids, at: number) => void]>([
+    ['a send in a thread of the group', (ids) => say('ann', ['@news'], { threadId: ids.done }), (ids, at) => expect(at).toBe(ids.done)],
+    ['the topic of an open thread', () => say('ann', ['@news'], { topic: 'Deploys' }), (ids, at) => expect(at).toBe(ids.open)],
+    ['the topic of an open thread, to one member', () => say('ann', ['ben'], { topic: 'deploys' }), (ids, at) => expect(at).toBe(ids.open)],
+    ['a reply that adds a member and tags the thread', (ids) => answer('ann', ids.open, { to: ['ben'], body: '@team and @news' }),
+      (ids, at) => expect(at).toBe(ids.open)],
+    ['a reply that adds the group', (ids) => answer('ann', ids.main, { to: ['@news'] }), (ids, at) => expect(at).toBe(ids.main)],
+    ['a message to one member, as a thread of no group', () => say('ann', ['ben']), (_, at) => expect(groupOf(at)).toBeNull()],
+    ['a new thread for one member, of no group', () => say('ann', ['ben'], { newThread: true }), (_, at) => expect(groupOf(at)).toBeNull()],
+    ['a topic for one member, of no group', () => say('ann', ['ben'], { topic: 'old' }), (ids, at) => {
+      expect(at).not.toBe(ids.done);
+      expect(groupOf(at)).toBeNull();
+      expect(say('ann', ['ben'], { topic: 'old' })).toBe(at);
+    }],
+    ['a send to another group', () => say('ann', ['@lab']), (_, at) => expect(groupOf(at)).not.toBe('news')],
+    ['moving a thread of the group within it', (ids) => core.updateThread('boss', { threadId: ids.open, group: 'news' }).info.threadId,
+      (_, at) => expect(groupOf(at)).toBe('news')],
+    ['the owner, with a new thread', () => say('boss', ['@news'], { newThread: true }), (_, at) => expect(groupOf(at)).toBe('news')],
+    ['the owner typing in a session', () => say('boss', ['@news'], { via: 'ann', topic: 'typed' }), (_, at) => expect(groupOf(at)).toBe('news')],
+    ['anyone, once everyone starts threads again', () => {
+      core.groups('starters', 'news', undefined, { starters: 'all' });
+      return say('ann', ['@news'], { newThread: true });
+    }, (_, at) => expect(groupOf(at)).toBe('news')],
+  ])('allows %s', (_, act, check) => {
+    const ids = newsroom();
+    check(ids, act(ids));
+  });
+
+  it.each([{}, { newThread: true }, { topic: 'lunch' }])('allows a message to the only other member, as a thread of no group: %j', (more) => {
+    register('boss', 'ann', 'ben');
+    store.upsertPeer('boss', null, null, true, now);
+    core.groups('create', 'duo', ['ann', 'ben']);
+    core.groups('starters', 'duo', undefined, { starters: 'owner' });
+    expect(groupOf(say('ann', ['ben'], more))).toBeNull();
+    expectCoreError(() => say('ann', ['@duo'], more), 'owner_starts', 'only boss starts threads in @duo');
+  });
+
+  it('lets a full thread go on in its next one', () => {
+    const ids = newsroom();
+    fillThread(store, ids.open);
+    const next = say('ann', ['@news'], { threadId: ids.open });
+    expect(next).not.toBe(ids.open);
+    expect(groupOf(next)).toBe('news');
+  });
+
+  it('names at most three open threads, or says there is none, and lists the setting', () => {
+    newsroom();
+    const later = ['a', 'b'].map((topic) => say('boss', ['@news'], { topic }));
+    expectCoreError(() => say('ann', ['@news']), 'owner_starts', 't' + String(later[1]) + ' b, t' + String(later[0]) + ' a, t');
+    core.groups('create', 'quiet', ['ann', 'ben']);
+    expect(core.groups('starters', 'quiet', undefined, { starters: 'owner' })).toMatchObject([{ name: 'lab' }, { name: 'news', starters: 'owner' }, { name: 'quiet', starters: 'owner' }]);
+    expectCoreError(() => say('ann', ['@quiet']), 'owner_starts', 'only boss starts threads in @quiet: it has no open thread yet');
+    expect(core.groups('list')[0]).not.toHaveProperty('starters');
+    core.groups('rename', 'quiet', undefined, { to: 'calm' });
+    expect(core.groups('list')[0]).toMatchObject({ name: 'calm', starters: 'owner' });
+    expect(core.answerOnly('ann')).toEqual(['calm', 'news']);
+    expect(core.answerOnly('boss')).toEqual([]);
   });
 });

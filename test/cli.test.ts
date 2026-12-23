@@ -676,6 +676,22 @@ describe('groups', () => {
     expect(del.out.join('')).toBe('');
   });
 
+  it('sets who starts threads', async () => {
+    expect(await runCli(['groups', 'create', 'news'], capture().io)).toBe(0);
+    for (const who of ['owner', 'all']) {
+      const set = capture();
+      expect(await runCli(['groups', 'starters', 'news', who], set.io)).toBe(0);
+      expect(set.out.join('')).toBe('news:\n');
+    }
+    expect(await runCli(['groups', 'delete', 'news'], capture().io)).toBe(0);
+  });
+
+  it.each([[['news']], [['news', 'nobody']], [[]]])('refuses starters %j', async (args) => {
+    const bad = capture();
+    expect(await runCli(['groups', 'starters', ...args], bad.io)).toBe(1);
+    expect(bad.err.join('')).toContain('murmur groups starters: need a group name and owner or all');
+  });
+
   it('validates its arguments', async () => {
     const noName = capture();
     expect(await runCli(['groups', 'create'], noName.io)).toBe(1);

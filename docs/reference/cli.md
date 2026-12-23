@@ -93,7 +93,10 @@ murmur groups create <name>
 murmur groups add <name> <members...>
 murmur groups remove <name> <members...>
 murmur groups delete <name>
+murmur groups starters <name> owner|all
 ```
+
+`starters` sets who starts threads in a group: with `owner`, only the owner. It is the owner's to run: inside an agent's session it is refused.
 
 ## slash
 

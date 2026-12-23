@@ -211,7 +211,7 @@ function build(host) {
   const mine = profileSections();
   const pick = (value, label, options, onChange) => radioGroup(options, value, onChange, label, 'seg2');
   const delivery = [{ value: 'push', label: 'Push' }, { value: 'notify', label: 'Notify' }, { value: 'silent', label: 'Silent' }];
-  const left = [access.sec,
+  const left = [
     section('Appearance',
       row('Theme', null, pick(themePref(), 'Theme', [{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' },
         { value: 'dark', label: 'Dark' }], setThemePref)),
@@ -220,8 +220,7 @@ function build(host) {
         root.dataset.density = v;
         lsSet('murmur-density', v);
       }))),
-    mine.about];
-  const right = [mine.profile,
+    mine.profile,
     section('Composer',
       row('Default delivery', 'Used when you do not pick one. fyi and status still default to notify.', pick(prefs.mode, 'Default delivery', delivery, (v) => {
         prefs.mode = v;
@@ -232,7 +231,8 @@ function build(host) {
           prefs.send = v;
           lsSet('murmur-send', v === 'enter' ? 'enter' : null);
           paintSendHints();
-        }))),
+        })))];
+  const right = [mine.about, access.sec,
     section('People list',
       row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => {
         prefs.offline = v;

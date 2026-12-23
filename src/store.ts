@@ -1,7 +1,7 @@
 import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { CARD_KINDS } from './protocol.js';
-import { THREAD_WINDOW_DEFAULT, type ServedKind, type ThreadFilter, type UsageReport } from './protocol.js';
+import { THREAD_WINDOW_DEFAULT, type ServedKind, type ThreadFilter, type UsageListResult, type UsageReport } from './protocol.js';
 
 // SQLite persistence layer for the murmur broker. better-sqlite3 is fully
 // synchronous, so every method here is sync. All timestamps are epoch
@@ -112,6 +112,7 @@ interface GroupRecord {
   name: string;
   created_at: number;
   thread_id: number | null;
+  starters: 'owner' | null;
 }
 
 interface HandleRecord {
@@ -216,6 +217,17 @@ interface AppendMessageArgs {
   groups?: string[];
   toAll?: boolean;
   createdAt: number;
+}
+
+export interface SearchFilters {
+  // Left out: every message that passes the filters, newest first, with no snippet.
+  match?: string;
+  kinds?: string[];
+  sender?: string;
+  threadId?: number;
+  sinceMs?: number;
+  group?: string;
+  current: boolean;
 }
 
 export interface ThreadFilters {
@@ -338,6 +350,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['messages', 'groups_json', 'TEXT'],
   ['messages', 'to_all', 'INTEGER NOT NULL DEFAULT 0'],
   ['groups', 'thread_id', 'INTEGER'],
+  // 'owner': only the owner starts threads in the group. null: everyone.
+  ['groups', 'starters', 'TEXT'],
   ['threads', 'name', 'TEXT'],
   ['threads', 'state', 'TEXT'],
   ['threads', 'state_at', 'INTEGER'],
@@ -864,11 +878,11 @@ export class Store {
   }
 
   // fullChars: the part of chars that was served on fullFrom or later.
-  servedSums(from: string, fullFrom: string, to: string): Array<{ handle: string; kind: ServedKind; chars: number; fullChars: number; own: number; plain: number }> {
+  servedSums(from: string, fullFrom: string, to: string): Array<{ handle: string; kind: ServedKind; count: number; chars: number; fullChars: number; own: number; plain: number }> {
     return this.stmt(
-      `SELECT handle, kind, SUM(chars) AS chars, SUM(CASE WHEN day >= ? THEN chars ELSE 0 END) AS fullChars, SUM(own) AS own, SUM(plain) AS plain
+      `SELECT handle, kind, SUM(count) AS count, SUM(chars) AS chars, SUM(CASE WHEN day >= ? THEN chars ELSE 0 END) AS fullChars, SUM(own) AS own, SUM(plain) AS plain
        FROM usage_served WHERE day BETWEEN ? AND ? GROUP BY handle, kind`,
-    ).all(fullFrom, from, to) as Array<{ handle: string; kind: ServedKind; chars: number; fullChars: number; own: number; plain: number }>;
+    ).all(fullFrom, from, to) as Array<{ handle: string; kind: ServedKind; count: number; chars: number; fullChars: number; own: number; plain: number }>;
   }
 
   spentSums(from: string, to: string): Array<{ handle: string; day: string; model: string | null; fresh: number; cached: number; intro: number }> {
@@ -882,9 +896,21 @@ export class Store {
   // would have cost in characters: each body once, with the last THREAD_WINDOW_DEFAULT messages of
   // its thread up to it, and with the whole thread up to it. members null is
   // every session; the owner is none.
-  otherWays(sinceMs: number, members: string[] | null): { once: number; last50: number; whole: number } {
+  // written and copied are the same deliveries by sender: each body once, and once for each reader.
+  otherWays(sinceMs: number, members: string[] | null): { once: number; last50: number; whole: number; written: number; copied: number } {
     const only = members === null ? null : JSON.stringify(members);
-    return this.stmt(
+    const sent = this.stmt(
+      `SELECT coalesce(SUM(n), 0) AS written, coalesce(SUM(n * readers), 0) AS copied
+       FROM (SELECT LENGTH(body) AS n, COUNT(*) AS readers
+         FROM messages JOIN deliveries ON deliveries.message_id = messages.id
+         WHERE messages.created_at >= ?
+           AND deliveries.state NOT IN ('queued', 'sent')
+           AND recipient NOT IN (SELECT handle FROM peers WHERE is_owner = 1)
+           AND sender NOT IN (SELECT handle FROM peers WHERE is_owner = 1)
+           AND (? IS NULL OR sender IN (SELECT value FROM json_each(?)))
+         GROUP BY messages.id)`,
+    ).get(sinceMs, only, only) as { written: number; copied: number };
+    const read = this.stmt(
       `WITH sizes AS (
          SELECT id, created_at, n AS once,
            SUM(n) OVER (t ROWS ${String(THREAD_WINDOW_DEFAULT - 1)} PRECEDING) AS last50,
@@ -898,6 +924,31 @@ export class Store {
          AND recipient NOT IN (SELECT handle FROM peers WHERE is_owner = 1)
          AND (? IS NULL OR recipient IN (SELECT value FROM json_each(?)))`,
     ).get(sinceMs, only, only) as { once: number; last50: number; whole: number };
+    return { ...read, ...sent };
+  }
+
+  // The messages of fromMs up to toMs between sessions, and what SendMessage could not do with them. A session runs
+  // the client of its newest row. MATERIALIZED and no EXISTS: 15 ms against 2.3 s on 3,900 messages.
+  versus(fromMs: number, toMs: number, members: string[] | null): Omit<UsageListResult['versus'], 'found'> {
+    const only = members === null ? null : JSON.stringify(members);
+    return this.stmt(
+      `WITH cli AS MATERIALIZED (SELECT handle, client FROM sessions WHERE id IN (SELECT MAX(id) FROM sessions GROUP BY handle)),
+         m AS MATERIALIZED (SELECT id, sender, mode, kind, created_at, in_reply_to FROM messages WHERE created_at >= ?),
+         q AS MATERIALIZED (SELECT DISTINCT in_reply_to AS id FROM m WHERE in_reply_to IS NOT NULL)
+       SELECT COUNT(DISTINCT m.id) AS messages, COUNT(*) AS copies,
+         coalesce(SUM((SELECT client FROM cli WHERE handle = m.sender) <> 'claude'
+           OR (SELECT client FROM cli WHERE handle = d.recipient) <> 'claude'), 0) AS tools,
+         coalesce(SUM(m.mode <> 'push'), 0) AS quiet,
+         coalesce(SUM(m.mode = 'push' AND d.sent_at - m.created_at > 60000), 0) AS waited,
+         coalesce(MAX(CASE WHEN m.mode = 'push' THEN d.sent_at - m.created_at END), 0) AS longestMs,
+         COUNT(DISTINCT CASE WHEN m.kind = 'question' THEN m.id END) AS asked,
+         COUNT(DISTINCT CASE WHEN m.kind = 'question' AND m.id IN q THEN m.id END) AS answered
+       FROM m CROSS JOIN deliveries d ON d.message_id = m.id
+       WHERE m.created_at < ?
+         AND m.sender NOT IN (SELECT handle FROM peers WHERE is_owner = 1)
+         AND d.recipient NOT IN (SELECT handle FROM peers WHERE is_owner = 1)
+         AND (? IS NULL OR m.sender IN (SELECT value FROM json_each(?)) OR d.recipient IN (SELECT value FROM json_each(?)))`,
+    ).get(fromMs, toMs, only, only, only) as Omit<UsageListResult['versus'], 'found'>;
   }
 
   // Before an owner's rename or merge moves the sessions: they keep the new name
@@ -976,15 +1027,28 @@ export class Store {
     this.stmt('DELETE FROM group_members WHERE group_name = ? AND handle = ?').run(group, handle);
   }
 
-  listGroups(): { name: string; createdAt: number; threadId: number | null; members: string[] }[] {
-    const groups = this.stmt('SELECT name, created_at, thread_id FROM groups ORDER BY name ASC').all() as GroupRecord[];
+  listGroups(): { name: string; createdAt: number; threadId: number | null; starters?: 'owner'; members: string[] }[] {
+    const groups = this.stmt('SELECT name, created_at, thread_id, starters FROM groups ORDER BY name ASC').all() as GroupRecord[];
     const membersStmt = this.stmt(
       'SELECT handle FROM group_members WHERE group_name = ? ORDER BY added_at ASC, handle ASC',
     );
     return groups.map((g) => {
       const members = membersStmt.all(g.name) as HandleRecord[];
-      return { name: g.name, createdAt: g.created_at, threadId: g.thread_id, members: members.map((m) => m.handle) };
+      return { name: g.name, createdAt: g.created_at, threadId: g.thread_id, ...(g.starters === null ? {} : { starters: g.starters }), members: members.map((m) => m.handle) };
     });
+  }
+
+  setStarters(group: string, starters: 'owner' | null): void {
+    this.stmt('UPDATE groups SET starters = ? WHERE name = ?').run(starters, group);
+  }
+
+  // A group's open threads, the one written to last first.
+  openThreads(group: string, limit: number): number[] {
+    const rows = this.stmt(
+      'SELECT id FROM threads t WHERE group_name = ? AND state IS NULL AND archived_at IS NULL ' +
+      'ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.thread_id = t.id) DESC LIMIT ?',
+    ).all(group, limit) as Array<{ id: number }>;
+    return rows.map((r) => r.id);
   }
 
   // The name stored with past messages moves too, so the history stays the group's.
@@ -1266,17 +1330,28 @@ export class Store {
 
   // match is an FTS5 expression the caller has already quoted; it is bound as a
   // parameter, never spliced into the SQL.
-  search(arg: {
-    // Left out: every message that passes the filters, newest first, with no snippet.
-    match?: string;
-    kinds?: string[];
-    sender?: string;
-    threadId?: number;
-    sinceMs?: number;
-    group?: string;
-    current: boolean;
+  search(arg: SearchFilters & {
     limit: number;
+    offset?: number;
+    sort?: 'new';
+    // Hits are marked by \u0002 and \u0003 in a longer snippet, not by brackets.
+    marked?: boolean;
   }): Array<{ message: MessageRow; snippet: string }> {
+    const { from, params } = this.searchFrom(arg);
+    const snippet = arg.match === undefined ? "''" : 'snippet(messages_fts, 0, ' + (arg.marked === true ? "char(2), char(3), '...', 32)" : "'[', ']', '...', 16)");
+    const recs = this.db.prepare(
+      'SELECT m.*, ' + snippet + ' AS snippet' + from +
+      ' ORDER BY ' + (arg.match === undefined || arg.sort === 'new' ? '' : 'bm25(messages_fts) ASC, ') + 'm.created_at DESC, m.id DESC LIMIT ? OFFSET ?',
+    ).all(...params, arg.limit, arg.offset ?? 0) as Array<MessageRecord & { snippet: string }>;
+    return recs.map((r) => ({ message: toMessageRow(r), snippet: r.snippet }));
+  }
+
+  searchCount(arg: SearchFilters): number {
+    const { from, params } = this.searchFrom(arg);
+    return (this.db.prepare('SELECT COUNT(*) AS n' + from).get(...params) as CountRecord).n;
+  }
+
+  private searchFrom(arg: SearchFilters): { from: string; params: (string | number)[] } {
     const where: string[] = [];
     const params: (string | number)[] = [];
     if (arg.match !== undefined) {
@@ -1306,15 +1381,8 @@ export class Store {
     if (arg.current) {
       where.push(CURRENT_SQL);
     }
-    params.push(arg.limit);
-    const recs = this.db.prepare(
-      (arg.match === undefined
-        ? "SELECT m.*, '' AS snippet FROM messages m"
-        : "SELECT m.*, snippet(messages_fts, 0, '[', ']', '...', 16) AS snippet FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid") +
-      (where.length === 0 ? '' : ' WHERE ' + where.join(' AND ')) +
-      ' ORDER BY ' + (arg.match === undefined ? '' : 'bm25(messages_fts) ASC, ') + 'm.created_at DESC, m.id DESC LIMIT ?',
-    ).all(...params) as Array<MessageRecord & { snippet: string }>;
-    return recs.map((r) => ({ message: toMessageRow(r), snippet: r.snippet }));
+    const tables = arg.match === undefined ? ' FROM messages m' : ' FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid';
+    return { from: tables + (where.length === 0 ? '' : ' WHERE ' + where.join(' AND ')), params };
   }
 
   // Messages since then by kind, 'none' for those without one, in the same thread and group as a search.
@@ -1687,6 +1755,65 @@ export class Store {
       'FROM messages m JOIN deliveries d ON d.message_id = m.id WHERE m.created_at >= ? AND m.sender != d.recipient ' +
       'GROUP BY a, b ORDER BY count DESC, a, b',
     ).all(sinceMs) as Array<{ a: string; b: string; count: number; at: number; threadId: number; messageId: number }>;
+  }
+
+  // As pairsSince, for the map: with the number of threads, without the newest message.
+  mapPairs(sinceMs: number): Array<{ a: string; b: string; count: number; threads: number; at: number }> {
+    return this.stmt(
+      'SELECT min(m.sender, d.recipient) AS a, max(m.sender, d.recipient) AS b, COUNT(*) AS count, COUNT(DISTINCT m.thread_id) AS threads, ' +
+      'MAX(m.created_at) AS at FROM messages m JOIN deliveries d ON d.message_id = m.id WHERE m.created_at >= ? AND m.sender != d.recipient ' +
+      'GROUP BY a, b ORDER BY count DESC, a, b',
+    ).all(sinceMs) as Array<{ a: string; b: string; count: number; threads: number; at: number }>;
+  }
+
+  mapSessions(sinceMs: number): Array<{ handle: string; sent: number; threads: number; at: number }> {
+    return this.stmt(
+      'SELECT handle, SUM(sent) AS sent, COUNT(DISTINCT thread_id) AS threads, MAX(created_at) AS at FROM (' +
+      'SELECT sender AS handle, thread_id, created_at, 1 AS sent FROM messages WHERE created_at >= ? UNION ALL ' +
+      'SELECT d.recipient, m.thread_id, m.created_at, 0 FROM messages m JOIN deliveries d ON d.message_id = m.id WHERE m.created_at >= ?' +
+      ') GROUP BY handle ORDER BY handle',
+    ).all(sinceMs, sinceMs) as Array<{ handle: string; sent: number; threads: number; at: number }>;
+  }
+
+  // The threads with a message since then, newest first; messages and at are of
+  // that time. handle wrote or received in it since then.
+  mapThreads(sinceMs: number, limit: number, only: { handle?: string; group?: string }): {
+    total: number;
+    threads: Array<{ threadId: number; group: string | null; state: 'open' | 'resolved'; archived: boolean; messages: number; at: number; participants: string[] }>;
+  } {
+    const where = ['m.created_at >= ?'];
+    const params: Array<string | number> = [sinceMs];
+    if (only.handle !== undefined) {
+      where.push(
+        'm.thread_id IN (SELECT thread_id FROM messages WHERE sender = ? AND created_at >= ? UNION ' +
+        'SELECT r.thread_id FROM deliveries d JOIN messages r ON r.id = d.message_id WHERE d.recipient = ? AND r.created_at >= ?)',
+      );
+      params.push(only.handle, sinceMs, only.handle, sinceMs);
+    }
+    if (only.group !== undefined) {
+      where.push(OWN_OR_ASKED_SQL('m.thread_id'));
+      params.push(only.group, only.group);
+    }
+    const recs = this.stmt(
+      'SELECT m.thread_id, COUNT(*) AS n, MAX(m.created_at) AS at, COUNT(*) OVER () AS total, t.group_name, t.state, t.archived_at ' +
+      'FROM messages m LEFT JOIN threads t ON t.id = m.thread_id WHERE ' + where.join(' AND ') +
+      ' GROUP BY m.thread_id ORDER BY at DESC, m.thread_id DESC LIMIT ?',
+    ).all(...params, limit) as Array<{ thread_id: number; n: number; at: number; total: number; group_name: string | null; state: string | null; archived_at: number | null }>;
+    return {
+      total: recs[0]?.total ?? 0,
+      threads: recs.map((r) => {
+        const { to_all } = this.stmt('SELECT to_all FROM messages WHERE thread_id = ? AND seq = 0').get(r.thread_id) as { to_all: number };
+        return {
+          threadId: r.thread_id,
+          group: r.group_name,
+          state: r.state === 'resolved' ? 'resolved' as const : 'open' as const,
+          archived: r.archived_at !== null,
+          messages: r.n,
+          at: r.at,
+          participants: to_all ? this.threadParticipants(r.thread_id) : this.threadAudience(r.thread_id),
+        };
+      }),
+    };
   }
 
   // Every recipient that has a delivery row for any message in the thread.

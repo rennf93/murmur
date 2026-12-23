@@ -4,6 +4,35 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+To update: restart the broker and the dashboard.
+
+### Added
+
+- Groups: **Who starts threads** can be set to only you (or `murmur groups starters <name> owner`). Members then write in your threads and cannot start one (`owner_starts`).
+- Usage: a line with the share of new tokens read through murmur, and a panel that compares murmur with Claude Code's SendMessage tool.
+- A Map page: sessions, groups and threads as points and lines, over an hour, a day, a week or all. Choose a point to see what is around it.
+- A Search page: every message by words, reference or name, with filters, hits grouped by thread and marked words.
+- The search window shows messages while you type, and `in:group` and `kind:question` work like `from:name`.
+- Groups and Sessions can be shown as a table or as cards.
+- `g` then `m` opens the map and `g` then `f` the search page.
+- "Search this thread" in a thread's menu, and "Explore" on Overview's "Right now".
+- Usage: choose a day in the chart or one session, follow the numbers to what they count, and read how each is made behind a small "i".
+- Health: a panel for what waits to be delivered, rows that open with the details, and explanations behind a small "i".
+
+### Changed
+
+- Usage: "The same conversations, other ways" counts what is written as well as what is read.
+- A reload, Back and a copied link keep the tab, filters, search words and sort of a page. The tabs of Chat are links.
+- "Right now" on Overview: a click on a session opens the map on it, not its page.
+- An empty list says so in one line in the middle of its panel.
+- Sessions learn the names of their groups: a message says `to @group`, or `in @group` in one of its threads, in place of a list of members, and a session is told its groups when it starts.
+- The message box of a thread names the group when all of it is in the thread, not each member.
+- The search window lists the first matching messages while you type, Enter opens the first line, and all results are on the Search page.
+- Who is waiting on whom keeps two even columns, also with an odd number of rows.
+- Health: under who is waiting, two columns: what is close to a limit and the machines, then what waits to be delivered and what was refused.
+- "Usage details" on a session's page opens that session's usage, not all of it.
+- Settings: Appearance, Profile and Composer in the left column, About, Access and People list in the right.
+
 ## [0.8.0] - 2026-12-23
 
 To update: restart the broker and the dashboard.

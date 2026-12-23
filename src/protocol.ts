@@ -28,7 +28,7 @@ export type PresenceKind = 'online' | 'busy' | 'idle' | 'offline' | 'presumed-of
 export type ClientKind = 'mcp' | 'cli' | 'hook' | 'adapter';
 export type CliName = 'claude' | 'codex' | 'gemini' | 'zcode' | 'opencode' | 'hummin' | 'other';
 export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'session-end';
-export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation';
+export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation' | 'starters';
 export type WaitUntil = 'all_replied' | 'any_replied';
 export type MessageKind = 'decision' | 'pivot' | 'action' | 'question' | 'answer' | 'status' | 'blocker' | 'fyi';
 export const MESSAGE_KINDS: readonly MessageKind[] = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
@@ -57,6 +57,9 @@ export interface UsageResult { record: UsageRecord | null }
 // The owner's list: the days it can cover, today included; 0 is everything counted.
 export const USAGE_PERIODS: readonly number[] = [7, 14, 0];
 export interface UsageListResult {
+  // Set when the request named one: every number is of that day or session.
+  day?: string;
+  handle?: string;
   // The first day anything was counted; nothing before it is in any number.
   since: string | null;
   // Tokens, measured. Every day of the period, null on a day nobody reported.
@@ -68,7 +71,12 @@ export interface UsageListResult {
   // What reached a session since the first full day of counting, four ways: as
   // murmur served it, in full once, with the last 50 messages, with the whole
   // thread. null while there is no full day.
-  other: { since: string; murmur: number; once: number; last50: number; whole: number } | null;
+  // written and copied are by sender: each body once, and once for each reader.
+  other: { since: string; murmur: number; once: number; last50: number; whole: number; written: number; copied: number } | null;
+  // What SendMessage could not do with the same messages, counted over the period or the day; all 0 before counting.
+  versus: {
+    messages: number; copies: number; tools: number; quiet: number; waited: number; longestMs: number; asked: number; answered: number; found: number;
+  };
   // left is this session's share of the net. fresh and cached are null without a report.
   sessions: Array<{ handle: string; client: string | null; model: string | null; fresh: number | null; cached: number | null; chars: number; left: number }>;
 }
@@ -93,6 +101,7 @@ export type ErrorCode =
   | 'duplicate'
   | 'rate_limited'
   | 'cap_inbox'
+  | 'owner_starts'
   | 'bad_request'
   | 'timeout'
   | 'native_failed'
@@ -226,6 +235,23 @@ export interface SearchResult {
   hits: SearchHit[];
   // With no words and sinceMs: messages since then by kind, 'none' for those without one.
   counts?: Record<string, number>;
+  // The rest only when the request had offset. total: every match, not only this page.
+  total?: number;
+  // No message has every word: these have some of them.
+  any?: true;
+  // The threads of the hits; title is the name, else the opening line.
+  threads?: Record<string, { title: string; group: string | null; state: ThreadState; archived: boolean; messages: number }>;
+}
+
+export const MAP_THREADS = 150;
+export interface MapResult {
+  // Who wrote to whom, both ways together; threads: in how many threads.
+  pairs: Array<{ a: string; b: string; count: number; threads: number; at: number }>;
+  // What each session (and the owner) sent, and in how many threads it wrote or was written to.
+  sessions: Array<{ handle: string; sent: number; threads: number; at: number }>;
+  // Newest first, at most MAP_THREADS with a message in the period; handle or group narrows this list only.
+  threads: Array<{ threadId: number; title: string; group: string | null; state: ThreadState; archived: boolean; messages: number; at: number; participants: string[] }>;
+  threadsTotal: number;
 }
 
 export interface TailResult {
@@ -314,10 +340,10 @@ export interface StatusResult {
   tags?: true;
 }
 
-export type RefusalCode = 'duplicate' | 'rate_limited' | 'cap_inbox';
-export const REFUSAL_CODES: readonly string[] = ['duplicate', 'rate_limited', 'cap_inbox'];
+export type RefusalCode = 'duplicate' | 'rate_limited' | 'cap_inbox' | 'owner_starts';
+export const REFUSAL_CODES: readonly string[] = ['duplicate', 'rate_limited', 'cap_inbox', 'owner_starts'];
 export const REFUSALS_KEPT = 100;
-// A send or reply the limits turned down: never its text. full: the recipients whose inbox was full (cap_inbox).
+// A send or reply a limit or a group's setting turned down: never its text. full: the recipients whose inbox was full (cap_inbox).
 export interface Refusal { at: number; from: string; to: string[]; code: RefusalCode; full?: string[] }
 
 export interface HealthResult {
@@ -327,7 +353,8 @@ export interface HealthResult {
   // The name of the machine that holds the bus.
   machine: string;
   machines: Array<{ name: string; live: number; heardAt: number | null; bus: boolean }>;
-  undelivered: { messages: number; sessions: number };
+  // list: most messages first, at most 100.
+  undelivered: { messages: number; sessions: number; list: Array<{ handle: string; messages: number }> };
   // Paused rows first, then longest first, at most 100; waitingTotal counts them before the cut.
   waiting: Array<{ from: string; on: string[]; messageId: number; threadId: number; subject: string; since: number; paused: boolean }>;
   waitingTotal: number;
@@ -347,6 +374,8 @@ export interface GroupsResult {
   createdAt: number;
   // The group's current conversation, continued by a send to just this group.
   threadId: number | null;
+  // Set when only the owner starts threads in the group.
+  starters?: 'owner';
   // The rest only with detail. The latest message and how many in the last 7
   // days are of the group's own threads; unanswered counts the deliveries there
   // and in threads that asked it that a member has not answered, without fyi and status.
@@ -389,6 +418,11 @@ export interface PruneResult {
 
 export interface SessionResult {
   handle: string;
+  // At session-start: the groups it is in.
+  groups?: string[];
+  // Those of them in which only the owner starts threads, and the owner's handle.
+  answerOnly?: string[];
+  owner?: string;
 }
 
 export interface DeliveredResult {
@@ -608,6 +642,9 @@ export interface SearchMessage {
   // Drop messages a later message supersedes.
   current?: boolean;
   limit?: number;
+  // The owner only: one page from here, with total and threads; sort only with it.
+  offset?: number;
+  sort?: 'new';
 }
 
 // Every message with an id above afterId, oldest first (the dashboard's feed).
@@ -676,6 +713,8 @@ export interface GroupsMessage {
   // rename: the new name. conversation: the thread, or null for a new one.
   to?: string;
   threadId?: number | null;
+  // starters: who starts threads in the group.
+  starters?: 'all' | 'owner';
   // Each group also has lastAt, last, week, unanswered and archived.
   detail?: boolean;
 }
@@ -761,6 +800,19 @@ export interface UsageMessage {
   list?: boolean;
   days?: number;
   group?: string;
+  // With list: that day alone (YYYY-MM-DD), that session alone.
+  day?: string;
+  handle?: string;
+}
+
+// The owner's connection only. sinceMs 0 is everything.
+export interface MapMessage {
+  v: number;
+  id: number;
+  type: 'map';
+  sinceMs: number;
+  handle?: string;
+  group?: string;
 }
 
 export type ClientMessage =
@@ -788,7 +840,8 @@ export type ClientMessage =
   | HookMessage
   | NativeRegisterMessage
   | FetchPushMessage
-  | UsageMessage;
+  | UsageMessage
+  | MapMessage;
 
 export interface OkReply {
   v: number;
@@ -933,7 +986,7 @@ export function renderCard(m: MessageSummary): string {
 // What a session sees for one message, on every transport: a tag line with
 // ids, sender and recipients, the (possibly truncated) body, references, and
 // how to reply.
-export function renderDelivery(m: MessageSummary, deliveredBody: string, recipients: string[], shell = true, added = false): string {
+export function renderDelivery(m: MessageSummary, deliveredBody: string, to: string[], shell = true, added = false, group: string | null = null): string {
   let head = deliveryTag(m.id) + 't' + String(m.threadId) + ' s' + String(m.seq) + ' from ' + m.sender;
   if (m.via !== null) {
     head += ' via ' + m.via;
@@ -947,7 +1000,7 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, recipie
   if (m.verdict !== null) {
     head += ' ' + m.verdict.toUpperCase();
   }
-  head += ' to ' + (m.everyone === true ? 'everyone' : recipients.join(', ')) + ']';
+  head += ' to ' + (m.everyone === true ? 'everyone' : to.join(', ') + (group === null ? '' : ' in @' + group)) + ']';
   const refs = m.references.length > 0 ? '\nrefs: ' + m.references.join(', ') : '';
   return head + '\n' + deliveredBody + refs + '\n' + replyFooter(m, shell, added);
 }

@@ -2,31 +2,23 @@
 import { h, icon, rolls, sk, skRow } from '../dom.js';
 import { brokerAway } from '../api.js';
 import { onRedraw, state } from '../state.js';
-import { ago, fmtN, momentOf, nameOf, peerOf, plural, rel, timeEl } from '../format.js';
-import { session, thread } from '../links.js';
+import { ago, fmtN, machineOf, momentOf, nameOf, peerOf, plural, rel } from '../format.js';
+import { session, sessions, withAsked } from '../links.js';
 import { healthSoon } from '../store.js';
 import { avatar, personItem, plusBtn } from '../people.js';
 import { archive, live, setRepaint } from '../session-actions.js';
-import { draw, restartNote } from '../rows.js';
+import { OLD, draw, landAt, none, restartNote, rowLink, tileLink } from '../rows.js';
+import { why } from '../explain.js';
+import { queuedRow, refusedRow, waitRow } from '../health-rows.js';
 import { start } from '../frame.js';
 
 const START = 'murmur serve --daemon';
-const REASONS = {
-  duplicate: () => 'Same message sent twice within a minute',
-  rate_limited: () => 'More than 20 messages in a minute',
-  // Only who was full is named: an older broker says only whom it was for, which is enough when that is one.
-  cap_inbox: ({ to, full }) => {
-    const names = full?.length ? full : to.length === 1 ? to : null;
-    return (names ? names.map(nameOf).join(', ') : 'A recipient') + ' had 200 messages waiting';
-  },
-};
-const SAID = { duplicate: ['repeat', 'repeats'], rate_limited: ['too fast', 'too fast'], cap_inbox: ['to a full inbox', 'to full inboxes'] };
+const SAID = { duplicate: ['repeat', 'repeats'], rate_limited: ['too fast', 'too fast'], cap_inbox: ['to a full inbox', 'to full inboxes'],
+  owner_starts: ['only you start', 'only you start'] };
 
 /** The parts of the document, filled when the answer is in. */
 let parts = null;
 
-const who = (handle) => (handle === state.owner ? 'you' : nameOf(handle));
-const none = (text) => h('p', { class: 'lead muted', text });
 /** "3 days", "2 hours": how long the broker has run. */
 function lasted(ms) {
   const minutes = Math.max(1, Math.floor(ms / 60000));
@@ -34,23 +26,38 @@ function lasted(ms) {
   const hours = Math.floor(minutes / 60);
   return hours < 48 ? plural(hours, 'hour', 'hours') : plural(Math.floor(hours / 24), 'day', 'days');
 }
-function number(label) {
+const ABOUT = {
+  broker: ['Broker', 'The one program that holds the bus and delivers the messages.', 'The time is how long it has run since its last start.'],
+  machines: ['Machines', 'Every machine with a session on this bus, and the one that holds it.', 'Choose a machine below to see its sessions.'],
+  undelivered: ['Waiting to be delivered', 'Messages pushed to sessions that have not reached them yet.',
+    'They are kept until they do. Your own inbox is not counted.'],
+  refused: ['Refused', 'Sends and replies a limit turned down since the broker started.', 'A refused row below says what to do.'],
+  waiting: ['Who is waiting on whom',
+    'A session paused until it gets a reply, or a question, action or blocker of the last day still unread after five minutes.',
+    'Paused ones come first, then the oldest. Open a row to see the question and who has answered.'],
+  near: ['Close to a limit', 'Sessions with 150 or more messages still on their way to them. At 200, new messages to one are refused.',
+    'It goes down as the session takes them in, or when you clear them on its page.'],
+};
+/** `to` is the panel the tile leads to; the broker has none. */
+function number(key, to) {
+  const [label, ...lines] = ABOUT[key];
   const value = h('b');
   const line = h('span');
-  return { node: h('div', { class: 'kpi' }, h('small', { text: label }), value, line), value, line };
+  const name = to ? tileLink(label, '#hl-' + to, () => landAt(parts.panels[to].head)) : label;
+  return { node: h('div', { class: 'kpi' }, h('small', null, name, why(label, ...lines)), value, line), value, line };
 }
 function setNumber(k, key, value, line) {
   k.value.textContent = value;
   k.line.textContent = line;
   rolls(k.value, key);
 }
-function panel(title, note) {
+function panel(key, title, explain, note) {
   const count = h('span', { class: 'num' });
   const body = h('div', { class: 'panel-rows' });
   const said = note ? h('span', { class: 'muted map-note', text: note }) : null;
-  return { count, body, said, node: h('section', { class: 'panel', 'aria-label': title },
-    h('div', { class: 'panel-h' }, h('h2', { text: title, tabindex: '-1' }), count, h('span', { class: 'spacer' }),
-      said), body) };
+  const head = h('h2', { id: 'hl-' + key, text: title, tabindex: '-1' });
+  return { count, body, said, head, node: h('section', { class: 'panel', 'aria-label': title },
+    h('div', { class: 'panel-h' }, head, why(title, ...explain), count, h('span', { class: 'spacer' }), said), body) };
 }
 /** Only the last ones are kept, so with more refused the breakdown says which it covers. */
 function refusedBy({ total, last }) {
@@ -69,15 +76,6 @@ function paintNumbers(a, down) {
   setNumber(undelivered, 'hl-undelivered', fmtN(u.messages), u.sessions ? 'across ' + plural(u.sessions, 'session', 'sessions') : 'nothing is queued');
   setNumber(refused, 'hl-refused', fmtN(a.refused.total), refusedBy(a.refused) || 'since the broker started');
 }
-function waitRow(w) {
-  const subject = (w.subject || '(no subject)') + (w.paused ? ', paused until answered' : '');
-  const line = (w.from === state.owner ? 'You wait for ' : nameOf(w.from) + ' waits for ') + w.on.map(who).join(', ');
-  return h('div', { class: 'att' }, avatar(w.from),
-    h('div', { class: 'att-t' }, h('b', { title: line, text: line }), h('small', { title: subject, text: subject })),
-    h('span', { class: 'muted' }, timeEl(w.since, 'num')),
-    h('a', { class: 'btn btn-outline btn-s', href: thread(w.threadId, w.messageId), 'data-k': 'w' + w.messageId,
-      'aria-label': 'Open: ' + subject }, 'Open'));
-}
 /** The first `most` rows and, until it is pressed, a row that opens the rest where they are. */
 function upTo(name, list, most, row) {
   if (parts.open.has(name) || list.length <= most) return list.map(row);
@@ -86,7 +84,7 @@ function upTo(name, list, most, row) {
     paint();
     // The button went: the focus goes to the first row it brought, or to what that row opens.
     const first = parts.panels[name].body.children[most];
-    (first.querySelector('a') || first).focus();
+    (first.querySelector('a') || first.querySelector('button') || first).focus();
   } }, 'Show all ' + fmtN(list.length))];
 }
 function paintWaiting(a) {
@@ -117,14 +115,8 @@ function paintNear(a) {
   const list = a.near.sessions;
   near.count.textContent = fmtN(list.length);
   draw(near.body, JSON.stringify(list.map((s) => [s, s.handle === state.owner, peerOf(s.handle)?.presence])),
-    () => (list.length ? list.map(nearRow) : [none('Nothing is close to a limit.')]));
-}
-function refusedRow(r) {
-  const line = nameOf(r.from) + ' to ' + r.to.map(nameOf).join(', ');
-  const why = REASONS[r.code] ? REASONS[r.code](r) : r.code;
-  return h('div', { class: 'att', tabindex: '-1', 'data-k': 'r:' + r.at + ':' + r.from }, avatar(r.from),
-    h('div', { class: 'att-t' }, h('b', { title: line, text: line }), h('small', { title: why, text: why })),
-    h('span', { class: 'muted num', text: momentOf(r.at) }));
+    () => (list.length ? [...list.map(nearRow), h('p', { class: 'lead muted', text: 'At the limit, new messages to a session are refused. '
+      + 'It goes down as the session takes them in, or when you clear them on its page.' })] : [none('Nothing is close to a limit.')]));
 }
 function paintRefused(a) {
   const { refused } = parts.panels;
@@ -143,11 +135,26 @@ function machineRow(m) {
   const on = state.peers.filter((p) => !p.isOwner && live(p) && p.machine === m.name).map((p) => p.handle);
   const when = m.heardAt ? 'heard ' + heard(m) : heard(m);
   const sub = m.bus ? 'Holds the bus, ' + when : m.heardAt ? 'Heard ' + heard(m) : 'Not heard yet';
-  return h('div', { class: 'att mach' }, h('span', { class: 'att-i' }, icon('screen', 's')),
-    h('div', { class: 'att-t' }, h('b', { title: m.name, text: m.name }), h('small', { text: sub })),
+  const to = withAsked(sessions(), { machine: machineOf(m.name) });
+  const row = h('div', { class: 'att mach' }, h('span', { class: 'att-i' }, icon('screen', 's')),
+    h('a', { class: 'att-t', href: to, 'data-k': 'm:' + m.name }, h('b', { title: m.name, text: m.name }), h('small', { text: sub })),
     h('span', { class: 'stack' }, on.slice(0, 4).map((x) => avatar(x)),
       on.length > 4 ? plusBtn(on.length - 4, 'Sessions', () => on.map(personItem), 'more') : null),
     h('span', { class: 'muted num', text: fmtN(m.live) + ' live' }));
+  return rowLink(row, to);
+}
+function paintQueued(a) {
+  const { undelivered } = parts.panels;
+  const { list, sessions: total, messages } = a.undelivered;
+  undelivered.count.textContent = fmtN(messages);
+  const more = list ? total - list.length : 0;
+  draw(undelivered.body, JSON.stringify([list, total, parts.open.has('undelivered'), state.peers.map((p) => [p.handle, p.presence])]), () => {
+    // An older broker counts them and does not list them.
+    if (!list) return [none(OLD)];
+    if (!list.length) return [none('Nothing is waiting to be delivered.')];
+    return upTo('undelivered', list, 6, queuedRow).concat(more > 0 && (parts.open.has('undelivered') || list.length <= 6)
+      ? [h('p', { class: 'lead muted', text: 'And ' + plural(more, 'more session', 'more sessions') + '.' })] : []);
+  });
 }
 function paintMachines(a) {
   const { machines } = parts.panels;
@@ -186,20 +193,23 @@ function paint() {
   paintNumbers(a, down);
   paintWaiting(a);
   paintNear(a);
+  paintQueued(a);
   paintRefused(a);
   paintMachines(a);
 }
 function build() {
-  const numbers = { broker: number('Broker'), machines: number('Machines'), undelivered: number('Waiting to be delivered'), refused: number('Refused') };
-  const panels = { waiting: panel('Who is waiting on whom'), near: panel('Close to a limit'),
-    refused: panel('Refused messages', 'Since the broker started'), machines: panel('Machines') };
-  for (const { node, body } of [panels.waiting, panels.refused]) {
-    node.classList.add('tiled');
-    body.classList.add('tiles');
-  }
-  const col = (p) => h('div', { class: 'col' }, p.node);
+  const numbers = { broker: number('broker'), machines: number('machines', 'machines'), undelivered: number('undelivered', 'undelivered'),
+    refused: number('refused', 'refused') };
+  const explain = (key) => ABOUT[key].slice(1);
+  const panels = { waiting: panel('waiting', 'Who is waiting on whom', explain('waiting')), near: panel('near', 'Close to a limit', explain('near')),
+    machines: panel('machines', 'Machines', explain('machines')),
+    undelivered: panel('undelivered', 'Waiting to be delivered', explain('undelivered')),
+    refused: panel('refused', 'Refused messages', explain('refused'), 'Since the broker started') };
+  panels.waiting.node.classList.add('tiled');
+  panels.waiting.body.classList.add('tiles');
+  const col = (...of) => h('div', { class: 'col' }, of.map((p) => p.node));
   const all = h('div', { class: 'hl-all', hidden: true }, h('div', { class: 'kpis' }, Object.values(numbers).map((k) => k.node)),
-    panels.waiting.node, h('div', { class: 'duo' }, col(panels.near), col(panels.machines)), panels.refused.node);
+    panels.waiting.node, h('div', { class: 'duo' }, col(panels.near, panels.machines), col(panels.undelivered, panels.refused)));
   return { numbers, panels, all, open: new Set(), top: h('div', { class: 'hl-top' }), wait: h('div', { class: 'ov-wait' }), downSince: 0 };
 }
 /* A refusal sends no event, and with the broker away nothing arrives: the frame's ten seconds ask again. */

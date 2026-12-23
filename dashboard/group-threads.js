@@ -5,7 +5,7 @@ import { nameOf, plural, subjectParts, timeEl } from './format.js';
 import { stack } from './people.js';
 import { api } from './api.js';
 import { group, thread } from './links.js';
-import { OLD, groupOf, note } from './rows.js';
+import { OLD, groupOf, none, note } from './rows.js';
 import { oldBroker, threadFinder } from './group-tabs.js';
 import { arrange } from './thread-order.js';
 
@@ -61,7 +61,7 @@ export function topicsTab(at) {
     return { main: found.find((t) => t.threadId === id) || null, waits };
   };
   const stale = h('div', { hidden: true }, note('Who waits, what grew out of what and what was asked: ' + OLD));
-  const render = (rows, { main, waits }, { q, filter, none }) => {
+  const render = (rows, { main, waits }, { q, filter, nothing }) => {
     const older = oldBroker(groupOf(at.name) || {}) || [...rows, ...waits].some((t) => t.waitsFor === undefined);
     stale.hidden = !older;
     // A search or a filter shows what matches and nothing else.
@@ -70,7 +70,7 @@ export function topicsTab(at) {
     return [narrowed ? null : mainRow(at.name, main),
       own.map(({ t, sub }) => row(t, sub)),
       own.length || asked.length ? null
-        : narrowed ? none() : h('p', { class: 'rows-none', text: 'No other threads yet. A new thread of a member shows up here.' }),
+        : narrowed ? nothing() : none('No other threads yet. A new thread of a member shows up here.'),
       asked.length ? [h('div', { class: 'panel-h' }, h('h2', { text: 'Asked from other groups' })), asked.map((t) => row(t, false))] : null];
   };
   const finder = threadFinder(() => at.name, { render, also, filters: true, searchable: !oldBroker(groupOf(at.name)),

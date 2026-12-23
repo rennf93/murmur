@@ -4,13 +4,14 @@ import { state } from '../state.js';
 import { DATE_SHORT, SHORT, clientName, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts, timeEl } from '../format.js';
 import { api } from '../api.js';
 import { confirmFresh, copyText, here, once, openMenu, toast } from '../windows.js';
-import { chat, group, sessions as listAt, settings, thread, usage, visit } from '../links.js';
+import { group, sessions as listAt, settings, thread, usage, visit, withAsked } from '../links.js';
 import { hand, handed, tell } from '../handover.js';
 import { setPageName } from '../rail.js';
 import { avatar } from '../people.js';
 import { groupCall, loadGroups, loadStatus } from '../store.js';
 import { openComposer } from '../compose.js';
-import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, skeleton, twin } from '../rows.js';
+import { toList } from '../jump.js';
+import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, none, skeleton, twin } from '../rows.js';
 import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, post, sessions, setRepaint } from '../session-actions.js';
 import { start } from '../frame.js';
 
@@ -158,9 +159,8 @@ function paintWaiting(p) {
     if (!waiting) return [full, skRow(), skRow()];
     if (waiting.old) return h('p', { class: 'panel-b note-l', text: OLD });
     if (waiting.error) return [full, h('p', { class: 'panel-b muted', text: waiting.error })];
-    if (!rows.length) return [full, h('p', { class: 'panel-b muted',
-      text: p.backlog > 0 ? 'Nothing needs an answer. ' + plural(p.backlog, 'notice is', 'notices are') + ' waiting for it.'
-        : 'Nothing is waiting for this session.' })];
+    if (!rows.length) return [full, none(p.backlog > 0 ? 'Nothing needs an answer. ' + plural(p.backlog, 'notice is', 'notices are') + ' waiting for it.'
+      : 'Nothing is waiting for this session.')];
     return [full, ...rows.slice(0, one.more).map((m) => h('div', { class: 'att' }, avatar(m.sender),
       h('div', { class: 'att-t' }, h('b', { title: m.firstLine, text: m.firstLine || '(no text)' }),
         h('small', null, nameOf(m.sender) + ', ', timeEl(m.createdAt))),
@@ -175,6 +175,7 @@ function paintWaiting(p) {
   });
 }
 
+const usageLink = (p) => h('a', { class: 'lk', href: withAsked(usage(), { session: p.handle }), 'data-k': 'usage', text: 'Usage details' });
 function paintDetails(p) {
   if (one.editing === 'role') return;
   const old = oldBroker();
@@ -193,7 +194,7 @@ function paintDetails(p) {
       kv('Folder', p.cwd ? h('span', { class: 'pp-path' }, h('code', { title: p.cwd, text: p.cwd }), copy(p.cwd, 'folder path')) : muted('Unknown')),
       kv('Machine', p.machine ? machineOf(p.machine) : muted('Unknown')),
       kv('Status', presenceLine(p)),
-      one.usage ? kv('Usage', one.usage, ' ', h('a', { class: 'lk', href: usage(), 'data-k': 'usage', text: 'All usage' })) : null,
+      one.usage ? kv('Usage', one.usage, ' ', usageLink(p)) : null,
       p.createdAt ? kv('First seen', DATE_SHORT.format(p.createdAt)) : null,
       p.runs ? kv('Runs', plural(p.runs, 'session', 'sessions') + ' under this name') : null));
   });
@@ -251,19 +252,19 @@ function paintGroups(p) {
             const left = nodes.groups.body.querySelectorAll('.to-chip button');
             if (left.length) left[Math.min(i, left.length - 1)].focus(); else nodes.groups.act.querySelector('button').focus();
           } catch (e) { toast('Could not remove ' + nameOf(at.name) + ' from ' + g + ': ' + e.message, 'err'); }
-        }) }, icon('x', 'xs'))))) : h('p', { class: 'muted', text: 'Not in any group.' }),
+        }) }, icon('x', 'xs'))))) : none('Not in any group.'),
       at.field);
   });
 }
 
 function paintThreads(p) {
   draw(nodes.threads.act, 'show', () => h('button', { type: 'button', class: 'lk', 'data-k': 'show',
-    onclick: () => { hand({ person: one.name }); visit(chat()); },
+    onclick: () => visit(toList({ list: 'threads', with: one.name })),
     text: 'Show in chat' }));
   const rows = one.threads;
   draw(nodes.threads.body, JSON.stringify(rows && rows.map((t) => [t.threadId, t.name, t.first, t.latest, t.lastAt])), () => {
     if (!rows) return [skRow(), skRow()];
-    if (!rows.length) return h('p', { class: 'panel-b muted', text: 'No threads yet.' });
+    if (!rows.length) return none('No threads yet.');
     return rows.map((t) => {
       const sp = subjectParts(t.name, t.first);
       return h('div', { class: 'att' }, h('span', { class: 'att-ic' }, icon('message', 's')),
@@ -292,7 +293,7 @@ function paintSession(error) {
     nodes.all.hidden = true;
     nodes.gone.hidden = false;
     nodes.gone.replaceChildren(!loaded ? (error ? failure(error, () => sessionPage.refresh()) : skeleton())
-      : h('div', { class: 'empty fade-in' }, h('p', { class: 'empty-t', text: 'There is no session called ' + one.name + '.' }),
+      : h('div', { class: 'empty lost fade-in' }, h('p', { class: 'empty-t', text: 'There is no session called ' + one.name + '.' }),
         h('a', { class: 'lk', href: listAt(), text: 'All sessions' })));
     return;
   }

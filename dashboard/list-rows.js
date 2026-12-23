@@ -1,6 +1,27 @@
-/* The rows the thread list shows, from the shared data. */
+/* The rows the thread list shows, from the shared data, and what an address says about which. */
 import { state } from './state.js';
-import { nameOf } from './format.js';
+import { KINDS, nameOf } from './format.js';
+import { withAsked } from './links.js';
+import { clearFilters, setFilter, setPeerQuery, setPeopleTab, setPersonFilter, setViewName, toggleKind } from './store.js';
+
+const SHOWS = ['open', 'resolved', 'archived', 'all'];
+/** What the list shows, as an address says it. The default is left out. */
+export const listAsk = () => ({
+  list: state.people ? 'people' : state.view === 'all' ? 'threads' : null, show: state.tfilter === 'unarchived' ? null : state.tfilter,
+  kinds: [...state.kinds].sort().join(','), with: state.person, q: state.peerQ,
+});
+export const listAddress = (path = location.pathname) => withAsked(path, listAsk());
+/** The other way round. What nobody knows is the default. Under People the view below stays as it was. */
+export function readList(params) {
+  setPeopleTab(params.list === 'people');
+  if (params.list !== 'people') setViewName(params.list === 'threads' ? 'all' : 'waiting');
+  const show = SHOWS.includes(params.show) ? params.show : 'unarchived';
+  if (show !== state.tfilter) setFilter(show);
+  clearFilters();
+  for (const k of new Set((params.kinds || '').split(','))) if (KINDS.includes(k)) toggleKind(k);
+  if (params.with) setPersonFilter(params.with);
+  setPeerQuery(params.q || '');
+}
 
 const metaOf = (t) => ({ name: (t && t.name) || null, tstate: t && t.state === 'resolved' ? 'resolved' : 'open', archived: !!(t && t.archived) });
 function previewOf(id, count) {

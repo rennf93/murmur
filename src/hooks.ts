@@ -66,7 +66,7 @@ export async function runHook(
       conn.close();
     }, opts?.deadlineMs ?? HOOK_DEADLINE_MS);
     try {
-      const { handle } = await conn.request<SessionResult>(sessionMessage(event, client, input, host, env, opts?.machine ?? thisMachineRef(), opts?.uptime ?? readUptime()));
+      const { handle, groups = [], answerOnly = [], owner } = await conn.request<SessionResult>(sessionMessage(event, client, input, host, env, opts?.machine ?? thisMachineRef(), opts?.uptime ?? readUptime()));
       if (event === 'session-end') {
         return { exitCode: 0, stdout: '' };
       }
@@ -78,15 +78,19 @@ export async function runHook(
       const result = await conn.request<FetchPushResult>(msg);
       const texts = result.texts ?? [];
       const cards = result.cards ?? [];
-      if (texts.length === 0 && cards.length === 0) {
-        return { exitCode: 0, stdout: '' };
-      }
       const parts: string[] = [];
+      if (groups.length > 0) {
+        const named = groups.map((g) => '@' + g + (answerOnly.includes(g) ? ' (only ' + owner + ' starts threads there)' : ''));
+        parts.push('murmur: you are ' + handle + ', in ' + named.join(', ') + '. Write to a group by that name.');
+      }
       if (texts.length > 0) {
         parts.push('murmur: ' + String(texts.length) + ' message(s) for ' + handle + '\n\n' + texts.join('\n\n'));
       }
       if (cards.length > 0) {
         parts.push('murmur: ' + String(cards.length) + ' card(s) for ' + handle + '\n' + cards.join('\n'));
+      }
+      if (parts.length === 0) {
+        return { exitCode: 0, stdout: '' };
       }
       const text = parts.join('\n\n');
       return { exitCode: 0, stdout: JSON.stringify(outputFor(client, event, text)) };

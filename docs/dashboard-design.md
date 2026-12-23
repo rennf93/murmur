@@ -21,6 +21,8 @@ The stylesheet has three curves and three durations; use them.
 | A number changes | It rolls into place, never on load |
 | A thread moves in the list | It glides from its old place, 250 ms |
 | A switch | The knob springs across |
+| Table or cards | The content fades over, 200 ms; the switch keeps the focus |
+| The map | New points settle and the camera glides to what is chosen, 350 ms; a new message lights its line once. With reduced motion the finished picture shows at once |
 | The theme | The new one spreads from the theme button, as a view transition |
 
 A browser without view transitions changes pages and themes at once. Nothing else depends on them.
@@ -31,7 +33,7 @@ A browser without view transitions changes pages and themes at once. Nothing els
 |---|---|
 | 320 to 767 | The rail is a bar at the bottom. One column, one pane of Chat at a time. Text fields use 16 px, so a phone does not zoom in. Pages are one column, 12 px between blocks, numbers two to a line; Right now leaves out folder and legend. |
 | 768 to 1023 | The rail is at the side. Chat still shows one pane at a time. Pages are one column, 16 px between blocks. |
-| 1024 to 1279 | Chat has two panes: the list, 312 px wide, and the thread. The details open over the thread. From here up, Overview, Health, Settings, a group's settings and a session are two equal columns that end on one line, the panels sharing what is left over (Health sets who is waiting and what was refused over the full width, two rows to a line), and no panel moves as the width changes; pages are at most 1744 px wide. |
+| 1024 to 1279 | Chat has two panes: the list, 312 px wide, and the thread. The details open over the thread. From here up, Overview, Health, Settings, a group's settings and a session are two equal columns that end on one line, the panels sharing what is left over (Health sets who is waiting over the full width, two rows to a line), and no panel moves as the width changes. The map's list and the matches by name of Search stand beside the picture and the results, 360 px wide; below 1024 the list is under the picture and the matches are over the results. Pages are at most 1744 px wide. |
 | 1280 to 1759 | Chat's list is 352 px wide and the details are a 300 px column in the thread view, open from the start at 1600 px. |
 | 1760 and up | Message text is at most 880 px wide. |
 
@@ -42,7 +44,7 @@ From 1024 the list and the details fold away with their buttons or `[` and `]`. 
 Every page handles these:
 
 - Loading: a skeleton the size of what replaces it, shown only after 150 ms, so a fast page never flashes.
-- Empty: one line and, where there is one, one action.
+- Empty: one line and, where there is one, one action, in the middle of the room both ways. `none()` in `rows.js` is that line; `empty()` in `dom.js` adds an icon and a title.
 - Broker away: the last data stays, dimmed or marked, with the reason, and everything reloads when the broker is back.
 - Error: what failed and **Try again**.
 
@@ -66,6 +68,36 @@ A new page needs its two files in `pages/`, its address in `links.js` and its ro
 Chat alone changes what it shows without a new document: choosing a thread swaps it beside the list and moves the address with `history.pushState`.
 
 `test/dashboard-modules.test.ts` holds the shape: every import exists, no import cycle, no import of a page, the limits on the size of files and functions, and no change to shared data outside `store.js`. `test/dashboard-links.test.ts` holds the addresses.
+
+## Addresses
+
+1. The path names the thing. What stands after the `?` says how it is shown: tab, filter, search words, sort, period. The default is left out, so a page as it opens has a bare address.
+2. A tab is a real link: it opens in a new browser tab, adds a step to the history, and Back returns to the one before. A filter, a sort and typed words replace the entry (`askFor` in `links.js`).
+3. The page reads the address when it opens and on `popstate`, so a reload, Back, Forward and a copied link show the same. The address wins over anything kept.
+4. A value nobody knows is the default, without an error.
+5. A taste, not a place (table or cards, density, theme) is a preference of the browser (`prefs.js`), not part of the address.
+
+## Tables and cards
+
+Groups and Sessions show the same data as a table or as cards (`layoutSwitch` in `rows.js`): same order, filters, actions and selection. One function draws each piece of data for both. Cards are a grid of `minmax(300px, 1fr)` columns, one height per row; a short last row leaves empty cells.
+
+## Explanations
+
+`why(title, ...lines)` in `explain.js` is the small "i" that opens a window saying what a number or panel is, where it comes from and what to do about it, in one to three short sentences.
+
+## The map
+
+| File | What it holds |
+|---|---|
+| `map-graph.js` | Points, lines and neighbours out of the broker's answer |
+| `map-layout.js` | A small force layout with no dependency: points push apart, lines pull, everything is drawn to the middle. Start places come from the names, so the same data gives the same picture. At most 300 points |
+| `map-draw.js` | The SVG and the legend. Points keep their size; the distances stretch |
+| `map-view.js` | Camera, pointer, drag and zoom, and the settling frame by frame |
+| `map-panel.js` | The same things as a list. The SVG is hidden from screen readers, so this list is how the keyboard and a screen reader use the map |
+
+Points keep their place while the page is open: new data only adds the newcomers, and a dragged point stays under the pointer.
+
+The search page and the search window share `search-query.js` (filter words, address, request, marks); `search-results.js` draws the page's hits.
 
 ## The message box
 

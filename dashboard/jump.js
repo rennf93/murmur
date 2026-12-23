@@ -6,7 +6,8 @@ import { closePop, copyText, moved, toast } from './windows.js';
 import { redraw } from './state.js';
 import { hand } from './handover.js';
 import { keepAt, setReturning } from './nav.js';
-import { chat, groups, health, overview, sessions, settings, thread, usage, visit, where } from './links.js';
+import { chat, groups, health, map, overview, search, sessions, settings, thread, usage, visit, where, withAsked } from './links.js';
+import { listAddress } from './list-rows.js';
 
 /** It is on screen: in Chat, or lent to the page that shows a conversation. */
 export const viewShown = () => where().page === 'chat' || el.view.parentElement !== el.viewPane;
@@ -15,17 +16,19 @@ const LAST_CHAT = 'murmur-chat';
 export function lastChat() {
   try { return sessionStorage.getItem(LAST_CHAT) || chat(); } catch (_) { return chat(); }
 }
-export function keepChat() {
-  try { sessionStorage.setItem(LAST_CHAT, location.pathname); } catch (_) { /* private mode */ }
+export function keepChat(address = location.pathname + location.search) {
+  try { sessionStorage.setItem(LAST_CHAT, address); } catch (_) { /* private mode */ }
 }
 /** A chat address: Chat swaps the thread beside the list, any other page goes there. */
 export function chatTo(address, o = {}) {
   if (where().page !== 'chat') { visit(address, o); return; }
-  if (address !== location.pathname) {
+  const path = address.split('?')[0];
+  // The same thread with another filter is not another thread: the list's query stays beside whatever is open.
+  if (path !== location.pathname) {
     if (!o.replace) moved();
     keepAt();
     setReturning(false);
-    history[o.replace ? 'replaceState' : 'pushState'](o.replace ? history.state : { list: !where().args.length }, '', address);
+    history[o.replace ? 'replaceState' : 'pushState'](o.replace ? history.state : { list: !where().args.length }, '', listAddress(path));
   }
   redraw('address');
 }
@@ -35,11 +38,19 @@ export function openThread(id, o = {}) {
 /** Waiting on you, or all threads: the list is in Chat. */
 export function goView(v) {
   if (where().page === 'chat') { redraw('view', v); return; }
-  hand({ view: v });
-  visit(chat());
+  visit(toList({ list: v === 'all' ? 'threads' : null }));
+}
+/** The address of a list another page sends the reader to. Kept too: a bare address brings back the kept list. */
+export function toList(params) {
+  const to = withAsked(chat(), params);
+  keepChat(to);
+  hand({ showList: true });
+  return to;
 }
 export const PLACES = [
   { label: 'Overview', icon: 'home', key: 'o', at: overview },
+  { label: 'Map', icon: 'map', key: 'm', at: () => map() },
+  { label: 'Search', icon: 'search', key: 'f', at: () => search() },
   { label: 'Chat', icon: 'message', key: 'c', at: lastChat },
   { label: 'Groups', icon: 'users', key: 'r', at: groups },
   { label: 'Sessions', icon: 'screen', key: 's', at: sessions },

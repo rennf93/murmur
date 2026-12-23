@@ -22,13 +22,15 @@ function walk(e) {
   to.focus();
 }
 
-export function bars(days, since, dateOf, short, animate) {
+export function bars(days, since, dateOf, short, { animate, chosen, pick, was }) {
   const highest = Math.max(0, ...days.map((d) => d.fresh || 0));
   const top = ceiling(highest);
   const step = Math.ceil(days.length / 14);
   const last = days.length - 1;
   const best = days.findIndex((d) => d.fresh === highest);
-  const shown = days.findLast((d) => d.fresh != null) || days[last];
+  const picked = days.find((d) => d.day === chosen);
+  const shown = picked || days.findLast((d) => d.fresh != null) || days[last];
+  const stop = picked ? days.indexOf(picked) : last;
   // With nothing counted there is no scale to read, only the baseline.
   const mark = (q) => (highest ? short((top * q) / 4) : q ? '' : '0');
   const read = h('p', { class: 'u-read muted', 'aria-live': 'polite', text: said(shown, since, dateOf) });
@@ -37,8 +39,9 @@ export function bars(days, since, dateOf, short, animate) {
     const show = () => { read.textContent = said(d, since, dateOf); };
     // A label is kept every `step` days, and on a phone every fourth of those; the last day always has one.
     const nth = (last - i) / step;
-    const button = h('button', { type: 'button', class: 'bar', tabindex: i === last ? '0' : '-1', 'aria-label': said(d, since, dateOf),
-      tip: said(d, since, dateOf), onclick: show, onfocus: show, onmouseenter: show, onkeydown: walk },
+    const button = h('button', { type: 'button', class: 'bar', tabindex: i === stop ? '0' : '-1', 'aria-label': said(d, since, dateOf),
+      'aria-pressed': String(d.day === chosen), 'data-k': 'bar:' + d.day, tip: said(d, since, dateOf), onclick: () => { show(); pick(d.day); },
+      onfocus: show, onmouseenter: show, onkeydown: walk },
     d.fresh ? h('i', { style: { height: height + '%' } }) : null);
     // The texts are drawn by CSS, so the button's name is the whole sentence and nothing else.
     if (d.fresh && i === best) button.dataset.top = short(d.fresh);
@@ -52,16 +55,21 @@ export function bars(days, since, dateOf, short, animate) {
   const plot = h('div', { class: 'u-bars', role: 'group', 'aria-label': 'New tokens per day, arrow keys move between days' }, days.map(bar));
   plot.style.minWidth = (days.length * 6) + 'px';
   const scroll = h('div', { class: 'u-scroll' }, plot);
-  requestAnimationFrame(() => { scroll.scrollLeft = scroll.scrollWidth; });
+  scroll.dataset.of = days[0].day + ' ' + days.length;
+  // A redraw of the same days keeps the place the chart was scrolled to; else the newest days show.
+  const left = was?.dataset.of === scroll.dataset.of ? was.scrollLeft : undefined;
+  requestAnimationFrame(() => { scroll.scrollLeft = left ?? scroll.scrollWidth; });
   return h('div', { class: 'u-plot' }, h('div', { class: 'u-chart' + (animate ? ' u-draw' : '') },
     h('div', { class: 'u-scale', 'aria-hidden': 'true' }, [4, 3, 2, 1, 0].map((q) => h('span', { text: mark(q) }))), scroll), read);
 }
 
-export function dayTable(days, since, dateOf, num) {
+export function dayTable(days, since, dateOf, num, { chosen, pick }) {
   const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
   const cell = (label, d, value) => h('td', { 'data-l': label, class: 'r' },
     d.fresh == null ? h('span', { class: 'muted', text: UNKNOWN(d.day, since) }) : num(value));
   return h('div', { class: 'u-table', tabindex: '0', role: 'region', 'aria-label': 'New tokens per day as a table' },
     h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Day'), th('New', 'r'), th('From cache', 'r'))),
-      h('tbody', null, days.map((d) => h('tr', null, h('td', { text: dateOf(d.day) }), cell('New', d, d.fresh), cell('From cache', d, d.cached))))));
+      h('tbody', null, days.map((d) => h('tr', { class: d.day === chosen ? 'on' : null, onclick: () => pick(d.day) },
+        h('td', null, h('button', { type: 'button', class: 'lk', 'data-k': 'day:' + d.day, 'aria-pressed': String(d.day === chosen), text: dateOf(d.day) })),
+        cell('New', d, d.fresh), cell('From cache', d, d.cached))))));
 }

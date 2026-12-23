@@ -283,7 +283,8 @@ const KEYS = [
   [['Shift', 'R'], 'Resolve the selected or open thread'], [['Shift', 'E'], 'Archive the selected or open thread'],
   [['['], 'Hide or show the thread list'], [[']'], 'Hide or show the thread details'],
   [['r'], 'Reply to the last message'], [['c'], 'New message'], [['e'], 'Mark the open thread done'], [['a'], 'Approve the newest waiting message'],
-  [['g', 'o'], 'Overview'], [['g', 'c'], 'Chat'], [['g', 'r'], 'Groups'], [['g', 's'], 'Sessions'], [['g', 'u'], 'Usage'],
+  [['g', 'o'], 'Overview'], [['g', 'm'], 'Map'], [['g', 'f'], 'Search'], [['g', 'c'], 'Chat'], [['g', 'r'], 'Groups'],
+  [['g', 's'], 'Sessions'], [['g', 'u'], 'Usage'],
   [['g', 'h'], 'Health'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'],
   [[MOD, 'K'], 'Search and commands'], [['/'], 'Search and commands'], [['?'], 'This dialog'], [['Esc'], 'Close the top layer'],
 ];

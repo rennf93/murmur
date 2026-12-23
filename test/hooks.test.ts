@@ -130,6 +130,28 @@ describe('session events', () => {
     });
   });
 
+  it('session-start names the groups the session is in, also with messages waiting', async () => {
+    const stack = await buildStack();
+    const start = async (): Promise<string> => (await runHook('session-start', '{}', envFor(stack, { MURMUR_HANDLE: 'bob' }), CLIENT_OPT('claude'))).stdout;
+    expect(await start()).toBe('');
+    for (const name of ['crew', 'macs']) stack.core.groups('create', name, ['bob']);
+    const said = 'murmur: you are bob, in @crew, @macs. Write to a group by that name.';
+    expect(JSON.parse(await start()).hookSpecificOutput.additionalContext).toBe(said);
+    await queueFor(stack, 'bob', 'hello');
+    expect(JSON.parse(await start()).hookSpecificOutput.additionalContext).toMatch(new RegExp('^' + said + '\n\nmurmur: 1 message'));
+  });
+
+  it('session-start says in which groups only the owner starts threads', async () => {
+    const stack = await buildStack();
+    stack.core.register({ handle: 'bob' });
+    stack.store.upsertPeer('boss', null, null, true, 1);
+    for (const name of ['crew', 'news']) stack.core.groups('create', name, ['bob']);
+    stack.core.groups('starters', 'news', undefined, { starters: 'owner' });
+    const { stdout } = await runHook('session-start', '{}', envFor(stack, { MURMUR_HANDLE: 'bob' }), CLIENT_OPT('claude'));
+    expect(JSON.parse(stdout).hookSpecificOutput.additionalContext)
+      .toBe('murmur: you are bob, in @crew, @news (only boss starts threads there). Write to a group by that name.');
+  });
+
   it('sends the machine of the host: none for the broker machine, the id for another', async () => {
     const stack = await buildStack();
     await runHook('session-start', JSON.stringify({ session_id: 'here', cwd: '/work/here' }), envFor(stack), CLIENT_OPT('claude'));

@@ -120,6 +120,7 @@ beforeAll(async () => {
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' });
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' }).catch(() => {});
   clock += 600_000;
+  await ask(owner, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
   real = { thread: first.threadId, message: first.messageId, long: long.threadId };
 
   const access = new Access(home);
@@ -159,7 +160,7 @@ describe('the demo in the docs', () => {
   // A case answers only what it queued itself: hundreds of sends elsewhere each leave an answer waiting.
   beforeEach(() => { timers.length = 0; });
 
-  it.each(['overview', 'chat', 'chat/t3/m9', 'groups', 'group/crew/members', 'sessions/archived', 'session/lead', 'usage', 'health', 'settings', 'nope'])(
+  it.each(['overview', 'chat', 'chat/t3/m9', 'groups', 'group/crew/members', 'sessions/archived', 'session/lead', 'usage', 'health', 'settings', 'search', 'map', 'map/@crew', 'nope'])(
     'puts the document of /%s together as the dashboard does', async (path) => {
       const at = sw.of.pageAt(path);
       const mine = sw.of.assemble(file('frame.html'), file('pages/' + at.page + '.html'), at, '/');
@@ -190,6 +191,12 @@ describe('the demo in the docs', () => {
     ['search', (_i, g) => '/api/search?q=limit&group=' + g],
     ['health', () => '/api/health'],
     ['usage', () => '/api/usage?days=14'],
+    ['usage of one day', () => '/api/usage?days=14&day=' + dayOf(Date.now())],
+    ['usage of one session', (_i, _g, h) => '/api/usage?days=14&session=' + h],
+    ['paged search', () => '/api/search?q=limit*&offset=0&limit=50'],
+    ['map', () => '/api/map?since=0'],
+    ['map of one session', (_i, _g, h) => '/api/map?since=0&session=' + h],
+    ['map of one group', (_i, g) => '/api/map?since=0&group=' + g],
     ['status', () => '/api/status'],
     ['settings', () => '/api/settings'],
     ['groups', () => '/api/groups'],
@@ -198,7 +205,9 @@ describe('the demo in the docs', () => {
   ])('answers %s in the shape the server answers', async (name, url) => {
     const want = await served(url(real, 'crew', name === 'inbox of a session' ? 'loader' : 'lead'));
     const got = await demo(url(await demoIds(), 'team-api', 'load-tester'));
-    expect(names(got)).toEqual(names(want));
+    // A paged search keys its threads by id, and the ids differ: compare what one holds.
+    const flat = (v: Json): Json => (v.total === undefined ? v : { ...v, threads: Object.values(v.threads) });
+    expect(names(flat(got))).toEqual(names(flat(want)));
   });
 
   it('streams messages in the shape the server streams', async () => {
@@ -403,6 +412,39 @@ describe('the demo in the docs', () => {
     expect(await demo('/api/groups')).toHaveLength(4);
   });
 
+  it('pages a search, marks the words and says when no message has them all', async () => {
+    const all = await demo('/api/search?q=limit*&offset=0&limit=50');
+    const next = await demo('/api/search?q=limit*&offset=2&limit=2');
+    expect([next.total, next.hits]).toEqual([all.total, all.hits.slice(2, 4)]);
+    expect(all.hits[0].snippet.toLowerCase()).toContain('\u0002limit\u0003');
+    expect(Object.keys(all.threads).map(Number).sort()).toEqual([...new Set(all.hits.map((h: Json) => h.threadId))].sort());
+    expect(all.any).toBeUndefined();
+    expect((await demo('/api/search?q=limit+zebra&offset=0')).any).toBe(true);
+    expect((await demo('/api/search?q=&offset=0&sender=sam&limit=50')).total).toBeGreaterThan(0);
+  });
+
+  it('draws the map from the same messages, without the archived', async () => {
+    const m = await demo('/api/map?since=0');
+    const known = new Set((await demo('/api/status')).peers.filter((p: Json) => !p.archived).map((p: Json) => p.handle));
+    const named = [...m.sessions.map((s: Json) => s.handle), ...m.pairs.flatMap((p: Json) => [p.a, p.b]), ...m.threads.flatMap((t: Json) => t.participants)];
+    expect(named.filter((h: string) => !known.has(h))).toEqual([]);
+    for (const t of (await demo('/api/map?since=0&group=team-api')).threads) expect(m.threads).toContainEqual(t);
+    const lead = await demo('/api/map?since=0&session=api-lead');
+    expect(lead.threadsTotal).toBe(m.sessions.find((s: Json) => s.handle === 'api-lead').threads);
+  });
+
+  it('counts one day and one session as parts of the period', async () => {
+    const period = await demo('/api/usage?days=14');
+    const day = period.days[13];
+    const one = await demo('/api/usage?days=14&day=' + day.day);
+    expect([one.day, one.days, one.other]).toEqual([day.day, [day], null]);
+    const row = period.sessions.find((s: Json) => s.handle === 'api-lead');
+    const mine = await demo('/api/usage?days=14&session=api-lead');
+    expect([mine.handle, mine.sessions]).toEqual(['api-lead', [row]]);
+    const undelivered = (await demo('/api/health')).undelivered;
+    expect(undelivered.list.reduce((n: number, u: Json) => n + u.messages, 0)).toBe(undelivered.messages);
+  });
+
   it('counts in a week of a group the messages of its own threads', async () => {
     const since = Date.now() - 7 * 86_400_000;
     for (const g of await demo('/api/groups?detail=1')) {
@@ -423,6 +465,15 @@ describe('the demo in the docs', () => {
       const found = (await demo('/api/search?kinds=decision,pivot&current=1&group=' + g.name)).hits;
       expect([g.name, g.waiting, g.decisions]).toEqual([g.name, list.length, found.length]);
     }
+  });
+
+  it('has a group only you start threads in, and sets another', async () => {
+    const set = async (): Promise<Json[]> => (await demo('/api/groups')).filter((g: Json) => g.starters === 'owner').map((g: Json) => g.name);
+    expect(await set()).toEqual(['team-data']);
+    await demo('/api/groups', { action: 'starters', name: 'team-docs', starters: 'owner' });
+    expect(await set()).toEqual(['team-docs', 'team-data']);
+    await demo('/api/groups', { action: 'starters', name: 'team-docs', starters: 'all' });
+    expect(await set()).toEqual(['team-data']);
   });
 
   it('shows what the visitor does everywhere', async () => {

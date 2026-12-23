@@ -7,7 +7,7 @@ import { groups, visit } from '../links.js';
 import { hand, handed } from '../handover.js';
 import { setPageName } from '../rail.js';
 import { openComposer } from '../compose.js';
-import { draw, failure, follow, groupOf, href, load, loaded, skeleton } from '../rows.js';
+import { draw, failure, follow, groupOf, href, load, loaded, skeleton, youStart } from '../rows.js';
 import { takeNamed } from '../new-group.js';
 import { conversationTab, decisionsTab, membersTab, oldBroker } from '../group-tabs.js';
 import { topicsTab } from '../group-threads.js';
@@ -87,7 +87,7 @@ function paintGroup(error) {
   if (g && g.name !== one.name) {
     if (!one.renaming) toast('@' + one.name + ' is now @' + g.name, 'info');
     one.name = g.name;
-    history.replaceState(history.state, '', href(g.name, one.tab));
+    history.replaceState(history.state, '', href(g.name, one.tab) + location.search);
   }
   if (!g) {
     leaveView();
@@ -97,7 +97,7 @@ function paintGroup(error) {
     nodes.body.hidden = false;
     delete nodes.body.dataset.sig;
     nodes.body.replaceChildren(!loaded ? (error ? failure(error, () => groupPage.refresh()) : skeleton())
-      : h('div', { class: 'empty fade-in' }, h('p', { class: 'empty-t', text: 'There is no group called ' + one.name + '.' }),
+      : h('div', { class: 'empty lost fade-in' }, h('p', { class: 'empty-t', text: 'There is no group called ' + one.name + '.' }),
         h('a', { class: 'lk', href: groups(), text: 'All groups' })));
     return;
   }
@@ -109,7 +109,7 @@ function paintGroup(error) {
   const gone = g.members.filter((hd) => (peerOf(hd) || {}).presence === 'offline').length;
   nodes.meta.textContent = [plural(g.members.length, 'member', 'members') + (gone ? ', ' + gone + ' gone' : ''),
     ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', unsettled(g).n + ' ' + unsettled(g).word]),
-    'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ');
+    'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ') + youStart(g);
   paintTabs(g);
   const on = nodes.tabs.querySelector('[aria-selected="true"]');
   if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -135,7 +135,7 @@ export const groupPage = {
     if (!name) { visit(groups(), { replace: true }); return null; }
     if (!host) { host = node; build(); }
     const tab = TABS.some((t) => t[0] === args[1]) ? args[1] : 'threads';
-    if (args[1] === 'topics') history.replaceState(history.state, '', href(name, tab)); // the tab's former address
+    if (args[1] === 'topics') history.replaceState(history.state, '', href(name, tab) + location.search); // the tab's former address
     if (!one || one.name !== name || one.tab !== tab) {
       leaveView();
       // The same group on another tab keeps what tells it apart after a rename.

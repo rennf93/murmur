@@ -31,11 +31,15 @@ Every hook, MCP server and CLI command walks up its process ancestors and takes 
 (answer only with murmur_reply messageId 42; plain text never reaches the sender)
 ```
 
+  A message to a group says `to @team-api` in place of its members' names, and one to single sessions in a thread of that group ends in `in @team-api`, so a session always sees the name to write to. Claude Code, Codex, Gemini CLI and zcode sessions are also told their groups when they start.
+
 A session that a reply adds with `to` gets a different last line: it was not asked, so it acts on what changes for it and replies only if the message asks it something, or to disagree or report a blocker.
 
 ## Groups
 
 Targets are handles and groups. `@name` is always a group; a bare name is a handle, or the group of that name when no peer has that handle. Overlapping groups dedupe. Groups can be created, listed, added to, removed from and deleted. A send to just that group, with no `threadId` and no `topic`, continues the group's main conversation unless it is resolved or archived (a full one goes on in a new thread); a session that belongs only to other groups never writes into it, and starts a thread of its own. Each message records the groups it went to. A group send never delivers to its own sender, and skips archived members. The owner can rename a group, which keeps its history under the new name, and choose which of its threads is the conversation. Deleting a group never touches sessions, threads or history.
+
+The owner can set a group so that only the owner starts its threads (**Who starts threads** on its Settings tab, or `murmur groups starters <name> owner|all`). The broker then refuses (`owner_starts`), from anyone else: a send to the group that names no thread (also one that names its members instead), a new thread or a topic with no open thread there, a `to` or an `@` tag that brings the group into a thread of another group or of none, and moving a thread into it. Members still write in its threads with `threadId`, the topic of an open thread or a reply. A member's message to single sessions that names no thread starts a thread of no group. Each member is told at session start.
 
 ## Groups and their threads
 
