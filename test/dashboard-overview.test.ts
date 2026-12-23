@@ -236,3 +236,21 @@ describe('dashboard overview answer box', () => {
     expect(page.activeElement).toBe(tails[0]);
   });
 });
+
+describe('dashboard overview map', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+
+  it('says no presence of the owner, who has no session', async () => {
+    vi.resetModules();
+    fakeBrowser();
+    const { state } = await load<{ state: Record<string, unknown> }>('state.js');
+    const you = { handle: 'sam', isOwner: true, presence: 'presumed-offline' };
+    const lead = { handle: 'lead', isOwner: false, presence: 'busy', machine: 'studio' };
+    Object.assign(state, { owner: 'sam', peers: [you, lead], peerMap: new Map([['sam', you], ['lead', lead]]) });
+    const { paintMap } = await load<{ paintMap: (h: unknown, p: unknown[]) => boolean }>('overview-map.js');
+    const host = document.createElement('div') as unknown as Fake;
+    paintMap(host, []);
+    expect(host.textContent).toContain('lead, busy');
+    expect(host.textContent).not.toContain('presumed-offline');
+  });
+});

@@ -505,15 +505,23 @@ function resolve(to) {
 
 // What a text addresses with @: code and quoted lines do not count.
 function tagged(body, team, written) {
-  const text = body.replace(/```[\s\S]*?```|`[^`]*`|^[ \t]*>.*$/gm, ' ');
+  const text = body.replace(/^ {0,3}>.*$/gm, ' ').replace(/```[\s\S]*?```|`[^`]*`/g, ' ');
   const names = [...new Set([...text.matchAll(/(?<![\w/.@])@([a-z0-9][a-z0-9-]*)(?![\w/-])/gi)].map((x) => x[1].toLowerCase()))];
   const everyone = names.includes('everyone');
+  const notes = [];
   const found = names.flatMap((n) => {
+    if (n === 'everyone') return [];
+    if (n === 'team' && !team) {
+      notes.push('this thread has no group: name the sessions or a group');
+      return [];
+    }
     const group = members(n === 'team' ? team : n);
-    return group.length ? group : peer(n) ? [n] : [];
+    const reached = group.length ? group.filter((h) => !peer(h).archived) : peer(n) && !peer(n).archived ? [n] : [];
+    if (!reached.length && (group.length || peer(n) || n === 'team')) notes.push('@' + n + ' reached nobody');
+    return reached;
   }).concat(everyone ? peers.map((p) => p.handle) : []);
   const added = [...new Set(found)].filter((h) => h !== OWNER && !written.includes(h) && !peer(h).archived);
-  return { added, everyone };
+  return { added, everyone, notes };
 }
 
 // Who is told of their absence, as the broker words it.
@@ -559,7 +567,7 @@ function send(b) {
   let threadId = typeof b.threadId === 'number' ? b.threadId : null;
   const tags = tagged(b.body, threadId === null ? group?.name : threads.get(threadId).group, handles);
   const all = [...handles, ...tags.added];
-  need(all.length, 'no recipients resolved');
+  need(all.length, tags.notes[0] ?? 'no recipients resolved');
   const own = group ? group.name : homeOf(all[0]);
   if (threadId === null && group && b.topic) {
     threadId = [...threads].find(([, t]) => t.group === group.name && t.name === b.topic)?.[0] ?? newThread(own, null, b.topic);
@@ -570,7 +578,7 @@ function send(b) {
   const m = post(threadId, OWNER, b.body, states(all), { ...b, groups: named });
   if (tags.everyone) m.everyone = true;
   answerSoon(m, 'delivered');
-  const notes = awayNotes(handles);
+  const notes = [...awayNotes(handles), ...tags.notes];
   return {
     messageId: m.id, threadId, seq: m.seq, via: null,
     deliveries: m.deliveries.map((d) => ({ recipient: d.recipient, state: d.state, sentAt: m.createdAt, deliveredAt: null, ackedAt: null, repliedAt: null, latencyMs: null })),
@@ -591,7 +599,7 @@ function reply(b) {
   if (tags.everyone) m.everyone = true;
   // Read already, so the thread the owner just dealt with does not wait on them again.
   answerSoon(m, 'acknowledged');
-  return { messageId: m.id, threadId: m.threadId, seq: m.seq, recipients: to, ...(tags.added.length ? { tagged: tags.added } : {}), ...(tags.everyone ? { everyone: true } : {}) };
+  return { messageId: m.id, threadId: m.threadId, seq: m.seq, recipients: to, ...(tags.added.length ? { tagged: tags.added } : {}), ...(tags.everyone ? { everyone: true } : {}), ...(tags.notes.length ? { notes: tags.notes } : {}) };
 }
 
 function mark(ids, handle) {
@@ -609,7 +617,8 @@ function threadUpdate(b) {
   if (b.name !== undefined) meta.name = (b.name || '').trim() || null;
   if (b.state === 'resolved' && meta.state !== 'resolved') {
     const list = inThread(b.threadId);
-    const others = participants(list).filter((h) => h !== OWNER && !peer(h).archived);
+    // Who only got an announcement here is not told.
+    const others = participants(list.filter((m) => !m.everyone)).filter((h) => h !== OWNER && !peer(h).archived);
     post(b.threadId, OWNER, 'Resolved this thread.', states(others), { kind: 'status', quiet: true });
     mark(list.map((m) => m.id), OWNER);
   }

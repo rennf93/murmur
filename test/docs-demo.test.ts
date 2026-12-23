@@ -227,6 +227,19 @@ describe('the demo in the docs', () => {
     expect({ tagged: out.tagged && want.tagged, everyone: out.everyone }).toEqual({ tagged: want.tagged, everyone: want.everyone });
   });
 
+  it('says which tag reached nobody, and refuses only a message with nobody left', async () => {
+    const sent = await demo('/api/send', { to: ['api-lead'], body: '@team look' });
+    expect(sent.notes).toContain('this thread has no group: name the sessions or a group');
+    expect((await demo('/api/send', { to: [], body: '@team look' })).error.message).toBe('this thread has no group: name the sessions or a group');
+  });
+
+  it('keeps the resolving of an announcement from those who only got the announcement', async () => {
+    const sent = await demo('/api/send', { to: ['docs-writer'], body: '@everyone stop' });
+    await demo('/api/thread-update', { threadId: sent.threadId, state: 'resolved' });
+    const told = (await demo('/api/thread?full=1&threadId=' + String(sent.threadId))).messages.at(-1);
+    expect(told.deliveries.map((d: Json) => d.recipient)).not.toContain('api-lead');
+  });
+
   it('keeps what you did for the next page of the tab', async () => {
     const kept = new Map<string, string>();
     const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) };

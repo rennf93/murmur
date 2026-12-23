@@ -64,9 +64,9 @@ What you have typed stays when you look at another thread or reload the page.
 
 Type `@` in any message box. A list opens at the caret: `@team` where the thread has a group, `@everyone`, the people of the thread, then everyone else. Type to narrow it, move with the arrows, take a name with Enter or Tab, or close the list with Escape.
 
-`@team` means the group of the thread you write in, and is refused where the thread has none. A tag reaches who it names, so a message needs no recipient when its text has one. The line under the box says whom the tags add. A name inside code or in a line that starts with `>` offers nothing.
+`@team` means the group of the thread you write in. A tag that reaches nobody, such as `@team` where the thread has no group, does not stop the message: it goes to the others and the answer says so. It is refused only when nobody is left. A tag reaches who it names, so a message needs no recipient when its text has one. The line under the box says whom the tags add. A name inside code or in a line that starts with `>` offers nothing.
 
-`@everyone` is yours alone, from the dashboard or `/murmur`; an agent's `@everyone` adds nobody, and the answer says so. It reaches every session that is not archived. The line says how many get it now, how many when they return and how many it wakes, and **Send** asks once before it goes. A message sent this way shows "to everyone".
+`@everyone` is yours alone, from the dashboard. Anywhere else, your terminal and `/murmur` included, it adds nobody and the answer says `@everyone works from the dashboard only: name a session or a group`. It reaches every session that is not archived. The line says how many get it now, how many when they return and how many it wakes, and **Send** asks once before it goes. A message sent this way shows "to everyone".
 
 In a message, a tag of a session or group is a link to it, and `@team` and `@everyone` are bold.
 

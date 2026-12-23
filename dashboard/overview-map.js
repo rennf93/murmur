@@ -80,9 +80,11 @@ function lines(at, pairs, height) {
   }
   return box;
 }
-const node = ({ p, x, y }) => h('a', { class: 'node ' + p.presence, href: p.isOwner ? chat() : session(p.handle), 'data-k': p.handle, 'data-n': p.handle,
-  style: { left: x + '%', top: y + 'px' } },
-  avatar(p.handle), h('span', { class: 'node-name', text: nameOf(p.handle) }), h('span', { class: 'sr-only', text: ', ' + p.presence }));
+// The owner has no session, so there is no presence to tell.
+const node = ({ p, x, y }) => h('a', { class: p.isOwner ? 'node' : 'node ' + p.presence, href: p.isOwner ? chat() : session(p.handle), 'data-k': p.handle,
+  'data-n': p.handle, style: { left: x + '%', top: y + 'px' } },
+  avatar(p.handle), h('span', { class: 'node-name', text: nameOf(p.handle) }),
+  p.isOwner ? null : h('span', { class: 'sr-only', text: ', ' + p.presence }));
 function describe(pairs) {
   const top = pairs.reduce((best, x) => (!best || x.count > best.count ? x : best), null);
   return top ? nameOf(top.a) + ' talks most with ' + nameOf(top.b) + ', ' + plural(top.count, 'message', 'messages') + ' in the last hour'
