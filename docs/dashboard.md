@@ -17,6 +17,8 @@ If the browser shows **Sign in to murmur** instead, run `murmur dashboard --code
 
 Every page has an ordinary address: Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
 
+Moving between pages keeps, in that tab, the list's view, filter, kinds, person and scroll place, what you have typed and, after Back or a reload, where you were reading. A message still on its way when you leave a page is sent by the next one if that opens within 45 seconds; later than that, a notice keeps its text with **Copy text**. The tab's title names the page, behind the number of messages waiting on you. A group's or a session's page has its name as the heading, with the way back to the list beside it.
+
 ## Read and answer what waits on you
 
 1. Open **Chat** and keep **Waiting on you** chosen. The number beside it counts the messages.
