@@ -31,6 +31,40 @@ function written(node: Node): Node | undefined {
 }
 
 /** Whether it is state, or a property of it. A call on the way makes a copy, and ends the search. */
+// What the browser brings; anything else a module names is its own or imported.
+const GLOBALS = new Set([...Object.getOwnPropertyNames(globalThis), 'window', 'document', 'location', 'history', 'localStorage', 'sessionStorage',
+  'addEventListener', 'removeEventListener', 'dispatchEvent', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame',
+  'innerWidth', 'innerHeight', 'getSelection', 'open', 'Node', 'Element', 'HTMLElement', 'DocumentFragment', 'EventSource', 'ResizeObserver',
+  'IntersectionObserver', 'MutationObserver', 'CSS', 'scrollTo',
+  // theme.js, a plain script every page loads first.
+  'root', 'mqDark']);
+
+/** Names a module uses and neither declares nor imports. Coarse on purpose: a name declared anywhere in the file counts. */
+function unknownNames(all: Node[]): string[] {
+  const declared = new Set<unknown>();
+  const notUses = new Set<unknown>();
+  const declare = (p: unknown): void => {
+    if (p !== null && typeof p === 'object') {
+      for (const n of nodes(p as Node)) {
+        if (n.type === 'Identifier') declared.add(n.name);
+      }
+    }
+  };
+  for (const n of all) {
+    if (n.type === 'VariableDeclarator' || n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ClassDeclaration') declare(n.id);
+    if (/Function/.test(n.type)) (n.params as unknown[]).forEach(declare);
+    if (n.type === 'CatchClause') declare(n.param);
+    if (/^Import.*Specifier$/.test(n.type)) declare(n.local);
+    if (n.type === 'MemberExpression' && n.computed !== true) notUses.add(n.property);
+    if (/^(Property|MethodDefinition|PropertyDefinition)$/.test(n.type) && n.computed !== true && n.shorthand !== true) notUses.add(n.key);
+    if (n.type === 'ImportSpecifier') notUses.add(n.imported);
+    if (n.type === 'ExportSpecifier') notUses.add(n.exported);
+    if (/^(LabeledStatement|BreakStatement|ContinueStatement)$/.test(n.type)) notUses.add(n.label);
+  }
+  const used = all.filter((n) => n.type === 'Identifier' && !notUses.has(n)).map((n) => n.name as string);
+  return [...new Set(used)].filter((name) => !declared.has(name) && !GLOBALS.has(name));
+}
+
 function ofState(node: Node | undefined): boolean {
   let at = node as (Node & { name?: string; object?: Node }) | undefined;
   while (at?.type === 'MemberExpression') {
@@ -58,7 +92,7 @@ const code = new Map(files.map((file) => {
     .map((n) => 'line ' + String(line(n.start)));
   // A string or a regular expression too long for a line stays whole.
   const whole = new Set(all.filter((n) => n.type === 'Literal' && n.end - n.start > 120).map((n) => line(n.start)));
-  return [file, { lines: text.split('\n'), imports, long, writes, whole }] as const;
+  return [file, { lines: text.split('\n'), imports, long, writes, whole, unknown: unknownNames(all) }] as const;
 }));
 
 /** The first way from `file` back to itself, or null. */
@@ -96,6 +130,10 @@ describe('dashboard redraws', () => {
 describe('dashboard modules', () => {
   it.each(files)('%s imports files that exist', (file) => {
     expect(code.get(file)?.imports.filter((to) => !code.has(to))).toEqual([]);
+  });
+
+  it.each(files)('%s declares or imports every name it uses', (file) => {
+    expect(code.get(file)!.unknown).toEqual([]);
   });
 
   it.each(files)('%s is in no import cycle', (file) => {

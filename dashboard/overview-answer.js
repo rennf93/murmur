@@ -43,7 +43,11 @@ async function loadQuestion(an) {
     const msg = res.messages.find((x) => x.id === item.id);
     if (!msg) return;
     const text = String(msg.body || '');
-    an.question.replaceChildren(bodyBlock(text));
+    // The row says the subject already.
+    const [first, ...rest] = text.split('\n');
+    const more = first.trim() === item.firstLine.trim() ? rest.join('\n').trim() : text;
+    an.question.replaceChildren(...(more ? [bodyBlock(more)] : []));
+    an.question.hidden = !more;
     an.reply.to = res.replyTo || null;
     an.reply.canChoice = an.reply.canChoice || /^\s*CHOICE\b/i.test(text) || /CHOICE\s*</.test(text);
     paintWho(an);

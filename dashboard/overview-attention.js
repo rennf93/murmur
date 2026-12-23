@@ -1,6 +1,7 @@
 /* "Needs attention": the owner's inbox oldest first, then problems, then questions nobody answered between sessions.
    Rows are kept by key and never rebuilt, so an open answer box keeps its text and the focus. */
 import { h, icon, empty, reduced } from './dom.js';
+import { brokerAway } from './api.js';
 import { state } from './state.js';
 import { ago, isArchived, nameOf, plural, subjectParts } from './format.js';
 import { health, session, thread } from './links.js';
@@ -17,7 +18,7 @@ export const owed = () => (state.inbox ? state.inbox.threads : [])
 /** What the rail counts on Health, one row each. */
 export function problemRows() {
   const a = state.health;
-  if (state.healthError?.code === 'broker_down') {
+  if ((state.healthError && brokerAway(state.healthError))) {
     return [{ key: 'p:down', icon: 'alert', tone: 'bad', title: 'The broker is not running', sub: 'Nothing is delivered until it is back', go: health() }];
   }
   if (!a || a.version === null) return [];

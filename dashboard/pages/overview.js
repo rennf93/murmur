@@ -2,10 +2,10 @@
 import { h, icon, rolls, sk, skRow } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import { ago, fmtN, folderOf, isLive, machineOf, momentOf, nameOf, plural, rel, subjectParts, timeEl } from '../format.js';
-import { api } from '../api.js';
+import { api, brokerAway } from '../api.js';
 import { chat, group, groups as allGroups, health, session, sessions, thread, usage } from '../links.js';
 import { hand } from '../handover.js';
-import { loadInbox, problems, reloadAll } from '../store.js';
+import { healthSoon, loadInbox, problems, reloadAll } from '../store.js';
 import { avatar } from '../people.js';
 import { openKinds } from '../palette.js';
 import { draw, failure, note } from '../rows.js';
@@ -60,7 +60,7 @@ function paintNumbers() {
 }
 function troubleLine() {
   const a = state.health;
-  if (state.healthError?.code === 'broker_down') return 'the broker is not running';
+  if ((state.healthError && brokerAway(state.healthError))) return 'the broker is not running';
   if (!a) return '';
   if (a.version === null) return 'restart the broker';
   const near = a.near.sessions.length;
@@ -143,8 +143,8 @@ function paintMapPanel() {
   map.node.hidden = !paintMap(map.body, state.health?.pairs || []);
 }
 function paintAway() {
-  const down = state.healthError?.code === 'broker_down' || state.stale;
-  parts.host.classList.toggle('away', down);
+  const down = (state.healthError && brokerAway(state.healthError)) || state.stale;
+  parts.host.classList.toggle('broker-away', down);
   parts.away.hidden = !down;
 }
 function paint() {
@@ -182,6 +182,8 @@ async function loadUsage() {
 }
 /* What fails keeps what it showed; the next round asks again. */
 async function refresh() {
+  // With the broker away nothing arrives, so nothing else would ask.
+  if (state.stale || state.healthError) healthSoon();
   paint();
   // An answer given elsewhere sends no message, so the inbox is asked for too.
   await Promise.allSettled([loadInbox(), loadSince(), loadUsage()]);
@@ -207,7 +209,7 @@ function build() {
   const away = note('The broker is not running. This is what was loaded before.');
   away.hidden = true;
   away.classList.add('ov-away');
-  return { need, working, waiting, trouble, panels, all, away, wait: h('div'), failed: null };
+  return { need, working, waiting, trouble, panels, all, away, wait: h('div', { class: 'ov-wait' }), failed: null };
 }
 start({
   id: 'overview',
