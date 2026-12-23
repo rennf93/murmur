@@ -4,7 +4,11 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
 Everyone signs in to the dashboard once after this update: the old links with a token no longer work.
+
+To update: restart the broker and the dashboard, run `murmur install hummin` and `murmur install opencode` again if you use them, and restart your sessions. The first start of the new broker changes the database, so back up `murmur.db` before it.
 
 ### Added
 
@@ -374,7 +378,8 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/rennf93/murmur/releases/tag/v0.7.0
 [0.6.0]: https://github.com/rennf93/murmur/releases/tag/v0.6.0
 [0.5.2]: https://github.com/rennf93/murmur/releases/tag/v0.5.2
 [0.5.1]: https://github.com/rennf93/murmur/releases/tag/v0.5.1
