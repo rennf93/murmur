@@ -5,9 +5,10 @@ import { onRedraw, state } from './state.js';
 import { key } from './api.js';
 import { closePop, hideTip, moved, tipEl, toast } from './windows.js';
 import { lands } from './looks.js';
+import { setPane } from './store.js';
 
 export function showPane(p) {
-  state.pane = p;
+  setPane(p);
   el.app.dataset.pane = p;
 }
 export const mqNarrow = window.matchMedia('(max-width: 1023.98px)');

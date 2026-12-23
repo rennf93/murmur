@@ -8,14 +8,15 @@ import { kept } from './nav.js';
 import { isMsgRef, openMessage, openRef, openThread, viewShown } from './jump.js';
 import { bodyBlock, inline } from './body.js';
 import { avatar, personItem, plusBtn } from './people.js';
-import { isWaiting, markDone, threadCount } from './store.js';
+import { addEarlier, appendMessage, isWaiting, markDone, reopenThread, resolveThread, setBody, setDeliveries, threadCount } from './store.js';
 import { loadInfoSoon, paintHead, repaintHeadFull } from './thread-head.js';
 
+let leftOffAt = null;
 /* Where the owner left off: one line before the first message since then that is not theirs. */
 export async function visit() {
   try {
     const { since } = await api('/api/visit', { method: 'POST', body: {} });
-    if (since !== state.since) { state.since = since; placeSince(); }
+    if (since !== leftOffAt) { leftOffAt = since; placeSince(); }
   } catch (_) { /* the next one tries again */ }
 }
 function sinceLabel(ts) {
@@ -25,10 +26,10 @@ function sinceLabel(ts) {
 }
 function placeSince() {
   const t = state.thread;
-  if (!t || $('#tv-col .since', el.view) || !state.since) return;
-  const m = t.messages.find((x) => x.createdAt > state.since && x.sender !== state.owner);
+  if (!t || $('#tv-col .since', el.view) || !leftOffAt) return;
+  const m = t.messages.find((x) => x.createdAt > leftOffAt && x.sender !== state.owner);
   const c = m && $('#m-' + m.id, el.view);
-  if (c) c.before(h('div', { class: 'since', role: 'separator', 'aria-label': sinceLabel(state.since) }, h('span', { text: sinceLabel(state.since) })));
+  if (c) c.before(h('div', { class: 'since', role: 'separator', 'aria-label': sinceLabel(leftOffAt) }, h('span', { text: sinceLabel(leftOffAt) })));
 }
 export function renderCards() {
   const t = state.thread;
@@ -56,10 +57,7 @@ async function showEarlier(ev) {
     if (!state.thread || state.thread.id !== t.id) return;
     const have = new Set(t.messages.map((m) => m.id));
     const fresh = data.messages.filter((m) => !have.has(m.id));
-    t.messages = fresh.concat(t.messages).sort((a, b) => a.seq - b.seq);
-    t.topSeq = t.messages[0].seq;
-    t.omitted = Math.max(0, t.omitted - fresh.length);
-    t.hasEarlier = fresh.length > 0 && (t.mode === 'latest' ? t.omitted > 0 : t.topSeq > 0);
+    addEarlier(t, fresh);
     const scroll = $('.tv-scroll', el.view);
     const before = scroll.scrollHeight - scroll.scrollTop;
     renderCards();
@@ -170,7 +168,7 @@ export async function refreshDeliveries() {
     for (const fresh of data.messages) {
       const known = t.messages.find((x) => x.id === fresh.id);
       if (!known || !$('#m-' + fresh.id, el.view)) continue;
-      known.deliveries = fresh.deliveries || [];
+      setDeliveries(known, fresh.deliveries || []);
       paintFoot(known);
     }
   } catch (_) { /* the next live message tries again */ }
@@ -181,7 +179,7 @@ export async function showLive(m) {
     try {
       const r = await api('/api/thread?threadId=' + m.threadId + '&full=1&around=' + m.seq + '&radius=0');
       const whole = r.messages.find((x) => x.id === m.id);
-      if (whole) m.body = whole.body;
+      if (whole) setBody(m, whole.body);
     } catch (_) { /* what was sent is better than nothing */ }
   }
   appendLive(m);
@@ -193,17 +191,15 @@ function appendLive(m) {
   // Any new message reopens and unarchives a thread; the server's own resolve notice is the one exception.
   // A notice older than the thread's last change of state says nothing new.
   const late = m.createdAt <= (t.stateAt || 0);
-  if (m.kind === 'status' && /^Resolved this thread/.test(m.body || m.firstLine || '')) { if (!late) { t.state = 'resolved'; t.stateBy = m.sender; t.stateAt = m.createdAt; repaintHeadFull(); } }
-  else if (!late && (t.state === 'resolved' || t.archived)) { t.state = 'open'; t.archived = false; repaintHeadFull(); }
+  if (m.kind === 'status' && /^Resolved this thread/.test(m.body || m.firstLine || '')) { if (!late) { resolveThread(t, m); repaintHeadFull(); } }
+  else if (!late && (t.state === 'resolved' || t.archived)) { reopenThread(t); repaintHeadFull(); }
   // The live feed carries recipients but not their states: show them as updating, then read the real ones.
-  if (!m.deliveries) { m.deliveries = (m.recipients || []).map((r) => ({ recipient: r, state: 'unknown' })); refreshDeliveriesSoon(); }
+  if (!m.deliveries) { setDeliveries(m, (m.recipients || []).map((r) => ({ recipient: r, state: 'unknown' }))); refreshDeliveriesSoon(); }
   const scroll = $('.tv-scroll', el.view);
   const col = $('#tv-col', el.view);
   if (!scroll || !col) return;
   const stick = viewShown() ? nearBottom(scroll) : !!(kept.find((k) => k.node === scroll) || {}).bottom;
-  t.messages.push(m);
-  t.messages.sort((a, b) => a.seq - b.seq);
-  t.latestSeq = Math.max(t.latestSeq, m.seq);
+  appendMessage(t, m);
   const c = card(m);
   c.classList.add('flash');
   col.insertBefore(c, [...col.querySelectorAll('.msg')].find((n) => Number(n.dataset.seq) > m.seq) || null);

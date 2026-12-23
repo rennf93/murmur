@@ -6,7 +6,7 @@ import { DATE_SHORT, ago, now, peerOf } from './format.js';
 import { api, key } from './api.js';
 import { announce, confirmDialog, copyText, here, once, openKeys, toast } from './windows.js';
 import { setThemePref } from './looks.js';
-import { loadSettings, loadStatus } from './store.js';
+import { loadSettings, loadStatus, setOfflineOpen, setProfile } from './store.js';
 import { paintSendHints } from './box-tools.js';
 import { forgetDrafts } from './box.js';
 import { renderPeers } from './sidebar.js';
@@ -147,9 +147,7 @@ function profileSections() {
       if (d !== (st.display || '')) body.display = d;
       if (r !== (st.role || '')) body.role = r;
       st = await api('/api/settings', { method: 'POST', body });
-      state.settings = st;
-      const me = peerOf(state.owner);
-      if (me) { me.display = st.display || null; me.role = st.role || null; }
+      setProfile(st);
       renderPeers();
       toast('Profile saved');
       loadStatus().catch(() => {});
@@ -198,7 +196,7 @@ function build(host) {
       row('Default delivery', 'Used when you do not pick one. fyi and status still default to notify.', pick(prefs.mode, 'Default delivery', delivery, (v) => { prefs.mode = v; lsSet('murmur-mode', v); })),
       row('Send with', 'Shift Enter always adds a line.', pick(prefs.send, 'Send with', [{ value: 'mod', label: MOD + ' Enter' }, { value: 'enter', label: 'Enter' }], (v) => { prefs.send = v; lsSet('murmur-send', v === 'enter' ? 'enter' : null); paintSendHints(); }))),
     section('Sidebar',
-      row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => { prefs.offline = v; lsSet('murmur-offline', v ? '1' : null); state.offlineOpen = v; renderPeers(); }))),
+      row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => { prefs.offline = v; lsSet('murmur-offline', v ? '1' : null); setOfflineOpen(v); renderPeers(); }))),
     mine.about,
   ];
   // Section links: buttons, since an address after # names a page.

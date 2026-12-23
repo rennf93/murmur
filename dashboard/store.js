@@ -176,3 +176,61 @@ export async function groupCall(action, name, members, more) {
   await loadGroups();
   return r;
 }
+
+/* What happens above changes the shared data here. None of these draws. */
+export function selectThread(id) { state.sel = id; }
+export function setShown(hash) { state.shown = hash; }
+export function openingThread(id, hash) {
+  state.sel = id;
+  state.shown = hash;
+  state.thread = null; // no key acts on a thread that is not on screen
+}
+export function setThread(t) { state.thread = t; }
+export function dropThread() { state.sel = null; state.thread = null; state.shown = null; state.dock = null; }
+export function setDock(d) { state.dock = d; }
+export function setFocusBox(id) { state.focusBox = id; }
+export function setPane(p) { state.pane = p; }
+export function setViewName(v) { state.view = v; }
+export function setPersonFilter(handle) { state.person = handle; }
+export function toggleKind(k) { if (state.kinds.has(k)) state.kinds.delete(k); else state.kinds.add(k); }
+export function clearFilters() { state.person = null; state.kinds.clear(); }
+export function setFilter(v) { state.tfilter = v; state.threads = []; state.hasMore = false; state.loading.list = true; }
+export function addOlder(rows, more) {
+  for (const t of rows) { state.threads.push(t); state.index.set(t.threadId, t); }
+  state.hasMore = more;
+}
+export function pickThreads(ids) { for (const id of ids) state.picked.add(id); }
+export function unpickThread(id) { state.picked.delete(id); }
+export function clearPicked() { state.picked.clear(); }
+export function setPeerQuery(q) { state.peerQ = q; }
+export function setOfflineOpen(on) { state.offlineOpen = on; }
+export function setStale(on) { state.stale = on; }
+export function setThemeDark(on) { state.themeDark = on; }
+/** The settings as the broker saved them, and the owner's own row until the next status. */
+export function setProfile(st) {
+  state.settings = st;
+  const me = state.peerMap.get(state.owner);
+  if (me) { me.display = st.display || null; me.role = st.role || null; }
+}
+/* The open thread. It is passed in: after an await it may no longer be state.thread. */
+export function addEarlier(t, fresh) {
+  t.messages = fresh.concat(t.messages).sort((a, b) => a.seq - b.seq);
+  t.topSeq = t.messages[0].seq;
+  t.omitted = Math.max(0, t.omitted - fresh.length);
+  t.hasEarlier = fresh.length > 0 && (t.mode === 'latest' ? t.omitted > 0 : t.topSeq > 0);
+}
+export function showLatest(t, messages, data) {
+  Object.assign(t, { messages, latestSeq: data.latestSeq, omitted: data.omitted || 0, mode: 'latest', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: (data.omitted || 0) > 0 });
+}
+export function appendMessage(t, m) {
+  t.messages.push(m);
+  t.messages.sort((a, b) => a.seq - b.seq);
+  t.latestSeq = Math.max(t.latestSeq, m.seq);
+}
+export function resolveThread(t, m) { t.state = 'resolved'; t.stateBy = m.sender; t.stateAt = m.createdAt; }
+export function reopenThread(t) { t.state = 'open'; t.archived = false; }
+export function setChainEnd(t, end) { t.chainEnd = end; }
+export function setContinuedBy(t, id) { t.continuedBy = id; }
+export function setThreadInfo(t, info) { t.info = info; }
+export function setDeliveries(m, list) { m.deliveries = list; }
+export function setBody(m, body) { m.body = body; }

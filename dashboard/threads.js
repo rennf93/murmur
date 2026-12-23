@@ -7,11 +7,16 @@ import { announce, openMenu, openedPop, toast } from './windows.js';
 import { chatHash, chatPage, closeNav, go, mqNarrow, page } from './nav.js';
 import { openThread } from './jump.js';
 import { groupItem, plusBtn, stack } from './people.js';
-import { PAGE, filterQS, listError, listQS, loadThreads, refilter, reloadAll } from './store.js';
+import { addOlder, clearFilters, filterQS, listError, listQS, loadThreads, PAGE, refilter, reloadAll, setFilter, setPersonFilter, setViewName, toggleKind, unpickThread } from './store.js';
 import { baseRows, currentRows } from './list-rows.js';
 import { clearPicks, hideRowAct, renderBulk, showRowAct, togglePick } from './bulk.js';
 import { setCount } from './rail.js';
 
+/* What the list showed last: which rows are new, and which kinds to offer. */
+let rowsEnter = true;
+const seenRows = new Set();
+let freshRows = new Set();
+let kindsSeen = new Set();
 async function loadOlder() {
   const last = state.threads[state.threads.length - 1];
   if (!last) return;
@@ -22,18 +27,17 @@ async function loadOlder() {
     const page = await api('/api/threads?limit=' + PAGE + qs + '&beforeAt=' + last.lastAt + '&beforeId=' + last.threadId);
     if (qs !== filterQS()) return;
     const seen = new Set(state.threads.map((t) => t.threadId));
-    for (const t of page) if (!seen.has(t.threadId)) { state.threads.push(t); state.index.set(t.threadId, t); }
-    state.hasMore = page.length === PAGE;
+    addOlder(page.filter((t) => !seen.has(t.threadId)), page.length === PAGE);
   } catch (e) { toast(e.message, 'err'); }
   renderList();
 }
 export function goWaiting() {
-  state.person = null; state.kinds.clear();
+  clearFilters();
   goView('waiting'); redraw('people');
   if (mqNarrow.matches) closeNav();
 }
 export function setPerson(handle) {
-  state.person = handle;
+  setPersonFilter(handle);
   if (page !== chatPage) go(chatHash);
   redraw('people');
   if (handle && state.view === 'waiting') setView('all'); else refilter();
@@ -47,10 +51,10 @@ function rowEl(r, tabbable, idx) {
   const shown = r.kinds.slice(0, r.pending && r.groups.length ? 0 : extra ? 1 : 2);
   const hidden = Math.max(0, r.groups.length - 1) + r.kinds.length - shown.length;
   const labels = () => r.groups.map(groupItem).concat(r.kinds.map((k) => ({ dot: k, label: k })));
-  const fresh = state.fresh.has(r.id);
-  const node = h('div', { class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '') + (state.enter && idx < 10 ? ' row-in' : ''), role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked), 'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
+  const fresh = freshRows.has(r.id);
+  const node = h('div', { class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '') + (rowsEnter && idx < 10 ? ' row-in' : ''), role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked), 'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
     onclick: (e) => { if (e.shiftKey || e.metaKey || e.ctrlKey) { e.preventDefault(); togglePick(r.id, e.shiftKey); } else openThread(r.id); },
-    onmouseenter: () => showRowAct(r.id), onfocus: () => showRowAct(r.id), style: state.enter && idx < 10 ? { animationDelay: idx * 28 + 'ms' } : null },
+    onmouseenter: () => showRowAct(r.id), onfocus: () => showRowAct(r.id), style: rowsEnter && idx < 10 ? { animationDelay: idx * 28 + 'ms' } : null },
     h('span', { class: 'chk', 'aria-hidden': 'true', onclick: (e) => { e.stopPropagation(); togglePick(r.id, e.shiftKey); } }, icon('check', 'xs')),
     h('div', { class: 'row-top' },
       sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
@@ -110,7 +114,7 @@ function renderSeg() {
 const TFILTERS = [['unarchived', 'Active', 'Everything except archived'], ['open', 'Open', 'Not resolved yet'], ['resolved', 'Resolved', 'Marked resolved'], ['archived', 'Archived', 'Hidden from the default list'], ['all', 'Everything', 'Including archived']];
 function setTFilter(v) {
   if (state.tfilter === v) return;
-  state.tfilter = v; state.threads = []; state.hasMore = false; state.loading.list = true; state.enter = true; state.fresh.clear(); state.seen.clear();
+  setFilter(v); rowsEnter = true; freshRows.clear(); seenRows.clear();
   clearPicks(true);
   renderList();
   loadThreads().catch(listError);
@@ -119,8 +123,8 @@ function renderChips() {
   const rows = baseRows();
   // Kinds seen without a kind filter, plus the chosen ones: a filtered page holds little else.
   const inRows = new Set(rows.flatMap((r) => r.kinds));
-  if (!state.kinds.size) state.seenKinds = inRows;
-  const present = KINDS.filter((k) => state.kinds.has(k) || (state.kinds.size ? state.seenKinds : inRows).has(k));
+  if (!state.kinds.size) kindsSeen = inRows;
+  const present = KINDS.filter((k) => state.kinds.has(k) || (state.kinds.size ? kindsSeen : inRows).has(k));
   const parts = [];
   if (state.view === 'all') {
     const cur = TFILTERS.find((f) => f[0] === state.tfilter);
@@ -132,7 +136,7 @@ function renderChips() {
     parts.push(h('button', { type: 'button', class: 'chip on', 'aria-label': 'Clear filter, with ' + nameOf(state.person), onclick: () => setPerson(null) }, 'With ' + nameOf(state.person), icon('x', 'xs')));
   }
   for (const k of present) {
-    parts.push(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.kinds.has(k)), onclick: () => { if (state.kinds.has(k)) state.kinds.delete(k); else state.kinds.add(k); refilter(); } }, h('i', { class: 'mdot k-' + k }), k));
+    parts.push(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.kinds.has(k)), onclick: () => { toggleKind(k); refilter(); } }, h('i', { class: 'mdot k-' + k }), k));
   }
   const keepFocus = document.activeElement && el.chips.contains(document.activeElement) ? document.activeElement.id || document.activeElement.textContent : null;
   el.chips.replaceChildren(...parts);
@@ -162,10 +166,10 @@ export function renderList() {
   }
   renderChips();
   const rows = currentRows();
-  for (const id of [...state.picked]) if (!rows.some((r) => r.id === id)) state.picked.delete(id);
-  const prevSeen = state.seen.size > 0;
-  state.fresh = new Set(prevSeen ? rows.filter((r) => !state.seen.has(r.id)).map((r) => r.id) : []);
-  rows.forEach((r) => state.seen.add(r.id));
+  for (const id of [...state.picked]) if (!rows.some((r) => r.id === id)) unpickThread(id);
+  const prevSeen = seenRows.size > 0;
+  freshRows = new Set(prevSeen ? rows.filter((r) => !seenRows.has(r.id)).map((r) => r.id) : []);
+  rows.forEach((r) => seenRows.add(r.id));
   if (!rows.length) {
     host.replaceChildren(); host.hidden = true;
     // Never "nothing matches" while there are threads the filter has not been asked about.
@@ -176,18 +180,18 @@ export function renderList() {
     else if (unread) box.replaceChildren(empty('message', 'No match in the loaded threads', 'Older threads have not been searched yet.', { label: 'Load older threads', run: loadOlder }));
     else if (state.view === 'waiting' && !filtered) box.replaceChildren(empty('inbox', 'Nothing is waiting on you', 'Questions and replies addressed to you will show up here.', { label: 'Browse all threads', run: () => setView('all') }));
     else if (state.view === 'all' && !filtered && f !== 'unarchived') box.replaceChildren(empty('archive', 'No ' + (f === 'all' ? '' : TFILTERS.find((x) => x[0] === f)[1].toLowerCase() + ' ') + 'threads', 'Nothing matches this view yet.', { label: 'Show active threads', run: () => setTFilter('unarchived') }));
-    else box.replaceChildren(empty('message', 'No threads here', filtered ? 'Nothing matches the current filters.' : 'Threads appear once agents start talking.', filtered ? { label: 'Clear filters', run: () => { state.person = null; state.kinds.clear(); redraw('people'); refilter(); } } : null));
+    else box.replaceChildren(empty('message', 'No threads here', filtered ? 'Nothing matches the current filters.' : 'Threads appear once agents start talking.', filtered ? { label: 'Clear filters', run: () => { clearFilters(); redraw('people'); refilter(); } } : null));
   } else {
     box.replaceChildren(); host.hidden = false;
     const tabId = rows.some((r) => r.id === state.sel) ? state.sel : rows[0].id;
     // A thread that rose moves there: where each row was, then a transform from it.
-    const was = new Map(state.enter || reduced ? [] : [...host.children].map((n) => [n.dataset.id, n.offsetTop]));
+    const was = new Map(rowsEnter || reduced ? [] : [...host.children].map((n) => [n.dataset.id, n.offsetTop]));
     host.replaceChildren(...rows.map((r, i) => rowEl(r, r.id === tabId, i)));
     for (const n of was.size ? host.children : []) {
       const d = was.has(n.dataset.id) ? was.get(n.dataset.id) - n.offsetTop : 0;
       if (d) n.animate([{ transform: 'translateY(' + d + 'px)' }, { transform: 'none' }], { duration: 250, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
     }
-    state.enter = false;
+    rowsEnter = false;
     fitRows();
     const f = focused && $(focused, host);
     if (f) f.focus({ preventScroll: true });
@@ -201,7 +205,7 @@ export function renderList() {
   }
 }
 export function setView(v) {
-  state.view = v; state.enter = true; state.seen.clear(); state.fresh.clear();
+  setViewName(v); rowsEnter = true; seenRows.clear(); freshRows.clear();
   clearPicks(true);
   refilter();
   announce(v === 'waiting' ? 'Waiting on you' : 'All threads');

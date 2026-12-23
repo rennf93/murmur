@@ -8,6 +8,7 @@ import { avatar } from './people.js';
 import { goWaiting } from './threads.js';
 import { newGroup } from './new-group.js';
 import { cleanUp } from './session-actions.js';
+import { setOfflineOpen } from './store.js';
 
 function peerRow(p) {
   const you = p.isOwner;
@@ -35,6 +36,7 @@ function groupRow(g) {
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub num', text: plural(n, 'member', 'members') }), h('span', { class: 'stack mini', 'aria-hidden': 'true' }, g.members.slice(0, 3).map((x) => avatar(x)))))),
     h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Members of ' + g.name, onclick: () => go('#/group/' + g.name + '/members') }, icon('dots', 's')));
 }
+let offlineAnim = false;
 export function renderPeers() {
   const host = el.people;
   if (state.loading.peers) { host.replaceChildren(skPeer(), skPeer(), skPeer(), skPeer(), skPeer()); return; }
@@ -63,15 +65,15 @@ export function renderPeers() {
       gs.length ? gs.map(groupRow) : h('p', { class: 'group-empty', text: q ? 'No group matches.' : 'No groups yet. Make one to message several people at once.' })),
     off.length ? h('div', { class: 'group' },
       h('div', { class: 'disclose-row' },
-        h('button', { type: 'button', class: 'disclose', 'aria-expanded': String(!!offOpen), 'aria-controls': 'offline-list', onclick: () => { state.offlineOpen = !state.offlineOpen; state.offlineAnim = true; renderPeers(); } },
+        h('button', { type: 'button', class: 'disclose', 'aria-expanded': String(!!offOpen), 'aria-controls': 'offline-list', onclick: () => { setOfflineOpen(!state.offlineOpen); offlineAnim = true; renderPeers(); } },
           icon('right', 'xs'), 'Offline (' + fmtN(off.length) + ')'),
         cleanBtn()),
-      h('div', { id: 'offline-list', class: state.offlineAnim ? 'fade-in' : null, hidden: !offOpen }, offOpen ? off.map(peerRow) : null)) : null,
+      h('div', { id: 'offline-list', class: offlineAnim ? 'fade-in' : null, hidden: !offOpen }, offOpen ? off.map(peerRow) : null)) : null,
     // With no offline row the button stands here: unused names still need a way out.
     archived ? h('div', { class: 'disclose-row' }, h('a', { class: 'peer-arch', id: 'archived-link', href: '#/sessions/archived' }, 'Archived (' + fmtN(archived) + ')'), off.length ? null : cleanBtn()) : null,
     !ps.length && !gs.length ? h('p', { class: 'empty-l', style: { padding: '24px 10px', textAlign: 'center', margin: '0 auto' }, text: state.peerQ.trim() ? 'Nobody matches "' + state.peerQ.trim() + '".' : 'No one to show yet.' }) : null,
   ];
-  state.offlineAnim = false; // the fade plays only when the user opens the list, not on every 10 s refresh
+  offlineAnim = false; // the fade plays only when the user opens the list, not on every 10 s refresh
   const ae = document.activeElement;
   const keep = ae && host.contains(ae) ? (ae.dataset.handle ? 'h:' + ae.dataset.handle : ae.dataset.group ? 'g:' + ae.dataset.group : ae.id || (ae.classList.contains('disclose') ? '__d' : null)) : null;
   host.replaceChildren(...parts.filter(Boolean));

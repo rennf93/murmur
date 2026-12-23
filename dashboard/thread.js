@@ -4,7 +4,7 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { toast } from './windows.js';
 import { chatHash, go, kept, restoreAt, setAt } from './nav.js';
-import { noteMessage } from './store.js';
+import { dropThread, noteMessage, openingThread, setDock, setFocusBox, setShown, setThread } from './store.js';
 import { markOpenRow } from './threads.js';
 import { buildHead, followChain, infoNodes, loadInfo, paintHead } from './thread-head.js';
 import { renderCards } from './cards.js';
@@ -37,7 +37,7 @@ export function returnThread() {
   if (el.view.parentElement !== el.viewPane) el.viewPane.append(el.view);
 }
 function viewSkeleton() {
-  state.dock = null;
+  setDock(null);
   el.view.replaceChildren(h('div', { class: 'tv' },
     h('div', { class: 'tv-head' }, h('div', { class: 'tv-head-main' }, sk('55%', '22px'), sk('35%', '14px', { marginTop: '12px' }))),
     h('div', { class: 'tv-scroll' }, h('div', { class: 'tv-col' }, skCard(), skCard(), skCard()))));
@@ -46,13 +46,14 @@ export function viewEmpty() {
   el.view.replaceChildren(empty('message', 'No thread selected', 'Pick a thread from the list. Press c to start a new one, or ' + MOD + ' K to search.'));
 }
 export function closeThread() {
-  state.loadSeq++;
-  state.sel = null; state.thread = null; state.shown = null; state.dock = null;
+  loadSeq++;
+  dropThread();
   markOpenRow(null);
   const first = $('[role="option"]', el.list);
   if (first) first.setAttribute('tabindex', '0');
   viewEmpty();
 }
+let loadSeq = 0;
 export function loadThread(id, msg) {
   const loaded = readThread(id, msg);
   // A load that starts while keys are held takes the hold over.
@@ -60,11 +61,9 @@ export function loadThread(id, msg) {
   return loaded;
 }
 async function readThread(id, msg) {
-  state.sel = id;
-  state.shown = location.hash;
-  state.thread = null; // no key acts on a thread that is not on screen
+  openingThread(id, location.hash);
   viewSkeleton();
-  const seq = ++state.loadSeq;
+  const seq = ++loadSeq;
   try {
     let around = null; // a seq: the first message of a thread is 0
     if (msg) {
@@ -77,12 +76,12 @@ async function readThread(id, msg) {
       }
     }
     const data = await api('/api/thread?threadId=' + id + '&full=1' + (around === null ? '' : '&around=' + around + '&radius=25'));
-    if (seq !== state.loadSeq) return;
+    if (seq !== loadSeq) return;
     const messages = data.messages.slice().sort((a, b) => a.seq - b.seq);
     const omitted = around === null ? (data.omitted || 0) : 0;
     const known = state.index.get(id);
-    state.thread = Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around === null ? 'latest' : 'around', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around === null ? omitted > 0 : (messages.length > 0 && messages[0].seq > 0) },
-      { continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null, state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null, stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) });
+    setThread(Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around === null ? 'latest' : 'around', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around === null ? omitted > 0 : (messages.length > 0 && messages[0].seq > 0) },
+      { continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null, state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null, stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) }));
     messages.forEach(noteMessage);
     renderThread();
     const scroll = $('.tv-scroll', el.view);
@@ -91,12 +90,12 @@ async function readThread(id, msg) {
     else scroll.scrollTop = scroll.scrollHeight;
     restoreAt(scroll);
     if (state.focusBox === id) $('.dock textarea', el.view)?.focus({ preventScroll: true });
-    state.focusBox = null;
+    setFocusBox(null);
     if (state.thread.continuedBy) followChain(state.thread);
   } catch (e) {
-    if (seq !== state.loadSeq) return;
-    state.shown = null;
-    state.focusBox = null;
+    if (seq !== loadSeq) return;
+    setShown(null);
+    setFocusBox(null);
     if (e.code === 'unknown_thread') { closeThread(); toast('Thread t' + id + ' does not exist.', 'info'); go('#/chat', { replace: true }); return; }
     el.view.replaceChildren(empty('alert', 'Could not open this thread', e.message, { label: 'Try again', run: () => loadThread(id, msg) }));
   }

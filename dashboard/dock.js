@@ -8,7 +8,7 @@ import { chatPage, page, refreshPage } from './nav.js';
 import { WENT_ON, leftOutNotice, openThread, viewShown, wentOnLink } from './jump.js';
 import { avatar, groupAv } from './people.js';
 import { nextUid } from './picker.js';
-import { groupOfThread, isWaiting, loadGroups, markDone, noteMessage, refreshSoon, threadParticipants, threadSubject } from './store.js';
+import { groupOfThread, isWaiting, loadGroups, markDone, noteMessage, refreshSoon, setDock, setFocusBox, showLatest, threadParticipants, threadSubject } from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
 import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent } from './box.js';
 import { paintHead } from './thread-head.js';
@@ -114,7 +114,7 @@ export function buildDock(t) {
       const data = await api('/api/thread?threadId=' + t.id + '&full=1').catch(() => null);
       if (!data || !stayed()) return;
       const messages = data.messages.slice().sort((a, b) => a.seq - b.seq);
-      Object.assign(now, { messages, latestSeq: data.latestSeq, omitted: data.omitted || 0, mode: 'latest', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: (data.omitted || 0) > 0 });
+      showLatest(now, messages, data);
       messages.forEach(noteMessage);
       renderCards();
       paintHead();
@@ -132,7 +132,7 @@ export function buildDock(t) {
     const waiting = viewShown() && state.thread === t && state.sel === t.id && sc && sc.scrollTop === at && !m.body.value && !$('.layer.open');
     if (!waiting) return wentOnLink(to);
     toast(WENT_ON, 'info');
-    state.focusBox = to;
+    setFocusBox(to);
     if (page === chatPage) return openThread(to);
     await loadGroups();
     refreshPage();
@@ -205,7 +205,7 @@ export function buildDock(t) {
   setTo(!reply && m.c.to.length === 0);
   paint();
   // An open recipient list counts as touched: a failed message must not change the names under it.
-  state.dock = { id: t.id, reply: setReply, paint, touched: () => toOpen || occupied(m.save()), chosen: () => m.c.chosen || !!reply, restore: (d) => { restore(d); paint(); } };
+  setDock({ id: t.id, reply: setReply, paint, touched: () => toOpen || occupied(m.save()), chosen: () => m.c.chosen || !!reply, restore: (d) => { restore(d); paint(); } });
   const node = h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
     h('div', { class: 'dock-surface' },
       quote, h('div', { class: 'dock-to' }, toSum), editor,

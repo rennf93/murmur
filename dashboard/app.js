@@ -13,7 +13,7 @@ import { clickThrough, paintTheme, toggleTheme } from './looks.js';
 import { PAGES, at, chatPage, closeNav, go, keepAt, mqNarrow, openNav, page, refreshPage, route, showPane, syncSide, wire } from './nav.js';
 import { scrollToMsg, openMessage, openThread } from './jump.js';
 import { linkRefs } from './body.js';
-import { loadStatus, refreshSoon } from './store.js';
+import { loadStatus, refreshSoon, selectThread, setOfflineOpen, setPeerQuery, setShown, setViewName } from './store.js';
 import { setConn } from './stream.js';
 import { hideRowAct, markDoneUi } from './bulk.js';
 import { fitRows, listKeys, markOpenRow, renderList, setView } from './threads.js';
@@ -48,9 +48,9 @@ function openChat(host, args) {
   showPane('view');
   // Already there: coming back keeps the loaded messages, the scroll position and a half written reply.
   if (state.thread && state.thread.id === id && state.shown === location.hash) return;
-  state.sel = id;
+  selectThread(id);
   markOpenRow(id);
-  if (msg && state.thread && state.thread.id === id && $('#m-' + msg, el.view)) { state.shown = location.hash; scrollToMsg(msg, true, 'instant'); return; } // a link lands at once: navigating cuts a smooth scroll short
+  if (msg && state.thread && state.thread.id === id && $('#m-' + msg, el.view)) { setShown(location.hash); scrollToMsg(msg, true, 'instant'); return; } // a link lands at once: navigating cuts a smooth scroll short
   loadThread(id, msg);
 }
 
@@ -69,14 +69,14 @@ function boot() {
   el.brand = el.conn.parentElement;
   chatPage.host = el.chatMain;
   buildRail();
-  if (at && at.view === 'all') state.view = 'all';
+  if (at && at.view === 'all') setViewName('all');
   hydrateIcons(document);
   el.cmdkKbd.textContent = MOD + ' K';
   // A centered window follows what is visible, so it stays above a phone's keyboard.
   const vv = window.visualViewport;
   const fit = () => { root.style.setProperty('--vv-top', vv.offsetTop + 'px'); root.style.setProperty('--vv-h', vv.height + 'px'); };
   if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit(); }
-  state.offlineOpen = prefs.offline;
+  setOfflineOpen(prefs.offline);
   wireTips();
   paintTheme();
 
@@ -92,8 +92,8 @@ function boot() {
   mqNarrow.addEventListener('change', closeNav);
   new ResizeObserver(fitRows).observe(el.list);
   syncSide();
-  el.peerFilter.addEventListener('input', () => { state.peerQ = el.peerFilter.value; renderPeers(); });
-  el.peerFilter.addEventListener('keydown', (e) => { if (e.key === 'Escape' && el.peerFilter.value) { e.stopPropagation(); el.peerFilter.value = ''; state.peerQ = ''; renderPeers(); } });
+  el.peerFilter.addEventListener('input', () => { setPeerQuery(el.peerFilter.value); renderPeers(); });
+  el.peerFilter.addEventListener('keydown', (e) => { if (e.key === 'Escape' && el.peerFilter.value) { e.stopPropagation(); el.peerFilter.value = ''; setPeerQuery(''); renderPeers(); } });
   el.segWaiting.addEventListener('click', () => setView('waiting'));
   el.segAll.addEventListener('click', () => setView('all'));
   el.list.addEventListener('keydown', listKeys);

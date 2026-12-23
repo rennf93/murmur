@@ -4,7 +4,7 @@ import { redraw, state } from './state.js';
 import { fmtN, plural } from './format.js';
 import { toast } from './windows.js';
 import { chatPage, page } from './nav.js';
-import { loadInbox, markDone, refreshSoon, threadUpdate } from './store.js';
+import { clearPicked, loadInbox, markDone, pickThreads, refreshSoon, threadUpdate, unpickThread } from './store.js';
 import { currentRows } from './list-rows.js';
 
 /* Selection: aria-selected on rows is the bulk selection (listbox is multiselectable); aria-current marks the open thread. */
@@ -13,21 +13,22 @@ function paintPicks() {
   el.list.classList.toggle('picking', state.picked.size > 0);
   renderBulk();
 }
+let anchorPick = null;
 export function togglePick(id, range) {
-  if (range && state.anchorPick != null) {
+  if (range && anchorPick != null) {
     const ids = currentRows().map((r) => r.id);
-    const a = ids.indexOf(state.anchorPick);
+    const a = ids.indexOf(anchorPick);
     const b = ids.indexOf(id);
-    if (a >= 0 && b >= 0) for (let i = Math.min(a, b); i <= Math.max(a, b); i++) state.picked.add(ids[i]);
+    if (a >= 0 && b >= 0) pickThreads(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
   } else {
-    if (state.picked.has(id)) state.picked.delete(id); else state.picked.add(id);
-    state.anchorPick = id;
+    if (state.picked.has(id)) unpickThread(id); else pickThreads([id]);
+    anchorPick = id;
   }
   paintPicks();
 }
 export function clearPicks(quiet) {
   if (!state.picked.size) return;
-  state.picked.clear(); state.anchorPick = null;
+  clearPicked(); anchorPick = null;
   if (!quiet) paintPicks(); else renderBulk();
 }
 function pickedWaitingIds() {

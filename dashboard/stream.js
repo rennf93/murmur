@@ -3,7 +3,7 @@ import { el } from './dom.js';
 import { state } from './state.js';
 import { KEPT, api, key } from './api.js';
 import { refreshPage } from './nav.js';
-import { noteMessage, refreshSoon, reloadAll, threadCount } from './store.js';
+import { noteMessage, refreshSoon, reloadAll, setStale, threadCount } from './store.js';
 import { relink } from './thread-head.js';
 import { refreshDeliveries, showLive, syncThread } from './cards.js';
 
@@ -21,7 +21,7 @@ export function connectSSE() {
   clearTimeout(retryTimer);
   if (!state.stale) setConn('connecting');
   es = new EventSource('/api/stream?t=' + encodeURIComponent(key));
-  es.onopen = () => { setConn('live'); if (state.stale) { state.stale = false; dropKept(); reloadAll(); syncThread(); refreshDeliveries(); refreshPage(); } };
+  es.onopen = () => { setConn('live'); if (state.stale) { setStale(false); dropKept(); reloadAll(); syncThread(); refreshDeliveries(); refreshPage(); } };
   es.addEventListener('message', (ev) => {
     let m;
     try { m = JSON.parse(ev.data); } catch (_) { return; }
@@ -32,7 +32,7 @@ export function connectSSE() {
     refreshSoon();
   });
   es.onerror = () => {
-    state.stale = true;
+    setStale(true);
     setConn('retry');
     api('/api/status').catch(() => {}); // a 401 asks for a code, an unreachable server says Offline
     if (es.readyState === EventSource.CLOSED) { clearTimeout(retryTimer); retryTimer = setTimeout(connectSSE, 3000); }

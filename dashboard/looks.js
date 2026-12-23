@@ -1,7 +1,7 @@
 /* The theme: the switch and how a change spreads. */
 import { $, el, icon, reduced } from './dom.js';
 import { lsSet, themePref } from './prefs.js';
-import { state } from './state.js';
+import { setThemeDark } from './store.js';
 
 /* settings sheet */
 export function setThemePref(v) {
@@ -13,7 +13,7 @@ export function setThemePref(v) {
 }
 export function paintTheme() {
   const dark = root.dataset.theme === 'dark';
-  state.themeDark = dark;
+  setThemeDark(dark);
   el.themeBtn.replaceChildren(icon(dark ? 'sun' : 'moon'));
   el.themeBtn.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
   const tp = $('[role="radiogroup"][aria-label="Theme"]');

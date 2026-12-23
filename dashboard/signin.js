@@ -1,12 +1,11 @@
 /* The sign-in screen and what starts once the key works. */
 import { $, el, signedOut } from './dom.js';
 import { lsGet, lsSet } from './prefs.js';
-import { state } from './state.js';
 import { KEY, api, key, setKey } from './api.js';
 import { closeLayer, closePop, hideTip, layers } from './windows.js';
 import { PAGES, at, chatPage, page, refreshPage, route } from './nav.js';
 import { viewShown } from './jump.js';
-import { loadSettings, reloadAll } from './store.js';
+import { loadSettings, reloadAll, setStale } from './store.js';
 import { connectSSE, es, retryTimer } from './stream.js';
 import { showKept } from './box.js';
 import { refreshDeliveries, syncThread, visit } from './cards.js';
@@ -101,7 +100,7 @@ export async function enter(code) {
   if (key) { start(); route(); } else showSignin();
 }
 function start() {
-  state.stale = false;
+  setStale(false);
   connectSSE();
   loadSettings().catch(() => {});
   // A thread left open behind the sign-in page has missed messages and delivery marks.

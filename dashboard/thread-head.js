@@ -7,7 +7,7 @@ import { closePop, copyText, openMenu, openPopover, openedPop, toast } from './w
 import { chatPage, go, page } from './nav.js';
 import { openMessage, openRef } from './jump.js';
 import { groupItem, personItem, plusBtn, plusId, stack } from './people.js';
-import { groupOfThread, markDone, oldBroker, statusKnown, threadCount, threadParticipants, threadSubject, threadUpdate, threadWaitingIds } from './store.js';
+import { groupOfThread, markDone, oldBroker, setChainEnd, setContinuedBy, setThreadInfo, statusKnown, threadCount, threadParticipants, threadSubject, threadUpdate, threadWaitingIds } from './store.js';
 import { bulkApply, markDoneUi } from './bulk.js';
 
 /** A thread's facts and its first message. */
@@ -30,7 +30,7 @@ const linkLine = (text, id) => (id ? h('p', { class: 'tv-sub tv-link' }, h('span
 export async function followChain(t) {
   let end = t.continuedBy;
   try { for (let next = end; next; next = (await headOf(end)).continuedBy) end = next; } catch (_) { /* the last one reached */ }
-  t.chainEnd = end;
+  setChainEnd(t, end);
   if (state.thread !== t || !state.dock) return;
   state.dock.paint();
   if (page !== chatPage) redraw('page'); // a group's line above the box depends on it
@@ -39,7 +39,7 @@ export async function followChain(t) {
 export async function relink(t) {
   const d = await headOf(t.id).catch(() => null);
   if (!d || !d.continuedBy || state.thread !== t) return;
-  t.continuedBy = d.continuedBy;
+  setContinuedBy(t, d.continuedBy);
   repaintHeadFull();
   followChain(t);
 }
@@ -150,7 +150,7 @@ export async function loadInfo() {
       api('/api/thread?threadId=' + t.id + '&mentions=1'),
     ]);
     if (state.thread !== t) return;
-    t.info = { decided: found.hits || [], mentions: view.mentions };
+    setThreadInfo(t, { decided: found.hits || [], mentions: view.mentions });
     const host = $('#tv-info', el.view);
     if (host) host.replaceChildren(...infoNodes(t));
   } catch (_) { /* the next message tries again */ }
