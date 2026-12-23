@@ -11,7 +11,8 @@ import { nextUid } from './picker.js';
 import { groupOfThread, isWaiting, loadGroups, markDone, noteMessage, refreshSoon, threadParticipants, threadSubject } from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
 import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent } from './box.js';
-import { paintHead, refreshDeliveries, renderCards, syncThread } from './app.js';
+import { paintHead } from './thread-head.js';
+import { refreshDeliveries, renderCards, syncThread } from './cards.js';
 
 /* docked message box at the foot of the thread view: one surface, recipients on a quiet line above the text,
    a toolbar of popover menus below it. A reply uses the same box, with a line that says what it answers. */

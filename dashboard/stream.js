@@ -4,7 +4,8 @@ import { state } from './state.js';
 import { KEPT, api, key } from './api.js';
 import { refreshPage } from './nav.js';
 import { noteMessage, refreshSoon, reloadAll, threadCount } from './store.js';
-import { refreshDeliveries, relink, showLive, syncThread } from './app.js';
+import { relink } from './thread-head.js';
+import { refreshDeliveries, showLive, syncThread } from './cards.js';
 
 export let es = null;
 export let retryTimer = null;

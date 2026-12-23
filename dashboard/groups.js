@@ -9,8 +9,9 @@ import { openMessage } from './jump.js';
 import { avatar, groupAv, personItem, showList, stack } from './people.js';
 import { makePicker } from './picker.js';
 import { groupCall, loadGroups, loadStatus } from './store.js';
+import { renameThread } from './thread-head.js';
+import { holdKeys, lendThread, returnThread } from './thread.js';
 import { openComposer, openConversation } from './compose.js';
-import { holdKeys, lendThread, renameThread, returnThread } from './app.js';
 
 export const OLD = 'Restart the broker to use this.';
 const PAGE = 30;
