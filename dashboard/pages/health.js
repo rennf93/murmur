@@ -169,6 +169,8 @@ onRedraw('health', paint);
 onRedraw('people', paint);
 start({
   id: 'health',
+  every: 4000,
+  asks: ['status', 'inbox'],
   open(host) {
     parts = Object.assign(build(), { host });
     host.replaceChildren(h('div', { class: 'page-in' },

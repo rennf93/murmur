@@ -3,7 +3,7 @@ import { el } from './dom.js';
 import { redraw, state } from './state.js';
 import { KEPT, api, key } from './api.js';
 import { ROOT } from './links.js';
-import { noteMessage, refreshSoon, reloadAll, setStale, threadCount } from './store.js';
+import { noteMessage, reloadAll, setStale, streamRound, threadCount } from './store.js';
 import { relink } from './thread-head.js';
 import { refreshDeliveries, showLive, syncThread } from './cards.js';
 
@@ -33,7 +33,7 @@ export function connectSSE() {
     const open = state.thread;
     if (open && m.threadId === open.id) showLive(m);
     else if (open && m.seq === 0 && threadCount(open) >= 500) relink(open);
-    refreshSoon();
+    streamRound();
   });
   es.onerror = () => {
     setStale(true);

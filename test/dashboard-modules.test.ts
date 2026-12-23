@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { parseAst } from 'vite';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // The shape of the page's code: what imports what, and how big a piece may get.
 const DIR = new URL('../dashboard/', import.meta.url);
@@ -124,6 +124,83 @@ describe('dashboard redraws', () => {
     onRedraw('foot', (value) => seen.push('second ' + value));
     redraw('foot', 'b');
     expect(seen).toEqual(['first b', 'second b']);
+  });
+});
+
+describe('dashboard rounds under traffic', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  const store = async (page: { every?: number; asks?: string[] }): Promise<{ streamRound: () => void; roundRanLately: () => boolean; asked: string[] }> => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const asked: string[] = [];
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
+    vi.stubGlobal('document', { hidden: true, querySelector: () => null, documentElement: { dataset: {} } });
+    vi.stubGlobal('location', { pathname: '/', href: 'http://x/' });
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    vi.stubGlobal('fetch', (url: string) => {
+      asked.push(url.replace(/^.*api\/|\?.*$/g, ''));
+      return Promise.reject(new Error('away'));
+    });
+    // Builds its toast box as it loads, and no round says anything.
+    vi.doMock(new URL('windows.js', DIR).pathname, () => ({ toast: () => {} }));
+    const loaded = await import(new URL('store.js', DIR).href) as { streamRound: () => void; roundRanLately: () => boolean; setRound: (p: object) => void };
+    loaded.setRound(page);
+    return { streamRound: () => loaded.streamRound(), roundRanLately: loaded.roundRanLately, asked };
+  };
+
+  it('asks only for what the page shows, at once and then once at the end of its `every`', async () => {
+    const { streamRound, roundRanLately, asked } = await store({ every: 4000, asks: ['status', 'inbox'] });
+    streamRound();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toEqual(['status', 'inbox']);
+    for (let i = 0; i < 9; i += 1) {
+      await vi.advanceTimersByTimeAsync(330);
+      streamRound();
+    }
+    expect(asked).toHaveLength(2);
+    expect(roundRanLately()).toBe(true);
+    await vi.advanceTimersByTimeAsync(4000 - 9 * 330);
+    expect(asked).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(asked).toHaveLength(4);
+    expect(roundRanLately()).toBe(false);
+  });
+
+  it('is 500 ms after the last message, with everything, on a page that says nothing', async () => {
+    const { streamRound, roundRanLately, asked } = await store({});
+    streamRound();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(asked).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(asked).toEqual(['status', 'threads', 'inbox', 'groups']);
+    expect(roundRanLately()).toBe(false);
+  });
+});
+
+describe('dashboard pacing', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([
+    ['answers', () => Promise.resolve()],
+    ['fails', () => Promise.reject(new Error('away'))],
+  ])('loads again when nothing else has for that long, also after a load that %s', async (_, answer) => {
+    vi.useFakeTimers();
+    const load = vi.fn(answer);
+    const { notOlderThan } = await import(new URL('pace.js', DIR).href) as { notOlderThan: (ms: number, fn: () => Promise<unknown>) => () => void };
+    const loaded = notOlderThan(9_500, load);
+    loaded();
+    await vi.advanceTimersByTimeAsync(9_000);
+    loaded();
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(load).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(load).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(9_500);
+    expect(load).toHaveBeenCalledTimes(2);
   });
 });
 
