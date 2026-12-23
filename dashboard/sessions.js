@@ -3,10 +3,11 @@ import { h, icon, skRow } from './dom.js';
 import { state } from './state.js';
 import { DATE_SHORT, clientName, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts, timeEl } from './format.js';
 import { api } from './api.js';
-import {
-  announce, avatar, confirmFresh, copyText, go, groupCall, here, loadGroups, loadStatus, once, openComposer, openMenu, setPerson, toast,
-} from './app.js';
-import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, newGroup, note, skeleton, twin } from './groups.js';
+import { announce, confirmFresh, copyText, here, once, openMenu, toast } from './windows.js';
+import { go } from './nav.js';
+import { avatar } from './people.js';
+import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, newGroup, skeleton, twin } from './groups.js';
+import { groupCall, loadGroups, loadStatus, openComposer, setPerson } from './app.js';
 
 const WARN = 150; // waiting messages from which the page says what happens at the cap
 const WEEK = 7 * 24 * 3600 * 1000;

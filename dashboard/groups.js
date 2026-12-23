@@ -3,10 +3,12 @@ import { empty, h, icon, skRow } from './dom.js';
 import { state } from './state.js';
 import { DATE_SHORT, clientName, nameOf, peerOf, peerSince, plural, subjectParts, timeEl } from './format.js';
 import { api } from './api.js';
-import {
-  announce, avatar, closeLayer, confirmFresh, go, groupCall, groupAv, here, holdKeys, lendThread, loadGroups, loadStatus, makePicker, once, renameThread,
-  openComposer, openConversation, openLayer, openMessage, personItem, returnThread, showList, stack, toast,
-} from './app.js';
+import { announce, closeLayer, confirmFresh, here, once, openLayer, toast } from './windows.js';
+import { go } from './nav.js';
+import { openMessage } from './jump.js';
+import { avatar, groupAv, personItem, showList, stack } from './people.js';
+import { makePicker } from './picker.js';
+import { groupCall, holdKeys, lendThread, loadGroups, loadStatus, openComposer, openConversation, renameThread, returnThread } from './app.js';
 
 export const OLD = 'Restart the broker to use this.';
 const PAGE = 30;

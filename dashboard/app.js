@@ -6,14 +6,27 @@
 import {
   $, MOD, autogrow, debounce, el, empty, h, hydrateIcons, icon, nearBottom, radioGroup, reduced, rolls, signedOut, sk, skCard, skPeer, skRow, typing,
 } from './dom.js';
-import { lsGet, lsSet, prefs, themePref } from './prefs.js';
+import { lsGet, lsSet, prefs } from './prefs.js';
 import { state } from './state.js';
 import {
-  DATE_SHORT, KINDS, PRES_ORDER, PRES_WORD, VERDICTS, ago, clientName, fmtN, folderOf, initials, isArchived, isGroupName, isLive, machineOf, nameOf, now,
-  peerOf, peerSince, plural, refreshTimes, rel, subjectParts, timeEl,
+  DATE_SHORT, KINDS, PRES_ORDER, PRES_WORD, VERDICTS, ago, clientName, fmtN, folderOf, isArchived, isGroupName, isLive, machineOf, nameOf, now,
+  peerSince, plural, refreshTimes, rel, subjectParts, timeEl,
 } from './format.js';
 import { KEPT, KEY, UNSURE, api, key, onTrouble, setKey } from './api.js';
+import {
+  announce, clearDock, closeLayer, closePop, copyText, hideTip, layers, menuKeys, moved, openKeys, openLayer, openMenu, openPopover, openedPop, toast,
+  trapTab, wireTips,
+} from './windows.js';
+import { watchScrollbars } from './scrollbars.js';
+import { clickThrough, paintTheme, toggleTheme } from './looks.js';
+import {
+  PAGES, at, chatHash, chatPage, closeNav, go, keepAt, kept, mqNarrow, openNav, page, refreshPage, restoreAt, route, setAt, showPane,
+  syncSide, wire,
+} from './nav.js';
+import { WENT_ON, isMsgRef, leftOutNotice, openMessage, openRef, openThread, scrollToMsg, viewShown, wentOnLink } from './jump.js';
 import { bodyBlock, inline, linkRefs } from './body.js';
+import { avatar, groupAv, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
+import { makePicker, nextUid } from './picker.js';
 import settings from './settings.js';
 import { groupPage, groupsPage, newGroup } from './groups.js';
 import { cleanUp, sessionPage, sessionsPage } from './sessions.js';
@@ -124,73 +137,6 @@ function start() {
   return reloadAll().then(() => { if (at && at.list != null) { $('#threadlist-wrap').scrollTop = at.list; at.list = null; } });
 }
 
-/* ---------- format ---------- */
-function avatar(handle, size, presence) {
-  const p = peerOf(handle);
-  const you = p && p.isOwner;
-  const ini = you && !(p.display) ? 'Me' : initials(handle);
-  // Small avatars hide the second letter in CSS (.a2) so the initial stays at 11px or more.
-  return h('span', { class: 'av' + (size ? ' ' + size : '') + (you ? ' you' : ''), 'aria-hidden': 'true', title: nameOf(handle) },
-    h('span', { class: 'ini' }, ini[0], ini.length > 1 ? h('span', { class: 'a2', text: ini.slice(1) }) : null),
-    presence ? h('i', { class: 'pd ' + presence }) : null);
-}
-/** The whole list behind a "+N". An item: { label, sub, av, dot, mono, run }. */
-function showList(anchor, title, items) {
-  openPopover(anchor, [h('h2', { text: title }), items.map((it) => h(it.run ? 'button' : 'div', { type: it.run ? 'button' : null, class: 'ti', onclick: it.run ? () => { closePop(true); it.run(); } : null },
-    it.av || null, it.dot ? h('i', { class: 'mdot k-' + it.dot }) : null, h('b', { class: it.mono ? 'mono' : null, title: it.label, text: it.label }), it.sub ? h('small', { text: it.sub }) : null))], { label: title, cls: 'tv-pop' });
-}
-/* In a list row it cannot be a button (a row holds no controls): it takes focus from the row's arrow keys instead. */
-function plusBtn(n, title, items, cls, inRow) {
-  const say = n + ' more, show all ' + title.toLowerCase();
-  const onclick = (e) => { e.stopPropagation(); showList(e.currentTarget, title, items()); };
-  const cl = 'plus num' + (cls ? ' ' + cls : '');
-  return inRow
-    ? h('span', { class: cl, tabindex: '-1', title: say, onclick }, h('span', { 'aria-hidden': 'true', text: '+' + n }), h('span', { class: 'sr-only', text: say }))
-    : h('button', { type: 'button', class: cl, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': say, text: '+' + n, onclick });
-}
-const plusId = (node, id) => { const b = node.querySelector('.plus'); if (b) b.id = id; return node; };
-const personItem = (hd) => {
-  const p = peerOf(hd);
-  return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '', run: p && !p.isOwner ? () => go('#/session/' + hd) : null };
-};
-const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, run: () => go('#/group/' + g) });
-function stack(handles, max, inRow) {
-  const owner = state.owner;
-  const sorted = handles.filter((x) => x !== owner).concat(handles.filter((x) => x === owner));
-  return h('span', { class: 'stack' },
-    sorted.slice(0, max).map((x) => avatar(x)),
-    sorted.length > max ? plusBtn(sorted.length - max, 'Participants', () => sorted.map(personItem), 'more', inRow) : null,
-    h('span', { class: 'sr-only', text: 'With ' + sorted.map(nameOf).join(', ') }));
-}
-export function copyText(text, label) {
-  const done = () => toast('Copied ' + (label || text));
-  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => toast('Copy failed', 'err'));
-  else {
-    const was = document.activeElement;
-    const ta = h('textarea', { 'aria-hidden': 'true' }); ta.value = text; document.body.append(ta); ta.select();
-    try { if (!document.execCommand('copy')) throw new Error('refused'); done(); } catch (_) { toast('Copy failed', 'err'); }
-    ta.remove();
-    if (was && was.focus) was.focus();
-  }
-}
-export function toast(msg, kind, action) {
-  if (signedOut()) return;
-  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'), h('span', { text: msg }),
-    action ? h('button', { type: 'button', class: 'toast-act', onclick: () => { t.remove(); action.run(); }, text: action.label }) : null);
-  clearDock();
-  el.toasts.append(t);
-  const passing = el.toasts.querySelectorAll('.toast:not(.sticky)');
-  if (passing.length > 2) passing[0].remove();
-  setTimeout(() => t.remove(), kind === 'err' || action ? 8000 : 3500);
-}
-/** How far from the bottom a notice has to stay to clear the message box. */
-function clearDock() {
-  const dock = $('.dock', el.view);
-  const top = dock && dock.offsetParent ? dock.getBoundingClientRect().top : 0;
-  if (top) el.toasts.style.setProperty('--dock', Math.round(window.innerHeight - top + 8) + 'px'); else el.toasts.style.removeProperty('--dock');
-}
-export function announce(msg) { el.live.textContent = ''; setTimeout(() => { el.live.textContent = msg; }, 30); }
-
 /* ---------- connection pill ---------- */
 function setConn(s) {
   const labels = { live: 'Live', retry: 'Reconnecting', offline: 'Offline', connecting: 'Connecting' };
@@ -226,7 +172,7 @@ async function loadInbox() {
   if (state.thread) paintHead();
 }
 let groupsAgain = 0;
-async function loadGroups() {
+export async function loadGroups() {
   try { state.groups = await api('/api/groups'); } catch (e) {
     // Send waits for them, so they are asked for until they come.
     if (!state.groupsSeen && e.status !== 401) { clearTimeout(groupsAgain); groupsAgain = setTimeout(() => loadGroups().catch(() => {}), 3000); }
@@ -402,14 +348,14 @@ function goWaiting() {
   goView('waiting'); renderPeers();
   if (mqNarrow.matches) closeNav();
 }
-function setPerson(handle) {
+export function setPerson(handle) {
   state.person = handle;
   if (page !== chatPage) go(chatHash);
   renderPeers();
   if (handle && state.view === 'waiting') setView('all'); else refilter();
   if (mqNarrow.matches) closeNav();
 }
-function openConversation(name) {
+export function openConversation(name) {
   const g = state.groups.find((x) => x.name === name);
   if (mqNarrow.matches) closeNav();
   if (g && g.threadId) { openThread(g.threadId); return; }
@@ -765,21 +711,13 @@ function listKeys(e) {
   }
 }
 
-/* ---------- panes ---------- */
-function showPane(p) {
-  state.pane = p;
-  el.app.dataset.pane = p;
-}
-
 /* ---------- thread view ---------- */
-/** It is on screen: in Chat, or lent to the page that shows a conversation. */
-const viewShown = () => page === chatPage || el.view.parentElement !== el.viewPane;
 /** The one thread view, moved into a page while it shows a conversation; again: built anew. */
 export function lendThread(slot, id, again = false) {
   if (el.view.parentElement !== slot) {
     // Where the reader was in Chat, for the way back when another thread is loaded here.
     const was = state.shown === chatHash && kept.find((k) => k.node === $('.tv-scroll', el.view));
-    if (was) at = { hash: chatHash, top: was.top, bottom: was.bottom };
+    if (was) setAt({ hash: chatHash, top: was.top, bottom: was.bottom });
     slot.append(el.view);
     const s = $('.tv-scroll', el.view);
     if (s) s.scrollTop = s.scrollHeight; // a moved scroller starts at the top
@@ -824,9 +762,6 @@ function viewSkeleton() {
 }
 function viewEmpty() {
   el.view.replaceChildren(empty('message', 'No thread selected', 'Pick a thread from the list. Press c to start a new one, or ' + MOD + ' K to search.'));
-}
-function openThread(id, o = {}) {
-  if (Number.isFinite(id)) go('#/chat/t' + id + (o.msg ? '/m' + o.msg : ''), o);
 }
 function markOpenRow(id) {
   el.list.querySelectorAll('[role="option"]').forEach((r) => { const on = Number(r.dataset.id) === id; if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current'); r.setAttribute('tabindex', on ? '0' : '-1'); });
@@ -914,7 +849,6 @@ async function readThread(id, msg) {
 const groupOfThread = (id) => state.groups.find((g) => g.threadId === id) || null;
 
 /* ---------- a full thread goes on in another ---------- */
-const WENT_ON = 'That thread was full. This one goes on from it.';
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
 /** A link with the other thread's title, in the title's own style. */
@@ -948,12 +882,6 @@ async function relink(t) {
   repaintHeadFull();
   followChain(t);
 }
-/** Some of a group were not reached. */
-function leftOutNotice(res) {
-  const names = (res.fullInbox || []).map(nameOf);
-  if (names.length) toast('Not delivered to ' + names.join(', ') + (names.length > 1 ? ': their inboxes are full.' : ': its inbox is full.'), 'info');
-}
-const wentOnLink = (id) => toast(WENT_ON, 'info', { label: 'Open', run: () => openThread(id) });
 function buildHead(t) {
   const parts = threadParticipants(t);
   const g = groupOfThread(t.id);
@@ -1069,8 +997,6 @@ function infoNodes(t) {
   const files = info.mentions && info.mentions.length ? [h('h2', { text: 'Files and messages' }), h('div', { class: 'ti-refs' }, info.mentions.map((r) => h('button', { type: 'button', class: 'badge mono', title: r, onclick: () => openRef(r), text: r })))] : null;
   return [h('h2', { text: 'People' }), people.map((it) => h(it.run ? 'button' : 'div', { type: it.run ? 'button' : null, class: 'ti', onclick: it.run }, it.av, h('b', { title: it.label, text: it.label }), h('small', { text: it.sub }))), decided, files].filter(Boolean).flat(Infinity);
 }
-const isMsgRef = (r) => /^m\d+$/.test(r);
-function openRef(r) { closePop(false); if (isMsgRef(r)) openMessage(Number(r.slice(1))); else copyText(r, r); }
 /** The shown thread's group has a new name: the head and the box repaint their own names, nothing is rebuilt. */
 export function renameThread() {
   repaintHeadFull();
@@ -1093,13 +1019,6 @@ async function loadInfo() {
   } catch (_) { /* the next message tries again */ }
 }
 const loadInfoSoon = debounce(loadInfo, 1500);
-/** A message wherever it is: here, or in the thread the broker names. */
-async function openMessage(id) {
-  if ($('#m-' + id, el.view) && viewShown()) { scrollToMsg(id, true); return; }
-  try { const r = await api('/api/thread?messageId=' + id); openThread(r.threadId, { msg: id }); } catch (e) {
-    toast(e.code === 'unknown_message' ? 'm' + id + ' does not exist.' : e.message, e.code === 'unknown_message' ? 'info' : 'err');
-  }
-}
 /* Where the owner left off: one line before the first message since then that is not theirs. */
 async function visit() {
   try {
@@ -1267,12 +1186,6 @@ function card(m) {
       grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }), grps.map((g) => h('span', { class: 'badge grp', title: 'Addressed to the group ' + g, text: '@' + g })), delivRow(dels)) : null,
       h('div', { class: 'msg-acts' }, actButtons(m))));
 }
-function scrollToMsg(id, flash, at) {
-  const c = $('#m-' + id, el.view);
-  if (!c) { toast('m' + id + ' is not in this window of the thread.', 'info'); return; }
-  c.scrollIntoView({ block: 'center', behavior: at || (reduced ? 'auto' : 'smooth') });
-  if (flash) { c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1300); }
-}
 
 /* a reply is written in the message box at the foot of the thread */
 const KEYWORD = { agree: 'AGREE', disagree: 'DISAGREE', info: 'INFO', choice: 'CHOICE' };
@@ -1363,224 +1276,11 @@ function appendLive(m) {
   else { $('#newpill', el.view).hidden = false; announce('New messages in this thread'); }
 }
 
-/* ---------- popovers, menus, tooltips ---------- */
-let openedPop = null;
-/** On screen and able to take the focus. */
-const shows = (n) => !!n && document.contains(n) && !n.closest('[inert], [hidden]') && n.getClientRects().length > 0;
-/** The control focus goes back to: itself, the same one painted again since, else the page's first action. */
-function comeBack(node) {
-  const k = node && node.dataset && node.dataset.k;
-  const first = (sel) => [...el.main.querySelectorAll(sel)].find(shows);
-  const to = shows(node) ? node : (k && first('[data-k="' + CSS.escape(k) + '"]')) || first('.ph .btn-primary') || el.main;
-  to.focus({ preventScroll: true });
-}
-/** True while the owner is still where this was asked: the same page, the same window. */
-export const here = (node) => node.isConnected && !node.closest('[hidden], .layer:not(.open)');
-/** One at a time: a second press while the first is being answered does nothing. */
-export function once(fn) {
-  let busy = false;
-  return async (...args) => {
-    if (busy) return;
-    busy = true;
-    try { return await fn(...args); } finally { busy = false; }
-  };
-}
-function closePop(restore) {
-  const p = openedPop;
-  if (!p) return;
-  openedPop = null;
-  document.removeEventListener('mousedown', p.outside, true);
-  window.removeEventListener('resize', p.away);
-  if (p.anchor.tagName === 'BUTTON') p.anchor.setAttribute('aria-expanded', 'false');
-  p.node.classList.add('out');
-  setTimeout(() => p.node.remove(), reduced ? 0 : 90);
-  if (restore) comeBack(p.anchor);
-  if (p.onClose) p.onClose();
-}
-function placePop(node, anchor, align) {
-  node.style.visibility = 'hidden';
-  (anchor.closest('.layer') || el.main || document.body).append(node);
-  const r = anchor.getBoundingClientRect();
-  const w = node.offsetWidth;
-  const hh = node.offsetHeight;
-  let top = r.bottom + 6;
-  let side = 'bottom';
-  if (top + hh > innerHeight - 8) { if (r.top - 6 - hh > 8) { top = r.top - 6 - hh; side = 'top'; } else top = Math.max(8, innerHeight - 8 - hh); }
-  const left = Math.max(8, Math.min(align === 'end' ? r.right - w : r.left, innerWidth - w - 8));
-  Object.assign(node.style, { top: top + 'px', left: left + 'px', transformOrigin: (side === 'top' ? 'bottom ' : 'top ') + (align === 'end' ? 'right' : 'left'), visibility: '' });
-  node.dataset.side = side;
-}
-/** Show `node` next to `anchor`. One at a time; outside click, Esc, resize close it and focus goes back. */
-function openPop(node, anchor, o = {}) {
-  if (openedPop && openedPop.anchor === anchor) { closePop(true); return null; }
-  closePop(false);
-  placePop(node, anchor, o.align);
-  if (anchor.tagName === 'BUTTON') anchor.setAttribute('aria-expanded', 'true');
-  const outside = (e) => { if (!node.contains(e.target) && !anchor.contains(e.target)) closePop(false); };
-  const away = () => closePop(false);
-  document.addEventListener('mousedown', outside, true);
-  window.addEventListener('resize', away);
-  openedPop = { node, anchor, outside, away, onClose: o.onClose, menu: !!o.menu };
-  return node;
-}
-/** items: { label, sub, icon, dot, checked (radio), danger, disabled, kbd, run } or { sep: true } */
-function openMenu(anchor, items, o = {}) {
-  const node = h('div', { class: 'menu', role: 'menu', 'aria-label': o.label || null });
-  items.forEach((it) => {
-    if (it.sep) { node.append(h('div', { class: 'menu-sep', role: 'separator' })); return; }
-    const radio = it.checked != null;
-    node.append(h('button', { type: 'button', class: 'mi' + (it.danger ? ' danger' : ''), role: radio ? 'menuitemradio' : 'menuitem', tabindex: '-1', 'aria-checked': radio ? String(!!it.checked) : null, disabled: it.disabled || null,
-      onclick: () => { closePop(true); if (it.run) it.run(); } },
-      it.dot ? h('i', { class: 'mdot k-' + it.dot }) : it.icon ? icon(it.icon, 's') : null,
-      h('span', { class: 'mi-t' }, h('span', { class: 'mi-l', text: it.label }), it.sub ? h('span', { class: 'mi-s', text: it.sub }) : null),
-      it.kbd ? h('kbd', { text: it.kbd }) : null,
-      it.checked ? icon('check', 's mi-ck') : null));
-  });
-  if (!openPop(node, anchor, { align: o.align, menu: true })) return;
-  const live = [...node.querySelectorAll('.mi:not(:disabled)')];
-  (node.querySelector('[aria-checked="true"]') || live[0] || node).focus({ preventScroll: true });
-}
-let taBuf = '';
-let taTimer = 0;
-/** Keys for the open menu (arrows, Home/End, type-ahead, Esc, Tab). Returns true when consumed. */
-function menuKeys(e) {
-  const p = openedPop;
-  if (!p) return false;
-  if (e.key === 'Escape') { e.preventDefault(); closePop(true); return true; }
-  if (!p.menu) return false;
-  const live = [...p.node.querySelectorAll('.mi:not(:disabled)')];
-  const i = live.indexOf(document.activeElement);
-  let n = null;
-  if (e.key === 'ArrowDown') n = live[(i + 1) % live.length];
-  else if (e.key === 'ArrowUp') n = live[(i - 1 + live.length) % live.length];
-  else if (e.key === 'Home') n = live[0];
-  else if (e.key === 'End') n = live[live.length - 1];
-  else if (e.key === 'Tab') { closePop(false); return false; }
-  else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && e.key !== ' ') {
-    taBuf += e.key.toLowerCase();
-    clearTimeout(taTimer); taTimer = setTimeout(() => { taBuf = ''; }, 600);
-    const from = taBuf.length === 1 ? i + 1 : i;
-    n = live.slice(from).concat(live.slice(0, from)).find((b) => b.textContent.trim().toLowerCase().startsWith(taBuf)) || null;
-  } else return false;
-  e.preventDefault();
-  if (n) n.focus({ preventScroll: true });
-  return true;
-}
-/** A free-form popover (role=dialog) holding arbitrary controls. */
-function openPopover(anchor, kids, o = {}) {
-  const node = h('div', { class: 'menu pop' + (o.cls ? ' ' + o.cls : ''), role: 'dialog', tabindex: '-1', 'aria-label': o.label }, kids);
-  if (!openPop(node, anchor, o)) return;
-  // A list is read first: focus starts on the panel, Tab goes into it.
-  ((o.cls !== 'tv-pop' && node.querySelector('textarea, input, button')) || node).focus({ preventScroll: true });
-}
-/* Tooltip: icon buttons carry data-tip (or just an aria-label); shown on hover after a beat and at once on keyboard focus. */
-const tipEl = h('div', { class: 'tip', role: 'tooltip', id: 'tip', hidden: true });
-let tipFor = null;
-let tipTimer = 0;
-const tipText = (n) => n.dataset.tip || (n.classList.contains('icon-btn') ? n.getAttribute('aria-label') : null);
-function showTip(n) {
-  const t = tipText(n);
-  if (!t || (openedPop && openedPop.anchor === n)) return;
-  tipFor = n;
-  tipEl.textContent = t;
-  tipEl.hidden = false;
-  const r = n.getBoundingClientRect();
-  const w = tipEl.offsetWidth;
-  const below = r.top < 44;
-  Object.assign(tipEl.style, { left: Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px', top: (below ? r.bottom + 6 : r.top - tipEl.offsetHeight - 6) + 'px', transformOrigin: below ? 'top center' : 'bottom center' });
-  tipEl.classList.remove('in'); void tipEl.offsetWidth; tipEl.classList.add('in');
-  n.setAttribute('aria-describedby', 'tip');
-}
-function hideTip() {
-  clearTimeout(tipTimer);
-  if (tipFor) tipFor.removeAttribute('aria-describedby');
-  tipFor = null;
-  tipEl.hidden = true;
-}
-function wireTips() {
-  el.main.append(tipEl); // inside the main landmark so a visible tip never counts as stray page content
-  const target = (e) => e.target.closest && e.target.closest('[data-tip], .icon-btn[aria-label]');
-  document.addEventListener('mouseover', (e) => { const n = target(e); if (!n || n === tipFor) return; hideTip(); tipTimer = setTimeout(() => showTip(n), 350); });
-  document.addEventListener('mouseout', (e) => { const n = target(e); if (n && !n.contains(e.relatedTarget)) hideTip(); });
-  document.addEventListener('focusin', (e) => { const n = target(e); if (n && n.matches(':focus-visible')) showTip(n); else hideTip(); });
-  document.addEventListener('focusout', hideTip);
-  document.addEventListener('mousedown', hideTip, true);
-  document.addEventListener('scroll', hideTip, true);
-  // Any single-line value cut with an ellipsis (names, paths, subjects) shows its full text as a native title on hover.
-  document.addEventListener('mouseover', (e) => {
-    if (!e.target.closest || e.target.closest('[title], [data-tip]')) return;
-    for (let n = e.target, i = 0; n && n !== document.body && i < 4; n = n.parentElement, i++) {
-      if (n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).textOverflow === 'ellipsis') { n.title = n.textContent.trim(); return; }
-    }
-  });
-}
-
 /* ---------- radio group (kind, verdict, settings) ---------- */
 const isSendKey = (e) => e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (prefs.send === 'enter' && !e.shiftKey && !e.altKey));
 export const sendHint = () => (prefs.send === 'enter' ? 'Enter' : MOD + ' Enter');
 
-/* ---------- layers (palette, composer sheet, shortcuts) ---------- */
-const layers = [];
-let moves = 0; // how often the owner went somewhere
-function openLayer(layer, focusEl, onClose) {
-  if (layers.some((l) => l.el === layer)) return;
-  closePop(false); hideTip();
-  layer.hidden = false;
-  void layer.offsetWidth;
-  layer.classList.add('open');
-  layers.push({ el: layer, opener: document.activeElement, onClose });
-  if (focusEl) focusEl.focus();
-}
-function closeLayer(layer) {
-  const i = layers.findIndex((l) => l.el === layer);
-  if (i < 0) return;
-  const [l] = layers.splice(i, 1);
-  layer.classList.remove('open');
-  setTimeout(() => { if (!layers.some((x) => x.el === layer)) layer.hidden = true; }, reduced ? 0 : 260);
-  if (l.opener && l.opener !== document.body) comeBack(l.opener);
-  if (l.onClose) l.onClose();
-}
-function trapTab(e, layer) {
-  const f = [...layer.querySelectorAll('button:not([disabled]), input, textarea, [tabindex="0"]')].filter((n) => !n.closest('[hidden]') && n.offsetParent !== null);
-  if (!f.length) return;
-  const first = f[0];
-  const last = f[f.length - 1];
-  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-}
-
 /* ---------- scrollbars: drawn only while a pane scrolls, or the pointer is at its bar ---------- */
-function watchScrollbars() {
-  const timers = new WeakMap();
-  let held = null; // the pane whose bar the pointer is on
-  const hold = (node) => {
-    if (node === held) return;
-    if (held) held.classList.remove('at-bar');
-    held = node;
-    if (held) held.classList.add('at-bar');
-  };
-  document.addEventListener('scroll', (e) => {
-    const node = e.target === document ? document.documentElement : e.target;
-    node.classList.add('scrolling');
-    clearTimeout(timers.get(node));
-    timers.set(node, setTimeout(() => node.classList.remove('scrolling'), 1000));
-  }, { capture: true, passive: true });
-  const scrolls = (overflow) => overflow === 'auto' || overflow === 'scroll';
-  document.addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'mouse') return;
-    let node = e.target;
-    for (; node instanceof Element; node = node.parentElement) {
-      const down = node.scrollHeight > node.clientHeight;
-      const across = node.scrollWidth > node.clientWidth;
-      if (!down && !across) continue;
-      const box = node.getBoundingClientRect();
-      const css = getComputedStyle(node);
-      if ((down && box.right - e.clientX <= 14 && scrolls(css.overflowY)) || (across && box.bottom - e.clientY <= 14 && scrolls(css.overflowX))) break;
-    }
-    hold(node instanceof Element ? node : null);
-  }, { passive: true });
-  document.documentElement.addEventListener('pointerleave', () => hold(null));
-}
 
 /* palette */
 const pal = { items: [], active: 0, mode: 'normal', hits: [], q: '', kinds: new Set(), current: false, found: [], foundFor: '' };
@@ -1725,63 +1425,6 @@ function palKeys(e) {
   else if (e.key === 'Enter') { e.preventDefault(); runPalItem(pal.active); }
 }
 
-/* recipient picker: peers (live first) and, optionally, groups */
-let uid = 0;
-function groupAv(cls) { return h('span', { class: 'av gi' + (cls ? ' ' + cls : ''), 'aria-hidden': 'true' }, icon('users', 'xs')); }
-function makePicker(cfg) {
-  const id = 'pk' + (++uid);
-  const input = h('input', { id: id + '-in', type: 'text', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': id + '-list', 'aria-autocomplete': 'list', 'aria-label': cfg.label || null, placeholder: cfg.placeholder || 'Type a name', autocomplete: 'off', spellcheck: 'false' });
-  const list = h('div', { class: 'suggest', id: id + '-list', role: 'listbox', 'aria-label': cfg.groups ? 'People and groups' : 'People', hidden: true });
-  const wrap = h('div', { class: 'picker' }, h('div', { class: 'to-box' }, cfg.chips || null, input), list);
-  let items = [];
-  let cur = 0;
-  const hide = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); };
-  const find = () => {
-    const q = input.value.trim().toLowerCase();
-    const ex = new Set(cfg.exclude());
-    const ps = state.peers.filter((p) => !p.isOwner && !p.archived && !ex.has(p.handle) && (!q || (p.handle + ' ' + (p.display || '')).toLowerCase().includes(q)))
-      .sort((a, b) => PRES_ORDER[a.presence] - PRES_ORDER[b.presence]).slice(0, cfg.groups ? 6 : 8).map((p) => ({ value: p.handle, peer: p }));
-    const gs = cfg.groups ? state.groups.filter((g) => !ex.has('@' + g.name) && (!q || g.name.toLowerCase().includes(q.replace(/^@/, '')))).slice(0, 3).map((g) => ({ value: '@' + g.name, group: g })) : [];
-    return ps.concat(gs);
-  };
-  const pick = (v) => { input.value = ''; hide(); cfg.onPick(v); };
-  const mark = () => {
-    list.querySelectorAll('[role="option"]').forEach((o, i) => o.setAttribute('aria-selected', String(i === cur)));
-    input.setAttribute('aria-activedescendant', id + '-o' + cur);
-  };
-  const show = () => {
-    items = find(); cur = 0;
-    if (!items.length) { hide(); return; }
-    list.replaceChildren(...items.map((it, i) => h('div', { class: 'opt', role: 'option', id: id + '-o' + i, 'aria-selected': String(i === 0), onmousedown: (e) => { e.preventDefault(); pick(it.value); } },
-      it.peer
-        ? [avatar(it.peer.handle, 's', it.peer.presence), h('span', { class: 'opt-name', text: it.peer.display || it.peer.handle }), h('span', { class: 'opt-sub', text: it.peer.display ? it.peer.handle : PRES_WORD[it.peer.presence] })]
-        : [groupAv('s'), h('span', { class: 'opt-name', text: it.group.name }), h('span', { class: 'opt-sub', text: 'Group \u00b7 ' + plural(it.group.members.length, 'member', 'members') })])));
-    list.hidden = false;
-    input.setAttribute('aria-expanded', 'true');
-    mark();
-  };
-  input.addEventListener('input', () => { cfg.onError(''); show(); });
-  input.addEventListener('focus', show);
-  input.addEventListener('blur', hide);
-  input.addEventListener('keydown', (e) => {
-    const open = !list.hidden;
-    if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) show(); else { cur = (cur + 1) % items.length; mark(); } }
-    else if (e.key === 'ArrowUp' && open) { e.preventDefault(); cur = (cur - 1 + items.length) % items.length; mark(); }
-    else if ((e.key === 'Enter' || e.key === 'Tab' || e.key === ',') && input.value.trim()) {
-      const typed = input.value.trim().toLowerCase();
-      const ex = new Set(cfg.exclude());
-      const exact = state.peers.find((p) => !p.isOwner && !ex.has(p.handle) && (p.handle.toLowerCase() === typed || (p.display || '').toLowerCase() === typed))
-        || (cfg.groups ? state.groups.find((g) => !ex.has(g.name) && g.name.toLowerCase() === typed) : null);
-      const choice = exact ? { value: exact.handle || exact.name } : (open && items[cur]);
-      e.preventDefault();
-      if (choice) pick(choice.value);
-      else cfg.onError('No one is called "' + input.value.trim() + '".');
-    } else if (e.key === 'Backspace' && !input.value && cfg.onBackspace) cfg.onBackspace();
-    else if (e.key === 'Escape' && open) { e.stopPropagation(); hide(); }
-  });
-  return { el: wrap, input, hide };
-}
-
 /* ---------- the message box: one composer and one toolbar, in the thread dock and in the New message window ---------- */
 /* Drafts survive a reload and die with the tab. A thread's is kept under its id. A window's is kept under 'w:...' with
    `for` ('' is New message, else the recipients it was opened for) and `at`; the newest one for a place is shown first. */
@@ -1819,7 +1462,7 @@ const MODE_HINT = { push: 'Wake them now', notify: 'They see it at their next tu
 const MODE_ICON = { push: 'bolt', notify: 'bell', silent: 'belloff' };
 const MODE_LABEL = { push: 'Push', notify: 'Notify', silent: 'Silent' };
 function makeComposer(cfg) {
-  const id = 'cp' + (++uid);
+  const id = 'cp' + nextUid();
   // cfg.to() is who it goes to while the owner has not chosen; `chosen` once they did.
   const c = { to: cfg.to().slice(), chosen: false, kind: null, mode: null, newTopic: false };
   const replying = () => (cfg.replying ? cfg.replying() : null);
@@ -1967,12 +1610,12 @@ function makeToolbar(m, send, onClose) {
 /* new-message window */
 // Nobody is gone before the groups and the people are known.
 const gone = (x) => (isGroupName(x) ? state.groupsSeen && !state.groups.some((g) => '@' + g.name === x) : state.peers.length > 0 && !state.peers.some((p) => p.handle === x));
-function openComposer(o = {}) {
+export function openComposer(o = {}) {
   const forKey = o.to ? draftKey(o.to) : '';
   // New message also takes over a draft whose recipient is no longer there to be asked for.
   const mine = Object.keys(drafts).filter((k) => k.startsWith('w:') && (drafts[k].for === forKey || (!forKey && drafts[k].for.slice(3).split(',').some(gone))))
     .sort((a, b) => drafts[b].at - drafts[a].at);
-  const slot = mine[0] || 'w:' + Date.now() + '.' + (++uid);
+  const slot = mine[0] || 'w:' + Date.now() + '.' + nextUid();
   const kept = drafts[slot] || {};
   let owner = kept.for || forKey;
   const send = sendButton();
@@ -2108,7 +1751,7 @@ function buildDock(t) {
   function giveBack(d, why) {
     const box = state.dock && state.dock.id === t.id ? state.dock : null;
     if (box ? box.touched() : occupied(drafts[t.id])) {
-      const k = 'u:' + Date.now() + '.' + (++uid);
+      const k = 'u:' + Date.now() + '.' + nextUid();
       keepDraft(k, { body: d.body, why, where: subjectParts(t.name, threadSubject(t)).text || 't' + t.id });
       unsent(k);
       return;
@@ -2239,61 +1882,6 @@ function buildDock(t) {
   return node;
 }
 
-/* confirm dialog (destructive actions) */
-export function confirmDialog(o) {
-  return new Promise((resolve) => {
-    let ok = false;
-    let open = true;
-    const show = (x) => {
-      el.confirmTitle.textContent = x.title;
-      el.confirmText.textContent = x.text;
-      el.confirmOk.textContent = x.confirmLabel || 'Confirm';
-      el.confirmOk.disabled = !!x.off;
-    };
-    show(o);
-    el.confirmOk.onclick = async () => {
-      if (o.check) {
-        el.confirmOk.disabled = true;
-        let now;
-        try { now = await o.check(); } catch (e) { toast(e.message, 'err'); el.confirmOk.disabled = false; return; }
-        if (!open) return;
-        if (now) { show(now); el.confirmCancel.focus(); return; }
-        el.confirmOk.disabled = false;
-      }
-      ok = true; closeLayer(el.confirmLayer);
-    };
-    el.confirmCancel.onclick = () => closeLayer(el.confirmLayer);
-    openLayer(el.confirmLayer, el.confirmCancel, () => { open = false; resolve(ok); });
-  });
-}
-/**
- * The window before what cannot be undone. read() says what it would do now:
- * { id, title, text, confirmLabel, off }. It is read again on the press; if it is
- * not what the window said, the window stays and shows that instead. Resolves to
- * what was agreed to, or null.
- */
-export async function confirmFresh(read) {
-  return (await ask(read)) || null;
-}
-// One at a time, from the press until the window closes: two confirm windows would share one set of buttons.
-const ask = once(async (read) => {
-  const said = (x) => JSON.stringify([x.id, x.title, x.text, x.off]);
-  const at = moves;
-  const open = layers.length;
-  let seen = await read();
-  // The owner has gone elsewhere or opened something else: no window over that.
-  if (at !== moves || layers.length > open) return null;
-  const ok = await confirmDialog(Object.assign({}, seen, {
-    check: async () => {
-      const now = await read();
-      if (said(now) === said(seen)) return null;
-      seen = now;
-      return Object.assign({}, now, { text: now.text + ' This changed while the window was open.' });
-    },
-  }));
-  return ok ? seen : null;
-});
-
 /* groups */
 export async function groupCall(action, name, members, more) {
   // A broker of 0.6.0 ignores the members of a create, so they are added right after.
@@ -2303,77 +1891,8 @@ export async function groupCall(action, name, members, more) {
   return r;
 }
 
-/* settings sheet */
-export function setThemePref(v) {
-  lsSet('murmur-theme', v === 'system' ? null : v);
-  const next = v === 'system' ? (mqDark.matches ? 'dark' : 'light') : v;
-  const set = () => { root.dataset.theme = next; paintTheme(); };
-  if (next === root.dataset.theme) { set(); return; }
-  spread(set);
-}
 export function paintSendHints() {
   document.querySelectorAll('[data-sendkbd]').forEach((k) => { k.textContent = sendHint(); });
-}
-/* shortcuts dialog */
-const KEYS = [
-  [['j', 'k'], 'Next and previous thread'], [['Enter'], 'Open the focused thread'], [['x'], 'Select or deselect a thread'], [['Shift', 'R'], 'Resolve the selected or open thread'], [['Shift', 'E'], 'Archive the selected or open thread'],
-  [['r'], 'Reply to the last message'], [['c'], 'New message'], [['e'], 'Mark the open thread done'], [['a'], 'Approve the newest waiting message'],
-  [['g', 'c'], 'Chat'], [['g', 'r'], 'Groups'], [['g', 's'], 'Sessions'], [['g', 'w'], 'Waiting on you'], [['g', 'a'], 'All threads'], [[MOD, 'K'], 'Search and commands'], [['/'], 'Search and commands'], [['?'], 'This dialog'], [['Esc'], 'Close the top layer'],
-];
-export function openKeys() {
-  el.keysList.replaceChildren(...KEYS.flatMap(([ks, d]) => [h('dt', null, ks.map((k) => h('kbd', { text: k }))), h('dd', { text: d })]));
-  openLayer(el.keysLayer, el.keysClose);
-}
-
-/* ---------- narrow sidebar ---------- */
-const mqNarrow = window.matchMedia('(max-width: 1023.98px)');
-function syncSide() { el.side.inert = el.side.hidden || (mqNarrow.matches && !el.app.classList.contains('nav-open')); }
-function openNav() { el.app.classList.add('nav-open'); el.menuBtn.setAttribute('aria-expanded', 'true'); syncSide(); el.peerFilter.focus(); }
-function closeNav() { el.app.classList.remove('nav-open'); el.menuBtn.setAttribute('aria-expanded', 'false'); syncSide(); }
-
-/* ---------- theme ---------- */
-function paintTheme() {
-  const dark = root.dataset.theme === 'dark';
-  state.themeDark = dark;
-  el.themeBtn.replaceChildren(icon(dark ? 'sun' : 'moon'));
-  el.themeBtn.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
-  const tp = $('[role="radiogroup"][aria-label="Theme"]');
-  if (tp && tp.set) tp.set(themePref());
-}
-/* While a view transition runs Chrome hands every click to the root: end it and press what was under the pointer. */
-let moving = null;
-function lands(t) {
-  moving = t;
-  t.finished.catch(() => {}).then(() => { if (moving === t) moving = null; });
-}
-function clickThrough(e) {
-  const t = moving;
-  if (!t || e.target !== root) return;
-  t.skipTransition();
-  t.finished.catch(() => {}).then(() => {
-    const at = document.elementFromPoint(e.clientX, e.clientY);
-    const hit = at && at.closest('button, a[href], input, textarea, [role="option"]');
-    if (hit) { hit.focus(); hit.click(); }
-  });
-}
-/** A change of theme spreads from the control that asked for it. */
-function spread(change) {
-  if (reduced || !document.startViewTransition || root.classList.contains('theme-wave')) { change(); return; }
-  const at = (document.activeElement && document.activeElement !== document.body && document.activeElement.offsetParent ? document.activeElement : el.themeBtn).getBoundingClientRect();
-  root.style.setProperty('--tx', (at.left + at.width / 2) + 'px');
-  root.style.setProperty('--ty', (at.top + at.height / 2) + 'px');
-  root.classList.add('theme-wave');
-  const t = document.startViewTransition(change);
-  lands(t);
-  t.ready.catch(() => {});
-  t.finished.catch(() => {}).then(() => root.classList.remove('theme-wave'));
-}
-function toggleTheme() {
-  spread(() => {
-    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-    try { localStorage.setItem('murmur-theme', root.dataset.theme); } catch (_) { /* ignore */ }
-    paintTheme();
-  });
 }
 
 /* ---------- live stream ---------- */
@@ -2468,82 +1987,6 @@ function onKey(e) {
 }
 
 /* ---------- pages and links ---------- */
-const chatPage = { id: 'chat', label: 'Chat', icon: 'message', key: 'c', title: () => (state.view === 'waiting' ? 'Waiting on you' : 'All threads'), open: openChat, refresh: () => {} };
-// A page with a parent has no rail entry of its own: the parent's stands for it.
-const PAGES = [chatPage, groupsPage, groupPage, sessionsPage, sessionPage, settings];
-let page = null;
-let chatHash = '#/chat';
-let kept = []; // scroll positions of the chat page while another one is shown
-let turning = null;
-
-/** The only way to change page. */
-export function go(hash, { replace = false } = {}) {
-  if (hash !== location.hash) {
-    if (!replace) moves++;
-    // The plain address stays clean until the first change, which needs a way back to it.
-    if (page && !location.hash.startsWith('#/')) history.replaceState(history.state, '', '#/' + page.id);
-    const st = replace ? history.state : { list: location.hash === '#/chat' };
-    history[replace ? 'replaceState' : 'pushState'](st, '', hash);
-  }
-  route();
-}
-/** The page and arguments of the address. An address that names no page leaves the shown (or last used) one. */
-function parseHash() {
-  const m = /^#\/([^/]*)\/?(.*)$/.exec(location.hash);
-  const p = m ? PAGES.find((x) => x.id === m[1]) : page || PAGES.find((x) => x.id === lsGet('murmur-page')) || chatPage;
-  return { p, args: m && m[2] ? m[2].split('/') : [] };
-}
-function route() {
-  // signing in routes again; other hashes (a sign-in code) are not addresses
-  if (signedOut() || (page && location.hash && !location.hash.startsWith('#/'))) return;
-  const { p } = parseHash();
-  if (p === page) { apply(); return; }
-  // A second change skips the first, and apply reads the address, so the last one wins.
-  if (turning) turning.skipTransition();
-  if (reduced || !document.startViewTransition || !page) { apply(); return; }
-  root.classList.add('paging');
-  const t = document.startViewTransition(apply);
-  turning = t;
-  lands(t);
-  t.ready.catch(() => {});
-  t.finished.catch(() => {}).then(() => { if (turning === t) { turning = null; root.classList.remove('paging'); } });
-}
-function apply() {
-  const { p, args } = parseHash();
-  if (!p) { toast('There is no such page.', 'info'); go('#/chat', { replace: true }); return; }
-  if (p !== page) showPage(p);
-  if (p === chatPage) chatHash = /^#\/chat/.test(location.hash) ? location.hash : chatHash;
-  const opened = p.open(p.host, args);
-  if (p !== chatPage) Promise.resolve(opened).then(() => restoreAt(p.host));
-  if (page === p) el.title.replaceChildren(p.title(args));
-}
-const scrollers = () => (page === chatPage ? [$('#threadlist-wrap'), $('.tv-scroll', el.view), el.people] : [page.host]).filter(Boolean);
-const positions = new Map();
-function showPage(p) {
-  if (page) {
-    positions.set(page, scrollers().map((node) => ({ node, top: node.scrollTop, bottom: nearBottom(node) })));
-    if (page === chatPage) kept = positions.get(page);
-    if (page.leave) page.leave();
-  }
-  closePop(false); hideTip();
-  const chat = p === chatPage;
-  if (!chat && !p.host) { p.host = h('main', { class: 'page', id: 'page-' + p.id, tabindex: '-1' }); el.chatMain.after(p.host); }
-  for (const x of PAGES) if (x !== chatPage && x.host) x.host.hidden = x.host.inert = x !== p;
-  el.chatMain.hidden = el.chatMain.inert = !chat;
-  el.side.hidden = !chat;
-  el.app.classList.toggle('solo', !chat);
-  page = p;
-  closeNav();
-  el.main = chat ? el.chatMain : p.host;
-  el.main.append(tipEl);
-  // The pill sits in the sidebar, and in the header where there is none.
-  if (chat) el.brand.append(el.conn); else el.themeBtn.before(el.conn);
-  el.skip.textContent = chat ? 'Skip to threads' : 'Skip to content';
-  paintRail();
-  lsSet('murmur-page', p.parent || p.id);
-  for (const k of positions.get(p) || []) k.node.scrollTop = k.bottom && chat && k.node.classList.contains('tv-scroll') ? k.node.scrollHeight : k.top;
-}
-function refreshPage() { if (page && key && !signedOut()) page.refresh(); }
 
 /* rail: one link per page, the last one at the bottom */
 const counts = new Map();
@@ -2578,22 +2021,6 @@ export function setCount(id, n, bad = false) {
   const total = [...counts.values()].reduce((a, b) => a + b, 0);
   document.title = total ? '(' + total + ') murmur' : 'murmur';
   el.favicon.href = total ? 'logo-dot.svg' : 'logo.svg';
-}
-
-/* ---------- where the reader was, across a reload ---------- */
-let at = null;
-try { at = JSON.parse(sessionStorage.getItem('murmur-at')); } catch (_) { /* nothing kept */ }
-function keepAt() {
-  if (!page) return;
-  const s = page === chatPage ? $('.tv-scroll', el.view) : page.host;
-  const kept = { hash: location.hash, view: state.view, list: $('#threadlist-wrap').scrollTop, top: s ? s.scrollTop : 0, bottom: !!s && page === chatPage && nearBottom(s) };
-  try { sessionStorage.setItem('murmur-at', JSON.stringify(kept)); } catch (_) { /* private mode */ }
-}
-/** Once, when what was on screen has loaded: the reader goes back to their place in it. */
-function restoreAt(scroll) {
-  if (!at || at.hash !== location.hash) return;
-  if (!at.bottom) scroll.scrollTop = at.top;
-  at.hash = null;
 }
 
 /* ---------- boot ---------- */
@@ -2641,7 +2068,7 @@ function boot() {
   el.list.addEventListener('keydown', listKeys);
   el.cmdkBtn.addEventListener('click', openPalette);
   el.newBtn.addEventListener('click', () => openComposer());
-  window.addEventListener('popstate', () => { moves++; });
+  window.addEventListener('popstate', () => { moved(); });
   window.addEventListener('popstate', route);
   window.addEventListener('pagehide', keepAt);
   // The skip link moves focus and leaves the address alone, which names the page.
@@ -2692,10 +2119,10 @@ function boot() {
   enter(linkCode);
 }
 onTrouble(setConn, lostKey);
+PAGES.push(chatPage, groupsPage, groupPage, sessionsPage, sessionPage, settings);
+wire(openChat, paintRail);
 linkRefs(openMessage, openThread);
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
-/* What the page files use beside their own imports above. */
-export {
-  api, avatar, closeLayer, groupAv, loadGroups, makePicker, openComposer, openConversation, openLayer, openMenu, openMessage, personItem, setPerson, showList, stack,
-};
+/* The browser checks ask the server through this. */
+export { api };
