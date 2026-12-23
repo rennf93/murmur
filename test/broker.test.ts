@@ -4563,8 +4563,18 @@ describe('what the health page asks for, over the wire', () => {
     const r = await room();
     await expect(refused(r)).rejects.toMatchObject({ code });
     const found = await healthOf(r.owner);
-    expect(found.refused).toEqual({ total: 1, last: [{ at: expect.any(Number), from: 'alpha', to: ['beta'], code }] });
+    const full = code === 'cap_inbox' ? { full: ['beta'] } : {};
+    expect(found.refused).toEqual({ total: 1, last: [{ at: expect.any(Number), from: 'alpha', to: ['beta'], code, ...full }] });
     expect(JSON.stringify(found)).not.toContain(BODY);
+  });
+
+  it('keeps which recipients were full with a refusal, and carries a rename to them', async () => {
+    const { stack, owner, alpha } = await room();
+    await connectPeer(stack, { handle: 'delta' });
+    fill(stack, stack.store.createThread('alpha', 1), UNREAD_CAP, ['beta']);
+    await expect(say(alpha, { to: ['delta', 'beta'] })).rejects.toMatchObject({ code: 'cap_inbox' });
+    await req(owner.client, { type: 'peer', action: 'rename', handle: 'beta', to: 'gamma' });
+    expect((await healthOf(owner)).refused.last.map((r) => [r.to, r.full])).toEqual([[['delta', 'gamma'], ['gamma']]]);
   });
 
   it('keeps 100 refusals, newest first, 20 targets each cut to the length of a handle, and whom a refused reply was for', async () => {

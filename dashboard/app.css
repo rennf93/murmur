@@ -1151,6 +1151,25 @@ button.att-more { width: 100%; border: 0; border-top: 1px solid var(--line); bac
 .hl-top .note-l { margin: 0 0 8px; }
 .kpi.bad b { color: var(--danger); }
 .hl-all .tbl td:last-child { white-space: normal; }
+.hl-all .kpi > span { overflow-wrap: anywhere; }
+/* Columns of a set width, so that a long name is cut and never widens the table. */
+:is(.hl-all, .u-sessions) .tbl td > :is(.clip, b) { min-width: 0; max-width: 100%; }
+@media (min-width: 768px) {
+  :is(.hl-all, .u-sessions) .tbl { table-layout: fixed; }
+  :is(.hl-all, .u-sessions) .tbl :is(th, td) { overflow: hidden; text-overflow: ellipsis; }
+  .hl-all .tbl th:first-child { width: 22%; }
+  .hl-all .tbl th:nth-child(2) { width: 20%; }
+  .hl-all .tbl th:nth-child(3):not(:last-child) { width: 24%; }
+  .u-sessions .tbl th { white-space: normal; }
+  .u-sessions .tbl th:first-child { width: 30%; }
+  .u-sessions .tbl th:nth-child(2) { width: 22%; }
+}
+/* The two columns that matter least go first; a session's own page has them. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .u-sessions .tbl :is(th, td):is(:nth-child(4), :nth-child(5)) { display: none; }
+  .u-sessions .tbl th:first-child { width: 40%; }
+  .u-sessions .tbl th:nth-child(2) { width: 30%; }
+}
 @media (max-width: 1023.98px) {
   .hl-all > .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -1170,9 +1189,9 @@ button.att-more { width: 100%; border: 0; border-top: 1px solid var(--line); bac
 .u-days > .panel-b, .u-plot { flex: 1; display: flex; flex-direction: column; }
 .u-plot { gap: 12px; }
 .u-chart { flex: 1; display: flex; gap: 8px; min-height: 212px; }
-.u-scale { flex: none; display: flex; flex-direction: column; justify-content: space-between; margin: 12px 0 24px; font-size: 12px; line-height: 16px; text-align: right; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.u-scale { flex: none; display: flex; flex-direction: column; justify-content: space-between; margin: 16px 0 24px; font-size: 12px; line-height: 16px; text-align: right; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .u-scale span { height: 0; display: flex; align-items: center; justify-content: flex-end; }
-.u-scroll { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-x: auto; overflow-y: hidden; padding: 12px 24px 24px; }
+.u-scroll { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-x: auto; overflow-y: hidden; padding: 16px 24px 24px; }
 .u-bars { flex: 1; position: relative; display: flex; gap: 2px; border-bottom: 1px solid var(--line-strong); background: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 25%); }
 .u-bars .bar { position: relative; flex: 1; min-width: 4px; display: flex; justify-content: center; align-items: flex-end; }
 .u-bars .bar i { width: min(24px, 100%); min-height: 2px; border-radius: 4px 4px 0 0; background: var(--accent); transform-origin: bottom; transition: opacity var(--fast); }

@@ -7,14 +7,18 @@ import { session, thread } from '../links.js';
 import { healthSoon } from '../store.js';
 import { avatar } from '../people.js';
 import { archive, live, setRepaint } from '../session-actions.js';
-import { draw, restartNote } from '../rows.js';
+import { clip, draw, restartNote } from '../rows.js';
 import { start } from '../frame.js';
 
 const START = 'murmur serve --daemon';
 const REASONS = {
   duplicate: () => 'Same message sent twice within a minute',
   rate_limited: () => 'More than 20 messages in a minute',
-  cap_inbox: (to) => to.map(nameOf).join(', ') + ' had 200 messages waiting',
+  // Only who was full is named: an older broker says only whom it was for, which is enough when that is one.
+  cap_inbox: ({ to, full }) => {
+    const names = full?.length ? full : to.length === 1 ? to : null;
+    return (names ? names.map(nameOf).join(', ') : 'A recipient') + ' had 200 messages waiting';
+  },
 };
 const SAID = { duplicate: ['repeat', 'repeats'], rate_limited: ['too fast', 'too fast'], cap_inbox: ['to a full inbox', 'to full inboxes'] };
 
@@ -43,15 +47,18 @@ function setNumber(k, key, value, line) {
 function panel(title, note) {
   const count = h('span', { class: 'num' });
   const body = h('div', { class: 'panel-rows' });
-  return { count, body, node: h('section', { class: 'panel', 'aria-label': title },
+  const said = note ? h('span', { class: 'muted map-note', text: note }) : null;
+  return { count, body, said, node: h('section', { class: 'panel', 'aria-label': title },
     h('div', { class: 'panel-h' }, h('h2', { text: title, tabindex: '-1' }), count, h('span', { class: 'spacer' }),
-      note ? h('span', { class: 'muted map-note', text: note }) : null), body) };
+      said), body) };
 }
-function refusedBy(last) {
-  return Object.entries(SAID).flatMap(([code, [one, many]]) => {
+/** Only the last ones are kept, so with more refused the breakdown says which it covers. */
+function refusedBy({ total, last }) {
+  const by = Object.entries(SAID).flatMap(([code, [one, many]]) => {
     const n = last.filter((r) => r.code === code).length;
     return n ? [fmtN(n) + ' ' + (n === 1 ? one : many)] : [];
   }).join(', ');
+  return by && total > last.length ? 'Of the last ' + fmtN(last.length) + ': ' + by : by;
 }
 function paintNumbers(a, down) {
   const { broker, machines, undelivered, refused } = parts.numbers;
@@ -60,12 +67,13 @@ function paintNumbers(a, down) {
   setNumber(machines, 'hl-machines', fmtN(a.machines.length), a.machines.map((m) => m.name).join(', '));
   const u = a.undelivered;
   setNumber(undelivered, 'hl-undelivered', fmtN(u.messages), u.sessions ? 'across ' + plural(u.sessions, 'session', 'sessions') : 'nothing is queued');
-  setNumber(refused, 'hl-refused', fmtN(a.refused.total), refusedBy(a.refused.last) || 'since the broker started');
+  setNumber(refused, 'hl-refused', fmtN(a.refused.total), refusedBy(a.refused) || 'since the broker started');
 }
 function waitRow(w) {
   const subject = (w.subject || '(no subject)') + (w.paused ? ', paused until answered' : '');
+  const line = nameOf(w.from) + ' waits for ' + w.on.map(who).join(', ');
   return h('div', { class: 'att' }, avatar(w.from),
-    h('div', { class: 'att-t' }, h('b', { text: nameOf(w.from) + ' waits for ' + w.on.map(who).join(', ') }), h('small', { text: subject })),
+    h('div', { class: 'att-t' }, h('b', { title: line, text: line }), h('small', { title: subject, text: subject })),
     h('span', { class: 'muted' }, timeEl(w.since, 'num')),
     h('a', { class: 'btn btn-outline btn-s', href: thread(w.threadId, w.messageId), 'data-k': 'w' + w.messageId,
       'aria-label': 'Open: ' + subject }, 'Open'));
@@ -83,7 +91,7 @@ function nearRow(s) {
   const p = peerOf(s.handle);
   const own = s.handle === state.owner;
   return h('div', { class: 'att' }, avatar(s.handle),
-    h('div', { class: 'att-t' }, h('b', { text: own ? 'You' : nameOf(s.handle) }),
+    h('div', { class: 'att-t' }, h('b', { title: s.handle, text: own ? 'You' : nameOf(s.handle) }),
       h('small', { text: fmtN(s.backlog) + ' of ' + fmtN(s.limit) + ' messages waiting' })),
     own || !p || live(p) ? null : h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'a' + s.handle,
       'aria-label': 'Archive ' + nameOf(s.handle), onclick: () => archive([s.handle]) }, 'Archive'),
@@ -104,19 +112,25 @@ function paintRefused(a) {
   const { refused } = parts.panels;
   const { last, total } = a.refused;
   refused.count.textContent = fmtN(total);
+  refused.said.textContent = total > last.length ? 'The last ' + fmtN(last.length) : 'Since the broker started';
   draw(refused.body, JSON.stringify(last), () => [last.length ? table([['When'], ['From'], ['To'], ['Why']], last.map((r) =>
-    h('tr', null, h('td', { text: momentOf(r.at) }), cell('From', nameOf(r.from)), cell('To', r.to.map(nameOf).join(', ')),
-      cell('Why', REASONS[r.code] ? REASONS[r.code](r.to) : r.code))))
+    h('tr', null, h('td', { text: momentOf(r.at) }), cell('From', clip(nameOf(r.from))), cell('To', clip(r.to.map(nameOf).join(', '))),
+      cell('Why', REASONS[r.code] ? REASONS[r.code](r) : r.code))))
     : none('Nothing was refused.')]);
+}
+/** The broker's own machine is running whether or not a session on it was heard. */
+function heard(m) {
+  if (!m.heardAt) return m.bus ? 'running now' : 'not yet';
+  return rel(m.heardAt) === 'now' ? 'just now' : ago(m.heardAt);
 }
 function paintMachines(a) {
   const { machines } = parts.panels;
   machines.count.textContent = fmtN(a.machines.length);
   draw(machines.body, JSON.stringify([a.machines.map((m) => [m, m.heardAt && ago(m.heardAt)])]), () => [
     table([['Machine'], ['Live sessions', 'r'], ['Last heard', 'r']], a.machines.map((m) => h('tr', null,
-      h('td', null, h('b', { text: m.name }), m.bus ? h('span', { class: 'muted', text: ' holds the bus' }) : null),
+      h('td', null, h('b', null, clip(m.name)), m.bus ? h('span', { class: 'muted', text: ' holds the bus' }) : null),
       h('td', { class: 'r', 'data-l': 'Live sessions', text: fmtN(m.live) }),
-      h('td', { class: 'r', 'data-l': 'Last heard', text: m.heardAt ? (rel(m.heardAt) === 'now' ? 'just now' : ago(m.heardAt)) : 'not yet' }))))]);
+      h('td', { class: 'r', 'data-l': 'Last heard', text: heard(m) }))))]);
 }
 /** Broker away, or of another version: what to run, above everything. */
 function paintTop(a, down) {
@@ -140,7 +154,8 @@ function paint() {
   }
   paintTop(a, down);
   if (!a) {
-    if (state.healthError && !down) parts.wait.replaceChildren(h('p', { class: 'note-l', text: state.healthError.message }));
+    // Nothing to show yet: once the request has failed, no skeleton either; the note above says why when the broker is away.
+    if (state.healthError) parts.wait.replaceChildren(...(down ? [] : [h('p', { class: 'note-l', text: state.healthError.message })]));
     return;
   }
   parts.wait.replaceChildren();
@@ -159,9 +174,9 @@ function build() {
     h('div', { class: 'two' }, panels.waiting.node, panels.near.node), panels.refused.node, panels.machines.node);
   return { numbers, panels, all, top: h('div', { class: 'hl-top' }), wait: h('div', { class: 'ov-wait' }), downSince: 0 };
 }
-/* With the broker away nothing arrives, so nothing else would ask. */
+/* A refusal sends no event, and with the broker away nothing arrives: the frame's ten seconds ask again. */
 function refresh() {
-  if (state.stale || state.healthError) healthSoon();
+  healthSoon();
   paint();
 }
 setRepaint(() => { healthSoon(); paint(); });
@@ -177,7 +192,9 @@ start({
       h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'Is everything being delivered, and is anyone stuck?' }))),
       parts.top, parts.wait, parts.all));
     setTimeout(() => {
-      if (parts.all.hidden && !parts.wait.childElementCount) parts.wait.replaceChildren(h('div', { class: 'panel' }, sk('100%', '64px'), skRow(), skRow()));
+      if (parts.all.hidden && !parts.wait.childElementCount && !state.healthError) {
+        parts.wait.replaceChildren(h('div', { class: 'panel' }, sk('100%', '64px'), skRow(), skRow()));
+      }
     }, 150);
     paint();
   },
