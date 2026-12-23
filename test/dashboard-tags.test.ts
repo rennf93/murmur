@@ -69,6 +69,7 @@ describe('what a taken name puts in', () => {
     ['a space at the end of the text', '', '@ann '],
     ['a space before a word', 'now', '@ann '],
     ['a space before a number', '2 things', '@ann '],
+    ['a space before another tag', '@bob', '@ann '],
     ['none before a space', ' now', '@ann'],
     ['none before a comma', ', ok', '@ann'],
     ['none before a bracket', ')', '@ann'],
@@ -81,7 +82,7 @@ describe('what a taken name puts in', () => {
 describe('a finished tag the caret only moved into', () => {
   it.each<[string, string, boolean]>([
     ['a session', '@a|nn', true], ['a group', 'see @ap|i, please', true], ['the team', '@|team', true], ['everyone', '@every|one', true],
-    ['not at its end', '@ann|', false], ['not a name nobody has', '@an|x', false], ['not an archived session', '@o|ld', false],
+    ['at its end', '@ann|', true], ['not a name nobody has', '@an|x', false], ['not an archived session', '@o|ld', false],
   ])('%s', (_, marked, is) => {
     expect(rules.finished(marked.replace('|', ''), marked.indexOf('|'), ctx)).toBe(is);
   });
@@ -92,6 +93,7 @@ describe('what the list offers', () => {
     ['the team, everyone, the thread, groups, the others', '', {}, ['team', 'everyone', 'ben', 'api', 'own', 'ann', 'cam']],
     ['no team where the thread has no group', '', { team: null }, ['everyone', 'ben', 'api', 'own', 'ann', 'cam']],
     ['what matches what is typed', 'an', {}, ['ann']],
+    ['the name that is what was typed first', 'ann', { peers: [{ handle: 'ann-lee', presence: 'idle' }, ...peers] }, ['ann', 'ann-lee']],
   ])('%s', (_, typed, more, names) => {
     expect(rules.choices(typed, { ...ctx, ...more }).map((c) => c.name)).toEqual(names);
   });

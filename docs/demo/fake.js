@@ -531,8 +531,10 @@ function tagged(body, team, written) {
     const known = n === 'team' || groups.some((g) => g.name === n) || (n !== OWNER && peer(n));
     return known && !reachOf('@' + n, opts).any ? ['@' + n + ' reached nobody'] : [];
   });
+  // The groups the text names, as the broker records them on a send.
+  const named = tagsIn(body).map((n) => (n === 'team' ? team : n)).filter((n) => groups.some((g) => g.name === n) && reachOf('@' + n, opts).any);
   const all = everyone ? peers.filter((p) => !p.isOwner && !p.archived && !written.includes(p.handle)).map((p) => p.handle) : [];
-  return { added: [...new Set([...added, ...all])], everyone: everyone !== null, notes };
+  return { added: [...new Set([...added, ...all])], everyone: everyone !== null, notes, groups: named };
 }
 
 /* What the answer to a send or reply says about its tags: an @everyone names nobody. */
@@ -603,7 +605,8 @@ function send(b) {
   const tags = tagged(b.body, threadId === null ? group?.name : threads.get(threadId).group, handles);
   const all = [...handles, ...tags.added];
   need(all.length, tags.notes[0] ?? 'no recipients resolved');
-  const own = group ? group.name : homeOf(all[0]);
+  // The written list alone says where a thread belongs: whom the text brings in does not.
+  const own = group ? group.name : handles.length ? homeOf(handles[0]) : null;
   if (threadId === null && group && b.topic) {
     threadId = [...threads].find(([, t]) => t.group === group.name && sameTopic(t.name, b.topic))?.[0] ?? newThread(own, null, b.topic);
   } else if (threadId === null) {
@@ -611,7 +614,7 @@ function send(b) {
     if (group && !b.newThread) group.threadId = threadId;
   }
   threadId = goOn(threadId);
-  const m = post(threadId, OWNER, b.body, states(all), { ...b, groups: named, everyone: tags.everyone });
+  const m = post(threadId, OWNER, b.body, states(all), { ...b, groups: [...new Set([...named, ...tags.groups])], everyone: tags.everyone });
   answerSoon(m, 'delivered');
   const notes = [...awayNotes(handles), ...tags.notes];
   return {

@@ -288,6 +288,17 @@ describe('the demo in the docs', () => {
     expect(await thread(own.threadId)).not.toHaveProperty('writers');
   });
 
+  it('records a group tag of the text, so the thread is asked of that group', async () => {
+    const sent = await demo('/api/send', { to: ['api-lead'], body: 'Ask @team-docs about this' });
+    expect((await thread(sent.threadId)).messages[0].groups).toEqual(['team-docs']);
+    expect((await demo('/api/threads?limit=200&group=team-docs')).map((t: Json) => t.threadId)).toContain(sent.threadId);
+  });
+
+  it('gives a thread begun by an announcement to nobody named no group', async () => {
+    const sent = await demo('/api/send', { to: [], body: '@everyone news' });
+    expect((await thread(sent.threadId)).group).toBeNull();
+  });
+
   it('matches a topic in any case and spacing', async () => {
     const one = await demo('/api/send', { to: ['@team-api'], body: 'First', topic: 'Cursor paging' });
     const two = await demo('/api/send', { to: ['@team-api'], body: 'Second', topic: 'cursor  PAGING' });
