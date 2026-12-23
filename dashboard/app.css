@@ -1226,6 +1226,8 @@ button.att-more { width: 100%; border: 0; border-top: 1px solid var(--line); bac
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--fg-3); white-space: nowrap; }
 .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: 3px; background: color-mix(in oklab, var(--fg-3) 55%, var(--surface-1)); }
 .legend i.now { background: var(--accent); }
+/* Two columns, both narrow: the legend takes a line of its own under the title and the links. */
+@media (min-width: 1024px) and (max-width: 1279.98px) { .panel-h:has(.legend) { flex-wrap: wrap; row-gap: 4px; padding-block: 14px 10px; } .panel-h .legend { order: 1; flex-basis: 100%; } }
 @media (pointer: coarse) { .talk-r { height: 36px; } }
 .ucard { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: end; min-height: 96px; padding: 16px 18px; color: inherit; text-decoration: none; }
 .spark { display: flex; align-items: flex-end; gap: 4px; align-self: stretch; min-height: 48px; }
@@ -1258,6 +1260,8 @@ button.att-more { width: 100%; border: 0; border-top: 1px solid var(--line); bac
   .talk-r { gap: 6px; padding: 0 4px 0 6px; }
   .talk-r .st { gap: 6px; }
   .talk-r .where, .legend { display: none; }
+  /* What does not fit beside a title goes under it, whole. */
+  .panel-h { flex-wrap: wrap; row-gap: 2px; padding-block: 8px; }
   .talk:not(.sel) .arc-n:not(.now), .talk.sel .arc-n:not(.hot) { opacity: 0; }
   .ans { padding: 0 12px 12px; }
   .lead { padding: 14px; }
