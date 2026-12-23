@@ -11,6 +11,7 @@ import { counted, sinceLine, sinceTotal } from '../overview-rules.js';
 import { avatar } from '../people.js';
 import { openKinds } from '../palette.js';
 import { draw, failure, note } from '../rows.js';
+import { unsettled } from '../group-facts.js';
 import { start } from '../frame.js';
 import { owed, paintAttention } from '../overview-attention.js';
 import { paintMap, travel } from '../overview-map.js';
@@ -82,15 +83,19 @@ function paintWorking() {
         h('small', { text: [folderOf(p.cwd), machineOf(p.machine)].filter(Boolean).join(' on ') })), age(p.busySince)))
     : [h('p', { class: 'lead muted', text: 'Nobody is working right now.' })]));
 }
+const openIn = (g) => {
+  const { n, word } = unsettled(g);
+  return n ? h('span', { class: 'badge waiting num', text: fmtN(n) + ' ' + word }) : null;
+};
 function paintGroups() {
   const { groups } = parts.panels;
   const list = state.groups.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
   groups.node.hidden = !list.length;
   groups.count.textContent = fmtN(list.length);
-  draw(groups.body, JSON.stringify(list.map((g) => [g.name, g.lastAt, g.last])), () => list.map((g) =>
+  draw(groups.body, JSON.stringify(list.map((g) => [g.name, g.lastAt, g.last, unsettled(g)])), () => list.map((g) =>
     h('a', { class: 'att', href: group(g.name), 'data-k': g.name }, h('span', { class: 'att-i you' }, icon('users', 's')),
       h('div', { class: 'att-t' }, h('b', { text: g.name }),
-        h('small', { text: g.last ? nameOf(g.last.sender) + ': ' + g.last.firstLine : 'No messages yet' })), age(g.lastAt))));
+        h('small', { text: g.last ? nameOf(g.last.sender) + ': ' + g.last.firstLine : 'No messages yet' })), openIn(g), age(g.lastAt))));
 }
 /** "api-lead in Release 2.4", where the thread's name is known. */
 function saidIn(m) {

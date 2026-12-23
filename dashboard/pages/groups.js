@@ -7,6 +7,7 @@ import { avatar, groupAv, personItem, showList } from '../people.js';
 import { OLD, draw, failure, href, load, loaded, muted, note, rowLink, skeleton } from '../rows.js';
 import { newGroup } from '../new-group.js';
 import { oldBroker, threadOf, threads, titleOf } from '../group-tabs.js';
+import { unsettled } from '../group-facts.js';
 import { start } from '../frame.js';
 
 /* ---------- the table ---------- */
@@ -37,14 +38,16 @@ function paintList(host, body, error) {
             h('span', { class: 'sr-only', text: 'Show the ' + plural(g.members.length, 'member', 'members') + ' of ' + g.name }))
           : muted('None')),
         cell('Conversation', 'conv-cell', g.threadId ? h('span', { class: 'clip', title: titleOf(g.threadId), text: titleOf(g.threadId) }) : muted('None yet')),
-        cell('Unanswered', 'r', stale ? muted('-') : g.unanswered ? String(g.unanswered) : muted('0')),
+        cell('Threads', 'r', g.threads === undefined ? muted('-') : g.threads ? String(g.threads) : muted('0')),
+        cell(unsettled(g).label, 'r', stale ? muted('-') : unsettled(g).n ? String(unsettled(g).n) : muted('0')),
         cell('This week', 'r xl', stale ? muted('-') : g.week ? String(g.week) : muted('0')),
         cell('Last message', 'r', stale ? muted('-') : g.lastAt ? timeEl(g.lastAt) : muted('None')));
       return rowLink(row, href(g.name));
     });
     const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
     return [stale ? note(OLD) : null, h('section', { class: 'panel', 'aria-label': 'All groups' }, h('table', { class: 'tbl' },
-      h('thead', null, h('tr', null, th('Group'), th('Members'), th('Conversation'), th('Unanswered', 'r'), th('This week', 'r xl'), th('Last message', 'r'))),
+      h('thead', null, h('tr', null, th('Group'), th('Members'), th('Conversation'), th('Threads', 'r'),
+        th(unsettled(gs[0]).label, 'r'), th('This week', 'r xl'), th('Last message', 'r'))),
       h('tbody', null, rows)))];
   });
 }

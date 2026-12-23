@@ -41,7 +41,7 @@ const row = (t, sub) => h('a', { class: 'att thread-row' + (sub ? ' sub' : ''), 
 function mainRow(name, t) {
   return h('a', { class: 'att thread-row', href: group(name, 'conversation'), 'data-k': 'main' },
     h('span', { class: 'att-t' }, h('b', { text: 'Main conversation' }),
-      h('small', { text: t ? lastLine(t) : 'No message yet. What is sent to @' + name + ' without a topic lands here.' })),
+      h('small', { text: t ? lastLine(t) : 'No message yet. What is sent to @' + name + ' lands here.' })),
     t ? h('span', { class: 'thread-st' }, waiting(t), h('span', { text: plural(t.messages, 'message', 'messages') })) : null,
     // Empty, so that this row's columns stand where the others' do.
     t ? [h('span', { class: 'hide-s' }), h('span', { class: 'num' })] : null,
@@ -74,7 +74,7 @@ export function topicsTab(at) {
       asked.length ? [h('div', { class: 'panel-h' }, h('h2', { text: 'Asked from other groups' })), asked.map((t) => row(t, false))] : null];
   };
   const finder = threadFinder(() => at.name, { render, also, filters: true, searchable: !oldBroker(groupOf(at.name)),
-    emptyText: (filter) => (filter ? 'No ' + filter + ' topics.' : 'No topics yet. What is sent to @' + at.name + ' shows up here.') });
+    emptyText: (filter) => (filter ? 'No ' + filter + ' threads.' : 'No threads yet. What is sent to @' + at.name + ' shows up here.') });
   const el = h('div', null, oldBroker(groupOf(at.name)) ? note('Search: ' + OLD) : null, stale,
     h('section', { class: 'panel', 'aria-label': 'Threads' }, finder.nodes));
   return { el, refresh: finder.refresh, leave() {} };

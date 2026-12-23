@@ -184,24 +184,46 @@ function paintMore(bx) {
   bx.replField.hidden = !!replying(bx) || !(bx.c.kind === 'decision' || bx.c.kind === 'pivot');
   change(bx);
 }
-/* Addressing one group continues that group's conversation; "New topic" starts a separate thread. */
+/* Addressing one group continues that group's conversation; a topic names the thread to go on in instead. A broker from
+   before topics gets the switch "New thread" in its place. */
 const soloGroup = ({ cfg, c }) => (!cfg.threadId && c.to.length === 1 && isGroupName(c.to[0]) ? c.to[0].replace(/^@/, '') : null);
+const takesTopic = (g) => (state.groups.find((x) => x.name === g) || {}).threads !== undefined;
 function newTopicField(bx) {
   const { id, c } = bx;
   bx.topicHint = h('p', { class: 'hint-l', id: id + '-th' });
-  bx.topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New topic', 'aria-describedby': id + '-th' },
+  bx.topicIn = h('input', { id: id + '-topic', type: 'text', maxlength: '120', placeholder: 'Optional', autocomplete: 'off', 'aria-describedby': id + '-th' });
+  bx.topicIn.addEventListener('input', () => { c.topic = bx.topicIn.value; paintTopic(bx); change(bx); });
+  bx.topicIn.addEventListener('keydown', (e) => { if (isSendKey(e)) { e.preventDefault(); send(bx); } });
+  bx.topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New thread', 'aria-describedby': id + '-th' },
     h('i', { class: 'sw-k' }));
   bx.topicSw.addEventListener('click', () => { c.newTopic = !c.newTopic; paintTopic(bx); change(bx); });
-  bx.topicField = h('div', { class: 'field topic', hidden: true }, h('div', { class: 'sw-row' }, h('span', { class: 'label', text: 'New topic' }), bx.topicSw),
-    bx.topicHint);
+  bx.topicName = h('div', { class: 'field' }, h('label', { for: bx.topicIn.id, text: 'Topic' }), bx.topicIn);
+  bx.topicRow = h('div', { class: 'sw-row' }, h('span', { class: 'label', text: 'New thread' }), bx.topicSw);
+  bx.topicField = h('div', { class: 'field topic', hidden: true }, bx.topicName, bx.topicRow, bx.topicHint);
+}
+function topicSays(c, g, named) {
+  if (named && c.topic.trim()) return 'Goes on in the thread of this name in @' + g + ', or starts it.';
+  const which = c.newTopic ? 'Starts a separate thread for @' + g + '.' : 'Continues the @' + g + ' conversation.';
+  return named ? which : which + ' Restart the broker to use a topic.';
 }
 function paintTopic(bx) {
   const { c } = bx;
   const g = soloGroup(bx);
   bx.topicField.hidden = !g;
-  if (!g) c.newTopic = false;
+  if (!g) { c.newTopic = false; return; }
+  const named = takesTopic(g);
+  bx.topicName.hidden = !named;
+  bx.topicRow.hidden = named;
   bx.topicSw.setAttribute('aria-checked', String(c.newTopic));
-  bx.topicHint.textContent = g ? (c.newTopic ? 'Starts a separate thread for @' + g + '.' : 'Continues the @' + g + ' conversation.') : '';
+  bx.topicHint.textContent = topicSays(c, g, named);
+}
+/** The thread a send to one group goes to, when not its conversation. */
+function addThread(bx, payload) {
+  const g = soloGroup(bx);
+  if (!g) return;
+  const topic = takesTopic(g) ? bx.c.topic.trim() : '';
+  if (topic) payload.topic = topic;
+  else if (bx.c.newTopic) payload.newThread = true;
 }
 /** What goes to the broker; null when a field is wrong, which is then said on screen. */
 function payloadOf(bx, r) {
@@ -214,7 +236,7 @@ function payloadOf(bx, r) {
   const refList = refs.value.split(/[,\n]+/).map((x) => x.trim()).filter(Boolean);
   if (refList.length) payload.references = refList;
   if (!r) {
-    if (soloGroup(bx) && c.newTopic) payload.newThread = true;
+    addThread(bx, payload);
     if (cfg.threadId) payload.threadId = cfg.threadId;
     if (c.mode) payload.mode = c.mode;
     if (!bx.replField.hidden && repl.value.trim()) {
@@ -257,13 +279,13 @@ async function send(bx) {
 /** What a draft keeps, and how it comes back. */
 function save(bx) {
   const { c } = bx;
-  return { body: bx.body.value, kind: c.kind, mode: c.mode, refs: bx.refs.value, repl: bx.repl.value, newTopic: c.newTopic,
+  return { body: bx.body.value, kind: c.kind, mode: c.mode, refs: bx.refs.value, repl: bx.repl.value, newTopic: c.newTopic, topic: c.topic,
     reply: replying(bx), to: c.chosen ? c.to.slice() : null, error: bx.bodyErr.textContent };
 }
 function load(bx, d) {
   const { c, body } = bx;
   body.value = d.body || ''; body.style.height = ''; bx.refs.value = d.refs || ''; bx.repl.value = d.repl || '';
-  c.kind = d.kind || null; c.mode = d.mode || null; c.newTopic = !!d.newTopic;
+  c.kind = d.kind || null; c.mode = d.mode || null; c.newTopic = !!d.newTopic; c.topic = d.topic || ''; bx.topicIn.value = c.topic;
   c.chosen = !!d.to; c.to = (d.to || bx.cfg.to()).slice();
   bx.bodyErr.textContent = d.error || ''; bx.replErr.textContent = '';
   drawTo(bx); paintMore(bx);
@@ -282,14 +304,15 @@ function listen(bx) {
 }
 export function makeComposer(cfg) {
   const id = 'cp' + nextUid();
-  const c = { to: cfg.to().slice(), chosen: false, kind: null, mode: null, newTopic: false };
+  const c = { to: cfg.to().slice(), chosen: false, kind: null, mode: null, newTopic: false, topic: '' };
   const bx = { cfg, id, c, bodyErr: h('p', { class: 'err', role: 'alert' }), replErr: h('p', { class: 'err', role: 'alert' }) };
   recipients(bx);
   fields(bx);
   newTopicField(bx);
   listen(bx);
   const { archivedLine, picker, toErr, bodyErr, body, topicField, refs, repl, replField } = bx;
-  bx.api = { c, note: (to) => note(bx, to), archivedLine, picker, toErr, bodyErr, body, topicField, send: () => send(bx), valid: () => valid(bx),
+  bx.api = { c, note: (to) => note(bx, to), archivedLine, picker, toErr, bodyErr, body, topicField,
+    topicIn: bx.topicIn, send: () => send(bx), valid: () => valid(bx),
     notify: () => notify(bx), follow: () => follow(bx), save: () => save(bx), load: (d) => load(bx, d), paintMore: () => paintMore(bx), refs, repl,
     replField, effMode: () => c.mode || dflt(c), setKind: (v) => { c.kind = v; paintMore(bx); notify(bx); }, setMode: (v) => { c.mode = v; paintMore(bx); },
     showRefs: () => {} };

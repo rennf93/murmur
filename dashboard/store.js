@@ -162,6 +162,7 @@ export const groupOfThread = (id) => state.groups.find((g) => g.threadId === id)
 function applyMeta(id, r) {
   const m = { name: r.name == null ? null : r.name, state: r.state === 'resolved' ? 'resolved' : 'open', stateAt: r.stateAt || null, stateBy: r.stateBy || null,
     archived: !!r.archived };
+  if (r.group !== undefined) Object.assign(m, { group: r.group, parent: r.parent });
   const e = state.index.get(id);
   if (e) Object.assign(e, m);
   if (state.thread && state.thread.id === id) Object.assign(state.thread, m);

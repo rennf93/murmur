@@ -103,6 +103,7 @@ async function done(dk, res, payload, r, at) {
     await markDone([r.id], { quiet: true, lenient: true });
     toast('Replied and marked done');
   } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
+  for (const note of res.notes || []) toast(note, 'info');
   leftOutNotice(res);
   refreshSoon();
   // A reply stays with its question, so only a send of its own can have landed elsewhere.

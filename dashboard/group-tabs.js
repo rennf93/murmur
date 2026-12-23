@@ -1,7 +1,7 @@
 /* The tabs of one group but Settings, and the window that chooses its conversation. */
 import { empty, h, icon, skRow } from './dom.js';
 import { state } from './state.js';
-import { DATE_SHORT, clientName, nameOf, peerOf, peerSince, plural, subjectParts, timeEl } from './format.js';
+import { DATE_SHORT, clientName, folderOf, machineOf, nameOf, peerOf, peerSince, plural, subjectParts, timeEl } from './format.js';
 import { api } from './api.js';
 import { openMessage } from './jump.js';
 import { here, once, toast } from './windows.js';
@@ -14,6 +14,7 @@ import { holdKeys, lendThread, returnThread } from './thread.js';
 import { openConversation } from './compose.js';
 import { OLD, STATE_WORD, cut, draw, failure, follow, groupOf, meter, muted, note, rowLink } from './rows.js';
 import { closeWin, win } from './new-group.js';
+import { addable } from './group-facts.js';
 
 const PAGE = 30;
 
@@ -51,7 +52,7 @@ export function threadFinder(name, { filters, row, emptyText, searchable, render
   let seq = 0;
   let timer = 0;
   const list = h('div', { class: 'rows' });
-  const input = h('input', { type: 'search', 'aria-label': 'Search topics', placeholder: 'Search topics', autocomplete: 'off', spellcheck: 'false' });
+  const input = h('input', { type: 'search', 'aria-label': 'Search threads', placeholder: 'Search threads', autocomplete: 'off', spellcheck: 'false' });
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { q = input.value.trim(); load(); }, 200); });
   const chips = filters ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' },
     [['', 'All'], ['open', 'Open'], ['resolved', 'Resolved'], ['archived', 'Archived']].map(([v, label]) => h('button', {
@@ -76,7 +77,7 @@ export function threadFinder(name, { filters, row, emptyText, searchable, render
   const paint = () => {
     foot.hidden = !more;
     moreBtn.disabled = false;
-    const none = () => h('p', { class: 'rows-none', text: q ? 'No topic matches "' + q + '".' : emptyText(filter) });
+    const none = () => h('p', { class: 'rows-none', text: q ? 'No thread matches "' + q + '".' : emptyText(filter) });
     draw(list, JSON.stringify([rows, extra, filter, q]), () => (render ? render(rows, extra, { q, filter, none }) : rows.length ? rows.map(row) : none()));
   };
   async function load(keep) {
@@ -210,6 +211,27 @@ export function decisionsTab(at) {
   return { el, refresh: stale ? () => {} : load, leave() {} };
 }
 
+/** A member's state; one that is gone says since when, and how much waits for it. */
+function stateOf(p) {
+  const since = peerSince(p);
+  const dot = h('i', { class: 'dotp ' + p.presence });
+  if (p.presence !== 'offline' || since == null) {
+    return h('span', { class: 'pres' }, dot, STATE_WORD[p.presence] || p.presence, since != null ? timeEl(since, 'muted num', true) : null);
+  }
+  const waits = p.backlog ? ', ' + plural(p.backlog, 'message waits', 'messages wait') : '';
+  return h('span', { class: 'pres' }, dot, 'Offline since ' + DATE_SHORT.format(since) + waits);
+}
+/** Under the members: who works beside them and is in no group. */
+function joiners(found, name, add) {
+  if (!found.length) return null;
+  return [h('div', { class: 'panel-h' }, h('h2', { text: 'Running in the same folder, in no group' })),
+    found.map((p) => h('div', { class: 'att' }, avatar(p.handle, '', p.presence),
+      h('div', { class: 'att-t' }, h('b', null, h('a', { class: 'who-name', href: session(p.handle), 'data-k': 'p:' + p.handle, text: nameOf(p.handle) })),
+        h('small', { text: [folderOf(p.cwd), machineOf(p.machine)].filter(Boolean).join(' on ') })),
+      h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'a:' + p.handle, 'aria-label': 'Add ' + nameOf(p.handle) + ' to ' + name,
+        text: 'Add', onclick: once(() => add(p.handle)) })))];
+}
+
 export function membersTab(at) {
   const err = h('p', { class: 'err', role: 'alert' });
   const picker = makePicker({ label: 'Add a session', placeholder: 'Add a session by name', exclude: () => (groupOf(at.name) || { members: [] }).members,
@@ -234,13 +256,15 @@ export function membersTab(at) {
     const g = groupOf(name);
     if (!g) return;
     const peers = g.members.map((hd) => Object.assign({ handle: hd, presence: 'offline' }, peerOf(hd)));
-    const sig = JSON.stringify([name, peers.map((p) => [p.handle, p.display, p.presence, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine,
+    const found = addable(state.peers, state.groups, g.members);
+    const sig = JSON.stringify([name, found.map((p) => [p.handle, p.display, p.presence, p.cwd]),
+      peers.map((p) => [p.handle, p.display, p.presence, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine,
       p.unanswered, p.backlog, p.archived, (g.archived || []).includes(p.handle)])]);
     draw(body, sig, () => {
-      if (!peers.length) return h('p', { class: 'rows-none', text: 'No members yet.' });
+      const beside = joiners(found, name, (hd) => change('add', hd, 'Added ' + nameOf(hd), () => picker.input.focus()));
+      if (!peers.length) return [h('p', { class: 'rows-none', text: 'No members yet.' }), beside];
       const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
       const rows = peers.map((p, i) => {
-        const since = peerSince(p);
         const archived = p.archived || (g.archived || []).includes(p.handle);
         return rowLink(h('tr', null,
           h('td', null, h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
@@ -249,8 +273,7 @@ export function membersTab(at) {
             h('small', null, h('span', { class: 'clip', title: p.display ? p.handle : null,
               text: p.display ? p.handle : clientName(p.client) || 'Unknown client' }),
               archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null)))),
-          h('td', { 'data-l': 'State' }, h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence,
-            since != null ? timeEl(since, 'muted num', true) : null)),
+          h('td', { 'data-l': 'State' }, stateOf(p)),
           h('td', { 'data-l': 'Machine' }, p.machine ? cut(p.machine.replace(/\.(lan|local)$/i, '')) : muted('Unknown')),
           h('td', { 'data-l': 'Unanswered', class: 'r' }, meter(p)),
           h('td', { class: 'r' }, h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'x:' + p.handle,
@@ -260,8 +283,8 @@ export function membersTab(at) {
               if (left.length) left[Math.min(i, left.length - 1)].focus(); else picker.input.focus();
             })) }))), session(p.handle));
       });
-      return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('State'), th('Machine'), th('Unanswered', 'r'),
-        h('th', { scope: 'col' }, h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, rows));
+      return [h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('State'), th('Machine'), th('Unanswered', 'r'),
+        h('th', { scope: 'col' }, h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, rows)), beside];
     });
   };
   const stale = state.peers.length && state.peers[0].archived === undefined;

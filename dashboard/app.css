@@ -849,8 +849,8 @@ button.badge { cursor: pointer; }
   .inline-new input { min-height: 36px; }
   .to-chip button::after { content: ""; position: absolute; inset: -6px; }
   .tbar .side-search input { min-height: 36px; }
-  .tbl a.badge, .tbl button.badge, .to-chip a { position: relative; }
-  .tbl a.badge::after, .tbl button.badge::after, .to-chip a::after { content: ""; position: absolute; inset: -8px -2px; }
+  .tbl a.badge, .tbl button.badge, .to-chip a, .tv-meta a.badge { position: relative; }
+  .tbl a.badge::after, .tbl button.badge::after, .to-chip a::after, .tv-meta a.badge::after { content: ""; position: absolute; inset: -8px -2px; }
   .plus::after, button.ref::after, .idchip::after, .sw::after, .msg-refs button.badge::after { content: ""; position: absolute; inset: -8px -6px; }
 }
 /* The narrowest phones: what a field has no room for. */
@@ -881,6 +881,7 @@ button.badge { cursor: pointer; }
 a.att-t:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .att.old .att-t b { text-decoration: line-through; color: var(--fg-3); }
 .att .rt { font-size: 13px; }
+a.badge { text-decoration: none; }
 /* A group's threads: what waits or was asked stands in one column, a sub-thread is set in. */
 .thread-row.sub { padding-left: 44px; }
 .thread-st { display: flex; flex-wrap: wrap; flex: 0 1 240px; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--fg-3); }
@@ -937,7 +938,7 @@ a.btn { text-decoration: none; }
 .meter { display: inline-flex; align-items: center; gap: 8px; color: var(--warning); font-weight: 600; }
 .meter i { display: block; width: 64px; height: 6px; border-radius: 99px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
 .meter i b { display: block; height: 100%; background: var(--warning); }
-.tabs { display: flex; flex: none; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.tabs { display: flex; flex: none; gap: 4px; scroll-padding-inline: 32px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .tabs a { padding: 8px 12px 10px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--fg-2); font-weight: 500; text-decoration: none; white-space: nowrap; }
 .tabs a:hover { color: var(--fg); }
 .tabs a[aria-selected="true"] { border-color: var(--accent); color: var(--fg); }
@@ -947,8 +948,8 @@ a.btn { text-decoration: none; }
 .tabs.more-l, .tabs.more-r { -webkit-mask-image: linear-gradient(90deg, var(--fade-l, #000), #000 28px, #000 calc(100% - 28px), var(--fade-r, #000)); mask-image: linear-gradient(90deg, var(--fade-l, #000), #000 28px, #000 calc(100% - 28px), var(--fade-r, #000)); }
 .tabs.more-l { --fade-l: transparent; }
 .tabs.more-r { --fade-r: transparent; }
-/* Narrow: all five tabs side by side down to 360. */
-@media (max-width: 519.98px) { .tabs { gap: 0; justify-content: space-between; } .tabs a { padding-inline: 2px; font-size: 13px; } }
+/* Narrow: the tabs keep apart and the row scrolls. */
+@media (max-width: 519.98px) { .tabs { gap: 16px; } .tabs a { padding-inline: 2px; font-size: 13px; } }
 .tab-panel { min-width: 0; }
 .gset { max-width: 640px; gap: 24px !important; }
 .gset .inline-new input { height: 38px; font-size: inherit; }

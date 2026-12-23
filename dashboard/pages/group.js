@@ -11,6 +11,7 @@ import { draw, failure, follow, groupOf, href, load, loaded, skeleton } from '..
 import { takeNamed } from '../new-group.js';
 import { conversationTab, decisionsTab, membersTab, oldBroker } from '../group-tabs.js';
 import { topicsTab } from '../group-threads.js';
+import { unsettled } from '../group-facts.js';
 import { settingsTab } from '../group-settings.js';
 import { start } from '../frame.js';
 
@@ -33,8 +34,10 @@ let nodes = null;
 function build() {
   host.classList.add('grp');
   const meta = h('p', { class: 'num' });
-  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name] }) }, icon('send', 's'),
-    'Message group');
+  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name], newThread: false }) },
+    icon('send', 's'), 'Message group');
+  const fresh = h('button', { type: 'button', class: 'btn btn-primary btn-s', onclick: () => openComposer({ to: ['@' + one.name], newThread: true }) },
+    icon('plus', 's'), 'New thread');
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
   const edges = () => {
     tabs.classList.toggle('more-l', tabs.scrollLeft > 1);
@@ -54,7 +57,7 @@ function build() {
     visit(to.getAttribute('href'), { replace: true });
   });
   tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
-  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta), msg);
+  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta), h('div', { class: 'ph-btns' }, fresh, msg));
   const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
   const body = h('div', { class: 'ph-body' });
   host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));
@@ -105,7 +108,7 @@ function paintGroup(error) {
   if (takeNamed(g.name)) { el.title.tabIndex = -1; el.title.focus({ preventScroll: true }); }
   const gone = g.members.filter((hd) => (peerOf(hd) || {}).presence === 'offline').length;
   nodes.meta.textContent = [plural(g.members.length, 'member', 'members') + (gone ? ', ' + gone + ' gone' : ''),
-    ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', g.unanswered + ' unanswered']),
+    ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', unsettled(g).n + ' ' + unsettled(g).word]),
     'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ');
   paintTabs(g);
   const on = nodes.tabs.querySelector('[aria-selected="true"]');

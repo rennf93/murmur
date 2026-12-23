@@ -80,7 +80,8 @@ async function readThread(id, msg) {
     const known = state.index.get(id);
     setThread(Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around === null ? 'latest' : 'around',
       topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around === null ? omitted > 0 : (messages.length > 0 && messages[0].seq > 0) },
-      { continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null,
+      { group: data.group, parent: data.parent,
+        continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null,
         state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null,
         stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) }));
     messages.forEach(noteMessage);

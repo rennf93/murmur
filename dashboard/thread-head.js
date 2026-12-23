@@ -4,12 +4,12 @@ import { onRedraw, redraw, state } from './state.js';
 import { ago, fmtN, nameOf, plural, subjectParts } from './format.js';
 import { api } from './api.js';
 import { closePop, copyText, openMenu, openPopover, openedPop, toast } from './windows.js';
-import { chat, thread, where } from './links.js';
+import { chat, group, thread, where } from './links.js';
 import { chatTo, openMessage, openRef } from './jump.js';
 import { groupItem, personItem, plusBtn, plusId, stack } from './people.js';
 import {
   groupOfThread, markDone, oldBroker, setChainEnd, setContinuedBy, setThreadInfo, statusKnown, threadCount, threadParticipants, threadSubject,
-  threadUpdate, threadWaitingIds
+  refreshSoon, threadUpdate, threadWaitingIds
 } from './store.js';
 import { bulkApply, markDoneUi } from './bulk.js';
 
@@ -46,12 +46,44 @@ export async function relink(t) {
   repaintHeadFull();
   followChain(t);
 }
+/** Where the thread belongs and what it grew out of, each a link. An older broker says neither. */
+function groupLines(t, g) {
+  const link = (name) => h('a', { href: group(name), text: '@' + name });
+  return [
+    g ? h('p', { class: 'tv-sub' }, icon('users', 'xs'), 'Conversation of ', link(g.name)) : null,
+    linkLine('Grew out of', t.parent),
+  ];
+}
+async function moveTo(t, name) {
+  try {
+    await threadUpdate(t.id, { group: name });
+    toast(name ? 'Moved to @' + name : 'Taken out of its group');
+    refreshSoon();
+  } catch (e) { toast(e.message, 'err'); }
+}
+function chooseGroup(t) {
+  const item = (label, name) => ({ label, checked: (t.group || null) === name, run: () => moveTo(t, name) });
+  const choices = [item('No group', null), ...state.groups.map((g) => item('@' + g.name, g.name))];
+  openMenu($('#tv-more', el.view), choices, { align: 'end', label: 'Move to a group' });
+}
+function actions(t) {
+  return [
+    { label: 'Rename', icon: 'pencil', run: startRename },
+    { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
+    { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
+    t.group === undefined ? null : { label: 'Move to a group', icon: 'users', run: () => chooseGroup(t) },
+    { sep: true },
+    { label: 'Copy link', icon: 'link', run: () => copyText(location.origin + thread(t.id), 'link') },
+    { label: 'Copy thread id', icon: 'copy', run: () => copyText('t' + t.id) },
+  ].filter(Boolean);
+}
 export function buildHead(t) {
   const parts = threadParticipants(t);
   const g = groupOfThread(t.id);
   const sp = subjectParts(t.name, threadSubject(t));
   const resolved = t.state === 'resolved';
-  const tg = g ? [g.name] : (state.tgroups.get(t.id) || []);
+  // The thread's own group comes first, then what it was sent to.
+  const tg = [...new Set([t.group, ...(g ? [g.name] : (state.tgroups.get(t.id) || []))].filter(Boolean))];
   return h('div', { class: 'tv-head' },
     h('a', { href: chat(), class: 'icon-btn back-btn', 'aria-label': 'Back to threads', onclick: (e) => {
       if (elsewhere(e)) return;
@@ -63,7 +95,7 @@ export function buildHead(t) {
         h('h2', { id: 'tv-title', title: sp.full }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
           h('span', { class: 'tv-t', title: sp.full, onclick: startRename, text: sp.text || 'Thread t' + t.id })),
         h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename }, icon('pencil', 's'))),
-      g ? h('p', { class: 'tv-sub' }, icon('users', 'xs'), 'Conversation of ', h('b', { text: '@' + g.name })) : null,
+      groupLines(t, g),
       linkLine('Goes on from', t.continues),
       linkLine('Goes on in', t.continuedBy),
       resolved ? h('p', { class: 'tv-sub ok' }, icon('ccheck', 'xs'),
@@ -77,7 +109,7 @@ export function buildHead(t) {
         h('span', { class: 'num', id: 'tv-count', text: plural(threadCount(t), 'message', 'messages') }),
         h('button', { type: 'button', class: 'idchip', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id, onclick: () => copyText('t' + t.id) },
           't' + t.id),
-        tg.length ? h('span', { class: 'badge grp', text: '@' + tg[0] }) : null,
+        tg.length ? h('a', { class: 'badge grp', href: group(tg[0]), text: '@' + tg[0] }) : null,
         tg.length > 1 ? Object.assign(plusBtn(tg.length - 1, 'Groups', () => tg.map(groupItem), 'badge'), { id: 'tv-plus-groups' }) : null,
         t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
         h('span', { class: 'wait-slot', id: 'tv-wait' }))),
@@ -89,14 +121,7 @@ export function buildHead(t) {
       h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-resolve', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve', [t.id]) },
         icon(resolved ? 'undo' : 'ccheck', 's'), h('span', { class: 'btn-text', text: resolved ? 'Reopen' : 'Resolve' })),
       h('button', { type: 'button', class: 'icon-btn sm', id: 'tv-more', 'aria-label': 'More thread actions', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
-        onclick: (e) => openMenu(e.currentTarget, [
-        { label: 'Rename', icon: 'pencil', run: startRename },
-        { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
-        { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
-        { sep: true },
-        { label: 'Copy link', icon: 'link', run: () => copyText(location.origin + thread(t.id), 'link') },
-        { label: 'Copy thread id', icon: 'copy', run: () => copyText('t' + t.id) },
-      ], { align: 'end', label: 'Thread actions' }) }, icon('dots'))));
+        onclick: (e) => openMenu(e.currentTarget, actions(t), { align: 'end', label: 'Thread actions' }) }, icon('dots'))));
 }
 export function repaintHeadFull() {
   const t = state.thread;
