@@ -8,6 +8,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 ### Added
 
+- A group holds a piece of work: every thread its sessions start belongs to it, threads of other groups that asked it show as asked from them, and on first open older threads get their group. `murmur_send` takes `topic` (`murmur send --topic`) in place of `newThread`, which requests still accept, so that one piece of work stays in one thread; the answer says where a message went and names recipients who are gone. `murmur_thread` and `murmur thread --group`/`--no-group` move a thread, the thread list takes `filter: waiting`, a session of another group no longer writes into a group's main conversation, and a session that takes an existing name keeps its groups. Restart the broker to get this.
 - The browser keeps the dashboard's files and fetches them again only when they change.
 - The dashboard asks for a code in a new browser and keeps a key for it. `murmur dashboard --code`, or Settings, Access, Show a code, gives one.
 - Settings, Access: the address, sharing on the local network (off by default), start with the computer (macOS and Linux, also `murmur dashboard --at-login on|off`) and the signed-in browsers with Sign out.

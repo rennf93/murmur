@@ -140,6 +140,8 @@ describe.each([
   };
 
   it.each([
+    ['send with a topic sends it', 'murmur_send', { to: ['guide'], body: 'x', topic: 'limits page' }, { type: 'send', topic: 'limits page' }],
+    ['thread with a group moves it', 'murmur_thread', { threadId: 4, group: 'crew' }, { type: 'thread', threadId: 4 }],
     ['reply with to sends it', 'murmur_reply', { messageId: 1, body: 'ok', to: ['guide'] }, { type: 'reply', to: ['guide'] }],
     ['status asks for live peers', 'murmur_status', {}, { type: 'status', live: true }],
     ['thread with only messageId opens that message', 'murmur_thread', { messageId: 7 }, { type: 'thread', threadId: null, messageId: 7 }],
@@ -153,6 +155,11 @@ describe.each([
     ['status with all asks for everyone', 'murmur_status', { all: true }, 'live'],
   ])('%s', async (_case, tool, args, absent) => {
     expect(await last(tool, args)).not.toHaveProperty(absent);
+  });
+
+  it.each([['crew', 'crew'], ['', null]])('moves a thread to the group "%s"', async (group, sent) => {
+    await host.run('murmur_thread', { threadId: 4, group });
+    expect(requests.at(-2)).toMatchObject({ type: 'thread-update', threadId: 4, group: sent });
   });
 
   it('a reply with to reaching an older broker is an error, not its result', async () => {
@@ -182,6 +189,7 @@ describe('hummin /murmur command', () => {
   it.each([
     ['nothing more for a plain send', {}, []],
     ['where a full thread goes on and who was left out', { continues: 12, fullInbox: ['alpha', 'beta'] }, ['thread 12 is full, this went to thread 40, which goes on from it', 'left out, inbox full: alpha, beta']],
+    ['the notes as they are', { notes: ['in crew, topic limits page (2 messages)', 'alpha is offline since 2026-12-22 13:20, 1 message waits for it'] }, ['in crew, topic limits page (2 messages)', 'alpha is offline since 2026-12-22 13:20, 1 message waits for it']],
   ])('prints %s', async (_what, fields, lines) => {
     moved = fields;
     let out = '';

@@ -529,6 +529,30 @@ describe('thread', () => {
     expect(first).toMatch(new RegExp('^t' + String(threadId) + ' s0 \\d{4}-\\d\\d-\\d\\dT\\S+ alice,renn 1 listed$'));
   });
 
+  it('sends with a topic, prints the notes and moves a thread between groups', async () => {
+    await connectPeer('tom');
+    expect(await runCli(['groups', 'create', 'lab'], capture().io)).toBe(0);
+    const sent = capture();
+    expect(await runCli(['send', '--topic', 'limits page', 'tom', 'go'], sent.io)).toBe(0);
+    const threadId = /thread (\d+) seq/.exec(sent.out.join(''))?.[1] as string;
+    expect(sent.out.join('').split('\n')).toHaveLength(3);
+    const moved = capture();
+    expect(await runCli(['thread', threadId, '--group', 'lab'], moved.io)).toBe(0);
+    expect(moved.out.join('')).toBe('thread ' + threadId + ' is in lab\n');
+    const again = capture();
+    expect(await runCli(['send', '--thread', threadId, 'tom', 'more'], again.io)).toBe(0);
+    expect(again.out.join('').split('\n').slice(2)).toEqual(['in lab, topic limits page (2 messages)', '']);
+    const out = capture();
+    expect(await runCli(['thread', threadId, '--no-group'], out.io)).toBe(0);
+    expect(out.out.join('')).toBe('thread ' + threadId + ' is in no group\n');
+    const bare = capture();
+    expect(await runCli(['thread', '--no-group'], bare.io)).toBe(1);
+    expect(await runCli(['thread', threadId, '--group'], bare.io)).toBe(1);
+    expect(bare.err.join('')).toContain('missing thread id');
+    expect(bare.err.join('')).toContain('--group needs a value');
+    expect(await runCli(['groups', 'delete', 'lab'], capture().io)).toBe(0);
+  });
+
   it('says where a full thread goes on and who was left out', async () => {
     await connectPeer('ann');
     await connectPeer('ben');
@@ -545,6 +569,7 @@ describe('thread', () => {
     expect(cap.out.join('').split('\n').slice(2)).toEqual([
       'thread ' + String(full) + ' is full, this went to thread ' + String(next) + ', which goes on from it',
       'left out, inbox full: ben',
+      'in studio, main conversation (1 message)',
       '',
     ]);
     const after = capture();
@@ -698,6 +723,7 @@ describe('slash', () => {
     expect(code).toBe(0);
     expect(cap.err).toEqual([]);
     const lines = cap.out.join('').split('\n').filter((l) => l.length > 0);
+    expect(lines.pop()).toBe('in demo, main conversation (1 message)');
     const last = lines[lines.length - 1] ?? '';
     expect(lines.slice(0, -1).sort()).toEqual(['alice: queued', 'bob: queued', 'slash-target: queued']);
     expect(last).toMatch(/^message \d+ thread \d+ seq 0$/);
