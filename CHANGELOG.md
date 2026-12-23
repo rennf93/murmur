@@ -41,6 +41,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 
 - Dashboard: in a New message window opened before the sessions had loaded, the list of recipients now appears once they arrive.
 - Dashboard: after using "Skip to threads", a reload signed the tab out.
+- Dashboard: the same answer to two different messages or in two different threads within a minute was refused as a duplicate, so the second of two "yes" answers could be lost. Restart the broker to get this.
 
 ## [0.6.0] - 2026-12-22
 

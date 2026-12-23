@@ -530,7 +530,9 @@ export class MurmurCore {
   // every check consumes one rate slot and one duplicate fingerprint; a send
   // rejected by any check consumes none.
   // asked: the recipients that make a repeat a duplicate; a reply leaves out the ones it adds.
-  checkLimits(sender: string, body: string, recipients: string[], asked = recipients): void {
+  // place: the message a reply answers or the thread a send names. It counts for the owner alone, whose dashboard takes a
+  // refused repeat as arrived. An agent's repeat is refused anywhere: two that answer each other with the same words must stop.
+  checkLimits(sender: string, body: string, recipients: string[], asked = recipients, place = ''): void {
     const ts = this.nowMs();
     const times = this.sendTimes.get(sender) ?? [];
     const recent = times.filter((t) => ts - t < RATE_WINDOW_MS);
@@ -540,7 +542,8 @@ export class MurmurCore {
         'sender ' + sender + ' already sent ' + String(recent.length) + ' messages within ' + String(RATE_WINDOW_MS) + 'ms',
       );
     }
-    const fingerprint = sender + '\u0000' + body + '\u0000' + JSON.stringify(asked);
+    const at = this.store.getPeer(sender)?.isOwner === true ? place : '';
+    const fingerprint = sender + '\u0000' + body + '\u0000' + JSON.stringify(asked) + '\u0000' + at;
     const dups = this.dupTimes.get(fingerprint) ?? [];
     const freshDups = dups.filter((t) => ts - t < DUP_WINDOW_MS);
     if (freshDups.length > 0) {
@@ -614,7 +617,7 @@ export class MurmurCore {
     }
     const fullInbox = this.leftOut(recipients, (h) => match === null && direct.has(h));
     const reached = recipients.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, reached, recipients);
+    this.checkLimits(sender, arg.body, reached, recipients, 't' + String(arg.threadId));
     this.store.setArchived(reached, null);
     const ts = this.nowMs();
     let threadId: number;
@@ -797,7 +800,7 @@ export class MurmurCore {
     // Whoever is being answered is kept; a correction of one's own message answers nobody.
     const fullInbox = this.leftOut(named, (h) => direct.has(h) || (parent.sender !== sender && asked.includes(h)));
     const recipients = named.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, recipients, asked);
+    this.checkLimits(sender, arg.body, recipients, asked, 'm' + String(parent.id));
     this.store.setArchived(recipients, null);
     const mode: DeliveryMode = added.length > 0 ? 'push' : (parent.mode as DeliveryMode);
     const ts = this.nowMs();

@@ -12,6 +12,7 @@ const paintTitle = () => { document.title = (count ? '(' + count + ') ' : '') + 
 /** The heading of the page, and in the tab's title what follows the count: the heading and the part of it shown. */
 export function setPageName(heading, part = '') {
   el.title.textContent = heading;
+  el.title.title = heading;
   name = heading + part;
   paintTitle();
 }

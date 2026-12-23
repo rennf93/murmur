@@ -1,6 +1,6 @@
 /* The New message window. */
 import { autogrow, el, h } from './dom.js';
-import { state } from './state.js';
+import { onRedraw, state } from './state.js';
 import { fmtN, isGroupName, nameOf } from './format.js';
 import { closeLayer, closePop, openLayer, toast } from './windows.js';
 import { closeNav, mqNarrow } from './nav.js';
@@ -22,6 +22,7 @@ export function openConversation(name) {
 // Nobody is gone before the groups and the people are known.
 const gone = (x) => (isGroupName(x) ? state.groupsSeen && !state.groups.some((g) => '@' + g.name === x)
   : state.peers.length > 0 && !state.peers.some((p) => p.handle === x));
+let opened = null; // the window that was opened last
 /* The window's parts share one object, win: what was opened (o), its draft's place and owner, the box and its tools. */
 const shown = (win) => el.sheetBody.contains(win.send) && el.sheetLayer.classList.contains('open');
 const lock = (on) => { for (const n of el.sheetBody.children) n.inert = on; };
@@ -35,6 +36,16 @@ function changed(win) {
   if (win.owner && draftKey(m.c.to) !== win.owner) win.owner = '';
   keepDraft(win.slot, dirty(win) ? Object.assign(m.save(), { to: m.c.to.slice(), for: win.owner, at: Date.now() }) : null);
 }
+// Back from the page cache: the window on screen takes what is kept for it by now, and with nothing kept it closes.
+onRedraw('drafts', () => {
+  const win = opened;
+  if (!win || !shown(win) || win.sending) return;
+  const kept = drafts[win.slot];
+  if (kept) { win.owner = kept.for; win.m.load(kept); win.tools.paint(); return; }
+  if (!dirty(win)) return;
+  win.tools = null; // nothing of the old text is written back
+  closeLayer(el.sheetLayer);
+});
 function sent(win, res, payload) {
   const stays = !shown(win);
   const said = [['Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length)], [leftOut(res), 'info'],
@@ -86,6 +97,7 @@ export function openComposer(o = {}) {
     take: (d) => take(win, d),
   });
   win.m = m;
+  opened = win;
   m.picker.input.placeholder = 'People or groups';
   m.body.classList.add('cm-ta');
   m.load(Object.assign({}, kept, { to: kept.to || o.to }));

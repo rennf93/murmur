@@ -231,6 +231,33 @@ describe('checkLimits', () => {
     expect(() => core.checkLimits('dupe', 'same body', ['r'])).not.toThrowError();
   });
 
+  // 'm1' is a reply to the first question, 't1' a send that names its thread, 't0' a send that names none.
+  it.each<[string, 'boss' | 'beta', string, string, boolean]>([
+    ["the owner's replies to two messages", 'boss', 'm1', 'm2', false],
+    ["the owner's replies to one message", 'boss', 'm1', 'm1', true],
+    ["the owner's sends to two threads", 'boss', 't1', 't2', false],
+    ["the owner's sends to one thread", 'boss', 't1', 't1', true],
+    ["the owner's reply, then a send to another thread", 'boss', 'm1', 't2', false],
+    ["the owner's send to a thread, then a reply", 'boss', 't1', 'm2', false],
+    ["the owner's send to a thread, then one that names none", 'boss', 't1', 't0', false],
+    ["the owner's sends that name no thread", 'boss', 't0', 't0', true],
+    ["an agent's replies to two messages", 'beta', 'm1', 'm2', true],
+    ["an agent's sends to two threads", 'beta', 't1', 't2', true],
+    ["an agent's reply, then a send", 'beta', 'm1', 't2', true],
+  ])('takes the same text as a duplicate or not: %s', (_case, who, first, second, refused) => {
+    register('alpha', 'beta', 'boss');
+    store.upsertPeer('boss', null, null, true, now);
+    const asked = ['q1', 'q2'].map((body) => core.send('alpha', { threadId: null, to: [who], body }).result);
+    const say = (at: string): void => {
+      const to = asked[Number(at[1]) - 1];
+      if (at.startsWith('m')) core.reply(who, { messageId: to?.messageId as number, body: 'yes' });
+      else core.send(who, { threadId: to?.threadId ?? null, to: ['alpha'], body: 'yes', newThread: true });
+    };
+    say(first);
+    if (refused) expectCoreError(() => say(second), 'duplicate');
+    else expect(() => say(second)).not.toThrowError();
+  });
+
   it('enforces the inbox cap per recipient', () => {
     register('free-peer');
     fillInbox(store, 'hoarder');

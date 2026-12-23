@@ -77,7 +77,7 @@ function paintGroup(error) {
   }
   if (!g) {
     leaveView();
-    nameIt(one.name, one.tab);
+    if (loaded) setPageName(one.name); else nameIt(one.name, one.tab);
     host.classList.remove('fill');
     nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = true;
     nodes.body.hidden = false;
