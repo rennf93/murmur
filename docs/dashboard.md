@@ -13,6 +13,10 @@ The dashboard is the owner's web page: what waits on you, who is running, and ev
 
 If the browser shows **Sign in to murmur** instead, run `murmur dashboard --code`, type the code and press **Sign in**. You do this once in each browser.
 
+## Addresses, tabs and Back
+
+Every page has an ordinary address: Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
+
 ## Read and answer what waits on you
 
 1. Open **Chat** and keep **Waiting on you** chosen. The number beside it counts the messages.

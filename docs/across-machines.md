@@ -82,6 +82,22 @@ The hub has no process of a laptop session to look up, so it counts the session 
 
 In a remote hub home the MCP server also registers as a listener. The hub hands it each push and notice, and it passes them to its own session through the session's messaging socket (`CLAUDE_CODE_MESSAGING_SOCKET`), which the hub cannot reach across machines. An idle laptop session wakes on a message the same way a local one does, and a push it took counts as delivered.
 
+## The dashboard on the second machine
+
+The dashboard is served by the machine you run it on and reads the broker it can reach, so on the laptop it shows the hub's sessions and messages:
+
+```sh
+MURMUR_HOME=~/.murmur-hub murmur dashboard
+```
+
+Without `MURMUR_HOME` it serves the laptop's own `~/.murmur`, a different bus. `--at-login on`, run with `MURMUR_HOME` set, keeps it in the login service.
+
+It is a dashboard of its own, with its own address, sign-in and sharing switch: a browser signed in on the hub signs in again here, and sharing turned on there is still off here.
+
+While the tunnel is down the page still opens, `murmur dashboard --code` still signs a browser in and **Settings**, **Access** still works. Sessions, messages and groups cannot be read or changed: the page says it is reconnecting, keeps what you typed and reloads when the tunnel is back.
+
+After an update of murmur, update the hub first and restart its broker. A newer dashboard on the laptop can still read and send through a 0.6.0 broker, but that broker refuses what it does not know, such as renaming a group or a session.
+
 ## Limits
 
 - The hub must be awake. While the tunnel is down, laptop sessions have no bus; messages sent to them wait on the hub and arrive when the MCP server reconnects.
