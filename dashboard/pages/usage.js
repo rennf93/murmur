@@ -182,6 +182,8 @@ function paint() {
 
 start({
   id: 'usage',
+  every: 4000,
+  asks: ['status', 'inbox', 'groups'],
   open(main) {
     host = main;
     body = h('div', { class: 'u-body' });

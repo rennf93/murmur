@@ -7,7 +7,7 @@ import { closeLayer, openKeys, openLayer, toast } from './windows.js';
 import { toggleTheme } from './looks.js';
 import { group, session, thread, visit } from './links.js';
 import { PLACES, goPlace, goView, openThread } from './jump.js';
-import { oldBroker, statusKnown } from './store.js';
+import { loadUnasked, oldBroker, statusKnown } from './store.js';
 import { openComposer } from './compose.js';
 
 /* palette */
@@ -26,6 +26,16 @@ export function openPalette() {
   buildPalette();
   palFilterVis();
   openLayer(el.palLayer, el.palInput);
+  // Opened on what is known; a page that does not keep these fresh asks now.
+  loadUnasked(['threads', 'groups'])?.then(repaint);
+}
+/** The same list again, from newer data: the typed text is the input's own, the chosen row is found by its title. */
+function repaint() {
+  if (pal.mode !== 'normal' || searching) return;
+  const at = pal.items[pal.active] && pal.items[pal.active].title;
+  buildPalette();
+  const i = pal.items.findIndex((x) => x.title === at);
+  if (i > 0) setPalActive(i, false);
 }
 function paletteItems(q) {
   const ql = q.trim().toLowerCase();
@@ -130,10 +140,7 @@ export const findThreads = debounce(async () => {
     const found = await api('/api/threads?limit=6&text=' + encodeURIComponent(ql));
     if (pal.mode !== 'normal' || el.palInput.value.trim().toLowerCase() !== ql) return;
     pal.found = found; pal.foundFor = ql;
-    const at = pal.items[pal.active] && pal.items[pal.active].title;
-    buildPalette();
-    const i = pal.items.findIndex((x) => x.title === at);
-    if (i > 0) setPalActive(i, false);
+    repaint();
   } catch (_) { /* the loaded matches stay */ }
 }, 150);
 /** Filters apply to searches: shown once there is text to search for or results on screen. */
@@ -162,8 +169,11 @@ export function openKinds(kinds) {
   paintKinds();
   runSearch('');
 }
+// A search under way has its skeleton in the list.
+let searching = false;
 async function runSearch(raw) {
   if (!raw && !pal.kinds.size) return;
+  searching = true;
   let q = raw;
   let sender = '';
   const fm = /(?:^|\s)from:(\S+)/i.exec(q);
@@ -177,7 +187,7 @@ async function runSearch(raw) {
     pal.mode = 'hits'; pal.hits = data.hits || []; pal.q = q || raw;
     buildPalette();
     palFilterVis();
-  } catch (e) { toast(e.message, 'err'); buildPalette(); }
+  } catch (e) { toast(e.message, 'err'); buildPalette(); } finally { searching = false; }
 }
 export function palKeys(e) {
   if (e.key === 'ArrowDown') { e.preventDefault(); setPalActive(pal.active + 1, true); }
