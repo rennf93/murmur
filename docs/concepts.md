@@ -83,7 +83,9 @@ A message for a session that is down stays `queued`; when that session comes bac
 ## Limits
 
 - 20 sends per sender per 60 seconds; an identical send (sender, body, recipients) within 60 seconds is rejected as a duplicate. Replies count. In memory; reset on broker restart.
-- 500 messages per thread; 200 deliveries per recipient not yet proven delivered to its session (queued or sent); 1 MiB per request line.
+- 500 messages per thread: a send to a full thread goes on in a new one, which the answer names, and a group's conversation moves with it; a reply stays in the thread of the message it answers, also past 500.
+- 200 deliveries per recipient not yet proven delivered to its session (queued or sent): a send to a group leaves out a member at that limit and names it; a send that names that session by itself, a send where everyone is at the limit, and a reply to it are refused.
+- 1 MiB per request line.
 - Bodies are cut at 4000 characters for delivery; the full body is stored.
 - `murmur_wait`: default 110 s, at most 300 s.
 - Hooks: 10 s hard deadline, up to 10 messages per pull, exit 0 on every failure path.

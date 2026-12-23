@@ -16,6 +16,8 @@ interface Host {
 const requests: Frame[] = [];
 const sockets = new Set<Socket>();
 let oldBroker = false;
+let moved: Frame = {};
+let slash: (args: string, ctx: unknown) => Promise<unknown>;
 let announced: () => void = () => {};
 let arrived: (f: Frame) => void = () => {};
 // Hummin's session entries and its events, for the usage reports.
@@ -29,6 +31,7 @@ let home: string;
 
 function answer(f: Frame): unknown {
   if (f.type === 'session') return { handle: 'alpha' };
+  if (f.type === 'send') return { messageId: 4, threadId: 40, seq: 0, deliveries: [{ recipient: 'gamma', state: 'queued' }], ...moved };
   if (f.type === 'reply') return { messageId: 3, threadId: 1, seq: 2, ...(oldBroker ? {} : { recipients: ['beta'] }) };
   return {};
 }
@@ -41,7 +44,7 @@ async function hummin(): Promise<Host> {
   load({
     on: (name: string, fn: (...args: unknown[]) => unknown) => events.set(name, fn),
     registerTool: (t: { name: string }) => tools.set(t.name, t),
-    registerCommand: () => {},
+    registerCommand: (_name: string, c: { handler: typeof slash }) => (slash = c.handler),
     sendUserMessage: () => {},
   } as never);
   const manager = { getSessionId: () => 'h1', getSessionFile: () => undefined, getHeader: () => header, getEntries: () => { if (entriesBroken) throw new Error('unreadable'); return entries; } };
@@ -162,6 +165,28 @@ describe.each([
 
   it('gives the model the instructions the MCP server gives', async () => {
     expect(await host.instructions()).toContain(INSTRUCTIONS);
+  });
+});
+
+describe('hummin /murmur command', () => {
+  let host: Host;
+  beforeAll(async () => {
+    host = await hummin();
+  });
+  afterAll(async () => {
+    const ended = new Promise<void>((resolve) => (announced = resolve));
+    await host.close();
+    await ended;
+  });
+
+  it.each([
+    ['nothing more for a plain send', {}, []],
+    ['where a full thread goes on and who was left out', { continues: 12, fullInbox: ['alpha', 'beta'] }, ['thread 12 is full, this went to thread 40, which goes on from it', 'left out, inbox full: alpha, beta']],
+  ])('prints %s', async (_what, fields, lines) => {
+    moved = fields;
+    let out = '';
+    await slash('crew hi', { ui: { notify: (text: string) => (out = text) } });
+    expect(out.split('\n')).toEqual(['gamma: queued', 'message 4 thread 40 seq 0', ...lines]);
   });
 });
 

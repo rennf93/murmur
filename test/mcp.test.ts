@@ -323,6 +323,8 @@ describe('SDK conformance over InMemoryTransport', () => {
     const listed = await sdk.listTools();
     expect(listed.tools.map((t) => t.name).sort()).toEqual([...TOOL_NAMES].sort());
     expect(listed.tools).toHaveLength(9);
+    const sendTool = listed.tools.find((t) => t.name === 'murmur_send');
+    expect((sendTool?.inputSchema.properties?.threadId as { description?: string } | undefined)?.description).toBe('A full thread goes on; the answer names it');
     const replyTool = listed.tools.find((t) => t.name === 'murmur_reply');
     expect(replyTool?.description).toContain('CHOICE <option>');
     expect((replyTool?.inputSchema.properties?.to as { description?: string } | undefined)?.description).toContain('name them here');

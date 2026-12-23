@@ -255,6 +255,8 @@ function fmtDeliveries(r: Json): string {
 		(d) => `${d.recipient}: ${d.state}`,
 	);
 	lines.push(`message ${String(r.messageId)} thread ${String(r.threadId)} seq ${String(r.seq)}`);
+	if (r.continues !== undefined) lines.push(`thread ${String(r.continues)} is full, this went to thread ${String(r.threadId)}, which goes on from it`);
+	if (r.fullInbox !== undefined) lines.push(`left out, inbox full: ${(r.fullInbox as string[]).join(", ")}`);
 	return lines.join("\n");
 }
 

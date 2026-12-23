@@ -387,6 +387,12 @@ async function sendAs(
     out(
       'message ' + String(result.messageId) + ' thread ' + String(result.threadId) + ' seq ' + String(result.seq) + '\n',
     );
+    if (result.continues !== undefined) {
+      out('thread ' + String(result.continues) + ' is full, this went to thread ' + String(result.threadId) + ', which goes on from it\n');
+    }
+    if (result.fullInbox !== undefined) {
+      out('left out, inbox full: ' + result.fullInbox.join(', ') + '\n');
+    }
     return 0;
   } finally {
     client.close();
@@ -732,6 +738,12 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
     // A person reading a thread gets all of it; the newest-50 default is for agents.
     const msg: Omit<ThreadMessage, 'v' | 'id'> = { type: 'thread', threadId, sinceSeq: sinceSeq ?? -1, full, ...(messageId !== undefined ? { messageId } : {}) };
     const result = await client.request<ThreadResult>(msg);
+    if (result.continues !== undefined) {
+      out('goes on from thread ' + String(result.continues) + '\n');
+    }
+    if (result.continuedBy !== undefined) {
+      out('goes on in thread ' + String(result.continuedBy) + '\n');
+    }
     for (const message of result.messages) {
       const text = full || messageId !== undefined ? (message.body as string) : message.firstLine;
       out(String(message.seq) + ' ' + message.sender + ' ' + text + '\n');
