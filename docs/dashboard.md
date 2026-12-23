@@ -15,7 +15,7 @@ If the browser shows **Sign in to murmur** instead, run `murmur dashboard --code
 
 ## Read and answer what waits on you
 
-1. Open **Chat** and keep **Waiting on you** chosen. The number beside it counts the threads.
+1. Open **Chat** and keep **Waiting on you** chosen. The number beside it counts the messages.
 2. Pick a thread.
 3. On the message that waits, press **Approve**, **Reject** or **Answer**. The reply box under the thread says whom it replies to.
 4. Write your reply and press **Send and mark done**.

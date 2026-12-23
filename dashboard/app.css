@@ -291,6 +291,9 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .row-bot .stack, .row-bot .plus { flex: none; }
 .row.tight .count-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .row-bot > .num { flex: none; white-space: nowrap; }
+/* The icon stands for the word where the word has no room. */
+.row-bot .count-l svg.i { display: none; }
+.row.tight .count-l svg.i { display: inline-block; vertical-align: -3px; margin-right: 3px; }
 .row.ins { animation: ins 900ms var(--ease-out-expo); }
 .row.row-in { animation: rowin var(--base) var(--ease-out-expo) both; }
 @keyframes ins { 0% { background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent-line); transform: translateY(-6px); opacity: 0.4; } 30% { transform: none; opacity: 1; } 100% { box-shadow: 0 0 0 1px transparent; } }
@@ -765,7 +768,7 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 
 /* Every "+N" opens its list. */
 .plus { cursor: pointer; }
-.stack .plus.more { margin-left: 3px; min-width: 24px; height: 24px; padding: 0 4px; border-radius: 99px; font-size: 12px; color: var(--fg-3); }
+.stack .plus.more { margin-left: 3px; min-width: 24px; height: 24px; line-height: 24px; padding: 0 4px; border-radius: 99px; font-size: 12px; color: var(--fg-3); }
 .tv-meta .names-more { padding: 0 4px; border-radius: 6px; color: var(--fg-2); }
 .stack .plus:hover, .tv-meta .plus:hover { background: var(--surface-sunken); color: var(--fg); }
 button.badge { cursor: pointer; }
@@ -831,12 +834,13 @@ button.ti:hover { background: var(--surface-sunken); }
 }
 /* A finger needs 36px. Where the look must not grow, ::after widens what is hit. */
 @media (pointer: coarse) {
-  .btn, .btn-s, .chip, .tb, .icon-btn, .text-btn, .send-btn, .pill, .seg button, .to-sum, .foot-btn, .side-foot .foot-btn, .setw > nav button, .mi, .filter-btn, .disclose { min-height: 36px; }
+  .btn, .btn-s, .chip, .tb, .icon-btn, .text-btn, .send-btn, .pill, .seg button, .to-sum, .foot-btn, .side-foot .foot-btn, .setw > nav button, .mi, .disclose { min-height: 36px; }
   .icon-btn, .tb, .cmdk, .mini-btn, .foot-btn { min-width: 36px; }
   .mini-btn, .side-search input { min-height: 36px; }
   .cmdk, .to-box input, .field .to-box input[type="text"], .pal-input input, .ti-refs .badge { min-height: 36px; min-width: 36px; border-radius: 10px; }
   .msg-refs button.badge { overflow: visible; }
   .idchip, .sw, .msg-refs button.badge { position: relative; }
+  .row-act::after { content: ""; position: absolute; inset: -5px 0; }
   .plus::after, button.ref::after, .idchip::after, .sw::after, .msg-refs button.badge::after { content: ""; position: absolute; inset: -8px -6px; }
 }
 /* The narrowest phones: what a field has no room for. */

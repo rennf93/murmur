@@ -69,7 +69,6 @@ const ICONS = {
   down2: 'M12 5v14M19 12l-7 7-7-7',
   trash: 'M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6',
   userplus: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM19 8v6M22 11h-6',
-  sliders: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
   send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
   broom: 'M19 3 11 11M14 8l2 2M3 21l4-9 5 5-9 4zM7 12l5 5',
   pencil: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
@@ -494,6 +493,8 @@ export async function loadStatus() {
   const owner = s.peers.find((p) => p.isOwner);
   state.owner = owner ? owner.handle : null;
   state.loading.peers = false;
+  haveStatus = true;
+  gotStatus();
   renderPeers();
 }
 /** Remember what the live feed and the inbox tell us about threads: the latest line and the groups addressed. */
@@ -526,7 +527,10 @@ export async function loadSettings() {
   return state.settings;
 }
 /* A broker of 0.6.0 ignores what it does not know. It is told apart by its status: no peer has "unanswered". */
-const oldBroker = () => !state.peers.some((p) => p.unanswered !== undefined);
+let gotStatus;
+const statusKnown = new Promise((done) => { gotStatus = done; });
+let haveStatus = false;
+const oldBroker = () => haveStatus && !state.peers.some((p) => p.unanswered !== undefined);
 function filterQS() {
   let qs = state.tfilter === 'all' ? '' : '&filter=' + state.tfilter;
   if (state.view === 'all') {
@@ -770,7 +774,7 @@ function rowEl(r, tabbable, idx) {
       h('span', { class: 'row-subject', title: sp.full, text: sp.text || '(no subject)' }),
       timeEl(r.lastAt, 'row-time')),
     r.preview ? h('div', { class: 'row-prev', text: r.preview }) : null,
-    h('div', { class: 'row-bot' }, stack(r.participants, 3, true), h('span', { class: 'num count-l' }, fmtN(r.count), h('span', { class: 'count-w', text: r.count === 1 ? ' message' : ' messages' })),
+    h('div', { class: 'row-bot' }, stack(r.participants, 3, true), h('span', { class: 'num count-l' }, icon('message', 'xs'), fmtN(r.count), h('span', { class: 'count-w', text: r.count === 1 ? ' message' : ' messages' })),
       h('span', { class: 'tags' },
         r.pending ? rolls(h('span', { class: 'badge ink num', title: plural(r.pending, 'message', 'messages') + ' waiting on you', text: fmtN(r.pending) + ' waiting' }), 'row:' + r.id) : null,
         r.groups.length ? h('span', { class: 'badge grp', title: 'Addressed to @' + r.groups[0], text: '@' + r.groups[0] }) : null,
@@ -1137,7 +1141,7 @@ async function loadThread(id, msg) {
   viewSkeleton();
   const seq = ++state.loadSeq;
   try {
-    let around = 0;
+    let around = null; // a seq: the first message of a thread is 0
     if (msg) {
       try {
         const asked = await api('/api/thread?threadId=' + id + '&messageId=' + msg);
@@ -1147,17 +1151,17 @@ async function loadThread(id, msg) {
         toast('m' + msg + ' is not in t' + id + '.', 'info');
       }
     }
-    const data = await api('/api/thread?threadId=' + id + '&full=1' + (around ? '&around=' + around + '&radius=25' : ''));
+    const data = await api('/api/thread?threadId=' + id + '&full=1' + (around === null ? '' : '&around=' + around + '&radius=25'));
     if (seq !== state.loadSeq) return;
     const messages = data.messages.slice().sort((a, b) => a.seq - b.seq);
-    const omitted = around ? 0 : (data.omitted || 0);
+    const omitted = around === null ? (data.omitted || 0) : 0;
     const known = state.index.get(id);
-    state.thread = Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around ? 'around' : 'latest', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around ? (messages.length > 0 && messages[0].seq > 1) : omitted > 0 },
+    state.thread = Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around === null ? 'latest' : 'around', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around === null ? omitted > 0 : (messages.length > 0 && messages[0].seq > 0) },
       { name: data.name !== undefined ? data.name : (known && known.name) || null, state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null, stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) });
     messages.forEach(noteMessage);
     renderThread();
     const scroll = $('.tv-scroll', el.view);
-    const hit = around ? $('#m-' + msg, el.view) : null;
+    const hit = around === null ? null : $('#m-' + msg, el.view);
     if (hit) { hit.classList.add('hit', 'flash'); hit.scrollIntoView({ block: 'center' }); }
     else scroll.scrollTop = scroll.scrollHeight;
     restoreAt(scroll);
@@ -1287,7 +1291,9 @@ const isMsgRef = (r) => /^m\d+$/.test(r);
 function openRef(r) { closePop(false); if (isMsgRef(r)) openMessage(Number(r.slice(1))); else copyText(r, r); }
 async function loadInfo() {
   const t = state.thread;
-  if (!t || oldBroker()) return; // an old broker has neither answer
+  if (!t) return;
+  await statusKnown;
+  if (state.thread !== t || oldBroker()) return; // an old broker has neither answer
   try {
     const [found, view] = await Promise.all([
       api('/api/search?threadId=' + t.id + '&kinds=decision,pivot&current=1&limit=50'),
@@ -1355,7 +1361,7 @@ async function showEarlier(ev) {
     t.messages = fresh.concat(t.messages).sort((a, b) => a.seq - b.seq);
     t.topSeq = t.messages[0].seq;
     t.omitted = Math.max(0, t.omitted - fresh.length);
-    t.hasEarlier = fresh.length > 0 && (t.mode === 'latest' ? t.omitted > 0 : t.topSeq > 1);
+    t.hasEarlier = fresh.length > 0 && (t.mode === 'latest' ? t.omitted > 0 : t.topSeq > 0);
     const scroll = $('.tv-scroll', el.view);
     const before = scroll.scrollHeight - scroll.scrollTop;
     renderCards();
@@ -1833,7 +1839,7 @@ function buildPalette() {
       g.items.map((it) => {
         const idx = pal.items.length;
         pal.items.push(it);
-        return h('div', { class: 'pal-item', role: 'option', id: 'pal-opt-' + idx, 'aria-selected': 'false', 'data-i': idx, onmousemove: () => { if (pal.active !== idx) setPalActive(idx, false); }, onclick: () => runPalItem(idx) },
+        return h('div', { class: 'pal-item', role: 'option', id: 'pal-opt-' + idx, 'aria-selected': 'false', 'data-i': idx, onmousedown: (e) => e.preventDefault(), onmousemove: () => { if (pal.active !== idx) setPalActive(idx, false); }, onclick: () => runPalItem(idx) },
           h('span', { class: 'pal-ic' }, icon(it.icon, 's')),
           h('span', { class: 'pal-t' }, h('b', { title: it.title, text: it.title }), it.snippet ? h('small', null, markText(it.snippet)) : (it.sub ? h('small', { text: it.sub }) : null)),
           it.right ? h('span', { class: 'pal-r', text: it.right }) : null);
@@ -1864,7 +1870,9 @@ function runPalItem(i) {
 }
 const findThreads = debounce(async () => {
   const ql = el.palInput.value.trim().toLowerCase();
-  if (!ql || oldBroker()) return; // an old broker ignores the text and would answer with any thread
+  if (!ql) return;
+  await statusKnown;
+  if (oldBroker()) return; // an old broker ignores the text and would answer with any thread
   try {
     const found = await api('/api/threads?limit=6&text=' + encodeURIComponent(ql));
     if (pal.mode !== 'normal' || el.palInput.value.trim().toLowerCase() !== ql) return;
@@ -2568,7 +2576,6 @@ export function setThemePref(v) {
 }
 export function paintSendHints() {
   document.querySelectorAll('[data-sendkbd]').forEach((k) => { k.textContent = sendHint(); });
-  document.querySelectorAll('[data-sendhint]').forEach((k) => { k.textContent = sendHint() + ' ' + k.dataset.sendhint; });
 }
 /* shortcuts dialog */
 const KEYS = [
