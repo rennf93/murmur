@@ -3221,6 +3221,48 @@ describe('a thread belongs to a group', () => {
     core.groups('list', undefined, undefined, { detail: true });
   });
 
+  it('a thread says it asked a group exactly when that group lists it as asked from this one', () => {
+    core.groups('create', 'team-ops', ['zed']);
+    post('ann', ['@team-docs']);
+    post('ben', ['eli', 'zed']);
+    post('ann', ['twin']);
+    post('dee', ['@team-api', '@team-ops']);
+    post('dee', ['eli']);
+    const lists = new Map(['team-api', 'team-docs', 'team-ops'].map((g) => [g, core.threadList(50, undefined, undefined, { group: g })]));
+    const asks: string[] = [];
+    const asked: string[] = [];
+    for (const [group, entries] of lists) {
+      for (const t of entries) {
+        if (t.group === group) {
+          asks.push(...t.asks!.map((to) => [t.threadId, group, to].join(' ')));
+          expect('asked' in t).toBe(false);
+        } else {
+          asked.push([t.threadId, t.asked, group].join(' '));
+          expect('asks' in t).toBe(false);
+        }
+      }
+    }
+    expect(asks.sort()).toEqual(asked.sort());
+    expect(asks).toEqual(['1 team-api team-docs', '2 team-api team-docs', '2 team-api team-ops', '4 team-docs team-api', '4 team-docs team-ops'].sort());
+    expect('asks' in core.threadList(1)[0]!).toBe(false);
+  });
+
+  it('counts a group\'s threads, what waits there and its decisions', () => {
+    const asked = post('ann', ['@team-docs'], 'which way?', { kind: 'question' });
+    core.reply('eli', { messageId: asked.messageId, body: 'docs: left', kind: 'decision' });
+    post('ann', ['@team-docs'], 'api: right', { kind: 'decision', threadId: asked.threadId });
+    const old = post('dee', ['eli'], 'docs: up', { kind: 'decision' });
+    advance(1);
+    core.send('dee', { threadId: old.threadId, to: ['eli'], body: 'docs: down', kind: 'pivot', supersedes: old.messageId });
+    post('eli', ['dee'], 'ready?', { kind: 'question' });
+    post('ann', ['@team-docs'], 'and this?', { kind: 'question' });
+    store.updateThread(post('dee', ['eli']).threadId, { archivedAt: now });
+    const docs = core.groups('list', undefined, undefined, { detail: true }).find((g) => g.name === 'team-docs')!;
+    expect(docs).toMatchObject({ threads: 2, waiting: 2, decisions: 2 });
+    expect(docs.decisions).toBe(core.search({ query: '', kinds: ['decision', 'pivot'], group: 'team-docs', current: true }).hits.length);
+    expect(docs.waiting).toBe(core.threadList(50, undefined, undefined, { group: 'team-docs', filter: 'waiting' }).length);
+  });
+
   it('a group\'s decisions cover its own threads, and in threads that asked it only what its members decided', () => {
     const asked = post('ann', ['@team-docs'], 'which way?');
     const theirs = core.reply('eli', { messageId: asked.messageId, body: 'docs: left', kind: 'decision' }).result.messageId;

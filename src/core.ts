@@ -958,6 +958,7 @@ export class MurmurCore {
     return this.store.threadList(limit, before, { ...opts, ...(group === undefined ? {} : { group }) }).map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
       ...t,
       ...askedBy(group, t.group),
+      ...(group === undefined || t.group !== group ? {} : { asks: this.store.askedGroups(t.threadId) }),
       first: firstLine(firstBody).slice(0, 100),
       latest: { sender: latestSender, firstLine: firstLine(latestBody).slice(0, 100) },
       groups: firstGroups,
@@ -1473,23 +1474,26 @@ export class MurmurCore {
     }
     const listed = this.store.listGroups();
     const away = opts.detail === true ? this.archivedAmong([...new Set(listed.flatMap((g) => g.members))]) : null;
+    const asked = away === null ? null : this.store.askedByGroup();
+    const waiting = away === null ? '' : this.store.waitingThreads();
     return listed.map((g) => ({
       name: g.name,
       members: [...g.members].sort(),
       createdAt: g.createdAt,
       threadId: g.threadId,
-      ...(away === null ? {} : this.groupDetail(g.name, g.members, away, ts)),
+      ...(away === null ? {} : this.groupDetail(g.name, g.members, away, ts, asked!.get(g.name) ?? '[]', waiting)),
     }));
   }
 
-  private groupDetail(name: string, members: string[], away: Set<string>, ts: number): Pick<GroupsResult, 'lastAt' | 'last' | 'week' | 'unanswered' | 'archived'> {
-    const { latest, since, unanswered } = this.store.groupStats(name, members, ts - WEEK_MS);
+  private groupDetail(name: string, members: string[], away: Set<string>, ts: number, asked: string, waiting: string): Pick<GroupsResult, 'lastAt' | 'last' | 'week' | 'unanswered' | 'archived' | 'threads' | 'waiting' | 'decisions'> {
+    const { latest, since, unanswered } = this.store.groupStats(name, members, ts - WEEK_MS, asked);
     return {
       lastAt: latest?.createdAt ?? null,
       last: latest === null ? null : { sender: latest.sender, firstLine: firstLine(latest.body).slice(0, 100) },
       week: since,
       unanswered,
       archived: members.filter((m) => away.has(m)).sort(),
+      ...this.store.groupCounts(name, asked, waiting),
     };
   }
 
