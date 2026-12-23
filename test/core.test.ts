@@ -3305,6 +3305,54 @@ describe('a thread belongs to a group', () => {
     expect(core.threadList(10)[0]?.waitsFor).toEqual(waitsFor);
   });
 
+  it('an archived session is waited for by nobody, in the list, the counts and Health alike', () => {
+    post('ann', ['dee'], 'q', { kind: 'question' });
+    store.setArchived(['dee'], now);
+    advance(6 * 60_000);
+    expect(core.threadList(10)[0]?.waitsFor).toEqual([]);
+    expect(core.threadList(10, undefined, undefined, { filter: 'waiting' })).toEqual([]);
+    expect(core.health(() => ({ online: false }), [], []).waiting).toEqual([]);
+    expect(core.groups('list', undefined, undefined, { detail: true }).map((g) => g.waiting)).toEqual([0, 0]);
+  });
+
+  it.each<[string, () => void]>([
+    ['a member who joined after the message', () => core.groups('add', 'team-docs', ['zed'])],
+    ['a group created after the send to its name', () => {
+      core.groups('delete', 'team-docs');
+      advance(1);
+      core.groups('create', 'team-docs', ['dee', 'eli', 'twin']);
+    }],
+  ])('does not count as asking: %s', (name, change) => {
+    const earlier = post('ann', [name.startsWith('a group') ? '@team-docs' : 'zed'], 'q', { kind: 'question' }).threadId;
+    advance(1);
+    change();
+    expect(listed('team-docs')).toEqual([]);
+    expect(core.threadList(10)[0]).toMatchObject({ threadId: earlier });
+    expect(core.groups('list', undefined, undefined, { detail: true }).find((g) => g.name === 'team-docs')).toMatchObject({ waiting: 0, decisions: 0, unanswered: 0 });
+    expect(core.threadList(10, undefined, undefined, { group: 'team-api' })[0]?.asks).toEqual([]);
+    const later = post('ann', ['@team-docs']).threadId;
+    expect(listed('team-docs')).toEqual([[later, 'team-api']]);
+  });
+
+  it('counts an answer in the thread that goes on from the question\'s as written since', () => {
+    const asked = post('ann', ['ben'], 'q', { kind: 'question' }).threadId;
+    fillThread(store, asked);
+    const next = post('ben', ['ann'], 'here', { threadId: asked });
+    expect(next.continues).toBe(asked);
+    expect(core.threadList(10, undefined, undefined, { filter: 'waiting' })).toEqual([]);
+  });
+
+  it.each(['the first part', 'the middle part', 'the last part'])('moves every part of a full thread from %s', (which) => {
+    const first = post('ann', ['ben']).threadId;
+    fillThread(store, first);
+    const second = post('ann', ['ben'], 'on', { threadId: first }).threadId;
+    fillThread(store, second);
+    const third = post('ann', ['ben'], 'further', { threadId: second }).threadId;
+    const parts = [first, second, third];
+    core.updateThread('ann', { threadId: parts[['the first part', 'the middle part', 'the last part'].indexOf(which)]!, group: 'team-docs' });
+    expect(parts.map(groupOf)).toEqual(['team-docs', 'team-docs', 'team-docs']);
+  });
+
   it('a thread moves to another group and out of it', () => {
     const first = post('ann', ['@team-api']);
     const child = post('ann', ['ben'], 'see m' + String(first.messageId)).threadId;

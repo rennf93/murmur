@@ -366,10 +366,13 @@ END;
 `;
 
 // A question, action or blocker (m) still unread by a recipient (d) that has
-// written nothing in the thread (t) since. A resolved or archived thread asks nothing.
+// written nothing in the thread (t), or the one that goes on from it, since. A
+// resolved or archived thread asks nothing, and nobody waits for an archived session.
 const WAITING_SQL =
   "m.kind IN ('question', 'action', 'blocker') AND d.state IN ('queued','sent','delivered') " +
   'AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.thread_id AND a.seq > m.seq AND a.sender = d.recipient) ' +
+  'AND NOT EXISTS (SELECT 1 FROM threads c JOIN messages a ON a.thread_id = c.id WHERE c.continues = m.thread_id AND a.id > m.id AND a.sender = d.recipient) ' +
+  'AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.handle = d.recipient AND p.archived_at IS NOT NULL) ' +
   'AND m.sender != d.recipient AND t.state IS NULL AND t.archived_at IS NULL';
 
 const WAITING_FROM_SQL = 'FROM messages m JOIN deliveries d ON d.message_id = m.id LEFT JOIN threads t ON t.id = m.thread_id';
@@ -390,13 +393,14 @@ const ELSEWHERE_SQL = (g: string): string =>
   'a.group_name IS NOT ' + g + ' AND (a.group_name IS NOT NULL OR NOT EXISTS (SELECT 1 FROM group_members z WHERE z.group_name = ' + g + ' AND z.handle = a.created_by))';
 
 // Who asked whom: a group g and a thread of others where something was sent to it,
-// or to a member of it who is not in the thread's group. One rule for both sides.
+// or to a member of it who is not in the thread's group, no earlier than the group
+// and the membership began. One rule for both sides.
 const ASKS_SQL =
   'SELECT x.group_name AS g, r.thread_id AS thread_id FROM group_members x JOIN deliveries d ON d.recipient = x.handle ' +
   'JOIN messages r ON r.id = d.message_id JOIN threads a ON a.id = r.thread_id ' +
-  'WHERE ' + ELSEWHERE_SQL('x.group_name') + ' AND NOT EXISTS (SELECT 1 FROM group_members y WHERE y.group_name = a.group_name AND y.handle = d.recipient) ' +
-  'UNION SELECT j.value, r.thread_id FROM messages r JOIN json_each(r.groups_json) j JOIN threads a ON a.id = r.thread_id ' +
-  'WHERE ' + ELSEWHERE_SQL('j.value');
+  'WHERE r.created_at >= x.added_at AND ' + ELSEWHERE_SQL('x.group_name') + ' AND NOT EXISTS (SELECT 1 FROM group_members y WHERE y.group_name = a.group_name AND y.handle = d.recipient) ' +
+  'UNION SELECT j.value, r.thread_id FROM messages r JOIN json_each(r.groups_json) j JOIN groups n ON n.name = j.value JOIN threads a ON a.id = r.thread_id ' +
+  'WHERE r.created_at >= n.created_at AND ' + ELSEWHERE_SQL('j.value');
 
 // The threads of others that asked a group.
 const ASKED_THREADS_SQL = 'SELECT thread_id FROM (' + ASKS_SQL + ') WHERE g = ?';
@@ -682,6 +686,7 @@ export class Store {
         db.pragma('user_version = 1');
       }
       db.exec('CREATE INDEX IF NOT EXISTS idx_threads_group ON threads (group_name)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_threads_continues ON threads (continues) WHERE continues IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_messages_kind ON messages (kind, thread_id) WHERE kind IS NOT NULL');
       if ((db.pragma('user_version', { simple: true }) as number) < 2) {
         backfillThreadGroups(db);
@@ -1016,7 +1021,7 @@ export class Store {
 
   // The groups a thread asked.
   askedGroups(threadId: number): string[] {
-    return (this.stmt('SELECT DISTINCT g AS handle FROM (' + ASKS_SQL + ') WHERE thread_id = ? AND g IN (SELECT name FROM groups) ORDER BY g').all(threadId) as HandleRecord[]).map((r) => r.handle);
+    return (this.stmt('SELECT DISTINCT g AS handle FROM (' + ASKS_SQL + ') WHERE thread_id = ? ORDER BY g').all(threadId) as HandleRecord[]).map((r) => r.handle);
   }
 
   // The newest message that supersedes this one.
@@ -1062,10 +1067,16 @@ export class Store {
     }
   }
 
-  // The thread's group, or none; the group pointer of another group no longer names it.
+  // The thread's group, or none, for every part of its chain; the group pointer
+  // of another group no longer names one of them.
   setThreadGroup(threadId: number, group: string | null): void {
-    this.stmt('UPDATE threads SET group_name = ? WHERE id = ?').run(group, threadId);
-    this.stmt('UPDATE groups SET thread_id = NULL WHERE thread_id = ? AND name IS NOT ?').run(threadId, group);
+    const parts = (this.stmt(
+      'WITH RECURSIVE chain(id) AS (VALUES (?) ' +
+      'UNION SELECT t.continues FROM threads t JOIN chain c ON t.id = c.id WHERE t.continues IS NOT NULL ' +
+      'UNION SELECT t.id FROM threads t JOIN chain c ON t.continues = c.id) SELECT json_group_array(id) AS ids FROM chain',
+    ).get(threadId) as { ids: string }).ids;
+    this.stmt('UPDATE threads SET group_name = ? WHERE id IN (SELECT value FROM json_each(?))').run(group, parts);
+    this.stmt('UPDATE groups SET thread_id = NULL WHERE thread_id IN (SELECT value FROM json_each(?)) AND name IS NOT ?').run(parts, group);
   }
 
   // The thread this one goes on from.

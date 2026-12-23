@@ -836,6 +836,7 @@ describe('Store', () => {
   });
 
   it('stores groups on a message and applies a thread patch key by key', () => {
+    store.createGroup('ops', 1);
     const tid = store.createThread('s', 1);
     const { id } = appendMessage(tid, { groups: ['crew', 'ops'] });
     expect(store.messageById(id)?.groupsJson).toBe('["crew","ops"]');
@@ -1034,7 +1035,7 @@ describe('a database from before threads went on', () => {
     const id = store.createThread('alpha', 1);
     store.close();
     const old = new Database(dbPath);
-    old.exec('ALTER TABLE threads DROP COLUMN continues');
+    old.exec('DROP INDEX idx_threads_continues; ALTER TABLE threads DROP COLUMN continues');
     old.close();
     store = Store.open(dbPath);
     expect([store.continuesOf(id), store.continuationOf(id)]).toEqual([null, null]);

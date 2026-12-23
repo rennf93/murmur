@@ -1382,7 +1382,7 @@ export class MurmurCore {
         continue;
       }
       for (const { recipient, state } of this.store.getDeliveries(ask.id)) {
-        if (state === 'replied' || recipient === handle) {
+        if (state === 'replied' || recipient === handle || away.has(recipient)) {
           continue;
         }
         paused.add(handle + ' ' + recipient);
@@ -1399,7 +1399,7 @@ export class MurmurCore {
     const rows = new Map<string, Omit<HealthResult['waiting'][number], 'subject'>>();
     for (const { from, on, messageId, threadId, since } of found) {
       const pair = from + ' ' + on;
-      if (away.has(from) || away.has(on) || pairs.has(pair)) {
+      if (away.has(from) || pairs.has(pair)) {
         continue;
       }
       pairs.add(pair);
