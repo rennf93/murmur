@@ -14,6 +14,9 @@ export const WAIT_DEFAULT_MS = 110000;
 export const FIRST_LINE_MAX = 120;
 export const HANDLE_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
 export const GROUP_NAME_RE = /^@?[a-z0-9][a-z0-9-]{1,31}$/;
+// Tags of their own (@team, @everyone), so no session or group may have one.
+export const RESERVED_NAMES: readonly string[] = ['team', 'everyone'];
+export const EVERYONE_IS_THE_OWNERS = '@everyone is the owner\'s: name a session or a group';
 // How long the broker keeps polling a receiver's transcript for proof after
 // a push; later hook events of that session re-check without a deadline.
 export const PROOF_POLL_MS = 120000;
@@ -108,6 +111,8 @@ export interface MessageSummary {
   verdict: Verdict | null;
   // The session the owner typed this in (a /murmur message), else null.
   via: string | null;
+  // Set when the owner's @everyone sent it to every session.
+  everyone?: true;
   kind: MessageKind | null;
   // The earlier decision or pivot this message replaces.
   supersedes: number | null;
@@ -142,6 +147,10 @@ export interface SendResult {
   fullInbox?: string[];
   // Whole lines a client shows as they are: where it landed, who is gone.
   notes?: string[];
+  // Who got it only because the text names them with @ (not the list of @everyone).
+  tagged?: string[];
+  // Set when @everyone in the text sent it to every session.
+  everyone?: true;
 }
 
 export interface ReplyResult {
@@ -152,6 +161,10 @@ export interface ReplyResult {
   recipients?: string[];
   // Group members left out because their inbox is full.
   fullInbox?: string[];
+  // As on a send.
+  tagged?: string[];
+  everyone?: true;
+  notes?: string[];
 }
 
 export interface InboxThread {
@@ -295,6 +308,8 @@ export interface StatusResult {
   peers: PeerStatus[];
   // How many peers a live status left out.
   offline?: number;
+  // This broker follows @ tags in a text; an older one does not say so.
+  tags?: true;
 }
 
 export type RefusalCode = 'duplicate' | 'rate_limited' | 'cap_inbox';
@@ -927,7 +942,7 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, recipie
   if (m.verdict !== null) {
     head += ' ' + m.verdict.toUpperCase();
   }
-  head += ' to ' + recipients.join(', ') + ']';
+  head += ' to ' + (m.everyone === true ? 'everyone' : recipients.join(', ')) + ']';
   const refs = m.references.length > 0 ? '\nrefs: ' + m.references.join(', ') : '';
   return head + '\n' + deliveredBody + refs + '\n' + replyFooter(m, shell, added);
 }
