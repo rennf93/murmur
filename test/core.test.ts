@@ -2061,11 +2061,22 @@ describe('withDeliveries', () => {
     register('alpha', 'beta', 'gamma');
     const sent = core.send('alpha', { threadId: null, to: ['gamma', 'beta'], body: 'hi' }).result;
     store.updateDelivery(sent.messageId, 'beta', { state: 'acknowledged' });
-    const view = core.withDeliveries(core.threadView(sent.threadId, null, true));
+    const view = core.withDeliveries(core.threadView(sent.threadId, null, true), sent.threadId);
     expect(view.messages[0]?.deliveries).toEqual([
       { recipient: 'beta', state: 'acknowledged' },
       { recipient: 'gamma', state: 'queued' },
     ]);
+  });
+
+  it.each<[string, string, string[] | undefined]>([
+    ['names who wrote in a thread begun with an announcement', '@everyone lunch', ['alpha', 'boss']],
+    ['names no writers for any other thread', 'between us', undefined],
+  ])('%s', (_, opening, writers) => {
+    register('boss', 'alpha', 'beta');
+    const say = (from: string, threadId: number | null, body: string) => core.send(from, { threadId, to: ['alpha'], body, dashboard: true }).result.threadId;
+    const thread = say('boss', null, opening);
+    core.send('alpha', { threadId: thread, to: ['boss'], body: 'soon' });
+    expect(core.withDeliveries(core.threadView(thread, null, false), thread).writers).toEqual(writers);
   });
 });
 

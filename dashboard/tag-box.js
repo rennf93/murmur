@@ -5,7 +5,7 @@ import { nameOf, plural } from './format.js';
 import { avatar, groupAv } from './people.js';
 import { confirmDialog } from './windows.js';
 import { nextUid } from './picker.js';
-import { choices, reachOf, tagEnd, writing } from './tags.js';
+import { choices, finished, reachOf, tagEnd, takes, writing } from './tags.js';
 
 const COPIED = ['width', 'boxSizing', 'padding', 'borderWidth', 'borderStyle', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing'];
 /** Where the character at this place of a textarea ends, measured on a hidden copy of its text. */
@@ -59,7 +59,7 @@ function tagList(ta, who) {
   };
   const take = (name) => {
     const end = tagEnd(ta.value, ta.selectionStart);
-    const text = '@' + name + (ta.value[end] === ' ' ? '' : ' ');
+    const text = takes(name, ta.value.slice(end));
     hide();
     ta.setSelectionRange(tag.at, end);
     // insertText keeps the box's undo history and says input itself; setRangeText does neither.
@@ -69,8 +69,10 @@ function tagList(ta, who) {
     }
     hide();
   };
-  const show = () => {
+  const show = (e) => {
     tag = state.tags && document.activeElement === ta ? writing(ta.value, ta.selectionStart) : null;
+    // Only moved into a finished tag: Enter must not write over it.
+    if (tag && e.type !== 'input' && finished(ta.value, ta.selectionStart, state)) tag = null;
     items = tag ? choices(tag.typed, Object.assign({ peers: state.peers, groups: state.groups }, who())) : [];
     if (!items.length) { hide(); return; }
     cur = 0;
@@ -93,7 +95,7 @@ function tagList(ta, who) {
   });
   ta.addEventListener('input', show);
   ta.addEventListener('click', show);
-  ta.addEventListener('keyup', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') show(); });
+  ta.addEventListener('keyup', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') show(e); });
   ta.addEventListener('blur', hide);
   return { list, count, hide };
 }

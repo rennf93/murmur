@@ -279,6 +279,15 @@ describe('the demo in the docs', () => {
     expect(await asked()).toEqual(before);
   });
 
+  it('names the writers of a thread that began with an announcement, and of no other', async () => {
+    const all = await demo('/api/send', { to: [], body: '@everyone news' });
+    await demo('/api/send', { to: ['api-lead'], threadId: all.threadId, body: 'Say yes' });
+    answerTimers();
+    expect((await thread(all.threadId)).writers).toEqual(['api-lead', 'sam']);
+    const own = await demo('/api/send', { to: ['api-lead'], body: 'Between us' });
+    expect(await thread(own.threadId)).not.toHaveProperty('writers');
+  });
+
   it('matches a topic in any case and spacing', async () => {
     const one = await demo('/api/send', { to: ['@team-api'], body: 'First', topic: 'Cursor paging' });
     const two = await demo('/api/send', { to: ['@team-api'], body: 'Second', topic: 'cursor  PAGING' });

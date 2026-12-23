@@ -287,6 +287,7 @@ function threadView(q) {
   const body = messageId !== null || q.get('full') === '1';
   const view = (m) => ({ ...(body ? full(m) : summary(m)), deliveries: m.deliveries.map((d) => ({ ...d })) });
   const out = { ...info(threadId), latestSeq: list.length - 1 };
+  if (list[0].everyone) out.writers = [...new Set(list.map((m) => m.sender))].sort();
   if (messageId !== null) {
     const asked = byId(messageId);
     const waiting = asked.deliveries.filter((d) => d.state !== 'replied' && d.recipient !== OWNER).map((d) => d.recipient);

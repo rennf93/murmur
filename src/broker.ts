@@ -1106,7 +1106,7 @@ export class Broker {
     if (optBool(rec, 'mentions') === true) {
       view.mentions = this.core.mentions(threadId);
     }
-    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(view) : view;
+    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(view, threadId) : view;
   }
 
   private async handleThreadUpdate(conn: ConnState, rec: Record<string, unknown>): Promise<ThreadInfo> {

@@ -52,12 +52,6 @@ export function closeThread() {
   viewEmpty();
 }
 let loadSeq = 0;
-/** Whether the thread's first message, loaded or not, is an announcement to everyone. */
-async function beganWithEveryone(id, loaded) {
-  const first = loaded.find((m) => m.seq === 0)
-    || (await api('/api/thread?threadId=' + id + '&around=0&radius=0').catch(() => ({ messages: [] }))).messages[0];
-  return !!first?.everyone;
-}
 export function loadThread(id, msg) {
   const loaded = readThread(id, msg);
   // A load that starts while keys are held takes the hold over.
@@ -80,14 +74,13 @@ async function readThread(id, msg) {
       }
     }
     const data = await api('/api/thread?threadId=' + id + '&full=1' + (around === null ? '' : '&around=' + around + '&radius=25'));
-    const announced = await beganWithEveryone(id, data.messages);
     if (seq !== loadSeq) return;
     const messages = data.messages.slice().sort((a, b) => a.seq - b.seq);
     const omitted = around === null ? (data.omitted || 0) : 0;
     const known = state.index.get(id);
     setThread(Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around === null ? 'latest' : 'around',
       topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around === null ? omitted > 0 : (messages.length > 0 && messages[0].seq > 0) },
-      { announced, group: data.group, parent: data.parent,
+      { writers: data.writers, group: data.group, parent: data.parent,
         continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null,
         state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null,
         stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) }));
