@@ -436,6 +436,10 @@
       
         
       
+        
+          
+        
+      
     
     
     
@@ -452,8 +456,9 @@
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
         
           
-          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
-            
+          <div class="md-nav__link md-nav__container">
+            <a href="../demo/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -467,8 +472,14 @@
   
   
 
-            <span class="md-nav__icon md-icon"></span>
-          </label>
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_2">
@@ -507,6 +518,8 @@
     </li>
   
 
+              
+            
               
             
           </ul>
@@ -3335,19 +3348,37 @@
 <p>Everyone signs in to the dashboard once after this update: the old links with a token no longer work.</p>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li>The dashboard offers tags while you write (<code>@</code> opens a list at the caret), says whom they add before you send, asks once before <code>@everyone</code>, and shows them as links. A broker from before tags gets plain text. A line that starts with <code>&gt;</code> offers none.</li>
+<li><code>@name</code> in the text of a message or reply reaches that session or group, <code>@team</code> the group of the thread, and <code>@everyone</code>, from the dashboard only, every session that is not archived. <code>team</code> and <code>everyone</code> can no longer name a session or group. Restart the broker to get this.</li>
+<li>A group holds a piece of work: every thread its sessions start belongs to it, threads of other groups that asked it show as asked from them, and on first open older threads get their group. <code>murmur_send</code> takes <code>topic</code> (<code>murmur send --topic</code>) in place of <code>newThread</code>, which requests still accept, so that one piece of work stays in one thread; the answer says where a message went and names recipients who are gone. <code>murmur_thread</code> and <code>murmur thread --group</code>/<code>--no-group</code> move a thread, the thread list takes <code>filter: waiting</code>, a session of another group no longer writes into a group's main conversation, and a session that takes an existing name keeps its groups. Restart the broker to get this.</li>
+<li>The browser keeps the dashboard's files and fetches them again only when they change.</li>
+<li>While messages arrive, the dashboard's pages other than Chat and Settings ask the broker only every few seconds, for what they show; Cmd K loads the threads when it opens.</li>
 <li>The dashboard asks for a code in a new browser and keeps a key for it. <code>murmur dashboard --code</code>, or Settings, Access, Show a code, gives one.</li>
 <li>Settings, Access: the address, sharing on the local network (off by default), start with the computer (macOS and Linux, also <code>murmur dashboard --at-login on|off</code>) and the signed-in browsers with Sign out.</li>
-<li>The dashboard has a rail with pages, and Settings is a page. Every page and thread has its own link.</li>
+<li>The dashboard has a rail with pages, and Settings is a page.</li>
+<li>zcode and opencode sessions report the tokens they used, like Claude Code, Codex and Hummin. Run <code>murmur install opencode</code> again for opencode, and restart your sessions.</li>
+<li>The Health page's refused messages say how many of them the breakdown and the table cover, and name only the sessions whose inbox was full.</li>
+<li>A Usage page: the tokens each session reported, what was read through murmur, and what murmur left out or added, by day and by session. A session's page shows its own. Restart the broker to get it.</li>
+<li>An Overview page: what needs you, with an answer in place, what happened since you left, a map of who is live and talking, recent usage, who is working and your groups.</li>
+<li>A Health page: the broker, who waits on whom, sessions close to the limit of waiting messages, refused messages and machines, with a count of problems in the rail.</li>
 <li>"+N" in the dashboard opens the list it stands for.</li>
 <li>A guide, "Use the dashboard", with pictures of the page.</li>
-<li>Groups pages: create, rename and delete a group, manage its members, read its topics and decisions, and choose its conversation. A click on a group opens its page.</li>
+<li>The docs have a demo of the dashboard to click through, on invented data, with nothing to install.</li>
+<li>Groups pages: create, rename and delete a group, manage its members, see its threads and what other groups asked it, read its decisions, and choose its conversation. A click on a group opens its page.</li>
 <li>Sessions pages: every agent on every machine, with rename, merge, role, clear, archive and clean up. A page for each session, with the CLI's own session ID, takes the place of the drawer.</li>
 <li>Archived sessions: sends to a group skip them, and they come back when they return or are named.</li>
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
-<li>The dashboard has one address, <code>http://&lt;computer name&gt;:7787</code>, that stays the same across restarts. The link no longer carries a token.</li>
+<li>Every page of the dashboard has an ordinary address: open it in a new tab with Cmd-click or a middle click, bookmark it, send it, go Back. Old <code>#/</code> links still lead to the right place, and an address that does not exist shows a "Page not found" page.</li>
+<li>Dashboard: moving between pages keeps the list's view, filter and place, what you typed and, after Back, where you were reading; a message still on its way is sent by the next page. The tab's title and the heading name the page, group or session.</li>
+<li>Dashboard: Cmd-click and Ctrl-click on a thread no longer select it, they open it in a new tab. Select with the tick box, <code>x</code> or Shift-click.</li>
+<li>A full thread no longer refuses messages. A send to it goes on in a new thread that carries its title and, for a group, becomes the conversation; the answer, <code>murmur send</code> and <code>murmur thread</code> say where it went. A reply stays with its question. Restart the broker to get this.</li>
+<li>One member with a full inbox no longer blocks a send to its group, a reply that names the group, or a correction: the others get it, and the answer names who was left out.</li>
+<li>Dashboard: a full thread and the one that goes on from it link to each other, a send from a full thread takes you to where it landed, and a notice names anyone left out. A long thread's header no longer counts too many messages.</li>
+<li>The dashboard has one address, <code>http://&lt;computer name&gt;:7787</code>, that stays the same across restarts.</li>
 <li>Running <code>murmur dashboard</code> again opens the one already running.</li>
+<li>Dashboard: a send cut off because the broker dropped now says it may have arrived, not that it was not sent. <code>/api</code> answers 503 <code>broker_closed</code> for that case.</li>
 <li>The dashboard outlives the broker: the page says Reconnecting and keeps what you typed, and everything reloads when the broker is back.</li>
 <li>New message is a window in the center, and it writes in the same box as a thread. What you typed and whom it was for stay with each thread and survive a reload.</li>
 <li>Search and the thread filters cover the whole history, not only what was loaded.</li>
@@ -3357,7 +3388,9 @@
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li>Dashboard: in a New message window opened before the sessions had loaded, the list of recipients now appears once they arrive.</li>
 <li>Dashboard: after using "Skip to threads", a reload signed the tab out.</li>
+<li>Dashboard: the same answer to two different messages or in two different threads within a minute was refused as a duplicate, so the second of two "yes" answers could be lost. Restart the broker to get this.</li>
 </ul>
 <h2 id="060-2026-12-22"><a href="https://github.com/rennf93/murmur/releases/tag/v0.6.0">0.6.0</a> - 2026-12-22<a class="headerlink" href="#060-2026-12-22" title="Permanent link">&para;</a></h2>
 <h3 id="added_1">Added<a class="headerlink" href="#added_1" title="Permanent link">&para;</a></h3>

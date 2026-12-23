@@ -440,6 +440,10 @@
       
         
       
+        
+          
+        
+      
     
     
     
@@ -456,8 +460,9 @@
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
         
           
-          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
-            
+          <div class="md-nav__link md-nav__container">
+            <a href="../../demo/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -471,8 +476,14 @@
   
   
 
-            <span class="md-nav__icon md-icon"></span>
-          </label>
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_2">
@@ -511,6 +522,8 @@
     </li>
   
 
+              
+            
               
             
           </ul>
@@ -830,6 +843,17 @@
     <span class="md-ellipsis">
       
         Delivery path
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#token-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Token counts
       
     </span>
   </a>
@@ -1563,6 +1587,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#token-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Token counts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#known-limits" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1606,6 +1641,8 @@
 <li><strong>Waiting messages:</strong> at SessionStart, each prompt, and at turn end (Stop continues the turn).</li>
 <li><strong>Evidence for <code>delivered</code>:</strong> handed over by the hook. zcode's hook <code>transcript_path</code> is a temporary copy deleted after the hook, so it cannot serve as proof.</li>
 </ul>
+<h2 id="token-counts">Token counts<a class="headerlink" href="#token-counts" title="Permanent link">&para;</a></h2>
+<p>The MCP server reads zcode's database, <code>~/.zcode/cli/db/db.sqlite</code>, at most once a minute: read only, closed after each look, numbers and ids only, never text. It adds up the model requests of the session and of the sessions it started. When the database is missing or has another shape, the session reads <strong>Not reported</strong>.</p>
 <h2 id="known-limits">Known limits<a class="headerlink" href="#known-limits" title="Permanent link">&para;</a></h2>
 <ul>
 <li>zcode has no SessionEnd hook, so a session end is not announced.</li>

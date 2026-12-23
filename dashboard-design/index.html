@@ -438,6 +438,10 @@
       
         
       
+        
+          
+        
+      
     
     
     
@@ -454,8 +458,9 @@
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
         
           
-          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
-            
+          <div class="md-nav__link md-nav__container">
+            <a href="../demo/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -469,8 +474,14 @@
   
   
 
-            <span class="md-nav__icon md-icon"></span>
-          </label>
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_2">
@@ -509,6 +520,8 @@
     </li>
   
 
+              
+            
               
             
           </ul>
@@ -1381,10 +1394,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#adding-a-page" class="md-nav__link">
+  <a href="#how-a-page-is-made" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Adding a page
+        How a page is made
       
     </span>
   </a>
@@ -1589,10 +1602,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#adding-a-page" class="md-nav__link">
+  <a href="#how-a-page-is-made" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Adding a page
+        How a page is made
       
     </span>
   </a>
@@ -1724,47 +1737,45 @@
 <li>Error: what failed and <strong>Try again</strong>.</li>
 </ul>
 <p>Keyboard, focus and screen reader behavior are part of each state.</p>
-<h2 id="adding-a-page">Adding a page<a class="headerlink" href="#adding-a-page" title="Permanent link">&para;</a></h2>
-<p>A page is a module whose default export is an object; <code>dashboard/settings.js</code> is the example.</p>
+<h2 id="how-a-page-is-made">How a page is made<a class="headerlink" href="#how-a-page-is-made" title="Permanent link">&para;</a></h2>
+<p>Every page is a document of its own, and a page change is a link the browser follows.</p>
 <table>
 <thead>
 <tr>
-<th>Field</th>
-<th>Use</th>
+<th>File</th>
+<th>What it holds</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>id</code></td>
-<td>Its address is <code>#/&lt;id&gt;</code>.</td>
+<td><code>pages/&lt;name&gt;.html</code></td>
+<td>The page's <code>&lt;title&gt;</code>, <code>&lt;main&gt;</code> and <code>&lt;script&gt;</code>. The server puts them into <code>frame.html</code>, which is everything the pages share, and marks the page's entry on the rail.</td>
 </tr>
 <tr>
-<td><code>label</code>, <code>icon</code></td>
-<td>Its entry on the rail.</td>
+<td><code>pages/&lt;name&gt;.js</code></td>
+<td>Calls <code>start(page)</code> from <code>frame.js</code>, which does what every document does (sign-in, live updates, windows, keys) and hands the page the parts of its address. <code>open(host, args)</code> draws the page and <code>refresh()</code> runs when the data may have changed.</td>
 </tr>
 <tr>
-<td><code>key</code></td>
-<td>The letter after <code>g</code> that opens it, or <code>null</code>.</td>
+<td><code>links.js</code></td>
+<td>The only file with addresses. Build a link with it, read the current address with <code>where()</code> and leave with <code>visit()</code>.</td>
 </tr>
 <tr>
-<td><code>title(args)</code></td>
-<td>The heading. <code>args</code> are the parts of the address after the id.</td>
+<td><code>handover.js</code></td>
+<td>What one page leaves for the next, such as the notice of what was just done. It is read once.</td>
 </tr>
 <tr>
-<td><code>open(host, args)</code></td>
-<td>Draws into <code>host</code>. It may return a promise; the scroll position is restored after it.</td>
+<td><code>state.js</code></td>
+<td>The shared data, and <code>redraw</code> and <code>onRedraw</code>: the module that draws a part registers it, and code below it asks for a redraw without importing it.</td>
 </tr>
 <tr>
-<td><code>refresh()</code></td>
-<td>Called when the data may have changed.</td>
-</tr>
-<tr>
-<td><code>leave()</code></td>
-<td>Called when another page takes over.</td>
+<td><code>store.js</code></td>
+<td>Loads the shared data and is the only module that changes it.</td>
 </tr>
 </tbody>
 </table>
-<p>Add it to <code>PAGES</code> in <code>app.js</code>. Change page only through <code>go(hash)</code>, so links, Back and the transition work. What a page needs from the shell is exported by <code>app.js</code>.</p>
+<p>A new page needs its two files in <code>pages/</code>, its address in <code>links.js</code> and its route in <code>src/dashboard.ts</code>. No page script imports another page script.</p>
+<p>Chat alone changes what it shows without a new document: choosing a thread swaps it beside the list and moves the address with <code>history.pushState</code>.</p>
+<p><code>test/dashboard-modules.test.ts</code> holds the shape: every import exists, no import cycle, no import of a page, the limits on the size of files and functions, and no change to shared data outside <code>store.js</code>. <code>test/dashboard-links.test.ts</code> holds the addresses.</p>
 <h2 id="the-message-box">The message box<a class="headerlink" href="#the-message-box" title="Permanent link">&para;</a></h2>
 <p>The box under a thread and the New message window are one composer. A thread's box is addressed to what you chose in it, else to the group whose conversation it is, else to the participants. What you chose is part of the draft, and drafts survive a change of page and a reload. Send takes the message out of the box at once, so one press never sends it twice. A message that fails comes back with the reason: to the thread box or the open window it was written in, or under New message if that window is gone. It never replaces newer text, so a thread that has some offers the failed text to copy, and it never joins text meant for someone else.</p>
 

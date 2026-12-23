@@ -1,0 +1,57 @@
+<title>Chat - murmur</title>
+<main class="panes" id="main">
+      <section class="view-pane" id="view-pane" aria-label="Thread"><div class="tv-host" id="view"></div></section>
+      <section class="list-pane" aria-label="Threads">
+        <div class="list-head">
+          <div class="seg" role="group" aria-label="Thread view">
+            <button type="button" id="seg-waiting" aria-pressed="true">Waiting on you <span class="seg-n" id="seg-waiting-n"></span></button>
+            <button type="button" id="seg-all" aria-pressed="false">All threads</button>
+          </div>
+          <div class="chips" id="chips"></div>
+        </div>
+        <div class="list-body" id="threadlist-wrap" tabindex="-1"><div id="list-state"></div><div id="threadlist" role="listbox" aria-label="Threads" aria-multiselectable="true"></div><button class="row-act" id="row-act" type="button" hidden><span data-icon="check2" class="i-s"></span><span>Mark done</span></button><div id="list-more"></div></div>
+        <div class="bulk" id="bulk" role="region" aria-label="Bulk actions" hidden></div>
+      </section>
+    </main>
+<link rel="modulepreload" href="%ROOT%api.js">
+<link rel="modulepreload" href="%ROOT%body.js">
+<link rel="modulepreload" href="%ROOT%box-tools.js">
+<link rel="modulepreload" href="%ROOT%box.js">
+<link rel="modulepreload" href="%ROOT%bulk.js">
+<link rel="modulepreload" href="%ROOT%cards.js">
+<link rel="modulepreload" href="%ROOT%compose.js">
+<link rel="modulepreload" href="%ROOT%dock.js">
+<link rel="modulepreload" href="%ROOT%dom.js">
+<link rel="modulepreload" href="%ROOT%format.js">
+<link rel="modulepreload" href="%ROOT%tag-box.js">
+<link rel="modulepreload" href="%ROOT%tags.js">
+<link rel="modulepreload" href="%ROOT%frame.js">
+<link rel="modulepreload" href="%ROOT%handover.js">
+<link rel="modulepreload" href="%ROOT%jump.js">
+<link rel="modulepreload" href="%ROOT%keys.js">
+<link rel="modulepreload" href="%ROOT%links.js">
+<link rel="modulepreload" href="%ROOT%list-rows.js">
+<link rel="modulepreload" href="%ROOT%looks.js">
+<link rel="modulepreload" href="%ROOT%nav.js">
+<link rel="modulepreload" href="%ROOT%new-group.js">
+<link rel="modulepreload" href="%ROOT%pace.js">
+<link rel="modulepreload" href="%ROOT%palette.js">
+<link rel="modulepreload" href="%ROOT%people.js">
+<link rel="modulepreload" href="%ROOT%picker.js">
+<link rel="modulepreload" href="%ROOT%picks.js">
+<link rel="modulepreload" href="%ROOT%prefs.js">
+<link rel="modulepreload" href="%ROOT%rail.js">
+<link rel="modulepreload" href="%ROOT%rows.js">
+<link rel="modulepreload" href="%ROOT%scrollbars.js">
+<link rel="modulepreload" href="%ROOT%session-actions.js">
+<link rel="modulepreload" href="%ROOT%sidebar.js">
+<link rel="modulepreload" href="%ROOT%signin.js">
+<link rel="modulepreload" href="%ROOT%state.js">
+<link rel="modulepreload" href="%ROOT%store.js">
+<link rel="modulepreload" href="%ROOT%stream.js">
+<link rel="modulepreload" href="%ROOT%thread-head.js">
+<link rel="modulepreload" href="%ROOT%thread.js">
+<link rel="modulepreload" href="%ROOT%threads.js">
+<link rel="modulepreload" href="%ROOT%windows.js">
+<link rel="modulepreload" href="%ROOT%group-facts.js">
+<script type="module" blocking="render" src="%ROOT%pages/chat.js"></script>

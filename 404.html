@@ -2,6 +2,18 @@
 <!doctype html>
 <html lang="en" class="no-js">
   <head>
+<script>
+/* In the site's 404 page. Before the demo's worker is there (a first visit, a hard reload) its addresses are not files:
+   they go to the demo's folder, which registers the worker and then opens the address asked for. */
+{
+  const at = location.pathname.indexOf('/demo/app/');
+  if (at >= 0) {
+    const root = at + '/demo/app/'.length;
+    const wanted = location.pathname.slice(root) + location.search + location.hash;
+    location.replace(location.pathname.slice(0, root) + '?to=' + encodeURIComponent(wanted));
+  }
+}
+</script>
     
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -425,6 +437,10 @@
       
         
       
+        
+          
+        
+      
     
     
     
@@ -441,8 +457,9 @@
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
         
           
-          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
-            
+          <div class="md-nav__link md-nav__container">
+            <a href="/murmur/demo/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -456,8 +473,14 @@
   
   
 
-            <span class="md-nav__icon md-icon"></span>
-          </label>
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_2">
@@ -496,6 +519,8 @@
     </li>
   
 
+              
+            
               
             
           </ul>

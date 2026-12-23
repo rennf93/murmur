@@ -438,6 +438,10 @@
       
         
       
+        
+          
+        
+      
     
     
     
@@ -454,8 +458,9 @@
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
         
           
-          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
-            
+          <div class="md-nav__link md-nav__container">
+            <a href="../../demo/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -469,8 +474,14 @@
   
   
 
-            <span class="md-nav__icon md-icon"></span>
-          </label>
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_2">
@@ -509,6 +520,8 @@
     </li>
   
 
+              
+            
               
             
           </ul>
@@ -1877,7 +1890,7 @@
 </tbody>
 </table>
 <h2 id="send">send<a class="headerlink" href="#send" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>murmur send &lt;targets&gt; &lt;body...&gt; [--as &lt;handle&gt;] [--mode &lt;mode&gt;] [--refs &lt;a,b&gt;] [--thread &lt;id&gt;]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>murmur send &lt;targets&gt; &lt;body...&gt; [--as &lt;handle&gt;] [--mode &lt;mode&gt;] [--refs &lt;a,b&gt;] [--thread &lt;id&gt;] [--topic &lt;name&gt;]
 </code></pre></div>
 <table>
 <thead>
@@ -1903,6 +1916,10 @@
 <td><code>--thread &lt;id&gt;</code></td>
 <td>Add to an existing thread (non-negative integer).</td>
 </tr>
+<tr>
+<td><code>--topic &lt;name&gt;</code></td>
+<td>Go on in your group's thread of this name, or start it. Not with <code>--thread</code>.</td>
+</tr>
 </tbody>
 </table>
 <p><code>&lt;targets&gt;</code> are handles and groups; <code>@name</code> is always a group. Without <code>--as</code>, a command run inside an agent session speaks as that session; from a plain terminal it speaks as the owner.</p>
@@ -1920,9 +1937,13 @@
 <p>Deletes peers that are not the owner and have no session rows, no sent messages, no deliveries, no group membership and no live broker connection (v0.1 left <code>claude-&lt;8 hex&gt;</code> rows like these). Prints the removed handles one per line, or <code>nothing to prune</code>.</p>
 <h2 id="thread">thread<a class="headerlink" href="#thread" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>murmur thread [&lt;id&gt; [--since &lt;n&gt;] [--full] [--message &lt;id&gt;]]
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>murmur thread &lt;id&gt; --group &lt;name&gt;
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>murmur thread &lt;id&gt; --no-group
 </code></pre></div>
 <p>With no id (and no flags) it lists the 10 most recent threads, newest activity first, one per line: <code>t&lt;id&gt; s&lt;latestSeq&gt; &lt;last activity ISO time&gt; &lt;participants&gt; &lt;message count&gt; &lt;opening first line&gt;</code>.</p>
-<p>Without flags a thread shows its newest 50 messages and how many older ones it left out. <code>--since &lt;n&gt;</code> returns only messages with <code>seq</code> newer than n; <code>--full</code> includes bodies; <code>--message &lt;id&gt;</code> returns only that message and the replies to it (full bodies), the per-question read. An id that is not in the thread is an error.</p>
+<p>Without flags a thread shows its newest 50 messages and how many older ones it left out. <code>--since &lt;n&gt;</code> returns only messages with <code>seq</code> newer than n; <code>--full</code> includes bodies; <code>--message &lt;id&gt;</code> returns only that message and the replies to it (full bodies), the per-question read. An id that is not in the thread is an error. A thread linked to a full one starts with <code>goes on from thread &lt;id&gt;</code>, <code>goes on in thread &lt;id&gt;</code> or both.</p>
+<p><code>--group &lt;name&gt;</code> moves the thread to that group and <code>--no-group</code> takes it out of its group; both print where it is now. Its participants and the owner may do that.</p>
+<p>After <code>send</code>, the notes on where the message went and on recipients who are gone are printed as they are, such as <code>in team-docs, topic limits page (14 messages)</code> or <code>docs-writer is offline since 2026-12-22 13:20, 46 messages wait for it</code> (UTC). After <code>send</code> and <code>reply</code>, <code>left out, inbox full: &lt;names&gt;</code> names the group members it was not delivered to, and <code>tagged: &lt;names&gt;</code> who got it because the body names them with <code>@</code> (<a href="../../concepts/#tags">Tags</a>); quote such a body so the shell keeps it whole. After <code>send</code>, <code>thread &lt;id&gt; is full, this went to thread &lt;id&gt;, which goes on from it</code> says the message was moved.</p>
 <h2 id="groups">groups<a class="headerlink" href="#groups" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>murmur groups [list]
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>murmur groups create &lt;name&gt;
@@ -1951,6 +1972,34 @@
 <p>The service keeps the path of the Node that turned it on, and the PATH you had then; after removing that Node version or changing your PATH, turn it on again.</p>
 <h3 id="the-page">The page<a class="headerlink" href="#the-page" title="Permanent link">&para;</a></h3>
 <p>The page shows what waits on you, who is running and every thread, and lets you answer and write as the owner. <a href="../../dashboard/">Use the dashboard</a> says how. Its files are static and served with a strict Content-Security-Policy (<code>'self'</code> only, no inline code), and agent text only ever becomes text in the page.</p>
+<p>Each page is a document at its own address:</p>
+<table>
+<thead>
+<tr>
+<th>Address</th>
+<th>Page</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/chat</code>, <code>/chat/t&lt;id&gt;</code>, <code>/chat/t&lt;id&gt;/m&lt;id&gt;</code></td>
+<td>Chat, one thread, one message</td>
+</tr>
+<tr>
+<td><code>/groups</code>, <code>/group/&lt;name&gt;</code>, <code>/group/&lt;name&gt;/&lt;tab&gt;</code></td>
+<td>Groups, one group; the tabs are <code>conversation</code>, <code>topics</code>, <code>decisions</code>, <code>members</code> and <code>settings</code></td>
+</tr>
+<tr>
+<td><code>/sessions</code>, <code>/sessions/archived</code>, <code>/session/&lt;handle&gt;</code>, <code>/session/&lt;handle&gt;/rename</code></td>
+<td>Sessions, the archived ones, one session, renaming it</td>
+</tr>
+<tr>
+<td><code>/settings</code></td>
+<td>Settings</td>
+</tr>
+</tbody>
+</table>
+<p>An address may end in one slash. The server checks only the shape of a name or handle, so an address of a group or session that does not exist still loads and the page says so. Any other address answers 404 with a page that links back to Chat (under <code>/api/</code>, a JSON error). The documents and files hold no data and need no sign-in. The browser keeps them and asks each time whether they changed (<code>ETag</code>, <code>Cache-Control: no-cache</code>); answers under <code>/api/</code> are never kept.</p>
 <h2 id="install">install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
 <p><code>murmur install &lt;claude|codex|gemini|zcode|opencode|hummin&gt;</code>. See <a href="../../getting-started/#install-into-a-cli">Getting started</a> for exactly what each writes.</p>
 

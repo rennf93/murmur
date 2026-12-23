@@ -440,6 +440,10 @@
       
         
       
+        
+          
+        
+      
     
     
     
@@ -456,8 +460,9 @@
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
         
           
-          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
-            
+          <div class="md-nav__link md-nav__container">
+            <a href="../demo/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -471,8 +476,14 @@
   
   
 
-            <span class="md-nav__icon md-icon"></span>
-          </label>
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_2">
@@ -511,6 +522,8 @@
     </li>
   
 
+              
+            
               
             
           </ul>
@@ -1026,6 +1039,17 @@
     <span class="md-ellipsis">
       
         Presence and pushes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-dashboard-on-the-second-machine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The dashboard on the second machine
       
     </span>
   </a>
@@ -1605,6 +1629,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-dashboard-on-the-second-machine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The dashboard on the second machine
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#limits" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1690,6 +1725,14 @@
 <h2 id="presence-and-pushes">Presence and pushes<a class="headerlink" href="#presence-and-pushes" title="Permanent link">&para;</a></h2>
 <p>The hub has no process of a laptop session to look up, so it counts the session alive while the session's murmur MCP server holds its connection. Presence (busy, idle) and handle allocation then work as for a local session.</p>
 <p>In a remote hub home the MCP server also registers as a listener. The hub hands it each push and notice, and it passes them to its own session through the session's messaging socket (<code>CLAUDE_CODE_MESSAGING_SOCKET</code>), which the hub cannot reach across machines. An idle laptop session wakes on a message the same way a local one does, and a push it took counts as delivered.</p>
+<h2 id="the-dashboard-on-the-second-machine">The dashboard on the second machine<a class="headerlink" href="#the-dashboard-on-the-second-machine" title="Permanent link">&para;</a></h2>
+<p>The dashboard is served by the machine you run it on and reads the broker it can reach, so on the laptop it shows the hub's sessions and messages:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nv">MURMUR_HOME</span><span class="o">=</span>~/.murmur-hub<span class="w"> </span>murmur<span class="w"> </span>dashboard
+</code></pre></div>
+<p>Without <code>MURMUR_HOME</code> it serves the laptop's own <code>~/.murmur</code>, a different bus. <code>--at-login on</code>, run with <code>MURMUR_HOME</code> set, keeps it in the login service.</p>
+<p>It is a dashboard of its own, with its own address, sign-in and sharing switch: a browser signed in on the hub signs in again here, and sharing turned on there is still off here.</p>
+<p>While the tunnel is down the page still opens, <code>murmur dashboard --code</code> still signs a browser in and <strong>Settings</strong>, <strong>Access</strong> still works. Sessions, messages and groups cannot be read or changed: the page says it is reconnecting, keeps what you typed and reloads when the tunnel is back.</p>
+<p>After an update of murmur, update the hub first and restart its broker. A newer dashboard on the laptop can still read and send through a 0.6.0 broker, but that broker refuses what it does not know, such as renaming a group or a session.</p>
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
 <ul>
 <li>The hub must be awake. While the tunnel is down, laptop sessions have no bus; messages sent to them wait on the hub and arrive when the MCP server reconnects.</li>

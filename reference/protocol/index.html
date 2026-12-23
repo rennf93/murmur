@@ -438,6 +438,10 @@
       
         
       
+        
+          
+        
+      
     
     
     
@@ -454,8 +458,9 @@
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
         
           
-          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
-            
+          <div class="md-nav__link md-nav__container">
+            <a href="../../demo/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -469,8 +474,14 @@
   
   
 
-            <span class="md-nav__icon md-icon"></span>
-          </label>
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_2">
@@ -509,6 +520,8 @@
     </li>
   
 
+              
+            
               
             
           </ul>
@@ -1202,6 +1215,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#usage-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Usage numbers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#server-events" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1567,6 +1591,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#usage-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Usage numbers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#server-events" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1668,13 +1703,13 @@
 </tr>
 <tr>
 <td><code>send</code></td>
-<td><code>threadId</code> (or null), <code>to</code>, <code>body</code>, <code>references?</code>, <code>mode?</code> (default <code>notify</code> when <code>kind</code> is <code>fyi</code> or <code>status</code>, else <code>push</code>), <code>kind?</code>, <code>supersedes?</code> (an existing message id; only with kind <code>decision</code> or <code>pivot</code>), <code>newThread?</code> (see below)</td>
-<td><code>{messageId, threadId, seq, via, deliveries}</code></td>
+<td><code>threadId</code> (or null), <code>to</code>, <code>body</code>, <code>references?</code>, <code>mode?</code> (default <code>notify</code> when <code>kind</code> is <code>fyi</code> or <code>status</code>, else <code>push</code>), <code>kind?</code>, <code>supersedes?</code> (an existing message id; only with kind <code>decision</code> or <code>pivot</code>), <code>newThread?</code> (see below), <code>topic?</code> (see below; <code>bad_request</code> when empty, over 120 characters, with control characters or together with <code>threadId</code>)</td>
+<td><code>{messageId, threadId, seq, via, deliveries, continues?, fullInbox?, notes?, tagged?, everyone?}</code> (<code>tagged</code>, <code>everyone</code>: see Tags below; <code>notes</code>: whole lines for the sender on where the message went and who is gone; <code>continues</code>: the send was moved, and this is the full thread that <code>threadId</code> goes on from; <code>fullInbox</code>: the group members left out for a full inbox)</td>
 </tr>
 <tr>
 <td><code>reply</code></td>
 <td><code>messageId</code>, <code>body</code>, <code>to?</code> (handles, session names or groups to add to the reply; when non-empty the reply is pushed to every recipient, else it keeps the parent's mode), <code>verdict?</code>, <code>references?</code>, <code>kind?</code></td>
-<td><code>{messageId, threadId, seq, recipients}</code> (<code>recipients</code>: every handle that got a delivery, the asker first; absent from an older broker, which also ignores <code>to</code>)</td>
+<td><code>{messageId, threadId, seq, recipients, fullInbox?, tagged?, everyone?, notes?}</code> (as on <code>send</code>; <code>recipients</code>: every handle that got a delivery, the asker first; absent from an older broker, which also ignores <code>to</code>; <code>fullInbox</code>: members of a group in <code>to</code> left out for a full inbox)</td>
 </tr>
 <tr>
 <td><code>ack</code></td>
@@ -1694,11 +1729,11 @@
 <tr>
 <td><code>thread</code></td>
 <td><code>threadId</code> (null only with <code>messageId</code>: opens that message's thread; <code>unknown_message</code> for an unknown id), <code>sinceSeq</code> (or null), <code>full</code>, <code>messageId?</code> (only that message and its replies, full bodies; <code>bad_request</code> if not in the thread), <code>around?</code> (a seq) and <code>radius?</code> (default 10, max 50): the rows with seq within radius of it, <code>deliveries?</code> (each message also gets <code>deliveries: [{recipient, state}]</code>), <code>replyTo?</code> (with <code>messageId</code>: the result also gets <code>replyTo: string[]</code>, who a reply from the caller to that message would reach, the asker first; needs a registered caller), <code>mentions?</code> (the result also gets <code>mentions: string[]</code>, every reference in the thread, newest first, each once, at most 50). With none of <code>sinceSeq</code>, <code>messageId</code>, <code>around</code>: the newest 50 rows</td>
-<td><code>{threadId, name, state, stateAt, stateBy, archived, latestSeq, messages, omitted?, replyTo?, mentions?}</code> (<code>omitted</code>: older rows left out of the default view)</td>
+<td><code>{threadId, name, state, stateAt, stateBy, archived, group, parent, latestSeq, continues?, continuedBy?, messages, omitted?, replyTo?, mentions?}</code> (<code>group</code>: the group the thread belongs to, or null; <code>parent</code>: the thread of that group it grew out of, or null; <code>omitted</code>: older rows left out of the default view; <code>continues</code>: the full thread this one goes on from; <code>continuedBy</code>: the thread it goes on in)</td>
 </tr>
 <tr>
 <td><code>search</code></td>
-<td><code>query</code> (each word quoted, <code>word*</code> a prefix; all-word matches first, topped up with any-word matches; porter stemming), <code>kinds?</code>, <code>sender?</code>, <code>threadId?</code>, <code>sinceMs?</code>, <code>group?</code> (only messages in threads where something was sent to this group, with or without <code>@</code>; a replaced hit also gets <code>supersededBy</code>), <code>current?</code> (drop messages another message supersedes), <code>limit?</code> (default 10, max 50)</td>
+<td><code>query</code> (each word quoted, <code>word*</code> a prefix; all-word matches first, topped up with any-word matches; porter stemming), <code>kinds?</code>, <code>sender?</code>, <code>threadId?</code>, <code>sinceMs?</code>, <code>group?</code> (with or without <code>@</code>: only messages of this group's threads and of those that asked it, where only its members' decisions and pivots count; a replaced hit also gets <code>supersededBy</code>, and a hit in a thread that asked the group gets <code>asked</code>, that thread's group or null), and with <code>sinceMs</code> also <code>counts</code>: messages since then, in the same <code>threadId</code> and <code>group</code>, by kind (<code>none</code> for those without one), <code>current?</code> (drop messages another message supersedes), <code>limit?</code> (default 10, max 50)</td>
 <td><code>{hits}</code>: message summaries with <code>snippet</code> (matched words in <code>[</code> <code>]</code>), best match first; <code>bad_request</code> for a query with no letter or digit. With <code>query: ""</code> and a non-empty <code>kinds</code>: every match of the filters, newest first, <code>snippet</code> the first line</td>
 </tr>
 <tr>
@@ -1708,8 +1743,8 @@
 </tr>
 <tr>
 <td><code>threads</code></td>
-<td><code>limit?</code> (positive integer, default 10, capped at 50), <code>before?</code> (<code>{lastAt, threadId}</code> of the last entry seen: the next page, threads strictly older in the list order), <code>pending?</code> (each entry also gets <code>pending</code>, the messages there delivered to the caller and not yet acknowledged or replied to, and <code>kinds</code>, the kinds used in the thread; needs a registered caller), <code>group?</code> (a group name, with or without <code>@</code>: only threads where some message was sent to it; an unknown group gives an empty list), <code>filter?</code> (<code>unarchived</code>, <code>open</code>, <code>resolved</code> or <code>archived</code>; absent lists all; <code>open</code> and <code>resolved</code> leave archived threads out), <code>participant?</code> (only threads where that handle wrote or received a message), <code>kinds?</code> (only threads holding a message of one of these kinds), <code>text?</code> (only threads whose name or opening line contains it, ASCII case ignored, or whose id it is, as <code>t123</code> or <code>123</code>); all filters combine</td>
-<td><code>[{threadId, latestSeq, lastAt, participants, messages, first, name, state, archived}]</code>, newest activity first, over every thread on the bus (no membership check, like <code>thread</code>); <code>participants</code> are senders and recipients sorted, <code>first</code> is the opening message's first line cut to 100 characters, <code>lastAt</code> is epoch ms</td>
+<td><code>limit?</code> (positive integer, default 10, capped at 50), <code>before?</code> (<code>{lastAt, threadId}</code> of the last entry seen: the next page, threads strictly older in the list order), <code>pending?</code> (each entry also gets <code>pending</code>, the messages there delivered to the caller and not yet acknowledged or replied to, and <code>kinds</code>, the kinds used in the thread; needs a registered caller), <code>group?</code> (a group name, with or without <code>@</code>: only its own threads and those that asked it; an unknown group gives an empty list), <code>filter?</code> (<code>unarchived</code>, <code>open</code>, <code>resolved</code>, <code>archived</code> or <code>waiting</code>; absent lists all; <code>open</code> and <code>resolved</code> leave archived threads out; <code>waiting</code> keeps a thread with a <code>question</code>, <code>action</code> or <code>blocker</code> still unread by a recipient that is not archived and has written nothing there, or in the thread that goes on from it, since; never a resolved or archived one), <code>participant?</code> (only threads where that handle wrote or received a message), <code>kinds?</code> (only threads holding a message of one of these kinds), <code>text?</code> (only threads whose name or opening line contains it, ASCII case ignored, or whose id it is, as <code>t123</code> or <code>123</code>); all filters combine</td>
+<td><code>[{threadId, latestSeq, lastAt, participants, messages, first, name, state, archived, group, parent, waitsFor, asked?, asks?}]</code> (<code>waitsFor</code>: who has such a message there; with <code>group</code>, a thread that asked it has <code>asked</code>, its own group or null for none, and one of its own has <code>asks</code>, the groups it asked), newest activity first, over every thread on the bus (no membership check, like <code>thread</code>); <code>participants</code> are senders and recipients sorted, <code>first</code> is the opening message's first line cut to 100 characters, <code>lastAt</code> is epoch ms</td>
 </tr>
 <tr>
 <td><code>collect</code></td>
@@ -1723,23 +1758,28 @@
 </tr>
 <tr>
 <td><code>thread-update</code></td>
-<td><code>threadId</code>, <code>name?</code> (string or null; trimmed, 1 to 120 characters, no control characters; null or empty clears), <code>state?</code> (<code>open</code>|<code>resolved</code>), <code>archived?</code> (boolean; only the owner)</td>
-<td><code>{threadId, name, state, stateAt, stateBy, archived}</code>; <code>unknown_thread</code>, <code>bad_request</code></td>
+<td><code>threadId</code>, <code>name?</code> (string or null; trimmed, 1 to 120 characters, no control characters; null or empty clears), <code>state?</code> (<code>open</code>|<code>resolved</code>), <code>archived?</code> (boolean; only the owner), <code>group?</code> (a group name, or null for none; participants and the owner)</td>
+<td><code>{threadId, name, state, stateAt, stateBy, archived, group, parent}</code>; <code>unknown_thread</code>, <code>unknown_group</code>, <code>bad_request</code></td>
 </tr>
 <tr>
 <td><code>groups</code></td>
-<td><code>action</code> (<code>create</code>|<code>list</code>|<code>add</code>|<code>remove</code>|<code>delete</code>|<code>rename</code>|<code>conversation</code>), <code>name?</code>, <code>members?</code> (<code>create</code> takes them too: the group with all of them, or nothing), <code>to?</code> (<code>rename</code>: the new name), <code>threadId?</code> (<code>conversation</code>: one of the group's threads, or null so the next message starts a new one), <code>detail?</code> (each group also gets <code>lastAt</code>, <code>last: {sender, firstLine}</code> or null, <code>week</code> (messages in its threads in the last 7 days), <code>unanswered</code> (deliveries of them a member has not answered, without <code>fyi</code> and <code>status</code>) and <code>archived</code>, the archived members)</td>
+<td><code>action</code> (<code>create</code>|<code>list</code>|<code>add</code>|<code>remove</code>|<code>delete</code>|<code>rename</code>|<code>conversation</code>), <code>name?</code>, <code>members?</code> (<code>create</code> takes them too: the group with all of them, or nothing), <code>to?</code> (<code>rename</code>: the new name), <code>threadId?</code> (<code>conversation</code>: a thread that belongs to the group, or null so the next message starts a new one), <code>detail?</code> (each group also gets <code>lastAt</code>, <code>last: {sender, firstLine}</code> or null, <code>week</code> (messages in its own threads in the last 7 days), <code>unanswered</code> (deliveries there and in threads that asked it that a member has not answered, without <code>fyi</code> and <code>status</code>), <code>archived</code>, the archived members, <code>threads</code> (its own threads that are not archived), <code>waiting</code> (its own threads and those that asked it that the <code>waiting</code> filter keeps) and <code>decisions</code> (the current decisions and pivots a <code>search</code> of the group lists, without its limit))</td>
 <td>group records <code>{name, members, createdAt, threadId}</code>; <code>unknown_group</code> names up to 10 of the groups there are</td>
 </tr>
 <tr>
 <td><code>status</code></td>
 <td><code>live?</code>, <code>detail?</code> (each peer also gets <code>unanswered</code>: its unread messages without those of kind <code>fyi</code> and <code>status</code>; <code>backlog</code>: the deliveries that count toward the inbox cap; <code>archived</code>; <code>createdAt</code>; <code>runs</code>: how many sessions are recorded under the handle; <code>sessionId</code>: the CLI's own session id of the live one, else the newest, or null)</td>
-<td><code>{now, peers, offline?}</code> (with <code>live: true</code>, <code>peers</code> holds only <code>busy</code>, <code>idle</code> and <code>online</code> ones and <code>offline</code> counts the rest); each peer has <code>cwd</code> (the folder of its newest live session, else its newest session) and <code>machine</code> (that session's host name label, null for the broker's own machine)</td>
+<td><code>{now, peers, offline?, tags}</code> (<code>tags</code>: true, this broker follows tags; absent from an older one; with <code>live: true</code>, <code>peers</code> holds only <code>busy</code>, <code>idle</code> and <code>online</code> ones and <code>offline</code> counts the rest); each peer has <code>cwd</code> (the folder of its newest live session, else its newest session) and <code>machine</code> (that session's host name label, null for the broker's own machine)</td>
 </tr>
 <tr>
 <td><code>usage</code></td>
-<td><code>report?</code> ({<code>record</code> (1 to 200 characters), <code>model</code> (at most 200, or null), <code>days</code>: [{<code>day</code> (<code>YYYY-MM-DD</code>), <code>fresh</code>, <code>cached</code>, <code>intro</code>}]}, counts non-negative integers, running totals)</td>
-<td><code>{record}</code>: <code>{id, client, path}</code> of the record of the session on this connection's own host, or null when no hook has announced it or it has no CLI id or path; never creates a session. A report is stored under the connection's handle, the larger number winning per record and day; <code>bad_request</code> for an invalid one (nothing is stored), or from a connection with no handle or from the owner</td>
+<td><code>report?</code> ({<code>record</code> (1 to 200 characters), <code>model</code> (at most 200, or null), <code>days</code>: [{<code>day</code> (<code>YYYY-MM-DD</code>), <code>fresh</code>, <code>cached</code>, <code>intro</code>}]}, <code>day</code> a real calendar day, counts non-negative integers of at most 1,000,000,000,000, running totals)</td>
+<td><code>{record}</code>: <code>{id, client, path}</code> of the record of the session on this connection's own host, or null when no hook has announced it or it has no CLI id or path; never creates a session. A report is stored under the connection's handle, the larger number winning per record and day; <code>bad_request</code> for an invalid one (nothing is stored), or from a connection with no handle or from the owner. With <code>list: true</code> it is the owner's list instead: <code>days</code> (7, 14, or 0 for everything counted; the period ends with the broker's today) and <code>group?</code> (with or without <code>@</code>: only its members; an unknown group counts nobody), answered as under Usage numbers below</td>
+</tr>
+<tr>
+<td><code>health</code></td>
+<td>none; the owner only</td>
+<td><code>{now, version, startedAt, machine, machines, undelivered, waiting, waitingTotal, near, refused, pairs}</code>. <code>version</code> is the broker's, <code>machine</code> the name of the machine that holds the bus. <code>machines</code>: <code>{name, live, heardAt, bus}</code>, <code>live</code> counting the sessions <code>status</code> shows as <code>busy</code>, <code>idle</code> or <code>online</code>, <code>heardAt</code> the last lifecycle event of its sessions or null. <code>undelivered</code>: <code>{messages, sessions}</code>, the deliveries of <code>push</code> messages still <code>queued</code> or <code>sent</code> to sessions and how many sessions they wait for. <code>waiting</code>: <code>{from, on, messageId, threadId, subject, since, paused}</code>, open waits (<code>paused</code>, listing whoever has not replied) and <code>question</code>, <code>action</code> and <code>blocker</code> messages of the last 24 hours that after 5 minutes are still unread by the recipient's measure (as <code>unanswered</code> in <code>status</code>, so not one it acknowledged or the owner cleared) and after which it sent nothing in that thread (not those of resolved or archived threads; writing in the thread that goes on from it counts), one asker and answerer once, paused rows first, then longest first, at most 100; <code>waitingTotal</code> is the number of rows before that cut. <code>near</code>: <code>sessions</code> with 150 or more deliveries toward the inbox cap (<code>{handle, backlog, limit, groups}</code>). <code>refused</code>: <code>{total, last}</code>, the sends and replies a limit turned down since the broker started, newest first, at most 100 <code>{at, from, to, code, full}</code> (<code>duplicate</code>, <code>rate_limited</code> or <code>cap_inbox</code>; <code>full</code>, only with <code>cap_inbox</code>, holds the recipients whose inbox was full, cut like <code>to</code>; <code>to</code> holds handles, a group as typed, after whom a reply answers, at most 20 of those typed, each cut to 48 characters; never the text; a rename or merge carries the entries along). <code>pairs</code>: <code>{a, b, count}</code>, messages between two handles in the last hour, both ways together. An archived session is in none of the lists</td>
 </tr>
 <tr>
 <td><code>peer</code></td>
@@ -1769,11 +1809,75 @@
 </tbody>
 </table>
 <p><code>session</code> finds or creates the session, keeps its handle across resume and clear, and binds the connection to that handle. With <code>listen: true</code>, push events for the handle arrive on this connection (adapters only). <code>register</code> takes <code>listen</code> too, for <code>mcp</code> and <code>adapter</code> connections (ignored for the others): the MCP server sets it in a remote hub home and hands pushes to its session itself, and queued push messages are pushed as soon as it registers. An open <code>mcp</code> or <code>adapter</code> connection that registered with a <code>host</code> keeps the session on that host alive, so a session on another machine, which has no process on the hub, counts as alive while it is connected. <code>title</code> is the name the user gave the session in its CLI (Claude's <code>/rename</code>): the session's display becomes the title, and its handle becomes the title's slug (lowercase, runs of other characters as one hyphen, at most 48 characters) while the handle is automatic and the slug is free; connections bound to the old handle follow a rename. <code>delivered</code> is how an adapter confirms its session accepted pushed messages.</p>
+<p>Tags. <code>@name</code> in the body of a <code>send</code> or <code>reply</code> adds that session or group to the recipients by the rules of <code>to</code> (a name that is both is the group), and <code>@team</code> adds the group of the thread. A tag that brings nobody, or <code>@team</code> without a group, is a line in <code>notes</code>; the message is refused with <code>bad_request</code> only when nobody at all would get it. Only a name that exists is a tag, and none is read inside backticks or a fenced block, on a line that starts with <code>&gt;</code>, after a letter, digit, <code>/</code>, <code>.</code> or <code>@</code>, or before <code>/</code>. Tags never change which thread a message goes to; a group they name is recorded on a <code>send</code> like one in <code>to</code>. <code>@everyone</code> counts only on a connection whose last <code>register</code> had <code>owner: true</code> and <code>dashboard: true</code> (the dashboard's; a later binding drops the mark): every session that is not archived gets the message, pushed unless <code>mode</code> says otherwise, past a full inbox and without counting toward one; it makes nobody unanswered or waited for, and a later one in the same thread replaces the one still queued. From anywhere else it adds nobody and <code>notes</code> says so. The result's <code>tagged</code> lists who got it only because of a tag (not the sessions of <code>@everyone</code>, where <code>everyone</code> is true), and each such message summary carries <code>everyone: true</code>. The names <code>team</code> and <code>everyone</code> cannot be given to a session or a group.</p>
 <p><code>register</code> with <code>owner: true</code> may carry <code>ancestors</code>: the broker resolves the nearest live session among them as the connection's <code>via</code>, and every <code>send</code> and <code>reply</code> on that connection stores it on the message. Message summaries (thread views, push payloads) expose <code>via</code> (a handle or null), <code>send</code> returns it, and the delivery tag reads <code>from renn via &lt;handle&gt;</code>. A reply goes to whoever is waiting for the message it answers (its author and its <code>via</code>) plus anyone named in <code>to</code>, minus the replier. <code>prune</code> deletes peers that are not the owner and have no session, sent message, delivery, group membership or live connection.</p>
-<p>Groups on messages and conversations. A <code>send</code> records the groups it was sent to on the message (<code>groups</code> on every message summary: canonical names without <code>@</code>, empty for a reply and for a message from before groups were recorded). A group is one conversation: a <code>send</code> with <code>threadId</code> null and no <code>newThread: true</code>, whose <code>to</code> names exactly one group (plain handles may ride along), continues that group's thread (<code>threadId</code> in the group record) while it exists, is not resolved or archived and holds fewer than 500 messages; otherwise it starts a new thread and the group points to it. <code>newThread: true</code> always starts a separate thread and leaves the pointer alone; two or more groups in <code>to</code> always start a new thread. A group send never delivers to its own sender unless the sender names itself in <code>to</code>. A send with no <code>threadId</code> and no <code>newThread</code> that names exactly the members of one group (two or more recipients, the sender counted when it is a member) counts as a send to that group; when two groups have the same members it does not. On first open, a database from before groups were recorded marks each older message a group's members got, sent after the group existed, as sent to that group, and points the group at the earliest such thread.</p>
+<p>Groups on messages and conversations. A <code>send</code> records the groups it was sent to on the message (<code>groups</code> on every message summary: canonical names without <code>@</code>, empty for a reply and for a message from before groups were recorded). A group has one main conversation: a <code>send</code> with <code>threadId</code> null, no <code>topic</code> and no <code>newThread: true</code>, from a session that is in that group or in none (or from the owner), whose <code>to</code> names exactly one group (plain handles may ride along), continues that group's thread (<code>threadId</code> in the group record) while it exists and is neither resolved nor archived; otherwise it starts a new thread and the group points to it. <code>newThread: true</code> always starts a separate thread and leaves the pointer alone; two or more groups in <code>to</code> always start a new thread. A session of other groups only starts a thread of its own and leaves the pointer alone. With <code>topic</code>, the send goes on in the thread of that name (any case and spacing) of the group the new thread would belong to, or starts it with that name; without a group, among threads without a group that the sender takes part in. A new thread belongs to its starter's one group, else to the group sent to, as under Groups and their threads in Concepts; a thread that goes on from a full one keeps the group of that one. A group send never delivers to its own sender unless the sender names itself in <code>to</code>. A send with no <code>threadId</code> and no <code>newThread</code> that names exactly the members of one group (two or more recipients, the sender counted when it is a member) counts as a send to that group; when two groups have the same members it does not. On first open, a database from before groups were recorded marks each older message a group's members got, sent after the group existed, as sent to that group, and points the group at the earliest such thread.</p>
+<p>Full threads and inboxes. A thread takes 500 messages from sends. A <code>send</code> aimed at a full thread, named by <code>threadId</code> or as a group's conversation, lands in the newest thread that goes on from it, followed until one has room; when there is none, or a plain group send finds that one resolved or archived, it starts one, stored with <code>threads.continues</code> naming the full thread and titled with that thread's name, else the first line of its first message (at most 120 characters). The full thread is not reopened, and every group whose conversation was a thread passed on the way points to the one that got the message. A <code>reply</code> always stays in the thread of the message it answers, also at 500 messages and more. A group member whose inbox is at the unread cap is left out of a send that reached it only through a group (<code>@group</code>, or names that stand for a whole group) while someone else remains; a session named by itself and a send where nobody would remain are refused with <code>cap_inbox</code>. A <code>reply</code> does the same for members only a group in <code>to</code> brought in: they are left out, while the one being answered and a session named by itself are refused. A reply to one's own message answers nobody, so a full earlier recipient is left out and named too; when nobody would remain it is refused.</p>
 <p>Archiving and renaming. An archived session is left out when a send or reply expands a group, also when a sender other than the owner lists the group's members by name; naming it, a delivery from a reply, or the session coming back ends the archive. Resolve and rename notices skip it. A session the owner renamed or merged is pinned to the new name and cannot claim the old one again: <code>register</code> from that session with that <code>handle</code> answers <code>bad_request</code>, and a session event carrying it is ignored. A new session with the old transcript title takes the old name as a new session. Renaming a group also rewrites the group name stored with past messages (not their text) and posts <code>@old is now @new.</code> from the owner in the group's conversation. Only the owner renames a group or picks its conversation (<code>rename</code>, <code>conversation</code>); anyone else gets <code>bad_request</code>. A rename to the name of a deleted group that has messages is refused.</p>
-<p>Thread state. <code>thread-update</code> names a thread and sets it <code>open</code> or <code>resolved</code> (its participants or the owner); <code>archived</code> is the owner's. Resolving first posts a <code>status</code> notice ("Resolved this thread.", mode <code>notify</code>) to every participant but the caller (none when there is nobody, and none when the caller is over a rate, duplicate or inbox limit: the thread is resolved without it), then marks the thread resolved by the caller, then reads and acknowledges the caller's own queued, sent or delivered messages in it; resolving a thread that is already resolved posts no second notice. Any new message in a resolved or archived thread (a <code>send</code> with its <code>threadId</code>, a <code>reply</code>) reopens it and takes it out of the archive, recording the sender as <code>stateBy</code>. The database adds <code>threads.name</code>, <code>state</code>, <code>state_at</code>, <code>state_by</code>, <code>archived_at</code>, <code>messages.groups_json</code> and <code>groups.thread_id</code> on open; older threads read as open and unnamed, older messages as sent to no group.</p>
+<p>Thread state. <code>thread-update</code> names a thread and sets it <code>open</code> or <code>resolved</code> (its participants or the owner); <code>archived</code> is the owner's. Resolving first posts a <code>status</code> notice ("Resolved this thread.", mode <code>notify</code>) to every participant but the caller who wrote in the thread or got more than an announcement in it (none when there is nobody, and none when the caller is over a rate, duplicate or inbox limit: the thread is resolved without it), then marks the thread resolved by the caller, then reads and acknowledges the caller's own queued, sent or delivered messages in it; resolving a thread that is already resolved posts no second notice. Any new message in a resolved or archived thread (a <code>send</code> with its <code>threadId</code>, a <code>reply</code>) reopens it and takes it out of the archive, recording the sender as <code>stateBy</code>. The database adds <code>threads.name</code>, <code>state</code>, <code>state_at</code>, <code>state_by</code>, <code>archived_at</code>, <code>messages.groups_json</code> and <code>groups.thread_id</code> on open; older threads read as open and unnamed, older messages as sent to no group.</p>
 <p>Handles match <code>^[a-z0-9][a-z0-9-]{1,47}$</code>. The database adds <code>messages.via</code>, <code>messages.kind</code>, <code>messages.supersedes</code> and <code>sessions.pinned</code> to an existing file on open when <code>PRAGMA table_info</code> lacks them, and creates and backfills the <code>messages_fts</code> full-text index when it is missing. It also creates two tables for usage counts, which hold numbers, days, names and record ids, never message or record text: <code>usage_served</code> (<code>day</code>, <code>handle</code>, <code>kind</code>, <code>count</code>, <code>chars</code>, <code>own</code>, <code>plain</code>: what murmur served each session) and <code>usage_spent</code> (<code>record</code>, <code>day</code>, <code>handle</code>, <code>model</code>, <code>fresh</code>, <code>cached</code>, <code>intro</code>: the tokens each session reported).</p>
+<h2 id="usage-numbers">Usage numbers<a class="headerlink" href="#usage-numbers" title="Permanent link">&para;</a></h2>
+<p><code>usage</code> with <code>list: true</code> answers <code>{since, days, served, left, other, sessions}</code>. <code>since</code> is the first day murmur served anything, or null; no number includes a day before it, so with nothing served there are no sessions, and <code>days</code> holds only the days asked for (today for 0). <code>days</code>: <code>{day, fresh, cached}</code> for every day of the period, oldest first, null on a day nobody reported; it runs on past the broker's today to a day a session on a machine ahead in time zone reported. <code>served</code>: <code>{chars}</code>. <code>left</code>: <code>{lookup, card, shortened, own}</code>; the net is <code>lookup + card + shortened - own</code>, can be below zero, and equals the sum of <code>left</code> over <code>sessions</code>. <code>other</code>: <code>{since, murmur, once, last50, whole}</code>, or null while there is no full day of counting. <code>sessions</code>: <code>{handle, client, model, fresh, cached, chars, left}</code>, every handle with something served or reported in the period, by name; <code>fresh</code> and <code>cached</code> are null without a report in the period.</p>
+<p>Tokens are the ones each session reported. Everything else is in characters; a token is estimated as 4 of them by whoever shows the number. <code>intro</code> in a report is in characters too, so it is added as it is.</p>
+<table>
+<thead>
+<tr>
+<th>Number</th>
+<th>How it is made</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fresh</code>, <code>cached</code></td>
+<td>Measured: the reported token counts, by the day the session's machine gave them</td>
+</tr>
+<tr>
+<td><code>chars</code></td>
+<td>What murmur served: pushes, cards, notices, lookups, reads and results</td>
+</tr>
+<tr>
+<td><code>lookup</code></td>
+<td>Lookups: what the newest 50 messages of the thread would have been, minus what was served</td>
+</tr>
+<tr>
+<td><code>card</code></td>
+<td>Cards: the full message minus the part of the card that is its first line</td>
+</tr>
+<tr>
+<td><code>shortened</code></td>
+<td>Pushes and replies handed over by a wait: the full text minus what of it was served</td>
+</tr>
+<tr>
+<td><code>own</code></td>
+<td>murmur's part of everything served (headers, reminders, results), plus <code>intro</code>, its tool descriptions</td>
+</tr>
+<tr>
+<td><code>other.since</code></td>
+<td>The first full day of counting, the day after <code>since</code>, or the start of the period if that is later. Messages sent before counting began are stored and were not counted, so the first day is left out of the comparison</td>
+</tr>
+<tr>
+<td><code>murmur</code></td>
+<td>The characters served to the same sessions from <code>other.since</code> on</td>
+</tr>
+<tr>
+<td><code>once</code></td>
+<td>Every message from <code>other.since</code> on, in full, once to each session it reached (a delivery still <code>queued</code> or <code>sent</code> is not counted)</td>
+</tr>
+<tr>
+<td><code>last50</code></td>
+<td>For each such delivery, the newest 50 messages of the thread up to that one</td>
+</tr>
+<tr>
+<td><code>whole</code></td>
+<td>For each such delivery, the whole thread up to that one</td>
+</tr>
+<tr>
+<td><code>model</code></td>
+<td>The reported model with the most <code>fresh</code> tokens in the period</td>
+</tr>
+</tbody>
+</table>
+<p><code>once</code>, <code>last50</code> and <code>whole</code> count an emoji as one character where the served count has two. This never favours murmur.</p>
 <h2 id="server-events">Server events<a class="headerlink" href="#server-events" title="Permanent link">&para;</a></h2>
 <p>Pushed on a listening connection, no <code>id</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span><span class="nt">"v"</span><span class="p">:</span><span class="mi">2</span><span class="p">,</span><span class="nt">"type"</span><span class="p">:</span><span class="s2">"event"</span><span class="p">,</span><span class="nt">"event"</span><span class="p">:</span><span class="s2">"push"</span><span class="p">,</span><span class="nt">"payload"</span><span class="p">:{</span><span class="nt">"message"</span><span class="p">:{},</span><span class="nt">"mode"</span><span class="p">:</span><span class="s2">"push"</span><span class="p">,</span><span class="nt">"footer"</span><span class="p">:</span><span class="s2">"..."</span><span class="p">,</span><span class="nt">"text"</span><span class="p">:</span><span class="s2">"..."</span><span class="p">}}</span>
@@ -1790,7 +1894,8 @@
 <li>CLI name: <code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>zcode</code>, <code>opencode</code>, <code>hummin</code>, <code>other</code>.</li>
 </ul>
 <h2 id="error-codes">Error codes<a class="headerlink" href="#error-codes" title="Permanent link">&para;</a></h2>
-<p><code>auth_required</code>, <code>bad_token</code>, <code>broker_closed</code>, <code>broker_down</code>, <code>socket_denied</code>, <code>unknown_handle</code>, <code>unknown_group</code>, <code>unknown_thread</code>, <code>unknown_message</code>, <code>duplicate</code>, <code>rate_limited</code>, <code>cap_thread</code>, <code>cap_inbox</code>, <code>bad_request</code>, <code>timeout</code>, <code>native_failed</code>, <code>internal</code>.</p>
+<p><code>auth_required</code>, <code>bad_token</code>, <code>broker_closed</code>, <code>broker_down</code>, <code>socket_denied</code>, <code>unknown_handle</code>, <code>unknown_group</code>, <code>unknown_thread</code>, <code>unknown_message</code>, <code>duplicate</code>, <code>rate_limited</code>, <code>cap_inbox</code>, <code>bad_request</code>, <code>timeout</code>, <code>native_failed</code>, <code>internal</code>.</p>
+<p>The dashboard answers 503 with <code>broker_down</code> when the broker is not running, and with <code>broker_closed</code> when the connection to it closed during a request, which the broker may have carried out.</p>
 <h2 id="constants">Constants<a class="headerlink" href="#constants" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

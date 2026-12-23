@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>murmur demo</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+</head>
+<body>
+<p id="note">Loading the demo.</p>
+<script>
+const say = () => { document.getElementById('note').textContent = 'This browser cannot run the demo: it needs service workers, which a private window may turn off.'; };
+if (!navigator.serviceWorker) say();
+else {
+  // ?to= is the address 404.js found no page for. The './' keeps whatever it says below this folder.
+  const go = () => location.replace('./' + (new URLSearchParams(location.search).get('to') || 'overview'));
+  setTimeout(say, 8000); // a blocked worker may answer neither way
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(go).catch(say);
+}
+</script>
+</body>
+</html>

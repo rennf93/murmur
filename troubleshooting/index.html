@@ -440,6 +440,10 @@
       
         
       
+        
+          
+        
+      
     
     
     
@@ -456,8 +460,9 @@
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
         
           
-          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
-            
+          <div class="md-nav__link md-nav__container">
+            <a href="../demo/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -471,8 +476,14 @@
   
   
 
-            <span class="md-nav__icon md-icon"></span>
-          </label>
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_2">
@@ -511,6 +522,8 @@
     </li>
   
 
+              
+            
               
             
           </ul>
@@ -1496,7 +1509,7 @@
 <p><strong>A message stays <code>queued</code></strong>
 :   The recipient is down, or its CLI has no live push (Gemini CLI, zcode). It is handed over at the session's next hook event, or pushed when the session reconnects.</p>
 <p><strong>Rate or duplicate errors</strong>
-:   See <a href="../concepts/#limits">limits</a>: 20 sends per 60 seconds per sender, and identical sends within 60 seconds are rejected. The counters reset on broker restart.</p>
+:   See <a href="../concepts/#limits">limits</a>: 20 sends per 60 seconds per sender, and identical sends within 60 seconds are rejected (the limits say what counts as identical). The counters reset on broker restart.</p>
 <p><strong><code>murmur dashboard: port 7787 is taken by another program</code></strong>
 :   If it is an older <code>murmur dashboard</code>, stop it. Otherwise pick another port with <code>--port</code>; it is remembered.</p>
 <p><strong>Another device cannot open the dashboard</strong>
