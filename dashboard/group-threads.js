@@ -55,8 +55,8 @@ export function topicsTab(at) {
     const id = mainId();
     const [found, waits] = await Promise.all([
       id ? api('/api/threads?limit=50&text=t' + id) : [],
-      // A broker that does not know the filter refuses it; the list itself still comes.
-      api('/api/threads?limit=50&group=' + at.name + '&filter=waiting').catch(() => []),
+      // A broker of 0.6.0 refuses the filter; one that does not know it either leaves the list to come alone.
+      oldBroker(groupOf(at.name) || {}) ? [] : api('/api/threads?limit=50&group=' + at.name + '&filter=waiting').catch(() => []),
     ]);
     return { main: found.find((t) => t.threadId === id) || null, waits };
   };
