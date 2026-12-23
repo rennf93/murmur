@@ -515,7 +515,8 @@ textarea.sm { min-height: 56px; }
 .caret-copy { position: absolute; top: 0; left: 0; visibility: hidden; white-space: pre-wrap; overflow-wrap: break-word; }
 .tag-line { margin: 0; padding: 0 14px 6px; }
 .sheet-body > .tag-line { margin-top: -10px; padding: 0; }
-.prose a.ref { position: relative; }
+.prose a.tag { position: relative; color: var(--accent); font-weight: 500; }
+.prose a.tag::after { content: ""; position: absolute; inset: -4px -2px; }
 .suggest { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; max-height: 240px; overflow-y: auto; padding: 4px; border-radius: 10px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-2); }
 .opt { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px; border-radius: 8px; cursor: pointer; }
 .opt[aria-selected="true"] { background: var(--accent-soft); }
@@ -892,10 +893,14 @@ a.att-t:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .att.old .att-t b { text-decoration: line-through; color: var(--fg-3); }
 .att .rt { font-size: 13px; }
 a.badge { text-decoration: none; }
+.sent-to { display: inline-flex; align-items: center; gap: 6px; }
 /* A group's threads: what waits or was asked stands in one column, a sub-thread is set in. */
 .thread-row.sub { padding-left: 44px; }
 .thread-st { display: flex; flex-wrap: wrap; flex: 0 1 240px; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--fg-3); }
 .thread-st > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long "waits for" is cut; the title says it all, and so does the row on keyboard focus. */
+.thread-st > .badge.waiting { display: block; flex: 0 1 auto; max-width: 100%; min-width: 0; line-height: 20px; }
+.thread-row:focus-visible .thread-st > .badge.waiting { height: auto; white-space: normal; overflow-wrap: anywhere; }
 .thread-row .hide-s { flex: 0 0 96px; }
 .thread-row > .num { flex: 0 0 40px; text-align: right; }
 .thread-row .rt { flex: 0 0 72px; text-align: right; color: var(--fg-3); }

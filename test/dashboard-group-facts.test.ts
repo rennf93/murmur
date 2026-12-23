@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-// What the pages say about a group: what is open in it, and who could join it.
+// What the pages say about a group: what is open in it, who could join it, where a thread belongs and what a button presets.
 interface Peer { handle: string; presence: string; cwd?: string | null; machine?: string | null; isOwner?: boolean; archived?: boolean }
 interface Facts {
   unsettled: (g: { waiting?: number; unanswered?: number }) => { n: number; word: string; label: string };
   addable: (peers: Peer[], groups: Array<{ members: string[] }>, members: string[]) => Peer[];
+  composerPreset: (newThread?: boolean) => object;
+  headGroups: (own: string | null | undefined, sent: string[]) => { own: string | null | undefined; sent: string[] };
 }
 const facts = await import(new URL('../dashboard/group-facts.js', import.meta.url).href) as Facts;
 
@@ -34,5 +36,25 @@ describe('who could join a group', () => {
   ])('offers %s', (_, peer, expected) => {
     const groups = [{ members: ['lead'] }, { members: ['other'] }];
     expect(facts.addable([member, peer], groups, ['lead']).map((p) => p.handle)).toEqual(expected);
+  });
+});
+
+describe('what "New thread" and "Message group" put over a kept draft', () => {
+  it.each<[string, boolean | undefined, object]>([
+    ['Message group forgets the new thread and the topic it was to have', false, { newTopic: false, topic: '' }],
+    ['New thread keeps the topic already typed', true, { newTopic: true }],
+    ['New message leaves the draft as it was', undefined, {}],
+  ])('%s', (_, newThread, preset) => {
+    expect(facts.composerPreset(newThread)).toEqual(preset);
+  });
+});
+
+describe('the groups the head of a thread names', () => {
+  it.each<[string, string | null | undefined, string[], object]>([
+    ['its own group apart from whom it was sent to', 'docs', ['api', 'docs'], { own: 'docs', sent: ['api'] }],
+    ['no group of its own, though it was sent to one', null, ['api'], { own: null, sent: ['api'] }],
+    ['only whom it was sent to, on a broker that knows no groups of threads', undefined, ['api'], { own: undefined, sent: ['api'] }],
+  ])('%s', (_, own, sent, shown) => {
+    expect(facts.headGroups(own, sent)).toEqual(shown);
   });
 });

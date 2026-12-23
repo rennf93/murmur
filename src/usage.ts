@@ -9,7 +9,7 @@ const CHUNK_BYTES = 1024 * 1024;
 // A zcode record's path: this, then its database.
 export const ZCODE_DB = 'zcode-db:';
 
-// The requests added since rowid :after, of the session that started :id and of all its children. Numbers and ids only.
+// Every request of the session that started :id and of all its children. Numbers and ids only.
 const ZCODE_REQUESTS = `
   WITH RECURSIVE
     up(id) AS (SELECT :id UNION SELECT s.parent_id FROM session s JOIN up ON s.id = up.id WHERE s.parent_id IS NOT NULL),
@@ -17,12 +17,12 @@ const ZCODE_REQUESTS = `
     tree(id) AS (SELECT id FROM root
       UNION SELECT s.id FROM session s JOIN tree ON s.parent_id = tree.id
       UNION SELECT l.child_session_id FROM session_task_link l JOIN tree ON l.parent_session_id = tree.id)
-  SELECT m.rowid AS n, m.session_id AS session, m.model_id AS model, m.completed_at AS at, m.input_tokens AS input, m.output_tokens AS output,
+  SELECT m.session_id AS session, m.model_id AS model, m.completed_at AS at, m.input_tokens AS input, m.output_tokens AS output,
     m.cache_read_input_tokens AS read, m.cache_creation_input_tokens AS write, m.provider_total_tokens AS total, root.id AS root
-  FROM model_usage m, root WHERE m.session_id IN tree AND m.rowid > :after ORDER BY m.rowid`;
+  FROM model_usage m, root WHERE m.session_id IN tree ORDER BY m.rowid`;
 
 interface ZcodeRow {
-  n: number; session: string; model: unknown; at: unknown; input: unknown; output: unknown; read: unknown; write: unknown; total: unknown; root: string;
+  session: string; model: unknown; at: unknown; input: unknown; output: unknown; read: unknown; write: unknown; total: unknown; root: string;
 }
 
 // The fields read from either CLI's lines. Another program writes them, so no value is certain.
@@ -111,14 +111,13 @@ export class UsageReader {
   private readonly days = new Map<string, UsageDay>();
   private readonly seen = new Map<string, number>(); // Claude message id to the fresh tokens counted
   private readonly sessions = new Map<string, string | null>(); // Codex: rollout path to session_id
-  private after = 0; // zcode: the last row counted
   private root: string | undefined; // zcode: the session that started this one, or itself
 
   private constructor(private readonly record: UsageRecord, private readonly intro: number) {
     this.id = record.id;
   }
 
-  // Totals since the record began; reads only what was added since the last call.
+  // Totals since the record began. Files are read on from the last call, a database from its start.
   read(): Promise<UsageReport> {
     // Two passes over the same offsets would count a Codex step twice.
     this.reading ??= this.readAdded().finally(() => {
@@ -157,7 +156,11 @@ export class UsageReader {
     let db: Database.Database | undefined;
     try {
       db = new Database(this.record.path.slice(ZCODE_DB.length), { readonly: true, fileMustExist: true, timeout: 100 });
-      for (const row of db.prepare(ZCODE_REQUESTS).all({ id: this.id, after: this.after }) as ZcodeRow[]) this.zcodeRow(row);
+      // A row is filled in when its request ends, maybe after later rows: nothing is kept from the last look.
+      const rows = db.prepare(ZCODE_REQUESTS).all({ id: this.id }) as ZcodeRow[];
+      this.days.clear();
+      this.files.clear();
+      for (const row of rows) this.zcodeRow(row);
     } catch {
       // the next look tries again
     } finally {
@@ -166,7 +169,6 @@ export class UsageReader {
   }
 
   private zcodeRow(row: ZcodeRow): void {
-    this.after = row.n;
     this.root = row.root;
     const [input, output, read, write] = [count(row.input), count(row.output), count(row.read), count(row.write)];
     // The input holds what was read from the cache, unless the provider's total counts the cache beside it.

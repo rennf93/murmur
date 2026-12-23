@@ -11,6 +11,7 @@ import { nextUid } from './picker.js';
 import { refreshSoon } from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
 import { failHead } from './api.js';
+import { composerPreset } from './group-facts.js';
 import { answerNotes } from './tag-box.js';
 import { draftKey, drafts, keepDraft, makeComposer } from './box.js';
 
@@ -104,7 +105,7 @@ export function openComposer(o = {}) {
   m.picker.input.placeholder = 'People or groups';
   m.body.classList.add('cm-ta');
   // Who asks for a new thread, or for the conversation, decides over what a draft kept.
-  m.load(Object.assign({}, kept, { to: kept.to || o.to }, o.newThread === undefined ? {} : { newTopic: o.newThread }));
+  m.load(Object.assign({}, kept, { to: kept.to || o.to }, composerPreset(o.newThread)));
   win.tools = makeToolbar(m, win.send, () => changed(win));
   win.tools.paint();
   el.sheetBody.replaceChildren(...[
