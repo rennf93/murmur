@@ -93,7 +93,8 @@ const MISSING = { page: 'missing', rail: '' };
 const PARTS: ReadonlyArray<readonly [string, RegExp]> = [
   ['title', /<title>.*<\/title>/],
   ['main', /<main[\s>][\s\S]*<\/main>/],
-  ['script', /<script .*<\/script>/],
+  // The page's script, after the modules it says to fetch ahead.
+  ['script', /(?:<link rel="modulepreload"[^>]*>\n)*<script .*<\/script>/],
 ];
 
 // The address part, URL-decoded once, has the shape.
@@ -106,8 +107,10 @@ function shaped(part: string, shape: RegExp): boolean {
 }
 
 function pageAt(path: string): string | undefined {
+  // One slash at the end names the same page, as in the old hash addresses.
+  const plain = path.replace(/(?<=.)\/$/, '');
   for (const { at, page, name } of ROUTES) {
-    const m = at.exec(path);
+    const m = at.exec(plain);
     if (m !== null) {
       return name === undefined || shaped(m[1] as string, name) ? page : undefined;
     }

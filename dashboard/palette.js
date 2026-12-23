@@ -5,7 +5,7 @@ import { KINDS, PRES_ORDER, PRES_WORD, nameOf, plural, rel } from './format.js';
 import { api } from './api.js';
 import { closeLayer, openKeys, openLayer, toast } from './windows.js';
 import { toggleTheme } from './looks.js';
-import { chat, group, session, thread, visit } from './links.js';
+import { group, session, thread, visit } from './links.js';
 import { PLACES, goPlace, goView, openThread } from './jump.js';
 import { oldBroker, statusKnown } from './store.js';
 import { openComposer } from './compose.js';
@@ -60,8 +60,8 @@ function paletteItems(q) {
     right: PRES_WORD[p.presence], href: session(p.handle) })) });
   const acts = [
     { icon: 'plus', title: 'New message', right: 'c', run: () => openComposer() },
-    { icon: 'inbox', title: 'Waiting on you', right: 'g w', href: chat(), run: () => goView('waiting') },
-    { icon: 'message', title: 'All threads', right: 'g a', href: chat(), run: () => goView('all') },
+    { icon: 'inbox', title: 'Waiting on you', right: 'g w', run: () => goView('waiting') },
+    { icon: 'message', title: 'All threads', right: 'g a', run: () => goView('all') },
     ...PLACES.map((x) => ({ icon: x.icon, title: x.label, right: x.key ? 'g ' + x.key : '', href: x.at(), run: () => goPlace(x) })),
     { icon: state.themeDark ? 'sun' : 'moon', title: 'Switch theme', run: toggleTheme },
     { icon: 'keyboard', title: 'Keyboard shortcuts', right: '?', run: () => setTimeout(openKeys, 270) },
@@ -174,5 +174,10 @@ async function runSearch(raw) {
 export function palKeys(e) {
   if (e.key === 'ArrowDown') { e.preventDefault(); setPalActive(pal.active + 1, true); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); setPalActive(pal.active - 1, true); }
-  else if (e.key === 'Enter') { e.preventDefault(); runPalItem(pal.active); }
+  else if (e.key === 'Enter') {
+    e.preventDefault();
+    const it = pal.items[pal.active];
+    if ((e.metaKey || e.ctrlKey) && it && it.href) window.open(it.href, '_blank', 'noopener');
+    else runPalItem(pal.active);
+  }
 }

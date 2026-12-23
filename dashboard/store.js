@@ -95,8 +95,24 @@ export async function loadThreads() {
   state.offline = false;
   redraw('list');
 }
+/* The sessions and groups a document's start asks for. The page's first load takes them instead of asking twice. Only
+   the start's: a later request may have been sent before a write. */
+let started;
+export function takeStart() {
+  const first = started;
+  started = null;
+  return first;
+}
 export async function reloadAll() {
-  const results = await Promise.allSettled([loadStatus(), loadThreads(), loadInbox(), loadGroups()]);
+  const status = loadStatus();
+  const threads = loadThreads();
+  const inbox = loadInbox();
+  const groups = loadGroups();
+  if (started === undefined) {
+    started = Promise.all([status, groups]);
+    started.catch(() => {}); // whoever takes it handles it
+  }
+  const results = await Promise.allSettled([status, threads, inbox, groups]);
   const failed = results.find((r) => r.status === 'rejected');
   if (failed && failed.reason.code === 'broker_down') {
     // What is on screen stays; the sidebar is drawn anyway, so Settings can be opened.

@@ -1,10 +1,23 @@
 /* What the group and session pages share. */
-import { group } from './links.js';
-import { empty, h, skRow } from './dom.js';
+import { group, visit } from './links.js';
+import { elsewhere, empty, h, skRow } from './dom.js';
 import { state } from './state.js';
-import { loadGroups, loadStatus } from './store.js';
+import { loadGroups, loadStatus, takeStart } from './store.js';
 
 export const OLD = 'Restart the broker to use this.';
+/** The row beside its links and controls: a click opens, Cmd-click and middle click open a tab, and selected text stays. */
+export function rowLink(row, address, before) {
+  const open = (e) => {
+    if (e.target.closest('a, button, input')) return;
+    const tab = e.type === 'auxclick' ? e.button === 1 : e.metaKey || e.ctrlKey;
+    if (tab) window.open(address, '_blank', 'noopener');
+    else if (!elsewhere(e) && !String(getSelection())) { if (before) before(); visit(address); }
+  };
+  row.addEventListener('click', open);
+  row.addEventListener('auxclick', open);
+  row.dataset.go = address;
+  return row;
+}
 export const groupOf = (name) => state.groups.find((g) => g.name === name);
 export const clean = (v) => v.trim().replace(/^@/, '');
 export const href = group;
@@ -45,7 +58,7 @@ export const failure = (e, retry) => empty('alert', e.code === 'broker_down' ? '
 export let loaded = false;
 export async function load(host) {
   try {
-    await Promise.all([loadStatus(), loadGroups()]);
+    await (takeStart() || Promise.all([loadStatus(), loadGroups()]));
     loaded = true;
     host.classList.remove('away');
     return null;

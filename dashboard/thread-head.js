@@ -153,7 +153,9 @@ export function infoNodes(t) {
   const info = t.info || {};
   const people = threadParticipants(t).map(personItem);
   const decided = info.decided && [h('h2', { text: 'Decided here' }), info.decided.length
-    ? info.decided.map((d) => h('button', { type: 'button', class: 'ti two-l', onclick: () => {
+    ? info.decided.map((d) => h('a', { href: thread(t.id, d.id), class: 'ti two-l', onclick: (e) => {
+      if (elsewhere(e)) return;
+      e.preventDefault();
       closePop(false);
       openMessage(d.id);
     } }, h('b', { text: d.firstLine }), h('small', { text: 'm' + d.id + ', ' + nameOf(d.sender) })))

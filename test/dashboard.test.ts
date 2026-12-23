@@ -13,8 +13,9 @@ import { runCli } from '../src/cli.js';
 import { startDashboard } from '../src/dashboard.js';
 import type { Dashboard, DashboardClient, DashboardOptions } from '../src/dashboard.js';
 import { MurmurError } from '../src/protocol.js';
+import { loopbackPort } from './fixtures/port.js';
 
-// Real HTTP to 127.0.0.1 port 0 against a fake broker client. The poll timer
+// Real HTTP to 127.0.0.1 against a fake broker client. The poll timer
 // is set far out of reach; tests drive dash.poll() themselves, so no sleeps.
 
 const TOKEN = 'a'.repeat(64);
@@ -52,7 +53,7 @@ function writeSite(dir: string): void {
     const main = name === 'missing' ? '<main>This page does not exist <a href="%ROOT%chat">Chat</a></main>' : '<main>' + name + '</main>';
     writeFileSync(
       join(dir, 'pages', name + '.html'),
-      '<title>' + name + ' - murmur</title>\n' + main + '\n<script type="module" src="%ROOT%pages/' + name + '.js"></script>\n',
+      '<title>' + name + ' - murmur</title>\n' + main + '\n<link rel="modulepreload" href="%ROOT%app.js">\n<script type="module" src="%ROOT%pages/' + name + '.js"></script>\n',
     );
   }
 }
@@ -63,8 +64,8 @@ mkdirSync(join(assetsPath, 'pages', 'sub.js'));
 const assetsDir = pathToFileURL(assetsPath + '/');
 
 const signedIn = (): string => (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
-const start = (client: DashboardClient = fake, o: Partial<DashboardOptions> = {}): Promise<Dashboard> =>
-  startDashboard(client, { port: 0, access, busToken: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir, lookup, ...o });
+const start = async (client: DashboardClient = fake, o: Partial<DashboardOptions> = {}): Promise<Dashboard> =>
+  startDashboard(client, { port: await loopbackPort(), access, busToken: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir, lookup, ...o });
 let extra = '';
 const lookup = async (name: string): Promise<string[]> => (name === 'studio.lan' ? ['127.0.0.1'] : []);
 
@@ -701,12 +702,20 @@ describe('dashboard page', () => {
     ['/session/studio-2', 'session', 'sessions'],
     ['/session/studio/rename', 'session', 'sessions'],
     ['/settings?x=1', 'settings', 'settings'],
+    ['/chat/', 'chat', 'chat'],
+    ['/chat/t214/', 'chat', 'chat'],
+    ['/groups/', 'groups', 'groups'],
+    ['/group/alpha/', 'group', 'groups'],
+    ['/group/alpha/members/', 'group', 'groups'],
+    ['/sessions/', 'sessions', 'sessions'],
+    ['/session/studio/', 'session', 'sessions'],
+    ['/settings/', 'settings', 'settings'],
   ])('answers %s with the page %s', async (path, page, rail) => {
     const { status, text } = await call(dash, 'GET', path, { key: null });
     expect(status).toBe(200);
     expect(text).toContain('<title>' + page + ' - murmur</title>');
     expect(text).toContain('<h1>' + page + '</h1><main>' + page + '</main>');
-    expect(text).toContain('<script type="module" src="/pages/' + page + '.js"></script>');
+    expect(text).toContain('<link rel="modulepreload" href="/app.js">\n<script type="module" src="/pages/' + page + '.js"></script>');
     expect(text.match(/\S+" aria-current="page"/g)).toEqual(['href="/' + rail + '" aria-current="page"']);
     expect(text).toContain(page === 'chat' ? '<nav id="side">' : '<div class="app solo" id="app"><nav id="side" hidden>');
     expect(text).toContain(page === 'chat' ? 'href="#threadlist">Skip to threads' : 'href="#page-' + page + '">Skip to content');
@@ -726,7 +735,10 @@ describe('dashboard page', () => {
     '/group/alpha/nope',
     '/session/alpha/nope',
     '/groups/alpha',
-    '/chat/',
+    '/chat//',
+    '/nope/',
+    '/group/alpha/nope/',
+    '/app.css/',
     '/chat/214',
     '/chat/m5',
     '/.hidden.js',
@@ -806,6 +818,7 @@ describe('dashboard page', () => {
       ['/chat', 'chat'],
       ['/groups', 'groups'],
       ['/group/alpha', 'groups'],
+      ['/group/alpha/members/', 'groups'],
       ['/sessions', 'sessions'],
       ['/session/studio', 'sessions'],
       ['/settings', 'settings'],

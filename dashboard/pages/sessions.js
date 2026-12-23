@@ -1,13 +1,13 @@
 /* Sessions: the table of every agent on the bus. */
-import { elsewhere, h, icon, skRow } from '../dom.js';
+import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
 import { clientName, machineOf, nameOf, peerOf, peerSince, plural, timeEl } from '../format.js';
 import { once, openMenu } from '../windows.js';
-import { group, session, sessions as listAt, visit } from '../links.js';
+import { group, session, sessions as listAt } from '../links.js';
 import { handed } from '../handover.js';
 import { avatar } from '../people.js';
 import { openComposer } from '../compose.js';
-import { OLD, STATE_WORD, cut, draw, failure, load, loaded, meter, muted } from '../rows.js';
+import { OLD, STATE_WORD, cut, draw, failure, load, loaded, meter, muted, rowLink } from '../rows.js';
 import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, sessions, setRepaint } from '../session-actions.js';
 import { start } from '../frame.js';
 
@@ -115,9 +115,7 @@ function sessionRow(p) {
     cell('Unanswered', 'r', meter(p)),
     h('td', { class: 'r act-cell' }, h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'm:' + p.handle, 'aria-haspopup': 'menu',
       'aria-expanded': 'false', 'aria-label': 'Actions for ' + nameOf(p.handle), onclick: (e) => rowMenu(e.currentTarget, p) }, icon('dots', 's'))));
-  row.addEventListener('click', (e) => { if (!elsewhere(e) && !e.target.closest('a, button, input')) { travel(); visit(link(p.handle)); } });
-  row.dataset.go = link(p.handle);
-  return row;
+  return rowLink(row, link(p.handle), travel);
 }
 function paintTable(error) {
   if (!table) return;

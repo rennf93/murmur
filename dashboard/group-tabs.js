@@ -12,7 +12,7 @@ import { groupCall } from './store.js';
 import { renameThread } from './thread-head.js';
 import { holdKeys, lendThread, returnThread } from './thread.js';
 import { openConversation } from './compose.js';
-import { OLD, STATE_WORD, cut, draw, failure, follow, groupOf, meter, muted, note } from './rows.js';
+import { OLD, STATE_WORD, cut, draw, failure, follow, groupOf, meter, muted, note, rowLink } from './rows.js';
 import { closeWin, win } from './new-group.js';
 
 const PAGE = 30;
@@ -268,7 +268,7 @@ export function membersTab(at) {
       const rows = peers.map((p, i) => {
         const since = peerSince(p);
         const archived = p.archived || (g.archived || []).includes(p.handle);
-        return h('tr', null,
+        return rowLink(h('tr', null,
           h('td', null, h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
             h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: session(p.handle), title: nameOf(p.handle) },
               h('span', { class: 'clip', text: nameOf(p.handle) })),
@@ -284,7 +284,7 @@ export function membersTab(at) {
             onclick: once(() => change('remove', p.handle, 'Removed ' + nameOf(p.handle), () => {
               const left = body.querySelectorAll('[data-k^="x:"]');
               if (left.length) left[Math.min(i, left.length - 1)].focus(); else picker.input.focus();
-            })) })));
+            })) }))), session(p.handle));
       });
       return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('State'), th('Machine'), th('Unanswered', 'r'),
         h('th', { scope: 'col' }, h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, rows));

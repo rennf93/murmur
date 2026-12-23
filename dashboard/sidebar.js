@@ -1,9 +1,9 @@
 /* The people and groups beside the thread list. */
-import { $, el, elsewhere, h, icon, rolls, skPeer } from './dom.js';
+import { $, el, h, icon, rolls, skPeer } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { PRES_WORD, clientName, fmtN, folderOf, isLive, machineOf, peerSince, plural, timeEl } from './format.js';
 import { openKeys } from './windows.js';
-import { chat, group, groups, session, sessions, visit } from './links.js';
+import { group, groups, session, sessions, visit } from './links.js';
 import { hand } from './handover.js';
 import { avatar } from './people.js';
 import { goWaiting } from './threads.js';
@@ -19,8 +19,10 @@ function peerRow(p) {
     + (p.machine ? '\n' + p.machine : '');
   const subTxt = you ? (p.display || 'Owner') : (place || clientName(p.client) || PRES_WORD[p.presence] || p.presence);
   const tip = you ? plural(unread, 'message', 'messages') + ' waiting on you' : plural(unread, 'message', 'messages') + ' they have not answered';
-  return h('a', { href: you ? chat() : session(p.handle), class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''),
-    title: full, 'data-handle': p.handle, onclick: you ? (e) => { if (elsewhere(e)) return; e.preventDefault(); goWaiting(); } : null },
+  // "You" changes the view and has no address of its own: a button.
+  return h(you ? 'button' : 'a', { href: you ? null : session(p.handle), type: you ? 'button' : null,
+    class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''),
+    title: full, 'data-handle': p.handle, onclick: you ? goWaiting : null },
     avatar(p.handle, '', p.presence),
     h('span', { class: 'peer-text' },
       h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: you ? 'You' : (p.display || p.handle) }),
