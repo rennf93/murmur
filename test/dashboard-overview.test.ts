@@ -200,6 +200,19 @@ describe('dashboard overview answer box', () => {
     expect((await open(p)).value).toBe('begun in Chat');
   });
 
+  it.each([
+    ['API design', 'alpha has not answered beta in API design'],
+    ['', 'alpha has not answered beta in (no subject)'],
+  ])('names the thread of a question between sessions, "%s", and keeps the whole text on hover', async (subject, said) => {
+    const p = await attention([]);
+    const { state } = await load<{ state: Record<string, unknown> }>('state.js');
+    const waiting = [{ from: 'beta', on: ['alpha'], messageId: 7, threadId: 3, subject, since: 1_000_000 - 31 * 60_000, paused: false }];
+    Object.assign(state, { health: { version: '1', dashboard: '1', near: { sessions: [] }, waiting } });
+    p.paint();
+    const name = p.host.querySelector('b')!;
+    expect([name.textContent, name.getAttribute('title')]).toEqual([said, said]);
+  });
+
   it('lets a row answered elsewhere go as soon as its box is closed', async () => {
     const p = await attention([5]);
     (await open(p)).type('half');

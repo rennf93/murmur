@@ -180,6 +180,8 @@ function buildTable(host) {
 
 export const sessionsPage = {
   id: 'sessions',
+  every: 4000,
+  asks: ['inbox'],
   open(host, args) {
     if (!table) buildTable(host);
     view.show = args[0] === 'archived' ? 'archived' : view.show === 'archived' ? 'all' : view.show;

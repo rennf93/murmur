@@ -127,6 +127,17 @@ describe('dashboard redraws', () => {
   });
 });
 
+describe('dashboard pages under traffic', () => {
+  // Status and groups come from the page's own load() where a round leaves them out.
+  it.each(['overview', 'health', 'usage', 'session', 'sessions', 'groups', 'group'])('%s paces its rounds and keeps the rail counted', (page) => {
+    const text = readFileSync(new URL('pages/' + page + '.js', DIR), 'utf8');
+    expect(text).toMatch(/every: 4000,/);
+    const asks = /asks: \[([^\]]*)\]/.exec(text)![1]!;
+    expect(asks).toContain("'inbox'");
+    if (!asks.includes("'status'")) expect(text).toMatch(/await load\(/);
+  });
+});
+
 describe('dashboard rounds under traffic', () => {
   afterEach(() => {
     vi.useRealTimers();

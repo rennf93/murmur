@@ -55,6 +55,8 @@ function paintList(host, body, error) {
 let list = null;
 export const groupsPage = {
   id: 'groups',
+  every: 4000,
+  asks: ['inbox', 'threads'],
   open(host) {
     if (!list) {
       host.classList.add('grp');

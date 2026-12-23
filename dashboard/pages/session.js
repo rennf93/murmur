@@ -361,6 +361,8 @@ function build() {
 
 export const sessionPage = {
   id: 'session',
+  every: 4000,
+  asks: ['inbox'],
   parent: 'sessions',
   up: () => h('a', { class: 'up', href: listAt() }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Sessions' })),
   open(node, args) {

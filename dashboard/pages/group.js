@@ -126,6 +126,8 @@ function paintGroup(error) {
 
 export const groupPage = {
   id: 'group',
+  every: 4000,
+  asks: ['inbox', 'threads'],
   parent: 'groups',
   up: () => h('a', { class: 'up', href: groups() }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Groups' })),
   open(node, args) {
