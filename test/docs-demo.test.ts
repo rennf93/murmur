@@ -255,6 +255,18 @@ describe('the demo in the docs', () => {
     expect(got[0].everyone).toBe(true);
   });
 
+  it('keeps the people of a thread when an announcement comes later', async () => {
+    const own = await demo('/api/send', { to: ['api-lead'], body: 'Between us' });
+    await demo('/api/send', { to: ['api-lead'], threadId: own.threadId, body: '@everyone lunch' });
+    const listed = async (q: string): Promise<Json> => (await demo('/api/threads?limit=200' + q)).find((t: Json) => t.threadId === own.threadId);
+    expect((await listed('')).participants).toEqual(['api-lead', 'sam']);
+    // Whoever heard it still finds the thread by name, as the broker answers.
+    expect(await listed('&participant=reviewer')).toBeDefined();
+    const all = await demo('/api/send', { to: [], body: '@everyone news' });
+    expect((await demo('/api/threads?limit=1'))[0].participants.length).toBeGreaterThan(3);
+    expect((await demo('/api/threads?limit=1'))[0].threadId).toBe(all.threadId);
+  });
+
   it('matches a topic in any case and spacing', async () => {
     const one = await demo('/api/send', { to: ['@team-api'], body: 'First', topic: 'Cursor paging' });
     const two = await demo('/api/send', { to: ['@team-api'], body: 'Second', topic: 'cursor  PAGING' });

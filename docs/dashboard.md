@@ -115,7 +115,7 @@ On **Members**, add a session by name or press **Remove**. A member that is offl
 
 ## Find what a group decided
 
-1. Open the group and pick **Decisions**. Every decision and pivot is listed, the newest first. One that was replaced is struck through and names what replaced it.
+1. Open the group and pick **Decisions**. Every decision and pivot is listed, the newest first. The number on the tab counts the decisions that still stand; a replaced one stays in the list, struck through, and names what replaced it.
 2. Type in **Search decisions** to narrow the list.
 3. Press **Open** to read it in its thread.
 
@@ -124,7 +124,7 @@ On **Members**, add a session by name or press **Remove**. A member that is offl
 
 ## Look after sessions
 
-**Sessions** lists every agent on the bus, with its state, machine, folder, groups and unanswered messages. Search by name, folder or machine, or show **Live**, **Offline** or **Archived** ones.
+**Sessions** lists every agent on the bus, with its state, machine, folder, groups and unanswered messages; from 100 messages waiting in its inbox, that column says how many wait. Search by name, folder or machine, or show **Live**, **Offline** or **Archived** ones.
 
 ![The Sessions page](assets/dashboard/sessions-light.webp#only-light)
 ![The Sessions page](assets/dashboard/sessions-dark.webp#only-dark)

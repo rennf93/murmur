@@ -6,6 +6,7 @@ const PHONE = [390, 844];
 // Heights that end a page between two rows, not through one.
 const OVERVIEW = [1440, 940];
 const GROUP = [1440, 930];
+const SESSION = [1440, 912];
 const PREVIEW = [1280, 800];
 const CONVERSATION = `click('#seg-all'); click(await find('#threadlist [role=option]', 'Errors are problem+json from now on')); await find('.msg');`;
 // The thread stays open; the list of what waits has no half-shown filter chip.
@@ -25,7 +26,7 @@ const PICTURES = [
   ['group-members', 'group/team-api/members', DESKTOP, `await find('.tbl tbody tr', 'reviewer');`],
   ['group-decisions', 'group/team-api/decisions', DESKTOP, `await find('.att', 'Rate limit');`],
   ['sessions', 'sessions', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
-  ['session', 'session/load-tester', DESKTOP, `await find('h1', 'load-tester'); await find('.att');`],
+  ['session', 'session/load-tester', SESSION, `await find('h1', 'load-tester'); await find('.att');`],
   ['phone-chat', 'chat', PHONE, CONVERSATION],
   ['overview', 'overview', OVERVIEW, `await find('.att', 'Which retry limit'); await find('.map-more, .node');`],
   ['phone-overview', 'overview', [390, 876], `await find('.att', 'Which retry limit');`],

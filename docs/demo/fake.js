@@ -232,8 +232,10 @@ function threadEntry(threadId) {
   const list = inThread(threadId);
   const last = list[list.length - 1];
   const meta = threads.get(threadId);
+  // Who only heard a later announcement is not one of the thread's people.
+  const audience = list[0].everyone ? list : list.map((m) => (m.everyone ? { ...m, deliveries: [] } : m));
   return {
-    threadId, latestSeq: last.seq, lastAt: last.createdAt, participants: participants(list), messages: list.length,
+    threadId, latestSeq: last.seq, lastAt: last.createdAt, participants: participants(audience), messages: list.length,
     first: firstLine(list[0].body).slice(0, 100), latest: { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) },
     groups: list[0].groups, name: meta.name, state: meta.state, archived: meta.archived,
     group: meta.group, parent: meta.parent, waitsFor: waitingIn(list),
@@ -260,7 +262,7 @@ function threadList(q) {
   return [...threads.keys()].map(threadEntry)
     .filter((t) => (FILTERS[q.get('filter')] || (() => true))(t))
     .filter((t) => !group || ofGroup(t.threadId, group))
-    .filter((t) => !person || t.participants.includes(person))
+    .filter((t) => !person || participants(inThread(t.threadId)).includes(person))
     .filter((t) => !kinds.length || t.kinds.some((k) => kinds.includes(k)))
     .filter((t) => !text || subject(t.threadId).toLowerCase().includes(text) || text.replace(/^t/, '') === String(t.threadId))
     .filter((t) => t.lastAt < beforeAt || (t.lastAt === beforeAt && t.threadId < beforeId))
