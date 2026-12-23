@@ -235,11 +235,13 @@ export interface PeerStatus {
   // Only with detail: unread without fyi and status.
   unanswered?: number;
   // Only with detail: deliveries that count toward the inbox cap, whether it
-  // is archived, when it was first seen and how many sessions held the name.
+  // is archived, when it was first seen, how many sessions held the name and
+  // the CLI's own id of the one it stands on now (the live one, else the newest).
   backlog?: number;
   archived?: boolean;
   createdAt?: number;
   runs?: number;
+  sessionId?: string | null;
 }
 
 export interface StatusResult {

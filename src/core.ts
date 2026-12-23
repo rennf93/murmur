@@ -1076,6 +1076,7 @@ export class MurmurCore {
             archived: peer.archivedAt !== null && session === undefined && !live(peer.handle).online,
             createdAt: peer.createdAt,
             runs: sessions.length,
+            sessionId: (session ?? sessions[0])?.cliSessionId ?? null,
           }
           : {}),
         cwd: shown?.cwd ?? null,

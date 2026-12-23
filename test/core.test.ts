@@ -2535,6 +2535,23 @@ describe('what the groups page reads', () => {
     expect(of(true)).toMatchObject({ archived: false, runs: 1 });
   });
 
+  it('adds the session id of the row a name stands on, the live one before the newest, only with detail', () => {
+    register('old');
+    const of = (detail: boolean): Record<string, unknown> => core.status(() => ({ online: false }), detail).peers.find((p) => p.handle === 'old') as unknown as Record<string, unknown>;
+    const dead = (cliSessionId: string): void => {
+      advance(1);
+      store.insertSession({ client: 'claude', cliSessionId, handle: 'old', hostPid: 999, hostStart: 'gone', hostMachine: null, hostLabel: null, hostFingerprint: null, transcriptPath: null, cwd: null, now });
+    };
+    expect(of(true).sessionId).toBeNull();
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'run-live', host: alive(41), handle: 'old' });
+    dead('run-newer');
+    expect(of(true).sessionId).toBe('run-live');
+    core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'run-live', host: alive(41) });
+    dead('run-last');
+    expect(of(true).sessionId).toBe('run-last');
+    expect(of(false)).not.toHaveProperty('sessionId');
+  });
+
   it('gives another the unanswered of a session, without cards', () => {
     register('me', 'alpha');
     core.send('me', { threadId: null, to: ['alpha'], body: 'ask' });
