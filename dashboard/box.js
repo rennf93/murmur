@@ -9,6 +9,7 @@ import { markDone, refreshSoon } from './store.js';
 import { avatar, groupAv } from './people.js';
 import { makePicker, nextUid } from './picker.js';
 import { isSendKey } from './box-tools.js';
+import { makeTags } from './tag-box.js';
 
 /* a reply is written in the message box at the foot of the thread */
 export const KEYWORD = { agree: 'AGREE', disagree: 'DISAGREE', info: 'INFO', choice: 'CHOICE' };
@@ -131,9 +132,19 @@ function valid(bx) {
   const text = bx.body.value.trim();
   if (r) return !!text && !(r.verdict === 'choice' && BARE.test(text));
   if (cfg.pending && !c.chosen && cfg.pending()) return false;
-  return c.to.length > 0 && text.length > 0;
+  // A tag in the text may be all that says who.
+  return (c.to.length > 0 || bx.tags.reach().any) && text.length > 0;
 }
-const notify = (bx) => { bx.cfg.button.disabled = !valid(bx); };
+const notify = (bx) => { bx.cfg.button.disabled = !valid(bx); bx.tags.paint(); };
+/** What the tags of this box are read against: the thread's group and people, and who is listed already. */
+function whoFor(bx) {
+  const { c, cfg } = bx;
+  const r = replying(bx);
+  const to = r ? r.to || [r.sender] : c.to;
+  const named = to.filter(isGroupName);
+  const team = cfg.team ? cfg.team() : named.length === 1 ? named[0].replace(/^@/, '') : null;
+  return { team, people: cfg.people ? cfg.people() : to, to, mode: r ? null : c.mode };
+}
 /** Naming an archived session brings it back: say so. */
 function note(bx, to) {
   const names = to.filter(isArchived).map(nameOf);
@@ -182,6 +193,7 @@ const dflt = (c) => (c.kind === 'fyi' || c.kind === 'status' ? 'notify' : prefs.
 // A reply takes its delivery and its place from the message it answers.
 function paintMore(bx) {
   bx.replField.hidden = !!replying(bx) || !(bx.c.kind === 'decision' || bx.c.kind === 'pivot');
+  bx.tags.paint();
   change(bx);
 }
 /* Addressing one group continues that group's conversation; a topic names the thread to go on in instead. A broker from
@@ -253,7 +265,7 @@ async function send(bx) {
   bx.bodyErr.textContent = ''; bx.replErr.textContent = '';
   const r = replying(bx);
   const payload = payloadOf(bx, r);
-  if (!payload) return;
+  if (!payload || (bx.tags.reach().everyone && !await bx.tags.ask())) return;
   // The message leaves the box now; what the owner does next is a new one.
   const epoch = signOuts;
   const job = bx.cfg.take(save(bx));
@@ -288,6 +300,7 @@ function load(bx, d) {
   c.kind = d.kind || null; c.mode = d.mode || null; c.newTopic = !!d.newTopic; c.topic = d.topic || ''; bx.topicIn.value = c.topic;
   c.chosen = !!d.to; c.to = (d.to || bx.cfg.to()).slice();
   bx.bodyErr.textContent = d.error || ''; bx.replErr.textContent = '';
+  bx.tags.hide();
   drawTo(bx); paintMore(bx);
 }
 function listen(bx) {
@@ -309,9 +322,11 @@ export function makeComposer(cfg) {
   recipients(bx);
   fields(bx);
   newTopicField(bx);
+  // Before the box's own listeners: the list takes its keys first.
+  bx.tags = makeTags(bx.body, () => whoFor(bx));
   listen(bx);
   const { archivedLine, picker, toErr, bodyErr, body, topicField, refs, repl, replField } = bx;
-  bx.api = { c, note: (to) => note(bx, to), archivedLine, picker, toErr, bodyErr, body, topicField,
+  bx.api = { c, tagList: bx.tags.list, tagLine: bx.tags.line, note: (to) => note(bx, to), archivedLine, picker, toErr, bodyErr, body, topicField,
     topicIn: bx.topicIn, send: () => send(bx), valid: () => valid(bx),
     notify: () => notify(bx), follow: () => follow(bx), save: () => save(bx), load: (d) => load(bx, d), paintMore: () => paintMore(bx), refs, repl,
     replField, effMode: () => c.mode || dflt(c), setKind: (v) => { c.kind = v; paintMore(bx); notify(bx); }, setMode: (v) => { c.mode = v; paintMore(bx); },

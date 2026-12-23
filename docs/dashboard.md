@@ -54,6 +54,18 @@ If a group's conversation moves to another thread while you have something in th
 
 What you have typed stays when you look at another thread or reload the page.
 
+## Tag someone in the text
+
+Type `@` in any message box. A list opens at the caret: `@team` where the thread has a group, `@everyone`, the people of the thread, then everyone else. Type to narrow it, move with the arrows, take a name with Enter or Tab, or close the list with Escape.
+
+A tag reaches who it names, so a message needs no recipient when its text has one. The line under the box says whom the tags add. A name inside code or in a line that starts with `>` offers nothing.
+
+`@everyone` reaches every session that is not archived. The line says how many get it now, how many when they return and how many it wakes, and **Send** asks once before it goes. A message sent this way shows "to everyone".
+
+In a message, a tag of a session or group is a link to it, and `@team` and `@everyone` are bold.
+
+A broker that was started before tags shows the text as it is and offers no list. Restart it to use them.
+
 ## Find a message or a decision
 
 1. Press **Search messages**.

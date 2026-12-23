@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { tagsIn } from '../src/tags.js';
 
-describe('tags in a text', () => {
+type Tags = (body: string) => string[];
+const page = await import(new URL('../dashboard/tags.js', import.meta.url).href) as { tagsIn: Tags };
+
+// The broker and the dashboard find the same tags.
+describe.each<[string, Tags]>([['the broker', tagsIn], ['the dashboard', page.tagsIn]])('tags in a text, %s', (_, find) => {
   it.each<[string, string, string[]]>([
     ['at the start', '@api-lead look', ['api-lead']],
     ['in the middle', 'ask @api-lead now', ['api-lead']],
@@ -21,6 +25,6 @@ describe('tags in a text', () => {
     ['48 characters long', '@' + 'a'.repeat(48), ['a'.repeat(48)]],
     ['49 characters long', '@' + 'a'.repeat(49), []],
   ])('%s', (_name, body, found) => {
-    expect(tagsIn(body)).toEqual(found);
+    expect(find(body)).toEqual(found);
   });
 });

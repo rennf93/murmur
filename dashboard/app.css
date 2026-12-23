@@ -506,6 +506,16 @@ textarea.sm { min-height: 56px; }
 .to-chip button:hover { background: color-mix(in oklch, var(--accent) 18%, transparent); }
 .to-box input { flex: 1; min-width: 100px; height: 28px; border: 0; background: none; padding: 0 4px; }
 .picker { position: relative; }
+/* Tags: the list at the caret of a message box, and the line that says whom they add. */
+.dock-surface, .sheet-body { position: relative; }
+.suggest.tag-list { right: auto; bottom: auto; }
+.dock .suggest.tag-list { top: auto; bottom: auto; }
+.tag-list .opt-name { flex: none; max-width: 70%; }
+.tag-list .opt-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.caret-copy { position: absolute; top: 0; left: 0; visibility: hidden; white-space: pre-wrap; overflow-wrap: break-word; }
+.tag-line { margin: 0; padding: 0 14px 6px; }
+.sheet-body > .tag-line { margin-top: -10px; padding: 0; }
+.prose a.ref { position: relative; }
 .suggest { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; max-height: 240px; overflow-y: auto; padding: 4px; border-radius: 10px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-2); }
 .opt { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px; border-radius: 8px; cursor: pointer; }
 .opt[aria-selected="true"] { background: var(--accent-soft); }

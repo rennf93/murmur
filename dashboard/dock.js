@@ -12,6 +12,7 @@ import {
   groupOfThread, isWaiting, loadGroups, markDone, noteMessage, refreshSoon, setDock, setFocusBox, showLatest, threadParticipants, threadSubject
 } from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
+import { answerNotes } from './tag-box.js';
 import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent } from './box.js';
 import { paintHead } from './thread-head.js';
 import { refreshDeliveries, renderCards, syncThread } from './cards.js';
@@ -62,6 +63,8 @@ function composer(dk) {
     // A thread may be a group's conversation: nothing goes to single participants before the groups are known.
     pending: () => !state.groupsSeen || !!(t.continuedBy && !t.chainEnd),
     replying: () => dk.reply,
+    team: () => t.group || (boxGroup(t) || {}).name || null,
+    people: () => threadParticipants(t),
     onChange: () => { if (dk.tools) { paint(dk); save(dk); } },
     take: (d) => {
       restore(dk, {});
@@ -97,13 +100,13 @@ async function done(dk, res, payload, r, at) {
   const { t } = dk;
   const msg = r && t.messages.find((x) => x.id === r.id);
   const owed = !!r && (msg ? isWaiting(msg) : r.waiting);
-  if (!r) toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
+  if (!r) toast('Sent to ' + (res.everyone ? 'everyone' : fmtN((res.deliveries && res.deliveries.length) || payload.to.length)));
   else if (!owed) toast('Reply sent');
   else try {
     await markDone([r.id], { quiet: true, lenient: true });
     toast('Replied and marked done');
   } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
-  for (const note of res.notes || []) toast(note, 'info');
+  for (const note of answerNotes(res)) toast(note, 'info');
   leftOutNotice(res);
   refreshSoon();
   // A reply stays with its question, so only a send of its own can have landed elsewhere.
@@ -252,7 +255,7 @@ export function buildDock(t) {
   const node = h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
     h('div', { class: 'dock-surface' },
       dk.quote, h('div', { class: 'dock-to' }, dk.toSum), dk.editor,
-      m.archivedLine, m.body, m.bodyErr, dk.waitLine, dk.tools.el)));
+      m.archivedLine, m.body, m.tagList, m.tagLine, m.bodyErr, dk.waitLine, dk.tools.el)));
   new ResizeObserver(clearDock).observe(node);
   return node;
 }

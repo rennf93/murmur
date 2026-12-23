@@ -143,7 +143,9 @@ function card(m) {
         'badge') : null) : null,
     h('div', { class: 'msg-foot' },
       grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }),
-        grps.map((g) => h('span', { class: 'badge grp', title: 'Addressed to the group ' + g, text: '@' + g })), delivRow(dels)) : null,
+        grps.map((g) => h('span', { class: 'badge grp', title: 'Addressed to the group ' + g, text: '@' + g })),
+        // An announcement would be a row of everyone.
+        m.everyone ? h('span', { class: 'foot-all', text: 'everyone' }) : delivRow(dels)) : null,
       h('div', { class: 'msg-acts' }, actButtons(m))));
 }
 function openReply(m, o) {

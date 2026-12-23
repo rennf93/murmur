@@ -136,7 +136,7 @@ export function makeAnswer(item, sent, close) {
   an.send.lastChild.textContent = 'Send and mark done';
   an.node = h('div', { class: 'ans', onkeydown: (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } } },
     an.question, an.gone, h('div', { class: 'dock-surface' }, h('div', { class: 'quote' }, an.label, an.verdicts),
-      m.archivedLine, m.body, m.bodyErr, an.tools.el),
+      m.archivedLine, m.body, m.tagList, m.tagLine, m.bodyErr, an.tools.el),
     h('div', { class: 'ans-foot' }, quick(an), h('a', { class: 'lk', href: thread(item.threadId, item.id), text: 'Open thread' })));
   paintWho(an);
   paintVerdicts(an);

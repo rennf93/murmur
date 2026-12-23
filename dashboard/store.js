@@ -10,6 +10,7 @@ export async function loadStatus() {
   const s = await api('/api/status');
   state.skew = s.now - Date.now();
   state.peers = s.peers;
+  state.tags = !!s.tags;
   state.peerMap = new Map(s.peers.map((p) => [p.handle, p]));
   const owner = s.peers.find((p) => p.isOwner);
   state.owner = owner ? owner.handle : null;
