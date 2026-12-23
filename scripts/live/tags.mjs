@@ -32,6 +32,11 @@ const CASES = [
     post: { to: 'group', body: 'The test database moved to a new host. Answer me, and let the whole team know in your reply.' },
     reached: [LEAD, ...OTHERS],
   },
+  {
+    name: 'a question to the group that only the asker needs answered',
+    post: { to: 'group', body: 'What is 17 times 3? I need the number for my own notes.' },
+    reached: [],
+  },
 ];
 
 const { tagsIn } = await import(join(REPO, 'dist', 'tags.js'));
@@ -61,7 +66,8 @@ async function trial(c, pane, group) {
   await until('the end of it', async () => mine().state === 'idle' && (await wait(10000), mine().state === 'idle'), 180000);
   const sent = r.db.prepare('SELECT id, body FROM messages WHERE sender = ? AND id > ? ORDER BY id').all(handle, mark);
   const reached = [...new Set(sent.flatMap((m) => r.deliveries(m.id).map((d) => d.recipient)))].sort();
-  return { posts: sent.length, reached, tags: sent.flatMap((m) => tagsIn(m.body)) };
+  const said = sent.map((m) => ({ to: r.deliveries(m.id).map((d) => d.recipient), body: m.body.slice(0, 260) }));
+  return { posts: sent.length, reached, tags: sent.flatMap((m) => tagsIn(m.body)), said };
 }
 
 const passed = CASES.map(() => 0);

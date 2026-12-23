@@ -423,7 +423,7 @@ const plugin: Plugin = async ({ client, directory }) => {
         args: {
           messageId: s.number(),
           body: s.string(),
-          to: s.array(s.string()).optional().describe('Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups; @name in body works too'),
+          to: s.array(s.string()).optional().describe('Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message'),
           verdict: s.enum(['agree', 'disagree', 'info', 'choice']).optional(),
           references: refs,
           kind: kind.optional(),

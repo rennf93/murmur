@@ -258,7 +258,7 @@ function fmtDeliveries(r: Json): string {
 	lines.push(`message ${String(r.messageId)} thread ${String(r.threadId)} seq ${String(r.seq)}`);
 	if (r.continues !== undefined) lines.push(`thread ${String(r.continues)} is full, this went to thread ${String(r.threadId)}, which goes on from it`);
 	if (r.fullInbox !== undefined) lines.push(`left out, inbox full: ${(r.fullInbox as string[]).join(", ")}`);
-	const tagged = r.everyone === true ? ["everyone"] : ((r.tagged as string[] | undefined) ?? []);
+	const tagged = (r.tagged as string[] | undefined) ?? [];
 	if (tagged.length > 0) lines.push(`tagged: ${tagged.join(", ")}`);
 	lines.push(...((r.notes as string[] | undefined) ?? []));
 	return lines.join("\n");
@@ -551,7 +551,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		parameters: Type.Object({
 			messageId: Type.Number({ description: "Id from the [murmur m<id>] tag" }),
 			body: Type.String({ minLength: 1 }),
-			to: Type.Optional(Type.Array(Type.String(), { description: "Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups; @name in body works too" })),
+			to: Type.Optional(Type.Array(Type.String(), { description: "Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message" })),
 			verdict: Type.Optional(Type.Union([Type.Literal("agree"), Type.Literal("disagree"), Type.Literal("info"), Type.Literal("choice")])),
 			references: Type.Optional(Type.Array(Type.String(), { description: "Topic label first, then ids: rows, decisions, m<id>, paths, commits" })),
 			kind: Type.Optional(KIND),
