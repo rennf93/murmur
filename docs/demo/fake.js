@@ -204,8 +204,17 @@ const subject = (threadId) => threads.get(threadId).name || firstLine(inThread(t
 const participants = (list) => [...new Set(list.flatMap((m) => [m.sender, ...m.deliveries.map((d) => d.recipient)]))].sort();
 const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
 
-// Who a thread waits for: whoever was asked something there and has not answered.
-const waitingIn = (list) => [...new Set(list.filter(asks).flatMap((m) => m.deliveries.filter((d) => UNREAD.includes(d.state)).map((d) => d.recipient)))].sort();
+// Who a thread waits for, by the broker's rule: asked something in an open thread and silent since, there or where it goes on.
+const WAITS = ['question', 'action', 'blocker'];
+function waitingIn(list) {
+  const meta = threads.get(list[0].threadId);
+  if (meta.state === 'resolved' || meta.archived) return [];
+  const answered = (m, who) => list.some((a) => a.sender === who && a.seq > m.seq)
+    || messages.some((a) => a.sender === who && a.id > m.id && threads.get(a.threadId).continues === m.threadId);
+  return [...new Set(list.filter((m) => WAITS.includes(m.kind) && !m.everyone).flatMap((m) => m.deliveries
+    .filter((d) => UNREAD.includes(d.state) && d.recipient !== m.sender && !peer(d.recipient).archived && !answered(m, d.recipient))
+    .map((d) => d.recipient)))].sort();
+}
 const members = (name) => groups.find((g) => g.name === name)?.members ?? [];
 // The other groups a thread asked: named there, or their member written to by one of its own.
 function askedOf(threadId) {
@@ -215,6 +224,9 @@ function askedOf(threadId) {
     || (mine.includes(m.sender) && m.deliveries.some((d) => d.recipient !== OWNER && g.members.includes(d.recipient) && !mine.includes(d.recipient))))).map((g) => g.name);
 }
 const ofGroup = (threadId, group) => threads.get(threadId).group === group || askedOf(threadId).includes(group);
+// A search of a group covers its threads and those that asked it; of the latter's decisions, only its members' own.
+const groupHit = (m, group) => ofGroup(m.threadId, group)
+  && (threads.get(m.threadId).group === group || !['decision', 'pivot'].includes(m.kind) || members(group).includes(m.sender));
 
 function threadEntry(threadId) {
   const list = inThread(threadId);
@@ -293,13 +305,12 @@ function search(q) {
   const kinds = (q.get('kinds') || '').split(',').filter(Boolean);
   if (!words.length && !kinds.length) return { hits: [] };
   const group = q.get('group');
-  const inGroup = (m) => ofGroup(m.threadId, group);
   const hits = messages
     .filter((m) => words.every((w) => m.body.toLowerCase().includes(w)))
     .filter((m) => !kinds.length || kinds.includes(m.kind))
     .filter((m) => !q.get('sender') || m.sender === q.get('sender'))
     .filter((m) => !q.get('threadId') || m.threadId === Number(q.get('threadId')))
-    .filter((m) => !group || inGroup(m))
+    .filter((m) => !group || groupHit(m, group))
     .filter((m) => m.createdAt >= Number(q.get('since') || 0))
     .filter((m) => q.get('current') !== '1' || !messages.some((x) => x.supersedes === m.id))
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -344,8 +355,8 @@ function statusOf(p) {
     idleSince: p.presence === 'idle' ? since : null,
     lastActivityAgeMs: p.presence === 'offline' ? at - since : 5000,
     unread: waiting.length,
-    unanswered: waiting.filter(asks).length,
-    backlog: waiting.filter((m) => m.deliveries.some((d) => d.recipient === p.handle && d.state !== 'delivered')).length,
+    unanswered: waiting.filter((m) => asks(m) && !m.everyone).length,
+    backlog: waiting.filter((m) => !m.everyone && m.deliveries.some((d) => d.recipient === p.handle && UNREAD.includes(d.state) && d.state !== 'delivered')).length,
     archived: p.archived,
     createdAt: ago(30 * 1440),
     runs: p.isOwner ? 0 : 1,
@@ -360,20 +371,20 @@ function groupList(detail) {
   return groups.map((g) => {
     const out = { name: g.name, members: [...g.members].sort(), createdAt: g.createdAt, threadId: g.threadId };
     if (!detail) return out;
-    const ids = new Set(messages.filter((m) => m.groups.includes(g.name)).map((m) => m.threadId));
-    const theirs = messages.filter((m) => ids.has(m.threadId)).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
-    const last = theirs[theirs.length - 1];
+    // As the broker counts: the traffic of the group's own threads; unanswered also where it was asked.
+    const own = messages.filter((m) => threads.get(m.threadId).group === g.name).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+    const last = own[own.length - 1];
     return {
       ...out,
       lastAt: last ? last.createdAt : null,
       last: last ? { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) } : null,
-      week: theirs.filter((m) => m.createdAt >= Date.now() - 7 * DAY).length,
-      unanswered: theirs.filter(asks).flatMap((m) => m.deliveries).filter((d) => g.members.includes(d.recipient) && UNREAD.includes(d.state)).length,
+      week: own.filter((m) => m.createdAt >= Date.now() - 7 * DAY).length,
+      unanswered: messages.filter((m) => asks(m) && !m.everyone && ofGroup(m.threadId, g.name)).flatMap((m) => m.deliveries).filter((d) => g.members.includes(d.recipient) && UNREAD.includes(d.state)).length,
       archived: g.members.filter((h) => peer(h).archived).sort(),
       threads: [...threads].filter(([, t]) => t.group === g.name && !t.archived).length,
       waiting: [...threads.keys()].filter((id) => ofGroup(id, g.name) && !threads.get(id).archived && waitingIn(inThread(id)).length).length,
-      decisions: messages.filter((m) => (m.kind === 'decision' || m.kind === 'pivot') && ofGroup(m.threadId, g.name)
-        && (threads.get(m.threadId).group === g.name || g.members.includes(m.sender))).length,
+      decisions: messages.filter((m) => (m.kind === 'decision' || m.kind === 'pivot') && groupHit(m, g.name)
+        && !messages.some((x) => x.supersedes === m.id)).length,
     };
   });
 }
@@ -509,7 +520,7 @@ function tagged(body, team, written) {
   const opts = { peers, groups, owner: OWNER, team, to: written };
   const { added, everyone } = reachOf(body, opts);
   const notes = tagsIn(body).flatMap((n) => {
-    if (n === 'team' && !team) return ['this thread has no group: name the sessions or a group'];
+    if (n === 'team' && !team) return ['@team reached nobody: this thread has no group'];
     const known = n === 'team' || groups.some((g) => g.name === n) || (n !== OWNER && peer(n));
     return known && !reachOf('@' + n, opts).any ? ['@' + n + ' reached nobody'] : [];
   });

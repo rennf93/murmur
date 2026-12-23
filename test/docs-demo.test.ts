@@ -269,8 +269,8 @@ describe('the demo in the docs', () => {
 
   it('says which tag reached nobody, and refuses only a message with nobody left', async () => {
     const sent = await demo('/api/send', { to: ['api-lead'], body: '@team look' });
-    expect(sent.notes).toContain('this thread has no group: name the sessions or a group');
-    expect((await demo('/api/send', { to: [], body: '@team look' })).error.message).toBe('this thread has no group: name the sessions or a group');
+    expect(sent.notes).toContain('@team reached nobody: this thread has no group');
+    expect((await demo('/api/send', { to: [], body: '@team look' })).error.message).toBe('@team reached nobody: this thread has no group');
   });
 
   it('keeps what you did for the next page of the tab', async () => {
@@ -357,6 +357,28 @@ describe('the demo in the docs', () => {
     expect(peers.filter((p: Json) => !p.isOwner)).toHaveLength(14);
     expect(peers.filter((p: Json) => p.archived)).toHaveLength(2);
     expect(await demo('/api/groups')).toHaveLength(4);
+  });
+
+  it('counts in a week of a group the messages of its own threads', async () => {
+    const since = Date.now() - 7 * 86_400_000;
+    for (const g of await demo('/api/groups?detail=1')) {
+      const own = (await demo('/api/threads?limit=200&group=' + g.name)).filter((t: Json) => t.group === g.name);
+      // One answer holds at most 101 messages around a place in the thread.
+      const pages = own.flatMap((t: Json) => Array.from({ length: Math.ceil(t.messages / 101) }, (_, i) =>
+        demo('/api/thread?radius=50&threadId=' + String(t.threadId) + '&around=' + String(50 + 101 * i))));
+      const messages = (await Promise.all(pages)).flatMap((t: Json) => t.messages);
+      expect([g.name, g.week]).toEqual([g.name, messages.filter((m: Json) => m.createdAt >= since).length]);
+    }
+  });
+
+  it('waits and counts decisions in a group as the broker does', async () => {
+    for (const g of await demo('/api/groups?detail=1')) {
+      const list = await demo('/api/threads?limit=200&filter=waiting&group=' + g.name);
+      const all = await Promise.all(list.map((t: Json) => thread(t.threadId)));
+      expect(all.filter((t: Json) => !t.messages.some((m: Json) => ['question', 'action', 'blocker'].includes(m.kind)))).toEqual([]);
+      const found = (await demo('/api/search?kinds=decision,pivot&current=1&group=' + g.name)).hits;
+      expect([g.name, g.waiting, g.decisions]).toEqual([g.name, list.length, found.length]);
+    }
   });
 
   it('shows what the visitor does everywhere', async () => {
