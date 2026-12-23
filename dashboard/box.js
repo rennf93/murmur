@@ -1,7 +1,7 @@
 /* The message box, in the thread dock and in the New message window, and its drafts. */
 import { autogrow, el, h, icon, signedOut } from './dom.js';
 import { prefs } from './prefs.js';
-import { state } from './state.js';
+import { redraw, state } from './state.js';
 import { isArchived, isGroupName, nameOf } from './format.js';
 import { KEPT, UNSURE, api } from './api.js';
 import { clearDock, closeLayer, copyText, toast } from './windows.js';
@@ -44,6 +44,7 @@ export function draftsBack() {
   readDrafts();
   // The box shows what is kept; writing it back from memory would undo the pages in between.
   if (state.dock) state.dock.restore(drafts[state.dock.id] || {});
+  redraw('drafts');
   if (lastOut() === seenOut) return;
   seenOut = lastOut();
   signOuts++;
@@ -54,7 +55,8 @@ export function draftsBack() {
 export function unsent(k) {
   if (signedOut()) return;
   const u = drafts[k];
-  const n = h('div', { class: 'toast err sticky' }, icon('alert', 's'), h('span', { text: 'Not sent in "' + u.where + '": ' + u.why }),
+  const head = u.why === UNSURE ? 'Not confirmed' : 'Not sent';
+  const n = h('div', { class: 'toast err sticky' }, icon('alert', 's'), h('span', { text: head + ' in "' + u.where + '": ' + u.why }),
     h('button', { type: 'button', class: 'text-btn', onclick: () => copyText(u.body, 'the unsent text') }, 'Copy text'),
     h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Dismiss', onclick: () => { n.remove(); keepDraft(k, null); } }, icon('x', 's')));
   clearDock();
@@ -104,7 +106,8 @@ async function again(k, s) {
   const epoch = signOuts;
   try { await post(k, s); } catch (e) {
     // Refused as a repeat: it had arrived.
-    if (e.code !== 'duplicate') { if (epoch === signOuts) keepUnsent(k, s, whyNot(e)); return; }
+    // A rate limit is checked before the repeat, so it does not say whether the first one arrived.
+    if (e.code !== 'duplicate') { if (epoch === signOuts) keepUnsent(k, s, e.code === 'rate_limited' ? UNSURE : whyNot(e)); return; }
   }
   if (epoch !== signOuts) return;
   if (s.owed) await markDone([s.owed], { quiet: true, lenient: true }).catch((e) => toast('Replied, but could not mark done: ' + e.message, 'err'));
