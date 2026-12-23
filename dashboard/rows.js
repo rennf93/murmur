@@ -2,7 +2,7 @@
 import { group, visit } from './links.js';
 import { elsewhere, empty, h, skRow } from './dom.js';
 import { state } from './state.js';
-import { loadGroups, loadStatus } from './store.js';
+import { loadGroups, loadStatus, takeStart } from './store.js';
 
 export const OLD = 'Restart the broker to use this.';
 /** The row beside its links and controls: a click opens, Cmd-click and middle click open a tab, and selected text stays. */
@@ -56,7 +56,7 @@ export const failure = (e, retry) => empty('alert', e.code === 'broker_down' ? '
 export let loaded = false;
 export async function load(host) {
   try {
-    await Promise.all([loadStatus(), loadGroups()]);
+    await (takeStart() || Promise.all([loadStatus(), loadGroups()]));
     loaded = true;
     host.classList.remove('away');
     return null;
