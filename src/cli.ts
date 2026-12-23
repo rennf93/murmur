@@ -144,7 +144,7 @@ function printUsage(err: Sink): void {
     '  init                     create the murmur home and the owner peer',
     '  serve [--daemon]         start the broker and print the socket path',
     '  mcp                      serve the murmur MCP server over stdio',
-    '  hook <event> [--client <cli>]  run one hook (session-start, prompt, stop, session-end)',
+    '  hook <event> [--client <cli>]  run one hook (session-start, prompt, stop, session-end, ask, answered)',
     '  send <targets> <body...> send a message; flags: --as, --mode, --refs, --thread',
     '  reply <id> <body...>     reply into a thread; flags: --as, --verdict, --refs, --to',
     '  name <handle>            rename the agent session this runs in',
@@ -231,7 +231,7 @@ async function cmdServe(args: string[], out: Sink): Promise<number> {
 }
 
 function isHookEvent(value: string): value is HookEvent {
-  return value === 'session-start' || value === 'prompt' || value === 'stop' || value === 'session-end';
+  return ['session-start', 'prompt', 'stop', 'session-end', 'ask', 'answered'].includes(value);
 }
 
 async function cmdHook(args: string[], out: Sink, err: Sink): Promise<number> {
@@ -239,7 +239,7 @@ async function cmdHook(args: string[], out: Sink, err: Sink): Promise<number> {
   const clientFlag = args.indexOf('--client');
   const client = clientFlag === -1 ? 'claude' : args[clientFlag + 1];
   if (event === undefined || !isHookEvent(event) || !HOOK_CLIENTS.includes(client as HookClient)) {
-    err('usage: murmur hook <session-start|prompt|stop|session-end> [--client ' + HOOK_CLIENTS.join('|') + ']\n');
+    err('usage: murmur hook <session-start|prompt|stop|session-end|ask|answered> [--client ' + HOOK_CLIENTS.join('|') + ']\n');
     return 1;
   }
   const stdinText = await readAllStdin();

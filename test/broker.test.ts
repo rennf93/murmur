@@ -2630,7 +2630,7 @@ describe('session handler', () => {
     const ok = { type: 'session', event: 'prompt', client: 'claude', cliSessionId: 's', host };
     const bad = (extra: Record<string, unknown>, message: string): Promise<void> =>
       expect(req(conn.client, { ...ok, ...extra })).rejects.toMatchObject({ code: 'bad_request', message });
-    await bad({ event: 'nap' }, 'event must be one of: session-start, prompt, stop, session-end');
+    await bad({ event: 'nap' }, 'event must be one of: session-start, prompt, stop, session-end, ask, answered');
     await bad({ client: 'nope' }, 'client must be one of: claude, codex, gemini, zcode, opencode, hummin, other');
     await bad({ cliSessionId: 4 }, 'cliSessionId must be a string');
     await bad({ cliSessionId: undefined }, 'cliSessionId must be a string');
@@ -4811,5 +4811,84 @@ describe('tags over the broker', () => {
       expect((await say('@everyone again ' + String(i))).everyone).toBeUndefined();
     }
     expect((await statusOf(ann.client)).tags).toBe(true);
+  });
+});
+
+describe('the open question of a session', () => {
+  interface Asking {
+    stack: Stack;
+    client: MurmurClient;
+    hook: (event: string, extra?: Record<string, unknown>) => Promise<SessionResult>;
+    inbox: () => string[];
+  }
+
+  async function asking(): Promise<Asking> {
+    const stack = await buildStack();
+    addOwner(stack);
+    const { client } = await connectPeer(stack);
+    const base = { type: 'session', client: 'claude', cliSessionId: 'q', host: hostRef(stack, 6100), handle: 'asker' };
+    const hook = (event: string, extra: Record<string, unknown> = {}): Promise<SessionResult> => req<SessionResult>(client, { ...base, event, ...extra });
+    await hook('session-start');
+    const inbox = (): string[] => stack.store.inboxFor('boss', true).messages.map((m) => m.body);
+    return { stack, client, hook, inbox };
+  }
+
+  it('is in the inbox from the stop until a typed prompt', async () => {
+    const { hook, inbox } = await asking();
+    await hook('stop', { ask: 'Merge it?' });
+    expect(inbox()).toEqual(['Merge it?']);
+    await hook('prompt', { typed: true });
+    expect(inbox()).toEqual([]);
+  });
+
+  it.each([
+    ['an untyped prompt', 'prompt', {}, 1],
+    ['a stop that asks nothing', 'stop', { ask: null }, 1],
+    ['a second stop without the reply', 'stop', { again: true }, 1],
+    ['a second stop that asks nothing', 'stop', { ask: null, again: true }, 0],
+    ['a closed window', 'answered', {}, 0],
+    ['the end of the session', 'session-end', {}, 0],
+  ])('after %s', async (_name, event, extra, left) => {
+    const { hook, inbox } = await asking();
+    await hook('ask', { ask: 'x'.repeat(MAX_BODY_CHARS + 1) });
+    expect(inbox()).toEqual(['x'.repeat(MAX_BODY_CHARS)]);
+    await hook(event, extra);
+    expect(inbox()).toHaveLength(left);
+  });
+
+  it('stands after a turn about messages the stop before handed over', async () => {
+    const { stack, client, hook, inbox } = await asking();
+    const peer = await connectPeer(stack, { handle: 'other' });
+    const pull = (): Promise<unknown> => req(client, { type: 'fetch-push', handle: 'asker', limit: 10 });
+    await hook('stop', { ask: 'Merge it?' });
+    await req(peer.client, { type: 'send', threadId: null, to: ['asker'], body: 'news' });
+    await hook('stop', { ask: null });
+    await pull();
+    await hook('stop', { ask: null, again: true });
+    expect(inbox()).toEqual(['Merge it?']);
+    await pull();
+    await hook('stop', { ask: null, again: true });
+    expect(inbox()).toEqual([]);
+  });
+
+  it('stays silent and uncounted when the question cannot be sent', async () => {
+    const { stack, hook, inbox } = await asking();
+    await hook('stop', { ask: 'First?' });
+    await hook('stop', { ask: 'Second?' });
+    await expect(hook('stop', { ask: 'First?' })).resolves.toEqual({ handle: 'asker' });
+    expect(inbox()).toEqual(['Second?']);
+    expect(stack.store.sessionsForHandle('asker')[0]!.state).toBe('idle');
+    const owner = await connectPeer(stack);
+    await req(owner.client, { type: 'register', owner: true, clientKind: 'cli' });
+    await expect(req(owner.client, { type: 'health' })).resolves.toMatchObject({ refused: { total: 0 } });
+  });
+
+  it.each([
+    [{ ask: 4 }, 'ask must be a string'],
+    [{ again: 'yes' }, 'again must be a boolean'],
+    [{ typed: 1 }, 'typed must be a boolean'],
+  ])('refuses %o', async (extra, message) => {
+    const { hook } = await asking();
+    await expect(hook('stop', extra)).rejects.toMatchObject({ code: 'bad_request', message });
   });
 });

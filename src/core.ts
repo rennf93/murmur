@@ -690,6 +690,8 @@ export class MurmurCore {
       via?: string | null;
       // Sent from the dashboard's own connection: only there does @everyone count.
       dashboard?: boolean;
+      // The body quotes a session's reply: a name in it tags nobody.
+      quoted?: boolean;
     },
   ): { result: SendResult; pushes: PushTarget[] } {
     this.checkKind(arg.kind);
@@ -704,7 +706,7 @@ export class MurmurCore {
     }
     let mode: DeliveryMode = arg.mode ?? (arg.kind !== undefined && CARD_KINDS.includes(arg.kind) ? 'notify' : 'push');
     const direct = new Set<string>();
-    const tags = this.tagsFor(sender, arg.body, arg.dashboard);
+    const tags = arg.quoted === true ? { names: [], everyone: false, notes: [] } : this.tagsFor(sender, arg.body, arg.dashboard);
     // An announcement wakes, whatever its kind: a card would lapse.
     mode = tags.everyone ? arg.mode ?? 'push' : mode;
     // The written list alone says where the message goes; tags only add readers.
@@ -1166,6 +1168,35 @@ export class MurmurCore {
       count += 1;
     }
     return count;
+  }
+
+  // Copies what a session asks its user into the owner's inbox. One is open per
+  // session: a new one replaces it, the same text leaves it and its age alone.
+  askOwner(sessionId: number, body: string): { threadId: number; pushes: PushTarget[] } | null {
+    const row = this.store.sessionById(sessionId)!;
+    const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
+    if (row.askId !== null && this.store.messageById(row.askId)?.body === body &&
+      this.store.getDeliveries(row.askId).some((d) => d.recipient === owner && ['queued', 'sent', 'delivered'].includes(d.state))) {
+      return null;
+    }
+    const { result, pushes } = this.send(row.handle, { threadId: null, to: [owner], body, kind: 'question', topic: 'Asked in its window', quoted: true });
+    // Only now: a refused question leaves the open one.
+    this.settleAsk(sessionId);
+    this.store.updateSession(sessionId, { askId: result.messageId });
+    return { threadId: result.threadId, pushes };
+  }
+
+  // Marks the owner's copy done, as their ack would.
+  settleAsk(sessionId: number): void {
+    const { askId } = this.store.sessionById(sessionId)!;
+    if (askId === null) {
+      return;
+    }
+    const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
+    // Nothing pulls the owner's mail, so it may still be queued, which ack passes over.
+    this.read(owner, [askId]);
+    this.ack(owner, [askId]);
+    this.store.updateSession(sessionId, { askId: null });
   }
 
   // Full bodies for the requested messages the handle was addressed in,
@@ -1954,8 +1985,11 @@ export class MurmurCore {
         this.renameSession(row, arg.handle);
       }
     }
-    const state = arg.event === 'prompt' ? 'busy' : arg.event === 'session-end' ? 'ended' : 'idle';
-    this.store.updateSession(row.id, { state, stateAt: ts });
+    // A question window opens and closes inside a turn.
+    if (arg.event !== 'ask' && arg.event !== 'answered') {
+      const state = arg.event === 'prompt' ? 'busy' : arg.event === 'session-end' ? 'ended' : 'idle';
+      this.store.updateSession(row.id, { state, stateAt: ts });
+    }
     // A goodbye is not a return.
     if (arg.event !== 'session-end') {
       this.store.setArchived([this.store.sessionById(row.id)!.handle], null);
@@ -2201,6 +2235,11 @@ export class MurmurCore {
     const running = this.running(archive ? sessions : []);
     const changed = sessions.filter((h) => (this.store.getPeer(h)!.archivedAt === null) === archive && !running.has(h));
     this.store.setArchived(changed, archive ? this.nowMs() : null);
+    if (archive) {
+      for (const row of changed.flatMap((h) => this.store.sessionsForHandle(h))) {
+        this.settleAsk(row.id);
+      }
+    }
     return changed;
   }
 

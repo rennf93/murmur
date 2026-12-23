@@ -9,12 +9,12 @@ import { MurmurClient } from '../src/client.js';
 import { ensureHome, getPaths, readToken } from '../src/config.js';
 import type { MurmurPaths } from '../src/config.js';
 import { MurmurCore } from '../src/core.js';
-import { HOOK_CLIENTS, runHook } from '../src/hooks.js';
+import { askOf, HOOK_CLIENTS, runHook } from '../src/hooks.js';
 import type { HookClient } from '../src/hooks.js';
 import { currentHost } from '../src/proc.js';
 import type { HostInfo } from '../src/proc.js';
 import { LineReader, MAX_BODY_CHARS } from '../src/protocol.js';
-import type { ClientMessage, RegisterResult, SendResult } from '../src/protocol.js';
+import type { ClientMessage, HookEvent, RegisterResult, SendResult } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 
 // runHook against a live broker. Every scenario passes an explicit env
@@ -517,5 +517,93 @@ describe('claude session titles', () => {
     expect(await startWith('claude', null)).toBe('claude-proj');
     expect(await startWith('claude', '{"type":"user"}\n', await buildStack())).toBe('claude-proj');
     expect(await startWith('codex', entry('Nope'), await buildStack())).toBe('codex-proj');
+  });
+});
+
+describe('what a reply asks', () => {
+  const reply = (headline: string, text: string): string => headline + '\n\n' + text;
+
+  it.each([
+    ['only a question', 'Should I merge it?', 'Should I merge it?'],
+    ['bold, only a question', '**Should I merge it?**', 'Should I merge it?'],
+    ['the last asking sentence', 'Done. Is it fine? Which one next? I wait.', reply('Which one next?', 'Done. Is it fine? Which one next? I wait.')],
+    ['closers after the mark', 'Tests pass.\n\n(Shall I push "all of it?")', reply('(Shall I push "all of it?")', 'Tests pass.\n\n(Shall I push "all of it?")')],
+    ['a list item', 'Two ways:\n1. Keep it\n2. Or drop it?!', reply('Or drop it?!', 'Two ways:\n1. Keep it\n2. Or drop it?!')],
+    ['a question before a code block', 'Run this?\n\n```sh\nls\n```', reply('Run this?', 'Run this?\n\n```sh\nls\n```')],
+    ['code in the question', 'Keep `a ? b : c`?', 'Keep `a ? b : c`?'],
+    ['a link that ends the question', 'Did you see https://example.test/a?b=1?', 'Did you see https://example.test/a?b=1?'],
+    ['a NEEDS line', '> **NEEDS Sam**: a key.\n\nThe rest is done.', reply('NEEDS Sam: a key.', '> **NEEDS Sam**: a key.\n\nThe rest is done.')],
+  ])('takes %s', (_name, text, ask) => {
+    expect(askOf(text)).toBe(ask);
+  });
+
+  it.each([
+    ['nothing', ''],
+    ['a statement', 'All done.'],
+    ['an earlier paragraph', 'Why did it fail? A stale cache.\n\nFixed now.'],
+    ['inline code', 'The pattern is `colou?r`.'],
+    ['a link', 'See https://example.test/find?q=1 for it.'],
+    ['a fenced block', 'Done.\n\n```\nok?\nNEEDS Sam\n```'],
+    ['an open fence', 'Done.\n\n~~~\nok?'],
+    ['needs in lower case', 'NEEDS more work.'],
+  ])('finds no question in %s', (_name, text) => {
+    expect(askOf(text)).toBeNull();
+  });
+
+  it('keeps the headline to one short line and cuts the reply from its start', () => {
+    const ask = askOf('\u{1F600}'.repeat(3000) + '\n\nShall I ' + 'go on and '.repeat(30) + 'stop?') as string;
+    const headline = ask.slice(0, ask.indexOf('\n\n'));
+    const rest = ask.slice(headline.length + 2);
+    expect(headline).toHaveLength(200);
+    expect(headline.endsWith('...')).toBe(true);
+    expect(rest.startsWith('...')).toBe(true);
+    expect(rest.endsWith('stop?')).toBe(true);
+    expect(ask.length).toBeLessThanOrEqual(MAX_BODY_CHARS);
+    expect(Buffer.from(ask).toString()).toBe(ask);
+  });
+});
+
+describe('the open question', () => {
+  const window = 'Answer it in the session: its question window is open.';
+
+  // A broker that only notes what a hook reports.
+  async function sent(event: HookEvent, payload: unknown): Promise<unknown> {
+    const dir = freshHome();
+    writeFileSync(getPaths(dir).tokenPath, 'token');
+    const seen: Record<string, unknown>[] = [];
+    const close = await fakeBroker(dir, (msg, answer) => {
+      seen.push(msg as Record<string, unknown>);
+      answer({ handle: 'fake' });
+    });
+    try {
+      expect(await runHook(event, JSON.stringify(payload), { MURMUR_HOME: dir }, CLIENT_OPT('claude'))).toEqual({ exitCode: 0, stdout: '' });
+    } finally {
+      await close();
+    }
+    if (event === 'ask' || event === 'answered') {
+      expect(seen.map((m) => m.type)).toEqual(['session']);
+    }
+    const { ask, again, typed } = seen[0]!;
+    return JSON.parse(JSON.stringify({ ask, again, typed }));
+  }
+
+  it.each<[HookEvent, string, unknown, Record<string, unknown>]>([
+    ['stop', 'a question', { last_assistant_message: 'Go?' }, { ask: 'Go?' }],
+    ['stop', 'no question, again', { last_assistant_message: 'Done.', stop_hook_active: true }, { ask: null, again: true }],
+    ['stop', 'an empty reply', { last_assistant_message: '' }, { ask: null }],
+    ['stop', 'no reply field', { stop_hook_active: false }, {}],
+    ['prompt', 'typed text', { prompt: '  go on' }, { typed: true }],
+    ['prompt', 'a murmur message', { prompt: ' [murmur m1 t1] hi' }, {}],
+    ['prompt', 'a task notification', { prompt: '<task-notification>x' }, {}],
+    ['prompt', 'another session', { prompt: 'Another Claude session sent a message: x' }, {}],
+    ['prompt', 'no prompt', {}, {}],
+    ['answered', 'the closed window', {}, {}],
+    ['ask', 'no questions', {}, {}],
+    ['ask', 'unreadable questions', { tool_input: { questions: [null, { question: 3 }] } }, {}],
+    ['ask', 'two questions', {
+      tool_input: { questions: [{ question: 'Which colour?', options: [{ label: 'Red', description: 'warm' }, { label: 'Blue' }, {}] }, { question: 'Now?' }] },
+    }, { ask: 'Which colour?\n\nWhich colour?\n- Red: warm\n- Blue\n\nNow?\n\n' + window }],
+  ])('%s reports %s', async (event, _name, payload, fields) => {
+    expect(await sent(event, payload)).toEqual(fields);
   });
 });

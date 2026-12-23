@@ -795,7 +795,7 @@ describe('slash', () => {
   });
 });
 
-const HOOK_USAGE = 'usage: murmur hook <session-start|prompt|stop|session-end> [--client claude|codex|gemini|zcode]\n';
+const HOOK_USAGE = 'usage: murmur hook <session-start|prompt|stop|session-end|ask|answered> [--client claude|codex|gemini|zcode]\n';
 
 describe('hook', () => {
   it('rejects an unknown hook event', async () => {

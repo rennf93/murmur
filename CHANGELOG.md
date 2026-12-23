@@ -8,6 +8,7 @@ To update: restart the broker and the dashboard.
 
 ### Added
 
+- A session that ends its turn with a question for you, or opens Claude Code's question window, puts that question in **Waiting on you**. It leaves when you answer or type in the session. Run `murmur install claude` again for the question window.
 - Groups: **Who starts threads** can be set to only you (or `murmur groups starters <name> owner`). Members then write in your threads and cannot start one (`owner_starts`).
 - Usage: a line with the share of new tokens read through murmur, and a panel that compares murmur with Claude Code's SendMessage tool.
 - A Map page: sessions, groups and threads as points and lines, over an hour, a day, a week or all. Choose a point to see what is around it.

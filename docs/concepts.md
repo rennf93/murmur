@@ -92,6 +92,14 @@ A queued message that reaches `delivered` sends its sender a `queued_delivered` 
 
 Presence in `murmur status`: `busy` or `idle` from the last lifecycle event of a running session, `online` for a running session or live connection with no event yet, then `presumed-offline` (seen in the last 5 minutes) or `offline`.
 
+## Questions a session asks you
+
+When a session ends its turn, the broker may copy what it asks into your inbox: a message of kind `question` from that session to you, in a thread named `Asked in its window`. It is copied when the last paragraph of the reply outside fenced code blocks has a sentence ending in `?` (inline code and URLs do not count), or when a line of the reply starts with `NEEDS ` and a capitalized name. The first line is that sentence or line, at most 200 characters, and the reply follows, cut from its start to fit 4000 characters. This needs a CLI that hands its stop hook the last reply (`last_assistant_message`), as Claude Code does. Claude Code's question window (`AskUserQuestion`) is copied when it opens, with its questions and options; run `murmur install claude` again to add the two hooks for it.
+
+A session has one open question: a new one replaces it, and the same text leaves it as it is. It is marked done for you when you type a prompt in the session, when the question window closes, when the session ends or you archive it, or when a turn that a stop hook had continued ends without a question (unless that turn was about murmur messages the stop before handed over). A prompt that starts with `[murmur `, `<task-notification`, `<agent-message`, `<cross-session-message`, `<system-reminder` or `Another Claude session sent a message` does not count as typed. A refused send (rate limit, full inbox, duplicate) leaves no message.
+
+Approving a tool is not a question in this sense: it still happens in the session.
+
 ## Delivery modes
 
 | Mode | Behavior |

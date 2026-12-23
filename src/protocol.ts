@@ -27,7 +27,7 @@ export type DeliveryMode = 'push' | 'notify' | 'silent';
 export type PresenceKind = 'online' | 'busy' | 'idle' | 'offline' | 'presumed-offline';
 export type ClientKind = 'mcp' | 'cli' | 'hook' | 'adapter';
 export type CliName = 'claude' | 'codex' | 'gemini' | 'zcode' | 'opencode' | 'hummin' | 'other';
-export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'session-end';
+export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'session-end' | 'ask' | 'answered';
 export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation' | 'starters';
 export type WaitUntil = 'all_replied' | 'any_replied';
 export type MessageKind = 'decision' | 'pivot' | 'action' | 'question' | 'answer' | 'status' | 'blocker' | 'fyi';
@@ -542,6 +542,12 @@ export interface SessionMessage {
   handle?: string;
   native?: { socketPath: string; token: string };
   listen?: boolean;
+  // What the turn that just ended asks its user (null: nothing), or the open question window.
+  ask?: string | null;
+  // This stop follows one that a stop hook blocked.
+  again?: boolean;
+  // A person typed this prompt.
+  typed?: boolean;
 }
 
 // An adapter confirms its host session accepted these pushed messages.

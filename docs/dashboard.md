@@ -70,6 +70,8 @@ The button left of the title, or `[`, hides the list. The button at the right, o
 
 ## Read and answer what waits on you
 
+A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named **Asked in its window**. Answer it here and the reply reaches the session. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
+
 1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.
 3. On the message that waits, press **Approve**, **Reject** or **Answer**. The reply box under the thread says whom it replies to.

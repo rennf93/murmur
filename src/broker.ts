@@ -27,6 +27,7 @@ import {
   WAIT_MAX_MS,
   encodeLine,
   noticeText,
+  MAX_BODY_CHARS,
 } from './protocol.js';
 import type {
   AckResult,
@@ -102,6 +103,8 @@ interface ConnState {
   handle: string | null;
   // The names this connection was bound to before a rename, which an adapter may still send.
   formerly: Set<string>;
+  // The session whose stop this connection last reported, until its fetch-push.
+  stopOf: number | null;
   // The session the owner typed in, for an owner register that named its
   // ancestors; stamped on every message this connection sends.
   via: string | null;
@@ -149,6 +152,8 @@ interface NotifyEntry {
 
 const CLIENT_KINDS: readonly ClientKind[] = ['mcp', 'cli', 'hook', 'adapter'];
 const HOOK_EVENTS: readonly HookEvent[] = ['session-start', 'prompt', 'stop', 'session-end'];
+// A session message also reports the question window.
+const SESSION_EVENTS: readonly HookEvent[] = [...HOOK_EVENTS, 'ask', 'answered'];
 const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'opencode', 'hummin', 'other'];
 const DELIVERY_MODES: readonly DeliveryMode[] = ['push', 'notify', 'silent'];
 const THREAD_STATES: readonly ThreadState[] = ['open', 'resolved'];
@@ -392,6 +397,8 @@ export class Broker {
   // Newest first, in memory: it starts empty with the broker.
   private readonly refusals: Refusal[] = [];
   private refusedTotal = 0;
+  // Sessions whose last stop handed messages over. shortcut: in memory, so a broker restart between two stops settles the question.
+  private readonly handedAtStop = new Set<number>();
   private readonly version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   private stopped = false;
   private stopPromise: Promise<void> | null = null;
@@ -494,6 +501,7 @@ export class Broker {
       authenticated: false,
       handle: null,
       formerly: new Set<string>(),
+      stopOf: null,
       via: null,
       dashboard: false,
       live: false,
@@ -856,7 +864,7 @@ export class Broker {
   }
 
   private async handleSession(conn: ConnState, rec: Record<string, unknown>): Promise<SessionResult> {
-    const event = reqEnum<HookEvent>(rec, 'event', HOOK_EVENTS);
+    const event = reqEnum<HookEvent>(rec, 'event', SESSION_EVENTS);
     const client = reqEnum<CliName>(rec, 'client', CLI_NAMES);
     const cliSessionId = rec.cliSessionId === null ? null : reqString(rec, 'cliSessionId');
     const host = reqHost(rec.host);
@@ -865,6 +873,9 @@ export class Broker {
     const handle = optString(rec, 'handle');
     const title = optString(rec, 'title');
     const listen = optBool(rec, 'listen') === true;
+    const ask = rec.ask === null ? null : optString(rec, 'ask')?.slice(0, MAX_BODY_CHARS);
+    const again = optBool(rec, 'again') === true;
+    const typed = optBool(rec, 'typed') === true;
     let native: { socketPath: string; token: string } | undefined;
     if (rec.native !== undefined) {
       if (typeof rec.native !== 'object' || rec.native === null) {
@@ -900,6 +911,9 @@ export class Broker {
         this.bind(other, session.handle, other.live);
       }
     }
+    await this.keepAsk(session.id, event, ask, again, typed);
+    // The fetch-push that follows a stop says whether it handed messages over.
+    conn.stopOf = event === 'stop' ? session.id : null;
     if (event === 'session-end') {
       this.notifyPeerOffline(session.handle);
       return { handle: session.handle };
@@ -910,6 +924,28 @@ export class Broker {
       await this.pushQueued(session.handle);
     }
     return { handle: session.handle, ...(event === 'session-start' ? this.groupsAtStart(session.handle) : {}) };
+  }
+
+  // The open question of a session in the owner's inbox. It must never fail a
+  // hook, and a refusal is not counted: nobody sent anything.
+  private async keepAsk(sessionId: number, event: HookEvent, ask: string | null | undefined, again: boolean, typed: boolean): Promise<void> {
+    try {
+      if ((event === 'stop' || event === 'ask') && typeof ask === 'string' && ask !== '') {
+        const sent = this.core.askOwner(sessionId, ask);
+        if (sent !== null) {
+          await this.executePushes(sent.pushes);
+          this.checkWaiters(sent.threadId);
+        }
+      } else if (
+        (event === 'prompt' && typed) || event === 'answered' || event === 'session-end' ||
+        // A second stop that asks nothing, unless the turn was about messages the stop before handed over.
+        (event === 'stop' && again && ask === null && !this.handedAtStop.has(sessionId))
+      ) {
+        this.core.settleAsk(sessionId);
+      }
+    } catch {
+      // The session stays as it was.
+    }
   }
 
   // An adapter reports that its session accepted these pushed messages.
@@ -1359,6 +1395,14 @@ export class Broker {
       throw badRequest('cards must be a non-negative integer');
     }
     const result = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle));
+    if (conn.stopOf !== null) {
+      if (result.messages.length > 0) {
+        this.handedAtStop.add(conn.stopOf);
+      } else {
+        this.handedAtStop.delete(conn.stopOf);
+      }
+      conn.stopOf = null;
+    }
     if (cards > 0) {
       result.cards = this.core.pendingCards(handle, cards);
     }

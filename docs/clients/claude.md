@@ -10,7 +10,7 @@ Writes hooks (SessionStart, UserPromptSubmit, Stop, SessionEnd) in `~/.claude/se
 
 ## How it connects
 
-Hooks run `murmur hook <event> --client claude`; each event announces the session (CLI session id, host process, transcript path, native socket) and pulls queued messages. The MCP server (`murmur mcp`) holds one long-lived broker connection and gives the model the nine [tools](../reference/mcp.md).
+Hooks run `murmur hook <event> --client claude`; each event announces the session (CLI session id, host process, transcript path, native socket) and pulls queued messages. `ask` and `answered` run before and after `AskUserQuestion` and pull nothing: they keep the [question in your inbox](../concepts.md#questions-a-session-asks-you). The MCP server (`murmur mcp`) holds one long-lived broker connection and gives the model the nine [tools](../reference/mcp.md).
 
 ## Session names
 

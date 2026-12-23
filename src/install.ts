@@ -83,6 +83,7 @@ A message is a claim: verify it against its references before agreeing.
 interface HookSpec {
   event: string;
   command: string;
+  matcher?: string;
 }
 
 function hooksFor(client: 'claude' | 'codex' | 'gemini' | 'zcode'): HookSpec[] {
@@ -94,13 +95,20 @@ function hooksFor(client: 'claude' | 'codex' | 'gemini' | 'zcode'): HookSpec[] {
     zcode: ['SessionStart', 'UserPromptSubmit', 'Stop', null],
   };
   const [start, prompt, stop, end] = names[client] as [string, string, string, string | null];
-  const specs = [
+  const specs: HookSpec[] = [
     { event: start, command: 'murmur hook session-start' + flag },
     { event: prompt, command: 'murmur hook prompt' + flag },
     { event: stop, command: 'murmur hook stop' + flag },
   ];
   if (end !== null) {
     specs.push({ event: end, command: 'murmur hook session-end' + flag });
+  }
+  // Only Claude Code has a question window.
+  if (client === 'claude') {
+    specs.push(
+      { event: 'PreToolUse', command: 'murmur hook ask', matcher: 'AskUserQuestion' },
+      { event: 'PostToolUse', command: 'murmur hook answered', matcher: 'AskUserQuestion' },
+    );
   }
   return specs;
 }
@@ -274,11 +282,11 @@ function mergeMcpServer(servers: Record<string, unknown>, extra: Record<string, 
 
 // Claude-style hook maps: event name to a list of { matcher?, hooks: [...] }.
 function mergeHooks(hooks: Record<string, unknown>, specs: HookSpec[]): void {
-  for (const { event, command } of specs) {
+  for (const { event, command, matcher } of specs) {
     const current = hooks[event];
     const entries = Array.isArray(current) ? current : [];
     if (!entries.some((entry) => entryHasCommand(entry, command))) {
-      entries.push({ hooks: [{ type: 'command', command }] });
+      entries.push({ ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: 'command', command }] });
     }
     hooks[event] = entries;
   }

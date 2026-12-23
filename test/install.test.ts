@@ -66,6 +66,7 @@ const CLAUDE_MCP = { ...MCP, alwaysLoad: true };
 interface HookCfg {
   event: string;
   command: string;
+  matcher?: string;
 }
 
 const hooksOf = (client: 'claude' | 'codex' | 'gemini' | 'zcode'): HookCfg[] => {
@@ -75,13 +76,20 @@ const hooksOf = (client: 'claude' | 'codex' | 'gemini' | 'zcode'): HookCfg[] => 
       ? ['SessionStart', 'BeforeAgent', 'AfterAgent', 'SessionEnd']
       : ['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd'];
   const cmds = ['session-start', 'prompt', 'stop', 'session-end'];
-  return names
+  const hooks: HookCfg[] = names
     .map((event, i) => ({ event, command: 'murmur hook ' + (cmds[i] as string) + flag }))
     .filter((h) => !(client === 'zcode' && h.event === 'SessionEnd'));
+  if (client === 'claude') {
+    hooks.push(
+      { event: 'PreToolUse', command: 'murmur hook ask', matcher: 'AskUserQuestion' },
+      { event: 'PostToolUse', command: 'murmur hook answered', matcher: 'AskUserQuestion' },
+    );
+  }
+  return hooks;
 };
 
 const hookMap = (specs: HookCfg[]): Record<string, unknown[]> =>
-  Object.fromEntries(specs.map((h) => [h.event, [{ hooks: [{ type: 'command', command: h.command }] }]]));
+  Object.fromEntries(specs.map((h) => [h.event, [{ ...(h.matcher === undefined ? {} : { matcher: h.matcher }), hooks: [{ type: 'command', command: h.command }] }]]));
 
 const homes: string[] = [];
 let home = '';
@@ -121,7 +129,7 @@ describe('client list', () => {
 });
 
 describe('claude', () => {
-  it('writes the command, the MCP server and the four hooks into a fresh home', async () => {
+  it('writes the command, the MCP server and the six hooks into a fresh home', async () => {
     const files = await installClient('claude', { home });
     const commandPath = join(home, '.claude', 'commands', 'murmur.md');
     const jsonPath = join(home, '.claude.json');
@@ -135,6 +143,8 @@ describe('claude', () => {
       'murmur hook prompt',
       'murmur hook stop',
       'murmur hook session-end',
+      'murmur hook ask',
+      'murmur hook answered',
     ]);
     // Nothing existed, so nothing was backed up.
     expect(existsSync(commandPath + '.bak-murmur')).toBe(false);
@@ -164,6 +174,7 @@ describe('claude', () => {
       { matcher: 'x', hooks: [{ type: 'command', command: 'echo user' }] },
       { hooks: [{ type: 'command', command: 'murmur hook stop' }] },
     ]);
+    expect(settings.hooks.PreToolUse).toEqual([{ matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: 'murmur hook ask' }] }]);
     expect(readText(jsonPath + '.bak-murmur')).toBe(userJson);
     expect(readText(settingsPath + '.bak-murmur')).toBe(userSettings);
     expect(readText(commandPath + '.bak-murmur')).toBe('my own command');

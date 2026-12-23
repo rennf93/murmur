@@ -4084,3 +4084,66 @@ describe('groups only the owner starts threads in', () => {
     expect(core.answerOnly('boss')).toEqual([]);
   });
 });
+
+describe('a session asking its user', () => {
+  let id: number;
+  const open = (): number | null => store.sessionById(id)!.askId;
+  const state = (messageId: number): string => store.getDeliveries(messageId)[0]!.state;
+
+  beforeEach(() => {
+    store.upsertPeer('boss', null, null, true, now);
+    register('beta');
+    id = core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'c', host: alive(9) }).id;
+  });
+
+  it('sends a question to the owner alone, tagging nobody, and keeps one open', () => {
+    const first = core.askOwner(id, 'Ask @beta first?')!;
+    const one = open()!;
+    expect(store.messageById(one)).toMatchObject({ kind: 'question', body: 'Ask @beta first?' });
+    expect(store.getDeliveries(one).map((d) => d.recipient)).toEqual(['boss']);
+    expect(store.threadMeta(first.threadId)!.name).toBe('Asked in its window');
+    expect(core.askOwner(id, 'Ask @beta first?')).toBeNull();
+    core.askOwner(id, 'Or second?');
+    expect(state(one)).toBe('acknowledged');
+    expect(open()).not.toBe(one);
+    core.settleAsk(id);
+    expect(open()).toBeNull();
+    core.settleAsk(id);
+  });
+
+  it('asks again what the owner marked done, and only clears what they answered', () => {
+    core.askOwner(id, 'Go?');
+    const one = open()!;
+    core.read('boss', [one]);
+    core.ack('boss', [one]);
+    advance(60 * 60 * 1000);
+    core.askOwner(id, 'Go?');
+    const two = open()!;
+    expect(two).not.toBe(one);
+    core.reply('boss', { messageId: two, body: 'yes' });
+    core.settleAsk(id);
+    expect(state(two)).toBe('replied');
+    expect(open()).toBeNull();
+  });
+
+  it('keeps the open question when the next one is refused', () => {
+    core.askOwner(id, 'First?');
+    core.askOwner(id, 'Second?');
+    const two = open()!;
+    expectCoreError(() => core.askOwner(id, 'First?'), 'duplicate');
+    expect(open()).toBe(two);
+    expect(state(two)).toBe('queued');
+  });
+
+  it('keeps the question over a rename and a merge, and archiving settles it', () => {
+    core.askOwner(id, 'Go?');
+    const one = open()!;
+    core.renamePeerByOwner(store.sessionById(id)!.handle, 'renamed');
+    core.mergeByOwner('renamed', 'beta');
+    expect(open()).toBe(one);
+    core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'c', host: alive(9) });
+    expect(core.setArchive(['beta'], true)).toEqual(['beta']);
+    expect(open()).toBeNull();
+    expect(state(one)).toBe('acknowledged');
+  });
+});
