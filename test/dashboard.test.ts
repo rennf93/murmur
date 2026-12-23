@@ -52,7 +52,7 @@ function writeSite(dir: string): void {
     const main = name === 'missing' ? '<main>This page does not exist <a href="%ROOT%chat">Chat</a></main>' : '<main>' + name + '</main>';
     writeFileSync(
       join(dir, 'pages', name + '.html'),
-      '<title>' + name + ' - murmur</title>\n' + main + '\n<script type="module" src="%ROOT%pages/' + name + '.js"></script>\n',
+      '<title>' + name + ' - murmur</title>\n' + main + '\n<link rel="modulepreload" href="%ROOT%app.js">\n<script type="module" src="%ROOT%pages/' + name + '.js"></script>\n',
     );
   }
 }
@@ -706,7 +706,7 @@ describe('dashboard page', () => {
     expect(status).toBe(200);
     expect(text).toContain('<title>' + page + ' - murmur</title>');
     expect(text).toContain('<h1>' + page + '</h1><main>' + page + '</main>');
-    expect(text).toContain('<script type="module" src="/pages/' + page + '.js"></script>');
+    expect(text).toContain('<link rel="modulepreload" href="/app.js">\n<script type="module" src="/pages/' + page + '.js"></script>');
     expect(text.match(/\S+" aria-current="page"/g)).toEqual(['href="/' + rail + '" aria-current="page"']);
     expect(text).toContain(page === 'chat' ? '<nav id="side">' : '<div class="app solo" id="app"><nav id="side" hidden>');
     expect(text).toContain(page === 'chat' ? 'href="#threadlist">Skip to threads' : 'href="#page-' + page + '">Skip to content');

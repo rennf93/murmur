@@ -93,7 +93,8 @@ const MISSING = { page: 'missing', rail: '' };
 const PARTS: ReadonlyArray<readonly [string, RegExp]> = [
   ['title', /<title>.*<\/title>/],
   ['main', /<main[\s>][\s\S]*<\/main>/],
-  ['script', /<script .*<\/script>/],
+  // The page's script, after the modules it says to fetch ahead.
+  ['script', /(?:<link rel="modulepreload"[^>]*>\n)*<script .*<\/script>/],
 ];
 
 // The address part, URL-decoded once, has the shape.

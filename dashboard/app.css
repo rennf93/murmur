@@ -120,15 +120,24 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .set-sec { scroll-margin-top: 24px; }
 .set-sec.stale .set-card { opacity: 0.55; }
 .set-row.end { justify-content: flex-end; }
-/* Page change: only while one runs, so the panes never make a stacking context of their own. */
-.top .conn { margin-left: 0; }
-.paging :is(.page, .panes) { view-transition-name: page; }
-.paging .side { view-transition-name: side; }
+/* Page change, from one document to the next. A captured element takes no clicks, so the root is left out and
+   the page and sidebar are named only once a document has settled: the leaving one fades as a picture, the
+   arriving one is the real thing and slides in under the pointer. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; types: page; }
+}
+::view-transition { pointer-events: none; }
+:root { animation: settled 1ms 100ms forwards; }
+@keyframes settled { to { --settled: 1; } }
+:root:active-view-transition-type(page) { view-transition-name: none; }
+:root:active-view-transition-type(page) :is(.page, .panes) { animation: vt-in 180ms var(--ease-brand) 40ms both; }
+:root:active-view-transition-type(page) .side { animation: vt-side 220ms var(--ease-brand) both; }
+@container style(--settled: 1) {
+  :root:active-view-transition-type(page) :is(.page, .panes) { view-transition-name: page; animation: none; }
+  :root:active-view-transition-type(page) .side { view-transition-name: side; animation: none; }
+}
 ::view-transition-group(*) { animation-duration: 220ms; animation-timing-function: var(--ease-brand); }
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: 120ms; }
 ::view-transition-old(page) { animation: vt-out 80ms ease-in both; }
-::view-transition-new(page) { animation: vt-in 220ms var(--ease-brand) 40ms both; }
-::view-transition-new(side):only-child { animation: vt-side 220ms var(--ease-brand) both; }
 /* The new theme spreads from its button. */
 .theme-wave .rail-on { view-transition-name: none; }
 .theme-wave::view-transition-old(root), .theme-wave::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
@@ -1039,7 +1048,7 @@ a.btn { text-decoration: none; }
 .panel-b .to-chip a { color: inherit; text-decoration: none; }
 .full-b { display: block; border-bottom: 1px solid var(--line); }
 .full-b p { margin-top: 6px; }
-.paging .hero { view-transition-name: hero; }
+:root:active-view-transition-type(page) .hero { view-transition-name: hero; }
 ::view-transition-group(hero) { animation-duration: 380ms; }
 @media (max-width: 1023.98px) { .two { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 767.98px) {

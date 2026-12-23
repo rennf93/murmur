@@ -117,3 +117,27 @@ describe('dashboard modules', () => {
     expect(code.get(file)?.writes).toEqual([]);
   });
 });
+
+/** Everything `file` imports, through all levels. */
+function needs(file: string, seen = new Set<string>()): Set<string> {
+  for (const next of code.get(file)?.imports ?? []) {
+    if (!seen.has(next)) {
+      seen.add(next);
+      needs(next, seen);
+    }
+  }
+  return seen;
+}
+
+describe('dashboard preload lists', () => {
+  it.each(files.filter((f) => f.startsWith('pages/')))('the piece of %s names what it imports, once each', (file) => {
+    const html = readFileSync(new URL(file.replace(/js$/, 'html'), DIR), 'utf8');
+    const listed = [...html.matchAll(/<link rel="modulepreload" href="%ROOT%([^"]+)">/g)].map((m) => m[1] as string);
+    const wanted = [...needs(file)];
+    const line = (to: string): string => '<link rel="modulepreload" href="%ROOT%' + to + '">';
+    expect({
+      missing: wanted.filter((to) => !listed.includes(to)).map(line),
+      tooMuch: listed.filter((to, i) => !wanted.includes(to) || listed.indexOf(to) !== i).map(line),
+    }).toEqual({ missing: [], tooMuch: [] });
+  });
+});
