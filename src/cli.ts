@@ -408,8 +408,8 @@ async function sendAs(
   }
 }
 
-function printTagged(result: { tagged?: string[]; everyone?: true }, out: Sink): void {
-  const tagged = result.everyone === true ? ['everyone'] : (result.tagged ?? []);
+function printTagged(result: { tagged?: string[] }, out: Sink): void {
+  const tagged = result.tagged ?? [];
   if (tagged.length > 0) {
     out('tagged: ' + tagged.join(', ') + '\n');
   }

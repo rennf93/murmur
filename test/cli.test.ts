@@ -1149,13 +1149,6 @@ describe('reply', () => {
     expect(old.err.join('')).toContain('m3 reached only the asker');
   });
 
-  it('send prints an everyone answer as such', async () => {
-    vi.spyOn(MurmurClient.prototype, 'request').mockResolvedValue({ messageId: 3, threadId: 1, seq: 0, deliveries: [], everyone: true });
-    const cap = capture();
-    expect(await runCli(['send', 'x', 'y'], cap.io)).toBe(0);
-    expect(cap.out.join('').split('\n')).toContain('tagged: everyone');
-  });
-
   it('send says so when an older broker dropped its topic', async () => {
     vi.spyOn(MurmurClient.prototype, 'request').mockImplementation(async (msg) => (msg.type === 'send' ? { messageId: 3, threadId: 1, seq: 0, deliveries: [] } : {}) as never);
     const cap = capture();

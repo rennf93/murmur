@@ -3664,13 +3664,28 @@ describe('a tag reaches what it names', () => {
     if (sender === 'ann') expectCoreError(() => send(sender, ['@solo'], '@everyone me'), 'bad_request', line);
   });
 
-  it('closing a thread that began with an announcement tells only who wrote in it', () => {
-    const sent = send('boss', [], '@everyone read', { dashboard: true });
+  it.each<[string, () => number, string[]]>([
+    ['the first message', () => send('boss', [], '@everyone read', { dashboard: true }).threadId, ['ann']],
+    ['a reply', () => {
+      const asked = send('boss', ['ann'], 'q');
+      advance(1);
+      core.reply('boss', { messageId: asked.messageId, body: '@everyone read', dashboard: true });
+      return asked.threadId;
+    }, ['ann']],
+    ['sent into a thread', () => {
+      const { threadId } = send('boss', ['ann'], 'q');
+      advance(1);
+      send('boss', [], '@everyone read', { threadId, dashboard: true });
+      return threadId;
+    }, ['ann']],
+    ['none', () => send('boss', ['ann', 'ben'], 'q').threadId, ['ann', 'ben']],
+  ])('closing a thread tells those concerned, not all an announcement reached: %s', (_name, make, told) => {
+    const threadId = make();
     advance(1);
-    core.reply('ann', { messageId: sent.messageId, body: 'read' });
+    core.reply('ann', { messageId: store.messagesAfter(0, 50).at(-1)!.message.id, body: 'read' });
     advance(1);
-    const { pushes } = core.updateThread('boss', { threadId: sent.threadId, state: 'resolved' });
-    expect(pushes.map((p) => p.recipient)).toEqual(['ann']);
+    const { pushes } = core.updateThread('boss', { threadId, state: 'resolved' });
+    expect(pushes.map((p) => p.recipient).sort()).toEqual(told);
   });
 
   it('@everyone with no session to reach is refused', () => {

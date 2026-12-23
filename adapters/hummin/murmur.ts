@@ -258,7 +258,7 @@ function fmtDeliveries(r: Json): string {
 	lines.push(`message ${String(r.messageId)} thread ${String(r.threadId)} seq ${String(r.seq)}`);
 	if (r.continues !== undefined) lines.push(`thread ${String(r.continues)} is full, this went to thread ${String(r.threadId)}, which goes on from it`);
 	if (r.fullInbox !== undefined) lines.push(`left out, inbox full: ${(r.fullInbox as string[]).join(", ")}`);
-	const tagged = r.everyone === true ? ["everyone"] : ((r.tagged as string[] | undefined) ?? []);
+	const tagged = (r.tagged as string[] | undefined) ?? [];
 	if (tagged.length > 0) lines.push(`tagged: ${tagged.join(", ")}`);
 	lines.push(...((r.notes as string[] | undefined) ?? []));
 	return lines.join("\n");
