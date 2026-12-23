@@ -1,4 +1,5 @@
 /* Requests to the server and their errors, and the key they carry. */
+import { ROOT } from './links.js';
 import { lsGet } from './prefs.js';
 
 // The key is this browser's: localStorage, or only this tab's memory where that is refused.
@@ -11,7 +12,7 @@ export async function api(path, opts = {}) {
   const used = key;
   let res;
   try {
-    res = await fetch(path, {
+    res = await fetch(ROOT + path.slice(1), {
       method: opts.method || 'GET',
       headers: Object.assign(opts.open ? {} : { Authorization: 'Bearer ' + used }, opts.body ? { 'Content-Type': 'application/json' } : {}),
       body: opts.body ? JSON.stringify(opts.body) : undefined,

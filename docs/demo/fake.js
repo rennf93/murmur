@@ -705,6 +705,8 @@ const answer = (statusCode, body) => {
 
 window.fetch = async (path, o = {}) => {
   const url = new URL(path, 'http://demo.invalid');
+  // The page asks below its own folder.
+  url.pathname = url.pathname.slice(Math.max(0, url.pathname.indexOf('/api/')));
   if (url.host !== 'demo.invalid' || !url.pathname.startsWith('/api/')) throw new TypeError('the demo sends nothing');
   const route = ROUTES[(o.method || 'GET') + ' ' + url.pathname];
   try {

@@ -2,6 +2,7 @@
 import { el } from './dom.js';
 import { state } from './state.js';
 import { KEPT, api, key } from './api.js';
+import { ROOT } from './links.js';
 import { refreshPage } from './nav.js';
 import { noteMessage, refreshSoon, reloadAll, setStale, threadCount } from './store.js';
 import { relink } from './thread-head.js';
@@ -20,7 +21,7 @@ export function connectSSE() {
   if (es) es.close();
   clearTimeout(retryTimer);
   if (!state.stale) setConn('connecting');
-  es = new EventSource('/api/stream?t=' + encodeURIComponent(key));
+  es = new EventSource(ROOT + 'api/stream?t=' + encodeURIComponent(key));
   es.onopen = () => { setConn('live'); if (state.stale) { setStale(false); dropKept(); reloadAll(); syncThread(); refreshDeliveries(); refreshPage(); } };
   es.addEventListener('message', (ev) => {
     let m;
