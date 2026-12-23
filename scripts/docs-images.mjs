@@ -23,6 +23,17 @@ const PICTURES = [
   ['sessions', 'sessions', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
   ['session', 'session/load-tester', DESKTOP, `await find('h1', 'load-tester'); await find('.att');`],
   ['phone-chat', 'chat', PHONE, CONVERSATION],
+  ['overview', 'overview', DESKTOP, `await find('.att', 'Which retry limit'); await find('.map-more, .node');`],
+  ['phone-overview', 'overview', PHONE, `await find('.att', 'Which retry limit');`],
+  ['usage', 'usage', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
+  ['health', 'health', DESKTOP, `await find('.att', 'load-tester'); await find('.tbl tbody tr', 'studio');`],
+  ['group-threads', 'group/team-api', DESKTOP, `await find('.thread-row', 'Pagination'); await find('h2', 'Asked from other groups');`],
+  ['new-thread', 'group/team-api', DESKTOP, `click(await find('.ph-btns button', 'New thread'));
+    type('.compose .field.topic input', 'Export format');
+    type('.compose textarea', 'CSV or JSON for the order exports? Say which one your clients read.');`],
+  ['tags', 'chat', DESKTOP, `${CONVERSATION}
+    const box = await find('.dock-ta'); box.focus(); box.value = 'Can you check this, @'; box.setSelectionRange(box.value.length, box.value.length);
+    box.dispatchEvent(new Event('input', { bubbles: true })); await find('.tag-list [role=option]');`],
 ];
 
 import { spawn } from 'node:child_process';
@@ -88,7 +99,7 @@ const helpers = `
   const key = (x, k) => node(x).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 `;
 const settle = `
-  document.activeElement?.blur();
+  if (!document.querySelector('.tag-list:not([hidden])')) document.activeElement?.blur();
   const scroll = document.querySelector('.tv-scroll');
   if (scroll) scroll.scrollTop = scroll.scrollHeight;
   await document.fonts.ready;

@@ -9,4 +9,6 @@ exclude = [
   # because the tag is pushed after that PR merges.
   '^https://github\.com/rennf93/murmur/compare/',
   '^https://github\.com/rennf93/murmur/releases/tag/',
+  # The demo's dashboard is copied into the built site by scripts/docs_demo.py.
+  '^file://.*/docs/demo/app$',
 ]

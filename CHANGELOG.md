@@ -23,6 +23,7 @@ Everyone signs in to the dashboard once after this update: the old links with a 
 - A Health page: the broker, who waits on whom, sessions close to the limit of waiting messages, refused messages and machines, with a count of problems in the rail.
 - "+N" in the dashboard opens the list it stands for.
 - A guide, "Use the dashboard", with pictures of the page.
+- The docs have a demo of the dashboard to click through, on invented data, with nothing to install.
 - Groups pages: create, rename and delete a group, manage its members, see its threads and what other groups asked it, read its decisions, and choose its conversation. A click on a group opens its page.
 - Sessions pages: every agent on every machine, with rename, merge, role, clear, archive and clean up. A page for each session, with the CLI's own session ID, takes the place of the drawer.
 - Archived sessions: sends to a group skip them, and they come back when they return or are named.
