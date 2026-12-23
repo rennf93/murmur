@@ -75,7 +75,7 @@ html, body { margin: 0; height: 100%; }
 body { font: 14px/20px var(--font); color: var(--fg); background: var(--surface-0); -webkit-font-smoothing: antialiased; overflow: hidden; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 button:disabled { cursor: default; }
-:where(a.row, a.peer, a.peer-more, a.mi, a.ti, a.pal-item, a.toast-act, a.back-btn, a.ref) { color: inherit; text-decoration: none; }
+:where(a.row, a.peer, a.peer-more, a.mi, a.ti, a.pal-item, a.toast-act, a.back-btn, a.ref, a.msg-reply) { color: inherit; text-decoration: none; }
 input, textarea { font: inherit; color: inherit; }
 h1, h2, h3, p, dl, dd, ul, ol { margin: 0; }
 code, pre, kbd { font-family: var(--mono); }
@@ -906,7 +906,7 @@ a.btn { text-decoration: none; }
 .tbl tbody tr { position: relative; }
 .tbl tbody tr .who-name { position: static; }
 .tbl tbody tr a.who-name::after { content: ""; position: absolute; inset: 0; }
-.tbl tbody tr :is(button, input, a:not(.who-name), time) { position: relative; z-index: 1; }
+.tbl tbody tr :is(button, input, a:not(.who-name), [title]:not(.who-name)) { position: relative; z-index: 1; }
 .who > div { flex: 1; min-width: 0; }
 .cut { display: inline-block; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .tbl a.badge .cut { max-width: 16ch; }

@@ -1,11 +1,10 @@
 /* Groups: the table of them. */
-import { elsewhere, empty, h, icon } from '../dom.js';
+import { empty, h, icon } from '../dom.js';
 import { state } from '../state.js';
 import { nameOf, peerOf, plural, timeEl } from '../format.js';
-import { visit } from '../links.js';
 import { handed } from '../handover.js';
 import { avatar, groupAv, personItem, showList } from '../people.js';
-import { OLD, draw, failure, href, load, loaded, muted, note, skeleton } from '../rows.js';
+import { OLD, draw, failure, href, load, loaded, muted, note, rowLink, skeleton } from '../rows.js';
 import { newGroup } from '../new-group.js';
 import { oldBroker, threadOf, threads, titleOf } from '../group-tabs.js';
 import { start } from '../frame.js';
@@ -41,7 +40,7 @@ function paintList(host, body, error) {
         cell('Unanswered', 'r', stale ? muted('-') : g.unanswered ? String(g.unanswered) : muted('0')),
         cell('This week', 'r xl', stale ? muted('-') : g.week ? String(g.week) : muted('0')),
         cell('Last message', 'r', stale ? muted('-') : g.lastAt ? timeEl(g.lastAt) : muted('None')));
-      row.addEventListener('click', (e) => { if (!elsewhere(e) && !e.target.closest('a, button')) visit(href(g.name)); });
+      rowLink(row, href(g.name));
       return row;
     });
     const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });

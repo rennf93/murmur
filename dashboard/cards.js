@@ -1,6 +1,6 @@
 /* One thread's messages: the cards, delivery marks, live arrivals, where the owner left off. */
 import { thread } from './links.js';
-import { $, el, h, icon, nearBottom, reduced } from './dom.js';
+import { $, el, elsewhere, h, icon, nearBottom, reduced } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { DATE_SHORT, nameOf, now, plural, timeEl } from './format.js';
 import { api } from './api.js';
@@ -120,8 +120,9 @@ function card(m) {
   const meta = [
     m.kind ? h('span', { class: 'badge k-' + m.kind, text: m.kind }) : null,
     m.verdict ? h('span', { class: 'badge v-' + m.verdict, text: m.verdict }) : null,
-    m.inReplyTo ? h('button', { type: 'button', class: 'msg-reply', title: 'Jump to the message this replies to', onclick: () => openMessage(m.inReplyTo) },
-      icon('reply', 'xs'), 'reply to m' + m.inReplyTo) : null,
+    // A reply is stored in the thread of the message it answers, so the address is known.
+    m.inReplyTo ? h('a', { href: thread(m.threadId, m.inReplyTo), class: 'msg-reply', title: 'Jump to the message this replies to',
+      onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openMessage(m.inReplyTo); } }, icon('reply', 'xs'), 'reply to m' + m.inReplyTo) : null,
   ].filter(Boolean);
   return h('article', { class: 'msg' + (isWaiting(m) ? ' waiting' : ''), id: 'm-' + m.id, 'data-id': m.id, 'data-seq': m.seq,
     'aria-label': 'Message m' + m.id + ' from ' + nameOf(m.sender) },
