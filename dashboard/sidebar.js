@@ -6,8 +6,8 @@ import { openKeys } from './windows.js';
 import { go } from './nav.js';
 import { avatar } from './people.js';
 import { goWaiting } from './threads.js';
-import { newGroup } from './groups.js';
-import { cleanUp } from './sessions.js';
+import { newGroup } from './new-group.js';
+import { cleanUp } from './session-actions.js';
 
 function peerRow(p) {
   const you = p.isOwner;

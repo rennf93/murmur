@@ -1,6 +1,5 @@
-/* murmur dashboard. Plain ES modules, no build step; theme.js runs first.
-   Sections: sign in, data loading, render (people, list, thread),
-   layers (palette, composer, shortcuts), live, boot.
+/* murmur dashboard, the start: the pages, what the router is handed, and boot. theme.js runs first.
+   Plain ES modules, no build step.
    Security: agent text only ever reaches the DOM through textContent / text nodes. */
 
 import { $, MOD, el, hydrateIcons, signedOut } from './dom.js';
@@ -30,7 +29,7 @@ import settings from './settings.js';
 import { groupPage, groupsPage } from './groups.js';
 import { sessionPage, sessionsPage } from './sessions.js';
 
-/* ---------- thread view ---------- */
+/* ---------- the chat page ---------- */
 /** The chat page for an address: [], ['t214'] or ['t214', 'm6574']. */
 function openChat(host, args) {
   const tm = /^t(\d+)$/.exec(args[0] || '');

@@ -3,72 +3,22 @@ import { empty, h, icon, skRow } from './dom.js';
 import { state } from './state.js';
 import { DATE_SHORT, clientName, nameOf, peerOf, peerSince, plural, subjectParts, timeEl } from './format.js';
 import { api } from './api.js';
-import { announce, closeLayer, confirmFresh, here, once, openLayer, toast } from './windows.js';
+import { announce, confirmFresh, here, once, toast } from './windows.js';
 import { go } from './nav.js';
 import { openMessage } from './jump.js';
 import { avatar, groupAv, personItem, showList, stack } from './people.js';
 import { makePicker } from './picker.js';
-import { groupCall, loadGroups, loadStatus } from './store.js';
+import { groupCall, loadGroups } from './store.js';
 import { renameThread } from './thread-head.js';
 import { holdKeys, lendThread, returnThread } from './thread.js';
 import { openComposer, openConversation } from './compose.js';
+import { OLD, STATE_WORD, clean, cut, draw, failure, follow, groupOf, href, load, loaded, meter, muted, note, skeleton, twin } from './rows.js';
+import { closeWin, newGroup, takeNamed, win } from './new-group.js';
 
-export const OLD = 'Restart the broker to use this.';
 const PAGE = 30;
 const TABS = [['conversation', 'Conversation'], ['topics', 'Topics'], ['decisions', 'Decisions'], ['members', 'Members'], ['settings', 'Settings']];
-const groupOf = (name) => state.groups.find((g) => g.name === name);
 /** A broker of 0.6.0 answers groups without their detail, and ignores a search by group. */
 const oldBroker = (g) => g.lastAt === undefined;
-const clean = (v) => v.trim().replace(/^@/, '');
-const href = (name, tab) => '#/group/' + name + (tab ? '/' + tab : '');
-export const note = (text) => h('p', { class: 'note-l', text });
-export const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
-export const muted = (text) => h('span', { class: 'muted', text });
-/** A value kept to its column; the whole of it in the tooltip and to a screen reader. */
-export const cut = (text, title = text) => h('span', { class: 'cut', title, text });
-
-/** The one known as `name` and made at `born`, under the name it has now. Two made in one millisecond are told apart by name only. */
-export function follow(list, key, name, born) {
-  const named = list.find((x) => x[key] === name);
-  if (!born || (named && named.createdAt === born)) return named;
-  const made = list.filter((x) => x.createdAt === born);
-  return made.length === 1 ? made[0] : named;
-}
-/** A session and a group may share a name. Says what a bare name means then; isGroup: the one being named. */
-export function twin(name, isGroup) {
-  const other = isGroup ? state.peers.some((p) => p.handle === name) : !!groupOf(name);
-  return other ? 'A ' + (isGroup ? 'session' : 'group') + ' is called ' + name + ' too: ' + name + ' means the session, @' + name + ' the group.' : '';
-}
-
-/** Rebuilds only what changed, and the control that had focus keeps it, or the one that took its place. */
-export function draw(node, sig, make) {
-  if (node.dataset.sig === sig) return;
-  node.dataset.sig = sig;
-  const had = node.contains(document.activeElement) ? document.activeElement.dataset.k : null;
-  // Rows: keys are "kind:name", and a row that went away leaves its place to the next one.
-  const kind = had && had.includes(':') ? had.slice(0, had.indexOf(':') + 1) : null;
-  const kin = () => [...node.querySelectorAll('[data-k^="' + kind + '"]')];
-  const at = kind ? kin().indexOf(document.activeElement) : -1;
-  node.replaceChildren(...[make()].flat(Infinity).filter(Boolean));
-  let back = had && node.querySelector('[data-k="' + CSS.escape(had) + '"]');
-  if (!back && at >= 0) back = kin()[Math.min(at, kin().length - 1)];
-  if (back) back.focus({ preventScroll: true });
-}
-export const failure = (e, retry) => empty('alert', e.code === 'broker_down' ? 'The broker is not running' : 'Could not load this', e.code === 'broker_down' ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry });
-
-/** Groups and their members' state. What was loaded before stays, dimmed, while the broker is away. */
-export let loaded = false;
-export async function load(host) {
-  try {
-    await Promise.all([loadStatus(), loadGroups()]);
-    loaded = true;
-    host.classList.remove('away');
-    return null;
-  } catch (e) {
-    host.classList.toggle('away', loaded);
-    return e;
-  }
-}
 
 /* The title of a thread, and how long it is, for the conversations of the table and Settings. */
 const threads = new Map();
@@ -85,58 +35,6 @@ const titleOf = (id) => {
 };
 
 /* ---------- windows ---------- */
-function win(title, body, focus) {
-  const layer = document.getElementById('group-layer');
-  layer.onclick = (e) => { if (e.target.closest('[data-close]')) closeLayer(layer); };
-  layer.querySelector('h2').textContent = title;
-  layer.querySelector('.win-body').replaceChildren(...body.filter(Boolean));
-  openLayer(layer, focus);
-}
-const closeWin = () => closeLayer(document.getElementById('group-layer'));
-let atName = null; // the group just made here: its page takes the focus to its name
-
-export function newGroup(preset = []) {
-  const members = preset.slice();
-  const nameErr = h('p', { class: 'err', id: 'ng-err', role: 'alert' });
-  const memberErr = h('p', { class: 'err', role: 'alert' });
-  const nameIn = h('input', { id: 'ng-name', type: 'text', maxlength: '33', placeholder: 'For example reviewers', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-describedby': 'ng-err' });
-  const chips = h('span', { class: 'to-chips' });
-  const hint = h('p', { class: 'muted' });
-  const create = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, text: 'Create group' });
-  const say = (text) => { nameErr.textContent = text; if (text) nameIn.setAttribute('aria-invalid', 'true'); else nameIn.removeAttribute('aria-invalid'); };
-  const paint = () => {
-    chips.replaceChildren(...members.map((hd) => h('span', { class: 'to-chip' }, avatar(hd), h('span', { class: 'clip', title: nameOf(hd), text: nameOf(hd) }),
-      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { members.splice(members.indexOf(hd), 1); paint(); picker.input.focus(); } }, icon('x', 'xs')))));
-    const taken = groupOf(clean(nameIn.value));
-    say(taken ? 'A group called ' + taken.name + ' already exists.' : '');
-    hint.textContent = taken ? '' : twin(clean(nameIn.value), true);
-    create.disabled = !clean(nameIn.value) || !!taken;
-  };
-  const picker = makePicker({ chips, placeholder: 'Add people', exclude: () => members, onError: (m) => { memberErr.textContent = m; },
-    onPick: (hd) => { members.push(hd); memberErr.textContent = ''; paint(); }, onBackspace: () => { members.pop(); paint(); } });
-  const submit = once(async () => {
-    if (create.disabled) return;
-    create.disabled = true;
-    const name = clean(nameIn.value);
-    try {
-      await groupCall('create', name, members.slice());
-      toast('Created group ' + name);
-      if (here(nameIn)) { closeWin(); atName = name; go(href(name)); }
-    } catch (e) {
-      if (!here(nameIn)) { toast('Could not create group ' + name + ': ' + e.message, 'err'); return; }
-      say(e.message); create.disabled = false; nameIn.focus();
-    }
-  });
-  nameIn.addEventListener('input', paint);
-  nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
-  create.addEventListener('click', submit);
-  paint();
-  win('New group', [
-    h('div', { class: 'field' }, h('label', { for: 'ng-name', text: 'Name' }), nameIn, nameErr, hint),
-    h('div', { class: 'field' }, h('label', { for: picker.input.id, text: 'Members' }), picker.el, memberErr),
-    h('div', { class: 'win-foot' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-close': true, text: 'Cancel' }), create),
-  ], nameIn);
-}
 
 /** Thirty threads of a group at a time, newest first. */
 const threadsPath = (name, q, filter, last) => '/api/threads?limit=' + PAGE + '&group=' + name
@@ -401,16 +299,6 @@ function decisionsTab(at) {
   return { el, refresh: stale ? () => {} : load, leave() {} };
 }
 
-export const STATE_WORD = { busy: 'Working', idle: 'Idle', online: 'Online', offline: 'Offline', 'presumed-offline': 'Offline' };
-export const CAP = 200; // waiting messages at which the broker refuses more
-export function meter(p) {
-  const open = p.unanswered ?? p.unread ?? 0;
-  if ((p.backlog || 0) < 100) return open ? h('span', { class: 'num', text: String(open) }) : muted('0');
-  return h('span', { class: 'meter hot', title: p.backlog + ' of ' + CAP + ' messages waiting' },
-    h('i', { 'aria-hidden': 'true' }, h('b', { style: { width: Math.min(100, (p.backlog / CAP) * 100) + '%' } })),
-    h('span', { class: 'num', text: String(p.backlog) }), h('span', { class: 'sr-only', text: ' of ' + CAP + ' messages waiting' }));
-}
-
 function membersTab(at) {
   const err = h('p', { class: 'err', role: 'alert' });
   const picker = makePicker({ label: 'Add a session', placeholder: 'Add a session by name', exclude: () => (groupOf(at.name) || { members: [] }).members, onError: (m) => { err.textContent = m; },
@@ -624,7 +512,7 @@ function paintGroup(error) {
   nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = false;
   nodes.body.hidden = true;
   nodes.title.textContent = g.name;
-  if (atName === g.name) { atName = null; nodes.title.focus({ preventScroll: true }); }
+  if (takeNamed(g.name)) nodes.title.focus({ preventScroll: true });
   nodes.meta.textContent = [plural(g.members.length, 'member', 'members'),
     ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', g.unanswered + ' unanswered']),
     'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ');
