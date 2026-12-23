@@ -8,6 +8,7 @@ import { Readable } from 'node:stream';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fillInbox, fillThread } from './fixtures/full.js';
+import { loopbackPort } from './fixtures/port.js';
 import { THREAD_CAP } from '../src/protocol.js';
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
@@ -1337,16 +1338,6 @@ describe('dashboard command', () => {
   const status = (url: URL, key: string): Promise<Response> =>
     fetch('http://127.0.0.1:' + url.port + '/api/status', { headers: { authorization: 'Bearer ' + key, connection: 'close' } });
 
-  async function freePort(): Promise<number> {
-    const server = createServer();
-    await new Promise<void>((resolve) => {
-      server.listen(0, resolve);
-    });
-    const { port } = server.address() as AddressInfo;
-    server.close();
-    return port;
-  }
-
   beforeEach(async () => {
     dnsState.names = { localhost: ['127.0.0.1'], 'studio.lan': ['127.0.0.1'] };
     await newHome();
@@ -1365,7 +1356,7 @@ describe('dashboard command', () => {
     Object.assign(dnsState.names, names);
     const handlers = trapSignals();
     const cap = capture();
-    const run = runCli(['dashboard', '--port', '0'], cap.io);
+    const run = runCli(['dashboard', '--port', String(await loopbackPort())], cap.io);
     const url = await urlOf(cap, run);
     expect(url.hostname).toBe(host);
     expect(readFileSync(cap.opened[0] as string, 'utf8')).toContain('url=http://' + host + ':' + url.port + '/#code=');
@@ -1393,7 +1384,7 @@ describe('dashboard command', () => {
     const { access } = await newHome();
     const handlers = trapSignals();
     const first = capture();
-    const run = runCli(['dashboard', '--port', '0', '--no-open'], first.io);
+    const run = runCli(['dashboard', '--port', String(await loopbackPort()), '--no-open'], first.io);
     const url = await urlOf(first, run);
     access.set({ host: 'gone.lan' });
     const second = capture();
@@ -1410,7 +1401,7 @@ describe('dashboard command', () => {
     const broker = await startBroker(process.env.MURMUR_HOME as string);
     const handlers = trapSignals();
     const cap = capture();
-    const run = runCli(['dashboard', '--port', '0'], cap.io);
+    const run = runCli(['dashboard', '--port', String(await loopbackPort())], cap.io);
     const url = await urlOf(cap, run);
     expect(url.href).toBe('http://localhost:' + url.port + '/');
     expect((await fetch('http://127.0.0.1:' + url.port + '/')).status).toBe(200);
@@ -1426,7 +1417,7 @@ describe('dashboard command', () => {
   it("never puts a code in the opener's arguments", async () => {
     const handlers = trapSignals();
     const cap = capture();
-    const run = runCli(['dashboard', '--port', '0'], cap.io);
+    const run = runCli(['dashboard', '--port', String(await loopbackPort())], cap.io);
     await urlOf(cap, run);
     expect(cap.opened).toEqual([join(process.env.MURMUR_HOME as string, 'open.html')]);
     expect(cap.out.join('')).toMatch(/If no browser opens, open that address and enter the code \S{4}-\S{4} \(10 minutes\)\.\n$/);
@@ -1438,7 +1429,7 @@ describe('dashboard command', () => {
   it('prints no code and opens nothing with --no-open', async () => {
     const handlers = trapSignals();
     const cap = capture();
-    const run = runCli(['dashboard', '--port', '0', '--no-open'], cap.io);
+    const run = runCli(['dashboard', '--port', String(await loopbackPort()), '--no-open'], cap.io);
     const url = await urlOf(cap, run);
     handlers.get('SIGINT')?.();
     expect(await run).toBe(0);
@@ -1450,7 +1441,7 @@ describe('dashboard command', () => {
     const { access } = await newHome();
     const handlers = trapSignals();
     const cap = capture();
-    const run = runCli(['dashboard', '--port', '0', '--no-open'], cap.io);
+    const run = runCli(['dashboard', '--port', String(await loopbackPort()), '--no-open'], cap.io);
     const url = await urlOf(cap, run);
     expect(cap.err.join('')).toBe('murmur dashboard: the broker is not reachable, trying again until it is\n');
     expect((await status(url, keyFor(access))).status).toBe(503);
@@ -1463,7 +1454,7 @@ describe('dashboard command', () => {
     const first = await startBroker(dir);
     const handlers = trapSignals();
     const cap = capture();
-    const run = runCli(['dashboard', '--port', '0', '--no-open'], cap.io);
+    const run = runCli(['dashboard', '--port', String(await loopbackPort()), '--no-open'], cap.io);
     const url = await urlOf(cap, run);
     const key = keyFor(access);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -1486,7 +1477,7 @@ describe('dashboard command', () => {
   it('opens the running dashboard instead of starting a second one, and remembers --port', async () => {
     const { access } = await newHome();
     const handlers = trapSignals();
-    const port = await freePort();
+    const port = await loopbackPort();
     const first = capture();
     const run = runCli(['dashboard', '--port', String(port)], first.io);
     await urlOf(first, run);
@@ -1561,7 +1552,7 @@ describe('dashboard command', () => {
     const [line, hint] = cap.out;
     const code = /^Open http:\/\/localhost:7787\/ and enter (\S{4}-\S{4}) within 10 minutes\.\n$/.exec(line as string)?.[1] as string;
     expect(hint).toBe('Other devices reach it once you turn on Settings, Access, Share on the local network.\n');
-    const server = await startDashboard({ request: async <T>() => ({}) as T }, { port: 0, access, busToken: 't' });
+    const server = await startDashboard({ request: async <T>() => ({}) as T }, { port: await loopbackPort(), access, busToken: 't' });
     const res = await fetch('http://127.0.0.1:' + String(server.port) + '/api/signin', {
       method: 'POST',
       headers: { 'content-type': 'application/json', connection: 'close' },

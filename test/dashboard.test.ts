@@ -13,8 +13,9 @@ import { runCli } from '../src/cli.js';
 import { startDashboard } from '../src/dashboard.js';
 import type { Dashboard, DashboardClient, DashboardOptions } from '../src/dashboard.js';
 import { MurmurError } from '../src/protocol.js';
+import { loopbackPort } from './fixtures/port.js';
 
-// Real HTTP to 127.0.0.1 port 0 against a fake broker client. The poll timer
+// Real HTTP to 127.0.0.1 against a fake broker client. The poll timer
 // is set far out of reach; tests drive dash.poll() themselves, so no sleeps.
 
 const TOKEN = 'a'.repeat(64);
@@ -63,8 +64,8 @@ mkdirSync(join(assetsPath, 'pages', 'sub.js'));
 const assetsDir = pathToFileURL(assetsPath + '/');
 
 const signedIn = (): string => (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
-const start = (client: DashboardClient = fake, o: Partial<DashboardOptions> = {}): Promise<Dashboard> =>
-  startDashboard(client, { port: 0, access, busToken: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir, lookup, ...o });
+const start = async (client: DashboardClient = fake, o: Partial<DashboardOptions> = {}): Promise<Dashboard> =>
+  startDashboard(client, { port: await loopbackPort(), access, busToken: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir, lookup, ...o });
 let extra = '';
 const lookup = async (name: string): Promise<string[]> => (name === 'studio.lan' ? ['127.0.0.1'] : []);
 
