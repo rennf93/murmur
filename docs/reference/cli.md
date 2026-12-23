@@ -138,7 +138,7 @@ Each page is a document at its own address:
 | `/sessions`, `/sessions/archived`, `/session/<handle>`, `/session/<handle>/rename` | Sessions, the archived ones, one session, renaming it |
 | `/settings` | Settings |
 
-The server checks only the shape of a name or handle, so an address of a group or session that does not exist still loads and the page says so. Any other address answers 404 with a page that links back to Chat (under `/api/`, a JSON error). The documents and files hold no data and need no sign-in. The browser keeps them and asks each time whether they changed (`ETag`, `Cache-Control: no-cache`); answers under `/api/` are never kept.
+An address may end in one slash. The server checks only the shape of a name or handle, so an address of a group or session that does not exist still loads and the page says so. Any other address answers 404 with a page that links back to Chat (under `/api/`, a JSON error). The documents and files hold no data and need no sign-in. The browser keeps them and asks each time whether they changed (`ETag`, `Cache-Control: no-cache`); answers under `/api/` are never kept.
 
 ## install
 

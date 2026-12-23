@@ -141,3 +141,13 @@ describe('dashboard preload lists', () => {
     }).toEqual({ missing: [], tooMuch: [] });
   });
 });
+
+describe('dashboard addresses', () => {
+  const others = (readdirSync(DIR, { recursive: true }) as string[]).filter((f) => /\.(?:js|html|css|svg)$/.test(f) && f !== 'links.js').sort();
+
+  it.each(others)('%s names no address of a page: links.js does', (file) => {
+    const found = readFileSync(new URL(file, DIR), 'utf8').split('\n')
+      .flatMap((text, i) => (/['"`](?:#\/|\/(?:chat|group|session|settings))/.test(text) ? ['line ' + String(i + 1) + ': ' + text.trim()] : []));
+    expect(found).toEqual([]);
+  });
+});

@@ -107,8 +107,10 @@ function shaped(part: string, shape: RegExp): boolean {
 }
 
 function pageAt(path: string): string | undefined {
+  // One slash at the end names the same page, as in the old hash addresses.
+  const plain = path.replace(/(?<=.)\/$/, '');
   for (const { at, page, name } of ROUTES) {
-    const m = at.exec(path);
+    const m = at.exec(plain);
     if (m !== null) {
       return name === undefined || shaped(m[1] as string, name) ? page : undefined;
     }
