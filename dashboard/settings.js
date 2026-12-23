@@ -7,7 +7,9 @@ import { api, key } from './api.js';
 import { announce, confirmDialog, copyText, here, once, openKeys, toast } from './windows.js';
 import { setThemePref } from './looks.js';
 import { loadSettings, loadStatus } from './store.js';
-import { forgetDrafts, lostKey, paintSendHints, renderPeers } from './app.js';
+import { paintSendHints } from './box-tools.js';
+import { forgetDrafts } from './box.js';
+import { lostKey, renderPeers } from './app.js';
 
 const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
 function switchEl(label, on, onChange) {

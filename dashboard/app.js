@@ -3,34 +3,33 @@
    layers (palette, composer, shortcuts), live, boot.
    Security: agent text only ever reaches the DOM through textContent / text nodes. */
 
-import {
-  $, MOD, autogrow, debounce, el, empty, h, hydrateIcons, icon, nearBottom, radioGroup, reduced, rolls, signedOut, sk, skCard, skPeer, skRow, typing,
-} from './dom.js';
+import { $, MOD, debounce, el, empty, h, hydrateIcons, icon, nearBottom, reduced, rolls, signedOut, sk, skCard, skPeer, skRow, typing } from './dom.js';
 import { lsGet, lsSet, prefs } from './prefs.js';
 import { onRedraw, state } from './state.js';
 import {
-  DATE_SHORT, KINDS, PRES_ORDER, PRES_WORD, VERDICTS, ago, clientName, fmtN, folderOf, isArchived, isGroupName, isLive, machineOf, nameOf, now,
-  peerSince, plural, refreshTimes, rel, subjectParts, timeEl,
+  DATE_SHORT, KINDS, PRES_WORD, ago, clientName, fmtN, folderOf, isLive, machineOf, nameOf, now, peerSince, plural, refreshTimes, subjectParts, timeEl,
 } from './format.js';
-import { KEPT, KEY, UNSURE, api, key, onTrouble, setKey } from './api.js';
+import { KEY, api, key, onTrouble, setKey } from './api.js';
 import {
-  announce, clearDock, closeLayer, closePop, copyText, hideTip, layers, menuKeys, moved, openKeys, openLayer, openMenu, openPopover, openedPop, toast,
-  trapTab, wireTips,
+  announce, closeLayer, closePop, copyText, hideTip, layers, menuKeys, moved, openKeys, openMenu, openPopover, openedPop, toast, trapTab, wireTips,
 } from './windows.js';
 import { watchScrollbars } from './scrollbars.js';
 import { clickThrough, paintTheme, toggleTheme } from './looks.js';
 import {
   PAGES, at, chatHash, chatPage, closeNav, go, keepAt, kept, mqNarrow, openNav, page, refreshPage, restoreAt, route, setAt, showPane, syncSide, wire,
 } from './nav.js';
-import { WENT_ON, isMsgRef, leftOutNotice, openMessage, openRef, openThread, scrollToMsg, viewShown, wentOnLink } from './jump.js';
+import { isMsgRef, openMessage, openRef, openThread, scrollToMsg, viewShown } from './jump.js';
 import { bodyBlock, inline, linkRefs } from './body.js';
-import { avatar, groupAv, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
-import { makePicker, nextUid } from './picker.js';
+import { avatar, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
 import {
-  PAGE, filterQS, groupOfThread, isWaiting, listError, listQS, loadGroups, loadInbox, loadSettings, loadStatus, loadThreads, markDone, noteMessage,
-  oldBroker, refilter, refreshSoon, reloadAll, statusKnown, threadCount, threadParticipants, threadSubject, threadUpdate, threadWaitingIds,
+  PAGE, filterQS, groupOfThread, isWaiting, listError, listQS, loadInbox, loadSettings, loadStatus, loadThreads, markDone, noteMessage, oldBroker,
+  refilter, refreshSoon, reloadAll, statusKnown, threadCount, threadParticipants, threadSubject, threadUpdate, threadWaitingIds,
 } from './store.js';
 import { connectSSE, es, retryTimer, setConn } from './stream.js';
+import { showKept } from './box.js';
+import { buildDock } from './dock.js';
+import { openComposer } from './compose.js';
+import { buildPalFilters, buildPalette, findThreads, openPalette, pal, palFilterVis, palKeys } from './palette.js';
 import settings from './settings.js';
 import { groupPage, groupsPage, newGroup } from './groups.js';
 import { cleanUp, sessionPage, sessionsPage } from './sessions.js';
@@ -247,12 +246,6 @@ export function setPerson(handle) {
   renderPeers();
   if (handle && state.view === 'waiting') setView('all'); else refilter();
   if (mqNarrow.matches) closeNav();
-}
-export function openConversation(name) {
-  const g = state.groups.find((x) => x.name === name);
-  if (mqNarrow.matches) closeNav();
-  if (g && g.threadId) { openThread(g.threadId); return; }
-  openComposer({ to: ['@' + name], ctx: '@' + name + ' has no conversation yet. Your first message starts it.' });
 }
 /* ---------- thread list ---------- */
 const metaOf = (t) => ({ name: (t && t.name) || null, tstate: t && t.state === 'resolved' ? 'resolved' : 'open', archived: !!(t && t.archived) });
@@ -563,7 +556,7 @@ function setView(v) {
   announce(v === 'waiting' ? 'Waiting on you' : 'All threads');
   if (state.pane === 'view' && mqNarrow.matches) go('#/chat');
 }
-function goView(v) {
+export function goView(v) {
   if (page !== chatPage) go(mqNarrow.matches ? '#/chat' : chatHash);
   setView(v);
 }
@@ -901,7 +894,7 @@ function placeSince() {
   const c = m && $('#m-' + m.id, el.view);
   if (c) c.before(h('div', { class: 'since', role: 'separator', 'aria-label': sinceLabel(state.since) }, h('span', { text: sinceLabel(state.since) })));
 }
-function renderCards() {
+export function renderCards() {
   const t = state.thread;
   const col = $('#tv-col', el.view);
   const kids = [];
@@ -946,7 +939,7 @@ function delivRow(dels) {
     }),
     dels.length > 8 ? plusBtn(dels.length - 8, 'Recipients', () => dels.map((d) => Object.assign(personItem(d.recipient), { sub: (DELIV[d.state] || ['', d.state])[1] })), 'dchip more') : null);
 }
-function paintHead() {
+export function paintHead() {
   const t = state.thread;
   const pillSlot = $('#tv-wait', el.view);
   const actSlot = $('#tv-done', el.view);
@@ -1018,9 +1011,6 @@ function card(m) {
       h('div', { class: 'msg-acts' }, actButtons(m))));
 }
 
-/* a reply is written in the message box at the foot of the thread */
-const KEYWORD = { agree: 'AGREE', disagree: 'DISAGREE', info: 'INFO', choice: 'CHOICE' };
-const BARE = /^\s*(AGREE|DISAGREE|INFO|CHOICE)?\s*$/i;
 function openReply(m, o) {
   if (state.dock) state.dock.reply(m, o);
 }
@@ -1105,616 +1095,6 @@ function appendLive(m) {
   if (cnt) cnt.textContent = plural(threadCount(t), 'message', 'messages');
   if (stick) scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   else { $('#newpill', el.view).hidden = false; announce('New messages in this thread'); }
-}
-
-/* ---------- radio group (kind, verdict, settings) ---------- */
-const isSendKey = (e) => e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (prefs.send === 'enter' && !e.shiftKey && !e.altKey));
-export const sendHint = () => (prefs.send === 'enter' ? 'Enter' : MOD + ' Enter');
-
-/* ---------- scrollbars: drawn only while a pane scrolls, or the pointer is at its bar ---------- */
-
-/* palette */
-const pal = { items: [], active: 0, mode: 'normal', hits: [], q: '', kinds: new Set(), current: false, found: [], foundFor: '' };
-function markText(snippet) {
-  const out = [];
-  String(snippet || '').split(/(\[[^\]]*\])/).forEach((part) => {
-    if (part.length > 2 && part[0] === '[' && part[part.length - 1] === ']') out.push(h('mark', { text: part.slice(1, -1) }));
-    else if (part) out.push(part);
-  });
-  return out;
-}
-function openPalette() {
-  pal.mode = 'normal'; pal.q = '';
-  el.palInput.value = '';
-  buildPalette();
-  palFilterVis();
-  openLayer(el.palLayer, el.palInput);
-}
-function paletteItems(q) {
-  const ql = q.trim().toLowerCase();
-  const groups = [];
-  if (ql) groups.push({ label: 'Messages', items: [{ icon: 'search', title: 'Search messages for \u201c' + q.trim() + '\u201d', sub: 'Full text, across every thread', run: () => runSearch(q.trim()), keep: true }] });
-  const seen = new Set();
-  const all = [];
-  state.threads.forEach((t) => { seen.add(t.threadId); all.push({ id: t.threadId, name: t.name, first: t.first, lastAt: t.lastAt }); });
-  if (state.inbox) {
-    state.inbox.threads.forEach((t) => {
-      if (seen.has(t.threadId)) return;
-      const k = state.index.get(t.threadId);
-      const m = (t.messages || [])[0];
-      seen.add(t.threadId);
-      all.push({ id: t.threadId, name: k && k.name, first: k ? k.first : (m ? m.firstLine : ''), lastAt: m ? m.createdAt : 0 });
-    });
-  }
-  const th = all.filter((t) => !ql || (t.name || '').toLowerCase().includes(ql) || (t.first || '').toLowerCase().includes(ql) || ('t' + t.id) === ql);
-  // What the broker found over the whole history, after the loaded matches.
-  if (ql && pal.foundFor === ql) for (const t of pal.found) if (!th.some((x) => x.id === t.threadId)) th.push({ id: t.threadId, name: t.name, first: t.first, lastAt: t.lastAt });
-  if (th.length) groups.push({ label: 'Threads', items: th.slice(0, ql ? 6 : 5).map((t) => ({ icon: 'message', title: t.name || t.first || '(no subject)', right: t.lastAt ? rel(t.lastAt) : '', run: () => openThread(t.id) })) });
-  const gs = ql ? state.groups.filter((g) => g.name.toLowerCase().includes(ql.replace(/^@/, ''))).slice(0, 6) : [];
-  if (gs.length) groups.push({ label: 'Groups', items: gs.map((g) => ({ icon: 'users', title: '@' + g.name, right: plural(g.members.length, 'member', 'members'), run: () => go('#/group/' + g.name) })) });
-  const ppl = state.peers.filter((p) => !p.isOwner && (!ql || (p.handle + ' ' + (p.display || '')).toLowerCase().includes(ql))).sort((a, b) => PRES_ORDER[a.presence] - PRES_ORDER[b.presence]).slice(0, ql ? 6 : 4);
-  if (ppl.length) groups.push({ label: 'People', items: ppl.map((p) => ({ icon: 'users', title: p.display || p.handle, sub: p.display ? p.handle : null, right: PRES_WORD[p.presence], run: () => go('#/session/' + p.handle) })) });
-  const acts = [
-    { icon: 'plus', title: 'New message', right: 'c', run: () => openComposer() },
-    { icon: 'inbox', title: 'Waiting on you', right: 'g w', run: () => goView('waiting') },
-    { icon: 'message', title: 'All threads', right: 'g a', run: () => goView('all') },
-    ...PAGES.filter((x) => !x.parent).map((x) => ({ icon: x.icon, title: x.label, right: x.key ? 'g ' + x.key : '', run: () => go(x === chatPage ? chatHash : '#/' + x.id) })),
-    { icon: state.themeDark ? 'sun' : 'moon', title: 'Switch theme', run: toggleTheme },
-    { icon: 'keyboard', title: 'Keyboard shortcuts', right: '?', run: () => setTimeout(openKeys, 270) },
-  ].filter((a) => !ql || a.title.toLowerCase().includes(ql));
-  if (acts.length) groups.push({ label: 'Actions', items: acts });
-  return groups;
-}
-function buildPalette() {
-  let groups;
-  if (pal.mode === 'hits') {
-    groups = pal.hits.length ? [{ label: 'Messages matching \u201c' + pal.q + '\u201d', items: pal.hits.map((hit) => ({ icon: 'message', title: hit.firstLine || '(no subject)', snippet: hit.snippet, right: nameOf(hit.sender) + ' \u00b7 ' + rel(hit.createdAt), run: () => openThread(hit.threadId, { msg: hit.id }) })) }] : [];
-  } else groups = paletteItems(el.palInput.value);
-  pal.items = [];
-  const parts = [];
-  let gi = 0;
-  for (const g of groups) {
-    const gid = 'pal-g' + (gi++);
-    parts.push(h('div', { class: 'pal-group', role: 'group', 'aria-labelledby': gid },
-      h('div', { class: 'pal-label', id: gid, text: g.label }),
-      g.items.map((it) => {
-        const idx = pal.items.length;
-        pal.items.push(it);
-        return h('div', { class: 'pal-item', role: 'option', id: 'pal-opt-' + idx, 'aria-selected': 'false', 'data-i': idx, onmousedown: (e) => e.preventDefault(), onmousemove: () => { if (pal.active !== idx) setPalActive(idx, false); }, onclick: () => runPalItem(idx) },
-          h('span', { class: 'pal-ic' }, icon(it.icon, 's')),
-          h('span', { class: 'pal-t' }, h('b', { title: it.title, text: it.title }), it.snippet ? h('small', null, markText(it.snippet)) : (it.sub ? h('small', { text: it.sub }) : null)),
-          it.right ? h('span', { class: 'pal-r', text: it.right }) : null);
-      })));
-  }
-  if (!pal.items.length) parts.push(empty('search', pal.mode === 'hits' ? 'No messages match' : 'No results', pal.mode === 'hits' ? 'Try fewer or different words.' : 'Try a person, a thread subject or a command.'));
-  el.palList.replaceChildren(...parts);
-  // A listbox needs options; with none, the empty message is plain content.
-  el.palList.setAttribute('role', pal.items.length ? 'listbox' : 'presentation');
-  el.palInput.setAttribute('aria-expanded', pal.items.length ? 'true' : 'false');
-  pal.active = 0;
-  setPalActive(0, false);
-}
-function setPalActive(i, scroll) {
-  if (!pal.items.length) { el.palInput.removeAttribute('aria-activedescendant'); return; }
-  i = Math.max(0, Math.min(pal.items.length - 1, i));
-  pal.active = i;
-  el.palList.querySelectorAll('[role="option"]').forEach((o) => o.setAttribute('aria-selected', String(Number(o.dataset.i) === i)));
-  el.palInput.setAttribute('aria-activedescendant', 'pal-opt-' + i);
-  if (scroll) { const n = $('#pal-opt-' + i, el.palList); if (n) n.scrollIntoView({ block: 'nearest' }); }
-}
-function runPalItem(i) {
-  const it = pal.items[i];
-  if (!it) return;
-  if (it.keep) { it.run(); return; }
-  closeLayer(el.palLayer);
-  setTimeout(it.run, 0);
-}
-const findThreads = debounce(async () => {
-  const ql = el.palInput.value.trim().toLowerCase();
-  if (!ql) return;
-  await statusKnown;
-  if (oldBroker()) return; // an old broker ignores the text and would answer with any thread
-  try {
-    const found = await api('/api/threads?limit=6&text=' + encodeURIComponent(ql));
-    if (pal.mode !== 'normal' || el.palInput.value.trim().toLowerCase() !== ql) return;
-    pal.found = found; pal.foundFor = ql;
-    const at = pal.items[pal.active] && pal.items[pal.active].title;
-    buildPalette();
-    const i = pal.items.findIndex((x) => x.title === at);
-    if (i > 0) setPalActive(i, false);
-  } catch (_) { /* the loaded matches stay */ }
-}, 150);
-/** Filters apply to searches: shown once there is text to search for or results on screen. */
-function palFilterVis() { el.palFilters.hidden = !(pal.mode === 'hits' || el.palInput.value.trim()); }
-function buildPalFilters() {
-  const paint = () => el.palFilters.querySelectorAll('[data-k]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === '__cur' ? pal.current : pal.kinds.has(b.dataset.k))));
-  const change = () => { paint(); if (pal.mode === 'hits') runSearch(el.palInput.value.trim()); };
-  el.palFilters.replaceChildren(
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Kinds' }, KINDS.map((k) => h('button', { type: 'button', class: 'chip', 'data-k': k, 'aria-pressed': 'false', onclick: () => { if (pal.kinds.has(k)) pal.kinds.delete(k); else pal.kinds.add(k); change(); } }, k))),
-    h('button', { type: 'button', class: 'chip cur', 'data-k': '__cur', 'aria-pressed': 'false', title: 'Hide decisions that were replaced', onclick: () => { pal.current = !pal.current; change(); } }, 'Current decisions only'),
-    h('span', { class: 'f-hint' }, 'Tip: from:name limits to one sender'));
-}
-async function runSearch(raw) {
-  if (!raw) return;
-  let q = raw;
-  let sender = '';
-  const fm = /(?:^|\s)from:(\S+)/i.exec(q);
-  if (fm) { sender = fm[1]; q = q.replace(fm[0], ' ').trim(); }
-  el.palList.replaceChildren(h('div', { class: 'sk-row' }, sk('60%', '14px'), sk('80%', '12px')));
-  try {
-    const qs = '&limit=20' + (pal.kinds.size ? '&kinds=' + [...pal.kinds].join(',') : '') + (sender ? '&sender=' + encodeURIComponent(sender) : '') + (pal.current ? '&current=1' : '');
-    const data = q ? await api('/api/search?q=' + encodeURIComponent(q) + qs) : { hits: [] };
-    if (el.palInput.value.trim() !== raw) return;
-    pal.mode = 'hits'; pal.hits = data.hits || []; pal.q = q || raw;
-    buildPalette();
-    palFilterVis();
-  } catch (e) { toast(e.message, 'err'); buildPalette(); }
-}
-function palKeys(e) {
-  if (e.key === 'ArrowDown') { e.preventDefault(); setPalActive(pal.active + 1, true); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); setPalActive(pal.active - 1, true); }
-  else if (e.key === 'Enter') { e.preventDefault(); runPalItem(pal.active); }
-}
-
-/* ---------- the message box: one composer and one toolbar, in the thread dock and in the New message window ---------- */
-/* Drafts survive a reload and die with the tab. A thread's is kept under its id. A window's is kept under 'w:...' with
-   `for` ('' is New message, else the recipients it was opened for) and `at`; the newest one for a place is shown first. */
-const draftKey = (to) => 'to:' + to.map((x) => (isGroupName(x) ? '@' + x.replace(/^@/, '') : x)).sort().join();
-let drafts = {};
-try { drafts = JSON.parse(sessionStorage.getItem('murmur-drafts')) || {}; } catch (_) { /* nothing kept */ }
-function keepDraft(k, d) {
-  if (d) drafts[k] = d; else delete drafts[k];
-  try { sessionStorage.setItem('murmur-drafts', JSON.stringify(drafts)); } catch (_) { /* private mode */ }
-}
-/** Signing out drops every draft, and whatever a send still under way would bring back. */
-let signOuts = 0;
-export function forgetDrafts() {
-  signOuts++;
-  if (state.dock) state.dock.restore({});
-  for (const k of Object.keys(drafts)) keepDraft(k, null);
-  el.toasts.querySelectorAll('.sticky').forEach((n) => n.remove());
-  closeLayer(el.sheetLayer);
-}
-/** A failed message whose thread box holds newer text: it stays, across a reload too, until it is dismissed. */
-function unsent(k) {
-  if (signedOut()) return;
-  const u = drafts[k];
-  const n = h('div', { class: 'toast err sticky' }, icon('alert', 's'), h('span', { text: 'Not sent in "' + u.where + '": ' + u.why }),
-    h('button', { type: 'button', class: 'text-btn', onclick: () => copyText(u.body, 'the unsent text') }, 'Copy text'),
-    h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Dismiss', onclick: () => { n.remove(); keepDraft(k, null); } }, icon('x', 's')));
-  clearDock();
-  el.toasts.append(n);
-}
-function showKept() {
-  el.toasts.querySelectorAll('.sticky').forEach((n) => n.remove());
-  Object.keys(drafts).filter((k) => k.startsWith('u:')).forEach(unsent);
-}
-const MODE_HINT = { push: 'Wake them now', notify: 'They see it at their next turn', silent: 'Stored, no notice' };
-const MODE_ICON = { push: 'bolt', notify: 'bell', silent: 'belloff' };
-const MODE_LABEL = { push: 'Push', notify: 'Notify', silent: 'Silent' };
-function makeComposer(cfg) {
-  const id = 'cp' + nextUid();
-  // cfg.to() is who it goes to while the owner has not chosen; `chosen` once they did.
-  const c = { to: cfg.to().slice(), chosen: false, kind: null, mode: null, newTopic: false };
-  const replying = () => (cfg.replying ? cfg.replying() : null);
-  const change = () => { if (cfg.onChange) cfg.onChange(); };
-  const chips = h('span', { class: 'to-chips' });
-  const toErr = h('p', { class: 'err', role: 'alert' });
-  const bodyErr = h('p', { class: 'err', role: 'alert' });
-  const replErr = h('p', { class: 'err', role: 'alert' });
-  const notify = () => { cfg.button.disabled = !valid(); };
-  const archivedLine = h('p', { class: 'hint-l archived-l', role: 'status', hidden: true });
-  /** Naming an archived session brings it back: say so. */
-  const note = (to) => {
-    const names = to.filter(isArchived).map(nameOf);
-    archivedLine.hidden = !names.length;
-    archivedLine.textContent = names.length ? names.join(', ') + (names.length > 1 ? ' are archived. Sending brings them back.' : ' is archived. Sending brings it back.') : '';
-  };
-  const drawTo = () => {
-    note(c.to);
-    chips.replaceChildren(...c.to.map((hd) => h('span', { class: 'to-chip' }, isGroupName(hd) ? groupAv() : avatar(hd), nameOf(hd),
-      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => { c.to = c.to.filter((x) => x !== hd); choose(); picker.input.focus(); } }, icon('x', 'xs')))));
-    paintTopic();
-    notify();
-  };
-  const choose = () => { c.chosen = true; drawTo(); change(); };
-  /** The default moved (groups arrived, somebody joined): only the chips change, never the text or the focus. */
-  const follow = () => {
-    if (!c.chosen && cfg.to().join() !== c.to.join()) { c.to = cfg.to().slice(); drawTo(); } else notify();
-  };
-  const picker = makePicker({ chips, exclude: () => c.to, groups: true, onError: (m) => { toErr.textContent = m; },
-    onPick: (v) => { if (!c.to.includes(v)) c.to.push(v); toErr.textContent = ''; choose(); },
-    onBackspace: () => { if (c.to.length) { c.to.pop(); choose(); } } });
-  const body = h('textarea', { id: id + '-body', rows: cfg.rows, 'aria-label': cfg.bodyLabel || 'Message', placeholder: cfg.placeholder || 'Write plainly. Blank lines make paragraphs.' });
-  const dflt = () => (c.kind === 'fyi' || c.kind === 'status' ? 'notify' : prefs.mode);
-  const effMode = () => c.mode || dflt();
-  const refs = h('textarea', { id: id + '-refs', class: 'sm', rows: 2, 'aria-label': 'References', placeholder: 'Paths or message ids, separated by commas or new lines' });
-  const repl = h('input', { id: id + '-repl', type: 'text', 'aria-label': 'Replaces decision', placeholder: 'm123', autocomplete: 'off', spellcheck: 'false' });
-  const replField = h('div', { class: 'field', hidden: true }, h('label', { for: repl.id, text: 'Replaces decision' }), repl, replErr);
-  // A reply takes its delivery and its place from the message it answers.
-  function paintMore() {
-    replField.hidden = !!replying() || !(c.kind === 'decision' || c.kind === 'pivot');
-    change();
-  }
-  /* Addressing one group continues that group's conversation; "New topic" starts a separate thread. */
-  const soloGroup = () => (!cfg.threadId && c.to.length === 1 && isGroupName(c.to[0]) ? c.to[0].replace(/^@/, '') : null);
-  const topicHint = h('p', { class: 'hint-l', id: id + '-th' });
-  const topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New topic', 'aria-describedby': id + '-th' }, h('i', { class: 'sw-k' }));
-  topicSw.addEventListener('click', () => { c.newTopic = !c.newTopic; paintTopic(); change(); });
-  const topicField = h('div', { class: 'field topic', hidden: true }, h('div', { class: 'sw-row' }, h('span', { class: 'label', text: 'New topic' }), topicSw), topicHint);
-  function paintTopic() {
-    const g = soloGroup();
-    topicField.hidden = !g;
-    if (!g) c.newTopic = false;
-    topicSw.setAttribute('aria-checked', String(c.newTopic));
-    topicHint.textContent = g ? (c.newTopic ? 'Starts a separate thread for @' + g + '.' : 'Continues the @' + g + ' conversation.') : '';
-  }
-  function valid() {
-    const r = replying();
-    const text = body.value.trim();
-    if (r) return !!text && !(r.verdict === 'choice' && BARE.test(text));
-    if (cfg.pending && !c.chosen && cfg.pending()) return false;
-    return c.to.length > 0 && text.length > 0;
-  }
-  async function send() {
-    if (!valid()) return;
-    bodyErr.textContent = ''; replErr.textContent = '';
-    const r = replying();
-    let text = body.value;
-    if (r && r.verdict && !new RegExp('^\\s*' + KEYWORD[r.verdict], 'i').test(text)) text = KEYWORD[r.verdict] + ' ' + text;
-    const payload = r ? { messageId: r.id, body: text } : { to: c.to.slice(), body: text };
-    if (r && r.verdict) payload.verdict = r.verdict;
-    if (c.kind) payload.kind = c.kind;
-    const refList = refs.value.split(/[,\n]+/).map((x) => x.trim()).filter(Boolean);
-    if (refList.length) payload.references = refList;
-    if (!r) {
-      if (soloGroup() && c.newTopic) payload.newThread = true;
-      if (cfg.threadId) payload.threadId = cfg.threadId;
-      if (c.mode) payload.mode = c.mode;
-      if (!replField.hidden && repl.value.trim()) {
-        const mm = /^m?(\d+)$/i.exec(repl.value.trim());
-        if (!mm) { replErr.textContent = 'Use a message id like m123.'; setTimeout(() => api2.showRefs(), 0); return; } // after the click, which closes popovers
-        payload.supersedes = Number(mm[1]);
-      }
-    }
-    // The message leaves the box now; what the owner does next is a new one.
-    const epoch = signOuts;
-    const job = cfg.take(save());
-    let res;
-    try { res = await api(r ? '/api/reply' : '/api/send', { method: 'POST', body: payload }); } catch (e) {
-      if (epoch === signOuts) job.fail(e.code === 'broker_down' ? KEPT : e.code === 'network' ? UNSURE : e.message);
-      return;
-    }
-    if (epoch === signOuts) await job.done(res, payload, r);
-  }
-  /** What a draft keeps, and how it comes back. */
-  const save = () => ({ body: body.value, kind: c.kind, mode: c.mode, refs: refs.value, repl: repl.value, newTopic: c.newTopic,
-    reply: replying(), to: c.chosen ? c.to.slice() : null, error: bodyErr.textContent });
-  function load(d) {
-    body.value = d.body || ''; body.style.height = ''; refs.value = d.refs || ''; repl.value = d.repl || '';
-    c.kind = d.kind || null; c.mode = d.mode || null; c.newTopic = !!d.newTopic;
-    c.chosen = !!d.to; c.to = (d.to || cfg.to()).slice();
-    bodyErr.textContent = d.error || ''; replErr.textContent = '';
-    drawTo(); paintMore();
-  }
-  body.addEventListener('input', () => { autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : 560); bodyErr.textContent = ''; notify(); change(); });
-  for (const n of [refs, repl]) n.addEventListener('input', change);
-  for (const n of [body, refs, repl]) n.addEventListener('keydown', (e) => { if (isSendKey(e)) { e.preventDefault(); send(); } });
-  cfg.button.addEventListener('click', send);
-  const api2 = { c, note, archivedLine, picker, toErr, bodyErr, body, topicField, send, valid, notify, follow, save, load, paintMore, refs, repl, replField, effMode, setKind: (v) => { c.kind = v; paintMore(); notify(); }, setMode: (v) => { c.mode = v; paintMore(); }, showRefs: () => {} };
-  drawTo(); paintMore();
-  return api2;
-}
-const sendButton = () => h('button', { type: 'button', class: 'send-btn', disabled: true }, icon('send', 's'), h('span', { text: 'Send' }));
-/** Kind, Delivery, References, the send key and Send. */
-function makeToolbar(m, send, onClose) {
-  const tool = (label, popup, onclick) => h('button', { type: 'button', class: 'tb', 'aria-label': label, 'aria-haspopup': popup, 'aria-expanded': 'false', onclick });
-  const kindBtn = tool('Kind', 'menu', (e) => openMenu(e.currentTarget,
-    [{ label: 'No kind', dot: 'none', checked: !m.c.kind, run: () => m.setKind(null) }].concat(KINDS.map((k) => ({ label: k, dot: k, checked: m.c.kind === k, run: () => m.setKind(k) }))), { label: 'Kind' }));
-  const modeBtn = tool('Delivery', 'menu', (e) => openMenu(e.currentTarget,
-    ['push', 'notify', 'silent'].map((v) => ({ label: MODE_LABEL[v], sub: MODE_HINT[v], icon: MODE_ICON[v], checked: m.effMode() === v, run: () => m.setMode(v) })), { label: 'Delivery' }));
-  const refsBtn = tool('References', 'dialog', (e) => openPopover(e.currentTarget, [
-    h('div', { class: 'field' }, h('label', { for: m.refs.id, text: 'References' }), m.refs, h('p', { class: 'hint-l', text: 'Paths or message ids, separated by commas or new lines.' })),
-    m.replField,
-  ], { label: 'References', onClose }));
-  m.showRefs = () => { if (refsBtn.getAttribute('aria-expanded') !== 'true') refsBtn.click(); m.repl.focus(); };
-  const hint = h('span', { class: 'dock-hint' }, h('kbd', { 'data-sendkbd': '1', text: sendHint() }), h('span', { text: 'to send' }));
-  const paint = () => {
-    const k = m.c.kind;
-    kindBtn.replaceChildren(k ? h('i', { class: 'mdot k-' + k }) : icon('tag', 's'), h('span', { class: 'tb-l', text: k || 'Kind' }));
-    kindBtn.classList.toggle('on', !!k);
-    kindBtn.setAttribute('aria-label', 'Kind: ' + (k || 'none'));
-    const ev = m.effMode();
-    modeBtn.replaceChildren(...[icon(MODE_ICON[ev], 's'), m.c.mode ? h('span', { class: 'tb-l tb-ml', text: MODE_LABEL[ev] }) : null].filter(Boolean));
-    modeBtn.classList.toggle('on', !!m.c.mode);
-    modeBtn.setAttribute('aria-label', 'Delivery: ' + MODE_LABEL[ev] + '. ' + MODE_HINT[ev]);
-    modeBtn.dataset.tip = MODE_LABEL[ev] + ': ' + MODE_HINT[ev];
-    const nrefs = m.refs.value.split(/[,\n]+/).filter((x) => x.trim()).length + (!m.replField.hidden && m.repl.value.trim() ? 1 : 0);
-    refsBtn.replaceChildren(...[icon('link', 's'), nrefs ? h('span', { class: 'tb-n num', text: String(nrefs) }) : null].filter(Boolean));
-    refsBtn.classList.toggle('on', nrefs > 0);
-    refsBtn.setAttribute('aria-label', 'References' + (nrefs ? ': ' + nrefs : ''));
-    refsBtn.dataset.tip = 'References';
-  };
-  return { el: h('div', { class: 'dock-bar' }, kindBtn, modeBtn, refsBtn, h('span', { class: 'spacer' }), hint, send), paint, modeBtn };
-}
-
-/* new-message window */
-// Nobody is gone before the groups and the people are known.
-const gone = (x) => (isGroupName(x) ? state.groupsSeen && !state.groups.some((g) => '@' + g.name === x) : state.peers.length > 0 && !state.peers.some((p) => p.handle === x));
-export function openComposer(o = {}) {
-  const forKey = o.to ? draftKey(o.to) : '';
-  // New message also takes over a draft whose recipient is no longer there to be asked for.
-  const mine = Object.keys(drafts).filter((k) => k.startsWith('w:') && (drafts[k].for === forKey || (!forKey && drafts[k].for.slice(3).split(',').some(gone))))
-    .sort((a, b) => drafts[b].at - drafts[a].at);
-  const slot = mine[0] || 'w:' + Date.now() + '.' + nextUid();
-  const kept = drafts[slot] || {};
-  let owner = kept.for || forKey;
-  const send = sendButton();
-  const shown = () => el.sheetBody.contains(send) && el.sheetLayer.classList.contains('open');
-  const lock = (on) => { for (const n of el.sheetBody.children) n.inert = on; };
-  let tools = null;
-  let sending = false;
-  const dirty = () => !!(m.body.value || m.refs.value || m.c.kind || m.c.mode) || m.c.to.join() !== (o.to || []).join();
-  const changed = () => {
-    if (!tools) return;
-    tools.paint();
-    if (sending) return;
-    // Once the recipients change, the draft is New message's.
-    if (owner && draftKey(m.c.to) !== owner) owner = '';
-    keepDraft(slot, dirty() ? Object.assign(m.save(), { to: m.c.to.slice(), for: owner, at: Date.now() }) : null);
-  };
-  const m = makeComposer({
-    to: () => o.to || [], rows: 5, button: send, onChange: () => changed(), placeholder: 'Start with the headline. Blank lines make paragraphs.',
-    take: (d) => {
-      const at = Date.now();
-      const to = m.c.to.slice();
-      const had = document.activeElement; // inert drops it
-      sending = true;
-      keepDraft(slot, null);
-      closePop(false);
-      lock(true);
-      send.disabled = true;
-      return {
-        done: (res, payload) => {
-          toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
-          leftOutNotice(res);
-          refreshSoon();
-          if (!shown()) { if (res.continues) wentOnLink(res.threadId); return; }
-          tools = null;
-          closeLayer(el.sheetLayer);
-          openThread(res.threadId);
-          if (res.continues) toast(WENT_ON, 'info');
-        },
-        fail: (why) => {
-          if (shown()) {
-            sending = false;
-            lock(false); m.bodyErr.textContent = why; m.notify(); changed();
-            if (document.activeElement === document.body) (el.sheetBody.contains(had) ? had : m.body).focus();
-            return;
-          }
-          // The owner has moved on: nothing on screen changes, New message holds it.
-          keepDraft(slot, Object.assign(d, { to, for: '', at, error: why }));
-          toast('Not sent to ' + to.map(nameOf).join(', ') + ', kept under New message: ' + why, 'err');
-        },
-      };
-    },
-  });
-  m.picker.input.placeholder = 'People or groups';
-  m.body.classList.add('cm-ta');
-  m.load(Object.assign({}, kept, { to: kept.to || o.to }));
-  tools = makeToolbar(m, send, () => changed());
-  tools.paint();
-  el.sheetBody.replaceChildren(...[
-    o.ctx ? h('p', { class: 'sheet-ctx', text: o.ctx }) : null,
-    h('div', { class: 'cm-to' }, h('label', { class: 'to-lbl', for: m.picker.input.id, text: 'To' }), m.picker.el),
-    m.toErr, m.archivedLine, m.topicField, m.body, m.bodyErr, tools.el].filter(Boolean));
-  for (const n of el.sheetBody.children) n.inert = false;
-  openLayer(el.sheetLayer, m.c.to.length ? m.body : m.picker.input);
-  if (m.body.value) autogrow(m.body, 560);
-}
-
-/* docked message box at the foot of the thread view: one surface, recipients on a quiet line above the text,
-   a toolbar of popover menus below it. A reply uses the same box, with a line that says what it answers. */
-function buildDock(t) {
-  const send = sendButton();
-  const kept = drafts[t.id] || {};
-  let reply = kept.reply || null;
-  let toOpen = false;
-  let tools = null;
-  const qLabel = h('span', { class: 'q-label' });
-  const qVerdicts = h('div', { class: 'q-verdicts' });
-  const quote = h('div', { class: 'quote', hidden: true }, qLabel, qVerdicts,
-    h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Stop replying', onclick: () => dropReply(false) }, icon('x', 's')));
-  const msgOf = () => t.messages.find((x) => x.id === reply.id);
-  const waiting = () => { const msg = msgOf(); return msg ? isWaiting(msg) : reply.waiting; };
-  const occupied = (d) => !!(d && (d.body || d.refs || d.kind || d.mode || d.reply || d.to));
-  const waitLine = h('p', { class: 'wait-line', role: 'status', hidden: true, text: 'Send is off until the groups have loaded.' });
-  const save = () => { const d = m.save(); keepDraft(t.id, occupied(d) ? d : null); };
-  // A continued thread's box stays addressed to the group that went on.
-  const boxGroup = () => groupOfThread(t.chainEnd || t.id);
-  // Why Send is off, only once it has been off for a second.
-  let late = false;
-  if (!state.groupsSeen) setTimeout(() => { late = true; paint(); }, 1000);
-  const paint = () => {
-    if (!tools) return;
-    m.follow();
-    waitLine.hidden = !late || !!(reply || m.c.chosen || state.groupsSeen);
-    const g = boxGroup();
-    m.body.placeholder = g ? 'Message @' + g.name : 'Reply in this thread';
-    tools.paint();
-    tools.modeBtn.hidden = !!reply;
-    const label = reply ? (waiting() ? 'Send and mark done' : 'Send reply') : 'Send';
-    send.lastChild.textContent = label;
-    const to = reply ? reply.to || [reply.sender] : m.c.to;
-    m.note(to);
-    const names = to.map(nameOf);
-    const gone = to.length || m.c.chosen ? [] : threadParticipants(t).filter(isArchived).map(nameOf);
-    const none = reply ? 'Nobody is waiting for it. It stays in the thread.' : gone.length ? gone.join(', ') + (gone.length > 1 ? ' are' : ' is') + ' archived. Add a recipient.' : 'Add recipients';
-    toSum.disabled = !!reply;
-    toSum.replaceChildren(...[h('span', { class: 'to-lbl', text: 'To' }),
-      to.length ? h('span', { class: 'stack' }, to.slice(0, 3).map((x) => (isGroupName(x) ? groupAv('s') : avatar(x)))) : null,
-      h('span', { class: 'to-names' + (to.length ? '' : ' muted'), title: names.join(', ') || null, text: !to.length ? none : reply ? names.join(', ') : names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '') }),
-      reply ? null : icon('down', 'xs'), reply ? null : h('span', { class: 'sr-only', text: ', edit recipients' })].filter(Boolean));
-    if (reply ? toOpen : !to.length && !toOpen && m.c.chosen) setTo(!reply);
-  };
-  const changed = () => { if (tools) { paint(); save(); } };
-  const m = makeComposer({
-    dock: true, button: send, threadId: t.id, rows: 1, bodyLabel: 'Reply in this thread',
-    to: () => { const g = boxGroup(); return g ? ['@' + g.name] : threadParticipants(t).filter((x) => x !== state.owner && !isArchived(x)); },
-    // A thread may be a group's conversation: nothing goes to single participants before the groups are known.
-    pending: () => !state.groupsSeen || !!(t.continuedBy && !t.chainEnd),
-    replying: () => reply,
-    onChange: () => changed(),
-    take: (d) => {
-      restore({});
-      const at = $('.tv-scroll', el.view).scrollTop;
-      return { done: (res, payload, r) => done(res, payload, r, at), fail: (why) => giveBack(d, why) };
-    },
-  });
-  /** Puts a draft in the box, reply line and all. */
-  function restore(d) {
-    reply = d.reply || null;
-    if (reply) showReply(); else quote.hidden = true;
-    m.load(d);
-    if (m.body.value) requestAnimationFrame(() => autogrow(m.body, Math.round(innerHeight * 0.4)));
-  }
-  /** A failed send goes back to this thread's box, wherever the owner is, unless something newer is there. */
-  function giveBack(d, why) {
-    const box = state.dock && state.dock.id === t.id ? state.dock : null;
-    if (box ? box.touched() : occupied(drafts[t.id])) {
-      const k = 'u:' + Date.now() + '.' + nextUid();
-      keepDraft(k, { body: d.body, why, where: subjectParts(t.name, threadSubject(t)).text || 't' + t.id });
-      unsent(k);
-      return;
-    }
-    const back = Object.assign(d, { error: why });
-    keepDraft(t.id, back);
-    if (box) box.restore(back);
-    if (!box || !viewShown()) toast('Not sent: ' + why, 'err');
-  }
-  async function done(res, payload, r, at) {
-    const msg = r && t.messages.find((x) => x.id === r.id);
-    const owed = !!r && (msg ? isWaiting(msg) : r.waiting);
-    if (!r) toast('Sent to ' + fmtN((res.deliveries && res.deliveries.length) || payload.to.length));
-    else if (!owed) toast('Reply sent');
-    else try { await markDone([r.id], { quiet: true, lenient: true }); toast('Replied and marked done'); } catch (e) { toast('Replied, but could not mark done: ' + e.message, 'err'); }
-    leftOutNotice(res);
-    refreshSoon();
-    // A reply stays with its question, so only a send of its own can have landed elsewhere.
-    if (!r && res.continues && res.threadId !== t.id) return wentOn(res.threadId, at);
-    const now = state.thread;
-    if (!now || now.id !== t.id) return;
-    const sc = $('.tv-scroll', el.view);
-    // The thread goes to its end only for an owner who is there and has not scrolled since the press.
-    const stayed = () => viewShown() && state.thread === now && sc.scrollTop === at;
-    if (now.mode !== 'latest') {
-      // Opened by a message link: only the messages are replaced, never the page or the box.
-      if (!stayed() || openedPop || sc.contains(document.activeElement)) return;
-      const data = await api('/api/thread?threadId=' + t.id + '&full=1').catch(() => null);
-      if (!data || !stayed()) return;
-      const messages = data.messages.slice().sort((a, b) => a.seq - b.seq);
-      Object.assign(now, { messages, latestSeq: data.latestSeq, omitted: data.omitted || 0, mode: 'latest', topSeq: messages.length ? messages[0].seq : 0, hasEarlier: (data.omitted || 0) > 0 });
-      messages.forEach(noteMessage);
-      renderCards();
-      paintHead();
-    } else {
-      await syncThread();
-      refreshDeliveries();
-      if (!stayed()) return;
-    }
-    sc.scrollTop = sc.scrollHeight;
-  }
-  /** The thread was full. The owner who is still waiting here goes along; a busy one, or one who moved on, gets a link. */
-  async function wentOn(to, at) {
-    if (viewShown() && state.sel === to) return toast(WENT_ON, 'info'); // the stream showed it before the answer
-    const sc = $('.tv-scroll', el.view);
-    const waiting = viewShown() && state.thread === t && state.sel === t.id && sc && sc.scrollTop === at && !m.body.value && !$('.layer.open');
-    if (!waiting) return wentOnLink(to);
-    toast(WENT_ON, 'info');
-    state.focusBox = to;
-    if (page === chatPage) return openThread(to);
-    await loadGroups();
-    refreshPage();
-  }
-  m.body.classList.add('dock-ta', 'grow');
-
-  const editorId = 'dk-to-' + t.id;
-  const toSum = h('button', { type: 'button', class: 'to-sum', 'aria-expanded': 'false', 'aria-controls': editorId });
-  const editor = h('div', { class: 'collapse' }, h('div', { class: 'collapse-in', id: editorId }, m.picker.el, m.toErr));
-  const setTo = (open) => {
-    toOpen = open;
-    toSum.setAttribute('aria-expanded', String(open));
-    editor.classList.toggle('open', open);
-    editor.firstChild.inert = !open;
-    if (open) setTimeout(() => m.picker.input.focus({ preventScroll: true }), 30);
-  };
-  toSum.addEventListener('click', () => setTo(!toOpen));
-  editor.firstChild.addEventListener('keydown', (e) => { if (e.key === 'Escape' && toOpen) { e.stopPropagation(); setTo(false); toSum.focus(); } });
-
-  /* the reply line */
-  function setVerdict(v) {
-    reply.verdict = v;
-    if (BARE.test(m.body.value)) { m.body.value = reply.prefill = v ? KEYWORD[v] + ' ' : ''; }
-    m.notify(); save();
-  }
-  function showReply() {
-    quote.hidden = false;
-    qLabel.textContent = 'Replying to ' + nameOf(reply.sender) + ', m' + reply.id;
-    const opts = [{ value: null, label: 'No verdict' }].concat(VERDICTS.filter((v) => v !== 'choice' || reply.canChoice).map((v) => ({ value: v, label: v })));
-    qVerdicts.replaceChildren(radioGroup(opts, reply.verdict, setVerdict, 'Verdict'));
-  }
-  async function askWho() {
-    const r = reply;
-    try {
-      const res = await api('/api/thread?threadId=' + t.id + '&messageId=' + r.id);
-      // An older broker does not say who: the sender it is.
-      r.to = res.replyTo || [r.sender];
-      if (reply === r) { paint(); save(); }
-    } catch (_) { /* the sender stays */ }
-  }
-  function setReply(msg, o = {}) {
-    // Text the owner typed stays; an empty box or an untouched prefilled word takes the new one.
-    const untouched = !m.body.value || (!!reply && m.body.value === reply.prefill);
-    const text = String(msg.body || '');
-    reply = { id: msg.id, sender: msg.sender, waiting: isWaiting(msg), canChoice: msg.kind === 'question' || /^\s*CHOICE\b/i.test(text) || /CHOICE\s*</.test(text), verdict: o.verdict || null, prefill: untouched ? o.prefill || '' : '', to: null };
-    if (untouched) m.body.value = reply.prefill;
-    setTo(false); showReply(); m.paintMore(); m.notify();
-    autogrow(m.body, Math.round(innerHeight * 0.4));
-    askWho();
-    const c = $('#m-' + msg.id, el.view);
-    if (c) c.scrollIntoView({ block: 'nearest' });
-    m.body.focus();
-    m.body.setSelectionRange(m.body.value.length, m.body.value.length);
-  }
-  /** Escape or X: the box writes to the thread again, with the typed text kept. */
-  function dropReply(toMessage) {
-    const was = reply;
-    if (!was) return;
-    reply = null; quote.hidden = true;
-    if (m.body.value === was.prefill) m.body.value = '';
-    m.paintMore(); m.notify(); autogrow(m.body, Math.round(innerHeight * 0.4));
-    const b = toMessage && $('#m-' + was.id + ' .msg-acts button', el.view);
-    (b || m.body).focus();
-  }
-  for (const n of [m.body, quote]) n.addEventListener('keydown', (e) => { if (e.key === 'Escape' && reply) { e.preventDefault(); e.stopPropagation(); dropReply(true); } });
-
-  tools = makeToolbar(m, send, paint);
-  restore(kept);
-  if (reply) askWho();
-  setTo(!reply && m.c.to.length === 0);
-  paint();
-  // An open recipient list counts as touched: a failed message must not change the names under it.
-  state.dock = { id: t.id, reply: setReply, paint, touched: () => toOpen || occupied(m.save()), chosen: () => m.c.chosen || !!reply, restore: (d) => { restore(d); paint(); } };
-  const node = h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
-    h('div', { class: 'dock-surface' },
-      quote, h('div', { class: 'dock-to' }, toSum), editor,
-      m.archivedLine, m.body, m.bodyErr, waitLine, tools.el)));
-  new ResizeObserver(clearDock).observe(node);
-  return node;
-}
-
-export function paintSendHints() {
-  document.querySelectorAll('[data-sendkbd]').forEach((k) => { k.textContent = sendHint(); });
 }
 
 /* ---------- keyboard ---------- */
