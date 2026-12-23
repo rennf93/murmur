@@ -7,7 +7,7 @@ import { api } from '../api.js';
 import { openMenu } from '../windows.js';
 import { session } from '../links.js';
 import { avatar } from '../people.js';
-import { draw, failure, muted, restartNote, rowLink, skeleton } from '../rows.js';
+import { clip, draw, failure, muted, restartNote, rowLink, skeleton } from '../rows.js';
 import { start } from '../frame.js';
 import { bars, dayTable } from '../usage-chart.js';
 import { tokens, usageSums } from '../usage-sums.js';
@@ -113,7 +113,8 @@ function otherPanel() {
     ['The whole conversation read each time', other.whole, 'A ceiling that no session reaches. A few very long threads make up most of it']];
   const max = Math.max(1, ...rows.map((r) => r[1]));
   return panel('The same conversations, other ways', estimate(), h('div', { class: 'panel-b' },
-    h('p', { class: 'muted', text: 'Since ' + dateOf(other.since) + ', the first full day of counting. Fewer tokens is better.' }),
+    h('p', { class: 'muted', text: 'Since ' + dateOf(other.since) + (other.since === dayAfter(since) ? ', the first full day of counting' : '')
+      + '. Fewer tokens is better.' }),
     rows.map(([label, chars, line, cls]) => h('div', { class: 'cmp' + (cls ? ' ' + cls : '') },
       h('div', null, h('b', { text: label }), h('small', { text: line })),
       h('div', { class: 'cmp-b' }, h('i', { 'aria-hidden': 'true', style: { width: Math.max(0.6, (chars / max) * 80) + '%' } }),
@@ -142,9 +143,9 @@ function sessionRow(s) {
   const estimated = (label, chars) => cell(label, h('span', null, num(tokens(chars)), h('span', { class: 'u-est muted', text: ' estimate' })));
   const row = h('tr', null,
     h('td', { class: 'who-cell' }, h('div', { class: 'who' }, avatar(s.handle, '', peer?.presence), h('div', null,
-      h('a', { class: 'who-name', href: session(s.handle), 'data-k': 's:' + s.handle }, h('span', { class: 'clip', text: nameOf(s.handle) })),
+      h('a', { class: 'who-name', href: session(s.handle), 'data-k': 's:' + s.handle }, clip(nameOf(s.handle))),
       h('small', { class: 'clip', text: clientName(s.client) || 'Unknown client' })))),
-    cell('Model', s.model ? s.model : muted('Not reported')), cell('New', num(s.fresh)), cell('From cache', num(s.cached)),
+    cell('Model', s.model ? clip(s.model) : muted('Not reported')), cell('New', num(s.fresh)), cell('From cache', num(s.cached)),
     estimated('Through murmur', s.chars), estimated('Left out', s.left));
   return rowLink(row, session(s.handle));
 }
