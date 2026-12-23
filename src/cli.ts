@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Access } from './access.js';
 import { defaultHost, leadsHere, leadsToUs, whoHolds } from './address.js';
 import { loginService } from './at-login.js';
-import { LastingClient, MurmurClient, connectBroker, isBrokerDown } from './client.js';
+import { LastingClient, MurmurClient, connectBroker, isBrokerDown, noteDroppedTopic } from './client.js';
 import { ensureHome, getPaths, isRemoteHome, readToken } from './config.js';
 import type { CoreEvents } from './core.js';
 import { HOOK_CLIENTS, runHook } from './hooks.js';
@@ -387,6 +387,9 @@ async function sendAs(
       msg.topic = topic;
     }
     const result = await client.request<SendResult>(msg);
+    if (topic !== undefined) {
+      await noteDroppedTopic(client, result);
+    }
     for (const delivery of result.deliveries) {
       out(delivery.recipient + ': ' + delivery.state + '\n');
     }
@@ -611,7 +614,7 @@ async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: st
   }
   const client = new LastingClient({
     connect: () => MurmurClient.connect({ socketPath: paths.socketPath, token: readToken(paths) }),
-    hello: () => identityMessage(null, 'owner'),
+    hello: () => ({ ...identityMessage(null, 'owner'), dashboard: true }),
   });
   await client.open(() => connectBroker({ socketPath: paths.socketPath, token }));
   if (!client.up) {

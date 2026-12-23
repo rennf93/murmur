@@ -539,13 +539,21 @@ describe('thread', () => {
     const replied = capture();
     expect(await runCli(['reply', id, '--as', 'tag-a', 'and', '@renn'], replied.io)).toBe(0);
     expect(replied.out.join('').split('\n').slice(1)).toEqual(['tagged: renn', '']);
-    const refused = capture();
-    expect(await runCli(['reply', id, '--as', 'tag-a', '@everyone'], refused.io)).toBe(0);
-    expect(refused.out.join('')).toContain('@everyone is the owner\'s: name a session or a group\n');
-    const all = capture();
-    expect(await runCli(['send', 'tag-a', '@everyone', 'stop'], all.io)).toBe(0);
-    expect(all.out.join('').split('\n')).toContain('tagged: everyone');
     // The owner's sends of this file share one rate window of real time.
+    (broker as unknown as { core: { sendTimes: Map<string, number[]> } }).core.sendTimes.clear();
+  });
+
+  it.each<[string, string[]]>([
+    ['send --as the owner', ['send', '--as', 'renn', 'all-b', '@everyone a']],
+    ['send from a process of no known session', ['send', 'all-b', '@everyone b']],
+    ['slash', ['slash', 'all-b', '@everyone c']],
+  ])('@everyone from a terminal reaches only who is named: %s', async (_way, argv) => {
+    await connectPeer('all-b');
+    await connectPeer('all-c');
+    const cap = capture();
+    expect(await runCli(argv, cap.io)).toBe(0);
+    expect(cap.out.join('')).toContain('@everyone works from the dashboard only: name a session or a group');
+    expect(cap.out.join('')).not.toContain('all-c');
     (broker as unknown as { core: { sendTimes: Map<string, number[]> } }).core.sendTimes.clear();
   });
 
@@ -1141,6 +1149,20 @@ describe('reply', () => {
     expect(old.err.join('')).toContain('m3 reached only the asker');
   });
 
+  it('send prints an everyone answer as such', async () => {
+    vi.spyOn(MurmurClient.prototype, 'request').mockResolvedValue({ messageId: 3, threadId: 1, seq: 0, deliveries: [], everyone: true });
+    const cap = capture();
+    expect(await runCli(['send', 'x', 'y'], cap.io)).toBe(0);
+    expect(cap.out.join('').split('\n')).toContain('tagged: everyone');
+  });
+
+  it('send says so when an older broker dropped its topic', async () => {
+    vi.spyOn(MurmurClient.prototype, 'request').mockImplementation(async (msg) => (msg.type === 'send' ? { messageId: 3, threadId: 1, seq: 0, deliveries: [] } : {}) as never);
+    const cap = capture();
+    expect(await runCli(['send', '--topic', 'limits', 'x', 'y'], cap.io)).toBe(0);
+    expect(cap.out.join('')).toContain('This broker is older than topics: the message went to the main conversation. Restart the broker.\n');
+  });
+
   it('rejects bad input without reaching the broker, and relays broker errors', async () => {
     const noValue = capture();
     expect(await runCli(['reply', '1', 'x', '--verdict'], noValue.io)).toBe(1);
@@ -1440,6 +1462,25 @@ describe('dashboard command', () => {
     expect(second.opened).toHaveLength(flags.length === 0 ? 1 : 0);
     handlers.get('SIGINT')?.();
     expect(await run).toBe(0);
+  });
+
+  it('its @everyone reaches every session', async () => {
+    const { access } = await newHome();
+    const broker = await startBroker(process.env.MURMUR_HOME as string);
+    expect(await runCli(['send', '--as', 'dash-peer', 'renn', 'here'], capture().io)).toBe(0);
+    const handlers = trapSignals();
+    const cap = capture();
+    const run = runCli(['dashboard', '--port', String(await loopbackPort())], cap.io);
+    const url = await urlOf(cap, run);
+    const res = await fetch('http://127.0.0.1:' + url.port + '/api/send', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + keyFor(access), 'content-type': 'application/json', connection: 'close' },
+      body: JSON.stringify({ to: [], body: '@everyone stop' }),
+    });
+    expect(await res.json()).toMatchObject({ everyone: true, deliveries: [{ recipient: 'dash-peer' }] });
+    handlers.get('SIGINT')?.();
+    expect(await run).toBe(0);
+    await broker.stop();
   });
 
   it.each(['SIGINT', 'SIGTERM'])('serves the page and the owner API until %s, then exits 0', async (signal) => {

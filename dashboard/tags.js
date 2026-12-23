@@ -6,12 +6,12 @@ const CODE_RE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`+)[\s\S]*?[^`]\2(?!`)/g;
 // Not after a letter, digit, /, . or @ (mail addresses, paths), not before / (package names).
 export const TAG_RE = /(?<![\p{L}\p{N}_/.@])@([a-z0-9][a-z0-9-]{0,47})(?![\p{L}\p{N}_/-])/giu;
 
-// A quoted line tags nobody either.
-const QUOTE_RE = /^[ \t]*>.*$/gm;
+// A line that starts with > is a quote, and who quotes addresses nobody.
+const QUOTE_RE = /^ {0,3}>.*$/gm;
 
-/** The text with its code and its quoted lines blanked, every other character where it was. */
+/** The text with its quoted lines and its code blanked, every other character where it was. */
 const blank = (part) => ' '.repeat(part.length);
-export const outsideCode = (body) => body.replace(CODE_RE, blank).replace(QUOTE_RE, blank);
+export const outsideCode = (body) => body.replace(QUOTE_RE, blank).replace(CODE_RE, blank);
 
 export function tagsIn(body) {
   return [...new Set([...outsideCode(body).matchAll(TAG_RE)].map((m) => m[1].toLowerCase()))];

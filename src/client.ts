@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { isRemoteHome } from './config.js';
 import { LineReader, MurmurError, PROTOCOL_VERSION, encodeLine } from './protocol.js';
-import type { ClientMessage, ServerEvent, ServerReply } from './protocol.js';
+import type { ClientMessage, SendResult, ServerEvent, ServerReply, StatusMessage, StatusResult } from './protocol.js';
 
 export interface MurmurClientOptions {
   socketPath: string;
@@ -318,5 +318,20 @@ export class LastingClient {
       this.attempt(this.opts.connect).catch(() => this.retry());
     }, this.opts.retryMs ?? 2000);
     this.timer.unref();
+  }
+}
+
+export const OLDER_THAN_TOPICS = 'This broker is older than topics: the message went to the main conversation. Restart the broker.';
+
+// An older broker ignores topic without a word. A newer one may answer without
+// notes too, so it is told apart by its status: every broker with tags has topics.
+export async function noteDroppedTopic(client: Pick<MurmurClient, 'request'>, sent: SendResult): Promise<void> {
+  if (sent.notes !== undefined) {
+    return;
+  }
+  const ask: Omit<StatusMessage, 'v' | 'id'> = { type: 'status', live: true };
+  const status = await client.request<StatusResult>(ask);
+  if (status.tags !== true) {
+    sent.notes = [OLDER_THAN_TOPICS];
   }
 }

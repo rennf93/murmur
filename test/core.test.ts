@@ -3394,6 +3394,10 @@ describe('a thread belongs to a group', () => {
     const first = at('ann', ['ben'], '  Limits   page ');
     expect(core.threadView(first, null)).toMatchObject({ name: 'Limits page', group: 'team-api' });
     expect(at('ben', ['@team-docs'], 'limits  PAGE')).toBe(first);
+    // Composed and decomposed spellings are one name; each is stored as typed.
+    const accented = at('ann', ['ben'], 'n\u0303 page');
+    expect(at('ben', ['ann'], '\u00d1 page')).toBe(accented);
+    expect(core.threadInfo(accented).name).toBe('n\u0303 page');
     const theirs = at('dee', ['eli'], 'limits page');
     expect(theirs).not.toBe(first);
     const named = post('ann', ['ben']).threadId;
@@ -3452,7 +3456,12 @@ describe('a thread belongs to a group', () => {
       return post('dee', ['eli']);
     }, ['in team-docs, new thread without a topic. Open topics: limits page, error codes, load test']],
     ['a new thread without a topic and no open one', () => post('dee', ['eli']), ['in team-docs, new thread without a topic']],
-    ['another group asked', () => post('ann', ['@team-docs']), ['in team-api, asked of team-docs']],
+    ['another group asked', () => post('ann', ['@team-docs']), ['in team-api, asked of team-docs: reply here or send with threadId 1 to go on, topic for another piece of work']],
+    ['another group asked, with open topics', () => {
+      post('ann', ['ben'], undefined, { topic: 'limits page' });
+      return post('ann', ['@team-docs']);
+    }, ['in team-api, asked of team-docs: reply here or send with threadId 2 to go on, topic for another piece of work. Open topics: limits page']],
+    ['more of a thread that asked another group', () => post('ann', ['@team-docs'], undefined, { threadId: post('ann', ['@team-docs']).threadId }), ['in team-api, asked of team-docs']],
     ['no group for a sender in two', () => post('twin', ['zed']), ['in no group: you are in team-api and team-docs, send to one of them or set the group of the thread']],
     ['nothing without a group', () => post('zed', ['boss']), undefined],
     ['nothing for more of an unnamed thread', () => post('ben', ['ann'], undefined, { threadId: post('ann', ['ben']).threadId }), undefined],
@@ -3584,19 +3593,40 @@ describe('a tag reaches what it names', () => {
     expect(got(send('cam', ['zed'], 'also @team').messageId)).toEqual(['dee', 'zed']);
   });
 
-  it.each<[string, () => unknown]>([
-    ['a new message', () => send('zed', ['ann'], 'for @team')],
-    ['a reply', () => core.reply('ann', { messageId: send('zed', ['ann'], 'q').messageId, body: 'for @team' })],
-  ])('@team without a group is refused and nothing is stored: %s', (name, act) => {
-    const before = store.messagesAfter(0, 50).length;
-    expectCoreError(act, 'bad_request', 'this thread has no group: name the sessions or a group');
-    expect(store.messagesAfter(0, 50)).toHaveLength(before + (name === 'a reply' ? 1 : 0));
+  const noGroup = 'this thread has no group: name the sessions or a group';
+
+  it('@team without a group and nobody else is refused and nothing is stored', () => {
+    expectCoreError(() => send('zed', [], 'for @team'), 'bad_request', noGroup);
+    expect(store.messagesAfter(0, 50)).toHaveLength(0);
+  });
+
+  it.each<[string, string, string]>([
+    ['a group of the sender alone', 'for @ones', '@ones reached nobody'],
+    ['a group whose members are all archived', 'for @sleepy', '@sleepy reached nobody'],
+    ['a team of one', 'for @team', '@team reached nobody'],
+    ['no team at all', 'for @team', noGroup],
+  ])('a tag that brings nobody refuses no message that reaches someone: %s', (name, body, note) => {
+    register('solo', 'nap');
+    core.groups('create', 'ones', ['solo']);
+    core.groups('create', 'sleepy', ['nap']);
+    store.setArchived(['nap'], now);
+    // zed is in no group, so what it starts has none; ann's thread is its group's.
+    const asker = name === 'no team at all' ? 'zed' : 'ann';
+    const asked = send(asker, ['solo'], 'q');
+    if (name === 'a team of one') store.setThreadGroup(asked.threadId, 'ones');
+    const answer = core.reply('solo', { messageId: asked.messageId, body }).result;
+    expect(answer.recipients).toEqual([asker]);
+    expect(answer.notes).toEqual([note]);
+    const threadId = name === 'a team of one' ? asked.threadId : null;
+    const sent = send(asker === 'zed' ? 'zed' : 'solo', ['ben'], body + ' too', { threadId });
+    expect(got(sent.messageId)).toEqual(['ben']);
+    expect(sent.notes).toContain(note);
   });
 
   it('@everyone by the owner reaches all but the archived and the owner, past a full inbox', () => {
     store.setArchived(['zed'], now);
     fillInbox(store, 'cam', UNREAD_CAP);
-    const { result, pushes } = core.send('boss', { threadId: null, to: ['ben'], body: '@everyone read this', kind: 'fyi' });
+    const { result, pushes } = core.send('boss', { threadId: null, to: ['ben'], body: '@everyone read this', kind: 'fyi', dashboard: true });
     expect(got(result.messageId)).toEqual(['ann', 'ben', 'cam', 'dee']);
     expect(result.everyone).toBe(true);
     expect(result.tagged).toBeUndefined();
@@ -3606,7 +3636,7 @@ describe('a tag reaches what it names', () => {
   });
 
   it('@everyone makes nobody unanswered and no group asked', () => {
-    send('boss', ['ben'], '@everyone which way?', { kind: 'question' });
+    send('boss', ['ben'], '@everyone which way?', { kind: 'question' , dashboard: true });
     advance(6 * 60_000);
     expect(core.threadList(10)[0]?.waitsFor).toEqual([]);
     expect(store.unansweredFor('cam')).toBe(0);
@@ -3615,33 +3645,43 @@ describe('a tag reaches what it names', () => {
   });
 
   it('a later @everyone in the thread replaces the one still waiting', () => {
-    const first = send('boss', ['ben'], '@everyone one');
-    const second = send('boss', ['ben'], '@everyone two', { threadId: first.threadId });
-    const elsewhere = send('boss', ['ben'], '@everyone other thread');
+    const first = send('boss', ['ben'], '@everyone one', { dashboard: true });
+    const second = send('boss', ['ben'], '@everyone two', { threadId: first.threadId , dashboard: true });
+    const elsewhere = send('boss', ['ben'], '@everyone other thread', { dashboard: true });
     const state = (id: number): string | undefined => store.getDeliveries(id).find((d) => d.recipient === 'cam')?.state;
     expect([first, second, elsewhere].map((m) => state(m.messageId))).toEqual(['acknowledged', 'queued', 'queued']);
   });
 
-  it('@everyone by an agent wakes nobody', () => {
-    const line = '@everyone is the owner\'s: name a session or a group';
-    const sent = send('ann', ['ben'], '@everyone hi');
+  it.each(['ann', 'boss'])('@everyone outside the dashboard wakes nobody: %s', (sender) => {
+    const line = '@everyone works from the dashboard only: name a session or a group';
+    const sent = send(sender, ['ben'], '@everyone hi');
     expect(got(sent.messageId)).toEqual(['ben']);
     expect(sent.notes).toContain(line);
+    expect(sent.everyone).toBeUndefined();
     expect(core.reply('ben', { messageId: sent.messageId, body: '@everyone no' }).result.notes).toEqual([line]);
-    expectCoreError(() => send('ann', [], '@everyone hi'), 'bad_request', line);
-    core.groups('create', 'solo', ['ann']);
-    expectCoreError(() => send('ann', ['@solo'], '@everyone me'), 'bad_request', line);
+    expectCoreError(() => send(sender, [], '@everyone hi'), 'bad_request', line);
+    core.groups('create', 'solo', [sender === 'boss' ? 'ann' : sender]);
+    if (sender === 'ann') expectCoreError(() => send(sender, ['@solo'], '@everyone me'), 'bad_request', line);
+  });
+
+  it('closing a thread that began with an announcement tells only who wrote in it', () => {
+    const sent = send('boss', [], '@everyone read', { dashboard: true });
+    advance(1);
+    core.reply('ann', { messageId: sent.messageId, body: 'read' });
+    advance(1);
+    const { pushes } = core.updateThread('boss', { threadId: sent.threadId, state: 'resolved' });
+    expect(pushes.map((p) => p.recipient)).toEqual(['ann']);
   });
 
   it('@everyone with no session to reach is refused', () => {
     store.setArchived(['ann', 'ben', 'cam', 'dee', 'zed'], now);
-    expectCoreError(() => send('boss', [], '@everyone hi'), 'bad_request', 'no recipients resolved');
+    expectCoreError(() => send('boss', [], '@everyone hi', { dashboard: true }), 'bad_request', 'no recipients resolved');
   });
 
   it('@everyone by the owner in a reply', () => {
     const asked = send('ann', ['ben'], 'q');
     advance(1);
-    const { result, pushes } = core.reply('boss', { messageId: asked.messageId, body: '@everyone stop' });
+    const { result, pushes } = core.reply('boss', { messageId: asked.messageId, body: '@everyone stop', dashboard: true });
     expect(result).toMatchObject({ everyone: true, recipients: ['ann', 'ben', 'cam', 'dee', 'zed'] });
     expect(pushes.every((p) => p.text.includes(' to everyone]'))).toBe(true);
   });
