@@ -1163,6 +1163,8 @@ export class Broker {
     const threadId = reqNumber(rec, 'threadId');
     const state = optEnum<ThreadState>(rec, 'state', THREAD_STATES);
     const archived = optBool(rec, 'archived');
+    const left = optBool(rec, 'left');
+    const handle = optString(rec, 'handle');
     if (rec.name !== undefined && rec.name !== null && typeof rec.name !== 'string') {
       throw badRequest('name must be a string or null');
     }
@@ -1176,6 +1178,8 @@ export class Broker {
       ...(state === undefined ? {} : { state }),
       ...(archived === undefined ? {} : { archived }),
       ...(rec.group === undefined ? {} : { group: rec.group as string | null }),
+      ...(left === undefined ? {} : { left }),
+      ...(handle === undefined ? {} : { handle }),
     });
     await this.executePushes(pushes);
     this.checkWaiters(threadId);
@@ -1746,6 +1750,7 @@ export class Broker {
 
   // The condition is evaluated against the thread's latest ask: all_replied
   // wants every recipient delivery replied, any_replied wants at least one.
+  // Nobody waits for a session that is out of the thread, so a wait on such ones alone ends.
   // An ask with no recipients (or no ask at all) never holds.
   private conditionHolds(threadId: number, until: WaitUntil, by: string | null): boolean {
     const ask = this.store.latestAsk(threadId, by);
@@ -1756,10 +1761,11 @@ export class Broker {
     if (deliveries.length === 0) {
       return false;
     }
-    if (until === 'any_replied') {
-      return deliveries.some((d) => d.state === 'replied');
+    if (until === 'any_replied' && deliveries.some((d) => d.state === 'replied')) {
+      return true;
     }
-    return deliveries.every((d) => d.state === 'replied');
+    const left = this.store.leftThread(threadId);
+    return deliveries.every((d) => d.state === 'replied' || left.has(d.recipient));
   }
 
   // The replies still queued for this handle in the thread, handed over in the

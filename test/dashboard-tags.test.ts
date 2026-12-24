@@ -38,6 +38,8 @@ describe('whom the tags bring in', () => {
     ['the team of the thread', '@team look', {}, ['ann', 'cam'], true],
     ['nobody for a team where there is none', '@team', { team: null }, [], false],
     ['an archived session named by itself', '@old', {}, ['old'], true],
+    ['a group, without who is out of the thread', '@api look', { out: ['cam'] }, ['ann'], true],
+    ['who is out of the thread, named by itself', '@cam look', { out: ['cam'] }, ['cam'], true],
     ['nobody twice who is listed', '@ann @ben', { to: ['@api'] }, ['ben'], true],
     ['nothing for a name nobody has', '@nobody and @owner', {}, [], false],
     ['nothing for a group of the owner alone', '@own look', {}, [], false],

@@ -68,6 +68,8 @@ On **Threads**, the first menu over the list filters by state (**Active**, **Ope
 
 Under a thread's title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **People**, **Decided here** and **Files and messages**, and each part folds away.
 
+The cross beside a name under **People** takes that session out of this thread: nothing there reaches it any more, also not through its group ([Leaving a thread](concepts.md#leaving-a-thread)). Whoever was removed, or left by itself, stands below with **Add back**. Writing to it by name brings it back too, and the box says so before you send. On a small screen, **People** in the thread's menu opens the same list.
+
 The button left of the title, or `[`, hides the list. The button at the right, or `]`, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.
 
 ## Read and answer what waits on you

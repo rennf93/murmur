@@ -476,6 +476,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(aside.notes).toEqual(['in mcpcrew, topic limits page (1 message)']);
     expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: aside.threadId, group: '' })).toMatchObject({ group: null });
     expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: aside.threadId, group: 'mcpcrew' })).toMatchObject({ group: 'mcpcrew' });
+    expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: aside.threadId, leave: true })).toMatchObject({ left: [{ handle: 'mcpagent', removed: false }] });
   });
 
   it('exercises reply, ack, thread digest vs full, groups, status and a default-timeout wait', async () => {

@@ -261,6 +261,26 @@ describe('the demo in the docs', () => {
     if (body.startsWith('@old-importer')) await demo('/api/peer', { action: 'archive', handles: ['old-importer'] });
   });
 
+  it('takes a session out of a thread, as the broker does, until you name it or add it back', async () => {
+    const { threadId } = await demo('/api/send', { to: ['api-lead', 'reviewer'], body: 'Between us three' });
+    const change = (left: boolean): Promise<Json> => demo('/api/thread-update', { threadId, handle: 'reviewer', left });
+    const reached = async (to: string[], body: string): Promise<string[]> =>
+      (await demo('/api/send', { to, threadId, body })).deliveries.map((d: Json) => d.recipient);
+    expect((await change(true)).left).toEqual([{ handle: 'reviewer', removed: true }]);
+    await change(true);
+    const seen = await thread(threadId);
+    expect(seen.messages.map((m: Json) => m.body)).toEqual(['Between us three', 'Removed reviewer from this thread.']);
+    expect((await demo('/api/threads?limit=1'))[0].participants).toEqual(['api-lead', 'sam']);
+    expect((await demo('/api/send', { to: [], threadId, body: '@everyone lunch' })).everyone).toBe(true);
+    expect((await thread(threadId)).left).toHaveLength(1);
+    const again = await demo('/api/reply', { messageId: seen.messages[0].id, body: 'I meant four' });
+    expect(again.recipients).toEqual(['api-lead']);
+    expect((await change(false)).left).toBeUndefined();
+    await change(true);
+    expect(await reached(['reviewer'], 'Come back')).toEqual(['reviewer']);
+    expect((await thread(threadId)).left).toBeUndefined();
+  });
+
   it('says to everyone on the card as it arrives', async () => {
     const got: Json[] = [];
     const stream = new win.EventSource('/api/stream?t=demo');

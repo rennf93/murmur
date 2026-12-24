@@ -29,13 +29,13 @@ function announced(peers, mode) {
   return { now, later: all.length - now, wake: mode && mode !== 'push' ? 0 : all.filter((p) => p.presence === 'idle').length };
 }
 /**
- * What the tags of a text do. team is the group of the thread, to the recipients already listed. Gives the sessions the
- * tags add, the numbers of an @everyone or null, and whether any tag reaches somebody.
+ * What the tags of a text do. team is the group of the thread, to the recipients already listed, out who is out of the
+ * thread: a group does not bring those. Gives the sessions the tags add, the numbers of an @everyone or null, and whether any tag reaches somebody.
  */
-export function reachOf(text, { peers, groups, owner, team, to = [], mode }) {
+export function reachOf(text, { peers, groups, owner, team, to = [], out = [], mode }) {
   const membersOf = (name) => (groups.find((g) => g.name === name) || {}).members;
   const known = new Set(peers.filter((p) => !p.isOwner).map((p) => p.handle));
-  const asleep = new Set(peers.filter((p) => p.archived).map((p) => p.handle));
+  const asleep = new Set([...peers.filter((p) => p.archived).map((p) => p.handle), ...out]);
   const found = new Set();
   let everyone = null;
   for (const tag of tagsIn(text)) {

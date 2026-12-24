@@ -172,6 +172,11 @@ describe.each([
     expect(requests.at(-2)).toMatchObject({ type: 'thread-update', threadId: 4, group: sent });
   });
 
+  it('leaves a thread', async () => {
+    await host.run('murmur_thread', { threadId: 4, leave: true });
+    expect(requests.at(-2)).toMatchObject({ type: 'thread-update', threadId: 4, left: true });
+  });
+
   it.each([[true, ['This broker is older than topics: the message went to the main conversation. Restart the broker.']], [false, undefined]])('a send with a topic says when the broker is older: %s', async (old, notes) => {
     oldBroker = old;
     const { text } = (await host.run('murmur_send', { to: ['guide'], body: 'x', topic: 'limits' })) as { text: string };

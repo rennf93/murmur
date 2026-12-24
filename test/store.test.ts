@@ -1132,6 +1132,52 @@ describe('a database from before threads went on', () => {
   });
 });
 
+describe('who is out of a thread', () => {
+  // A full thread that goes on twice, so it has three parts.
+  function chain(): [number, number, number] {
+    const first = store.createThread('ann', 1);
+    const second = store.createThread('ann', 2, { threadId: first, name: 'Part two' });
+    return [first, second, store.createThread('ann', 3, { threadId: second, name: 'Part three' })];
+  }
+
+  it.each([['the first part', 0], ['a middle part', 1], ['the last part', 2]])('holds in every part of a thread, also in one that begins later, from %s', (_name, at) => {
+    const parts = chain();
+    const apart = store.createThread('ann', 4);
+    store.setLeft(parts[at]!, 'bob', true);
+    store.setLeft(parts[at]!, 'cy', false);
+    for (const part of [...parts, store.createThread('ann', 5, { threadId: parts[2], name: 'Part four' })]) {
+      expect([...store.leftThread(part)]).toEqual([['bob', true], ['cy', false]]);
+    }
+    expect(store.leftThread(apart).size).toBe(0);
+    store.setLeft(parts[2 - at]!, 'bob', null);
+    expect([...store.leftThread(parts[at]!).keys()]).toEqual(['cy']);
+  });
+
+  it('leaves them out of who is in the thread', () => {
+    const thread = store.createThread('ann', 1);
+    store.addDeliveries(appendMessage(thread, { sender: 'ann' }).id, ['bob', 'cy'], 1);
+    store.setLeft(thread, 'bob', true);
+    expect(store.threadAudience(thread)).toEqual(['ann', 'cy']);
+    expect(store.threadParticipants(thread)).toEqual(['ann', 'cy']);
+  });
+
+  it.each([
+    ['a rename', () => store.renamePeer('bob', 'rob'), 'rob'],
+    ['a merge', () => { store.upsertPeer('kim', null, null, false, 1); store.mergePeer('bob', 'kim'); }, 'kim'],
+    ['a merge of two that are both out', () => {
+      store.upsertPeer('kim', null, null, false, 1);
+      store.setLeft(1, 'kim', false);
+      store.mergePeer('bob', 'kim');
+    }, 'kim'],
+  ])('follows %s', (_name, change, now) => {
+    store.upsertPeer('bob', null, null, false, 1);
+    const thread = store.createThread('ann', 1);
+    store.setLeft(thread, 'bob', false);
+    change();
+    expect([...store.leftThread(thread)]).toEqual([[now, false]]);
+  });
+});
+
 describe('who starts threads in a group', () => {
   it('opens an older database without the column, keeps the setting over a rename, and lists the open threads newest first', () => {
     store.close();

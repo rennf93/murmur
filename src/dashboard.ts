@@ -640,7 +640,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         case '/api/prune':
           return client.request({ type: 'prune' });
         case '/api/thread-update':
-          return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived', 'group') });
+          return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived', 'group', 'left', 'handle') });
         case '/api/settings': {
           // The owner register path sets both; an empty role is stored as '' and reads as none.
           const display = b.display === undefined ? undefined : setting(b.display, 'display', 1);

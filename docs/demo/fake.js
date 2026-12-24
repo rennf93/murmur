@@ -75,8 +75,7 @@ function post(threadId, sender, body, to, o = {}) {
   };
   messages.push(m);
   const meta = threads.get(threadId);
-  meta.archived = false;
-  if (!o.quiet) meta.state = 'open';
+  if (!o.quiet) Object.assign(meta, { archived: false, state: 'open' });
   if (!o.at) stream(m);
   return m;
 }
@@ -204,7 +203,19 @@ const waitsFor = (handle) => messages.filter((m) => m.deliveries.some((d) => d.r
 const subject = (threadId) => threads.get(threadId).name || firstLine(inThread(threadId)[0].body).slice(0, 100);
 const participants = (list) => [...new Set(list.flatMap((m) => [m.sender, ...m.deliveries.map((d) => d.recipient)]))].sort();
 // Who only heard a later announcement is not one of the thread's people.
-const audienceOf = (list) => participants(list[0].everyone ? list : list.map((m) => (m.everyone ? { ...m, deliveries: [] } : m)));
+const audienceOf = (list) => participants(list[0].everyone ? list : list.map((m) => (m.everyone ? { ...m, deliveries: [] } : m)))
+  .filter((h) => !leftOf(list[0].threadId).includes(h));
+// Who is out of a thread.
+const leftOf = (threadId) => (threads.get(threadId).left || []).map((x) => x.handle);
+function setLeft(threadId, left) {
+  const meta = threads.get(threadId);
+  if (left.length) meta.left = left; else delete meta.left;
+}
+// The ones a message there reaches: naming one that is out brings it back, a group does not.
+function within(threadId, to, meant) {
+  setLeft(threadId, (threads.get(threadId).left || []).filter((x) => !meant.includes(x.handle)));
+  return to.filter((h) => !leftOf(threadId).includes(h));
+}
 const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
 
 // Who a thread waits for, by the broker's rule: asked something in an open thread and silent since, there or where it goes on.
@@ -303,7 +314,7 @@ function threadView(q) {
     const asked = byId(messageId);
     const waiting = asked.deliveries.filter((d) => d.state !== 'replied' && d.recipient !== OWNER).map((d) => d.recipient);
     out.messages = list.filter((m) => m.id === messageId || m.inReplyTo === messageId).map(view);
-    out.replyTo = [...new Set([asked.sender, ...waiting])].filter((h) => h !== OWNER);
+    out.replyTo = [...new Set([asked.sender, ...waiting])].filter((h) => h !== OWNER && (h === asked.sender || !leftOf(threadId).includes(h)));
   } else if (q.get('around')) {
     const around = Number(q.get('around'));
     const radius = Math.min(Number(q.get('radius') || 10), 50);
@@ -683,9 +694,9 @@ function resolve(to) {
 }
 
 // The tags of a text, by the rules of the page's own tags.js (loaded in fetch, below). added: whom they bring in.
-function tagged(body, team, written) {
+function tagged(body, team, written, out = []) {
   const { tagsIn, reachOf } = window.murmurTags;
-  const opts = { peers, groups, owner: OWNER, team, to: written };
+  const opts = { peers, groups, owner: OWNER, team, to: written, out };
   const { added, everyone } = reachOf(body, opts);
   const notes = tagsIn(body).flatMap((n) => {
     if (n === 'team' && !team) return ['@team reached nobody: this thread has no group'];
@@ -710,6 +721,7 @@ function goOn(threadId) {
     if (meta.continuedBy === undefined) {
       meta.continuedBy = newThread(meta.group, null, meta.name ?? firstLine(inThread(threadId)[0].body));
       threads.get(meta.continuedBy).continues = threadId;
+      setLeft(meta.continuedBy, meta.left || []);
     }
     for (const g of groups) if (g.threadId === threadId) g.threadId = meta.continuedBy;
     threadId = meta.continuedBy;
@@ -763,7 +775,7 @@ function send(b) {
   const { handles, named } = resolve(b.to);
   const group = b.to.length === 1 && named.length === 1 ? groups.find((g) => g.name === named[0]) : null;
   let threadId = typeof b.threadId === 'number' ? b.threadId : null;
-  const tags = tagged(b.body, threadId === null ? group?.name : threads.get(threadId).group, handles);
+  const tags = tagged(b.body, threadId === null ? group?.name : threads.get(threadId).group, handles, threadId === null ? [] : leftOf(threadId));
   const all = [...handles, ...tags.added];
   need(all.length, tags.notes[0] ?? 'no recipients resolved');
   // The written list alone says where a thread belongs: whom the text brings in does not.
@@ -775,7 +787,9 @@ function send(b) {
     if (group && !b.newThread) group.threadId = threadId;
   }
   threadId = goOn(threadId);
-  const m = post(threadId, OWNER, b.body, states(all), { ...b, groups: [...new Set([...named, ...tags.groups])], everyone: tags.everyone });
+  const reached = within(threadId, all, [...b.to, ...window.murmurTags.tagsIn(b.body)]);
+  need(reached.length, 'everyone you named is out of this thread');
+  const m = post(threadId, OWNER, b.body, states(reached), { ...b, groups: [...new Set([...named, ...tags.groups])], everyone: tags.everyone });
   answerSoon(m, 'delivered');
   const notes = [...awayNotes(handles), ...tags.notes];
   return {
@@ -792,8 +806,8 @@ function reply(b) {
   const mine = parent.deliveries.find((d) => d.recipient === OWNER);
   if (mine) mine.state = 'replied';
   const asked = parent.sender === OWNER ? parent.deliveries.map((d) => d.recipient) : [parent.sender];
-  const tags = tagged(b.body, threads.get(parent.threadId).group, asked);
-  const to = [...asked, ...tags.added];
+  const tags = tagged(b.body, threads.get(parent.threadId).group, asked, leftOf(parent.threadId));
+  const to = within(parent.threadId, [...asked, ...tags.added], [parent.sender, ...window.murmurTags.tagsIn(b.body)]);
   const m = post(parent.threadId, OWNER, b.body, states(to), { inReplyTo: parent.id, verdict: b.verdict, kind: b.kind, references: b.references, everyone: tags.everyone });
   // Read already, so the thread the owner just dealt with does not wait on them again.
   answerSoon(m, 'acknowledged');
@@ -809,16 +823,30 @@ function mark(ids, handle) {
   });
 }
 
+// Tells the people of a thread something that wakes nobody.
+function tellOthers(threadId, body) {
+  // Who only got an announcement here is not told.
+  const others = participants(inThread(threadId).filter((m) => !m.everyone)).filter((h) => h !== OWNER && !peer(h).archived && !leftOf(threadId).includes(h));
+  if (others.length) post(threadId, OWNER, body, states(others), { kind: 'status', quiet: true });
+}
+
+function takeOut(threadId, handle, left) {
+  need(peer(handle), 'unknown handle: ' + handle, 'unknown_handle');
+  if (leftOf(threadId).includes(handle) === left) return;
+  const others = (threads.get(threadId).left || []).filter((x) => x.handle !== handle);
+  if (!left) setLeft(threadId, others);
+  else mark(inThread(threadId).map((m) => m.id), handle);
+  tellOthers(threadId, left ? 'Removed ' + handle + ' from this thread.' : 'Added ' + handle + ' back to this thread.');
+  if (left) setLeft(threadId, [...others, { handle, removed: true }]);
+}
+
 function threadUpdate(b) {
   const meta = threads.get(b.threadId);
   need(meta, 'unknown thread: ' + b.threadId, 'unknown_thread');
   if (b.name !== undefined) meta.name = (b.name || '').trim() || null;
   if (b.state === 'resolved' && meta.state !== 'resolved') {
-    const list = inThread(b.threadId);
-    // Who only got an announcement here is not told.
-    const others = participants(list.filter((m) => !m.everyone)).filter((h) => h !== OWNER && !peer(h).archived);
-    if (others.length) post(b.threadId, OWNER, 'Resolved this thread.', states(others), { kind: 'status', quiet: true });
-    mark(list.map((m) => m.id), OWNER);
+    tellOthers(b.threadId, 'Resolved this thread.');
+    mark(inThread(b.threadId).map((m) => m.id), OWNER);
   }
   if (b.state !== undefined) Object.assign(meta, { state: b.state, stateAt: Date.now(), stateBy: OWNER });
   if (b.archived !== undefined) meta.archived = b.archived;
@@ -826,6 +854,7 @@ function threadUpdate(b) {
     need(b.group === null || groups.some((g) => g.name === b.group.replace(/^@/, '')), 'unknown group: ' + b.group, 'unknown_group');
     meta.group = b.group === null ? null : b.group.replace(/^@/, '');
   }
+  if (b.left !== undefined) takeOut(b.threadId, b.handle, b.left);
   return info(b.threadId);
 }
 

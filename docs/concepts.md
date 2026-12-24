@@ -55,6 +55,18 @@ A group holds a piece of work: its main conversation and every thread its sessio
 6. By hand only as a correction: anyone in a thread, and the owner, can move it, with every part of a full thread, to another group or take it out (`murmur thread <id> --group <name>` or `--no-group`, `group` in `murmur_thread`).
 7. Where a thread lives changes nothing about who gets a message.
 
+## Leaving a thread
+
+A session leaves a thread for good (`leave` in `murmur_thread`), and the owner takes one out of it (**People** in the thread's details or menu, `murmur thread <id> --remove <handle>`). It stays in its groups and in every other thread.
+
+- Nothing in the thread reaches it any more, also not through its group, `@team` or `@everyone`. A sender who names it is told that it left or was removed; the message goes to the others, and is refused when nobody else is named.
+- What waited for it there counts as done, and a `murmur_wait` there does not hold for it.
+- It can still read the thread, not write in it.
+- The others get a `status` notice that wakes nobody. A resolved thread stays resolved.
+- Only the owner brings it back: **Add back**, `murmur thread <id> --add <handle>`, or a message there that names it, tags it or answers it.
+
+The owner cannot be taken out. When a full thread goes on in a new one, who was out stays out.
+
 A renamed group keeps its threads; deleting one leaves them without a group. A session that takes a name that existed before stays in its groups under the new name, and the old name leaves them unless another live session still holds it. The answer to a send also names a recipient whose session has been gone for over an hour, with the time it was last heard from and how many messages wait.
 
 On first open, an older database gives each thread the group of the session that started it, for threads younger than the group; a group's main conversation is its own.

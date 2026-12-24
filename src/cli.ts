@@ -53,7 +53,7 @@ const SEND_USAGE =
   'usage: murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [--thread <id>] [--topic <name>]';
 const REPLY_USAGE = 'usage: murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>] [--to <a,b>]';
 const NAME_USAGE = 'usage: murmur name <handle>   (renames the agent session this runs in)';
-const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads) | thread <id> --group <name> | thread <id> --no-group';
+const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads) | thread <id> --group <name> | thread <id> --no-group | thread <id> --remove <handle> | thread <id> --add <handle>';
 const GROUPS_USAGE =
   'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name> | groups starters <name> owner|all';
 const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>] [--no-open] | dashboard --code | dashboard --at-login on|off';
@@ -712,8 +712,8 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
   let full = false;
   let sinceSeq: number | null = null;
   let messageId: number | undefined;
-  // Set by --group and --no-group: where the thread moves to.
-  let group: string | null | undefined;
+  // Set by --group and --no-group, or by --remove and --add.
+  let change: Pick<ThreadUpdateMessage, 'group' | 'left' | 'handle'> | undefined;
   const positionals: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -725,15 +725,16 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
       continue;
     }
     if (arg === '--no-group') {
-      group = null;
+      change = { group: null };
       continue;
     }
-    if (arg === '--group') {
-      group = args[i + 1];
-      if (group === undefined) {
-        err('murmur thread: --group needs a value\n' + THREAD_USAGE + '\n');
+    if (arg === '--group' || arg === '--remove' || arg === '--add') {
+      const value = args[i + 1];
+      if (value === undefined) {
+        err('murmur thread: ' + arg + ' needs a value\n' + THREAD_USAGE + '\n');
         return 1;
       }
+      change = arg === '--group' ? { group: value } : { left: arg === '--remove', handle: value };
       i += 1;
       continue;
     }
@@ -765,7 +766,7 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
     positionals.push(arg);
   }
   const idArg = positionals[0];
-  if (idArg === undefined && !full && sinceSeq === null && messageId === undefined && group === undefined) {
+  if (idArg === undefined && !full && sinceSeq === null && messageId === undefined && change === undefined) {
     const client = await connectCli();
     try {
       const list: Omit<ThreadsMessage, 'v' | 'id'> = { type: 'threads' };
@@ -789,11 +790,13 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
   }
   const client = await connectCli();
   try {
-    if (group !== undefined) {
+    if (change !== undefined) {
       await client.request<RegisterResult>(identityMessage(null, 'session'));
-      const update: Omit<ThreadUpdateMessage, 'v' | 'id'> = { type: 'thread-update', threadId, group };
-      const moved = await client.request<ThreadInfo>(update);
-      out('thread ' + String(threadId) + ' is in ' + (moved.group ?? 'no group') + '\n');
+      const update: Omit<ThreadUpdateMessage, 'v' | 'id'> = { type: 'thread-update', threadId, ...change };
+      const updated = await client.request<ThreadInfo>(update);
+      out(change.handle === undefined
+        ? 'thread ' + String(threadId) + ' is in ' + (updated.group ?? 'no group') + '\n'
+        : change.handle + (change.left === true ? ' is out of' : ' is in') + ' thread ' + String(threadId) + '\n');
       return 0;
     }
     // A person reading a thread gets all of it; the newest-50 default is for agents.

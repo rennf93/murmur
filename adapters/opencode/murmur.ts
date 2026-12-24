@@ -461,7 +461,7 @@ const plugin: Plugin = async ({ client, directory }) => {
           ctxCall({ type: 'search', query: a.query, kinds: a.kinds, sender: a.sender, threadId: a.threadId, current: a.current, limit: a.limit }, ctx),
       }),
       murmur_thread: tool({
-        description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, only that message and the replies to it, full bodies. With threadId, read a thread: first lines by default, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state (open, resolved) or group (empty for none), it also names, resolves or moves the thread; resolving posts a notice to the participants and marks your waiting messages done.',
+        description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, that message and its replies, full bodies. With threadId, read a thread: first lines, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state or group (empty for none), also names, resolves or moves it; resolving tells the participants and marks your waiting messages done. leave stops its messages to you until the owner adds you back.',
         args: {
           threadId: s.number().optional(),
           limit: s.number().optional(),
@@ -473,11 +473,12 @@ const plugin: Plugin = async ({ client, directory }) => {
           name: s.string().optional(),
           state: s.enum(['open', 'resolved']).optional(),
           group: s.string().optional(),
+          leave: s.boolean().optional(),
         },
         execute: async (a, ctx) => {
           if (a.threadId === undefined && a.messageId === undefined) return ctxCall({ type: 'threads', ...(a.limit !== undefined ? { limit: a.limit } : {}) }, ctx);
-          if (a.threadId !== undefined && (a.name !== undefined || a.state !== undefined || a.group !== undefined)) {
-            const updated = await ctxCall({ type: 'thread-update', threadId: a.threadId, name: a.name, state: a.state, group: a.group === '' ? null : a.group }, ctx);
+          if (a.threadId !== undefined && (a.name !== undefined || a.state !== undefined || a.group !== undefined || a.leave === true)) {
+            const updated = await ctxCall({ type: 'thread-update', threadId: a.threadId, name: a.name, state: a.state, group: a.group === '' ? null : a.group, ...(a.leave === true ? { left: true } : {}) }, ctx);
             if ((JSON.parse(updated) as { error?: string }).error !== undefined) return updated;
           }
           return ctxCall({ type: 'thread', threadId: a.threadId ?? null, sinceSeq: a.sinceSeq ?? null, full: a.full ?? false, messageId: a.messageId, around: a.around, radius: a.radius }, ctx);
