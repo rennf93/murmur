@@ -109,8 +109,6 @@ beforeAll(async () => {
   // In the inboxes too: a group and a reference.
   await ask(owner, { type: 'groups', action: 'create', name: 'ops', members: ['loader', me] });
   await ask(lead, { type: 'send', threadId: null, to: ['@ops'], body: 'Check the queue', references: ['docs/queue.md'] });
-  await ask(lead, { type: 'usage', report: { record: 'r1', model: 'opus', days: [{ day: dayOf(clock), fresh: 10, cached: 20, intro: 5 }] } });
-  core.countServed('lead', 'card', 60, 20, 100);
   const long = await ask(lead, { type: 'send', threadId: null, to: ['checker'], body: 'Load run' });
   // Past the send limits on purpose: one long thread and one full inbox.
   for (let i = 0; i < 400; i += 1) {
@@ -120,6 +118,9 @@ beforeAll(async () => {
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' });
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' }).catch(() => {});
   clock += 600_000;
+  // Now, not ten minutes ago: just after midnight that was another day.
+  await ask(lead, { type: 'usage', report: { record: 'r1', model: 'opus', days: [{ day: dayOf(clock), fresh: 10, cached: 20, intro: 5 }] } });
+  core.countServed('lead', 'card', 60, 20, 100);
   await ask(owner, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
   real = { thread: first.threadId, message: first.messageId, long: long.threadId };
 
