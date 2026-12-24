@@ -445,18 +445,23 @@ describe('the demo in the docs', () => {
     const mine = await demo('/api/usage?days=14&session=api-lead');
     expect([mine.handle, mine.sessions]).toEqual(['api-lead', [row]]);
     expect(period.versus.found).toBe(period.sessions.reduce((n: number, s: Json) => n + s.parts.found, 0));
-    const totals: Json = {};
-    for (const of of ['tools', 'copies', 'quiet', 'waited', 'asked', 'once', 'last50', 'whole']) {
-      const behind = await demo('/api/usage?days=14&of=' + of);
-      expect([of, behind.rows.length]).toEqual([of, Math.min(behind.total, 8)]);
-      expect(behind.total).toBeGreaterThan(0);
-      totals[of] = behind.total;
-    }
-    // What opens is what the number counted: these two count messages, as the lists do.
-    const { waited, asked } = (await demo('/api/usage?days=14')).versus;
-    expect([totals.waited, totals.asked]).toEqual([waited, asked]);
     const undelivered = (await demo('/api/health')).undelivered;
     expect(undelivered.list.reduce((n: number, u: Json) => n + u.messages, 0)).toBe(undelivered.messages);
+  });
+
+  it.each(['', '&session=api-lead', '&session=reviewer', '&group=team-api'])('opens behind each usage number what it counted, with "%s"', async (view) => {
+    const { versus, other } = await demo('/api/usage?days=14' + view);
+    for (const of of ['tools', 'copies', 'quiet', 'waited', 'asked', 'once', 'last50', 'whole']) {
+      const { rows, total } = await demo('/api/usage?days=14&of=' + of + view);
+      expect([of, rows.length]).toEqual([of, Math.min(total, 8)]);
+      // waited and asked count messages, the others add up their rows, of which an answer holds eight.
+      const sum = rows.reduce((n: number, r: Json) => n + r.n, 0);
+      const page = { ...versus, ...other }[of];
+      if (of === 'waited' || of === 'asked') expect([of, total]).toEqual([of, page]);
+      else if (of !== 'copies' && total <= 8) expect([of, sum]).toEqual([of, page]);
+      else expect(sum).toBeLessThanOrEqual(page);
+      if (view === '') expect(total).toBeGreaterThan(0);
+    }
   });
 
   it('counts in a week of a group the messages of its own threads', async () => {

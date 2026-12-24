@@ -524,7 +524,7 @@ function versusOf(all) {
     waited: waits.length, longestMs: Math.max(0, ...waits), asked: each('asked').length, answered: sum(each('asked')),
   };
 }
-function behindUsage(of, from, to, members, oneDay) {
+function behindUsage(of, from, to, members, other) {
   const top = (rows) => ({ of, total: rows.length, rows: rows.slice(0, 8) });
   if (BEHIND[of]) {
     const rows = between(from, to, members).flatMap(({ m, readers }) => {
@@ -538,13 +538,18 @@ function behindUsage(of, from, to, members, oneDay) {
   const mine = (h) => !members || members.includes(h);
   const within = messages.filter((m) => m.createdAt >= from && m.createdAt < to);
   const sums = new Map();
-  for (const m of oneDay ? [] : within) {
+  for (const m of other ? within : []) {
     const upTo = inThread(m.threadId).filter((x) => x.seq <= m.seq);
     const read = { once: [m], last50: upTo.slice(-50), whole: upTo }[of].reduce((n, x) => n + x.body.length, 0);
     const readers = m.deliveries.filter((d) => d.recipient !== OWNER && !['queued', 'sent'].includes(d.state) && mine(d.recipient)).length;
     if (readers) sums.set(m.threadId, (sums.get(m.threadId) || 0) + read * readers);
   }
-  return top([...sums].map(([threadId, n]) => ({ threadId, first: subject(threadId), n })).sort((a, b) => b.n - a.n || a.threadId - b.threadId));
+  // The page's number is invented as the counts are, and the texts here are short: each thread has its share of it.
+  const all = [...sums.values()].reduce((n, x) => n + x, 0);
+  const rows = [...sums].map(([threadId, n]) => ({ threadId, first: subject(threadId), n: Math.floor((n / all) * other[of]) }))
+    .sort((a, b) => b.n - a.n || a.threadId - b.threadId);
+  if (rows.length) rows[0].n += other[of] - rows.reduce((n, r) => n + r.n, 0);
+  return top(rows);
 }
 
 function usage(q) {
@@ -559,7 +564,6 @@ function usage(q) {
   const first = day ? Array.from({ length: 14 }, (_, i) => date(i)).indexOf(day) : days === 0 ? 0 : 14 - days;
   const midnight = (i) => new Date(date(i) + 'T00:00').getTime();
   const span = [midnight(day ? first : Math.max(first, 0)), day ? midnight(first + 1) : Infinity, members];
-  if (q.get('of')) return behindUsage(q.get('of'), ...span, !!day);
   const rows = spent.filter((r) => (day ? r.day === first : r.day >= first) && (!members || members.includes(r.handle)));
   const sum = (list, field) => list.reduce((n, r) => (r[field] === null ? n : (n || 0) + r[field]), null);
   const total = (field) => sum(rows, field) || 0;
@@ -567,6 +571,9 @@ function usage(q) {
   const chars = total('chars');
   const served = rows.filter((r) => r.day > 0).reduce((n, r) => n + r.chars, 0);
   const part = (of, share) => Math.round(of * share);
+  const other = day ? null : { since: date(Math.max(first, 1)), murmur: served, once: part(served, 0.52), last50: served * 6, whole: served * 11,
+    written: part(served, 0.3), copied: part(served, 0.52) };
+  if (q.get('of')) return behindUsage(q.get('of'), ...span, other);
   const sessions = [...new Set(rows.map((r) => r.handle))].sort().map((handle) => {
     const mine = rows.filter((r) => r.handle === handle);
     const fresh = sum(mine, 'fresh');
@@ -592,8 +599,7 @@ function usage(q) {
     }),
     served: { chars },
     left,
-    other: day ? null : { since: date(Math.max(first, 1)), murmur: served, once: part(served, 0.52), last50: served * 6, whole: served * 11,
-      written: part(served, 0.3), copied: part(served, 0.52) },
+    other,
     versus,
     sessions,
   };
