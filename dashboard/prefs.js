@@ -8,7 +8,7 @@ export const prefs = {
   mode: ['push', 'notify', 'silent'].includes(lsGet('murmur-mode')) ? lsGet('murmur-mode') : 'push',
   send: lsGet('murmur-send') === 'enter' ? 'enter' : 'mod',
   offline: lsGet('murmur-offline') === '1',
-  layout: { groups: lsGet('murmur-groups-as') === 'cards' ? 'cards' : 'table', sessions: lsGet('murmur-sessions-as') === 'cards' ? 'cards' : 'table' },
+  layout: Object.fromEntries(['groups', 'sessions', 'members', 'usage'].map((list) => [list, lsGet('murmur-' + list + '-as') === 'cards' ? 'cards' : 'table'])),
   list: lsGet('murmur-list-open') !== '0',
   info: { 1: true, 0: false }[lsGet('murmur-info-open')] ?? null, // null: as wide as the window says
   shut: new Set((lsGet('murmur-sections') || '').split(' ').filter(Boolean)), // folded sections of the details
@@ -17,8 +17,8 @@ export function foldSection(id, shut) {
   if (shut) prefs.shut.add(id); else prefs.shut.delete(id);
   lsSet('murmur-sections', [...prefs.shut].join(' '));
 }
-export function setLayout(page, as) {
-  prefs.layout[page] = as;
-  lsSet('murmur-' + page + '-as', as === 'cards' ? 'cards' : null);
+export function setLayout(list, as) {
+  prefs.layout[list] = as;
+  lsSet('murmur-' + list + '-as', as === 'cards' ? 'cards' : null);
 }
 export const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');

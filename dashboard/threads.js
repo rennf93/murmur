@@ -5,7 +5,7 @@ import { KINDS, fmtN, nameOf, plural, subjectParts, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, openMenu, openedPop, toast } from './windows.js';
 import { mqNarrow, showList } from './nav.js';
-import { chat, thread, where, withAsked } from './links.js';
+import { chat, search, thread, visit, where, withAsked } from './links.js';
 import { chatTo, keepChat, openThread } from './jump.js';
 import { groupItem, plusBtn, stack } from './people.js';
 import {
@@ -14,6 +14,7 @@ import {
   unpickThread
 } from './store.js';
 import { baseRows, currentRows, listAddress, listAsk, readList } from './list-rows.js';
+import { marked } from './search-query.js';
 import { clearPicks, hideRowAct, renderBulk, showRowAct, togglePick } from './picks.js';
 
 /* What the list showed last: which rows are new, and which kinds to offer. */
@@ -21,6 +22,7 @@ let rowsEnter = true;
 const seenRows = new Set();
 let freshRows = new Set();
 let kindsSeen = new Set();
+let answered = '';
 async function loadOlder() {
   const last = state.threads[state.threads.length - 1];
   if (!last) return;
@@ -53,7 +55,7 @@ function rowEl(r, tabbable, idx) {
   const hidden = Math.max(0, r.groups.length - 1) + r.kinds.length - shown.length;
   const labels = () => r.groups.map(groupItem).concat(r.kinds.map((k) => ({ dot: k, label: k })));
   const fresh = freshRows.has(r.id);
-  const node = h('a', { href: listAddress(thread(r.id)), draggable: 'false',
+  const node = h('a', { href: listAddress(thread(r.id, r.hit?.id)), draggable: 'false',
     class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '') + (rowsEnter && idx < 10 ? ' row-in' : ''),
     role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked),
     'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
@@ -65,7 +67,8 @@ function rowEl(r, tabbable, idx) {
       sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
       h('span', { class: 'row-subject', title: sp.full, text: sp.text || '(no subject)' }),
       timeEl(r.lastAt, 'row-time')),
-    r.preview ? h('div', { class: 'row-prev', text: r.preview }) : null,
+    r.hit ? h('div', { class: 'row-prev hit' }, h('span', { text: nameOf(r.hit.sender) }), h('span', null, marked(r.hit.snippet)))
+      : r.preview ? h('div', { class: 'row-prev', text: r.preview }) : null,
     h('div', { class: 'row-bot' }, stack(r.participants, 3, true),
       h('span', { class: 'num count-l' }, icon('message', 'xs'), fmtN(r.count),
         h('span', { class: 'count-w', text: r.count === 1 ? ' message' : ' messages' })),
@@ -134,6 +137,11 @@ function renderSeg() {
   el.people.classList.toggle('off', !state.people);
   el.chips.hidden = state.people;
   el.peerSearch.hidden = !state.people;
+  el.threadSearch.hidden = state.people;
+  if (el.threadFilter.value !== state.words) el.threadFilter.value = state.words;
+  const finds = state.view === 'waiting' ? 'Search what waits on you' : 'Search threads and messages';
+  el.threadFilter.placeholder = finds;
+  el.threadFilter.setAttribute('aria-label', finds);
 }
 const tabNow = () => (state.people ? 'people' : state.view);
 function fadeFrom(was) {
@@ -152,7 +160,11 @@ function setTFilter(v) {
 const menuChip = (id, on, ic, text, label, items, title) => h('button', { type: 'button', class: 'chip fchip' + (on ? ' on' : ''), id,
   'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': label, onclick: (e) => openMenu(e.currentTarget, items(), { label: title }) },
   icon(ic, 'xs'), text, icon('down', 'xs'));
-/** The one line under the tabs: which threads, which kinds, with whom, and how many that makes. */
+function tally() {
+  const n = currentRows().length;
+  return state.view === 'all' && state.hasMore ? fmtN(n) + '+ threads' : plural(n, 'thread', 'threads');
+}
+/** The line under the search: which threads, which kinds, with whom, and how many that makes. */
 function renderChips() {
   const rows = baseRows();
   // Kinds seen without a kind filter, plus the chosen ones: a filtered page holds little else.
@@ -163,7 +175,6 @@ function renderChips() {
   const chosen = state.kinds.size > 1 ? state.kinds.size + ' kinds' : [...state.kinds][0];
   const kinds = () => (present.length ? present.map((k) => ({ label: k, dot: k, many: true, checked: state.kinds.has(k),
     run: () => { toggleKind(k); refilter(); } })) : [{ label: 'No kinds in this list', disabled: true }]);
-  const shown = currentRows().length;
   const parts = [
     // What waits on the owner is shown whatever its state.
     state.view === 'all' ? menuChip('tfilter-btn', state.tfilter !== 'unarchived', 'filter', cur[1], 'Show: ' + cur[1],
@@ -173,11 +184,19 @@ function renderChips() {
       title: 'With ' + nameOf(state.person), onclick: () => { setPerson(null); $('#kind-btn', el.chips)?.focus({ preventScroll: true }); } },
     h('span', { class: 'with', text: 'With' }), cutName(nameOf(state.person)), icon('x', 'xs')) : null,
     h('span', { class: 'tally' },
-      h('span', { class: 'total num', text: state.view === 'all' && state.hasMore ? fmtN(shown) + '+ threads' : plural(shown, 'thread', 'threads') })),
+      h('span', { class: 'total num', text: tally() })),
   ];
   const keepFocus = el.chips.contains(document.activeElement) ? document.activeElement.id : null;
   el.chips.replaceChildren(...parts.filter(Boolean));
   if (keepFocus) $('#' + keepFocus, el.chips)?.focus({ preventScroll: true });
+}
+function sayNotFound(box, filtered) {
+  const more = state.view === 'waiting' ? { label: 'Search all threads', run: () => setView('all') }
+    : { label: 'Open Search', run: () => visit(search(state.words.trim())) };
+  const line = filtered || (state.view === 'all' && !['all', 'unarchived'].includes(state.tfilter)) ? 'The filters above are on, too.'
+    : state.view === 'waiting' ? 'Only what waits on you was searched.'
+    : 'Search also finds ' + (state.tfilter === 'all' ? '' : 'archived threads and ') + 'messages with some of the words.';
+  box.replaceChildren(empty('search', 'Nothing found', line, more));
 }
 function sayNoRows(box) {
   // Never "nothing matches" while there are threads the filter has not been asked about.
@@ -185,6 +204,7 @@ function sayNoRows(box) {
   const filtered = state.person || state.kinds.size;
   const f = state.tfilter;
   if (state.listFailed) box.replaceChildren(empty('alert', 'Could not load threads', 'The list is not up to date.', { label: 'Try again', run: refilter }));
+  else if (state.words.trim()) sayNotFound(box, filtered);
   else if (unread) box.replaceChildren(empty('message', 'No match in the loaded threads', 'Older threads have not been searched yet.',
     { label: 'Load older threads', run: loadOlder }));
   else if (state.view === 'waiting' && !filtered) box.replaceChildren(empty('inbox', 'Nothing is waiting on you',
@@ -240,6 +260,13 @@ export function renderList() {
   renderChips();
   const rows = currentRows();
   for (const id of [...state.picked]) if (!rows.some((r) => r.id === id)) unpickThread(id);
+  // Rows that answer another question are not new ones.
+  const asked = state.view === 'waiting' ? 'waiting ' + state.words : listQS;
+  if (answered !== asked) {
+    answered = asked;
+    seenRows.clear();
+    if (state.words.trim()) announce(tally());
+  }
   const prevSeen = seenRows.size > 0;
   freshRows = new Set(prevSeen ? rows.filter((r) => !seenRows.has(r.id)).map((r) => r.id) : []);
   rows.forEach((r) => seenRows.add(r.id));
@@ -301,7 +328,7 @@ function stepThread(dir) {
   const i = rows.findIndex((r) => r.id === state.sel);
   const next = rows[Math.min(rows.length - 1, Math.max(0, i < 0 ? (dir > 0 ? 0 : rows.length - 1) : i + dir))];
   // Stepping replaces the entry, so Back leaves the thread and does not walk through every one stepped over.
-  openThread(next.id, { replace: where().args.length > 0 });
+  openThread(next.id, { replace: where().args.length > 0, msg: next.hit?.id });
   const n = $('[data-id="' + next.id + '"]', el.list);
   if (n) n.scrollIntoView({ block: 'nearest' });
 }
@@ -325,7 +352,7 @@ export function listKeys(e) {
   else if (e.key === 'Home') n = opts[0];
   else if (e.key === 'End') n = opts[opts.length - 1];
   // Cmd+Enter is the link's own: a new tab.
-  else if ((e.key === 'Enter' && !e.metaKey && !e.ctrlKey) || e.key === ' ') { e.preventDefault(); openThread(Number(opt.dataset.id)); return; }
+  else if ((e.key === 'Enter' && !e.metaKey && !e.ctrlKey) || e.key === ' ') { e.preventDefault(); opt.click(); return; }
   if (n) {
     e.preventDefault();
     opts.forEach((o) => o.setAttribute('tabindex', '-1'));

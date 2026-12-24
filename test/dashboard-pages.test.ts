@@ -6,27 +6,33 @@ class El {
   kids: Array<El | string> = [];
   attrs: Record<string, string> = {};
   dataset: Record<string, string> = {};
-  style = { setProperty: () => undefined };
+  style = { setProperty: () => undefined, removeProperty: () => undefined };
   classes = new Set<string>();
   classList = { add: (c: string) => this.classes.add(c), remove: (c: string) => this.classes.delete(c),
     toggle: (c: string, on: boolean) => (on ? this.classes.add(c) : this.classes.delete(c)) };
   scrollIntoView(): void {}
+  animate(): void {}
   className = '';
   scrollLeft = 0;
   scrollWidth = 540;
   hidden = false;
   tabIndex = 0;
+  value = '';
+  disabled = false;
   constructor(readonly tag: string) {}
   get textContent(): string { return this.kids.map((k) => (typeof k === 'string' ? k : k.textContent)).join(' '); }
   set textContent(v: string) { this.kids = [String(v)]; }
   get childElementCount(): number { return this.kids.filter((k) => k instanceof El).length; }
   append(...kids: Array<El | string>): void { this.kids.push(...kids); }
   replaceChildren(...kids: Array<El | string>): void { this.kids = kids; }
-  setAttribute(k: string, v: string): void { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; }
+  setAttribute(k: string, v: string): void { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; if (k === 'disabled') this.disabled = true; }
+  removeAttribute(k: string): void { delete this.attrs[k]; }
   getAttribute(k: string): string | null { return this.attrs[k] ?? null; }
   listeners: Record<string, (e?: unknown) => void> = {};
   addEventListener(type: string, fn: (e?: unknown) => void): void { this.listeners[type] = fn; }
   contains(): boolean { return false; }
+  dispatchEvent(): void {}
+  get lastChild(): El | string | undefined { return this.kids.at(-1); }
   get children(): El[] { return this.kids.filter((k): k is El => k instanceof El); }
   querySelector(tag: string): El | null { return this.find((n) => n !== this && (n.tag === tag || '.' + n.className === tag))[0] ?? null; }
   static focused: El | null = null;
@@ -34,37 +40,39 @@ class El {
   find(want: (n: El) => boolean): El[] { return (want(this) ? [this] : []).concat(this.kids.flatMap((k) => (k instanceof El ? k.find(want) : []))); }
 }
 
-interface Page { open: (host: El) => unknown; refresh: () => void }
+interface Page { open: (host: El, args: string[]) => unknown; refresh: () => void }
 interface State { health: unknown; healthError: unknown; peers: unknown[]; peerMap: Map<string, unknown> }
 
 /** A fresh copy of the page's script, and the element it was opened in. `answer` is what a request gets, or says it by address. */
-async function open(name: 'usage' | 'health', answer: unknown, set: (state: State) => void = () => undefined,
-  search = ''): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void }> {
+async function open(name: 'usage' | 'health' | 'settings' | 'group', answer: unknown, set: (state: State) => void = () => undefined,
+  search = '', args: string[] = []): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void }> {
   vi.resetModules();
+  if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // a refresh the page still waits for must not outlive its test
   const asked: string[] = [];
   let address = '/' + name + search;
-  const got = (url: string): unknown => (typeof answer === 'function' ? (answer as (u: string) => unknown)(url) : answer);
+  const got = (url: string, method?: string): unknown => (typeof answer === 'function' ? (answer as (u: string, m?: string) => unknown)(url, method) : answer);
   let page: Page | undefined;
   const onKey: Array<(e: object) => void> = [];
-  const doc = { documentElement: { dataset: {} }, activeElement: null, hidden: false, createElement: (tag: string) => new El(tag),
+  const doc = { title: '', documentElement: { dataset: {} }, activeElement: null, hidden: false, createElement: (tag: string) => new El(tag),
     createElementNS: (_ns: string, tag: string) => new El(tag), createTextNode: (text: string) => text, querySelector: () => null,
     addEventListener: (type: string, fn: (e: object) => void) => { if (type === 'keydown') onKey.push(fn); } };
   const stored = { getItem: () => null, setItem: () => undefined };
   vi.stubGlobal('document', doc);
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
-  vi.stubGlobal('location', { href: 'http://localhost/' + name, pathname: '/' + name, search });
+  vi.stubGlobal('location', { href: 'http://localhost/' + name, pathname: '/' + name, search, hash: '' });
   vi.stubGlobal('history', { state: null, replaceState: (_s: unknown, _t: string, to: string) => { address = to; } });
   vi.stubGlobal('localStorage', stored);
   vi.stubGlobal('sessionStorage', stored);
   vi.stubGlobal('requestAnimationFrame', () => 0);
-  vi.stubGlobal('fetch', (url: string) => { asked.push(url); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(got(url)) }); });
+  vi.stubGlobal('fetch', async (url: string, o?: { method?: string }) => { asked.push(url); const v = await got(url, o?.method); return { ok: true, status: 200, json: () => Promise.resolve(v) }; });
   vi.doMock('../dashboard/frame.js', () => ({ start: (it: Page) => { page = it; } }));
   const load = (file: string): Promise<unknown> => import(new URL('../dashboard/' + file, import.meta.url).href);
   const { state } = await load('state.js') as { state: State };
+  Object.assign((await load('dom.js') as { el: object }).el, { title: new El('h1') });
   set(state);
   await load('pages/' + name + '.js');
   const host = new El('main');
-  await (page as Page).open(host);
+  await (page as Page).open(host, args);
   return { page: page as Page, host, asked, address: () => address, key: (key) => { for (const fn of onKey) fn({ key, defaultPrevented: false }); } };
 }
 
@@ -302,6 +310,23 @@ describe('the Health page', () => {
     expect(await shown(health(0, [], { bus }))).toContain(said);
   });
 
+  it.each([
+    ['its session', 'beta', '/session/beta', 1],
+    ['what waits in Chat, on your own', 'sam', '/chat', 0],
+  ])('leads from the whole row of a full inbox to %s', async (_n, handle, to, buttons) => {
+    const answer = { ...(health(0, []) as object), near: { sessions: [{ handle, backlog: 180, limit: 200 }] } };
+    const { host } = await open('health', answer, (s) => { s.health = answer; Object.assign(s, { owner: 'sam' }); });
+    expect([by(host, 'n:' + handle)!.attrs.href, host.find((n) => n.dataset.go === to && n.className === 'att').length]).toEqual([to, 1]);
+    expect(host.find((n) => n.textContent === 'Open')).toHaveLength(buttons);
+  });
+
+  it('leads from the Broker tile to the machine that holds the bus', async () => {
+    const answer = health(0, []);
+    const { host } = await open('health', answer, (s) => { s.health = answer; });
+    press(host, 'go:Broker');
+    expect([El.focused?.attrs['data-k'], El.focused?.textContent]).toEqual(['m:studio', 'studio Holds the bus, running now']);
+  });
+
   it('shows eight who wait, then all of them once asked, and speaks to the owner as you', async () => {
     vi.useFakeTimers();
     const waiting = Array.from({ length: 10 }, (_, i) => ({ from: i ? 'alpha' : 'sam', on: ['beta'], messageId: i, threadId: 1, subject: 's', since: 1, paused: false }));
@@ -398,5 +423,329 @@ describe('the Health page', () => {
     expect(host.textContent).toMatch(/The broker is not running\. Noticed \d\d:\d\d\. Start it with:/);
     expect(host.find((n) => n.className === 'set-code').map((n) => n.textContent)).toEqual(['murmur serve --daemon']);
     expect(host.find((n) => n.attrs['aria-label'] === 'Copy command')).toHaveLength(1);
+  });
+});
+
+describe('the Usage page: what is behind a number', () => {
+  const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const parts = { lookup: 40, card: 0, shortened: 0, own: 8, found: 2, full: 40 };
+  const base = usage('2026-12-16', '2026-12-17') as { sessions: object[] };
+  const whole = { ...base, versus: { ...QUIET, messages: 1, copies: 2, quiet: 1, asked: 1, found: 2 },
+    sessions: [{ ...base.sessions[0], parts }, { ...base.sessions[0], handle: 'b', parts: { ...parts, lookup: 400, found: 0 } }] };
+  const row = { threadId: 3, id: 9, sender: 'b', first: 'Which one?', at: 1, n: 0 };
+  const unfolded = async (name: string, part: unknown, list: unknown = whole, search = ''): Promise<{ host: El; asked: string[]; said: string }> => {
+    const page = await open('usage', (url: string) => (url.includes('&of=') ? part : list), undefined, search);
+    press(page.host, 'ub:' + name);
+    await settle();
+    const said = page.host.find((n) => n.className === 'u-part').map((n) => n.textContent.replace(/\s+/g, ' ').trim()).join();
+    return { host: page.host, asked: page.asked, said };
+  };
+  const links = (host: El): string[] => host.find((n) => (n.attrs['data-k'] ?? '').startsWith('ubr:')).map((n) => n.attrs.href!);
+
+  it.each<[string, string[]]>([
+    ['lookup', ['b', 'a-very-long-name']],
+    ['found', ['a-very-long-name']],
+    ['own', ['a-very-long-name', 'b']],
+  ])('opens the sessions behind %s, the largest first and without the zeros', async (name, handles) => {
+    const { host, asked } = await unfolded(name, null);
+    expect(links(host)).toEqual(handles.map((h) => '/usage?session=' + h));
+    expect([by(host, 'ub:' + name)!.attrs['aria-expanded'], asked.length]).toEqual(['true', 1]);
+  });
+
+  it.each<[string, string, unknown, string, string[]]>([
+    ['the messages, how many of all, and the way on', 'asked', { total: 12, rows: [row] }, 'Open ones first. 1 of 12 messages shown.',
+      ['/chat/t3/m9', '/search?kinds=question']],
+    ['threads', 'whole', { total: 1, rows: [{ threadId: 3, first: 'Plan', n: 400 }] }, 'What was read, by thread, the largest first. Plan t3 100', ['/chat/t3']],
+    ['a first line that was cut', 'once', { total: 1, rows: [{ threadId: 3, first: 'x'.repeat(100), n: 4 }] }, 'x'.repeat(100) + '\u2026 t3', ['/chat/t3']],
+    ['nothing', 'quiet', { total: 0, rows: [] }, 'Nothing to show here.', []],
+    ['an older broker', 'quiet', { rows: null }, 'Restart the broker to use this.', []],
+  ])('asks the broker and shows %s', async (_n, name, part, words, to) => {
+    const { host, asked, said } = await unfolded(name, part);
+    expect(said).toContain(words);
+    expect(links(host)).toEqual(to);
+    expect(asked[1]).toBe('/api/usage?days=14&of=' + name);
+  });
+
+  it('limits the way on to the week that is shown', async () => {
+    const { host } = await unfolded('quiet', { total: 1, rows: [row] }, whole, '?days=7');
+    expect(links(host)[1]).toBe('/search?kinds=fyi%2Cstatus&since=week');
+  });
+
+  it.each(['?session=b', '?day=2026-12-23'])('has no way on to Search with %s, which Search cannot ask for', async (search) => {
+    const { host } = await unfolded('quiet', { total: 1, rows: [row] }, { ...whole, handle: 'b', day: '2026-12-23' }, search);
+    expect(links(host)).toEqual(['/chat/t3/m9']);
+  });
+
+  it('asks for a restart where a session has no parts', async () => {
+    const { said } = await unfolded('card', null, base);
+    expect(said).toBe('Restart the broker to use this.');
+  });
+
+  it('says what failed', async () => {
+    const page = await open('usage', whole);
+    vi.stubGlobal('fetch', () => Promise.reject(new Error('gone')));
+    press(page.host, 'ub:asked');
+    await settle();
+    expect(page.host.find((n) => n.className === 'u-part')[0]!.textContent).not.toContain('Loading');
+  });
+
+  it.each<[string, string, string]>([
+    ['the row itself', '', 'true'],
+    ['a link in it', 'a', 'false'],
+  ])('opens a row of murmur or SendMessage from a click on %s', async (_n, hit, opened) => {
+    const { host } = await open('usage', (url: string) => (url.includes('&of=') ? { total: 0, rows: [] } : whole));
+    vi.stubGlobal('getSelection', () => '');
+    const button = by(host, 'ub:asked')!;
+    Object.assign(button, { click: () => button.listeners.click!() });
+    host.find((n) => n.className === 'vs-row' && n.find((c) => c === button).length > 0)[0]!.listeners.click!(
+      { target: { closest: () => (hit ? {} : null) }, preventDefault: () => undefined });
+    expect(button.attrs['aria-expanded']).toBe(opened);
+  });
+
+  it('shows By session as cards once chosen', async () => {
+    const { host } = await open('usage', whole);
+    host.find((n) => n.tag === 'button' && n.textContent === 'Cards')[0]!.listeners.click!({ preventDefault: () => undefined });
+    expect(host.find((n) => n.className === 'panel card-box')).toHaveLength(2);
+  });
+});
+
+describe('the owner renaming themself', () => {
+  it('in Settings asks the broker to rename, and saves no display name that was not typed', async () => {
+    let handle = 'sam';
+    const { host, asked } = await open('settings', (url: string) => {
+      if (url.endsWith('api/peer')) handle = 'alex';
+      if (url.endsWith('api/status')) return { now: 0, peers: [{ handle, isOwner: true }] };
+      if (url.endsWith('api/settings')) return { handle, display: '', role: '', version: '1' };
+      return { browsers: [], address: '' };
+    });
+    const at = (id: string): El => host.find((n) => n.attrs.id === id)[0]!;
+    const field = at('st-handle') as El & { value: string };
+    await vi.waitFor(() => expect(field.value).toBe('sam'));
+    // A sign-in screen that shows keeps notices off, so the fake document needs no place for one.
+    const { el } = await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: { signin?: object } };
+    el.signin = { hidden: false };
+    field.value = 'alex';
+    field.listeners.input!();
+    at('st-save').listeners.click!();
+    await vi.waitFor(() => expect(asked.filter((u) => u.endsWith('api/settings'))).toHaveLength(2));
+    expect(asked.some((u) => u.endsWith('api/peer'))).toBe(true);
+    expect(at('st-handle-err').textContent).toBe('');
+  });
+
+  it.each(['fails', 'goes through'])('in Settings keeps what is typed and a refresh out of a running save that %s', async (end) => {
+    let answer = (): void => undefined;
+    const settled = (): Promise<void> => new Promise((r) => { setImmediate(r); });
+    const saved = { handle: 'sam', display: 'Sam', role: '', version: '1' };
+    const { host, page } = await open('settings', (url: string, method?: string) => {
+      if (method === 'POST') return new Promise((resolve, reject) => { answer = () => (end === 'fails' ? reject(new Error('down')) : resolve({ ...saved, display: 'Samantha' })); });
+      return url.endsWith('api/settings') ? saved : { now: 0, peers: [{ handle: 'sam', isOwner: true }], browsers: [], address: '' };
+    });
+    const field = host.find((n) => n.attrs.id === 'st-display')[0] as El & { value: string };
+    await vi.waitFor(() => expect(field.value).toBe('Sam'));
+    const { el } = await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: { signin?: object } };
+    el.signin = { hidden: false };
+    field.value = 'Samantha';
+    field.listeners.input!();
+    const save = host.find((n) => n.attrs.id === 'st-save')[0]!;
+    save.listeners.click!();
+    await settled();
+    page.refresh();
+    await settled();
+    expect(field.value).toBe('Samantha');
+    field.value = 'Samantha Smith';
+    answer();
+    await vi.waitFor(() => expect(save.disabled).toBe(false));
+    expect(field.value).toBe('Samantha Smith');
+  });
+
+  it('seen by another tab moves what is loaded to the new handle', async () => {
+    let handle = 'sam';
+    await open('usage', (url: string) => (url.endsWith('api/status') ? { now: 0, peers: [{ handle, isOwner: true }] } : usage('2026-12-23', '2026-12-23')));
+    const load = (file: string): Promise<any> => import(new URL('../dashboard/' + file, import.meta.url).href);
+    const [state, store] = [await load('state.js'), await load('store.js')];
+    const renamed: unknown[] = [];
+    state.onRedraw('renamed', (from: string, to: string) => renamed.push([from, to]));
+    state.state.latest.set(1, { sender: 'sam' });
+    state.state.person = 'sam';
+    await store.loadStatus();
+    expect(renamed).toEqual([]);
+    handle = 'alex';
+    await store.loadStatus();
+    expect(renamed).toEqual([['sam', 'alex']]);
+    expect([state.state.latest.get(1)!.sender, state.state.person]).toEqual(['alex', 'alex']);
+    const thread = { messages: [{ sender: 'sam', deliveries: [{ recipient: 'sam' }, { recipient: 'alpha' }] }] };
+    store.renameHandle(thread, 'sam', 'alex');
+    expect(thread.messages[0]).toEqual({ sender: 'alex', deliveries: [{ recipient: 'alex' }, { recipient: 'alpha' }] });
+  });
+});
+
+describe('copying', () => {
+  const load = <T,>(file: string): Promise<T> => import(new URL('../dashboard/' + file, import.meta.url).href) as Promise<T>;
+  /** What the page puts on the clipboard, which is a list here. */
+  async function clipboard(): Promise<string[]> {
+    const copied: string[] = [];
+    vi.stubGlobal('navigator', { userAgent: '', platform: '', clipboard: { writeText: (t: string) => { copied.push(t); return Promise.resolve(); } } });
+    const { el } = await load<{ el: { signin?: object } }>('dom.js');
+    el.signin = { hidden: false };
+    return copied;
+  }
+  const hit = (n: El): void => n.listeners.click!({ currentTarget: n, preventDefault: () => undefined });
+  const buttons = (host: El): El[] => host.find((n) => n.className.endsWith(' copy'));
+  async function drawn(text: string): Promise<{ box: El; copied: string[] }> {
+    await open('usage', usage('2026-12-16', '2026-12-17'));
+    const copied = await clipboard();
+    const { bodyBlock } = await load<{ bodyBlock: (text: string) => El }>('body.js');
+    return { box: bodyBlock(text), copied };
+  }
+
+  it.each<[string, string, string[]]>([
+    ['a code block as written', 'Run:\n```sh\nnpm test\n\n  -- --run\n```\nDone', ['npm test\n\n  -- --run']],
+    ['a code block nobody closed', '```\nnpm test', ['npm test']],
+    ['a quote without its marks', 'He said\n> one\n>\n> - two\n>three\nand left', ['one\n\n- two\nthree']],
+    ['the code in a quote too', '> look\n> ```\n> a > b\n> ```', ['look\n```\na > b\n```', 'a > b']],
+    ['a quote in a quote', '> > first\n> second', ['> first\nsecond', 'first']],
+    ['nothing where a sign stands inside a line', 'a > b', []],
+    ['nothing for "at least"', '>= 90 %', []],
+    ['nothing for a line set in by four, where a tag still counts', '    > one', []],
+    ['the indent of a quoted line', '>   one', ['  one']],
+    ['lines that end the Windows way', '> one\r\n> two\r\n\r\n```\r\na\r\n```', ['one\ntwo', 'a']],
+    ['a block under a list item without its indent', '- run\n  ```\n  if x:\n    y\n z\n  ```', ['if x:\n  y\nz']],
+    ['a block that holds a fence', '````\n```\na\n```\n````\nafter', ['```\na\n```']],
+  ])('gives %s', async (_n, text, want) => {
+    const { box, copied } = await drawn(text);
+    buttons(box).forEach(hit);
+    expect(copied.sort()).toEqual([...want].sort());
+  });
+
+  it('ends the text before a quote and gives each button a key of its own', async () => {
+    const { box } = await drawn('He said\n> one\n\n> two');
+    expect(box.find((n) => n.tag === 'p').map((n) => n.textContent)).toEqual(['He said', 'one', 'two']);
+    expect(new Set(buttons(box).map((n) => n.dataset.k)).size).toBe(2);
+  });
+
+  it('gives a whole message as written, and a reference that names no message', async () => {
+    await open('usage', usage('2026-12-16', '2026-12-17'));
+    const copied = await clipboard();
+    const { state } = await load<{ state: object }>('state.js');
+    const { el } = await load<{ el: object }>('dom.js');
+    const cards = await load<{ renderCards: () => void }>('cards.js');
+    const message = { id: 7, seq: 1, sender: 'a', body: '**Look**\n> `x`', createdAt: 0, references: ['token expiry', 'm3'] };
+    Object.assign(state, { thread: { id: 1, mode: 'latest', messages: [message] } });
+    const col = new El('div');
+    Object.assign(el, { view: { querySelector: (s: string) => (s === '#tv-col' ? col : null) } });
+    cards.renderCards();
+    message.body += '\nmore';
+    hit(by(col, 'copy-message m7')!);
+    hit(col.find((n) => n.attrs.title === 'Copy token expiry')[0]!);
+    expect(copied).toEqual(['**Look**\n> `x`\nmore', 'token expiry']);
+    expect(col.find((n) => n.attrs.title === 'Copy m3')).toEqual([]);
+  });
+
+  it('gives the handle a group has now', async () => {
+    let name = 'api';
+    vi.stubGlobal('ResizeObserver', class { observe(): void {} });
+    const { host, page } = await open('group', (url: string) => (url.endsWith('api/status') ? { now: 0, peers: [] }
+      : url.endsWith('api/groups') ? [{ name, members: [], createdAt: 5, week: 0, waiting: 0, threads: 0, decisions: 0 }]
+        : { threads: [], total: 0 }), undefined, '', ['api']);
+    const copied = await clipboard();
+    hit(by(host, 'copy-group handle')!);
+    name = 'web';
+    await page.refresh();
+    hit(by(host, 'copy-group handle')!);
+    expect(copied).toEqual(['@api', '@web']);
+  });
+
+  it('says so when the browser refuses', async () => {
+    const { box } = await drawn('```\nx\n```');
+    vi.stubGlobal('navigator', { clipboard: { writeText: () => Promise.reject(new Error('no')) } });
+    const { el } = await load<{ el: object }>('dom.js');
+    const toasts = new El('div');
+    Object.assign(toasts, { querySelectorAll: () => [] });
+    Object.assign(el, { signin: { hidden: true }, toasts });
+    hit(buttons(box)[0]!);
+    await vi.waitFor(() => expect(toasts.textContent).toContain('Copy failed'));
+    expect(buttons(box)[0]!.classes.has('done')).toBe(false);
+  });
+
+  it('draws a line of thousands of quote marks, three deep', async () => {
+    const { box } = await drawn('>'.repeat(50_000) + ' end');
+    expect(box.find((n) => n.tag === 'blockquote')).toHaveLength(3);
+  });
+
+  it('marks no tag in a quote, where it reaches nobody', async () => {
+    await open('usage', usage('2026-12-16', '2026-12-17'));
+    const { state } = await load<{ state: { tags: boolean; groups: object[] } }>('state.js');
+    Object.assign(state, { tags: true, groups: [{ name: 'api', members: [] }] });
+    const { bodyBlock } = await load<{ bodyBlock: (text: string) => El }>('body.js');
+    expect(bodyBlock('@api look\n> @api said').find((n) => n.className === 'tag')).toHaveLength(1);
+  });
+
+  it.each<[string, { pre?: boolean; detail?: number; marked?: string; code?: boolean }, string[]]>([
+    ['copies it', {}, ['npm run x']],
+    ['leaves a block to its button', { pre: true }, []],
+    ['copies once for a double click', { detail: 2 }, []],
+    ['lets text be marked', { marked: 'run' }, []],
+    ['does nothing beside it', { code: false }, []],
+  ])('a click on code in a line %s', async (_n, { pre = false, detail = 1, marked = '', code = true }, want) => {
+    const { box, copied } = await drawn('Use `npm run x` now');
+    vi.stubGlobal('getSelection', () => marked);
+    const target = { closest: () => (code ? { textContent: 'npm run x', closest: () => (pre ? {} : null) } : null) };
+    box.find((n) => n.className === 'prose')[0]!.listeners.click!({ target, detail });
+    expect(copied).toEqual(want);
+  });
+
+  it('shows a check on the button for a moment', async () => {
+    vi.useFakeTimers();
+    const { box } = await drawn('```\nx\n```');
+    const button = buttons(box)[0]!;
+    hit(button);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(button.classes.has('done')).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(button.classes.has('done')).toBe(false);
+  });
+
+  it.each([
+    ['daily numbers', 'Day\tNew\tFrom cache\n2026-12-22\t\t\n2026-12-23\t5\t1'],
+    ['session numbers', 'Session\tModel\tNew\tFrom cache\tThrough murmur (estimate)\tLeft out (estimate)\nb\tbig model\t7\t1\t10\t3\na\t\t\t\t5\t0'],
+  ])('gives the %s of Usage as a spreadsheet takes them', async (what, want) => {
+    const { host } = await open('usage', { ...(usage('2026-12-16', '2026-12-17') as object),
+      days: [{ day: '2026-12-22', fresh: null, cached: null }, { day: '2026-12-23', fresh: 5, cached: 1 }],
+      sessions: [{ handle: 'a', client: null, model: null, fresh: null, cached: null, chars: 20, left: 0 },
+        { handle: 'b', client: 'claude', model: 'big\tmodel', fresh: 7, cached: 1, chars: 40, left: 12 }] });
+    const copied = await clipboard();
+    hit(by(host, 'copy-' + what)!);
+    expect(copied).toEqual([want]);
+  });
+
+  it('gives every day of the period while one is shown alone', async () => {
+    const days = [{ day: '2026-12-22', fresh: 4, cached: 0 }, { day: '2026-12-23', fresh: 5, cached: 1 }];
+    const all = usage('2026-12-16', '2026-12-17') as object;
+    const { host } = await open('usage', (url: string) => ({ ...all, days: url.includes('day=') ? days.slice(1) : days }), undefined, '?day=2026-12-23');
+    const copied = await clipboard();
+    hit(by(host, 'copy-daily numbers')!);
+    expect(copied[0]!.split('\n')).toHaveLength(3);
+  });
+
+  it('offers no numbers where no session has any', async () => {
+    const { host } = await open('usage', { ...(usage('2026-12-16', '2026-12-17') as object), sessions: [] });
+    expect(by(host, 'copy-session numbers')).toBeUndefined();
+  });
+
+  it.each<[string | number, string]>([
+    ['=HYPERLINK("x")', '\'=HYPERLINK("x")'], ['+1', "'+1"], ['-x', "'-x"], ['@x', "'@x"], ['"a', '\'"a'], ['\t=1', "' =1"], ['opus', 'opus'], [-5, '-5'],
+  ])('puts %j into a sheet as %j', async (value, want) => {
+    const { sheet } = await load<{ sheet: (rows: unknown[][]) => string }>('usage-sums.js');
+    expect(sheet([[value]])).toBe(want);
+  });
+
+  it.each([['1.2.3', ['murmur 1.2.3']], ['', null]])('Settings gives the version %j for a report', async (version, want) => {
+    const { host } = await open('settings', (url: string) => (url.endsWith('api/settings') ? { handle: 'sam', display: '', role: '', version }
+      : { now: 0, peers: [{ handle: 'sam', isOwner: true }], browsers: [], address: '' }));
+    const copied = await clipboard();
+    const button = by(host, 'copy-version')!;
+    await vi.waitFor(() => expect(host.textContent).toContain(version || 'Version unknown'));
+    expect(button.hidden).toBe(want === null);
+    if (want) { hit(button); expect(copied).toEqual(want); }
   });
 });

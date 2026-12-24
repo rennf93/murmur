@@ -1,12 +1,12 @@
 /* Chat: the list of threads and people, and the open thread. Choosing a thread swaps it beside the list. */
-import { $, el, elsewhere, signedOut } from '../dom.js';
+import { $, debounce, el, elsewhere, signedOut } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import { asked, chat, where } from '../links.js';
 import { handed } from '../handover.js';
 import { moved } from '../windows.js';
 import { keepAt, keptList, mqNarrow, returning, setReturning, showList, showPane } from '../nav.js';
 import { chatTo, keepChat, lastChat, scrollToMsg } from '../jump.js';
-import { selectThread, setPeerQuery, setShown } from '../store.js';
+import { refilter, selectThread, setPeerQuery, setShown, setWords } from '../store.js';
 import { hideRowAct } from '../picks.js';
 import { markDoneUi } from '../bulk.js';
 import { fitRows, listKeys, markOpenRow, renderList, sayList, setView, showAsked, showPeople } from '../threads.js';
@@ -43,11 +43,14 @@ function openChat(args) {
 }
 
 function wireList() {
-  const find = () => { setPeerQuery(el.peerFilter.value); renderPeers(); sayList(); };
-  el.peerFilter.addEventListener('input', find);
-  el.peerFilter.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && el.peerFilter.value) { e.stopPropagation(); el.peerFilter.value = ''; find(); }
-  });
+  const later = debounce(refilter, 200);
+  const finds = [[el.peerFilter, (q) => { setPeerQuery(q); renderPeers(); sayList(); }], [el.threadFilter, (q) => { setWords(q); later(); }]];
+  for (const [field, find] of finds) {
+    field.addEventListener('input', () => find(field.value));
+    field.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && field.value) { e.stopPropagation(); field.value = ''; find(''); }
+    });
+  }
   // The tabs are links: a click shows the list here, a new browser tab follows the address.
   for (const [link, show] of [[el.segWaiting, () => setView('waiting')], [el.segAll, () => setView('all')], [el.segPeople, showPeople]]) {
     link.addEventListener('click', (e) => { if (!elsewhere(e)) { e.preventDefault(); show(); } });
@@ -83,7 +86,7 @@ function followChatLink(e) {
 /** The list the address asks for. A bare address reached from another page brings back the one this tab left. */
 function restoreList() {
   let params = asked();
-  if (!returning && !['list', 'show', 'kinds', 'with', 'q'].some((k) => params[k])) {
+  if (!returning && !['list', 'show', 'kinds', 'with', 'words', 'q'].some((k) => params[k])) {
     params = Object.fromEntries(new URL(lastChat(), location.href).searchParams);
   }
   readList(params);

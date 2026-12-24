@@ -72,7 +72,7 @@ async function trial(c, pane, group) {
 
 const passed = CASES.map(() => 0);
 try {
-  for (const peer of [LEAD, ...OTHERS]) r.murmur('send', '--as', peer, 'renn', 'here');
+  for (const peer of [LEAD, ...OTHERS]) r.murmur('send', '--as', peer, 'owner', 'here');
   for (let run = 1; run <= RUNS; run += 1) {
     for (const [i, c] of CASES.entries()) {
       const pane = 'mlTag' + run + '-' + i;

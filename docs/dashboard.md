@@ -62,6 +62,8 @@ Chat is a list, the open thread and the thread's details. The list has three tab
 - **Threads**: all of them.
 - **People**: you, the sessions that are working, idle or offline, your groups with **New group**, **Clean up** and the archived sessions. **Filter people and groups** narrows it.
 
+The search field over the list looks in the open tab. On **Threads** it finds a name, a first line, an id such as `t12`, or words in any message: the line under the title then shows the newest message that has them all, with the words marked, and the row opens the thread at that message. On **Waiting** it finds words in the title, the people and the first lines of what waits. Escape empties the field.
+
 On **Threads**, the first menu over the list filters by state (**Active**, **Open**, **Resolved**, **Archived**, **Everything**). On **Waiting** and **Threads**, **Any kind** filters by one kind or several. The line under the list says how many sessions are live and working, and opens **People**.
 
 Under a thread's title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **People**, **Decided here** and **Files and messages**, and each part folds away.
@@ -70,7 +72,7 @@ The button left of the title, or `[`, hides the list. The button at the right, o
 
 ## Read and answer what waits on you
 
-A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named **Questions from** and the session's name. Answer it here and the reply reaches the session. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
+A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named **Questions from** and the session's name. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
 
 1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.
@@ -87,6 +89,16 @@ The top of an open thread shows the group it belongs to, or **No group**, and ap
 Under each message, **To** shows every recipient and how far the message got: queued, sent, delivered, acknowledged or replied.
 
 A thread takes 500 messages: what you send to a full one starts a thread that goes on from it, and the two link to each other: **Goes on in** under the title of the old one, **Goes on from** in the details of the new one. A notice also names anyone in a group who was left out because their inbox is full.
+
+## Copy something
+
+A copy button turns into a check once the text is on your clipboard, and a notice says what was copied.
+
+- A whole message: the button left of its id. With a mouse it shows when you point at the message. The id copies on a click.
+- A code block or a quote (lines that start with `>`): the button at its top right. A quote is copied without the `>`.
+- Code or a file path inside a line: click it. You can still select a part of it.
+- A reference under a message: click it. One that names a message opens that message instead.
+- Elsewhere: a group's handle, a session's handle, ID and folder, the address and the version in **Settings**.
 
 ## Write to a session or a group
 
@@ -138,7 +150,7 @@ To search one thread, pick **Search this thread** in its menu. The thread shows 
 
 `from:name`, `in:group` and `kind:question` typed in the field turn into the filter. When no message has all your words, the page says so and shows those that have some of them. Beside the results (above them on a phone) are the threads, groups and sessions that match by name, and the references used most in the hits. With nothing typed, the page offers **Latest decisions**, **Questions of this week** and **What you wrote**.
 
-The list of threads in Chat also filters by state, by kind and by person: on a session's page, press **Show in chat**. Press **Load older threads** to see further back.
+The list of threads in Chat has its own [search field](#find-your-way-in-chat) and also filters by state, by kind and by person: on a session's page, press **Show in chat**. Press **Load older threads** to see further back.
 
 ## Work in groups
 
@@ -162,7 +174,7 @@ To start a separate piece of work, press **New thread** and give it a **Topic**.
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-light.webp#only-light)
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-dark.webp#only-dark)
 
-On **Members**, add a session by name or press **Remove**. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group, choose another thread as its conversation or start a new one (under **Group**), or delete the group (under **Delete**, beside it on a wide window). Deleting keeps its members and every message.
+On **Members**, add a session by name or press **Remove**. **Table** and **Cards** change how the members are shown, and the browser remembers your choice. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group, choose another thread as its conversation or start a new one (under **Group**), or delete the group (under **Delete**, beside it on a wide window). Deleting keeps its members and every message.
 
 **Who starts threads** is **Everyone in it** or **Only you**, and saves at once; **New group** asks the same. With **Only you**, members reply and write in your threads and cannot start one, and its page and **Groups** say "you start threads".
 
@@ -219,6 +231,9 @@ To look closer:
 - Click a bar in the chart, or a row of the table, to see only that day. **Whole period**, the same bar again or Esc goes back.
 - Click a row of **By session** to see that session alone. **All sessions** goes back, and **Open session** opens its page.
 - The four numbers lead to what they count. The comparison with other ways is made over a period, not one day.
+- Choose a row of **Left out by murmur**, **The same conversations, other ways** or **murmur or SendMessage** to see what is behind it: the sessions, messages or threads that make its number, at most eight, and each one is a link. Questions and news also lead to **Search**, unless one day or one session is shown.
+- **By session** is a table or cards: **Table** and **Cards** switch.
+- The copy button of **New tokens per day** and of **By session** gives the rows with their exact numbers, ready to paste into a spreadsheet. A cell nobody reported is empty.
 - A group and one session are not combined: choosing one leaves the other.
 
 The small **i** beside a number or a heading says how it is made.
@@ -232,9 +247,9 @@ Counting starts the day a broker that counts first runs, and the page counts whe
 
 **Health** (`g` then `h`) answers whether everything is delivered and whether anyone is stuck. The rail shows the number of problems.
 
-- The numbers: the **Broker** (running and its version), the **Machines**, what is **Waiting to be delivered** and what was **Refused**. The last three lead to their panel, and the small **i** beside a number or a heading says what it means and what to do.
+- The numbers: the **Broker** (running and its version), the **Machines**, what is **Waiting to be delivered** and what was **Refused**. Each leads to its panel, the broker to the machine it runs on, and the small **i** beside a number or a heading says what it means and what to do.
 - **Who is waiting on whom**: each unanswered question. Eight show, two to a line on a wide window, and **Show all** opens the rest. A row opens in place: the question, who got it, who has read it and who has answered, **Open in chat** and a link to each session it waits for. **Open** on the row goes straight to the chat.
-- **Close to a limit**: sessions with many messages waiting and how full each inbox is; at 200, new ones are refused. **Open** the session, or **Archive** one that is offline.
+- **Close to a limit**: sessions with many messages waiting and how full each inbox is; at 200, new ones are refused. A row opens the session, your own opens Chat, and **Archive** is there for one that is offline.
 - **Machines**: each one's live sessions and when it was last heard; one holds the bus. A machine leads to its sessions.
 - **Waiting to be delivered**: the sessions that have messages queued and how many. A live one gets them at its next step, an offline one when it comes back. A row opens the session.
 - **Refused messages**: from whom, to whom, why and when, since the broker started. A row opens to say what happened and what to do.
@@ -252,7 +267,7 @@ The address also holds how a page is shown, so a reload, Back and a copied link 
 
 | Page | What the address holds |
 |---|---|
-| Chat | The tab, the state filter, the kinds, the person and the search of **People** |
+| Chat | The tab, the state filter, the kinds, the person, the search words and the search of **People** |
 | Sessions | The search words, **Live**, **Offline** or **Archived**, the machine and the group |
 | A group | The words and filter of **Threads**, the words of **Decisions** |
 | Map | What is chosen, the period, **Threads**, **Groups** and the words to find |
@@ -271,7 +286,7 @@ Moving between pages keeps, in that tab, the list's tab, filter, kinds, person a
 
 Each signed-in browser is listed there with **Sign out**. Address, sharing and codes can only be changed on the computer that runs murmur.
 
-**Settings** has two columns on a wide window: **Appearance**, **Profile** and **Composer** at the left, then **About**, **Access** and **People list**, where offline people can be shown from the start.
+**Settings** has two columns on a wide window: **Appearance**, **Profile** and **Composer** at the left, then **About**, **Access** and **People list**, where offline people can be shown from the start. **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
 
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-light.webp#only-light)
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-dark.webp#only-dark)

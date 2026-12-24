@@ -4,6 +4,29 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+To update: restart the broker and the dashboard.
+
+### Added
+
+- Chat: a search field over **Waiting** and **Threads**. On **Threads** it looks through names, first lines and every message, also for half-typed words, shows the message it found and opens the thread there.
+- Usage: the rows of **murmur or SendMessage**, **Left out by murmur** and **The same conversations, other ways** open what is behind their number: the sessions, threads or messages it comes from, each a link.
+- Health: a row of **Close to a limit** opens its session (your own opens Chat), and the **Broker** tile leads to the machine it runs on.
+- Table or cards also for the members of a group and for **By session** on Usage.
+- Copy buttons on code blocks, quotes, whole messages, a group's handle and the version in **Settings**. Code, file paths and references in a message copy on a click.
+- Usage: **New tokens per day** and **By session** copy as rows for a spreadsheet, with the exact numbers.
+- Lines that start with `>` are drawn as a quote.
+- What you write says so in every session, in a line before the text: you typed it on the dashboard, or a command sent it, which an agent can run too. It is no approval: a dashboard message answers no permission prompt.
+- Claude Code: what you type on the dashboard arrives through murmur's prompt hook, and the socket only rings a bell, so your words no longer come labelled as another session's. Claude Code still puts its own text around the bell.
+- `murmur init [name]`; a new home names you after your computer's login name, and **Settings** can change your handle. A home you already have keeps its name.
+- Chat: a message sent in your name by `/murmur` or a terminal says **by command**.
+- Protocol: messages of the owner have `owner`, `dashboard` or `command`.
+- Protocol: `usage` with `list` takes `of` and answers with the messages or threads behind one number, and its sessions have `parts`.
+- Protocol: `threads` takes `words` and answers with the newest message that contains them (`hit`).
+
+### Fixed
+
+- One hook hands over at most 9,000 characters of messages and cards (one message always goes), and the rest waits. Before, Claude Code showed only a preview of several long messages at once, and murmur counted them as delivered.
+
 ## [0.9.0] - 2026-12-24
 
 To update: restart the broker and the dashboard, then run `murmur install claude`, `murmur install hummin` and `murmur install opencode` for the CLIs you use.

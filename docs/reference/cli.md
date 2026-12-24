@@ -12,7 +12,7 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 
 | Command | What it does |
 | --- | --- |
-| `init` | Create the murmur home (0700), the token (0600), `murmur.db` and the owner peer. Prints the home path. |
+| `init [name]` | Create the murmur home (0700), the token (0600), `murmur.db` and the owner peer, named `name` or after the login name (`owner` if that is not a valid handle). A home that has an owner keeps it; a different `name` changes nothing and says so on stderr. Prints the home path. |
 | `serve [--daemon]` | Start the broker and print the socket path. `--daemon` re-spawns detached and returns. |
 | `mcp` | Serve the murmur MCP server over stdio. See [MCP tools](mcp.md). |
 | `hook <event> [--client <cli>]` | Run one hook. Events: `session-start`, `prompt`, `stop`, `session-end`, and `ask` and `answered` around Claude Code's question window, which print nothing. Clients: `claude` (default), `codex`, `gemini`, `zcode`. |
@@ -100,7 +100,7 @@ murmur groups starters <name> owner|all
 
 ## slash
 
-`murmur slash [args...]` takes the message as arguments, or on stdin with `--stdin` (the installed command files use a quoted heredoc). `--claude-escaped` turns Claude Code's `\!` back into `!`. Always speaks as the owner, and records the agent session it was typed in (the nearest live session among the command's ancestors) as `via`; from a plain terminal `via` is empty. Usage line: `/murmur <group | handle[,more]> <message>   (sent as renn, via the session you type it in; run bare like this for peers and groups)`.
+`murmur slash [args...]` takes the message as arguments, or on stdin with `--stdin` (the installed command files use a quoted heredoc). `--claude-escaped` turns Claude Code's `\!` back into `!`. Always speaks as the owner, and records the agent session it was typed in (the nearest live session among the command's ancestors) as `via`; from a plain terminal `via` is empty. Usage line: `/murmur <group | handle[,more]> <message>   (sent as you, via the session you type it in; run bare like this for peers and groups)`.
 
 ## dashboard
 

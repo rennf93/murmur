@@ -121,6 +121,28 @@ describe('the Groups page', () => {
   });
 });
 
+describe('the Members tab of a group', () => {
+  const peer = (handle: string, more: object = {}): object => ({ handle, presence: 'idle', client: 'claude', machine: 'studio.lan', unanswered: 3, archived: false, ...more });
+
+  it.each([['table', 'tr'], ['cards', 'article']])('says the same of each member as %s, and takes one out', async (layout, tag) => {
+    const b = await browser([group({ members: ['alpha', 'gone'] })]);
+    Object.assign(b.state, { peers: [peer('alpha')], peerMap: new Map([['alpha', peer('alpha')], ['gone', peer('gone', { archived: true })]]) });
+    const { membersTab } = await load<{ membersTab: (at: object) => { el: Fake; refresh: () => void } }>('group-tabs.js');
+    const tab = membersTab({ name: 'news' });
+    b.body.append(tab.el);
+    tab.refresh();
+    press(tab.el, 'Table');
+    press(tab.el, layout === 'cards' ? 'Cards' : 'Table');
+    const rows = tab.el.querySelectorAll(tag).filter((r) => r.dataset.go !== undefined);
+    expect(rows.map((r) => r.dataset.go)).toEqual(['/session/alpha', '/session/gone']);
+    for (const said of ['alpha', 'Idle', 'studio', '3', 'Remove']) expect(rows[0]!.textContent).toContain(said);
+    expect(rows.map((r) => r.textContent.includes('Archived'))).toEqual([false, true]);
+    rows[0]!.querySelectorAll('button').find((x) => x.textContent === 'Remove')!.click();
+    await settle();
+    expect(b.posts).toEqual([{ action: 'remove', name: 'news', members: ['alpha'] }]);
+  });
+});
+
 describe('Health, a refused start of a thread', () => {
   it('says why and what to do', async () => {
     await browser([]);

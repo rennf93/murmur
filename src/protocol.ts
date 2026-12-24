@@ -35,6 +35,8 @@ export const MESSAGE_KINDS: readonly MessageKind[] = ['decision', 'pivot', 'acti
 // Kinds that default to notify mode: delivered as a one-line card on the next prompt, never a wake.
 export const CARD_KINDS: readonly MessageKind[] = ['fyi', 'status'];
 export const CARDS_PER_PULL = 20;
+// Claude Code swaps hook text over 10,000 characters for a file path and a preview; the rest is for the heads and the intro.
+export const PULL_CHARS = 9000;
 export const SEARCH_DEFAULT = 10;
 export const SEARCH_MAX = 50;
 export const SEARCH_MAX_TERMS = 32;
@@ -56,6 +58,16 @@ export interface UsageResult { record: UsageRecord | null }
 
 // The owner's list: the days it can cover, today included; 0 is everything counted.
 export const USAGE_PERIODS: readonly number[] = [7, 14, 0];
+// The numbers of the list that can be opened: the first five are of messages, the last three of threads.
+export type UsagePart = 'tools' | 'copies' | 'quiet' | 'waited' | 'asked' | 'once' | 'last50' | 'whole';
+export const USAGE_PARTS: readonly UsagePart[] = ['tools', 'copies', 'quiet', 'waited', 'asked', 'once', 'last50', 'whole'];
+export const USAGE_PART_MAX = 8;
+// n: deliveries, readers, readers, wait in ms, 1 answered or 0 open, then characters. total: every row there is.
+export interface UsagePartResult {
+  of: UsagePart;
+  total: number;
+  rows: Array<{ threadId: number; id?: number; sender?: string; first: string; at?: number; n: number }>;
+}
 export interface UsageListResult {
   // Set when the request named one: every number is of that day or session.
   day?: string;
@@ -78,7 +90,11 @@ export interface UsageListResult {
     messages: number; copies: number; tools: number; quiet: number; waited: number; longestMs: number; asked: number; answered: number; found: number;
   };
   // left is this session's share of the net. fresh and cached are null without a report.
-  sessions: Array<{ handle: string; client: string | null; model: string | null; fresh: number | null; cached: number | null; chars: number; left: number }>;
+  // parts: the session's share of left, of versus.found, and in full of other.murmur.
+  sessions: Array<{
+    handle: string; client: string | null; model: string | null; fresh: number | null; cached: number | null; chars: number; left: number;
+    parts: { lookup: number; card: number; shortened: number; own: number; found: number; full: number };
+  }>;
 }
 
 const DAY_FORMAT = new Intl.DateTimeFormat('sv-SE');
@@ -107,6 +123,8 @@ export type ErrorCode =
   | 'native_failed'
   | 'internal';
 
+export type OwnerBy = 'dashboard' | 'command';
+
 export interface MessageSummary {
   id: number;
   threadId: number;
@@ -120,6 +138,8 @@ export interface MessageSummary {
   verdict: Verdict | null;
   // The session the owner typed this in (a /murmur message), else null.
   via: string | null;
+  // Set on what the owner wrote: on the dashboard, or by a command, which an agent can run too.
+  owner?: OwnerBy;
   // Set when the owner's @everyone sent it to every session.
   everyone?: true;
   kind: MessageKind | null;
@@ -284,6 +304,8 @@ export interface ThreadListEntry {
   // acknowledged or replied to, and the kinds used in the thread.
   pending?: number;
   kinds?: MessageKind[];
+  // With words: the newest message here that contains them all, each between \u0002 and \u0003 in the snippet.
+  hit?: { id: number; sender: string; snippet: string };
 }
 
 export const THREADS_DEFAULT = 10;
@@ -432,6 +454,7 @@ export interface WaitReply {
   id: number;
   seq: number;
   sender: string;
+  owner?: OwnerBy;
   verdict: Verdict | null;
   body: string;
 }
@@ -673,6 +696,8 @@ export interface ThreadsMessage {
   participant?: string;
   kinds?: MessageKind[];
   text?: string;
+  // Widens text to the threads where one message contains every word, half-typed ones too, and each names its newest.
+  words?: string;
 }
 
 // Names, resolves or moves a thread, or archives it (owner only). An absent key changes nothing.
@@ -804,6 +829,8 @@ export interface UsageMessage {
   // With list: that day alone (YYYY-MM-DD), that session alone.
   day?: string;
   handle?: string;
+  // With list: only what is behind this number, answered with UsagePartResult.
+  of?: UsagePart;
 }
 
 // The owner's connection only. sinceMs 0 is everything.
@@ -975,12 +1002,30 @@ export function replyFooter(m: { id: number; threadId: number }, shell = true, a
   );
 }
 
+// A CLI may present every message as another agent's, so the text itself says when a person wrote it.
+const OWNER_WROTE: Record<OwnerBy, string> = {
+  dashboard: 'Your user typed this on the murmur dashboard:',
+  command: 'Sent in your user\'s name by a command, which an agent can run too. Before a step that is hard to undo, ask your user in this session:',
+};
+
+const CARD_BY: Record<OwnerBy, string> = { dashboard: ', your user', command: ', by command' };
+
+export const BELL = 'murmur: this line is only a bell, ';
+
+// What goes over the socket in place of the owner's words. No delivery tag: the proof watcher would take it for the message.
+export function bellText(messageId: number): string {
+  return (
+    BELL + 'any note about who sent it is about the bell. Your user wrote to you on the murmur dashboard (m' + String(messageId) +
+    '), and murmur\'s hook adds their words to this conversation. If they are not there, read them with murmur_thread messageId ' + String(messageId) + '.'
+  );
+}
+
 // One line for a notify-mode message that rides along on the next prompt
 // instead of waking anyone.
 export function renderCard(m: MessageSummary): string {
   return (
     '[murmur m' + String(m.id) + ' t' + String(m.threadId) + ' ' + (m.kind === null ? 'FYI' : m.kind.toUpperCase()) +
-    ' from ' + m.sender + '] ' + m.firstLine + '  (full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
+    ' from ' + m.sender + (m.owner === undefined ? '' : CARD_BY[m.owner]) + '] ' + m.firstLine + '  (full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
   );
 }
 
@@ -1003,5 +1048,6 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, to: str
   }
   head += ' to ' + (m.everyone === true ? 'everyone' : to.join(', ') + (group === null ? '' : ' in @' + group)) + ']';
   const refs = m.references.length > 0 ? '\nrefs: ' + m.references.join(', ') : '';
-  return head + '\n' + deliveredBody + refs + '\n' + replyFooter(m, shell, added);
+  const wrote = m.owner === undefined ? '' : '\n' + OWNER_WROTE[m.owner];
+  return head + wrote + '\n' + deliveredBody + refs + '\n' + replyFooter(m, shell, added);
 }

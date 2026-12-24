@@ -94,7 +94,7 @@ beforeAll(async () => {
   const checker = await session('checker', 12);
   await session('loader', 13);
   owner = await connect();
-  const me = (await ask(owner, { type: 'register', clientKind: 'cli', owner: true, display: 'Sam', role: 'Owner' })).handle as string;
+  const me = (await ask(owner, { type: 'register', clientKind: 'cli', owner: true, dashboard: true, display: 'Sam', role: 'Owner' })).handle as string;
   await ask(owner, { type: 'groups', action: 'create', name: 'crew', members: ['lead', 'checker'] });
 
   core.countServed('lead', 'lookup', 40, 0, 400);
@@ -109,14 +109,14 @@ beforeAll(async () => {
   // In the inboxes too: a group and a reference.
   await ask(owner, { type: 'groups', action: 'create', name: 'ops', members: ['loader', me] });
   await ask(lead, { type: 'send', threadId: null, to: ['@ops'], body: 'Check the queue', references: ['docs/queue.md'] });
+  await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' });
+  await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' }).catch(() => {});
   const long = await ask(lead, { type: 'send', threadId: null, to: ['checker'], body: 'Load run' });
   // Past the send limits on purpose: one long thread and one full inbox.
   for (let i = 0; i < 400; i += 1) {
     const m = store.appendMessage({ threadId: long.threadId, sender: 'lead', body: 'step', deliveredBody: 'step', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: clock });
     store.addDeliveries(m.id, ['loader'], clock);
   }
-  await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' });
-  await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' }).catch(() => {});
   clock += 600_000;
   // Now, not ten minutes ago: just after midnight that was another day.
   await ask(lead, { type: 'usage', report: { record: 'r1', model: 'opus', days: [{ day: dayOf(clock), fresh: 10, cached: 20, intro: 5 }] } });
@@ -183,6 +183,7 @@ describe('the demo in the docs', () => {
 
   it.each<[string, (i: Ids, group: string, handle: string) => string]>([
     ['threads', () => '/api/threads?limit=30'],
+    ['threads with a word', () => '/api/threads?limit=30&text=limit&words=limit'],
     ['inbox', () => '/api/inbox'],
     ['inbox of a session', (_i, _g, h) => '/api/inbox?handle=' + h],
     ['thread', (i) => '/api/thread?full=1&threadId=' + String(i.thread)],
@@ -194,6 +195,7 @@ describe('the demo in the docs', () => {
     ['usage', () => '/api/usage?days=14'],
     ['usage of one day', () => '/api/usage?days=14&day=' + dayOf(Date.now())],
     ['usage of one session', (_i, _g, h) => '/api/usage?days=14&session=' + h],
+    ['behind a usage number of messages', () => '/api/usage?days=14&of=asked'],
     ['paged search', () => '/api/search?q=limit*&offset=0&limit=50'],
     ['map', () => '/api/map?since=0'],
     ['map of one session', (_i, _g, h) => '/api/map?since=0&session=' + h],
@@ -207,7 +209,7 @@ describe('the demo in the docs', () => {
     const want = await served(url(real, 'crew', name === 'inbox of a session' ? 'loader' : 'lead'));
     const got = await demo(url(await demoIds(), 'team-api', 'load-tester'));
     // A paged search keys its threads by id, and the ids differ: compare what one holds.
-    const flat = (v: Json): Json => (v.total === undefined ? v : { ...v, threads: Object.values(v.threads) });
+    const flat = (v: Json): Json => (v.threads === undefined ? v : { ...v, threads: Object.values(v.threads) });
     expect(names(flat(got))).toEqual(names(flat(want)));
   });
 
@@ -442,8 +444,24 @@ describe('the demo in the docs', () => {
     const row = period.sessions.find((s: Json) => s.handle === 'api-lead');
     const mine = await demo('/api/usage?days=14&session=api-lead');
     expect([mine.handle, mine.sessions]).toEqual(['api-lead', [row]]);
+    expect(period.versus.found).toBe(period.sessions.reduce((n: number, s: Json) => n + s.parts.found, 0));
     const undelivered = (await demo('/api/health')).undelivered;
     expect(undelivered.list.reduce((n: number, u: Json) => n + u.messages, 0)).toBe(undelivered.messages);
+  });
+
+  it.each(['', '&session=api-lead', '&session=reviewer', '&group=team-api'])('opens behind each usage number what it counted, with "%s"', async (view) => {
+    const { versus, other } = await demo('/api/usage?days=14' + view);
+    for (const of of ['tools', 'copies', 'quiet', 'waited', 'asked', 'once', 'last50', 'whole']) {
+      const { rows, total } = await demo('/api/usage?days=14&of=' + of + view);
+      expect([of, rows.length]).toEqual([of, Math.min(total, 8)]);
+      // waited and asked count messages, the others add up their rows, of which an answer holds eight.
+      const sum = rows.reduce((n: number, r: Json) => n + r.n, 0);
+      const page = { ...versus, ...other }[of];
+      if (of === 'waited' || of === 'asked') expect([of, total]).toEqual([of, page]);
+      else if (of !== 'copies' && total <= 8) expect([of, sum]).toEqual([of, page]);
+      else expect(sum).toBeLessThanOrEqual(page);
+      if (view === '') expect(total).toBeGreaterThan(0);
+    }
   });
 
   it('counts in a week of a group the messages of its own threads', async () => {
@@ -491,5 +509,9 @@ describe('the demo in the docs', () => {
     const after = JSON.stringify([await demo('/api/threads?limit=50'), await demo('/api/thread?full=1&threadId=' + String(mine.threadId)), await demo('/api/groups'), await demo('/api/usage?days=0'), await demo('/api/health')]);
     expect(after).not.toContain('"docs-writer"');
     expect(after).toContain('"scribe"');
+    await demo('/api/peer', { action: 'rename', handle: 'sam', to: 'alex' });
+    expect(await demo('/api/settings')).toMatchObject({ handle: 'alex', display: 'Sam' });
+    const again = await demo('/api/send', { to: ['scribe'], body: 'Under the new name' });
+    expect((await demo('/api/thread?threadId=' + String(again.threadId))).messages[0].sender).toBe('alex');
   });
 });

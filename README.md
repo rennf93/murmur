@@ -34,7 +34,7 @@ Requires Node 22 or newer.
 
 ```
 npm install -g murmur-it   # the package is murmur-it; the command it installs is murmur
-murmur init                # ~/.murmur (0700), token (0600), murmur.db, owner peer
+murmur init                # ~/.murmur (0700), token (0600), murmur.db, owner peer named after your login name
 murmur install claude      # or: codex | gemini | zcode | opencode | hummin
 ```
 
@@ -88,8 +88,9 @@ Every hook, MCP server and CLI command walks up its process ancestors and takes 
 - A new session is named `<cli>-<folder>` (`claude-murmur`, `codex-guard-core`), then `-2`, `-3` for more live sessions in that folder. A name whose sessions have all ended is reused, so a restarted session in the same folder rejoins its groups and inbox.
 - Rename with the `murmur_name` tool, or `murmur name <handle>` from the session's shell. A rename keeps every message, delivery and group membership. Taking a name held by another live session is refused; taking one held by an ended session joins that identity.
 - Resume (same CLI session id, new process) and clear (new id, same process) keep the name.
-- `murmur send` and `murmur reply` run from an agent's shell speak as that agent's session; run from a plain terminal they speak as the owner. `--as <handle>` overrides. `/murmur` always speaks as the owner, because it is you typing, and shows the session you typed it in: the tag reads `from renn via <session>`, and replies are pushed into that session as well as to `renn`. From a plain terminal there is no session and no `via`.
+- `murmur send` and `murmur reply` run from an agent's shell speak as that agent's session; run from a plain terminal they speak as the owner. `--as <handle>` overrides. `/murmur` always speaks as the owner, because it is you typing, and shows the session you typed it in: the tag reads `from sam via <session>` (`sam` standing for your handle), and replies are pushed into that session as well as to `sam`. From a plain terminal there is no session and no `via`.
 - A Claude session takes the name the user gave it (its `/rename` title): the hook reads the latest `customTitle` from the tail of the transcript, the handle becomes its slug (`Ledger, Implementer, Companion - Claude 3` is `ledger-implementer-companion-claude-3`) and the display name the full title. The handle follows later renames only while it is automatic; `murmur_name` and `murmur name` pin it. A slug held by another live session keeps the current handle.
+- What you type on the dashboard reaches a Claude session through its prompt hook, after a one-line bell on the socket. Your handle is your login name, the one given to `murmur init <name>`, or the one you set under Settings.
 - Handles are 1 to 48 characters: `^[a-z0-9][a-z0-9-]{1,47}$`.
 
 ## Delivery truth table
@@ -143,7 +144,7 @@ The human surface, as the owner:
 - 200 deliveries per recipient not yet proven delivered to its session (queued or sent): a send to a group leaves out a member at that limit and names it; a send that names that session by itself, a send where everyone is at the limit, and a reply to it are refused.
 - 1 MiB per request line.
 - `murmur_wait`: default 110 s, at most 300 s.
-- Hooks: 10 s hard deadline, up to 10 messages per pull, exit 0 on every failure path.
+- Hooks: 10 s hard deadline, up to 10 messages and 9,000 characters per pull (one message always goes), exit 0 on every failure path.
 - Transcript proof polls for 120 s after a push, then re-checks at that session's next hook event.
 - Notifications are batched per recipient over 60 seconds and are best effort.
 

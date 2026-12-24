@@ -69,7 +69,7 @@ export async function rig(name) {
   const env = { ...process.env, MURMUR_HOME: home, PATH: bin + ':' + process.env.PATH };
   const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', env }).trim();
   const murmur = (...args) => sh('node', [BIN, ...args]);
-  murmur('init');
+  murmur('init', 'owner');
   const startBroker = async () => {
     const child = spawn('node', [BIN, 'serve'], { env, stdio: 'ignore' });
     await until('broker socket', () => existsSync(join(home, 'bus.sock')), 10000);

@@ -12,7 +12,8 @@ import { groupCall } from './store.js';
 import { followGroup, renameThread } from './thread-head.js';
 import { holdKeys, lendThread, returnThread } from './thread.js';
 import { openConversation } from './compose.js';
-import { OLD, STATE_WORD, cut, draw, failure, follow, groupOf, meter, muted, none, note, rowLink } from './rows.js';
+import { OLD, STATE_WORD, cut, draw, failure, follow, groupOf, layoutSwitch, meter, muted, none, note, rowLink } from './rows.js';
+import { prefs } from './prefs.js';
 import { closeWin, win } from './new-group.js';
 import { addable } from './group-facts.js';
 import { atMostEvery } from './pace.js';
@@ -251,6 +252,26 @@ function joiners(found, name, add) {
         text: 'Add', onclick: once(() => add(p.handle)) })))];
 }
 
+/* One function for each piece of a member, for its row and its card. `remove` is the button that takes it out. */
+const memberWho = (p) => h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
+  h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: session(p.handle), title: nameOf(p.handle) },
+    h('span', { class: 'clip', text: nameOf(p.handle) })),
+  h('small', null, h('span', { class: 'clip', title: p.display ? p.handle : null, text: p.display ? p.handle : clientName(p.client) || 'Unknown client' }),
+    p.archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null)));
+const memberMachine = (p) => (p.machine ? cut(machineOf(p.machine)) : muted('Unknown'));
+const memberRow = (p, remove) => rowLink(h('tr', null, h('td', null, memberWho(p)), h('td', { 'data-l': 'State' }, stateOf(p)),
+  h('td', { 'data-l': 'Machine' }, memberMachine(p)), h('td', { 'data-l': 'Unanswered', class: 'r' }, meter(p)),
+  h('td', { class: 'r' }, remove)), session(p.handle));
+const memberCard = (p, remove) => rowLink(h('article', { class: 'panel card-box' }, h('div', { class: 'card-h' }, memberWho(p), remove),
+  h('div', null, stateOf(p)), h('dl', { class: 'card-facts' }, h('dt', { text: 'Machine' }), h('dd', null, memberMachine(p)),
+    h('dt', { text: 'Unanswered' }), h('dd', null, meter(p)))), session(p.handle));
+function memberList(peers, remove) {
+  if (prefs.layout.members === 'cards') return h('div', { class: 'card-grid' }, peers.map((p, i) => memberCard(p, remove(p, i))));
+  const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
+  return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('State'), th('Machine'), th('Unanswered', 'r'),
+    h('th', { scope: 'col' }, h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, peers.map((p, i) => memberRow(p, remove(p, i)))));
+}
+
 export function membersTab(at) {
   const err = h('p', { class: 'err', role: 'alert' });
   const picker = makePicker({ label: 'Add a session', placeholder: 'Add a session by name', exclude: () => (groupOf(at.name) || { members: [] }).members,
@@ -270,44 +291,30 @@ export function membersTab(at) {
     }
   }
   const body = h('div');
+  const removeButton = (p, i) => h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'x:' + p.handle,
+    'aria-label': 'Remove ' + nameOf(p.handle) + ' from ' + at.name, text: 'Remove',
+    onclick: once(() => change('remove', p.handle, 'Removed ' + nameOf(p.handle), () => {
+      const left = body.querySelectorAll('[data-k^="x:"]');
+      if (left.length) left[Math.min(i, left.length - 1)].focus(); else picker.input.focus();
+    })) });
   const paint = () => {
     const name = at.name;
     const g = groupOf(name);
     if (!g) return;
-    const peers = g.members.map((hd) => Object.assign({ handle: hd, presence: 'offline' }, peerOf(hd)));
-    const found = addable(state.peers, state.groups, g.members);
-    const sig = JSON.stringify([name, found.map((p) => [p.handle, p.display, p.presence, p.cwd]),
-      peers.map((p) => [p.handle, p.display, p.presence, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine,
-      p.unanswered, p.backlog, p.archived, (g.archived || []).includes(p.handle)])]);
-    draw(body, sig, () => {
-      const beside = joiners(found, name, (hd) => change('add', hd, 'Added ' + nameOf(hd), () => picker.input.focus()));
-      if (!peers.length) return [none('No members yet.'), beside];
-      const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
-      const rows = peers.map((p, i) => {
-        const archived = p.archived || (g.archived || []).includes(p.handle);
-        return rowLink(h('tr', null,
-          h('td', null, h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
-            h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: session(p.handle), title: nameOf(p.handle) },
-              h('span', { class: 'clip', text: nameOf(p.handle) })),
-            h('small', null, h('span', { class: 'clip', title: p.display ? p.handle : null,
-              text: p.display ? p.handle : clientName(p.client) || 'Unknown client' }),
-              archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null)))),
-          h('td', { 'data-l': 'State' }, stateOf(p)),
-          h('td', { 'data-l': 'Machine' }, p.machine ? cut(p.machine.replace(/\.(lan|local)$/i, '')) : muted('Unknown')),
-          h('td', { 'data-l': 'Unanswered', class: 'r' }, meter(p)),
-          h('td', { class: 'r' }, h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'x:' + p.handle,
-            'aria-label': 'Remove ' + nameOf(p.handle) + ' from ' + name, text: 'Remove',
-            onclick: once(() => change('remove', p.handle, 'Removed ' + nameOf(p.handle), () => {
-              const left = body.querySelectorAll('[data-k^="x:"]');
-              if (left.length) left[Math.min(i, left.length - 1)].focus(); else picker.input.focus();
-            })) }))), session(p.handle));
-      });
-      return [h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('State'), th('Machine'), th('Unanswered', 'r'),
-        h('th', { scope: 'col' }, h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, rows)), beside];
+    const peers = g.members.map((hd) => {
+      const p = Object.assign({ handle: hd, presence: 'offline' }, peerOf(hd));
+      return Object.assign(p, { archived: p.archived || (g.archived || []).includes(hd) });
     });
+    const found = addable(state.peers, state.groups, g.members);
+    const sig = JSON.stringify([name, prefs.layout.members, found.map((p) => [p.handle, p.display, p.presence, p.cwd]),
+      peers.map((p) => [p.handle, p.display, p.presence, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine,
+        p.unanswered, p.backlog, p.archived])]);
+    draw(body, sig, () => [peers.length ? memberList(peers, removeButton) : none('No members yet.'),
+      joiners(found, name, (hd) => change('add', hd, 'Added ' + nameOf(hd), () => picker.input.focus()))]);
   };
   const stale = state.peers.length && state.peers[0].archived === undefined;
   const el = h('div', null, stale ? note('Archived and waiting counts: ' + OLD) : null,
-    h('section', { class: 'panel', 'aria-label': 'Members' }, h('div', { class: 'tbar add' }, h('div', { class: 'field' }, picker.el, err)), body));
+    h('section', { class: 'panel', 'aria-label': 'Members' }, h('div', { class: 'tbar add' }, h('div', { class: 'field' }, picker.el, err),
+      h('span', { class: 'spacer' }), layoutSwitch('members', body, paint)), body));
   return { el, refresh: paint, leave() {} };
 }

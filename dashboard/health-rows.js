@@ -1,4 +1,4 @@
-/* The rows of Health that open in place. What is open, and what was loaded for it, outlives the next paint. */
+/* The rows of Health that open in place. */
 import { h, icon } from './dom.js';
 import { state } from './state.js';
 import { fmtN, isLive, momentOf, nameOf, timeEl } from './format.js';
@@ -7,32 +7,7 @@ import { session, thread } from './links.js';
 import { avatar } from './people.js';
 import { bodyBlock } from './body.js';
 import { muted } from './rows.js';
-
-const open = new Set();
-const loaded = new Map();
-
-/** `of` is what the answer depends on: when it changes, an open row loads again. */
-function opening(key, head, toggle, make, of = '') {
-  const at = key + of;
-  const box = h('div', { class: 'collapse-in' });
-  const fold = h('div', { class: 'collapse' }, box);
-  const set = (on) => {
-    if (on) {
-      if (!loaded.has(at)) loaded.set(at, make());
-      box.replaceChildren(loaded.get(at));
-    } else loaded.delete(at);
-    fold.classList.toggle('open', on);
-    box.inert = !on;
-    toggle.setAttribute('aria-expanded', String(on));
-  };
-  set(open.has(key));
-  toggle.addEventListener('click', () => {
-    const on = !open.has(key);
-    open[on ? 'add' : 'delete'](key);
-    set(on);
-  });
-  return h('div', { class: 'ask' }, head, fold);
-}
+import { opening } from './unfold.js';
 
 const who = (handle) => (handle === state.owner ? 'you' : nameOf(handle));
 const named = (list) => (list.length ? list.map((d) => who(d.recipient)).join(', ') : 'nobody yet');

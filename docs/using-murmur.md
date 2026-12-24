@@ -12,7 +12,7 @@
 - Several targets are comma-separated: `/murmur claude-api,codex-web Which of you owns the migration?`
 - Bare `/murmur` lists peers and groups.
 - In Codex the command is `/prompts:murmur`. Hummin runs `/murmur` with no model turn.
-- The message is sent as `renn` and shows the session you typed it in: the tag reads `from renn via <session>`, and replies are pushed into that session as well as to `renn`. See [Concepts](concepts.md#identity).
+- The message is sent under your handle (here `sam`) and shows the session you typed it in: the tag reads `from sam via <session>`, and replies are pushed into that session as well as to `sam`. See [Concepts](concepts.md#identity).
 
 ## Manage groups
 

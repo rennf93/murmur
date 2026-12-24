@@ -23,6 +23,7 @@ import {
   SEARCH_MAX,
   SEARCH_MAX_TERMS,
   CARD_MAX_AGE_MS,
+  PULL_CHARS,
   TAIL_MAX,
   THREAD_CAP,
   THREAD_WINDOW_DEFAULT,
@@ -53,6 +54,7 @@ import type {
   MessageFull,
   MessageKind,
   MessageSummary,
+  OwnerBy,
   PeerStatus,
   PresenceKind,
   RecipientMatrix,
@@ -69,6 +71,8 @@ import type {
   ThreadResult,
   ThreadState,
   UsageListResult,
+  UsagePart,
+  UsagePartResult,
   Verdict,
 } from './protocol.js';
 
@@ -210,6 +214,23 @@ export function ftsMatch(query: string, op: 'AND' | 'OR' = 'AND'): string {
   return [...terms.values()].join(' ' + op + ' ');
 }
 
+// The words a list is searched by: each once, up to the cap of a search.
+// shortcut: folds ASCII only, as lower() in SQLite does; register a function there when other alphabets must match in any case.
+export function wordsOf(text: string): string[] {
+  return [...new Set(text.replace(/[A-Z]+/g, (s) => s.toLowerCase()).split(/\s+/).filter(Boolean))].slice(0, SEARCH_MAX_TERMS);
+}
+
+// One line of a message from shortly before the first of the words, each of them marked.
+export function lineAround(body: string, words: string[]): string {
+  const line = body.replace(/\s+/g, ' ').trim();
+  const longFirst = [...words].sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const marks = new RegExp(longFirst.join('|'), 'gi');
+  const at = line.search(marks);
+  const gap = line.indexOf(' ', at - 16) + 1;
+  const from = at <= 16 ? 0 : gap > 0 && gap <= at ? gap : at - 12;
+  return (from > 0 ? '...' : '') + line.slice(from, from + 100).replace(marks, '\u0002$&\u0003') + (line.length > from + 100 ? '...' : '');
+}
+
 function normalizeHookState(value: string | null): 'busy' | 'idle' | null {
   if (value === 'busy' || value === 'idle') {
     return value;
@@ -250,6 +271,7 @@ function summaryOf(row: MessageRow): MessageSummary {
     inReplyTo: row.inReplyTo,
     verdict: parseVerdict(row.verdict),
     via: row.via,
+    ...(row.ownerBy === null ? {} : { owner: row.ownerBy as OwnerBy }),
     ...(row.toAll ? { everyone: true as const } : {}),
     kind: parseKind(row.kind),
     supersedes: row.supersedes,
@@ -297,6 +319,12 @@ function sameTopic(a: string, b: string): boolean {
 // For a list or search of one group: another's thread names its group, null for none.
 function askedBy(group: string | undefined, own: string | null): { asked?: string | null } {
   return group === undefined || own === group ? {} : { asked: own };
+}
+
+// The local midnight that starts the day `after` days past `day`.
+function midnight(day: string, after: number): number {
+  const at = new Date(day + 'T00:00');
+  return at.setDate(at.getDate() + after);
 }
 
 export class MurmurCore {
@@ -800,6 +828,7 @@ export class MurmurCore {
       supersedes: arg.supersedes ?? null,
       groups: [...new Set([...groups, ...full.groups])],
       toAll: tags.everyone,
+      ownerBy: this.ownerBy(sender, arg.dashboard),
       createdAt: ts,
     });
     if (tags.everyone) {
@@ -852,6 +881,11 @@ export class MurmurCore {
   private writesInto(sender: string, group: string): boolean {
     const mine = this.groupsOf(sender);
     return mine.length === 0 || mine.includes(group);
+  }
+
+  // Notices murmur posts in the owner's name are not their words and carry no mark.
+  private ownerBy(sender: string, dashboard = false): OwnerBy | null {
+    return this.store.getPeer(sender)?.isOwner !== true ? null : dashboard ? 'dashboard' : 'command';
   }
 
   // The one rule of a group set to "only the owner starts threads".
@@ -1105,6 +1139,7 @@ export class MurmurCore {
       kind: arg.kind ?? null,
       supersedes: null,
       toAll: tags.everyone,
+      ownerBy: this.ownerBy(sender, arg.dashboard),
       createdAt: ts,
     });
     if (tags.everyone) {
@@ -1259,10 +1294,16 @@ export class MurmurCore {
     return { handle, unreadTotal, threads };
   }
 
-  // With pendingFor, each thread also counts what waits on that handle and lists its kinds.
+  // With pendingFor, each thread also counts what waits on that handle and lists its kinds. With words, each with
+  // a message that contains them names its newest.
   threadList(limit: number, before?: { lastAt: number; threadId: number }, pendingFor?: string, opts: ThreadFilters = {}): ThreadListEntry[] {
     const group = opts.group === undefined ? undefined : stripGroupPrefix(opts.group);
-    return this.store.threadList(limit, before, { ...opts, ...(group === undefined ? {} : { group }) }).map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
+    const listed = this.store.threadList(limit, before, { ...opts, ...(group === undefined ? {} : { group }) });
+    const words = opts.words ?? [];
+    const hits = words.length === 0 ? null : this.store.newestWith(words, listed.map((t) => t.threadId));
+    const hitOf = (hit?: { id: number; sender: string; body: string }): Pick<ThreadListEntry, 'hit'> =>
+      (hit === undefined ? {} : { hit: { id: hit.id, sender: hit.sender, snippet: lineAround(hit.body, words) } });
+    return listed.map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
       ...t,
       ...askedBy(group, t.group),
       ...(group === undefined || t.group !== group ? {} : { asks: this.store.askedGroups(t.threadId) }),
@@ -1275,6 +1316,7 @@ export class MurmurCore {
           pending: this.store.threadDeliveryCount(t.threadId, pendingFor, UNREAD_STATES),
           kinds: MESSAGE_KINDS.filter((k) => this.store.threadKinds(t.threadId).includes(k)),
         }),
+      ...hitOf(hits?.get(t.threadId)),
     }));
   }
 
@@ -2181,9 +2223,10 @@ export class MurmurCore {
     return handle;
   }
 
-  // What the owner may do to sessions. The caller checks that it is the owner.
+  // What the owner may do to sessions, and to their own name. The caller checks that it is the owner.
   renamePeerByOwner(handle: string | undefined, to: string): string {
-    const from = this.requireSession(handle);
+    const own = handle !== undefined && this.store.getPeer(handle)?.isOwner === true;
+    const from = own ? handle : this.requireSession(handle);
     if (to === from) {
       return to;
     }
@@ -2194,11 +2237,15 @@ export class MurmurCore {
     const holder = this.store.getPeer(to);
     if (holder !== null) {
       const taken = holder.isOwner || this.running([to]).has(to);
-      throw new MurmurError('bad_request', 'handle ' + to + (taken ? ' is taken by a live session or the owner' : ' already exists: merge into it instead'));
+      const why = own ? ' is taken' : taken ? ' is taken by a live session or the owner' : ' already exists: merge into it instead';
+      throw new MurmurError('bad_request', 'handle ' + to + why);
     }
     this.store.ownerNames(from, to);
     this.store.renamePeer(from, to);
-    this.store.clearDisplay(to);
+    // The owner keeps the display name they chose; only the one made from the old handle goes.
+    if (!own || this.store.getPeer(to)?.display === from + ' (owner)') {
+      this.store.clearDisplay(to);
+    }
     return to;
   }
 
@@ -2386,35 +2433,45 @@ export class MurmurCore {
 
   // The hook injection pull: queued push-mode messages, newest first,
   // marked delivered as they are handed out, each with its rendered text.
-  pendingPush(handle: string, limit: number, skip: (messageId: number) => boolean = () => false): FetchPushResult {
+  // room is what they leave of PULL_CHARS; what does not fit stays queued, but one always goes.
+  pendingPush(handle: string, limit: number, skip: (messageId: number) => boolean = () => false): FetchPushResult & { texts: string[]; room: number } {
     const ts = this.nowMs();
     const messages: MessageFull[] = [];
     const texts: string[] = [];
-    for (const { message: row } of this.store.pendingPushFor(handle, limit)) {
-      if (skip(row.id)) {
-        continue;
+    let room = PULL_CHARS;
+    // No SQL limit (-1): skipped ones must not use it up.
+    for (const { message: row } of this.store.pendingPushFor(handle, -1).filter((r) => !skip(r.message.id)).slice(0, limit)) {
+      const { message, text } = this.rendered(row, handle, this.store.getDeliveries(row.id).map((d) => d.recipient));
+      if (texts.length > 0 && text.length > room) {
+        break;
       }
+      room -= text.length;
       this.store.markDelivered(row.id, handle, ts);
       this.events.onStateChange({ threadId: row.threadId, recipient: handle, from: 'queued', to: 'delivered' });
-      const { message, text } = this.rendered(row, handle, this.store.getDeliveries(row.id).map((d) => d.recipient));
       messages.push(message);
       texts.push(text);
       this.countMessage(handle, 'push', row, text);
     }
-    return { messages, texts };
+    return { messages, texts, room };
   }
 
   // One line per queued notify-mode message, oldest first. The pull is the
   // delivery proof, as for pushes; the sender is not told (cards never wake anyone).
-  pendingCards(handle: string, limit: number): string[] {
+  pendingCards(handle: string, limit: number, room: number): string[] {
     const ts = this.nowMs();
-    return this.store.pendingNotifyFor(handle, limit, ts - CARD_MAX_AGE_MS).map((row) => {
+    const lines: string[] = [];
+    for (const row of this.store.pendingNotifyFor(handle, limit, ts - CARD_MAX_AGE_MS)) {
+      const line = renderCard(summaryOf(row));
+      room -= line.length;
+      if (room < 0) {
+        break;
+      }
       this.store.markDelivered(row.id, handle, ts);
       this.events.onStateChange({ threadId: row.threadId, recipient: handle, from: 'queued', to: 'delivered' });
-      const line = renderCard(summaryOf(row));
       this.countMessage(handle, 'card', row, line);
-      return line;
-    });
+      lines.push(line);
+    }
+    return lines;
   }
 
   // chars reached the session, own is murmur's part of them, plain is what the
@@ -2430,11 +2487,8 @@ export class MurmurCore {
     }
   }
 
-  // What the sessions spent and what murmur left out, over the period that ends
-  // today. Every number starts at the first counted day, and the rows add up:
-  // each kind's left out is plain minus the part of chars that is not murmur's
-  // own, and own is taken off once.
-  usageList(days: number, group?: string, only: { day?: string; handle?: string } = {}): UsageListResult {
+  // The days and the sessions a usage request counts, the same for the list and for what is behind a number.
+  private usageSpan(days: number, group: string | undefined, only: { day?: string; handle?: string }) {
     const { day: one, handle } = only;
     const today = dayOf(this.nowMs());
     const since = this.store.firstServedDay();
@@ -2449,6 +2503,33 @@ export class MurmurCore {
     const name = group?.replace(/^@/, '');
     const inGroup = name === undefined ? null : (this.store.listGroups().find((g) => g.name === name)?.members ?? []);
     const members = handle === undefined ? inGroup : (inGroup?.filter((h) => h === handle) ?? [handle]);
+    return { today, since, start, from, full, members, shift };
+  }
+
+  // What is behind one number of the usage list: at most USAGE_PART_MAX messages or threads.
+  usagePart(of: UsagePart, days: number, group?: string, only: { day?: string; handle?: string } = {}): UsagePartResult {
+    const { day: one } = only;
+    const { today, from, full, members } = this.usageSpan(days, group, only);
+    if (of === 'once' || of === 'last50' || of === 'whole') {
+      // The comparison is of a period, never of one day.
+      const threads = one === undefined ? this.store.readThreads(of, midnight(full, 0), members) : [];
+      return { of, total: threads[0]?.total ?? 0, rows: threads.map(({ threadId, n }) => ({ threadId, first: this.subject(threadId).slice(0, 100), n })) };
+    }
+    const found = this.store.versusMessages(of, midnight(from, 0), midnight(one ?? today, 1), members);
+    return {
+      of,
+      total: found[0]?.total ?? 0,
+      rows: found.map(({ threadId, id, sender, body, at, n }) => ({ threadId, id, sender, first: firstLine(body).slice(0, 100), at, n })),
+    };
+  }
+
+  // What the sessions spent and what murmur left out, over the period that ends
+  // today. Every number starts at the first counted day, and the rows add up:
+  // each kind's left out is plain minus the part of chars that is not murmur's
+  // own, and own is taken off once.
+  usageList(days: number, group?: string, only: { day?: string; handle?: string } = {}): UsageListResult {
+    const { day: one } = only;
+    const { today, since, start, from, full, members, shift } = this.usageSpan(days, group, only);
     // A machine ahead in time zone has already begun a day the broker has not: it is shown too.
     const spent = since === null ? [] : this.store.spentSums(from, one ?? shift(today, 2));
     const end = one ?? spent.reduce((day, r) => (r.day > day ? r.day : day), today);
@@ -2468,7 +2549,8 @@ export class MurmurCore {
       let found = sessions.get(handle);
       if (found === undefined) {
         const client = this.store.sessionsForHandle(handle)[0]?.client ?? null;
-        found = { handle, client, model: null, fresh: null, cached: null, chars: 0, left: 0 };
+        const parts = { lookup: 0, card: 0, shortened: 0, own: 0, found: 0, full: 0 };
+        found = { handle, client, model: null, fresh: null, cached: null, chars: 0, left: 0, parts };
         sessions.set(handle, found);
       }
       return found;
@@ -2478,10 +2560,16 @@ export class MurmurCore {
       const out = row.plain - (row.chars - row.own);
       served.chars += row.chars;
       murmur += row.fullChars;
-      if (row.kind === 'lookup' || row.kind === 'read') found += row.count;
-      left[row.kind === 'lookup' || row.kind === 'card' ? row.kind : 'shortened'] += out;
+      const looked = row.kind === 'lookup' || row.kind === 'read' ? row.count : 0;
+      const part = row.kind === 'lookup' || row.kind === 'card' ? row.kind : 'shortened';
+      found += looked;
+      left[part] += out;
       left.own += row.own;
       const s = session(row.handle);
+      s.parts[part] += out;
+      s.parts.own += row.own;
+      s.parts.found += looked;
+      s.parts.full += row.fullChars;
       s.chars += row.chars;
       s.left += out - row.own;
     }
@@ -2490,6 +2578,7 @@ export class MurmurCore {
       left.own += row.intro;
       const s = session(row.handle);
       s.left -= row.intro;
+      s.parts.own += row.intro;
       s.fresh = (s.fresh ?? 0) + row.fresh;
       s.cached = (s.cached ?? 0) + row.cached;
       const day = byDay.get(row.day) as UsageListResult['days'][number];
@@ -2503,10 +2592,6 @@ export class MurmurCore {
     for (const [handle, own] of models) {
       session(handle).model = [...own].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
     }
-    const midnight = (day: string, after: number): number => {
-      const at = new Date(day + 'T00:00');
-      return at.setDate(at.getDate() + after);
-    };
     const versus = since === null
       ? { messages: 0, copies: 0, tools: 0, quiet: 0, waited: 0, longestMs: 0, asked: 0, answered: 0 }
       : this.store.versus(midnight(from, 0), midnight(one ?? today, 1), members);

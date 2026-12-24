@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MurmurCore, fullOf, ftsMatch, percentile, slugify } from '../src/core.js';
+import { MurmurCore, fullOf, ftsMatch, percentile, slugify, lineAround, wordsOf } from '../src/core.js';
 import type { CoreEvents } from '../src/core.js';
 import {
   CARD_MAX_AGE_MS,
@@ -11,6 +11,7 @@ import {
   MAP_THREADS,
   SEARCH_MAX_TERMS,
   MAX_BODY_CHARS,
+  PULL_CHARS,
   MurmurError,
   RATE_MAX_SENDS,
   RADIUS_MAX,
@@ -19,7 +20,7 @@ import {
   THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
 } from '../src/protocol.js';
-import type { DeliveryMode, ErrorCode, MessageKind, ServedKind, ThreadListEntry, UsageListResult, Verdict } from '../src/protocol.js';
+import type { DeliveryMode, ErrorCode, MessageKind, ServedKind, ThreadListEntry, UsageListResult, UsagePart, Verdict } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import type { DeliveryRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
@@ -849,6 +850,32 @@ describe('pendingPush', () => {
     expect(core.pendingPush('receiver', 10).messages).toEqual([]);
     expect(changes.filter((c) => c.to === 'delivered')).toHaveLength(1);
   });
+
+  it('counts only what it hands out toward the limit', () => {
+    register('sender', 'receiver');
+    const [old, late] = ['old', 'late'].map((body) => core.send('sender', { threadId: null, to: ['receiver'], body }).result.messageId);
+    expect(core.pendingPush('receiver', 1, (id) => id === late).messages.map((m) => m.id)).toEqual([old]);
+  });
+
+  it('hands out no more than a hook may show, and keeps the rest queued', () => {
+    register('sender', 'receiver');
+    for (const letter of ['a', 'b', 'c']) {
+      core.send('sender', { threadId: null, to: ['receiver'], body: letter.repeat(MAX_BODY_CHARS) });
+    }
+    for (let i = 0; i < 8; i += 1) {
+      core.send('sender', { threadId: null, to: ['receiver'], body: String(i).repeat(120), mode: 'notify' });
+    }
+    const starts = (texts: string[]): string[] => texts.map((t) => /^(.)\1{99}/m.exec(t)![1]!);
+    const first = core.pendingPush('receiver', 10);
+    expect(starts(first.texts)).toEqual(['c', 'b']);
+    const cards = core.pendingCards('receiver', 20, first.room);
+    expect(cards.length).toBeGreaterThan(0);
+    expect(cards.length).toBeLessThan(8);
+    expect([...first.texts, ...cards].join('').length).toBeLessThanOrEqual(PULL_CHARS);
+    const second = core.pendingPush('receiver', 10);
+    expect(starts(second.texts)).toEqual(['a']);
+    expect(core.pendingCards('receiver', 20, second.room)).toHaveLength(8 - cards.length);
+  });
 });
 
 describe('kinds', () => {
@@ -1124,6 +1151,122 @@ describe('usage of one day or one session', () => {
     expect(found.days.find((d) => d.day === '2026-12-21')).toMatchObject({ fresh: 7 });
     core.groups('create', 'crew', ['beta']);
     expect(core.usageList(7, 'crew', { handle: 'gamma' }).sessions).toEqual([]);
+  });
+});
+
+describe('usagePart', () => {
+  const HOUR = 3_600_000;
+  // Three from me: a question to two that beta answered, an open one that waited two hours for beta, and news for gamma.
+  const bus = (counted: string | null = '2026-12-10'): { asked: number; open: number; news: number } => {
+    register('me', 'beta', 'gamma');
+    core.sessionEvent({ event: 'session-start', client: 'codex', cliSessionId: 'c1', host: alive(5), handle: 'beta' });
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'c2', host: alive(6), handle: 'me' });
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'c3', host: alive(7), handle: 'gamma' });
+    if (counted !== null) store.addServed({ day: counted, handle: 'beta', kind: 'lookup', chars: 1, own: 0, plain: 1 });
+    const say = (to: string[], body: string, more: Record<string, unknown> = {}, after = 0): number => {
+      advance(1000);
+      const { messageId } = core.send('me', { threadId: null, to, body, newThread: true, ...more }).result;
+      for (const handle of to) store.updateDelivery(messageId, handle, { state: 'delivered', sentAt: now + after });
+      return messageId;
+    };
+    const asked = say(['beta', 'gamma'], 'which one?\nmore', { kind: 'question' });
+    core.reply('beta', { messageId: asked, body: 'the first' });
+    const open = say(['beta'], 'y'.repeat(120), { kind: 'question' }, 2 * HOUR);
+    const news = say(['gamma'], 'news', { kind: 'status' });
+    return { asked, open, news };
+  };
+
+  beforeEach(() => {
+    setNow(new Date(2026, 11, 22, 12).getTime());
+  });
+
+  it.each<[UsagePart, (ids: ReturnType<typeof bus>) => Array<[number, number]>]>([
+    // The answer of beta is a message too, and it has one side that is not Claude Code.
+    ['copies', ({ asked }) => [[asked, 2]]],
+    ['asked', ({ asked, open }) => [[open, 0], [asked, 1]]],
+  ])('lists the messages behind %s', (of, rows) => {
+    const ids = bus();
+    const found = core.usagePart(of, 7);
+    expect(found.rows.map((r) => [r.id, r.n])).toEqual(rows(ids));
+    expect(found.total).toBe(rows(ids).length);
+  });
+
+  it('gives each row its thread, sender, time and first line, cut at 100', () => {
+    const { open } = bus();
+    expect(core.usagePart('asked', 7).rows[0]).toEqual({
+      threadId: expect.any(Number), id: open, sender: 'me', first: 'y'.repeat(100), at: expect.any(Number), n: 0,
+    });
+  });
+
+  it.each<[UsagePart, 'tools' | 'quiet' | 'waited']>([['tools', 'tools'], ['quiet', 'quiet'], ['waited', 'waited']])(
+    'counts behind %s the messages the number counts', (of, field) => {
+      bus();
+      const { versus } = core.usageList(7);
+      const found = core.usagePart(of, 7);
+      expect(found.total).toBeGreaterThan(0);
+      // waited is counted by message, the other two by delivery.
+      expect(of === 'waited' ? found.total : found.rows.reduce((n, r) => n + r.n, 0)).toBe(versus[field]);
+    });
+
+  it.each<UsagePart>(['once', 'last50', 'whole'])('lists the threads behind %s, the largest first, adding up to the number', (of) => {
+    bus();
+    advance(86_400_000);
+    store.addServed({ day: '2026-12-11', handle: 'beta', kind: 'card', chars: 1, own: 0, plain: 1 });
+    const found = core.usagePart(of, 0);
+    const other = core.usageList(0).other!;
+    expect(found.rows.map((r) => r.n)).toEqual([...found.rows.map((r) => r.n)].sort((a, b) => b - a));
+    expect(found.rows.reduce((n, r) => n + r.n, 0)).toBe(other[of as 'once']);
+    expect(found.total).toBe(found.rows.length);
+    expect(found.rows[0]!.first).toBe('y'.repeat(100));
+    expect(core.usagePart(of, 0, 'nobody')).toEqual({ of, total: 0, rows: [] });
+  });
+
+  it('keeps to the members and names no more than eight of all there are', () => {
+    bus();
+    for (let i = 0; i < 10; i += 1) {
+      const { messageId } = core.send('me', { threadId: null, to: ['gamma'], body: 'q' + String(i), kind: 'question', newThread: true }).result;
+      store.markDelivered(messageId, 'gamma', now);
+    }
+    expect(core.usagePart('asked', 7)).toMatchObject({ total: 12 });
+    expect(core.usagePart('asked', 7).rows).toHaveLength(8);
+    expect(core.usagePart('asked', 7, undefined, { handle: 'beta' }).total).toBe(2);
+    expect(core.usagePart('asked', 7, 'nobody').total).toBe(0);
+  });
+
+  it.each<[string, UsagePart, { day?: string }, string | null]>([
+    ['nothing was counted yet', 'asked', {}, null],
+    ['the first full day has not come', 'whole', {}, '2026-12-22'],
+    ['a comparison is asked of one day', 'once', { day: '2026-12-22' }, '2026-12-10'],
+    ['the messages are of another day', 'asked', { day: '2026-12-21' }, '2026-12-10'],
+  ])('is empty when %s, though messages are there', (_n, of, only, counted) => {
+    bus(counted);
+    expect(core.usagePart(of, 7, undefined, only)).toEqual({ of, total: 0, rows: [] });
+  });
+
+  it('counts for one day nothing that came after it', () => {
+    bus();
+    advance(86_400_000);
+    core.send('me', { threadId: null, to: ['beta'], body: 'tomorrow?', kind: 'question', newThread: true });
+    expect([core.usagePart('asked', 7, undefined, { day: '2026-12-22' }).total, core.usagePart('asked', 7).total]).toEqual([2, 3]);
+  });
+
+  it('cuts a long name of a thread as it cuts a first line', () => {
+    const { asked } = bus();
+    core.updateThread('me', { threadId: store.messageById(asked)!.threadId, name: 'n'.repeat(110) });
+    expect(core.usagePart('once', 7).rows.map((r) => r.first)).toContain('n'.repeat(100));
+  });
+
+  it('gives each session its parts, which add up to the totals', () => {
+    bus();
+    store.addServed({ day: '2026-12-22', handle: 'beta', kind: 'card', chars: 10, own: 4, plain: 30 });
+    store.addServed({ day: '2026-12-22', handle: 'gamma', kind: 'push', chars: 20, own: 5, plain: 15 });
+    store.addServed({ day: '2026-12-22', handle: 'gamma', kind: 'read', chars: 8, own: 0, plain: 50 });
+    store.putSpent('gamma', { record: 'r', model: null, days: [{ day: '2026-12-22', fresh: 1, cached: 1, intro: 7 }] });
+    const list = core.usageList(7);
+    const total = (key: 'lookup' | 'card' | 'shortened' | 'own' | 'found' | 'full'): number => list.sessions.reduce((n, s) => n + s.parts[key], 0);
+    expect([total('lookup'), total('card'), total('shortened'), total('own'), total('found'), total('full')])
+      .toEqual([list.left.lookup, list.left.card, list.left.shortened, list.left.own, list.versus.found, list.other!.murmur]);
+    expect(list.sessions.find((s) => s.handle === 'gamma')!.parts).toMatchObject({ lookup: 0, shortened: 42, own: 12, found: 1 });
   });
 });
 
@@ -2195,6 +2338,29 @@ describe('session titles', () => {
     const named = start(2, 'Other', { handle: 'mine' });
     expect(named).toMatchObject({ handle: 'mine', pinned: true });
     expect(start(2, 'Else').handle).toBe('mine');
+  });
+});
+
+describe('the owner renaming themself', () => {
+  it.each<[string | null, string | null]>([
+    ['sam (owner)', null],
+    ['Sam', 'Sam'],
+    [null, null],
+  ])('with the display %s keeps %s', (display, kept) => {
+    store.upsertPeer('sam', display, null, true, now);
+    expect(core.renamePeerByOwner('sam', 'alex')).toBe('alex');
+    expect(store.getPeer('alex')).toMatchObject({ isOwner: true, display: kept });
+    expect(store.getPeer('sam')).toBeNull();
+  });
+
+  it.each([
+    ['A B', 'invalid handle: A B'],
+    ['everyone', 'reserved name: everyone'],
+    ['alpha', 'handle alpha is taken'],
+  ])('is refused %s', (to, message) => {
+    store.upsertPeer('sam', null, null, true, now);
+    register('alpha');
+    expect(() => core.renamePeerByOwner('sam', to)).toThrow(message);
   });
 });
 
@@ -4184,5 +4350,27 @@ describe('a session asking its user', () => {
     expect(core.setArchive(['beta'], true)).toEqual(['beta']);
     expect(open()).toBeNull();
     expect(state(one)).toBe('acknowledged');
+  });
+});
+
+describe('the line a thread list shows of a found message', () => {
+  it.each([
+    ['a word near the start', 'the retry\n\nlimit is five', ['limit'], 'the retry \u0002limit\u0003 is five'],
+    ['a word further on', 'Quota headers on every single response limit it', ['LIMIT'], '...response \u0002limit\u0003 it'],
+    ['a word inside a long one', 'https://example.com/a/very/long/limit', ['limit'], '...a/very/long/\u0002limit\u0003'],
+    ['the longer of two words', 'a limits page', ['limit', 'limits'], 'a \u0002limits\u0003 page'],
+    ['signs that mean something in a pattern', 'why (a+b)? yes', ['(a+b)?'], 'why \u0002(a+b)?\u0003 yes'],
+    ['a word only its references have', 'see the file', ['docs/a.md'], 'see the file'],
+    ['a long message', 'limit ' + 'x'.repeat(200), ['limit'], '\u0002limit\u0003 ' + 'x'.repeat(94) + '...'],
+  ])('starts shortly before %s', (_, body, words, line) => {
+    expect(lineAround(body, words.map((w) => w.toLowerCase()))).toBe(line);
+  });
+
+  it('takes each word once, up to the cap of a search', () => {
+    expect(wordsOf(' Retry  retry\nLIMIT ')).toEqual(['retry', 'limit']);
+    expect(wordsOf(Array.from({ length: 40 }, (_, i) => 'w' + String(i)).join(' '))).toHaveLength(32);
+    expect(wordsOf('  ')).toEqual([]);
+    // SQLite's lower() leaves these as they are, so the words must stay as typed.
+    expect(wordsOf('\u00c4RGER')).toEqual(['\u00c4rger']);
   });
 });

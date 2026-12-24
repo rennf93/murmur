@@ -4,7 +4,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { readToken } from './config.js';
 import { parseWireMachine, validBootId } from './machine.js';
 import type { MurmurPaths } from './config.js';
-import { isLive, type MurmurCore, type PushTarget } from './core.js';
+import { isLive, wordsOf, type MurmurCore, type PushTarget } from './core.js';
 import { nativeSend } from './native.js';
 import type { NativeSendResult } from './native.js';
 import { ProofWatcher } from './proof.js';
@@ -18,6 +18,7 @@ import {
   NOTIFY_BATCH_MS,
   PEER_ACTIONS,
   PROTOCOL_VERSION,
+  USAGE_PARTS,
   USAGE_PERIODS,
   REFUSALS_KEPT,
   REFUSAL_CODES,
@@ -25,6 +26,7 @@ import {
   THREAD_FILTERS,
   THREADS_MAX,
   WAIT_MAX_MS,
+  bellText,
   encodeLine,
   noticeText,
   MAX_BODY_CHARS,
@@ -46,6 +48,7 @@ import type {
   HostRef,
   InboxResult,
   MessageKind,
+  OwnerBy,
   NotificationEvent,
   NotificationPayload,
   PeerResult,
@@ -71,6 +74,7 @@ import type {
   ThreadState,
   UsageDay,
   UsageListResult,
+  UsagePartResult,
   UsageReport,
   UsageResult,
   Verdict,
@@ -372,6 +376,8 @@ function optEnum<T extends string>(rec: Record<string, unknown>, key: string, al
   return reqEnum(rec, key, allowed);
 }
 
+const rungKey = (messageId: number, recipient: string): string => String(messageId) + ' ' + recipient;
+
 export class Broker {
   private readonly server: Server;
   private readonly paths: MurmurPaths;
@@ -390,6 +396,8 @@ export class Broker {
   // Deliveries a push is sending right now: no other path hands them over. A
   // rename meanwhile changes the recipient here too.
   private readonly inFlight = new Set<{ messageId: number; recipient: string }>();
+  // Rung and not yet pulled, by rungKey; true once a prompt pull had no room for it, so the Stop hook may bring it.
+  private readonly rung = new Map<string, boolean>();
   // The whole body of each reply a wait hands over, for the count made once it was sent.
   private readonly fullBodies = new WeakMap<WaitReply, string>();
   // Newest first, in memory: it starts empty with the broker.
@@ -941,7 +949,8 @@ export class Broker {
     const ids = reqNumberArray(rec, 'ids');
     const delivered: number[] = [];
     for (const messageId of ids) {
-      if (this.markDeliveredHop(messageId, handle)) {
+      // The MCP server took the bell; only the pull proves the words arrived.
+      if (!this.rung.has(rungKey(messageId, handle)) && this.markDeliveredHop(messageId, handle)) {
         delivered.push(messageId);
       }
     }
@@ -949,7 +958,7 @@ export class Broker {
   }
 
   // Never requireBoundHandle here: it creates a session, and asking must not.
-  private handleUsage(conn: ConnState, rec: Record<string, unknown>): UsageResult | UsageListResult {
+  private handleUsage(conn: ConnState, rec: Record<string, unknown>): UsageResult | UsageListResult | UsagePartResult {
     if (optBool(rec, 'list') === true) {
       this.requireOwner(conn, 'reads usage');
       const days = reqNumber(rec, 'days');
@@ -958,7 +967,9 @@ export class Broker {
       }
       const day = optDay(rec);
       const handle = optString(rec, 'handle');
-      return this.core.usageList(days, optString(rec, 'group'), { ...(day === undefined ? {} : { day }), ...(handle === undefined ? {} : { handle }) });
+      const only = { ...(day === undefined ? {} : { day }), ...(handle === undefined ? {} : { handle }) };
+      const of = optEnum(rec, 'of', USAGE_PARTS);
+      return of === undefined ? this.core.usageList(days, optString(rec, 'group'), only) : this.core.usagePart(of, days, optString(rec, 'group'), only);
     }
     if (rec.report !== undefined) {
       const report = reqUsageReport(rec.report);
@@ -1253,12 +1264,14 @@ export class Broker {
     const participant = optString(rec, 'participant');
     const kinds = optKinds(rec);
     const text = optString(rec, 'text');
+    const words = wordsOf(optString(rec, 'words') ?? '');
     return this.core.threadList(Math.min(limit, THREADS_MAX), before, pendingFor, {
       ...(group === undefined ? {} : { group }),
       ...(filter === undefined ? {} : { filter }),
       ...(participant === undefined ? {} : { participant }),
       ...(kinds === undefined ? {} : { kinds }),
       ...(text === undefined ? {} : { text }),
+      ...(words.length === 0 ? {} : { words }),
     });
   }
 
@@ -1381,11 +1394,18 @@ export class Broker {
     if (!Number.isInteger(cards) || cards < 0) {
       throw badRequest('cards must be a non-negative integer');
     }
-    const result = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle));
+    // Without cards it is the Stop hook: the bell starts the next turn, whose prompt hook brings the words.
+    const stop = rec.cards === undefined;
+    const { room, ...result } = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle) || (stop && this.rung.get(rungKey(id, handle)) === false));
     if (cards > 0) {
-      result.cards = this.core.pendingCards(handle, cards);
+      result.cards = this.core.pendingCards(handle, cards, room);
     }
     for (const message of result.messages) {
+      // A rung message did not wait, so its sender hears nothing.
+      if (this.rung.delete(rungKey(message.id, handle))) {
+        this.checkWaiters(message.threadId);
+        continue;
+      }
       this.enqueueNotification(message.sender, {
         kind: 'queued_delivered',
         threadId: message.threadId,
@@ -1395,6 +1415,11 @@ export class Broker {
           ' was delivered to ' + handle,
       });
       this.checkWaiters(message.threadId);
+    }
+    for (const key of stop ? [] : this.rung.keys()) {
+      if (key.endsWith(' ' + handle)) {
+        this.rung.set(key, true);
+      }
     }
     return result;
   }
@@ -1458,6 +1483,11 @@ export class Broker {
       return;
     }
     const listener = this.presence.get(recipient);
+    // Claude Code calls a socket message another agent's, so the owner's words go through its prompt hook instead.
+    if (payload.message.owner === 'dashboard' && this.liveSessionOf(recipient)?.client === 'claude') {
+      await this.ring(recipient, payload, listener);
+      return;
+    }
     if (listener !== undefined && listener.listening && !listener.socket.destroyed) {
       const event: PushEvent = { v: PROTOCOL_VERSION, type: 'event', event: 'push', payload };
       this.writeLine(listener.socket, encodeLine(event));
@@ -1470,6 +1500,33 @@ export class Broker {
       await this.pushVia(threadId, flight, text);
     } finally {
       this.inFlight.delete(flight);
+    }
+  }
+
+  // Once per message and recipient; the delivery stays queued until the hook pulls it. Not in flight, so the pull can
+  // run before the socket closes.
+  private async ring(recipient: string, payload: PushPayload, listener: ConnState | undefined): Promise<void> {
+    const key = rungKey(payload.message.id, recipient);
+    if (this.rung.has(key)) {
+      return;
+    }
+    this.rung.set(key, false);
+    const text = bellText(payload.message.id);
+    let accepted = false;
+    if (listener !== undefined && listener.listening && !listener.socket.destroyed) {
+      const event: PushEvent = { v: PROTOCOL_VERSION, type: 'event', event: 'push', payload: { ...payload, text } };
+      this.writeLine(listener.socket, encodeLine(event));
+      accepted = true;
+    } else {
+      const transport = this.store.getNativeTransport(recipient);
+      if (transport !== null) {
+        accepted = await this.nativeSendFn(transport.socketPath, transport.token, text).then((sent) => sent.ok, () => false);
+      }
+    }
+    if (accepted) {
+      this.core.countServed(recipient, 'notice', text.length, text.length, 0);
+    } else {
+      this.rung.delete(key);
     }
   }
 
@@ -1716,7 +1773,7 @@ export class Broker {
         // A reply held for this wait never waited on a session that was down:
         // no queued_delivered notice, which would wake the replier for nothing.
         this.markDeliveredHop(row.id, delivery.recipient, held?.has(row.id) !== true);
-        const reply = { id: row.id, seq: row.seq, sender: row.sender, verdict: row.verdict as Verdict | null, body: row.deliveredBody };
+        const reply = { id: row.id, seq: row.seq, sender: row.sender, ...(row.ownerBy === null ? {} : { owner: row.ownerBy as OwnerBy }), verdict: row.verdict as Verdict | null, body: row.deliveredBody };
         this.fullBodies.set(reply, row.body);
         replies.push(reply);
       }
@@ -1832,7 +1889,9 @@ export class Broker {
         conn.via = to;
       }
       if (conn.handle === from && (!shared || (conn.host !== null && this.atRow(conn.host, moved)))) {
+        const { dashboard } = conn;
         this.bind(conn, to, conn.live);
+        conn.dashboard = dashboard;
         conn.formerly.add(from);
       }
     }
@@ -1848,6 +1907,13 @@ export class Broker {
         refusal.to = refusal.to.map(renamed);
         if (refusal.full !== undefined) {
           refusal.full = refusal.full.map(renamed);
+        }
+      }
+      for (const [key, left] of [...this.rung]) {
+        const [id, recipient] = key.split(' ');
+        if (recipient === from) {
+          this.rung.delete(key);
+          this.rung.set(rungKey(Number(id), to), left);
         }
       }
       for (const flight of this.inFlight) {

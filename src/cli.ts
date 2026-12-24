@@ -12,9 +12,9 @@ import type { HookClient } from './hooks.js';
 import { INSTALL_CLIENTS, installClient } from './install.js';
 import type { InstallClient } from './install.js';
 import { openUrl } from './open.js';
-import { OWNER_DISPLAY, identityMessage, nameMessage } from './cli-identity.js';
+import { identityMessage, nameMessage, newOwnerHandle } from './cli-identity.js';
 import { currentHost } from './proc.js';
-import { HANDLE_RE, MurmurError, recipientsOf } from './protocol.js';
+import { HANDLE_RE, MurmurError, RESERVED_NAMES, recipientsOf } from './protocol.js';
 import type {
   DeliveryMode,
   GroupAction,
@@ -49,8 +49,6 @@ export interface CliIo {
 
 type Sink = (s: string) => void;
 
-const OWNER_HANDLE = 'renn';
-
 const SEND_USAGE =
   'usage: murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [--thread <id>] [--topic <name>]';
 const REPLY_USAGE = 'usage: murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>] [--to <a,b>]';
@@ -60,7 +58,7 @@ const GROUPS_USAGE =
   'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name> | groups starters <name> owner|all';
 const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>] [--no-open] | dashboard --code | dashboard --at-login on|off';
 const SLASH_USAGE =
-  '/murmur <group | handle[,more]> <message>   (sent as renn, via the session you type it in; run bare like this for peers and groups)';
+  '/murmur <group | handle[,more]> <message>   (sent as you, via the session you type it in; run bare like this for peers and groups)';
 
 export async function runCli(argv: string[], io?: CliIo): Promise<number> {
   // The default io is captured at call time and touches only the real
@@ -99,7 +97,7 @@ async function dispatch(argv: string[], out: Sink, err: Sink, open: (url: string
   }
   switch (command) {
     case 'init':
-      return cmdInit(out);
+      return cmdInit(argv.slice(1), out, err);
     case 'serve':
       return cmdServe(argv.slice(1), out);
     case 'mcp':
@@ -141,7 +139,7 @@ function printUsage(err: Sink): void {
     'usage: murmur <command> [args]',
     '',
     'commands:',
-    '  init                     create the murmur home and the owner peer',
+    '  init [name]              create the murmur home and the owner peer, named after your login name',
     '  serve [--daemon]         start the broker and print the socket path',
     '  mcp                      serve the murmur MCP server over stdio',
     '  hook <event> [--client <cli>]  run one hook (session-start, prompt, stop, session-end, ask, answered)',
@@ -161,13 +159,23 @@ function printUsage(err: Sink): void {
   err(lines.join('\n') + '\n');
 }
 
-async function cmdInit(out: Sink): Promise<number> {
+async function cmdInit(args: string[], out: Sink, err: Sink): Promise<number> {
+  const name = args[0];
   const { Store } = await import('./store.js');
   const paths = getPaths();
   ensureHome(paths);
   const store = Store.open(paths.dbPath);
   try {
-    store.upsertPeer(OWNER_HANDLE, null, null, true, Date.now());
+    const owner = store.listPeers().find((peer) => peer.isOwner);
+    if (owner === undefined) {
+      if (name !== undefined && (!HANDLE_RE.test(name) || RESERVED_NAMES.includes(name))) {
+        err('murmur: invalid handle: ' + name + '\n');
+        return 1;
+      }
+      store.upsertPeer(name ?? newOwnerHandle(), null, null, true, Date.now());
+    } else if (name !== undefined && name !== owner.handle) {
+      err('murmur: this home belongs to ' + owner.handle + '; change the name in the dashboard under Settings\n');
+    }
   } finally {
     store.close();
   }
@@ -200,7 +208,7 @@ async function cmdServe(args: string[], out: Sink): Promise<number> {
   const store = Store.open(paths.dbPath);
   // An autostarted broker may run before murmur init ever did.
   if (!store.listPeers().some((peer) => peer.isOwner)) {
-    store.upsertPeer(OWNER_HANDLE, OWNER_DISPLAY, null, true, Date.now());
+    store.upsertPeer(newOwnerHandle(), null, null, true, Date.now());
   }
   const events: CoreEvents = {
     onAppend: () => {},

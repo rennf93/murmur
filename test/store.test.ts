@@ -253,6 +253,7 @@ describe('Store', () => {
       supersedes: null,
       groupsJson: null,
       toAll: false,
+      ownerBy: null,
       createdAt: 7,
     });
     expect(store.messageById(99999)).toBeNull();
@@ -888,6 +889,10 @@ describe('thread filters', () => {
     ['an id', { text: 't3' }, [3]],
     ['a bare id', { text: '3' }, [3]],
     ['a percent sign as text', { text: '%' }, []],
+    ['a word of any message', { words: ['hidden'] }, [1]],
+    ['half a word', { words: ['idde'] }, [1]],
+    ['text, or a message that matches', { text: 'limits', words: ['hidden'] }, [2, 1]],
+    ['a match under another filter', { words: ['hidden'], participant: 'crewmate' }, []],
     ['all together with a filter', { participant: 'alpha', kinds: ['decision'], filter: 'open' }, [3]],
   ])('lists threads by %s', (_name, opts, expected) => {
     three();

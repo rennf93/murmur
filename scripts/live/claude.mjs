@@ -81,10 +81,10 @@ try {
     ['both sessions announced with a native transport', handles.length === 2 && handles.every((h) => native.includes(h)), handles.join(', ')],
     ['/rename became each session handle (live-peer-a, live-peer-b) with the title as display', nameOk && display.length === 2 && display.some((d) => d.display === 'Live Peer A') && display.some((d) => d.display === 'Live Peer B'), JSON.stringify(display)],
     ['both deliveries went sent, delivered (transcript proof), replied', final.every((d) => d.state === 'replied' && d.sent && d.delivered), JSON.stringify(final)],
-    ['each reply reached the owner who asked and not the other session', fanout.length === 2 && fanout.every((f) => f.to.join(',') === 'renn'), JSON.stringify(fanout)],
-    ['/murmur stored the text verbatim as the owner', slash?.body === SLASH_TEXT && slash?.sender === 'renn', JSON.stringify(slash)],
+    ['each reply reached the owner who asked and not the other session', fanout.length === 2 && fanout.every((f) => f.to.join(',') === 'owner'), JSON.stringify(fanout)],
+    ['/murmur stored the text verbatim as the owner', slash?.body === SLASH_TEXT && slash?.sender === 'owner', JSON.stringify(slash)],
     ['/murmur message has via = mlA handle (live-peer-a)', slash?.via === 'live-peer-a', JSON.stringify(slash?.via)],
-    ['B replied and the reply was delivered to mlA as well as the owner', slashReply?.sender === 'live-peer-b' && slashTo.join(',') === 'live-peer-a,renn', JSON.stringify(slashTo)],
+    ['B replied and the reply was delivered to mlA as well as the owner', slashReply?.sender === 'live-peer-b' && slashTo.join(',') === 'live-peer-a,owner', JSON.stringify(slashTo)],
     ['a second ask after a broker restart reached replied from both same session handles, no CLI restart', final2.length === 2 && final2.every((d) => d.state === 'replied') && senders2.join(',') === handles.join(','), JSON.stringify([final2, senders2])],
     counted,
   ]);

@@ -522,6 +522,7 @@ describe('dashboard routes', () => {
     ['GET', '/api/threads?group=crew&filter=open', undefined, { type: 'threads', limit: 30, pending: true, group: 'crew', filter: 'open' }],
     ['GET', '/api/threads?group=%20&filter=', undefined, { type: 'threads', limit: 30, pending: true }],
     ['GET', '/api/threads?participant=bob&kinds=decision,pivot&text=%20retry%20', undefined, { type: 'threads', limit: 30, pending: true, participant: 'bob', kinds: ['decision', 'pivot'], text: 'retry' }],
+    ['GET', '/api/threads?text=retr&words=%20retr*', undefined, { type: 'threads', limit: 30, pending: true, text: 'retr', words: 'retr*' }],
     ['GET', '/api/thread?threadId=4&mentions=1', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false, deliveries: true, mentions: true }],
     ['GET', '/api/search?kinds=decision', undefined, { type: 'search', query: '', kinds: ['decision'] }],
     ['GET', '/api/inbox', undefined, { type: 'inbox', unreadOnly: true }],
@@ -756,6 +757,18 @@ describe('dashboard usage', () => {
   ])('says no days for an older broker: %s', async (_name, broker) => {
     responder = broker;
     expect(await read()).toEqual({ status: 200, body: { days: null } });
+  });
+
+  it.each<[string, () => unknown, unknown]>([
+    ['the rows of a broker that knows of', () => ({ of: 'asked', total: 0, rows: [] }), { of: 'asked', total: 0, rows: [] }],
+    ['no rows where an older broker answers the whole list', () => LIST, { rows: null }],
+    ['no rows where a broker does not know usage', () => {
+      throw new MurmurError('bad_request', 'unknown message type: usage');
+    }, { rows: null }],
+  ])('passes of on and answers %s', async (_name, broker, body) => {
+    responder = broker;
+    expect(await read('?of=asked')).toEqual({ status: 200, body });
+    expect(fake.request).toHaveBeenCalledWith({ type: 'usage', list: true, days: 7, of: 'asked' });
   });
 
   it('passes every other refusal on', async () => {

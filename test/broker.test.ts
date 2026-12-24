@@ -21,6 +21,7 @@ import {
   PROTOCOL_VERSION,
   THREAD_CAP,
   UNREAD_CAP,
+  bellText,
   WAIT_MAX_MS,
   deliveryTag,
   encodeLine,
@@ -3231,7 +3232,155 @@ describe('socket startup', () => {
   });
 });
 
+describe('what the owner types for a Claude session', () => {
+  const words = 'ship it on friday';
+
+  // The dashboard's connection, and a Claude session that is reached by its messaging socket only.
+  async function room(client = 'claude'): Promise<{ stack: Stack; native: FakeNative; page: Peer; hook: Peer; say: () => Promise<SendResult> }> {
+    const native = fakeNative();
+    const stack = await buildStack(native.fn);
+    addOwner(stack, 'sam');
+    const hook = await connectPeer(stack);
+    await announce(stack, hook, 6100, { handle: 'agent', client });
+    await req(hook.client, { type: 'native-register', handle: 'agent', socketPath: '/s/agent', token: 't' });
+    const page = await connectPeer(stack);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const say = (): Promise<SendResult> => req<SendResult>(page.client, { type: 'send', threadId: null, to: ['agent'], body: words });
+    return { stack, native, page, hook, say };
+  }
+
+  const pull = (hook: Peer, more: object = {}): Promise<FetchPushResult> =>
+    req<FetchPushResult>(hook.client, { type: 'fetch-push', handle: 'agent', limit: 5, ...more });
+  const stateOf = (stack: Stack, id: number): string | undefined => stack.store.getDeliveries(id)[0]?.state;
+
+  it('rings the socket, keeps the words off it, and hands them to the prompt hook alone', async () => {
+    const { stack, native, hook, say } = await room();
+    const notices = vi.spyOn(stack.broker as unknown as { enqueueNotification: () => void }, 'enqueueNotification');
+    const counted = vi.spyOn(stack.core, 'countServed');
+    const sent = await say();
+    await settle(() => counted.mock.calls.length > 0, 'the bell counted');
+    expect(native.calls.map((c) => c.text)).toEqual([bellText(sent.messageId)]);
+    expect(counted.mock.calls[0]).toEqual(['agent', 'notice', bellText(sent.messageId).length, bellText(sent.messageId).length, 0]);
+    expect((await pull(hook)).texts).toEqual([]);
+    expect(stateOf(stack, sent.messageId)).toBe('queued');
+    const got = await pull(hook, { cards: 5 });
+    expect(got.texts?.join()).toContain('Your user typed this on the murmur dashboard:\n' + words);
+    expect(stateOf(stack, sent.messageId)).toBe('delivered');
+    expect(notices).not.toHaveBeenCalled();
+    expect(native.calls).toHaveLength(1);
+  });
+
+  it('rings a listening MCP server once, and its delivered proves nothing', async () => {
+    const { stack, native, say } = await room();
+    const mcp = await connectAdapter(stack, 'agent', 6100);
+    const sent = await say();
+    await settle(() => pushesOf(mcp).length > 0, 'the bell');
+    expect(pushesOf(mcp)[0]!.payload.text).toBe(bellText(sent.messageId));
+    await expect(req(mcp.client, { type: 'delivered', ids: [sent.messageId] })).resolves.toEqual({ delivered: [] });
+    expect(stateOf(stack, sent.messageId)).toBe('queued');
+    // A listener that comes back is not rung again.
+    const again = await connectAdapter(stack, 'agent', 6100);
+    expect(pushesOf(again)).toEqual([]);
+    expect(native.calls).toEqual([]);
+  });
+
+  it.each(['fail', 'throw'] as const)('rings again after a ring that did not go (%s)', async (mode) => {
+    const { stack, native, say } = await room();
+    native.mode = mode;
+    const sent = await say();
+    await settle(() => native.calls.length === 1, 'the failed ring');
+    const mcp = await connectAdapter(stack, 'agent', 6100);
+    expect(pushesOf(mcp).map((p) => p.payload.text)).toEqual([bellText(sent.messageId)]);
+  });
+
+  it('rings later a session that had no way in yet', async () => {
+    const { stack, say } = await room();
+    stack.store.deleteNativeTransport('agent');
+    const sent = await say();
+    const mcp = await connectAdapter(stack, 'agent', 6100);
+    expect(pushesOf(mcp).map((p) => p.payload.text)).toEqual([bellText(sent.messageId)]);
+  });
+
+  it('leaves to the Stop hook what a prompt had no room for', async () => {
+    const { stack, native, hook, page } = await room();
+    await announce(stack, await connectPeer(stack), 6200, { handle: 'other', client: 'claude' });
+    await req(hook.client, { type: 'native-register', handle: 'other', socketPath: '/s/other', token: 't' });
+    for (const letter of ['a', 'b', 'c']) {
+      await req(page.client, { type: 'send', threadId: null, to: ['agent', 'other'], body: letter.repeat(4000) });
+    }
+    await settle(() => native.calls.length === 6, 'the bells');
+    expect((await pull(hook)).texts).toEqual([]);
+    expect((await pull(hook, { cards: 5 })).texts).toHaveLength(2);
+    expect((await pull(hook)).texts?.join()).toContain('a'.repeat(4000));
+    // The other session's prompt has not run yet, so its words still wait for it.
+    expect((await pull(hook, { handle: 'other' })).texts).toEqual([]);
+  });
+
+  it('keeps the words from the Stop hook after the session is renamed', async () => {
+    const { stack, native, hook, say } = await room();
+    const sent = await say();
+    await settle(() => native.calls.length === 1, 'the bell');
+    const boss = await connectPeer(stack);
+    await req(boss.client, { type: 'register', clientKind: 'cli', owner: true });
+    // Another session's rename leaves this one's bell alone.
+    await connectPeer(stack, { handle: 'other' });
+    await req(boss.client, { type: 'peer', action: 'rename', handle: 'other', to: 'another' });
+    await req(boss.client, { type: 'peer', action: 'rename', handle: 'agent', to: 'builder' });
+    expect((await pull(hook)).texts).toEqual([]);
+    expect(stateOf(stack, sent.messageId)).toBe('queued');
+    expect(native.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['another CLI from the dashboard', 'codex', {}],
+    ['a Claude session when a command wrote them', 'claude', { dashboard: false }],
+  ])('sends the words straight to %s', async (_, client, extra) => {
+    const { native, page, say } = await room(client);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true, ...extra });
+    await say();
+    await settle(() => native.calls.length === 1, 'the push');
+    expect(native.calls[0]!.text).toContain(words);
+  });
+});
+
 describe('via, titles and prune', () => {
+  it.each<[string, object, string]>([
+    ['the dashboard', { dashboard: true }, 'dashboard'],
+    ['a command', {}, 'command'],
+  ])('says in the message, the thread and a wait that the owner wrote it from %s', async (_, extra, owner) => {
+    const stack = await buildStack();
+    addOwner(stack, 'renn');
+    const agent = await connectAdapter(stack, 'agent', 6011);
+    const page = await connectPeer(stack);
+    await req<RegisterResult>(page.client, { type: 'register', clientKind: 'cli', owner: true, ...extra });
+    const sent = await req<SendResult>(page.client, { type: 'send', threadId: null, to: ['agent'], body: 'go ahead' });
+    const push = pushesOf(agent)[0]!.payload;
+    expect(push.message).toMatchObject({ sender: 'renn', owner });
+    // Over the socket a Claude session gets a bell for the dashboard's words; the words come by its hook.
+    expect(push.text).toBe(owner === 'dashboard' ? bellText(sent.messageId) : renderDelivery({ ...push.message, owner: 'command' }, 'go ahead', ['agent'], false));
+    const ask = await req<SendResult>(agent.client, { type: 'send', threadId: null, to: ['renn'], body: 'may I?', kind: 'question' });
+    await req<ReplyResult>(page.client, { type: 'reply', messageId: ask.messageId, body: 'yes', verdict: 'agree' });
+    const thread = await req<ThreadResult>(agent.client, { type: 'thread', threadId: ask.threadId, sinceSeq: null, full: false });
+    expect(thread.messages.map((m) => m.owner)).toEqual([undefined, owner]);
+    expect(stack.store.messageById(sent.messageId)).toMatchObject({ ownerBy: owner });
+  });
+
+  it('marks the owner in the replies a wait hands over, and no notice posted in their name', async () => {
+    const stack = await buildStack();
+    addOwner(stack, 'renn');
+    const agent = await connectPeer(stack, { handle: 'agent' });
+    const page = await connectPeer(stack);
+    await req<RegisterResult>(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const ask = await req<SendResult>(agent.client, { type: 'send', threadId: null, to: ['renn'], body: 'may I?', kind: 'question' });
+    await req<ReplyResult>(page.client, { type: 'reply', messageId: ask.messageId, body: 'yes', verdict: 'agree' });
+    const got = await req<WaitResult>(agent.client, { type: 'wait', threadId: ask.threadId, until: 'all_replied', timeoutMs: 0 });
+    expect(got.replies).toMatchObject([{ sender: 'renn', owner: 'dashboard', body: 'yes' }]);
+    await req(page.client, { type: 'thread-update', threadId: ask.threadId, state: 'resolved' });
+    const thread = await req<ThreadResult>(agent.client, { type: 'thread', threadId: ask.threadId, sinceSeq: null, full: false });
+    expect(thread.messages.at(-1)).toMatchObject({ sender: 'renn', firstLine: 'Resolved this thread.' });
+    expect(thread.messages.at(-1)).not.toHaveProperty('owner');
+  });
+
   it('stamps via on owner sends and replies, and pushes replies into the typed-in session', async () => {
     const stack = await buildStack();
     addOwner(stack, 'renn');
@@ -3670,13 +3819,22 @@ describe('what the chat page asks for, over the wire', () => {
     await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'own note', kind: 'fyi' });
     const threads = await req<ThreadListEntry[]>(alice.client, { type: 'threads', participant: 'bob', kinds: ['decision'], text: 'RETRY' });
     expect(threads.map((t) => t.threadId)).toEqual([sent.threadId]);
+    const later = await req<SendResult>(alice.client, { type: 'send', threadId: sent.threadId, to: ['bob'], body: 'Shorter:\nretrying twice' });
+    const found = await req<ThreadListEntry[]>(alice.client, { type: 'threads', text: 'OWN', words: ' Retr TWICE retr ' });
+    // The newest message with the word is named; a thread found by its title alone has none.
+    expect(found.map((t) => t.hit)).toEqual([{ id: later.messageId, sender: 'alice', snippet: 'Shorter: \u0002retr\u0003ying \u0002twice\u0003' }, undefined]);
+    // Capitals of other alphabets as typed, a reference by its text, and none of the signs a list of references is stored with.
+    const other = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'first line\n\u00c4rger im Build', kind: 'fyi' });
+    for (const [words, ids] of [['\u00c4rger BUILD', [other.threadId]], ['A.ts', [sent.threadId]], ['["', []], ['[]', []]] as const) {
+      expect((await req<ThreadListEntry[]>(alice.client, { type: 'threads', words })).map((t) => t.threadId), words).toEqual(ids);
+    }
     const open = { type: 'thread', threadId: sent.threadId, sinceSeq: null, full: false } as const;
     expect(await req<ThreadResult>(alice.client, { ...open, mentions: true })).toMatchObject({ mentions: ['a.ts'] });
     expect(await req<ThreadResult>(alice.client, open)).not.toHaveProperty('mentions');
     expect((await req<SearchResult>(alice.client, { type: 'search', query: '', kinds: ['decision'] })).hits.map((h) => h.id)).toEqual([sent.messageId]);
     const status = await req<StatusResult>(alice.client, { type: 'status', live: true, detail: true });
     expect(status.peers.find((p) => p.handle === 'alice')).toMatchObject({ unanswered: 1 });
-    for (const bad of [{ type: 'threads', participant: 5 }, { type: 'threads', kinds: ['gossip'] }, { type: 'threads', text: 5 }, { type: 'status', detail: 1 }, { ...open, mentions: 1 }, { type: 'search', query: '' }]) {
+    for (const bad of [{ type: 'threads', participant: 5 }, { type: 'threads', kinds: ['gossip'] }, { type: 'threads', text: 5 }, { type: 'threads', words: 5 }, { type: 'status', detail: 1 }, { ...open, mentions: 1 }, { type: 'search', query: '' }]) {
       await expect(req(alice.client, bad as Parameters<typeof req>[1])).rejects.toMatchObject({ code: 'bad_request' });
     }
   });
@@ -4242,6 +4400,17 @@ describe('what the owner does to sessions', () => {
     expect((await req<SessionResult>(hook.client, { ...event, event: 'stop' })).handle).toBe('beta');
   });
 
+  it('renames the owner, whose dashboard connection stays the dashboard under the new name', async () => {
+    const stack = await buildStack();
+    addOwner(stack, 'sam');
+    const page = await connectPeer(stack);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    await connectPeer(stack, { handle: 'alpha' });
+    await expect(peerReq(page, { action: 'rename', handle: 'sam', to: 'alex' })).resolves.toEqual({ handle: 'alex' });
+    const sent = await req<SendResult>(page.client, { type: 'send', threadId: null, to: ['alpha'], body: 'still me' });
+    expect(stack.store.messageById(sent.messageId)).toMatchObject({ sender: 'alex', ownerBy: 'dashboard' });
+  });
+
   it('forgets that a session was displaced once the owner names it', async () => {
     const stack = await buildStack();
     const owner = await connectOwner(stack);
@@ -4272,7 +4441,6 @@ describe('what the owner does to sessions', () => {
     ['rename', 'to the owner', { handle: 'idle-one', to: 'boss' }, 'taken by a live session or the owner'],
     ['rename', 'to an offline session', { handle: 'live-one', to: 'idle-one' }, 'already exists: merge'],
     ['rename', 'to a name with a space', { handle: 'idle-one', to: 'two words' }, 'invalid handle'],
-    ['rename', 'the owner', { handle: 'boss', to: 'other' }, 'the owner is not a session'],
     ['rename', 'an unknown session', { handle: 'ghost', to: 'other' }, 'unknown handle: ghost'],
     ['role', 'nobody', { role: 'x' }, 'handle required'],
     ['merge', 'into a live session', { handle: 'idle-one', into: 'live-one' }, 'is live'],
@@ -4559,6 +4727,12 @@ describe('the usage list, over the wire', () => {
   it('is for the owner only', async () => {
     const { alpha } = await room();
     await expect(req(alpha.client, { type: 'usage', list: true, days: 7 })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads usage' });
+  });
+
+  it('answers only what is behind a number when asked for it, and refuses one it does not know', async () => {
+    const { owner } = await room();
+    expect(await req(owner.client, { type: 'usage', list: true, days: 7, of: 'asked' })).toEqual({ of: 'asked', total: 0, rows: [] });
+    await expect(req(owner.client, { type: 'usage', list: true, days: 7, of: 'all' })).rejects.toMatchObject({ code: 'bad_request' });
   });
 
   it.each([[undefined], [1], ['7']])('refuses days %s', async (days) => {

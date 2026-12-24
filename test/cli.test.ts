@@ -12,7 +12,7 @@ import { loopbackPort } from './fixtures/port.js';
 import { THREAD_CAP } from '../src/protocol.js';
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
-import { identityMessage, nameMessage } from '../src/cli-identity.js';
+import { identityMessage, nameMessage, newOwnerHandle } from '../src/cli-identity.js';
 import { thisMachineRef } from '../src/machine.js';
 import { runCli } from '../src/cli.js';
 import { Access } from '../src/access.js';
@@ -67,6 +67,8 @@ vi.mock('../src/mcp.js', () => ({
 // currentHost is what identity depends on (hooks, send, reply, name); the
 // broker keeps the real process helpers but reads a fixed table, so the
 // sessions the tests announce are "alive" without real processes.
+const loginState = vi.hoisted(() => ({ username: 'Renn' as string | null }));
+
 const hostState = vi.hoisted(() => ({ host: null as unknown }));
 
 vi.mock('../src/proc.js', async (importOriginal) => {
@@ -96,7 +98,16 @@ vi.mock('node:os', async (importOriginal) => {
   const fs = await import('node:fs');
   const path = await import('node:path');
   osState.home = fs.mkdtempSync(path.join(actual.tmpdir(), 'murmur-cli-home-'));
-  return { ...actual, homedir: () => osState.home };
+  return {
+    ...actual,
+    homedir: () => osState.home,
+    userInfo: () => {
+      if (loginState.username === null) {
+        throw new Error('no such user');
+      }
+      return { ...actual.userInfo(), username: loginState.username };
+    },
+  };
 });
 
 interface Capture {
@@ -337,6 +348,59 @@ describe('init', () => {
     expect(cap.out.join('')).toBe(home + '\n');
     expect(readFileSync(paths.tokenPath, 'utf8')).toBe(before);
     expect(store.getPeer('renn')?.isOwner).toBe(true);
+  });
+});
+
+describe('the owner\'s name in a new home', () => {
+  afterEach(() => {
+    loginState.username = 'Renn';
+  });
+
+  it.each<[string | null, string]>([
+    ['Jane.Q_Doe', 'jane-q-doe'],
+    ['-Admin$', 'admin'],
+    ['a'.repeat(60), 'a'.repeat(48)],
+    ['x', 'owner'],
+    ['Team', 'owner'],
+    [null, 'owner'],
+  ])('makes %s into %s', (username, handle) => {
+    loginState.username = username;
+    expect(newOwnerHandle()).toBe(handle);
+  });
+
+  const ownersOf = (dir: string): string[] => {
+    const seeded = Store.open(getPaths(dir).dbPath);
+    try {
+      return seeded.listPeers().filter((peer) => peer.isOwner).map((peer) => peer.handle);
+    } finally {
+      seeded.close();
+    }
+  };
+
+  it('takes the name init is given, keeps it, and points at Settings for another', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-cli-init-'));
+    extraHomes.push(dir);
+    const before = process.env.MURMUR_HOME;
+    process.env.MURMUR_HOME = dir;
+    try {
+      for (const bad of ['No Good', 'team']) {
+        const refused = capture();
+        expect(await runCli(['init', bad], refused.io)).toBe(1);
+        expect(refused.err.join('')).toBe('murmur: invalid handle: ' + bad + '\n');
+      }
+      expect(await runCli(['init', 'sam'], capture().io)).toBe(0);
+      for (const same of [['init'], ['init', 'sam']]) {
+        const quiet = capture();
+        expect(await runCli(same, quiet.io)).toBe(0);
+        expect(quiet.err).toEqual([]);
+      }
+      const other = capture();
+      expect(await runCli(['init', 'alex'], other.io)).toBe(0);
+      expect(other.err.join('')).toBe('murmur: this home belongs to sam; change the name in the dashboard under Settings\n');
+      expect(ownersOf(dir)).toEqual(['sam']);
+    } finally {
+      process.env.MURMUR_HOME = before;
+    }
   });
 });
 
@@ -729,7 +793,7 @@ describe('slash', () => {
     expect(cap.err).toEqual([]);
     expect(cap.out.join('')).toBe(
       [
-        '/murmur <group | handle[,more]> <message>   (sent as renn, via the session you type it in; run bare like this for peers and groups)',
+        '/murmur <group | handle[,more]> <message>   (sent as you, via the session you type it in; run bare like this for peers and groups)',
         '',
         'peers:',
         ...peerLines,
@@ -984,7 +1048,7 @@ describe('serve', () => {
     const seeded = Store.open(getPaths(serveHome).dbPath);
     try {
       expect(seeded.listPeers().filter((peer) => peer.isOwner).map((peer) => [peer.handle, peer.display])).toEqual([
-        ['renn', 'renn (owner)'],
+        ['renn', null],
       ]);
     } finally {
       seeded.close();

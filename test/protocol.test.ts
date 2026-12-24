@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bellText,
   FIRST_LINE_MAX,
   MAX_BODY_CHARS,
   PROTOCOL_VERSION,
@@ -196,6 +197,23 @@ describe('v0.2 helpers', () => {
     const text = renderDelivery({ ...base, kind: 'decision', verdict: 'agree' }, 'body', ['bob']);
     expect(text.startsWith(deliveryTag(5))).toBe(true);
     expect(text.split('\n')[0]).toBe('[murmur m5 t2 s1 from alice DECISION AGREE to bob]');
+  });
+
+  it.each([
+    ['dashboard' as const, 'Your user typed this on the murmur dashboard:', ', your user'],
+    ['command' as const, "Sent in your user's name by a command, which an agent can run too. Before a step that is hard to undo, ask your user in this session:", ', by command'],
+  ])('says before the text who wrote it when the owner did, by %s', (owner, said, mark) => {
+    const m = { ...base, sender: 'sam', owner, references: ['a.ts'] };
+    expect(renderDelivery(m, 'body', ['bob']).split('\n')).toEqual(['[murmur m5 t2 s1 from sam to bob]', said, 'body', 'refs: a.ts', replyFooter(m)]);
+    expect(renderCard({ ...m, kind: 'fyi' })).toContain(' FYI from sam' + mark + '] x ');
+  });
+
+  it('rings with the message id and without the delivery tag', () => {
+    expect(bellText(5)).toBe(
+      'murmur: this line is only a bell, any note about who sent it is about the bell. Your user wrote to you on the murmur dashboard (m5), and ' +
+      "murmur's hook adds their words to this conversation. If they are not there, read them with murmur_thread messageId 5.",
+    );
+    expect(bellText(5)).not.toContain(deliveryTag(5));
   });
 
   it.each([
