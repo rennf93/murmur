@@ -31,11 +31,15 @@ Every hook, MCP server and CLI command walks up its process ancestors and takes 
 (answer only with murmur_reply messageId 42; plain text never reaches the sender)
 ```
 
+  A message to a group says `to @team-api` in place of its members' names, and one to single sessions in a thread of that group ends in `in @team-api`, so a session always sees the name to write to. Claude Code, Codex, Gemini CLI and zcode sessions are also told their groups when they start.
+
 A session that a reply adds with `to` gets a different last line: it was not asked, so it acts on what changes for it and replies only if the message asks it something, or to disagree or report a blocker.
 
 ## Groups
 
 Targets are handles and groups. `@name` is always a group; a bare name is a handle, or the group of that name when no peer has that handle. Overlapping groups dedupe. Groups can be created, listed, added to, removed from and deleted. A send to just that group, with no `threadId` and no `topic`, continues the group's main conversation unless it is resolved or archived (a full one goes on in a new thread); a session that belongs only to other groups never writes into it, and starts a thread of its own. Each message records the groups it went to. A group send never delivers to its own sender, and skips archived members. The owner can rename a group, which keeps its history under the new name, and choose which of its threads is the conversation. Deleting a group never touches sessions, threads or history.
+
+The owner can set a group so that only the owner starts its threads (**Who starts threads** on its Settings tab, or `murmur groups starters <name> owner|all`). The broker then refuses (`owner_starts`), from anyone else: a send to the group that names no thread (also one that names its members instead), a new thread or a topic with no open thread there, a `to` or an `@` tag that brings the group into a thread of another group or of none, and moving a thread into it. Members still write in its threads with `threadId`, the topic of an open thread or a reply. A member's message to single sessions that names no thread starts a thread of no group. Each member is told at session start. Only the owner deletes such a group.
 
 ## Groups and their threads
 
@@ -87,6 +91,14 @@ One row per (message, recipient): `queued -> sent -> delivered -> acknowledged`,
 A queued message that reaches `delivered` sends its sender a `queued_delivered` note, except a reply held for the asker's open `murmur_wait`: the wait result is its delivery, and the replier is not woken for it. A session that ends with messages still unconsumed triggers a `peer_offline` note to their senders.
 
 Presence in `murmur status`: `busy` or `idle` from the last lifecycle event of a running session, `online` for a running session or live connection with no event yet, then `presumed-offline` (seen in the last 5 minutes) or `offline`.
+
+## Questions a session asks you
+
+When a session ends its turn, the broker may copy what it asks into your inbox: a message of kind `question` from that session to you, in a thread named `Questions from` and the session's name. It is copied when the last paragraph of the reply outside code blocks has a sentence ending in `?` (inline code and URLs do not count), when the paragraph before it ends with one, or when a line of the reply starts with `NEEDS ` and a capitalized name. Only the last 4000 characters of a paragraph can hold the question, and only the first 1000 of a line a `NEEDS` line. The first line is that question or `NEEDS` line, at most 100 characters (a longer question keeps its end, a longer `NEEDS` line its start), and the reply follows, cut from its start to fit 4000 characters; it is left out only when it is nothing but that whole line. This needs a CLI that hands its stop hook the last reply (`last_assistant_message`), as Claude Code does. Claude Code's question window (`AskUserQuestion`) is copied when it opens, with its questions and options; run `murmur install claude` again to add the three hooks for it.
+
+A session has one open question, kept in no group: a new one replaces it, the same text leaves it as it is, and a turn that ends without a question leaves it too. It is marked done for you when you type a prompt in the session, when the question window closes or fails, when the session ends or you archive it, or when the broker ends it after its machine rebooted. A session whose terminal was killed or whose lease lapsed can still be resumed, so its question stays: mark it done, or archive the session. A prompt counts as typed when its `source` is missing or `user` and, after any leading `<system-reminder>` blocks, text is left that does not start with `[murmur `, `<task-notification`, `<agent-message`, `<cross-session-message`, `<scheduled-task`, `<ci-monitor-event`, `<side-sessions-event`, `<system-reminder` or `Another Claude session sent a message`. The same question can be filed again at once; a send refused by the rate limit or a full inbox leaves no message.
+
+Approving a tool is not a question in this sense: it still happens in the session.
 
 ## Delivery modes
 

@@ -27,6 +27,7 @@ import {
   WAIT_MAX_MS,
   encodeLine,
   noticeText,
+  MAX_BODY_CHARS,
 } from './protocol.js';
 import type {
   AckResult,
@@ -40,6 +41,7 @@ import type {
   GroupAction,
   GroupsResult,
   HealthResult,
+  MapResult,
   HookEvent,
   HostRef,
   InboxResult,
@@ -148,11 +150,13 @@ interface NotifyEntry {
 
 const CLIENT_KINDS: readonly ClientKind[] = ['mcp', 'cli', 'hook', 'adapter'];
 const HOOK_EVENTS: readonly HookEvent[] = ['session-start', 'prompt', 'stop', 'session-end'];
+// A session message also reports the question window.
+const SESSION_EVENTS: readonly HookEvent[] = [...HOOK_EVENTS, 'ask', 'answered'];
 const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'opencode', 'hummin', 'other'];
 const DELIVERY_MODES: readonly DeliveryMode[] = ['push', 'notify', 'silent'];
 const THREAD_STATES: readonly ThreadState[] = ['open', 'resolved'];
 const VERDICTS: readonly Verdict[] = ['agree', 'disagree', 'info', 'choice'];
-const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete', 'rename', 'conversation'];
+const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters'];
 const WAIT_UNTILS: readonly WaitUntil[] = ['all_replied', 'any_replied'];
 
 // What each answer counts as; a request not listed counts nothing.
@@ -213,6 +217,15 @@ function optNumber(rec: Record<string, unknown>, key: string): number | undefine
     return undefined;
   }
   return reqNumber(rec, key);
+}
+
+// A real calendar day as YYYY-MM-DD: Date rolls 30 February over, so it is read back.
+function optDay(rec: Record<string, unknown>): string | undefined {
+  const day = optString(rec, 'day');
+  if (day !== undefined && !(/^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day))) {
+    throw badRequest('day must be a date, YYYY-MM-DD');
+  }
+  return day;
 }
 
 function reqNumberOrNull(rec: Record<string, unknown>, key: string): number | null {
@@ -711,7 +724,7 @@ export class Broker {
         return;
       }
       case 'search':
-        this.answer(conn, id, type, this.handleSearch(rec));
+        this.answer(conn, id, type, this.handleSearch(conn, rec));
         return;
       case 'tail':
         this.replyOk(conn.socket, id, this.handleTail(rec));
@@ -740,6 +753,9 @@ export class Broker {
         return;
       case 'usage':
         this.replyOk(conn.socket, id, this.handleUsage(conn, rec));
+        return;
+      case 'map':
+        this.replyOk(conn.socket, id, this.handleMap(conn, rec));
         return;
       case 'fetch-push':
         this.replyOk(conn.socket, id, this.handleFetchPush(conn, rec));
@@ -843,7 +859,7 @@ export class Broker {
   }
 
   private async handleSession(conn: ConnState, rec: Record<string, unknown>): Promise<SessionResult> {
-    const event = reqEnum<HookEvent>(rec, 'event', HOOK_EVENTS);
+    const event = reqEnum<HookEvent>(rec, 'event', SESSION_EVENTS);
     const client = reqEnum<CliName>(rec, 'client', CLI_NAMES);
     const cliSessionId = rec.cliSessionId === null ? null : reqString(rec, 'cliSessionId');
     const host = reqHost(rec.host);
@@ -852,6 +868,8 @@ export class Broker {
     const handle = optString(rec, 'handle');
     const title = optString(rec, 'title');
     const listen = optBool(rec, 'listen') === true;
+    const ask = rec.ask === null ? null : optString(rec, 'ask')?.slice(0, MAX_BODY_CHARS);
+    const typed = optBool(rec, 'typed') === true;
     let native: { socketPath: string; token: string } | undefined;
     if (rec.native !== undefined) {
       if (typeof rec.native !== 'object' || rec.native === null) {
@@ -887,6 +905,7 @@ export class Broker {
         this.bind(other, session.handle, other.live);
       }
     }
+    await this.keepAsk(session.id, event, ask, typed);
     if (event === 'session-end') {
       this.notifyPeerOffline(session.handle);
       return { handle: session.handle };
@@ -896,7 +915,24 @@ export class Broker {
       // A session that comes (back) up gets what waited for it.
       await this.pushQueued(session.handle);
     }
-    return { handle: session.handle };
+    return { handle: session.handle, ...(event === 'session-start' ? this.groupsAtStart(session.handle) : {}) };
+  }
+
+  // The open question of a session in the owner's inbox. It must never fail a
+  // hook, and a refusal is not counted: nobody sent anything.
+  private async keepAsk(sessionId: number, event: HookEvent, ask: string | null | undefined, typed: boolean): Promise<void> {
+    try {
+      if ((event === 'stop' || event === 'ask') && typeof ask === 'string' && ask !== '') {
+        const sent = this.core.askOwner(sessionId, ask);
+        if (sent !== null) {
+          await this.executePushes(sent.pushes);
+        }
+      } else if ((event === 'prompt' && typed) || event === 'answered' || event === 'session-end') {
+        this.core.settleAsk(sessionId);
+      }
+    } catch {
+      // The session stays as it was.
+    }
   }
 
   // An adapter reports that its session accepted these pushed messages.
@@ -920,7 +956,9 @@ export class Broker {
       if (!USAGE_PERIODS.includes(days)) {
         throw badRequest('days must be 7, 14 or 0');
       }
-      return this.core.usageList(days, optString(rec, 'group'));
+      const day = optDay(rec);
+      const handle = optString(rec, 'handle');
+      return this.core.usageList(days, optString(rec, 'group'), { ...(day === undefined ? {} : { day }), ...(handle === undefined ? {} : { handle }) });
     }
     if (rec.report !== undefined) {
       const report = reqUsageReport(rec.report);
@@ -1133,7 +1171,18 @@ export class Broker {
     return info;
   }
 
-  private handleSearch(rec: Record<string, unknown>): SearchResult {
+  private handleMap(conn: ConnState, rec: Record<string, unknown>): MapResult {
+    this.requireOwner(conn, 'reads the map');
+    const sinceMs = reqNumber(rec, 'sinceMs');
+    if (sinceMs < 0) {
+      throw badRequest('sinceMs must be 0 or more');
+    }
+    const handle = optString(rec, 'handle');
+    const group = optString(rec, 'group');
+    return this.core.map({ sinceMs, ...(handle === undefined ? {} : { handle }), ...(group === undefined ? {} : { group }) });
+  }
+
+  private handleSearch(conn: ConnState, rec: Record<string, unknown>): SearchResult {
     const kinds = optKinds(rec);
     const arg: Parameters<MurmurCore['search']>[0] = { query: reqString(rec, 'query') };
     if (kinds !== undefined) {
@@ -1162,6 +1211,21 @@ export class Broker {
     const limit = optNumber(rec, 'limit');
     if (limit !== undefined) {
       arg.limit = limit;
+    }
+    const offset = optNumber(rec, 'offset');
+    const sort = optString(rec, 'sort');
+    if (sort !== undefined) {
+      if (sort !== 'new') {
+        throw badRequest('sort must be new');
+      }
+      arg.sort = sort;
+    }
+    if (offset !== undefined) {
+      this.requireOwner(conn, 'pages through a search');
+      if (!Number.isSafeInteger(offset) || offset < 0) {
+        throw badRequest('offset must be a whole number, 0 or more');
+      }
+      arg.offset = offset;
     }
     return this.core.search(arg);
   }
@@ -1208,7 +1272,15 @@ export class Broker {
     if (action === 'rename' || action === 'conversation') {
       this.requireOwner(conn, 'renames a group or picks its conversation');
     }
+    if (action === 'starters') {
+      this.requireOwner(conn, 'sets who starts threads in a group');
+    }
+    const starters = action === 'starters' ? reqEnum(rec, 'starters', ['all', 'owner'] as const) : undefined;
     const name = optString(rec, 'name');
+    // Deleted and made again, the group would have lost its setting.
+    if (action === 'delete' && this.core.ownerStarts(name)) {
+      this.requireOwner(conn, 'deletes a group in which only they start threads');
+    }
     const members = optStringArray(rec, 'members');
     const to = optString(rec, 'to');
     const detail = optBool(rec, 'detail');
@@ -1216,6 +1288,7 @@ export class Broker {
       ...(to === undefined ? {} : { to }),
       ...(rec.threadId === undefined ? {} : { threadId: reqNumberOrNull(rec, 'threadId') }),
       ...(detail === undefined ? {} : { detail }),
+      ...(starters === undefined ? {} : { starters }),
     });
   }
 
@@ -1236,6 +1309,16 @@ export class Broker {
       .map((w) => ({ handle: w.conn.handle as string, threadId: w.threadId }));
     const found = this.core.health((handle) => ({ online: this.presence.has(handle) }), waits, this.refusals);
     return { ...found, version: this.version, refused: { total: this.refusedTotal, last: found.refused } };
+  }
+
+  private groupsAtStart(handle: string): Pick<SessionResult, 'intro'> {
+    const groups = this.core.groupsOf(handle);
+    if (groups.length === 0) {
+      return {};
+    }
+    const answerOnly = this.core.answerOnly(handle);
+    const named = groups.map((g) => '@' + g + (answerOnly.includes(g) ? ' (only ' + this.ownerHandle() + ' starts threads there)' : ''));
+    return { intro: 'murmur: you are ' + handle + ', in ' + named.join(', ') + '. Write to a group by that name.' };
   }
 
   private requireOwner(conn: ConnState, does: string): void {

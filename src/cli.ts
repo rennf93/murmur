@@ -57,7 +57,7 @@ const REPLY_USAGE = 'usage: murmur reply <message id> <body...> [--as <handle>] 
 const NAME_USAGE = 'usage: murmur name <handle>   (renames the agent session this runs in)';
 const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads) | thread <id> --group <name> | thread <id> --no-group';
 const GROUPS_USAGE =
-  'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name>';
+  'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name> | groups starters <name> owner|all';
 const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>] [--no-open] | dashboard --code | dashboard --at-login on|off';
 const SLASH_USAGE =
   '/murmur <group | handle[,more]> <message>   (sent as renn, via the session you type it in; run bare like this for peers and groups)';
@@ -144,7 +144,7 @@ function printUsage(err: Sink): void {
     '  init                     create the murmur home and the owner peer',
     '  serve [--daemon]         start the broker and print the socket path',
     '  mcp                      serve the murmur MCP server over stdio',
-    '  hook <event> [--client <cli>]  run one hook (session-start, prompt, stop, session-end)',
+    '  hook <event> [--client <cli>]  run one hook (session-start, prompt, stop, session-end, ask, answered)',
     '  send <targets> <body...> send a message; flags: --as, --mode, --refs, --thread',
     '  reply <id> <body...>     reply into a thread; flags: --as, --verdict, --refs, --to',
     '  name <handle>            rename the agent session this runs in',
@@ -153,7 +153,7 @@ function printUsage(err: Sink): void {
     '  status                   list peers with presence and unread counts',
     '  thread [<id> [--since <n>] [--full] [--message <id>]]  no id lists recent threads',
     '  groups [list] | groups create <name> | groups add <name> <members...>',
-    '         | groups remove <name> <members...> | groups delete <name>',
+    '         | groups remove <name> <members...> | groups delete <name> | groups starters <name> owner|all',
     '  dashboard [--port N] [--no-open]  web dashboard (default port 7787) to watch and join the bus as the owner; opens your browser',
     '  dashboard --code | --at-login on|off  a sign-in code for another browser; start the dashboard with the computer',
     '  install <' + INSTALL_CLIENTS.join('|') + '>',
@@ -231,7 +231,7 @@ async function cmdServe(args: string[], out: Sink): Promise<number> {
 }
 
 function isHookEvent(value: string): value is HookEvent {
-  return value === 'session-start' || value === 'prompt' || value === 'stop' || value === 'session-end';
+  return ['session-start', 'prompt', 'stop', 'session-end', 'ask', 'answered'].includes(value);
 }
 
 async function cmdHook(args: string[], out: Sink, err: Sink): Promise<number> {
@@ -239,7 +239,7 @@ async function cmdHook(args: string[], out: Sink, err: Sink): Promise<number> {
   const clientFlag = args.indexOf('--client');
   const client = clientFlag === -1 ? 'claude' : args[clientFlag + 1];
   if (event === undefined || !isHookEvent(event) || !HOOK_CLIENTS.includes(client as HookClient)) {
-    err('usage: murmur hook <session-start|prompt|stop|session-end> [--client ' + HOOK_CLIENTS.join('|') + ']\n');
+    err('usage: murmur hook <session-start|prompt|stop|session-end|ask|answered> [--client ' + HOOK_CLIENTS.join('|') + ']\n');
     return 1;
   }
   const stdinText = await readAllStdin();
@@ -809,15 +809,22 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
 
 // Runs one groups action and returns one formatted line per group, exactly as
 // the groups view prints them; the slash discovery view reuses the list form.
-async function groupsLines(action: GroupAction, name?: string, members?: string[]): Promise<string[]> {
+async function groupsLines(action: GroupAction, name?: string, members?: string[], starters?: GroupsMessage['starters']): Promise<string[]> {
   const client = await connectCli();
   try {
+    // The owner's to set: run inside an agent's session, this speaks as that session and is refused.
+    if (starters !== undefined) {
+      await client.request<RegisterResult>(identityMessage(null, 'session'));
+    }
     const msg: Omit<GroupsMessage, 'v' | 'id'> = { type: 'groups', action };
     if (name !== undefined) {
       msg.name = name;
     }
     if (members !== undefined) {
       msg.members = members;
+    }
+    if (starters !== undefined) {
+      msg.starters = starters;
     }
     const groups = await client.request<GroupsResult[]>(msg);
     return groups.map((group) => {
@@ -834,6 +841,7 @@ async function cmdGroups(args: string[], out: Sink, err: Sink): Promise<number> 
   let action: GroupAction = 'list';
   let name: string | undefined;
   let members: string[] | undefined;
+  let starters: GroupsMessage['starters'];
   if (sub === undefined || sub === 'list') {
     action = 'list';
   } else if (sub === 'create' || sub === 'delete') {
@@ -854,11 +862,20 @@ async function cmdGroups(args: string[], out: Sink, err: Sink): Promise<number> 
     action = sub;
     name = value;
     members = rest;
+  } else if (sub === 'starters') {
+    const who = args[2];
+    if (args[1] === undefined || (who !== 'owner' && who !== 'all')) {
+      err('murmur groups starters: need a group name and owner or all\n' + GROUPS_USAGE + '\n');
+      return 1;
+    }
+    action = sub;
+    name = args[1];
+    starters = who;
   } else {
     err('murmur groups: unknown action: ' + sub + '\n' + GROUPS_USAGE + '\n');
     return 1;
   }
-  const lines = await groupsLines(action, name, members);
+  const lines = await groupsLines(action, name, members, starters);
   for (const line of lines) {
     out(line + '\n');
   }

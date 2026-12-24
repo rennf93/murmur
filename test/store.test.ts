@@ -544,7 +544,7 @@ describe('Store', () => {
     });
     expect(store.sessionById(a)).toEqual({
       id: a, client: 'claude', cliSessionId: 'c1', handle: 'h', hostPid: 10, hostStart: 'T', hostMachine: null, hostLabel: null, hostFingerprint: null,
-      transcriptPath: '/t', cwd: '/w', state: null, stateAt: null, pinned: false, displacedFrom: null, renamedFrom: null, startedAt: 5, updatedAt: 5,
+      transcriptPath: '/t', cwd: '/w', state: null, stateAt: null, pinned: false, displacedFrom: null, renamedFrom: null, askId: null, startedAt: 5, updatedAt: 5,
     });
     expect(store.sessionById(999)).toBeNull();
     expect(store.sessionByCliId('claude', 'c1')?.id).toBe(a);
@@ -568,7 +568,7 @@ describe('Store', () => {
     });
     expect(store.sessionById(a)).toEqual({
       id: a, client: 'gemini', cliSessionId: 'c2', handle: 'h', hostPid: 11, hostStart: 'U', hostMachine: 'mac#1', hostLabel: 'mac', hostFingerprint: 'f'.repeat(32),
-      transcriptPath: null, cwd: null, state: 'busy', stateAt: 20, pinned: true, displacedFrom: 'old', renamedFrom: null, startedAt: 5, updatedAt: 30,
+      transcriptPath: null, cwd: null, state: 'busy', stateAt: 20, pinned: true, displacedFrom: 'old', renamedFrom: null, askId: null, startedAt: 5, updatedAt: 30,
     });
   });
 
@@ -1012,7 +1012,24 @@ describe('the same conversations, other ways', () => {
     ['nobody', [], 0],
   ])('sums once, the last 50 and the whole conversation for %s', (_n, members, readers) => {
     talk();
-    expect(store.otherWays(0, members)).toEqual({ once: once * readers, last50: last50 * readers, whole: whole * readers });
+    expect(store.otherWays(0, members)).toMatchObject({ once: once * readers, last50: last50 * readers, whole: whole * readers });
+  });
+
+  // alpha and beta each write one message to two readers and the owner; the owner writes one too.
+  it.each<[string, string[] | null, number, number]>([
+    ['every session', null, 7, 14],
+    ['what one of them wrote', ['alpha'], 4, 8],
+    ['nobody', [], 0, 0],
+  ])('counts what was written once and copied per reader by sender: %s', (_n, members, written, copied) => {
+    store.upsertPeer('renn', null, null, true, 1);
+    for (const [sender, body] of [['alpha', 'four'], ['beta', 'six'], ['renn', 'ignored']] as const) {
+      const { id } = appendMessage(store.createThread(sender, 1), { sender, body });
+      for (const reader of ['gamma', 'delta', 'renn']) {
+        store.addDeliveries(id, [reader], 1);
+        store.markDelivered(id, reader, 2);
+      }
+    }
+    expect(store.otherWays(0, members)).toMatchObject({ written, copied });
   });
 
   it.each([['queued', 0], ['sent', 0], ['delivered', 4], ['read', 4], ['acked', 4], ['replied', 4]])('counts a delivery in state %s as %i', (state, once) => {
@@ -1025,7 +1042,52 @@ describe('the same conversations, other ways', () => {
 
   it('leaves out earlier messages but still reads them again', () => {
     talk();
-    expect(store.otherWays(60, ['beta'])).toEqual({ once: 60, last50: upTo(60) - upTo(10), whole: upTo(60) });
+    expect(store.otherWays(60, ['beta'])).toEqual({ once: 60, last50: upTo(60) - upTo(10), whole: upTo(60), written: 0, copied: 0 });
+  });
+});
+
+describe('what SendMessage would do with the same messages', () => {
+  const NONE = { messages: 0, copies: 0, tools: 0, quiet: 0, waited: 0, longestMs: 0, asked: 0, answered: 0 };
+  function session(handle: string, client: string): void {
+    store.insertSession({ client, cliSessionId: handle + client, handle, hostPid: 1, hostStart: 'T', hostMachine: null, hostLabel: null,
+      hostFingerprint: null, transcriptPath: null, cwd: null, now: 1 });
+  }
+  function say(sender: string, to: string[], opts: AppendOpts = {}, sentAt = 1000): number {
+    const { id } = appendMessage(store.createThread(sender, 1), { sender, createdAt: 1000, ...opts });
+    store.addDeliveries(id, to, 1);
+    for (const reader of to) store.updateDelivery(id, reader, { state: 'delivered', sentAt });
+    return id;
+  }
+  beforeEach(() => {
+    store.upsertPeer('renn', null, null, true, 1);
+    // alpha was Codex once: the newest session says what it is.
+    session('alpha', 'codex');
+    session('alpha', 'claude');
+    session('beta', 'claude');
+    session('cody', 'codex');
+    const asked = say('alpha', ['beta', 'cody'], { kind: 'question' }, 1000 + 90_000);
+    say('beta', ['alpha'], { inReplyTo: asked, isReply: true });
+    const open = say('beta', ['alpha'], { kind: 'question' });
+    // What the asker adds is no answer, and a silent question is no news, nor is its answer.
+    say('beta', ['alpha'], { inReplyTo: open, isReply: true });
+    const silent = say('beta', ['alpha'], { kind: 'question', mode: 'notify' });
+    say('alpha', ['beta'], { kind: 'answer', mode: 'notify', inReplyTo: silent, isReply: true });
+    say('alpha', ['beta'], { kind: 'fyi', mode: 'notify', inReplyTo: silent, isReply: true });
+    say('cody', ['beta'], { mode: 'notify' }, 1000 + 120_000);
+    // Nothing is known of who ghost runs.
+    say('ghost', ['beta'], {}, 1000 + 60_000);
+    say('renn', ['beta'], { kind: 'question' });
+    say('alpha', ['renn']);
+    say('alpha', ['beta'], { createdAt: 10 });
+    say('alpha', ['beta'], { createdAt: 5000 });
+  });
+
+  it.each<[string, string[] | null, object]>([
+    ['every session', null, { messages: 9, copies: 10, tools: 2, quiet: 2, waited: 1, longestMs: 90_000, asked: 3, answered: 2 }],
+    ['the messages one of them sent or got', ['cody'], { messages: 2, copies: 2, tools: 2, quiet: 1, waited: 1, longestMs: 90_000, asked: 1, answered: 1 }],
+    ['nobody', [], NONE],
+  ])('counts %s', (_n, members, expected) => {
+    expect(store.versus(100, 5000, members)).toEqual(expected);
   });
 });
 
@@ -1062,6 +1124,27 @@ describe('a database from before threads went on', () => {
     store = Store.open(dbPath);
     const tid = store.createThread('alpha', 1);
     expect(store.messageById(appendMessage(tid).id)?.toAll).toBe(false);
+  });
+});
+
+describe('who starts threads in a group', () => {
+  it('opens an older database without the column, keeps the setting over a rename, and lists the open threads newest first', () => {
+    store.close();
+    const old = new Database(dbPath);
+    old.exec('ALTER TABLE groups DROP COLUMN starters');
+    old.exec("INSERT INTO groups (name, created_at) VALUES ('news', 1)");
+    old.close();
+    store = Store.open(dbPath);
+    expect(store.listGroups()[0]).not.toHaveProperty('starters');
+    store.setStarters('news', 'owner');
+    store.renameGroup('news', 'daily');
+    expect(store.listGroups()).toMatchObject([{ name: 'daily', starters: 'owner' }]);
+    const ids = [1, 2, 3, 4].map(() => store.createThread('alpha', 1, undefined, 'daily'));
+    for (const id of [ids[1]!, ids[0]!, ids[2]!, ids[3]!]) appendMessage(id);
+    store.updateThread(ids[2]!, { state: 'resolved' });
+    store.updateThread(ids[3]!, { archivedAt: 1 });
+    expect(store.openThreads('daily', 3)).toEqual([ids[0], ids[1]]);
+    expect(store.openThreads('daily', 1)).toEqual([ids[0]]);
   });
 });
 

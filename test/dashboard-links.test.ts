@@ -59,6 +59,8 @@ describe('dashboard addresses', () => {
   it.each([
     ['', null, '/overview'],
     ['', 'chat', '/chat'],
+    ['', 'map', '/map'],
+    ['', 'search', '/search'],
     ['', 'settings', '/settings'],
     ['', 'missing', '/overview'],
     ['#code=AB-CD', 'groups', '/groups#code=AB-CD'],

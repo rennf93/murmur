@@ -48,7 +48,7 @@ const CARDS_PER_PULL = 20;
 const OLDER_THAN_TOPICS = "This broker is older than topics: the message went to the main conversation. Restart the broker.";
 // Mirrors INSTRUCTIONS in murmur's src/mcp.ts: hummin does not load the MCP server.
 const INSTRUCTIONS =
-	"murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: all who got it get the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Keep a group's traffic in its one conversation; set topic for any other piece of work. @name in the text reaches that session or group, @team the thread's group, @everyone is for the dashboard; a bare name only talks about someone. Make the first line the headline and set kind (fyi and status are one-line cards that wake no one and lapse after 24 hours).";
+	"murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: all who got it get the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Long work has a group: write to @<group> (@team in its threads), not a list of its members, or one session alone; set topic for any other piece of work. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and status are one-line cards that wake no one and lapse after 24 hours).";
 
 type Json = Record<string, unknown>;
 // A session entry as far as usage goes: answers carry it on message, compactions and the like on the entry.
@@ -287,6 +287,9 @@ export default function murmur(pi: ExtensionAPI): void {
 	let busy = false;
 	let handle = "";
 	let announcedHandle = false;
+	// The broker's line on the session's name and groups, and the one the model has read.
+	let whoami = "";
+	let told = "";
 	let sessionId = "";
 	let sessionCtx: ExtensionContext | undefined;
 	let host: Host | undefined;
@@ -381,8 +384,9 @@ export default function murmur(pi: ExtensionAPI): void {
 				scheduleReconnect();
 			});
 			client = c;
-			const r = (await c.request(sessionFrame("session-start"))) as { handle?: string } | null;
+			const r = (await c.request(sessionFrame("session-start"))) as { handle?: string; intro?: string } | null;
 			if (r?.handle) handle = r.handle;
+			whoami = r?.intro ?? "";
 			if (busy) quiet(c.request(sessionFrame("prompt")));
 			if (handle && !announcedHandle) {
 				announcedHandle = true;
@@ -436,8 +440,10 @@ export default function murmur(pi: ExtensionAPI): void {
 		try {
 			const r = (await client.request({ type: "fetch-push", handle, limit: 0, cards: CARDS_PER_PULL }, CARDS_TIMEOUT_MS)) as { cards?: unknown } | null;
 			const cards = Array.isArray(r?.cards) ? r.cards.filter((c): c is string => typeof c === "string") : [];
-			if (cards.length === 0) return;
-			return { message: { customType: "murmur-cards", content: "[murmur cards]\n" + cards.join("\n"), display: false } };
+			const parts = [...(whoami === told ? [] : [whoami]), ...(cards.length === 0 ? [] : ["[murmur cards]\n" + cards.join("\n")])].filter(Boolean);
+			told = whoami;
+			if (parts.length === 0) return;
+			return { message: { customType: "murmur-cards", content: parts.join("\n\n"), display: false } };
 		} catch {
 			// cards stay queued on the broker for the next turn
 		}

@@ -8,6 +8,7 @@ interface Rules {
   takes: (name: string, after: string) => string;
   finished: (text: string, caret: number, ctx: object) => boolean;
   choices: (typed: string, ctx: object) => Array<{ name: string }>;
+  asGroup: (people: string[], group: string | null, members: string[]) => string[];
 }
 const rules = await import(new URL('../dashboard/tags.js', import.meta.url).href) as Rules;
 
@@ -17,6 +18,18 @@ const peers = [
 ];
 const groups = [{ name: 'api', members: ['ann', 'cam', 'old'] }, { name: 'own', members: ['owner'] }];
 const ctx = { peers, groups, owner: 'owner', team: 'api', people: ['ben'] };
+
+describe('the people of a thread in the To line', () => {
+  it.each<[string, string[], string | null, string[], string[]]>([
+    ['the whole group is its name', ['ann', 'ben'], 'api', ['ben', 'ann'], ['@api']],
+    ['a guest stays beside it', ['ann', 'cam', 'ben'], 'api', ['ann', 'ben'], ['@api', 'cam']],
+    ['a part of the group stays as names, so nobody else is woken', ['ann'], 'api', ['ann', 'ben'], ['ann']],
+    ['a group of one stays a name', ['ann'], 'api', ['ann'], ['ann']],
+    ['no group', ['ann', 'ben'], null, [], ['ann', 'ben']],
+  ])('%s', (_name, people, group, members, to) => {
+    expect(rules.asGroup(people, group, members)).toEqual(to);
+  });
+});
 
 describe('whom the tags bring in', () => {
   it.each<[string, string, object, string[], boolean]>([

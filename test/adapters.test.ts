@@ -9,6 +9,7 @@ type Frame = Record<string, unknown>;
 type Outcome = { text: string; isError: boolean };
 interface Host {
   run(tool: string, args: Frame): Promise<Outcome>;
+  turn(): Promise<string | undefined>;
   instructions(): Promise<string[]>;
   close(): Promise<unknown>;
 }
@@ -26,11 +27,14 @@ let entriesBroken = false;
 let ctxStale = false;
 let header: Frame | null = null;
 let fire: (event: string) => unknown;
+let cards: string[] = [];
+const INTRO = 'murmur: you are alpha, in @crew. Write to a group by that name.';
 let server: Server;
 let home: string;
 
 function answer(f: Frame): unknown {
-  if (f.type === 'session') return { handle: 'alpha' };
+  if (f.type === 'session') return { handle: 'alpha', intro: INTRO };
+  if (f.type === 'fetch-push') return { cards };
   if (f.type === 'send') return { messageId: 4, threadId: 40, seq: 0, deliveries: [{ recipient: 'gamma', state: 'queued' }], ...moved };
   if (f.type === 'status' && !oldBroker) return { tags: true };
   if (f.type === 'reply') return { messageId: 3, threadId: 1, seq: 2, ...(oldBroker ? {} : { recipients: ['beta'] }) };
@@ -58,6 +62,7 @@ async function hummin(): Promise<Host> {
       const r = await tools.get(name).execute('call', args);
       return { text: r.content[0].text, isError: r.isError === true };
     },
+    turn: async () => ((await events.get('before_agent_start')!()) as { message: { content: string } } | undefined)?.message.content,
     instructions: async () => [...tools.values()].flatMap((t) => t.promptGuidelines ?? []),
     async close() {
       events.get('session_shutdown')!();
@@ -79,6 +84,11 @@ async function opencode(): Promise<Host> {
       const output = { system: [] as string[] };
       await hooks['experimental.chat.system.transform']?.({}, output);
       return output.system;
+    },
+    async turn() {
+      const output = { message: { id: 'msg' }, parts: [] as Array<{ text: string }> };
+      await hooks['chat.message']({ sessionID: 'o1' }, output);
+      return output.parts[0]?.text;
     },
     close: () => hooks.event({ event: { type: 'session.deleted', properties: { info: { id: 'o1' } } } }),
   };
@@ -175,6 +185,14 @@ describe.each([
       text: 'm3 reached only the asker: the running broker is older than this client and ignored to. Restart the broker, and do not send the same text again.',
       isError: true,
     });
+  });
+
+  it('tells the model its name and groups once, with the first turn, before the cards', async () => {
+    cards = ['m1 a card'];
+    expect(await host.turn()).toBe(INTRO + '\n\n[murmur cards]\nm1 a card');
+    expect(await host.turn()).toBe('[murmur cards]\nm1 a card');
+    cards = [];
+    expect(await host.turn()).toBeUndefined();
   });
 
   it('gives the model the instructions the MCP server gives', async () => {

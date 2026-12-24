@@ -1,15 +1,16 @@
 /* Chat: the list of threads and people, and the open thread. Choosing a thread swaps it beside the list. */
 import { $, el, elsewhere, signedOut } from '../dom.js';
 import { onRedraw, state } from '../state.js';
-import { chat, where } from '../links.js';
+import { asked, chat, where } from '../links.js';
 import { handed } from '../handover.js';
 import { moved } from '../windows.js';
-import { keepAt, keptList, mqNarrow, setReturning, showList, showPane } from '../nav.js';
-import { chatTo, keepChat, scrollToMsg } from '../jump.js';
-import { selectThread, setFilter, setPeerQuery, setPeopleTab, setPersonFilter, setShown, setViewName, toggleKind } from '../store.js';
+import { keepAt, keptList, mqNarrow, returning, setReturning, showList, showPane } from '../nav.js';
+import { chatTo, keepChat, lastChat, scrollToMsg } from '../jump.js';
+import { selectThread, setPeerQuery, setShown } from '../store.js';
 import { hideRowAct } from '../picks.js';
 import { markDoneUi } from '../bulk.js';
-import { fitRows, listKeys, markOpenRow, renderList, setView, showPeople } from '../threads.js';
+import { fitRows, listKeys, markOpenRow, renderList, sayList, setView, showAsked, showPeople } from '../threads.js';
+import { readList } from '../list-rows.js';
 import { closeThread, loadThread, viewEmpty } from '../thread.js';
 import { renderPeers } from '../sidebar.js';
 import { followGroup } from '../thread-head.js';
@@ -42,13 +43,15 @@ function openChat(args) {
 }
 
 function wireList() {
-  el.peerFilter.addEventListener('input', () => { setPeerQuery(el.peerFilter.value); renderPeers(); });
+  const find = () => { setPeerQuery(el.peerFilter.value); renderPeers(); sayList(); };
+  el.peerFilter.addEventListener('input', find);
   el.peerFilter.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && el.peerFilter.value) { e.stopPropagation(); el.peerFilter.value = ''; setPeerQuery(''); renderPeers(); }
+    if (e.key === 'Escape' && el.peerFilter.value) { e.stopPropagation(); el.peerFilter.value = ''; find(); }
   });
-  el.segWaiting.addEventListener('click', () => setView('waiting'));
-  el.segAll.addEventListener('click', () => setView('all'));
-  el.segPeople.addEventListener('click', showPeople);
+  // The tabs are links: a click shows the list here, a new browser tab follows the address.
+  for (const [link, show] of [[el.segWaiting, () => setView('waiting')], [el.segAll, () => setView('all')], [el.segPeople, showPeople]]) {
+    link.addEventListener('click', (e) => { if (!elsewhere(e)) { e.preventDefault(); show(); } });
+  }
   // Before the link moves focus there: the list may be folded away, or behind People.
   el.skip.addEventListener('click', () => { showList(); if (state.people) setView(state.view); }, true);
   el.list.addEventListener('keydown', listKeys);
@@ -77,27 +80,24 @@ function followChatLink(e) {
   e.preventDefault();
   chatTo(a.pathname);
 }
-/** The list as this tab left it: view, filter, kinds and person now, the scroll place once the rows are there. */
+/** The list the address asks for. A bare address reached from another page brings back the one this tab left. */
 function restoreList() {
-  if (keptList) {
-    setViewName(keptList.view);
-    setPeopleTab(!!keptList.people);
-    setFilter(keptList.tfilter);
-    keptList.kinds.forEach(toggleKind);
-    setPersonFilter(keptList.person);
+  let params = asked();
+  if (!returning && !['list', 'show', 'kinds', 'with', 'q'].some((k) => params[k])) {
+    params = Object.fromEntries(new URL(lastChat(), location.href).searchParams);
   }
-  if (handed.view) setViewName(handed.view);
-  if (handed.person) { setPersonFilter(handed.person); setViewName('all'); }
-  if (handed.view || handed.person) { setPeopleTab(false); showList(); }
+  readList(params);
+  el.peerFilter.value = state.peerQ;
+  if (handed.showList) showList();
   // Another page sent the reader to a list of its own: that one starts at the top.
-  let scroll = handed.view || handed.person ? 0 : keptList?.scroll;
+  let scroll = handed.showList ? 0 : keptList?.scroll;
   onRedraw('loaded', () => { if (scroll) { el.threadlistWrap.scrollTop = scroll; scroll = 0; } });
 }
 function wire() {
   wireList();
   wireRowActions();
   document.addEventListener('click', followChatLink);
-  window.addEventListener('popstate', () => { keepAt(); setReturning(true); moved(); openChat(where().args); });
+  window.addEventListener('popstate', () => { keepAt(); setReturning(true); moved(); showAsked(asked()); openChat(where().args); });
   onRedraw('address', () => openChat(where().args));
   restoreList();
   renderPeers();

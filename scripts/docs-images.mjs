@@ -10,7 +10,7 @@ const SESSION = [1440, 900];
 const PREVIEW = [1280, 800];
 const CONVERSATION = `click('#seg-all'); click(await find('#threadlist [role=option]', 'Errors are problem+json from now on')); await find('.msg');`;
 // The thread stays open beside the list of what waits.
-const BESIDE_WAITING = `${CONVERSATION} click('#seg-waiting'); await find('#seg-waiting[aria-pressed="true"]');`;
+const BESIDE_WAITING = `${CONVERSATION} click('#seg-waiting'); await find('#seg-waiting[aria-current="page"]');`;
 
 // name, link, size, what to do before the picture (runs in the page: find, click, type)
 const PICTURES = [
@@ -26,6 +26,8 @@ const PICTURES = [
   ['group-members', 'group/team-api/members', DESKTOP, `await find('.tbl tbody tr', 'reviewer');`],
   ['group-decisions', 'group/team-api/decisions', DESKTOP, `await find('.att', 'Rate limit');`],
   ['sessions', 'sessions', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
+  ['map', 'map', DESKTOP, `await find('.mp-svg .mp-name', 'api-lead'); await find('.mp-side .mp-row');`],
+  ['search', 'search?q=limit', DESKTOP, `await find('.sr-hit mark', 'limit'); await find('.sr-side-a');`],
   ['session', 'session/load-tester', SESSION, `await find('h1', 'load-tester'); await find('.att');`],
   ['phone-chat', 'chat', PHONE, CONVERSATION],
   ['overview', 'overview', OVERVIEW, `await find('.att', 'Which retry limit'); await find('.talk-r');`],

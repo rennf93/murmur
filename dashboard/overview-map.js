@@ -3,9 +3,9 @@
 import { cutName, h, reduced } from './dom.js';
 import { state } from './state.js';
 import { ago, folderOf, isLive, machineOf, nameOf, now, peerSince, plural, rel, timeEl } from './format.js';
-import { chat, session, thread } from './links.js';
+import { map, session, thread, withAsked } from './links.js';
 import { avatar, showList } from './people.js';
-import { STATE_WORD, draw } from './rows.js';
+import { STATE_WORD, draw, none } from './rows.js';
 
 const SHOWN = 14;
 const ARCS = 12;
@@ -84,7 +84,7 @@ function makeRow(p) {
   const st = h('span', { class: 'st', 'aria-hidden': 'true' });
   const sr = h('span', { class: 'sr-only' });
   // A press focuses the row under the pointer: that stays the pointer's choice.
-  const node = h('a', { class: 'talk-r', href: p.isOwner ? chat() : session(who), 'data-k': who, onpointerenter: () => point({ who }),
+  const node = h('a', { class: 'talk-r', href: withAsked(map(who), { period: 'hour' }), 'data-k': who, onpointerenter: () => point({ who }),
     onfocus: () => { if (hover?.who !== who) point({ who, keys: true }); } },
     av, cutName(nameOf(who)), h('span', { class: 'where', text: folderOf(p.cwd) }), st, sr);
   return { node, av, st, sr };
@@ -275,7 +275,7 @@ export function paintMap(host, pairs) {
   const live = livePeers();
   if (!live.length) {
     view = null;
-    draw(host, 'nobody', () => h('p', { class: 'lead muted', text: 'Nobody is live right now.' }));
+    draw(host, 'nobody', () => none('Nobody is live right now.'));
     return;
   }
   const owner = state.owner ? state.peerMap.get(state.owner) : null;

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // What the Usage and Health pages say for the data they get: the page's own scripts, on a document that only keeps text.
@@ -7,8 +8,12 @@ class El {
   dataset: Record<string, string> = {};
   style = { setProperty: () => undefined };
   classes = new Set<string>();
-  classList = { add: (c: string) => this.classes.add(c), remove: (c: string) => this.classes.delete(c), toggle: (c: string, on: boolean) => on && this.classes.add(c) };
+  classList = { add: (c: string) => this.classes.add(c), remove: (c: string) => this.classes.delete(c),
+    toggle: (c: string, on: boolean) => (on ? this.classes.add(c) : this.classes.delete(c)) };
+  scrollIntoView(): void {}
   className = '';
+  scrollLeft = 0;
+  scrollWidth = 540;
   hidden = false;
   tabIndex = 0;
   constructor(readonly tag: string) {}
@@ -19,11 +24,11 @@ class El {
   replaceChildren(...kids: Array<El | string>): void { this.kids = kids; }
   setAttribute(k: string, v: string): void { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; }
   getAttribute(k: string): string | null { return this.attrs[k] ?? null; }
-  listeners: Record<string, () => void> = {};
-  addEventListener(type: string, fn: () => void): void { this.listeners[type] = fn; }
+  listeners: Record<string, (e?: unknown) => void> = {};
+  addEventListener(type: string, fn: (e?: unknown) => void): void { this.listeners[type] = fn; }
   contains(): boolean { return false; }
   get children(): El[] { return this.kids.filter((k): k is El => k instanceof El); }
-  querySelector(tag: string): El | null { return this.find((n) => n !== this && n.tag === tag)[0] ?? null; }
+  querySelector(tag: string): El | null { return this.find((n) => n !== this && (n.tag === tag || '.' + n.className === tag))[0] ?? null; }
   static focused: El | null = null;
   focus(): void { El.focused = this; }
   find(want: (n: El) => boolean): El[] { return (want(this) ? [this] : []).concat(this.kids.flatMap((k) => (k instanceof El ? k.find(want) : []))); }
@@ -32,21 +37,27 @@ class El {
 interface Page { open: (host: El) => unknown; refresh: () => void }
 interface State { health: unknown; healthError: unknown; peers: unknown[]; peerMap: Map<string, unknown> }
 
-/** A fresh copy of the page's script, and the element it was opened in. `answer` is what every request gets. */
-async function open(name: 'usage' | 'health', answer: unknown, set: (state: State) => void = () => undefined): Promise<{ page: Page; host: El; asked: string[] }> {
+/** A fresh copy of the page's script, and the element it was opened in. `answer` is what a request gets, or says it by address. */
+async function open(name: 'usage' | 'health', answer: unknown, set: (state: State) => void = () => undefined,
+  search = ''): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void }> {
   vi.resetModules();
   const asked: string[] = [];
+  let address = '/' + name + search;
+  const got = (url: string): unknown => (typeof answer === 'function' ? (answer as (u: string) => unknown)(url) : answer);
   let page: Page | undefined;
+  const onKey: Array<(e: object) => void> = [];
   const doc = { documentElement: { dataset: {} }, activeElement: null, hidden: false, createElement: (tag: string) => new El(tag),
-    createElementNS: (_ns: string, tag: string) => new El(tag), createTextNode: (text: string) => text, addEventListener: () => undefined };
+    createElementNS: (_ns: string, tag: string) => new El(tag), createTextNode: (text: string) => text, querySelector: () => null,
+    addEventListener: (type: string, fn: (e: object) => void) => { if (type === 'keydown') onKey.push(fn); } };
   const stored = { getItem: () => null, setItem: () => undefined };
   vi.stubGlobal('document', doc);
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
-  vi.stubGlobal('location', { href: 'http://localhost/', pathname: '/' });
+  vi.stubGlobal('location', { href: 'http://localhost/' + name, pathname: '/' + name, search });
+  vi.stubGlobal('history', { state: null, replaceState: (_s: unknown, _t: string, to: string) => { address = to; } });
   vi.stubGlobal('localStorage', stored);
   vi.stubGlobal('sessionStorage', stored);
   vi.stubGlobal('requestAnimationFrame', () => 0);
-  vi.stubGlobal('fetch', (url: string) => { asked.push(url); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(answer) }); });
+  vi.stubGlobal('fetch', (url: string) => { asked.push(url); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(got(url)) }); });
   vi.doMock('../dashboard/frame.js', () => ({ start: (it: Page) => { page = it; } }));
   const load = (file: string): Promise<unknown> => import(new URL('../dashboard/' + file, import.meta.url).href);
   const { state } = await load('state.js') as { state: State };
@@ -54,7 +65,7 @@ async function open(name: 'usage' | 'health', answer: unknown, set: (state: Stat
   await load('pages/' + name + '.js');
   const host = new El('main');
   await (page as Page).open(host);
-  return { page: page as Page, host, asked };
+  return { page: page as Page, host, asked, address: () => address, key: (key) => { for (const fn of onKey) fn({ key, defaultPrevented: false }); } };
 }
 
 afterEach(() => {
@@ -63,13 +74,16 @@ afterEach(() => {
   vi.doUnmock('../dashboard/frame.js');
 });
 
+const QUIET = { messages: 0, copies: 0, tools: 0, quiet: 0, waited: 0, longestMs: 0, asked: 0, answered: 0, found: 0 };
 const usage = (since: string, from: string): unknown => ({
   since, days: [{ day: '2026-12-23', fresh: 5, cached: 1 }], served: { chars: 40 }, left: { lookup: 0, card: 0, shortened: 0, own: 4 },
-  other: { since: from, murmur: 40, once: 40, last50: 40, whole: 40 },
+  other: { since: from, murmur: 40, once: 40, last50: 40, whole: 40, written: 8, copied: 12 }, versus: QUIET,
   sessions: [{ handle: 'a-very-long-name', client: 'claude', model: 'a-very-long-model-name', fresh: 5, cached: 1, chars: 40, left: 0 }],
 });
 
 const refusal = (code: string, to: string[], full?: string[]): unknown => ({ at: 1, from: 'alpha', to, code, ...(full === undefined ? {} : { full }) });
+const press = (host: El, key: string): void => host.find((n) => n.attrs['data-k'] === key)[0]!.listeners.click!({ preventDefault: () => undefined });
+const by = (host: El, key: string): El | undefined => host.find((n) => n.attrs['data-k'] === key)[0];
 const health = (total: number, last: unknown[], machine: object = {}): unknown => ({
   now: 1000, startedAt: 0, version: '1', dashboard: '1', machine: 'studio', undelivered: { messages: 0, sessions: 0 },
   machines: [{ name: 'studio', live: 0, heardAt: null, bus: true, ...machine }], waiting: [], waitingTotal: 0, near: { sessions: [] }, pairs: [],
@@ -89,6 +103,169 @@ describe('the Usage page', () => {
     const { host } = await open('usage', usage('2026-12-16', '2026-12-17'));
     expect(host.find((n) => n.className === 'clip').map((n) => n.attrs.title)).toEqual(
       expect.arrayContaining(['a-very-long-name', 'a-very-long-model-name']));
+  });
+});
+
+describe('the Usage page on murmur or SendMessage', () => {
+  const base = usage('2026-12-16', '2026-12-17') as { other: object; served: object };
+  const busy = { messages: 3, copies: 7, tools: 2, quiet: 1, waited: 1, longestMs: 7_200_000, asked: 4, answered: 3, found: 1 };
+  const page = async (more: object, search = ''): Promise<El> => (await open('usage', { ...base, ...more }, undefined, search)).host;
+  const rows = (host: El): string[][] => host.find((n) => n.tag === 'tr' && n.children[0]?.attrs.scope === 'row')
+    .map((tr) => tr.children.map((c) => c.textContent.replace(/\s+/g, ' ').trim()));
+  const text = (host: El, cls: string): string => host.find((n) => n.className.split(' ').includes(cls))
+    .map((n) => n.textContent.replace(/\s+/g, ' ').trim()).join();
+
+  it.each([
+    ['under a tenth', 1_000_000, 40, '', 'Your sessions used 1M new tokens. What they read through murmur is less than 0.1% of that.'],
+    ['a small part', 1000, 100, '', 'Your sessions used 1K new tokens. What they read through murmur is 2.5% of that.'],
+    ['a large part', 100, 100, '', 'Your sessions used 100 new tokens. What they read through murmur is 25% of that.'],
+    ['one session', 100, 100, '?session=bob', 'This session used 100 new tokens. What it read through murmur is 25% of that.'],
+    ['nobody reported', null, 40, '', ''],
+    ['nothing new', 0, 40, '', ''],
+  ])('leads with the share of the new tokens: %s', async (_n, fresh, chars, search, said) => {
+    const host = await page({ days: [{ day: '2026-12-23', fresh, cached: 1 }], served: { chars } }, search);
+    expect(text(host, 'u-lead')).toBe(said);
+  });
+
+  it.each([
+    ['other tools took part', busy, 'SendMessage could not have made 2 of these 7 deliveries: one side was not Claude Code.'],
+    ['several readers', { ...busy, tools: 0 }, 'The same messages would have taken 7 calls of SendMessage. murmur took 3.'],
+    ['only other things happened', { ...QUIET, messages: 1, copies: 1, waited: 1, longestMs: 7_200_000 },
+      'SendMessage could have carried these messages, but not what is listed here.'],
+    ['nothing of it happened', { ...QUIET, messages: 1, copies: 1 }, 'Nothing in this time that SendMessage could not have done.'],
+    ['nobody wrote', { ...QUIET, messages: 0, copies: 0 }, 'No messages between sessions in this time.'],
+  ])('heads the panel when %s', async (_n, versus, said) => {
+    expect(text(await page({ versus }), 'vs-lead')).toBe(said);
+  });
+
+  it('gives each thing that happened its row, for both tools', async () => {
+    expect(rows(await page({ versus: busy }))).toEqual([
+      ['To or from another tool', '2 deliveries', 'None: it only reaches Claude Code sessions'],
+      ['One message, several readers', '3 messages, each written once', '7 calls, one for each reader'],
+      ['News that needs no answer', '1 one-line card, and no session was started for it', 'Each one starts a turn in an idle session'],
+      ['The other session was away', '1 message waited for it, the longest 2h', 'Only a running session can be reached'],
+      ['Questions', '3 of 4 answered, the open ones stay listed', 'No list of what is still open'],
+      ['Looking something up again', '1 time, from the shared threads', 'Each session has only its own transcript'],
+    ]);
+  });
+
+  it.each([
+    ['all answered, a wait of days', { ...QUIET, waited: 2, longestMs: 3 * 86_400_000, asked: 1, answered: 1 },
+      [['The other session was away', '2 messages waited for it, the longest 3d'], ['Questions', '1 of 1 answered']]],
+    ['nothing happened', QUIET, []],
+  ])('has only the rows that are not zero: %s', async (_n, versus, said) => {
+    const host = await page({ versus });
+    expect(rows(host).map((r) => r.slice(0, 2))).toEqual(said);
+    expect(host.find((n) => n.className === 'tbl vs')).toHaveLength(said.length ? 1 : 0);
+  });
+
+  it.each([
+    ['murmur moves more', { murmur: 400, written: 40, once: 40, copied: 40 }, 'The price: murmur moves more text, 110 tokens against 20. The panel below compares them.'],
+    ['murmur moves less', { murmur: 40, written: 40, once: 400, copied: 40 }, 'It also moves less text: 20 tokens against 110.'],
+    ['both the same', { murmur: 40, written: 40, once: 40, copied: 40 }, ''],
+    ['no full day yet', null, ''],
+  ])('says the price when %s', async (_n, other, said) => {
+    expect(text(await page({ other: other && { since: '2026-12-17', last50: 1, whole: 1, ...other } }), 'vs-price')).toBe(said);
+  });
+
+  it('counts what was read and written in the comparison', async () => {
+    const said = (await page({})).textContent.replace(/\s+/g, ' ');
+    expect(said).toContain('10 read, 2 written: pushes, cards and lookups, and each message once');
+    expect(said).toContain('With SendMessage, one message for each reader 10 read, 3 written. The least it could be');
+  });
+
+  it('asks for a restart where an older broker has no answer, and keeps what it has', async () => {
+    const said = (await page({ versus: undefined, other: { since: '2026-12-17', murmur: 40, once: 40, last50: 40, whole: 40 } })).textContent.replace(/\s+/g, ' ');
+    expect(said).toContain('Restart the broker to use this.');
+    expect(said).not.toContain('murmur or SendMessage');
+    expect(said).not.toContain('written.');
+    expect(said).toContain('10 read. The least it could be');
+  });
+
+  it('states the measured runs as docs/bench/consult.json has them', async () => {
+    const { BENCH } = await import(new URL('../dashboard/usage-story.js', import.meta.url).href) as { BENCH: Record<string, unknown> };
+    const run = JSON.parse(readFileSync(new URL('../docs/bench/consult.json', import.meta.url), 'utf8')) as
+      { date: string; runs: Array<{ arm: string; tokens: { arm: { total: number } }; apiCalls: { arm: number } }> };
+    const median = (arm: string, of: (r: (typeof run.runs)[number]) => number): number => {
+      const all = run.runs.filter((r) => r.arm === arm).map(of).sort((a, b) => a - b);
+      return all[(all.length - 1) / 2]!;
+    };
+    expect(BENCH).toEqual({
+      murmurTokens: median('murmur', (r) => r.tokens.arm.total), murmurCalls: median('murmur', (r) => r.apiCalls.arm),
+      nativeTokens: median('native-told', (r) => r.tokens.arm.total), nativeCalls: median('native-told', (r) => r.apiCalls.arm),
+      date: new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(run.date)),
+    });
+  });
+});
+
+describe('the Usage page and its address', () => {
+  const whole = usage('2026-12-16', '2026-12-17');
+  const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+  it.each([
+    ['nothing', '', ['days=14'], '/usage'],
+    ['a period, a group, a sort and the table', '?days=7&group=crew&sort=chars&view=table', ['days=7&group=crew'], '/usage?days=7&group=crew&sort=chars&view=table'],
+    ['one day', '?day=2026-12-23', ['days=14', 'days=14&day=2026-12-23'], '/usage?day=2026-12-23'],
+    ['one session, which leaves the group', '?session=bob&group=crew&days=all', ['days=0&session=bob'], '/usage?days=all&session=bob'],
+    ['values nobody knows, left out', '?days=toString&sort=banana&day=2026-02-30&view=pie', ['days=14'], '/usage'],
+  ])('reads %s', async (_n, search, queries, address) => {
+    const page = await open('usage', whole, undefined, search);
+    expect(page.asked.map((u) => u.replace(/^.*usage\?/, ''))).toEqual(queries);
+    expect(page.address()).toBe(address);
+  });
+
+  it('shows one day once its bar is chosen, and the period again', async () => {
+    const ofDay = (url: string): unknown => (url.includes('&day=') ? { ...(whole as object), day: '2026-12-23', other: null } : whole);
+    const { host, asked, address } = await open('usage', ofDay);
+    press(host, 'bar:2026-12-23');
+    expect([address(), by(host, 'bar:2026-12-23')!.attrs['aria-pressed']]).toEqual(['/usage?day=2026-12-23', 'true']);
+    await settle();
+    expect(host.textContent).toContain('Showing Dec 23 only.');
+    expect(host.textContent).toContain('The comparison is made over a period, not one day.');
+    press(host, 'whole');
+    await settle();
+    expect([address(), by(host, 'whole'), asked.length]).toEqual(['/usage', undefined, 4]);
+  });
+
+  it('leaves the day with Escape', async () => {
+    const { key, address } = await open('usage', whole, undefined, '?day=2026-12-23');
+    key('Escape');
+    expect(address()).toBe('/usage');
+  });
+
+  it('keeps the chart and says what to do when the broker does not know a day', async () => {
+    const answer = (url: string): unknown => (url.includes('&day=') ? { days: null } : whole);
+    const { host } = await open('usage', answer, undefined, '?day=2026-12-23');
+    expect(host.textContent).toContain('Restart the broker to use this.');
+    expect(by(host, 'bar:2026-12-23')).toBeDefined();
+  });
+
+  it('heads one session with its name and the two ways on', async () => {
+    const { host } = await open('usage', whole, undefined, '?session=bob');
+    expect([by(host, 'open')!.attrs.href, by(host, 'allsessions')!.attrs.href]).toEqual(['/session/bob', '/usage']);
+    expect(by(host, 's:a-very-long-name')!.attrs.href).toBe('/session/a-very-long-name');
+  });
+
+  it.each([
+    ['the same days drawn again', 'bar:2026-12-23', 100],
+    ['other days', '7 days', 540],
+  ])('scrolls the chart after %s', async (_n, pressed, left) => {
+    const older = { ...(whole as object), days: [{ day: '2026-12-22', fresh: 1, cached: 1 }] };
+    const { host } = await open('usage', (url: string) => (url.includes('days=7') ? older : whole));
+    const chart = (): El => host.find((n) => n.className === 'u-scroll')[0]!;
+    chart().scrollLeft = 100;
+    vi.stubGlobal('requestAnimationFrame', (fn: () => void) => { fn(); });
+    const button = by(host, pressed) ?? host.find((n) => n.tag === 'button' && n.textContent === pressed)[0]!;
+    button.listeners.click!({ preventDefault: () => undefined });
+    await settle();
+    expect(chart().scrollLeft).toBe(left);
+  });
+
+  it('sorts By session from a tile and puts the focus on its heading', async () => {
+    const { host, address } = await open('usage', whole);
+    press(host, 'go:Read again from cache');
+    expect([address(), El.focused?.textContent, El.focused?.classes.has('flash')]).toEqual(['/usage?sort=cached', 'By session', true]);
+    expect(by(host, 's:a-very-long-name')!.attrs.href).toBe('/usage?session=a-very-long-name&sort=cached');
   });
 });
 
@@ -145,7 +322,64 @@ describe('the Health page', () => {
     const answer = health(8, Array.from({ length: 8 }, () => refusal('duplicate', ['beta'])));
     const { host } = await open('health', answer, (s) => { s.health = answer; });
     host.find((n) => n.textContent === 'Show all 8')[0]!.listeners.click!();
-    expect(El.focused).toBe(host.find((n) => n.attrs.tabindex === '-1' && n.attrs['data-k']?.startsWith('r:') === true)[6]);
+    expect(El.focused).toBe(host.find((n) => n.tag === 'button' && n.attrs['data-k']?.startsWith('r:') === true)[6]);
+  });
+
+  const open1 = (host: El, key: string): void => { press(host, key); };
+
+  it.each([
+    ['duplicate', 'The first one went through.'],
+    ['rate_limited', 'Wait a minute, then send again.'],
+    ['cap_inbox', 'Let the full session take its messages in'],
+  ])('says what to do about a %s refusal once its row is open, and keeps it open', async (code, advice) => {
+    vi.useFakeTimers();
+    const answer = health(1, [refusal(code, ['beta'])]);
+    const { host, page } = await open('health', answer, (s) => { s.health = answer; });
+    expect(host.textContent).not.toContain(advice);
+    open1(host, 'r:1:alpha:' + code);
+    page.refresh();
+    expect(host.textContent).toContain(advice);
+    expect(by(host, 'r:1:alpha:' + code)!.attrs['aria-expanded']).toBe('true');
+    open1(host, 'r:1:alpha:' + code);
+    expect(by(host, 'r:1:alpha:' + code)!.attrs['aria-expanded']).toBe('false');
+  });
+
+  it('loads a waiting row when it is opened, and says how far the question got', async () => {
+    vi.useFakeTimers();
+    const waiting = [{ from: 'alpha', on: ['beta', 'gamma'], messageId: 7, threadId: 3, subject: 's', since: 1, paused: false }];
+    const answer = { ...(health(0, []) as object), waiting, waitingTotal: 1 };
+    const thread = { messages: [{ id: 7, body: 'Which port?', deliveries: [{ recipient: 'beta', state: 'replied' }, { recipient: 'gamma', state: 'queued' }] }] };
+    const { host, asked, page } = await open('health', (url: string) => (url.includes('api/thread') ? thread : answer), (s) => { s.health = answer; });
+    expect(asked.some((u) => u.includes('api/thread'))).toBe(false);
+    open1(host, 'w:7:alpha');
+    await vi.advanceTimersByTimeAsync(0);
+    page.refresh();
+    expect(host.textContent).toMatch(/Which port\? Got it beta Read it beta Answered beta/);
+    expect(host.find((n) => n.attrs['data-k']?.startsWith('wd:7:alpha:') === true).map((n) => n.attrs.href))
+      .toEqual(['/chat/t3/m7', '/session/beta', '/session/gamma']);
+    expect(asked.filter((u) => u.includes('api/thread'))).toEqual([expect.stringContaining('threadId=3&messageId=7&full=1')]);
+    // Gamma answered: the open row says so too.
+    waiting[0]!.on = ['beta'];
+    thread.messages[0]!.deliveries[1]!.state = 'replied';
+    page.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.textContent).toContain('Answered beta, gamma');
+  });
+
+  it.each([
+    ['a live session', 'idle', 'Live: they arrive at its next step'],
+    ['one that is away', 'offline', 'Offline: they arrive when the session comes back'],
+  ])('says why messages wait for %s', async (_n, presence, said) => {
+    const answer = { ...(health(0, []) as object), undelivered: { messages: 2, sessions: 1, list: [{ handle: 'beta', messages: 2 }] } };
+    const { host } = await open('health', answer, (s) => { s.health = answer; s.peerMap.set('beta', { handle: 'beta', presence }); });
+    expect(host.textContent).toContain(said);
+    expect(by(host, 'q:beta')!.attrs.href).toBe('/session/beta');
+  });
+
+  it('asks for a restart where the broker counts what waits and does not list it, and links a machine to its sessions', async () => {
+    const text = await open('health', health(0, []), (s) => { s.health = health(0, []); });
+    expect(text.host.textContent).toContain('Restart the broker to use this.');
+    expect(by(text.host, 'm:studio')!.attrs.href).toBe('/sessions?machine=studio');
   });
 
   it('asks again every time the frame refreshes it, so a refusal alone shows up', async () => {

@@ -51,7 +51,7 @@ export interface Dashboard {
 
 const BODY_LIMIT = 64 * 1024;
 const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/peer', '/api/prune', '/api/thread-update', '/api/settings']);
-const GROUP_WRITES = ['create', 'add', 'remove', 'delete', 'rename', 'conversation'];
+const GROUP_WRITES = ['create', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters'];
 const BACKFILL = 200;
 const THREAD_PAGE = 30;
 const SETTING_MAX = 60;
@@ -89,6 +89,8 @@ const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: Reg
   { at: /^\/usage$/, page: 'usage', rail: 'usage' },
   { at: /^\/health$/, page: 'health', rail: 'health' },
   { at: /^\/settings$/, page: 'settings', rail: 'settings' },
+  { at: /^\/search$/, page: 'search', rail: '' },
+  { at: /^\/map(?:\/(?:t\d+|@[^/]+|[^/]+))?$/, page: 'map', rail: 'map' },
 ];
 // The page of an address that has none.
 const MISSING = { page: 'missing', rail: '' };
@@ -445,12 +447,14 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     return { handle: owner.handle, display: owner.display ?? '', role: owner.role ?? '', version };
   };
 
+  const refusal = (e: unknown, start: string): boolean => e instanceof MurmurError && e.message.startsWith(start);
+
   // A broker older than this dashboard does not know the request; the page says what to do.
   const health = async (): Promise<unknown> => {
     try {
       return { ...(await client.request<object>({ type: 'health' })), dashboard: version };
     } catch (e) {
-      if (e instanceof MurmurError && e.message.startsWith('unknown message type')) {
+      if (refusal(e, 'unknown message type')) {
         return { dashboard: version, version: null };
       }
       throw e;
@@ -465,17 +469,72 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       throw new MurmurError('bad_request', 'days must be 7, 14 or 0');
     }
     const group = q.get('group') ?? '';
+    const day = q.get('day') ?? '';
+    const handle = q.get('session') ?? '';
+    const only = { ...(day === '' ? {} : { day }), ...(handle === '' ? {} : { handle }) };
     try {
-      const found = await client.request<object>({ type: 'usage', list: true, days, ...(group === '' ? {} : { group }) });
-      if ('days' in found) {
+      const found = await client.request<object>({ type: 'usage', list: true, days, ...(group === '' ? {} : { group }), ...only });
+      // A broker that does not echo day or handle ignored it, and its numbers are of everything.
+      if ('days' in found && Object.keys(only).every((k) => k in found)) {
         return found;
       }
     } catch (e) {
-      if (!(e instanceof MurmurError && e.message.startsWith('unknown message type'))) {
+      if (!refusal(e, 'unknown message type')) {
         throw e;
       }
     }
     return { days: null };
+  };
+
+  const map = async (q: URLSearchParams): Promise<unknown> => {
+    const handle = q.get('session') ?? '';
+    const group = q.get('group') ?? '';
+    try {
+      return await client.request({ type: 'map', sinceMs: int(q, 'since') ?? 0, ...(handle === '' ? {} : { handle }), ...(group === '' ? {} : { group }) });
+    } catch (e) {
+      if (refusal(e, 'unknown message type')) {
+        return { pairs: null };
+      }
+      throw e;
+    }
+  };
+
+  const search = async (q: URLSearchParams): Promise<unknown> => {
+    const query = (q.get('q') ?? '').trim();
+    const kinds = list(q, 'kinds');
+    const sender = q.get('sender') ?? '';
+    const threadId = int(q, 'threadId');
+    const limit = int(q, 'limit');
+    const group = q.get('group') ?? '';
+    const since = int(q, 'since');
+    const offset = int(q, 'offset');
+    const sort = q.get('sort') ?? '';
+    // Without words, only kinds list anything, or with offset any filter.
+    const filtered = sender !== '' || group !== '' || threadId !== undefined || since !== undefined;
+    if (query === '' && kinds.length === 0 && !(offset !== undefined && filtered)) {
+      return { hits: [] };
+    }
+    try {
+      return await client.request({
+        type: 'search',
+        query,
+        ...(kinds.length === 0 ? {} : { kinds }),
+        ...(sender === '' ? {} : { sender }),
+        ...(threadId === undefined ? {} : { threadId }),
+        ...(group === '' ? {} : { group }),
+        ...(since === undefined ? {} : { sinceMs: since }),
+        ...(flag(q, 'current') ? { current: true } : {}),
+        ...(limit === undefined ? {} : { limit }),
+        ...(offset === undefined ? {} : { offset }),
+        ...(sort === '' ? {} : { sort }),
+      });
+    } catch (e) {
+      // An older broker wants words or kinds: an answer without total says it is older.
+      if (query === '' && offset !== undefined && refusal(e, 'query must contain a search term')) {
+        return { hits: [] };
+      }
+      throw e;
+    }
   };
 
   const route = async (method: string, path: string, q: URLSearchParams, req: IncomingMessage): Promise<unknown> => {
@@ -532,29 +591,10 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             ...(radius === undefined ? {} : { radius }),
           });
         }
-        case '/api/search': {
-          const query = (q.get('q') ?? '').trim();
-          const kinds = list(q, 'kinds');
-          if (query.length === 0 && kinds.length === 0) {
-            return { hits: [] };
-          }
-          const sender = q.get('sender') ?? '';
-          const threadId = int(q, 'threadId');
-          const limit = int(q, 'limit');
-          const group = q.get('group') ?? '';
-          const since = int(q, 'since');
-          return client.request({
-            type: 'search',
-            query,
-            ...(kinds.length === 0 ? {} : { kinds }),
-            ...(sender === '' ? {} : { sender }),
-            ...(threadId === undefined ? {} : { threadId }),
-            ...(group === '' ? {} : { group }),
-            ...(since === undefined ? {} : { sinceMs: since }),
-            ...(flag(q, 'current') ? { current: true } : {}),
-            ...(limit === undefined ? {} : { limit }),
-          });
-        }
+        case '/api/search':
+          return search(q);
+        case '/api/map':
+          return map(q);
         case '/api/health':
           return health();
         case '/api/usage':
@@ -590,7 +630,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           if (!GROUP_WRITES.includes(b.action as string)) {
             throw new MurmurError('bad_request', 'action must be one of ' + GROUP_WRITES.join(', '));
           }
-          return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members', 'to', 'threadId') });
+          return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members', 'to', 'threadId', 'starters') });
         case '/api/peer':
           return client.request({ type: 'peer', ...optional('action', 'handle', 'handles', 'to', 'into', 'role') });
         case '/api/prune':

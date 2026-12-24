@@ -2,7 +2,7 @@
    beside it. On a phone the entries that do not fit are under More. */
 import { $, el, h } from './dom.js';
 import { fmtN, plural } from './format.js';
-import { ROOT, health, settings, usage } from './links.js';
+import { ROOT, health, map, search, settings, usage } from './links.js';
 import { openMenu } from './windows.js';
 
 let count = 0;
@@ -35,6 +35,8 @@ export function setProblems(n) {
 }
 export function wireMore() {
   $('.r-more', el.rail).addEventListener('click', (e) => openMenu(e.currentTarget, [
+    { label: 'Map', icon: 'map', href: map() },
+    { label: 'Search', icon: 'search', href: search() },
     { label: 'Usage', icon: 'chart', href: usage() },
     { label: 'Health', icon: 'pulse', href: health() },
     { label: 'Settings', icon: 'gear', href: settings() },

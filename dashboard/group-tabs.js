@@ -5,14 +5,14 @@ import { DATE_SHORT, clientName, folderOf, machineOf, nameOf, peerOf, peerSince,
 import { api } from './api.js';
 import { openMessage } from './jump.js';
 import { here, once, toast } from './windows.js';
-import { session, thread } from './links.js';
+import { askFor, asked, session, thread } from './links.js';
 import { avatar } from './people.js';
 import { makePicker } from './picker.js';
 import { groupCall } from './store.js';
 import { followGroup, renameThread } from './thread-head.js';
 import { holdKeys, lendThread, returnThread } from './thread.js';
 import { openConversation } from './compose.js';
-import { OLD, STATE_WORD, cut, draw, failure, follow, groupOf, meter, muted, note, rowLink } from './rows.js';
+import { OLD, STATE_WORD, cut, draw, failure, follow, groupOf, meter, muted, none, note, rowLink } from './rows.js';
 import { closeWin, win } from './new-group.js';
 import { addable } from './group-facts.js';
 import { atMostEvery } from './pace.js';
@@ -45,10 +45,26 @@ const threadsPath = (name, q, filter, last) => '/api/threads?limit=' + PAGE + '&
   + (filter ? '&filter=' + filter : '') + (q ? '&text=' + encodeURIComponent(q) : '')
   + (last ? '&beforeAt=' + last.lastAt + '&beforeId=' + last.threadId : '');
 
+const SHOWS = [['', 'All'], ['open', 'Open'], ['resolved', 'Resolved'], ['archived', 'Archived']];
+/** The Threads tab keeps search and filter in its address. The window that chooses a conversation has no address of its own. */
+function askedFinder() {
+  const { q = '', show } = asked();
+  return { q, filter: SHOWS.some(([v]) => v === show) ? show : '' };
+}
+function showChips(shown, choose) {
+  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' }, SHOWS.map(([v, label]) => h('button', {
+    type: 'button', class: 'chip', 'aria-pressed': String(v === shown), text: label,
+    onclick: (e) => { for (const c of chips.children) c.setAttribute('aria-pressed', String(c === e.currentTarget)); choose(v); },
+  })));
+  return chips;
+}
+
 /** A search box, a list and Show more, over the threads of a group. `also` fetches what `render` needs besides. */
 export function threadFinder(name, { filters, row, emptyText, searchable, render, also }) {
-  let q = '';
-  let filter = '';
+  const kept = filters ? askedFinder() : { q: '', filter: '' };
+  let { q, filter } = kept;
+  const say = () => { if (filters) askFor({ q, show: filter }); };
+  say();
   let rows = null;
   let extra;
   let more = false;
@@ -56,12 +72,9 @@ export function threadFinder(name, { filters, row, emptyText, searchable, render
   let timer = 0;
   const list = h('div', { class: 'rows' });
   const input = h('input', { type: 'search', 'aria-label': 'Search threads', placeholder: 'Search threads', autocomplete: 'off', spellcheck: 'false' });
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { q = input.value.trim(); load(); }, 200); });
-  const chips = filters ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' },
-    [['', 'All'], ['open', 'Open'], ['resolved', 'Resolved'], ['archived', 'Archived']].map(([v, label]) => h('button', {
-    type: 'button', class: 'chip', 'aria-pressed': String(v === filter), text: label,
-    onclick: (e) => { filter = v; for (const c of chips.children) c.setAttribute('aria-pressed', String(c === e.currentTarget)); load(); },
-  }))) : null;
+  input.value = q;
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { q = input.value.trim(); say(); load(); }, 200); });
+  const chips = filters ? showChips(filter, (v) => { filter = v; say(); load(); }) : null;
   const moreBtn = h('button', { type: 'button', class: 'text-btn', text: 'Show more', onclick: async () => {
     const mine = seq;
     moreBtn.disabled = true;
@@ -80,8 +93,9 @@ export function threadFinder(name, { filters, row, emptyText, searchable, render
   const paint = () => {
     foot.hidden = !more;
     moreBtn.disabled = false;
-    const none = () => h('p', { class: 'rows-none', text: q ? 'No thread matches "' + q + '".' : emptyText(filter) });
-    draw(list, JSON.stringify([rows, extra, filter, q]), () => (render ? render(rows, extra, { q, filter, none }) : rows.length ? rows.map(row) : none()));
+    const nothing = () => none(q ? 'No thread matches "' + q + '".' : emptyText(filter));
+    const plain = () => (rows.length ? rows.map(row) : nothing());
+    draw(list, JSON.stringify([rows, extra, filter, q]), () => (render ? render(rows, extra, { q, filter, nothing }) : plain()));
   };
   async function load(keep) {
     const mine = ++seq;
@@ -175,14 +189,15 @@ export function conversationTab(at) {
 
 const DECISIONS_MAX = 50; // the broker's search limit
 export function decisionsTab(at) {
-  let q = '';
+  let q = asked().q || '';
   let seq = 0;
   let timer = 0;
   let hits = null;
   const listEl = h('div', { class: 'rows' }, skRow(), skRow(), skRow());
   const foot = h('p', { class: 'rows-foot muted', hidden: true });
   const input = h('input', { type: 'search', 'aria-label': 'Search decisions', placeholder: 'Search decisions', autocomplete: 'off', spellcheck: 'false' });
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { q = input.value.trim(); load(); }, 200); });
+  input.value = q;
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { q = input.value.trim(); askFor({ q }); load(); }, 200); });
   const when = (ts) => h('time', { datetime: new Date(ts).toISOString(), title: new Date(ts).toLocaleString('en'), text: DATE_SHORT.format(ts) });
   const row = (m) => h('div', { class: 'att' + (m.supersededBy ? ' old' : '') },
     avatar(m.sender),
@@ -197,7 +212,7 @@ export function decisionsTab(at) {
     foot.hidden = hits.length < DECISIONS_MAX;
     foot.textContent = 'The ' + DECISIONS_MAX + (q ? ' best matches.' : ' newest. Search to find an older one.');
     draw(listEl, JSON.stringify([q, hits]), () => (hits.length ? hits.map(row)
-      : h('p', { class: 'rows-none', text: q ? 'No decision matches "' + q + '".' : 'No decisions yet. A message of kind decision or pivot shows up here.' })));
+      : none(q ? 'No decision matches "' + q + '".' : 'No decisions yet. A message of kind decision or pivot shows up here.')));
   };
   async function load() {
     const mine = ++seq;
@@ -266,7 +281,7 @@ export function membersTab(at) {
       p.unanswered, p.backlog, p.archived, (g.archived || []).includes(p.handle)])]);
     draw(body, sig, () => {
       const beside = joiners(found, name, (hd) => change('add', hd, 'Added ' + nameOf(hd), () => picker.input.focus()));
-      if (!peers.length) return [h('p', { class: 'rows-none', text: 'No members yet.' }), beside];
+      if (!peers.length) return [none('No members yet.'), beside];
       const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
       const rows = peers.map((p, i) => {
         const archived = p.archived || (g.archived || []).includes(p.handle);

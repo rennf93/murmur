@@ -12,6 +12,7 @@ import {
   groupOfThread, isWaiting, loadGroups, markDone, noteMessage, refreshSoon, setDock, setFocusBox, showLatest, threadParticipants, threadSubject
 } from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
+import { asGroup } from './tags.js';
 import { answerNotes } from './tag-box.js';
 import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent } from './box.js';
 import { paintHead } from './thread-head.js';
@@ -55,7 +56,9 @@ function paint(dk) {
 }
 function recipientsOf(t) {
   const g = boxGroup(t);
-  return g ? ['@' + g.name] : peopleOf(t).filter((x) => x !== state.owner && !isArchived(x));
+  if (g) return ['@' + g.name];
+  const live = (list) => list.filter((x) => x !== state.owner && !isArchived(x));
+  return asGroup(live(peopleOf(t)), t.group, live(state.groups.find((x) => x.name === t.group)?.members || []));
 }
 function composer(dk) {
   const { t } = dk;

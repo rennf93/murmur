@@ -17,6 +17,10 @@ export function tagsIn(body) {
   return [...new Set([...outsideCode(body).matchAll(TAG_RE)].map((m) => m[1].toLowerCase()))];
 }
 
+/** The people a message goes to, with a group that is all among them as its one name. */
+export const asGroup = (people, group, members) => (members.length > 1 && members.every((x) => people.includes(x))
+  ? ['@' + group, ...people.filter((x) => !members.includes(x))] : people);
+
 const LIVE = ['busy', 'idle', 'online'];
 /** Every session an @everyone reaches: now, when it returns, and how many it wakes. */
 function announced(peers, mode) {

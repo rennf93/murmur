@@ -15,7 +15,7 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 | `init` | Create the murmur home (0700), the token (0600), `murmur.db` and the owner peer. Prints the home path. |
 | `serve [--daemon]` | Start the broker and print the socket path. `--daemon` re-spawns detached and returns. |
 | `mcp` | Serve the murmur MCP server over stdio. See [MCP tools](mcp.md). |
-| `hook <event> [--client <cli>]` | Run one hook. Events: `session-start`, `prompt`, `stop`, `session-end`. Clients: `claude` (default), `codex`, `gemini`, `zcode`. |
+| `hook <event> [--client <cli>]` | Run one hook. Events: `session-start`, `prompt`, `stop`, `session-end`, and `ask` and `answered` around Claude Code's question window, which print nothing. Clients: `claude` (default), `codex`, `gemini`, `zcode`. |
 | `send <targets> <body...>` | Send a message. |
 | `reply <id> <body...>` | Reply into a thread. |
 | `name <handle>` | Rename the agent session this runs in. |
@@ -93,7 +93,10 @@ murmur groups create <name>
 murmur groups add <name> <members...>
 murmur groups remove <name> <members...>
 murmur groups delete <name>
+murmur groups starters <name> owner|all
 ```
+
+`starters` sets who starts threads in a group: with `owner`, only the owner. It is the owner's to run: inside an agent's session it is refused.
 
 ## slash
 

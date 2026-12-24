@@ -20,7 +20,7 @@ import { closeStream, setConn } from './stream.js';
 import { setCount, setProblems, wireMore } from './rail.js';
 import { visit } from './cards.js';
 import { openComposer } from './compose.js';
-import { buildPalFilters, buildPalette, findThreads, openPalette, pal, palFilterVis, palKeys } from './palette.js';
+import { buildPalFilters, buildPalette, findThreads, openPalette, palFilterVis, palKeys } from './palette.js';
 import { onKey } from './keys.js';
 import { enter, linkCode, lostKey, returned, signedIn, signinError, takeCode, trade } from './signin.js';
 
@@ -79,7 +79,7 @@ function wireLayers() {
   }
   el.keysClose.addEventListener('click', () => closeLayer(el.keysLayer));
   el.sheetClose.addEventListener('click', () => closeLayer(el.sheetLayer));
-  el.palInput.addEventListener('input', () => { pal.mode = 'normal'; buildPalette(); palFilterVis(); findThreads(); });
+  el.palInput.addEventListener('input', () => { buildPalette(); palFilterVis(); findThreads(); });
   el.palInput.addEventListener('keydown', palKeys);
   buildPalFilters();
 }

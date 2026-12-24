@@ -1,47 +1,63 @@
 /* Search and commands. */
-import { $, debounce, el, elsewhere, empty, h, icon, sk } from './dom.js';
+import { $, debounce, el, elsewhere, empty, h, icon } from './dom.js';
 import { state } from './state.js';
 import { KINDS, PRES_ORDER, PRES_WORD, nameOf, plural, rel } from './format.js';
 import { api } from './api.js';
 import { closeLayer, openKeys, openLayer, toast } from './windows.js';
 import { toggleTheme } from './looks.js';
-import { group, session, thread, visit } from './links.js';
+import { ROOT, group, session, thread, visit, withAsked } from './links.js';
 import { PLACES, goPlace, goView, openThread } from './jump.js';
 import { loadUnasked, oldBroker, statusKnown } from './store.js';
 import { openComposer } from './compose.js';
+import { PAGE_HITS, marked, searchPath, takeFilters, viewParams } from './search-query.js';
 
 /* palette */
-export const pal = { items: [], active: 0, mode: 'normal', hits: [], q: '', kinds: new Set(), current: false, found: [], foundFor: '' };
-function markText(snippet) {
-  const out = [];
-  String(snippet || '').split(/(\[[^\]]*\])/).forEach((part) => {
-    if (part.length > 2 && part[0] === '[' && part[part.length - 1] === ']') out.push(h('mark', { text: part.slice(1, -1) }));
-    else if (part) out.push(part);
-  });
-  return out;
-}
+export const pal = { items: [], active: 0, kinds: new Set(), current: false, found: [], foundFor: '', hits: [], hitsFor: '', old: false };
+const SHOWN = 4;
 export function openPalette() {
-  pal.mode = 'normal'; pal.q = '';
   el.palInput.value = '';
+  // Each opening starts without filters; openKinds sets its own after.
+  Object.assign(pal, { kinds: new Set(), current: false, hitsFor: '' });
+  paintKinds();
   buildPalette();
   palFilterVis();
   openLayer(el.palLayer, el.palInput);
   // Opened on what is known; a page that does not keep these fresh asks now.
   loadUnasked(['threads', 'groups'])?.then(repaint);
 }
-/** The same list again, from newer data: the typed text is the input's own, the chosen row is found by its title. */
+/** The same list again, from newer data. A row moved to is found by its title, and so is the first one once something is
+    typed: what arrives late never changes what Enter opens. */
 function repaint() {
-  if (pal.mode !== 'normal' || searching) return;
-  const at = pal.items[pal.active] && pal.items[pal.active].title;
+  const at = pal.active > 0 || el.palInput.value.trim() ? pal.items[pal.active]?.title : null;
   buildPalette();
   const i = pal.items.findIndex((x) => x.title === at);
   if (i > 0) setPalActive(i, false);
 }
-function paletteItems(q) {
-  const ql = q.trim().toLowerCase();
+/** What is typed and chosen here, as the search page takes it. */
+function asked() {
+  const typed = takeFilters(el.palInput.value, true);
+  return { q: typed.rest.trim(), kinds: KINDS.filter((k) => pal.kinds.has(k) || typed.kinds.includes(k)), from: typed.from || '',
+    group: typed.group || '', thread: 0, since: '', current: pal.current, sort: '' };
+}
+const hitsPath = (v) => searchPath(v, 0, 0, v.q ? SHOWN : PAGE_HITS);
+const hitItem = (hit) => ({ icon: 'message', title: hit.firstLine || '(no subject)', snippet: hit.snippet,
+  right: nameOf(hit.sender) + ' \u00b7 ' + rel(hit.createdAt), href: thread(hit.threadId, hit.id),
+  run: () => openThread(hit.threadId, { msg: hit.id }) });
+/** The hits of this request and the way to all of them. */
+function messageGroups(v, others) {
+  const path = hitsPath(v);
+  if (!path) return others;
+  const hits = pal.hitsFor === path && pal.hits.length ? [{ label: 'Messages', items: pal.hits.map(hitItem) }] : [];
+  const title = v.q ? 'See all results for \u201c' + v.q + '\u201d' : 'See all results';
+  const sub = v.q && pal.hitsFor === path && !pal.hits.length ? 'No message has these words' : null;
+  const all = { label: 'Search', items: [{ icon: 'search', title, sub, href: withAsked(ROOT + 'search', viewParams(v)) }] };
+  return [...others, ...hits, all];
+}
+function paletteItems(v) {
+  const ql = v.q.toLowerCase();
+  // Kinds and no word: only the messages are asked for.
+  if (!ql && hitsPath(v)) return messageGroups(v, []);
   const groups = [];
-  if (ql) groups.push({ label: 'Messages', items: [{ icon: 'search', title: 'Search messages for \u201c' + q.trim() + '\u201d',
-    sub: 'Full text, across every thread', run: () => runSearch(q.trim()), keep: true }] });
   const seen = new Set();
   const all = [];
   state.threads.forEach((t) => { seen.add(t.threadId); all.push({ id: t.threadId, name: t.name, first: t.first, lastAt: t.lastAt }); });
@@ -58,7 +74,7 @@ function paletteItems(q) {
   // What the broker found over the whole history, after the loaded matches.
   if (ql && pal.foundFor === ql) for (const t of pal.found) if (!th.some((x) => x.id === t.threadId)) th.push({ id: t.threadId, name: t.name, first: t.first,
     lastAt: t.lastAt });
-  if (th.length) groups.push({ label: 'Threads', items: th.slice(0, ql ? 6 : 5)
+  if (th.length) groups.push({ label: 'Threads', items: th.slice(0, ql ? 4 : 5)
     .map((t) => ({ icon: 'message', title: t.name || t.first || '(no subject)', right: t.lastAt ? rel(t.lastAt) : '',
       href: thread(t.id), run: () => openThread(t.id) })) });
   const gs = ql ? state.groups.filter((g) => g.name.toLowerCase().includes(ql.replace(/^@/, ''))).slice(0, 6) : [];
@@ -76,17 +92,11 @@ function paletteItems(q) {
     { icon: state.themeDark ? 'sun' : 'moon', title: 'Switch theme', run: toggleTheme },
     { icon: 'keyboard', title: 'Keyboard shortcuts', right: '?', run: () => setTimeout(openKeys, 270) },
   ].filter((a) => !ql || a.title.toLowerCase().includes(ql));
-  if (acts.length) groups.push({ label: 'Actions', items: acts });
-  return groups;
+  const actions = acts.length ? [{ label: 'Actions', items: acts }] : [];
+  return [...messageGroups(v, groups), ...actions];
 }
 export function buildPalette() {
-  let groups;
-  if (pal.mode === 'hits') {
-    groups = pal.hits.length ? [{ label: pal.q ? 'Messages matching \u201c' + pal.q + '\u201d' : 'Messages: ' + [...pal.kinds].join(', '),
-      items: pal.hits.map((hit) => ({ icon: 'message', title: hit.firstLine || '(no subject)', snippet: hit.snippet,
-        right: nameOf(hit.sender) + ' \u00b7 ' + rel(hit.createdAt),
-        href: thread(hit.threadId, hit.id), run: () => openThread(hit.threadId, { msg: hit.id }) })) }] : [];
-  } else groups = paletteItems(el.palInput.value);
+  const groups = paletteItems(asked());
   pal.items = [];
   const parts = [];
   let gi = 0;
@@ -103,12 +113,11 @@ export function buildPalette() {
           onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); runPalItem(idx); } },
           h('span', { class: 'pal-ic' }, icon(it.icon, 's')),
           h('span', { class: 'pal-t' }, h('b', { title: it.title, text: it.title }),
-            it.snippet ? h('small', null, markText(it.snippet)) : (it.sub ? h('small', { text: it.sub }) : null)),
+            it.snippet ? h('small', null, marked(it.snippet, pal.old)) : (it.sub ? h('small', { text: it.sub }) : null)),
           it.right ? h('span', { class: 'pal-r', text: it.right }) : null);
       })));
   }
-  if (!pal.items.length) parts.push(empty('search', pal.mode === 'hits' ? 'No messages match' : 'No results',
-    pal.mode === 'hits' ? 'Try fewer or different words.' : 'Try a person, a thread subject or a command.'));
+  if (!pal.items.length) parts.push(empty('search', 'No results', 'Try a person, a thread subject or a command.'));
   el.palList.replaceChildren(...parts);
   // A listbox needs options; with none, the empty message is plain content.
   el.palList.setAttribute('role', pal.items.length ? 'listbox' : 'presentation');
@@ -127,28 +136,39 @@ function setPalActive(i, scroll) {
 function runPalItem(i) {
   const it = pal.items[i];
   if (!it) return;
-  if (it.keep) { it.run(); return; }
   closeLayer(el.palLayer);
   setTimeout(it.run || (() => visit(it.href)), 0);
 }
-export const findThreads = debounce(async () => {
-  const ql = el.palInput.value.trim().toLowerCase();
+/** While typing: threads by name over the whole history, and the first messages that have the words. */
+export const findThreads = debounce(() => Promise.all([moreThreads(), findHits()]), 200);
+async function moreThreads() {
+  const ql = asked().q.toLowerCase();
   if (!ql) return;
   await statusKnown;
   if (oldBroker()) return; // an old broker ignores the text and would answer with any thread
   try {
     const found = await api('/api/threads?limit=6&text=' + encodeURIComponent(ql));
-    if (pal.mode !== 'normal' || el.palInput.value.trim().toLowerCase() !== ql) return;
+    if (asked().q.toLowerCase() !== ql) return;
     pal.found = found; pal.foundFor = ql;
     repaint();
   } catch (_) { /* the loaded matches stay */ }
-}, 150);
-/** Filters apply to searches: shown once there is text to search for or results on screen. */
-export function palFilterVis() { el.palFilters.hidden = !(pal.mode === 'hits' || el.palInput.value.trim()); }
+}
+async function findHits() {
+  const path = hitsPath(asked());
+  if (!path || path === pal.hitsFor) return;
+  try {
+    const data = await api(path);
+    if (hitsPath(asked()) !== path) return;
+    pal.hits = data.hits; pal.hitsFor = path; pal.old = data.total === undefined;
+    repaint();
+  } catch (e) { toast(e.message, 'err'); }
+}
+/** Filters apply to messages: shown once there is something to look for. */
+export function palFilterVis() { el.palFilters.hidden = !(el.palInput.value.trim() || pal.kinds.size); }
 const paintKinds = () => el.palFilters.querySelectorAll('[data-k]')
   .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === '__cur' ? pal.current : pal.kinds.has(b.dataset.k))));
 export function buildPalFilters() {
-  const change = () => { paintKinds(); if (pal.mode === 'hits') runSearch(el.palInput.value.trim()); };
+  const change = () => { paintKinds(); palFilterVis(); buildPalette(); return findHits(); };
   el.palFilters.replaceChildren(
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Kinds' },
       KINDS.map((k) => h('button', { type: 'button', class: 'chip', 'data-k': k, 'aria-pressed': 'false', onclick: () => {
@@ -159,35 +179,16 @@ export function buildPalFilters() {
       pal.current = !pal.current;
       change();
     } }, 'Current decisions only'),
-    h('span', { class: 'f-hint' }, 'Tip: from:name limits to one sender'));
+    h('span', { class: 'f-hint' }, 'Tip: from:name, in:group and kind:question narrow it'));
 }
-/** The palette on the hits of these kinds, without a word to search for. */
+/** The palette on the messages of these kinds, without a word to search for. */
 export function openKinds(kinds) {
   openPalette();
   pal.kinds = new Set(kinds);
-  buildPalFilters();
   paintKinds();
-  runSearch('');
-}
-// A search under way has its skeleton in the list.
-let searching = false;
-async function runSearch(raw) {
-  if (!raw && !pal.kinds.size) return;
-  searching = true;
-  let q = raw;
-  let sender = '';
-  const fm = /(?:^|\s)from:(\S+)/i.exec(q);
-  if (fm) { sender = fm[1]; q = q.replace(fm[0], ' ').trim(); }
-  el.palList.replaceChildren(h('div', { class: 'sk-row' }, sk('60%', '14px'), sk('80%', '12px')));
-  try {
-    const qs = '&limit=20' + (pal.kinds.size ? '&kinds=' + [...pal.kinds].join(',') : '') + (sender ? '&sender=' + encodeURIComponent(sender) : '')
-      + (pal.current ? '&current=1' : '');
-    const data = q || pal.kinds.size ? await api('/api/search?q=' + encodeURIComponent(q) + qs) : { hits: [] };
-    if (el.palInput.value.trim() !== raw) return;
-    pal.mode = 'hits'; pal.hits = data.hits || []; pal.q = q || raw;
-    buildPalette();
-    palFilterVis();
-  } catch (e) { toast(e.message, 'err'); buildPalette(); } finally { searching = false; }
+  palFilterVis();
+  buildPalette();
+  return findHits();
 }
 export function palKeys(e) {
   if (e.key === 'ArrowDown') { e.preventDefault(); setPalActive(pal.active + 1, true); }

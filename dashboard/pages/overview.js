@@ -3,13 +3,13 @@ import { h, icon, rolls, sk, skRow } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import { ago, fmtN, isLive, momentOf, nameOf, plural, rel, subjectParts, timeEl } from '../format.js';
 import { api, brokerAway } from '../api.js';
-import { chat, group, groups as allGroups, health, session, sessions, thread, usage } from '../links.js';
-import { hand } from '../handover.js';
+import { chat, group, groups as allGroups, health, map, session, sessions, thread, usage, withAsked } from '../links.js';
+import { toList } from '../jump.js';
 import { healthSoon, loadInbox, loadThreads, problems, reloadAll } from '../store.js';
 import { atMostEvery, notOlderThan } from '../pace.js';
 import { counted, sinceLine, sinceTotal } from '../overview-rules.js';
 import { openKinds } from '../palette.js';
-import { draw, failure, note } from '../rows.js';
+import { draw, failure, none, note } from '../rows.js';
 import { unsettled } from '../group-facts.js';
 import { start } from '../frame.js';
 import { owed, paintAttention } from '../overview-attention.js';
@@ -89,7 +89,7 @@ function paintGroups() {
   groups.node.hidden = false;
   groups.count.textContent = fmtN(list.length);
   draw(groups.body, JSON.stringify([list.length, shown.map((g) => [g.name, g.lastAt, g.last, unsettled(g)])]), () => {
-    if (!list.length) return h('p', { class: 'lead muted', text: 'No groups yet.' });
+    if (!list.length) return none('No groups yet.');
     const all = list.length > GROUPS_SHOWN
       ? h('a', { class: 'att att-more', href: allGroups(), 'data-k': 'all', text: 'All ' + fmtN(list.length) + ' groups' }) : null;
     return [...shown.map(groupRow), all];
@@ -117,7 +117,8 @@ function paintSince() {
   const total = sinceTotal(hits, got.counts);
   since.count.textContent = total ? fmtN(total) : '';
   const said = sinceLine(hits, got.counts);
-  const piece = (p) => (p.all ? h('a', { class: 'lk', href: chat(), 'data-k': 'all', onclick: () => hand({ view: 'all' }), text: p.text })
+  const piece = (p) => (p.all ? h('a', { class: 'lk', href: withAsked(chat(), { list: 'threads' }), 'data-k': 'all', onclick: () => toList({ list: 'threads' }),
+    text: p.text })
     : p.bold ? h('b', { text: p.text }) : p.text);
   const lead = () => (said ? h('p', { class: 'lead' }, at.charAt(0).toUpperCase() + at.slice(1) + ' to now: ', said.map(piece))
     : h('p', { class: 'lead', text: 'Nothing new since ' + at + '.' }));
@@ -218,7 +219,7 @@ async function refresh() {
   paint();
 }
 function build() {
-  const need = number('Need you', chat(), () => hand({ view: 'waiting' }));
+  const need = number('Need you', chat(), () => toList({}));
   const working = number('Working now', sessions());
   const waiting = number('Waiting on each other', health());
   const trouble = number('Problems', health());
@@ -226,7 +227,7 @@ function build() {
     attention: panel('Needs attention'),
     since: panel('Since you left', h('button', { type: 'button', class: 'text-btn lk', onclick: () => openKinds(['decision']) }, 'All decisions')),
     map: panel('Right now', [h('span', { class: 'legend' }, h('span', null, h('i', { class: 'now' }), 'Last 5 min'), h('span', null, h('i'), 'Last hour')),
-      headLink('All sessions', sessions())]),
+      headLink('Explore', withAsked(map(), { period: 'hour' })), headLink('All sessions', sessions())]),
     spent: panel('Usage, last 14 days', headLink('Details', usage())),
     groups: panel('Groups', headLink('All groups', allGroups())),
   };

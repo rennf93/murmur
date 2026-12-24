@@ -4,10 +4,10 @@ import { type Fake, fakeBrowser } from './fixtures/dom.js';
 const load = async <T>(name: string): Promise<T> => await import(new URL('../dashboard/' + name, import.meta.url).href) as T;
 const thread = (id: number): object => ({ threadId: id, name: 'Thread ' + String(id), first: '', lastAt: 1, participants: [] });
 
-interface Palette { openPalette: () => void; pal: { items: Array<{ title: string }>; active: number }; palKeys: (e: object) => void; buildPalette: () => void }
+interface Palette { openPalette: () => void; pal: { items: Array<{ title: string }>; active: number; kinds: Set<string> }; palKeys: (e: object) => void; buildPalette: () => void; findThreads: () => void; openKinds: (kinds: string[]) => void }
 
 /** The palette over a fake DOM, on a page whose rounds ask for `asks`. It loaded thread 1; the broker has 2 too by now. */
-async function palette(page: { every?: number; asks?: string[] }): Promise<Palette & { asked: string[]; input: Fake; titles: () => string[]; answer: () => Promise<void> }> {
+async function palette(page: { every?: number; asks?: string[]; found?: boolean }): Promise<Palette & { asked: string[]; input: Fake; titles: () => string[]; answer: () => Promise<void> }> {
   vi.useFakeTimers();
   vi.resetModules();
   fakeBrowser();
@@ -18,7 +18,9 @@ async function palette(page: { every?: number; asks?: string[] }): Promise<Palet
     const path = url.replace(/^.*?api\//, '').replace(/\?.*$/, '');
     asked.push(path);
     await held;
-    return new Response(JSON.stringify(path === 'threads' ? [thread(2), thread(1)] : []));
+    const hit = { id: 9, threadId: 1, sender: 'bo', firstLine: 'Which limit?', snippet: 'Which \u0002limit\u0003?', createdAt: 1 };
+    const answers: Record<string, unknown> = { threads: [thread(2), thread(1)], search: { hits: page.found === false ? [] : [hit], total: 1 } };
+    return new Response(JSON.stringify(answers[path] ?? []));
   });
   // What the palette can start, none of which these press.
   for (const [name, exports] of [['windows.js', { openLayer: () => {}, closeLayer: () => {}, openKeys: () => {}, toast: () => {} }],
@@ -59,6 +61,49 @@ describe('dashboard palette', () => {
     await p.answer();
     expect(p.titles()).toContain('Thread 2');
     expect([p.input.value, p.pal.items[p.pal.active]!.title]).toEqual(['thread', chosen]);
+  });
+
+  it('shows the first messages that have the typed words, and as its last line the way to all of them', async () => {
+    const p = await palette({});
+    p.openPalette();
+    p.input.value = 'limit from:bo';
+    p.findThreads();
+    await p.answer();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(p.asked).toContain('search');
+    expect(p.titles().slice(-2)).toEqual(['Which limit?', 'See all results for \u201climit\u201d']);
+    expect((p.pal.items.at(-1) as { href?: string }).href).toBe('/search?q=limit&from=bo');
+  });
+
+  it.each([[true, undefined], [false, 'No message has these words']])('under the way to all results, with messages found: %s, says %s', async (found, said) => {
+    const p = await palette({ found });
+    p.openPalette();
+    p.input.value = 'limit';
+    p.findThreads();
+    await p.answer();
+    await vi.advanceTimersByTimeAsync(200);
+    const last = p.pal.items.at(-1) as { title: string; sub?: string | null };
+    expect([last.title, last.sub ?? undefined]).toEqual(['See all results for \u201climit\u201d', said]);
+  });
+
+  it('opens on Enter what it said before the messages arrived', async () => {
+    const p = await palette({});
+    p.openPalette();
+    p.input.value = 'limit';
+    p.buildPalette();
+    const chosen = p.pal.items[p.pal.active]!.title;
+    p.findThreads();
+    await p.answer();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(p.titles()).toContain('Which limit?');
+    expect(p.pal.items[p.pal.active]!.title).toBe(chosen);
+  });
+
+  it('opens without the filters the last opening was given', async () => {
+    const p = await palette({});
+    p.openKinds(['decision']);
+    p.openPalette();
+    expect([...p.pal.kinds]).toEqual([]);
   });
 
   it.each([

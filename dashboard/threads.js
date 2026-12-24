@@ -5,15 +5,15 @@ import { KINDS, fmtN, nameOf, plural, subjectParts, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, openMenu, openedPop, toast } from './windows.js';
 import { mqNarrow, showList } from './nav.js';
-import { chat, thread, where } from './links.js';
-import { chatTo, openThread } from './jump.js';
+import { chat, thread, where, withAsked } from './links.js';
+import { chatTo, keepChat, openThread } from './jump.js';
 import { groupItem, plusBtn, stack } from './people.js';
 import {
   addOlder, clearFilters, filterQS, listError, listQS, loadThreads, PAGE, refilter, reloadAll, setFilter, setPeopleTab, setPersonFilter, setViewName,
   toggleKind,
   unpickThread
 } from './store.js';
-import { baseRows, currentRows } from './list-rows.js';
+import { baseRows, currentRows, listAddress, listAsk, readList } from './list-rows.js';
 import { clearPicks, hideRowAct, renderBulk, showRowAct, togglePick } from './picks.js';
 
 /* What the list showed last: which rows are new, and which kinds to offer. */
@@ -53,8 +53,9 @@ function rowEl(r, tabbable, idx) {
   const hidden = Math.max(0, r.groups.length - 1) + r.kinds.length - shown.length;
   const labels = () => r.groups.map(groupItem).concat(r.kinds.map((k) => ({ dot: k, label: k })));
   const fresh = freshRows.has(r.id);
-  const node = h('a', { href: thread(r.id), draggable: 'false', class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '')
-    + (rowsEnter && idx < 10 ? ' row-in' : ''), role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked),
+  const node = h('a', { href: listAddress(thread(r.id)), draggable: 'false',
+    class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '') + (rowsEnter && idx < 10 ? ' row-in' : ''),
+    role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked),
     'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
     onclick: (e) => { if (e.shiftKey) { e.preventDefault(); togglePick(r.id, true); } },
     onmouseenter: () => showRowAct(r.id), onfocus: () => showRowAct(r.id), style: rowsEnter && idx < 10 ? { animationDelay: idx * 28 + 'ms' } : null },
@@ -107,17 +108,27 @@ function fitRow(row) {
   }
 }
 export const fitRows = () => el.list.querySelectorAll('[role="option"]').forEach(fitRow);
+/** What the list shows is in the address, and the address is kept for the way back. */
+export function sayList() {
+  if (where().page !== 'chat') return;
+  // Browsers limit how often an address may be replaced, and the list is drawn on every change.
+  const to = listAddress();
+  if (to !== location.pathname + location.search) history.replaceState(history.state, '', to);
+  keepChat();
+}
 function renderSeg() {
+  sayList();
   const n = state.inbox ? state.inbox.unreadTotal : 0;
   el.segWaitingN.textContent = n ? fmtN(n) : '';
   el.segWaitingN.classList.remove('roll');
   if (state.inbox) { void el.segWaitingN.offsetWidth; rolls(el.segWaitingN, 'seg'); }
   el.segWaiting.title = plural(n, 'message', 'messages') + ' waiting on you';
-  el.segWaiting.setAttribute('aria-label', 'Waiting on you' + (n ? ', ' + fmtN(n) : ''));
+  el.segWaiting.setAttribute('aria-label', n ? 'Waiting ' + fmtN(n) + ', on you' : 'Waiting on you');
   const tab = tabNow();
-  el.segWaiting.setAttribute('aria-pressed', String(tab === 'waiting'));
-  el.segAll.setAttribute('aria-pressed', String(tab === 'all'));
-  el.segPeople.setAttribute('aria-pressed', String(tab === 'people'));
+  for (const [link, is, list] of [[el.segWaiting, 'waiting', null], [el.segAll, 'all', 'threads'], [el.segPeople, 'people', 'people']]) {
+    if (tab === is) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
+    link.setAttribute('href', withAsked(chat(), { ...listAsk(), list }));
+  }
   // Both lists keep their place: the other one is only out of sight.
   el.threadlistWrap.classList.toggle('off', state.people);
   el.people.classList.toggle('off', !state.people);
@@ -201,6 +212,8 @@ function showRows(host, rows, focused, listed) {
   if (a) openedPop.anchor = a;
 }
 export function renderList() {
+  // A name nobody has, out of an old or mistyped address.
+  if (state.person && state.peers.length && !state.peerMap.has(state.person)) { setPersonFilter(null); refilter(); return; }
   hideRowAct(true, true);
   renderSeg();
   const host = el.list;
@@ -243,8 +256,13 @@ export function renderList() {
     el.listMore.append(h('button', { type: 'button', class: 'btn btn-outline btn-s more-btn', onclick: loadOlder, text: 'Load older threads' }));
   }
 }
+/** Another tab is a step in the history: Back returns to the one before. */
+function tabStep(to) {
+  if (tabNow() !== to) history.pushState({ list: false }, '', location.href);
+}
 export function setView(v) {
   const was = tabNow();
+  tabStep(v);
   setPeopleTab(false);
   setViewName(v); rowsEnter = true; seenRows.clear(); freshRows.clear();
   clearPicks(true);
@@ -254,8 +272,22 @@ export function setView(v) {
   announce(v === 'waiting' ? 'Waiting on you' : 'All threads');
   if (state.pane === 'view' && mqNarrow.matches) chatTo(chat());
 }
+/** Back and Forward: the list shows what the address asks for. */
+export function showAsked(params) {
+  const was = tabNow();
+  const before = listAddress('');
+  readList(params);
+  if (listAddress('') === before) return;
+  rowsEnter = true; seenRows.clear(); freshRows.clear();
+  clearPicks(true);
+  el.peerFilter.value = state.peerQ;
+  redraw('people');
+  refilter();
+  fadeFrom(was);
+}
 export function showPeople() {
   const was = tabNow();
+  tabStep('people');
   setPeopleTab(true);
   clearPicks(true);
   showList();

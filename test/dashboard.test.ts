@@ -40,12 +40,12 @@ for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.
 mkdirSync(join(assetsPath, 'sub.js'));
 
 // An invented frame and its pages, in a folder.
-const PAGE_NAMES = ['overview', 'usage', 'health', 'chat', 'groups', 'group', 'sessions', 'session', 'settings', 'missing'];
+const PAGE_NAMES = ['overview', 'usage', 'health', 'chat', 'groups', 'group', 'sessions', 'session', 'settings', 'search', 'map', 'missing'];
 function writeSite(dir: string): void {
   writeFileSync(
     join(dir, 'frame.html'),
     '<!doctype html><!--title--><a href="#threadlist">Skip to threads</a><a href="%ROOT%overview">Overview</a><a href="%ROOT%chat">Chat</a><a href="%ROOT%groups">Groups</a>' +
-      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%usage">Usage</a><a href="%ROOT%health">Health</a><a href="%ROOT%settings">Settings</a><div class="app" id="app">' +
+      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%usage">Usage</a><a href="%ROOT%health">Health</a><a href="%ROOT%settings">Settings</a><a href="%ROOT%map">Map</a><div class="app" id="app">' +
       '<h1><!--heading--></h1><!--main--></div><!--script-->',
   );
   mkdirSync(join(dir, 'pages'), { recursive: true });
@@ -549,6 +549,13 @@ describe('dashboard routes', () => {
       { type: 'search', query: 'nas model', kinds: ['decision', 'pivot'], sender: 'bob', threadId: 2, current: true, limit: 5 },
     ],
     ['GET', '/api/search?q=x', undefined, { type: 'search', query: 'x' }],
+    ['GET', '/api/search?q=x&offset=20&sort=new', undefined, { type: 'search', query: 'x', offset: 20, sort: 'new' }],
+    ['GET', '/api/search?sender=bob&offset=0', undefined, { type: 'search', query: '', sender: 'bob', offset: 0 }],
+    ['GET', '/api/search?threadId=2&offset=0', undefined, { type: 'search', query: '', threadId: 2, offset: 0 }],
+    ['GET', '/api/search?group=crew&offset=0', undefined, { type: 'search', query: '', group: 'crew', offset: 0 }],
+    ['GET', '/api/search?since=0&offset=0', undefined, { type: 'search', query: '', sinceMs: 0, offset: 0 }],
+    ['GET', '/api/map', undefined, { type: 'map', sinceMs: 0 }],
+    ['GET', '/api/map?since=17&session=bob&group=crew', undefined, { type: 'map', sinceMs: 17, handle: 'bob', group: 'crew' }],
     [
       'POST',
       '/api/send',
@@ -566,6 +573,7 @@ describe('dashboard routes', () => {
     ['GET', '/api/groups', undefined, { type: 'groups', action: 'list', detail: true }],
     ['POST', '/api/groups', { action: 'rename', name: 'crew', to: 'builders' }, { type: 'groups', action: 'rename', name: 'crew', to: 'builders' }],
     ['POST', '/api/groups', { action: 'conversation', name: 'crew', threadId: null }, { type: 'groups', action: 'conversation', name: 'crew', threadId: null }],
+    ['POST', '/api/groups', { action: 'starters', name: 'crew', starters: 'owner' }, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' }],
     ['GET', '/api/inbox?handle=bob', undefined, { type: 'inbox', unreadOnly: true, handle: 'bob' }],
     ['GET', '/api/search?kinds=decision&group=crew&since=1700', undefined, { type: 'search', query: '', kinds: ['decision'], group: 'crew', sinceMs: 1700 }],
     ['POST', '/api/peer', { action: 'rename', handle: 'a', to: 'b', stray: 1 }, { type: 'peer', action: 'rename', handle: 'a', to: 'b' }],
@@ -602,7 +610,7 @@ describe('dashboard routes', () => {
     expect(fake.request.mock.calls.map((c) => c[0])).toEqual([{ type: 'read', ids: [4, 5, 6, 7] }, { type: 'ack', ids: [4, 5, 6, 7] }]);
   });
 
-  it.each([['/api/search?q=%20'], ['/api/search']])('an empty search %s answers without asking the broker', async (path) => {
+  it.each([['/api/search?q=%20'], ['/api/search'], ['/api/search?offset=0&current=1'], ['/api/search?sender=bob']])('an empty search %s answers without asking the broker', async (path) => {
     const res = await fetch(base + path, { headers: auth });
     expect(await res.json()).toEqual({ hits: [] });
     expect(fake.request).not.toHaveBeenCalled();
@@ -758,6 +766,34 @@ describe('dashboard usage', () => {
   });
 });
 
+describe('an older broker behind the search, map and usage pages', () => {
+  const refuse = (message: string) => (): never => {
+    throw new MurmurError('bad_request', message);
+  };
+
+  it.each<[string, string, () => unknown, unknown]>([
+    ['one that does not know map', '/api/map', refuse('unknown message type: map'), { pairs: null }],
+    ['one that wants words with a filter', '/api/search?sender=bob&offset=0', refuse('query must contain a search term'), { hits: [] }],
+    ['one that ignores the day', '/api/usage?day=2026-12-20', () => ({ days: [] }), { days: null }],
+    ['one that ignores the session', '/api/usage?session=bob', () => ({ days: [] }), { days: null }],
+  ])('is told apart: %s', async (_n, path, broker, body) => {
+    responder = broker;
+    expect(await said(path)).toEqual({ status: 200, body });
+  });
+
+  it('passes the day and the session of usage on', async () => {
+    const answer = { days: [], day: '2026-12-20', handle: 'bob' };
+    responder = () => answer;
+    expect(await said('/api/usage?day=2026-12-20&session=bob')).toEqual({ status: 200, body: answer });
+    expect(fake.request).toHaveBeenCalledWith({ type: 'usage', list: true, days: 7, day: '2026-12-20', handle: 'bob' });
+  });
+
+  it.each(['/api/map', '/api/search?q=%28&offset=0'])('passes every other refusal of %s on', async (path) => {
+    responder = refuse('only the owner reads the map');
+    expect((await said(path)).status).toBe(400);
+  });
+});
+
 describe('dashboard page', () => {
   it.each([
     ['/', 'text/html', '<!doctype html><p>page</p>'],
@@ -779,6 +815,11 @@ describe('dashboard page', () => {
   it.each([
     ['/overview', 'overview', 'overview'],
     ['/usage', 'usage', 'usage'],
+    ['/search', 'search', ''],
+    ['/map', 'map', 'map'],
+    ['/map/studio-2', 'map', 'map'],
+    ['/map/@crew', 'map', 'map'],
+    ['/map/t12', 'map', 'map'],
     ['/health', 'health', 'health'],
     ['/chat', 'chat', 'chat'],
     ['/chat/t214', 'chat', 'chat'],
@@ -806,7 +847,8 @@ describe('dashboard page', () => {
     expect(text).toContain('<title>' + page + ' - murmur</title>');
     expect(text).toContain('<h1>' + page + '</h1><main>' + page + '</main>');
     expect(text).toContain('<link rel="modulepreload" href="/app.js">\n<script type="module" src="/pages/' + page + '.js"></script>');
-    expect(text.match(/\S+" aria-current="page"/g)).toEqual(['href="/' + rail + '" aria-current="page"']);
+    // Search has no entry in the rail.
+    expect(text.match(/\S+" aria-current="page"/g)).toEqual(rail === '' ? null : ['href="/' + rail + '" aria-current="page"']);
     expect(text).toContain(page === 'chat' ? 'href="#threadlist">Skip to threads' : 'href="#page-' + page + '">Skip to content');
     expect(text).not.toContain('%ROOT%');
   });
@@ -830,6 +872,8 @@ describe('dashboard page', () => {
     '/app.css/',
     '/chat/214',
     '/chat/m5',
+    '/map/a/b',
+    '/search/x',
     '/.hidden.js',
     '/pages/.hidden.js',
     '/pages/',
