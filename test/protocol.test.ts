@@ -199,6 +199,18 @@ describe('v0.2 helpers', () => {
   });
 
   it.each([
+    ['dashboard' as const, 'on the dashboard', /^\(from the owner's dashboard, where the person who runs these sessions writes: .* What needs approval in your session still needs it there\.\)$/],
+    ['command' as const, 'by command', /^\(sent as the owner by a command, which an agent can run too: .*\)$/],
+  ])('says between text and footer who wrote it when the owner did, by %s', (owner, mark, said) => {
+    const m = { ...base, sender: 'renn', owner, references: ['a.ts'] };
+    const lines = renderDelivery(m, 'body', ['bob']).split('\n');
+    expect(lines.slice(0, 3)).toEqual(['[murmur m5 t2 s1 from renn (owner, ' + mark + ') to bob]', 'body', 'refs: a.ts']);
+    expect(lines[3]).toMatch(said);
+    expect(lines.slice(4)).toEqual([replyFooter(m)]);
+    expect(renderCard({ ...m, kind: 'fyi' })).toContain(' FYI from renn (owner, ' + mark + ')] x ');
+  });
+
+  it.each([
     [null, 'FYI'],
     ['blocker' as const, 'BLOCKER'],
   ])('renderCard of kind %s is one line headed %s', (kind, label) => {

@@ -53,6 +53,7 @@ import type {
   MessageFull,
   MessageKind,
   MessageSummary,
+  OwnerBy,
   PeerStatus,
   PresenceKind,
   RecipientMatrix,
@@ -210,6 +211,23 @@ export function ftsMatch(query: string, op: 'AND' | 'OR' = 'AND'): string {
   return [...terms.values()].join(' ' + op + ' ');
 }
 
+// The words a list is searched by: each once, up to the cap of a search.
+// shortcut: folds ASCII only, as lower() in SQLite does; register a function there when other alphabets must match in any case.
+export function wordsOf(text: string): string[] {
+  return [...new Set(text.replace(/[A-Z]+/g, (s) => s.toLowerCase()).split(/\s+/).filter(Boolean))].slice(0, SEARCH_MAX_TERMS);
+}
+
+// One line of a message from shortly before the first of the words, each of them marked.
+export function lineAround(body: string, words: string[]): string {
+  const line = body.replace(/\s+/g, ' ').trim();
+  const longFirst = [...words].sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const marks = new RegExp(longFirst.join('|'), 'gi');
+  const at = line.search(marks);
+  const gap = line.indexOf(' ', at - 16) + 1;
+  const from = at <= 16 ? 0 : gap > 0 && gap <= at ? gap : at - 12;
+  return (from > 0 ? '...' : '') + line.slice(from, from + 100).replace(marks, '\u0002$&\u0003') + (line.length > from + 100 ? '...' : '');
+}
+
 function normalizeHookState(value: string | null): 'busy' | 'idle' | null {
   if (value === 'busy' || value === 'idle') {
     return value;
@@ -250,6 +268,7 @@ function summaryOf(row: MessageRow): MessageSummary {
     inReplyTo: row.inReplyTo,
     verdict: parseVerdict(row.verdict),
     via: row.via,
+    ...(row.ownerBy === null ? {} : { owner: row.ownerBy as OwnerBy }),
     ...(row.toAll ? { everyone: true as const } : {}),
     kind: parseKind(row.kind),
     supersedes: row.supersedes,
@@ -800,6 +819,7 @@ export class MurmurCore {
       supersedes: arg.supersedes ?? null,
       groups: [...new Set([...groups, ...full.groups])],
       toAll: tags.everyone,
+      ownerBy: this.ownerBy(sender, arg.dashboard),
       createdAt: ts,
     });
     if (tags.everyone) {
@@ -852,6 +872,11 @@ export class MurmurCore {
   private writesInto(sender: string, group: string): boolean {
     const mine = this.groupsOf(sender);
     return mine.length === 0 || mine.includes(group);
+  }
+
+  // Notices murmur posts in the owner's name are not their words and carry no mark.
+  private ownerBy(sender: string, dashboard = false): OwnerBy | null {
+    return this.store.getPeer(sender)?.isOwner !== true ? null : dashboard ? 'dashboard' : 'command';
   }
 
   // The one rule of a group set to "only the owner starts threads".
@@ -1105,6 +1130,7 @@ export class MurmurCore {
       kind: arg.kind ?? null,
       supersedes: null,
       toAll: tags.everyone,
+      ownerBy: this.ownerBy(sender, arg.dashboard),
       createdAt: ts,
     });
     if (tags.everyone) {
@@ -1259,10 +1285,16 @@ export class MurmurCore {
     return { handle, unreadTotal, threads };
   }
 
-  // With pendingFor, each thread also counts what waits on that handle and lists its kinds.
+  // With pendingFor, each thread also counts what waits on that handle and lists its kinds. With words, each with
+  // a message that contains them names its newest.
   threadList(limit: number, before?: { lastAt: number; threadId: number }, pendingFor?: string, opts: ThreadFilters = {}): ThreadListEntry[] {
     const group = opts.group === undefined ? undefined : stripGroupPrefix(opts.group);
-    return this.store.threadList(limit, before, { ...opts, ...(group === undefined ? {} : { group }) }).map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
+    const listed = this.store.threadList(limit, before, { ...opts, ...(group === undefined ? {} : { group }) });
+    const words = opts.words ?? [];
+    const hits = words.length === 0 ? null : this.store.newestWith(words, listed.map((t) => t.threadId));
+    const hitOf = (hit?: { id: number; sender: string; body: string }): Pick<ThreadListEntry, 'hit'> =>
+      (hit === undefined ? {} : { hit: { id: hit.id, sender: hit.sender, snippet: lineAround(hit.body, words) } });
+    return listed.map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
       ...t,
       ...askedBy(group, t.group),
       ...(group === undefined || t.group !== group ? {} : { asks: this.store.askedGroups(t.threadId) }),
@@ -1275,6 +1307,7 @@ export class MurmurCore {
           pending: this.store.threadDeliveryCount(t.threadId, pendingFor, UNREAD_STATES),
           kinds: MESSAGE_KINDS.filter((k) => this.store.threadKinds(t.threadId).includes(k)),
         }),
+      ...hitOf(hits?.get(t.threadId)),
     }));
   }
 

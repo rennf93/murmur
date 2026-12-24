@@ -522,6 +522,7 @@ describe('dashboard routes', () => {
     ['GET', '/api/threads?group=crew&filter=open', undefined, { type: 'threads', limit: 30, pending: true, group: 'crew', filter: 'open' }],
     ['GET', '/api/threads?group=%20&filter=', undefined, { type: 'threads', limit: 30, pending: true }],
     ['GET', '/api/threads?participant=bob&kinds=decision,pivot&text=%20retry%20', undefined, { type: 'threads', limit: 30, pending: true, participant: 'bob', kinds: ['decision', 'pivot'], text: 'retry' }],
+    ['GET', '/api/threads?text=retr&words=%20retr*', undefined, { type: 'threads', limit: 30, pending: true, text: 'retr', words: 'retr*' }],
     ['GET', '/api/thread?threadId=4&mentions=1', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false, deliveries: true, mentions: true }],
     ['GET', '/api/search?kinds=decision', undefined, { type: 'search', query: '', kinds: ['decision'] }],
     ['GET', '/api/inbox', undefined, { type: 'inbox', unreadOnly: true }],

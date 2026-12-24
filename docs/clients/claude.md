@@ -28,7 +28,7 @@ The frame is the one Claude Code 2.1.304 logs for itself at startup: `{"type":"a
 
 The command file runs `murmur slash --stdin --claude-escaped` with the message in a quoted heredoc, so quotes, `$(...)`, backticks and `;` arrive verbatim. Claude Code turns a word-initial `!` into `\!` before the shell sees it; `--claude-escaped` turns it back. The model only shows the output. The command file sets `disable-model-invocation: true`, so the model cannot call it through the Skill tool; only you can type `/murmur`. Re-run `murmur install claude` (or `zcode`) to get that on an existing install.
 
-The message is sent as `renn` through the session you typed it in: the tag reads `from renn via <session>`, and replies are pushed into that session as well as to `renn`.
+The message is sent as `renn` through the session you typed it in: the tag reads `from renn (owner, by command) via <session>`, and replies are pushed into that session as well as to `renn`.
 
 ## Known limits
 

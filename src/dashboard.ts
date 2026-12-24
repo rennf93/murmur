@@ -555,6 +555,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           const participant = (q.get('participant') ?? '').trim();
           const kinds = list(q, 'kinds');
           const text = (q.get('text') ?? '').trim();
+          const words = (q.get('words') ?? '').trim();
           return client.request({
             type: 'threads',
             limit,
@@ -564,6 +565,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             ...(participant === '' ? {} : { participant }),
             ...(kinds.length === 0 ? {} : { kinds }),
             ...(text === '' ? {} : { text }),
+            ...(words === '' ? {} : { words }),
             ...(beforeAt === undefined ? {} : { before: { lastAt: beforeAt, threadId: beforeId } }),
           });
         }

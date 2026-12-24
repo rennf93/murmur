@@ -2,13 +2,13 @@
 import { state } from './state.js';
 import { KINDS, nameOf } from './format.js';
 import { withAsked } from './links.js';
-import { clearFilters, setFilter, setPeerQuery, setPeopleTab, setPersonFilter, setViewName, toggleKind } from './store.js';
+import { clearFilters, setFilter, setPeerQuery, setPeopleTab, setPersonFilter, setViewName, setWords, toggleKind } from './store.js';
 
 const SHOWS = ['open', 'resolved', 'archived', 'all'];
 /** What the list shows, as an address says it. The default is left out. */
 export const listAsk = () => ({
   list: state.people ? 'people' : state.view === 'all' ? 'threads' : null, show: state.tfilter === 'unarchived' ? null : state.tfilter,
-  kinds: [...state.kinds].sort().join(','), with: state.person, q: state.peerQ,
+  kinds: [...state.kinds].sort().join(','), with: state.person, words: state.words.trim(), q: state.peerQ,
 });
 export const listAddress = (path = location.pathname) => withAsked(path, listAsk());
 /** The other way round. What nobody knows is the default. Under People the view below stays as it was. */
@@ -20,6 +20,7 @@ export function readList(params) {
   clearFilters();
   for (const k of new Set((params.kinds || '').split(','))) if (KINDS.includes(k)) toggleKind(k);
   if (params.with) setPersonFilter(params.with);
+  setWords(params.words || '');
   setPeerQuery(params.q || '');
 }
 
@@ -42,6 +43,7 @@ function waitingRows() {
     return Object.assign({
       id: t.threadId,
       subject: known ? known.first : (oldest ? oldest.firstLine : ''),
+      said: msgs.map((m) => m.firstLine),
       participants: known ? known.participants : senders,
       count,
       lastAt: known ? Math.max(known.lastAt, last) : last,
@@ -56,11 +58,16 @@ const passes = (r) => {
   const f = state.tfilter;
   return f === 'all' || (f === 'archived' ? r.archived : f === 'unarchived' ? !r.archived : !r.archived && r.tstate === f);
 };
+/** The typed words in the title, the people and the first lines of what waits: all the page knows of it. */
+function waitsWith(r) {
+  const text = ['t' + r.id, r.name, r.subject, ...r.participants.map(nameOf), ...r.said].join('\n').toLowerCase();
+  return state.words.toLowerCase().split(/\s+/).every((w) => text.includes(w));
+}
 const allRows = () => state.threads.map((t) => Object.assign({ id: t.threadId, subject: t.first, participants: t.participants, count: t.messages,
-  lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: previewOf(t.threadId, t.messages),
+  lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: previewOf(t.threadId, t.messages), hit: t.hit,
   groups: (t.groups && t.groups.length ? t.groups : state.tgroups.get(t.threadId)) || [] }, metaOf(t))).filter(passes);
 export function baseRows() {
-  const rows = state.view === 'waiting' ? waitingRows() : allRows();
+  const rows = state.view === 'waiting' ? waitingRows().filter(waitsWith) : allRows();
   return state.person ? rows.filter((r) => r.participants.includes(state.person)) : rows;
 }
 export function currentRows() {

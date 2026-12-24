@@ -82,6 +82,8 @@ export interface MessageRow {
   groupsJson: string | null;
   // Set when the owner's @everyone sent it.
   toAll: boolean;
+  // 'dashboard' or 'command' on what the owner wrote, else null.
+  ownerBy: string | null;
   createdAt: number;
 }
 
@@ -138,6 +140,7 @@ interface MessageRecord {
   supersedes: number | null;
   groups_json: string | null;
   to_all: number;
+  owner_by: string | null;
   created_at: number;
 }
 
@@ -218,6 +221,7 @@ interface AppendMessageArgs {
   supersedes: number | null;
   groups?: string[];
   toAll?: boolean;
+  ownerBy?: string | null;
   createdAt: number;
 }
 
@@ -238,6 +242,8 @@ export interface ThreadFilters {
   participant?: string;
   kinds?: string[];
   text?: string;
+  // Lower case in ASCII, at least one.
+  words?: string[];
 }
 
 const SCHEMA_SQL = `
@@ -351,6 +357,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['messages', 'supersedes', 'INTEGER'],
   ['messages', 'groups_json', 'TEXT'],
   ['messages', 'to_all', 'INTEGER NOT NULL DEFAULT 0'],
+  ['messages', 'owner_by', 'TEXT'],
   ['groups', 'thread_id', 'INTEGER'],
   // 'owner': only the owner starts threads in the group. null: everyone.
   ['groups', 'starters', 'TEXT'],
@@ -513,9 +520,15 @@ function toMessageRow(r: MessageRecord): MessageRow {
     supersedes: r.supersedes,
     groupsJson: r.groups_json,
     toAll: r.to_all === 1,
+    ownerBy: r.owner_by,
     createdAt: r.created_at,
   };
 }
+
+// The word index stores stems, so a half-typed word misses it ("deploym" finds no "deployment").
+// shortcut: reads every message (25 ms for 7,500), add a trigram index when that gets slow.
+const CONTAINS_SQL = (words: string[]): string =>
+  words.map(() => "instr(lower(w.body || ' ' || COALESCE((SELECT group_concat(value, ' ') FROM json_each(w.refs_json)), '')), ?) > 0").join(' AND ');
 
 function toThreadMeta(r: ThreadRecord): ThreadMeta {
   return {
@@ -1202,6 +1215,7 @@ export class Store {
     supersedes: number | null;
     groups?: string[];
     toAll?: boolean;
+    ownerBy?: string | null;
     createdAt: number;
   }): { id: number; seq: number } {
     return this.appendMessageTx(arg);
@@ -1212,8 +1226,8 @@ export class Store {
       .get(arg.threadId) as NextSeqRecord | undefined;
     const seq = seqRec === undefined ? 0 : seqRec.next_seq;
     const info = this.stmt(
-      `INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, verdict, via, kind, supersedes, groups_json, to_all, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, verdict, via, kind, supersedes, groups_json, to_all, owner_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       arg.threadId,
       seq,
@@ -1231,6 +1245,7 @@ export class Store {
       arg.supersedes,
       arg.groups === undefined || arg.groups.length === 0 ? null : JSON.stringify(arg.groups),
       arg.toAll === true ? 1 : 0,
+      arg.ownerBy ?? null,
       arg.createdAt,
     );
     return { id: Number(info.lastInsertRowid), seq };
@@ -1390,6 +1405,15 @@ export class Store {
     return { from: tables + (where.length === 0 ? '' : ' WHERE ' + where.join(' AND ')), params };
   }
 
+  // The newest message with all the words in each of these threads.
+  newestWith(words: string[], threadIds: number[]): Map<number, { id: number; sender: string; body: string }> {
+    const recs = this.db.prepare(
+      'SELECT thread_id, id, sender, body FROM messages WHERE id IN (SELECT MAX(w.id) FROM messages w WHERE w.thread_id IN (' +
+      placeholders(threadIds.length) + ') AND ' + CONTAINS_SQL(words) + ' GROUP BY w.thread_id)',
+    ).all(...threadIds, ...words) as Array<{ thread_id: number; id: number; sender: string; body: string }>;
+    return new Map(recs.map(({ thread_id, ...message }) => [thread_id, message]));
+  }
+
   // Messages since then by kind, 'none' for those without one, in the same thread and group as a search.
   countByKind(sinceMs: number, threadId?: number, group?: string): Record<string, number> {
     const where = ['created_at >= ?'];
@@ -1435,7 +1459,8 @@ export class Store {
   // threads where some message went to that group; filter is by thread state
   // (open and resolved exclude archived ones). participant wrote or received
   // there, kinds are any of the thread's messages, and text is part of the name
-  // or the opening line, or the thread's id.
+  // or the opening line, or the thread's id. words widens text to the threads
+  // where one message contains them all.
   threadList(limit: number, before?: { lastAt: number; threadId: number }, opts: ThreadFilters = {}): Array<{
     threadId: number;
     latestSeq: number;
@@ -1473,16 +1498,24 @@ export class Store {
       where.push('m.thread_id IN (SELECT thread_id FROM messages WHERE kind IN (' + placeholders(opts.kinds.length) + '))');
       params.push(...opts.kinds);
     }
+    const said: string[] = [];
     if (opts.text !== undefined) {
       // instr, so nothing in the text is a pattern.
       // shortcut: lower() folds ASCII only; register a function when other alphabets must match in any case.
       const id = /^t?(\d+)$/i.exec(opts.text);
-      where.push(
-        '(m.thread_id IN (SELECT o.thread_id FROM messages o LEFT JOIN threads n ON n.id = o.thread_id WHERE o.seq = 0 AND ' +
+      said.push(
+        'm.thread_id IN (SELECT o.thread_id FROM messages o LEFT JOIN threads n ON n.id = o.thread_id WHERE o.seq = 0 AND ' +
         "(instr(lower(n.name), lower(?)) > 0 OR instr(lower(substr(o.body, 1, instr(o.body || char(10), char(10)) - 1)), lower(?)) > 0))" +
-        (id === null ? '' : ' OR m.thread_id = ?') + ')',
+        (id === null ? '' : ' OR m.thread_id = ?'),
       );
       params.push(opts.text, opts.text, ...(id === null ? [] : [Number(id[1])]));
+    }
+    if (opts.words !== undefined) {
+      said.push('m.thread_id IN (SELECT w.thread_id FROM messages w WHERE ' + CONTAINS_SQL(opts.words) + ')');
+      params.push(...opts.words);
+    }
+    if (said.length > 0) {
+      where.push('(' + said.join(' OR ') + ')');
     }
     const having: string[] = [];
     if (before !== undefined) {

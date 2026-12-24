@@ -118,6 +118,9 @@ function card(m) {
   const meta = [
     m.kind ? h('span', { class: 'badge k-' + m.kind, text: m.kind }) : null,
     m.verdict ? h('span', { class: 'badge v-' + m.verdict, text: m.verdict }) : null,
+    m.owner === 'command' ? h('span', { class: 'badge',
+      title: 'Sent in your name by /murmur or a terminal, not on the dashboard. An agent can run that command too.',
+      text: 'by command' + (m.via ? ' in ' + nameOf(m.via) : '') }) : null,
     // A reply is stored in the thread of the message it answers, so the address is known.
     m.inReplyTo ? h('a', { href: thread(m.threadId, m.inReplyTo), class: 'msg-reply', title: 'Jump to the message this replies to',
       onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openMessage(m.inReplyTo); } }, icon('reply', 'xs'), 'reply to m' + m.inReplyTo) : null,

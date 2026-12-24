@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MurmurCore, fullOf, ftsMatch, percentile, slugify } from '../src/core.js';
+import { MurmurCore, fullOf, ftsMatch, percentile, slugify, lineAround, wordsOf } from '../src/core.js';
 import type { CoreEvents } from '../src/core.js';
 import {
   CARD_MAX_AGE_MS,
@@ -2124,7 +2124,7 @@ describe('via', () => {
     const ask = core.send('boss', { threadId: null, to: ['beta'], body: 'q', via: 'alpha' });
     expect(ask.result.via).toBe('alpha');
     expect(core.threadView(ask.result.threadId, null, false).messages[0]?.via).toBe('alpha');
-    expect(ask.pushes[0]?.text).toContain('from boss via alpha to beta]');
+    expect(ask.pushes[0]?.text).toContain('from boss (owner, by command) via alpha to beta]');
     const { result, pushes } = core.reply('beta', { messageId: ask.result.messageId, body: 'r' });
     expect(pushes.map((p) => p.recipient).sort()).toEqual(['alpha', 'boss']);
     expect(store.messageById(result.messageId)?.via).toBeNull();
@@ -4184,5 +4184,27 @@ describe('a session asking its user', () => {
     expect(core.setArchive(['beta'], true)).toEqual(['beta']);
     expect(open()).toBeNull();
     expect(state(one)).toBe('acknowledged');
+  });
+});
+
+describe('the line a thread list shows of a found message', () => {
+  it.each([
+    ['a word near the start', 'the retry\n\nlimit is five', ['limit'], 'the retry \u0002limit\u0003 is five'],
+    ['a word further on', 'Quota headers on every single response limit it', ['LIMIT'], '...response \u0002limit\u0003 it'],
+    ['a word inside a long one', 'https://example.com/a/very/long/limit', ['limit'], '...a/very/long/\u0002limit\u0003'],
+    ['the longer of two words', 'a limits page', ['limit', 'limits'], 'a \u0002limits\u0003 page'],
+    ['signs that mean something in a pattern', 'why (a+b)? yes', ['(a+b)?'], 'why \u0002(a+b)?\u0003 yes'],
+    ['a word only its references have', 'see the file', ['docs/a.md'], 'see the file'],
+    ['a long message', 'limit ' + 'x'.repeat(200), ['limit'], '\u0002limit\u0003 ' + 'x'.repeat(94) + '...'],
+  ])('starts shortly before %s', (_, body, words, line) => {
+    expect(lineAround(body, words.map((w) => w.toLowerCase()))).toBe(line);
+  });
+
+  it('takes each word once, up to the cap of a search', () => {
+    expect(wordsOf(' Retry  retry\nLIMIT ')).toEqual(['retry', 'limit']);
+    expect(wordsOf(Array.from({ length: 40 }, (_, i) => 'w' + String(i)).join(' '))).toHaveLength(32);
+    expect(wordsOf('  ')).toEqual([]);
+    // SQLite's lower() leaves these as they are, so the words must stay as typed.
+    expect(wordsOf('\u00c4RGER')).toEqual(['\u00c4rger']);
   });
 });

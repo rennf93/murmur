@@ -68,7 +68,7 @@ function post(threadId, sender, body, to, o = {}) {
   const m = {
     id: nextMessage++, threadId, seq: inThread(threadId).length, sender, body,
     references: o.references || [], inReplyTo: o.inReplyTo || null, verdict: o.verdict || null,
-    kind: o.kind || null, supersedes: o.supersedes || null, groups: o.groups || [], ...(o.everyone ? { everyone: true } : {}),
+    kind: o.kind || null, supersedes: o.supersedes || null, groups: o.groups || [], ...(o.everyone ? { everyone: true } : {}), notice: o.quiet === true,
     mode: o.mode || (o.kind === 'fyi' || o.kind === 'status' ? 'notify' : 'push'),
     createdAt: o.at || Date.now(),
     deliveries: Object.entries(to).map(([recipient, state]) => ({ recipient, state })),
@@ -193,7 +193,8 @@ threads.get(more.threadId).continues = soak.threadId;
 const summary = (m) => ({
   id: m.id, threadId: m.threadId, seq: m.seq, sender: m.sender, firstLine: firstLine(m.body), truncated: false,
   references: m.references, isReply: m.inReplyTo !== null, inReplyTo: m.inReplyTo, verdict: m.verdict, via: null,
-  kind: m.kind, supersedes: m.supersedes, groups: m.groups, createdAt: m.createdAt, ...(m.everyone ? { everyone: true } : {}),
+  kind: m.kind, supersedes: m.supersedes, groups: m.groups, createdAt: m.createdAt, ...(m.sender === OWNER && !m.notice ? { owner: 'dashboard' } : {}),
+  ...(m.everyone ? { everyone: true } : {}),
 });
 const full = (m) => ({ ...summary(m), body: m.body });
 const info = (threadId) => ({ threadId, ...threads.get(threadId) });
@@ -254,11 +255,17 @@ const FILTERS = {
   waiting: (t) => !t.archived && t.waitsFor.length > 0,
 };
 
+// A word with * is a beginning; matching parts of words covers both.
+const wordsOf = (text) => (text || '').toLowerCase().split(/\s+/).map((w) => w.replace(/\*+$/, '')).filter(Boolean);
+const textOf = (m) => (m.body + ' ' + m.references.join(' ')).toLowerCase();
+
 function threadList(q) {
   const group = q.get('group');
   const person = q.get('participant');
   const kinds = (q.get('kinds') || '').split(',').filter(Boolean);
   const text = (q.get('text') || '').toLowerCase();
+  const words = wordsOf(q.get('words'));
+  const hitIn = (id) => (words.length ? inThread(id).findLast((m) => words.every((w) => textOf(m).includes(w))) : undefined);
   const beforeAt = Number(q.get('beforeAt') || Infinity);
   const beforeId = Number(q.get('beforeId') || Infinity);
   return [...threads.keys()].map(threadEntry)
@@ -266,10 +273,14 @@ function threadList(q) {
     .filter((t) => !group || ofGroup(t.threadId, group))
     .filter((t) => !person || participants(inThread(t.threadId)).includes(person))
     .filter((t) => !kinds.length || t.kinds.some((k) => kinds.includes(k)))
-    .filter((t) => !text || subject(t.threadId).toLowerCase().includes(text) || text.replace(/^t/, '') === String(t.threadId))
+    .filter((t) => (!text && !words.length) || (text && (subject(t.threadId).toLowerCase().includes(text) || text.replace(/^t/, '') === String(t.threadId))) || hitIn(t.threadId))
     .filter((t) => t.lastAt < beforeAt || (t.lastAt === beforeAt && t.threadId < beforeId))
     .sort((a, b) => b.lastAt - a.lastAt || b.threadId - a.threadId)
     .slice(0, Number(q.get('limit') || 30))
+    .map((t) => {
+      const hit = hitIn(t.threadId);
+      return hit ? { ...t, hit: { id: hit.id, sender: hit.sender, snippet: snippetOf(hit, words, true, 20) } } : t;
+    })
     .map((t) => {
       if (!group) return t;
       if (t.group !== group) return { ...t, asked: t.group };
@@ -309,8 +320,7 @@ function threadView(q) {
 function search(q) {
   const offset = q.get('offset') === null ? null : Number(q.get('offset'));
   const paged = offset !== null;
-  // A word with * is a beginning; matching parts of words covers both.
-  const words = (q.get('q') || '').toLowerCase().split(/\s+/).map((w) => w.replace(/\*+$/, '')).filter(Boolean);
+  const words = wordsOf(q.get('q'));
   const kinds = (q.get('kinds') || '').split(',').filter(Boolean);
   const group = q.get('group');
   const narrowed = ['sender', 'threadId', 'since'].some((k) => q.get(k)) || !!group;
@@ -323,7 +333,6 @@ function search(q) {
     .filter((m) => !group || groupHit(m, group, covered))
     .filter((m) => m.createdAt >= Number(q.get('since') || 0))
     .filter((m) => q.get('current') !== '1' || !messages.some((x) => x.supersedes === m.id));
-  const textOf = (m) => (m.body + ' ' + m.references.join(' ')).toLowerCase();
   let found = passing.filter((m) => words.every((w) => textOf(m).includes(w)));
   // No message has every word: those with any of them.
   const any = paged && !found.length && passing.some((m) => words.some((w) => textOf(m).includes(w)));
@@ -350,13 +359,13 @@ function search(q) {
 }
 
 // The text around the first word found. A page of hits marks every word with \u0002 and \u0003, the older answer the first with brackets.
-function snippetOf(m, words, paged) {
+function snippetOf(m, words, paged, lead = 60) {
   const low = m.body.toLowerCase();
   const word = words.find((w) => low.includes(w));
   if (!word) return firstLine(m.body);
   const at = low.indexOf(word);
   if (!paged) return m.body.slice(Math.max(0, at - 40), at) + '[' + m.body.slice(at, at + word.length) + ']' + m.body.slice(at + word.length, at + 80);
-  const from = Math.max(0, at - 60);
+  const from = Math.max(0, at - lead);
   const marks = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
   return (from ? '...' : '') + m.body.slice(from, at + 140).replace(marks, '\u0002$&\u0003') + (m.body.length > at + 140 ? '...' : '');
 }

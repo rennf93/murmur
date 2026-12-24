@@ -504,18 +504,18 @@ describe('thread', () => {
     const threadId = Number(/thread (\d+) seq/.exec(cap.out.join(''))?.[1]);
     const digest = capture();
     expect(await runCli(['thread', String(threadId)], digest.io)).toBe(0);
-    expect(digest.out.join('')).toBe('0 renn line one\n');
+    expect(digest.out.join('')).toBe('0 renn (owner, by command) line one\n');
     const full = capture();
     expect(await runCli(['thread', String(threadId), '--full'], full.io)).toBe(0);
-    expect(full.out.join('')).toBe('0 renn line one\nline two tail\n');
+    expect(full.out.join('')).toBe('0 renn (owner, by command) line one\nline two tail\n');
     const since = capture();
     expect(await runCli(['thread', '1', '--since', '0'], since.io)).toBe(0);
-    expect(since.out.join('')).toBe('1 renn second message here\n');
+    expect(since.out.join('')).toBe('1 renn (owner, by command) second message here\n');
     const all = capture();
     expect(await runCli(['thread', '1'], all.io)).toBe(0);
     expect(all.out.join('').split('\n').filter((l) => l.length > 0)).toEqual([
-      '0 renn hello multi word body',
-      '1 renn second message here',
+      '0 renn (owner, by command) hello multi word body',
+      '1 renn (owner, by command) second message here',
     ]);
   });
 
@@ -602,7 +602,7 @@ describe('thread', () => {
     ]);
     const after = capture();
     expect(await runCli(['thread', String(next)], after.io)).toBe(0);
-    expect(after.out.join('')).toBe('goes on from thread ' + String(full) + '\n0 renn go on\n');
+    expect(after.out.join('')).toBe('goes on from thread ' + String(full) + '\n0 renn (owner, by command) go on\n');
     const before = capture();
     expect(await runCli(['thread', String(full), '--since', String(THREAD_CAP - 2)], before.io)).toBe(0);
     expect(before.out.join('')).toBe('goes on in thread ' + String(next) + '\n' + String(THREAD_CAP - 1) + ' builder filler ' + String(THREAD_CAP - 1) + '\n');
@@ -623,7 +623,7 @@ describe('thread', () => {
     expect(await runCli(['send', '--thread', String(threadId), 'alice', 'q-two', 'body'], other.io)).toBe(0);
     const one = capture();
     expect(await runCli(['thread', String(threadId), '--message', String(messageId)], one.io)).toBe(0);
-    expect(one.out.join('')).toBe('0 renn q-one body\n');
+    expect(one.out.join('')).toBe('0 renn (owner, by command) q-one body\n');
     const foreign = capture();
     expect(await runCli(['thread', String(threadId), '--message', '987654'], foreign.io)).toBe(1);
     expect(foreign.err.join('')).toBe('message 987654 is not in thread ' + String(threadId) + '\n');

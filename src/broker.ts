@@ -4,7 +4,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { readToken } from './config.js';
 import { parseWireMachine, validBootId } from './machine.js';
 import type { MurmurPaths } from './config.js';
-import { isLive, type MurmurCore, type PushTarget } from './core.js';
+import { isLive, wordsOf, type MurmurCore, type PushTarget } from './core.js';
 import { nativeSend } from './native.js';
 import type { NativeSendResult } from './native.js';
 import { ProofWatcher } from './proof.js';
@@ -46,6 +46,7 @@ import type {
   HostRef,
   InboxResult,
   MessageKind,
+  OwnerBy,
   NotificationEvent,
   NotificationPayload,
   PeerResult,
@@ -1253,12 +1254,14 @@ export class Broker {
     const participant = optString(rec, 'participant');
     const kinds = optKinds(rec);
     const text = optString(rec, 'text');
+    const words = wordsOf(optString(rec, 'words') ?? '');
     return this.core.threadList(Math.min(limit, THREADS_MAX), before, pendingFor, {
       ...(group === undefined ? {} : { group }),
       ...(filter === undefined ? {} : { filter }),
       ...(participant === undefined ? {} : { participant }),
       ...(kinds === undefined ? {} : { kinds }),
       ...(text === undefined ? {} : { text }),
+      ...(words.length === 0 ? {} : { words }),
     });
   }
 
@@ -1716,7 +1719,7 @@ export class Broker {
         // A reply held for this wait never waited on a session that was down:
         // no queued_delivered notice, which would wake the replier for nothing.
         this.markDeliveredHop(row.id, delivery.recipient, held?.has(row.id) !== true);
-        const reply = { id: row.id, seq: row.seq, sender: row.sender, verdict: row.verdict as Verdict | null, body: row.deliveredBody };
+        const reply = { id: row.id, seq: row.seq, sender: row.sender, ...(row.ownerBy === null ? {} : { owner: row.ownerBy as OwnerBy }), verdict: row.verdict as Verdict | null, body: row.deliveredBody };
         this.fullBodies.set(reply, row.body);
         replies.push(reply);
       }

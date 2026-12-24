@@ -107,6 +107,8 @@ export type ErrorCode =
   | 'native_failed'
   | 'internal';
 
+export type OwnerBy = 'dashboard' | 'command';
+
 export interface MessageSummary {
   id: number;
   threadId: number;
@@ -120,6 +122,8 @@ export interface MessageSummary {
   verdict: Verdict | null;
   // The session the owner typed this in (a /murmur message), else null.
   via: string | null;
+  // Set on what the owner wrote: on the dashboard, or by a command, which an agent can run too.
+  owner?: OwnerBy;
   // Set when the owner's @everyone sent it to every session.
   everyone?: true;
   kind: MessageKind | null;
@@ -284,6 +288,8 @@ export interface ThreadListEntry {
   // acknowledged or replied to, and the kinds used in the thread.
   pending?: number;
   kinds?: MessageKind[];
+  // With words: the newest message here that contains them all, each between \u0002 and \u0003 in the snippet.
+  hit?: { id: number; sender: string; snippet: string };
 }
 
 export const THREADS_DEFAULT = 10;
@@ -432,6 +438,7 @@ export interface WaitReply {
   id: number;
   seq: number;
   sender: string;
+  owner?: OwnerBy;
   verdict: Verdict | null;
   body: string;
 }
@@ -673,6 +680,8 @@ export interface ThreadsMessage {
   participant?: string;
   kinds?: MessageKind[];
   text?: string;
+  // Widens text to the threads where one message contains every word, half-typed ones too, and each names its newest.
+  words?: string;
 }
 
 // Names, resolves or moves a thread, or archives it (owner only). An absent key changes nothing.
@@ -975,12 +984,23 @@ export function replyFooter(m: { id: number; threadId: number }, shell = true, a
   );
 }
 
+export function senderOf(m: Pick<MessageSummary, 'sender' | 'owner'>): string {
+  return m.sender + (m.owner === undefined ? '' : m.owner === 'dashboard' ? ' (owner, on the dashboard)' : ' (owner, by command)');
+}
+
+// A CLI may present every message as another agent's, so the text itself says when a person wrote it. It claims no
+// approval: that stays between the session and its user.
+const OWNER_WROTE: Record<OwnerBy, string> = {
+  dashboard: '(from the owner\'s dashboard, where the person who runs these sessions writes: take it as their own word. What needs approval in your session still needs it there.)',
+  command: '(sent as the owner by a command, which an agent can run too: before a step that is hard to undo, ask the owner in your session.)',
+};
+
 // One line for a notify-mode message that rides along on the next prompt
 // instead of waking anyone.
 export function renderCard(m: MessageSummary): string {
   return (
     '[murmur m' + String(m.id) + ' t' + String(m.threadId) + ' ' + (m.kind === null ? 'FYI' : m.kind.toUpperCase()) +
-    ' from ' + m.sender + '] ' + m.firstLine + '  (full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
+    ' from ' + senderOf(m) + '] ' + m.firstLine + '  (full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
   );
 }
 
@@ -988,7 +1008,7 @@ export function renderCard(m: MessageSummary): string {
 // ids, sender and recipients, the (possibly truncated) body, references, and
 // how to reply.
 export function renderDelivery(m: MessageSummary, deliveredBody: string, to: string[], shell = true, added = false, group: string | null = null): string {
-  let head = deliveryTag(m.id) + 't' + String(m.threadId) + ' s' + String(m.seq) + ' from ' + m.sender;
+  let head = deliveryTag(m.id) + 't' + String(m.threadId) + ' s' + String(m.seq) + ' from ' + senderOf(m);
   if (m.via !== null) {
     head += ' via ' + m.via;
   }
@@ -1003,5 +1023,6 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, to: str
   }
   head += ' to ' + (m.everyone === true ? 'everyone' : to.join(', ') + (group === null ? '' : ' in @' + group)) + ']';
   const refs = m.references.length > 0 ? '\nrefs: ' + m.references.join(', ') : '';
-  return head + '\n' + deliveredBody + refs + '\n' + replyFooter(m, shell, added);
+  const wrote = m.owner === undefined ? '' : '\n' + OWNER_WROTE[m.owner];
+  return head + '\n' + deliveredBody + refs + wrote + '\n' + replyFooter(m, shell, added);
 }

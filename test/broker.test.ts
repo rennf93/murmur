@@ -3232,6 +3232,42 @@ describe('socket startup', () => {
 });
 
 describe('via, titles and prune', () => {
+  it.each<[string, object, string]>([
+    ['the dashboard', { dashboard: true }, 'dashboard'],
+    ['a command', {}, 'command'],
+  ])('says in the message, the thread and a wait that the owner wrote it from %s', async (_, extra, owner) => {
+    const stack = await buildStack();
+    addOwner(stack, 'renn');
+    const agent = await connectAdapter(stack, 'agent', 6011);
+    const page = await connectPeer(stack);
+    await req<RegisterResult>(page.client, { type: 'register', clientKind: 'cli', owner: true, ...extra });
+    const sent = await req<SendResult>(page.client, { type: 'send', threadId: null, to: ['agent'], body: 'go ahead' });
+    const push = pushesOf(agent)[0]!.payload;
+    expect(push.message).toMatchObject({ sender: 'renn', owner });
+    expect(push.text).toBe(renderDelivery({ ...push.message, owner: owner as 'command' }, 'go ahead', ['agent'], false));
+    const ask = await req<SendResult>(agent.client, { type: 'send', threadId: null, to: ['renn'], body: 'may I?', kind: 'question' });
+    await req<ReplyResult>(page.client, { type: 'reply', messageId: ask.messageId, body: 'yes', verdict: 'agree' });
+    const thread = await req<ThreadResult>(agent.client, { type: 'thread', threadId: ask.threadId, sinceSeq: null, full: false });
+    expect(thread.messages.map((m) => m.owner)).toEqual([undefined, owner]);
+    expect(stack.store.messageById(sent.messageId)).toMatchObject({ ownerBy: owner });
+  });
+
+  it('marks the owner in the replies a wait hands over, and no notice posted in their name', async () => {
+    const stack = await buildStack();
+    addOwner(stack, 'renn');
+    const agent = await connectPeer(stack, { handle: 'agent' });
+    const page = await connectPeer(stack);
+    await req<RegisterResult>(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const ask = await req<SendResult>(agent.client, { type: 'send', threadId: null, to: ['renn'], body: 'may I?', kind: 'question' });
+    await req<ReplyResult>(page.client, { type: 'reply', messageId: ask.messageId, body: 'yes', verdict: 'agree' });
+    const got = await req<WaitResult>(agent.client, { type: 'wait', threadId: ask.threadId, until: 'all_replied', timeoutMs: 0 });
+    expect(got.replies).toMatchObject([{ sender: 'renn', owner: 'dashboard', body: 'yes' }]);
+    await req(page.client, { type: 'thread-update', threadId: ask.threadId, state: 'resolved' });
+    const thread = await req<ThreadResult>(agent.client, { type: 'thread', threadId: ask.threadId, sinceSeq: null, full: false });
+    expect(thread.messages.at(-1)).toMatchObject({ sender: 'renn', firstLine: 'Resolved this thread.' });
+    expect(thread.messages.at(-1)).not.toHaveProperty('owner');
+  });
+
   it('stamps via on owner sends and replies, and pushes replies into the typed-in session', async () => {
     const stack = await buildStack();
     addOwner(stack, 'renn');
@@ -3241,7 +3277,7 @@ describe('via, titles and prune', () => {
     await req<RegisterResult>(cli.client, { type: 'register', clientKind: 'cli', owner: true, ancestors: [1, 6001] });
     const sent = await req<SendResult>(cli.client, { type: 'send', threadId: null, to: ['target-b'], body: 'ask' });
     expect(sent.via).toBe('typed-in');
-    expect(pushesOf(target)[0]?.payload.text).toContain('from renn via typed-in to target-b]');
+    expect(pushesOf(target)[0]?.payload.text).toContain('from renn (owner, by command) via typed-in to target-b]');
     const reply = await req<ReplyResult>(target.client, { type: 'reply', messageId: sent.messageId, body: 'answer' });
     expect(stack.store.getDeliveries(reply.messageId).map((d) => d.recipient)).toEqual(['renn', 'typed-in']);
     await settle(() => pushesOf(typedIn).length > 0, 'reply pushed into the typed-in session');
@@ -3670,13 +3706,22 @@ describe('what the chat page asks for, over the wire', () => {
     await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'own note', kind: 'fyi' });
     const threads = await req<ThreadListEntry[]>(alice.client, { type: 'threads', participant: 'bob', kinds: ['decision'], text: 'RETRY' });
     expect(threads.map((t) => t.threadId)).toEqual([sent.threadId]);
+    const later = await req<SendResult>(alice.client, { type: 'send', threadId: sent.threadId, to: ['bob'], body: 'Shorter:\nretrying twice' });
+    const found = await req<ThreadListEntry[]>(alice.client, { type: 'threads', text: 'OWN', words: ' Retr TWICE retr ' });
+    // The newest message with the word is named; a thread found by its title alone has none.
+    expect(found.map((t) => t.hit)).toEqual([{ id: later.messageId, sender: 'alice', snippet: 'Shorter: \u0002retr\u0003ying \u0002twice\u0003' }, undefined]);
+    // Capitals of other alphabets as typed, a reference by its text, and none of the signs a list of references is stored with.
+    const other = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'first line\n\u00c4rger im Build', kind: 'fyi' });
+    for (const [words, ids] of [['\u00c4rger BUILD', [other.threadId]], ['A.ts', [sent.threadId]], ['["', []], ['[]', []]] as const) {
+      expect((await req<ThreadListEntry[]>(alice.client, { type: 'threads', words })).map((t) => t.threadId), words).toEqual(ids);
+    }
     const open = { type: 'thread', threadId: sent.threadId, sinceSeq: null, full: false } as const;
     expect(await req<ThreadResult>(alice.client, { ...open, mentions: true })).toMatchObject({ mentions: ['a.ts'] });
     expect(await req<ThreadResult>(alice.client, open)).not.toHaveProperty('mentions');
     expect((await req<SearchResult>(alice.client, { type: 'search', query: '', kinds: ['decision'] })).hits.map((h) => h.id)).toEqual([sent.messageId]);
     const status = await req<StatusResult>(alice.client, { type: 'status', live: true, detail: true });
     expect(status.peers.find((p) => p.handle === 'alice')).toMatchObject({ unanswered: 1 });
-    for (const bad of [{ type: 'threads', participant: 5 }, { type: 'threads', kinds: ['gossip'] }, { type: 'threads', text: 5 }, { type: 'status', detail: 1 }, { ...open, mentions: 1 }, { type: 'search', query: '' }]) {
+    for (const bad of [{ type: 'threads', participant: 5 }, { type: 'threads', kinds: ['gossip'] }, { type: 'threads', text: 5 }, { type: 'threads', words: 5 }, { type: 'status', detail: 1 }, { ...open, mentions: 1 }, { type: 'search', query: '' }]) {
       await expect(req(alice.client, bad as Parameters<typeof req>[1])).rejects.toMatchObject({ code: 'bad_request' });
     }
   });

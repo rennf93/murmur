@@ -14,7 +14,7 @@ import type { InstallClient } from './install.js';
 import { openUrl } from './open.js';
 import { OWNER_DISPLAY, identityMessage, nameMessage } from './cli-identity.js';
 import { currentHost } from './proc.js';
-import { HANDLE_RE, MurmurError, recipientsOf } from './protocol.js';
+import { HANDLE_RE, MurmurError, recipientsOf, senderOf } from './protocol.js';
 import type {
   DeliveryMode,
   GroupAction,
@@ -799,7 +799,7 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
     }
     for (const message of result.messages) {
       const text = full || messageId !== undefined ? (message.body as string) : message.firstLine;
-      out(String(message.seq) + ' ' + message.sender + ' ' + text + '\n');
+      out(String(message.seq) + ' ' + senderOf(message) + ' ' + text + '\n');
     }
     return 0;
   } finally {

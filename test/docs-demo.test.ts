@@ -94,7 +94,7 @@ beforeAll(async () => {
   const checker = await session('checker', 12);
   await session('loader', 13);
   owner = await connect();
-  const me = (await ask(owner, { type: 'register', clientKind: 'cli', owner: true, display: 'Sam', role: 'Owner' })).handle as string;
+  const me = (await ask(owner, { type: 'register', clientKind: 'cli', owner: true, dashboard: true, display: 'Sam', role: 'Owner' })).handle as string;
   await ask(owner, { type: 'groups', action: 'create', name: 'crew', members: ['lead', 'checker'] });
 
   core.countServed('lead', 'lookup', 40, 0, 400);
@@ -109,14 +109,14 @@ beforeAll(async () => {
   // In the inboxes too: a group and a reference.
   await ask(owner, { type: 'groups', action: 'create', name: 'ops', members: ['loader', me] });
   await ask(lead, { type: 'send', threadId: null, to: ['@ops'], body: 'Check the queue', references: ['docs/queue.md'] });
+  await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' });
+  await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' }).catch(() => {});
   const long = await ask(lead, { type: 'send', threadId: null, to: ['checker'], body: 'Load run' });
   // Past the send limits on purpose: one long thread and one full inbox.
   for (let i = 0; i < 400; i += 1) {
     const m = store.appendMessage({ threadId: long.threadId, sender: 'lead', body: 'step', deliveredBody: 'step', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: clock });
     store.addDeliveries(m.id, ['loader'], clock);
   }
-  await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' });
-  await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' }).catch(() => {});
   clock += 600_000;
   // Now, not ten minutes ago: just after midnight that was another day.
   await ask(lead, { type: 'usage', report: { record: 'r1', model: 'opus', days: [{ day: dayOf(clock), fresh: 10, cached: 20, intro: 5 }] } });
@@ -183,6 +183,7 @@ describe('the demo in the docs', () => {
 
   it.each<[string, (i: Ids, group: string, handle: string) => string]>([
     ['threads', () => '/api/threads?limit=30'],
+    ['threads with a word', () => '/api/threads?limit=30&text=limit&words=limit'],
     ['inbox', () => '/api/inbox'],
     ['inbox of a session', (_i, _g, h) => '/api/inbox?handle=' + h],
     ['thread', (i) => '/api/thread?full=1&threadId=' + String(i.thread)],

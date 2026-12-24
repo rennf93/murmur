@@ -11,7 +11,4 @@ exclude = [
   '^https://github\.com/rennf93/murmur/releases/tag/',
   # The demo's dashboard is copied into the built site by scripts/docs_demo.py.
   '^file://.*/docs/demo/app$',
-  # Both answer only once this is on master and the docs are deployed: drop the two lines after that release.
-  '^https://rennf93\.github\.io/murmur/demo/$',
-  '^https://raw\.githubusercontent\.com/rennf93/murmur/master/docs/assets/dashboard/overview-light\.webp$',
 ]

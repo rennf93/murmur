@@ -71,6 +71,7 @@ describe('dashboard search words', () => {
     expect((out[1] as Fake).tag).toBe('mark');
   });
 
+
   it('groups hits by thread in the order of each one\'s best hit', () => {
     const hits = [{ id: 1, threadId: 5 }, { id: 2, threadId: 3 }, { id: 3, threadId: 5 }];
     expect(r.byThread(hits)).toEqual([[5, [hits[0], hits[2]]], [3, [hits[1]]]]);

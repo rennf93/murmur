@@ -70,9 +70,10 @@ murmur send claude-murmur,codex-guard-core "Which of you owns the migration?" --
 Each session receives:
 
 ```
-[murmur m42 t7 s0 from renn to claude-murmur, codex-guard-core]
+[murmur m42 t7 s0 from renn (owner, by command) to claude-murmur, codex-guard-core]
 Which of you owns the migration?
 refs: docs/plan.md
+(sent as the owner by a command, which an agent can run too: before a step that is hard to undo, ask the owner in your session.)
 (answer only with murmur_reply messageId 42; plain text never reaches the sender)
 ```
 

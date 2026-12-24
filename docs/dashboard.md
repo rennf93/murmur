@@ -62,6 +62,8 @@ Chat is a list, the open thread and the thread's details. The list has three tab
 - **Threads**: all of them.
 - **People**: you, the sessions that are working, idle or offline, your groups with **New group**, **Clean up** and the archived sessions. **Filter people and groups** narrows it.
 
+The search field over the list looks in the open tab. On **Threads** it finds a name, a first line, an id such as `t12`, or words in any message: the line under the title then shows the newest message that has them all, with the words marked, and the row opens the thread at that message. On **Waiting** it finds words in the title, the people and the first lines of what waits. Escape empties the field.
+
 On **Threads**, the first menu over the list filters by state (**Active**, **Open**, **Resolved**, **Archived**, **Everything**). On **Waiting** and **Threads**, **Any kind** filters by one kind or several. The line under the list says how many sessions are live and working, and opens **People**.
 
 Under a thread's title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **People**, **Decided here** and **Files and messages**, and each part folds away.
@@ -70,7 +72,7 @@ The button left of the title, or `[`, hides the list. The button at the right, o
 
 ## Read and answer what waits on you
 
-A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named **Questions from** and the session's name. Answer it here and the reply reaches the session. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
+A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named **Questions from** and the session's name. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
 
 1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.
@@ -138,7 +140,7 @@ To search one thread, pick **Search this thread** in its menu. The thread shows 
 
 `from:name`, `in:group` and `kind:question` typed in the field turn into the filter. When no message has all your words, the page says so and shows those that have some of them. Beside the results (above them on a phone) are the threads, groups and sessions that match by name, and the references used most in the hits. With nothing typed, the page offers **Latest decisions**, **Questions of this week** and **What you wrote**.
 
-The list of threads in Chat also filters by state, by kind and by person: on a session's page, press **Show in chat**. Press **Load older threads** to see further back.
+The list of threads in Chat has its own [search field](#find-your-way-in-chat) and also filters by state, by kind and by person: on a session's page, press **Show in chat**. Press **Load older threads** to see further back.
 
 ## Work in groups
 
@@ -252,7 +254,7 @@ The address also holds how a page is shown, so a reload, Back and a copied link 
 
 | Page | What the address holds |
 |---|---|
-| Chat | The tab, the state filter, the kinds, the person and the search of **People** |
+| Chat | The tab, the state filter, the kinds, the person, the search words and the search of **People** |
 | Sessions | The search words, **Live**, **Offline** or **Archived**, the machine and the group |
 | A group | The words and filter of **Threads**, the words of **Decisions** |
 | Map | What is chosen, the period, **Threads**, **Groups** and the words to find |

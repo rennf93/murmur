@@ -4,6 +4,16 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+To update: restart the broker and the dashboard.
+
+### Added
+
+- Chat: a search field over **Waiting** and **Threads**. On **Threads** it looks through names, first lines and every message, also for half-typed words, shows the message it found and opens the thread there.
+- What the owner writes is marked in every session: `from renn (owner, on the dashboard)` or `from renn (owner, by command)`, and in a full message a line that says what that means: you write on the dashboard, a command can be an agent's. Sessions that already run see it at once. It is no approval: a session that needs your permission still asks in its own window.
+- Chat: a message sent in your name by `/murmur` or a terminal says **by command**.
+- Protocol: messages of the owner have `owner`, `dashboard` or `command`.
+- Protocol: `threads` takes `words` and answers with the newest message that contains them (`hit`).
+
 ## [0.9.0] - 2026-12-24
 
 To update: restart the broker and the dashboard, then run `murmur install claude`, `murmur install hummin` and `murmur install opencode` for the CLIs you use.
