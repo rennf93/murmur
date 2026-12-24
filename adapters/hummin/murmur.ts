@@ -620,7 +620,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		name: "murmur_thread",
 		label: "Murmur Thread",
 		description:
-			"Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, only that message and the replies to it, full bodies. With threadId, read a thread: first lines by default, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state (open, resolved) or group (empty for none), it also names, resolves or moves the thread; resolving posts a notice to the participants and marks your waiting messages done.",
+			"Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, that message and its replies, full bodies. With threadId, read a thread: first lines, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state or group (empty for none), also names, resolves or moves it; resolving tells the participants and marks your waiting messages done. leave stops its messages to you until the owner adds you back.",
 		parameters: Type.Object({
 			threadId: Type.Optional(Type.Number()),
 			limit: Type.Optional(Type.Number()),
@@ -632,16 +632,18 @@ export default function murmur(pi: ExtensionAPI): void {
 			name: Type.Optional(Type.String()),
 			state: Type.Optional(Type.Union([Type.Literal("open"), Type.Literal("resolved")])),
 			group: Type.Optional(Type.String()),
+			leave: Type.Optional(Type.Boolean()),
 		}),
 		async execute(_id, p) {
 			if (p.threadId === undefined && p.messageId === undefined) return call({ type: "threads", ...(p.limit !== undefined ? { limit: p.limit } : {}) });
-			if (p.threadId !== undefined && (p.name !== undefined || p.state !== undefined || p.group !== undefined)) {
+			if (p.threadId !== undefined && (p.name !== undefined || p.state !== undefined || p.group !== undefined || p.leave === true)) {
 				const updated = await call({
 					type: "thread-update",
 					threadId: p.threadId,
 					...(p.name !== undefined ? { name: p.name } : {}),
 					...(p.state !== undefined ? { state: p.state } : {}),
 					...(p.group !== undefined ? { group: p.group === "" ? null : p.group } : {}),
+					...(p.leave === true ? { left: true } : {}),
 				});
 				if (updated.isError) return updated;
 			}

@@ -826,6 +826,13 @@ button.badge { cursor: pointer; }
 .ti.two-l { flex-direction: column; align-items: flex-start; gap: 0; }
 .ti.two-l b { white-space: normal; overflow-wrap: anywhere; }
 .tv-info .none { min-height: 0; padding: 8px; font-size: 13px; }
+.ti-row { display: flex; align-items: center; gap: 4px; }
+.ti-row .ti { flex: 1; min-width: 0; }
+.ti-row .btn-s { flex: none; margin-right: 2px; }
+.ti-row:has(.btn-s) { margin-bottom: 4px; }
+.ti-row .icon-btn { color: var(--fg-3); }
+.ti-row .icon-btn:hover { color: var(--fg); }
+.sec-l { margin: 8px 8px 2px; color: var(--fg-3); font-size: 12px; }
 .ti-refs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px; }
 .ti-refs .badge { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 24px; }
 .msg-refs button.badge, .ti-refs button.badge { min-height: 24px; }

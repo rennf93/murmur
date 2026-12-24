@@ -69,7 +69,7 @@ export const INSTRUCTIONS =
   'status are one-line cards that wake no one and lapse after 24 hours).';
 
 // Characters of INSTRUCTIONS plus the tool list as JSON, which every context holds; a test gives the new number.
-export const INTRO_CHARS = 8944;
+export const INTRO_CHARS = 8972;
 
 export const REPLY_TO =
   'Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message';
@@ -224,7 +224,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_thread', {
     _meta: META,
-    description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, only that message and the replies to it, full bodies. With threadId, read a thread: first lines by default, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state (open, resolved) or group (empty for none), it also names, resolves or moves the thread; resolving posts a notice to the participants and marks your waiting messages done.',
+    description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, that message and its replies, full bodies. With threadId, read a thread: first lines, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state or group (empty for none), also names, resolves or moves it; resolving tells the participants and marks your waiting messages done. leave stops its messages to you until the owner adds you back.',
     inputSchema: {
       threadId: z.number().int().optional(),
       limit: z.number().int().optional(),
@@ -236,19 +236,21 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
       name: z.string().optional(),
       state: z.enum(['open', 'resolved']).optional(),
       group: z.string().optional(),
+      leave: z.boolean().optional(),
     },
   }, async (args) => {
     if (args.threadId === undefined && args.messageId === undefined) {
       const list: Omit<ThreadsMessage, 'v' | 'id'> = { type: 'threads', ...(args.limit !== undefined ? { limit: args.limit } : {}) };
       return textResult(await client.request<ThreadListEntry[]>(list));
     }
-    if (args.threadId !== undefined && (args.name !== undefined || args.state !== undefined || args.group !== undefined)) {
+    if (args.threadId !== undefined && (args.name !== undefined || args.state !== undefined || args.group !== undefined || args.leave === true)) {
       const update: Omit<ThreadUpdateMessage, 'v' | 'id'> = {
         type: 'thread-update',
         threadId: args.threadId,
         ...(args.name !== undefined ? { name: args.name } : {}),
         ...(args.state !== undefined ? { state: args.state } : {}),
         ...(args.group !== undefined ? { group: args.group === '' ? null : args.group } : {}),
+        ...(args.leave === true ? { left: true } : {}),
       };
       await client.request<ThreadInfo>(update);
     }

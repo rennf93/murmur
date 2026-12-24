@@ -529,6 +529,7 @@ describe('dashboard routes', () => {
     ['POST', '/api/thread-update', { threadId: 4, name: 'Plan', state: 'resolved', archived: true, stray: 1 }, { type: 'thread-update', threadId: 4, name: 'Plan', state: 'resolved', archived: true }],
     ['POST', '/api/thread-update', { threadId: 4, name: null }, { type: 'thread-update', threadId: 4, name: null }],
     ['POST', '/api/thread-update', { threadId: 4, group: null }, { type: 'thread-update', threadId: 4, group: null }],
+    ['POST', '/api/thread-update', { threadId: 4, left: true, handle: 'bob' }, { type: 'thread-update', threadId: 4, left: true, handle: 'bob' }],
     ['GET', '/api/threads?group=crew&filter=waiting', undefined, { type: 'threads', limit: 30, pending: true, group: 'crew', filter: 'waiting' }],
     ['POST', '/api/send', { to: [], body: '@crew hi' }, { type: 'send', threadId: null, to: [], body: '@crew hi' }],
     ['POST', '/api/reply', { messageId: 9, body: '@bob hi', to: [] }, { type: 'reply', messageId: 9, body: '@bob hi', to: [] }],

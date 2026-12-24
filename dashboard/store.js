@@ -161,11 +161,14 @@ export function loadUnasked(parts) {
   const out = parts.filter((p) => !asks.includes(p));
   return out.length ? Promise.allSettled(out.map((p) => LOADERS[p]())) : null;
 }
+/** Who left a thread or was removed from it: nothing there reaches them. */
+export const outOf = (t) => (t.left || []).map((x) => x.handle);
 export function threadParticipants(t) {
   const known = state.index.get(t.id);
   if (known) return known.participants;
   const set = new Set();
   for (const m of t.messages) { set.add(m.sender); if (!m.everyone) (m.deliveries || []).forEach((d) => set.add(d.recipient)); }
+  outOf(t).forEach((x) => set.delete(x));
   return [...set];
 }
 export function threadSubject(t) {
@@ -184,7 +187,10 @@ function applyMeta(id, r) {
   if (r.group !== undefined) Object.assign(m, { group: r.group, parent: r.parent });
   const e = state.index.get(id);
   if (e) Object.assign(e, m);
-  if (state.thread && state.thread.id === id) Object.assign(state.thread, m);
+  if (!state.thread || state.thread.id !== id) return;
+  // The list says who is in the thread, and its next round is a moment away.
+  if (e) e.participants = [...new Set([...e.participants, ...outOf(state.thread)])].filter((x) => !outOf(r).includes(x)).sort();
+  Object.assign(state.thread, m, { left: r.left });
 }
 export async function threadUpdate(id, patch, o = {}) {
   const r = await api('/api/thread-update', { method: 'POST', body: Object.assign({ threadId: id }, patch) });

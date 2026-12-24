@@ -3119,6 +3119,133 @@ describe('thread names, states and archiving', () => {
   });
 });
 
+describe('who left a thread or was removed from it', () => {
+  const LEFT = 'cy left this thread and did not get this; only the owner can add it back';
+  const REMOVED = 'cy was removed from this thread and did not get this; only the owner can add it back';
+
+  // ann asked bob and cy, and cy is out: by itself, or removed by the owner.
+  function without(how: 'left' | 'removed' = 'left'): { threadId: number; messageId: number } {
+    register('ann', 'bob', 'cy');
+    store.upsertPeer('boss', null, null, true, now);
+    const { threadId, messageId } = core.send('ann', { threadId: null, to: ['bob', 'cy'], body: 'plan?', kind: 'question' }).result;
+    core.updateThread(how === 'left' ? 'cy' : 'boss', { threadId, left: true, ...(how === 'left' ? {} : { handle: 'cy' }) });
+    return { threadId, messageId };
+  }
+
+  const recipientsOf = (id: number): string[] => store.getDeliveries(id).map((d) => d.recipient);
+
+  it.each([
+    ['left', 'cy', 'Left this thread.', ['ann', 'bob'], false],
+    ['removed', 'boss', 'Removed cy from this thread.', ['ann', 'bob', 'cy'], true],
+  ] as const)('tells the others when a session %s, without waking anyone, and nothing waits on it there', (how, sender, body, told, removed) => {
+    const { threadId, messageId } = without(how);
+    const notice = core.threadView(threadId, null, true).messages[1]!;
+    expect(store.messageById(notice.id)).toMatchObject({ sender, body, kind: 'status', mode: 'notify' });
+    expect(recipientsOf(notice.id)).toEqual(told);
+    expect(core.threadInfo(threadId).left).toEqual([{ handle: 'cy', removed }]);
+    expect(core.threadList(5)[0]).toMatchObject({ participants: how === 'left' ? ['ann', 'bob'] : ['ann', 'bob', 'boss'], waitsFor: ['bob'] });
+    expect(store.getDeliveries(messageId).find((d) => d.recipient === 'cy')?.state).toBe('acknowledged');
+  });
+
+  it.each([['left', LEFT], ['removed', REMOVED]] as const)('says so to a sender who names a session that %s', (how, note) => {
+    const { threadId, messageId } = without(how);
+    const sent = core.send('ann', { threadId, to: ['bob', 'cy'], body: 'go on' }).result;
+    expect(recipientsOf(sent.messageId)).toEqual(['bob']);
+    expect(sent.notes).toEqual([note]);
+    const tagged = core.send('ann', { threadId, to: ['bob'], body: 'ask @cy too' }).result;
+    expect(tagged).toMatchObject({ notes: [note] });
+    expect(tagged.tagged).toBeUndefined();
+    expect(core.reply('bob', { messageId, body: 'done', to: ['cy'] }).result).toMatchObject({ recipients: ['ann'], notes: [note] });
+    expectCoreError(() => core.send('ann', { threadId, to: ['cy'], body: 'only you' }), 'bad_request', note);
+  });
+
+  it('keeps an answer to a session that is out, for the thread alone', () => {
+    const { threadId } = without();
+    const asked = store.appendMessage({ threadId, sender: 'cy', body: 'and?', deliveredBody: 'and?', truncated: false, refs: [], mode: 'push', isReply: false,
+      inReplyTo: null, verdict: null, via: null, kind: 'question', supersedes: null, createdAt: now }).id;
+    expect(core.replyTo(asked, 'bob')).toEqual([]);
+    expect(core.reply('bob', { messageId: asked, body: 'yes' }).result).toMatchObject({ recipients: [], notes: [LEFT] });
+  });
+
+  it('leaves it out of its group and of @everyone there without a word, and in every other thread nothing changes', () => {
+    const { threadId } = without();
+    core.groups('create', 'crew', ['ann', 'bob', 'cy']);
+    core.updateThread('ann', { threadId, group: 'crew' });
+    const team = core.send('ann', { threadId, to: ['@crew'], body: 'for the team' }).result;
+    expect(recipientsOf(team.messageId)).toEqual(['bob']);
+    expect(team.notes).toBeUndefined();
+    const all = core.send('boss', { threadId, to: ['@crew'], body: '@everyone stop', dashboard: true }).result;
+    expect(recipientsOf(all.messageId)).toEqual(['ann', 'bob']);
+    expect(recipientsOf(core.send('ann', { threadId: null, to: ['cy'], body: 'elsewhere' }).result.messageId)).toEqual(['cy']);
+    core.updateThread('bob', { threadId, left: true });
+    expectCoreError(() => core.send('ann', { threadId, to: ['@crew'], body: 'anyone?' }), 'bad_request', 'everyone you named is out of this thread');
+  });
+
+  it.each([['left', 'you left'], ['removed', 'you were removed from']] as const)('a session that %s writes nothing there until the owner adds it back', (how, says) => {
+    const { threadId, messageId } = without(how);
+    const refusal = says + ' thread ' + String(threadId) + '; only the owner can add you back. To write elsewhere, set another topic';
+    expectCoreError(() => core.send('cy', { threadId, to: ['ann'], body: 'one more' }), 'bad_request', refusal);
+    expectCoreError(() => core.reply('cy', { messageId, body: 'late' }), 'bad_request', refusal);
+    expectCoreError(() => core.updateThread('cy', { threadId, name: 'Mine' }), 'bad_request', "only the thread's participants");
+    const { info, pushes } = core.updateThread('boss', { threadId, left: false, handle: 'cy' });
+    expect(info.left).toBeUndefined();
+    expect(pushes.map((p) => [p.recipient, p.kind])).toEqual([['ann', 'queued'], ['bob', 'queued'], ['cy', 'queued']]);
+    expect(core.threadView(threadId, null, true).messages.at(-1)).toMatchObject({ sender: 'boss', body: 'Added cy back to this thread.', kind: 'status' });
+    expect(core.send('cy', { threadId, to: ['ann'], body: 'one more' }).result.threadId).toBe(threadId);
+  });
+
+  it.each([
+    ['naming it', (t: number) => core.send('boss', { threadId: t, to: ['cy'], body: 'please look' }).result.messageId],
+    ['tagging it', (t: number) => core.send('boss', { threadId: t, to: ['bob'], body: '@cy please look' }).result.messageId],
+    ['answering it', () => core.reply('boss', { messageId: 2, body: 'please look' }).result.messageId],
+  ])('the owner brings it back by %s', (_name, write) => {
+    const { threadId } = without();
+    expect(core.replyTo(2, 'boss')).toEqual(['cy']);
+    expect(recipientsOf(write(threadId))).toContain('cy');
+    expect(core.threadInfo(threadId).left).toBeUndefined();
+  });
+
+  it('the owner correcting an older message, or writing to the group, brings nobody back', () => {
+    const { threadId } = without();
+    core.groups('create', 'crew', ['ann', 'bob', 'cy']);
+    const own = core.send('boss', { threadId, to: ['bob', 'cy'], body: 'first' }).result.messageId;
+    core.updateThread('cy', { threadId, left: true });
+    expect(core.replyTo(own, 'boss')).toEqual(['bob']);
+    expect(core.reply('boss', { messageId: own, body: 'I meant second' }).result).toEqual(expect.objectContaining({ recipients: ['bob'] }));
+    expect(recipientsOf(core.send('boss', { threadId, to: ['@crew'], body: 'all of you' }).result.messageId)).toEqual(['ann', 'bob']);
+    expect(core.threadInfo(threadId).left).toEqual([{ handle: 'cy', removed: false }]);
+  });
+
+  it('stays out of the thread that goes on from a full one', () => {
+    const { threadId } = without();
+    fillThread(store, threadId);
+    const next = core.send('ann', { threadId, to: ['bob', 'cy'], body: 'goes on' }).result;
+    expect(next).toMatchObject({ continues: threadId, notes: [LEFT] });
+    expect(recipientsOf(next.messageId)).toEqual(['bob']);
+    expectCoreError(() => core.send('cy', { threadId: next.threadId, to: ['ann'], body: 'hello' }), 'bad_request', 'you left thread ' + String(next.threadId));
+  });
+
+  it.each([
+    ['a session that takes out another', 'ann', { left: true, handle: 'bob' }, 'only the owner removes another session'],
+    ['a session that comes back by itself', 'cy', { left: false }, 'only the owner adds a session back'],
+    ['the owner leaving', 'boss', { left: true }, 'the owner stays in every thread'],
+    ['a session that is not in the thread', 'boss', { left: true, handle: 'dee' }, 'dee is not in this thread'],
+    ['a handle nobody has', 'boss', { left: true, handle: 'zoe' }, 'dee'],
+  ])('refuses %s', (_name, caller, change, says) => {
+    const { threadId } = without();
+    register('dee');
+    expectCoreError(() => core.updateThread(caller, { threadId, ...change }), says === 'dee' ? 'unknown_handle' : 'bad_request', says === 'dee' ? 'zoe' : says);
+    expect(core.threadInfo(threadId).left).toEqual([{ handle: 'cy', removed: false }]);
+  });
+
+  it.each([['leaving twice', 'cy', { left: true }], ['adding back who is in', 'boss', { left: false, handle: 'bob' }]])('%s changes nothing and says nothing', (_name, caller, change) => {
+    const { threadId } = without();
+    const before = core.threadView(threadId, null).latestSeq;
+    expect(core.updateThread(caller, { threadId, ...change })).toMatchObject({ info: { left: [{ handle: 'cy', removed: false }] }, pushes: [] });
+    expect(core.threadView(threadId, null).latestSeq).toBe(before);
+  });
+});
+
 describe('status folder and machine', () => {
   const start = (handle: string, cliSessionId: string, pid: number, extra: { cwd?: string; machine?: string; machineName?: string } = {}): void => {
     core.sessionEvent({
@@ -4291,6 +4418,13 @@ describe('a session asking its user', () => {
     core.settleAsk(id);
     expect(state(two)).toBe('replied');
     expect(open()).toBeNull();
+  });
+
+  it('still reaches the owner from a session that left the thread of its questions', () => {
+    const { threadId } = core.askOwner(id, 'Go?')!;
+    core.updateThread(store.sessionById(id)!.handle, { threadId, left: true });
+    expect(core.askOwner(id, 'Go now?')).toMatchObject({ threadId });
+    expect(state(open()!)).toBe('queued');
   });
 
   it('asks the same again right after it was settled', () => {

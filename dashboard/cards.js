@@ -9,7 +9,7 @@ import { isMsgRef, openMessage, openRef, viewShown } from './jump.js';
 import { bodyBlock, inline } from './body.js';
 import { avatar, personItem, plusBtn } from './people.js';
 import { addEarlier, appendMessage, isWaiting, markDone, renameHandle, reopenThread, resolveThread, setBody, setDeliveries, threadCount } from './store.js';
-import { loadInfoSoon, paintHead, repaintHeadFull } from './thread-head.js';
+import { followGroup, loadInfoSoon, paintHead, repaintHeadFull } from './thread-head.js';
 
 let leftOffAt = null;
 /* Where the owner left off: one line before the first message since then that is not theirs. */
@@ -209,14 +209,18 @@ export async function showLive(m) {
   }
   appendLive(m);
 }
+/** The broker's own words for who leaves a thread or is back in it: they reopen nothing. */
+const WHO_IS_IN = /^(Left this thread|Removed \S+ from this thread|Added \S+ back to this thread)\.$/;
 function appendLive(m) {
   const t = state.thread;
   // The stream replays old messages when the dashboard starts: what is above the window belongs to "Show earlier".
   if (!t || t.mode !== 'latest' || m.threadId !== t.id || m.seq < t.topSeq || t.messages.some((x) => x.id === m.id)) return;
-  // Any new message reopens and unarchives a thread; the server's own resolve notice is the one exception.
+  // Any new message reopens and unarchives a thread; the server's own notices do not.
   // A notice older than the thread's last change of state says nothing new.
   const late = m.createdAt <= (t.stateAt || 0);
-  if (m.kind === 'status' && /^Resolved this thread/.test(m.body || m.firstLine || '')) { if (!late) { resolveThread(t, m); repaintHeadFull(); } }
+  const says = m.kind === 'status' ? m.body || m.firstLine || '' : '';
+  if (WHO_IS_IN.test(says)) followGroup();
+  else if (/^Resolved this thread/.test(says)) { if (!late) { resolveThread(t, m); repaintHeadFull(); } }
   else if (!late && (t.state === 'resolved' || t.archived)) { reopenThread(t); repaintHeadFull(); }
   // The live feed carries recipients but not their states: show them as updating, then read the real ones.
   if (!m.deliveries) { setDeliveries(m, (m.recipients || []).map((r) => ({ recipient: r, state: 'unknown' }))); refreshDeliveriesSoon(); }

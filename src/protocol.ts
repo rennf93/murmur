@@ -225,6 +225,8 @@ export interface ThreadInfo {
   // The group the thread belongs to, and the thread of that group it grew out of.
   group: string | null;
   parent: number | null;
+  // Only when someone is: who is out of it, and whether the owner removed them or they left.
+  left?: Array<{ handle: string; removed: boolean }>;
 }
 
 export interface ThreadResult extends ThreadInfo {
@@ -318,6 +320,8 @@ export interface RecipientMatrix {
   repliedLatencyMs: number | null;
   p50ReplyMs: number | null;
   p95ReplyMs: number | null;
+  // Out of the thread: no answer comes from it, and a wait does not hold for one.
+  left?: true;
 }
 
 export interface CollectResult {
@@ -700,7 +704,7 @@ export interface ThreadsMessage {
   words?: string;
 }
 
-// Names, resolves or moves a thread, or archives it (owner only). An absent key changes nothing.
+// Names, resolves or moves a thread, takes someone out of it, or archives it (owner only). An absent key changes nothing.
 export interface ThreadUpdateMessage {
   v: number;
   id: number;
@@ -711,6 +715,9 @@ export interface ThreadUpdateMessage {
   archived?: boolean;
   // The group it belongs to from now on, null for none.
   group?: string | null;
+  // true: handle (the caller without one) gets nothing more there. false: back in. Anything but one's own leaving is the owner's.
+  left?: boolean;
+  handle?: string;
 }
 
 export interface CollectMessage {

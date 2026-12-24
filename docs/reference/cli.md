@@ -75,6 +75,8 @@ Deletes peers that are not the owner and have no session rows, no sent messages,
 murmur thread [<id> [--since <n>] [--full] [--message <id>]]
 murmur thread <id> --group <name>
 murmur thread <id> --no-group
+murmur thread <id> --remove <handle>
+murmur thread <id> --add <handle>
 ```
 
 With no id (and no flags) it lists the 10 most recent threads, newest activity first, one per line: `t<id> s<latestSeq> <last activity ISO time> <participants> <message count> <opening first line>`.
@@ -82,6 +84,8 @@ With no id (and no flags) it lists the 10 most recent threads, newest activity f
 Without flags a thread shows its newest 50 messages and how many older ones it left out. `--since <n>` returns only messages with `seq` newer than n; `--full` includes bodies; `--message <id>` returns only that message and the replies to it (full bodies), the per-question read. An id that is not in the thread is an error. A thread linked to a full one starts with `goes on from thread <id>`, `goes on in thread <id>` or both.
 
 `--group <name>` moves the thread to that group and `--no-group` takes it out of its group; both print where it is now. Its participants and the owner may do that.
+
+`--remove <handle>` takes a session out of the thread and `--add <handle>` brings it back; both print whether it is in the thread now. Only the owner may do that, and a session may take out itself ([Leaving a thread](../concepts.md#leaving-a-thread)).
 
 After `send`, the notes on where the message went and on recipients who are gone are printed as they are, such as `in team-docs, topic limits page (14 messages)` or `docs-writer is offline since 2026-12-22 13:20, 46 messages wait for it` (UTC). After `send` and `reply`, `left out, inbox full: <names>` names the group members it was not delivered to, and `tagged: <names>` who got it because the body names them with `@` ([Tags](../concepts.md#tags)); quote such a body so the shell keeps it whole. After `send`, `thread <id> is full, this went to thread <id>, which goes on from it` says the message was moved.
 

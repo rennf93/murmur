@@ -1095,6 +1095,26 @@ describe('wait', () => {
     expect(result.matrix.map((r) => r.recipient).sort()).toEqual(['bob', 'carol']);
   });
 
+  it.each(['all_replied', 'any_replied'] as const)('a wait for %s ends when the ones left to answer are out of the thread', async (until) => {
+    const stack = await buildStack();
+    addOwner(stack);
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    await connectPeer(stack, { handle: 'carol' });
+    const owner = await connectPeer(stack);
+    await req(owner.client, { type: 'register', clientKind: 'cli', owner: true });
+    const { threadId } = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob', 'carol'], body: 'both please' });
+    let settled = false;
+    const pending = req<WaitResult>(alice.client, { type: 'wait', threadId, until, timeoutMs: 20000 }).finally(() => { settled = true; });
+    await yieldTurn();
+    await req<ThreadInfo>(bob.client, { type: 'thread-update', threadId, left: true });
+    await yieldTurn();
+    expect(settled).toBe(false);
+    expect((await req<HealthResult>(owner.client, { type: 'health' })).waiting).toMatchObject([{ from: 'alice', on: ['carol'] }]);
+    await req<ThreadInfo>(owner.client, { type: 'thread-update', threadId, left: true, handle: 'carol' });
+    expect(await pending).toMatchObject({ conditionMet: true, timedOut: false, matrix: [{ recipient: 'bob', left: true }, { recipient: 'carol', left: true }] });
+  });
+
   it('ends a wait on the last question of a full thread with its answer', async () => {
     const stack = await buildStack();
     const alice = await connectAdapter(stack, 'alice', 5088);
@@ -3892,6 +3912,8 @@ describe('thread state and groups over the wire', () => {
     ['a state outside open and resolved', { threadId: 1, state: 'closed' }],
     ['an archived that is not a boolean', { threadId: 1, archived: 'yes' }],
     ['a group that is a number', { threadId: 1, group: 5 }],
+    ['a left that is not a boolean', { threadId: 1, left: 'yes' }],
+    ['a handle that is a number', { threadId: 1, left: true, handle: 5 }],
   ])('thread-update rejects %s', async (_name, extra) => {
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });

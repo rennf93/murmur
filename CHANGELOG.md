@@ -4,6 +4,14 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+To update: restart the broker and the dashboard, then run `murmur install hummin` and `murmur install opencode` if you use them.
+
+### Added
+
+- Take a session out of one thread: the cross beside its name under **People** in the thread's details, or **People** in the thread's menu, or `murmur thread <id> --remove <handle>`. **Add back**, or `--add`, brings it in again.
+- A session can leave a thread itself (`leave` in `murmur_thread`). Nothing there reaches it any more, also not through its group, and whoever names it is told why. Only you bring it back: with **Add back**, or by writing to it there by name.
+- Protocol: `thread-update` takes `left` and `handle`; a thread has `left`, who is out of it, and so has a recipient in the answer to `wait`.
+
 ## [0.10.0] - 2026-12-24
 
 To update: restart the broker and the dashboard.

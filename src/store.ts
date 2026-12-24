@@ -274,6 +274,13 @@ CREATE TABLE IF NOT EXISTS threads (
   created_at INTEGER NOT NULL,
   created_by TEXT NOT NULL
 );
+-- Who is out of a thread, kept under the first part of its chain. removed: by the owner, else it left.
+CREATE TABLE IF NOT EXISTS thread_left (
+  thread_id INTEGER NOT NULL,
+  handle TEXT NOT NULL,
+  removed INTEGER NOT NULL,
+  PRIMARY KEY (thread_id, handle)
+);
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   thread_id INTEGER NOT NULL,
@@ -406,6 +413,10 @@ const WAITING_SQL =
   'AND NOT EXISTS (SELECT 1 FROM threads c JOIN messages a ON a.thread_id = c.id WHERE c.continues = m.thread_id AND a.id > m.id AND a.sender = d.recipient) ' +
   'AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.handle = d.recipient AND p.archived_at IS NOT NULL) ' +
   'AND m.sender != d.recipient AND t.state IS NULL AND t.archived_at IS NULL';
+
+// The first part of the thread bound here.
+const FIRST_PART_SQL =
+  '(WITH RECURSIVE up(id) AS (VALUES (?) UNION SELECT t.continues FROM threads t JOIN up ON t.id = up.id WHERE t.continues IS NOT NULL) SELECT MIN(id) FROM up)';
 
 const WAITING_FROM_SQL = 'FROM messages m JOIN deliveries d ON d.message_id = m.id LEFT JOIN threads t ON t.id = m.thread_id';
 
@@ -827,6 +838,7 @@ export class Store {
       this.stmt('UPDATE native_transports SET owner = ? WHERE owner = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE sessions SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE group_members SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
+      this.stmt('UPDATE thread_left SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE deliveries SET recipient = ? WHERE recipient = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(newHandle, oldHandle);
@@ -852,6 +864,8 @@ export class Store {
       ).run(from, into);
       this.stmt('UPDATE OR IGNORE group_members SET handle = ? WHERE handle = ?').run(into, from);
       this.stmt('DELETE FROM group_members WHERE handle = ?').run(from);
+      this.stmt('UPDATE OR IGNORE thread_left SET handle = ? WHERE handle = ?').run(into, from);
+      this.stmt('DELETE FROM thread_left WHERE handle = ?').run(from);
       this.stmt(
         'DELETE FROM deliveries WHERE (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?)) ' +
         'OR (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?))',
@@ -1635,14 +1649,30 @@ export class Store {
     this.stmt('UPDATE threads SET ' + sets.join(', ') + ' WHERE id = ?').run(...params, threadId);
   }
 
-  // Every sender and recipient of the thread.
+  // Who is out of the thread, and whether the owner removed them.
+  leftThread(threadId: number): Map<string, boolean> {
+    const recs = this.stmt('SELECT handle, removed FROM thread_left WHERE thread_id = ' + FIRST_PART_SQL + ' ORDER BY handle')
+      .all(threadId) as Array<{ handle: string; removed: number }>;
+    return new Map(recs.map((r) => [r.handle, r.removed === 1]));
+  }
+
+  // removed null: back in.
+  setLeft(threadId: number, handle: string, removed: boolean | null): void {
+    if (removed === null) {
+      this.stmt('DELETE FROM thread_left WHERE thread_id = ' + FIRST_PART_SQL + ' AND handle = ?').run(threadId, handle);
+    } else {
+      this.stmt('INSERT INTO thread_left (thread_id, handle, removed) VALUES (' + FIRST_PART_SQL + ', ?, ?)').run(threadId, handle, removed ? 1 : 0);
+    }
+  }
+
   // Who closing a thread is news to: whoever wrote in it, and whoever got more than an announcement.
   threadAudience(threadId: number): string[] {
     const recs = this.stmt(
       'SELECT sender AS handle FROM messages WHERE thread_id = ? UNION ' +
       'SELECT d.recipient FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE m.thread_id = ? AND m.to_all = 0 ORDER BY 1',
     ).all(threadId, threadId) as HandleRecord[];
-    return recs.map((r) => r.handle);
+    const left = this.leftThread(threadId);
+    return recs.map((r) => r.handle).filter((h) => !left.has(h));
   }
 
   // Everyone who wrote in a thread that began with an announcement; none in any other.
@@ -1654,12 +1684,14 @@ export class Store {
     return recs.map((r) => r.handle);
   }
 
+  // Every sender and recipient of the thread.
   threadParticipants(threadId: number): string[] {
     const recs = this.stmt(
       'SELECT sender AS handle FROM messages WHERE thread_id = ? UNION ' +
       'SELECT d.recipient FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE m.thread_id = ? ORDER BY 1',
     ).all(threadId, threadId) as HandleRecord[];
-    return recs.map((r) => r.handle);
+    const left = this.leftThread(threadId);
+    return recs.map((r) => r.handle).filter((h) => !left.has(h));
   }
 
   // Ids of the thread's messages that still wait unread on the handle.

@@ -786,17 +786,27 @@ export class MurmurCore {
     }
     const team = existing ?? continues;
     const target = team === undefined ? home : this.store.threadMeta(team)?.group ?? null;
+    // What a session asks its user goes out from everywhere.
+    if (team !== undefined && arg.quoted !== true) {
+      this.checkIn(team, sender);
+    }
     const full = this.withTags(sender, arg.to, tags, target, direct);
     const begins = (existing === null && continues === undefined) || closedTopic;
     const sentTo = [...groups, ...full.groups];
     this.checkStarts(sender, [...(begins ? [target] : []), ...(plain ? sentTo : sentTo.filter((g) => g !== target))]);
     // Sessions the written list leaves asleep stay asleep unless the text names them.
-    const recipients = [...new Set([...written, ...full.recipients.filter((h) => full.tagged.includes(h) || full.all.includes(h))])];
+    const wanted = [...new Set([...written, ...full.recipients.filter((h) => full.tagged.includes(h) || full.all.includes(h))])];
+    const here = this.within(team, sender, wanted, (h) => direct.has(h));
+    const recipients = here.names;
+    if (recipients.length === 0) {
+      throw new MurmurError('bad_request', here.notes.join('. ') || 'everyone you named is out of this thread');
+    }
     const announced = new Set(tags.everyone ? recipients : []);
     const fullInbox = this.leftOut(recipients, (h) => announced.has(h) || (match === null && direct.has(h)));
     const reached = recipients.filter((h) => !fullInbox.includes(h));
     this.checkLimits(sender, arg.body, reached.filter((h) => !announced.has(h)), some ? arg.to : recipients, 't' + String(arg.threadId) + (topic ?? ''), arg.quoted);
     this.store.setArchived(reached, null);
+    here.back.forEach((h) => this.store.setLeft(team as number, h, null));
     const ts = this.nowMs();
     let threadId: number;
     if (existing === null) {
@@ -855,7 +865,7 @@ export class MurmurCore {
     const deliveries = this.store.getDeliveries(appended.id).map(deliveryInfoOf);
     const tagged = full.tagged.filter((h) => reached.includes(h));
     // An announcement would list everyone who is gone.
-    const notes = [...this.placeNote(sender, threadId, existing === null), ...this.awayNotes(tags.everyone ? written : recipients, ts), ...full.notes];
+    const notes = [...this.placeNote(sender, threadId, existing === null), ...this.awayNotes(tags.everyone ? recipients.filter((h) => written.includes(h)) : recipients, ts), ...full.notes, ...here.notes];
     return {
       result: {
         messageId: appended.id,
@@ -871,6 +881,27 @@ export class MurmurCore {
       },
       pushes: this.pushesFor(row, reached, mode),
     };
+  }
+
+  // Who of these names is still in the thread. The others get nothing, and a sender who meant one of them is told;
+  // the owner meaning one of them brings it back.
+  private within(threadId: number | undefined, sender: string, names: string[], meant: (handle: string) => boolean): { names: string[]; back: string[]; notes: string[] } {
+    const left = threadId === undefined ? new Map<string, boolean>() : this.store.leftThread(threadId);
+    const owner = this.store.getPeer(sender)?.isOwner === true;
+    const named = names.filter((h) => left.has(h) && meant(h));
+    return {
+      names: names.filter((h) => !left.has(h) || (owner && meant(h))),
+      back: owner ? named : [],
+      notes: owner ? [] : named.map((h) => h + (left.get(h) === true ? ' was removed from' : ' left') + ' this thread and did not get this; only the owner can add it back'),
+    };
+  }
+
+  private checkIn(threadId: number, sender: string): void {
+    const removed = this.store.leftThread(threadId).get(sender);
+    if (removed !== undefined) {
+      throw new MurmurError('bad_request', 'you ' + (removed ? 'were removed from' : 'left') + ' thread ' + String(threadId) +
+        '; only the owner can add you back. To write elsewhere, set another topic');
+    }
   }
 
   // The groups a session is in; the owner counts as in none.
@@ -1074,7 +1105,8 @@ export class MurmurCore {
 
   // The same for a message that exists, before anything is written.
   replyTo(messageId: number, replier: string): string[] {
-    return this.askedBy(this.store.messageById(messageId) as MessageRow, replier);
+    const parent = this.store.messageById(messageId) as MessageRow;
+    return this.within(parent.threadId, replier, this.askedBy(parent, replier), () => parent.sender !== replier).names;
   }
 
   // Native transport row means the broker can hand the message to the
@@ -1103,6 +1135,7 @@ export class MurmurCore {
     if (parent === null) {
       throw new MurmurError('unknown_message', 'unknown message: ' + String(arg.messageId));
     }
+    this.checkIn(parent.threadId, sender);
     const direct = new Set<string>();
     const tags = this.tagsFor(sender, arg.body, arg.dashboard);
     const to = arg.to ?? [];
@@ -1113,14 +1146,17 @@ export class MurmurCore {
       : this.withTags(sender, to, tags, home, direct, asked.some((h) => h !== sender));
     this.checkStarts(sender, (full?.groups ?? []).filter((g) => g !== home));
     const added = full?.recipients ?? [];
-    const notes = full?.notes ?? tags.notes;
-    const named = [...new Set([...asked, ...added])].filter((handle) => handle !== sender);
-    // Whoever is being answered is kept; a correction of one's own message answers nobody.
+    // Whoever is being answered is meant; a correction of one's own message answers nobody.
+    const meant = (h: string): boolean => direct.has(h) || (parent.sender !== sender && asked.includes(h));
+    const here = this.within(parent.threadId, sender, [...new Set([...asked, ...added])].filter((handle) => handle !== sender), meant);
+    const notes = [...(full?.notes ?? tags.notes), ...here.notes];
+    const named = here.names;
     const announced = new Set(tags.everyone ? named : []);
-    const fullInbox = this.leftOut(named, (h) => announced.has(h) || direct.has(h) || (parent.sender !== sender && asked.includes(h)));
+    const fullInbox = this.leftOut(named, (h) => announced.has(h) || meant(h));
     const recipients = named.filter((h) => !fullInbox.includes(h));
     this.checkLimits(sender, arg.body, recipients.filter((h) => !announced.has(h)), asked, 'm' + String(parent.id));
     this.store.setArchived(recipients, null);
+    here.back.forEach((h) => this.store.setLeft(parent.threadId, h, null));
     const mode: DeliveryMode = added.length > 0 || tags.everyone ? 'push' : (parent.mode as DeliveryMode);
     const ts = this.nowMs();
     const truncation = truncateForDelivery(arg.body);
@@ -1321,7 +1357,8 @@ export class MurmurCore {
   }
 
   threadInfo(threadId: number): ThreadInfo {
-    return { threadId, ...(this.store.threadMeta(threadId) as ThreadMeta) };
+    const left = [...this.store.leftThread(threadId)].map(([handle, removed]) => ({ handle, removed }));
+    return { threadId, ...(this.store.threadMeta(threadId) as ThreadMeta), ...(left.length === 0 ? {} : { left }) };
   }
 
   // A view also links the threads it goes on from and in.
@@ -1480,6 +1517,7 @@ export class MurmurCore {
     }
     const recipients: RecipientMatrix[] = [];
     const seen = new Set<string>();
+    const left = this.store.leftThread(threadId);
     for (const delivery of this.store.getDeliveries(ask.id)) {
       if (seen.has(delivery.recipient)) {
         continue;
@@ -1500,6 +1538,7 @@ export class MurmurCore {
         repliedLatencyMs: reply === null ? null : delivery.latencyMs,
         p50ReplyMs: percentile(latencies, 0.5),
         p95ReplyMs: percentile(latencies, 0.95),
+        ...(left.has(delivery.recipient) ? { left: true as const } : {}),
       });
     }
     const verdictTally: Record<Verdict, number> = { agree: 0, disagree: 0, info: 0, choice: 0 };
@@ -1681,8 +1720,9 @@ export class MurmurCore {
       if (ask === null) {
         continue;
       }
+      const left = this.store.leftThread(threadId);
       for (const { recipient, state } of this.store.getDeliveries(ask.id)) {
-        if (state === 'replied' || recipient === handle || away.has(recipient)) {
+        if (state === 'replied' || recipient === handle || away.has(recipient) || left.has(recipient)) {
           continue;
         }
         paused.add(handle + ' ' + recipient);
@@ -1723,12 +1763,12 @@ export class MurmurCore {
     return name ?? firstLine(first).slice(0, 100);
   }
 
-  // Names, resolves, reopens, moves or archives a thread. Resolving first tells the
-  // other participants (a status notice that does not reopen the thread), then
+  // Names, resolves, reopens, moves or archives a thread, or takes someone out of it. Resolving
+  // first tells the other participants (a status notice that does not reopen the thread), then
   // marks the caller's own waiting deliveries in it read and acknowledged.
   updateThread(
     caller: string,
-    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; group?: string | null; via?: string | null },
+    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; group?: string | null; left?: boolean; handle?: string; via?: string | null },
   ): { info: ThreadInfo; pushes: PushTarget[] } {
     const meta = this.store.threadMeta(arg.threadId);
     if (meta === null) {
@@ -1749,6 +1789,10 @@ export class MurmurCore {
     if (group !== meta.group) {
       this.checkStarts(caller, [group ?? null]);
     }
+    const mover = arg.handle ?? caller;
+    if (arg.left !== undefined) {
+      this.checkLeft(caller, owner, arg.threadId, mover, arg.left);
+    }
     const ts = this.nowMs();
     let pushes: PushTarget[] = [];
     if (name !== undefined) {
@@ -1762,22 +1806,60 @@ export class MurmurCore {
         pushes = this.postResolveNotice(caller, arg.threadId, arg.via ?? null, ts);
       }
       this.store.updateThread(arg.threadId, { state: 'resolved', stateAt: ts, stateBy: caller });
-      const ids = this.store.threadUnreadIds(arg.threadId, caller);
-      this.read(caller, ids);
-      this.ack(caller, ids);
+      this.settle(arg.threadId, caller);
     } else if (arg.state === 'open') {
       this.store.updateThread(arg.threadId, { state: null, stateAt: ts, stateBy: caller });
     }
     if (arg.archived !== undefined) {
       this.store.updateThread(arg.threadId, { archivedAt: arg.archived ? ts : null });
     }
+    if (arg.left !== undefined && this.store.leftThread(arg.threadId).has(mover) !== arg.left) {
+      pushes.push(...this.takeOut(caller, arg.threadId, mover, arg.left, arg.via ?? null, ts));
+    }
     return { info: this.threadInfo(arg.threadId), pushes };
   }
 
+  private checkLeft(caller: string, owner: boolean, threadId: number, handle: string, left: boolean): void {
+    this.requirePeers([handle]);
+    if (!owner && (!left || handle !== caller)) {
+      throw new MurmurError('bad_request', left ? 'only the owner removes another session from a thread' : 'only the owner adds a session back to a thread');
+    }
+    if (this.store.getPeer(handle)?.isOwner === true) {
+      throw new MurmurError('bad_request', 'the owner stays in every thread');
+    }
+    if (left && !this.store.leftThread(threadId).has(handle) && !this.store.threadParticipants(threadId).includes(handle)) {
+      throw new MurmurError('bad_request', handle + ' is not in this thread');
+    }
+  }
+
+  // What waits on a session there is done once it is out. The notice goes out while a removed one still gets it.
+  private takeOut(caller: string, threadId: number, handle: string, left: boolean, via: string | null, ts: number): PushTarget[] {
+    if (!left) {
+      this.store.setLeft(threadId, handle, null);
+      return this.tellOthers(caller, threadId, 'Added ' + handle + ' back to this thread.', via, ts);
+    }
+    this.settle(threadId, handle);
+    const removed = handle !== caller;
+    const pushes = this.tellOthers(caller, threadId, removed ? 'Removed ' + handle + ' from this thread.' : 'Left this thread.', via, ts);
+    this.store.setLeft(threadId, handle, removed);
+    return pushes;
+  }
+
+  // Marks what waits on the handle in the thread read and acknowledged.
+  private settle(threadId: number, handle: string): void {
+    const ids = this.store.threadUnreadIds(threadId, handle);
+    this.read(handle, ids);
+    this.ack(handle, ids);
+  }
+
   private postResolveNotice(caller: string, threadId: number, via: string | null, ts: number): PushTarget[] {
+    return this.tellOthers(caller, threadId, 'Resolved this thread.', via, ts);
+  }
+
+  private tellOthers(caller: string, threadId: number, body: string, via: string | null, ts: number): PushTarget[] {
     const recipients = this.store.threadAudience(threadId).filter((h) => h !== caller && this.store.getPeer(h) !== null);
     const away = this.archivedAmong(recipients);
-    return this.postNotice(caller, threadId, recipients.filter((h) => !away.has(h)), 'Resolved this thread.', via, ts);
+    return this.postNotice(caller, threadId, recipients.filter((h) => !away.has(h)), body, via, ts);
   }
 
   // A status note in a thread that wakes nobody and does not reopen it.

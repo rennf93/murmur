@@ -3,7 +3,7 @@ import { $, cutName, debounce, el, elsewhere, h, icon } from './dom.js';
 import { onRedraw, redraw, state } from './state.js';
 import { ago, fmtN, nameOf, peerOf, plural, subjectParts } from './format.js';
 import { api } from './api.js';
-import { closePop, copyText, openMenu, openPopover, openedPop, toast } from './windows.js';
+import { closePop, copyText, once, openMenu, openPopover, openedPop, toast } from './windows.js';
 import { chat, group, search, thread, where, withAsked } from './links.js';
 import { headGroups } from './group-facts.js';
 import { atMostEvery } from './pace.js';
@@ -12,11 +12,11 @@ import { avatar, groupItem, personItem, plusBtn, plusId, stack } from './people.
 import { listButton, paintFolds, toggleInfo } from './nav.js';
 import { foldSection, prefs } from './prefs.js';
 import {
-  groupOfThread, markDone, oldBroker, setChainEnd, setContinuedBy, setThreadInfo, statusKnown, threadCount, threadParticipants, threadSubject,
+  groupOfThread, markDone, oldBroker, outOf, setChainEnd, setContinuedBy, setThreadInfo, statusKnown, threadCount, threadParticipants, threadSubject,
   refreshSoon, threadUpdate, threadWaitingIds
 } from './store.js';
 import { bulkApply, markDoneUi } from './bulk.js';
-import { none } from './rows.js';
+import { OLD, none } from './rows.js';
 
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
@@ -60,13 +60,13 @@ function groupBadges(own, sent) {
   return [own ? badge(own) : state.groups.length ? h('span', { class: 'no-group', text: 'No group' }) : null,
     sent.length ? h('span', { class: 'sent-to' }, 'Sent to ', badge(sent[0]), more) : null];
 }
-/* A move made elsewhere sends no message, so the open thread is asked where it stands. */
+/* A move made elsewhere sends no message, and who leaves says only that, so the open thread is asked where it stands. */
 export const followGroup = atMostEvery(8000, async () => {
   const t = state.thread;
   if (!t || t.group === undefined || document.hidden) return;
   const now = await api('/api/thread?threadId=' + t.id + '&around=0&radius=0').catch(() => null);
-  if (!now || state.thread !== t || (now.group === t.group && now.parent === t.parent)) return;
-  Object.assign(t, { group: now.group, parent: now.parent });
+  if (!now || state.thread !== t || (now.group === t.group && now.parent === t.parent && String(outOf(now)) === String(outOf(t)))) return;
+  Object.assign(t, { group: now.group, parent: now.parent, left: now.left });
   repaintHeadFull();
 });
 async function moveTo(t, name) {
@@ -86,6 +86,7 @@ function actions(t) {
     { label: 'Rename', icon: 'pencil', run: startRename },
     { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
     { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
+    { label: 'People', icon: 'userplus', run: () => showPeople(t) },
     t.group === undefined ? null : { label: 'Move to a group', icon: 'users', run: () => chooseGroup(t) },
     { sep: true },
     { label: 'Search this thread', icon: 'search', href: withAsked(search(), { thread: t.id }) },
@@ -194,7 +195,7 @@ function section(id, title, n, ...body) {
     btn.setAttribute('aria-expanded', String(!box.hidden));
     foldSection(id, box.hidden);
   } }, title, n == null ? null : h('span', { class: 'num', text: fmtN(n) }), icon('right', 'xs'));
-  return h('section', { class: 'sec' }, h('h2', null, btn), box);
+  return h('section', { class: 'sec', 'data-sec': id }, h('h2', null, btn), box);
 }
 /** Where the thread belongs, what it grew out of and how it goes on. An older broker says nothing of groups. */
 function about(t) {
@@ -213,11 +214,38 @@ function about(t) {
     t.state === 'resolved' ? row(t.stateBy ? 'Resolved by' : 'Resolved', by || 'Yes') : null,
     row('Messages', fmtN(threadCount(t))));
 }
-function personRow(handle) {
+function personRow(handle, sub, action) {
   const it = personItem(handle);
   const p = peerOf(handle);
-  return h(it.href ? 'a' : 'div', { class: 'ti', href: it.href, 'data-k': 'p:' + handle }, avatar(handle, 's', p && !p.isOwner ? p.presence : null),
-    cutName(it.label), h('small', { text: it.sub }));
+  return h('div', { class: 'ti-row' }, h(it.href ? 'a' : 'div', { class: 'ti', href: it.href, 'data-k': 'p:' + handle },
+    avatar(handle, 's', p && !p.isOwner ? p.presence : null), cutName(it.label), h('small', { text: sub === undefined ? it.sub : sub })), action);
+}
+const letOut = once(async (t, handle, left) => {
+  try {
+    const now = await threadUpdate(t.id, { left, handle });
+    if (outOf(now).includes(handle) !== left) throw new Error(OLD);
+    toast(left ? 'Removed ' + nameOf(handle) + ' from this thread' : 'Added ' + nameOf(handle) + ' back to this thread');
+    refreshSoon();
+  } catch (e) { toast(e.message, 'err'); }
+});
+/** Who is in the thread and who is out of it, each with the button that changes it. */
+function peopleSection(t) {
+  const people = threadParticipants(t);
+  const button = (x, cls, label, left, props) => h('button', { type: 'button', class: cls, 'data-k': 'x:' + x, 'aria-label': label,
+    onclick: () => letOut(t, x, left), ...props }, left ? icon('x', 's') : null);
+  const removeBtn = (x) => button(x, 'icon-btn sm', 'Remove ' + nameOf(x) + ' from this thread', true);
+  const backBtn = (x) => button(x, 'btn btn-outline btn-s', 'Add back ' + nameOf(x) + ' to this thread', false, { text: 'Add back' });
+  // Under a heading of their own, so a long name has the room beside its button.
+  const out = (title, removed) => {
+    const list = (t.left || []).filter((x) => x.removed === removed);
+    return list.length ? [h('p', { class: 'sec-l', text: title }), list.map((x) => personRow(x.handle, '', backBtn(x.handle)))] : null;
+  };
+  return section('people', 'People', people.length, people.map((x) => personRow(x, undefined, x === state.owner ? null : removeBtn(x))),
+    out('Left this thread', false), out('Removed from this thread', true));
+}
+function showPeople(t) {
+  foldSection('people', false);
+  openPopover($('#tv-more', el.view), peopleSection(t), { label: 'People', cls: 'tv-pop', align: 'end' });
 }
 const decidedRow = (t) => (d) => h('a', { href: thread(t.id, d.id), class: 'ti two-l', 'data-k': 'd' + d.id, onclick: (e) => {
   if (elsewhere(e)) return;
@@ -241,23 +269,27 @@ function files(t, refs) {
 }
 export function infoNodes(t) {
   const info = t.info || {};
-  const people = threadParticipants(t);
   return [
     section('about', 'About', null, about(t)),
-    section('people', 'People', people.length, people.map(personRow)),
+    peopleSection(t),
     info.decided ? section('decided', 'Decided here', info.decided.length,
       info.decided.length ? info.decided.map(decidedRow(t)) : none('No decisions yet.')) : null,
     info.mentions && info.mentions.length ? section('files', 'Files and messages', info.mentions.length, files(t, info.mentions)) : null,
   ].filter(Boolean);
 }
-/** The column painted again, with the focus where it was. */
+function repaint(host, fill) {
+  const k = host.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  fill();
+  if (k) $('[data-k="' + CSS.escape(k) + '"]', host)?.focus({ preventScroll: true });
+}
+/** The column painted again, and the people of an open popover, with the focus where it was. */
 export function paintInfo() {
   const t = state.thread;
+  if (!t) return;
   const host = $('#tv-info > div', el.view);
-  if (!t || !host) return;
-  const k = host.contains(document.activeElement) ? document.activeElement.dataset.k : null;
-  host.replaceChildren(...infoNodes(t));
-  if (k) $('[data-k="' + CSS.escape(k) + '"]', host)?.focus({ preventScroll: true });
+  if (host) repaint(host, () => host.replaceChildren(...infoNodes(t)));
+  const people = openedPop && $('[data-sec="people"]', openedPop.node);
+  if (people) repaint(openedPop.node, () => people.replaceWith(peopleSection(t)));
 }
 /** The shown thread's group has a new name: the head and the box repaint their own names, nothing is rebuilt. */
 export function renameThread() {

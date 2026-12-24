@@ -125,6 +125,7 @@ What a session sees for every message, on every path (a session without murmur t
 - `references` carries pointers (paths, commits, URLs) so artifacts stay in their repos.
 - Groups: create, list, add, remove, delete. Deleting a group never touches sessions, threads or history.
 - A thread belongs to the group of the session that starts it. A send with `topic` keeps one piece of work in one thread ([Groups and their threads](https://rennf93.github.io/murmur/concepts/#groups-and-their-threads)).
+- A session can leave a thread, and the owner can take one out of it and bring it back ([Leaving a thread](https://rennf93.github.io/murmur/concepts/#leaving-a-thread)).
 
 ## Tools and commands
 
@@ -135,7 +136,7 @@ The human surface, as the owner:
 - `/murmur <group | @group | handle[,more]> <message>`; bare `/murmur` lists peers and groups. In Claude Code and zcode the command file runs `murmur slash --stdin` with the message in a quoted heredoc, so quotes, `$(...)`, backticks and `;` arrive verbatim (Claude Code turns a word-initial `!` into `\!` before the shell sees it; `--claude-escaped` turns it back); the model only shows the output. Hummin's `/murmur` runs with no model turn at all.
 - `murmur send <targets> <body...> [--mode push|notify|silent] [--refs a,b] [--thread <id>] [--topic <name>] [--as <handle>]`
 - `murmur reply <id> <body...> [--verdict agree|disagree|info|choice] [--refs a,b] [--to a,b] [--as <handle>]`
-- `murmur status`, `murmur thread [<id> [--since <seq>] [--full] [--message <id>]]` (no id lists the recent threads), `murmur thread <id> --group <name>|--no-group`, `murmur groups [list|create|add|remove|delete|starters] ...`, `murmur name <handle>`, `murmur prune` (removes peers with no session, message, delivery, group membership or live connection, such as v0.1 leftovers, and prints their handles)
+- `murmur status`, `murmur thread [<id> [--since <seq>] [--full] [--message <id>]]` (no id lists the recent threads), `murmur thread <id> --group <name>|--no-group|--remove <handle>|--add <handle>`, `murmur groups [list|create|add|remove|delete|starters] ...`, `murmur name <handle>`, `murmur prune` (removes peers with no session, message, delivery, group membership or live connection, such as v0.1 leftovers, and prints their handles)
 
 ## Limits
 

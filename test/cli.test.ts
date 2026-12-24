@@ -645,6 +645,19 @@ describe('thread', () => {
     expect(await runCli(['groups', 'delete', 'lab'], capture().io)).toBe(0);
   });
 
+  it('takes a session out of a thread and adds it back', async () => {
+    await connectPeer('ida');
+    const sent = capture();
+    expect(await runCli(['send', 'ida', 'go'], sent.io)).toBe(0);
+    const threadId = /thread (\d+) seq/.exec(sent.out.join(''))?.[1] as string;
+    const cap = capture();
+    expect(await runCli(['thread', threadId, '--remove', 'ida'], cap.io)).toBe(0);
+    expect(await runCli(['thread', threadId, '--add', 'ida'], cap.io)).toBe(0);
+    expect(cap.out).toEqual(['ida is out of thread ' + threadId + '\n', 'ida is in thread ' + threadId + '\n']);
+    expect(await runCli(['thread', threadId, '--remove'], cap.io)).toBe(1);
+    expect(cap.err.join('')).toContain('--remove needs a value');
+  });
+
   it('says where a full thread goes on and who was left out', async () => {
     await connectPeer('ann');
     await connectPeer('ben');
