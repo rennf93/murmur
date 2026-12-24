@@ -13,7 +13,7 @@ import { askOf, HOOK_CLIENTS, runHook } from '../src/hooks.js';
 import type { HookClient } from '../src/hooks.js';
 import { currentHost } from '../src/proc.js';
 import type { HostInfo } from '../src/proc.js';
-import { LineReader, MAX_BODY_CHARS } from '../src/protocol.js';
+import { LineReader, MAX_BODY_CHARS, bellText } from '../src/protocol.js';
 import type { ClientMessage, HookEvent, RegisterResult, SendResult } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 
@@ -636,6 +636,7 @@ describe('the open question', () => {
     ['prompt', 'typed text', { prompt: '  go on' }, { typed: true }],
     ['prompt', 'a murmur message', { prompt: ' [murmur m1 t1] hi' }, {}],
     ['prompt', 'a task notification', { prompt: '<task-notification>x' }, {}],
+    ['prompt', 'the bell of a dashboard message', { prompt: bellText(5) }, {}],
     ['prompt', 'another session', { prompt: 'Another Claude session sent a message: x' }, {}],
     ['prompt', 'no prompt', {}, {}],
     ['prompt', 'a user source', { prompt: 'go', source: 'user' }, { typed: true }],

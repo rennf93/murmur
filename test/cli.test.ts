@@ -12,7 +12,7 @@ import { loopbackPort } from './fixtures/port.js';
 import { THREAD_CAP } from '../src/protocol.js';
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
-import { identityMessage, nameMessage } from '../src/cli-identity.js';
+import { identityMessage, nameMessage, newOwnerHandle } from '../src/cli-identity.js';
 import { thisMachineRef } from '../src/machine.js';
 import { runCli } from '../src/cli.js';
 import { Access } from '../src/access.js';
@@ -67,6 +67,8 @@ vi.mock('../src/mcp.js', () => ({
 // currentHost is what identity depends on (hooks, send, reply, name); the
 // broker keeps the real process helpers but reads a fixed table, so the
 // sessions the tests announce are "alive" without real processes.
+const loginState = vi.hoisted(() => ({ username: 'Renn' as string | null }));
+
 const hostState = vi.hoisted(() => ({ host: null as unknown }));
 
 vi.mock('../src/proc.js', async (importOriginal) => {
@@ -96,7 +98,16 @@ vi.mock('node:os', async (importOriginal) => {
   const fs = await import('node:fs');
   const path = await import('node:path');
   osState.home = fs.mkdtempSync(path.join(actual.tmpdir(), 'murmur-cli-home-'));
-  return { ...actual, homedir: () => osState.home };
+  return {
+    ...actual,
+    homedir: () => osState.home,
+    userInfo: () => {
+      if (loginState.username === null) {
+        throw new Error('no such user');
+      }
+      return { ...actual.userInfo(), username: loginState.username };
+    },
+  };
 });
 
 interface Capture {
@@ -340,6 +351,59 @@ describe('init', () => {
   });
 });
 
+describe('the owner\'s name in a new home', () => {
+  afterEach(() => {
+    loginState.username = 'Renn';
+  });
+
+  it.each<[string | null, string]>([
+    ['Jane.Q_Doe', 'jane-q-doe'],
+    ['-Admin$', 'admin'],
+    ['a'.repeat(60), 'a'.repeat(48)],
+    ['x', 'owner'],
+    ['Team', 'owner'],
+    [null, 'owner'],
+  ])('makes %s into %s', (username, handle) => {
+    loginState.username = username;
+    expect(newOwnerHandle()).toBe(handle);
+  });
+
+  const ownersOf = (dir: string): string[] => {
+    const seeded = Store.open(getPaths(dir).dbPath);
+    try {
+      return seeded.listPeers().filter((peer) => peer.isOwner).map((peer) => peer.handle);
+    } finally {
+      seeded.close();
+    }
+  };
+
+  it('takes the name init is given, keeps it, and points at Settings for another', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-cli-init-'));
+    extraHomes.push(dir);
+    const before = process.env.MURMUR_HOME;
+    process.env.MURMUR_HOME = dir;
+    try {
+      for (const bad of ['No Good', 'team']) {
+        const refused = capture();
+        expect(await runCli(['init', bad], refused.io)).toBe(1);
+        expect(refused.err.join('')).toBe('murmur: invalid handle: ' + bad + '\n');
+      }
+      expect(await runCli(['init', 'sam'], capture().io)).toBe(0);
+      for (const same of [['init'], ['init', 'sam']]) {
+        const quiet = capture();
+        expect(await runCli(same, quiet.io)).toBe(0);
+        expect(quiet.err).toEqual([]);
+      }
+      const other = capture();
+      expect(await runCli(['init', 'alex'], other.io)).toBe(0);
+      expect(other.err.join('')).toBe('murmur: this home belongs to sam; change the name in the dashboard under Settings\n');
+      expect(ownersOf(dir)).toEqual(['sam']);
+    } finally {
+      process.env.MURMUR_HOME = before;
+    }
+  });
+});
+
 describe('usage and unknown commands', () => {
   it('prints usage and exits 1 with no command', async () => {
     const cap = capture();
@@ -504,18 +568,18 @@ describe('thread', () => {
     const threadId = Number(/thread (\d+) seq/.exec(cap.out.join(''))?.[1]);
     const digest = capture();
     expect(await runCli(['thread', String(threadId)], digest.io)).toBe(0);
-    expect(digest.out.join('')).toBe('0 renn (owner, by command) line one\n');
+    expect(digest.out.join('')).toBe('0 renn line one\n');
     const full = capture();
     expect(await runCli(['thread', String(threadId), '--full'], full.io)).toBe(0);
-    expect(full.out.join('')).toBe('0 renn (owner, by command) line one\nline two tail\n');
+    expect(full.out.join('')).toBe('0 renn line one\nline two tail\n');
     const since = capture();
     expect(await runCli(['thread', '1', '--since', '0'], since.io)).toBe(0);
-    expect(since.out.join('')).toBe('1 renn (owner, by command) second message here\n');
+    expect(since.out.join('')).toBe('1 renn second message here\n');
     const all = capture();
     expect(await runCli(['thread', '1'], all.io)).toBe(0);
     expect(all.out.join('').split('\n').filter((l) => l.length > 0)).toEqual([
-      '0 renn (owner, by command) hello multi word body',
-      '1 renn (owner, by command) second message here',
+      '0 renn hello multi word body',
+      '1 renn second message here',
     ]);
   });
 
@@ -602,7 +666,7 @@ describe('thread', () => {
     ]);
     const after = capture();
     expect(await runCli(['thread', String(next)], after.io)).toBe(0);
-    expect(after.out.join('')).toBe('goes on from thread ' + String(full) + '\n0 renn (owner, by command) go on\n');
+    expect(after.out.join('')).toBe('goes on from thread ' + String(full) + '\n0 renn go on\n');
     const before = capture();
     expect(await runCli(['thread', String(full), '--since', String(THREAD_CAP - 2)], before.io)).toBe(0);
     expect(before.out.join('')).toBe('goes on in thread ' + String(next) + '\n' + String(THREAD_CAP - 1) + ' builder filler ' + String(THREAD_CAP - 1) + '\n');
@@ -623,7 +687,7 @@ describe('thread', () => {
     expect(await runCli(['send', '--thread', String(threadId), 'alice', 'q-two', 'body'], other.io)).toBe(0);
     const one = capture();
     expect(await runCli(['thread', String(threadId), '--message', String(messageId)], one.io)).toBe(0);
-    expect(one.out.join('')).toBe('0 renn (owner, by command) q-one body\n');
+    expect(one.out.join('')).toBe('0 renn q-one body\n');
     const foreign = capture();
     expect(await runCli(['thread', String(threadId), '--message', '987654'], foreign.io)).toBe(1);
     expect(foreign.err.join('')).toBe('message 987654 is not in thread ' + String(threadId) + '\n');
@@ -729,7 +793,7 @@ describe('slash', () => {
     expect(cap.err).toEqual([]);
     expect(cap.out.join('')).toBe(
       [
-        '/murmur <group | handle[,more]> <message>   (sent as renn, via the session you type it in; run bare like this for peers and groups)',
+        '/murmur <group | handle[,more]> <message>   (sent as you, via the session you type it in; run bare like this for peers and groups)',
         '',
         'peers:',
         ...peerLines,
@@ -984,7 +1048,7 @@ describe('serve', () => {
     const seeded = Store.open(getPaths(serveHome).dbPath);
     try {
       expect(seeded.listPeers().filter((peer) => peer.isOwner).map((peer) => [peer.handle, peer.display])).toEqual([
-        ['renn', 'renn (owner)'],
+        ['renn', null],
       ]);
     } finally {
       seeded.close();

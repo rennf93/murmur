@@ -10,7 +10,7 @@ const DAY = 24 * HOUR;
 const start = Date.now();
 const ago = (minutes) => start - minutes * MIN;
 const VERSION = '0.9.0';
-const OWNER = 'sam';
+let OWNER = 'sam';
 
 /* ---------- people and groups ---------- */
 
@@ -889,13 +889,15 @@ const session = (handle) => {
 
 function peerWrite(b) {
   if (b.action === 'rename' || b.action === 'merge') {
-    const p = session(b.handle);
+    // The owner can change their own handle, nothing else of theirs.
+    const p = b.action === 'rename' && b.handle === OWNER ? owner : session(b.handle);
     const to = b.action === 'rename' ? b.to : b.into;
     if (b.action === 'rename') {
       need(/^[a-z0-9][a-z0-9-]{1,47}$/.test(to || ''), 'invalid handle: ' + to);
-      need(!peer(to), 'handle ' + to + ' already exists: merge into it instead');
+      need(!peer(to), 'handle ' + to + (p === owner ? ' is taken' : ' already exists: merge into it instead'));
       rename(p.handle, to);
       p.handle = to;
+      if (p === owner) OWNER = to;
     } else {
       const into = session(to);
       need(into !== p && !isLive(into), to + ' is live: only an offline session can be merged into');
@@ -1082,6 +1084,7 @@ if (saved) {
   threads.clear();
   for (const [id, t] of saved.threads) threads.set(id, t);
   Object.assign(owner, saved.peers[0]);
+  OWNER = owner.handle;
   peers = [owner, ...saved.peers.slice(1)];
   groups = saved.groups;
   refused.splice(0, refused.length, ...saved.refused);

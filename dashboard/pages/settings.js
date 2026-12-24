@@ -131,36 +131,52 @@ function accessSection() {
 }
 
 /* The profile form's fields and what the broker holds (st) share one object, pf. */
-const dirty = ({ save, dispIn, roleIn, st }) => { save.disabled = dispIn.value.trim() === (st.display || '') && roleIn.value.trim() === (st.role || ''); };
+const dirty = ({ save, dispIn, roleIn, handleIn, st }) => {
+  save.disabled = dispIn.value.trim() === (st.display || '') && roleIn.value.trim() === (st.role || '') && handleIn.value.trim() === (st.handle || '');
+};
+function refuse(input, err, text) { err.textContent = text; input.setAttribute('aria-invalid', 'true'); input.focus(); }
 function saver(pf) {
   return once(async () => {
     if (pf.save.disabled) return;
-    const { dispIn, roleIn, dErr, rErr } = pf;
+    const { dispIn, roleIn, handleIn, dErr, rErr, hErr } = pf;
     const d = dispIn.value.trim();
     const r = roleIn.value.trim();
-    dErr.textContent = ''; rErr.textContent = '';
-    dispIn.removeAttribute('aria-invalid'); roleIn.removeAttribute('aria-invalid');
-    if (!d) { dErr.textContent = 'Enter the name other agents should see.'; dispIn.setAttribute('aria-invalid', 'true'); dispIn.focus(); return; }
-    if (d.length > 60) { dErr.textContent = 'Keep the name to 60 characters or fewer.'; dispIn.setAttribute('aria-invalid', 'true'); dispIn.focus(); return; }
-    if (r.length > 60) { rErr.textContent = 'Keep the role to 60 characters or fewer.'; roleIn.setAttribute('aria-invalid', 'true'); roleIn.focus(); return; }
+    const name = handleIn.value.trim();
+    for (const [input, err] of [[dispIn, dErr], [roleIn, rErr], [handleIn, hErr]]) { err.textContent = ''; input.removeAttribute('aria-invalid'); }
+    // A new home has no display name, so an empty one is refused only where it would remove one.
+    if (!d && pf.st.display) { refuse(dispIn, dErr, 'Enter the name other agents should see.'); return; }
+    if (d.length > 60) { refuse(dispIn, dErr, 'Keep the name to 60 characters or fewer.'); return; }
+    if (r.length > 60) { refuse(roleIn, rErr, 'Keep the role to 60 characters or fewer.'); return; }
     pf.save.disabled = true;
+    pf.saving = true;
+    const body = {};
+    if (d !== (pf.st.display || '')) body.display = d;
+    if (r !== (pf.st.role || '')) body.role = r;
+    let at = [dispIn, dErr];
     try {
-      const body = {};
-      if (d !== (pf.st.display || '')) body.display = d;
-      if (r !== (pf.st.role || '')) body.role = r;
-      pf.st = await api('/api/settings', { method: 'POST', body });
+      if (name !== pf.st.handle) {
+        at = [handleIn, hErr];
+        await api('/api/peer', { method: 'POST', body: { action: 'rename', handle: pf.st.handle, to: name } });
+        pf.st = Object.assign({}, pf.st, { handle: name });
+        await loadStatus().catch(() => {});
+        at = [dispIn, dErr];
+      }
+      pf.st = Object.keys(body).length ? await api('/api/settings', { method: 'POST', body }) : await loadSettings();
+      // A rename can clear the display name. What was typed since the click stays.
+      if (dispIn.value.trim() === d) dispIn.value = pf.st.display || '';
       setProfile(pf.st);
       redraw('people');
       toast('Profile saved');
       loadStatus().catch(() => {});
     } catch (e) {
-      if (here(dispIn)) { dErr.textContent = e.message; dispIn.setAttribute('aria-invalid', 'true'); }
+      if (here(at[0])) refuse(at[0], at[1], e.message);
       else toast('Could not save the profile: ' + e.message, 'err');
     }
+    pf.saving = false;
     dirty(pf);
   });
 }
-/** Display name and role. A refresh never overwrites what is being typed. */
+/** Display name, role and handle. A refresh never overwrites what is being typed. */
 function profileSections() {
   const dispIn = h('input', { id: 'st-display', 'aria-label': 'Display name', type: 'text', maxlength: '60', autocomplete: 'off', spellcheck: 'false',
     'aria-describedby': 'st-display-err' });
@@ -169,27 +185,30 @@ function profileSections() {
   const dErr = h('p', { class: 'err', id: 'st-display-err', role: 'alert' });
   const rErr = h('p', { class: 'err', id: 'st-role-err', role: 'alert' });
   const save = h('button', { type: 'button', class: 'btn btn-primary', id: 'st-save', disabled: true, text: 'Save profile' });
-  const handle = h('code', { class: 'set-code' });
+  const handleIn = h('input', { id: 'st-handle', 'aria-label': 'Handle', type: 'text', maxlength: '48', autocomplete: 'off', autocapitalize: 'off',
+    spellcheck: 'false', 'aria-describedby': 'st-handle-err' });
+  const hErr = h('p', { class: 'err', id: 'st-handle-err', role: 'alert' });
   const version = h('span', { class: 'set-d' });
   const away = () => h('p', { class: 'set-d', hidden: true, text: 'The broker is not running. These are the last known values.' });
-  const pf = { dispIn, roleIn, dErr, rErr, save, st: { display: '', role: '' } };
+  const pf = { dispIn, roleIn, handleIn, dErr, rErr, hErr, save, st: { display: '', role: '', handle: '' } };
   function fill(st) {
-    const typing = !save.disabled || document.activeElement === dispIn || document.activeElement === roleIn;
+    if (pf.saving) return;
+    const typing = !save.disabled || [dispIn, roleIn, handleIn].includes(document.activeElement);
     pf.st = st;
-    if (!typing) { dispIn.value = st.display || ''; roleIn.value = st.role || ''; }
-    handle.textContent = st.handle || state.owner || 'unknown';
+    if (!typing) { dispIn.value = st.display || ''; roleIn.value = st.role || ''; handleIn.value = st.handle || ''; }
     version.textContent = st.version ? 'Version ' + st.version : 'Version unknown';
     dirty(pf);
   }
   const doSave = saver(pf);
+  handleIn.addEventListener('input', () => { hErr.textContent = ''; handleIn.removeAttribute('aria-invalid'); dirty(pf); });
   dispIn.addEventListener('input', () => { dErr.textContent = ''; dispIn.removeAttribute('aria-invalid'); dirty(pf); });
   roleIn.addEventListener('input', () => { rErr.textContent = ''; roleIn.removeAttribute('aria-invalid'); dirty(pf); });
-  for (const i of [dispIn, roleIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSave(); } });
+  for (const i of [dispIn, roleIn, handleIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSave(); } });
   save.addEventListener('click', doSave);
   const profile = section('Profile',
     row('Display name', 'Shown to other agents and in the People list.', h('div', { class: 'field' }, dispIn, dErr), true),
     row('Role', 'Optional. What you do here.', h('div', { class: 'field' }, roleIn, rErr), true),
-    row('Handle', 'Your address on the bus. It cannot be changed.', handle),
+    row('Handle', 'Your address on the bus. Sessions write to you under this name.', h('div', { class: 'field' }, handleIn, hErr), true),
     h('div', { class: 'set-row end' }, save));
   const about = section('About',
     h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'murmur' }), version),

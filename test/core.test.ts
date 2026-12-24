@@ -11,6 +11,7 @@ import {
   MAP_THREADS,
   SEARCH_MAX_TERMS,
   MAX_BODY_CHARS,
+  PULL_CHARS,
   MurmurError,
   RATE_MAX_SENDS,
   RADIUS_MAX,
@@ -848,6 +849,32 @@ describe('pendingPush', () => {
     // A sent delivery already left through a transport: never pulled again.
     expect(core.pendingPush('receiver', 10).messages).toEqual([]);
     expect(changes.filter((c) => c.to === 'delivered')).toHaveLength(1);
+  });
+
+  it('counts only what it hands out toward the limit', () => {
+    register('sender', 'receiver');
+    const [old, late] = ['old', 'late'].map((body) => core.send('sender', { threadId: null, to: ['receiver'], body }).result.messageId);
+    expect(core.pendingPush('receiver', 1, (id) => id === late).messages.map((m) => m.id)).toEqual([old]);
+  });
+
+  it('hands out no more than a hook may show, and keeps the rest queued', () => {
+    register('sender', 'receiver');
+    for (const letter of ['a', 'b', 'c']) {
+      core.send('sender', { threadId: null, to: ['receiver'], body: letter.repeat(MAX_BODY_CHARS) });
+    }
+    for (let i = 0; i < 8; i += 1) {
+      core.send('sender', { threadId: null, to: ['receiver'], body: String(i).repeat(120), mode: 'notify' });
+    }
+    const starts = (texts: string[]): string[] => texts.map((t) => /^(.)\1{99}/m.exec(t)![1]!);
+    const first = core.pendingPush('receiver', 10);
+    expect(starts(first.texts)).toEqual(['c', 'b']);
+    const cards = core.pendingCards('receiver', 20, first.room);
+    expect(cards.length).toBeGreaterThan(0);
+    expect(cards.length).toBeLessThan(8);
+    expect([...first.texts, ...cards].join('').length).toBeLessThanOrEqual(PULL_CHARS);
+    const second = core.pendingPush('receiver', 10);
+    expect(starts(second.texts)).toEqual(['a']);
+    expect(core.pendingCards('receiver', 20, second.room)).toHaveLength(8 - cards.length);
   });
 });
 
@@ -2240,7 +2267,7 @@ describe('via', () => {
     const ask = core.send('boss', { threadId: null, to: ['beta'], body: 'q', via: 'alpha' });
     expect(ask.result.via).toBe('alpha');
     expect(core.threadView(ask.result.threadId, null, false).messages[0]?.via).toBe('alpha');
-    expect(ask.pushes[0]?.text).toContain('from boss (owner, by command) via alpha to beta]');
+    expect(ask.pushes[0]?.text).toContain('from boss via alpha to beta]');
     const { result, pushes } = core.reply('beta', { messageId: ask.result.messageId, body: 'r' });
     expect(pushes.map((p) => p.recipient).sort()).toEqual(['alpha', 'boss']);
     expect(store.messageById(result.messageId)?.via).toBeNull();
@@ -2311,6 +2338,29 @@ describe('session titles', () => {
     const named = start(2, 'Other', { handle: 'mine' });
     expect(named).toMatchObject({ handle: 'mine', pinned: true });
     expect(start(2, 'Else').handle).toBe('mine');
+  });
+});
+
+describe('the owner renaming themself', () => {
+  it.each<[string | null, string | null]>([
+    ['sam (owner)', null],
+    ['Sam', 'Sam'],
+    [null, null],
+  ])('with the display %s keeps %s', (display, kept) => {
+    store.upsertPeer('sam', display, null, true, now);
+    expect(core.renamePeerByOwner('sam', 'alex')).toBe('alex');
+    expect(store.getPeer('alex')).toMatchObject({ isOwner: true, display: kept });
+    expect(store.getPeer('sam')).toBeNull();
+  });
+
+  it.each([
+    ['A B', 'invalid handle: A B'],
+    ['everyone', 'reserved name: everyone'],
+    ['alpha', 'handle alpha is taken'],
+  ])('is refused %s', (to, message) => {
+    store.upsertPeer('sam', null, null, true, now);
+    register('alpha');
+    expect(() => core.renamePeerByOwner('sam', to)).toThrow(message);
   });
 });
 

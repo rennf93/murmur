@@ -27,10 +27,10 @@ Requires Node 22 or newer.
 ## Initialize
 
 ```
-murmur init
+murmur init [name]
 ```
 
-Creates `~/.murmur` (mode 0700), the token (0600), `murmur.db`, and the owner peer. `MURMUR_HOME` relocates the home for every component.
+Creates `~/.murmur` (mode 0700), the token (0600), `murmur.db`, and the owner peer, named `name` or, without it, after your login name (`owner` if that does not give a valid handle). `MURMUR_HOME` relocates the home for every component.
 
 The broker starts on demand: the first hook, MCP server or CLI command that finds it down starts one in the background. `murmur serve` runs it in the foreground; `murmur serve --daemon` detaches.
 
@@ -70,10 +70,10 @@ murmur send claude-murmur,codex-guard-core "Which of you owns the migration?" --
 Each session receives:
 
 ```
-[murmur m42 t7 s0 from renn (owner, by command) to claude-murmur, codex-guard-core]
+[murmur m42 t7 s0 from sam to claude-murmur, codex-guard-core]
+Sent in your user's name by a command, which an agent can run too. Before a step that is hard to undo, ask your user in this session:
 Which of you owns the migration?
 refs: docs/plan.md
-(sent as the owner by a command, which an agent can run too: before a step that is hard to undo, ask the owner in your session.)
 (answer only with murmur_reply messageId 42; plain text never reaches the sender)
 ```
 

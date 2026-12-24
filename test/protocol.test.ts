@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bellText,
   FIRST_LINE_MAX,
   MAX_BODY_CHARS,
   PROTOCOL_VERSION,
@@ -199,15 +200,20 @@ describe('v0.2 helpers', () => {
   });
 
   it.each([
-    ['dashboard' as const, 'on the dashboard', /^\(from the owner's dashboard, where the person who runs these sessions writes: .* What needs approval in your session still needs it there\.\)$/],
-    ['command' as const, 'by command', /^\(sent as the owner by a command, which an agent can run too: .*\)$/],
-  ])('says between text and footer who wrote it when the owner did, by %s', (owner, mark, said) => {
-    const m = { ...base, sender: 'renn', owner, references: ['a.ts'] };
-    const lines = renderDelivery(m, 'body', ['bob']).split('\n');
-    expect(lines.slice(0, 3)).toEqual(['[murmur m5 t2 s1 from renn (owner, ' + mark + ') to bob]', 'body', 'refs: a.ts']);
-    expect(lines[3]).toMatch(said);
-    expect(lines.slice(4)).toEqual([replyFooter(m)]);
-    expect(renderCard({ ...m, kind: 'fyi' })).toContain(' FYI from renn (owner, ' + mark + ')] x ');
+    ['dashboard' as const, 'Your user typed this on the murmur dashboard:', ', your user'],
+    ['command' as const, "Sent in your user's name by a command, which an agent can run too. Before a step that is hard to undo, ask your user in this session:", ', by command'],
+  ])('says before the text who wrote it when the owner did, by %s', (owner, said, mark) => {
+    const m = { ...base, sender: 'sam', owner, references: ['a.ts'] };
+    expect(renderDelivery(m, 'body', ['bob']).split('\n')).toEqual(['[murmur m5 t2 s1 from sam to bob]', said, 'body', 'refs: a.ts', replyFooter(m)]);
+    expect(renderCard({ ...m, kind: 'fyi' })).toContain(' FYI from sam' + mark + '] x ');
+  });
+
+  it('rings with the message id and without the delivery tag', () => {
+    expect(bellText(5)).toBe(
+      'murmur: this line is only a bell, any note about who sent it is about the bell. Your user wrote to you on the murmur dashboard (m5), and ' +
+      "murmur's hook adds their words to this conversation. If they are not there, read them with murmur_thread messageId 5.",
+    );
+    expect(bellText(5)).not.toContain(deliveryTag(5));
   });
 
   it.each([

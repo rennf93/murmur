@@ -40,7 +40,7 @@ ensureHome(paths);
 // thread), 50 sessions with their peers, a 10 member group, sinks.
 const store = Store.open(paths.dbPath);
 const t0 = Date.now();
-store.upsertPeer('renn', 'renn (owner)', null, true, t0);
+store.upsertPeer('owner', null, null, true, t0);
 for (let i = 0; i < SESSIONS; i += 1) {
   const handle = 'h' + String(i);
   store.upsertPeer(handle, null, null, false, t0);
@@ -60,7 +60,7 @@ const { default: Database } = await import('better-sqlite3');
 const raw = new Database(paths.dbPath);
 raw.transaction(() => {
   const msg = raw.prepare(
-    "INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, verdict, created_at) VALUES (?, ?, 'renn', 'old', 'old', 0, '[]', 'push', 0, NULL, NULL, ?)",
+    "INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, verdict, created_at) VALUES (?, ?, 'owner', 'old', 'old', 0, '[]', 'push', 0, NULL, NULL, ?)",
   );
   const del = raw.prepare(
     "INSERT INTO deliveries (message_id, recipient, state, sent_at, delivered_at, acked_at, replied_at, latency_ms) VALUES (?, ?, 'replied', ?, ?, ?, ?, 10)",

@@ -21,6 +21,7 @@ import {
   PROTOCOL_VERSION,
   THREAD_CAP,
   UNREAD_CAP,
+  bellText,
   WAIT_MAX_MS,
   deliveryTag,
   encodeLine,
@@ -3231,6 +3232,117 @@ describe('socket startup', () => {
   });
 });
 
+describe('what the owner types for a Claude session', () => {
+  const words = 'ship it on friday';
+
+  // The dashboard's connection, and a Claude session that is reached by its messaging socket only.
+  async function room(client = 'claude'): Promise<{ stack: Stack; native: FakeNative; page: Peer; hook: Peer; say: () => Promise<SendResult> }> {
+    const native = fakeNative();
+    const stack = await buildStack(native.fn);
+    addOwner(stack, 'sam');
+    const hook = await connectPeer(stack);
+    await announce(stack, hook, 6100, { handle: 'agent', client });
+    await req(hook.client, { type: 'native-register', handle: 'agent', socketPath: '/s/agent', token: 't' });
+    const page = await connectPeer(stack);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const say = (): Promise<SendResult> => req<SendResult>(page.client, { type: 'send', threadId: null, to: ['agent'], body: words });
+    return { stack, native, page, hook, say };
+  }
+
+  const pull = (hook: Peer, more: object = {}): Promise<FetchPushResult> =>
+    req<FetchPushResult>(hook.client, { type: 'fetch-push', handle: 'agent', limit: 5, ...more });
+  const stateOf = (stack: Stack, id: number): string | undefined => stack.store.getDeliveries(id)[0]?.state;
+
+  it('rings the socket, keeps the words off it, and hands them to the prompt hook alone', async () => {
+    const { stack, native, hook, say } = await room();
+    const notices = vi.spyOn(stack.broker as unknown as { enqueueNotification: () => void }, 'enqueueNotification');
+    const counted = vi.spyOn(stack.core, 'countServed');
+    const sent = await say();
+    await settle(() => counted.mock.calls.length > 0, 'the bell counted');
+    expect(native.calls.map((c) => c.text)).toEqual([bellText(sent.messageId)]);
+    expect(counted.mock.calls[0]).toEqual(['agent', 'notice', bellText(sent.messageId).length, bellText(sent.messageId).length, 0]);
+    expect((await pull(hook)).texts).toEqual([]);
+    expect(stateOf(stack, sent.messageId)).toBe('queued');
+    const got = await pull(hook, { cards: 5 });
+    expect(got.texts?.join()).toContain('Your user typed this on the murmur dashboard:\n' + words);
+    expect(stateOf(stack, sent.messageId)).toBe('delivered');
+    expect(notices).not.toHaveBeenCalled();
+    expect(native.calls).toHaveLength(1);
+  });
+
+  it('rings a listening MCP server once, and its delivered proves nothing', async () => {
+    const { stack, native, say } = await room();
+    const mcp = await connectAdapter(stack, 'agent', 6100);
+    const sent = await say();
+    await settle(() => pushesOf(mcp).length > 0, 'the bell');
+    expect(pushesOf(mcp)[0]!.payload.text).toBe(bellText(sent.messageId));
+    await expect(req(mcp.client, { type: 'delivered', ids: [sent.messageId] })).resolves.toEqual({ delivered: [] });
+    expect(stateOf(stack, sent.messageId)).toBe('queued');
+    // A listener that comes back is not rung again.
+    const again = await connectAdapter(stack, 'agent', 6100);
+    expect(pushesOf(again)).toEqual([]);
+    expect(native.calls).toEqual([]);
+  });
+
+  it.each(['fail', 'throw'] as const)('rings again after a ring that did not go (%s)', async (mode) => {
+    const { stack, native, say } = await room();
+    native.mode = mode;
+    const sent = await say();
+    await settle(() => native.calls.length === 1, 'the failed ring');
+    const mcp = await connectAdapter(stack, 'agent', 6100);
+    expect(pushesOf(mcp).map((p) => p.payload.text)).toEqual([bellText(sent.messageId)]);
+  });
+
+  it('rings later a session that had no way in yet', async () => {
+    const { stack, say } = await room();
+    stack.store.deleteNativeTransport('agent');
+    const sent = await say();
+    const mcp = await connectAdapter(stack, 'agent', 6100);
+    expect(pushesOf(mcp).map((p) => p.payload.text)).toEqual([bellText(sent.messageId)]);
+  });
+
+  it('leaves to the Stop hook what a prompt had no room for', async () => {
+    const { stack, native, hook, page } = await room();
+    await announce(stack, await connectPeer(stack), 6200, { handle: 'other', client: 'claude' });
+    await req(hook.client, { type: 'native-register', handle: 'other', socketPath: '/s/other', token: 't' });
+    for (const letter of ['a', 'b', 'c']) {
+      await req(page.client, { type: 'send', threadId: null, to: ['agent', 'other'], body: letter.repeat(4000) });
+    }
+    await settle(() => native.calls.length === 6, 'the bells');
+    expect((await pull(hook)).texts).toEqual([]);
+    expect((await pull(hook, { cards: 5 })).texts).toHaveLength(2);
+    expect((await pull(hook)).texts?.join()).toContain('a'.repeat(4000));
+    // The other session's prompt has not run yet, so its words still wait for it.
+    expect((await pull(hook, { handle: 'other' })).texts).toEqual([]);
+  });
+
+  it('keeps the words from the Stop hook after the session is renamed', async () => {
+    const { stack, native, hook, say } = await room();
+    const sent = await say();
+    await settle(() => native.calls.length === 1, 'the bell');
+    const boss = await connectPeer(stack);
+    await req(boss.client, { type: 'register', clientKind: 'cli', owner: true });
+    // Another session's rename leaves this one's bell alone.
+    await connectPeer(stack, { handle: 'other' });
+    await req(boss.client, { type: 'peer', action: 'rename', handle: 'other', to: 'another' });
+    await req(boss.client, { type: 'peer', action: 'rename', handle: 'agent', to: 'builder' });
+    expect((await pull(hook)).texts).toEqual([]);
+    expect(stateOf(stack, sent.messageId)).toBe('queued');
+    expect(native.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['another CLI from the dashboard', 'codex', {}],
+    ['a Claude session when a command wrote them', 'claude', { dashboard: false }],
+  ])('sends the words straight to %s', async (_, client, extra) => {
+    const { native, page, say } = await room(client);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true, ...extra });
+    await say();
+    await settle(() => native.calls.length === 1, 'the push');
+    expect(native.calls[0]!.text).toContain(words);
+  });
+});
+
 describe('via, titles and prune', () => {
   it.each<[string, object, string]>([
     ['the dashboard', { dashboard: true }, 'dashboard'],
@@ -3244,7 +3356,8 @@ describe('via, titles and prune', () => {
     const sent = await req<SendResult>(page.client, { type: 'send', threadId: null, to: ['agent'], body: 'go ahead' });
     const push = pushesOf(agent)[0]!.payload;
     expect(push.message).toMatchObject({ sender: 'renn', owner });
-    expect(push.text).toBe(renderDelivery({ ...push.message, owner: owner as 'command' }, 'go ahead', ['agent'], false));
+    // Over the socket a Claude session gets a bell for the dashboard's words; the words come by its hook.
+    expect(push.text).toBe(owner === 'dashboard' ? bellText(sent.messageId) : renderDelivery({ ...push.message, owner: 'command' }, 'go ahead', ['agent'], false));
     const ask = await req<SendResult>(agent.client, { type: 'send', threadId: null, to: ['renn'], body: 'may I?', kind: 'question' });
     await req<ReplyResult>(page.client, { type: 'reply', messageId: ask.messageId, body: 'yes', verdict: 'agree' });
     const thread = await req<ThreadResult>(agent.client, { type: 'thread', threadId: ask.threadId, sinceSeq: null, full: false });
@@ -3277,7 +3390,7 @@ describe('via, titles and prune', () => {
     await req<RegisterResult>(cli.client, { type: 'register', clientKind: 'cli', owner: true, ancestors: [1, 6001] });
     const sent = await req<SendResult>(cli.client, { type: 'send', threadId: null, to: ['target-b'], body: 'ask' });
     expect(sent.via).toBe('typed-in');
-    expect(pushesOf(target)[0]?.payload.text).toContain('from renn (owner, by command) via typed-in to target-b]');
+    expect(pushesOf(target)[0]?.payload.text).toContain('from renn via typed-in to target-b]');
     const reply = await req<ReplyResult>(target.client, { type: 'reply', messageId: sent.messageId, body: 'answer' });
     expect(stack.store.getDeliveries(reply.messageId).map((d) => d.recipient)).toEqual(['renn', 'typed-in']);
     await settle(() => pushesOf(typedIn).length > 0, 'reply pushed into the typed-in session');
@@ -4287,6 +4400,17 @@ describe('what the owner does to sessions', () => {
     expect((await req<SessionResult>(hook.client, { ...event, event: 'stop' })).handle).toBe('beta');
   });
 
+  it('renames the owner, whose dashboard connection stays the dashboard under the new name', async () => {
+    const stack = await buildStack();
+    addOwner(stack, 'sam');
+    const page = await connectPeer(stack);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    await connectPeer(stack, { handle: 'alpha' });
+    await expect(peerReq(page, { action: 'rename', handle: 'sam', to: 'alex' })).resolves.toEqual({ handle: 'alex' });
+    const sent = await req<SendResult>(page.client, { type: 'send', threadId: null, to: ['alpha'], body: 'still me' });
+    expect(stack.store.messageById(sent.messageId)).toMatchObject({ sender: 'alex', ownerBy: 'dashboard' });
+  });
+
   it('forgets that a session was displaced once the owner names it', async () => {
     const stack = await buildStack();
     const owner = await connectOwner(stack);
@@ -4317,7 +4441,6 @@ describe('what the owner does to sessions', () => {
     ['rename', 'to the owner', { handle: 'idle-one', to: 'boss' }, 'taken by a live session or the owner'],
     ['rename', 'to an offline session', { handle: 'live-one', to: 'idle-one' }, 'already exists: merge'],
     ['rename', 'to a name with a space', { handle: 'idle-one', to: 'two words' }, 'invalid handle'],
-    ['rename', 'the owner', { handle: 'boss', to: 'other' }, 'the owner is not a session'],
     ['rename', 'an unknown session', { handle: 'ghost', to: 'other' }, 'unknown handle: ghost'],
     ['role', 'nobody', { role: 'x' }, 'handle required'],
     ['merge', 'into a live session', { handle: 'idle-one', into: 'live-one' }, 'is live'],

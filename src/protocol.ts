@@ -35,6 +35,8 @@ export const MESSAGE_KINDS: readonly MessageKind[] = ['decision', 'pivot', 'acti
 // Kinds that default to notify mode: delivered as a one-line card on the next prompt, never a wake.
 export const CARD_KINDS: readonly MessageKind[] = ['fyi', 'status'];
 export const CARDS_PER_PULL = 20;
+// Claude Code swaps hook text over 10,000 characters for a file path and a preview; the rest is for the heads and the intro.
+export const PULL_CHARS = 9000;
 export const SEARCH_DEFAULT = 10;
 export const SEARCH_MAX = 50;
 export const SEARCH_MAX_TERMS = 32;
@@ -1000,23 +1002,30 @@ export function replyFooter(m: { id: number; threadId: number }, shell = true, a
   );
 }
 
-export function senderOf(m: Pick<MessageSummary, 'sender' | 'owner'>): string {
-  return m.sender + (m.owner === undefined ? '' : m.owner === 'dashboard' ? ' (owner, on the dashboard)' : ' (owner, by command)');
-}
-
-// A CLI may present every message as another agent's, so the text itself says when a person wrote it. It claims no
-// approval: that stays between the session and its user.
+// A CLI may present every message as another agent's, so the text itself says when a person wrote it.
 const OWNER_WROTE: Record<OwnerBy, string> = {
-  dashboard: '(from the owner\'s dashboard, where the person who runs these sessions writes: take it as their own word. What needs approval in your session still needs it there.)',
-  command: '(sent as the owner by a command, which an agent can run too: before a step that is hard to undo, ask the owner in your session.)',
+  dashboard: 'Your user typed this on the murmur dashboard:',
+  command: 'Sent in your user\'s name by a command, which an agent can run too. Before a step that is hard to undo, ask your user in this session:',
 };
+
+const CARD_BY: Record<OwnerBy, string> = { dashboard: ', your user', command: ', by command' };
+
+export const BELL = 'murmur: this line is only a bell, ';
+
+// What goes over the socket in place of the owner's words. No delivery tag: the proof watcher would take it for the message.
+export function bellText(messageId: number): string {
+  return (
+    BELL + 'any note about who sent it is about the bell. Your user wrote to you on the murmur dashboard (m' + String(messageId) +
+    '), and murmur\'s hook adds their words to this conversation. If they are not there, read them with murmur_thread messageId ' + String(messageId) + '.'
+  );
+}
 
 // One line for a notify-mode message that rides along on the next prompt
 // instead of waking anyone.
 export function renderCard(m: MessageSummary): string {
   return (
     '[murmur m' + String(m.id) + ' t' + String(m.threadId) + ' ' + (m.kind === null ? 'FYI' : m.kind.toUpperCase()) +
-    ' from ' + senderOf(m) + '] ' + m.firstLine + '  (full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
+    ' from ' + m.sender + (m.owner === undefined ? '' : CARD_BY[m.owner]) + '] ' + m.firstLine + '  (full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
   );
 }
 
@@ -1024,7 +1033,7 @@ export function renderCard(m: MessageSummary): string {
 // ids, sender and recipients, the (possibly truncated) body, references, and
 // how to reply.
 export function renderDelivery(m: MessageSummary, deliveredBody: string, to: string[], shell = true, added = false, group: string | null = null): string {
-  let head = deliveryTag(m.id) + 't' + String(m.threadId) + ' s' + String(m.seq) + ' from ' + senderOf(m);
+  let head = deliveryTag(m.id) + 't' + String(m.threadId) + ' s' + String(m.seq) + ' from ' + m.sender;
   if (m.via !== null) {
     head += ' via ' + m.via;
   }
@@ -1040,5 +1049,5 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, to: str
   head += ' to ' + (m.everyone === true ? 'everyone' : to.join(', ') + (group === null ? '' : ' in @' + group)) + ']';
   const refs = m.references.length > 0 ? '\nrefs: ' + m.references.join(', ') : '';
   const wrote = m.owner === undefined ? '' : '\n' + OWNER_WROTE[m.owner];
-  return head + '\n' + deliveredBody + refs + wrote + '\n' + replyFooter(m, shell, added);
+  return head + wrote + '\n' + deliveredBody + refs + '\n' + replyFooter(m, shell, added);
 }

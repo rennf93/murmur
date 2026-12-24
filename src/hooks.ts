@@ -7,7 +7,7 @@ import { readUptime, thisMachineRef } from './machine.js';
 import type { MachineRef } from './machine.js';
 import { currentHost } from './proc.js';
 import type { HostInfo } from './proc.js';
-import { CARDS_PER_PULL, MAX_BODY_CHARS } from './protocol.js';
+import { BELL, CARDS_PER_PULL, MAX_BODY_CHARS } from './protocol.js';
 import type { FetchPushMessage, FetchPushResult, HookEvent, SessionMessage, SessionResult } from './protocol.js';
 import { ZCODE_DB } from './usage.js';
 
@@ -225,7 +225,7 @@ function parseInput(stdinText: string): HookInput {
 }
 
 // Prompts no person typed: what murmur, the CLI or another session puts in.
-const UNTYPED_PROMPTS = ['<scheduled-task', '<ci-monitor-event', '<side-sessions-event', '[murmur ', '<task-notification', '<agent-message', '<cross-session-message', '<system-reminder', 'Another Claude session sent a message'];
+const UNTYPED_PROMPTS = ['<scheduled-task', '<ci-monitor-event', '<side-sessions-event', '[murmur ', '<task-notification', '<agent-message', '<cross-session-message', '<system-reminder', 'Another Claude session sent a message', BELL];
 
 // Whether a person typed a prompt. The desktop app puts reminder blocks before what they typed.
 function typedByPerson(prompt: string, source: unknown): boolean {

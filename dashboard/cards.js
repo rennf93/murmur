@@ -8,7 +8,7 @@ import { announce, copyText, toast } from './windows.js';
 import { isMsgRef, openMessage, openRef, viewShown } from './jump.js';
 import { bodyBlock, inline } from './body.js';
 import { avatar, personItem, plusBtn } from './people.js';
-import { addEarlier, appendMessage, isWaiting, markDone, reopenThread, resolveThread, setBody, setDeliveries, threadCount } from './store.js';
+import { addEarlier, appendMessage, isWaiting, markDone, renameHandle, reopenThread, resolveThread, setBody, setDeliveries, threadCount } from './store.js';
 import { loadInfoSoon, paintHead, repaintHeadFull } from './thread-head.js';
 
 let leftOffAt = null;
@@ -234,6 +234,12 @@ function appendLive(m) {
   if (stick) scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   else { $('#newpill', el.view).hidden = false; announce('New messages in this thread'); }
 }
+onRedraw('renamed', (from, to) => {
+  const t = state.thread;
+  if (!t || !$('#tv-col', el.view)) return;
+  renameHandle(t, from, to);
+  renderCards();
+});
 onRedraw('foot', paintFoot);
 onRedraw('thread', syncThread);
 onRedraw('deliveries', refreshDeliveries);

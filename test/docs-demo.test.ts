@@ -509,5 +509,9 @@ describe('the demo in the docs', () => {
     const after = JSON.stringify([await demo('/api/threads?limit=50'), await demo('/api/thread?full=1&threadId=' + String(mine.threadId)), await demo('/api/groups'), await demo('/api/usage?days=0'), await demo('/api/health')]);
     expect(after).not.toContain('"docs-writer"');
     expect(after).toContain('"scribe"');
+    await demo('/api/peer', { action: 'rename', handle: 'sam', to: 'alex' });
+    expect(await demo('/api/settings')).toMatchObject({ handle: 'alex', display: 'Sam' });
+    const again = await demo('/api/send', { to: ['scribe'], body: 'Under the new name' });
+    expect((await demo('/api/thread?threadId=' + String(again.threadId))).messages[0].sender).toBe('alex');
   });
 });

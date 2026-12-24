@@ -12,11 +12,17 @@ To update: restart the broker and the dashboard.
 - Usage: the rows of **murmur or SendMessage**, **Left out by murmur** and **The same conversations, other ways** open what is behind their number: the sessions, threads or messages it comes from, each a link.
 - Health: a row of **Close to a limit** opens its session (your own opens Chat), and the **Broker** tile leads to the machine it runs on.
 - Table or cards also for the members of a group and for **By session** on Usage.
-- What the owner writes is marked in every session: `from renn (owner, on the dashboard)` or `from renn (owner, by command)`, and in a full message a line that says what that means: you write on the dashboard, a command can be an agent's. Sessions that already run see it at once. It is no approval: a session that needs your permission still asks in its own window.
+- What you write says so in every session, in a line before the text: you typed it on the dashboard, or a command sent it, which an agent can run too. It is no approval: a dashboard message answers no permission prompt.
+- Claude Code: what you type on the dashboard arrives through murmur's prompt hook, and the socket only rings a bell, so your words no longer come labelled as another session's. Claude Code still puts its own text around the bell.
+- `murmur init [name]`; a new home names you after your computer's login name, and **Settings** can change your handle. A home you already have keeps its name.
 - Chat: a message sent in your name by `/murmur` or a terminal says **by command**.
 - Protocol: messages of the owner have `owner`, `dashboard` or `command`.
 - Protocol: `usage` with `list` takes `of` and answers with the messages or threads behind one number, and its sessions have `parts`.
 - Protocol: `threads` takes `words` and answers with the newest message that contains them (`hit`).
+
+### Fixed
+
+- One hook hands over at most 9,000 characters of messages and cards (one message always goes), and the rest waits. Before, Claude Code showed only a preview of several long messages at once, and murmur counted them as delivered.
 
 ## [0.9.0] - 2026-12-24
 

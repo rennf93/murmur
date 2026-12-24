@@ -13,12 +13,21 @@ export async function loadStatus() {
   state.tags = !!s.tags;
   state.peerMap = new Map(s.peers.map((p) => [p.handle, p]));
   const owner = s.peers.find((p) => p.isOwner);
+  const was = state.owner;
   state.owner = owner ? owner.handle : null;
   state.loading.peers = false;
   haveStatus = true;
   gotStatus();
   redraw('people');
   if (state.dock) state.dock.paint();
+  if (was && state.owner && was !== state.owner) ownerRenamed(was, state.owner);
+}
+/* The owner renamed themself, here or in another tab: what is loaded still carries the old handle. */
+function ownerRenamed(from, to) {
+  for (const last of state.latest.values()) if (last.sender === from) last.sender = to;
+  if (state.person === from) state.person = to;
+  redraw('renamed', from, to);
+  refreshSoon();
 }
 /** Remember what the live feed and the inbox tell us about threads: the latest line and the groups addressed. */
 export function noteMessage(m) {
@@ -307,5 +316,11 @@ export function reopenThread(t) { t.state = 'open'; t.archived = false; }
 export function setChainEnd(t, end) { t.chainEnd = end; }
 export function setContinuedBy(t, id) { t.continuedBy = id; }
 export function setThreadInfo(t, info) { t.info = info; }
+export function renameHandle(t, from, to) {
+  for (const m of t.messages) {
+    if (m.sender === from) m.sender = to;
+    for (const d of m.deliveries || []) if (d.recipient === from) d.recipient = to;
+  }
+}
 export function setDeliveries(m, list) { m.deliveries = list; }
 export function setBody(m, body) { m.body = body; }

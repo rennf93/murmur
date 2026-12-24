@@ -17,17 +17,21 @@ class El {
   scrollWidth = 540;
   hidden = false;
   tabIndex = 0;
+  value = '';
+  disabled = false;
   constructor(readonly tag: string) {}
   get textContent(): string { return this.kids.map((k) => (typeof k === 'string' ? k : k.textContent)).join(' '); }
   set textContent(v: string) { this.kids = [String(v)]; }
   get childElementCount(): number { return this.kids.filter((k) => k instanceof El).length; }
   append(...kids: Array<El | string>): void { this.kids.push(...kids); }
   replaceChildren(...kids: Array<El | string>): void { this.kids = kids; }
-  setAttribute(k: string, v: string): void { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; }
+  setAttribute(k: string, v: string): void { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; if (k === 'disabled') this.disabled = true; }
+  removeAttribute(k: string): void { delete this.attrs[k]; }
   getAttribute(k: string): string | null { return this.attrs[k] ?? null; }
   listeners: Record<string, (e?: unknown) => void> = {};
   addEventListener(type: string, fn: (e?: unknown) => void): void { this.listeners[type] = fn; }
   contains(): boolean { return false; }
+  get lastChild(): El | string | undefined { return this.kids.at(-1); }
   get children(): El[] { return this.kids.filter((k): k is El => k instanceof El); }
   querySelector(tag: string): El | null { return this.find((n) => n !== this && (n.tag === tag || '.' + n.className === tag))[0] ?? null; }
   static focused: El | null = null;
@@ -39,26 +43,26 @@ interface Page { open: (host: El) => unknown; refresh: () => void }
 interface State { health: unknown; healthError: unknown; peers: unknown[]; peerMap: Map<string, unknown> }
 
 /** A fresh copy of the page's script, and the element it was opened in. `answer` is what a request gets, or says it by address. */
-async function open(name: 'usage' | 'health', answer: unknown, set: (state: State) => void = () => undefined,
+async function open(name: 'usage' | 'health' | 'settings', answer: unknown, set: (state: State) => void = () => undefined,
   search = ''): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void }> {
   vi.resetModules();
   const asked: string[] = [];
   let address = '/' + name + search;
-  const got = (url: string): unknown => (typeof answer === 'function' ? (answer as (u: string) => unknown)(url) : answer);
+  const got = (url: string, method?: string): unknown => (typeof answer === 'function' ? (answer as (u: string, m?: string) => unknown)(url, method) : answer);
   let page: Page | undefined;
   const onKey: Array<(e: object) => void> = [];
-  const doc = { documentElement: { dataset: {} }, activeElement: null, hidden: false, createElement: (tag: string) => new El(tag),
+  const doc = { title: '', documentElement: { dataset: {} }, activeElement: null, hidden: false, createElement: (tag: string) => new El(tag),
     createElementNS: (_ns: string, tag: string) => new El(tag), createTextNode: (text: string) => text, querySelector: () => null,
     addEventListener: (type: string, fn: (e: object) => void) => { if (type === 'keydown') onKey.push(fn); } };
   const stored = { getItem: () => null, setItem: () => undefined };
   vi.stubGlobal('document', doc);
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
-  vi.stubGlobal('location', { href: 'http://localhost/' + name, pathname: '/' + name, search });
+  vi.stubGlobal('location', { href: 'http://localhost/' + name, pathname: '/' + name, search, hash: '' });
   vi.stubGlobal('history', { state: null, replaceState: (_s: unknown, _t: string, to: string) => { address = to; } });
   vi.stubGlobal('localStorage', stored);
   vi.stubGlobal('sessionStorage', stored);
   vi.stubGlobal('requestAnimationFrame', () => 0);
-  vi.stubGlobal('fetch', (url: string) => { asked.push(url); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(got(url)) }); });
+  vi.stubGlobal('fetch', async (url: string, o?: { method?: string }) => { asked.push(url); const v = await got(url, o?.method); return { ok: true, status: 200, json: () => Promise.resolve(v) }; });
   vi.doMock('../dashboard/frame.js', () => ({ start: (it: Page) => { page = it; } }));
   const load = (file: string): Promise<unknown> => import(new URL('../dashboard/' + file, import.meta.url).href);
   const { state } = await load('state.js') as { state: State };
@@ -499,5 +503,75 @@ describe('the Usage page: what is behind a number', () => {
     const { host } = await open('usage', whole);
     host.find((n) => n.tag === 'button' && n.textContent === 'Cards')[0]!.listeners.click!({ preventDefault: () => undefined });
     expect(host.find((n) => n.className === 'panel card-box')).toHaveLength(2);
+  });
+});
+
+describe('the owner renaming themself', () => {
+  it('in Settings asks the broker to rename, and saves no display name that was not typed', async () => {
+    let handle = 'sam';
+    const { host, asked } = await open('settings', (url: string) => {
+      if (url.endsWith('api/peer')) handle = 'alex';
+      if (url.endsWith('api/status')) return { now: 0, peers: [{ handle, isOwner: true }] };
+      if (url.endsWith('api/settings')) return { handle, display: '', role: '', version: '1' };
+      return { browsers: [], address: '' };
+    });
+    const at = (id: string): El => host.find((n) => n.attrs.id === id)[0]!;
+    const field = at('st-handle') as El & { value: string };
+    await vi.waitFor(() => expect(field.value).toBe('sam'));
+    // A sign-in screen that shows keeps notices off, so the fake document needs no place for one.
+    const { el } = await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: { signin?: object } };
+    el.signin = { hidden: false };
+    field.value = 'alex';
+    field.listeners.input!();
+    at('st-save').listeners.click!();
+    await vi.waitFor(() => expect(asked.filter((u) => u.endsWith('api/settings'))).toHaveLength(2));
+    expect(asked.some((u) => u.endsWith('api/peer'))).toBe(true);
+    expect(at('st-handle-err').textContent).toBe('');
+  });
+
+  it.each(['fails', 'goes through'])('in Settings keeps what is typed and a refresh out of a running save that %s', async (end) => {
+    let answer = (): void => undefined;
+    const settled = (): Promise<void> => new Promise((r) => { setImmediate(r); });
+    const saved = { handle: 'sam', display: 'Sam', role: '', version: '1' };
+    const { host, page } = await open('settings', (url: string, method?: string) => {
+      if (method === 'POST') return new Promise((resolve, reject) => { answer = () => (end === 'fails' ? reject(new Error('down')) : resolve({ ...saved, display: 'Samantha' })); });
+      return url.endsWith('api/settings') ? saved : { now: 0, peers: [{ handle: 'sam', isOwner: true }], browsers: [], address: '' };
+    });
+    const field = host.find((n) => n.attrs.id === 'st-display')[0] as El & { value: string };
+    await vi.waitFor(() => expect(field.value).toBe('Sam'));
+    const { el } = await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: { signin?: object } };
+    el.signin = { hidden: false };
+    field.value = 'Samantha';
+    field.listeners.input!();
+    const save = host.find((n) => n.attrs.id === 'st-save')[0]!;
+    save.listeners.click!();
+    await settled();
+    page.refresh();
+    await settled();
+    expect(field.value).toBe('Samantha');
+    field.value = 'Samantha Smith';
+    answer();
+    await vi.waitFor(() => expect(save.disabled).toBe(false));
+    expect(field.value).toBe('Samantha Smith');
+  });
+
+  it('seen by another tab moves what is loaded to the new handle', async () => {
+    let handle = 'sam';
+    await open('usage', (url: string) => (url.endsWith('api/status') ? { now: 0, peers: [{ handle, isOwner: true }] } : usage('2026-12-23', '2026-12-23')));
+    const load = (file: string): Promise<any> => import(new URL('../dashboard/' + file, import.meta.url).href);
+    const [state, store] = [await load('state.js'), await load('store.js')];
+    const renamed: unknown[] = [];
+    state.onRedraw('renamed', (from: string, to: string) => renamed.push([from, to]));
+    state.state.latest.set(1, { sender: 'sam' });
+    state.state.person = 'sam';
+    await store.loadStatus();
+    expect(renamed).toEqual([]);
+    handle = 'alex';
+    await store.loadStatus();
+    expect(renamed).toEqual([['sam', 'alex']]);
+    expect([state.state.latest.get(1)!.sender, state.state.person]).toEqual(['alex', 'alex']);
+    const thread = { messages: [{ sender: 'sam', deliveries: [{ recipient: 'sam' }, { recipient: 'alpha' }] }] };
+    store.renameHandle(thread, 'sam', 'alex');
+    expect(thread.messages[0]).toEqual({ sender: 'alex', deliveries: [{ recipient: 'alex' }, { recipient: 'alpha' }] });
   });
 });

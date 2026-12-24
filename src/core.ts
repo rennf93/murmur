@@ -23,6 +23,7 @@ import {
   SEARCH_MAX,
   SEARCH_MAX_TERMS,
   CARD_MAX_AGE_MS,
+  PULL_CHARS,
   TAIL_MAX,
   THREAD_CAP,
   THREAD_WINDOW_DEFAULT,
@@ -2222,9 +2223,10 @@ export class MurmurCore {
     return handle;
   }
 
-  // What the owner may do to sessions. The caller checks that it is the owner.
+  // What the owner may do to sessions, and to their own name. The caller checks that it is the owner.
   renamePeerByOwner(handle: string | undefined, to: string): string {
-    const from = this.requireSession(handle);
+    const own = handle !== undefined && this.store.getPeer(handle)?.isOwner === true;
+    const from = own ? handle : this.requireSession(handle);
     if (to === from) {
       return to;
     }
@@ -2235,11 +2237,15 @@ export class MurmurCore {
     const holder = this.store.getPeer(to);
     if (holder !== null) {
       const taken = holder.isOwner || this.running([to]).has(to);
-      throw new MurmurError('bad_request', 'handle ' + to + (taken ? ' is taken by a live session or the owner' : ' already exists: merge into it instead'));
+      const why = own ? ' is taken' : taken ? ' is taken by a live session or the owner' : ' already exists: merge into it instead';
+      throw new MurmurError('bad_request', 'handle ' + to + why);
     }
     this.store.ownerNames(from, to);
     this.store.renamePeer(from, to);
-    this.store.clearDisplay(to);
+    // The owner keeps the display name they chose; only the one made from the old handle goes.
+    if (!own || this.store.getPeer(to)?.display === from + ' (owner)') {
+      this.store.clearDisplay(to);
+    }
     return to;
   }
 
@@ -2427,35 +2433,45 @@ export class MurmurCore {
 
   // The hook injection pull: queued push-mode messages, newest first,
   // marked delivered as they are handed out, each with its rendered text.
-  pendingPush(handle: string, limit: number, skip: (messageId: number) => boolean = () => false): FetchPushResult {
+  // room is what they leave of PULL_CHARS; what does not fit stays queued, but one always goes.
+  pendingPush(handle: string, limit: number, skip: (messageId: number) => boolean = () => false): FetchPushResult & { texts: string[]; room: number } {
     const ts = this.nowMs();
     const messages: MessageFull[] = [];
     const texts: string[] = [];
-    for (const { message: row } of this.store.pendingPushFor(handle, limit)) {
-      if (skip(row.id)) {
-        continue;
+    let room = PULL_CHARS;
+    // No SQL limit (-1): skipped ones must not use it up.
+    for (const { message: row } of this.store.pendingPushFor(handle, -1).filter((r) => !skip(r.message.id)).slice(0, limit)) {
+      const { message, text } = this.rendered(row, handle, this.store.getDeliveries(row.id).map((d) => d.recipient));
+      if (texts.length > 0 && text.length > room) {
+        break;
       }
+      room -= text.length;
       this.store.markDelivered(row.id, handle, ts);
       this.events.onStateChange({ threadId: row.threadId, recipient: handle, from: 'queued', to: 'delivered' });
-      const { message, text } = this.rendered(row, handle, this.store.getDeliveries(row.id).map((d) => d.recipient));
       messages.push(message);
       texts.push(text);
       this.countMessage(handle, 'push', row, text);
     }
-    return { messages, texts };
+    return { messages, texts, room };
   }
 
   // One line per queued notify-mode message, oldest first. The pull is the
   // delivery proof, as for pushes; the sender is not told (cards never wake anyone).
-  pendingCards(handle: string, limit: number): string[] {
+  pendingCards(handle: string, limit: number, room: number): string[] {
     const ts = this.nowMs();
-    return this.store.pendingNotifyFor(handle, limit, ts - CARD_MAX_AGE_MS).map((row) => {
+    const lines: string[] = [];
+    for (const row of this.store.pendingNotifyFor(handle, limit, ts - CARD_MAX_AGE_MS)) {
+      const line = renderCard(summaryOf(row));
+      room -= line.length;
+      if (room < 0) {
+        break;
+      }
       this.store.markDelivered(row.id, handle, ts);
       this.events.onStateChange({ threadId: row.threadId, recipient: handle, from: 'queued', to: 'delivered' });
-      const line = renderCard(summaryOf(row));
       this.countMessage(handle, 'card', row, line);
-      return line;
-    });
+      lines.push(line);
+    }
+    return lines;
   }
 
   // chars reached the session, own is murmur's part of them, plain is what the
