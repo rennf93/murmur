@@ -47,6 +47,7 @@ interface State { health: unknown; healthError: unknown; peers: unknown[]; peerM
 async function open(name: 'usage' | 'health' | 'settings' | 'group', answer: unknown, set: (state: State) => void = () => undefined,
   search = '', args: string[] = []): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void }> {
   vi.resetModules();
+  if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // a refresh the page still waits for must not outlive its test
   const asked: string[] = [];
   let address = '/' + name + search;
   const got = (url: string, method?: string): unknown => (typeof answer === 'function' ? (answer as (u: string, m?: string) => unknown)(url, method) : answer);
