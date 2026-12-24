@@ -9,6 +9,7 @@ import { avatar } from './people.js';
 import { goWaiting, showPeople } from './threads.js';
 import { cleanUp } from './session-actions.js';
 import { setOfflineOpen } from './store.js';
+import { none } from './rows.js';
 
 function peerRow(p) {
   const you = p.isOwner;
@@ -80,12 +81,12 @@ export function renderPeers() {
     owner ? h('div', { class: 'group', role: 'group', 'aria-label': 'You' }, peerRow(owner)) : null,
     group('Working', working),
     group('Idle', waiting),
-    h('div', { class: 'group', role: 'group', 'aria-label': 'Groups' },
+    // A search that finds nobody and no group says so once, below.
+    q && !ps.length && !gs.length ? null : h('div', { class: 'group', role: 'group', 'aria-label': 'Groups' },
       h('div', { class: 'group-label' }, 'Groups', h('span', { class: 'num', text: fmtN(gs.length) }),
         h('button', { type: 'button', class: 'mini-btn', id: 'new-group-btn', 'aria-label': 'New group', tip: 'New group', 'aria-haspopup': 'dialog',
           onclick: () => { hand({ newGroup: true }); visit(groups()); } }, icon('plus', 'xs'))),
-      gs.length ? gs.map(groupRow) : h('p', { class: 'group-empty',
-        text: q ? 'No group matches.' : 'No groups yet. Make one to message several people at once.' })),
+      gs.length ? gs.map(groupRow) : none(q ? 'No group matches.' : 'No groups yet. Make one to message several people at once.')),
     off.length ? h('div', { class: 'group' },
       h('div', { class: 'disclose-row' },
         h('button', { type: 'button', class: 'disclose', 'aria-expanded': String(!!offOpen), 'aria-controls': 'offline-list', onclick: () => {
@@ -99,8 +100,7 @@ export function renderPeers() {
     // With no offline row the button stands here: unused names still need a way out.
     archived ? h('div', { class: 'disclose-row' }, h('a', { class: 'peer-arch', id: 'archived-link', href: sessions(true) },
       'Archived (' + fmtN(archived) + ')'), off.length ? null : cleanBtn()) : null,
-    !ps.length && !gs.length ? h('p', { class: 'empty-l', style: { padding: '24px 10px', textAlign: 'center', margin: '0 auto' },
-      text: state.peerQ.trim() ? 'Nobody matches "' + state.peerQ.trim() + '".' : 'No one to show yet.' }) : null,
+    !ps.length && !gs.length ? none(state.peerQ.trim() ? 'Nobody matches "' + state.peerQ.trim() + '".' : 'No one to show yet.') : null,
   ];
   offlineAnim = false; // the fade plays only when the user opens the list, not on every 10 s refresh
   const ae = document.activeElement;

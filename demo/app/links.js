@@ -12,6 +12,19 @@ export const settings = () => ROOT + 'settings';
 export const overview = () => ROOT + 'overview';
 export const usage = () => ROOT + 'usage';
 export const health = () => ROOT + 'health';
+/** The map; `at` is what it opens on: a session's handle, `@group` or `t12`. */
+export const map = (at) => ROOT + 'map' + (at ? '/' + at : '');
+export const search = (q) => withAsked(ROOT + 'search', { q });
+
+/** What stands after the `?`: the open tab, filters and search words, each a string. */
+export const asked = () => Object.fromEntries(new URLSearchParams(location.search));
+/** An address that asks for these. What is empty is left out, so a page as it opens has a bare address. */
+export function withAsked(address, params) {
+  const q = String(new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '')));
+  return address + (q && '?' + q);
+}
+/** A filter changed: the same page asks for something else, and Back does not stop here. */
+export const askFor = (params) => history.replaceState(history.state, '', withAsked(location.pathname, { ...asked(), ...params }));
 
 /** The current address: the page and what follows it, without a last slash (the demo lies in a folder). */
 export function where() {
@@ -20,7 +33,7 @@ export function where() {
 }
 /** Where the address `/` goes: a sign-in code comes along, an address of the old form goes to its new one. */
 export function forwardTo(hash, last) {
-  const known = ['chat', 'groups', 'sessions', 'usage', 'health', 'settings'].includes(last);
+  const known = ['chat', 'groups', 'sessions', 'usage', 'health', 'settings', 'map', 'search'].includes(last);
   const page = known ? ROOT + last : overview();
   if (hash.startsWith('#/') && hash.length > 2) {
     // Whoever made the link wrote the rest: `//host` and `\host` would leave for that site.

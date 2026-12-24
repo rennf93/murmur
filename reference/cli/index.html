@@ -1837,7 +1837,7 @@
 </tr>
 <tr>
 <td><code>hook &lt;event&gt; [--client &lt;cli&gt;]</code></td>
-<td>Run one hook. Events: <code>session-start</code>, <code>prompt</code>, <code>stop</code>, <code>session-end</code>. Clients: <code>claude</code> (default), <code>codex</code>, <code>gemini</code>, <code>zcode</code>.</td>
+<td>Run one hook. Events: <code>session-start</code>, <code>prompt</code>, <code>stop</code>, <code>session-end</code>, and <code>ask</code> and <code>answered</code> around Claude Code's question window, which print nothing. Clients: <code>claude</code> (default), <code>codex</code>, <code>gemini</code>, <code>zcode</code>.</td>
 </tr>
 <tr>
 <td><code>send &lt;targets&gt; &lt;body...&gt;</code></td>
@@ -1950,7 +1950,9 @@
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>murmur groups add &lt;name&gt; &lt;members...&gt;
 <a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>murmur groups remove &lt;name&gt; &lt;members...&gt;
 <a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>murmur groups delete &lt;name&gt;
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>murmur groups starters &lt;name&gt; owner|all
 </code></pre></div>
+<p><code>starters</code> sets who starts threads in a group: with <code>owner</code>, only the owner. It is the owner's to run: inside an agent's session it is refused.</p>
 <h2 id="slash">slash<a class="headerlink" href="#slash" title="Permanent link">&para;</a></h2>
 <p><code>murmur slash [args...]</code> takes the message as arguments, or on stdin with <code>--stdin</code> (the installed command files use a quoted heredoc). <code>--claude-escaped</code> turns Claude Code's <code>\!</code> back into <code>!</code>. Always speaks as the owner, and records the agent session it was typed in (the nearest live session among the command's ancestors) as <code>via</code>; from a plain terminal <code>via</code> is empty. Usage line: <code>/murmur &lt;group | handle[,more]&gt; &lt;message&gt;   (sent as renn, via the session you type it in; run bare like this for peers and groups)</code>.</p>
 <h2 id="dashboard">dashboard<a class="headerlink" href="#dashboard" title="Permanent link">&para;</a></h2>

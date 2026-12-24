@@ -9,7 +9,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const start = Date.now();
 const ago = (minutes) => start - minutes * MIN;
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 const OWNER = 'sam';
 
 /* ---------- people and groups ---------- */
@@ -42,7 +42,7 @@ let groups = [
   { name: 'team-api', members: ['api-lead', 'api-builder', 'reviewer', 'schema-check', 'test-runner', 'load-tester'], createdAt: ago(30 * 1440), threadId: null },
   { name: 'team-docs', members: ['docs-writer', 'reviewer', 'web-builder'], createdAt: ago(21 * 1440), threadId: null },
   { name: 'release', members: ['release-bot', 'api-builder', 'reviewer', 'mobile-shell', OWNER], createdAt: ago(9 * 1440), threadId: null },
-  { name: 'team-data', members: ['data-lead', 'query-tuner', 'schema-check'], createdAt: ago(16 * 1440), threadId: null },
+  { name: 'team-data', members: ['data-lead', 'query-tuner', 'schema-check'], createdAt: ago(16 * 1440), threadId: null, starters: 'owner' },
 ];
 
 /* ---------- messages ---------- */
@@ -202,6 +202,8 @@ const asks = (m) => m.kind !== 'fyi' && m.kind !== 'status';
 const waitsFor = (handle) => messages.filter((m) => m.deliveries.some((d) => d.recipient === handle && UNREAD.includes(d.state)));
 const subject = (threadId) => threads.get(threadId).name || firstLine(inThread(threadId)[0].body).slice(0, 100);
 const participants = (list) => [...new Set(list.flatMap((m) => [m.sender, ...m.deliveries.map((d) => d.recipient)]))].sort();
+// Who only heard a later announcement is not one of the thread's people.
+const audienceOf = (list) => participants(list[0].everyone ? list : list.map((m) => (m.everyone ? { ...m, deliveries: [] } : m)));
 const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
 
 // Who a thread waits for, by the broker's rule: asked something in an open thread and silent since, there or where it goes on.
@@ -234,10 +236,8 @@ function threadEntry(threadId) {
   const list = inThread(threadId);
   const last = list[list.length - 1];
   const meta = threads.get(threadId);
-  // Who only heard a later announcement is not one of the thread's people.
-  const audience = list[0].everyone ? list : list.map((m) => (m.everyone ? { ...m, deliveries: [] } : m));
   return {
-    threadId, latestSeq: last.seq, lastAt: last.createdAt, participants: participants(audience), messages: list.length,
+    threadId, latestSeq: last.seq, lastAt: last.createdAt, participants: audienceOf(list), messages: list.length,
     first: firstLine(list[0].body).slice(0, 100), latest: { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) },
     groups: list[0].groups, name: meta.name, state: meta.state, archived: meta.archived,
     group: meta.group, parent: meta.parent, waitsFor: waitingIn(list),
@@ -305,33 +305,60 @@ function threadView(q) {
   return out;
 }
 
+// With offset, as the search page and the palette ask: one page, the total, the threads of the hits, longer snippets.
 function search(q) {
-  const words = (q.get('q') || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const offset = q.get('offset') === null ? null : Number(q.get('offset'));
+  const paged = offset !== null;
+  // A word with * is a beginning; matching parts of words covers both.
+  const words = (q.get('q') || '').toLowerCase().split(/\s+/).map((w) => w.replace(/\*+$/, '')).filter(Boolean);
   const kinds = (q.get('kinds') || '').split(',').filter(Boolean);
-  if (!words.length && !kinds.length) return { hits: [] };
   const group = q.get('group');
+  const narrowed = ['sender', 'threadId', 'since'].some((k) => q.get(k)) || !!group;
+  if (!words.length && !kinds.length && !(paged && narrowed)) return { hits: [] };
   const covered = group ? threadsOf(group) : null;
-  const hits = messages
-    .filter((m) => words.every((w) => m.body.toLowerCase().includes(w)))
+  const passing = messages
     .filter((m) => !kinds.length || kinds.includes(m.kind))
     .filter((m) => !q.get('sender') || m.sender === q.get('sender'))
     .filter((m) => !q.get('threadId') || m.threadId === Number(q.get('threadId')))
     .filter((m) => !group || groupHit(m, group, covered))
     .filter((m) => m.createdAt >= Number(q.get('since') || 0))
-    .filter((m) => q.get('current') !== '1' || !messages.some((x) => x.supersedes === m.id))
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, Math.min(Number(q.get('limit') || 10), 50));
+    .filter((m) => q.get('current') !== '1' || !messages.some((x) => x.supersedes === m.id));
+  const textOf = (m) => (m.body + ' ' + m.references.join(' ')).toLowerCase();
+  let found = passing.filter((m) => words.every((w) => textOf(m).includes(w)));
+  // No message has every word: those with any of them.
+  const any = paged && !found.length && passing.some((m) => words.some((w) => textOf(m).includes(w)));
+  if (any) found = passing.filter((m) => words.some((w) => textOf(m).includes(w)));
+  const score = (m) => (paged && q.get('sort') !== 'new' ? words.reduce((n, w) => n + textOf(m).split(w).length - 1, 0) : 0);
+  found = found.map((m) => [m, score(m)]).sort(([a, x], [b, y]) => y - x || b.createdAt - a.createdAt || b.id - a.id).map(([m]) => m);
+  const limit = Math.min(Number(q.get('limit') || 10), 50);
+  const page = found.slice(offset || 0, (offset || 0) + limit);
+  const hits = page.map((m) => {
+    const by = paged || group ? messages.filter((x) => x.supersedes === m.id).pop() : null;
+    const own = threads.get(m.threadId).group;
+    return { ...summary(m), snippet: snippetOf(m, words, paged), ...(by ? { supersededBy: by.id } : {}), ...(group && own !== group ? { asked: own } : {}) };
+  });
+  if (!paged) return { hits };
   return {
-    hits: hits.map((m) => {
-      const word = words[0];
-      const at = word ? m.body.toLowerCase().indexOf(word) : -1;
-      const snippet = at < 0 ? firstLine(m.body)
-        : m.body.slice(Math.max(0, at - 40), at) + '[' + m.body.slice(at, at + word.length) + ']' + m.body.slice(at + word.length, at + 80);
-      const by = group ? messages.filter((x) => x.supersedes === m.id).pop() : null;
-      const own = threads.get(m.threadId).group;
-      return { ...summary(m), snippet, ...(by ? { supersededBy: by.id } : {}), ...(group && own !== group ? { asked: own } : {}) };
-    }),
+    hits,
+    total: found.length,
+    ...(any ? { any: true } : {}),
+    threads: Object.fromEntries(page.map(({ threadId }) => {
+      const { group: own, state, archived } = threads.get(threadId);
+      return [threadId, { title: subject(threadId), group: own, state, archived, messages: inThread(threadId).length }];
+    })),
   };
+}
+
+// The text around the first word found. A page of hits marks every word with \u0002 and \u0003, the older answer the first with brackets.
+function snippetOf(m, words, paged) {
+  const low = m.body.toLowerCase();
+  const word = words.find((w) => low.includes(w));
+  if (!word) return firstLine(m.body);
+  const at = low.indexOf(word);
+  if (!paged) return m.body.slice(Math.max(0, at - 40), at) + '[' + m.body.slice(at, at + word.length) + ']' + m.body.slice(at + word.length, at + 80);
+  const from = Math.max(0, at - 60);
+  const marks = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
+  return (from ? '...' : '') + m.body.slice(from, at + 140).replace(marks, '\u0002$&\u0003') + (m.body.length > at + 140 ? '...' : '');
 }
 
 function inbox(q) {
@@ -375,7 +402,7 @@ const status = () => ({ now: Date.now(), peers: peers.map(statusOf), tags: true 
 
 function groupList(detail) {
   return groups.map((g) => {
-    const out = { name: g.name, members: [...g.members].sort(), createdAt: g.createdAt, threadId: g.threadId };
+    const out = { name: g.name, members: [...g.members].sort(), createdAt: g.createdAt, threadId: g.threadId, ...(g.starters ? { starters: g.starters } : {}) };
     if (!detail) return out;
     // As the broker counts: the traffic of the group's own threads; unanswered also where it was asked.
     const own = messages.filter((m) => threads.get(m.threadId).group === g.name).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
@@ -409,7 +436,8 @@ function health() {
   const kept = status().peers.filter((p) => !p.archived);
   const here = new Set(kept.map((p) => p.handle));
   const sessions = kept.filter((p) => !p.isOwner);
-  const undelivered = sessions.map((p) => messages.filter((m) => m.mode === 'push' && m.deliveries.some((d) => d.recipient === p.handle && (d.state === 'queued' || d.state === 'sent'))).length).filter(Boolean);
+  const undelivered = sessions.map((p) => ({ handle: p.handle, messages: messages.filter((m) => m.mode === 'push' && m.deliveries.some((d) => d.recipient === p.handle && (d.state === 'queued' || d.state === 'sent'))).length }))
+    .filter((u) => u.messages).sort((a, b) => b.messages - a.messages || a.handle.localeCompare(b.handle));
   const waiting = [];
   for (const m of messages) {
     if (m.kind !== 'question' || m.inReplyTo !== null || at - m.createdAt < 5 * MIN || at - m.createdAt > DAY) continue;
@@ -432,7 +460,7 @@ function health() {
   const machines = ['studio', 'tower'].map((name) => ({ name, live: sessions.filter((p) => p.machine === name && p.presence !== 'offline').length, heardAt: at - (name === 'studio' ? 1000 : 6000), bus: name === 'studio' }));
   return {
     now: at, version: VERSION, dashboard: VERSION, startedAt: ago(3 * 1440 + 130), machine: 'studio', machines,
-    undelivered: { messages: undelivered.reduce((a, b) => a + b, 0), sessions: undelivered.length },
+    undelivered: { messages: undelivered.reduce((n, u) => n + u.messages, 0), sessions: undelivered.length, list: undelivered.slice(0, 100) },
     waiting: waiting.slice(0, 100),
     waitingTotal: waiting.length,
     near: {
@@ -468,24 +496,39 @@ PEOPLE.filter((p) => !p[7]).forEach(([handle, client], j) => {
 function usage(q) {
   const days = Number(q.get('days') ?? 7);
   const group = q.get('group');
-  const members = group ? (groups.find((g) => g.name === group.replace(/^@/, '')) || { members: [] }).members : null;
-  const first = days === 0 ? 0 : 14 - days;
-  const rows = spent.filter((r) => r.day >= first && (!members || members.includes(r.handle)));
+  const inGroup = group ? (groups.find((g) => g.name === group.replace(/^@/, '')) || { members: [] }).members : null;
+  // One day or one session: every number is of that alone, and the answer says which.
+  const day = q.get('day');
+  const handle = q.get('session');
+  const members = handle ? (inGroup?.filter((h) => h === handle) ?? [handle]) : inGroup;
   const date = (i) => dayOf(Date.now() - (13 - i) * DAY);
+  const first = day ? Array.from({ length: 14 }, (_, i) => date(i)).indexOf(day) : days === 0 ? 0 : 14 - days;
+  const rows = spent.filter((r) => (day ? r.day === first : r.day >= first) && (!members || members.includes(r.handle)));
   const sum = (list, field) => list.reduce((n, r) => (r[field] === null ? n : (n || 0) + r[field]), null);
   const total = (field) => sum(rows, field) || 0;
   const left = { lookup: total('lookup'), card: total('card'), shortened: total('shortened'), own: total('own') };
   const chars = total('chars');
   const served = rows.filter((r) => r.day > 0).reduce((n, r) => n + r.chars, 0);
+  // One message for about every 1,500 characters a session read, and both tools in it.
+  const sent = Math.round(chars / 1500);
+  const part = (of, share) => Math.round(of * share);
+  const versus = {
+    messages: sent, copies: part(sent, 1.6), tools: part(sent, 0.3), quiet: part(sent, 0.25), waited: part(sent, 0.08),
+    longestMs: sent ? 3 * 3600000 : 0, asked: part(sent, 0.2), answered: part(sent, 0.18), found: part(sent, 0.4),
+  };
   return {
+    ...(day ? { day } : {}),
+    ...(handle ? { handle } : {}),
     since: date(0),
-    days: Array.from({ length: 14 - first }, (_, k) => {
+    days: Array.from({ length: day ? 1 : 14 - first }, (_, k) => {
       const of = rows.filter((r) => r.day === first + k);
-      return { day: date(first + k), fresh: sum(of, 'fresh'), cached: sum(of, 'cached') };
+      return { day: day || date(first + k), fresh: sum(of, 'fresh'), cached: sum(of, 'cached') };
     }),
     served: { chars },
     left,
-    other: { since: date(Math.max(first, 1)), murmur: served, once: Math.round(served * 1.4), last50: served * 6, whole: served * 11 },
+    other: day ? null : { since: date(Math.max(first, 1)), murmur: served, once: part(served, 0.52), last50: served * 6, whole: served * 11,
+      written: part(served, 0.3), copied: part(served, 0.52) },
+    versus,
     sessions: [...new Set(rows.map((r) => r.handle))].sort().map((handle) => {
       const mine = rows.filter((r) => r.handle === handle);
       const fresh = sum(mine, 'fresh');
@@ -495,6 +538,59 @@ function usage(q) {
         chars: sum(mine, 'chars'), left: sum(mine, 'lookup') + sum(mine, 'card') + sum(mine, 'shortened') - sum(mine, 'own'),
       };
     }),
+  };
+}
+
+/* ---------- the map ---------- */
+
+// As the broker: archived sessions are in none of it, and messages and threads are those of the period.
+function map(q) {
+  const since = Number(q.get('since') || 0);
+  const handle = q.get('session');
+  const group = q.get('group')?.replace(/^@/, '');
+  const away = (h) => !!peer(h)?.archived;
+  const recent = messages.filter((m) => m.createdAt >= since);
+  const pairs = new Map();
+  const people = new Map();
+  const touch = (h, m, sent) => {
+    const at = people.get(h) || { sent: 0, threads: new Set(), at: 0 };
+    at.sent += sent;
+    at.threads.add(m.threadId);
+    at.at = Math.max(at.at, m.createdAt);
+    people.set(h, at);
+  };
+  for (const m of recent) {
+    touch(m.sender, m, 1);
+    for (const { recipient } of m.deliveries) {
+      touch(recipient, m, 0);
+      if (recipient === m.sender || away(m.sender) || away(recipient)) continue;
+      const [a, b] = [m.sender, recipient].sort();
+      const pair = pairs.get(a + ' ' + b) || { a, b, count: 0, ids: new Set(), at: 0 };
+      pair.count += 1;
+      pair.ids.add(m.threadId);
+      pair.at = Math.max(pair.at, m.createdAt);
+      pairs.set(a + ' ' + b, pair);
+    }
+  }
+  const found = [...new Set(recent.map((m) => m.threadId))]
+    .map((threadId) => ({ threadId, list: recent.filter((m) => m.threadId === threadId) }))
+    .filter(({ threadId, list }) => (!group || ofGroup(threadId, group))
+      && (!handle || list.some((m) => m.sender === handle || m.deliveries.some((d) => d.recipient === handle))))
+    .map(({ threadId, list }) => {
+      const meta = threads.get(threadId);
+      return {
+        threadId, title: subject(threadId), group: meta.group, state: meta.state, archived: meta.archived,
+        messages: list.length, at: Math.max(...list.map((m) => m.createdAt)), participants: audienceOf(inThread(threadId)).filter((h) => !away(h)),
+      };
+    })
+    .sort((a, b) => b.at - a.at || b.threadId - a.threadId);
+  return {
+    pairs: [...pairs.values()].map(({ a, b, count, ids, at }) => ({ a, b, count, threads: ids.size, at }))
+      .sort((x, y) => y.count - x.count || x.a.localeCompare(y.a) || x.b.localeCompare(y.b)),
+    sessions: [...people].filter(([h]) => !away(h)).sort(([a], [b]) => a.localeCompare(b))
+      .map(([h, p]) => ({ handle: h, sent: p.sent, threads: p.threads.size, at: p.at })),
+    threads: found.slice(0, 150),
+    threadsTotal: found.length,
   };
 }
 
@@ -692,6 +788,7 @@ function groupWrite(b) {
   else if (b.action === 'add') group.members = [...new Set([...group.members, ...members])];
   else if (b.action === 'remove') group.members = group.members.filter((h) => !members.includes(h));
   else if (b.action === 'conversation') group.threadId = b.threadId;
+  else if (b.action === 'starters') group.starters = b.starters === 'owner' ? 'owner' : undefined;
   else if (b.action === 'rename') {
     const to = groupName(b.to);
     for (const m of messages) m.groups = m.groups.map((g) => (g === group.name ? to : g));
@@ -774,6 +871,7 @@ const ROUTES = {
   'GET /api/inbox': inbox,
   'GET /api/thread': threadView,
   'GET /api/search': search,
+  'GET /api/map': map,
   'GET /api/health': health,
   'GET /api/usage': usage,
   'GET /api/status': status,

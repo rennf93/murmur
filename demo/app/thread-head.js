@@ -4,7 +4,7 @@ import { onRedraw, redraw, state } from './state.js';
 import { ago, fmtN, nameOf, peerOf, plural, subjectParts } from './format.js';
 import { api } from './api.js';
 import { closePop, copyText, openMenu, openPopover, openedPop, toast } from './windows.js';
-import { chat, group, thread, where } from './links.js';
+import { chat, group, search, thread, where, withAsked } from './links.js';
 import { headGroups } from './group-facts.js';
 import { atMostEvery } from './pace.js';
 import { chatTo, openMessage, openRef } from './jump.js';
@@ -16,6 +16,7 @@ import {
   refreshSoon, threadUpdate, threadWaitingIds
 } from './store.js';
 import { bulkApply, markDoneUi } from './bulk.js';
+import { none } from './rows.js';
 
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
@@ -87,6 +88,7 @@ function actions(t) {
     { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
     t.group === undefined ? null : { label: 'Move to a group', icon: 'users', run: () => chooseGroup(t) },
     { sep: true },
+    { label: 'Search this thread', icon: 'search', href: withAsked(search(), { thread: t.id }) },
     { label: 'Copy link', icon: 'link', run: () => copyText(location.origin + thread(t.id), 'link') },
     { label: 'Copy thread id', icon: 'copy', run: () => copyText('t' + t.id) },
   ].filter(Boolean);
@@ -244,7 +246,7 @@ export function infoNodes(t) {
     section('about', 'About', null, about(t)),
     section('people', 'People', people.length, people.map(personRow)),
     info.decided ? section('decided', 'Decided here', info.decided.length,
-      info.decided.length ? info.decided.map(decidedRow(t)) : h('p', { class: 'ti-none', text: 'No decisions yet.' })) : null,
+      info.decided.length ? info.decided.map(decidedRow(t)) : none('No decisions yet.')) : null,
     info.mentions && info.mentions.length ? section('files', 'Files and messages', info.mentions.length, files(t, info.mentions)) : null,
   ].filter(Boolean);
 }

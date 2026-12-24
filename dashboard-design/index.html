@@ -1405,6 +1405,50 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#addresses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Addresses
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tables-and-cards" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tables and cards
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#explanations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explanations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The map
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-message-box" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1613,6 +1657,50 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#addresses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Addresses
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tables-and-cards" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tables and cards
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#explanations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explanations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The map
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-message-box" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1694,6 +1782,14 @@
 <td>The knob springs across</td>
 </tr>
 <tr>
+<td>Table or cards</td>
+<td>The content fades over, 200 ms; the switch keeps the focus</td>
+</tr>
+<tr>
+<td>The map</td>
+<td>New points settle and the camera glides to what is chosen, 350 ms; a new message lights its line once. With reduced motion the finished picture shows at once</td>
+</tr>
+<tr>
 <td>The theme</td>
 <td>The new one spreads from the theme button, as a view transition</td>
 </tr>
@@ -1719,7 +1815,7 @@
 </tr>
 <tr>
 <td>1024 to 1279</td>
-<td>Chat has two panes: the list, 312 px wide, and the thread. The details open over the thread. From here up, Overview, Health, Settings, a group's settings and a session are two equal columns that end on one line, the panels sharing what is left over (Health sets who is waiting and what was refused over the full width, two rows to a line), and no panel moves as the width changes; pages are at most 1744 px wide.</td>
+<td>Chat has two panes: the list, 312 px wide, and the thread. The details open over the thread. From here up, Overview, Health, Settings, a group's settings and a session are two equal columns that end on one line, the panels sharing what is left over (Health sets who is waiting over the full width, two rows to a line), and no panel moves as the width changes. The map's list and the matches by name of Search stand beside the picture and the results, 360 px wide; below 1024 the list is under the picture and the matches are over the results. Pages are at most 1744 px wide.</td>
 </tr>
 <tr>
 <td>1280 to 1759</td>
@@ -1736,7 +1832,7 @@
 <p>Every page handles these:</p>
 <ul>
 <li>Loading: a skeleton the size of what replaces it, shown only after 150 ms, so a fast page never flashes.</li>
-<li>Empty: one line and, where there is one, one action.</li>
+<li>Empty: one line and, where there is one, one action, in the middle of the room both ways. <code>none()</code> in <code>rows.js</code> is that line; <code>empty()</code> in <code>dom.js</code> adds an icon and a title.</li>
 <li>Broker away: the last data stays, dimmed or marked, with the reason, and everything reloads when the broker is back.</li>
 <li>Error: what failed and <strong>Try again</strong>.</li>
 </ul>
@@ -1780,6 +1876,51 @@
 <p>A new page needs its two files in <code>pages/</code>, its address in <code>links.js</code> and its route in <code>src/dashboard.ts</code>. No page script imports another page script.</p>
 <p>Chat alone changes what it shows without a new document: choosing a thread swaps it beside the list and moves the address with <code>history.pushState</code>.</p>
 <p><code>test/dashboard-modules.test.ts</code> holds the shape: every import exists, no import cycle, no import of a page, the limits on the size of files and functions, and no change to shared data outside <code>store.js</code>. <code>test/dashboard-links.test.ts</code> holds the addresses.</p>
+<h2 id="addresses">Addresses<a class="headerlink" href="#addresses" title="Permanent link">&para;</a></h2>
+<ol>
+<li>The path names the thing. What stands after the <code>?</code> says how it is shown: tab, filter, search words, sort, period. The default is left out, so a page as it opens has a bare address.</li>
+<li>A tab is a real link: it opens in a new browser tab, adds a step to the history, and Back returns to the one before. A filter, a sort and typed words replace the entry (<code>askFor</code> in <code>links.js</code>).</li>
+<li>The page reads the address when it opens and on <code>popstate</code>, so a reload, Back, Forward and a copied link show the same. The address wins over anything kept.</li>
+<li>A value nobody knows is the default, without an error.</li>
+<li>A taste, not a place (table or cards, density, theme) is a preference of the browser (<code>prefs.js</code>), not part of the address.</li>
+</ol>
+<h2 id="tables-and-cards">Tables and cards<a class="headerlink" href="#tables-and-cards" title="Permanent link">&para;</a></h2>
+<p>Groups and Sessions show the same data as a table or as cards (<code>layoutSwitch</code> in <code>rows.js</code>): same order, filters, actions and selection. One function draws each piece of data for both. Cards are a grid of <code>minmax(300px, 1fr)</code> columns, one height per row; a short last row leaves empty cells.</p>
+<h2 id="explanations">Explanations<a class="headerlink" href="#explanations" title="Permanent link">&para;</a></h2>
+<p><code>why(title, ...lines)</code> in <code>explain.js</code> is the small "i" that opens a window saying what a number or panel is, where it comes from and what to do about it, in one to three short sentences.</p>
+<h2 id="the-map">The map<a class="headerlink" href="#the-map" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>map-graph.js</code></td>
+<td>Points, lines and neighbours out of the broker's answer</td>
+</tr>
+<tr>
+<td><code>map-layout.js</code></td>
+<td>A small force layout with no dependency: points push apart, lines pull, everything is drawn to the middle. Start places come from the names, so the same data gives the same picture. At most 300 points</td>
+</tr>
+<tr>
+<td><code>map-draw.js</code></td>
+<td>The SVG and the legend. Points keep their size; the distances stretch</td>
+</tr>
+<tr>
+<td><code>map-view.js</code></td>
+<td>Camera, pointer, drag and zoom, and the settling frame by frame</td>
+</tr>
+<tr>
+<td><code>map-panel.js</code></td>
+<td>The same things as a list. The SVG is hidden from screen readers, so this list is how the keyboard and a screen reader use the map</td>
+</tr>
+</tbody>
+</table>
+<p>Points keep their place while the page is open: new data only adds the newcomers, and a dragged point stays under the pointer.</p>
+<p>The search page and the search window share <code>search-query.js</code> (filter words, address, request, marks); <code>search-results.js</code> draws the page's hits.</p>
 <h2 id="the-message-box">The message box<a class="headerlink" href="#the-message-box" title="Permanent link">&para;</a></h2>
 <p>The box under a thread and the New message window are one composer. A thread's box is addressed to what you chose in it, else to the group whose conversation it is, else to the participants. What you chose is part of the draft, and drafts survive a change of page and a reload. Send takes the message out of the box at once, so one press never sends it twice. A message that fails comes back with the reason: to the thread box or the open window it was written in, or under New message if that window is gone. It never replaces newer text, so a thread that has some offers the failed text to copy, and it never joins text meant for someone else.</p>
 

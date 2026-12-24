@@ -1,16 +1,61 @@
-/* Groups: the table of them. */
+/* Groups: every one of them, as a table or as cards. */
 import { empty, h, icon } from '../dom.js';
 import { state } from '../state.js';
 import { nameOf, peerOf, plural, timeEl } from '../format.js';
 import { handed } from '../handover.js';
 import { avatar, groupAv, personItem, showList } from '../people.js';
-import { OLD, draw, failure, href, load, loaded, muted, note, rowLink, skeleton } from '../rows.js';
+import { OLD, draw, failure, href, layoutSwitch, load, loaded, muted, note, rowLink, skeleton, youStart } from '../rows.js';
+import { prefs } from '../prefs.js';
 import { newGroup } from '../new-group.js';
 import { oldBroker, threadOf, threads, titleOf } from '../group-tabs.js';
 import { unsettled } from '../group-facts.js';
 import { start } from '../frame.js';
 
-/* ---------- the table ---------- */
+/* One function for each piece of a group, for its row and its card. */
+const live = (hd) => ['busy', 'idle', 'online'].includes((peerOf(hd) || {}).presence);
+const liveLine = (g) => (g.members.length ? g.members.filter(live).length + ' live of ' + g.members.length : 'No members yet') + youStart(g);
+const nameLink = (g) => h('a', { class: 'who-name', href: href(g.name), 'data-k': g.name, title: g.name }, h('span', { class: 'clip', text: g.name }));
+const faces = (g) => (g.members.length
+  ? h('button', { type: 'button', class: 'stack-btn', 'data-k': 'm:' + g.name, 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+    onclick: (e) => showList(e.currentTarget, 'Members', g.members.map(personItem)) },
+    h('span', { class: 'stack', 'aria-hidden': 'true' }, g.members.slice(0, 4).map((hd) => avatar(hd))),
+    g.members.length > 4 ? h('span', { class: 'muted num', 'aria-hidden': 'true', text: '+' + (g.members.length - 4) }) : null,
+    h('span', { class: 'sr-only', text: 'Show the ' + plural(g.members.length, 'member', 'members') + ' of ' + g.name }))
+  : muted('None'));
+const conversation = (g) => (g.threadId ? h('span', { class: 'clip', title: titleOf(g.threadId), text: titleOf(g.threadId) }) : muted('None yet'));
+/** An older broker counts neither: a dash, never a zero. */
+const count = (n, stale) => (stale ? muted('-') : n === undefined ? muted('-') : n ? String(n) : muted('0'));
+
+function groupRow(g, stale) {
+  const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
+  const row = h('tr', null,
+    h('td', null, h('div', { class: 'who' }, groupAv(), h('div', null, nameLink(g), h('small', { text: liveLine(g) })))),
+    cell('Members', 'm-cell', faces(g)),
+    cell('Conversation', 'conv-cell', conversation(g)),
+    cell('Threads', 'r', count(g.threads)),
+    cell(unsettled(g).label, 'r', count(unsettled(g).n, stale)),
+    cell('This week', 'r xl', count(g.week, stale)),
+    cell('Last message', 'r', stale ? muted('-') : g.lastAt ? timeEl(g.lastAt) : muted('None')));
+  return rowLink(row, href(g.name));
+}
+function groupCard(g, stale) {
+  const last = g.last && [h('p', { class: 'card-last', text: nameOf(g.last.sender) + ': ' + g.last.firstLine }), timeEl(g.lastAt, 'muted num')];
+  const total = (n, word) => h('span', null, h('b', { class: 'num' }, count(n, stale && word !== 'threads')), ' ' + word);
+  const card = h('article', { class: 'panel card-box' },
+    h('div', { class: 'card-h' }, groupAv(), nameLink(g)),
+    h('div', { class: 'card-faces' }, faces(g), h('span', { class: 'muted', text: liveLine(g) })),
+    g.threadId ? h('div', { class: 'card-conv' }, conversation(g)) : null,
+    h('div', { class: 'card-said' }, last || muted(stale ? '-' : 'No messages yet')),
+    h('div', { class: 'card-foot' }, total(g.threads, 'threads'), total(unsettled(g).n, unsettled(g).word), total(g.week, 'this week')));
+  return rowLink(card, href(g.name));
+}
+function asTable(gs, stale) {
+  const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
+  return h('section', { class: 'panel', 'aria-label': 'All groups' }, h('table', { class: 'tbl' },
+    h('thead', null, h('tr', null, th('Group'), th('Members'), th('Conversation'), th('Threads', 'r'),
+      th(unsettled(gs[0]).label, 'r'), th('This week', 'r xl'), th('Last message', 'r'))),
+    h('tbody', null, gs.map((g) => groupRow(g, stale)))));
+}
 function paintList(host, body, error) {
   if (!loaded) {
     delete body.dataset.sig;
@@ -18,37 +63,14 @@ function paintList(host, body, error) {
     return;
   }
   const gs = state.groups;
-  const live = (hd) => ['busy', 'idle', 'online'].includes((peerOf(hd) || {}).presence);
-  const sig = JSON.stringify([!!error, gs, gs.map((g) => [g.threadId && titleOf(g.threadId), g.members.map((hd) => [live(hd), nameOf(hd)])])]);
+  const sig = JSON.stringify([prefs.layout.groups, !!error, gs,
+    gs.map((g) => [g.threadId && titleOf(g.threadId), g.members.map((hd) => [live(hd), nameOf(hd)])])]);
   draw(body, sig, () => {
     if (!gs.length) return h('div', { class: 'panel' }, empty('users', 'No groups yet', 'Make one to message several sessions at once.',
       { label: 'New group', run: () => newGroup() }));
     const stale = gs.some(oldBroker);
-    const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
-    const rows = gs.map((g) => {
-      const row = h('tr', null,
-        h('td', null, h('div', { class: 'who' }, groupAv(), h('div', null,
-          h('a', { class: 'who-name', href: href(g.name), 'data-k': g.name, title: g.name }, h('span', { class: 'clip', text: g.name })),
-          h('small', { text: g.members.length ? g.members.filter(live).length + ' live of ' + g.members.length : 'No members yet' })))),
-        cell('Members', 'm-cell', g.members.length
-          ? h('button', { type: 'button', class: 'stack-btn', 'data-k': 'm:' + g.name, 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
-            onclick: (e) => showList(e.currentTarget, 'Members', g.members.map(personItem)) },
-            h('span', { class: 'stack', 'aria-hidden': 'true' }, g.members.slice(0, 4).map((hd) => avatar(hd))),
-            g.members.length > 4 ? h('span', { class: 'muted num', 'aria-hidden': 'true', text: '+' + (g.members.length - 4) }) : null,
-            h('span', { class: 'sr-only', text: 'Show the ' + plural(g.members.length, 'member', 'members') + ' of ' + g.name }))
-          : muted('None')),
-        cell('Conversation', 'conv-cell', g.threadId ? h('span', { class: 'clip', title: titleOf(g.threadId), text: titleOf(g.threadId) }) : muted('None yet')),
-        cell('Threads', 'r', g.threads === undefined ? muted('-') : g.threads ? String(g.threads) : muted('0')),
-        cell(unsettled(g).label, 'r', stale ? muted('-') : unsettled(g).n ? String(unsettled(g).n) : muted('0')),
-        cell('This week', 'r xl', stale ? muted('-') : g.week ? String(g.week) : muted('0')),
-        cell('Last message', 'r', stale ? muted('-') : g.lastAt ? timeEl(g.lastAt) : muted('None')));
-      return rowLink(row, href(g.name));
-    });
-    const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
-    return [stale ? note(OLD) : null, h('section', { class: 'panel', 'aria-label': 'All groups' }, h('table', { class: 'tbl' },
-      h('thead', null, h('tr', null, th('Group'), th('Members'), th('Conversation'), th('Threads', 'r'),
-        th(unsettled(gs[0]).label, 'r'), th('This week', 'r xl'), th('Last message', 'r'))),
-      h('tbody', null, rows)))];
+    return [stale ? note(OLD) : null, prefs.layout.groups === 'cards'
+      ? h('div', { class: 'card-grid bare' }, gs.map((g) => groupCard(g, stale))) : asTable(gs, stale)];
   });
 }
 
@@ -63,7 +85,8 @@ export const groupsPage = {
       const body = h('div', { class: 'ph-body' });
       host.append(h('div', { class: 'page-in' },
         h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'Teams of sessions. A message to a group reaches everyone in it.' })),
-          h('button', { type: 'button', class: 'btn btn-primary', onclick: () => newGroup() }, icon('plus', 's'), 'New group')),
+          h('div', { class: 'ph-btns' }, layoutSwitch('groups', body, () => paintList(host, body)),
+            h('button', { type: 'button', class: 'btn btn-primary', onclick: () => newGroup() }, icon('plus', 's'), 'New group'))),
         body));
       list = { host, body };
     }
