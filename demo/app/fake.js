@@ -9,7 +9,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const start = Date.now();
 const ago = (minutes) => start - minutes * MIN;
-const VERSION = '0.9.0';
+const VERSION = '0.10.0';
 let OWNER = 'sam';
 
 /* ---------- people and groups ---------- */
