@@ -56,6 +56,16 @@ export interface UsageResult { record: UsageRecord | null }
 
 // The owner's list: the days it can cover, today included; 0 is everything counted.
 export const USAGE_PERIODS: readonly number[] = [7, 14, 0];
+// The numbers of the list that can be opened: the first five are of messages, the last three of threads.
+export type UsagePart = 'tools' | 'copies' | 'quiet' | 'waited' | 'asked' | 'once' | 'last50' | 'whole';
+export const USAGE_PARTS: readonly UsagePart[] = ['tools', 'copies', 'quiet', 'waited', 'asked', 'once', 'last50', 'whole'];
+export const USAGE_PART_MAX = 8;
+// n: deliveries, readers, readers, wait in ms, 1 answered or 0 open, then characters. total: every row there is.
+export interface UsagePartResult {
+  of: UsagePart;
+  total: number;
+  rows: Array<{ threadId: number; id?: number; sender?: string; first: string; at?: number; n: number }>;
+}
 export interface UsageListResult {
   // Set when the request named one: every number is of that day or session.
   day?: string;
@@ -78,7 +88,11 @@ export interface UsageListResult {
     messages: number; copies: number; tools: number; quiet: number; waited: number; longestMs: number; asked: number; answered: number; found: number;
   };
   // left is this session's share of the net. fresh and cached are null without a report.
-  sessions: Array<{ handle: string; client: string | null; model: string | null; fresh: number | null; cached: number | null; chars: number; left: number }>;
+  // parts: the session's share of left, of versus.found, and in full of other.murmur.
+  sessions: Array<{
+    handle: string; client: string | null; model: string | null; fresh: number | null; cached: number | null; chars: number; left: number;
+    parts: { lookup: number; card: number; shortened: number; own: number; found: number; full: number };
+  }>;
 }
 
 const DAY_FORMAT = new Intl.DateTimeFormat('sv-SE');
@@ -813,6 +827,8 @@ export interface UsageMessage {
   // With list: that day alone (YYYY-MM-DD), that session alone.
   day?: string;
   handle?: string;
+  // With list: only what is behind this number, answered with UsagePartResult.
+  of?: UsagePart;
 }
 
 // The owner's connection only. sinceMs 0 is everything.

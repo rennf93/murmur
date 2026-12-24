@@ -19,7 +19,7 @@ import {
   THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
 } from '../src/protocol.js';
-import type { DeliveryMode, ErrorCode, MessageKind, ServedKind, ThreadListEntry, UsageListResult, Verdict } from '../src/protocol.js';
+import type { DeliveryMode, ErrorCode, MessageKind, ServedKind, ThreadListEntry, UsageListResult, UsagePart, Verdict } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import type { DeliveryRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
@@ -1124,6 +1124,122 @@ describe('usage of one day or one session', () => {
     expect(found.days.find((d) => d.day === '2026-12-21')).toMatchObject({ fresh: 7 });
     core.groups('create', 'crew', ['beta']);
     expect(core.usageList(7, 'crew', { handle: 'gamma' }).sessions).toEqual([]);
+  });
+});
+
+describe('usagePart', () => {
+  const HOUR = 3_600_000;
+  // Three from me: a question to two that beta answered, an open one that waited two hours for beta, and news for gamma.
+  const bus = (counted: string | null = '2026-12-10'): { asked: number; open: number; news: number } => {
+    register('me', 'beta', 'gamma');
+    core.sessionEvent({ event: 'session-start', client: 'codex', cliSessionId: 'c1', host: alive(5), handle: 'beta' });
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'c2', host: alive(6), handle: 'me' });
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'c3', host: alive(7), handle: 'gamma' });
+    if (counted !== null) store.addServed({ day: counted, handle: 'beta', kind: 'lookup', chars: 1, own: 0, plain: 1 });
+    const say = (to: string[], body: string, more: Record<string, unknown> = {}, after = 0): number => {
+      advance(1000);
+      const { messageId } = core.send('me', { threadId: null, to, body, newThread: true, ...more }).result;
+      for (const handle of to) store.updateDelivery(messageId, handle, { state: 'delivered', sentAt: now + after });
+      return messageId;
+    };
+    const asked = say(['beta', 'gamma'], 'which one?\nmore', { kind: 'question' });
+    core.reply('beta', { messageId: asked, body: 'the first' });
+    const open = say(['beta'], 'y'.repeat(120), { kind: 'question' }, 2 * HOUR);
+    const news = say(['gamma'], 'news', { kind: 'status' });
+    return { asked, open, news };
+  };
+
+  beforeEach(() => {
+    setNow(new Date(2026, 11, 22, 12).getTime());
+  });
+
+  it.each<[UsagePart, (ids: ReturnType<typeof bus>) => Array<[number, number]>]>([
+    // The answer of beta is a message too, and it has one side that is not Claude Code.
+    ['copies', ({ asked }) => [[asked, 2]]],
+    ['asked', ({ asked, open }) => [[open, 0], [asked, 1]]],
+  ])('lists the messages behind %s', (of, rows) => {
+    const ids = bus();
+    const found = core.usagePart(of, 7);
+    expect(found.rows.map((r) => [r.id, r.n])).toEqual(rows(ids));
+    expect(found.total).toBe(rows(ids).length);
+  });
+
+  it('gives each row its thread, sender, time and first line, cut at 100', () => {
+    const { open } = bus();
+    expect(core.usagePart('asked', 7).rows[0]).toEqual({
+      threadId: expect.any(Number), id: open, sender: 'me', first: 'y'.repeat(100), at: expect.any(Number), n: 0,
+    });
+  });
+
+  it.each<[UsagePart, 'tools' | 'quiet' | 'waited']>([['tools', 'tools'], ['quiet', 'quiet'], ['waited', 'waited']])(
+    'counts behind %s the messages the number counts', (of, field) => {
+      bus();
+      const { versus } = core.usageList(7);
+      const found = core.usagePart(of, 7);
+      expect(found.total).toBeGreaterThan(0);
+      // waited is counted by message, the other two by delivery.
+      expect(of === 'waited' ? found.total : found.rows.reduce((n, r) => n + r.n, 0)).toBe(versus[field]);
+    });
+
+  it.each<UsagePart>(['once', 'last50', 'whole'])('lists the threads behind %s, the largest first, adding up to the number', (of) => {
+    bus();
+    advance(86_400_000);
+    store.addServed({ day: '2026-12-11', handle: 'beta', kind: 'card', chars: 1, own: 0, plain: 1 });
+    const found = core.usagePart(of, 0);
+    const other = core.usageList(0).other!;
+    expect(found.rows.map((r) => r.n)).toEqual([...found.rows.map((r) => r.n)].sort((a, b) => b - a));
+    expect(found.rows.reduce((n, r) => n + r.n, 0)).toBe(other[of as 'once']);
+    expect(found.total).toBe(found.rows.length);
+    expect(found.rows[0]!.first).toBe('y'.repeat(100));
+    expect(core.usagePart(of, 0, 'nobody')).toEqual({ of, total: 0, rows: [] });
+  });
+
+  it('keeps to the members and names no more than eight of all there are', () => {
+    bus();
+    for (let i = 0; i < 10; i += 1) {
+      const { messageId } = core.send('me', { threadId: null, to: ['gamma'], body: 'q' + String(i), kind: 'question', newThread: true }).result;
+      store.markDelivered(messageId, 'gamma', now);
+    }
+    expect(core.usagePart('asked', 7)).toMatchObject({ total: 12 });
+    expect(core.usagePart('asked', 7).rows).toHaveLength(8);
+    expect(core.usagePart('asked', 7, undefined, { handle: 'beta' }).total).toBe(2);
+    expect(core.usagePart('asked', 7, 'nobody').total).toBe(0);
+  });
+
+  it.each<[string, UsagePart, { day?: string }, string | null]>([
+    ['nothing was counted yet', 'asked', {}, null],
+    ['the first full day has not come', 'whole', {}, '2026-12-22'],
+    ['a comparison is asked of one day', 'once', { day: '2026-12-22' }, '2026-12-10'],
+    ['the messages are of another day', 'asked', { day: '2026-12-21' }, '2026-12-10'],
+  ])('is empty when %s, though messages are there', (_n, of, only, counted) => {
+    bus(counted);
+    expect(core.usagePart(of, 7, undefined, only)).toEqual({ of, total: 0, rows: [] });
+  });
+
+  it('counts for one day nothing that came after it', () => {
+    bus();
+    advance(86_400_000);
+    core.send('me', { threadId: null, to: ['beta'], body: 'tomorrow?', kind: 'question', newThread: true });
+    expect([core.usagePart('asked', 7, undefined, { day: '2026-12-22' }).total, core.usagePart('asked', 7).total]).toEqual([2, 3]);
+  });
+
+  it('cuts a long name of a thread as it cuts a first line', () => {
+    const { asked } = bus();
+    core.updateThread('me', { threadId: store.messageById(asked)!.threadId, name: 'n'.repeat(110) });
+    expect(core.usagePart('once', 7).rows.map((r) => r.first)).toContain('n'.repeat(100));
+  });
+
+  it('gives each session its parts, which add up to the totals', () => {
+    bus();
+    store.addServed({ day: '2026-12-22', handle: 'beta', kind: 'card', chars: 10, own: 4, plain: 30 });
+    store.addServed({ day: '2026-12-22', handle: 'gamma', kind: 'push', chars: 20, own: 5, plain: 15 });
+    store.addServed({ day: '2026-12-22', handle: 'gamma', kind: 'read', chars: 8, own: 0, plain: 50 });
+    store.putSpent('gamma', { record: 'r', model: null, days: [{ day: '2026-12-22', fresh: 1, cached: 1, intro: 7 }] });
+    const list = core.usageList(7);
+    const total = (key: 'lookup' | 'card' | 'shortened' | 'own' | 'found' | 'full'): number => list.sessions.reduce((n, s) => n + s.parts[key], 0);
+    expect([total('lookup'), total('card'), total('shortened'), total('own'), total('found'), total('full')])
+      .toEqual([list.left.lookup, list.left.card, list.left.shortened, list.left.own, list.versus.found, list.other!.murmur]);
+    expect(list.sessions.find((s) => s.handle === 'gamma')!.parts).toMatchObject({ lookup: 0, shortened: 42, own: 12, found: 1 });
   });
 });
 

@@ -1,7 +1,9 @@
 import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { CARD_KINDS } from './protocol.js';
-import { THREAD_WINDOW_DEFAULT, type ServedKind, type ThreadFilter, type UsageListResult, type UsageReport } from './protocol.js';
+import {
+  THREAD_WINDOW_DEFAULT, USAGE_PART_MAX, type ServedKind, type ThreadFilter, type UsageListResult, type UsagePart, type UsageReport,
+} from './protocol.js';
 
 // SQLite persistence layer for the murmur broker. better-sqlite3 is fully
 // synchronous, so every method here is sync. All timestamps are epoch
@@ -453,6 +455,40 @@ const GROUP_MESSAGES_SQL = (asked = ASKED_THREADS_SQL): string =>
   '(m.thread_id IN (' + GROUP_THREADS_SQL + ') OR (m.thread_id IN (' + asked + ') AND ' +
   "(coalesce(m.kind, '') NOT IN ('decision', 'pivot') OR m.sender IN (SELECT handle FROM group_members WHERE group_name = ?))))";
 
+// What a delivery counts as, in versus and in what is behind its numbers. m is the message, d the delivery.
+const VERSUS_TOOLS = '(m.sender IN other OR d.recipient IN other)';
+const VERSUS_QUIET = "(m.mode <> 'push' AND (m.kind IN ('fyi', 'status') OR (m.in_reply_to IS NULL AND coalesce(m.kind, '') <> 'question')))";
+const VERSUS_WAIT = "CASE WHEN m.mode = 'push' THEN d.sent_at - m.created_at END";
+// other: the sessions that are not Claude Code; a session runs the client of its newest row. Parameters: fromMs.
+const VERSUS_WITH =
+  "WITH other AS MATERIALIZED (SELECT handle FROM sessions WHERE id IN (SELECT MAX(id) FROM sessions GROUP BY handle) AND client <> 'claude'), " +
+  'm AS MATERIALIZED (SELECT id, sender, mode, kind, created_at, in_reply_to FROM messages WHERE created_at >= ?), ' +
+  'q AS MATERIALIZED (SELECT DISTINCT asked.id FROM m JOIN messages asked ON asked.id = m.in_reply_to AND asked.sender <> m.sender) ';
+// Parameters: toMs, then the members as JSON or null, three times.
+const VERSUS_FROM =
+  'FROM m CROSS JOIN deliveries d ON d.message_id = m.id WHERE m.created_at < ? ' +
+  'AND m.sender NOT IN (SELECT handle FROM peers WHERE is_owner = 1) AND d.recipient NOT IN (SELECT handle FROM peers WHERE is_owner = 1) ' +
+  'AND (? IS NULL OR m.sender IN (SELECT value FROM json_each(?)) OR d.recipient IN (SELECT value FROM json_each(?)))';
+// What the number of each message is, which messages count and which come first.
+const VERSUS_PARTS = {
+  tools: { n: 'SUM(' + VERSUS_TOOLS + ')', counts: 'n > 0', order: '' },
+  copies: { n: 'COUNT(*)', counts: 'n > 1', order: 'n DESC, ' },
+  quiet: { n: 'SUM(' + VERSUS_QUIET + ')', counts: 'n > 0', order: '' },
+  waited: { n: 'MAX(' + VERSUS_WAIT + ')', counts: 'n > 60000', order: 'n DESC, ' },
+  asked: { n: "MAX(CASE WHEN m.kind = 'question' THEN m.id IN q END)", counts: 'n IS NOT NULL', order: 'n, ' },
+};
+export type VersusPart = keyof typeof VERSUS_PARTS;
+export type ReadPart = Exclude<UsagePart, VersusPart>;
+// Every message with what reading it takes three ways, and the deliveries that count. Parameters: sinceMs, members twice.
+const SIZES_WITH =
+  'WITH sizes AS (SELECT id, created_at, thread_id, n AS once, ' +
+  `SUM(n) OVER (t ROWS ${String(THREAD_WINDOW_DEFAULT - 1)} PRECEDING) AS last50, ` +
+  'SUM(n) OVER (t ROWS UNBOUNDED PRECEDING) AS whole ' +
+  'FROM (SELECT id, created_at, thread_id, seq, LENGTH(body) AS n FROM messages) WINDOW t AS (PARTITION BY thread_id ORDER BY seq)) ';
+const READ_FROM =
+  'FROM deliveries JOIN sizes ON sizes.id = deliveries.message_id WHERE sizes.created_at >= ? ' +
+  "AND deliveries.state NOT IN ('queued', 'sent') AND recipient NOT IN (SELECT handle FROM peers WHERE is_owner = 1) " +
+  'AND (? IS NULL OR recipient IN (SELECT value FROM json_each(?)))';
 // A message nothing has replaced.
 const CURRENT_SQL = 'NOT EXISTS (SELECT 1 FROM messages s WHERE s.supersedes = m.id)';
 
@@ -929,44 +965,50 @@ export class Store {
          GROUP BY messages.id)`,
     ).get(sinceMs, only, only) as { written: number; copied: number };
     const read = this.stmt(
-      `WITH sizes AS (
-         SELECT id, created_at, n AS once,
-           SUM(n) OVER (t ROWS ${String(THREAD_WINDOW_DEFAULT - 1)} PRECEDING) AS last50,
-           SUM(n) OVER (t ROWS UNBOUNDED PRECEDING) AS whole
-         FROM (SELECT id, created_at, thread_id, seq, LENGTH(body) AS n FROM messages)
-         WINDOW t AS (PARTITION BY thread_id ORDER BY seq))
-       SELECT coalesce(SUM(once), 0) AS once, coalesce(SUM(last50), 0) AS last50, coalesce(SUM(whole), 0) AS whole
-       FROM deliveries JOIN sizes ON sizes.id = deliveries.message_id
-       WHERE sizes.created_at >= ?
-         AND deliveries.state NOT IN ('queued', 'sent')
-         AND recipient NOT IN (SELECT handle FROM peers WHERE is_owner = 1)
-         AND (? IS NULL OR recipient IN (SELECT value FROM json_each(?)))`,
+      SIZES_WITH + 'SELECT coalesce(SUM(once), 0) AS once, coalesce(SUM(last50), 0) AS last50, coalesce(SUM(whole), 0) AS whole ' + READ_FROM,
     ).get(sinceMs, only, only) as { once: number; last50: number; whole: number };
     return { ...read, ...sent };
   }
 
-  // The messages of fromMs up to toMs between sessions, and what SendMessage could not do with them. A session runs
-  // the client of its newest row. MATERIALIZED and no EXISTS: 15 ms against 2.3 s on 3,900 messages.
+  // The threads behind one of the reading numbers of otherWays, the largest first.
+  readThreads(of: ReadPart, sinceMs: number, members: string[] | null): Array<{ threadId: number; n: number; total: number }> {
+    const only = members === null ? null : JSON.stringify(members);
+    return this.stmt(
+      SIZES_WITH + `SELECT sizes.thread_id AS threadId, SUM(${of}) AS n, COUNT(*) OVER () AS total ` + READ_FROM +
+      ' GROUP BY sizes.thread_id ORDER BY n DESC, threadId LIMIT ?',
+    ).all(sinceMs, only, only, USAGE_PART_MAX) as Array<{ threadId: number; n: number; total: number }>;
+  }
+
+  // The messages of fromMs up to toMs between sessions, and what SendMessage could not do with them.
+  // MATERIALIZED and no EXISTS: 15 ms against 2.3 s on 3,900 messages.
   versus(fromMs: number, toMs: number, members: string[] | null): Omit<UsageListResult['versus'], 'found'> {
     const only = members === null ? null : JSON.stringify(members);
     return this.stmt(
-      `WITH cli AS MATERIALIZED (SELECT handle, client FROM sessions WHERE id IN (SELECT MAX(id) FROM sessions GROUP BY handle)),
-         m AS MATERIALIZED (SELECT id, sender, mode, kind, created_at, in_reply_to FROM messages WHERE created_at >= ?),
-         q AS MATERIALIZED (SELECT DISTINCT asked.id FROM m JOIN messages asked ON asked.id = m.in_reply_to AND asked.sender <> m.sender)
-       SELECT COUNT(DISTINCT m.id) AS messages, COUNT(*) AS copies,
-         coalesce(SUM((SELECT client FROM cli WHERE handle = m.sender) <> 'claude'
-           OR (SELECT client FROM cli WHERE handle = d.recipient) <> 'claude'), 0) AS tools,
-         coalesce(SUM(m.mode <> 'push' AND (m.kind IN ('fyi', 'status') OR (m.in_reply_to IS NULL AND coalesce(m.kind, '') <> 'question'))), 0) AS quiet,
-         COUNT(DISTINCT CASE WHEN m.mode = 'push' AND d.sent_at - m.created_at > 60000 THEN m.id END) AS waited,
-         coalesce(MAX(CASE WHEN m.mode = 'push' THEN d.sent_at - m.created_at END), 0) AS longestMs,
+      VERSUS_WITH +
+      `SELECT COUNT(DISTINCT m.id) AS messages, COUNT(*) AS copies,
+         coalesce(SUM(${VERSUS_TOOLS}), 0) AS tools,
+         coalesce(SUM(${VERSUS_QUIET}), 0) AS quiet,
+         COUNT(DISTINCT CASE WHEN ${VERSUS_WAIT} > 60000 THEN m.id END) AS waited,
+         coalesce(MAX(${VERSUS_WAIT}), 0) AS longestMs,
          COUNT(DISTINCT CASE WHEN m.kind = 'question' THEN m.id END) AS asked,
-         COUNT(DISTINCT CASE WHEN m.kind = 'question' AND m.id IN q THEN m.id END) AS answered
-       FROM m CROSS JOIN deliveries d ON d.message_id = m.id
-       WHERE m.created_at < ?
-         AND m.sender NOT IN (SELECT handle FROM peers WHERE is_owner = 1)
-         AND d.recipient NOT IN (SELECT handle FROM peers WHERE is_owner = 1)
-         AND (? IS NULL OR m.sender IN (SELECT value FROM json_each(?)) OR d.recipient IN (SELECT value FROM json_each(?)))`,
+         COUNT(DISTINCT CASE WHEN m.kind = 'question' AND m.id IN q THEN m.id END) AS answered ` + VERSUS_FROM,
     ).get(fromMs, toMs, only, only, only) as Omit<UsageListResult['versus'], 'found'>;
+  }
+
+  // The messages behind one of versus's numbers. The texts are read last, for the few rows that are shown.
+  versusMessages(of: VersusPart, fromMs: number, toMs: number, members: string[] | null): Array<{
+    threadId: number; id: number; sender: string; body: string; at: number; n: number; total: number;
+  }> {
+    const only = members === null ? null : JSON.stringify(members);
+    const { n, counts, order } = VERSUS_PARTS[of];
+    return this.stmt(
+      VERSUS_WITH + `, g AS (SELECT m.id, m.created_at AS at, ${n} AS n ` + VERSUS_FROM + ' GROUP BY m.id), ' +
+      `top AS (SELECT id, at, n, COUNT(*) OVER () AS total FROM g WHERE ${counts} ORDER BY ${order}at DESC, id DESC LIMIT ?) ` +
+      'SELECT x.thread_id AS threadId, x.id, x.sender, x.body, top.at, top.n, top.total ' +
+      `FROM top JOIN messages x ON x.id = top.id ORDER BY ${order}top.at DESC, x.id DESC`,
+    ).all(fromMs, toMs, only, only, only, USAGE_PART_MAX) as Array<{
+      threadId: number; id: number; sender: string; body: string; at: number; n: number; total: number;
+    }>;
   }
 
   // Before an owner's rename or merge moves the sessions: they keep the new name

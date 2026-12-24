@@ -462,7 +462,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   };
 
   // A broker older than the list does not know usage, or ignores list and answers
-  // as to a session.
+  // as to a session. One older than `of` answers the whole list for it.
   const usage = async (q: URLSearchParams): Promise<unknown> => {
     const days = int(q, 'days') ?? 7;
     if (!USAGE_PERIODS.includes(days)) {
@@ -472,10 +472,12 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     const day = q.get('day') ?? '';
     const handle = q.get('session') ?? '';
     const only = { ...(day === '' ? {} : { day }), ...(handle === '' ? {} : { handle }) };
+    const of = q.get('of') ?? '';
     try {
-      const found = await client.request<object>({ type: 'usage', list: true, days, ...(group === '' ? {} : { group }), ...only });
+      const found = await client.request<object>({ type: 'usage', list: true, days, ...(group === '' ? {} : { group }), ...only,
+        ...(of === '' ? {} : { of }) });
       // A broker that does not echo day or handle ignored it, and its numbers are of everything.
-      if ('days' in found && Object.keys(only).every((k) => k in found)) {
+      if (of === '' ? 'days' in found && Object.keys(only).every((k) => k in found) : 'rows' in found) {
         return found;
       }
     } catch (e) {
@@ -483,7 +485,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         throw e;
       }
     }
-    return { days: null };
+    return of === '' ? { days: null } : { rows: null };
   };
 
   const map = async (q: URLSearchParams): Promise<unknown> => {

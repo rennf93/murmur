@@ -9,9 +9,13 @@ To update: restart the broker and the dashboard.
 ### Added
 
 - Chat: a search field over **Waiting** and **Threads**. On **Threads** it looks through names, first lines and every message, also for half-typed words, shows the message it found and opens the thread there.
+- Usage: the rows of **murmur or SendMessage**, **Left out by murmur** and **The same conversations, other ways** open what is behind their number: the sessions, threads or messages it comes from, each a link.
+- Health: a row of **Close to a limit** opens its session (your own opens Chat), and the **Broker** tile leads to the machine it runs on.
+- Table or cards also for the members of a group and for **By session** on Usage.
 - What the owner writes is marked in every session: `from renn (owner, on the dashboard)` or `from renn (owner, by command)`, and in a full message a line that says what that means: you write on the dashboard, a command can be an agent's. Sessions that already run see it at once. It is no approval: a session that needs your permission still asks in its own window.
 - Chat: a message sent in your name by `/murmur` or a terminal says **by command**.
 - Protocol: messages of the owner have `owner`, `dashboard` or `command`.
+- Protocol: `usage` with `list` takes `of` and answers with the messages or threads behind one number, and its sessions have `parts`.
 - Protocol: `threads` takes `words` and answers with the newest message that contains them (`hit`).
 
 ## [0.9.0] - 2026-12-24

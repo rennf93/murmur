@@ -7,7 +7,9 @@ import { api } from '../api.js';
 import { openMenu } from '../windows.js';
 import { asked, session, usage, withAsked } from '../links.js';
 import { avatar } from '../people.js';
-import { clip, draw, failure, groupOf, landAt, muted, none, restartNote, rowLink, skeleton, tileLink } from '../rows.js';
+import { clip, draw, failure, groupOf, landAt, layoutSwitch, muted, none, restartNote, rowLink, skeleton, tileLink } from '../rows.js';
+import { prefs } from '../prefs.js';
+import { behind } from '../usage-behind.js';
 import { why } from '../explain.js';
 import { start } from '../frame.js';
 import { bars, dayTable } from '../usage-chart.js';
@@ -22,6 +24,8 @@ let body = null;
 let period = null;
 let data = null;
 let dayShown = null;
+/** The address of the numbers in data. */
+let shown = null;
 let failed = null;
 let countedAt = 0;
 let latest = 0;
@@ -73,14 +77,17 @@ async function count() {
   const day = view.day;
   // A group that is not there is no filter.
   if (view.group && state.groups.length && !groupOf(view.group)) change({ group: null });
-  const of = (more) => api('/api/usage?' + new URLSearchParams({ days: view.days, ...(view.group ? { group: view.group } : {}),
+  const query = (more) => String(new URLSearchParams({ days: view.days, ...(view.group ? { group: view.group } : {}),
     ...(view.session ? { session: view.session } : {}), ...more }));
+  const of = (more) => api('/api/usage?' + query(more));
+  const asking = { query: query(day ? { day } : {}), days: view.days, group: view.group, narrow: !!(day || view.session) };
   try {
     const [all, one] = await Promise.all([of({}), day ? of({ day }) : null]);
     if (mine !== latest) return;
     period = all;
     data = one || all;
     dayShown = day;
+    shown = asking;
     failed = null;
     countedAt = Date.now();
   } catch (e) {
@@ -133,31 +140,35 @@ function chartPanel() {
   return el;
 }
 
-function barRow(label, value, max, line, cls) {
-  const width = (Math.abs(value) / max) * 100;
-  return h('div', { class: 'sv' + (value < 0 ? ' neg' : '') + (cls ? ' ' + cls : '') },
-    h('div', { class: 'sv-l' }, h('b', { text: label }), h('span', { class: 'num', text: (value < 0 ? '-' : '') + SHORT.format(Math.abs(value)) })),
-    value ? h('i', { 'aria-hidden': 'true', style: { width: width + '%' } }) : null, line ? h('small', { text: line }) : null);
+/** Opens what is behind a number of the ones on screen. */
+const opener = (name, cls, ...kids) => behind(name, { ...shown, data, counted: countedAt, here: address(),
+  to: (handle) => address({ session: handle, group: null }) }, cls, ...kids);
+const bar = (width) => h('i', { 'aria-hidden': 'true', style: { width: width + '%' } });
+function barRow(name, label, value, max, line, cls) {
+  return h('div', { class: 'sv' + (value < 0 ? ' neg' : '') + (cls ? ' ' + cls : '') }, opener(name, 'sv-b',
+    h('span', { class: 'sv-l' }, h('b', { text: label }), h('span', { class: 'num', text: (value < 0 ? '-' : '') + SHORT.format(Math.abs(value)) })),
+    value ? bar((Math.abs(value) / max) * 100) : null, line ? h('small', { text: line }) : null));
 }
 function leftPanel() {
   const { left } = data;
-  const rows = [['Lookups', tokens(left.lookup), 'Read one question and its replies instead of the last 50 messages'],
-    ['One-line cards', tokens(left.card), 'fyi and status arrive as their first line'],
-    ['Shortened messages', tokens(left.shortened), 'Only the first 4,000 characters are sent'],
-    ['murmur itself', -tokens(left.own), 'Its headers, reminders and tool descriptions']];
+  const rows = [['lookup', 'Lookups', tokens(left.lookup), 'Read one question and its replies instead of the last 50 messages'],
+    ['card', 'One-line cards', tokens(left.card), 'fyi and status arrive as their first line'],
+    ['shortened', 'Shortened messages', tokens(left.shortened), 'Only the first 4,000 characters are sent'],
+    ['own', 'murmur itself', -tokens(left.own), 'Its headers, reminders and tool descriptions']];
   const total = usageSums(data).left;
-  const max = Math.max(1, Math.abs(total), ...rows.map((r) => Math.abs(r[1])));
+  const max = Math.max(1, Math.abs(total), ...rows.map((r) => Math.abs(r[2])));
   const said = total < 0 ? 'murmur added ' + SHORT.format(-total) + ' more than it left out' : 'Net left out';
   const el = panel('Left out by murmur', why('Left out, part by part', 'murmur knows how many characters it served and how many the full '
-    + 'text had. The difference, divided by 4, is the estimate in tokens.', 'It can go below zero in a quiet week, and then this page says so.'),
+    + 'text had. The difference, divided by 4, is the estimate in tokens.', 'It can go below zero in a quiet week, and then this page says so. '
+    + 'Choose a row to see what is behind it.'),
   estimate(), h('div', { class: 'panel-b u-left' },
-    rows.map(([label, value, line]) => barRow(label, value, max, line)), barRow(said, total, max, null, 'net')));
+    rows.map(([name, label, value, line]) => barRow(name, label, value, max, line)), barRow('net', said, total, max, null, 'net')));
   leftHead = el.querySelector('h2');
   return el;
 }
 
 const otherWhy = () => why('The same conversations, other ways', 'What the messages that reached your sessions would have cost other ways, '
-  + 'counted from the stored text.', 'Reading and writing are both counted.', 'What only you received is not counted.');
+  + 'counted from the stored text.', 'Reading and writing are both counted.', 'What only you received is not counted. Choose a row to see what is behind it.');
 function otherPanel() {
   const { other, since } = data;
   if (!other) {
@@ -170,20 +181,19 @@ function otherPanel() {
   const wrote = (n) => (n == null ? '' : ', ' + SHORT.format(tokens(n)) + ' written');
   const read = (chars) => SHORT.format(tokens(chars)) + ' read';
   const all = moved(other);
-  const rows = [['With murmur', all.murmur, read(other.murmur) + wrote(written) + ': pushes, cards and lookups, and each message once', 'me'],
-    ['With SendMessage, one message for each reader', all.sendMessage,
+  const rows = [['murmur', 'With murmur', all.murmur, read(other.murmur) + wrote(written) + ': pushes, cards and lookups, and each message once', 'me'],
+    ['once', 'With SendMessage, one message for each reader', all.sendMessage,
       read(other.once) + wrote(copied) + '. The least it could be: no lookups, nothing found again'],
-    ['A shared log, last 50 messages read each time', other.last50 + (written ?? 0), 'What agents do with a shared file or chat'],
-    ['The whole conversation read each time', other.whole + (written ?? 0),
+    ['last50', 'A shared log, last 50 messages read each time', other.last50 + (written ?? 0), 'What agents do with a shared file or chat'],
+    ['whole', 'The whole conversation read each time', other.whole + (written ?? 0),
       'A ceiling that no session reaches. A few very long threads make up most of it']];
-  const max = Math.max(1, ...rows.map((r) => r[1]));
+  const max = Math.max(1, ...rows.map((r) => r[2]));
   return panel('The same conversations, other ways', otherWhy(), estimate(), h('div', { class: 'panel-b' },
     h('p', { class: 'muted', text: 'Since ' + dateOf(other.since) + (other.since === dayAfter(since) ? ', the first full day of counting' : '')
       + '. Fewer tokens is better.' }),
-    rows.map(([label, chars, line, cls]) => h('div', { class: 'cmp' + (cls ? ' ' + cls : '') },
-      h('div', null, h('b', { text: label }), h('small', { text: line })),
-      h('div', { class: 'cmp-b' }, h('i', { 'aria-hidden': 'true', style: { width: Math.max(0.6, (chars / max) * 80) + '%' } }),
-        num(tokens(chars)))))));
+    rows.map(([name, label, chars, line, cls]) => h('div', { class: 'cmp' + (cls ? ' ' + cls : '') }, opener(name, 'cmp-btn',
+      h('span', null, h('b', { text: label }), h('small', { text: line })),
+      h('span', { class: 'cmp-b' }, bar(Math.max(0.6, (chars / max) * 80)), num(tokens(chars))))))));
 }
 
 const SORTS = [['fresh', 'New'], ['cached', 'From cache'], ['chars', 'Through murmur'], ['left', 'Left out'], ['handle', 'Name']];
@@ -202,28 +212,45 @@ const groupChip = () => chip('group', view.group ? '@' + view.group : 'Any group
 const sortChip = () => chip('sort', 'Sort: ' + SORTS.find((s) => s[0] === view.sort)[1], 'Sort by', () => SORTS
   .map(([id, label]) => ({ label, checked: view.sort === id, run: () => change({ sort: id }) })));
 
+/** The row of the session already shown leads on to its own page. */
+const sessionTo = (s) => (view.session ? session(s.handle) : address({ session: s.handle, group: null }));
+function sessionWho(s) {
+  return h('div', { class: 'who' }, avatar(s.handle, '', peerOf(s.handle)?.presence), h('div', null,
+    h('a', { class: 'who-name', href: sessionTo(s), 'data-k': 's:' + s.handle }, clip(nameOf(s.handle))),
+    h('small', { class: 'clip', text: clientName(s.client) || 'Unknown client' })));
+}
+const modelOf = (s) => (s.model ? clip(s.model) : muted('Not reported'));
 function sessionRow(s) {
-  const peer = peerOf(s.handle);
-  // The row of the session already shown leads on to its own page.
-  const to = view.session ? session(s.handle) : address({ session: s.handle, group: null });
   const cell = (label, ...kids) => h('td', { 'data-l': label, class: label === 'Model' ? null : 'r' }, kids);
   // On a phone there is no heading row, so the value itself says it is an estimate.
   const estimated = (label, chars) => cell(label, h('span', null, num(tokens(chars)), h('span', { class: 'u-est muted', text: ' estimate' })));
-  const row = h('tr', null,
-    h('td', { class: 'who-cell' }, h('div', { class: 'who' }, avatar(s.handle, '', peer?.presence), h('div', null,
-      h('a', { class: 'who-name', href: to, 'data-k': 's:' + s.handle }, clip(nameOf(s.handle))),
-      h('small', { class: 'clip', text: clientName(s.client) || 'Unknown client' })))),
-    cell('Model', s.model ? clip(s.model) : muted('Not reported')), cell('New', num(s.fresh)), cell('From cache', num(s.cached)),
+  const row = h('tr', null, h('td', { class: 'who-cell' }, sessionWho(s)),
+    cell('Model', modelOf(s)), cell('New', num(s.fresh)), cell('From cache', num(s.cached)),
     estimated('Through murmur', s.chars), estimated('Left out', s.left));
-  return rowLink(row, to);
+  return rowLink(row, sessionTo(s));
+}
+function sessionCard(s) {
+  const fact = (label, value) => [h('dt', { text: label }), h('dd', null, value)];
+  const card = h('article', { class: 'panel card-box' }, h('div', { class: 'card-h' }, sessionWho(s)), h('dl', { class: 'card-facts' },
+    fact('Model', modelOf(s)), fact('New', num(s.fresh)), fact('From cache', num(s.cached)),
+    fact('Through murmur (estimate)', num(tokens(s.chars))), fact('Left out (estimate)', num(tokens(s.left)))));
+  return rowLink(card, sessionTo(s));
+}
+function sessionTable(list) {
+  const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
+  return h('div', { class: 'u-sessions' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('Model'), th('New', 'r'),
+    th('From cache', 'r'), th('Through murmur (estimate)', 'r'), th('Left out (estimate)', 'r'))), h('tbody', null, list.map(sessionRow))));
+}
+function sessionList() {
+  if (!data.sessions.length) return none(nothing());
+  const list = sorted(data.sessions);
+  return prefs.layout.usage === 'cards' ? h('div', { class: 'card-grid' }, list.map(sessionCard)) : sessionTable(list);
 }
 function sessionPanel() {
-  const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
-  const table = () => h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Session'), th('Model'), th('New', 'r'), th('From cache', 'r'),
-    th('Through murmur (estimate)', 'r'), th('Left out (estimate)', 'r'))), h('tbody', null, sorted(data.sessions).map(sessionRow)));
+  const box = h('div', null, sessionList());
   const el = panel('By session', why('By session', 'One row for each session that read or reported something in the time shown.',
-    'Choose a row to see that session alone.'), [h('span', { class: 'num muted', text: fmtN(data.sessions.length) }), sortChip(), groupChip()],
-  data.sessions.length ? h('div', { class: 'u-sessions' }, table()) : none(nothing()));
+    'Choose a row to see that session alone.'), [h('span', { class: 'num muted', text: fmtN(data.sessions.length) }), sortChip(), groupChip(),
+    layoutSwitch('usage', box, () => box.replaceChildren(sessionList()))], box);
   sessionsHead = el.querySelector('h2');
   return el;
 }
@@ -260,7 +287,7 @@ function numbers() {
   const day = dayShown ? [dayLine(dayShown)] : [];
   // An older broker knows the period and not one day of it.
   if (data.days === null) return [...day, restartNote(), chartPanel()];
-  return [countedLine(), leadLine(data, view.session), ...day, tiles(), storyPanel(data), h('div', { class: 'two' }, chartPanel(), leftPanel()),
+  return [countedLine(), leadLine(data, view.session), ...day, tiles(), storyPanel(data, opener), h('div', { class: 'two' }, chartPanel(), leftPanel()),
     otherPanel(), sessionPanel()];
 }
 const content = () => [view.session ? whoHead(view.session) : null, numbers()];

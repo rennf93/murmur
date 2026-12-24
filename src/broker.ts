@@ -18,6 +18,7 @@ import {
   NOTIFY_BATCH_MS,
   PEER_ACTIONS,
   PROTOCOL_VERSION,
+  USAGE_PARTS,
   USAGE_PERIODS,
   REFUSALS_KEPT,
   REFUSAL_CODES,
@@ -72,6 +73,7 @@ import type {
   ThreadState,
   UsageDay,
   UsageListResult,
+  UsagePartResult,
   UsageReport,
   UsageResult,
   Verdict,
@@ -950,7 +952,7 @@ export class Broker {
   }
 
   // Never requireBoundHandle here: it creates a session, and asking must not.
-  private handleUsage(conn: ConnState, rec: Record<string, unknown>): UsageResult | UsageListResult {
+  private handleUsage(conn: ConnState, rec: Record<string, unknown>): UsageResult | UsageListResult | UsagePartResult {
     if (optBool(rec, 'list') === true) {
       this.requireOwner(conn, 'reads usage');
       const days = reqNumber(rec, 'days');
@@ -959,7 +961,9 @@ export class Broker {
       }
       const day = optDay(rec);
       const handle = optString(rec, 'handle');
-      return this.core.usageList(days, optString(rec, 'group'), { ...(day === undefined ? {} : { day }), ...(handle === undefined ? {} : { handle }) });
+      const only = { ...(day === undefined ? {} : { day }), ...(handle === undefined ? {} : { handle }) };
+      const of = optEnum(rec, 'of', USAGE_PARTS);
+      return of === undefined ? this.core.usageList(days, optString(rec, 'group'), only) : this.core.usagePart(of, days, optString(rec, 'group'), only);
     }
     if (rec.report !== undefined) {
       const report = reqUsageReport(rec.report);

@@ -759,6 +759,18 @@ describe('dashboard usage', () => {
     expect(await read()).toEqual({ status: 200, body: { days: null } });
   });
 
+  it.each<[string, () => unknown, unknown]>([
+    ['the rows of a broker that knows of', () => ({ of: 'asked', total: 0, rows: [] }), { of: 'asked', total: 0, rows: [] }],
+    ['no rows where an older broker answers the whole list', () => LIST, { rows: null }],
+    ['no rows where a broker does not know usage', () => {
+      throw new MurmurError('bad_request', 'unknown message type: usage');
+    }, { rows: null }],
+  ])('passes of on and answers %s', async (_name, broker, body) => {
+    responder = broker;
+    expect(await read('?of=asked')).toEqual({ status: 200, body });
+    expect(fake.request).toHaveBeenCalledWith({ type: 'usage', list: true, days: 7, of: 'asked' });
+  });
+
   it('passes every other refusal on', async () => {
     responder = () => {
       throw new MurmurError('bad_request', 'only the owner reads usage');

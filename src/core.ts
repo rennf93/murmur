@@ -70,6 +70,8 @@ import type {
   ThreadResult,
   ThreadState,
   UsageListResult,
+  UsagePart,
+  UsagePartResult,
   Verdict,
 } from './protocol.js';
 
@@ -316,6 +318,12 @@ function sameTopic(a: string, b: string): boolean {
 // For a list or search of one group: another's thread names its group, null for none.
 function askedBy(group: string | undefined, own: string | null): { asked?: string | null } {
   return group === undefined || own === group ? {} : { asked: own };
+}
+
+// The local midnight that starts the day `after` days past `day`.
+function midnight(day: string, after: number): number {
+  const at = new Date(day + 'T00:00');
+  return at.setDate(at.getDate() + after);
 }
 
 export class MurmurCore {
@@ -2463,11 +2471,8 @@ export class MurmurCore {
     }
   }
 
-  // What the sessions spent and what murmur left out, over the period that ends
-  // today. Every number starts at the first counted day, and the rows add up:
-  // each kind's left out is plain minus the part of chars that is not murmur's
-  // own, and own is taken off once.
-  usageList(days: number, group?: string, only: { day?: string; handle?: string } = {}): UsageListResult {
+  // The days and the sessions a usage request counts, the same for the list and for what is behind a number.
+  private usageSpan(days: number, group: string | undefined, only: { day?: string; handle?: string }) {
     const { day: one, handle } = only;
     const today = dayOf(this.nowMs());
     const since = this.store.firstServedDay();
@@ -2482,6 +2487,33 @@ export class MurmurCore {
     const name = group?.replace(/^@/, '');
     const inGroup = name === undefined ? null : (this.store.listGroups().find((g) => g.name === name)?.members ?? []);
     const members = handle === undefined ? inGroup : (inGroup?.filter((h) => h === handle) ?? [handle]);
+    return { today, since, start, from, full, members, shift };
+  }
+
+  // What is behind one number of the usage list: at most USAGE_PART_MAX messages or threads.
+  usagePart(of: UsagePart, days: number, group?: string, only: { day?: string; handle?: string } = {}): UsagePartResult {
+    const { day: one } = only;
+    const { today, from, full, members } = this.usageSpan(days, group, only);
+    if (of === 'once' || of === 'last50' || of === 'whole') {
+      // The comparison is of a period, never of one day.
+      const threads = one === undefined ? this.store.readThreads(of, midnight(full, 0), members) : [];
+      return { of, total: threads[0]?.total ?? 0, rows: threads.map(({ threadId, n }) => ({ threadId, first: this.subject(threadId).slice(0, 100), n })) };
+    }
+    const found = this.store.versusMessages(of, midnight(from, 0), midnight(one ?? today, 1), members);
+    return {
+      of,
+      total: found[0]?.total ?? 0,
+      rows: found.map(({ threadId, id, sender, body, at, n }) => ({ threadId, id, sender, first: firstLine(body).slice(0, 100), at, n })),
+    };
+  }
+
+  // What the sessions spent and what murmur left out, over the period that ends
+  // today. Every number starts at the first counted day, and the rows add up:
+  // each kind's left out is plain minus the part of chars that is not murmur's
+  // own, and own is taken off once.
+  usageList(days: number, group?: string, only: { day?: string; handle?: string } = {}): UsageListResult {
+    const { day: one } = only;
+    const { today, since, start, from, full, members, shift } = this.usageSpan(days, group, only);
     // A machine ahead in time zone has already begun a day the broker has not: it is shown too.
     const spent = since === null ? [] : this.store.spentSums(from, one ?? shift(today, 2));
     const end = one ?? spent.reduce((day, r) => (r.day > day ? r.day : day), today);
@@ -2501,7 +2533,8 @@ export class MurmurCore {
       let found = sessions.get(handle);
       if (found === undefined) {
         const client = this.store.sessionsForHandle(handle)[0]?.client ?? null;
-        found = { handle, client, model: null, fresh: null, cached: null, chars: 0, left: 0 };
+        const parts = { lookup: 0, card: 0, shortened: 0, own: 0, found: 0, full: 0 };
+        found = { handle, client, model: null, fresh: null, cached: null, chars: 0, left: 0, parts };
         sessions.set(handle, found);
       }
       return found;
@@ -2511,10 +2544,16 @@ export class MurmurCore {
       const out = row.plain - (row.chars - row.own);
       served.chars += row.chars;
       murmur += row.fullChars;
-      if (row.kind === 'lookup' || row.kind === 'read') found += row.count;
-      left[row.kind === 'lookup' || row.kind === 'card' ? row.kind : 'shortened'] += out;
+      const looked = row.kind === 'lookup' || row.kind === 'read' ? row.count : 0;
+      const part = row.kind === 'lookup' || row.kind === 'card' ? row.kind : 'shortened';
+      found += looked;
+      left[part] += out;
       left.own += row.own;
       const s = session(row.handle);
+      s.parts[part] += out;
+      s.parts.own += row.own;
+      s.parts.found += looked;
+      s.parts.full += row.fullChars;
       s.chars += row.chars;
       s.left += out - row.own;
     }
@@ -2523,6 +2562,7 @@ export class MurmurCore {
       left.own += row.intro;
       const s = session(row.handle);
       s.left -= row.intro;
+      s.parts.own += row.intro;
       s.fresh = (s.fresh ?? 0) + row.fresh;
       s.cached = (s.cached ?? 0) + row.cached;
       const day = byDay.get(row.day) as UsageListResult['days'][number];
@@ -2536,10 +2576,6 @@ export class MurmurCore {
     for (const [handle, own] of models) {
       session(handle).model = [...own].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
     }
-    const midnight = (day: string, after: number): number => {
-      const at = new Date(day + 'T00:00');
-      return at.setDate(at.getDate() + after);
-    };
     const versus = since === null
       ? { messages: 0, copies: 0, tools: 0, quiet: 0, waited: 0, longestMs: 0, asked: 0, answered: 0 }
       : this.store.versus(midnight(from, 0), midnight(one ?? today, 1), members);

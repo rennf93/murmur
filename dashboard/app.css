@@ -420,7 +420,7 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .to-names.muted { font-weight: 400; }
 .collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--base) var(--ease-brand); }
 .collapse.open { grid-template-rows: 1fr; }
-.collapse-in { min-height: 0; overflow: hidden; padding: 0 10px; }
+.collapse-in { min-width: 0; min-height: 0; overflow: hidden; padding: 0 10px; }
 .collapse.open .collapse-in { overflow: visible; transition: overflow 0s var(--base) allow-discrete; }
 .collapse .picker { padding-top: 6px; }
 .dock .to-box { min-height: 34px; max-height: 106px; overflow-y: auto; border-color: transparent; background: var(--surface-sunken); }
@@ -1130,7 +1130,7 @@ a.btn { text-decoration: none; }
 .why-pop h3 { margin-bottom: 6px; font-size: 13.5px; font-weight: 600; }
 .why-pop p { font-size: 13px; line-height: 19px; color: var(--fg-2); }
 .why-pop p + p { margin-top: 8px; }
-.panel-h h2.flash { border-radius: 6px; animation: wash 1.2s var(--ease-brand); }
+:is(.panel-h h2, .att-t).flash { border-radius: 6px; animation: wash 1.2s var(--ease-brand); }
 .kpi { position: relative; }
 .kpi small .why { display: inline-grid; position: relative; z-index: 1; margin: -4px 0 -4px 4px; vertical-align: middle; }
 .kpi-go { color: inherit; text-decoration: none; }
@@ -1290,7 +1290,8 @@ button.att-t:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .att .fill { flex: none; width: 84px; height: 6px; border-radius: 3px; background: var(--surface-sunken); overflow: hidden; }
 .att .fill i { display: block; height: 100%; background: var(--warning); }
 .mach .stack .av { width: 22px; height: 22px; font-size: 10px; }
-.mach[data-go] { cursor: pointer; }
+.att[data-go] { cursor: pointer; transition: background var(--fast); }
+.att[data-go]:hover { background: var(--surface-sunken); --stack-bg: var(--surface-sunken); }
 /* Columns of a set width, so that a long name is cut and never widens the table. */
 .u-sessions .tbl td > :is(.clip, b) { min-width: 0; max-width: 100%; }
 @media (min-width: 768px) {
@@ -1329,16 +1330,29 @@ button.att-t:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .u-read { font-size: 12.5px; }
 .u-table { flex: 1 1 264px; min-height: 0; max-height: 264px; overflow: auto; }
 .u-left { gap: 0; }
-.sv { padding: 8px 0; }
+.sv { padding: 2px 0; }
 .sv:first-child { padding-top: 0; }
+/* A whole row is the button: it reaches past the text by its own padding, so the text stays in line with the panel's. */
+.sv-b, .cmp-btn { position: relative; width: calc(100% + 16px); margin-inline: -8px; padding: 6px 28px 6px 8px; border-radius: 8px; text-align: left; }
+.sv-b { display: block; }
+.sv-b:hover, .cmp-btn:hover, .vs-open:hover { background: var(--surface-sunken); }
+.sv-b > svg, .cmp-btn > svg { position: absolute; top: 10px; right: 8px; color: var(--fg-3); }
+.vs-open { display: inline-flex; align-items: center; gap: 6px; border-radius: 6px; text-align: left; font-weight: inherit; }
+.sv-b[aria-expanded="true"] > svg, .cmp-btn[aria-expanded="true"] > svg, .vs-open[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.sv .collapse-in, .cmp .collapse-in, .vs-more .collapse-in { padding: 0; }
+.u-part { min-width: 0; padding: 4px 0 8px; }
+.u-part > p { font-size: 12.5px; color: var(--fg-3); }
+.u-part .att { width: calc(100% + 16px); min-height: 48px; margin-inline: -8px; padding: 6px 8px; }
+.u-part .btn { margin-top: 8px; }
 .sv-l { display: flex; justify-content: space-between; gap: 12px; }
 .sv-l b { font-weight: 500; }
-.sv > i { display: block; height: 8px; margin: 6px 0; min-width: 4px; border-radius: 0 4px 4px 0; background: var(--accent); }
-.sv.neg > i { background: var(--fg-3); }
+.sv-b > i { display: block; height: 8px; margin: 6px 0; min-width: 4px; border-radius: 0 4px 4px 0; background: var(--accent); }
+.sv.neg .sv-b > i { background: var(--fg-3); }
 .sv small, .cmp small { display: block; font-size: 12.5px; line-height: 18px; color: var(--fg-3); }
-.sv.net { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 12px; }
-.sv.net b, .sv.net span { font-weight: 600; }
-.cmp { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 6px 24px; align-items: center; padding: 6px 0; }
+.sv.net { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; }
+.sv.net b, .sv.net .sv-l span { font-weight: 600; }
+.cmp-btn { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 6px 24px; align-items: center; }
+.cmp-btn > span { min-width: 0; }
 .cmp b { font-weight: 500; }
 .cmp-b { display: flex; align-items: center; gap: 10px; }
 .cmp-b i { flex: none; height: 16px; border-radius: 0 4px 4px 0; background: var(--line-strong); }
@@ -1351,8 +1365,14 @@ button.att-t:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .tbl.vs td b { font-weight: 600; }
 .tbl.vs tbody th { height: 52px; padding-block: 6px; border-bottom: 0; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--fg); white-space: normal; }
 .tbl.vs tbody tr:first-child th { border-top: 0; }
+.tbl.vs tbody tr.vs-row { cursor: pointer; }
+.tbl.vs tbody tr.vs-more td { height: 0; padding-block: 0; border: 0; }
+/* What is opened never moves the columns above it. */
+.vs-more .collapse { contain: inline-size; }
 @media (max-width: 767.98px) {
   .tbl.vs tbody tr { display: block; padding: 12px 18px; }
+  .tbl.vs tbody tr.vs-more { padding-block: 0; }
+  .tbl.vs tbody tr.vs-more td { display: block; height: auto; padding-inline: 0; }
   .tbl.vs tbody th { display: block; height: auto; padding: 0 0 4px; border: 0; font-size: 14px; }
   .tbl.vs td { flex-wrap: nowrap; align-items: baseline; gap: 8px; }
   .tbl.vs td[data-l]::before { flex: 0 0 84px; }
@@ -1380,7 +1400,7 @@ button.att-t:hover b { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 767.98px) {
   .kpi-say { display: none; }
   .u-bars .bar[data-more]::after { content: none; }
-  .cmp { grid-template-columns: minmax(0, 1fr); }
+  .cmp-btn { grid-template-columns: minmax(0, 1fr); }
   .u-table .tbl tbody tr { justify-content: space-between; padding: 8px 0; }
   .u-table .tbl td:first-child { flex: 0 0 auto; }
   .u-sessions .tbl tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; align-items: start; }

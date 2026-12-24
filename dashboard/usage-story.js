@@ -1,5 +1,5 @@
 /* Why murmur and not SendMessage, Claude Code's own tool: what the Usage page says about it. */
-import { h } from './dom.js';
+import { elsewhere, h } from './dom.js';
 import { SHORT, fmtN, now, plural, rel } from './format.js';
 import { why } from './explain.js';
 import { restartNote } from './rows.js';
@@ -31,36 +31,47 @@ function headline(v, rows) {
     : 'Nothing in this time that SendMessage could not have done.';
 }
 
-const lasted = (ms) => (ms < 86400000 ? rel(now() - ms, true) : Math.floor(ms / 86400000) + 'd');
+export const lasted = (ms) => (ms < 86400000 ? rel(now() - ms, true) : Math.floor(ms / 86400000) + 'd');
 
 function rowsOf(v) {
   const words = (n, one, many) => (n === 1 ? one : many);
   const open = v.asked - v.answered;
-  // What happened, the number that decides the row, its number shown, the rest of the murmur cell, SendMessage.
+  // What happened, the number that decides the row, its number shown, the rest of the murmur cell, SendMessage, what opens.
   return [
     ['To or from another tool', v.tools, v.tools, words(v.tools, ' delivery', ' deliveries'),
-      'None: it only reaches Claude Code sessions'],
+      'None: it only reaches Claude Code sessions', 'tools'],
     ['One message, several readers', v.copies > v.messages, v.messages, words(v.messages, ' message', ' messages') + ', each written once',
-      fmtN(v.copies) + ' calls, one for each reader'],
+      fmtN(v.copies) + ' calls, one for each reader', 'copies'],
     ['News that needs no answer', v.quiet, v.quiet,
       words(v.quiet, ' one-line card, and no session was started for it', ' one-line cards, and no session was started for them'),
-      'Each one starts a turn in an idle session'],
+      'Each one starts a turn in an idle session', 'quiet'],
     ['The other session was away', v.waited, v.waited,
-      words(v.waited, ' message', ' messages') + ' waited for it, the longest ' + lasted(v.longestMs), 'Only a running session can be reached'],
+      words(v.waited, ' message', ' messages') + ' waited for it, the longest ' + lasted(v.longestMs), 'Only a running session can be reached', 'waited'],
     ['Questions', v.asked, v.answered, ' of ' + fmtN(v.asked) + ' answered' + (open ? ', the open ones stay listed' : ''),
-      'No list of what is still open'],
+      'No list of what is still open', 'asked'],
     ['Looking something up again', v.found, v.found, words(v.found, ' time', ' times') + ', from the shared threads',
-      'Each session has only its own transcript'],
+      'Each session has only its own transcript', 'found'],
   ].filter((r) => r[1]);
 }
 
-function table(rows) {
+/** A click anywhere on the row is one on its button; a link, a button and selected text are left alone. */
+const openRow = (button) => (e) => {
+  if (!e.target.closest('a, button') && !elsewhere(e) && !String(getSelection())) button.click();
+};
+
+function vsRows([what, , n, rest, other, name], open) {
+  const [button, fold] = open(name, 'vs-open', h('span', { text: what }));
+  return [h('tr', { class: 'vs-row', onclick: openRow(button) }, h('th', { scope: 'row' }, button),
+    h('td', { 'data-l': 'murmur' }, h('span', null, h('b', { class: 'num', text: fmtN(n) }), rest)),
+    h('td', { 'data-l': 'SendMessage', class: 'muted', text: other })),
+  h('tr', { class: 'vs-more' }, h('td', { colspan: '3' }, fold))];
+}
+
+function table(rows, open) {
   if (!rows.length) return null;
   return h('table', { class: 'tbl vs' },
     h('thead', null, h('tr', null, ['What happened', 'With murmur', 'With SendMessage'].map((text) => h('th', { scope: 'col', text })))),
-    h('tbody', null, rows.map(([what, , n, rest, other]) => h('tr', null, h('th', { scope: 'row', text: what }),
-      h('td', { 'data-l': 'murmur' }, h('span', null, h('b', { class: 'num', text: fmtN(n) }), rest)),
-      h('td', { 'data-l': 'SendMessage', class: 'muted', text: other })))));
+    h('tbody', null, rows.map((row) => vsRows(row, open))));
 }
 
 function price(other) {
@@ -78,16 +89,17 @@ const bench = () => h('p', { class: 'vs-test muted' }, 'The same task done both 
   + BENCH.nativeCalls + '. Medians of three runs with Claude Haiku on ' + BENCH.date + '. The docs show how, under Benchmarks.');
 
 /** The panel; an older broker counts none of it. */
-export function storyPanel({ versus, other }) {
+export function storyPanel({ versus, other }, open) {
   if (!versus) return restartNote();
   const title = 'murmur or SendMessage';
   const rows = rowsOf(versus);
   return h('section', { class: 'panel', 'aria-label': title },
     h('div', { class: 'panel-h' }, h('h2', { text: title, tabindex: '-1' }),
       why(title, 'SendMessage is Claude Code\'s own tool for writing to another session.',
-        'The numbers are counted from your messages. The right side is what SendMessage does with the same messages, by its documentation.'),
+        'The numbers are counted from your messages. The right side is what SendMessage does with the same messages, by its documentation. '
+        + 'Choose a row to see what is behind it.'),
       h('span', { class: 'spacer' }), h('span', { class: 'badge ok', text: 'Measured' })),
     h('div', { class: 'panel-b' }, h('p', { class: 'vs-lead', text: headline(versus, rows) })),
-    table(rows),
+    table(rows, open),
     h('div', { class: 'panel-b' }, price(other), bench()));
 }

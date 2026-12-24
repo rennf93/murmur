@@ -502,6 +502,51 @@ PEOPLE.filter((p) => !p[7]).forEach(([handle, client], j) => {
   }
 });
 
+// What a message counts for behind a number of the usage page, as the broker's; 0 or null is no row.
+const BEHIND = {
+  tools: (m, to) => to.filter((h) => peer(m.sender).client !== 'claude' || peer(h).client !== 'claude').length,
+  copies: (m, to) => (to.length > 1 ? to.length : 0),
+  quiet: (m, to) => (m.mode !== 'push' && (['fyi', 'status'].includes(m.kind) || (!m.inReplyTo && m.kind !== 'question')) ? to.length : 0),
+  waited: (m) => (m.mode === 'push' && m.deliveries.some((d) => d.state === 'queued') ? Date.now() - m.createdAt : 0),
+  asked: (m) => (m.kind === 'question' ? Number(messages.some((a) => a.inReplyTo === m.id && a.sender !== m.sender)) : null),
+};
+// The messages between sessions, each with its readers that count.
+const between = (from, to, members) => messages.filter((m) => m.createdAt >= from && m.createdAt < to && m.sender !== OWNER).flatMap((m) => {
+  const readers = m.deliveries.map((d) => d.recipient).filter((h) => h !== OWNER && (!members || members.includes(m.sender) || members.includes(h)));
+  return readers.length ? [{ m, readers }] : [];
+});
+function versusOf(all) {
+  const each = (of) => all.map(({ m, readers }) => BEHIND[of](m, readers)).filter((n) => n !== null);
+  const sum = (list) => list.reduce((n, x) => n + x, 0);
+  const waits = each('waited').filter(Boolean);
+  return {
+    messages: all.length, copies: sum(all.map(({ readers }) => readers.length)), tools: sum(each('tools')), quiet: sum(each('quiet')),
+    waited: waits.length, longestMs: Math.max(0, ...waits), asked: each('asked').length, answered: sum(each('asked')),
+  };
+}
+function behindUsage(of, from, to, members, oneDay) {
+  const top = (rows) => ({ of, total: rows.length, rows: rows.slice(0, 8) });
+  if (BEHIND[of]) {
+    const rows = between(from, to, members).flatMap(({ m, readers }) => {
+      const n = BEHIND[of](m, readers);
+      return n === null || (n === 0 && of !== 'asked') ? []
+        : [{ threadId: m.threadId, id: m.id, sender: m.sender, first: firstLine(m.body).slice(0, 100), at: m.createdAt, n }];
+    });
+    const bigger = of === 'copies' || of === 'waited' ? (a, b) => b.n - a.n : of === 'asked' ? (a, b) => a.n - b.n : () => 0;
+    return top(rows.sort((a, b) => bigger(a, b) || b.at - a.at || b.id - a.id));
+  }
+  const mine = (h) => !members || members.includes(h);
+  const within = messages.filter((m) => m.createdAt >= from && m.createdAt < to);
+  const sums = new Map();
+  for (const m of oneDay ? [] : within) {
+    const upTo = inThread(m.threadId).filter((x) => x.seq <= m.seq);
+    const read = { once: [m], last50: upTo.slice(-50), whole: upTo }[of].reduce((n, x) => n + x.body.length, 0);
+    const readers = m.deliveries.filter((d) => d.recipient !== OWNER && !['queued', 'sent'].includes(d.state) && mine(d.recipient)).length;
+    if (readers) sums.set(m.threadId, (sums.get(m.threadId) || 0) + read * readers);
+  }
+  return top([...sums].map(([threadId, n]) => ({ threadId, first: subject(threadId), n })).sort((a, b) => b.n - a.n || a.threadId - b.threadId));
+}
+
 function usage(q) {
   const days = Number(q.get('days') ?? 7);
   const group = q.get('group');
@@ -512,19 +557,31 @@ function usage(q) {
   const members = handle ? (inGroup?.filter((h) => h === handle) ?? [handle]) : inGroup;
   const date = (i) => dayOf(Date.now() - (13 - i) * DAY);
   const first = day ? Array.from({ length: 14 }, (_, i) => date(i)).indexOf(day) : days === 0 ? 0 : 14 - days;
+  const midnight = (i) => new Date(date(i) + 'T00:00').getTime();
+  const span = [midnight(day ? first : Math.max(first, 0)), day ? midnight(first + 1) : Infinity, members];
+  if (q.get('of')) return behindUsage(q.get('of'), ...span, !!day);
   const rows = spent.filter((r) => (day ? r.day === first : r.day >= first) && (!members || members.includes(r.handle)));
   const sum = (list, field) => list.reduce((n, r) => (r[field] === null ? n : (n || 0) + r[field]), null);
   const total = (field) => sum(rows, field) || 0;
   const left = { lookup: total('lookup'), card: total('card'), shortened: total('shortened'), own: total('own') };
   const chars = total('chars');
   const served = rows.filter((r) => r.day > 0).reduce((n, r) => n + r.chars, 0);
-  // One message for about every 1,500 characters a session read, and both tools in it.
-  const sent = Math.round(chars / 1500);
   const part = (of, share) => Math.round(of * share);
-  const versus = {
-    messages: sent, copies: part(sent, 1.6), tools: part(sent, 0.3), quiet: part(sent, 0.25), waited: part(sent, 0.08),
-    longestMs: sent ? 3 * 3600000 : 0, asked: part(sent, 0.2), answered: part(sent, 0.18), found: part(sent, 0.4),
-  };
+  const sessions = [...new Set(rows.map((r) => r.handle))].sort().map((handle) => {
+    const mine = rows.filter((r) => r.handle === handle);
+    const fresh = sum(mine, 'fresh');
+    const client = peer(handle).client;
+    const parts = {
+      lookup: sum(mine, 'lookup'), card: sum(mine, 'card'), shortened: sum(mine, 'shortened'), own: sum(mine, 'own'),
+      // One look back for about every 3,750 characters a session read.
+      found: part(sum(mine, 'chars'), 1 / 3750), full: mine.filter((r) => r.day > 0).reduce((n, r) => n + r.chars, 0),
+    };
+    return {
+      handle, client, model: fresh === null ? null : MODELS[client], fresh, cached: sum(mine, 'cached'),
+      chars: sum(mine, 'chars'), left: parts.lookup + parts.card + parts.shortened - parts.own, parts,
+    };
+  });
+  const versus = { ...versusOf(between(...span)), found: sessions.reduce((n, s) => n + s.parts.found, 0) };
   return {
     ...(day ? { day } : {}),
     ...(handle ? { handle } : {}),
@@ -538,15 +595,7 @@ function usage(q) {
     other: day ? null : { since: date(Math.max(first, 1)), murmur: served, once: part(served, 0.52), last50: served * 6, whole: served * 11,
       written: part(served, 0.3), copied: part(served, 0.52) },
     versus,
-    sessions: [...new Set(rows.map((r) => r.handle))].sort().map((handle) => {
-      const mine = rows.filter((r) => r.handle === handle);
-      const fresh = sum(mine, 'fresh');
-      const client = peer(handle).client;
-      return {
-        handle, client, model: fresh === null ? null : MODELS[client], fresh, cached: sum(mine, 'cached'),
-        chars: sum(mine, 'chars'), left: sum(mine, 'lookup') + sum(mine, 'card') + sum(mine, 'shortened') - sum(mine, 'own'),
-      };
-    }),
+    sessions,
   };
 }
 

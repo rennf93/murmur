@@ -195,6 +195,7 @@ describe('the demo in the docs', () => {
     ['usage', () => '/api/usage?days=14'],
     ['usage of one day', () => '/api/usage?days=14&day=' + dayOf(Date.now())],
     ['usage of one session', (_i, _g, h) => '/api/usage?days=14&session=' + h],
+    ['behind a usage number of messages', () => '/api/usage?days=14&of=asked'],
     ['paged search', () => '/api/search?q=limit*&offset=0&limit=50'],
     ['map', () => '/api/map?since=0'],
     ['map of one session', (_i, _g, h) => '/api/map?since=0&session=' + h],
@@ -208,7 +209,7 @@ describe('the demo in the docs', () => {
     const want = await served(url(real, 'crew', name === 'inbox of a session' ? 'loader' : 'lead'));
     const got = await demo(url(await demoIds(), 'team-api', 'load-tester'));
     // A paged search keys its threads by id, and the ids differ: compare what one holds.
-    const flat = (v: Json): Json => (v.total === undefined ? v : { ...v, threads: Object.values(v.threads) });
+    const flat = (v: Json): Json => (v.threads === undefined ? v : { ...v, threads: Object.values(v.threads) });
     expect(names(flat(got))).toEqual(names(flat(want)));
   });
 
@@ -443,6 +444,17 @@ describe('the demo in the docs', () => {
     const row = period.sessions.find((s: Json) => s.handle === 'api-lead');
     const mine = await demo('/api/usage?days=14&session=api-lead');
     expect([mine.handle, mine.sessions]).toEqual(['api-lead', [row]]);
+    expect(period.versus.found).toBe(period.sessions.reduce((n: number, s: Json) => n + s.parts.found, 0));
+    const totals: Json = {};
+    for (const of of ['tools', 'copies', 'quiet', 'waited', 'asked', 'once', 'last50', 'whole']) {
+      const behind = await demo('/api/usage?days=14&of=' + of);
+      expect([of, behind.rows.length]).toEqual([of, Math.min(behind.total, 8)]);
+      expect(behind.total).toBeGreaterThan(0);
+      totals[of] = behind.total;
+    }
+    // What opens is what the number counted: these two count messages, as the lists do.
+    const { waited, asked } = (await demo('/api/usage?days=14')).versus;
+    expect([totals.waited, totals.asked]).toEqual([waited, asked]);
     const undelivered = (await demo('/api/health')).undelivered;
     expect(undelivered.list.reduce((n: number, u: Json) => n + u.messages, 0)).toBe(undelivered.messages);
   });

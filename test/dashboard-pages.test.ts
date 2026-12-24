@@ -11,6 +11,7 @@ class El {
   classList = { add: (c: string) => this.classes.add(c), remove: (c: string) => this.classes.delete(c),
     toggle: (c: string, on: boolean) => (on ? this.classes.add(c) : this.classes.delete(c)) };
   scrollIntoView(): void {}
+  animate(): void {}
   className = '';
   scrollLeft = 0;
   scrollWidth = 540;
@@ -302,6 +303,23 @@ describe('the Health page', () => {
     expect(await shown(health(0, [], { bus }))).toContain(said);
   });
 
+  it.each([
+    ['its session', 'beta', '/session/beta', 1],
+    ['what waits in Chat, on your own', 'sam', '/chat', 0],
+  ])('leads from the whole row of a full inbox to %s', async (_n, handle, to, buttons) => {
+    const answer = { ...(health(0, []) as object), near: { sessions: [{ handle, backlog: 180, limit: 200 }] } };
+    const { host } = await open('health', answer, (s) => { s.health = answer; Object.assign(s, { owner: 'sam' }); });
+    expect([by(host, 'n:' + handle)!.attrs.href, host.find((n) => n.dataset.go === to && n.className === 'att').length]).toEqual([to, 1]);
+    expect(host.find((n) => n.textContent === 'Open')).toHaveLength(buttons);
+  });
+
+  it('leads from the Broker tile to the machine that holds the bus', async () => {
+    const answer = health(0, []);
+    const { host } = await open('health', answer, (s) => { s.health = answer; });
+    press(host, 'go:Broker');
+    expect([El.focused?.attrs['data-k'], El.focused?.textContent]).toEqual(['m:studio', 'studio Holds the bus, running now']);
+  });
+
   it('shows eight who wait, then all of them once asked, and speaks to the owner as you', async () => {
     vi.useFakeTimers();
     const waiting = Array.from({ length: 10 }, (_, i) => ({ from: i ? 'alpha' : 'sam', on: ['beta'], messageId: i, threadId: 1, subject: 's', since: 1, paused: false }));
@@ -398,5 +416,88 @@ describe('the Health page', () => {
     expect(host.textContent).toMatch(/The broker is not running\. Noticed \d\d:\d\d\. Start it with:/);
     expect(host.find((n) => n.className === 'set-code').map((n) => n.textContent)).toEqual(['murmur serve --daemon']);
     expect(host.find((n) => n.attrs['aria-label'] === 'Copy command')).toHaveLength(1);
+  });
+});
+
+describe('the Usage page: what is behind a number', () => {
+  const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const parts = { lookup: 40, card: 0, shortened: 0, own: 8, found: 2, full: 40 };
+  const base = usage('2026-12-16', '2026-12-17') as { sessions: object[] };
+  const whole = { ...base, versus: { ...QUIET, messages: 1, copies: 2, quiet: 1, asked: 1, found: 2 },
+    sessions: [{ ...base.sessions[0], parts }, { ...base.sessions[0], handle: 'b', parts: { ...parts, lookup: 400, found: 0 } }] };
+  const row = { threadId: 3, id: 9, sender: 'b', first: 'Which one?', at: 1, n: 0 };
+  const unfolded = async (name: string, part: unknown, list: unknown = whole, search = ''): Promise<{ host: El; asked: string[]; said: string }> => {
+    const page = await open('usage', (url: string) => (url.includes('&of=') ? part : list), undefined, search);
+    press(page.host, 'ub:' + name);
+    await settle();
+    const said = page.host.find((n) => n.className === 'u-part').map((n) => n.textContent.replace(/\s+/g, ' ').trim()).join();
+    return { host: page.host, asked: page.asked, said };
+  };
+  const links = (host: El): string[] => host.find((n) => (n.attrs['data-k'] ?? '').startsWith('ubr:')).map((n) => n.attrs.href!);
+
+  it.each<[string, string[]]>([
+    ['lookup', ['b', 'a-very-long-name']],
+    ['found', ['a-very-long-name']],
+    ['own', ['a-very-long-name', 'b']],
+  ])('opens the sessions behind %s, the largest first and without the zeros', async (name, handles) => {
+    const { host, asked } = await unfolded(name, null);
+    expect(links(host)).toEqual(handles.map((h) => '/usage?session=' + h));
+    expect([by(host, 'ub:' + name)!.attrs['aria-expanded'], asked.length]).toEqual(['true', 1]);
+  });
+
+  it.each<[string, string, unknown, string, string[]]>([
+    ['the messages, how many of all, and the way on', 'asked', { total: 12, rows: [row] }, 'Open ones first. 1 of 12 messages shown.',
+      ['/chat/t3/m9', '/search?kinds=question']],
+    ['threads', 'whole', { total: 1, rows: [{ threadId: 3, first: 'Plan', n: 400 }] }, 'What was read, by thread, the largest first. Plan t3 100', ['/chat/t3']],
+    ['a first line that was cut', 'once', { total: 1, rows: [{ threadId: 3, first: 'x'.repeat(100), n: 4 }] }, 'x'.repeat(100) + '\u2026 t3', ['/chat/t3']],
+    ['nothing', 'quiet', { total: 0, rows: [] }, 'Nothing to show here.', []],
+    ['an older broker', 'quiet', { rows: null }, 'Restart the broker to use this.', []],
+  ])('asks the broker and shows %s', async (_n, name, part, words, to) => {
+    const { host, asked, said } = await unfolded(name, part);
+    expect(said).toContain(words);
+    expect(links(host)).toEqual(to);
+    expect(asked[1]).toBe('/api/usage?days=14&of=' + name);
+  });
+
+  it('limits the way on to the week that is shown', async () => {
+    const { host } = await unfolded('quiet', { total: 1, rows: [row] }, whole, '?days=7');
+    expect(links(host)[1]).toBe('/search?kinds=fyi%2Cstatus&since=week');
+  });
+
+  it.each(['?session=b', '?day=2026-12-23'])('has no way on to Search with %s, which Search cannot ask for', async (search) => {
+    const { host } = await unfolded('quiet', { total: 1, rows: [row] }, { ...whole, handle: 'b', day: '2026-12-23' }, search);
+    expect(links(host)).toEqual(['/chat/t3/m9']);
+  });
+
+  it('asks for a restart where a session has no parts', async () => {
+    const { said } = await unfolded('card', null, base);
+    expect(said).toBe('Restart the broker to use this.');
+  });
+
+  it('says what failed', async () => {
+    const page = await open('usage', whole);
+    vi.stubGlobal('fetch', () => Promise.reject(new Error('gone')));
+    press(page.host, 'ub:asked');
+    await settle();
+    expect(page.host.find((n) => n.className === 'u-part')[0]!.textContent).not.toContain('Loading');
+  });
+
+  it.each<[string, string, string]>([
+    ['the row itself', '', 'true'],
+    ['a link in it', 'a', 'false'],
+  ])('opens a row of murmur or SendMessage from a click on %s', async (_n, hit, opened) => {
+    const { host } = await open('usage', (url: string) => (url.includes('&of=') ? { total: 0, rows: [] } : whole));
+    vi.stubGlobal('getSelection', () => '');
+    const button = by(host, 'ub:asked')!;
+    Object.assign(button, { click: () => button.listeners.click!() });
+    host.find((n) => n.className === 'vs-row' && n.find((c) => c === button).length > 0)[0]!.listeners.click!(
+      { target: { closest: () => (hit ? {} : null) }, preventDefault: () => undefined });
+    expect(button.attrs['aria-expanded']).toBe(opened);
+  });
+
+  it('shows By session as cards once chosen', async () => {
+    const { host } = await open('usage', whole);
+    host.find((n) => n.tag === 'button' && n.textContent === 'Cards')[0]!.listeners.click!({ preventDefault: () => undefined });
+    expect(host.find((n) => n.className === 'panel card-box')).toHaveLength(2);
   });
 });

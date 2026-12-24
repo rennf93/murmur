@@ -4606,6 +4606,12 @@ describe('the usage list, over the wire', () => {
     await expect(req(alpha.client, { type: 'usage', list: true, days: 7 })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads usage' });
   });
 
+  it('answers only what is behind a number when asked for it, and refuses one it does not know', async () => {
+    const { owner } = await room();
+    expect(await req(owner.client, { type: 'usage', list: true, days: 7, of: 'asked' })).toEqual({ of: 'asked', total: 0, rows: [] });
+    await expect(req(owner.client, { type: 'usage', list: true, days: 7, of: 'all' })).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
   it.each([[undefined], [1], ['7']])('refuses days %s', async (days) => {
     const { owner } = await room();
     await expect(req(owner.client, { type: 'usage', list: true, days })).rejects.toMatchObject({ code: 'bad_request' });

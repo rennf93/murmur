@@ -164,7 +164,7 @@ To start a separate piece of work, press **New thread** and give it a **Topic**.
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-light.webp#only-light)
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-dark.webp#only-dark)
 
-On **Members**, add a session by name or press **Remove**. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group, choose another thread as its conversation or start a new one (under **Group**), or delete the group (under **Delete**, beside it on a wide window). Deleting keeps its members and every message.
+On **Members**, add a session by name or press **Remove**. **Table** and **Cards** change how the members are shown, and the browser remembers your choice. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group, choose another thread as its conversation or start a new one (under **Group**), or delete the group (under **Delete**, beside it on a wide window). Deleting keeps its members and every message.
 
 **Who starts threads** is **Everyone in it** or **Only you**, and saves at once; **New group** asks the same. With **Only you**, members reply and write in your threads and cannot start one, and its page and **Groups** say "you start threads".
 
@@ -221,6 +221,8 @@ To look closer:
 - Click a bar in the chart, or a row of the table, to see only that day. **Whole period**, the same bar again or Esc goes back.
 - Click a row of **By session** to see that session alone. **All sessions** goes back, and **Open session** opens its page.
 - The four numbers lead to what they count. The comparison with other ways is made over a period, not one day.
+- Choose a row of **Left out by murmur**, **The same conversations, other ways** or **murmur or SendMessage** to see what is behind it: the sessions, messages or threads that make its number, at most eight, and each one is a link. Questions and news also lead to **Search**, unless one day or one session is shown.
+- **By session** is a table or cards: **Table** and **Cards** switch.
 - A group and one session are not combined: choosing one leaves the other.
 
 The small **i** beside a number or a heading says how it is made.
@@ -234,9 +236,9 @@ Counting starts the day a broker that counts first runs, and the page counts whe
 
 **Health** (`g` then `h`) answers whether everything is delivered and whether anyone is stuck. The rail shows the number of problems.
 
-- The numbers: the **Broker** (running and its version), the **Machines**, what is **Waiting to be delivered** and what was **Refused**. The last three lead to their panel, and the small **i** beside a number or a heading says what it means and what to do.
+- The numbers: the **Broker** (running and its version), the **Machines**, what is **Waiting to be delivered** and what was **Refused**. Each leads to its panel, the broker to the machine it runs on, and the small **i** beside a number or a heading says what it means and what to do.
 - **Who is waiting on whom**: each unanswered question. Eight show, two to a line on a wide window, and **Show all** opens the rest. A row opens in place: the question, who got it, who has read it and who has answered, **Open in chat** and a link to each session it waits for. **Open** on the row goes straight to the chat.
-- **Close to a limit**: sessions with many messages waiting and how full each inbox is; at 200, new ones are refused. **Open** the session, or **Archive** one that is offline.
+- **Close to a limit**: sessions with many messages waiting and how full each inbox is; at 200, new ones are refused. A row opens the session, your own opens Chat, and **Archive** is there for one that is offline.
 - **Machines**: each one's live sessions and when it was last heard; one holds the bus. A machine leads to its sessions.
 - **Waiting to be delivered**: the sessions that have messages queued and how many. A live one gets them at its next step, an offline one when it comes back. A row opens the session.
 - **Refused messages**: from whom, to whom, why and when, since the broker started. A row opens to say what happened and what to do.
