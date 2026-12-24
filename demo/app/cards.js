@@ -4,11 +4,11 @@ import { $, el, elsewhere, h, icon, nearBottom, reduced } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { momentOf, nameOf, plural, timeEl } from './format.js';
 import { api } from './api.js';
-import { announce, copyText, toast } from './windows.js';
+import { announce, copyBtn, copyText, toast } from './windows.js';
 import { isMsgRef, openMessage, openRef, viewShown } from './jump.js';
 import { bodyBlock, inline } from './body.js';
 import { avatar, personItem, plusBtn } from './people.js';
-import { addEarlier, appendMessage, isWaiting, markDone, reopenThread, resolveThread, setBody, setDeliveries, threadCount } from './store.js';
+import { addEarlier, appendMessage, isWaiting, markDone, renameHandle, reopenThread, resolveThread, setBody, setDeliveries, threadCount } from './store.js';
 import { loadInfoSoon, paintHead, repaintHeadFull } from './thread-head.js';
 
 let leftOffAt = null;
@@ -118,6 +118,9 @@ function card(m) {
   const meta = [
     m.kind ? h('span', { class: 'badge k-' + m.kind, text: m.kind }) : null,
     m.verdict ? h('span', { class: 'badge v-' + m.verdict, text: m.verdict }) : null,
+    m.owner === 'command' ? h('span', { class: 'badge',
+      title: 'Sent in your name by /murmur or a terminal, not on the dashboard. An agent can run that command too.',
+      text: 'by command' + (m.via ? ' in ' + nameOf(m.via) : '') }) : null,
     // A reply is stored in the thread of the message it answers, so the address is known.
     m.inReplyTo ? h('a', { href: thread(m.threadId, m.inReplyTo), class: 'msg-reply', title: 'Jump to the message this replies to',
       onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openMessage(m.inReplyTo); } }, icon('reply', 'xs'), 'reply to m' + m.inReplyTo) : null,
@@ -130,6 +133,7 @@ function card(m) {
         h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), title: m.sender, text: nameOf(m.sender) }),
           timeEl(m.createdAt, 'msg-time')),
         meta.length ? h('div', { class: 'msg-meta' }, meta) : null),
+      copyBtn('message m' + m.id, () => m.body),
       h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id, onclick: () => copyText('m' + m.id) },
         'm' + m.id)),
     h('div', { class: 'msg-body' }, bodyBlock(String(m.body == null ? '' : m.body))),
@@ -138,7 +142,8 @@ function card(m) {
     m.references && m.references.length ? h('div', { class: 'msg-refs' },
       m.references.slice(0, 6).map((r) => (isMsgRef(r) ? h('button', { type: 'button', class: 'badge mono', title: 'Open message ' + r,
         onclick: () => openRef(r), text: r })
-          : h('span', { class: 'badge mono', title: r, text: r }))),
+          : h('button', { type: 'button', class: 'badge mono', title: 'Copy ' + r, onclick: () => openRef(r) },
+            h('span', { class: 'clip', text: r })))),
       m.references.length > 6 ? plusBtn(m.references.length - 6, 'References', () => m.references.map((r) => ({ label: r, mono: true, run: () => openRef(r) })),
         'badge') : null) : null,
     h('div', { class: 'msg-foot' },
@@ -231,6 +236,12 @@ function appendLive(m) {
   if (stick) scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   else { $('#newpill', el.view).hidden = false; announce('New messages in this thread'); }
 }
+onRedraw('renamed', (from, to) => {
+  const t = state.thread;
+  if (!t || !$('#tv-col', el.view)) return;
+  renameHandle(t, from, to);
+  renderCards();
+});
 onRedraw('foot', paintFoot);
 onRedraw('thread', syncThread);
 onRedraw('deliveries', refreshDeliveries);

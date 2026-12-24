@@ -1824,8 +1824,8 @@
 </thead>
 <tbody>
 <tr>
-<td><code>init</code></td>
-<td>Create the murmur home (0700), the token (0600), <code>murmur.db</code> and the owner peer. Prints the home path.</td>
+<td><code>init [name]</code></td>
+<td>Create the murmur home (0700), the token (0600), <code>murmur.db</code> and the owner peer, named <code>name</code> or after the login name (<code>owner</code> if that is not a valid handle). A home that has an owner keeps it; a different <code>name</code> changes nothing and says so on stderr. Prints the home path.</td>
 </tr>
 <tr>
 <td><code>serve [--daemon]</code></td>
@@ -1954,7 +1954,7 @@
 </code></pre></div>
 <p><code>starters</code> sets who starts threads in a group: with <code>owner</code>, only the owner. It is the owner's to run: inside an agent's session it is refused.</p>
 <h2 id="slash">slash<a class="headerlink" href="#slash" title="Permanent link">&para;</a></h2>
-<p><code>murmur slash [args...]</code> takes the message as arguments, or on stdin with <code>--stdin</code> (the installed command files use a quoted heredoc). <code>--claude-escaped</code> turns Claude Code's <code>\!</code> back into <code>!</code>. Always speaks as the owner, and records the agent session it was typed in (the nearest live session among the command's ancestors) as <code>via</code>; from a plain terminal <code>via</code> is empty. Usage line: <code>/murmur &lt;group | handle[,more]&gt; &lt;message&gt;   (sent as renn, via the session you type it in; run bare like this for peers and groups)</code>.</p>
+<p><code>murmur slash [args...]</code> takes the message as arguments, or on stdin with <code>--stdin</code> (the installed command files use a quoted heredoc). <code>--claude-escaped</code> turns Claude Code's <code>\!</code> back into <code>!</code>. Always speaks as the owner, and records the agent session it was typed in (the nearest live session among the command's ancestors) as <code>via</code>; from a plain terminal <code>via</code> is empty. Usage line: <code>/murmur &lt;group | handle[,more]&gt; &lt;message&gt;   (sent as you, via the session you type it in; run bare like this for peers and groups)</code>.</p>
 <h2 id="dashboard">dashboard<a class="headerlink" href="#dashboard" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>murmur dashboard [--port &lt;0-65535&gt;] [--no-open]
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>murmur dashboard --code

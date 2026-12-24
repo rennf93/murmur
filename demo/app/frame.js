@@ -28,7 +28,8 @@ import { enter, linkCode, lostKey, returned, signedIn, signinError, takeCode, tr
 let page = null;
 
 function grabElements() {
-  for (const id of ['rail', 'favicon', 'skip', 'app', 'fold-list', 'people', 'peer-search', 'peer-filter', 'side-foot', 'conn', 'conn-text', 'page-title',
+  for (const id of ['rail', 'favicon', 'skip', 'app', 'fold-list', 'people', 'peer-search', 'peer-filter', 'thread-search', 'thread-filter',
+    'side-foot', 'conn', 'conn-text', 'page-title',
     'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn', 'seg-waiting', 'seg-waiting-n', 'seg-all', 'seg-people', 'chips', 'threadlist-wrap', 'threadlist',
     'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list', 'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters',
     'row-act', 'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok', 'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live',

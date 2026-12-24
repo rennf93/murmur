@@ -3,7 +3,7 @@ import { h, icon, rolls, sk, skRow } from '../dom.js';
 import { brokerAway } from '../api.js';
 import { onRedraw, state } from '../state.js';
 import { ago, fmtN, machineOf, momentOf, nameOf, peerOf, plural, rel } from '../format.js';
-import { session, sessions, withAsked } from '../links.js';
+import { chat, session, sessions, withAsked } from '../links.js';
 import { healthSoon } from '../store.js';
 import { avatar, personItem, plusBtn } from '../people.js';
 import { archive, live, setRepaint } from '../session-actions.js';
@@ -27,7 +27,8 @@ function lasted(ms) {
   return hours < 48 ? plural(hours, 'hour', 'hours') : plural(Math.floor(hours / 24), 'day', 'days');
 }
 const ABOUT = {
-  broker: ['Broker', 'The one program that holds the bus and delivers the messages.', 'The time is how long it has run since its last start.'],
+  broker: ['Broker', 'The one program that holds the bus and delivers the messages.',
+    'The time is how long it has run since its last start. Choose it to see the machine it runs on.'],
   machines: ['Machines', 'Every machine with a session on this bus, and the one that holds it.', 'Choose a machine below to see its sessions.'],
   undelivered: ['Waiting to be delivered', 'Messages pushed to sessions that have not reached them yet.',
     'They are kept until they do. Your own inbox is not counted.'],
@@ -38,12 +39,12 @@ const ABOUT = {
   near: ['Close to a limit', 'Sessions with 150 or more messages still on their way to them. At 200, new messages to one are refused.',
     'It goes down as the session takes them in, or when you clear them on its page.'],
 };
-/** `to` is the panel the tile leads to; the broker has none. */
-function number(key, to) {
+/** `to` is the panel the tile leads to, `spot` the place in it when that is not its heading. */
+function number(key, to, spot = () => parts.panels[to].head) {
   const [label, ...lines] = ABOUT[key];
   const value = h('b');
   const line = h('span');
-  const name = to ? tileLink(label, '#hl-' + to, () => landAt(parts.panels[to].head)) : label;
+  const name = tileLink(label, '#hl-' + to, () => landAt(spot()));
   return { node: h('div', { class: 'kpi' }, h('small', null, name, why(label, ...lines)), value, line), value, line };
 }
 function setNumber(k, key, value, line) {
@@ -97,18 +98,20 @@ function paintWaiting(a) {
       ? [h('p', { class: 'lead muted', text: 'And ' + fmtN(more) + ' more.' })] : [])
     : [none('Nobody is waiting on anybody.')]));
 }
-/** Open, and Archive for a session that is away. The owner's own row has neither. */
+/** Open, and Archive for a session that is away. The owner's own row has neither, and leads to what waits in Chat. */
 function nearRow(s) {
   const p = peerOf(s.handle);
   const own = s.handle === state.owner;
-  return h('div', { class: 'att' }, avatar(s.handle),
-    h('div', { class: 'att-t' }, h('b', { title: s.handle, text: own ? 'You' : nameOf(s.handle) }),
+  const to = own ? chat() : session(s.handle);
+  const row = h('div', { class: 'att' }, avatar(s.handle),
+    h('a', { class: 'att-t', href: to, 'data-k': 'n:' + s.handle }, h('b', { title: s.handle, text: own ? 'You' : nameOf(s.handle) }),
       h('small', { text: fmtN(s.backlog) + ' of ' + fmtN(s.limit) + ' messages waiting' })),
     h('span', { class: 'fill', 'aria-hidden': 'true' }, h('i', { style: { width: Math.min(100, (s.backlog / s.limit) * 100) + '%' } })),
     own || !p || live(p) ? null : h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'a' + s.handle,
       'aria-label': 'Archive ' + nameOf(s.handle), onclick: () => archive([s.handle]) }, 'Archive'),
-    own ? null : h('a', { class: 'btn btn-outline btn-s', href: session(s.handle), 'data-k': 'o' + s.handle,
+    own ? null : h('a', { class: 'btn btn-outline btn-s', href: to, 'data-k': 'o' + s.handle,
       'aria-label': 'Open ' + nameOf(s.handle) }, 'Open'));
+  return rowLink(row, to);
 }
 function paintNear(a) {
   const { near } = parts.panels;
@@ -198,7 +201,8 @@ function paint() {
   paintMachines(a);
 }
 function build() {
-  const numbers = { broker: number('broker'), machines: number('machines', 'machines'), undelivered: number('undelivered', 'undelivered'),
+  const numbers = { broker: number('broker', 'machines', () => parts.panels.machines.body.querySelector('.att-t')),
+    machines: number('machines', 'machines'), undelivered: number('undelivered', 'undelivered'),
     refused: number('refused', 'refused') };
   const explain = (key) => ABOUT[key].slice(1);
   const panels = { waiting: panel('waiting', 'Who is waiting on whom', explain('waiting')), near: panel('near', 'Close to a limit', explain('near')),

@@ -1664,9 +1664,9 @@ npm link        # puts murmur on PATH
 </code></pre></div>
 <p><code>npm link</code> (or a global install) is required: every hook, MCP entry and command that <code>murmur install</code> writes runs plain <code>murmur</code>.</p>
 <h2 id="initialize">Initialize<a class="headerlink" href="#initialize" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>murmur init
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>murmur init [name]
 </code></pre></div>
-<p>Creates <code>~/.murmur</code> (mode 0700), the token (0600), <code>murmur.db</code>, and the owner peer. <code>MURMUR_HOME</code> relocates the home for every component.</p>
+<p>Creates <code>~/.murmur</code> (mode 0700), the token (0600), <code>murmur.db</code>, and the owner peer, named <code>name</code> or, without it, after your login name (<code>owner</code> if that does not give a valid handle). <code>MURMUR_HOME</code> relocates the home for every component.</p>
 <p>The broker starts on demand: the first hook, MCP server or CLI command that finds it down starts one in the background. <code>murmur serve</code> runs it in the foreground; <code>murmur serve --daemon</code> detaches.</p>
 <h2 id="install-into-a-cli">Install into a CLI<a class="headerlink" href="#install-into-a-cli" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>murmur install claude    # or: codex | gemini | zcode | opencode | hummin
@@ -1722,10 +1722,11 @@ npm link        # puts murmur on PATH
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>murmur send claude-murmur,codex-guard-core "Which of you owns the migration?" --refs docs/plan.md
 </code></pre></div>
 <p>Each session receives:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>[murmur m42 t7 s0 from renn to claude-murmur, codex-guard-core]
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>Which of you owns the migration?
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>refs: docs/plan.md
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>(answer only with murmur_reply messageId 42; plain text never reaches the sender)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>[murmur m42 t7 s0 from sam to claude-murmur, codex-guard-core]
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>Sent in your user's name by a command, which an agent can run too. Before a step that is hard to undo, ask your user in this session:
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>Which of you owns the migration?
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>refs: docs/plan.md
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>(answer only with murmur_reply messageId 42; plain text never reaches the sender)
 </code></pre></div>
 <p>The sessions answer with <code>murmur_reply</code>, and each reply goes to whoever asked; everyone in the thread can read it. Read the thread with <code>murmur thread 7</code>.</p>
 <h2 id="murmur">/murmur<a class="headerlink" href="#murmur" title="Permanent link">&para;</a></h2>

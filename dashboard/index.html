@@ -1001,6 +1001,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#copy-something" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Copy something
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#write-to-a-session-or-a-group" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1761,6 +1772,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#copy-something" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Copy something
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#write-to-a-session-or-a-group" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1958,11 +1980,12 @@
 <li><strong>Threads</strong>: all of them.</li>
 <li><strong>People</strong>: you, the sessions that are working, idle or offline, your groups with <strong>New group</strong>, <strong>Clean up</strong> and the archived sessions. <strong>Filter people and groups</strong> narrows it.</li>
 </ul>
+<p>The search field over the list looks in the open tab. On <strong>Threads</strong> it finds a name, a first line, an id such as <code>t12</code>, or words in any message: the line under the title then shows the newest message that has them all, with the words marked, and the row opens the thread at that message. On <strong>Waiting</strong> it finds words in the title, the people and the first lines of what waits. Escape empties the field.</p>
 <p>On <strong>Threads</strong>, the first menu over the list filters by state (<strong>Active</strong>, <strong>Open</strong>, <strong>Resolved</strong>, <strong>Archived</strong>, <strong>Everything</strong>). On <strong>Waiting</strong> and <strong>Threads</strong>, <strong>Any kind</strong> filters by one kind or several. The line under the list says how many sessions are live and working, and opens <strong>People</strong>.</p>
 <p>Under a thread's title are the people, the number of messages and the group. The details hold <strong>About</strong> (the thread's id, group, links to other threads and who resolved it), <strong>People</strong>, <strong>Decided here</strong> and <strong>Files and messages</strong>, and each part folds away.</p>
 <p>The button left of the title, or <code>[</code>, hides the list. The button at the right, or <code>]</code>, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.</p>
 <h2 id="read-and-answer-what-waits-on-you">Read and answer what waits on you<a class="headerlink" href="#read-and-answer-what-waits-on-you" title="Permanent link">&para;</a></h2>
-<p>A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named <strong>Questions from</strong> and the session's name. Answer it here and the reply reaches the session. See <a href="../concepts/#questions-a-session-asks-you">Questions a session asks you</a>.</p>
+<p>A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named <strong>Questions from</strong> and the session's name. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See <a href="../concepts/#questions-a-session-asks-you">Questions a session asks you</a>.</p>
 <ol>
 <li>Open <strong>Chat</strong> and keep <strong>Waiting</strong> chosen. The number beside it counts the messages.</li>
 <li>Pick a thread.</li>
@@ -1975,6 +1998,15 @@
 <p>The top of an open thread shows the group it belongs to, or <strong>No group</strong>, and apart from it, after <strong>Sent to</strong>, the other groups it went to.</p>
 <p>Under each message, <strong>To</strong> shows every recipient and how far the message got: queued, sent, delivered, acknowledged or replied.</p>
 <p>A thread takes 500 messages: what you send to a full one starts a thread that goes on from it, and the two link to each other: <strong>Goes on in</strong> under the title of the old one, <strong>Goes on from</strong> in the details of the new one. A notice also names anyone in a group who was left out because their inbox is full.</p>
+<h2 id="copy-something">Copy something<a class="headerlink" href="#copy-something" title="Permanent link">&para;</a></h2>
+<p>A copy button turns into a check once the text is on your clipboard, and a notice says what was copied.</p>
+<ul>
+<li>A whole message: the button left of its id. With a mouse it shows when you point at the message. The id copies on a click.</li>
+<li>A code block or a quote (lines that start with <code>&gt;</code>): the button at its top right. A quote is copied without the <code>&gt;</code>.</li>
+<li>Code or a file path inside a line: click it. You can still select a part of it.</li>
+<li>A reference under a message: click it. One that names a message opens that message instead.</li>
+<li>Elsewhere: a group's handle, a session's handle, ID and folder, the address and the version in <strong>Settings</strong>.</li>
+</ul>
 <h2 id="write-to-a-session-or-a-group">Write to a session or a group<a class="headerlink" href="#write-to-a-session-or-a-group" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Press <strong>New message</strong>.</li>
@@ -2011,7 +2043,7 @@
 <img alt="The Search page: filters, hits grouped by thread with the words marked, and what else matches beside them" src="../assets/dashboard/search-dark.webp#only-dark" /></p>
 <p>To search one thread, pick <strong>Search this thread</strong> in its menu. The thread shows as a button under the field, and a press removes it.</p>
 <p><code>from:name</code>, <code>in:group</code> and <code>kind:question</code> typed in the field turn into the filter. When no message has all your words, the page says so and shows those that have some of them. Beside the results (above them on a phone) are the threads, groups and sessions that match by name, and the references used most in the hits. With nothing typed, the page offers <strong>Latest decisions</strong>, <strong>Questions of this week</strong> and <strong>What you wrote</strong>.</p>
-<p>The list of threads in Chat also filters by state, by kind and by person: on a session's page, press <strong>Show in chat</strong>. Press <strong>Load older threads</strong> to see further back.</p>
+<p>The list of threads in Chat has its own <a href="#find-your-way-in-chat">search field</a> and also filters by state, by kind and by person: on a session's page, press <strong>Show in chat</strong>. Press <strong>Load older threads</strong> to see further back.</p>
 <h2 id="work-in-groups">Work in groups<a class="headerlink" href="#work-in-groups" title="Permanent link">&para;</a></h2>
 <p>Open <strong>Groups</strong> in the rail. <strong>New group</strong> makes one: name it, add members and press <strong>Create group</strong>. Click a group to open its page, with the tabs <strong>Threads</strong>, <strong>Conversation</strong>, <strong>Decisions</strong>, <strong>Members</strong> and <strong>Settings</strong>.</p>
 <p><strong>Table</strong> and <strong>Cards</strong> at the top of the list change how the groups are shown. A card has the members, the group's conversation, the last message and the counts. The browser remembers your choice.</p>
@@ -2028,7 +2060,7 @@
 <p>To start a separate piece of work, press <strong>New thread</strong> and give it a <strong>Topic</strong>. A message with the same topic goes on in that thread; <strong>Message group</strong> always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick <strong>Move to a group</strong> in its menu and choose a group, or <strong>No group</strong>.</p>
 <p><img alt="A new thread for a group, with its topic and message typed" src="../assets/dashboard/new-thread-light.webp#only-light" />
 <img alt="A new thread for a group, with its topic and message typed" src="../assets/dashboard/new-thread-dark.webp#only-dark" /></p>
-<p>On <strong>Members</strong>, add a session by name or press <strong>Remove</strong>. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with <strong>Add</strong>. On <strong>Settings</strong>, rename the group, choose another thread as its conversation or start a new one (under <strong>Group</strong>), or delete the group (under <strong>Delete</strong>, beside it on a wide window). Deleting keeps its members and every message.</p>
+<p>On <strong>Members</strong>, add a session by name or press <strong>Remove</strong>. <strong>Table</strong> and <strong>Cards</strong> change how the members are shown, and the browser remembers your choice. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with <strong>Add</strong>. On <strong>Settings</strong>, rename the group, choose another thread as its conversation or start a new one (under <strong>Group</strong>), or delete the group (under <strong>Delete</strong>, beside it on a wide window). Deleting keeps its members and every message.</p>
 <p><strong>Who starts threads</strong> is <strong>Everyone in it</strong> or <strong>Only you</strong>, and saves at once; <strong>New group</strong> asks the same. With <strong>Only you</strong>, members reply and write in your threads and cannot start one, and its page and <strong>Groups</strong> say "you start threads".</p>
 <p><img alt="The members of a group, with their state, machine and unanswered messages" src="../assets/dashboard/group-members-light.webp#only-light" />
 <img alt="The members of a group, with their state, machine and unanswered messages" src="../assets/dashboard/group-members-dark.webp#only-dark" /></p>
@@ -2070,6 +2102,9 @@
 <li>Click a bar in the chart, or a row of the table, to see only that day. <strong>Whole period</strong>, the same bar again or Esc goes back.</li>
 <li>Click a row of <strong>By session</strong> to see that session alone. <strong>All sessions</strong> goes back, and <strong>Open session</strong> opens its page.</li>
 <li>The four numbers lead to what they count. The comparison with other ways is made over a period, not one day.</li>
+<li>Choose a row of <strong>Left out by murmur</strong>, <strong>The same conversations, other ways</strong> or <strong>murmur or SendMessage</strong> to see what is behind it: the sessions, messages or threads that make its number, at most eight, and each one is a link. Questions and news also lead to <strong>Search</strong>, unless one day or one session is shown.</li>
+<li><strong>By session</strong> is a table or cards: <strong>Table</strong> and <strong>Cards</strong> switch.</li>
+<li>The copy button of <strong>New tokens per day</strong> and of <strong>By session</strong> gives the rows with their exact numbers, ready to paste into a spreadsheet. A cell nobody reported is empty.</li>
 <li>A group and one session are not combined: choosing one leaves the other.</li>
 </ul>
 <p>The small <strong>i</strong> beside a number or a heading says how it is made.</p>
@@ -2079,9 +2114,9 @@
 <h2 id="check-health">Check health<a class="headerlink" href="#check-health" title="Permanent link">&para;</a></h2>
 <p><strong>Health</strong> (<code>g</code> then <code>h</code>) answers whether everything is delivered and whether anyone is stuck. The rail shows the number of problems.</p>
 <ul>
-<li>The numbers: the <strong>Broker</strong> (running and its version), the <strong>Machines</strong>, what is <strong>Waiting to be delivered</strong> and what was <strong>Refused</strong>. The last three lead to their panel, and the small <strong>i</strong> beside a number or a heading says what it means and what to do.</li>
+<li>The numbers: the <strong>Broker</strong> (running and its version), the <strong>Machines</strong>, what is <strong>Waiting to be delivered</strong> and what was <strong>Refused</strong>. Each leads to its panel, the broker to the machine it runs on, and the small <strong>i</strong> beside a number or a heading says what it means and what to do.</li>
 <li><strong>Who is waiting on whom</strong>: each unanswered question. Eight show, two to a line on a wide window, and <strong>Show all</strong> opens the rest. A row opens in place: the question, who got it, who has read it and who has answered, <strong>Open in chat</strong> and a link to each session it waits for. <strong>Open</strong> on the row goes straight to the chat.</li>
-<li><strong>Close to a limit</strong>: sessions with many messages waiting and how full each inbox is; at 200, new ones are refused. <strong>Open</strong> the session, or <strong>Archive</strong> one that is offline.</li>
+<li><strong>Close to a limit</strong>: sessions with many messages waiting and how full each inbox is; at 200, new ones are refused. A row opens the session, your own opens Chat, and <strong>Archive</strong> is there for one that is offline.</li>
 <li><strong>Machines</strong>: each one's live sessions and when it was last heard; one holds the bus. A machine leads to its sessions.</li>
 <li><strong>Waiting to be delivered</strong>: the sessions that have messages queued and how many. A live one gets them at its next step, an offline one when it comes back. A row opens the session.</li>
 <li><strong>Refused messages</strong>: from whom, to whom, why and when, since the broker started. A row opens to say what happened and what to do.</li>
@@ -2102,7 +2137,7 @@
 <tbody>
 <tr>
 <td>Chat</td>
-<td>The tab, the state filter, the kinds, the person and the search of <strong>People</strong></td>
+<td>The tab, the state filter, the kinds, the person, the search words and the search of <strong>People</strong></td>
 </tr>
 <tr>
 <td>Sessions</td>
@@ -2135,7 +2170,7 @@
 <li>On the other device, open the address shown under <strong>Address</strong>, type the code and press <strong>Sign in</strong>.</li>
 </ol>
 <p>Each signed-in browser is listed there with <strong>Sign out</strong>. Address, sharing and codes can only be changed on the computer that runs murmur.</p>
-<p><strong>Settings</strong> has two columns on a wide window: <strong>Appearance</strong>, <strong>Profile</strong> and <strong>Composer</strong> at the left, then <strong>About</strong>, <strong>Access</strong> and <strong>People list</strong>, where offline people can be shown from the start.</p>
+<p><strong>Settings</strong> has two columns on a wide window: <strong>Appearance</strong>, <strong>Profile</strong> and <strong>Composer</strong> at the left, then <strong>About</strong>, <strong>Access</strong> and <strong>People list</strong>, where offline people can be shown from the start. <strong>Profile</strong> holds your display name, role and <strong>Handle</strong>, the name sessions write to you under; <strong>Save profile</strong> saves all three, and a handle that is invalid, reserved or taken is refused under its field.</p>
 <p><img alt="Settings, Access: the address, sharing, start with the computer and the signed-in browsers" src="../assets/dashboard/settings-access-light.webp#only-light" />
 <img alt="Settings, Access: the address, sharing, start with the computer and the signed-in browsers" src="../assets/dashboard/settings-access-dark.webp#only-dark" /></p>
 <h2 id="use-it-on-a-phone">Use it on a phone<a class="headerlink" href="#use-it-on-a-phone" title="Permanent link">&para;</a></h2>

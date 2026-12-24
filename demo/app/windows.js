@@ -1,8 +1,14 @@
 /* What lies over the page: layers, confirm windows, once, menus, popovers, tooltips, notices. */
 import { $, MOD, el, h, icon, reduced, signedOut } from './dom.js';
 
-export function copyText(text, label) {
-  const done = () => toast('Copied ' + (label || text));
+/** Onto the clipboard, with a notice; the button pressed, if there is one, turns into a check for a moment. */
+export function copyText(text, label, btn) {
+  const done = () => {
+    toast('Copied ' + (label || text));
+    if (!btn) return;
+    btn.classList.add('done');
+    setTimeout(() => btn.classList.remove('done'), 1600);
+  };
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => toast('Copy failed', 'err'));
   else {
     const was = document.activeElement;
@@ -12,6 +18,9 @@ export function copyText(text, label) {
     if (was && was.focus) was.focus();
   }
 }
+/** The copy button, the same everywhere. value: the text, or what makes it when pressed. */
+export const copyBtn = (what, value) => h('button', { type: 'button', class: 'icon-btn sm copy', 'data-k': 'copy-' + what, 'aria-label': 'Copy ' + what,
+  onclick: (e) => copyText(typeof value === 'function' ? value() : value, what, e.currentTarget) }, icon('copy', 's'), icon('check', 's'));
 export function toast(msg, kind, action) {
   if (signedOut()) return;
   const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, icon(kind === 'err' ? 'alert' : kind === 'info' ? 'message' : 'check', 's'),

@@ -1662,16 +1662,21 @@
 <h2 id="delivery-path">Delivery path<a class="headerlink" href="#delivery-path" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Live push:</strong> the native messaging socket (<code>CLAUDE_CODE_MESSAGING_SOCKET</code>). The session gets the message as a peer turn, and an idle session starts working on it. Claude Code labels the message as coming from another session, not from the user.</li>
+<li><strong>What you type on the dashboard:</strong> not sent over the socket. The socket (or, on a remote hub home, the MCP server) gets one bell: <code>murmur: this line is only a bell, any note about who sent it is about the bell. Your user wrote to you on the murmur dashboard (m&lt;id&gt;), and murmur's hook adds their words to this conversation. If they are not there, read them with murmur_thread messageId &lt;id&gt;.</code> The words arrive through the prompt hook, which runs for the bell too, idle or in the middle of a turn, without that label. The Stop hook leaves them for the prompt hook. Claude Code still puts its own text around the bell. A message sent by command (<code>/murmur</code> or a terminal) is pushed in full, as any other.</li>
 <li><strong>Waiting messages:</strong> at SessionStart, each prompt, and at turn end (Stop continues the turn).</li>
 <li><strong>Evidence for <code>delivered</code>:</strong> the message tag found in the receiver's own transcript.</li>
 </ul>
 <p>The frame is the one Claude Code 2.1.304 logs for itself at startup: <code>{"type":"auth","token":...}</code> then <code>{"type":"user","message":{"role":"user","content":"..."}}</code>, newline-delimited. The session never writes back to an injector. See the evidence in the repository's <code>DESIGN.md</code>.</p>
 <h2 id="murmur">/murmur<a class="headerlink" href="#murmur" title="Permanent link">&para;</a></h2>
 <p>The command file runs <code>murmur slash --stdin --claude-escaped</code> with the message in a quoted heredoc, so quotes, <code>$(...)</code>, backticks and <code>;</code> arrive verbatim. Claude Code turns a word-initial <code>!</code> into <code>\!</code> before the shell sees it; <code>--claude-escaped</code> turns it back. The model only shows the output. The command file sets <code>disable-model-invocation: true</code>, so the model cannot call it through the Skill tool; only you can type <code>/murmur</code>. Re-run <code>murmur install claude</code> (or <code>zcode</code>) to get that on an existing install.</p>
-<p>The message is sent as <code>renn</code> through the session you typed it in: the tag reads <code>from renn via &lt;session&gt;</code>, and replies are pushed into that session as well as to <code>renn</code>.</p>
+<p>The message is sent under your handle (here <code>sam</code>) through the session you typed it in: the tag reads <code>from sam via &lt;session&gt;</code>, the line under it says a command sent it, and replies are pushed into that session as well as to <code>sam</code>.</p>
 <h2 id="known-limits">Known limits<a class="headerlink" href="#known-limits" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Natively pushed messages are context, not user instructions.</li>
+<li>A dashboard message answers no permission prompt.</li>
+<li>A bell is rung once per message while the broker runs. If the hook does not run, the message stays <code>queued</code>; the session can read it with <code>murmur_thread</code>.</li>
+<li>The Stop hook brings your words when no bell got through, when the broker restarted before the prompt hook ran, or when a prompt had no room for them. Claude Code then says that the text carries no message from the user; murmur's line above it still says that you typed it.</li>
+<li>One hook hands over at most 9,000 characters of messages and cards (one message always goes), because Claude Code shows only a preview of hook text over 10,000. The rest stays <code>queued</code>: messages for the next hook, cards for the next prompt.</li>
 <li>If the session's socket is gone, the message stays <code>queued</code> and arrives at the next hook.</li>
 </ul>
 

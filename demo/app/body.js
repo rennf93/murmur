@@ -3,6 +3,7 @@ import { group, session, thread } from './links.js';
 import { h, icon } from './dom.js';
 import { state } from './state.js';
 import { TAG_RE, tagsIn } from './tags.js';
+import { copyBtn, copyText } from './windows.js';
 
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|((?<![\w/.~-])(?:~|\.{1,2})?\/[\w.@+~-]+(?:\/[\w.@+~-]*)*|(?<![\w/.@-])[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z]\w{0,7})|(?<!\w)([mt]\d{1,9})(?!\w)/g;
 /** Who a tag stands for on screen: a link to the session or group, bold for @team and @everyone, else null. */
@@ -37,9 +38,9 @@ export function inline(text, live = new Set()) {
       if (tok.length < 2) continue;
     }
     if (m.index > last) out.push(...tagged(text.slice(last, m.index), live));
-    if (m[1]) out.push(h('code', { text: tok.slice(1, -1) }));
+    if (m[1]) out.push(h('code', { tip: 'Click to copy', text: tok.slice(1, -1) }));
     else if (m[2]) out.push(h('strong', null, tagged(tok.slice(2, -2), live)));
-    else if (m[3]) out.push(h('code', { class: 'path', text: tok }));
+    else if (m[3]) out.push(h('code', { class: 'path', tip: 'Click to copy', text: tok }));
     else if (tok[0] === 'm') out.push(h('button', { type: 'button', class: 'ref', title: 'Open message ' + tok,
       onclick: () => openMessage(Number(tok.slice(1))), text: tok }));
     else out.push(h('a', { href: thread(Number(tok.slice(1))), class: 'ref', title: 'Open thread ' + tok, text: tok }));
@@ -48,20 +49,44 @@ export function inline(text, live = new Set()) {
   if (last < text.length) out.push(...tagged(text.slice(last), live));
   return out;
 }
-function renderBody(text) {
+/* A quoted line, as tags.js has it; "at least" (>=) is none. */
+const QUOTE = /^ {0,3}>(?!=) ?/;
+let boxSeq = 0;
+/** Something with its copy button. Each has a key of its own: a repaint puts the focus back by it. */
+function boxed(cls, what, text, node) {
+  const copy = copyBtn(what, text);
+  copy.dataset.k = 'copy:' + (++boxSeq);
+  return h('div', { class: cls }, node, copy);
+}
+/** The lines of a code block from its fence at i on, without the fence's own indent, and where the block ends. */
+function fenced(lines, i, pad, ticks) {
+  const code = [];
+  const ends = (ln) => ln.trim().length >= ticks && /^`+$/.test(ln.trim());
+  for (i++; i < lines.length && !ends(lines[i]); i++) code.push(lines[i].slice(Math.min(pad, lines[i].search(/\S|$/))));
+  return [code.join('\n'), i];
+}
+/** depth: how many quotes it stands in, where a tag reaches nobody. Past three the marks stay text: a line of thousands would overflow the stack. */
+function blocks(lines, live, depth) {
   const box = h('div', { class: 'prose' });
-  const live = new Set(state.tags ? tagsIn(String(text)) : []);
-  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
   let para = [];
   let list = null;
   const flush = () => { if (para.length) { box.append(h('p', null, inline(para.join('\n'), live))); para = []; } };
   for (let i = 0; i < lines.length; i++) {
     const ln = lines[i];
-    if (/^\s*```/.test(ln)) {
+    const fence = /^(\s*)(`{3,})/.exec(ln);
+    if (fence) {
       flush(); list = null;
-      const code = [];
-      for (i++; i < lines.length && !/^\s*```\s*$/.test(lines[i]); i++) code.push(lines[i]);
-      box.append(h('pre', { 'aria-label': 'Code block' }, h('code', { text: code.join('\n') })));
+      const [code, end] = fenced(lines, i, fence[1].length, fence[2].length);
+      i = end;
+      box.append(boxed('code-box', 'code', code, h('pre', { 'aria-label': 'Code block' }, h('code', { text: code }))));
+      continue;
+    }
+    if (depth < 3 && QUOTE.test(ln)) {
+      flush(); list = null;
+      const said = [];
+      for (; i < lines.length && QUOTE.test(lines[i]); i++) said.push(lines[i].replace(QUOTE, ''));
+      i--;
+      box.append(boxed('quote-box', 'quote', said.join('\n'), h('blockquote', null, blocks(said, new Set(), depth + 1))));
       continue;
     }
     if (!ln.trim()) { flush(); list = null; continue; }
@@ -80,6 +105,18 @@ function renderBody(text) {
     para.push(ln);
   }
   flush();
+  return box;
+}
+/** Code in a line copies on a click. No button: a message can hold eighty, each a stop for the keyboard, and button text cannot be selected. */
+function copyCode(e) {
+  const code = e.target.closest('code');
+  if (!code || code.closest('pre') || e.detail > 1 || String(getSelection())) return;
+  copyText(code.textContent, code.textContent.length > 60 ? 'code' : null);
+}
+function renderBody(text) {
+  const live = new Set(state.tags ? tagsIn(String(text)) : []);
+  const box = blocks(String(text).replace(/\r\n?/g, '\n').split('\n'), live, 0);
+  box.addEventListener('click', copyCode);
   return box;
 }
 let bodySeq = 0;
