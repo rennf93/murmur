@@ -143,14 +143,17 @@ function whoFor(bx) {
   const to = r ? r.to || [r.sender] : c.to;
   const named = to.filter(isGroupName);
   const team = cfg.team ? cfg.team() : named.length === 1 ? named[0].replace(/^@/, '') : null;
-  return { team, people: cfg.people ? cfg.people() : to, to, mode: r ? null : c.mode };
+  return { team, people: cfg.people ? cfg.people() : to, to, out: outside(bx), mode: r ? null : c.mode };
 }
-/** Naming an archived session brings it back: say so. */
+const outside = (bx) => (bx.cfg.out ? bx.cfg.out() : []);
+/** Naming a session that is archived, or out of this thread, brings it back: say so. */
 function note(bx, to) {
-  const names = to.filter(isArchived).map(nameOf);
-  bx.archivedLine.hidden = !names.length;
-  bx.archivedLine.textContent = names.length ? names.join(', ')
-    + (names.length > 1 ? ' are archived. Sending brings them back.' : ' is archived. Sending brings it back.') : '';
+  const say = (names, one, many) => (names.length ? [names.map(nameOf).join(', ') + (names.length > 1 ? many : one)] : []);
+  const out = outside(bx);
+  const lines = [...say(to.filter(isArchived), ' is archived. Sending brings it back.', ' are archived. Sending brings them back.'),
+    ...say(to.filter((x) => out.includes(x)), ' is out of this thread. Sending adds it back.', ' are out of this thread. Sending adds them back.')];
+  bx.archivedLine.hidden = !lines.length;
+  bx.archivedLine.textContent = lines.join(' ');
 }
 function drawTo(bx) {
   const { c, chips } = bx;

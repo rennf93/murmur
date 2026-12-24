@@ -9,7 +9,7 @@ import { WENT_ON, leftOutNotice, openThread, viewShown, wentOnLink } from './jum
 import { avatar, groupAv } from './people.js';
 import { nextUid } from './picker.js';
 import {
-  groupOfThread, isWaiting, loadGroups, markDone, noteMessage, refreshSoon, setDock, setFocusBox, showLatest, threadParticipants, threadSubject
+  groupOfThread, isWaiting, loadGroups, markDone, noteMessage, outOf, refreshSoon, setDock, setFocusBox, showLatest, threadParticipants, threadSubject
 } from './store.js';
 import { makeToolbar, sendButton } from './box-tools.js';
 import { asGroup } from './tags.js';
@@ -57,7 +57,8 @@ function paint(dk) {
 function recipientsOf(t) {
   const g = boxGroup(t);
   if (g) return ['@' + g.name];
-  const live = (list) => list.filter((x) => x !== state.owner && !isArchived(x));
+  const out = outOf(t);
+  const live = (list) => list.filter((x) => x !== state.owner && !isArchived(x) && !out.includes(x));
   return asGroup(live(peopleOf(t)), t.group, live(state.groups.find((x) => x.name === t.group)?.members || []));
 }
 function composer(dk) {
@@ -70,6 +71,7 @@ function composer(dk) {
     replying: () => dk.reply,
     team: () => t.group || (boxGroup(t) || {}).name || null,
     people: () => threadParticipants(t),
+    out: () => outOf(t),
     onChange: () => { if (dk.tools) { paint(dk); save(dk); } },
     take: (d) => {
       restore(dk, {});

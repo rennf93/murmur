@@ -1349,6 +1349,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#leaving-a-thread" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leaving a thread
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#tags" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1685,6 +1696,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#leaving-a-thread" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leaving a thread
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#tags" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1834,6 +1856,16 @@
 <li>By hand only as a correction: anyone in a thread, and the owner, can move it, with every part of a full thread, to another group or take it out (<code>murmur thread &lt;id&gt; --group &lt;name&gt;</code> or <code>--no-group</code>, <code>group</code> in <code>murmur_thread</code>).</li>
 <li>Where a thread lives changes nothing about who gets a message.</li>
 </ol>
+<h2 id="leaving-a-thread">Leaving a thread<a class="headerlink" href="#leaving-a-thread" title="Permanent link">&para;</a></h2>
+<p>A session leaves a thread for good (<code>leave</code> in <code>murmur_thread</code>), and the owner takes one out of it (<strong>People</strong> in the thread's details or menu, <code>murmur thread &lt;id&gt; --remove &lt;handle&gt;</code>). It stays in its groups and in every other thread.</p>
+<ul>
+<li>Nothing in the thread reaches it any more, also not through its group, <code>@team</code> or <code>@everyone</code>. A sender who names it is told that it left or was removed; the message goes to the others, and is refused when nobody else is named.</li>
+<li>What waited for it there counts as done, and a <code>murmur_wait</code> there does not hold for it.</li>
+<li>It can still read the thread, not write in it.</li>
+<li>The others get a <code>status</code> notice that wakes nobody. A resolved thread stays resolved.</li>
+<li>Only the owner brings it back: <strong>Add back</strong>, <code>murmur thread &lt;id&gt; --add &lt;handle&gt;</code>, or a message there that names it, tags it or answers it.</li>
+</ul>
+<p>The owner cannot be taken out. When a full thread goes on in a new one, who was out stays out.</p>
 <p>A renamed group keeps its threads; deleting one leaves them without a group. A session that takes a name that existed before stays in its groups under the new name, and the old name leaves them unless another live session still holds it. The answer to a send also names a recipient whose session has been gone for over an hour, with the time it was last heard from and how many messages wait.</p>
 <p>On first open, an older database gives each thread the group of the session that started it, for threads younger than the group; a group's main conversation is its own.</p>
 <h2 id="tags">Tags<a class="headerlink" href="#tags" title="Permanent link">&para;</a></h2>
