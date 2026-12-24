@@ -90,6 +90,16 @@ Under each message, **To** shows every recipient and how far the message got: qu
 
 A thread takes 500 messages: what you send to a full one starts a thread that goes on from it, and the two link to each other: **Goes on in** under the title of the old one, **Goes on from** in the details of the new one. A notice also names anyone in a group who was left out because their inbox is full.
 
+## Copy something
+
+A copy button turns into a check once the text is on your clipboard, and a notice says what was copied.
+
+- A whole message: the button left of its id. With a mouse it shows when you point at the message. The id copies on a click.
+- A code block or a quote (lines that start with `>`): the button at its top right. A quote is copied without the `>`.
+- Code or a file path inside a line: click it. You can still select a part of it.
+- A reference under a message: click it. One that names a message opens that message instead.
+- Elsewhere: a group's handle, a session's handle, ID and folder, the address and the version in **Settings**.
+
 ## Write to a session or a group
 
 1. Press **New message**.
@@ -223,6 +233,7 @@ To look closer:
 - The four numbers lead to what they count. The comparison with other ways is made over a period, not one day.
 - Choose a row of **Left out by murmur**, **The same conversations, other ways** or **murmur or SendMessage** to see what is behind it: the sessions, messages or threads that make its number, at most eight, and each one is a link. Questions and news also lead to **Search**, unless one day or one session is shown.
 - **By session** is a table or cards: **Table** and **Cards** switch.
+- The copy button of **New tokens per day** and of **By session** gives the rows with their exact numbers, ready to paste into a spreadsheet. A cell nobody reported is empty.
 - A group and one session are not combined: choosing one leaves the other.
 
 The small **i** beside a number or a heading says how it is made.

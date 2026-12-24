@@ -2,7 +2,7 @@
 import { el, h, icon } from '../dom.js';
 import { state } from '../state.js';
 import { DATE_SHORT, peerOf, plural } from '../format.js';
-import { toast } from '../windows.js';
+import { copyBtn, toast } from '../windows.js';
 import { groups, visit } from '../links.js';
 import { hand, handed } from '../handover.js';
 import { setPageName } from '../rail.js';
@@ -57,7 +57,8 @@ function build() {
     visit(to.getAttribute('href'), { replace: true });
   });
   tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
-  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta), h('div', { class: 'ph-btns' }, fresh, msg));
+  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta),
+    h('div', { class: 'ph-btns' }, fresh, msg, copyBtn('group handle', () => '@' + one.name)));
   const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
   const body = h('div', { class: 'ph-body' });
   host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));

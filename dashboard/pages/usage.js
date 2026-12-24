@@ -4,7 +4,7 @@ import { empty, h, radioGroup } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import { DATE_SHORT, SHORT, TIME, clientName, fmtN, nameOf, peerOf, plural } from '../format.js';
 import { api } from '../api.js';
-import { openMenu } from '../windows.js';
+import { copyBtn, openMenu } from '../windows.js';
 import { asked, session, usage, withAsked } from '../links.js';
 import { avatar } from '../people.js';
 import { clip, draw, failure, groupOf, landAt, layoutSwitch, muted, none, restartNote, rowLink, skeleton, tileLink } from '../rows.js';
@@ -13,7 +13,7 @@ import { behind } from '../usage-behind.js';
 import { why } from '../explain.js';
 import { start } from '../frame.js';
 import { bars, dayTable } from '../usage-chart.js';
-import { tokens, usageSums } from '../usage-sums.js';
+import { sheet, tokens, usageSums } from '../usage-sums.js';
 import { leadLine, moved, storyPanel } from '../usage-story.js';
 
 const view = { days: 14, group: null, session: null, sort: 'fresh', table: false, day: null };
@@ -133,7 +133,8 @@ function chartPanel() {
   const was = body.querySelector('.u-scroll');
   const el = panel('New tokens per day', why('New tokens per day', 'Each session reports the token counts its own CLI writes down. '
     + 'Only numbers leave the session, never text.', 'Subagents count toward the session that started them. Choose a day to see it alone.'),
-  [h('span', { class: 'badge ok', text: 'Measured' }), swap], h('div', { class: 'panel-b' },
+  [h('span', { class: 'badge ok', text: 'Measured' }), swap, copyBtn('daily numbers', () => sheet([['Day', 'New', 'From cache'],
+    ...period.days.map((d) => [d.day, d.fresh, d.cached])]))], h('div', { class: 'panel-b' },
     view.table ? dayTable(period.days, period.since, dateOf, num, chosen)
       : bars(period.days, period.since, dateOf, (n) => SHORT.format(n), { animate: !drawn, was, ...chosen })));
   el.classList.add('u-days');
@@ -246,11 +247,13 @@ function sessionList() {
   const list = sorted(data.sessions);
   return prefs.layout.usage === 'cards' ? h('div', { class: 'card-grid' }, list.map(sessionCard)) : sessionTable(list);
 }
+const sessionSheet = () => sheet([['Session', 'Model', 'New', 'From cache', 'Through murmur (estimate)', 'Left out (estimate)'],
+  ...sorted(data.sessions).map((s) => [s.handle, s.model, s.fresh, s.cached, tokens(s.chars), tokens(s.left)])]);
 function sessionPanel() {
   const box = h('div', null, sessionList());
   const el = panel('By session', why('By session', 'One row for each session that read or reported something in the time shown.',
     'Choose a row to see that session alone.'), [h('span', { class: 'num muted', text: fmtN(data.sessions.length) }), sortChip(), groupChip(),
-    layoutSwitch('usage', box, () => box.replaceChildren(sessionList()))], box);
+    layoutSwitch('usage', box, () => box.replaceChildren(sessionList())), data.sessions.length ? copyBtn('session numbers', sessionSheet) : null], box);
   sessionsHead = el.querySelector('h2');
   return el;
 }

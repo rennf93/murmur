@@ -476,11 +476,19 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .prose li + li { margin-top: 3px; }
 .prose code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); white-space: pre-wrap; }
 .prose code.path { color: var(--fg-2); }
+.prose :not(pre) > code { cursor: pointer; transition: background var(--fast), color var(--fast); }
 .prose .ref { font: 500 12.5px/20px var(--mono); padding: 0 5px; border-radius: 5px; color: var(--accent); background: var(--accent-soft); }
 :is(button, a).ref:hover { background: color-mix(in oklch, var(--accent) 16%, var(--surface-1)); }
-.prose pre { padding: 12px 14px; border-radius: 10px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); overflow-x: auto; font-size: 12.5px; line-height: 20px; max-width: 100%; }
+.code-box { display: flex; align-items: flex-start; border-radius: 10px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.prose pre { flex: 1; min-width: 0; margin: 0; padding: 12px 14px; border-radius: 10px; overflow-x: auto; font-size: 12.5px; line-height: 20px; }
 .prose pre code { padding: 0; background: none; box-shadow: none; white-space: pre; }
-.body-wrap.collapsed .prose { max-height: 264px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+:is(.code-box, .quote-box) > .copy { color: var(--fg-3); }
+.code-box > .copy { margin: 8px 8px 8px 0; }
+.quote-box { position: relative; }
+.quote-box > .copy { position: absolute; top: 0; right: 0; }
+.prose blockquote { margin: 0; padding: 4px 40px 4px 14px; min-height: 28px; border-left: 3px solid var(--line-strong); border-radius: 2px; color: var(--fg-2); }
+.quote-box .prose { max-width: none; }
+.body-wrap.collapsed > .prose { max-height: 264px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .msg-refs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0 42px; }
 .msg-refs .badge { display: block; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
 .note { margin: 8px 0 0 42px; font-size: 12px; color: var(--fg-3); }
@@ -585,6 +593,10 @@ textarea.sm { min-height: 56px; }
 .confirm-body h2 { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
 .confirm-body p { color: var(--fg-2); }
 .icon-btn.sm { width: 28px; height: 28px; border-radius: 8px; }
+/* Copy: the sheets give way to a check for a moment, in the same place. */
+.copy svg { grid-area: 1 / 1; transition: opacity var(--fast), transform var(--base) var(--ease-brand); }
+.copy:not(.done) svg + svg, .copy.done svg:first-child { opacity: 0; transform: scale(0.5); }
+.copy.done { color: var(--success); }
 .kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 12px; padding: 14px 0; border-block: 1px solid var(--line); font-size: 13px; }
 .kv dt { color: var(--fg-3); }
 .kv dd { min-width: 0; overflow-wrap: anywhere; }
@@ -757,6 +769,8 @@ textarea.sm { min-height: 56px; }
 .set-row.full .set-t { flex: none; }
 .set-t { display: flex; flex-direction: column; flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
 .set-l { font-weight: 500; }
+.set-copy { display: flex; align-items: center; gap: 2px; }
+.set-copy .copy { margin-block: -5px; }
 .set-d { font-size: 12.5px; line-height: 18px; color: var(--fg-3); }
 .set-code { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--fg-2); }
 .set-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
@@ -864,6 +878,7 @@ button.badge { cursor: pointer; }
   .mini-btn, .side-search input { min-height: 36px; }
   .cmdk, .to-box input, .field .to-box input[type="text"], .pal-input input, .ti-refs .badge { min-height: 36px; min-width: 36px; border-radius: 10px; }
   .msg-refs button.badge { overflow: visible; }
+  .code-box > .copy { margin: 4px 4px 4px 0; }
   .row-act::after { content: ""; position: absolute; inset: -5px 0; }
   .idchip, .sw, .msg-refs button.badge, .to-chip button, .msg-reply { position: relative; }
   .msg-reply::after { content: ""; position: absolute; inset: -8px -2px; }
@@ -873,6 +888,12 @@ button.badge { cursor: pointer; }
   .tbl a.badge, .tbl button.badge, .to-chip a, .tv-meta a.badge { position: relative; }
   .tbl a.badge::after, .tbl button.badge::after, .to-chip a::after, .tv-meta a.badge::after { content: ""; position: absolute; inset: -8px -2px; }
   .plus::after, button.ref::after, .idchip::after, .sw::after, .msg-refs button.badge::after { content: ""; position: absolute; inset: -8px -6px; }
+}
+/* With a mouse, what is rarely needed waits for the pointer or the keyboard. */
+@media (hover: hover) and (pointer: fine) {
+  .prose :not(pre) > code:hover { color: var(--fg); background: var(--accent-soft); }
+  .msg-head > .copy { opacity: 0; transition: opacity var(--fast), background var(--fast), color var(--fast); }
+  .msg:hover > .msg-head > .copy, .msg-head > .copy:is(:focus-visible, .done) { opacity: 1; }
 }
 /* The narrowest phones: what a field has no room for. */
 @media (max-width: 399.98px) {

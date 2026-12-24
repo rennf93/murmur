@@ -4,7 +4,7 @@ import { $, el, elsewhere, h, icon, nearBottom, reduced } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { momentOf, nameOf, plural, timeEl } from './format.js';
 import { api } from './api.js';
-import { announce, copyText, toast } from './windows.js';
+import { announce, copyBtn, copyText, toast } from './windows.js';
 import { isMsgRef, openMessage, openRef, viewShown } from './jump.js';
 import { bodyBlock, inline } from './body.js';
 import { avatar, personItem, plusBtn } from './people.js';
@@ -133,6 +133,7 @@ function card(m) {
         h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), title: m.sender, text: nameOf(m.sender) }),
           timeEl(m.createdAt, 'msg-time')),
         meta.length ? h('div', { class: 'msg-meta' }, meta) : null),
+      copyBtn('message m' + m.id, () => m.body),
       h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id, onclick: () => copyText('m' + m.id) },
         'm' + m.id)),
     h('div', { class: 'msg-body' }, bodyBlock(String(m.body == null ? '' : m.body))),
@@ -141,7 +142,8 @@ function card(m) {
     m.references && m.references.length ? h('div', { class: 'msg-refs' },
       m.references.slice(0, 6).map((r) => (isMsgRef(r) ? h('button', { type: 'button', class: 'badge mono', title: 'Open message ' + r,
         onclick: () => openRef(r), text: r })
-          : h('span', { class: 'badge mono', title: r, text: r }))),
+          : h('button', { type: 'button', class: 'badge mono', title: 'Copy ' + r, onclick: () => openRef(r) },
+            h('span', { class: 'clip', text: r })))),
       m.references.length > 6 ? plusBtn(m.references.length - 6, 'References', () => m.references.map((r) => ({ label: r, mono: true, run: () => openRef(r) })),
         'badge') : null) : null,
     h('div', { class: 'msg-foot' },

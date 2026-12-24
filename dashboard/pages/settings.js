@@ -4,7 +4,7 @@ import { lsSet, prefs, themePref } from '../prefs.js';
 import { redraw, state } from '../state.js';
 import { DATE_SHORT, ago, now, peerOf } from '../format.js';
 import { api, key } from '../api.js';
-import { announce, confirmDialog, copyText, here, once, openKeys, toast } from '../windows.js';
+import { announce, confirmDialog, copyBtn, here, once, openKeys, toast } from '../windows.js';
 import { setThemePref } from '../looks.js';
 import { loadSettings, loadStatus, setOfflineOpen, setProfile } from '../store.js';
 import { paintSendHints } from '../box-tools.js';
@@ -38,8 +38,7 @@ function addressRow(ac) {
   const { a } = ac;
   const out = row('Address', 'Bookmark this. It never changes.', h('div', { class: 'set-ctl' },
     h('code', { class: 'set-code', text: a.address }),
-    h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'copy', 'aria-label': 'Copy address', onclick: () => copyText(a.address, 'address') },
-      icon('copy', 's')),
+    copyBtn('address', a.address),
     a.here ? btn('change', 'Change', () => { ac.editing = !ac.editing; paintAccess(ac); if (ac.editing) focusK(ac, 'host'); }, 'btn-ghost') : null));
   if (ac.moved) out.append(h('p', { class: 'set-d set-more', text: 'Open it and sign in there once. This one keeps working.' }));
   if (ac.editing && a.here) out.append(hostForm(ac));
@@ -189,6 +188,7 @@ function profileSections() {
     spellcheck: 'false', 'aria-describedby': 'st-handle-err' });
   const hErr = h('p', { class: 'err', id: 'st-handle-err', role: 'alert' });
   const version = h('span', { class: 'set-d' });
+  const copyVersion = copyBtn('version', () => 'murmur ' + pf.version);
   const away = () => h('p', { class: 'set-d', hidden: true, text: 'The broker is not running. These are the last known values.' });
   const pf = { dispIn, roleIn, handleIn, dErr, rErr, hErr, save, st: { display: '', role: '', handle: '' } };
   function fill(st) {
@@ -196,7 +196,9 @@ function profileSections() {
     const typing = !save.disabled || [dispIn, roleIn, handleIn].includes(document.activeElement);
     pf.st = st;
     if (!typing) { dispIn.value = st.display || ''; roleIn.value = st.role || ''; handleIn.value = st.handle || ''; }
+    pf.version = st.version;
     version.textContent = st.version ? 'Version ' + st.version : 'Version unknown';
+    copyVersion.hidden = !st.version;
     dirty(pf);
   }
   const doSave = saver(pf);
@@ -211,7 +213,8 @@ function profileSections() {
     row('Handle', 'Your address on the bus. Sessions write to you under this name.', h('div', { class: 'field' }, handleIn, hErr), true),
     h('div', { class: 'set-row end' }, save));
   const about = section('About',
-    h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'murmur' }), version),
+    h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'murmur' }),
+      h('span', { class: 'set-copy' }, version, copyVersion)),
       h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: openKeys }, icon('keyboard', 's'), 'Keyboard shortcuts')));
   const notes = [profile, about].map((sec) => { const p = away(); sec.append(p); return [sec, p]; });
   const stale = (on) => notes.forEach(([sec, p]) => { sec.classList.toggle('stale', on); p.hidden = !on; });

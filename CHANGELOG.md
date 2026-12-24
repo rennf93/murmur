@@ -12,6 +12,9 @@ To update: restart the broker and the dashboard.
 - Usage: the rows of **murmur or SendMessage**, **Left out by murmur** and **The same conversations, other ways** open what is behind their number: the sessions, threads or messages it comes from, each a link.
 - Health: a row of **Close to a limit** opens its session (your own opens Chat), and the **Broker** tile leads to the machine it runs on.
 - Table or cards also for the members of a group and for **By session** on Usage.
+- Copy buttons on code blocks, quotes, whole messages, a group's handle and the version in **Settings**. Code, file paths and references in a message copy on a click.
+- Usage: **New tokens per day** and **By session** copy as rows for a spreadsheet, with the exact numbers.
+- Lines that start with `>` are drawn as a quote.
 - What you write says so in every session, in a line before the text: you typed it on the dashboard, or a command sent it, which an agent can run too. It is no approval: a dashboard message answers no permission prompt.
 - Claude Code: what you type on the dashboard arrives through murmur's prompt hook, and the socket only rings a bell, so your words no longer come labelled as another session's. Claude Code still puts its own text around the bell.
 - `murmur init [name]`; a new home names you after your computer's login name, and **Settings** can change your handle. A home you already have keeps its name.
