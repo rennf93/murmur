@@ -303,6 +303,8 @@ const commits = [
 ].map(([repo, start, title, age, branch, files, sessions, tokens, named, verdicts, earlier = 0], i) => ({
   repo, sha: sha(start), title, at: ago(age), branch, files, filesTotal: files.length, checkpoint: tokens ? 'a1b2c3d4e5f' + i : null,
   sessions, fresh: tokens ? tokens[0] : null, cached: tokens ? tokens[1] : null, earlier,
+  // Only an origin on github.com can be linked.
+  ...(repo === 'studio/shop-api' ? { github: true } : {}),
   threads: named.map(([opening, is]) => ({ threadId: threadStarting(opening), named: is })),
   verdicts: verdicts.map(([sender, verdict, several]) => {
     const threadId = threadStarting(named[0][0]);

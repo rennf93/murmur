@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LineReader, WORK_COMMITS_MAX, WORK_FILES_MAX, WORK_TEXT_MAX, encodeLine } from '../src/protocol.js';
-import { findRepos, findWork, readTranscript, repoName, runWork } from '../src/work.js';
+import { findRepos, findWork, readTranscript, repoAt, repoName, runWork } from '../src/work.js';
 import type { Work } from '../src/work.js';
 import { checkpointRef, commit, fakeTool, git, newRepo, scriptTool } from './fixtures/tools.js';
 
@@ -59,6 +59,32 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const find = (cwd: string, cliSessionId: string, hashes: string[] = [], at = since): Promise<Work> => findWork({ cwd, cliSessionId, ask: { since: at, hashes } });
 const titles = (got: Work): string[] => got.commits.map((c) => c.title).sort();
+
+describe('a repository on github.com', () => {
+  it.each([
+    ['https://github.com/acme/rocket.git', true],
+    ['https://ada:s3cret@github.com/acme/rocket', true],
+    ['ssh://git@github.com:22/acme/rocket.git', true],
+    ['git@GitHub.com:acme/rocket.git', true],
+    ['github.com:acme/rocket', true],
+    ['https://gitlab.com/acme/rocket.git', false],
+    ['https://github.com.example.com/acme/rocket', false],
+    ['https://example.com/github.com/rocket', false],
+    ['git@notgithub.com:acme/rocket', false],
+    ['git@github.com:rocket', false],
+  ])('%s', async (origin, is) => {
+    const dir = mkdtempSync(join(root, 'gh-'));
+    newRepo(dir, origin);
+    expect((await repoAt(dir))!.github === true).toBe(is);
+  });
+
+  it('is said with its commits', async () => {
+    const dir = mkdtempSync(join(root, 'gh-'));
+    newRepo(dir, 'git@github.com:acme/rocket.git');
+    const made = commit(dir, 'Named', ['a']);
+    expect((await find(dir, 'none', [made.slice(0, 10)])).commits).toMatchObject([{ repo: 'acme/rocket', github: true }]);
+  });
+});
 
 describe('the repository name', () => {
   it.each([

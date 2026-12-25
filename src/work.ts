@@ -79,11 +79,15 @@ export function repoName(origin: string): string | null {
   return parts.length < 2 ? null : plain(parts.slice(-2).join('/'));
 }
 
+// Only then can the page link to the commit. Any login before the host is passed over.
+const GITHUB = /^(?:(?:https?|ssh|git):\/\/(?:[^/]*@)?github\.com(?::\d+)?\/|(?:[^/@]+@)?github\.com:(?!\/\/))/i;
+
 export interface Repo {
   dir: string;
   // The Git folder worktrees share.
   shared: string;
   name: string;
+  github?: true;
 }
 
 export async function repoAt(dir: string, opts: GitOptions = {}): Promise<Repo | null> {
@@ -91,7 +95,13 @@ export async function repoAt(dir: string, opts: GitOptions = {}): Promise<Repo |
     const [shared = '', top = ''] = (await git(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], opts)).split('\n');
     // Without an origin git ends with 1.
     const origin = await git(dir, ['config', '--get', 'remote.origin.url'], opts).catch(() => '');
-    return { dir: top, shared, name: repoName(origin.trim()) ?? plain(basename(basename(shared) === '.git' ? dirname(shared) : top)) };
+    const named = repoName(origin.trim());
+    return {
+      dir: top,
+      shared,
+      name: named ?? plain(basename(basename(shared) === '.git' ? dirname(shared) : top)),
+      ...(named !== null && GITHUB.test(origin.trim()) ? { github: true as const } : {}),
+    };
   } catch {
     return null;
   }
@@ -225,7 +235,7 @@ async function checkpoints(dir: string, ids: string[], opts: GitOptions): Promis
   return read;
 }
 
-function workCommit(repo: string, commit: Logged, read: Map<string, Checkpoint | string>, session: string): WorkCommit {
+function workCommit(repo: Repo, commit: Logged, read: Map<string, Checkpoint | string>, session: string): WorkCommit {
   const readable = commit.checkpoints.flatMap((id) => {
     const data = read.get(id);
     return typeof data === 'object' ? [{ id, ...data }] : [];
@@ -233,7 +243,8 @@ function workCommit(repo: string, commit: Logged, read: Map<string, Checkpoint |
   const used = readable.flatMap((c) => c.usage ?? []);
   const mine = readable.find((c) => c.sessions.includes(session));
   return {
-    repo,
+    repo: repo.name,
+    ...(repo.github ? { github: true } : {}),
     sha: commit.sha,
     title: commit.title,
     at: commit.at,
@@ -267,9 +278,9 @@ export async function findWork(input: { cwd: string; cliSessionId: string; ask: 
       const ids = [...new Set([...named, ...recent].flatMap((c) => c.checkpoints).filter((id) => CHECKPOINT.test(id)))];
       const read = await checkpoints(repo.dir, ids, bound);
       reason ??= [...read.values()].find((data) => typeof data === 'string');
-      for (const commit of named) asked.push(workCommit(repo.name, commit, read, input.cliSessionId));
+      for (const commit of named) asked.push(workCommit(repo, commit, read, input.cliSessionId));
       for (const commit of recent) {
-        const made = workCommit(repo.name, commit, read, input.cliSessionId);
+        const made = workCommit(repo, commit, read, input.cliSessionId);
         if (made.sessions.includes(input.cliSessionId)) own.push(made);
       }
       for (const [hash, sha] of resolved) found.push({ hash, repo: repo.name, sha });

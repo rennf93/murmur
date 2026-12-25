@@ -28,6 +28,7 @@ export type DeliveryMode = 'push' | 'notify' | 'silent';
 export type PresenceKind = 'online' | 'busy' | 'idle' | 'offline' | 'presumed-offline';
 export type ClientKind = 'mcp' | 'cli' | 'hook' | 'adapter';
 export type CliName = 'claude' | 'codex' | 'gemini' | 'zcode' | 'opencode' | 'hummin' | 'other';
+export const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'opencode', 'hummin', 'other'];
 export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'session-end' | 'ask' | 'answered';
 export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation' | 'starters';
 export type WaitUntil = 'all_replied' | 'any_replied';
@@ -517,6 +518,8 @@ export interface WorkCommit {
   // As UsageDay counts them; null without a checkpoint.
   fresh: number | null;
   cached: number | null;
+  // The origin is on github.com.
+  github?: true;
 }
 
 export interface DeliveredResult {
@@ -1046,7 +1049,7 @@ export interface CommitThread {
   named: boolean;
 }
 
-export interface CommitInfo extends Pick<WorkCommit, 'repo' | 'sha' | 'title' | 'at' | 'branch' | 'files' | 'filesTotal' | 'checkpoint' | 'fresh' | 'cached'> {
+export interface CommitInfo extends Pick<WorkCommit, 'repo' | 'sha' | 'title' | 'at' | 'branch' | 'files' | 'filesTotal' | 'checkpoint' | 'fresh' | 'cached' | 'github'> {
   // Handles.
   sessions: string[];
   threads: CommitThread[];
@@ -1100,6 +1103,29 @@ export interface DeeperResult {
   notes: string[];
 }
 
+export interface WorkResult {
+  stored: number;
+}
+
+export const COMMITS_ACTIONS = ['list', 'one', 'open', 'work', 'reload', 'deeper'] as const;
+
+// The dashboard's own connection only.
+export interface CommitsMessage {
+  v: number;
+  id: number;
+  type: 'commits';
+  action: (typeof COMMITS_ACTIONS)[number];
+  // With list, one of the three.
+  thread?: number;
+  session?: string;
+  hash?: string;
+  // With one and open.
+  repo?: string;
+  sha?: string;
+  // With deeper.
+  query?: string;
+}
+
 export type ClientMessage =
   | AuthMessage
   | RegisterMessage
@@ -1129,7 +1155,8 @@ export type ClientMessage =
   | MapMessage
   | NtfyMessage
   | WorkMessage
-  | AssistantMessage;
+  | AssistantMessage
+  | CommitsMessage;
 
 export interface OkReply {
   v: number;
