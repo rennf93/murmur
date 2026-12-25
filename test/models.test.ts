@@ -135,8 +135,8 @@ describe('a tool', () => {
 });
 
 describe('claude', () => {
-  it('gets the body on stdin, in an empty folder, without murmur or session variables', async () => {
-    const env = { MURMUR_HOME: 'x', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', KEEP: '1' };
+  it('gets the body on stdin, in an empty folder, without the variables of murmur or a session', async () => {
+    const env = { MURMUR_HOME: 'x', CLAUDECODE: '1', KEEP: '1' };
     const { home, fakes, models } = setup({ claude: goodClaude }, undefined, env);
     mkdirSync(join(home, 'assistant-empty', 'sub'), { recursive: true });
     writeFileSync(join(home, 'assistant-empty', 'CLAUDE.md'), 'no');
@@ -149,6 +149,21 @@ describe('claude', () => {
     expect(readdirSync(call!.cwd)).toEqual([]);
     expect(Object.keys(call!.env).filter((k) => /MURMUR|CLAUDE/.test(k))).toEqual([]);
     expect(call!.env.KEEP).toBe('1');
+  });
+
+  it.each([
+    ['CLAUDECODE', false],
+    ['CLAUDE_CODE_MESSAGING_SOCKET', false],
+    ['CLAUDE_CODE_SESSION_ID', false],
+    ['CLAUDE_CODE_ENTRYPOINT', false],
+    ['CLAUDE_CODE_SSE_PORT', false],
+    ['CLAUDE_CODE_OAUTH_TOKEN', true],
+    ['CLAUDE_CODE_USE_BEDROCK', true],
+    ['CLAUDE_CODE_USE_VERTEX', true],
+  ])('leaves %s in its environment: %s', (name, kept) => {
+    const bin = folder();
+    fakeTool(bin, 'claude', '');
+    expect(name in findTool('claude', { env: { [name]: '1' }, dirs: [bin] })!.env).toBe(kept);
   });
 
   it('does not follow a link put where the empty folder stands', async () => {

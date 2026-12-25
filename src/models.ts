@@ -37,10 +37,14 @@ const SECRETS = [
   /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}/g,
 ];
 
-// One line without control characters and anything that looks like a key.
+const flat = (text: string): string => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
+
+// One line without control characters. It keeps ids and long names, which the next function would hide.
+export const plainLine = (text: string, max: number): string => flat(text).slice(0, max);
+
+// The same for an error or a note: without anything that looks like a key, too.
 export function oneLine(text: string, max = ERROR_MAX): string {
-  const flat = text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
-  return SECRETS.reduce((out, secret) => out.replace(secret, '[hidden]'), flat).slice(0, max);
+  return SECRETS.reduce((out, secret) => out.replace(secret, '[hidden]'), flat(text)).slice(0, max);
 }
 
 // The provider's own words, one line of at most 300 characters without anything that looks like a key.
@@ -101,7 +105,7 @@ export function runTool(
       reject(new Error(why));
     });
     const stopped = (): void => end('stopped');
-    const timer = setTimeout(() => end('did not answer in ' + String(Math.round(opts.limitMs / 100) / 10) + ' s'), opts.limitMs);
+    const timer = setTimeout(() => end('did not answer in ' + String(opts.limitMs / 1000) + ' s'), opts.limitMs);
     opts.signal?.addEventListener('abort', stopped);
     const take = (into: Buffer[]) => (chunk: Buffer): void => {
       size += chunk.length;
@@ -124,6 +128,9 @@ export interface ToolOptions {
   dirs?: string[];
 }
 
+// What says that Claude runs inside another session. The other CLAUDE_CODE_ names hold the login and the choice of provider.
+const SURROUNDING = /^CLAUDECODE$|^CLAUDE_CODE_(MESSAGING|SESSION|ENTRYPOINT|SSE)/;
+
 // The tool's file and the environment to run it in, or null. A broker or an MCP server may have a short PATH.
 export function findTool(name: string, opts: ToolOptions = {}): { file: string; env: NodeJS.ProcessEnv } | null {
   const env = opts.env ?? process.env;
@@ -137,7 +144,7 @@ export function findTool(name: string, opts: ToolOptions = {}): { file: string; 
     } catch {
       continue;
     }
-    const clean = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('MURMUR_') && !(name === 'claude' && /^CLAUDE_?CODE(_|$)|^CLAUDECODE$/.test(key))));
+    const clean = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('MURMUR_') && !(name === 'claude' && SURROUNDING.test(key))));
     // hummin is a script that needs node.
     return { file, env: { ...clean, PATH: [dir, node, env.PATH].filter(Boolean).join(delimiter) } };
   }

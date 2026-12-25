@@ -1,4 +1,5 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +19,7 @@ const since = Date.now() - 86_400_000;
 
 function checkpoint(dir: string, name: string, sessions: string[], version = '0.14.1', records: string[] = [], branch: unknown = 'main'): void {
   checkpointRef(dir, id(name), {
-    'metadata.json': JSON.stringify({ cli_version: version, branch, files_touched: null, token_usage: { input_tokens: 1, cache_creation_tokens: 2, cache_read_tokens: 40, output_tokens: 4, subagent_tokens: { input_tokens: 100, cache_read_tokens: 1000 } } }),
+    'metadata.json': JSON.stringify({ cli_version: version, branch, files_touched: null, sessions: sessions.map(() => ({})), token_usage: { input_tokens: 1, cache_creation_tokens: 2, cache_read_tokens: 40, output_tokens: 4, subagent_tokens: { input_tokens: 100, cache_read_tokens: 1000 } } }),
     ...Object.fromEntries(sessions.flatMap((session, n) => [
       [n + '/metadata.json', JSON.stringify({ session_id: session, compact_transcript_start: 1 })],
       [n + '/transcript.jsonl', records.join('\n')],
@@ -102,8 +103,61 @@ describe('a repository out of the usual', () => {
     const dir = join(root, 'odd');
     newRepo(dir);
     const made = commit(dir, 'Odd' + trailer(id('J')));
-    checkpointRef(dir, id('J'), { 'metadata.json': '{"cli_version":"0.14.0"}', '0/metadata.json': '{"session_id":7}', '1/metadata.json': '5' });
+    checkpointRef(dir, id('J'), { 'metadata.json': '{"cli_version":"0.14.0","sessions":[{},{}]}', '0/metadata.json': '{"session_id":7}', '1/metadata.json': '5' });
     expect((await find(dir, 's1', [made])).commits).toEqual([expect.objectContaining({ fresh: null, cached: null, sessions: [], branch: null })]);
+  });
+});
+
+// A repository with this many commits, each with a checkpoint of one session, written by one git process.
+function checkpointed(dir: string, howMany: number): void {
+  newRepo(dir);
+  const data = (text: string): string => `data ${String(Buffer.byteLength(text))}\n${text}\n`;
+  const now = String(Math.floor(Date.now() / 1000));
+  const made = (ref: string, message: string): string => `commit ${ref}\ncommitter Ada <ada@example.com> ${now} +0000\n${data(message)}`;
+  const stream = Array.from({ length: howMany }, (_, n) => {
+    const name = '01M5' + String(n).padStart(22, '0');
+    // Not all ASCII: git gives sizes in bytes.
+    const meta = JSON.stringify({ cli_version: '0.14.1', branch: 'fünf-' + String(n), sessions: [{}] });
+    return made('refs/heads/main', 'n' + String(n) + trailer(name)) + made('refs/entire/checkpoints/aa/' + name, 'Checkpoint') +
+      `M 100644 inline metadata.json\n${data(meta)}M 100644 inline 0/metadata.json\n${data('{"session_id":"sü"}')}`;
+  }).join('');
+  git(dir, ['fast-import', '--quiet'], stream);
+}
+
+describe('reading checkpoints', () => {
+  it('takes as many git processes for 30 as for 1', async () => {
+    const bin = join(root, 'counted');
+    const log = join(bin, 'log');
+    mkdirSync(bin);
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho call >> '${log}'\nexec '${real}' "$@"\n`);
+    chmodSync(join(bin, 'git'), 0o755);
+    const calls: number[] = [];
+    for (const howMany of [1, 30]) {
+      const dir = join(root, 'cp' + String(howMany));
+      checkpointed(dir, howMany);
+      writeFileSync(log, '');
+      const got = await findWork({ cwd: dir, cliSessionId: 'sü', ask: { since, hashes: [] } }, { env: { ...process.env, PATH: bin } });
+      expect(got.commits).toHaveLength(howMany);
+      expect(got.commits.every((c) => c.branch?.startsWith('fünf-'))).toBe(true);
+      calls.push(readFileSync(log, 'utf8').split('\n').length - 1);
+    }
+    expect(calls[1]).toBe(calls[0]);
+  });
+});
+
+describe('a checkpoint that does not fit its list of sessions', () => {
+  it.each([
+    ['lists a session it has no file for', '{"cli_version":"0.14.0","sessions":[{}]}', 'a checkpoint on this computer cannot be read'],
+    ['has no list', '{"cli_version":"0.14.0"}', undefined],
+  ])('%s', async (_, metadata, reason) => {
+    const dir = join(root, 'list' + String(metadata.length));
+    newRepo(dir);
+    const made = commit(dir, 'List' + trailer(id('K')));
+    checkpointRef(dir, id('K'), { 'metadata.json': metadata });
+    const got = await find(dir, 's1', [made]);
+    expect(got.commits[0]!.sessions).toEqual([]);
+    expect(got.reason).toBe(reason);
   });
 });
 
