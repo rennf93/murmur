@@ -156,7 +156,7 @@ const HELPERS = `window.__c = {
       // The foot of a day is where the tooltip of an empty one stands.
       if (n.matches('.bar') && r.bottom > innerHeight) continue;
       const at = document.elementFromPoint(x, y);
-      if (at && n.contains(at)) out.push({ x, y, day: n.matches('.bar') });
+      if (at && n.contains(at)) out.push({ x, y, day: n.matches('.bar'), name: this.name(n) });
     }
     const step = Math.max(1, out.length / most);
     const some = Array.from({ length: Math.min(most, out.length) }, (_, i) => out[Math.floor(i * step)]);
@@ -184,10 +184,12 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   };
+  // Looks are counted, not time: a page that stood still first gets to do what was due.
   const until = (test, ms) => run(`(async () => {
-    for (const end = Date.now() + ${ms}; ; await new Promise((done) => setTimeout(done, 25))) {
+    for (let left = ${ms / 25}; ; left--) {
       const got = (${test})();
-      if (got || Date.now() > end) return got || null;
+      if (got || left <= 0) return got || null;
+      await new Promise((done) => setTimeout(done, 25));
     }
   })()`);
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -239,11 +241,14 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
   const hover = (scope, what, most) => timed('pointer', async () => {
     await away();
     const seen = new Set();
-    for (const { x, y } of await run(`window.__c.points(${JSON.stringify(scope)}, ${most})`)) {
+    for (const { x, y, name } of await run(`window.__c.points(${JSON.stringify(scope)}, ${most})`)) {
       await mouse(1, 1);
       await run('document.querySelector("[aria-describedby~=tip]")?.removeAttribute("aria-describedby")');
       await mouse(x, y);
-      const bad = await shown();
+      let bad = await shown();
+      if (bad === 'no tooltip') {
+        bad += ` on ${name}, under the pointer is ${await run(`(() => { const n = document.elementFromPoint(${x}, ${y}); return n ? window.__c.name(n) : 'nothing'; })()`)}`;
+      }
       if (bad && !seen.has(bad)) { seen.add(bad); fail(`${what}pointer: ${bad}`); }
     }
   });
@@ -351,15 +356,17 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
         framed.add(`${size.width} ${id}`);
       }
       const at = await run(`(async () => {
+        ${openers}[${i}]?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        await ${frames};
+        // Only now: a refresh of the page may have put a new one in its place.
         const n = ${openers}[${i}];
         if (!n) return { gone: true };
-        n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-        await ${frames};
         const r = n.getBoundingClientRect();
         const x = r.left + r.width / 2, y = r.top + r.height / 2;
-        return { x, y, name: window.__c.name(n), covered: !n.contains(document.elementFromPoint(x, y)) };
+        const top = document.elementFromPoint(x, y);
+        return { x, y, name: window.__c.name(n), covered: n.contains(top) ? null : top ? 'under ' + window.__c.name(top) : 'off the screen' };
       })()`);
-      if (at.gone || at.covered) { fail(at.gone ? `opener ${i + 1} of ${count} is gone` : `cannot be pressed: ${at.name}`); continue; }
+      if (at.gone || at.covered) { fail(at.gone ? `opener ${i + 1} of ${count} is gone` : `cannot be pressed: ${at.name}, ${at.covered}`); continue; }
       await mouse(at.x, at.y);
       await mouse(at.x, at.y, 'mousePressed', { button: 'left', clickCount: 1 });
       await mouse(at.x, at.y, 'mouseReleased', { button: 'left', clickCount: 1 });
