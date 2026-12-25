@@ -1,0 +1,37 @@
+/* The browser runs this beside the pages. A notification a page shows itself is gone with the page; these stay, and every tab shares them. */
+const tagOf = (threadId) => 'murmur-thread-' + threadId;
+// The dashboard's own: the demo shares its address with the docs.
+const ROOT = new URL('.', self.location.href).href;
+const tabs = async () => (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((t) => t.url.startsWith(ROOT));
+
+/* waiting: the newest question of each thread that waits for an answer. told: up to which message this browser was told.
+   upTo: the newest message that page knows of, for its inbox may be older than another tab's. */
+async function draw({ told, upTo, waiting }) {
+  const standing = await self.registration.getNotifications();
+  const stays = new Set(waiting.map((w) => tagOf(w.threadId)));
+  for (const n of standing) if (n.data.id <= upTo && !stays.has(n.tag)) n.close();
+  if ((await tabs()).some((t) => t.focused)) return;
+  for (const { threadId, id, title, body, url } of waiting) {
+    const tag = tagOf(threadId);
+    // Another tab may have told of it a moment ago.
+    if (id <= told || standing.some((n) => n.tag === tag && n.data.id >= id)) continue;
+    await self.registration.showNotification(title, { tag, body, renotify: true, data: { threadId, id, url } });
+  }
+}
+async function open({ threadId, id, url }) {
+  const [last] = await tabs();
+  if (!last) return self.clients.openWindow(url);
+  last.postMessage({ threadId, id });
+  return last.focus();
+}
+
+let turn = Promise.resolve();
+self.addEventListener('message', (e) => {
+  turn = turn.then(() => draw(e.data)).catch(() => { /* the system refused one: the next goes on */ });
+  e.waitUntil(turn);
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(open(e.notification.data));
+});
+self.addEventListener('install', (e) => e.waitUntil(self.skipWaiting()));

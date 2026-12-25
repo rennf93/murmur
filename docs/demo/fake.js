@@ -389,6 +389,7 @@ function inbox(q) {
   const ids = [...new Set(mine.map((m) => m.threadId))];
   return {
     handle,
+    upTo: nextMessage - 1,
     unreadTotal: mine.length,
     threads: ids.map((threadId) => {
       const list = mine.filter((m) => m.threadId === threadId);

@@ -1166,6 +1166,7 @@ describe('the Notifications row in Settings', () => {
       if (url.endsWith('api/settings')) return { handle: 'sam', display: '', role: '', version: '1' };
       return { now: 0, peers: [{ handle: 'sam', isOwner: true }], browsers: [], address: '', here };
     }, () => {
+      vi.stubGlobal('navigator', { serviceWorker: { addEventListener: () => undefined } });
       Object.assign(window, { isSecureContext: secure, Notification: { permission, requestPermission: asked } });
       Object.assign(location, { protocol: 'http:', port: '7000' });
     });
@@ -1189,15 +1190,15 @@ describe('the Notifications row in Settings', () => {
     expect([!!got.sw(), !!got.button()]).toEqual([sw, button]);
   });
 
-  it.each([['granted', 'true', '1'], ['denied', 'false', undefined], ['default', 'false', undefined]])(
-    'asks the browser when switched on, and on "%s" the switch says %s', async (answer, checked, kept) => {
+  it.each([['granted', 'true', '1', true], ['denied', 'false', undefined, true], ['default', 'false', undefined, true], ['granted', 'false', undefined, false]])(
+    'asks the browser when switched on, and on "%s" the switch says %s, kept %s in a browser that keeps things: %s', async (answer, checked, kept, keeps) => {
       const got = await settings({ answer });
       const stored = new Map<string, string>();
-      vi.stubGlobal('localStorage', { getItem: () => null, setItem: (k: string, v: string) => stored.set(k, v), removeItem: () => undefined });
+      vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { if (keeps) stored.set(k, v); }, removeItem: () => undefined });
       expect(got.sw()!.attrs['aria-checked']).toBe('false');
       (got.sw()!.listeners.click as () => void)();
+      await vi.waitFor(() => expect(got.asked).toHaveBeenCalledTimes(1), { interval: 1 });
       await vi.waitFor(() => expect(got.sw()!.attrs['aria-checked']).toBe(checked), { interval: 1 });
-      expect(got.asked).toHaveBeenCalledTimes(1);
       expect(stored.get('murmur-notify')).toBe(kept);
     });
 

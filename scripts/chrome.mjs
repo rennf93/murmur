@@ -114,7 +114,7 @@ export async function withChrome(prefix, use) {
       };
       return { sessionId, page, goto, close: () => send('Target.closeTarget', { targetId }) };
     };
-    await use({ newPage, listeners, problems });
+    await use({ newPage, listeners, problems, send });
     ws.close();
   } finally {
     clearTimeout(deadline);

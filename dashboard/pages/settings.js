@@ -9,6 +9,7 @@ import { setThemePref } from '../looks.js';
 import { KEY, withKey } from '../keymap.js';
 import { loadSettings, loadStatus, setOfflineOpen, setProfile } from '../store.js';
 import { settings, visit } from '../links.js';
+import { canNotify, clearNotices } from '../notices.js';
 import { paintSendHints } from '../box-tools.js';
 import { downloadBtn } from '../download.js';
 import { forgetDrafts } from '../box.js';
@@ -155,8 +156,10 @@ async function openLocal() {
 function notifySwitch(permission) {
   const sw = switchEl('Desktop notifications', notifyOn() && permission === 'granted', 'Off: this browser says nothing', async (on) => {
     const answer = on ? await window.Notification.requestPermission() : null;
-    if (on && answer !== 'granted') { sw.setAttribute('aria-checked', 'false'); return; }
-    setNotify(on);
+    if (!on) clearNotices();
+    setNotify(on && answer === 'granted');
+    // As kept: a browser that keeps nothing leaves it off.
+    sw.setAttribute('aria-checked', String(notifyOn()));
   });
   return sw;
 }
@@ -167,10 +170,10 @@ function notifyRow(here) {
     return say('Browsers allow notifications only at ' + local() + '.',
       btn('local', 'Open there', 'Opens this page at localhost, signed in', openLocal));
   }
-  if (!window.Notification) return say('This browser cannot show notifications.');
+  if (!canNotify()) return say('This browser cannot show notifications.');
   const { permission } = window.Notification;
   if (permission === 'denied') return say('This browser blocks them. Allow notifications for this address in its site settings.');
-  return say('Tells you when a session asks you something. A dashboard tab must be open.', notifySwitch(permission));
+  return say('Tells you when a session waits for your answer. A dashboard tab must be open.', notifySwitch(permission));
 }
 function notifySection() {
   const sec = section('Notifications');

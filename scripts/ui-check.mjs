@@ -165,6 +165,41 @@ const HELPERS = `window.__c = {
   },
 };`;
 
+const runIn = (page) => async (expression) => {
+  const { result, exceptionDetails } = await page('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+  return result.value;
+};
+/* In a browser of its own, behind another tab: a question gives a notification, the answer closes it, and a page change leaves it. */
+async function notices({ newPage, send }) {
+  const { browserContextId } = await send('Target.createBrowserContext');
+  const { page, goto } = await newPage({ browserContextId, newWindow: true });
+  const run = runIn(page);
+  await goto('chat');
+  await send('Browser.grantPermissions', { browserContextId, origin: await run('location.origin'), permissions: ['notifications'] });
+  await run(`localStorage.setItem('murmur-notify', '1')`);
+  await (await newPage({ browserContextId })).page('Page.bringToFront');
+  const shown = async (want) => {
+    let got;
+    for (let left = 60; left > 0; left--) {
+      got = await run(`navigator.serviceWorker.getRegistration('/notices/').then((r) => r ? r.getNotifications() : [])
+        .then((all) => all.map((n) => [n.title, n.body, n.tag].join(' | ')).join())`);
+      if (got === want) return;
+      await new Promise((done) => setTimeout(done, 200));
+    }
+    failed.push(`notices: "${got}", not "${want}"`);
+  };
+  const ask = (text) => run(`import('/state.js').then(({ state }) => window.murmurDemo.post(180, 'api-lead', ${JSON.stringify(text)}, { [state.owner]: 'delivered' }, { kind: 'question' }).id)`);
+  const id = await ask('Which region first?\nThe second line.');
+  await shown('api-lead in @team-api | Which region first? | murmur-thread-180');
+  await run(`fetch('/api/reply', { method: 'POST', body: JSON.stringify({ messageId: ${id}, body: 'The north one.' }) }).then(() => 0)`);
+  await shown('');
+  await ask('And then?');
+  await shown('api-lead in @team-api | And then? | murmur-thread-180');
+  await goto('groups');
+  await new Promise((done) => setTimeout(done, 1000));
+  await shown('api-lead in @team-api | And then? | murmur-thread-180');
+}
 async function check({ newPage, listeners }, size, [link, file, ready]) {
   const where = `${link} at ${String(size.width)}`;
   const wrong = [];
@@ -180,11 +215,7 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     }
   };
   listeners.add(listen);
-  const run = async (expression) => {
-    const { result, exceptionDetails } = await page('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value;
-  };
+  const run = runIn(page);
   // Looks are counted, not time: a page that stood still first gets to do what was due.
   const until = (test, ms) => run(`(async () => {
     for (let left = ${ms / 25}; ; left--) {
@@ -493,26 +524,6 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     }
     await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
   };
-  // A question that arrives gives one notification, and the answer closes it.
-  const notified = async () => {
-    await load('chat', '#threadlist [role=option]');
-    await run(`(async () => {
-      window.__made = [];
-      window.Notification = class { static permission = 'granted'; constructor(title, o) { window.__made.push({ title, ...o, closed: false, n: this }); }
-        close() { window.__made.find((x) => x.n === this).closed = true; } };
-      document.hasFocus = () => false;
-      localStorage.setItem('murmur-notify', '1');
-      const { state } = await import('/state.js');
-      window.__asked = window.murmurDemo.post(180, 'api-lead', 'Which region first?\\nThe second line.', { [state.owner]: 'delivered' }, { kind: 'question' }).id;
-    })()`);
-    if (!await until('() => window.__made.length', 9000)) return fail('notices: a question that arrives gives none');
-    const got = await run('window.__made.map(({ title, body, tag }) => [title, body, tag].join(" | "))');
-    const want = 'api-lead in @team-api | Which region first? | murmur-thread-180';
-    if (got.length !== 1 || got[0] !== want) fail(`notices: ${JSON.stringify(got)}, not ["${want}"]`);
-    await run(`fetch('/api/reply', { method: 'POST', body: JSON.stringify({ messageId: window.__asked, body: 'The north one.' }) }).then(() => 0)`);
-    if (!await until('() => window.__made[0].closed', 12000)) fail('notices: the answer does not close it');
-    await run(`localStorage.removeItem('murmur-notify')`);
-  };
 
   try {
     await page('Log.enable');
@@ -551,7 +562,6 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     await load();
     await windows();
     if (link === 'chat/t180') await follows();
-    if (link === 'chat' && size.width > 1000) await notified();
     if (link === 'chat') {
       // Chat remembers the list, so this comes after everything else.
       await rows();
@@ -579,12 +589,14 @@ const jobs = SIZES.flatMap((size) => PAGES.map((p) => [size, p]));
 await withChrome('murmur-ui-check-', async (bus) => {
   const done = [];
   let next = 0;
+  const noticed = notices(bus);
   await Promise.all(Array.from({ length: 8 }, async () => {
     while (next < jobs.length) {
       const i = next++;
       done[i] = await check(bus, ...jobs[i]);
     }
   }));
+  await noticed;
   console.log(done.join('\n'));
 });
 console.log(`NO_TIP:${NO_TIP.map(([selector, reason], i) => `\n  ${selector}: ${reason} (${String(covered[i].size)})`).join('') || ' empty'}`);
