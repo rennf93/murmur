@@ -149,8 +149,16 @@ const sessionFolders = async (dir: string, ref: string, opts: GitOptions): Promi
 interface Checkpoint {
   sessions: string[];
   branch: string | null;
-  fresh: number;
-  cached: number;
+  // Null when the checkpoint does not say.
+  usage: { fresh: number; cached: number } | null;
+}
+
+// Entire keeps what subagents used apart, and the outer counts are often zero then.
+function usageOf(v: unknown): Checkpoint['usage'] {
+  if (typeof v !== 'object' || v === null) return null;
+  const both = [fieldsOf(v), fieldsOf(fieldsOf(v).subagent_tokens)];
+  const sum = (...keys: string[]): number => both.reduce((total, u) => total + keys.reduce((n, key) => n + count(u[key]), 0), 0);
+  return { fresh: sum('input_tokens', 'cache_creation_tokens', 'output_tokens'), cached: sum('cache_read_tokens') };
 }
 
 // A string says why it cannot be read.
@@ -164,12 +172,10 @@ async function checkpoint(dir: string, ref: string | undefined, opts: GitOptions
       const id = (await shown(dir, ref, folder + '/metadata.json', opts)).session_id;
       if (typeof id === 'string') sessions.push(plain(id));
     }
-    const usage = fieldsOf(meta.token_usage);
     return {
       sessions,
       branch: typeof meta.branch === 'string' ? plain(meta.branch) : null,
-      fresh: count(usage.input_tokens) + count(usage.cache_creation_tokens) + count(usage.output_tokens),
-      cached: count(usage.cache_read_tokens),
+      usage: usageOf(meta.token_usage),
     };
   } catch {
     return 'a checkpoint on this computer cannot be read';
@@ -181,6 +187,7 @@ function workCommit(repo: string, commit: Logged, read: Map<string, Checkpoint |
     const data = read.get(id);
     return typeof data === 'object' ? [{ id, ...data }] : [];
   });
+  const used = readable.flatMap((c) => c.usage ?? []);
   const mine = readable.find((c) => c.sessions.includes(session));
   return {
     repo,
@@ -192,8 +199,8 @@ function workCommit(repo: string, commit: Logged, read: Map<string, Checkpoint |
     filesTotal: commit.files.length,
     checkpoint: mine?.id ?? (commit.checkpoints[0] === undefined ? null : plain(commit.checkpoints[0])),
     sessions: [...new Set(readable.flatMap((c) => c.sessions))],
-    fresh: readable.length ? readable.reduce((sum, c) => sum + c.fresh, 0) : null,
-    cached: readable.length ? readable.reduce((sum, c) => sum + c.cached, 0) : null,
+    fresh: used.length ? used.reduce((sum, u) => sum + u.fresh, 0) : null,
+    cached: used.length ? used.reduce((sum, u) => sum + u.cached, 0) : null,
   };
 }
 

@@ -18,7 +18,7 @@ const since = Date.now() - 86_400_000;
 
 function checkpoint(dir: string, name: string, sessions: string[], version = '0.14.1', records: string[] = [], branch: unknown = 'main'): void {
   checkpointRef(dir, id(name), {
-    'metadata.json': JSON.stringify({ cli_version: version, branch, files_touched: null, token_usage: { input_tokens: 1, cache_creation_tokens: 2, cache_read_tokens: 40, output_tokens: 4 } }),
+    'metadata.json': JSON.stringify({ cli_version: version, branch, files_touched: null, token_usage: { input_tokens: 1, cache_creation_tokens: 2, cache_read_tokens: 40, output_tokens: 4, subagent_tokens: { input_tokens: 100, cache_read_tokens: 1000 } } }),
     ...Object.fromEntries(sessions.flatMap((session, n) => [
       [n + '/metadata.json', JSON.stringify({ session_id: session, compact_transcript_start: 1 })],
       [n + '/transcript.jsonl', records.join('\n')],
@@ -102,8 +102,8 @@ describe('a repository out of the usual', () => {
     const dir = join(root, 'odd');
     newRepo(dir);
     const made = commit(dir, 'Odd' + trailer(id('J')));
-    checkpointRef(dir, id('J'), { 'metadata.json': '{"cli_version":"0.14.0","token_usage":5}', '0/metadata.json': '{"session_id":7}' });
-    expect((await find(dir, 's1', [made])).commits).toEqual([expect.objectContaining({ fresh: 0, cached: 0, sessions: [], branch: null })]);
+    checkpointRef(dir, id('J'), { 'metadata.json': '{"cli_version":"0.14.0"}', '0/metadata.json': '{"session_id":7}', '1/metadata.json': '5' });
+    expect((await find(dir, 's1', [made])).commits).toEqual([expect.objectContaining({ fresh: null, cached: null, sessions: [], branch: null })]);
   });
 });
 
@@ -113,9 +113,9 @@ describe('the commits of a session', () => {
     expect(titles(got)).toEqual(['Shared work', 'Squashed']);
     expect(got.commits.find((c) => c.sha === sha.shared)).toEqual({
       repo: 'acme/rocket', sha: sha.shared, title: 'Shared work', at: expect.any(Number), branch: 'main', files: ['<img>.txt', 'b.txt'], filesTotal: 2,
-      checkpoint: id('A'), sessions: ['s1', 's2'], fresh: 7, cached: 40,
+      checkpoint: id('A'), sessions: ['s1', 's2'], fresh: 107, cached: 1040,
     });
-    expect(got.commits.find((c) => c.sha === sha.squash)).toMatchObject({ checkpoint: id('F'), sessions: ['s2', 's1'], fresh: 14, cached: 80 });
+    expect(got.commits.find((c) => c.sha === sha.squash)).toMatchObject({ checkpoint: id('F'), sessions: ['s2', 's1'], fresh: 214, cached: 2080 });
     expect(got.found).toEqual([]);
     expect(got.reason).toBeDefined();
     expect(JSON.stringify(got)).not.toContain('s3cret');
