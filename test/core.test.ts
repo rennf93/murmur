@@ -1350,6 +1350,16 @@ describe('search', () => {
     expect(core.search({ query: 'model server stop', limit: 1 }).hits).toHaveLength(1);
   });
 
+  it.each<[string, string, true | undefined]>([
+    ['only some words are anywhere', 'server restart', true],
+    ['a message has every word', 'model server', undefined],
+    ['no word is anywhere', 'gateway', undefined],
+  ])('says any when %s', (_what, query, any) => {
+    register('sender', 'beta');
+    core.send('sender', { threadId: null, to: ['beta'], body: 'the model server stopped' });
+    expect(core.search({ query }).any).toBe(any);
+  });
+
   it.each(['', '   ', '* **', '( )'])('rejects the empty query %j', (query) => {
     expectCoreError(() => core.search({ query }), 'bad_request', 'search term');
   });

@@ -1574,12 +1574,14 @@ export class MurmurCore {
       return { hits: this.store.search(query).map(({ message }) => hit({ message, snippet: firstLine(message.body) })), ...counts };
     }
     const hits = this.store.search({ ...query, match: ftsMatch(arg.query) });
+    const exact = hits.length;
     // A question in plain words rarely has every word in the answer: top up with any-word matches.
     if (hits.length < limit) {
       const seen = new Set(hits.map((h) => h.message.id));
       hits.push(...this.store.search({ ...query, match: ftsMatch(arg.query, 'OR') }).filter((h) => !seen.has(h.message.id)).slice(0, limit - hits.length));
     }
-    return { hits: hits.map(hit) };
+    // Says that no message has every word, which the filled up list does not show.
+    return { hits: hits.map(hit), ...(exact === 0 && hits.length > 0 ? { any: true } : {}) };
   }
 
   // Only messages with every word; when none has them all, those with any.
