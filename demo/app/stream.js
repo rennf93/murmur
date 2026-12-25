@@ -11,6 +11,9 @@ export let es = null;
 export let retryTimer = null;
 export function setConn(s) {
   const labels = { live: 'Live', retry: 'Reconnecting', offline: 'Offline', connecting: 'Connecting' };
+  const says = { live: 'This page follows the bus as it happens', retry: 'Lost the broker, trying again',
+    offline: 'The broker cannot be reached', connecting: 'Reaching the broker' };
+  el.conn.dataset.tip = says[s] || s;
   el.conn.dataset.state = s;
   el.connText.textContent = labels[s] || s;
 }

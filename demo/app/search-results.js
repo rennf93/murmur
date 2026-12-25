@@ -1,7 +1,7 @@
 /* The hits of a search, thread by thread, and what else matches beside them. */
 import { h } from './dom.js';
 import { state } from './state.js';
-import { nameOf, peerOf, plural, rel, subjectParts, timeEl } from './format.js';
+import { GROUP_SAYS, KIND_SAYS, SESSION_SAYS, STATE_SAYS, nameOf, peerOf, plural, rel, subjectParts, timeEl } from './format.js';
 import { group, search, session, thread } from './links.js';
 import { avatar, groupAv } from './people.js';
 import { marked } from './search-query.js';
@@ -10,21 +10,21 @@ import { openMessage } from './jump.js';
 const SIDE = 6;
 const REFS = 8;
 
-const refLink = (ref, extra) => h('a', { class: 'badge mono', href: search(ref), title: 'Search for ' + ref },
+const refLink = (ref, extra) => h('a', { class: 'badge mono', href: search(ref), tip: 'Search for ' + ref },
   h('span', { class: 'cut', text: ref }), extra);
 
 /** A decision that no longer holds says so, and leads to the one that took its place. */
 const replaced = (m) => (m.supersededBy ? h('button', { type: 'button', class: 'badge waiting sr-old',
-  'data-k': 'old:' + m.id, title: 'Open the newer message, m' + m.supersededBy, text: 'Replaced',
+  'data-k': 'old:' + m.id, tip: 'Open the newer message, m' + m.supersededBy, text: 'Replaced',
   onclick: () => openMessage(m.supersededBy) }) : null);
 function hitRow(m) {
   return h('li', { class: 'sr-hit' },
-    h('a', { class: 'sr-open', href: thread(m.threadId, m.id), 'data-k': 'hit:' + m.id },
+    h('a', { class: 'sr-open', href: thread(m.threadId, m.id), 'data-k': 'hit:' + m.id, tip: 'Open this message in its thread' },
       avatar(m.sender, ''),
       h('span', { class: 'sr-body' },
         h('span', { class: 'sr-by' },
           h('b', { text: nameOf(m.sender) }),
-          m.kind ? h('span', { class: 'badge k-' + m.kind, text: m.kind }) : null,
+          m.kind ? h('span', { class: 'badge k-' + m.kind, tip: KIND_SAYS[m.kind], text: m.kind }) : null,
           timeEl(m.createdAt)),
         h('span', { class: 'sr-text' }, marked(m.snippet)))),
     m.supersededBy || m.references?.length ? h('div', { class: 'sr-refs' }, replaced(m),
@@ -43,12 +43,12 @@ function threadPanel(id, hits, meta = {}) {
   const title = meta.title || 't' + id;
   return h('section', { class: 'panel sr-thread', 'aria-label': (meta.title ? title + ', ' : '') + 't' + id },
     h('div', { class: 'panel-h' },
-      h('h2', null, h('a', { href: thread(id), 'data-k': 'thread:' + id, title, text: title })),
-      meta.group ? h('a', { class: 'badge grp', href: group(meta.group), text: '@' + meta.group }) : null,
-      meta.state === 'resolved' ? h('span', { class: 'badge ok', text: 'Resolved' }) : null,
-      meta.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
+      h('h2', null, h('a', { href: thread(id), 'data-k': 'thread:' + id, tip: 'Open this thread', text: title })),
+      meta.group ? h('a', { class: 'badge grp', href: group(meta.group), tip: GROUP_SAYS, text: '@' + meta.group }) : null,
+      meta.state === 'resolved' ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved, text: 'Resolved' }) : null,
+      meta.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null,
       h('span', { class: 'spacer' }),
-      h('span', { class: 'muted num', text: plural(hits.length, 'hit', 'hits') })),
+      h('span', { class: 'muted num', tip: 'Messages found in this thread', text: plural(hits.length, 'hit', 'hits') })),
     h('ul', { class: 'sr-hits' }, hits.map(hitRow)));
 }
 /** `found`: { hits, total, any, threads }. `more` loads the next ones. */
@@ -58,7 +58,7 @@ export function results(found, more) {
     found.any ? h('p', { class: 'muted', text: 'No message has all these words. These have some of them.' }) : null,
     byThread(found.hits).map(([id, hits]) => threadPanel(id, hits, found.threads[id])),
     (found.read ?? found.hits.length) < (found.end ?? found.total) ? h('button', { type: 'button', class: 'btn btn-outline sr-more', 'data-k': 'more',
-      text: 'Show more',
+      text: 'Show more', tip: 'Load the next matches',
       onclick: more }) : null,
   ];
 }
@@ -76,31 +76,31 @@ export function namesLike(q) {
     sessions: state.peers.filter((p) => !p.isOwner && has(p.handle + ' ' + (p.display || ''))).slice(0, SIDE),
   };
 }
-const entry = (href, face, name, sub) => h('li', null,
-  h('a', { class: 'sr-side-a', href, 'data-k': 'side:' + href },
+const entry = (href, face, name, sub, tip) => h('li', null,
+  h('a', { class: 'sr-side-a', href, tip, 'data-k': 'side:' + href },
     face,
-    h('span', { class: 'sr-side-t', title: name, text: name }),
+    h('span', { class: 'sr-side-t', text: name }),
     sub ? h('small', { text: sub }) : null));
 /** One panel per kind of match; on a small screen each folds to its first line. */
 export function beside(found, threads, q, open) {
   const names = namesLike(q);
   const threadRows = threads.map((t) => entry(thread(t.threadId), null,
-    subjectParts(t.name, t.first).full || 't' + t.threadId, t.lastAt ? rel(t.lastAt) : ''));
+    subjectParts(t.name, t.first).full || 't' + t.threadId, t.lastAt ? rel(t.lastAt) : '', 'Open this thread'));
   const groupRows = names.groups.map((g) => entry(group(g.name), groupAv('s'), '@' + g.name,
-    plural(g.members.length, 'member', 'members')));
+    plural(g.members.length, 'member', 'members'), GROUP_SAYS));
   const sessionRows = names.sessions.map((p) => entry(session(p.handle),
-    avatar(p.handle, 's', peerOf(p.handle)?.presence), nameOf(p.handle)));
+    avatar(p.handle, 's', peerOf(p.handle)?.presence), nameOf(p.handle), undefined, SESSION_SAYS));
   const lists = [['Threads', threadRows], ['Groups', groupRows], ['Sessions', sessionRows]];
   const refs = usedRefs(found?.hits || []);
   return [
     ...lists.filter(([, items]) => items.length).map(([label, items]) => fold(label, items.length, open,
       h('ul', null, items))),
     refs.length ? fold('References', refs.length, open, h('div', { class: 'sr-refs' },
-      refs.map(([ref, n]) => refLink(ref, h('span', { class: 'num', text: String(n) }))))) : null,
+      refs.map(([ref, n]) => refLink(ref, h('span', { class: 'num', tip: 'Hits that name it', text: String(n) }))))) : null,
   ];
 }
 const fold = (label, n, open, body) => h('details', { class: 'panel sr-fold', open: open || null },
   h('summary', { 'data-k': 'fold:' + label },
     h('h2', { text: label }),
-    h('span', { class: 'muted num', text: String(n) })),
+    h('span', { class: 'muted num', tip: label + ' listed', text: String(n) })),
   body);

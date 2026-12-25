@@ -2,6 +2,7 @@
 import { $, el, h, icon } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { fmtN } from './format.js';
+import { KEY, withKey } from './keymap.js';
 import { allIn, bulkApply } from './bulk.js';
 import { clearPicked, pickThreads, unpickThread } from './store.js';
 import { currentRows } from './list-rows.js';
@@ -53,13 +54,16 @@ export function renderBulk() {
   el.bulk.replaceChildren(
     h('span', { class: 'bulk-n num', text: fmtN(n) + ' selected' }),
     h('span', { class: 'spacer' }),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: resolved ? 'Reopen' : 'Resolve',
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s',
+      tip: withKey(resolved ? 'Open the selected threads again' : 'Say the selected threads are finished', KEY.resolve),
       onclick: () => bulkApply(resolved ? 'reopen' : 'resolve') }, icon(resolved ? 'undo' : 'ccheck', 's'),
       h('span', { class: 'bt', text: resolved ? 'Reopen' : 'Resolve' })),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: archived ? 'Unarchive' : 'Archive',
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: withKey(archived ? 'Bring them back to the list' : 'Hide them from the default list',
+      KEY.archive),
       onclick: () => bulkApply(archived ? 'unarchive' : 'archive') }, icon('archive', 's'),
       h('span', { class: 'bt', text: archived ? 'Unarchive' : 'Archive' })),
-    waiting ? h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: 'Mark done', onclick: () => bulkApply('done') }, icon('check2', 's'),
+    waiting ? h('button', { type: 'button', class: 'btn btn-ghost btn-s', tip: 'Take their messages off your waiting list',
+      onclick: () => bulkApply('done') }, icon('check2', 's'),
       h('span', { class: 'bt', text: 'Done' })) : '',
     h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Clear selection', onclick: () => clearPicks() }, icon('x', 's')));
 }
@@ -82,6 +86,8 @@ let rowActTimer = 0;
 export function hideRowAct(now, force) {
   clearTimeout(rowActTimer);
   const go = () => {
+    // Its tooltip lies outside the list: the button waits as long as that one is up.
+    if (!force && !el.rowAct.hidden && (el.rowAct.getAttribute('aria-describedby') || '').includes('tip')) { rowActTimer = setTimeout(go, 120); return; }
     if (force || (!el.rowAct.contains(document.activeElement) && !el.rowAct.matches(':hover'))) {
       el.rowAct.hidden = true;
       delete el.rowAct.dataset.id;

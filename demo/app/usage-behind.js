@@ -37,9 +37,12 @@ const ASKED = {
 
 /* The broker cuts a first line at 100 characters. */
 const cutAt = (first) => (first.length < 100 ? first : first + '\u2026');
-const link = (name, key, href, face, title, small, right) => h('a', { class: 'att', href, 'data-k': 'ubr:' + name + ':' + key }, face,
-  h('span', { class: 'att-t' }, h('b', { title, text: title }), small ? h('small', { title: small, text: small }) : null),
-  h('span', { class: 'muted num' }, right));
+const link = ({ name, key, href, face, title, small, right, says, tip }) => h('a', { class: 'att', href, tip, 'data-k': 'ubr:' + name + ':' + key },
+  face, h('span', { class: 'att-t' }, h('b', { text: title }), small ? h('small', { text: small }) : null),
+  h('span', { class: 'muted num', tip: says }, right));
+/* What the number on the right of a row counts. */
+const RIGHT = { tools: 'Deliveries to or from another tool', copies: 'Sessions that read it', quiet: 'Sessions that got the card',
+  waited: 'How long it waited', asked: 'Whether anyone has answered' };
 
 function listed(line, rows, total, what, way) {
   if (!rows.length) return [muted('Nothing to show here.')];
@@ -51,19 +54,24 @@ function bySession(name, { data, to }) {
   if (data.sessions.some((s) => !s.parts)) return [muted(OLD)];
   const [line, of, show] = BY_SESSION[name];
   const all = data.sessions.map((s) => [s.handle, of(s)]).filter(([, n]) => n).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
-  const rows = all.slice(0, 8).map(([handle, n]) => link(name, handle, to(handle), avatar(handle, '', peerOf(handle)?.presence),
-    nameOf(handle), null, show(n)));
+  const rows = all.slice(0, 8).map(([handle, n]) => link({ name, key: handle, href: to(handle), tip: 'Show this session alone',
+    face: avatar(handle, '', peerOf(handle)?.presence), title: nameOf(handle), right: show(n),
+    says: show === short ? fmtN(Math.abs(n)) + ' tokens, estimate' : 'Times it was looked up again' }));
   return listed(line, rows, all.length, 'sessions');
 }
 
 function answered(name, res, { days, group, narrow }) {
   if (!res.rows) return [muted(OLD)];
   const [line, right, kinds, words] = ASKED[name];
-  const rows = res.rows.map((r) => (r.id
-    ? link(name, r.id, thread(r.threadId, r.id), null, cutAt(r.first), nameOf(r.sender) + ', ' + momentOf(r.at), right(r))
-    : link(name, r.threadId, thread(r.threadId), null, cutAt(r.first), 't' + r.threadId, right(r))));
+  const says = (r) => RIGHT[name] || fmtN(tokens(r.n)) + ' tokens, estimate';
+  const rows = res.rows.map((r) => link(r.id
+    ? { name, key: r.id, href: thread(r.threadId, r.id), title: cutAt(r.first), small: nameOf(r.sender) + ', ' + momentOf(r.at), right: right(r),
+      says: says(r), tip: 'Open this message' }
+    : { name, key: r.threadId, href: thread(r.threadId), title: cutAt(r.first), small: 't' + r.threadId, right: right(r), says: says(r),
+      tip: 'Open this thread' }));
   // Search has no filter for one session's conversations or one past day.
   const way = kinds && !narrow ? h('a', { class: 'btn btn-outline btn-s', 'data-k': 'ubr:' + name + ':all', text: words,
+    tip: 'Search for every one of these messages',
     href: withAsked(search(), { kinds, group, since: days === 7 ? 'week' : '' }) }) : null;
   return listed(line, rows, res.total, res.rows[0]?.id ? 'messages' : 'threads', way);
 }
@@ -82,6 +90,6 @@ function part(name, at) {
 /** A button that opens what is behind `name`, and the part it opens. at: the numbers shown, their query, when they were counted
     and the page's address, which the links to sessions carry on. */
 export function behind(name, at, cls, ...kids) {
-  const toggle = h('button', { type: 'button', class: cls, 'data-k': 'ub:' + name }, kids, icon('down', 'xs'));
+  const toggle = h('button', { type: 'button', class: cls, 'data-k': 'ub:' + name, tip: 'Show or hide what is behind this number' }, kids, icon('down', 'xs'));
   return [toggle, unfold('ub:' + name, toggle, () => part(name, at), ' ' + (BY_SESSION[name] ? at.here : at.query) + ' ' + at.counted)];
 }

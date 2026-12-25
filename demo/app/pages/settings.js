@@ -6,16 +6,19 @@ import { DATE_SHORT, ago, now, peerOf } from '../format.js';
 import { api, key } from '../api.js';
 import { announce, confirmDialog, copyBtn, here, once, openKeys, toast } from '../windows.js';
 import { setThemePref } from '../looks.js';
+import { KEY, withKey } from '../keymap.js';
 import { loadSettings, loadStatus, setOfflineOpen, setProfile } from '../store.js';
 import { paintSendHints } from '../box-tools.js';
+import { downloadBtn } from '../download.js';
 import { forgetDrafts } from '../box.js';
 import { lostKey } from '../signin.js';
 import { start } from '../frame.js';
 
 const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') },
   h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
-function switchEl(label, on, onChange) {
-  const b = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(on), 'aria-label': label }, h('i', { class: 'sw-k' }));
+function switchEl(label, on, tip, onChange) {
+  const b = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(on), 'aria-label': label,
+    tip }, h('i', { class: 'sw-k' }));
   b.addEventListener('click', () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); onChange(v); });
   return b;
 }
@@ -23,13 +26,19 @@ const section = (name, ...rows) => h('section', { class: 'set-sec', id: 'set-' +
   h('h2', { text: name }),
   h('div', { class: 'set-card' }, rows));
 
+const EXPORT_ALL = 'murmur export all';
+const exportSection = () => section('Export', row('Export everything',
+  'The command writes a folder with a page and a JSON file for each conversation, and the tables. The button saves all of it in one file.',
+  h('div', { class: 'set-ctl' }, h('code', { class: 'set-code', text: EXPORT_ALL }), copyBtn('command', EXPORT_ALL),
+    downloadBtn('everything', ['json'], (read, ctx) => read.everything(ctx), { text: 'Save as JSON', tip: 'Tables, charts and conversations' })), true));
+
 /* Access: the address, sharing, start with the computer, signed-in browsers and codes.
    Its parts share one object, ac: the card, what the broker last said (a) and what is being done with it. */
 const post = (path, body) => api(path, { method: 'POST', body });
 const reload = async (ac) => { ac.a = await api('/api/access'); paintAccess(ac); };
 const fail = (ac, e) => { toast(e.message, 'err'); paintAccess(ac); reload(ac).catch(() => {}); };
-const btn = (k, text, onclick, cls, label) => h('button', { type: 'button', class: 'btn btn-s ' + (cls || 'btn-outline'), 'data-k': k, 'aria-label': label,
-  onclick, text });
+const btn = (k, text, tip, onclick, cls, label) => h('button', { type: 'button', class: 'btn btn-s ' + (cls || 'btn-outline'), 'data-k': k,
+  'aria-label': label, tip, onclick, text });
 const focusK = ({ card }, k) => {
   const n = card.querySelector('[data-k="' + k + '"]') || card.querySelector('[data-k]');
   if (n) n.focus({ preventScroll: true });
@@ -39,7 +48,8 @@ function addressRow(ac) {
   const out = row('Address', 'Bookmark this. It never changes.', h('div', { class: 'set-ctl' },
     h('code', { class: 'set-code', text: a.address }),
     copyBtn('address', a.address),
-    a.here ? btn('change', 'Change', () => { ac.editing = !ac.editing; paintAccess(ac); if (ac.editing) focusK(ac, 'host'); }, 'btn-ghost') : null));
+    a.here ? btn('change', 'Change', 'Set the name in the address', () => { ac.editing = !ac.editing; paintAccess(ac); if (ac.editing) focusK(ac, 'host'); },
+      'btn-ghost') : null));
   if (ac.moved) out.append(h('p', { class: 'set-d set-more', text: 'Open it and sign in there once. This one keeps working.' }));
   if (ac.editing && a.here) out.append(hostForm(ac));
   return out;
@@ -63,12 +73,13 @@ function hostForm(ac) {
   const typed = () => { if (input.value.trim()) save(input.value.trim()); };
   input.addEventListener('input', () => { err.textContent = ''; input.removeAttribute('aria-invalid'); });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
-  return h('div', { class: 'field set-more' }, input, err, h('div', { class: 'set-ctl' }, btn('save', 'Save', typed, 'btn-outline', 'Save name'),
-    btn('default', 'Use the default', () => save(null), 'btn-ghost')));
+  return h('div', { class: 'field set-more' }, input, err, h('div', { class: 'set-ctl' }, btn('save', 'Save', 'Use this name in the address', typed,
+    'btn-outline', 'Save name'),
+    btn('default', 'Use the default', 'Go back to the usual name', () => save(null), 'btn-ghost')));
 }
-function toggle(ac, name, label, on) {
+function toggle(ac, name, label, on, tip) {
   if (!ac.a.here) return h('span', { class: 'muted', text: on ? 'On' : 'Off' });
-  const sw = switchEl(label, on, (v) => post('/api/access', { [name]: v }).then((next) => { ac.a = next; paintAccess(ac); }).catch((e) => fail(ac, e)));
+  const sw = switchEl(label, on, tip, (v) => post('/api/access', { [name]: v }).then((next) => { ac.a = next; paintAccess(ac); }).catch((e) => fail(ac, e)));
   sw.dataset.k = name;
   return sw;
 }
@@ -84,10 +95,12 @@ async function signOut(ac, b) {
 const browserRow = (ac, b) => row(b.name, (b.you ? 'This browser, signed in ' : 'Signed in ') + DATE_SHORT.format(b.createdAt)
   + (b.you ? '' : ', last used ' + ago(b.usedAt)),
   h('div', { class: 'set-ctl' }, b.you ? h('span', { class: 'muted', text: 'now' }) : null,
-    ac.a.here || b.you ? btn('out:' + b.id, 'Sign out', () => signOut(ac, b), 'btn-ghost', 'Sign out ' + b.name) : null));
+    ac.a.here || b.you ? btn('out:' + b.id, 'Sign out', 'This browser then needs a new code', () => signOut(ac, b), 'btn-ghost',
+      'Sign out ' + b.name) : null));
 function deviceRow(ac) {
   const { a } = ac;
-  const out = row('Add a device', 'Open the address there and enter a code.', a.here ? btn('code', 'Show a code', async () => {
+  const out = row('Add a device', 'Open the address there and enter a code.', a.here ? btn('code', 'Show a code', 'For signing in on another device',
+    async () => {
     try { ac.code = await post('/api/access/code', {}); } catch (e) { fail(ac, e); return; }
     paintAccess(ac);
     announce('Code ' + ac.code.code.split('').join(' ') + '. Works once, for 10 minutes');
@@ -106,9 +119,9 @@ function paintAccess(ac) {
     addressRow(ac),
     row('Share on the local network',
       'Other devices can open this address and sign in with a code. Traffic is not encrypted, so use it on a network you trust.',
-      toggle(ac, 'sharing', 'Share on the local network', a.sharing)),
+      toggle(ac, 'sharing', 'Share on the local network', a.sharing, 'Off: only this computer can open the dashboard')),
     a.atLogin == null ? null : row('Start with the computer', 'Keeps this page available after a restart. Takes effect at your next login.',
-      toggle(ac, 'atLogin', 'Start with the computer', a.atLogin)),
+      toggle(ac, 'atLogin', 'Start with the computer', a.atLogin, 'Off: you start it yourself, with murmur dashboard')),
     ...a.browsers.slice().sort((x, y) => y.you - x.you).map((b) => browserRow(ac, b)),
     deviceRow(ac),
     a.here ? null : h('p', { class: 'set-note', text: 'Change these on the computer that runs murmur.' }),
@@ -183,7 +196,8 @@ function profileSections() {
     placeholder: 'For example product owner', 'aria-describedby': 'st-role-err' });
   const dErr = h('p', { class: 'err', id: 'st-display-err', role: 'alert' });
   const rErr = h('p', { class: 'err', id: 'st-role-err', role: 'alert' });
-  const save = h('button', { type: 'button', class: 'btn btn-primary', id: 'st-save', disabled: true, text: 'Save profile' });
+  const save = h('button', { type: 'button', class: 'btn btn-primary', id: 'st-save', disabled: true, tip: 'Keep name, role and handle',
+    text: 'Save profile' });
   const handleIn = h('input', { id: 'st-handle', 'aria-label': 'Handle', type: 'text', maxlength: '48', autocomplete: 'off', autocapitalize: 'off',
     spellcheck: 'false', 'aria-describedby': 'st-handle-err' });
   const hErr = h('p', { class: 'err', id: 'st-handle-err', role: 'alert' });
@@ -215,7 +229,8 @@ function profileSections() {
   const about = section('About',
     h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'murmur' }),
       h('span', { class: 'set-copy' }, version, copyVersion)),
-      h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: openKeys }, icon('keyboard', 's'), 'Keyboard shortcuts')));
+      h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: withKey('Every key', KEY.help), onclick: openKeys }, icon('keyboard', 's'),
+        'Keyboard shortcuts')));
   const notes = [profile, about].map((sec) => { const p = away(); sec.append(p); return [sec, p]; });
   const stale = (on) => notes.forEach(([sec, p]) => { sec.classList.toggle('stale', on); p.hidden = !on; });
   async function refresh() {
@@ -232,12 +247,15 @@ function build(host) {
   const access = accessSection();
   const mine = profileSections();
   const pick = (value, label, options, onChange) => radioGroup(options, value, onChange, label, 'seg2');
-  const delivery = [{ value: 'push', label: 'Push' }, { value: 'notify', label: 'Notify' }, { value: 'silent', label: 'Silent' }];
+  const delivery = [{ value: 'push', label: 'Push', tip: 'Wake them now' }, { value: 'notify', label: 'Notify', tip: 'They see it at their next turn' },
+    { value: 'silent', label: 'Silent', tip: 'Stored, no notice' }];
   const left = [
     section('Appearance',
-      row('Theme', null, pick(themePref(), 'Theme', [{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' },
-        { value: 'dark', label: 'Dark' }], setThemePref)),
-      row('Density', null, pick(prefs.density, 'Density', [{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }], (v) => {
+      row('Theme', null, pick(themePref(), 'Theme', [{ value: 'system', label: 'System', tip: 'Follow this computer' }, { value: 'light', label: 'Light',
+        tip: 'Always light' },
+        { value: 'dark', label: 'Dark', tip: 'Always dark' }], setThemePref)),
+      row('Density', null, pick(prefs.density, 'Density', [{ value: 'comfortable', label: 'Comfortable', tip: 'More room between rows' }, { value: 'compact',
+        label: 'Compact', tip: 'More rows on screen' }], (v) => {
         prefs.density = v;
         root.dataset.density = v;
         lsSet('murmur-density', v);
@@ -249,19 +267,21 @@ function build(host) {
         lsSet('murmur-mode', v);
       })),
       row('Send with', 'Shift Enter always adds a line.', pick(prefs.send, 'Send with',
-        [{ value: 'mod', label: MOD + ' Enter' }, { value: 'enter', label: 'Enter' }], (v) => {
+        [{ value: 'mod', label: MOD + ' Enter', tip: 'Enter alone adds a line' }, { value: 'enter', label: 'Enter', tip: 'Enter alone sends' }], (v) => {
           prefs.send = v;
           lsSet('murmur-send', v === 'enter' ? 'enter' : null);
           paintSendHints();
         })))];
   const right = [mine.about, access.sec,
     section('People list',
-      row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => {
+      row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline,
+        'Off: they stay folded under one line', (v) => {
         prefs.offline = v;
         lsSet('murmur-offline', v ? '1' : null);
         setOfflineOpen(v);
         redraw('people');
-      })))];
+      }))),
+    exportSection()];
   host.append(h('div', { class: 'page-in' }, h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'For this machine and this browser.' }))),
     h('div', { class: 'duo' }, h('div', { class: 'col' }, left), h('div', { class: 'col' }, right))));
   return () => Promise.all([access.refresh(), mine.refresh()]);

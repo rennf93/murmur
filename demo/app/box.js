@@ -57,7 +57,7 @@ export function unsent(k) {
   if (signedOut()) return;
   const u = drafts[k];
   const n = h('div', { class: 'toast err sticky' }, icon('alert', 's'), h('span', { text: failHead(u.why) + ' in "' + u.where + '": ' + u.why }),
-    h('button', { type: 'button', class: 'text-btn', onclick: () => copyText(u.body, 'the unsent text') }, 'Copy text'),
+    h('button', { type: 'button', class: 'text-btn', tip: 'Copy what you typed', onclick: () => copyText(u.body, 'the unsent text') }, 'Copy text'),
     h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Dismiss', onclick: () => { n.remove(); keepDraft(k, null); } }, icon('x', 's')));
   clearDock();
   el.toasts.append(n);
@@ -159,7 +159,7 @@ function drawTo(bx) {
   const { c, chips } = bx;
   note(bx, c.to);
   chips.replaceChildren(...c.to.map((hd) => h('span', { class: 'to-chip' }, isGroupName(hd) ? groupAv() : avatar(hd), nameOf(hd),
-    h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => {
+    h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), tip: 'Remove this recipient', onclick: () => {
       c.to = c.to.filter((x) => x !== hd);
       choose(bx);
       bx.picker.input.focus();
@@ -209,7 +209,8 @@ function newTopicField(bx) {
   bx.topicIn = h('input', { id: id + '-topic', type: 'text', maxlength: '120', placeholder: 'Optional', autocomplete: 'off', 'aria-describedby': id + '-th' });
   bx.topicIn.addEventListener('input', () => { c.topic = bx.topicIn.value; paintTopic(bx); change(bx); });
   bx.topicIn.addEventListener('keydown', (e) => { if (isSendKey(e)) { e.preventDefault(); send(bx); } });
-  bx.topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New thread', 'aria-describedby': id + '-th' },
+  bx.topicSw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': 'New thread', 'aria-describedby': id + '-th',
+    tip: 'Start a new thread instead of adding to this one' },
     h('i', { class: 'sw-k' }));
   bx.topicSw.addEventListener('click', () => { c.newTopic = !c.newTopic; paintTopic(bx); change(bx); });
   bx.topicName = h('div', { class: 'field' }, h('label', { for: bx.topicIn.id, text: 'Topic' }), bx.topicIn);

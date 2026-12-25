@@ -8,6 +8,7 @@ import { hand } from './handover.js';
 import { keepAt, setReturning } from './nav.js';
 import { chat, groups, health, map, overview, search, sessions, settings, thread, usage, visit, where, withAsked } from './links.js';
 import { listAddress } from './list-rows.js';
+import { GO } from './keymap.js';
 
 /** It is on screen: in Chat, or lent to the page that shows a conversation. */
 export const viewShown = () => where().page === 'chat' || el.view.parentElement !== el.viewPane;
@@ -48,17 +49,17 @@ export function toList(params) {
   return to;
 }
 export const PLACES = [
-  { label: 'Overview', icon: 'home', key: 'o', at: overview },
-  { label: 'Map', icon: 'map', key: 'm', at: () => map() },
-  { label: 'Search', icon: 'search', key: 'f', at: () => search() },
-  { label: 'Chat', icon: 'message', key: 'c', at: lastChat },
-  { label: 'Groups', icon: 'users', key: 'r', at: groups },
-  { label: 'Sessions', icon: 'screen', key: 's', at: sessions },
-  { label: 'Usage', icon: 'chart', key: 'u', at: usage },
-  { label: 'Health', icon: 'pulse', key: 'h', at: health },
+  { label: 'Overview', icon: 'home', key: GO.overview, at: overview },
+  { label: 'Map', icon: 'map', key: GO.map, at: () => map() },
+  { label: 'Search', icon: 'search', key: GO.search, at: () => search() },
+  { label: 'Chat', icon: 'message', key: GO.chat, at: lastChat },
+  { label: 'Groups', icon: 'users', key: GO.groups, at: groups },
+  { label: 'Sessions', icon: 'screen', key: GO.sessions, at: sessions },
+  { label: 'Usage', icon: 'chart', key: GO.usage, at: usage },
+  { label: 'Health', icon: 'pulse', key: GO.health, at: health },
   { label: 'Settings', icon: 'gear', key: null, at: settings },
 ];
-export const goPlace = (p) => (p.key === 'c' ? chatTo(p.at()) : visit(p.at()));
+export const goPlace = (p) => (p.key === GO.chat ? chatTo(p.at()) : visit(p.at()));
 export const WENT_ON = 'That thread was full. This one goes on from it.';
 /** Some of a group were not reached: what to say, or nothing. */
 export function leftOut(res) {
@@ -71,6 +72,8 @@ export function leftOutNotice(res) {
 }
 export const wentOnLink = (id) => toast(WENT_ON, 'info', { label: 'Open', href: thread(id) });
 export const isMsgRef = (r) => /^m\d+$/.test(r);
+/** What a press on a reference chip does. */
+export const refTip = (r) => (isMsgRef(r) ? 'Open message ' : 'Copy ') + r;
 export function openRef(r) { closePop(false); if (isMsgRef(r)) openMessage(Number(r.slice(1))); else copyText(r, r); }
 /** A message wherever it is: here, or in the thread the broker names. */
 export async function openMessage(id) {

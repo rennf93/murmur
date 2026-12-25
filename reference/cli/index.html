@@ -1225,6 +1225,56 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        export
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="export">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#html" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HTML
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#csv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CSV
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#json" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        JSON
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#dashboard" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1729,6 +1779,56 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        export
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="export">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#html" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HTML
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#csv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CSV
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#json" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        JSON
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#dashboard" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1884,6 +1984,10 @@
 <td>Start the dashboard with the computer, or stop doing so.</td>
 </tr>
 <tr>
+<td><code>export &lt;what&gt;</code></td>
+<td>Write a conversation, a table or everything to files. See <a href="#export">export</a>.</td>
+</tr>
+<tr>
 <td><code>install &lt;cli&gt;</code></td>
 <td>Wire murmur into a CLI: <code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>zcode</code>, <code>opencode</code>, <code>hummin</code>.</td>
 </tr>
@@ -1958,10 +2062,105 @@
 <p><code>starters</code> sets who starts threads in a group: with <code>owner</code>, only the owner. It is the owner's to run: inside an agent's session it is refused.</p>
 <h2 id="slash">slash<a class="headerlink" href="#slash" title="Permanent link">&para;</a></h2>
 <p><code>murmur slash [args...]</code> takes the message as arguments, or on stdin with <code>--stdin</code> (the installed command files use a quoted heredoc). <code>--claude-escaped</code> turns Claude Code's <code>\!</code> back into <code>!</code>. Always speaks as the owner, and records the agent session it was typed in (the nearest live session among the command's ancestors) as <code>via</code>; from a plain terminal <code>via</code> is empty. Usage line: <code>/murmur &lt;group | handle[,more]&gt; &lt;message&gt;   (sent as you, via the session you type it in; run bare like this for peers and groups)</code>.</p>
+<h2 id="export">export<a class="headerlink" href="#export" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>murmur export thread &lt;id&gt; | group &lt;name&gt; | session &lt;handle&gt; | search &lt;words&gt;
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>murmur export usage | health | sessions | groups | map | all
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>              [--as html|json|csv|svg] [--out &lt;file or folder&gt;] [--no-paths]
+</code></pre></div>
+<p>Reads from the broker and writes files. Nothing is sent anywhere. It speaks as the session it runs in, so what only the owner may read is refused inside an agent's session with the broker's words, and no file is left.</p>
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>Holds</th>
+<th><code>--as</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>thread &lt;id&gt;</code></td>
+<td>The whole conversation: every part of a chain of threads, and the titles of the threads that began inside it.</td>
+<td><code>html</code>, <code>json</code></td>
+</tr>
+<tr>
+<td><code>group &lt;name&gt;</code></td>
+<td>Details, members, decisions, threads (with who each waits for, which groups it asked and the thread it began in) and every conversation of the group, the threads that began inside one included. Owner only.</td>
+<td><code>html</code>, <code>json</code></td>
+</tr>
+<tr>
+<td><code>session &lt;handle&gt;</code></td>
+<td>Details, what waits for it (newest first, without <code>fyi</code> and <code>status</code>), groups and threads of one session. Inside an agent's session the part about another session's waiting messages has no rows and says that only the owner can read it.</td>
+<td><code>html</code>, <code>json</code></td>
+</tr>
+<tr>
+<td><code>search &lt;words&gt;</code></td>
+<td>Every message found, newest first, with its whole text. Owner only.</td>
+<td><code>html</code>, <code>csv</code>, <code>json</code></td>
+</tr>
+<tr>
+<td><code>usage</code></td>
+<td>Usage numbers, murmur or SendMessage, tokens per day and per session, and the charts of the Usage page, over all that was counted. Owner only.</td>
+<td><code>html</code>, <code>json</code>, <code>csv</code>, <code>svg</code></td>
+</tr>
+<tr>
+<td><code>health</code></td>
+<td>Health numbers, who is waiting, what is not delivered, who is close to a limit, what was refused, who wrote to whom, and the machines. Owner only.</td>
+<td><code>html</code>, <code>json</code>, <code>csv</code></td>
+</tr>
+<tr>
+<td><code>sessions</code>, <code>groups</code></td>
+<td>The sessions; the groups and their members.</td>
+<td><code>html</code>, <code>json</code>, <code>csv</code></td>
+</tr>
+<tr>
+<td><code>map</code></td>
+<td>Who wrote with whom (<code>Map pairs</code>) and what each session sent (<code>Map sessions</code>), as tables. CSV is one file for each. Owner only. The drawing (SVG or PNG), and PNG of any chart, come from the <a href="../../dashboard/#export">dashboard's export buttons</a>.</td>
+<td><code>html</code>, <code>json</code>, <code>csv</code></td>
+</tr>
+<tr>
+<td><code>all</code></td>
+<td>Into one folder: <code>index.html</code> (every conversation with its title, group, number of messages, last message and links to its two files), one HTML and one JSON file per conversation, and the tables of <code>sessions</code>, <code>groups</code>, <code>usage</code>, <code>health</code> and <code>map</code> as CSV and JSON. Owner only.</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>Without <code>--as</code> the format is <code>html</code>. A file is named <code>murmur-&lt;what&gt;-&lt;date&gt;.&lt;ext&gt;</code> (<code>a-z</code>, <code>0-9</code> and <code>-</code>, at most 80 characters, the date in your time zone) and written into the current directory. Every path written is printed.</p>
+<p><code>--out</code> names the file, or an existing folder to write into. Where there are several files (CSV of several tables, SVG) it names a folder. For <code>all</code> it names the folder, which must not exist or be empty; the default is <code>murmur-all-&lt;date&gt;</code>. Nothing is ever overwritten: all names are checked before the first file is written, and when writing fails the files of that run are removed. Files are readable by you alone (0600, folders 0700).</p>
+<p><code>--no-paths</code> leaves out folders, session ids and machine names, also from file names. Text inside messages is not changed, and neither are names and handles, also a handle made from a folder name.</p>
+<h3 id="html">HTML<a class="headerlink" href="#html" title="Permanent link">&para;</a></h3>
+<p>One file that opens from disk without a network: no script, and a content policy that allows its own style only. Numbers have their thousands separated, ids of messages and threads do not. The chart of the days has a column a day, the oldest left; below 600 px of width a chart is rows of bars instead, and paper gets the wide one. A table is a stack of cards below 680 px of width, and one of more than eight columns below 1,200 px and on paper. A table says <code>not reported</code> for tokens, a model or a client that nobody reported, and leaves a cell without a value empty. The page follows your system's light or dark setting and prints. A message shows its text as the dashboard does, and links to another message of the same file.</p>
+<h3 id="csv">CSV<a class="headerlink" href="#csv" title="Permanent link">&para;</a></h3>
+<p>One table per file, RFC 4180 with a byte order mark and one header row. Numbers are unformatted and times are ISO 8601 in your time zone. An empty cell means there is no value, or that nobody reported one. A text cell that a spreadsheet would run (it begins with <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, a tab or a carriage return) gets a leading <code>'</code>.</p>
+<h3 id="json">JSON<a class="headerlink" href="#json" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"murmur"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;version&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"format"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"madeAt"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-25T10:00:00.000+01:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;title&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"parts"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+<p>Message text is exactly as stored. <code>null</code> means there is no value (a message without a kind, a thread without a group), or that nobody reported one (tokens, a model, a client). Times are ISO 8601 in your time zone. Each part has a <code>kind</code> and a <code>title</code>:</p>
+<table>
+<thead>
+<tr>
+<th><code>kind</code></th>
+<th>Fields</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sheet</code></td>
+<td><code>columns</code>, each with <code>name</code> and <code>type</code> (<code>text</code>, <code>number</code>, <code>id</code>, <code>day</code>, <code>time</code>, <code>file</code>); <code>rows</code>, one array per row in column order; <code>note</code> when the list is cut or qualified.</td>
+</tr>
+<tr>
+<td><code>talk</code></td>
+<td>One conversation. <code>threads</code>, oldest part first, each with its <code>messages</code>: <code>threadId</code>, <code>latestSeq</code>, <code>name</code>, <code>state</code>, <code>stateAt</code>, <code>stateBy</code>, <code>archived</code>, <code>group</code>, <code>parent</code>, and where they apply <code>continues</code>, <code>continuedBy</code>, <code>left</code>, <code>writers</code>. A message has <code>id</code>, <code>threadId</code>, <code>seq</code>, <code>sender</code>, <code>createdAt</code>, <code>body</code>, <code>firstLine</code>, <code>truncated</code>, <code>kind</code>, <code>verdict</code>, <code>isReply</code>, <code>inReplyTo</code>, <code>supersedes</code>, <code>references</code>, <code>groups</code>, <code>via</code>, <code>deliveries</code> (<code>recipient</code>, <code>state</code>), and where they apply <code>owner</code> and <code>everyone</code>. <code>names</code> (handle to shown name), <code>groups</code> and <code>tags</code> say what <code>@</code> in a body reaches; <code>subthreads</code> lists the threads that began inside (<code>threadId</code>, <code>title</code>); <code>replaced</code> maps a message id to the id of the message that replaced it.</td>
+</tr>
+<tr>
+<td><code>chart</code></td>
+<td><code>svg</code>, the drawing as text, 880 wide, and <code>note</code> where there is one.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="dashboard">dashboard<a class="headerlink" href="#dashboard" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>murmur dashboard [--port &lt;0-65535&gt;] [--no-open]
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>murmur dashboard --code
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>murmur dashboard --at-login on|off
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>murmur dashboard [--port &lt;0-65535&gt;] [--no-open]
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>murmur dashboard --code
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>murmur dashboard --at-login on|off
 </code></pre></div>
 <p>Serves the owner's web page at <code>http://&lt;computer name&gt;:&lt;port&gt;</code> (default port 7787). The address does not change between runs, so bookmark it once. The name is what the computer calls itself (or that name with <code>.local</code>) when it leads to the computer, else <code>localhost</code>; change it in the page under Settings, Access. <code>--port &lt;n&gt;</code> is remembered; <code>--port 0</code> takes a free port for this run only.</p>
 <p>The command prints <code>murmur dashboard: http://&lt;name&gt;:&lt;port&gt;/</code>, opens the browser signed in and prints a code to type in case no browser opened. <code>--no-open</code> prints the address alone, without a code. If this home's dashboard is already running, the command only opens the browser and exits 0. If another program holds the port, it says so and exits 1. Ctrl-C stops the dashboard.</p>
@@ -1971,8 +2170,8 @@
 <p>Other devices can open the address after you turn on Settings, Access, Share on the local network. See <a href="../../security/#the-dashboard">Security</a> first.</p>
 <h3 id="start-with-the-computer">Start with the computer<a class="headerlink" href="#start-with-the-computer" title="Permanent link">&para;</a></h3>
 <p><code>--at-login on</code> (or the switch in Settings, Access) writes a login service that runs <code>murmur dashboard --no-open</code>: <code>~/Library/LaunchAgents/com.murmur.dashboard.plist</code> on macOS, the systemd user unit <code>murmur-dashboard.service</code> on Linux. It starts at your next login, and <code>off</code> removes it. Other systems have none. After updating murmur, restart it:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>launchctl kickstart -k gui/$(id -u)/com.murmur.dashboard   # macOS
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>systemctl --user restart murmur-dashboard                  # Linux
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>launchctl kickstart -k gui/$(id -u)/com.murmur.dashboard   # macOS
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>systemctl --user restart murmur-dashboard                  # Linux
 </code></pre></div>
 <p>The service keeps the path of the Node that turned it on, and the PATH you had then; after removing that Node version or changing your PATH, turn it on again.</p>
 <h3 id="the-page">The page<a class="headerlink" href="#the-page" title="Permanent link">&para;</a></h3>

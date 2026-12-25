@@ -21,7 +21,7 @@ function nameField(tb) {
   Object.assign(tb, { nameIn, hint, uses });
   sayUses(tb);
   const err = h('p', { class: 'err', id: 'gs-err', role: 'alert' });
-  const save = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Rename' });
+  const save = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, tip: 'Keep the new name', text: 'Rename' });
   Object.assign(tb, { err, save });
   const rename = once(async () => {
     if (save.disabled) return;
@@ -49,8 +49,10 @@ function conversationButtons(tb) {
   const { at, stale } = tb;
   const current = h('span', { class: 'set-d' });
   const choose = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: stale, 'aria-haspopup': 'dialog', text: 'Choose another',
+    tip: 'Make another thread its conversation',
     onclick: () => chooseConversation(groupOf(at.name), () => paintSettings(tb)) });
-  const fresh = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Start a new one', onclick: once(async () => {
+  const fresh = h('button', { type: 'button', class: 'btn btn-outline btn-s', disabled: true, text: 'Start a new one',
+    tip: 'The next message opens a new thread', onclick: once(async () => {
     const name = at.name;
     try {
       await groupCall('conversation', name, null, { threadId: null });
@@ -82,7 +84,7 @@ function startersRow(tb) {
     h('span', { class: 'set-d', text: WHO_SAYS })), h('div', { class: 'set-ctl' }, pick));
 }
 function deleteButton(at, drop) {
-  return h('button', { type: 'button', class: 'btn btn-ghost btn-s btn-danger-t', onclick: once(async () => {
+  return h('button', { type: 'button', class: 'btn btn-ghost btn-s btn-danger-t', tip: 'Delete it after you confirm', onclick: once(async () => {
     const clicked = at.name;
     const born = at.born;
     let name = clicked;

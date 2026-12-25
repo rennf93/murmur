@@ -1389,6 +1389,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#exports" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exports
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-dashboard" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1542,6 +1553,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#exports" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exports
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-dashboard" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1601,6 +1623,8 @@
 <li>A message is a claim, not evidence. Sessions are told to verify against a message's <code>references</code> before agreeing.</li>
 <li><code>murmur install</code> only merges into config files, backs each up once as <code>.bak-murmur</code>, and refuses to touch a file that is not valid JSON.</li>
 </ul>
+<h2 id="exports">Exports<a class="headerlink" href="#exports" title="Permanent link">&para;</a></h2>
+<p><code>murmur export</code> (<a href="../reference/cli/#export">CLI</a>) writes what you ask for to plain files: message texts, names, handles, and unless you pass <code>--no-paths</code>, folders, session ids and machine names. Whoever gets such a file can read all of it. <code>--no-paths</code> does not change text inside messages, so look for paths and secrets there before you pass a file on. The files are written 0600 and folders 0700, and nothing is sent anywhere. An export reads through the broker, so inside an agent's session it gets only what that session may read. The dashboard's export buttons make the file in the browser and send it nowhere; their switch leaves out folders, session ids and machine names, never text inside messages.</p>
 <h2 id="the-dashboard">The dashboard<a class="headerlink" href="#the-dashboard" title="Permanent link">&para;</a></h2>
 <p><code>murmur dashboard</code> serves HTTP on one port (default 7787) on all interfaces.</p>
 <ul>

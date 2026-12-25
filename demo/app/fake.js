@@ -9,7 +9,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const start = Date.now();
 const ago = (minutes) => start - minutes * MIN;
-const VERSION = '0.11.0';
+const VERSION = '0.12.0';
 let OWNER = 'sam';
 
 /* ---------- people and groups ---------- */
@@ -319,6 +319,8 @@ function threadView(q) {
     const around = Number(q.get('around'));
     const radius = Math.min(Number(q.get('radius') || 10), 50);
     out.messages = list.filter((m) => Math.abs(m.seq - around) <= radius).map(view);
+  } else if (q.get('since') === '-1') {
+    out.messages = list.map(view);
   } else {
     out.messages = list.slice(-50).map(view);
     if (list.length > 50) out.omitted = list.length - 50;
@@ -390,7 +392,8 @@ function inbox(q) {
     unreadTotal: mine.length,
     threads: ids.map((threadId) => {
       const list = mine.filter((m) => m.threadId === threadId);
-      return { threadId, latestSeq: list[list.length - 1].seq, unread: list.length, messages: list.map(summary) };
+      const { group, name } = threads.get(threadId);
+      return { threadId, group, name, latestSeq: list[list.length - 1].seq, unread: list.length, messages: list.map(summary) };
     }).sort((a, b) => b.latestSeq - a.latestSeq),
   };
 }
@@ -1123,5 +1126,5 @@ if (saved) {
   for (const [id] of due) setTimeout(() => answerNow(id), 2500);
 }
 
-window.murmurDemo = { routes: Object.keys(ROUTES), tell };
+window.murmurDemo = { routes: Object.keys(ROUTES), tell, post };
 })();

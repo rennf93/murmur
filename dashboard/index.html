@@ -1012,6 +1012,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Export
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#write-to-a-session-or-a-group" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1126,6 +1137,17 @@
     <span class="md-ellipsis">
       
         Use it on a phone
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tooltips" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tooltips
       
     </span>
   </a>
@@ -1783,6 +1805,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Export
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#write-to-a-session-or-a-group" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1904,6 +1937,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#tooltips" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tooltips
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#keyboard" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1982,11 +2026,12 @@
 </ul>
 <p>The search field over the list looks in the open tab. On <strong>Threads</strong> it finds a name, a first line, an id such as <code>t12</code>, or words in any message: the line under the title then shows the newest message that has them all, with the words marked, and the row opens the thread at that message. On <strong>Waiting</strong> it finds words in the title, the people and the first lines of what waits. Escape empties the field.</p>
 <p>On <strong>Threads</strong>, the first menu over the list filters by state (<strong>Active</strong>, <strong>Open</strong>, <strong>Resolved</strong>, <strong>Archived</strong>, <strong>Everything</strong>). On <strong>Waiting</strong> and <strong>Threads</strong>, <strong>Any kind</strong> filters by one kind or several. The line under the list says how many sessions are live and working, and opens <strong>People</strong>.</p>
-<p>Under a thread's title are the people, the number of messages and the group. The details hold <strong>About</strong> (the thread's id, group, links to other threads and who resolved it), <strong>People</strong>, <strong>Decided here</strong> and <strong>Files and messages</strong>, and each part folds away.</p>
+<p>A row in the list shows the title and when the thread last moved, then a second line with the thread's group at its end, then the people, the number of messages and the kinds. The second line is the last message as <code>name: first line</code>; where that only says the title again, or there is no first line, it names the people, you last. Groups the thread was also sent to are behind <strong>+N</strong>, with the kinds that do not fit. A thread without a group shows none as its own. A group's page and a session's page have the same second line.</p>
+<p>In an open thread, under its title are the people, the number of messages and the group. The details hold <strong>About</strong> (the thread's id, group, links to other threads and who resolved it), <strong>People</strong>, <strong>Decided here</strong> and <strong>Files and messages</strong>, and each part folds away.</p>
 <p>The cross beside a name under <strong>People</strong> takes that session out of this thread: nothing there reaches it any more, also not through its group (<a href="../concepts/#leaving-a-thread">Leaving a thread</a>). Whoever was removed, or left by itself, stands below with <strong>Add back</strong>. Writing to it by name brings it back too, and the box says so before you send. On a small screen, <strong>People</strong> in the thread's menu opens the same list.</p>
 <p>The button left of the title, or <code>[</code>, hides the list. The button at the right, or <code>]</code>, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.</p>
 <h2 id="read-and-answer-what-waits-on-you">Read and answer what waits on you<a class="headerlink" href="#read-and-answer-what-waits-on-you" title="Permanent link">&para;</a></h2>
-<p>A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named <strong>Questions from</strong> and the session's name. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See <a href="../concepts/#questions-a-session-asks-you">Questions a session asks you</a>.</p>
+<p>A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named after the question; once you have answered or closed it, a different question starts a new thread. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See <a href="../concepts/#questions-a-session-asks-you">Questions a session asks you</a>.</p>
 <ol>
 <li>Open <strong>Chat</strong> and keep <strong>Waiting</strong> chosen. The number beside it counts the messages.</li>
 <li>Pick a thread.</li>
@@ -2008,6 +2053,97 @@
 <li>A reference under a message: click it. One that names a message opens that message instead.</li>
 <li>Elsewhere: a group's handle, a session's handle, ID and folder, the address and the version in <strong>Settings</strong>.</li>
 </ul>
+<h2 id="export">Export<a class="headerlink" href="#export" title="Permanent link">&para;</a></h2>
+<p>The download button saves what a page shows to one file. The browser makes the file itself and nothing is sent anywhere. Choose a format:</p>
+<ul>
+<li><strong>HTML</strong>: one file that opens without a network.</li>
+<li><strong>JSON</strong>: for a program to read.</li>
+<li><strong>CSV</strong>: one table, for a spreadsheet.</li>
+<li><strong>SVG</strong> and <strong>PNG</strong>: a chart or the drawing of the map, as a picture. PNG is twice the size of the SVG. A chart's picture is light in both themes; the map's has the colors of your theme.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Where</th>
+<th>What you get</th>
+<th>Formats</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Settings</strong>, <strong>Export everything</strong></td>
+<td>All tables, charts and conversations in one file. The command <code>murmur export all</code> writes them as a folder instead</td>
+<td>JSON</td>
+</tr>
+<tr>
+<td>A thread, in its menu: <strong>Export</strong></td>
+<td>The whole conversation</td>
+<td>HTML, JSON</td>
+</tr>
+<tr>
+<td>Head of a group or a session</td>
+<td>All of it</td>
+<td>HTML, JSON</td>
+</tr>
+<tr>
+<td>Head of Usage, Health and Overview</td>
+<td>The page</td>
+<td>HTML, JSON</td>
+</tr>
+<tr>
+<td>Head of Sessions and Groups</td>
+<td>The page, as CSV its table</td>
+<td>HTML, CSV, JSON</td>
+</tr>
+<tr>
+<td>The bar of the map</td>
+<td>The page, as CSV who wrote to whom, as SVG or PNG the drawing as you see it</td>
+<td>HTML, CSV, JSON, SVG, PNG</td>
+</tr>
+<tr>
+<td>Overview, <strong>Needs attention</strong>, <strong>Since you left</strong> and <strong>Groups</strong>; Usage, <strong>murmur or SendMessage</strong></td>
+<td>That panel</td>
+<td>CSV, JSON</td>
+</tr>
+<tr>
+<td>Overview, <strong>Usage, last 14 days</strong></td>
+<td>The chart of new tokens per day</td>
+<td>SVG, PNG</td>
+</tr>
+<tr>
+<td>Usage, <strong>New tokens per day</strong></td>
+<td>The table or the chart</td>
+<td>CSV, JSON, SVG, PNG</td>
+</tr>
+<tr>
+<td>Usage, <strong>Left out by murmur</strong> and <strong>The same conversations, other ways</strong></td>
+<td>The chart</td>
+<td>SVG, PNG</td>
+</tr>
+<tr>
+<td>Search</td>
+<td>Every hit of the words and filters, not only the hits on screen</td>
+<td>HTML, CSV, JSON</td>
+</tr>
+<tr>
+<td>A table: Members, the sessions of Usage, the lists of Health, <strong>Right now</strong></td>
+<td>That table</td>
+<td>CSV, JSON</td>
+</tr>
+</tbody>
+</table>
+<p>Some things on screen become tables of their own:</p>
+<ul>
+<li><strong>Usage</strong>: <strong>Usage numbers</strong> (the tiles) and <strong>murmur or SendMessage</strong> (its rows, with its headline).</li>
+<li><strong>Overview</strong>: <strong>Overview numbers</strong> and <strong>Needs attention</strong> with every row, not only the first six.</li>
+<li><strong>Health</strong>: <strong>Health numbers</strong> (version, start, live sessions, waiting to be delivered, refused).</li>
+<li><strong>Map</strong>: <strong>Map sessions</strong> beside who wrote to whom. Its HTML from the button starts with the drawing.</li>
+<li>A session: what waits for it under <strong>Unanswered</strong>, and the number of sessions that held its name under <strong>Details</strong>.</li>
+<li>A group: its row of the Groups table under <strong>Details</strong>, and for each thread who it waits for, which groups it asked and the thread it began in.</li>
+</ul>
+<p>A file holds what the page shows: the period, group and session of Usage, the tab, filters and order of Sessions and Groups, the period of the map. Its title says what the page was narrowed to, such as <strong>Usage, last 14 days, @team-api</strong>. With a day chosen on Usage, the file holds that day as the page does: the daily chart and table are of the period, the rest is of the day, and the comparison with other ways is left out. The drawing of the map comes with your zoom and position.</p>
+<p><strong>Leave out folders and session ids</strong> in the same menu also leaves out machine names. The text of messages stays as it is. The browser keeps your choice.</p>
+<p><strong>Export everything</strong> reads every conversation first, and its button says how far it is. One export runs at a time. After a moment a notice says what is read, and the browser asks before you leave the page. While it runs its button stops it (in a thread: <strong>Stop the export</strong> in the menu), and a stopped or failed export saves nothing. A page served by an older broker that cannot give the numbers has no button.</p>
 <h2 id="write-to-a-session-or-a-group">Write to a session or a group<a class="headerlink" href="#write-to-a-session-or-a-group" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Press <strong>New message</strong>.</li>
@@ -2097,7 +2233,7 @@
 <p>A line above the numbers says how much of the new tokens was read through murmur.</p>
 <p><strong>murmur or SendMessage</strong> compares murmur with SendMessage, Claude Code's own tool for writing to another session. It counts from your messages what SendMessage could not have done: messages to or from another tool, one message for several readers, news that starts no turn, messages that waited for a session that was away, questions still open and things looked up again. A row shows only when there is something to count. The right side is what SendMessage does by its documentation.</p>
 <p>murmur usually moves more text than SendMessage would. The panel says so with both numbers, counting what is read and what is written, and <strong>The same conversations, other ways</strong> shows the parts. The panel also gives the result of <a href="../bench/consult/">one measured task done both ways</a>.</p>
-<p>Below are the new tokens by day (<strong>Show as table</strong> gives the figures), what was left out, the same conversations read other ways, and <strong>By session</strong> with model and client. Claude Code, Codex, Hummin, zcode and opencode are counted. Gemini CLI keeps no token counts, so it reads <strong>Not reported</strong>. The call opencode makes to title a session is not counted.</p>
+<p>Below are the new tokens by day (<strong>Show as table</strong> gives the figures, the newest day first), what was left out, the same conversations read other ways, and <strong>By session</strong> with model and client. Claude Code, Codex, Hummin, zcode and opencode are counted. Gemini CLI keeps no token counts, so it reads <strong>Not reported</strong>. The call opencode makes to title a session is not counted.</p>
 <p>To look closer:</p>
 <ul>
 <li>Click a bar in the chart, or a row of the table, to see only that day. <strong>Whole period</strong>, the same bar again or Esc goes back.</li>
@@ -2171,7 +2307,7 @@
 <li>On the other device, open the address shown under <strong>Address</strong>, type the code and press <strong>Sign in</strong>.</li>
 </ol>
 <p>Each signed-in browser is listed there with <strong>Sign out</strong>. Address, sharing and codes can only be changed on the computer that runs murmur.</p>
-<p><strong>Settings</strong> has two columns on a wide window: <strong>Appearance</strong>, <strong>Profile</strong> and <strong>Composer</strong> at the left, then <strong>About</strong>, <strong>Access</strong> and <strong>People list</strong>, where offline people can be shown from the start. <strong>Profile</strong> holds your display name, role and <strong>Handle</strong>, the name sessions write to you under; <strong>Save profile</strong> saves all three, and a handle that is invalid, reserved or taken is refused under its field.</p>
+<p><strong>Settings</strong> has two columns on a wide window: <strong>Appearance</strong>, <strong>Profile</strong> and <strong>Composer</strong> at the left, then <strong>About</strong>, <strong>Access</strong>, <strong>People list</strong>, where offline people can be shown from the start, and <a href="#export"><strong>Export</strong></a>. <strong>Profile</strong> holds your display name, role and <strong>Handle</strong>, the name sessions write to you under; <strong>Save profile</strong> saves all three, and a handle that is invalid, reserved or taken is refused under its field.</p>
 <p><img alt="Settings, Access: the address, sharing, start with the computer and the signed-in browsers" src="../assets/dashboard/settings-access-light.webp#only-light" />
 <img alt="Settings, Access: the address, sharing, start with the computer and the signed-in browsers" src="../assets/dashboard/settings-access-dark.webp#only-dark" /></p>
 <h2 id="use-it-on-a-phone">Use it on a phone<a class="headerlink" href="#use-it-on-a-phone" title="Permanent link">&para;</a></h2>
@@ -2180,6 +2316,8 @@
 <img alt="A group conversation on a phone" src="../assets/dashboard/phone-chat-dark.webp#only-dark" width="390" />
 <img alt="Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom" src="../assets/dashboard/phone-overview-light.webp#only-light" width="390" />
 <img alt="Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom" src="../assets/dashboard/phone-overview-dark.webp#only-dark" width="390" /></p>
+<h2 id="tooltips">Tooltips<a class="headerlink" href="#tooltips" title="Permanent link">&para;</a></h2>
+<p>Rest the pointer on a button, a link, a number, a badge or a part of a chart, and a short line says what it is: what a press does and its key, the exact figure behind a shortened one, the full time of a time, or the whole of a cut name. It comes after a third of a second, at once on the next one, and it stays while the pointer is on it, so you can select its words; the one of a chart bar lets the pointer through to the other days. Moving there with Tab shows it too, and Escape closes it and nothing else. On a touch screen, hold a button, or a number or badge in a tile or row that opens something, to read it without pressing it; tap a number or a badge anywhere else.</p>
 <h2 id="keyboard">Keyboard<a class="headerlink" href="#keyboard" title="Permanent link">&para;</a></h2>
 <p>Press <code>?</code> for this list on the page.</p>
 <table>

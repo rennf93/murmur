@@ -112,7 +112,8 @@ function composer(an) {
 }
 function quick(an) {
   if (an.item.kind !== 'action') return null;
-  const chip = (label, ic, v) => h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': v, onclick: () => setVerdict(an, v) },
+  const chip = (label, ic, v) => h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': v,
+    tip: 'Reply ' + v.toUpperCase() + ' when you send', onclick: () => setVerdict(an, v) },
     icon(ic, 's'), label);
   return h('div', { class: 'ans-quick' }, chip('Approve', 'check', 'agree'), chip('Reject', 'x', 'disagree'));
 }
@@ -137,7 +138,8 @@ export function makeAnswer(item, sent, close) {
   an.node = h('div', { class: 'ans', onkeydown: (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } } },
     an.question, an.gone, h('div', { class: 'dock-surface' }, h('div', { class: 'quote' }, an.label, an.verdicts),
       m.archivedLine, m.body, m.tagList, m.tagLine, m.bodyErr, an.tools.el),
-    h('div', { class: 'ans-foot' }, quick(an), h('a', { class: 'lk', href: thread(item.threadId, item.id), text: 'Open thread' })));
+    h('div', { class: 'ans-foot' }, quick(an), h('a', { class: 'lk', href: thread(item.threadId, item.id), tip: 'Read the whole thread',
+      text: 'Open thread' })));
   paintWho(an);
   paintVerdicts(an);
   loadQuestion(an);

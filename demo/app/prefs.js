@@ -10,6 +10,7 @@ export const prefs = {
   offline: lsGet('murmur-offline') === '1',
   layout: Object.fromEntries(['groups', 'sessions', 'members', 'usage'].map((list) => [list, lsGet('murmur-' + list + '-as') === 'cards' ? 'cards' : 'table'])),
   list: lsGet('murmur-list-open') !== '0',
+  noPaths: lsGet('murmur-export-no-paths') === '1', // an export leaves out folders and session ids
   info: { 1: true, 0: false }[lsGet('murmur-info-open')] ?? null, // null: as wide as the window says
   shut: new Set((lsGet('murmur-sections') || '').split(' ').filter(Boolean)), // folded sections of the details
 };
@@ -20,5 +21,9 @@ export function foldSection(id, shut) {
 export function setLayout(list, as) {
   prefs.layout[list] = as;
   lsSet('murmur-' + list + '-as', as === 'cards' ? 'cards' : null);
+}
+export function setNoPaths(on) {
+  prefs.noPaths = on;
+  lsSet('murmur-export-no-paths', on ? '1' : null);
 }
 export const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');

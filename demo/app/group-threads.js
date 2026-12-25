@@ -1,7 +1,7 @@
 /* The Threads tab of one group: its conversation, its threads and what other groups asked it. */
 import { h, icon } from './dom.js';
 import { state } from './state.js';
-import { nameOf, plural, subjectParts, timeEl } from './format.js';
+import { COUNT_SAYS, STATE_SAYS, lineUnder, nameOf, plural, subjectParts, timeEl } from './format.js';
 import { stack } from './people.js';
 import { api } from './api.js';
 import { group, thread } from './links.js';
@@ -11,11 +11,11 @@ import { arrange } from './thread-order.js';
 
 const titleEl = (t) => {
   const sp = subjectParts(t.name, t.first);
-  return h('b', { title: sp.full }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || '(no subject)');
+  return h('b', null, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || '(no subject)');
 };
 const whom = (handle) => (handle === state.owner ? 'you' : nameOf(handle));
 const waiting = (t) => (t.waitsFor && t.waitsFor.length
-  ? h('span', { class: 'badge waiting', title: 'waits for ' + t.waitsFor.map(whom).join(', '), text: 'waits for ' + t.waitsFor.map(whom).join(', ') })
+  ? h('span', { class: 'badge waiting', tip: 'An answer is owed here', text: 'waits for ' + t.waitsFor.map(whom).join(', ') })
   : null);
 
 /** What a row says besides its title. An older broker says nothing of who waits, so no row is called quiet. */
@@ -23,23 +23,23 @@ function status(t) {
   const asked = t.asks || [];
   const said = [waiting(t),
     asked.length ? h('span', { text: 'asked ' + asked.join(', ') }) : null,
-    t.state === 'resolved' ? h('span', { class: 'badge ok' }, icon('check', 'xs'), 'Resolved') : null,
-    t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null].filter(Boolean);
+    t.state === 'resolved' ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved }, icon('check', 'xs'), 'Resolved') : null,
+    t.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null].filter(Boolean);
   if (t.asked !== undefined) said.unshift(h('span', { text: 'from ' + (t.asked || 'outside') }));
   return said.length ? said : h('span', { text: t.waitsFor ? 'quiet' : '' });
 }
 const lastLine = (t) => (t && t.latest && t.latest.firstLine ? nameOf(t.latest.sender) + ': ' + t.latest.firstLine : '');
-const row = (t, sub) => h('a', { class: 'att thread-row' + (sub ? ' sub' : ''), href: thread(t.threadId), 'data-k': 't' + t.threadId },
-  h('span', { class: 'att-t' }, titleEl(t), h('small', { text: lastLine(t) }),
+const row = (t, sub) => h('a', { class: 'att thread-row' + (sub ? ' sub' : ''), href: thread(t.threadId), 'data-k': 't' + t.threadId,
+  tip: 'Open this thread' }, h('span', { class: 'att-t' }, titleEl(t), h('small', { text: lineUnder(t.name || t.first, t.latest, t.participants) }),
     sub ? h('span', { class: 'sr-only', text: ', grew out of the thread above' }) : null),
   h('span', { class: 'thread-st' }, status(t)),
   h('span', { class: 'hide-s' }, stack(t.participants, 3)),
-  h('span', { class: 'muted num', title: plural(t.messages, 'message', 'messages'), text: String(t.messages) }),
+  h('span', { class: 'muted num', tip: COUNT_SAYS, text: String(t.messages) }),
   timeEl(t.lastAt));
 
 /** The group's conversation stands first, whatever else moved since. */
 function mainRow(name, t) {
-  return h('a', { class: 'att thread-row', href: group(name, 'conversation'), 'data-k': 'main' },
+  return h('a', { class: 'att thread-row', href: group(name, 'conversation'), 'data-k': 'main', tip: 'Open the group\u2019s own thread' },
     h('span', { class: 'att-t' }, h('b', { text: 'Main conversation' }),
       h('small', { text: t ? lastLine(t) : 'No message yet. What is sent to @' + name + ' lands here.' })),
     t ? h('span', { class: 'thread-st' }, waiting(t), h('span', { text: plural(t.messages, 'message', 'messages') })) : null,

@@ -3,6 +3,7 @@ import { $, el, h, icon, rolls, skPeer } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { PRES_WORD, clientName, fmtN, folderOf, isLive, machineOf, peerSince, plural, timeEl } from './format.js';
 import { openKeys } from './windows.js';
+import { KEY, withKey } from './keymap.js';
 import { group, groups, session, sessions, visit } from './links.js';
 import { hand } from './handover.js';
 import { avatar } from './people.js';
@@ -23,20 +24,20 @@ function peerRow(p) {
   // "You" changes the view and has no address of its own: a button.
   return h(you ? 'button' : 'a', { href: you ? null : session(p.handle), type: you ? 'button' : null,
     class: 'peer' + (isLive(p) ? '' : ' off') + (!you && state.person === p.handle ? ' on' : ''),
-    title: full, 'data-handle': p.handle, onclick: you ? () => { goWaiting(); el.segWaiting.focus(); } : null },
+    tip: full, 'data-handle': p.handle, onclick: you ? () => { goWaiting(); el.segWaiting.focus(); } : null },
     avatar(p.handle, '', p.presence),
     h('span', { class: 'peer-text' },
       h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: you ? 'You' : (p.display || p.handle) }),
         !you && since != null ? timeEl(since, 'peer-time', true) : null),
       h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub', text: subTxt }),
-        unread > 0 ? rolls(h('span', { class: 'count num' + (you ? ' you' : ''), title: tip }, fmtN(unread),
+        unread > 0 ? rolls(h('span', { class: 'count num' + (you ? ' you' : ''), tip }, fmtN(unread),
           h('span', { class: 'sr-only', text: you ? ' waiting on you' : ' unanswered' })), 'peer:' + p.handle) : null)),
     h('span', { class: 'sr-only', text: you ? '' : PRES_WORD[p.presence] || p.presence }));
 }
 function groupRow(g) {
   const n = g.members.length;
   return h('div', { class: 'peer-wrap' },
-    h('a', { href: group(g.name), class: 'peer grp', title: g.name + ' (' + plural(n, 'member', 'members') + ')', 'data-group': g.name },
+    h('a', { href: group(g.name), class: 'peer grp', tip: 'Open ' + g.name + ': its threads and members', 'data-group': g.name },
       h('span', { class: 'av gi', 'aria-hidden': 'true' }, icon('users', 's')),
       h('span', { class: 'peer-text' },
         h('span', { class: 'peer-l' }, h('span', { class: 'peer-name', text: g.name })),
@@ -53,7 +54,7 @@ function paintSideFoot() {
   el.sideFoot.replaceChildren(
     h('button', { type: 'button', class: 'foot-btn', id: 'foot-people', tip: 'Show people', onclick: showPeople },
       h('span', null, h('b', { class: 'num', text: fmtN(live) }), ' live, ', h('b', { class: 'num', text: fmtN(busy) }), ' working')),
-    h('button', { type: 'button', class: 'foot-btn', id: 'foot-keys', tip: 'Keyboard shortcuts', onclick: openKeys },
+    h('button', { type: 'button', class: 'foot-btn', id: 'foot-keys', tip: withKey('Every keyboard shortcut', KEY.help), onclick: openKeys },
       icon('keyboard', 'xs'), h('span', { text: 'Shortcuts' })));
   if (footKeep) document.getElementById(footKeep)?.focus({ preventScroll: true });
 }
@@ -73,7 +74,7 @@ export function renderPeers() {
   const waiting = rest.filter((p) => p.presence === 'idle' || p.presence === 'online').sort(byActivity);
   const off = rest.filter((p) => !isLive(p)).sort(byActivity);
   const group = (label, list) => (list.length ? h('div', { class: 'group', role: 'group', 'aria-label': label },
-    h('div', { class: 'group-label' }, label, h('span', { class: 'num', text: fmtN(list.length) })), list.map(peerRow)) : null);
+    h('div', { class: 'group-label' }, label, h('span', { class: 'num', tip: 'Sessions listed here', text: fmtN(list.length) })), list.map(peerRow)) : null);
   const offOpen = state.offlineOpen || (q && off.length > 0);
   const cleanBtn = () => h('button', { type: 'button', class: 'text-btn', id: 'cleanup-btn', tip: 'Archive what has been away, remove unused names',
     onclick: cleanUp, text: 'Clean up' });
@@ -83,13 +84,14 @@ export function renderPeers() {
     group('Idle', waiting),
     // A search that finds nobody and no group says so once, below.
     q && !ps.length && !gs.length ? null : h('div', { class: 'group', role: 'group', 'aria-label': 'Groups' },
-      h('div', { class: 'group-label' }, 'Groups', h('span', { class: 'num', text: fmtN(gs.length) }),
+      h('div', { class: 'group-label' }, 'Groups', h('span', { class: 'num', tip: 'Groups listed here', text: fmtN(gs.length) }),
         h('button', { type: 'button', class: 'mini-btn', id: 'new-group-btn', 'aria-label': 'New group', tip: 'New group', 'aria-haspopup': 'dialog',
           onclick: () => { hand({ newGroup: true }); visit(groups()); } }, icon('plus', 'xs'))),
       gs.length ? gs.map(groupRow) : none(q ? 'No group matches.' : 'No groups yet. Make one to message several people at once.')),
     off.length ? h('div', { class: 'group' },
       h('div', { class: 'disclose-row' },
-        h('button', { type: 'button', class: 'disclose', 'aria-expanded': String(!!offOpen), 'aria-controls': 'offline-list', onclick: () => {
+        h('button', { type: 'button', class: 'disclose', 'aria-expanded': String(!!offOpen), 'aria-controls': 'offline-list',
+          tip: 'Show or hide sessions that are away', onclick: () => {
           setOfflineOpen(!state.offlineOpen);
           offlineAnim = true;
           renderPeers();
@@ -98,7 +100,8 @@ export function renderPeers() {
         cleanBtn()),
       h('div', { id: 'offline-list', class: offlineAnim ? 'fade-in' : null, hidden: !offOpen }, offOpen ? off.map(peerRow) : null)) : null,
     // With no offline row the button stands here: unused names still need a way out.
-    archived ? h('div', { class: 'disclose-row' }, h('a', { class: 'peer-arch', id: 'archived-link', href: sessions(true) },
+    archived ? h('div', { class: 'disclose-row' }, h('a', { class: 'peer-arch', id: 'archived-link', href: sessions(true),
+      tip: 'Show the archived sessions' },
       'Archived (' + fmtN(archived) + ')'), off.length ? null : cleanBtn()) : null,
     !ps.length && !gs.length ? none(state.peerQ.trim() ? 'Nobody matches "' + state.peerQ.trim() + '".' : 'No one to show yet.') : null,
   ];

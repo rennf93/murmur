@@ -1,7 +1,7 @@
 /* The rows of Health that open in place. */
 import { h, icon } from './dom.js';
 import { state } from './state.js';
-import { fmtN, isLive, momentOf, nameOf, timeEl } from './format.js';
+import { DATE_FULL, SESSION_SAYS, fmtN, isLive, momentOf, nameOf, timeEl } from './format.js';
 import { api } from './api.js';
 import { session, thread } from './links.js';
 import { avatar } from './people.js';
@@ -15,8 +15,9 @@ const named = (list) => (list.length ? list.map((d) => who(d.recipient)).join(',
 function question(w, key) {
   const node = h('div', { class: 'hl-more' }, muted('Loading'));
   const ways = h('div', { class: 'hl-ways' },
-    h('a', { class: 'btn btn-outline btn-s', href: thread(w.threadId, w.messageId), 'data-k': key + ':chat', text: 'Open in chat' }),
-    w.on.filter((x) => x !== state.owner).map((x) => h('a', { class: 'lk', href: session(x), 'data-k': key + ':' + x, text: nameOf(x) })));
+    h('a', { class: 'btn btn-outline btn-s', href: thread(w.threadId, w.messageId), 'data-k': key + ':chat', tip: 'Read the whole thread',
+      text: 'Open in chat' }),
+    w.on.filter((x) => x !== state.owner).map((x) => h('a', { class: 'lk', href: session(x), 'data-k': key + ':' + x, tip: SESSION_SAYS, text: nameOf(x) })));
   api('/api/thread?threadId=' + w.threadId + '&messageId=' + w.messageId + '&full=1').then((res) => {
     const msg = res.messages.find((m) => m.id === w.messageId);
     if (!msg) throw new Error('This message is gone.');
@@ -33,12 +34,12 @@ export function waitRow(w) {
   const subject = (w.subject || '(no subject)') + (w.paused ? ', paused until answered' : '');
   const line = (w.from === state.owner ? 'You wait for ' : nameOf(w.from) + ' waits for ') + w.on.map(who).join(', ');
   const key = 'w:' + w.messageId + ':' + w.from;
-  const toggle = h('button', { type: 'button', class: 'att-t', 'data-k': key },
-    h('b', { title: line, text: line }), h('small', { title: subject, text: subject }));
+  const toggle = h('button', { type: 'button', class: 'att-t', 'data-k': key, tip: 'Show the question and who has answered' },
+    h('b', { text: line }), h('small', { text: subject }));
   const head = h('div', { class: 'att' }, avatar(w.from), toggle,
     h('span', { class: 'muted' }, timeEl(w.since, 'num')),
     h('a', { class: 'btn btn-outline btn-s', href: thread(w.threadId, w.messageId), 'data-k': 'o:' + w.messageId,
-      'aria-label': 'Open: ' + subject }, 'Open'));
+      'aria-label': 'Open: ' + subject, tip: 'Read it in its thread' }, 'Open'));
   return opening(key, head, toggle, () => question(w, 'wd:' + w.messageId + ':' + w.from), ' ' + w.on);
 }
 
@@ -62,9 +63,9 @@ export function refusedRow(r) {
   const line = nameOf(r.from) + ' to ' + r.to.map(nameOf).join(', ');
   const why = REASONS[r.code] ? REASONS[r.code](r) : r.code;
   const key = 'r:' + r.at + ':' + r.from + ':' + r.code;
-  const head = h('button', { type: 'button', class: 'att', 'data-k': key }, avatar(r.from),
-    h('span', { class: 'att-t' }, h('b', { title: line, text: line }), h('small', { title: why, text: why })),
-    h('span', { class: 'muted num', text: momentOf(r.at) }), icon('down', 'xs'));
+  const head = h('button', { type: 'button', class: 'att', 'data-k': key, tip: 'Show why and what to do' }, avatar(r.from),
+    h('span', { class: 'att-t' }, h('b', { text: line }), h('small', { text: why })),
+    h('span', { class: 'muted num', tip: 'Refused ' + DATE_FULL.format(r.at), text: momentOf(r.at) }), icon('down', 'xs'));
   return opening(key, head, head, () => h('div', { class: 'hl-more' },
     h('p', { text: 'Refused ' + momentOf(r.at) + ', and nothing of it was delivered. ' + why + '.' }),
     HELP[r.code] ? h('p', { text: HELP[r.code] }) : null));
@@ -75,7 +76,7 @@ export function queuedRow({ handle, messages }) {
   const p = state.peerMap.get(handle);
   const because = p && isLive(p) ? 'Live: they arrive at its next step'
     : 'Offline: they arrive when the session comes back';
-  return h('a', { class: 'att', href: session(handle), 'data-k': 'q:' + handle }, avatar(handle, '', p?.presence),
-    h('span', { class: 'att-t' }, h('b', { title: handle, text: nameOf(handle) }), h('small', { title: because, text: because })),
-    h('span', { class: 'muted num', text: fmtN(messages) + ' waiting' }));
+  return h('a', { class: 'att', href: session(handle), tip: SESSION_SAYS, 'data-k': 'q:' + handle }, avatar(handle, '', p?.presence),
+    h('span', { class: 'att-t' }, h('b', { text: nameOf(handle) }), h('small', { text: because })),
+    h('span', { class: 'muted num', tip: 'Messages still on their way to it', text: fmtN(messages) + ' waiting' }));
 }

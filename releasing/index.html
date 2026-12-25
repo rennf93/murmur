@@ -1585,6 +1585,7 @@
 <h1 id="releasing">Releasing<a class="headerlink" href="#releasing" title="Permanent link">&para;</a></h1>
 <p>Releases are cut from a tag. <code>.github/workflows/release.yml</code> runs on tags <code>v*</code>.</p>
 <h2 id="flow">Flow<a class="headerlink" href="#flow" title="Permanent link">&para;</a></h2>
+<p>Before a release, run <code>npm run build &amp;&amp; node scripts/ui-check.mjs</code> on your own machine; CI does not run it. It opens every page of the dashboard, with its windows and menus, in headless Chrome on the demo's invented data, and fails when something that needs a tooltip has none, when a tooltip does not show or behave, when axe-core finds something, or when a page logs an error.</p>
 <ol>
 <li>Update <code>version</code> in <code>package.json</code> and add a <code>## [x.y.z] - date</code> section to <code>CHANGELOG.md</code>.</li>
 <li>Merge to <code>master</code>, then tag and push: <code>git tag vx.y.z &amp;&amp; git push origin vx.y.z</code>.</li>

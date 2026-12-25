@@ -17,7 +17,8 @@ import { lastChat, openMessage } from './jump.js';
 import { linkRefs } from './body.js';
 import { loadStatus, problems, refreshSoon, roundRanLately, setOfflineOpen, setRound } from './store.js';
 import { closeStream, setConn } from './stream.js';
-import { setCount, setProblems, wireMore } from './rail.js';
+import { KEY as BIND, withKey } from './keymap.js';
+import { setCount, setProblems, tipRail, wireMore } from './rail.js';
 import { visit } from './cards.js';
 import { openComposer } from './compose.js';
 import { buildPalFilters, buildPalette, findThreads, openPalette, palFilterVis, palKeys } from './palette.js';
@@ -38,7 +39,7 @@ function grabElements() {
     el[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id) || h('div', { id });
   }
   el.view.classList.add('tv-host');
-  el.title = el.pageTitle; el.list = el.threadlist; el.palLayer = el.paletteLayer;
+  el.list = el.threadlist; el.palLayer = el.paletteLayer;
   el.main = $('.main > main');
   el.viewPane = el.view.parentElement || h('div', null, el.view);
 }
@@ -52,6 +53,7 @@ function wireRail() {
   $('[aria-current="page"]', el.rail)?.prepend(h('i', { class: 'rail-on', 'aria-hidden': 'true' }));
   // Chat opens where it was left; on Chat itself the entry goes to the list.
   if (page.id !== 'chat') $('.r-chat', el.rail).href = lastChat();
+  tipRail();
 }
 function wireShell() {
   el.themeBtn.addEventListener('click', toggleTheme);
@@ -63,6 +65,8 @@ function wireShell() {
   });
   watchFolds();
   el.cmdkBtn.addEventListener('click', openPalette);
+  el.cmdkBtn.dataset.tip = 'Find threads, people, messages and commands';
+  el.newBtn.dataset.tip = withKey('Write to sessions or groups', BIND.compose);
   el.newBtn.addEventListener('click', () => openComposer());
 }
 function wireDocument() {
@@ -112,7 +116,7 @@ function open() {
   const { args } = where();
   const opened = page.open(el.main, args);
   if (page.id !== 'chat') Promise.resolve(opened).then(() => restoreAt(el.main));
-  if (page.up && !$('.top .up')) el.title.before(page.up());
+  if (page.up && !$('.top .up')) el.pageTitle.before(page.up());
 }
 export function start(it) {
   page = it;
