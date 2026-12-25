@@ -217,6 +217,14 @@ describe('the notifications worker', () => {
     expect(w.openWindow).toHaveBeenCalled();
   });
 
+  it('takes over the new words of a question asked again, without a sound', async () => {
+    const w = await worker();
+    await w.say(4, w.wait(1, 5));
+    await w.say(5, { ...w.wait(1, 5), body: 'Which host?' });
+    await w.say(5, { ...w.wait(1, 5), body: 'Which host?' });
+    expect(w.made.map((n) => [n.body, n.renotify, n.data.id])).toEqual([['Which port?', true, 5], ['Which host?', false, 5]]);
+  });
+
   it('goes on after a notification the system refused', async () => {
     const w = await worker();
     const bad = { ...w.wait(1, 5), get title(): string { throw new Error('refused'); } };

@@ -13,9 +13,11 @@ async function draw({ told, upTo, waiting }) {
   if ((await tabs()).some((t) => t.focused)) return;
   for (const { threadId, id, title, body, url } of waiting) {
     const tag = tagOf(threadId);
-    // Another tab may have told of it a moment ago.
-    if (id <= told || standing.some((n) => n.tag === tag && n.data.id >= id)) continue;
-    await self.registration.showNotification(title, { tag, body, renotify: true, data: { threadId, id, url } });
+    const there = standing.find((n) => n.tag === tag);
+    // Asked again it keeps its id and takes new words: no news. Else another tab may have told of it a moment ago.
+    const again = there?.data.id === id;
+    if (again ? there.body === body : id <= told || there?.data.id > id) continue;
+    await self.registration.showNotification(title, { tag, body, renotify: !again, data: { threadId, id, url } });
   }
 }
 async function open({ threadId, id, url }) {
