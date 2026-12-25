@@ -130,6 +130,16 @@ describe('session events', () => {
     });
   });
 
+  it.each([['compact', 'busy'], ['startup', 'idle'], ['resume', 'idle'], ['clear', 'idle']])('session-start by %s leaves a working session %s', async (source, state) => {
+    const stack = await buildStack();
+    await runHook('prompt', '{"session_id":"s1"}', envFor(stack), CLIENT_OPT('claude'));
+    const { stateAt } = stack.store.sessionByHost(HOST.hostPid, HOST.hostStart)!;
+    await runHook('session-start', JSON.stringify({ session_id: 's1', source }), envFor(stack), CLIENT_OPT('claude'));
+    const row = stack.store.sessionByHost(HOST.hostPid, HOST.hostStart)!;
+    expect(row.state).toBe(state);
+    if (state === 'busy') expect(row.stateAt).toBe(stateAt);
+  });
+
   it('session-start names the groups the session is in, also with messages waiting', async () => {
     const stack = await buildStack();
     const start = async (): Promise<string> => (await runHook('session-start', '{}', envFor(stack, { MURMUR_HANDLE: 'bob' }), CLIENT_OPT('claude'))).stdout;

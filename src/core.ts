@@ -105,6 +105,7 @@ export interface SessionEventArg {
   cwd?: string;
   handle?: string;
   native?: { socketPath: string; token: string };
+  compacted?: boolean;
 }
 
 export { HANDLE_RE };
@@ -2214,8 +2215,8 @@ export class MurmurCore {
         this.renameSession(row, arg.handle);
       }
     }
-    // A question window opens and closes inside a turn.
-    if (arg.event !== 'ask' && arg.event !== 'answered') {
+    // A question window opens and closes inside a turn, and a CLI compacts inside one too.
+    if (arg.event !== 'ask' && arg.event !== 'answered' && !(arg.compacted && row.state !== 'ended')) {
       const state = arg.event === 'prompt' ? 'busy' : arg.event === 'session-end' ? 'ended' : 'idle';
       this.store.updateSession(row.id, { state, stateAt: ts });
     }

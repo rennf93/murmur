@@ -4,6 +4,22 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-25
+
+To update: restart the broker and the dashboard.
+
+### Added
+
+- Phone notifications through ntfy, off until you turn them on under **Settings**, **Phone (ntfy)**. The broker sends one for each conversation that waits for your answer, 60 seconds after the message and at most one in 10 minutes, and clears it once nothing there waits. Each group, and threads without one, has its own topic. See the how-to **Get a notification on your phone**.
+
+### Changed
+
+- Desktop notifications go by what waits for your answer, as the ones on your phone do: one closes too when its thread is resolved or archived, or when you wrote in it since.
+
+### Fixed
+
+- A session that compacts its context while it works stays **busy** instead of showing as idle until its next prompt.
+
 ## [0.13.0] - 2026-12-25
 
 To update: restart the broker and the dashboard, then run `murmur install hummin` and `murmur install opencode` again if you use them.
@@ -514,7 +530,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/rennf93/murmur/releases/tag/v0.14.0
 [0.13.0]: https://github.com/rennf93/murmur/releases/tag/v0.13.0
 [0.12.0]: https://github.com/rennf93/murmur/releases/tag/v0.12.0
 [0.11.0]: https://github.com/rennf93/murmur/releases/tag/v0.11.0

@@ -56,6 +56,7 @@ import type {
   ThreadResult,
   WaitResult,
 } from '../src/protocol.js';
+import { NtfyFile } from '../src/ntfy.js';
 import { Store } from '../src/store.js';
 import { fillThread } from './fixtures/full.js';
 import { usageRows } from './fixtures/usage.js';
@@ -4740,6 +4741,27 @@ describe('what the owner does to sessions', () => {
 });
 
 describe('what the groups and sessions pages ask for, over the wire', () => {
+  it('says which of the owner\'s unread messages wait for an answer, the newest of each thread', async () => {
+    const stack = await buildStack();
+    addOwner(stack);
+    const page = await connectPeer(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const ask = (threadId: number | null, kind = 'question'): Promise<SendResult> =>
+      req<SendResult>(alpha.client, { type: 'send', threadId, to: ['boss'], body: 'which port? ' + kind, kind, newThread: threadId === null });
+    const first = await ask(null);
+    const newer = await ask(first.threadId, 'blocker');
+    await ask(first.threadId, 'fyi');
+    const other = await ask(null, 'action');
+    const inbox = (): Promise<InboxResult> => req<InboxResult>(page.client, { type: 'inbox', unreadOnly: true });
+    const waits = (sent: SendResult): object => ({ conversation: sent.threadId, id: sent.messageId });
+    expect((await inbox()).waits).toEqual([waits(newer), waits(other)]);
+    await req(page.client, { type: 'read', ids: [newer.messageId] });
+    await req(page.client, { type: 'ack', ids: [newer.messageId] });
+    await req(page.client, { type: 'thread-update', threadId: other.threadId, archived: true });
+    expect(await inbox()).toMatchObject({ waits: [waits(first)], unreadTotal: 3 });
+  });
+
   it('says the group and name of each inbox thread to the dashboard alone', async () => {
     const stack = await buildStack();
     const command = await connectOwner(stack);
@@ -4752,6 +4774,7 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
     const ask = async (from: Peer, handle: string): Promise<string> => JSON.stringify(await req(from.client, { type: 'inbox', unreadOnly: true, handle }));
     const plain = JSON.stringify(stack.core.inbox('beta', true, true));
+    expect(JSON.parse(await ask(page, 'beta'))).not.toHaveProperty('waits');
     expect(await ask(beta, 'beta')).toBe(JSON.stringify(stack.core.inbox('beta', true)));
     expect(await ask(command, 'beta')).toBe(plain);
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).upTo).toBe(stack.store.newestMessageId());
@@ -4779,6 +4802,7 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const theirs = await req<InboxResult>(owner.client, { type: 'inbox', unreadOnly: true, handle: 'beta' });
     expect(theirs).toMatchObject({ handle: 'beta', unreadTotal: 1 });
     expect(theirs).not.toHaveProperty('upTo');
+    expect(theirs).not.toHaveProperty('waits');
     expect(await req<InboxResult>(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'alpha' })).toMatchObject({ handle: 'alpha' });
     await expect(req(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'beta' })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads another inbox' });
     await expect(req(owner.client, { type: 'inbox', unreadOnly: true, handle: 'ghost' })).rejects.toMatchObject({ code: 'unknown_handle' });
@@ -5290,5 +5314,77 @@ describe('the open question of a session', () => {
   ])('refuses %o', async (extra, message) => {
     const { hook } = await asking();
     await expect(hook('stop', extra)).rejects.toMatchObject({ code: 'bad_request', message });
+  });
+});
+
+describe('phone notifications', () => {
+  async function dashboardOf(stack: Stack): Promise<Peer> {
+    addOwner(stack);
+    const page = await connectPeer(stack);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    return page;
+  }
+  const setUp = (stack: Stack): void => new NtfyFile(stack.home).update((s) => {
+    Object.assign(s, { on: true, server: 'http://127.0.0.1:1', token: 'tk_hidden', topics: { squad: { topic: 't-hidden', since: 0, headline: false, on: true } } });
+  });
+
+  it.each(['reload', 'state', 'test'])('refuses %s to all but the dashboard', async (action) => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const agent = await connectPeer(stack, { handle: 'alpha' });
+    for (const [peer, said] of [[agent, 'only the owner sets up ntfy'], [owner, 'only the dashboard sets up ntfy']] as const) {
+      await expect(req(peer.client, { type: 'ntfy', action, group: null })).rejects.toMatchObject({ code: 'bad_request', message: said });
+    }
+  });
+
+  it('reads the setup anew, says how it stands and sends a test', async () => {
+    const stack = await buildStack();
+    const page = await dashboardOf(stack);
+    await expect(req(page.client, { type: 'ntfy', action: 'state' })).resolves.toEqual({ on: false, failures: [] });
+    setUp(stack);
+    await expect(req(page.client, { type: 'ntfy', action: 'reload' })).resolves.toEqual({ on: true, failures: [] });
+    const sent = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+    await expect(req(page.client, { type: 'ntfy', action: 'test', group: 'squad' })).resolves.toEqual({ sent: true });
+    await expect(req(page.client, { type: 'ntfy', action: 'test', group: null })).resolves.toEqual({ sent: false, reason: 'there is no topic here yet' });
+    expect(sent).toHaveBeenCalledTimes(1);
+    sent.mockRestore();
+    await expect(req(page.client, { type: 'ntfy', action: 'nap' })).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(req(page.client, { type: 'ntfy', action: 'test', group: 7 })).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
+  it.each([['archived', { archived: true }], ['moved to another topic', { group: 'squad' }]])('clears what stands for a thread that is %s, with no message after it', async (_n, change) => {
+    const stack = await buildStack();
+    const page = await dashboardOf(stack);
+    const agent = await connectPeer(stack, { handle: 'alpha' });
+    await req(page.client, { type: 'groups', action: 'create', name: 'squad' });
+    new NtfyFile(stack.home).update((s) => {
+      const topic = { since: 0, headline: false, on: true };
+      Object.assign(s, { on: true, server: 'http://127.0.0.1:1', topics: { '': { ...topic, topic: 't-loose' }, squad: { ...topic, topic: 't-squad' } } });
+    });
+    fakeWaitWindow();
+    const asked = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+    const sent = await req<SendResult>(agent.client, { type: 'send', threadId: null, to: ['boss'], body: 'May I?', kind: 'question' });
+    stack.store.ntfyNote(sent.threadId, sent.messageId, 't-loose', Date.now());
+    await req(page.client, { type: 'ntfy', action: 'reload' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked).not.toHaveBeenCalled();
+    await req(page.client, { type: 'thread-update', threadId: sent.threadId, ...change });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked.mock.calls.map(([url]) => String(url))).toEqual(['http://127.0.0.1:1/t-loose/murmur-' + String(sent.threadId) + '/clear']);
+    expect(stack.store.ntfyStanding()).toEqual([]);
+    asked.mockRestore();
+  });
+
+  it('moves a renamed group\'s topic with it and drops a deleted group\'s', async () => {
+    const stack = await buildStack();
+    const page = await dashboardOf(stack);
+    await req(page.client, { type: 'groups', action: 'create', name: 'squad' });
+    setUp(stack);
+    await req(page.client, { type: 'ntfy', action: 'reload' });
+    const topics = (): string[] => Object.keys(new NtfyFile(stack.home).read().topics);
+    await req(page.client, { type: 'groups', action: 'rename', name: '@squad', to: '@crew' });
+    expect(topics()).toEqual(['crew']);
+    await req(page.client, { type: 'groups', action: 'delete', name: 'crew' });
+    expect(topics()).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-/* Desktop notifications for what waits on the owner: one for each thread, gone when nothing there waits. notices-worker.js shows them. */
+/* Desktop notifications for what waits on the owner: one for each conversation, gone when nothing there waits. notices-worker.js shows them. */
 import { onRedraw, state } from './state.js';
 import { lsGet, lsSet, notifyOn } from './prefs.js';
 import { nameOf } from './format.js';
@@ -16,8 +16,6 @@ function toldUpTo() {
   return of === bus() ? Number(id) : null;
 }
 function mark(id) { if (id > (toldUpTo() ?? -1)) lsSet(TOLD, bus() + ' ' + id); }
-// What the broker counts as asking too; the rest is news.
-const ASKS = ['question', 'action', 'blocker'];
 
 export const canNotify = () => !!(window.Notification && navigator.serviceWorker);
 let started = null;
@@ -41,15 +39,17 @@ export const clearNotices = () => say(0, Infinity, []).catch(without);
 let last = null;
 let some = false;
 function notices() {
-  // The list is drawn more often than the inbox is loaded; an older broker does not say up to where it knows.
-  if (state.inbox === last || !state.inbox || state.inbox.upTo === undefined) return;
+  // The list is drawn more often than the inbox is loaded; an older broker does not say what waits.
+  if (state.inbox === last || !state.inbox || !state.inbox.waits) return;
   last = state.inbox;
-  const { upTo } = last;
+  const { upTo, waits } = last;
   const waiting = [];
   for (const t of last.threads) {
-    const m = t.messages.filter((x) => ASKS.includes(x.kind)).sort((a, b) => b.id - a.id)[0];
-    if (!m) continue;
-    waiting.push({ threadId: t.threadId, id: m.id, title: nameOf(m.sender) + (t.group ? ' in @' + t.group : ''), body: m.firstLine,
+    const w = waits.find((x) => t.messages.some((m) => m.id === x.id));
+    if (!w) continue;
+    const m = t.messages.find((x) => x.id === w.id);
+    waiting.push({ conversation: w.conversation, threadId: t.threadId, id: m.id,
+      title: nameOf(m.sender) + (t.group ? ' in @' + t.group : ''), body: m.firstLine,
       url: new URL(thread(t.threadId, m.id), location.href).href });
   }
   some = waiting.length > 0;

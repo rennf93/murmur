@@ -292,6 +292,13 @@ CREATE TABLE IF NOT EXISTS open_questions (
   window INTEGER NOT NULL,
   PRIMARY KEY (session_id, thread_id)
 );
+-- The last notification the phone got for a conversation (a thread's first part). topic '': cleared since.
+CREATE TABLE IF NOT EXISTS ntfy_sent (
+  conversation INTEGER PRIMARY KEY,
+  message_id INTEGER NOT NULL,
+  topic TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
 -- The last message of a thread a session was told of, or has read; at first the one that brought it in.
 CREATE TABLE IF NOT EXISTS told (
   handle TEXT NOT NULL,
@@ -374,6 +381,7 @@ CREATE TABLE IF NOT EXISTS usage_spent (
 CREATE INDEX IF NOT EXISTS idx_deliveries_recipient_state ON deliveries (recipient, state);
 CREATE INDEX IF NOT EXISTS idx_sessions_handle ON sessions (handle, updated_at, id);
 CREATE INDEX IF NOT EXISTS idx_sessions_host ON sessions (host_pid, host_start, updated_at, id);
+CREATE INDEX IF NOT EXISTS idx_ntfy_standing ON ntfy_sent (conversation) WHERE topic != '';
 `;
 
 // Columns added after 0.2.1. CREATE TABLE IF NOT EXISTS leaves an older
@@ -631,6 +639,23 @@ function placeholders(n: number): string {
   // Array.from with length 0 yields an empty list and join yields '', so the
   // empty case needs no separate branch.
   return Array.from({ length: n }, () => '?').join(', ');
+}
+
+export interface Waiting {
+  conversation: number;
+  threadId: number;
+  id: number;
+  sender: string;
+  group: string | null;
+  body: string;
+  createdAt: number;
+}
+
+export interface Sent {
+  conversation: number;
+  messageId: number;
+  topic: string;
+  at: number;
 }
 
 // The one group whose members are exactly these recipients (two or more), the
@@ -1930,6 +1955,33 @@ export class Store {
       ' ORDER BY m.created_at ASC, m.id ASC';
     const recs = this.stmt(sql).all(handle) as MessageRecord[];
     return { messages: recs.map(toMessageRow), unreadTotal };
+  }
+
+  // Per conversation, the newest message that waits for the owner.
+  waitingOwner(owner: string): Waiting[] {
+    // With MAX() the other columns are those of that row.
+    return this.stmt(
+      'SELECT ' + FIRST_PART_SQL.replace('?', 'm.thread_id') + ' AS conversation, m.thread_id AS threadId, MAX(m.id) AS id, m.sender, ' +
+      't.group_name AS "group", m.body, m.created_at AS createdAt ' +
+      WAITING_FROM_SQL + ' WHERE d.recipient = ? AND ' + WAITING_SQL + ' GROUP BY 1 ORDER BY 1',
+    ).all(owner) as Waiting[];
+  }
+
+  ntfySent(conversation: number): Sent | null {
+    return (this.stmt('SELECT conversation, message_id AS messageId, topic, at FROM ntfy_sent WHERE conversation = ?').get(conversation) as Sent | undefined) ?? null;
+  }
+
+  ntfyStanding(): Sent[] {
+    return this.stmt("SELECT conversation, message_id AS messageId, topic, at FROM ntfy_sent WHERE topic != ''").all() as Sent[];
+  }
+
+  ntfyNote(conversation: number, messageId: number, topic: string, at: number): void {
+    this.stmt('INSERT OR REPLACE INTO ntfy_sent (conversation, message_id, topic, at) VALUES (?, ?, ?, ?)').run(conversation, messageId, topic, at);
+  }
+
+  // Message 0: what still waits there, or waits again, is to be told once more.
+  ntfyCleared(conversation: number): void {
+    this.stmt("UPDATE ntfy_sent SET topic = '', message_id = 0 WHERE conversation = ?").run(conversation);
   }
 
   // Returns only the requested messages that also have a delivery row for

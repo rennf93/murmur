@@ -98,12 +98,16 @@ A thread takes 500 messages: what you send to a full one starts a thread that go
 
 Open **Settings**, **Notifications**, turn on **Desktop notifications** and allow them when the browser asks. The switch is off until you turn it on, and each browser keeps its own choice. The computer must allow the browser too: on a Mac under **System Settings**, **Notifications**, where the browser needs **Allow notifications** and a banner style. murmur cannot see that setting.
 
-- You get one for each thread with a new `question`, `action` or `blocker` that waits for your answer. It names who asks, and the thread's group where it has one, and shows the message's first line. The next one in the same thread replaces it, and when you answer only the newer one, the older one comes back without a sound.
+- You get one for each thread with a new `question`, `action` or `blocker` that waits for your answer. It names who asks, and the thread's group where it has one, and shows the message's first line. The next one in the same thread, or in the thread that goes on from it, replaces it, and when you mark only the newer one done, the older one comes back without a sound.
 - Clicking it brings the dashboard to the front and opens the thread at that message.
-- It closes when nothing in the thread waits for your answer any more, also when you answered on another device (within a minute or two), and when this browser is signed out or you turn the switch off.
-- A tab with the dashboard must be open, on any of its pages. While one of them has the focus you get none, and what already waited when you turned them on, or signed in, gives none.
+- It closes when nothing in the thread waits for your answer any more: you answered, or the thread was resolved or archived. When that happens elsewhere it takes a minute or two. It closes too when this browser is signed out or you turn the switch off.
+- A tab with the dashboard must be open, on any of its pages. While one of them has the focus you get none, and what already waited when you turned them on, or signed in, gives none. Nor does what waits again because you took its thread out of the archive.
 
 Browsers allow notifications only on a secure address, so the address you bookmarked, `http://<computer name>:<port>`, has none. On the computer that runs murmur, the row in **Settings** says so, and **Open there** opens `http://localhost:<port>` already signed in. Turn the switch on there and keep that tab open. On another device that reaches the dashboard over plain HTTP they do not work.
+
+## Get a notification on your phone
+
+Open **Settings**, **Phone (ntfy)**. It is one switch until you turn it on. On, it holds the server, the token and, for each group and for threads without one, a switch, the topic, the **Headline** switch and **Send a test**. It works with the dashboard closed, because the broker sends. You set it up only on the computer that runs murmur. See [Get a notification on your phone](phone.md).
 
 ## Copy something
 
@@ -340,7 +344,7 @@ Moving between pages keeps, in that tab, the list's tab, filter, kinds, person a
 
 Each signed-in browser is listed there with **Sign out**. Address, sharing and codes can only be changed on the computer that runs murmur.
 
-**Settings** has two columns on a wide window: **Appearance**, **Profile**, **Composer** and [**Notifications**](#get-a-desktop-notification) at the left, then **About**, **Access**, **People list**, where offline people can be shown from the start, and [**Export**](#export). **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
+**Settings** has two columns on a wide window: **Appearance**, **Profile**, **Composer**, and [**Notifications**](#get-a-desktop-notification) at the left, then **About**, **Access**, **People list**, where offline people can be shown from the start, and [**Export**](#export). **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
 
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-light.webp#only-light)
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-dark.webp#only-dark)

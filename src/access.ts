@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MurmurError } from './protocol.js';
+import { block, damaged, readObject, replaceFile } from './jsonfile.js';
+
+export { DamagedFile } from './jsonfile.js';
 
 // dashboard.json: the dashboard's settings, keys and codes. The command line
 // and the running server both work on it, so nothing is cached: every read
@@ -35,23 +37,9 @@ const VISIT_GAP_MS = 10 * 60_000;
 const HOUR_MS = 3_600_000;
 const IDLE_MS = 30 * 24 * HOUR_MS;
 const TRIES_PER_SECOND = 10;
-const LOCK_WAIT_MS = 20;
-const LOCK_TRIES = 100;
 const LINK_CODE = /^[0-9a-f]{64}$/;
 
-const identity = (path: string): string => {
-  const stat = statSync(path, { throwIfNoEntry: false });
-  return String(stat?.ino) + ':' + String(stat?.mtimeMs);
-};
-
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
-
-function block(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-// Its message holds the file's path, which only the command line may show.
-export class DamagedFile extends MurmurError {}
 
 export class Access {
   private readonly file: string;
@@ -61,7 +49,7 @@ export class Access {
   private second = 0;
   private wrong = 0;
 
-  constructor(private readonly home: string, opts: { now?: () => number; wait?: (ms: number) => void } = {}) {
+  constructor(readonly home: string, opts: { now?: () => number; wait?: (ms: number) => void } = {}) {
     this.file = join(home, 'dashboard.json');
     this.page = join(home, 'open.html');
     this.now = opts.now ?? Date.now;
@@ -229,25 +217,11 @@ export class Access {
 
   private read(): Data {
     const empty: Data = { port: DEFAULT_PORT, host: null, sharing: false, keys: [], codes: [], seenAt: null, since: null };
-    let text: string;
-    try {
-      text = readFileSync(this.file, 'utf8');
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
-        return empty;
-      }
-      throw e;
+    const parsed = readObject(this.file);
+    if (parsed === null) {
+      return empty;
     }
-    let parsed: unknown = null;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      // Reported below.
-    }
-    const bad = new DamagedFile('bad_request', this.file + ' is not a JSON object; fix or delete it');
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      throw bad;
-    }
+    const bad = damaged(this.file);
     const d: Data = { ...empty, ...parsed };
     const time = (v: unknown): boolean => v === null || typeof v === 'number';
     if (typeof d.port !== 'number' || (d.host !== null && typeof d.host !== 'string') || !Array.isArray(d.keys) || !Array.isArray(d.codes) || !time(d.seenAt) || !time(d.since)) {
@@ -258,45 +232,12 @@ export class Access {
   }
 
   private update<T>(change: (d: Data) => T): T {
-    mkdirSync(this.home, { recursive: true, mode: 0o700 });
-    const lock = this.file + '.lock';
-    this.lock(lock);
-    try {
+    return replaceFile(this.home, this.file, this.wait, () => {
       const d = this.read();
       d.codes = d.codes.filter((c) => c.expiresAt > this.now());
       d.keys = d.keys.filter((k) => this.live(k));
-      const result = change(d);
-      const tmp = this.file + '.tmp';
-      rmSync(tmp, { force: true });
-      writeFileSync(tmp, JSON.stringify(d), { mode: 0o600, flush: true });
-      renameSync(tmp, this.file);
-      return result;
-    } finally {
-      rmSync(lock, { force: true });
-    }
-  }
-
-  private lock(path: string): void {
-    let held = '';
-    let tries = 0;
-    for (;;) {
-      try {
-        writeFileSync(path, '', { flag: 'wx', mode: 0o600 });
-        return;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') {
-          throw e;
-        }
-      }
-      // Tries are counted per lock file: a new holder has not crashed.
-      const seen = identity(path);
-      tries = seen === held ? tries + 1 : 1;
-      held = seen;
-      this.wait(LOCK_WAIT_MS);
-      if (tries >= LOCK_TRIES && identity(path) === seen) {
-        rmSync(path, { force: true });
-      }
-    }
+      return [d, change(d)];
+    });
   }
 }
 

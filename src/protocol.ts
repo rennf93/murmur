@@ -210,8 +210,10 @@ export interface InboxResult {
   handle: string;
   unreadTotal: number;
   threads: InboxThread[];
-  // Only for the dashboard: the newest message of the bus when this was read.
+  // Both only for the dashboard: the newest message of the bus when this was read, and in the owner's own inbox
+  // the newest message that waits for an answer in each conversation, named by the first thread of it.
   upTo?: number;
+  waits?: Array<{ conversation: number; id: number }>;
 }
 
 // Digest by default: summaries only. full: true adds every body.
@@ -580,6 +582,8 @@ export interface SessionMessage {
   cwd?: string;
   handle?: string;
   native?: { socketPath: string; token: string };
+  // At session-start: the CLI only compacted its context, so the session is as busy as it was.
+  compacted?: boolean;
   listen?: boolean;
   // What the turn that just ended asks its user (null: nothing), or the open question window.
   ask?: string | null;
@@ -868,6 +872,16 @@ export interface MapMessage {
   group?: string;
 }
 
+// The dashboard's own connection only.
+export interface NtfyMessage {
+  v: number;
+  id: number;
+  type: 'ntfy';
+  action: 'reload' | 'state' | 'test';
+  // With test: the group, null for the threads without one.
+  group?: string | null;
+}
+
 export type ClientMessage =
   | AuthMessage
   | RegisterMessage
@@ -894,7 +908,8 @@ export type ClientMessage =
   | NativeRegisterMessage
   | FetchPushMessage
   | UsageMessage
-  | MapMessage;
+  | MapMessage
+  | NtfyMessage;
 
 export interface OkReply {
   v: number;
@@ -1081,3 +1096,15 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, to: str
   const one = m.owner !== undefined && several ? '\n' + ONE_ANSWERS : '';
   return head + wrote + '\n' + deliveredBody + refs + one + '\n' + replyFooter(m, shell, added);
 }
+
+// What the broker says about the phone notifications. Never the server, a topic or the token.
+export interface NtfyState {
+  on: boolean;
+  pausedUntil?: number;
+  // group null: the threads without one.
+  failures: Array<{ group: string | null; reason: string; until: number }>;
+  // Why it is off, when the setup file cannot be used.
+  reason?: string;
+}
+
+export type NtfyTestResult = { sent: true } | { sent: false; reason: string };

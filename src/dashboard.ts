@@ -11,8 +11,11 @@ import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } f
 import type { Lookup } from './address.js';
 import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
+import { isRemoteHome } from './config.js';
+import { NO_GROUP, NtfyFile, TOKEN_RE, TOPIC_RE, newTopic, topicOf, validServer } from './ntfy.js';
+import type { NtfySetup } from './ntfy.js';
 import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS, USAGE_PERIODS } from './protocol.js';
-import type { MessageFull, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult } from './protocol.js';
+import type { MessageFull, NtfyState, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult } from './protocol.js';
 
 // The local web dashboard: a node:http server in front of one owner-registered
 // broker client. Every /api request but the sign-in presents the key of its
@@ -729,6 +732,118 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
   };
 
+  // What the broker says of the phone notifications; {old} when it is too old to know the request.
+  const brokerNtfy = async <T>(msg: Record<string, unknown>): Promise<T | { old: true }> => {
+    try {
+      return await client.request<T>({ type: 'ntfy', ...msg });
+    } catch (e) {
+      if (refusal(e, 'unknown message type')) {
+        return { old: true };
+      }
+      throw e;
+    }
+  };
+
+  // A broker that is away leaves the page with the file alone.
+  const ntfyState = async (): Promise<Partial<NtfyState> & { old?: true }> => {
+    try {
+      return await brokerNtfy<NtfyState>({ action: 'state' });
+    } catch (e) {
+      if (e instanceof MurmurError && isBrokerDown(e)) {
+        return {};
+      }
+      throw e;
+    }
+  };
+
+  const ntfyView = async (here: boolean): Promise<unknown> => {
+    if (isRemoteHome(access.home)) {
+      return { remote: true };
+    }
+    let setup: NtfySetup | null = null;
+    try {
+      setup = new NtfyFile(access.home).read();
+    } catch (e) {
+      if (!(e instanceof DamagedFile)) {
+        throw e;
+      }
+    }
+    const state = await ntfyState();
+    const on = setup?.on === true;
+    if (!here) {
+      return { here, on, ...(state.pausedUntil === undefined ? {} : { pausedUntil: state.pausedUntil }) };
+    }
+    if (setup === null) {
+      return { here, on, failures: [], reason: 'the setup file is damaged' };
+    }
+    const topics = Object.fromEntries(Object.entries(setup.topics).map(([k, t]) => [k, { topic: t.topic, headline: t.headline, on: t.on }]));
+    return { here, failures: [], ...state, on, server: setup.server, hasToken: setup.token !== null, topics };
+  };
+
+  // Each field checked before anything is written.
+  const changeNtfy = (b: Record<string, unknown>): void => {
+    const bad = (text: string): never => {
+      throw new MurmurError('bad_request', text);
+    };
+    const flag = (name: string): boolean | undefined => (b[name] === undefined || typeof b[name] === 'boolean' ? (b[name] as boolean | undefined) : bad(name + ' must be true or false'));
+    const on = flag('on');
+    const headline = flag('headline');
+    const server = b.server === undefined ? undefined : (validServer(b.server) ?? bad('the server is an http or https address with nothing after the name and port'));
+    const token = b.token;
+    if (token !== undefined && token !== null && !(typeof token === 'string' && TOKEN_RE.test(token))) {
+      bad('a token is at most 200 characters without spaces');
+    }
+    const topic = b.topic;
+    if (topic !== undefined && !(typeof topic === 'string' && TOPIC_RE.test(topic))) {
+      bad('a topic is 1 to 64 letters, digits, - or _');
+    }
+    const group = b.group === undefined || b.group === null ? b.group : ntfyGroup(b.group);
+    const now = Date.now();
+    try {
+      new NtfyFile(access.home).update((s) => {
+        if (group === undefined) {
+          if (on === true && !s.on) {
+            Object.values(s.topics).forEach((t) => { t.since = now; });
+          }
+          Object.assign(s, on === undefined ? {} : { on }, server === undefined ? {} : { server }, token === undefined ? {} : { token });
+          return;
+        }
+        const key = group ?? NO_GROUP;
+        const entry = topicOf(s, group) ?? { topic: newTopic(), since: now, headline: false, on: false };
+        if (on === true && !entry.on) {
+          entry.since = now;
+        }
+        Object.assign(entry, on === undefined ? {} : { on }, headline === undefined ? {} : { headline }, topic === undefined ? {} : { topic });
+        s.topics[key] = entry;
+      });
+    } catch (e) {
+      // Its message holds the path.
+      throw e instanceof DamagedFile ? new MurmurError('bad_request', 'the setup file is damaged; fix or delete ntfy.json in the murmur home') : e;
+    }
+  };
+
+  const ntfyGroup = (v: unknown): string => {
+    if (typeof v !== 'string' || !GROUP_NAME_RE.test(v)) {
+      throw new MurmurError('bad_request', 'group must be a group name or null');
+    }
+    return v.replace(/^@/, '');
+  };
+
+  const writeNtfy = async (path: string, b: Record<string, unknown>, here: boolean): Promise<unknown> => {
+    if (isRemoteHome(access.home)) {
+      throw new MurmurError('bad_request', 'set it on the computer that runs murmur');
+    }
+    const test = path === '/api/ntfy/test';
+    if (!test) {
+      changeNtfy(b);
+    }
+    const answer = await brokerNtfy<object>(test ? { action: 'test', group: b.group === null ? null : ntfyGroup(b.group) } : { action: 'reload' });
+    if ('old' in answer) {
+      throw new HttpError(409, 'restart_broker', 'restart the broker: it is older than this dashboard');
+    }
+    return test ? answer : ntfyView(here);
+  };
+
   // The access routes need no broker. Undefined: not one of them.
   const accessRoute = async (method: string, path: string, req: IncomingMessage, me: string): Promise<unknown> => {
     const here = isOwnConnection(req.socket.remoteAddress, req.socket.localAddress);
@@ -739,6 +854,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     };
     if (method === 'GET' && path === '/api/access') {
       return accessView(me, here);
+    }
+    if (method === 'GET' && path === '/api/ntfy') {
+      return ntfyView(here);
     }
     if (method !== 'POST') {
       return undefined;
@@ -751,6 +869,10 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         onlyHere();
         await changeAccess(await readJson(req));
         return accessView(me, here);
+      case '/api/ntfy':
+      case '/api/ntfy/test':
+        onlyHere();
+        return writeNtfy(path, await readJson(req), here);
       case '/api/access/code':
         onlyHere();
         return access.typedCode();
