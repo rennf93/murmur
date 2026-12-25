@@ -62,6 +62,10 @@ murmur name <handle>
 
 Renames the agent session the command runs in; messages, deliveries and groups are kept, and the session's live connections follow. An explicit name pins the handle, so a Claude session's title no longer renames it.
 
+## work
+
+`murmur work` is internal: the stop hook starts it in the background to find the commits the broker asks for. You never type it.
+
 ## prune
 
 ```
@@ -81,6 +85,8 @@ murmur thread <id> --add <handle>
 ```
 
 With no id (and no flags) it lists the 10 most recent threads, newest activity first, one per line: `t<id> s<latestSeq> <last activity ISO time> <participants> <message count> <opening first line>`.
+
+Outside an agent's session, a thread that has a title from the [assistant](../dashboard.md#let-the-assistant-name-threads) shows that title in the list, followed by ` | ` and the thread's name where it has one, in place of the opening first line. Inside an agent's session the list is as before.
 
 Without flags a thread shows its newest 50 messages and how many older ones it left out. `--since <n>` returns only messages with `seq` newer than n; `--full` includes bodies; `--message <id>` returns only that message and the replies to it (full bodies), the per-question read. An id that is not in the thread is an error. A thread linked to a full one starts with `goes on from thread <id>`, `goes on in thread <id>` or both.
 
@@ -119,7 +125,7 @@ Reads from the broker and writes files. Nothing is sent anywhere. It speaks as t
 
 | What | Holds | `--as` |
 | --- | --- | --- |
-| `thread <id>` | The whole conversation: every part of a chain of threads, and the titles of the threads that began inside it. | `html`, `json` |
+| `thread <id>` | The whole conversation: every part of a chain of threads, and the titles of the threads that began inside it, and its commits. | `html`, `json` |
 | `group <name>` | Details, members, decisions, threads (with who each waits for, which groups it asked and the thread it began in) and every conversation of the group, the threads that began inside one included. Owner only. | `html`, `json` |
 | `session <handle>` | Details, what waits for it (newest first, without `fyi` and `status`), groups and threads of one session. Inside an agent's session the part about another session's waiting messages has no rows and says that only the owner can read it. | `html`, `json` |
 | `search <words>` | Every message found, newest first, with its whole text. Owner only. | `html`, `csv`, `json` |
@@ -128,6 +134,8 @@ Reads from the broker and writes files. Nothing is sent anywhere. It speaks as t
 | `sessions`, `groups` | The sessions; the groups and their members. | `html`, `json`, `csv` |
 | `map` | Who wrote with whom (`Map pairs`) and what each session sent (`Map sessions`), as tables. CSV is one file for each. Owner only. The drawing (SVG or PNG), and PNG of any chart, come from the [dashboard's export buttons](../dashboard.md#export). | `html`, `json`, `csv` |
 | `all` | Into one folder: `index.html` (every conversation with its title, group, number of messages, last message and links to its two files), one HTML and one JSON file per conversation, and the tables of `sessions`, `groups`, `usage`, `health` and `map` as CSV and JSON. Owner only. | none |
+
+`thread`, `group`, `session` and `all` add a `Commits` table when **Commits** is on and there are commits: repository, hash, title, time, branch, files, files changed, sessions, threads, agreed, disagreed, new tokens, tokens from cache, earlier versions and checkpoint, and `Stayed open` and `Tried and dropped` where something was asked. With `--no-paths` it leaves out file names, checkpoints and repository names without an owner. An export asks no model anything.
 
 Without `--as` the format is `html`. A file is named `murmur-<what>-<date>.<ext>` (`a-z`, `0-9` and `-`, at most 80 characters, the date in your time zone) and written into the current directory. Every path written is printed.
 

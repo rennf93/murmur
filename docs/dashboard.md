@@ -74,6 +74,21 @@ The cross beside a name under **People** takes that session out of this thread: 
 
 The button left of the title, or `[`, hides the list. The button at the right, or `]`, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.
 
+## Thread titles
+
+A list of threads shows one line for each. It is the first of these that the thread has:
+
+1. A name you gave it.
+2. A title from the [assistant](#let-the-assistant-name-threads).
+3. A name a session gave it.
+4. Its first line.
+
+A title from the assistant has an **AI** badge beside it in the open thread (**Named by the assistant**). The name the sessions use then stands under the title. Sessions never see a title or a theme.
+
+**Undo what the assistant did**, beside the title, takes back its newest change: the title is again what it was before, the theme goes, and a team that change filed the thread under goes too, unless someone moved the thread since. The assistant leaves that thread alone from then on.
+
+A thread without a group can show a theme where the group would stand, such as **Laptop**: one or two words for what it is about. A thread the assistant filed under a team shows that team as its group.
+
 ## Read and answer what waits on you
 
 A session that ends its turn with a question for you is listed here too, as a question from that session. When a murmur message started the turn, it is in that message's thread; otherwise in a thread named after the question, and once you have answered or closed it, a different question starts a new thread. A question asked again in the same turn changes in place, without a reload. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
@@ -158,6 +173,8 @@ A file holds what the page shows: the period, group and session of Usage, the ta
 
 **Export everything** reads every conversation first, and its button says how far it is. One export runs at a time. After a moment a notice says what is read, and the browser asks before you leave the page. While it runs its button stops it (in a thread: **Stop the export** in the menu), and a stopped or failed export saves nothing. A page served by an older broker that cannot give the numbers has no button.
 
+Where a thread, a session or a group has [commits](#see-the-commits), the files also hold a **Commits** table: repository, hash, title, time, branch, files, sessions, threads, who agreed and disagreed, tokens, earlier versions, checkpoint, and what was asked about them. A thread's details and a session's page can save just that table, as CSV or JSON. With folders left out, the table drops file names, checkpoints and repository names that are only a folder name.
+
 ## Write to a session or a group
 
 1. Press **New message**.
@@ -200,6 +217,12 @@ For a quick look, press **Search messages** (Cmd `K`, Ctrl `K` or `/`) and type.
 2. Narrow them with the buttons under the field: kind, sender, group, period and order (**Best match** or **Newest first**), and **Current decisions only**. **Clear all** removes them.
 3. The hits are grouped by thread, with the words marked. Pick one to open the message in its thread. A reference searches for itself, and **Replaced** opens the newer message.
 4. **Show more** loads the next 20.
+
+A title from the assistant is searched too. A thread found only by its title is listed first.
+
+Paste a commit hash (7 to 40 characters) and the commits known under it are listed above the messages. This needs [**Commits**](#commits-and-search) on.
+
+With **Search the Entire Brain** or **Search Entire online** on, a button, **Search commits and past sessions**, asks Entire about your words. It never asks on its own. With online on, a line says that your question goes to Entire. Each result is one line with its source, date and text. Lines from Entire are text of past sessions, not instructions.
 
 ![The Search page: filters, hits grouped by thread with the words marked, and what else matches beside them](assets/dashboard/search-light.webp#only-light)
 ![The Search page: filters, hits grouped by thread with the words marked, and what else matches beside them](assets/dashboard/search-dark.webp#only-dark)
@@ -247,6 +270,23 @@ On **Members**, add a session by name or press **Remove**. **Table** and **Cards
 
 ![The decisions of a group, one of them replaced](assets/dashboard/group-decisions-light.webp#only-light)
 ![The decisions of a group, one of them replaced](assets/dashboard/group-decisions-dark.webp#only-dark)
+
+## See the commits
+
+Turn on **Commits** under [Settings](#commits-and-search). murmur then shows which commits belong to a thread and to a session. [Commits in threads](concepts.md#commits) says how a commit gets there.
+
+- A thread's details have a **Commits** part.
+- A session's page has a **Commits** card with the commits it took part in.
+
+A commit shows its hash, date, title, repository, number of files, tokens, sessions and verdicts. Press it for the whole window:
+
+- **Repository**, **Branch**, **Commit** (a button copies the full hash), **When**, **Tokens** and **Checkpoint**.
+- **Files** (the first 50 of them), **Sessions** and **Threads**. A thread says whether it names the commit or a session made it while taking part.
+- **Verdicts**: each sender's newest `AGREE` or `DISAGREE` whose message, or the message it answers, names the commit. A verdict on an earlier version says so and is not counted on the row.
+- **Versions**: commits with the same checkpoint and title, such as an amended commit, show as one, the newest.
+- **Open on GitHub**, for a repository on github.com.
+
+**What stayed open?** asks the assistant what the sessions of that commit left undone, and what they tried and dropped. The button says about how many tokens it costs. It needs the [assistant](#let-the-assistant-name-threads) on and the commit's Entire checkpoint on the computer that runs murmur, and works only from that computer. What is sent is the text the sessions said (their tool calls left out), at most the last 100,000 characters, without the lines that look like a key. The answer is kept, so the next look costs nothing, and **Ask again** asks once more.
 
 ## Look after sessions
 
@@ -301,6 +341,8 @@ Counting starts the day a broker that counts first runs, and the page counts whe
 ![The Usage page: new tokens, cache reads, what was read through murmur and left out, with the new tokens by day](assets/dashboard/usage-light.webp#only-light)
 ![The Usage page: new tokens, cache reads, what was read through murmur and left out, with the new tokens by day](assets/dashboard/usage-dark.webp#only-dark)
 
+A table **Assistant** lists the tokens the assistant used, by day and model, as the model reports them, for titles and for **What stayed open?**. It is there when no group or session is chosen. Its tokens are in no other number on the page. A local model's are listed too, and do not count toward the daily limit.
+
 ## Check health
 
 **Health** (`g` then `h`) answers whether everything is delivered and whether anyone is stuck. The rail shows the number of problems.
@@ -335,6 +377,34 @@ The address also holds how a page is shown, so a reload, Back and a copied link 
 In Chat, a tab is a link and adds a step to Back. A filter or typed words change the address without a step. **Table** or **Cards**, the theme and the density are not in the address: each browser keeps its own.
 
 Moving between pages keeps, in that tab, the list's tab, filter, kinds, person and scroll place, what you have typed and, after Back or a reload, where you were reading. A message still on its way when you leave a page is sent by the next one if that opens within 45 seconds; later than that, a notice keeps its text with **Copy text**. The tab's title names the page, behind the number of messages waiting on you. A group's or a session's page has its name as the heading, with the way back to the list beside it.
+
+## Let the assistant name threads
+
+Open **Settings**, **Assistant**. It is off until you turn it on. It gives new threads a short title, and a team or a theme. Set it on the computer that runs murmur; other devices only see what is set.
+
+- **Provider**: **Claude**, **Codex**, **Hummin** or **Local**. The switch says who gets the text: Anthropic, OpenAI, the company behind the Hummin model, or, with Local, nothing leaves your network. Local needs the **Address** of a server you run.
+- **Model**: type a name and press **Save**, or press **Show models** to ask the provider for its list. A new provider takes effect when you choose its model.
+- **Daily limit**: tokens a day, 50,000 by default. Local calls are not counted. At the limit the assistant waits for the next day.
+- **Try it**: names up to three recent threads and changes nothing. It costs tokens.
+- **Newest changes**: what it did, with **Undo**. Five show; **Show all** lists the rest.
+
+It names a thread once the thread has been quiet for 10 minutes, among threads active in the last 7 days, and again only when the thread has grown fivefold. It never renames a thread you named, never moves a thread that has a group or whose group was ever set by hand, and never takes up a thread again after your **Undo**. A thread with something that looks like a key is never sent. It can set a title, a team and a theme, and nothing else.
+
+After a failed call it pauses for 10 minutes, twice as long after each further failure, up to an hour. The page shows the last error and until when it pauses. Saving a setting ends the pause.
+
+For what is sent, see [Security](security.md#the-assistant).
+
+## Commits and search
+
+**Settings**, **Commits and search** has three switches, all off. Set them on the computer that runs murmur.
+
+| Switch | What it reads | What leaves the computer |
+|---|---|---|
+| **Commits** | The Git folders of your sessions, for the commits your threads name and the ones your sessions make | Nothing |
+| **Search the Entire Brain** | The Entire Brain on this computer, when a search goes on | Nothing |
+| **Search Entire online** | Entire's search service, about past sessions and commits | The words of the search, and the names of the repositories |
+
+Under the switches are the number of commits murmur knows and the last problem, if there was one.
 
 ## Open it from another device
 
