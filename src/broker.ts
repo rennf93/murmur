@@ -1130,13 +1130,24 @@ export class Broker {
     const unreadOnly = reqBool(rec, 'unreadOnly');
     const other = optString(rec, 'handle');
     if (other === undefined || other === handle) {
-      return this.core.inbox(handle, unreadOnly);
+      return this.forDashboard(conn, this.core.inbox(handle, unreadOnly));
     }
     this.requireOwner(conn, 'reads another inbox');
     if (this.store.getPeer(other) === null) {
       throw new MurmurError('unknown_handle', 'unknown handle: ' + other);
     }
-    return this.core.inbox(other, unreadOnly, true);
+    return this.forDashboard(conn, this.core.inbox(other, unreadOnly, true));
+  }
+
+  private forDashboard(conn: ConnState, result: InboxResult): InboxResult {
+    if (!conn.dashboard) {
+      return result;
+    }
+    const threads = result.threads.map((t) => {
+      const { group, name } = this.store.threadMeta(t.threadId)!;
+      return { ...t, group, name };
+    });
+    return { ...result, threads };
   }
 
   private handleThread(conn: ConnState, rec: Record<string, unknown>): ThreadResult {

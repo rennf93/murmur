@@ -4347,6 +4347,38 @@ describe('groups only the owner starts threads in', () => {
     check(ids, act(ids));
   });
 
+  const withCrew = (...crews: string[]): Ids => {
+    const ids = newsroom();
+    crews.forEach((name) => core.groups('create', name, ['ann', 'dan']));
+    return ids;
+  };
+
+  it.each<[string, () => number]>([
+    ['a send to one member', () => say('ann', ['ben'])],
+    ['a send with a topic', () => say('ann', ['ben'], { topic: 'lunch' })],
+    ['a new thread', () => say('ann', ['ben'], { newThread: true })],
+  ])('gives the team of a session in one team and such a group %s', (_, act) => {
+    withCrew('crew');
+    expect(groupOf(act())).toBe('crew');
+  });
+
+  it('gives no group to a session in two teams and such a group', () => {
+    withCrew('crew', 'deck');
+    expect(groupOf(say('ann', ['ben']))).toBeNull();
+  });
+
+  it.each([{ newThread: true }, { topic: 'lunch' }])('still refuses a member with a team that names all the others: %j', (more) => {
+    const ids = withCrew('crew');
+    expectCoreError(() => say('ann', ['ben', 'cat'], more), 'owner_starts', 'only boss starts threads in @news');
+    expect(say('dan', ['ann', 'ben', 'cat'], more)).toBeGreaterThan(ids.lab);
+  });
+
+  it.each<[string, string[]]>([['naming the group', ['@news']], ['naming all its other members', ['ben', 'cat']]])(
+    'finds the open topic of such a group for a member with a team, %s', (_, to) => {
+      const ids = withCrew('crew');
+      expect(say('ann', to, { topic: 'deploys' })).toBe(ids.open);
+    });
+
   it.each([{}, { newThread: true }, { topic: 'lunch' }])('allows a message to the only other member, as a thread of no group: %j', (more) => {
     register('boss', 'ann', 'ben');
     store.upsertPeer('boss', null, null, true, now);
@@ -4432,6 +4464,18 @@ describe('a session asking its user', () => {
     core.settleAsk(id);
     core.askOwner(id, 'Go?');
     expect(state(open()!)).toBe('queued');
+  });
+
+  it.each<[string, string[], string | null]>([
+    ['one team and a group only the owner starts threads in', ['crew'], 'crew'],
+    ['two teams and such a group', ['crew', 'deck'], null],
+    ['such a group alone', [], null],
+  ])('gives the thread of a session in %s its group', (_, teams, group) => {
+    const handle = store.sessionById(id)!.handle;
+    core.groups('create', 'news', [handle, 'beta']);
+    core.groups('starters', 'news', undefined, { starters: 'owner' });
+    teams.forEach((name) => core.groups('create', name, [handle, 'beta']));
+    expect(store.threadMeta(core.askOwner(id, 'Go?')!.threadId)!.group).toBe(group);
   });
 
   it('keeps the open question when the next one is refused', () => {

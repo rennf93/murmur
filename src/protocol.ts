@@ -201,6 +201,9 @@ export interface InboxThread {
   latestSeq: number;
   unread: number;
   messages: MessageSummary[];
+  // Both only for the dashboard's own connection.
+  group?: string | null;
+  name?: string | null;
 }
 
 export interface InboxResult {

@@ -627,9 +627,10 @@ export function groupOfMembers(groups: Array<{ name: string; members: string[] }
 }
 
 // The group a new thread belongs to: the starter's one group; of several, the
-// one it sends to. A starter in none, and the owner, give it the group it sends to.
-export function groupForStarter(groups: Array<{ name: string; members: string[] }>, isOwner: boolean, starter: string, sentTo: string[]): string | null {
-  const mine = isOwner ? [] : groups.filter((g) => g.members.includes(starter)).map((g) => g.name);
+// one it sends to. A starter in none, and the owner, give it the group it sends
+// to. A group where only the owner starts threads is not one of the starter's.
+export function groupForStarter(groups: Array<{ name: string; members: string[]; starters?: 'owner' | null }>, isOwner: boolean, starter: string, sentTo: string[]): string | null {
+  const mine = isOwner ? [] : groups.filter((g) => g.members.includes(starter) && g.starters !== 'owner').map((g) => g.name);
   if (mine.length === 1) {
     return mine[0] as string;
   }

@@ -4740,6 +4740,25 @@ describe('what the owner does to sessions', () => {
 });
 
 describe('what the groups and sessions pages ask for, over the wire', () => {
+  it('says the group and name of each inbox thread to the dashboard alone', async () => {
+    const stack = await buildStack();
+    const command = await connectOwner(stack);
+    const page = await connectPeer(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const beta = await connectPeer(stack, { handle: 'beta' });
+    await req(command.client, { type: 'groups', action: 'create', name: 'crew', members: ['alpha', 'beta'] });
+    await req(alpha.client, { type: 'send', threadId: null, to: ['@crew'], body: 'ship it?', topic: 'releases' });
+    const owner = stack.store.listPeers().find((p) => p.isOwner)!.handle;
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const ask = async (from: Peer, handle: string): Promise<string> => JSON.stringify(await req(from.client, { type: 'inbox', unreadOnly: true, handle }));
+    const plain = JSON.stringify(stack.core.inbox('beta', true, true));
+    expect(await ask(beta, 'beta')).toBe(JSON.stringify(stack.core.inbox('beta', true)));
+    expect(await ask(command, 'beta')).toBe(plain);
+    expect((JSON.parse(await ask(page, 'beta')) as InboxResult).threads).toEqual(
+      (JSON.parse(plain) as InboxResult).threads.map((t) => ({ ...t, group: 'crew', name: 'releases' })));
+    expect(owner).not.toBe('beta');
+  });
+
   it('manages groups and reads details, inbox and group search only when asked', async () => {
     const stack = await buildStack();
     const owner = await connectOwner(stack);

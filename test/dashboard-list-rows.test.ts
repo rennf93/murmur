@@ -115,6 +115,17 @@ describe('the line under a thread', () => {
   });
 
   it.each([
+    ['the inbox says both', { group: 'api', name: 'Releases' }, 'api', 'Releases', 'ann: Ship it?'],
+    ['an older broker says neither', {}, undefined, null, 'ann'],
+  ])('of a waiting thread that is not loaded takes its team and name where %s', (_, said, group, name, preview) => {
+    state.index = new Map();
+    state.inbox = { threads: [{ threadId: 8, unread: 1, ...said, messages: [{ id: 80, seq: 0, sender: 'ann', firstLine: 'Ship it?', createdAt: 1 }] }] };
+    rows.readList({});
+    expect(rows.baseRows()).toMatchObject([{ group, name, preview }]);
+    state.inbox = null;
+  });
+
+  it.each([
     ['the senders where the one message is the title', ['Ship it?'], 'ann'],
     ['the newest waiting message where it says more', ['Ship it?', 'Today?'], 'ann: Today?'],
   ])('of a waiting thread that is not loaded shows %s', (_, lines, preview) => {

@@ -392,7 +392,8 @@ function inbox(q) {
     unreadTotal: mine.length,
     threads: ids.map((threadId) => {
       const list = mine.filter((m) => m.threadId === threadId);
-      return { threadId, latestSeq: list[list.length - 1].seq, unread: list.length, messages: list.map(summary) };
+      const { group, name } = threads.get(threadId);
+      return { threadId, group, name, latestSeq: list[list.length - 1].seq, unread: list.length, messages: list.map(summary) };
     }).sort((a, b) => b.latestSeq - a.latestSeq),
   };
 }

@@ -63,10 +63,10 @@ function waitingRows() {
       lastAt: known ? Math.max(known.lastAt, last) : last,
       kinds: known ? known.kinds : [...new Set(msgs.map((m) => m.kind).filter(Boolean))],
       pending: t.unread,
-      preview: lineUnder((known && known.name) || subject, latestOf(t.threadId, newest), participants),
-      group: known ? known.group : undefined,
+      preview: lineUnder((known || t).name || subject, latestOf(t.threadId, newest), participants),
+      group: (known || t).group,
       groups: (known && known.groups && known.groups.length ? known.groups : state.tgroups.get(t.threadId)) || [],
-    }, metaOf(known));
+    }, metaOf(known || t));
   }).sort((a, b) => b.lastAt - a.lastAt);
 }
 const passes = (r) => {

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Store } from '../src/store.js';
+import { Store, groupForStarter } from '../src/store.js';
 import { usageRows } from './fixtures/usage.js';
 
 let dir: string;
@@ -1217,6 +1217,18 @@ describe('who is out of a thread', () => {
     store.setLeft(thread, 'bob', false);
     change();
     expect([...store.leftThread(thread)]).toEqual([[now, false]]);
+  });
+});
+
+describe('the group of a new thread', () => {
+  const groups = [{ name: 'news', members: ['ann', 'ben'], starters: 'owner' as const }, { name: 'crew', members: ['ann'] }];
+
+  it.each<[string, string, string[], string | null]>([
+    ['its one team, not the group where only the owner starts threads', 'ann', [], 'crew'],
+    ['none where that group is its only one', 'ben', [], null],
+    ['the group it sends to where it has no team of its own', 'ben', ['crew'], 'crew'],
+  ])('is %s', (_, starter, sentTo, group) => {
+    expect(groupForStarter(groups, false, starter, sentTo)).toBe(group);
   });
 });
 

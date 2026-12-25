@@ -759,23 +759,23 @@ export class MurmurCore {
     const named = plain ? match : null;
     const groups = named === null ? resolved.groups : [named];
     // With a new thread asked for, naming a group's members still talks to it.
-    const owned = this.groupFor(sender, match === null ? resolved.groups : [match]);
+    // A group only the owner starts threads in, named or named by its members, stays the thread's, so the send is refused.
+    const mine = this.groupsOf(sender);
+    const aimed = (match === null ? resolved.groups : [match]).filter((g) => mine.includes(g));
+    const owned = aimed.length === 1 && this.onlyOwnerStarts(sender, aimed[0] as string)
+      ? (aimed[0] as string)
+      : this.groupFor(sender, match === null ? resolved.groups : [match]);
     // A send to one group, with no thread named, continues that group's conversation,
     // unless the sender belongs to other groups only.
     const group = plain && groups.length === 1 && this.writesInto(sender, groups[0] as string) ? (groups[0] as string) : null;
     let existing = arg.threadId;
-    // A group the sender cannot start in gets no thread from a message that does not name it.
-    const apart = this.onlyOwnerStarts(sender, owned) && match !== owned && !resolved.groups.includes(owned as string);
-    let home = apart ? null : owned;
+    let home = owned;
     let closedTopic = false;
     if (topic !== undefined) {
       const named = (of: string | null) => this.store.namedThreads(of, sender).find((t) => sameTopic(t.name, topic));
-      let found = named(owned);
-      if (found?.open === true) {
-        home = owned;
-      } else if (apart) {
-        found = named(null);
-      }
+      // A session whose only group is such a one still finds its open topics.
+      const theirs = mine.length === 1 && this.onlyOwnerStarts(sender, mine[0] as string) ? named(mine[0] as string) : undefined;
+      const found = theirs?.open === true ? theirs : named(owned);
       closedTopic = found?.open === false;
       existing = found?.id ?? null;
     } else if (group !== null) {
