@@ -472,6 +472,7 @@ describe('the Usage page on murmur or SendMessage', () => {
 
   it.each([
     ['other tools took part', busy, 'SendMessage could not have made 2 of these 7 deliveries: one side was not Claude Code.'],
+    ['one delivery to another tool', { ...busy, tools: 1, copies: 1 }, 'SendMessage could not have made 1 of these 1 delivery: one side was not Claude Code.'],
     ['several readers', { ...busy, tools: 0 }, 'The same messages would have taken 7 calls of SendMessage. murmur took 3.'],
     ['only other things happened', { ...QUIET, messages: 1, copies: 1, waited: 1, longestMs: 7_200_000 },
       'SendMessage could have carried these messages, but not what is listed here.'],
