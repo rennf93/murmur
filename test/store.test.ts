@@ -651,9 +651,13 @@ describe('Store', () => {
       ['markDelivered', () => store.markDelivered(id, 'b', 2)],
       ['addDeliveries', () => store.addDeliveries(id, ['c'], 2)],
       ['unheardReplies', () => store.unheardReplies('b', 1)],
+      ['editMessage', () => store.editMessage(id, 'x', 'x', false)],
+      ['lastChange', () => store.lastChange()],
+      ['changedAfter', () => store.changedAfter(0, 10)],
     ];
     for (const [name, call] of calls) {
-      const scans = plansOf(call).filter((detail) => /^SCAN\b/.test(detail));
+      // A MAX() no index serves reads the whole table too, and its plan is SEARCH with no index named.
+      const scans = plansOf(call).filter((detail) => /^SCAN\b|^SEARCH \w+$/.test(detail));
       expect(scans, name).toEqual([]);
     }
   });

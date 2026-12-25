@@ -1592,12 +1592,13 @@ export class Store {
   }
 
   editMessage(id: number, body: string, deliveredBody: string, truncated: boolean): void {
-    this.stmt('UPDATE messages SET body = ?, delivered_body = ?, truncated = ?, changed = (SELECT COALESCE(MAX(changed), 0) + 1 FROM messages) WHERE id = ?')
+    this.stmt('UPDATE messages SET body = ?, delivered_body = ?, truncated = ?, changed = (SELECT COALESCE(MAX(changed), 0) + 1 FROM messages WHERE changed IS NOT NULL) WHERE id = ?')
       .run(body, deliveredBody, truncated ? 1 : 0, id);
   }
 
+  // The condition is what lets the partial index answer; without it every row is read, at each poll.
   lastChange(): number {
-    return (this.stmt('SELECT COALESCE(MAX(changed), 0) AS n FROM messages').get() as CountRecord).n;
+    return (this.stmt('SELECT COALESCE(MAX(changed), 0) AS n FROM messages WHERE changed IS NOT NULL').get() as CountRecord).n;
   }
 
   changedAfter(change: number, limit: number): Array<{ message: MessageRow; recipients: string[]; change: number }> {
