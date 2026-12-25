@@ -1081,3 +1081,15 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, to: str
   const one = m.owner !== undefined && several ? '\n' + ONE_ANSWERS : '';
   return head + wrote + '\n' + deliveredBody + refs + one + '\n' + replyFooter(m, shell, added);
 }
+
+// What the broker says about the phone notifications. Never the server, a topic or the token.
+export interface NtfyState {
+  on: boolean;
+  pausedUntil?: number;
+  // group null: the threads without one.
+  failures: Array<{ group: string | null; reason: string; until: number }>;
+  // Why it is off, when the setup file cannot be used.
+  reason?: string;
+}
+
+export type NtfyTestResult = { sent: true } | { sent: false; reason: string };

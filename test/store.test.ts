@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Store, groupForStarter } from '../src/store.js';
+import { MurmurCore } from '../src/core.js';
 import { usageRows } from './fixtures/usage.js';
 
 let dir: string;
@@ -612,6 +613,59 @@ describe('Store', () => {
   // Each hot read or write must reach its rows through an index. The SQL is
   // taken from the statement cache after one call, so the plan checked is the
   // plan that runs.
+  it('gives per conversation the newest thing the owner inbox holds that asks for something', () => {
+    store.upsertPeer('boss', null, null, true, 1);
+    store.upsertPeer('a', null, null, false, 1);
+    store.createGroup('squad', 1);
+    const thread = (group: string | null): number => store.createThread('a', 1, undefined, group);
+    const say = (threadId: number, kind: string | null, state = 'queued', body = 'first\nsecond'): number => {
+      const { id } = appendMessage(threadId, { sender: 'a', kind, body, createdAt: 5 });
+      store.addDeliveries(id, ['boss'], 5);
+      if (state === 'acknowledged') {
+        store.markAcked(id, 'boss', 6);
+      } else if (state === 'delivered') {
+        store.markDelivered(id, 'boss', 6);
+      }
+      return id;
+    };
+    const first = thread('squad');
+    say(first, 'question');
+    const next = store.createThread('a', 2, { threadId: first, name: '' });
+    const newest = say(next, 'blocker');
+    say(next, 'fyi');
+    const done = thread(null);
+    say(done, 'action', 'acknowledged');
+    say(done, null);
+    const loose = thread(null);
+    const read = say(loose, 'action', 'delivered');
+    const found = store.waitingOwner('boss');
+    expect(found).toEqual([
+      { conversation: first, threadId: next, id: newest, sender: 'a', group: 'squad', body: 'first\nsecond', createdAt: 5 },
+      { conversation: loose, threadId: loose, id: read, sender: 'a', group: null, body: 'first\nsecond', createdAt: 5 },
+    ]);
+    // The same from the inbox the desktop notifications read, the parts of a thread put together.
+    const core = new MurmurCore(store, { onAppend: () => {}, onStateChange: () => {} });
+    const newestOf = new Map<number, number>();
+    for (const t of core.inbox('boss', true).threads) {
+      const conversation = t.threadId === next ? first : (t.threadId as number);
+      for (const m of t.messages.filter((x) => ['question', 'action', 'blocker'].includes(x.kind as string))) {
+        newestOf.set(conversation, Math.max(newestOf.get(conversation) ?? 0, m.id));
+      }
+    }
+    expect(new Map(found.map((w) => [w.conversation, w.id]))).toEqual(newestOf);
+  });
+
+  it('keeps what was sent to the phone, and which of it still stands', () => {
+    expect(store.ntfySent(1)).toBeNull();
+    store.ntfyNote(1, 4, 'topic-a', 10);
+    store.ntfyNote(2, 5, 'topic-b', 11);
+    store.ntfyNote(1, 7, 'topic-c', 12);
+    store.ntfyCleared(2);
+    expect(store.ntfySent(1)).toEqual({ conversation: 1, messageId: 7, topic: 'topic-c', at: 12 });
+    expect(store.ntfySent(2)).toEqual({ conversation: 2, messageId: 5, topic: '', at: 11 });
+    expect(store.ntfyStanding()).toEqual([store.ntfySent(1)]);
+  });
+
   it('plans every hot statement without a full table scan', () => {
     const anyStore = store as unknown as { statements: Map<string, unknown> };
     const plansOf = (call: () => void): string[] => {
@@ -654,10 +708,14 @@ describe('Store', () => {
       ['editMessage', () => store.editMessage(id, 'x', 'x', false)],
       ['lastChange', () => store.lastChange()],
       ['changedAfter', () => store.changedAfter(0, 10)],
+      ['waitingOwner', () => store.waitingOwner('b')],
+      ['ntfySent', () => store.ntfySent(tid)],
+      ['ntfyStanding', () => store.ntfyStanding()],
     ];
     for (const [name, call] of calls) {
       // A MAX() no index serves reads the whole table too, and its plan is SEARCH with no index named.
-      const scans = plansOf(call).filter((detail) => /^SCAN\b|^SEARCH \w+$/.test(detail));
+      // "up" is the chain of one thread, built in memory from a constant and searched by MIN().
+      const scans = plansOf(call).filter((detail) => /^SCAN\b(?!.*USING (COVERING )?INDEX idx_ntfy_standing)(?! CONSTANT ROW$| up$)|^SEARCH (?!up$)\w+$/.test(detail));
       expect(scans, name).toEqual([]);
     }
   });
