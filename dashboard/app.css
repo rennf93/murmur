@@ -795,6 +795,7 @@ textarea.sm { min-height: 56px; }
 .cm-row:hover { background: var(--surface-sunken); }
 .cm-row :is(b, small) { flex: 1 1 100%; }
 .cm-row small { color: var(--fg-3); }
+.cm-label { padding: 6px 8px 0; font-size: 12px; font-weight: 500; color: var(--fg-3); }
 .cm-row time { margin-left: auto; }
 /* A column of parts shrinks and stretches its buttons: these keep their own size. */
 .cm-detail > * { flex: none; }

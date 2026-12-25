@@ -44,15 +44,14 @@ function load(get, show = listed) {
   return node;
 }
 const ask = (query) => api('/api/commits?' + new URLSearchParams(query));
-// The rest of a list, behind a button that puts it at its end.
-function rest(list, items, text, tip) {
+// The rest of a list, behind a button that puts it at its end. label: a line above it there.
+function rest(list, items, text, tip, label) {
   const more = h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'all', text, tip, onclick: () => {
-    const first = list.children.length;
+    if (label) list.append(h('li', { class: 'cm-label', text: label }));
     list.append(...items);
     more.parentNode.remove();
     // The button went: the focus goes to the first one it brought.
-    const brought = list.children[first];
-    (brought.querySelector('button') ?? brought.querySelector('a')).focus();
+    (items[0].querySelector('button') ?? items[0].querySelector('a')).focus();
   } });
   return h('div', { class: 'set-row end' }, more);
 }
@@ -64,7 +63,8 @@ function ofThread(res) {
   const others = res.commits.filter((c) => !c.named);
   const list = rows(named);
   return [named.length ? null : muted('No message here names a commit.'), list,
-    others.length ? rest(list, [...rows(others).children], fmtN(others.length) + ' more made by its sessions meanwhile', 'List them here') : null,
+    others.length ? rest(list, [...rows(others).children], fmtN(others.length) + ' more made by its sessions meanwhile', 'List them here',
+      'Made by its sessions meanwhile') : null,
     res.reason ? muted(plain(res.reason)) : null].filter(Boolean);
 }
 /** The part of the thread details, shut until pressed. t: the thread, which keeps the one answer for its number and its list.

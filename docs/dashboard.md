@@ -275,7 +275,7 @@ On **Members**, add a session by name or press **Remove**. **Table** and **Cards
 
 Turn on **Commits** under [Settings](#commits-and-search). murmur then shows which commits belong to a thread and to a session. [Commits in threads](concepts.md#commits) says how a commit gets there.
 
-- A thread's details have a **Commits** part. Its number and its list are the commits the messages of the thread name. A button below, such as **12 more made by its sessions meanwhile**, lists the others in place. The list holds at most 100, the named ones first.
+- A thread's details have a **Commits** part. Its number and its list are the commits the messages of the thread name. A button below, such as **12 more made by its sessions meanwhile**, lists the others below them, under a line that says so. The list holds at most 100, the named ones first.
 - A session's page has a **Commits** card with the commits it took part in.
 
 A commit shows its hash, date, title, repository, number of files, tokens, sessions and verdicts. Press it for the whole window:

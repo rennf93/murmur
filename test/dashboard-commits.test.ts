@@ -82,8 +82,9 @@ describe('the commits of a thread', () => {
     expect([got.body.textContent.startsWith('Commits' + count), got.body.querySelectorAll('li').length]).toEqual([true, shown]);
     expect(got.body.textContent.includes('No message here names a commit.')).toBe(shown === 0);
     got.press(got.body, 'all');
-    expect([got.body.querySelectorAll('li').length, got.body.querySelector('[data-k="all"]')]).toEqual([shown + 2, null]);
-    expect(document.activeElement).toBe(got.body.querySelectorAll('li')[shown]!.querySelector('button'));
+    const lines = got.body.querySelectorAll('li');
+    expect([lines.length, lines[shown]!.textContent, got.body.querySelector('[data-k="all"]')]).toEqual([shown + 3, 'Made by its sessions meanwhile', null]);
+    expect(document.activeElement).toBe(lines[shown + 1]!.querySelector('button'));
   });
 
   it('say that they are off', async () => {
