@@ -112,6 +112,10 @@ async function dispatch(argv: string[], out: Sink, err: Sink, open: (url: string
       return 0;
     case 'hook':
       return cmdHook(argv.slice(1), out, err);
+    case 'work':
+      // The child a hook leaves behind, not typed by anybody. It exits itself, so a git that hangs cannot keep it.
+      await (await import('./work.js')).runWork(argv[1] ?? '');
+      return process.exit(0);
     case 'send':
       return cmdSend(argv.slice(1), out, err, 'session');
     case 'reply':

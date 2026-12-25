@@ -965,6 +965,17 @@ describe('slash', () => {
 
 const HOOK_USAGE = 'usage: murmur hook <session-start|prompt|stop|session-end|ask|answered> [--client claude|codex|gemini|zcode]\n';
 
+describe('work', () => {
+  it.each([['work'], ['work', 'not json']])('%s: prints nothing and always exits with 0', async (...argv) => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as never);
+    const cap = capture();
+    await runCli(argv, cap.io);
+    expect(exit).toHaveBeenCalledWith(0);
+    expect([cap.out, cap.err]).toEqual([[], []]);
+    exit.mockRestore();
+  });
+});
+
 describe('hook', () => {
   it('rejects an unknown hook event', async () => {
     const cap = capture();

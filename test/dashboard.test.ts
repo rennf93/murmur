@@ -10,6 +10,7 @@ import { Access } from '../src/access.js';
 import { proof } from '../src/address.js';
 import { NtfyFile } from '../src/ntfy.js';
 import { AssistantFile } from '../src/assistant.js';
+import { WorkFile } from '../src/commits.js';
 import type { LoginService } from '../src/at-login.js';
 import { runCli } from '../src/cli.js';
 import { startDashboard } from '../src/dashboard.js';
@@ -1439,5 +1440,91 @@ describe('the assistant routes', () => {
     responder = () => { throw new MurmurError('bad_request', 'only the dashboard sets up the assistant'); };
     expect((await call(dash, 'GET', '/api/assistant')).status).toBe(400);
     expect((await post({ on: true })).status).toBe(400);
+  });
+});
+
+describe('the commit routes', () => {
+  const file = new WorkFile(home);
+  const broker = (msg: Record<string, unknown>): unknown => (msg.action === 'work' || msg.action === 'reload' ? { commits: false, brain: false, online: false, known: 3, reason: 'r' } : { asked: msg.action });
+  const get = async (path: string, remote = false): Promise<Answer> => call(dash, 'GET', path, { remote });
+  const post = (path: string, body: unknown, remote = false): Promise<Answer> => call(dash, 'POST', path, { body, remote });
+  const off = { commits: false, brain: false, online: false };
+  beforeEach(() => {
+    rmSync(join(home, 'work.json'), { force: true });
+    responder = broker;
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['/api/commits?thread=7', { action: 'list', thread: 7 }],
+    ['/api/commits?session=ann', { action: 'list', session: 'ann' }],
+    ['/api/commits?hash=%204F2A9C1%20', { action: 'list', hash: '4f2a9c1' }],
+    ['/api/commit?repo=acme%2Frocket&sha=abc', { action: 'one', repo: 'acme/rocket', sha: 'abc' }],
+    ['/api/commit', { action: 'one', repo: '', sha: '' }],
+  ])('asks the broker for %s', async (path, asked) => {
+    expect((await get(path)).body).toEqual({ asked: asked.action });
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'commits', ...asked });
+  });
+
+  it('asks further and what stayed open, the second from this computer alone', async () => {
+    access.set({ sharing: true });
+    await post('/api/deeper', { query: 'limit' }, true);
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'commits', action: 'deeper', query: 'limit' });
+    await post('/api/commit/open', { repo: 'a/b', sha: 'c' });
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'commits', action: 'open', repo: 'a/b', sha: 'c' });
+    for (const path of ['/api/commit/open', '/api/work']) {
+      const res = await post(path, {}, true);
+      expect([res.status, code(res)]).toEqual([403, 'only_here']);
+    }
+    expect((await get('/api/work', true)).body).toMatchObject({ here: false, ...off, known: 3 });
+    access.set({ sharing: false });
+  });
+
+  it('checks each switch, writes it with the time commits were turned on, and has the broker read it', async () => {
+    expect((await post('/api/work', { commits: true, online: true })).body).toEqual({ here: true, commits: true, brain: false, online: true, known: 3, reason: 'r' });
+    expect(fake.request).toHaveBeenCalledWith({ type: 'commits', action: 'reload' });
+    const { since } = file.read();
+    expect(since).toBeGreaterThan(0);
+    await post('/api/work', { commits: true, brain: true });
+    expect(file.read()).toEqual({ commits: true, brain: true, online: true, since });
+    expect((await post('/api/work', { brain: 'yes' })).status).toBe(400);
+    expect(file.read().brain).toBe(true);
+  });
+
+  it('says a damaged file is damaged, and leaves it', async () => {
+    writeFileSync(join(home, 'work.json'), 'no');
+    expect((await get('/api/work')).body).toMatchObject({ ...off, reason: 'the setup file is damaged' });
+    const res = await post('/api/work', { commits: true });
+    expect([res.status, (res.body.error as { message: string }).message]).toEqual([400, 'the setup file is damaged; fix or delete work.json in the murmur home']);
+    expect(readFileSync(join(home, 'work.json'), 'utf8')).toBe('no');
+  });
+
+  it('passes on a file it cannot read at all', async () => {
+    mkdirSync(join(home, 'work.json'));
+    try {
+      expect((await get('/api/work')).status).toBe(500);
+      expect((await post('/api/work', { commits: true })).status).toBe(500);
+    } finally {
+      rmSync(join(home, 'work.json'), { recursive: true });
+    }
+  });
+
+  it('knows a home whose broker is elsewhere', async () => {
+    writeFileSync(join(home, 'remote'), '');
+    try {
+      expect((await get('/api/work')).body).toEqual({ remote: true });
+      expect((await post('/api/work', { commits: true })).status).toBe(400);
+    } finally {
+      rmSync(join(home, 'remote'));
+    }
+  });
+
+  it('says to restart a broker too old for it, and shows the switches without one', async () => {
+    responder = () => { throw new MurmurError('bad_request', 'unknown message type: commits'); };
+    expect((await get('/api/work')).body).toEqual({ here: true, old: true, ...off });
+    expect((await get('/api/commits?session=a')).status).toBe(409);
+    responder = () => { throw new MurmurError('broker_down', 'the broker is not running'); };
+    expect((await get('/api/work')).body).toEqual({ here: true, ...off });
+    responder = () => { throw new MurmurError('bad_request', 'only the dashboard reads the commits'); };
+    expect((await get('/api/work')).status).toBe(400);
   });
 });

@@ -8,6 +8,7 @@ import { Broker } from '../src/broker.js';
 import { MurmurClient } from '../src/client.js';
 import { ensureHome, getPaths, readToken } from '../src/config.js';
 import { MurmurCore } from '../src/core.js';
+import { WorkFile } from '../src/commits.js';
 import { startDashboard } from '../src/dashboard.js';
 import type { Dashboard, DashboardClient } from '../src/dashboard.js';
 import type { ProcInfo } from '../src/proc.js';
@@ -126,6 +127,15 @@ beforeAll(async () => {
   // As the assistant leaves a thread: a title, a theme and a line in its log, and what the call cost.
   store.assistantChange(toMe.threadId, { at: clock, model: 'haiku', titleWas: null, title: 'Changelog approval', theme: 'Release', group: null });
   store.assistantCall({ at: clock, provider: 'claude', model: 'haiku', threads: 1, tokens: 900, ms: 5, error: null });
+  // As a report of the lead's session leaves a commit, with a verdict and what was asked about it before.
+  new WorkFile(home).update((s) => { s.commits = true; });
+  broker.commits.reload();
+  await broker.commits.filled;
+  const named = await ask(lead, { type: 'send', threadId: null, to: ['checker'], body: 'Ship 4f2a9c1?', kind: 'question' });
+  await ask(checker, { type: 'reply', messageId: named.messageId, body: 'AGREE', verdict: 'agree' });
+  const sha = '4f2a9c1'.padEnd(40, '0');
+  store.saveCommits([{ repo: 'acme/rocket', sha, title: 'Add the limit', at: clock, branch: 'main', files: ['a.ts'], filesTotal: 1, checkpoint: 'c1', sessions: ['x-lead'], fresh: 1, cached: 2, github: true }], null);
+  store.saveOpenPoints('acme/rocket', sha, { model: 'haiku', at: clock, tokens: 5, open: ['a'], dropped: ['b'] });
 
   const access = new Access(home);
   key = (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
@@ -176,9 +186,7 @@ describe('the demo in the docs', () => {
     const source = readFileSync(new URL('../src/dashboard.ts', import.meta.url), 'utf8');
     const server = new Set([...source.matchAll(/'(\/api\/[a-z/-]+)'/g)].map((m) => m[1]));
     const fake = new Set((win.murmurDemo.routes as string[]).map((r) => r.split(' ')[1]));
-    // The demo is ahead: the page is built against these before the server has them.
-    const ahead = ['/api/commits', '/api/commit', '/api/commit/open', '/api/work', '/api/deeper'];
-    expect([...fake].filter((r) => !ahead.includes(r as string)).sort()).toEqual([...server].sort());
+    expect([...fake].sort()).toEqual([...server].sort());
   });
 
   it('answers a route it does not know like an older broker', async () => {
@@ -207,6 +215,8 @@ describe('the demo in the docs', () => {
     ['map of one group', (_i, g) => '/api/map?since=0&group=' + g],
     ['status', () => '/api/status'],
     ['the assistant', () => '/api/assistant'],
+    ['the switches for commits', () => '/api/work'],
+    ['the commits of a session', (_i, _g, h) => '/api/commits?session=' + (h === 'lead' ? h : 'api-builder')],
     ['settings', () => '/api/settings'],
     ['groups', () => '/api/groups'],
     ['access', () => '/api/access'],
@@ -228,6 +238,15 @@ describe('the demo in the docs', () => {
       return names(list.filter((t: Json) => t.title !== undefined && t.theme !== undefined).map(({ title, titleBy, theme, undo, label }: Json) => ({ title, titleBy, theme, undo, label })));
     };
     expect(await titled(demo)).toEqual(await titled(served));
+  });
+
+  it('gives one commit in the shape the server gives it', async () => {
+    const want = await served('/api/commit?repo=acme%2Frocket&sha=' + '4f2a9c1'.padEnd(40, '0'));
+    const first = (await demo('/api/commits?session=api-builder')).commits[0];
+    const got = await demo('/api/commit?repo=' + encodeURIComponent(first.repo) + '&sha=' + String(first.sha));
+    // The server asks what it costs only with the assistant on; a verdict on several commits says so.
+    const kept = (v: Json): string[] => names(v).filter((n) => !/\.(cost|several)$/.test(n));
+    expect(kept(got)).toEqual(kept(want));
   });
 
   it('titles threads in the demo, and takes a change back', async () => {
