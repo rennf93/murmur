@@ -1249,22 +1249,23 @@ export class MurmurCore {
     return count;
   }
 
-  // Copies what a session asks its user into the owner's inbox. One is open per
-  // session: a new one replaces it, the same text leaves it and its age alone unless its thread was closed.
-  askOwner(sessionId: number, body: string): { threadId: number; pushes: PushTarget[] } | null {
+  // Copies what a session asks its user into the owner's inbox. One is open per session and thread: a new one there
+  // replaces it, the same text leaves it and its age alone unless its thread was closed.
+  askOwner(sessionId: number, body: string, window = false): { threadId: number; pushes: PushTarget[] } | null {
     const row = this.store.sessionById(sessionId)!;
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
-    const open = row.askId === null ? null : this.store.messageById(row.askId);
-    if (open?.body === body && this.continuable(open.threadId) &&
-      this.store.getDeliveries(open.id).some((d) => d.recipient === owner && ['queued', 'sent', 'delivered'].includes(d.state))) {
-      return null;
-    }
     const line = firstLine(body);
     const start = row.start === null ? null : this.store.messageById(row.start);
     const under = start !== null && !this.store.leftThread(start.threadId).has(row.handle) ? start : null;
     const last = under !== null ? null : this.store.askThread(row.handle);
     // Once the owner answered, only the same question stays there.
     const kept = last === null || (last.answered && firstLine(last.asked) !== line) ? null : last;
+    // Where it goes on in a new part of a full thread, the one left there is done too.
+    const held = this.store.openQuestions(sessionId).find((q) => q.threadId === (under?.threadId ?? kept?.threadId));
+    const open = held === undefined ? null : this.store.messageById(held.messageId);
+    if (open?.body === body && this.continuable(open.threadId) && this.waitsOn(open.id, owner)) {
+      return null;
+    }
     let sent: { result: { messageId: number; threadId: number }; pushes: PushTarget[] };
     if (under !== null) {
       sent = this.askUnder(row.handle, owner, under, body);
@@ -1276,9 +1277,15 @@ export class MurmurCore {
     }
     const { result, pushes } = sent;
     // Only now: a refused question leaves the open one.
-    this.settleAsk(sessionId);
-    this.store.updateSession(sessionId, { askId: result.messageId });
+    if (held !== undefined) {
+      this.done(sessionId, held);
+    }
+    this.store.putOpenQuestion(sessionId, result.threadId, result.messageId, window);
     return { threadId: result.threadId, pushes };
+  }
+
+  private waitsOn(messageId: number, owner: string): boolean {
+    return this.store.getDeliveries(messageId).some((d) => d.recipient === owner && UNREAD_STATES.includes(d.state));
   }
 
   // A question under the message that started the turn. It answers nothing, so no delivery is marked replied, and
@@ -1320,17 +1327,22 @@ export class MurmurCore {
     this.store.updateSession(sessionId, { start: sent ? start : null });
   }
 
-  // Marks the owner's copy done, as their ack would.
-  settleAsk(sessionId: number): void {
-    const { askId } = this.store.sessionById(sessionId)!;
-    if (askId === null) {
-      return;
+  // Marks the open questions done, of the question window alone when asked so.
+  settleAsk(sessionId: number, windowOnly = false): void {
+    for (const open of this.store.openQuestions(sessionId)) {
+      if (open.window || !windowOnly) {
+        this.done(sessionId, open);
+      }
     }
+  }
+
+  // Marks the owner's copy done, as their ack would.
+  private done(sessionId: number, open: { threadId: number; messageId: number }): void {
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
     // Nothing pulls the owner's mail, so it may still be queued, which ack passes over.
-    this.read(owner, [askId]);
-    this.ack(owner, [askId]);
-    this.store.updateSession(sessionId, { askId: null });
+    this.read(owner, [open.messageId]);
+    this.ack(owner, [open.messageId]);
+    this.store.dropOpenQuestion(sessionId, open.threadId);
   }
 
   // Full bodies for the requested messages the handle was addressed in,

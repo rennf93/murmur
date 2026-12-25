@@ -942,12 +942,13 @@ export class Broker {
   private async keepAsk(sessionId: number, event: HookEvent, ask: string | null | undefined, typed: boolean): Promise<void> {
     try {
       if ((event === 'stop' || event === 'ask') && typeof ask === 'string' && ask !== '') {
-        const sent = this.core.askOwner(sessionId, ask);
+        const sent = this.core.askOwner(sessionId, ask, event === 'ask');
         if (sent !== null) {
           await this.executePushes(sent.pushes);
         }
       } else if ((event === 'prompt' && typed) || event === 'answered' || event === 'session-end') {
-        this.core.settleAsk(sessionId);
+        // The closing window answers what it asked, not what a stop asked.
+        this.core.settleAsk(sessionId, event === 'answered');
       }
     } catch {
       // The session stays as it was.

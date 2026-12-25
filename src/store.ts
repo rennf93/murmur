@@ -48,7 +48,6 @@ export interface SessionRow {
   displacedFrom: string | null;
   // The names the owner renamed this session away from, space separated; it cannot claim them back.
   renamedFrom: string | null;
-  askId: number | null;
   // The message that started the turn, or null.
   start: number | null;
   startedAt: number;
@@ -192,7 +191,6 @@ interface SessionRecord {
   pinned: number;
   displaced_from: string | null;
   renamed_from: string | null;
-  ask_id: number | null;
   start: number | null;
   started_at: number;
   updated_at: number;
@@ -283,6 +281,16 @@ CREATE TABLE IF NOT EXISTS thread_left (
   handle TEXT NOT NULL,
   removed INTEGER NOT NULL,
   PRIMARY KEY (thread_id, handle)
+);
+-- The owner's copies that are still open, one for each session and thread. fresh: copied in the turn that is running;
+-- window: the question window opened it.
+CREATE TABLE IF NOT EXISTS open_questions (
+  session_id INTEGER NOT NULL,
+  thread_id INTEGER NOT NULL,
+  message_id INTEGER NOT NULL,
+  fresh INTEGER NOT NULL,
+  window INTEGER NOT NULL,
+  PRIMARY KEY (session_id, thread_id)
 );
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -390,7 +398,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['threads', 'group_name', 'TEXT'],
   // The thread the opening message named; it counts only while both are in one group.
   ['threads', 'parent', 'INTEGER'],
-  // The owner's open copy of what the session asked its user.
+  // Unused since open_questions; an older broker on this database still reads it.
   ['sessions', 'ask_id', 'INTEGER'],
   // The message that started the session's turn.
   ['sessions', 'start', 'INTEGER'],
@@ -549,7 +557,6 @@ function toSessionRow(r: SessionRecord): SessionRow {
     pinned: r.pinned === 1,
     displacedFrom: r.displaced_from,
     renamedFrom: r.renamed_from,
-    askId: r.ask_id,
     start: r.start,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
@@ -796,6 +803,14 @@ export class Store {
           'AND EXISTS (SELECT 1 FROM deliveries d JOIN peers p ON p.handle = d.recipient WHERE d.message_id = m.id AND p.is_owner = 1))',
         );
         db.pragma('user_version = 3');
+      }
+      // The one open question of a session was a column of its row.
+      if ((db.pragma('user_version', { simple: true }) as number) < 4) {
+        db.exec(
+          'INSERT OR IGNORE INTO open_questions (session_id, thread_id, message_id, fresh, window) ' +
+          'SELECT s.id, m.thread_id, m.id, 0, 0 FROM sessions s JOIN messages m ON m.id = s.ask_id',
+        );
+        db.pragma('user_version = 4');
       }
       // Replies an older version left at delivered count as read. Idempotent.
       db.exec(
@@ -1685,6 +1700,21 @@ export class Store {
     this.stmt('UPDATE threads SET ' + sets.join(', ') + ' WHERE id = ?').run(...params, threadId);
   }
 
+  openQuestions(sessionId: number): Array<{ threadId: number; messageId: number; fresh: boolean; window: boolean }> {
+    const recs = this.stmt('SELECT thread_id, message_id, fresh, window FROM open_questions WHERE session_id = ? ORDER BY message_id')
+      .all(sessionId) as Array<{ thread_id: number; message_id: number; fresh: number; window: number }>;
+    return recs.map((r) => ({ threadId: r.thread_id, messageId: r.message_id, fresh: r.fresh === 1, window: r.window === 1 }));
+  }
+
+  putOpenQuestion(sessionId: number, threadId: number, messageId: number, window: boolean): void {
+    this.stmt('INSERT OR REPLACE INTO open_questions (session_id, thread_id, message_id, fresh, window) VALUES (?, ?, ?, 1, ?)')
+      .run(sessionId, threadId, messageId, window ? 1 : 0);
+  }
+
+  dropOpenQuestion(sessionId: number, threadId: number): void {
+    this.stmt('DELETE FROM open_questions WHERE session_id = ? AND thread_id = ?').run(sessionId, threadId);
+  }
+
   // Who is out of the thread, and whether the owner removed them.
   leftThread(threadId: number): Map<string, boolean> {
     const recs = this.stmt('SELECT handle, removed FROM thread_left WHERE thread_id = ' + FIRST_PART_SQL + ' ORDER BY handle')
@@ -2105,7 +2135,6 @@ export class Store {
       stateAt?: number;
       pinned?: 0 | 1;
       displacedFrom?: string | null;
-      askId?: number | null;
       start?: number | null;
       updatedAt?: number;
     },
@@ -2124,7 +2153,6 @@ export class Store {
       ['stateAt', 'state_at'],
       ['pinned', 'pinned'],
       ['displacedFrom', 'displaced_from'],
-      ['askId', 'ask_id'],
       ['start', 'start'],
       ['updatedAt', 'updated_at'],
     ];

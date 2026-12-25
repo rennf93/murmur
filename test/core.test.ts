@@ -4435,7 +4435,7 @@ describe('groups only the owner starts threads in', () => {
 
 describe('a session asking its user', () => {
   let id: number;
-  const open = (): number | null => store.sessionById(id)!.askId;
+  const open = (): number | null => store.openQuestions(id).at(-1)?.messageId ?? null;
   const state = (messageId: number): string => store.getDeliveries(messageId)[0]!.state;
 
   beforeEach(() => {
@@ -4532,6 +4532,34 @@ describe('a session asking its user', () => {
   const close = (threadId: number, patch: { state?: 'resolved'; archived?: boolean }): void => {
     core.updateThread('boss', { threadId, ...patch });
   };
+
+  it('keeps one question open in each thread, and only its own thread replaces it', () => {
+    startedBy('a');
+    core.askOwner(id, 'First?');
+    const first = open()!;
+    startedBy('b');
+    core.askOwner(id, 'Second?');
+    const second = open()!;
+    expect([state(first), state(second)]).toEqual(['queued', 'queued']);
+    core.startTurn(id, store.messageById(second)!.inReplyTo);
+    core.askOwner(id, 'Third?');
+    expect([state(first), state(second), state(open()!)]).toEqual(['queued', 'acknowledged', 'queued']);
+    core.settleAsk(id);
+    expect(store.openQuestions(id)).toEqual([]);
+    expect(state(first)).toBe('acknowledged');
+  });
+
+  it('leaves the question of the stop hook open when a question window closes', () => {
+    startedBy('a');
+    core.askOwner(id, 'Stopped?');
+    const stopped = open()!;
+    startedBy('b');
+    core.askOwner(id, 'Window?', true);
+    const window = open()!;
+    core.settleAsk(id, true);
+    expect([state(stopped), state(window)]).toEqual(['queued', 'acknowledged']);
+    expect(store.openQuestions(id)).toHaveLength(1);
+  });
 
   it('asks in the thread of the message that started the turn, without answering it', () => {
     const { threadId, messageId } = startedBy();
