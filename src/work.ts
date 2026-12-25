@@ -16,6 +16,8 @@ const LOG_BYTES = 16 * 1024 * 1024;
 // A compact transcript is often over 10 MB.
 const TRANSCRIPT_BYTES = 256 * 1024 * 1024;
 const TRANSCRIPT_CHARS = 100_000;
+const BATCH_BYTES = 64 * 1024 * 1024;
+const SESSIONS_MAX = 20;
 // Only these can be read: older ones are 12 hex characters and have no ref.
 const CHECKPOINT = /^[0-9A-Za-z]{26}$/;
 // Any line of the message: a squash keeps the trailers of its parts in the middle, where git's trailers do not look.
@@ -27,18 +29,40 @@ export interface GitOptions {
   signal?: AbortSignal;
 }
 
-function git(dir: string, args: string[], opts: GitOptions, input = '', maxBuffer = LOG_BYTES): Promise<string> {
+function gitBytes(dir: string, args: string[], opts: GitOptions, input = '', maxBuffer = LOG_BYTES): Promise<Buffer> {
   // A hook may have these set, and they would win over the folder.
   const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_COMMON_DIR: _common, GIT_INDEX_FILE: _index, ...env } = opts.env ?? process.env;
   return new Promise((resolve, reject) => {
     const child = execFile('git', ['--no-pager', '-C', dir, ...args], {
+      encoding: 'buffer',
       env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
       timeout: opts.limitMs ?? GIT_MS,
       killSignal: 'SIGKILL',
       maxBuffer,
       ...(opts.signal ? { signal: opts.signal } : {}),
     }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+    // git may end before it has read its input. The callback says what went wrong.
+    child.stdin?.on('error', () => {});
     child.stdin?.end(input);
+  });
+}
+
+const git = async (dir: string, args: string[], opts: GitOptions, input?: string, maxBuffer?: number): Promise<string> =>
+  (await gitBytes(dir, args, opts, input, maxBuffer)).toString();
+
+// Many objects in one process. Undefined for a name that is not there. git counts sizes in bytes.
+async function objects(dir: string, names: string[], opts: GitOptions): Promise<Array<string | undefined>> {
+  if (names.length === 0) return [];
+  const out = await gitBytes(dir, ['cat-file', '--batch'], opts, names.join('\n') + '\n', BATCH_BYTES);
+  let at = 0;
+  return names.map(() => {
+    const end = out.indexOf('\n', at);
+    const size = /^[0-9a-f]+ [a-z]+ (\d+)$/.exec(out.toString('utf8', at, end))?.[1];
+    at = end + 1;
+    if (size === undefined) return undefined;
+    const content = out.toString('utf8', at, at + Number(size));
+    at += Number(size) + 1;
+    return content;
   });
 }
 
@@ -131,20 +155,13 @@ type Fields = Record<string, unknown>;
 const fieldsOf = (v: unknown): Fields => (typeof v === 'object' && v !== null ? (v as Fields) : {});
 const count = (v: unknown): number => (Number.isSafeInteger(v) && (v as number) > 0 ? (v as number) : 0);
 
-const shown = async (dir: string, ref: string, path: string, opts: GitOptions): Promise<Fields> => fieldsOf(JSON.parse(await git(dir, ['show', ref + ':' + path], opts)));
-
 // The ref of each checkpoint. Listed, not built: the case of the folder between differs.
 async function checkpointRefs(dir: string, ids: string[], opts: GitOptions): Promise<Map<string, string>> {
-  const patterns = ids.filter((id) => CHECKPOINT.test(id)).map((id) => 'refs/entire/checkpoints/*/' + id);
-  // Without a pattern git lists every ref.
-  if (patterns.length === 0) return new Map();
-  const refs = (await git(dir, ['for-each-ref', '--format=%(refname)', ...patterns], opts)).split('\n').filter(Boolean);
-  return new Map(refs.map((ref) => [ref.slice(ref.lastIndexOf('/') + 1), ref]));
+  if (ids.length === 0) return new Map();
+  const wanted = new Set(ids);
+  const refs = (await git(dir, ['for-each-ref', '--format=%(refname)', 'refs/entire/checkpoints'], opts)).split('\n');
+  return new Map(refs.map((ref) => [ref.slice(ref.lastIndexOf('/') + 1), ref] as const).filter(([id]) => wanted.has(id)));
 }
-
-// The numbered folders, one for each session.
-const sessionFolders = async (dir: string, ref: string, opts: GitOptions): Promise<string[]> =>
-  (await git(dir, ['ls-tree', '--name-only', ref], opts)).split('\n').filter((name) => /^\d+$/.test(name));
 
 interface Checkpoint {
   sessions: string[];
@@ -161,25 +178,47 @@ function usageOf(v: unknown): Checkpoint['usage'] {
   return { fresh: sum('input_tokens', 'cache_creation_tokens', 'output_tokens'), cached: sum('cache_read_tokens') };
 }
 
-// A string says why it cannot be read.
-async function checkpoint(dir: string, ref: string | undefined, opts: GitOptions): Promise<Checkpoint | string> {
-  if (ref === undefined) return 'a checkpoint is not on this computer';
+const UNREADABLE = 'a checkpoint on this computer cannot be read';
+
+// Undefined for a file that is missing or is not JSON.
+function json(text: string | undefined): Fields | undefined {
   try {
-    const meta = await shown(dir, ref, 'metadata.json', opts);
-    if (!/^v?0\.1[34]\./.test(String(meta.cli_version))) return 'checkpoints of Entire ' + plain(String(meta.cli_version)).slice(0, 20) + ' are not read, only 0.13 and 0.14';
-    const sessions: string[] = [];
-    for (const folder of await sessionFolders(dir, ref, opts)) {
-      const id = (await shown(dir, ref, folder + '/metadata.json', opts)).session_id;
-      if (typeof id === 'string') sessions.push(plain(id));
+    return fieldsOf(JSON.parse(text!));
+  } catch {
+    return undefined;
+  }
+}
+
+// A string says why a checkpoint cannot be read. Two processes read the files of all of them: a
+// repository can hold thousands, and this runs after every turn.
+async function checkpoints(dir: string, ids: string[], opts: GitOptions): Promise<Map<string, Checkpoint | string>> {
+  const refs = await checkpointRefs(dir, ids, opts);
+  const read = new Map<string, Checkpoint | string>(ids.map((id) => [id, 'a checkpoint is not on this computer']));
+  const listed = [...refs];
+  const tops = await objects(dir, listed.map(([, ref]) => ref + ':metadata.json'), opts);
+  const readable = listed.flatMap(([id, ref], i) => {
+    const meta = json(tops[i]);
+    if (meta === undefined) {
+      read.set(id, UNREADABLE);
+    } else if (!/^v?0\.1[34]\./.test(String(meta.cli_version))) {
+      read.set(id, 'checkpoints of Entire ' + plain(String(meta.cli_version)).slice(0, 20) + ' are not read, only 0.13 and 0.14');
+    } else {
+      const sessions = Array.isArray(meta.sessions) ? Math.min(meta.sessions.length, SESSIONS_MAX) : 0;
+      return [{ id, meta, names: Array.from({ length: sessions }, (_, n) => ref + ':' + String(n) + '/metadata.json') }];
     }
-    return {
-      sessions,
+    return [];
+  });
+  const texts = await objects(dir, readable.flatMap((c) => c.names), opts);
+  let next = 0;
+  for (const { id, meta, names } of readable) {
+    const metas = texts.slice(next, (next += names.length)).map(json);
+    read.set(id, metas.includes(undefined) ? UNREADABLE : {
+      sessions: metas.flatMap((m) => (typeof m!.session_id === 'string' ? [plain(m!.session_id)] : [])),
       branch: typeof meta.branch === 'string' ? plain(meta.branch) : null,
       usage: usageOf(meta.token_usage),
-    };
-  } catch {
-    return 'a checkpoint on this computer cannot be read';
+    });
   }
+  return read;
 }
 
 function workCommit(repo: string, commit: Logged, read: Map<string, Checkpoint | string>, session: string): WorkCommit {
@@ -222,13 +261,8 @@ export async function findWork(input: { cwd: string; cliSessionId: string; ask: 
       const recent = await log(repo.dir, ['--exclude=refs/entire/*', '--exclude=refs/stash', '--all', '--since=' + new Date(input.ask.since).toISOString(),
         '--grep=^Entire-Checkpoint:'], bound);
       const ids = [...new Set([...named, ...recent].flatMap((c) => c.checkpoints).filter((id) => CHECKPOINT.test(id)))];
-      const refs = await checkpointRefs(repo.dir, ids, bound);
-      const read = new Map<string, Checkpoint | string>();
-      for (const id of ids) {
-        const data = await checkpoint(repo.dir, refs.get(id), bound);
-        read.set(id, data);
-        if (typeof data === 'string') reason ??= data;
-      }
+      const read = await checkpoints(repo.dir, ids, bound);
+      reason ??= [...read.values()].find((data) => typeof data === 'string');
       for (const commit of named) asked.push(workCommit(repo.name, commit, read, input.cliSessionId));
       for (const commit of recent) {
         const made = workCommit(repo.name, commit, read, input.cliSessionId);
@@ -253,8 +287,11 @@ export async function readTranscript(repoFolder: string, checkpointId: string, o
   try {
     const ref = (await checkpointRefs(repoFolder, [checkpointId], opts)).get(checkpointId);
     if (ref === undefined) return '';
-    for (const folder of await sessionFolders(repoFolder, ref, opts)) {
-      const start = count((await shown(repoFolder, ref, folder + '/metadata.json', opts)).compact_transcript_start);
+    // The numbered folders, one for each session.
+    const folders = (await git(repoFolder, ['ls-tree', '--name-only', ref], opts)).split('\n').filter((name) => /^\d+$/.test(name));
+    for (const folder of folders) {
+      const meta = fieldsOf(JSON.parse(await git(repoFolder, ['show', ref + ':' + folder + '/metadata.json'], opts)));
+      const start = count(meta.compact_transcript_start);
       const records = await git(repoFolder, ['show', ref + ':' + folder + '/transcript.jsonl'], opts, '', TRANSCRIPT_BYTES);
       for (const record of records.split('\n').slice(start)) {
         const said = spoken(record);

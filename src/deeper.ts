@@ -1,7 +1,7 @@
 // The search goes on where murmur's own messages end: Entire Brain on this computer, then Entire's search service.
 // What comes back is text of past sessions, so every result is one short line.
 
-import { findTool, oneLine, runTool } from './models.js';
+import { findTool, oneLine, plainLine, runTool } from './models.js';
 import type { ToolOptions } from './models.js';
 import type { Deeper } from './protocol.js';
 import { findRepos, repoAt } from './work.js';
@@ -10,7 +10,8 @@ const BRAIN_MS = 2000;
 const ONLINE_MS = 6000;
 const LINE_MAX = 200;
 const NOTE_MAX = 120;
-const ID_MAX = 40;
+// Whole session and conversation ids, so they can be opened.
+const ID_MAX = 48;
 
 export interface DeeperOptions extends ToolOptions {
   brainMs?: number;
@@ -31,7 +32,7 @@ function hit(parts: { source: string; kind: unknown; id: unknown; repo?: unknown
   const id = first(parts.id);
   const line = [parts.source, first(parts.kind), /^[0-9a-f]{40,}$/.test(id) ? id.slice(0, 10) : id.slice(0, ID_MAX), first(parts.repo),
     /^\d{4}-\d\d-\d\d/.exec(first(parts.date))?.[0], parts.title].filter(Boolean).join(' | ');
-  return { line: oneLine(line, LINE_MAX), text: Object.values(all).filter((v) => typeof v === 'string').join(' ').toLowerCase() };
+  return { line: plainLine(line, LINE_MAX), text: Object.values(all).filter((v) => typeof v === 'string').join(' ').toLowerCase() };
 }
 
 const brainHit = (r: Fields): Hit => hit({ source: 'Brain', kind: r.source, id: r.id, date: r.created_at, title: first(r.heading, r.excerpt, r.text) }, r);
@@ -48,8 +49,14 @@ async function ask(name: string, args: (limitMs: number) => Promise<string[]>, l
   const note = (why: string): Step => ({ hits: [], note: oneLine(name + ': ' + why, NOTE_MAX) });
   const tool = findTool('entire', opts);
   if (tool === null) return note('entire was not found on this computer');
+  const from = Date.now();
+  const slow = 'did not answer in ' + String(limitMs / 1000) + ' s';
   try {
-    const run = await runTool(tool.file, await args(limitMs), { cwd, env: tool.env, limitMs });
+    const argv = await args(limitMs);
+    // What it took to get the arguments comes off the same limit.
+    const left = limitMs - (Date.now() - from);
+    if (left <= 0) return note(slow);
+    const run = await runTool(tool.file, argv, { cwd, env: tool.env, limitMs: left });
     if (run.code !== 0) return note((run.err.trim() || run.out.trim()).split('\n')[0]!.replace(/^error: /i, '') || 'ended with code ' + String(run.code));
     const answer = fieldsOf(JSON.parse(run.out));
     // Brain says nothing is here for it: no result and no failure.
@@ -57,7 +64,9 @@ async function ask(name: string, args: (limitMs: number) => Promise<string[]>, l
     if (!Array.isArray(answer.results)) return note('gave an answer that cannot be read');
     return { hits: answer.results.map(fieldsOf).filter((r) => Object.keys(r).length > 0).map(read) };
   } catch (error) {
-    return note(error instanceof SyntaxError ? 'gave an answer that cannot be read' : (error as Error).message);
+    if (error instanceof SyntaxError) return note('gave an answer that cannot be read');
+    const why = (error as Error).message;
+    return note(why.startsWith('did not answer') ? slow : why);
   }
 }
 

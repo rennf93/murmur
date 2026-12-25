@@ -9,19 +9,22 @@ export interface Call {
   input: string;
 }
 
+// A program for a PATH of the test's own.
+export function scriptTool(dir: string, name: string, body: string): void {
+  const file = join(dir, name);
+  writeFileSync(file, `#!${process.execPath}\n${body}\n`);
+  chmodSync(file, 0o755);
+}
+
 // A stand-in for a command line tool: a small script that notes each call and then runs `body`, which has args, input and say().
 export function fakeTool(dir: string, name: string, body: string): { calls: () => Call[] } {
   const log = join(dir, name + '.calls');
-  const file = join(dir, name);
-  writeFileSync(file, `#!${process.execPath}
-const fs = require('fs');
+  scriptTool(dir, name, `const fs = require('fs');
 const args = process.argv.slice(2);
 const input = fs.readFileSync(0, 'utf8');
 const say = (...lines) => process.stdout.write(lines.map((l) => typeof l === 'string' ? l : JSON.stringify(l)).join('\\n') + '\\n');
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), env: process.env, input }) + '\\n');
-${body}
-`);
-  chmodSync(file, 0o755);
+${body}`);
   return { calls: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Call) : []) };
 }
 

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -74,6 +74,37 @@ describe('the deeper search', () => {
     const tool = entire('');
     await goDeeper('q', { brain: false, online: true }, { both: true, cwd, ...(repos ? { repos } : {}) }, tool.set);
     expect(tool.calls()[0]!.args.slice(7, -2)).toEqual(flags);
+  });
+
+  it.each([
+    ['a session', '0f8fad5b-d9cb-469f-a165-70867728950e'],
+    ['a conversation', 'conversation:0123456789abcdef0123456789abcdef'],
+  ])('keeps the id of %s and a long name whole', async (_, id) => {
+    const heading = 'feature/invoice-export-2026-rounding-of-the-last-day';
+    const tool = entire(json({ results: [{ source: 'history', id, heading }] }));
+    const got = await goDeeper('q', { brain: true, online: false }, { both: true, cwd: repo }, tool.set);
+    expect(got.lines).toEqual(['Brain | history | ' + id + ' | ' + heading]);
+  });
+
+  // A stand-in for git that is put before the real one.
+  function slowGit(bin: string, script: string): void {
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\n' + script + '\n');
+    chmodSync(join(bin, 'git'), 0o755);
+  }
+
+  it('gives the search only what looking for repositories left of the limit', async () => {
+    const tool = entire('', `setTimeout(() => say({ results: [] }), 400);`);
+    slowGit(tool.bin, 'case "$*" in *rev-parse*) /bin/sleep 0.4; echo /x/.git; echo /x;; *) exit 1;; esac');
+    const got = await goDeeper('q', { brain: false, online: true }, { both: true, cwd: repo }, { ...tool.set, onlineMs: 700 });
+    expect(got.notes).toEqual(['Entire: did not answer in 0.7 s']);
+  });
+
+  it('starts no search when looking for repositories used up the limit', async () => {
+    const tool = entire('');
+    slowGit(tool.bin, 'exec /bin/sleep 30');
+    const got = await goDeeper('q', { brain: false, online: true }, { both: true, cwd: repo }, { ...tool.set, onlineMs: 100 });
+    expect(got.notes).toEqual(['Entire: did not answer in 0.1 s']);
+    expect(tool.calls()).toEqual([]);
   });
 
   it('says nothing where there is no Brain', async () => {
