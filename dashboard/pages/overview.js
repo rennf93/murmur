@@ -18,6 +18,7 @@ import { start } from '../frame.js';
 import { attentionRows, owed, paintAttention } from '../overview-attention.js';
 import { paintMap, rightNow, travel } from '../overview-map.js';
 import { short, usageSums } from '../usage-sums.js';
+import { givenName } from '../thread-name.js';
 
 const SKELETON_AFTER = 150;
 // The frame's timer ticks every 10 s, so this asks on the sixth tick.
@@ -107,7 +108,7 @@ function paintGroups() {
 /** "api-lead in Release 2.4", where the thread's name is known. */
 function saidIn(m) {
   const t = state.index.get(m.threadId);
-  const name = t && (t.name || subjectParts(null, t.first).text);
+  const name = t && (givenName(t) || subjectParts(null, t.first).text);
   const own = !name || name === subjectParts(null, m.firstLine).text;
   return nameOf(m.sender) + (own ? '' : ' in ' + name);
 }

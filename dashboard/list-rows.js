@@ -4,6 +4,7 @@ import { KINDS, lineUnder, nameOf } from './format.js';
 import { withAsked } from './links.js';
 import { headGroups } from './group-facts.js';
 import { clearFilters, setFilter, setPeerQuery, setPeopleTab, setPersonFilter, setViewName, setWords, toggleKind } from './store.js';
+import { givenName } from './thread-name.js';
 
 const SHOWS = ['open', 'resolved', 'archived', 'all'];
 /** What the list shows, as an address says it. The default is left out. */
@@ -35,7 +36,8 @@ export function rowGroups(group, sentTo) {
   return { team: team || null, more: behind.length, listed };
 }
 
-const metaOf = (t) => ({ name: (t && t.name) || null, tstate: t && t.state === 'resolved' ? 'resolved' : 'open', archived: !!(t && t.archived) });
+const metaOf = (t) => ({ name: givenName(t), topic: (t && t.name) || null,
+  tstate: t && t.state === 'resolved' ? 'resolved' : 'open', archived: !!(t && t.archived) });
 /** The last message of a thread as far as the page knows it; `newest` stands in for one it has not loaded. */
 function latestOf(id, newest) {
   const e = state.index.get(id);
@@ -63,7 +65,7 @@ function waitingRows() {
       lastAt: known ? Math.max(known.lastAt, last) : last,
       kinds: known ? known.kinds : [...new Set(msgs.map((m) => m.kind).filter(Boolean))],
       pending: t.unread,
-      preview: lineUnder((known || t).name || subject, latestOf(t.threadId, newest), participants),
+      preview: lineUnder(givenName(known || t) || subject, latestOf(t.threadId, newest), participants),
       group: (known || t).group,
       groups: (known && known.groups && known.groups.length ? known.groups : state.tgroups.get(t.threadId)) || [],
     }, metaOf(known || t));
@@ -75,11 +77,11 @@ const passes = (r) => {
 };
 /** The typed words in the title, the people and the first lines of what waits: all the page knows of it. */
 function waitsWith(r) {
-  const text = ['t' + r.id, r.name, r.subject, ...r.participants.map(nameOf), ...r.said].join('\n').toLowerCase();
+  const text = ['t' + r.id, r.name, r.topic, r.subject, ...r.participants.map(nameOf), ...r.said].join('\n').toLowerCase();
   return state.words.toLowerCase().split(/\s+/).every((w) => text.includes(w));
 }
 const allRows = () => state.threads.map((t) => Object.assign({ id: t.threadId, subject: t.first, participants: t.participants, count: t.messages,
-  lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: lineUnder(t.name || t.first, latestOf(t.threadId), t.participants), hit: t.hit,
+  lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: lineUnder(givenName(t) || t.first, latestOf(t.threadId), t.participants), hit: t.hit,
   group: t.group, groups: (t.groups && t.groups.length ? t.groups : state.tgroups.get(t.threadId)) || [] }, metaOf(t))).filter(passes);
 export function baseRows() {
   const rows = state.view === 'waiting' ? waitingRows().filter(waitsWith) : allRows();

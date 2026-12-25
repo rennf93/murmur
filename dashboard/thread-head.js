@@ -21,6 +21,7 @@ import {
 } from './store.js';
 import { bulkApply, markDoneUi } from './bulk.js';
 import { OLD, none } from './rows.js';
+import { givenName, titleFacts } from './thread-name.js';
 
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
@@ -32,8 +33,8 @@ function threadLink(id) {
     a.replaceChildren(...[sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || 'Thread t' + id].filter(Boolean));
   };
   const known = state.index.get(id);
-  if (known) paint(known.name, known.first);
-  else { paint(null, 'Thread t' + id); headOf(id).then((d) => paint(d.name, d.messages[0] && d.messages[0].firstLine), () => {}); }
+  if (known) paint(givenName(known), known.first);
+  else { paint(null, 'Thread t' + id); headOf(id).then((d) => paint(givenName(d), d.messages[0] && d.messages[0].firstLine), () => {}); }
   return a;
 }
 const linkLine = (text, id) => (id ? h('p', { class: 'tv-sub tv-link' }, h('span', { text }), threadLink(id)) : null);
@@ -55,12 +56,14 @@ export async function relink(t) {
   followChain(t);
 }
 /** The thread's own group, "No group" where it would stand, and apart from it the other groups it was sent to. */
-function groupBadges(own, sent) {
+function groupBadges(own, sent, theme) {
   const badge = (name) => h('a', { class: 'badge grp', href: group(name), tip: GROUP_SAYS, text: '@' + name });
   const more = sent.length > 1
     ? Object.assign(plusBtn(sent.length - 1, 'Groups', () => sent.map(groupItem), 'badge'), { id: 'tv-plus-groups' }) : null;
-  if (own === undefined) return sent.length ? [badge(sent[0]), more] : null;
-  return [own ? badge(own) : state.groups.length ? h('span', { class: 'no-group', text: 'No group' }) : null,
+  // Without a team, the assistant's word for what the thread is about stands where the team would.
+  const about = theme && !own ? h('span', { class: 'badge', tip: 'What the assistant says it is about', tabindex: '0', text: theme }) : null;
+  if (own === undefined) return sent.length ? [badge(sent[0]), more] : about;
+  return [own ? badge(own) : about || (state.groups.length ? h('span', { class: 'no-group', text: 'No group' }) : null),
     sent.length ? h('span', { class: 'sent-to' }, 'Sent to ', badge(sent[0]), more) : null];
 }
 /* A move or a new name made elsewhere sends no message, and who leaves says only that, so the open thread is asked where it stands. */
@@ -69,8 +72,9 @@ export const followGroup = atMostEvery(8000, async () => {
   if (!t || t.group === undefined || document.hidden) return;
   const now = await api('/api/thread?threadId=' + t.id + '&around=0&radius=0').catch(() => null);
   if (!now || state.thread !== t) return;
-  if (now.name === t.name && now.group === t.group && now.parent === t.parent && String(outOf(now)) === String(outOf(t))) return;
-  Object.assign(t, { name: now.name, group: now.group, parent: now.parent, left: now.left });
+  const same = ['name', 'title', 'undo', 'theme', 'group', 'parent'].every((k) => now[k] === t[k]);
+  if (same && String(outOf(now)) === String(outOf(t))) return;
+  Object.assign(t, { name: now.name, group: now.group, parent: now.parent, left: now.left }, titleFacts(now));
   repaintHeadFull();
 });
 async function moveTo(t, name) {
@@ -85,9 +89,24 @@ function chooseGroup(t) {
   const choices = [item('No group', null), ...state.groups.map((g) => item('@' + g.name, g.name))];
   openMenu($('#tv-more', el.view), choices, { align: 'end', label: 'Move to a group' });
 }
+const UNDO_SAYS = 'Take back what the assistant did here';
+async function undoTitle(t) {
+  try {
+    const got = await api('/api/assistant/undo', { method: 'POST', body: { change: t.undo } });
+    toast(got.undone ? 'Taken back' : 'Nothing to take back');
+    const now = await headOf(t.id);
+    Object.assign(t, { name: now.name, group: now.group }, titleFacts(now));
+    const known = state.index.get(t.id);
+    if (known) Object.assign(known, { name: now.name, group: now.group }, titleFacts(now));
+    if (state.thread === t) repaintHeadFull();
+    redraw('list');
+    refreshSoon();
+  } catch (e) { toast(e.message, 'err'); }
+}
 function actions(t) {
   return [
     { label: 'Rename', icon: 'pencil', run: startRename },
+    t.undo ? { label: 'Undo the assistant', icon: 'undo', run: () => undoTitle(t) } : null,
     { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
     { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
     { label: 'People', icon: 'userplus', run: () => showPeople(t) },
@@ -105,7 +124,7 @@ const detailsButton = () => h('button', { type: 'button', class: 'icon-btn sm in
     else openPopover(e.currentTarget, infoNodes(state.thread), { label: 'Thread details', cls: 'tv-pop', align: 'end' });
   } }, icon('panelr', 's'));
 export function buildHead(t) {
-  const sp = subjectParts(t.name, threadSubject(t));
+  const sp = subjectParts(givenName(t), threadSubject(t));
   const resolved = t.state === 'resolved';
   const g = groupOfThread(t.id);
   const { own, sent } = headGroups(t.group, g ? [g.name] : (state.tgroups.get(t.id) || []));
@@ -120,12 +139,17 @@ export function buildHead(t) {
       h('div', { class: 'tv-title', id: 'tv-titlebox' },
         h('h2', { id: 'tv-title' }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
           h('span', { class: 'tv-t', tip: 'Click to rename', onclick: startRename, text: sp.text || 'Thread t' + t.id })),
-        h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename }, icon('pencil', 's'))),
+        t.titleBy === 'assistant'
+          ? h('span', { class: 'badge', tip: 'Named by the assistant', tabindex: '0', 'aria-label': 'Named by the assistant', text: 'AI' }) : null,
+        h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename }, icon('pencil', 's')),
+        t.undo ? h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-undo', 'aria-label': 'Undo what the assistant did',
+          tip: UNDO_SAYS, onclick: () => undoTitle(t) }, icon('undo', 's')) : null),
+      t.title && t.name ? h('p', { class: 'tv-sub tv-topic', tip: 'The topic the agents use', tabindex: '0', text: t.name }) : null,
       h('div', { class: 'tv-meta' },
         // An announcement would be a row of everyone.
         t.writers ? h('span', { class: 'who', text: 'To everyone' }) : plusId(stack(threadParticipants(t), 6), 'tv-plus-people'),
         h('span', { class: 'num', id: 'tv-count', tip: COUNT_SAYS, text: plural(threadCount(t), 'message', 'messages') }),
-        groupBadges(own, sent),
+        groupBadges(own, sent, t.theme),
         resolved ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved }, icon('check', 'xs'), 'Resolved') : null,
         t.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null,
         h('span', { class: 'wait-slot', id: 'tv-wait' })),

@@ -12,7 +12,7 @@ interface Query {
   searchPath: (v: View, offset: number, now: number, limit?: number) => string | null;
   marked: (snippet: string, old?: boolean) => Array<string | Fake>;
 }
-interface Results { results: (found: object, more: null) => unknown; byThread: (hits: object[]) => Array<[number, object[]]>; namesLike: (q: string) => { groups: object[]; sessions: object[] } }
+interface Results { results: (found: object, more: null, words?: string) => unknown; byThread: (hits: object[]) => Array<[number, object[]]>; namesLike: (q: string) => { groups: object[]; sessions: object[] } }
 
 let q: Query;
 let r: Results;
@@ -82,6 +82,19 @@ describe('dashboard search words', () => {
     const box = document.createElement('div') as unknown as Fake;
     box.append(...[r.results({ hits, total: 3, threads: { 1: { title: 'Limits' }, 2: { title: 'Limits' } } }, null)].flat(2).filter(Boolean) as Fake[]);
     expect(box.querySelectorAll('.sr-thread').map((s) => s.getAttribute('aria-label'))).toEqual(['Limits, t1', 'Limits, t2', 't3']);
+  });
+
+  it.each<[string, string, string, string[]]>([
+    ['every word, in any case', 'Retry limit of the queue', 'LIMIT retry*', ['Retry', 'limit']],
+    ['one word of two', 'Retry limit', 'retry port', []],
+    ['no words, a filter only', 'Retry limit', '', []],
+    ['marks of a pattern', 'why (not) c++', '(not) c++', ['(not)', 'c++']],
+  ])('marks in a title what was searched: %s', (_, title, words, marks) => {
+    const hits = [{ id: 1, threadId: 1, sender: 'bo', snippet: 'x', createdAt: 1, references: [] }];
+    const box = document.createElement('div') as unknown as Fake;
+    box.append(...[r.results({ hits, total: 1, threads: { 1: { title } } }, null, words)].flat(2).filter(Boolean) as Fake[]);
+    const head = box.querySelectorAll('h2')[0]!;
+    expect([head.textContent, head.querySelectorAll('mark').map((m) => m.textContent)]).toEqual([title, marks]);
   });
 
   it.each([['api', 1, 1], ['@team', 1, 0], ['api lead', 0, 1], ['', 0, 0]])('finds beside %j %i groups and %i sessions', (words, groups, sessions) => {

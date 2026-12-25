@@ -1,0 +1,167 @@
+/* The Assistant section of Settings. Its parts share one object, as: the card, what the server last said (v), what is typed and
+   not saved, the models once asked for, the last trial and the page's kit. */
+import { h } from './dom.js';
+import { api } from './api.js';
+import { DATE_SHORT, TIME, fmtN, now } from './format.js';
+import { thread } from './links.js';
+import { toast } from './windows.js';
+
+const ELSEWHERE = 'Change these on the computer that runs murmur.';
+const DOES = 'Gives new threads a short title, and a team or a theme. ';
+const PROVIDERS = [['claude', 'Claude'], ['codex', 'Codex'], ['hummin', 'Hummin'], ['local', 'Local']];
+/** Who gets the parts of messages the assistant reads. */
+function goes({ provider, model }) {
+  if (provider === 'local') return 'Local: nothing leaves your network.';
+  if (provider === 'hummin') return 'Parts of your messages go to the company behind the Hummin model: ' + model.split('/')[0] + '.';
+  return 'Parts of your messages go to ' + (provider === 'codex' ? 'OpenAI.' : 'Anthropic.');
+}
+const at = (ms) => TIME.format(ms) + (DATE_SHORT.format(ms) === DATE_SHORT.format(now()) ? '' : ' on ' + DATE_SHORT.format(ms));
+const post = (path, body) => api('/api/assistant' + path, { method: 'POST', body });
+
+/* k: the field it saves, if one. */
+async function change(as, body, k) {
+  try {
+    as.v = await post('', body);
+    as.typed.delete(k);
+    // The list and the trial were another setup's.
+    if (body.provider !== undefined || body.address !== undefined) as.models = null;
+    if (body.provider !== undefined || body.model !== undefined) as.tried = null;
+  } catch (e) { toast(e.message, 'err'); }
+  paint(as);
+}
+/* A field and its Save button; Enter saves too. */
+function field(as, k, label, value, more, body) {
+  const input = h('input', { type: 'text', 'data-k': k, 'aria-label': label, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', ...more });
+  input.value = as.typed.get(k) ?? value;
+  input.addEventListener('input', () => as.typed.set(k, input.value));
+  const save = () => { if (input.value.trim()) change(as, body(input.value.trim()), k); };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+  const what = label.toLowerCase();
+  return [h('div', { class: 'field' }, input), as.kit.btn('save-' + k, 'Save', 'Save the ' + what, save, 'btn-outline', 'Save ' + what)];
+}
+/* The provider's own list, asked for only on a press. The box narrows it without a repaint, which would take the focus. */
+function modelList(as) {
+  const list = h('div', { class: 'set-ctl set-models', role: 'group', 'aria-label': 'Models' });
+  const fill = () => {
+    const q = (as.typed.get('find') || '').trim().toLowerCase();
+    const found = as.models.models.filter((m) => m.toLowerCase().includes(q));
+    list.replaceChildren(...found.map((m) => as.kit.btn('model:' + m, m, 'Use this model', () => change(as, { model: m }),
+      m === as.v.model ? 'btn-primary' : 'btn-outline')));
+    if (!found.length) list.append(h('span', { class: 'set-d', text: 'No model matches.' }));
+  };
+  const input = h('input', { type: 'text', 'data-k': 'find', 'aria-label': 'Search models', placeholder: 'Search models',
+    autocomplete: 'off', spellcheck: 'false' });
+  input.value = as.typed.get('find') || '';
+  input.addEventListener('input', () => { as.typed.set('find', input.value); fill(); });
+  fill();
+  return [h('div', { class: 'field set-more' }, input), list];
+}
+async function browse(as) {
+  try {
+    const { provider, address } = as.v;
+    as.models = await post('/models', { provider, ...(provider === 'local' && address ? { address } : {}) });
+  } catch (e) { toast(e.message, 'err'); }
+  paint(as);
+}
+function modelRow(as) {
+  const { v, kit, models } = as;
+  return kit.row('Model', models?.reason ? 'No list: ' + models.reason + '. Type the exact name.' : null, h('div', { class: 'set-ctl' },
+    field(as, 'model', 'Model', v.model, {}, (model) => ({ model })),
+    kit.btn('browse', 'Show models', 'Ask the provider which models it has', () => browse(as), 'btn-ghost'),
+    models?.models ? modelList(as) : null), true);
+}
+async function tryIt(as) {
+  as.tried = 'asking';
+  paint(as);
+  try { as.tried = await post('/try', {}); } catch (e) { as.tried = null; toast(e.message, 'err'); }
+  paint(as);
+}
+const placed = (t) => (t.team ? '@' + t.team : t.theme || 'no team');
+function triedRows({ tried, kit }) {
+  if (!tried || tried === 'asking') return [];
+  if (!tried.ok) return [h('p', { class: 'set-note', role: 'status', text: 'It did not work: ' + tried.reason + '.' })];
+  return [...tried.threads.map((t) => kit.row(t.title, 't' + t.threadId + ', ' + placed(t), null)),
+    h('p', { class: 'set-note', role: 'status', text: fmtN(tried.tokens) + ' tokens in ' + fmtN(tried.ms) + ' ms. Nothing was changed.' })];
+}
+async function undo(as, id) {
+  try {
+    const got = await post('/undo', { change: id });
+    toast(got.undone ? 'Taken back' : 'Nothing to take back');
+  } catch (e) { toast(e.message, 'err'); }
+  await refresh(as);
+}
+function changeRow(as, c) {
+  const said = ['t' + c.threadId, at(c.at), c.titleWas ? 'was "' + c.titleWas + '"' : null,
+    c.groupNow ? 'filed under @' + c.groupNow : null].filter(Boolean).join(', ');
+  const open = h('a', { class: 'btn btn-ghost btn-s', href: thread(c.threadId), 'data-k': 'open:' + c.id, tip: 'Open that thread', text: 'Open' });
+  return as.kit.row(c.title, said, h('div', { class: 'set-ctl' }, open, c.undoneAt === null
+    ? as.kit.btn('undo:' + c.id, 'Undo', 'Take back this change and the later ones of its thread', () => undo(as, c.id), 'btn-outline', 'Undo ' + c.title)
+    : h('span', { class: 'set-d', text: 'Undone' })));
+}
+/* A pause or failure, in the provider's own words. */
+function trouble({ v }) {
+  return [
+    v.old ? 'Restart the broker: it is older than this dashboard.' : null,
+    v.reason ? 'Off: ' + v.reason + '.' : null,
+    v.error ? 'Last error, ' + at(v.error.at) + ', ' + v.error.model + ': ' + v.error.message : null,
+    v.pausedUntil ? 'Paused until ' + at(v.pausedUntil) + '.' : null,
+  ].filter(Boolean).map((text) => h('p', { class: 'set-note', role: 'status', text }));
+}
+const usedSays = (v) => (v.provider === 'local' ? 'Local calls are not counted.' : fmtN(v.used) + ' of ' + fmtN(v.limit) + ' tokens used today.');
+/* On another device: what is set, and nothing to press. */
+function readOnly({ v, kit }) {
+  return [kit.row('Assistant', ELSEWHERE, h('span', { class: 'muted', text: v.on ? 'On' : 'Off' })),
+    kit.row('Model', goes(v), h('span', { class: 'muted', text: v.model })),
+    kit.row('Daily limit', v.used === undefined ? null : usedSays(v), h('span', { class: 'muted', text: fmtN(v.limit) + ' tokens' }))];
+}
+function setUp(as) {
+  const { v, kit } = as;
+  const sw = kit.switchEl('Assistant', v.on, 'Off: nothing is read and no model is asked', (on) => change(as, { on }));
+  sw.dataset.k = 'assistant';
+  const pills = h('div', { class: 'set-ctl', role: 'group', 'aria-label': 'Provider' }, PROVIDERS.map(([id, label]) => {
+    const b = kit.btn('provider:' + id, label, 'Ask through ' + label, () => change(as, { provider: id }), v.provider === id ? 'btn-primary' : 'btn-outline');
+    b.setAttribute('aria-pressed', String(v.provider === id));
+    return b;
+  }));
+  const trial = kit.btn('try', as.tried === 'asking' ? 'Asking...' : 'Try it', 'Name up to three recent threads, and change nothing',
+    () => { if (as.tried !== 'asking') tryIt(as); }, 'btn-outline');
+  return [
+    kit.row('Assistant', DOES + goes(v), sw),
+    kit.row('Provider', null, pills),
+    modelRow(as),
+    v.provider === 'local' ? kit.row('Address', 'The server that speaks for the model, on this computer or your network.', h('div', { class: 'set-ctl' },
+      field(as, 'address', 'Address', v.address || '', { placeholder: 'http://127.0.0.1:8080' }, (address) => ({ address }))), true) : null,
+    kit.row('Daily limit', v.used === undefined ? 'Tokens a day.' : usedSays(v), h('div', { class: 'set-ctl' },
+      field(as, 'limit', 'Daily limit', String(v.limit), { inputmode: 'numeric' }, (text) => ({ limit: Number(text) }))), true),
+    kit.row('Try it', 'Shows what it would do.', trial),
+    ...triedRows(as),
+  ];
+}
+function paint(as) {
+  const { v, card, kit } = as;
+  as.drawn = JSON.stringify(v);
+  const had = card.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  if (v.remote) {
+    card.replaceChildren(kit.row('Assistant', 'Set it on the computer that runs murmur.', null));
+    return;
+  }
+  card.replaceChildren(...[...(v.here ? setUp(as) : readOnly(as)), ...trouble(as), ...(v.changes || []).map((c) => changeRow(as, c))].filter(Boolean));
+  if (had) card.querySelector('[data-k="' + had + '"]')?.focus({ preventScroll: true });
+}
+async function refresh(as) {
+  let v;
+  try { v = await api('/api/assistant'); } catch (e) {
+    if (!as.v) as.card.replaceChildren(as.kit.row('Not available', e.message, null));
+    return;
+  }
+  // A repaint would drop what is being typed; an unchanged answer is not worth one.
+  const typing = as.card.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
+  if (typing || JSON.stringify(v) === as.drawn) return;
+  as.v = v;
+  paint(as);
+}
+export function assistantSection(kit) {
+  const sec = kit.section('Assistant');
+  const as = { card: sec.lastChild, kit, v: null, drawn: '', models: null, tried: null, typed: new Map() };
+  return { sec, refresh: () => refresh(as) };
+}

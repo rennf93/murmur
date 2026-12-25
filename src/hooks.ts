@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -8,12 +9,25 @@ import type { MachineRef } from './machine.js';
 import { currentHost } from './proc.js';
 import type { HostInfo } from './proc.js';
 import { BELL, CARDS_PER_PULL, MAX_BODY_CHARS } from './protocol.js';
-import type { FetchPushMessage, FetchPushResult, HookEvent, SessionMessage, SessionResult } from './protocol.js';
+import type { FetchPushMessage, FetchPushResult, HookEvent, SessionMessage, SessionResult, WorkAsk } from './protocol.js';
 import { ZCODE_DB } from './usage.js';
 
 export interface HookOutcome {
   exitCode: number;
   stdout: string;
+  // Commits the broker asks to have found, after the answer is printed.
+  work?: { client: HookClient; cwd: string; cliSessionId: string; ask: WorkAsk };
+}
+
+// Leaves `murmur work` behind, detached, so the session waits for nothing. That it cannot start changes nothing of the hook's.
+export function startWork(cli: string, work: NonNullable<HookOutcome['work']>): void {
+  try {
+    const child = spawn(process.execPath, [cli, 'work', JSON.stringify(work)], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+  } catch {
+    // The next turn asks again.
+  }
 }
 
 // The CLIs that drive murmur through command hooks. All four send the same
@@ -67,7 +81,7 @@ export async function runHook(
       conn.close();
     }, opts?.deadlineMs ?? HOOK_DEADLINE_MS);
     try {
-      const { handle, intro } = await conn.request<SessionResult>(sessionMessage(event, client, input, host, env, opts?.machine ?? thisMachineRef(), opts?.uptime ?? readUptime()));
+      const { handle, intro, work } = await conn.request<SessionResult>(sessionMessage(event, client, input, host, env, opts?.machine ?? thisMachineRef(), opts?.uptime ?? readUptime()));
       // The question window events sit around a tool call: they print nothing and pull nothing.
       if (event === 'session-end' || event === 'ask' || event === 'answered') {
         return { exitCode: 0, stdout: '' };
@@ -94,11 +108,10 @@ export async function runHook(
       if (result.news !== undefined) {
         parts.push(result.news);
       }
-      if (parts.length === 0) {
-        return { exitCode: 0, stdout: '' };
-      }
-      const text = parts.join('\n\n');
-      return { exitCode: 0, stdout: JSON.stringify(outputFor(client, event, text)) };
+      const stdout = parts.length === 0 ? '' : JSON.stringify(outputFor(client, event, parts.join('\n\n')));
+      const { cwd, sessionId: cliSessionId } = input;
+      const after = work === undefined || cwd === null || cliSessionId === null ? {} : { work: { client, cwd, cliSessionId, ask: work } };
+      return { exitCode: 0, stdout, ...after };
     } finally {
       clearTimeout(watchdog);
       conn.close();

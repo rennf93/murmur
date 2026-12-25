@@ -1,5 +1,6 @@
 /* The tables and charts of an export, made from the broker's answers. No DOM: the dashboard and `murmur export` use it. */
 import { dayRows, daysSvg, partsSvg } from './export-charts.js';
+import { givenName } from './thread-name.js';
 import { headline, rowsOf, sum, tokens, usageSums, ways } from './usage-ways.js';
 
 /** What a broker too old for a question is answered with: the words of restartNote (rows.js), which needs a DOM. */
@@ -58,7 +59,9 @@ export function threadSheet(ctx, threads, group = false) {
     ['Waits for', 'text', (t) => t.waitsFor?.join(', ')], ['Asked', 'text', (t) => t.asks?.join(', ')], ['Began in', 'id', (t) => t.parent],
   ] : [];
   return sheet(ctx, 'Threads', threads, [
-    ['Thread', 'id', (t) => t.threadId], ['Title', 'text', (t) => t.name || t.first], ['Group', 'text', (t) => t.group],
+    ['Thread', 'id', (t) => t.threadId], ['Title', 'text', (t) => givenName(t) || t.first],
+    // Beside a title, the topic the agents use.
+    ...(threads.some((t) => t.title) ? [['Topic', 'text', (t) => (t.title ? t.name : null)]] : []), ['Group', 'text', (t) => t.group],
     ['State', 'text', (t) => t.state], ['Messages', 'number', (t) => t.messages], ['Last message', 'time', (t) => t.lastAt],
     ['Participants', 'text', (t) => t.participants.join(', ')], ...more,
   ]);

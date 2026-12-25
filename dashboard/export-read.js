@@ -8,6 +8,7 @@ import {
   rightNowSheet, sessionSheet, sinceSheet, threadSheet, unansweredSheet, usageParts,
 } from './export-tables.js';
 import { tagsIn } from './tags.js';
+import { givenName } from './thread-name.js';
 
 export { OLD };
 
@@ -85,7 +86,7 @@ export async function bus(ctx) {
 
 // The first line as the broker cuts it (src/protocol.ts).
 const firstOf = (body) => body.split('\n', 1)[0].trim().slice(0, 100);
-const titleOf = ([first]) => first.name || firstOf(first.messages[0]?.body ?? '') || 't' + String(first.threadId);
+const titleOf = ([first]) => givenName(first) || firstOf(first.messages[0]?.body ?? '') || 't' + String(first.threadId);
 
 // A conversation as the writers take it. It names only who wrote, got a message or is tagged there.
 export function talk(at, all, parts, replaced) {
@@ -100,7 +101,7 @@ export function talk(at, all, parts, replaced) {
     tags: at.tags,
     threads: parts,
     subthreads: all.filter((t) => t.parent !== null && ids.has(t.parent) && !ids.has(t.threadId))
-      .map((t) => ({ threadId: t.threadId, title: t.name || t.first })),
+      .map((t) => ({ threadId: t.threadId, title: givenName(t) || t.first })),
     replaced: Object.fromEntries(messages.flatMap((m) => (replaced.has(m.id) ? [[m.id, replaced.get(m.id)]] : []))),
   };
 }

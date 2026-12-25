@@ -65,6 +65,10 @@ export class Fake {
     for (const c of [...this.childNodes]) c.remove();
     this.append(...kids);
   }
+  replaceWith(kid: Fake): void {
+    this.parent?.insertBefore(kid, this);
+    this.remove();
+  }
   remove(): void {
     if (!this.parent) return;
     const had = this.contains(page.activeElement) ? page.activeElement : null;
