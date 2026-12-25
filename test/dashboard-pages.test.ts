@@ -1011,6 +1011,34 @@ describe('copying', () => {
     expect(col.find((n) => n.dataset.tip === 'Copy m3')).toEqual([]);
   });
 
+  it.each(['change', 'reconnect'])('puts the new words of a question into its card on a %s', async (how) => {
+    let body = 'Go now?';
+    await open('usage', (url: string) => (url.includes('api/thread') ? { messages: [{ id: 7, body, deliveries: [] }] } : usage('2026-12-16', '2026-12-17')));
+    const { state } = await load<{ state: { latest: Map<number, { text: string }> } }>('state.js');
+    const { el } = await load<{ el: object }>('dom.js');
+    const cards = await load<{ renderCards: () => void; refreshDeliveries: () => Promise<void> }>('cards.js');
+    const message = { id: 7, seq: 1, threadId: 1, sender: 'a', body: 'Go?', firstLine: 'Go?', createdAt: 9 };
+    Object.assign(state, { thread: { id: 1, mode: 'latest', messages: [message] } });
+    const col = new El('div');
+    const card = (): El => col.find((n) => n.attrs.id === 'm-7')[0]!;
+    Object.assign(el, { conn: new El('i'), connText: new El('i'), view: { querySelector: (s: string) => (s === '#tv-col' ? col : s === '#m-7' ? card() : s === '#m-7 .msg-body' ? card().find((n) => n.className === 'msg-body')[0]! : null) } });
+    cards.renderCards();
+    if (how === 'change') {
+      const heard: Record<string, (ev: { data: string }) => void> = {};
+      vi.stubGlobal('EventSource', class { addEventListener(type: string, fn: (ev: { data: string }) => void): void { heard[type] = fn; } close(): void {} });
+      (await load<{ connectSSE: () => void }>('stream.js')).connectSSE();
+      heard.change!({ data: 'not json' });
+      heard.change!({ data: JSON.stringify({ ...message, body, firstLine: body }) });
+      expect(state.latest.get(1)!.text).toBe(body);
+    } else {
+      await cards.refreshDeliveries();
+    }
+    expect(card().find((n) => n.className === 'msg-body')[0]!.textContent).toBe(body);
+    const copied = await clipboard();
+    hit(by(col, 'copy-message m7')!);
+    expect(copied).toEqual([body]);
+  });
+
   it('gives the handle a group has now', async () => {
     let name = 'api';
     vi.stubGlobal('ResizeObserver', class { observe(): void {} });

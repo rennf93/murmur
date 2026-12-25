@@ -5,7 +5,7 @@ import { KEPT, api, key } from './api.js';
 import { ROOT } from './links.js';
 import { noteMessage, reloadAll, setStale, streamRound, threadCount } from './store.js';
 import { relink } from './thread-head.js';
-import { refreshDeliveries, showLive, syncThread } from './cards.js';
+import { refreshDeliveries, showEdit, showLive, syncThread } from './cards.js';
 
 export let es = null;
 export let retryTimer = null;
@@ -36,6 +36,14 @@ export function connectSSE() {
     const open = state.thread;
     if (open && m.threadId === open.id) showLive(m);
     else if (open && m.seq === 0 && threadCount(open) >= 500) relink(open);
+    streamRound();
+  });
+  // Not redrawn as a message: the map and the overview count and animate those.
+  es.addEventListener('change', (ev) => {
+    let m;
+    try { m = JSON.parse(ev.data); } catch (_) { return; }
+    noteMessage(m);
+    if (state.thread && m.threadId === state.thread.id) showEdit(m);
     streamRound();
   });
   es.onerror = () => {

@@ -1269,7 +1269,7 @@ export class Broker {
   }
 
   private handleTail(rec: Record<string, unknown>): TailResult {
-    return this.core.tail(reqNumber(rec, 'afterId'), optNumber(rec, 'limit'));
+    return this.core.tail(reqNumber(rec, 'afterId'), optNumber(rec, 'limit'), optNumber(rec, 'changedAfter'));
   }
 
   private handleThreads(conn: ConnState, rec: Record<string, unknown>): ThreadListEntry[] {

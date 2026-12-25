@@ -1263,8 +1263,16 @@ export class MurmurCore {
     // Where it goes on in a new part of a full thread, the one left there is done too.
     const held = this.store.openQuestions(sessionId).find((q) => q.threadId === (under?.threadId ?? kept?.threadId));
     const open = held === undefined ? null : this.store.messageById(held.messageId);
-    if (open?.body === body && this.continuable(open.threadId) && this.waitsOn(open.id, owner)) {
-      return null;
+    if (open !== null && this.continuable(open.threadId) && this.waitsOn(open.id, owner)) {
+      if (open.body === body) {
+        return null;
+      }
+      // Asked again in the same turn, with nothing after it: the copy takes the new words.
+      if (held!.fresh && this.store.threadLatestSeq(open.threadId) === open.seq) {
+        this.rewrite(row.handle, owner, open, body);
+        this.store.putOpenQuestion(sessionId, open.threadId, open.id, window);
+        return { threadId: open.threadId, pushes: [] };
+      }
     }
     let sent: { result: { messageId: number; threadId: number }; pushes: PushTarget[] };
     if (under !== null) {
@@ -1282,6 +1290,16 @@ export class MurmurCore {
     }
     this.store.putOpenQuestion(sessionId, result.threadId, result.messageId, window);
     return { threadId: result.threadId, pushes };
+  }
+
+  private rewrite(sender: string, owner: string, open: MessageRow, body: string): void {
+    this.checkLimits(sender, body, [], [owner], 't' + String(open.threadId), true);
+    const truncation = truncateForDelivery(body);
+    this.store.editMessage(open.id, body, truncation.delivered, truncation.truncated);
+    // As in askOwner, a name follows the question only while the question gave it.
+    if (open.inReplyTo === null && this.store.threadMeta(open.threadId)!.name === asName(firstLine(open.body))) {
+      this.store.updateThread(open.threadId, { name: asName(firstLine(body)) });
+    }
   }
 
   private waitsOn(messageId: number, owner: string): boolean {
@@ -1319,6 +1337,7 @@ export class MurmurCore {
 
   // A prompt, or what the Stop hook hands out, begins a turn. A message counts as its start only if it came to this session.
   startTurn(sessionId: number, start: number | 'kept' | null): void {
+    this.store.turnOver(sessionId);
     if (start === 'kept') {
       return;
     }
@@ -1572,9 +1591,16 @@ export class MurmurCore {
   }
 
   // The dashboard feed: every message above afterId, oldest first, with who it went to.
-  tail(afterId: number, limit = TAIL_MAX): TailResult {
-    const rows = this.store.messagesAfter(afterId, Math.min(Math.max(Math.trunc(limit), 1), TAIL_MAX));
-    return { messages: rows.map(({ message, recipients }) => ({ ...fullOf(message), body: message.deliveredBody, recipients })) };
+  // With changedAfter, also the messages rewritten since that change; change is the one to ask from next.
+  tail(afterId: number, limit = TAIL_MAX, changedAfter?: number): TailResult {
+    const most = Math.min(Math.max(Math.trunc(limit), 1), TAIL_MAX);
+    const shown = ({ message, recipients }: { message: MessageRow; recipients: string[] }) => ({ ...fullOf(message), body: message.deliveredBody, recipients });
+    const changed = changedAfter === undefined ? [] : this.store.changedAfter(changedAfter, most);
+    return {
+      messages: this.store.messagesAfter(afterId, most).map(shown),
+      change: changed.at(-1)?.change ?? this.store.lastChange(),
+      ...(changed.length === 0 ? {} : { changed: changed.map(shown) }),
+    };
   }
 
   // Matrix for the thread's latest ask: each recipient's delivery state,

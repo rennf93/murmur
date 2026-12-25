@@ -1031,6 +1031,38 @@ describe('dashboard page', () => {
 });
 
 describe('dashboard stream', () => {
+  it('sends what changed as an event of its own, from the number it got first', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    let change = 5;
+    const solo = await start({
+      request: async (msg: object) => {
+        const m = msg as Record<string, unknown>;
+        if (m.type !== 'tail') {
+          return [];
+        }
+        calls.push(m);
+        return m.changedAfter === 5 ? { messages: [], change: (change = 6), changed: [{ id: 3, body: 'new words' }] } : { messages: [], change };
+      },
+    });
+    const stream = await fetch('http://127.0.0.1:' + String(solo.port) + '/api/stream?t=' + key);
+    const reader = (stream.body as ReadableStream<Uint8Array>).getReader();
+    let seen = '';
+    const readUntil = async (needle: string): Promise<void> => {
+      while (!seen.includes(needle)) {
+        seen += new TextDecoder().decode((await reader.read()).value);
+      }
+    };
+    await readUntil(': ok');
+    await solo.poll();
+    await solo.poll();
+    await solo.poll();
+    await readUntil('new words');
+    expect(seen).toContain('event: change\ndata: {"id":3,"body":"new words"}\n\n');
+    expect(calls.map((c) => c.changedAfter)).toEqual([undefined, 5, 6]);
+    await reader.cancel();
+    await solo.close();
+  });
+
   it('backfills from newest minus 200, fans a tailed message out, and advances the cursor', async () => {
     const ids: number[] = [];
     responder = (msg) => {

@@ -5218,6 +5218,29 @@ describe('the open question of a session', () => {
       .resolves.toMatchObject({ conditionMet: false, replies: [] });
   });
 
+  it.each<[string, (s: Awaited<ReturnType<typeof started>>) => Promise<unknown>, number]>([
+    ['nothing', async () => {}, 1],
+    ['a task notification', (s) => s.hook('prompt', { start: 'kept' }), 2],
+    ['the Stop hook handing out a message', (s) => req(s.client, { type: 'fetch-push', handle: 'asker', limit: 10 }), 2],
+  ])('sends what changed to the feed, after %s between two stops', async (_what, between, written) => {
+    const s = await started();
+    const first = await s.from();
+    await s.turn(first.messageId);
+    // Queued before the question, so handing it out later puts nothing after it.
+    await req(s.beta, { type: 'send', threadId: first.threadId, to: ['asker'], body: 'more' });
+    await s.hook('stop', { ask: 'Go?' });
+    const tail = (changedAfter?: number): Promise<TailResult> => req<TailResult>(s.client, { type: 'tail', afterId: 1000, ...(changedAfter === undefined ? {} : { changedAfter }) });
+    const before = await tail();
+    expect(before.changed).toBeUndefined();
+    await between(s);
+    await s.hook('stop', { ask: 'Go now?' });
+    expect(s.inbox()).toEqual(['Go now?']);
+    expect(s.stack.store.inboxFor('boss', false).messages).toHaveLength(written);
+    const after = await tail(before.change);
+    expect(after.changed?.map((m) => [m.body, m.recipients]) ?? []).toEqual(written === 1 ? [['Go now?', ['boss']]] : []);
+    expect((await tail(after.change)).changed).toBeUndefined();
+  });
+
   it.each([
     [{ ask: 4 }, 'ask must be a string'],
     [{ start: 'x' }, 'start must be a message id or kept'],

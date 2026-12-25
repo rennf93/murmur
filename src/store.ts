@@ -402,13 +402,15 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['sessions', 'ask_id', 'INTEGER'],
   // The message that started the session's turn.
   ['sessions', 'start', 'INTEGER'],
+  // Rises with each rewrite of a message's words, so the dashboard can ask what changed.
+  ['messages', 'changed', 'INTEGER'],
   // The last question a session asked its user that was copied into this thread.
   ['threads', 'ask_id', 'INTEGER'],
 ];
 
-// External-content index over messages. Messages are never deleted or have
-// body or refs rewritten (renames touch sender and via only), so insert and
-// delete triggers keep it whole; 'rebuild' backfills a database that predates it.
+// External-content index over messages, kept whole by triggers: messages are
+// inserted, deleted and, for a question asked again, given a new body. 'rebuild'
+// backfills a database that predates it.
 const FTS_SQL = `
 CREATE VIRTUAL TABLE messages_fts USING fts5(body, refs_json, content='messages', content_rowid='id', tokenize='porter unicode61');
 CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
@@ -782,6 +784,13 @@ export class Store {
         db.exec(FTS_SQL);
         db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')");
       }
+      // Apart from the table: a database that has the index lacks this one.
+      db.exec(
+        'CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF body ON messages BEGIN ' +
+        "INSERT INTO messages_fts(messages_fts, rowid, body, refs_json) VALUES ('delete', old.id, old.body, old.refs_json); " +
+        'INSERT INTO messages_fts(rowid, body, refs_json) VALUES (new.id, new.body, new.refs_json); END',
+      );
+      db.exec('CREATE INDEX IF NOT EXISTS idx_messages_changed ON messages (changed) WHERE changed IS NOT NULL');
       if ((db.pragma('user_version', { simple: true }) as number) < 1) {
         backfillGroups(db);
         db.pragma('user_version = 1');
@@ -1547,6 +1556,21 @@ export class Store {
     }));
   }
 
+  editMessage(id: number, body: string, deliveredBody: string, truncated: boolean): void {
+    this.stmt('UPDATE messages SET body = ?, delivered_body = ?, truncated = ?, changed = (SELECT COALESCE(MAX(changed), 0) + 1 FROM messages) WHERE id = ?')
+      .run(body, deliveredBody, truncated ? 1 : 0, id);
+  }
+
+  lastChange(): number {
+    return (this.stmt('SELECT COALESCE(MAX(changed), 0) AS n FROM messages').get() as CountRecord).n;
+  }
+
+  changedAfter(change: number, limit: number): Array<{ message: MessageRow; recipients: string[]; change: number }> {
+    const recs = this.stmt('SELECT * FROM messages WHERE changed > ? ORDER BY changed ASC LIMIT ?')
+      .all(change, limit) as Array<MessageRecord & { changed: number }>;
+    return recs.map((r) => ({ message: toMessageRow(r), recipients: this.getDeliveries(r.id).map((d) => d.recipient), change: r.changed }));
+  }
+
   // With by, that handle's own latest ask (sent by it or typed through it):
   // a group thread holds several askers, and each waits on its own question.
   // A handle that asked nothing there falls back to the thread's latest ask.
@@ -1713,6 +1737,11 @@ export class Store {
 
   dropOpenQuestion(sessionId: number, threadId: number): void {
     this.stmt('DELETE FROM open_questions WHERE session_id = ? AND thread_id = ?').run(sessionId, threadId);
+  }
+
+  // The next turn began: what is open was copied in an earlier one.
+  turnOver(sessionId: number): void {
+    this.stmt('UPDATE open_questions SET fresh = 0 WHERE session_id = ?').run(sessionId);
   }
 
   // Who is out of the thread, and whether the owner removed them.

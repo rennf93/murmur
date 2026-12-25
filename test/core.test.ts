@@ -4451,6 +4451,7 @@ describe('a session asking its user', () => {
     expect(store.getDeliveries(one).map((d) => d.recipient)).toEqual(['boss']);
     expect(store.threadMeta(first.threadId)!.name).toBe('Ask @beta first?');
     expect(core.askOwner(id, 'Ask @beta first?')).toBeNull();
+    core.startTurn(id, null);
     core.askOwner(id, 'Or second?');
     expect(state(one)).toBe('acknowledged');
     expect(open()).not.toBe(one);
@@ -4559,6 +4560,41 @@ describe('a session asking its user', () => {
     core.settleAsk(id, true);
     expect([state(stopped), state(window)]).toEqual(['queued', 'acknowledged']);
     expect(store.openQuestions(id)).toHaveLength(1);
+  });
+
+  it.each([
+    ['of its questions', false],
+    ['of the message that started the turn', true],
+  ])('puts a question asked again in the same turn in place of the first, in the thread %s', (_what, under) => {
+    const at = under ? startedBy().threadId : null;
+    core.askOwner(id, 'Ship walrus?');
+    const one = open()!;
+    const before = store.messageById(one)!;
+    const name = meta(before.threadId).name;
+    expect(core.askOwner(id, 'Ship otter?')).toEqual({ threadId: at ?? before.threadId, pushes: [] });
+    expect(open()).toBe(one);
+    expect(store.messageById(one)).toMatchObject({ body: 'Ship otter?', seq: before.seq });
+    expect(state(one)).toBe('queued');
+    expect(core.search({ query: 'walrus' }).hits).toEqual([]);
+    expect(core.search({ query: 'otter' }).hits.map((h) => h.id)).toContain(one);
+    expect(meta(before.threadId).name).toBe(under ? name : 'Ship otter?');
+    expect(core.tail(0).messages.at(-1)!.body).toBe('Ship otter?');
+  });
+
+  it.each<[string, (messageId: number, threadId: number) => void]>([
+    ['the owner answered it', (m) => core.reply('boss', { messageId: m, body: 'no' })],
+    ['the owner marked it done', (m) => { core.read('boss', [m]); core.ack('boss', [m]); }],
+    ['something came after it in its thread', (_m, t) => core.send('beta', { threadId: t, to: [asker()], body: 'also' })],
+    ['a new turn began', () => core.startTurn(id, 'kept')],
+  ])('writes a new message for a question asked again once %s', (_what, between) => {
+    startedBy();
+    core.askOwner(id, 'Go?');
+    const one = open()!;
+    between(one, store.messageById(one)!.threadId);
+    core.askOwner(id, 'Go now?');
+    expect(open()).not.toBe(one);
+    expect(store.messageById(one)!.body).toBe('Go?');
+    expect(['acknowledged', 'replied']).toContain(state(one));
   });
 
   it('asks in the thread of the message that started the turn, without answering it', () => {

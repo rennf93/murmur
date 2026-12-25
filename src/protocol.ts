@@ -281,6 +281,9 @@ export interface MapResult {
 
 export interface TailResult {
   messages: Array<MessageFull & { recipients: string[] }>;
+  // The number to name as changedAfter next.
+  change: number;
+  changed?: Array<MessageFull & { recipients: string[] }>;
 }
 
 // One line per thread for murmur_thread without a threadId; lastAt is epoch ms.
@@ -689,6 +692,8 @@ export interface TailMessage {
   type: 'tail';
   afterId: number;
   limit?: number;
+  // Also the messages rewritten after this change.
+  changedAfter?: number;
 }
 
 export interface ThreadsMessage {

@@ -12,7 +12,7 @@ import type { Lookup } from './address.js';
 import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
 import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS, USAGE_PERIODS } from './protocol.js';
-import type { MessageFull, StatusResult, ThreadFilter, ThreadListEntry, ThreadResult } from './protocol.js';
+import type { MessageFull, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult } from './protocol.js';
 
 // The local web dashboard: a node:http server in front of one owner-registered
 // broker client. Every /api request but the sign-in presents the key of its
@@ -306,6 +306,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   // Open connections from other machines, to be cut when sharing goes off.
   const shared = new Set<Socket>();
   let lastId: number | null = null;
+  // The last rewrite seen; null until the broker says where it stands.
+  let lastChange: number | null = null;
   let polling = false;
   let pollTimer: NodeJS.Timeout | null = null;
   let pingTimer: NodeJS.Timeout | null = null;
@@ -328,19 +330,27 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     polling = true;
     try {
       lastId ??= Math.max(0, (await newestId()) - BACKFILL);
-      const r = await client.request<{ messages: Array<MessageFull & { recipients: string[] }> }>({
+      const r = await client.request<TailResult>({
         type: 'tail',
         afterId: lastId,
         limit: BACKFILL,
+        ...(lastChange === null ? {} : { changedAfter: lastChange }),
       });
+      lastChange = r.change ?? null;
       // Before anything goes out, so another machine gets no more of it.
       cutIfOff();
-      for (const m of r.messages) {
-        lastId = m.id;
-        const frame = 'event: message\ndata: ' + JSON.stringify(m) + '\n\n';
+      const send = (event: string, m: MessageFull): void => {
+        const frame = 'event: ' + event + '\ndata: ' + JSON.stringify(m) + '\n\n';
         for (const s of streams.keys()) {
           s.write(frame);
         }
+      };
+      for (const m of r.messages) {
+        lastId = m.id;
+        send('message', m);
+      }
+      for (const m of r.changed ?? []) {
+        send('change', m);
       }
     } catch {
       // A broker hiccup or a broker that is away skips this tick.
@@ -355,6 +365,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       clearInterval(pingTimer as NodeJS.Timeout);
       pollTimer = null;
       pingTimer = null;
+      // A page that comes later gets no old changes.
+      lastChange = null;
     }
   };
 
