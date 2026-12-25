@@ -15,7 +15,7 @@ import { why } from '../explain.js';
 import { start } from '../frame.js';
 import { bars, dayTable } from '../usage-chart.js';
 import { sheet, tokens, usageSums } from '../usage-sums.js';
-import { ways } from '../usage-ways.js';
+import { sum, ways } from '../usage-ways.js';
 import { leadLine, storyPanel } from '../usage-story.js';
 
 const view = { days: 14, group: null, session: null, sort: 'fresh', table: false, day: null };
@@ -46,7 +46,6 @@ const span = () => (dayShown ? dateOf(dayShown) : dateOf(period.days[0].day) + '
 /** null is what nobody reported, and never a zero. */
 const num = (n, what = 'tokens', when = span()) => (n == null ? muted('Not reported')
   : h('span', { class: 'num', tip: fmtN(Math.abs(n)) + ' ' + (n < 0 ? 'tokens added' : what) + ', ' + when, text: SHORT.format(n) }));
-const sum = (list) => list.reduce((a, b) => (b == null ? a : (a || 0) + b), null);
 
 /** A day that is one: written as the broker writes it, and in the calendar. */
 const isDay = (d) => /^\d{4}-\d\d-\d\d$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
@@ -318,7 +317,8 @@ function numbers() {
   const day = dayShown ? [dayLine(dayShown)] : [];
   // An older broker knows the period and not one day of it.
   if (data.days === null) return [...day, restartNote(), chartPanel()];
-  return [countedLine(), leadLine(data, view.session), ...day, tiles(), storyPanel(data, opener), h('div', { class: 'two' }, chartPanel(), leftPanel()),
+  const story = storyPanel(data, opener, tableBtn('the murmur or SendMessage table', 'murmur or SendMessage'));
+  return [countedLine(), leadLine(data, view.session), ...day, tiles(), story, h('div', { class: 'two' }, chartPanel(), leftPanel()),
     otherPanel(), sessionPanel()];
 }
 const content = () => [view.session ? whoHead(view.session) : null, numbers()];

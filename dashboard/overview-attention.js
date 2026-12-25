@@ -21,12 +21,13 @@ export const owed = () => (state.inbox ? state.inbox.threads : [])
 export function problemRows() {
   const a = state.health;
   if ((state.healthError && brokerAway(state.healthError))) {
-    return [{ key: 'p:down', icon: 'alert', tone: 'bad', title: 'The broker is not running', sub: 'Nothing is delivered until it is back', go: health() }];
+    return [{ key: 'p:down', kind: 'problem', icon: 'alert', tone: 'bad', title: 'The broker is not running',
+      sub: 'Nothing is delivered until it is back', go: health() }];
   }
   if (!a || a.version === null) return [];
-  const rows = a.version === a.dashboard ? [] : [{ key: 'p:version', icon: 'alert', tone: 'warn', title: 'The broker still runs ' + a.version,
+  const rows = a.version === a.dashboard ? [] : [{ key: 'p:version', kind: 'problem', icon: 'alert', tone: 'warn', title: 'The broker still runs ' + a.version,
     sub: 'Restart it to use everything here', go: health() }];
-  return rows.concat(a.near.sessions.map((s) => ({ key: 'p:near:' + s.handle, icon: 'alert', tone: 'bad',
+  return rows.concat(a.near.sessions.map((s) => ({ key: 'p:near:' + s.handle, kind: 'problem', from: s.handle, icon: 'alert', tone: 'bad',
     title: nameOf(s.handle) + ' has ' + s.backlog + ' of ' + s.limit + ' messages waiting',
     sub: 'At ' + s.limit + ', new messages to it are refused', go: session(s.handle) })));
 }
@@ -37,20 +38,25 @@ export function pairRows(now) {
   return a.waiting.flatMap((w) => {
     const on = w.on.filter((x) => x !== state.owner && !isArchived(x));
     if (w.from === state.owner || !on.length || now - w.since < PAIR_AFTER) return [];
-    return [{ key: 'w:' + w.messageId, icon: 'clock', tone: 'warn', title: on.map(nameOf).join(', ') + (on.length > 1 ? ' have' : ' has')
+    return [{ key: 'w:' + w.messageId, kind: 'waiting', from: w.from, messageId: w.messageId, threadId: w.threadId, since: w.since,
+      icon: 'clock', tone: 'warn', title: on.map(nameOf).join(', ') + (on.length > 1 ? ' have' : ' has')
       + ' not answered ' + nameOf(w.from) + ' in ' + (w.subject || '(no subject)'),
     sub: 'Question sent ' + ago(w.since), go: thread(w.threadId, w.messageId) }];
   });
 }
 function askItem(m) {
   const asked = m.kind === 'question' || m.kind === 'action' ? ' asked you ' : ' wrote to you ';
-  return { key: 'm:' + m.id, ask: m, icon: m.kind === 'action' ? 'check' : 'inbox', tone: 'you',
+  return { key: 'm:' + m.id, ask: m, kind: m.kind, from: m.sender, messageId: m.id, threadId: m.threadId, since: m.createdAt,
+    icon: m.kind === 'action' ? 'check' : 'inbox', tone: 'you',
     title: subjectParts(null, m.firstLine).text || '(no subject)', sub: nameOf(m.sender) + asked + ago(m.createdAt), go: thread(m.threadId, m.id) };
 }
+const every = (now) => owed().map(askItem).concat(problemRows(), pairRows(now));
+/** Every row before the cut, in the page's order, as an export lists them. */
+export const attentionRows = (now) => every(now).map((x) => ({
+  what: x.title, from: x.from, kind: x.kind, messageId: x.messageId, threadId: x.threadId, since: x.since }));
 function wanted(now) {
-  const all = owed().map(askItem).concat(problemRows(), pairRows(now));
   const unseen = state.inbox ? state.inbox.unreadTotal - owed().length : 0;
-  return cut(all, unseen, MOST);
+  return cut(every(now), unseen, MOST);
 }
 /* One list: rows by key, at most one box open. */
 const list = { host: null, rows: new Map(), open: null,

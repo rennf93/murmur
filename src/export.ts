@@ -2,7 +2,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, rmdirS
 import { join, resolve } from 'node:path';
 import { MurmurError, SEARCH_MAX, TAIL_MAX, THREADS_MAX } from './protocol.js';
 import type {
-  ClientMessage, ErrorCode, GroupsResult, HealthResult, MapResult, MessageKind, PeerStatus, SearchResult, StatusResult, TailResult,
+  ClientMessage, ErrorCode, GroupsResult, HealthResult, InboxResult, MapResult, MessageKind, PeerStatus, SearchResult, StatusResult, TailResult,
   ThreadListEntry, ThreadResult, UsageListResult,
 } from './protocol.js';
 
@@ -38,6 +38,7 @@ interface Source {
   usage: (query: UsageQuery) => Promise<UsageListResult>;
   health: () => Promise<HealthResult>;
   map: (sinceMs: number) => Promise<MapResult>;
+  inbox: (handle: string) => Promise<InboxResult>;
 }
 
 export interface ExportRequest { what: string; args: string[]; as: string | null; out: string | null; noPaths: boolean }
@@ -135,6 +136,7 @@ function brokerSource(ask: Ask): Source {
     usage: (query) => ask({ type: 'usage', list: true, ...query }),
     health: () => ask({ type: 'health' }),
     map: (sinceMs) => ask({ type: 'map', sinceMs }),
+    inbox: (handle) => ask({ type: 'inbox', unreadOnly: true, handle }),
   };
 }
 

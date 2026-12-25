@@ -120,13 +120,13 @@ Reads from the broker and writes files. Nothing is sent anywhere. It speaks as t
 | What | Holds | `--as` |
 | --- | --- | --- |
 | `thread <id>` | The whole conversation: every part of a chain of threads, and the titles of the threads that began inside it. | `html`, `json` |
-| `group <name>` | Members, decisions, threads and every conversation of the group, the threads that began inside one included. Owner only. | `html`, `json` |
-| `session <handle>` | Details, groups and threads of one session. | `html`, `json` |
+| `group <name>` | Details, members, decisions, threads (with what each waits for, asked and began in) and every conversation of the group, the threads that began inside one included. Owner only. | `html`, `json` |
+| `session <handle>` | Details, what waits for it (newest first, without `fyi` and `status`), groups and threads of one session. Inside an agent's session the part about another session's waiting messages has no rows and says that only the owner can read it. | `html`, `json` |
 | `search <words>` | Every message found, newest first, with its whole text. Owner only. | `html`, `csv`, `json` |
-| `usage` | Tokens per day and per session, and the charts of the Usage page, over all that was counted. Owner only. | `html`, `json`, `csv`, `svg` |
-| `health` | Who is waiting, what is not delivered, who is close to a limit, what was refused, who wrote to whom, and the machines. Owner only. | `html`, `json`, `csv` |
+| `usage` | Usage numbers, murmur or SendMessage, tokens per day and per session, and the charts of the Usage page, over all that was counted. Owner only. | `html`, `json`, `csv`, `svg` |
+| `health` | Health numbers, who is waiting, what is not delivered, who is close to a limit, what was refused, who wrote to whom, and the machines. Owner only. | `html`, `json`, `csv` |
 | `sessions`, `groups` | The sessions; the groups and their members. | `html`, `json`, `csv` |
-| `map` | Who wrote with whom, as a table. Owner only. The drawing (SVG or PNG), and PNG of any chart, come from the [dashboard's export buttons](../dashboard.md#export). | `html`, `json`, `csv` |
+| `map` | Who wrote with whom (`Map pairs`) and what each session sent (`Map sessions`), as tables. CSV is one file for each. Owner only. The drawing (SVG or PNG), and PNG of any chart, come from the [dashboard's export buttons](../dashboard.md#export). | `html`, `json`, `csv` |
 | `all` | Into one folder: `index.html` (every conversation with its title, group, number of messages, last message and links to its two files), one HTML and one JSON file per conversation, and the tables of `sessions`, `groups`, `usage`, `health` and `map` as CSV and JSON. Owner only. | none |
 
 Without `--as` the format is `html`. A file is named `murmur-<what>-<date>.<ext>` (`a-z`, `0-9` and `-`, at most 80 characters, the date in your time zone) and written into the current directory. Every path written is printed.

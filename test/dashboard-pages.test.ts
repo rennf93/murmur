@@ -481,6 +481,23 @@ describe('the Usage page on murmur or SendMessage', () => {
     expect(text(await page({ versus }), 'vs-lead')).toBe(said);
   });
 
+  it.each([
+    [0, '0s'], [59_999, '59s'], [60_000, '1m'], [3_599_999, '59m'], [3_600_000, '1h'], [86_399_999, '23h'], [86_400_000, '1d'],
+  ])('says %i ms of waiting as %s', async (ms, said) => {
+    const { lasted } = await import(new URL('../dashboard/usage-story.js', import.meta.url).href) as { lasted: (ms: number) => string };
+    expect(lasted(ms)).toBe(said);
+  });
+
+  it.each<[number, string[]]>([
+    [1, ['1 delivery', '1 message, each written once', '1 one-line card, and no session was started for it',
+      '1 message waited for it, the longest 1m', '1 of 1 answered', '1 time, from the shared threads']],
+    [1200, ['1,200 deliveries', '1,200 messages, each written once', '1,200 one-line cards, and no session was started for them',
+      '1,200 messages waited for it, the longest 1m', '1,200 of 1,200 answered', '1,200 times, from the shared threads']],
+  ])('words the rows for %i of each', async (n, said) => {
+    const versus = { messages: n, copies: n + 1, tools: n, quiet: n, waited: n, longestMs: 60_000, asked: n, answered: n, found: n };
+    expect(rows(await page({ versus })).map((r) => r[1])).toEqual(said);
+  });
+
   it('gives each thing that happened its row, for both tools', async () => {
     expect(rows(await page({ versus: busy }))).toEqual([
       ['To or from another tool', '2 deliveries', 'None: it only reaches Claude Code sessions'],

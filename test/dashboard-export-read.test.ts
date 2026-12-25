@@ -10,9 +10,11 @@ const peer = (handle: string, more: object = {}): object => ({
 const usage = {
   since: '2026-12-01', days: [{ day: '2026-12-02', fresh: 3, cached: 0 }], left: { lookup: 0, card: 0, shortened: 0, own: 0 }, other: null,
   sessions: [{ handle: 'ann', chars: 0, left: 0 }, { handle: 'bob', chars: 0, left: 0 }],
+  served: { chars: 40 }, versus: { messages: 3, copies: 7, tools: 0, quiet: 1, waited: 0, longestMs: 0, asked: 0, answered: 0, found: 2 },
 };
 const health = {
-  waiting: [], waitingTotal: 0, undelivered: { list: [], sessions: 0 }, near: { sessions: [] }, refused: { last: [], total: 0 }, machines: [],
+  version: '1.2.3', startedAt: 5, waiting: [], waitingTotal: 0, undelivered: { messages: 4, list: [], sessions: 0 }, near: { sessions: [] },
+  refused: { last: [], total: 6 }, machines: [{ name: 'a', live: 2 }, { name: 'b', live: 1 }],
   pairs: [{ a: 'ann', b: 'bob', count: 2 }, { a: 'cat', b: 'ann', count: 3 }],
 };
 const source = {
@@ -20,7 +22,10 @@ const source = {
   groups: async () => [{ name: 'a', members: ['ann'] }, { name: 'b', members: ['bob'] }],
   usage: async () => usage,
   health: async () => health,
-  map: async (since: number) => ({ pairs: [{ a: 'ann', b: 'bob', count: since }] }),
+  map: async (since: number) => ({
+    pairs: [{ a: 'ann', b: 'bob', count: since }],
+    sessions: [{ handle: 'bob', sent: 1, threads: 1, at: 3 }, { handle: 'cat', sent: 2, threads: 1, at: 4 }, { handle: 'ann', sent: 1, threads: 2, at: 5 }],
+  }),
 };
 const ctx = (noPaths = false): object => ({ source, noPaths });
 const firsts = (found: Found, title: string): unknown[] => found.parts.find((p) => p.kind === 'sheet' && p.title === title)!.rows.map((r) => r[0]);
@@ -40,18 +45,58 @@ describe('a list is read in the order a page shows it', () => {
   });
 });
 
+const rows = (found: Found, title: string): unknown[][] => found.parts.find((p) => p.title === title)!.rows;
+const shown = (handles: string[], more: object = {}): object => ({
+  handles, numbers: { need: 3, working: 1, live: 2, waiting: null, problems: 0 }, listed: 1,
+  attention: [{ what: 'Ship it', from: 'ann', kind: 'action', messageId: 7, threadId: 2, since: 9 }, { what: 'Down', kind: 'problem' }], ...more,
+});
+
 describe('the Overview', () => {
-  it('has who is there now, who waits, what was decided, the days and the groups', async () => {
-    const found: Found = await read.overview(ctx(), ['sam', 'ann', 'bob'], [{ id: 4, threadId: 1, firstLine: 'x' }]);
-    expect(found.parts.map((p) => p.title)).toEqual(['Right now', 'Who is waiting', 'Since you left', 'New tokens per day', 'Groups']);
-    expect(found.parts[0]!.rows).toEqual([['sam', null, '/srv/sam', '', 0], ['ann', 'idle', '/srv/ann', 'bob, cat', 5], ['bob', 'idle', '/srv/bob', 'ann', 2]]);
+  const HITS = [{ id: 4, threadId: 1, firstLine: 'x' }];
+
+  it('has its numbers, every row that needs attention, who is there, who waits, what was decided, the days and the groups', async () => {
+    const found: Found = await read.overview(ctx(), shown(['sam', 'ann', 'bob'], { hits: HITS }));
+    expect(found.parts.map((p) => p.title)).toEqual(
+      ['Overview numbers', 'Needs attention', 'Right now', 'Who is waiting', 'Since you left', 'New tokens per day', 'Groups']);
+    expect(rows(found, 'Overview numbers')).toEqual([[3, 1, 2, null, 0]]);
+    expect(rows(found, 'Needs attention')).toEqual([['Ship it', 'ann', 'action', 7, 2, 9], ['Down', null, 'problem', null, null, null]]);
+    expect(found.parts[1]!.note).toBe('The first 1 of 3: the broker lists no more.');
+    expect(found.parts[2]!.rows).toEqual([['sam', null, '/srv/sam', '', 0], ['ann', 'idle', '/srv/ann', 'bob, cat', 5], ['bob', 'idle', '/srv/bob', 'ann', 2]]);
     expect(firsts(found, 'Since you left')).toEqual([4]);
   });
 
   it('leaves out folders with the switch, and decisions the page does not have', async () => {
-    const found: Found = await read.overview(ctx(true), ['ann']);
-    expect(found.parts.map((p) => p.title)).toEqual(['Right now', 'Who is waiting', 'New tokens per day', 'Groups']);
-    expect(found.parts[0]!.rows).toEqual([['ann', 'idle', 'bob, cat', 5]]);
+    const found: Found = await read.overview(ctx(true), shown(['ann']));
+    expect(found.parts.map((p) => p.title)).not.toContain('Since you left');
+    expect(rows(found, 'Right now')).toEqual([['ann', 'idle', 'bob, cat', 5]]);
+  });
+});
+
+describe('the panels that are numbers or lists', () => {
+  const reading = (answer: object): object => ({ source: { ...source, usage: async () => ({ ...usage, ...answer }) } });
+
+  it.each<[string, () => Promise<Found>, string, unknown[][]]>([
+    ['usage', () => read.usage(ctx(), { days: 7 }), 'Usage numbers', [[3, 0, 10, 0]]],
+    ['usage that nobody reported', () => read.usage(reading({ days: [{ day: '2026-12-02', fresh: null, cached: null }] }), { days: 7 }),
+      'Usage numbers', [[null, null, 10, 0]]],
+    ['health', () => read.health(ctx()), 'Health numbers', [['1.2.3', 5, 3, 4, 6]]],
+    ['the sessions of the map, most sent first', () => read.map(ctx()), 'Map sessions', [['cat', 2, 1, 4], ['ann', 1, 2, 5], ['bob', 1, 1, 3]]],
+    ['murmur or SendMessage', () => read.usage(ctx(), { days: 7 }), 'murmur or SendMessage', [
+      ['One message, several readers', 3, '3 messages, each written once', '7 calls, one for each reader'],
+      ['News that needs no answer', 1, '1 one-line card, and no session was started for it', 'Each one starts a turn in an idle session'],
+      ['Looking something up again', 2, '2 times, from the shared threads', 'Each session has only its own transcript'],
+    ]],
+  ])('has %s', async (_n, get, title, want) => {
+    expect(rows(await get(), title)).toEqual(want);
+  });
+
+  it.each<[string, object, number, string]>([
+    ['a broker that counts it', {}, 3, 'The same messages would have taken 7 calls of SendMessage. murmur took 3.'],
+    ['an older one', { versus: undefined }, 0, 'Restart the broker to use this.'],
+  ])('heads murmur or SendMessage with the words of the page: %s', async (_n, answer, length, note) => {
+    const found: Found = await read.usage(reading(answer), { days: 7 });
+    const part = found.parts.find((p) => p.title === 'murmur or SendMessage')!;
+    expect([part.rows.length, part.note]).toEqual([length, note]);
   });
 });
 
@@ -103,11 +148,13 @@ describe('usage with one day chosen', () => {
 
   it('has the days of the period and the rest of the day, as the page does', async () => {
     const found = await get();
-    expect(found.parts.map((p: { title: string }) => p.title)).toEqual(['New tokens per day', LEFT + ', ' + DAY, 'Tokens per day', 'By session, ' + DAY]);
+    expect(found.parts.map((p: { title: string }) => p.title)).toEqual(
+      ['Usage numbers, ' + DAY, 'murmur or SendMessage, ' + DAY, 'New tokens per day', LEFT + ', ' + DAY, 'Tokens per day', 'By session, ' + DAY]);
     expect(found.title).toBe('Usage, last 14 days, @api');
     expect(firsts(found, 'By session, ' + DAY)).toEqual(['bob', 'cat']);
-    expect(found.parts[2].rows).toEqual([['2026-12-02', 3, 0]]);
-    expect(found.parts[1].svg).toContain('>100</text>');
+    expect(found.parts[0].rows).toEqual([[900, 0, 10, 100]]);
+    expect(found.parts[4].rows).toEqual([['2026-12-02', 3, 0]]);
+    expect(found.parts[3].svg).toContain('>100</text>');
   });
 
   it.each([
@@ -115,6 +162,8 @@ describe('usage with one day chosen', () => {
     ['Tokens per day', 'Tokens per day, last 14 days, @api'],
     [LEFT, LEFT + ', ' + DAY + ', @api'],
     ['By session', 'By session, ' + DAY + ', @api'],
+    ['Usage numbers', 'Usage numbers, ' + DAY + ', @api'],
+    ['murmur or SendMessage', 'murmur or SendMessage, ' + DAY + ', @api'],
   ])('saves %s alone under its own title', async (part, title) => {
     const found = read.only(await get(), part);
     expect([found.name, found.title, found.parts.length]).toEqual(['usage ' + part, title, 1]);
@@ -135,7 +184,7 @@ describe('everything', () => {
   };
   const listed = (threadId: number): object => ({ threadId, lastAt: 10 - threadId, parent: null, name: null, first: 'x' });
   const bus = (ids: number[], asked: number[] = []): object => ({
-    ...source, usage: async () => usage, map: async () => ({ pairs: [] }), health: async () => ({ ...health, pairs: [] }),
+    ...source, usage: async () => usage, map: async () => ({ pairs: [], sessions: [] }), health: async () => ({ ...health, pairs: [] }),
     threads: async () => ids.map(listed), thread: async (id: number) => { asked.push(id); return threads[id]; },
   });
 

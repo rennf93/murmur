@@ -38,6 +38,7 @@ export function apiSource(get) {
     groups: () => get('/api/groups'),
     usage: ({ days, group, session, day }) => get('/api/usage?' + query({ days, group, session, day })),
     health: () => get('/api/health'),
+    inbox: (handle) => get('/api/inbox?' + query({ handle })),
     map: (sinceMs) => get('/api/map?' + query({ since: sinceMs })),
   };
 }

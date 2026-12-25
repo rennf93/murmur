@@ -476,3 +476,26 @@ describe('dashboard overview Groups', () => {
     expect(panel.textContent.includes('No groups yet.')).toBe(!made);
   });
 });
+
+describe('dashboard overview rows for an export', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it('are all of them before the cut, the messages first, then problems and who waits', async () => {
+    const p = await attention([1, 2, 3, 4, 5, 6, 7]);
+    const { state } = await load<{ state: Record<string, unknown> }>('state.js');
+    const { attentionRows } = await load<{ attentionRows: (now: number) => object[] }>('overview-attention.js');
+    Object.assign(state, { health: { version: '2', dashboard: '1', near: { sessions: [{ handle: 'bob', backlog: 160, limit: 200 }] },
+      waiting: [{ from: 'ann', on: ['bob'], since: 0, messageId: 8, threadId: 3, subject: 's' }] } });
+    const rows = attentionRows(2_000_000);
+    expect(p.rows()).toHaveLength(6);
+    expect(rows).toHaveLength(10);
+    expect(rows[0]).toEqual({ what: 'Question 1', from: 'alpha', kind: 'question', messageId: 1, threadId: 1, since: 1 });
+    expect(rows.slice(7).map((r: any) => [r.kind, r.from, r.messageId, r.threadId, r.since])).toEqual([
+      ['problem', undefined, undefined, undefined, undefined], ['problem', 'bob', undefined, undefined, undefined], ['waiting', 'ann', 8, 3, 0],
+    ]);
+  });
+});

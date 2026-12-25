@@ -15,7 +15,7 @@ import { openKinds } from '../palette.js';
 import { draw, failure, none, note } from '../rows.js';
 import { unsettled } from '../group-facts.js';
 import { start } from '../frame.js';
-import { owed, paintAttention } from '../overview-attention.js';
+import { attentionRows, owed, paintAttention } from '../overview-attention.js';
 import { paintMap, rightNow, travel } from '../overview-map.js';
 import { short, usageSums } from '../usage-sums.js';
 
@@ -48,14 +48,18 @@ function setNumber(k, key, value, line) {
   k.line.textContent = line;
   rolls(k.value, key);
 }
+/** The live sessions, and how many of them are at work. */
+function liveNow() {
+  const live = state.peers.filter((p) => !p.isOwner && isLive(p));
+  return { live: live.length, working: live.filter((p) => p.presence === 'busy').length };
+}
 function paintNumbers() {
   const { need, working, waiting, trouble } = parts;
   const list = owed();
   const total = state.inbox.unreadTotal;
   setNumber(need, 'ov-need', fmtN(total), list.length ? 'oldest from ' + ago(list[0].createdAt) : 'nothing waiting');
-  const live = state.peers.filter((p) => !p.isOwner && isLive(p));
-  const busy = live.filter((p) => p.presence === 'busy').length;
-  setNumber(working, 'ov-busy', fmtN(busy), 'of ' + plural(live.length, 'live session', 'live sessions'));
+  const now = liveNow();
+  setNumber(working, 'ov-busy', fmtN(now.working), 'of ' + plural(now.live, 'live session', 'live sessions'));
   const a = state.health;
   if (a && a.version === null) {
     setNumber(waiting, 'ov-wait', '-', 'restart the broker');
@@ -226,8 +230,13 @@ async function refresh() {
   await loadUsage().catch(() => {});
   paint();
 }
-/** An export holds the rows of "Right now" in their order, and the decisions since the last visit where the page has them. */
-const readPage = (read, ctx) => read.overview(ctx, rightNow(state.health?.pairs || []), got.since ? got.hits : null);
+/** An export holds the numbers, every row that needs attention, the rows of "Right now" in their order, and the decisions since
+    the last visit where the page has them. */
+const readPage = (read, ctx) => read.overview(ctx, {
+  handles: rightNow(state.health?.pairs || []), hits: got.since ? got.hits : null, attention: attentionRows(Date.now() + state.skew),
+  listed: owed().length,
+  numbers: { need: state.inbox.unreadTotal, ...liveNow(), waiting: state.health?.waitingTotal, problems: state.health ? problems() : null },
+});
 const readNow = async (read, ctx) => read.only(await readPage(read, ctx), 'Right now');
 /** The chart of the days alone, as the Usage page saves it: nothing else is read for it. */
 const readChart = async (read, ctx) => read.only(await read.usage(ctx, { days: 14 }), 'New tokens per day');

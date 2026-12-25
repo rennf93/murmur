@@ -34,6 +34,8 @@ interface World {
   groups: object[];
   usage: object;
   health: object;
+  // What the broker says waits for a session.
+  inbox: (handle: string) => object;
   // Runs before an answer is made: a test changes the bus or throws here.
   before: (m: Record<string, any>) => void;
   asked: Array<Record<string, any>>;
@@ -54,8 +56,10 @@ function world(o: Partial<World> = {}): World {
       sessions: [{ handle: 'ann', client: null, model: null, fresh: null, cached: null, chars: 40, left: 8 }],
       left: { lookup: 40, card: 8, shortened: 4, own: 80 },
       other: { since: '2026-12-03', murmur: 40, once: 400, last50: 4000, whole: 8000, written: 4, copied: 8 },
+      served: { chars: 40 }, versus: { messages: 1, copies: 1, tools: 0, quiet: 0, waited: 0, longestMs: 0, asked: 0, answered: 0, found: 0 },
     },
     health: {
+      version: '9.9.9', startedAt: 4,
       waiting: [{ from: 'ann', on: ['bob'], messageId: 1, threadId: 1, subject: 's', since: 5, paused: true }], waitingTotal: 3,
       undelivered: { messages: 1, sessions: 1, list: [{ handle: 'bob', messages: 1 }] },
       near: { sessions: [{ handle: 'bob', backlog: 160, limit: 200, groups: ['api'] }] },
@@ -63,6 +67,10 @@ function world(o: Partial<World> = {}): World {
       pairs: [{ a: 'ann', b: 'bob', count: 2, at: 9, threadId: 1, messageId: 2, subject: 's' }],
       machines: [{ name: 'studio-box', live: 1, heardAt: null, bus: true }],
     },
+    inbox: (handle) => ({ handle, unreadTotal: 3, threads: [
+      { threadId: 1, messages: [msg(1, 'Old', { threadId: 1, kind: 'question' }), msg(5, 'Note', { threadId: 1, kind: 'fyi' })] },
+      { threadId: 3, messages: [msg(4, 'New', { threadId: 3 }), msg(6, 'Now', { threadId: 3, kind: 'status' })] },
+    ] }),
     before: () => undefined,
     asked: [],
     ...o,
@@ -81,7 +89,8 @@ function answer(w: World, m: Record<string, any>): unknown {
   if (m.type === 'groups') return w.groups;
   if (m.type === 'usage') return w.usage;
   if (m.type === 'health') return w.health;
-  if (m.type === 'map') return { pairs: [{ a: 'ann', b: 'bob', count: 2, threads: 1, at: 9 }] };
+  if (m.type === 'map') return { pairs: [{ a: 'ann', b: 'bob', count: 2, threads: 1, at: 9 }], sessions: [{ handle: 'ann', sent: 2, threads: 1, at: 9 }] };
+  if (m.type === 'inbox') return w.inbox(m.handle);
   if (m.type === 'tail') return { messages: all.filter((x) => x.id > m.afterId).slice(0, 2) };
   if (m.type === 'thread') return structuredClone(w.threads.find((t) => t.threadId === m.threadId));
   if (m.type === 'threads') {
@@ -195,14 +204,16 @@ describe('a conversation', () => {
 describe('a group', () => {
   it('has its members, decisions, threads and every conversation once, the ones that began inside too', async () => {
     const out = await json('group', { args: ['@api'] });
-    expect(out.parts.map((p: any) => p.title)).toEqual(['Members', 'Decisions', 'Threads', 'Plan the API', 'Side']);
-    expect(out.parts[0].rows).toEqual([['api', 'ann', 'Ann', 'idle', 'no'], ['api', 'gone', null, null, 'no']]);
-    expect(out.parts[1].rows.map((r: unknown[]) => [r[0], r[6]])).toEqual([[4, ''], [1, 'm3']]);
-    expect(out.parts[2].rows.map((r: unknown[]) => r[0])).toEqual([3, 1]);
+    expect(out.parts.map((p: any) => p.title)).toEqual(['Details', 'Members', 'Decisions', 'Threads', 'Plan the API', 'Side']);
+    expect(out.parts[0].rows.map((r: unknown[]) => [r[0], r[1]])).toEqual([['api', 2]]);
+    expect(out.parts[1].rows).toEqual([['api', 'ann', 'Ann', 'idle', 'no'], ['api', 'gone', null, null, 'no']]);
+    expect(out.parts[2].rows.map((r: unknown[]) => [r[0], r[6]])).toEqual([[4, ''], [1, 'm3']]);
+    expect(out.parts[3].columns.map((c: any) => c.name).slice(-3)).toEqual(['Waits for', 'Asked', 'Began in']);
+    expect(out.parts[3].rows.map((r: unknown[]) => r[0])).toEqual([3, 1]);
   });
 
   it('without a thread is its tables', async () => {
-    expect((await json('group', { args: ['idle'] })).parts.map((p: any) => p.rows.length)).toEqual([0, 0, 0]);
+    expect((await json('group', { args: ['idle'] })).parts.map((p: any) => p.rows.length)).toEqual([1, 0, 0, 0]);
   });
 });
 
@@ -242,11 +253,29 @@ describe('a very large conversation or group', () => {
 });
 
 describe('a session, and the tables', () => {
-  it('has its details, groups and threads', async () => {
-    const out = await json('session', { args: ['ann'] });
-    expect(out.parts.map((p: any) => p.title)).toEqual(['Details', 'Groups', 'Threads']);
+  it('has its details, what waits for it newest first without the notices, its groups and threads', async () => {
+    const w = world();
+    w.peers = [peer('ann', { runs: 2 })];
+    const out = await json('session', { args: ['ann'] }, w);
+    expect(out.parts.map((p: any) => p.title)).toEqual(['Details', 'Unanswered', 'Groups', 'Threads']);
     expect(out.parts[0].rows[0]).toContain('/srv/secret');
-    expect(out.parts[1].rows).toEqual([['api', 2]]);
+    expect([out.parts[0].columns.at(-1).name, out.parts[0].rows[0].at(-1)]).toEqual(['Runs', 2]);
+    expect(out.parts[1].rows.map((r: unknown[]) => [r[0], r[1], r[4], r[5]])).toEqual([[4, 3, null, 'New'], [1, 1, 'question', 'Old']]);
+    expect(out.parts[2].rows).toEqual([['api', 2]]);
+    expect(w.asked.find((m) => m.type === 'inbox')).toEqual({ type: 'inbox', unreadOnly: true, handle: 'ann' });
+  });
+
+  it('says that only the owner reads what waits for another session, where the broker refuses', async () => {
+    const inbox = (): object => { throw new MurmurError('bad_request', 'only the owner reads another inbox'); };
+    const [, part] = (await json('session', { args: ['ann'] }, world({ inbox }))).parts;
+    expect([part.rows, part.note]).toEqual([[], 'Only the owner can read what waits for another session.']);
+  });
+
+  it.each<[string, (handle: string) => object, string]>([
+    ['another error', () => { throw new MurmurError('unknown_handle', 'gone'); }, 'gone'],
+    ['the owner\'s own inbox, from a very old broker', () => ({ handle: 'sam', threads: [] }), 'Restart the broker to use this.'],
+  ])('fails on %s', async (_n, inbox, said) => {
+    await expect(exported('session', { args: ['ann'] }, world({ inbox }))).rejects.toThrow(said);
   });
 
   it.each<[string, Partial<ExportRequest>]>([['session', { args: ['ann'] }], ['sessions', {}], ['health', {}]])(
@@ -263,12 +292,12 @@ describe('a session, and the tables', () => {
   });
 
   it.each<[string, string, string[]]>([
-    ['usage', 'csv', ['usage-tokens-per-day', 'usage-by-session']],
+    ['usage', 'csv', ['usage-usage-numbers', 'usage-murmur-or-sendmessage', 'usage-tokens-per-day', 'usage-by-session']],
     ['usage', 'svg', ['usage-new-tokens-per-day', 'usage-left-out-by-murmur-part-by-part-tokens-estimate', 'usage-the-same-conversations-other-ways-tokens-estimate']],
-    ['health', 'csv', ['health-who-is-waiting', 'health-waiting-to-be-delivered', 'health-close-to-a-limit', 'health-refused',
+    ['health', 'csv', ['health-health-numbers', 'health-who-is-waiting', 'health-waiting-to-be-delivered', 'health-close-to-a-limit', 'health-refused',
       'health-who-wrote-to-whom-in-the-last-hour', 'health-machines']],
     ['groups', 'csv', ['groups-groups', 'groups-members']],
-    ['map', 'csv', ['map']],
+    ['map', 'csv', ['map-map-pairs', 'map-map-sessions']],
     ['sessions', 'csv', ['sessions']],
   ])('%s as %s is a file for each table or chart', async (what, as, names) => {
     expect((await exported(what, { as })).names).toEqual(names.map((n) => 'murmur-' + n + '-2026-12-25.' + as));
@@ -278,7 +307,7 @@ describe('a session, and the tables', () => {
     const out = await json('usage');
     const days = out.parts.find((p: any) => p.title === 'Tokens per day');
     expect(days.rows).toEqual([['2026-12-03', 5, 1], ['2026-12-01', null, null]]);
-    expect(out.parts[0].svg).toContain('not counted');
+    expect(out.parts.find((p: any) => p.kind === 'chart').svg).toContain('not counted');
   });
 
   it('draws the days oldest first when wide and newest first when narrow', async () => {
@@ -300,12 +329,12 @@ describe('a session, and the tables', () => {
   it('says so where no full day is counted yet', async () => {
     const w = world();
     Object.assign(w.usage, { other: null });
-    expect((await json('usage', {}, w)).parts[2].note).toBe('No full day has been counted yet.');
+    expect((await json('usage', {}, w)).parts.find((p: any) => p.kind === 'chart' && p.title.startsWith('The same')).note).toBe('No full day has been counted yet.');
   });
 
   it('says where the broker lists no more', async () => {
     const parts = (await json('health')).parts;
-    expect(parts.map((p: any) => p.note)).toEqual(['The first 1 of 3: the broker lists no more.', undefined, undefined, undefined, undefined, undefined]);
+    expect(parts.map((p: any) => p.note)).toEqual([undefined, 'The first 1 of 3: the broker lists no more.', undefined, undefined, undefined, undefined, undefined]);
   });
 });
 

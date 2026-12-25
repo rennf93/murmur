@@ -4,13 +4,12 @@
    Where a reader takes handles or names, they are the rows a page shows, in its order; narrowed says what the page was narrowed to,
    for the title (usage makes its own words from its query). */
 import {
-  decisionSheet, groupSheet, healthSheets, hitsSheet, joinedSheet, mapSheet, memberSheet, rightNowSheet, sessionSheet, sinceSheet,
-  threadSheet, usageParts,
+  OLD, attentionSheet, decisionSheet, groupSheet, healthSheets, hitsSheet, joinedSheet, mapSessionsSheet, mapSheet, memberSheet, overviewSheet,
+  rightNowSheet, sessionSheet, sinceSheet, threadSheet, unansweredSheet, usageParts,
 } from './export-tables.js';
 import { tagsIn } from './tags.js';
 
-/** What a broker too old for a question is answered with: the words of restartNote (rows.js), which needs a DOM. */
-export const OLD = 'Restart the broker to use this.';
+export { OLD };
 
 /** Why there is no export, as a bare sentence. code: the broker's own for a name nobody has. */
 export class ExportError extends Error {
@@ -152,12 +151,28 @@ export async function group(ctx, word) {
   const replaced = await ctx.source.replaced(conversations.flat());
   return {
     name: 'group-' + name, title: 'Group @' + name, parts: [
+      groupSheet(ctx, { ...at, groups: [found] }, 'Details'),
       memberSheet(ctx, at, [found]),
       decisionSheet(ctx, decisions.hits),
-      threadSheet(ctx, listed),
+      threadSheet(ctx, listed, true),
       ...conversations.map((parts) => talk(at, all, parts, replaced)),
     ],
   };
+}
+
+// What waits for a session, without the notices that need no answer. Inside an agent's session the broker shows no other one's inbox.
+async function unanswered(ctx, handle) {
+  let found;
+  try {
+    found = await ctx.source.inbox(handle);
+  } catch (e) {
+    if (e.code !== 'bad_request') throw e;
+    return unansweredSheet(ctx, [], 'Only the owner can read what waits for another session.');
+  }
+  // A very old broker ignores the handle and answers with the owner's own inbox.
+  if (found.handle !== handle) throw new ExportError(OLD);
+  const messages = found.threads.flatMap((t) => t.messages).filter((m) => m.kind !== 'fyi' && m.kind !== 'status');
+  return unansweredSheet(ctx, messages.sort((a, b) => b.id - a.id));
 }
 
 export async function session(ctx, handle) {
@@ -168,6 +183,7 @@ export async function session(ctx, handle) {
   return {
     name: 'session-' + handle, title: 'Session ' + handle, parts: [
       sessionSheet(ctx, at, 'Details', [peer]),
+      await unanswered(ctx, handle),
       joinedSheet(ctx, groups),
       threadSheet(ctx, await allThreads(ctx, { participant: handle })),
     ],
@@ -229,20 +245,24 @@ export async function groups(ctx, names) {
 }
 
 export async function map(ctx, sinceMs = 0, narrowed = '') {
-  return { name: 'map', title: titled('Map', narrowed), parts: [mapSheet(ctx, await ctx.source.map(sinceMs))] };
+  const answer = await ctx.source.map(sinceMs);
+  return { name: 'map', title: titled('Map', narrowed), parts: [mapSheet(ctx, answer), mapSessionsSheet(ctx, answer)] };
 }
 
-/** handles: the rows of "Right now". hits: what was decided since the last visit, where the page has it. */
-export async function overview(ctx, handles, hits) {
+/** shown: what only the page has. handles: the rows of "Right now". hits: what was decided since the last visit, where it has it.
+    numbers: its tiles. attention, listed: every row of "Needs attention", and how many messages of the inbox are among them. */
+export async function overview(ctx, { handles, hits, numbers, attention, listed }) {
   const at = await bus(ctx);
   const h = await ctx.source.health();
-  const [chart] = usageParts(ctx, await ctx.source.usage({ days: 14 }));
+  const days = usageParts(ctx, await ctx.source.usage({ days: 14 }));
   return {
     name: 'overview', title: 'Overview', parts: [
+      overviewSheet(ctx, numbers),
+      attentionSheet(ctx, attention, listed, numbers.need),
       rightNowSheet(ctx, at, h.pairs, inOrder(at.peers, 'handle', handles)),
-      healthSheets(ctx, h)[0],
+      healthSheets(ctx, h).find((p) => p.title === 'Who is waiting'),
       ...(hits ? [sinceSheet(ctx, hits)] : []),
-      chart,
+      days.find((p) => p.kind === 'chart'),
       groupSheet(ctx, at),
     ],
   };
