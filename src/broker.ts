@@ -739,6 +739,7 @@ export class Broker {
         return;
       case 'thread-update': {
         const result = await this.handleThreadUpdate(conn, rec);
+        this.ntfy.poke();
         this.replyOk(conn.socket, id, result);
         return;
       }

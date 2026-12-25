@@ -5329,6 +5329,29 @@ describe('phone notifications', () => {
     await expect(req(page.client, { type: 'ntfy', action: 'test', group: 7 })).rejects.toMatchObject({ code: 'bad_request' });
   });
 
+  it.each([['archived', { archived: true }], ['moved to another topic', { group: 'squad' }]])('clears what stands for a thread that is %s, with no message after it', async (_n, change) => {
+    const stack = await buildStack();
+    const page = await dashboardOf(stack);
+    const agent = await connectPeer(stack, { handle: 'alpha' });
+    await req(page.client, { type: 'groups', action: 'create', name: 'squad' });
+    new NtfyFile(stack.home).update((s) => {
+      const topic = { since: 0, headline: false, on: true };
+      Object.assign(s, { on: true, server: 'http://127.0.0.1:1', topics: { '': { ...topic, topic: 't-loose' }, squad: { ...topic, topic: 't-squad' } } });
+    });
+    fakeWaitWindow();
+    const asked = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+    const sent = await req<SendResult>(agent.client, { type: 'send', threadId: null, to: ['boss'], body: 'May I?', kind: 'question' });
+    stack.store.ntfyNote(sent.threadId, sent.messageId, 't-loose', Date.now());
+    await req(page.client, { type: 'ntfy', action: 'reload' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked).not.toHaveBeenCalled();
+    await req(page.client, { type: 'thread-update', threadId: sent.threadId, ...change });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked.mock.calls.map(([url]) => String(url))).toEqual(['http://127.0.0.1:1/t-loose/murmur-' + String(sent.threadId) + '/clear']);
+    expect(stack.store.ntfyStanding()).toEqual([]);
+    asked.mockRestore();
+  });
+
   it('moves a renamed group\'s topic with it and drops a deleted group\'s', async () => {
     const stack = await buildStack();
     const page = await dashboardOf(stack);
