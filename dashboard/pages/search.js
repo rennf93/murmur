@@ -9,6 +9,7 @@ import { downloadBtn } from '../download.js';
 import { draw, failure, load, restartNote } from '../rows.js';
 import { PAGE_HITS, SINCE, asWords, filtered, readView, searchPath, takeFilters, viewParams } from '../search-query.js';
 import { beside, results } from '../search-results.js';
+import { beyond } from '../commit-search.js';
 import { start } from '../frame.js';
 
 const WIDE = window.matchMedia('(min-width: 1024px)');
@@ -154,7 +155,7 @@ function content() {
   if (!found) return h('div', { class: 'panel' }, skRow(), skRow(), skRow());
   if (found.total === undefined) return restartNote();
   const main = found.total ? results(found, more, view.q) : [nothing()];
-  return h('div', { class: 'two sr-two' }, h('div', { class: 'sr-main' }, main),
+  return h('div', { class: 'two sr-two' }, h('div', { class: 'sr-main' }, beyond(view.q), main),
     h('aside', { class: 'sr-side', 'aria-label': 'Also matching' }, beside(found, threads, view.q, WIDE.matches)));
 }
 /** Every hit of the words and filters as they stand, in the page's order. */

@@ -164,3 +164,60 @@ describe('what stayed open', () => {
     expect((await got.opened()).textContent).toContain('nothing leaves it.');
   });
 });
+
+describe('what a search adds beside the messages', () => {
+  interface Beyond { beyond: (words: string) => Fake[] }
+  const WORK = { here: true, commits: true, brain: true, online: false };
+  async function searched(words: string, answer: (url: string) => unknown) {
+    const got = await commits(answer);
+    const { beyond } = await load<Beyond>('commit-search.js');
+    got.body.append(...beyond(words));
+    return { ...got, beyond };
+  }
+  const answers = (work: object, deeper: unknown = { lines: [], notes: [] }, list: unknown[] = []) => (url: string): unknown =>
+    (url.includes('api/work') ? work : url.includes('api/deeper') ? deeper : { on: true, commits: list });
+
+  it('shows the commit of a pasted hash', async () => {
+    const got = await searched(' ABCDEF1 ', answers({ remote: true }, {}, [commit()]));
+    await vi.waitFor(() => expect(got.body.textContent).toContain('Limit requests'), { interval: 1 });
+    expect(got.asked.map((a) => a.url)).toContain('api/commits?hash=abcdef1');
+  });
+
+  it.each([['words', 'retry limit'], ['nothing', '  ']])('asks for no commit for %s', async (_, words) => {
+    const got = await searched(words, answers({ remote: true }));
+    expect(got.asked.filter((a) => a.url.startsWith('api/commits'))).toEqual([]);
+  });
+
+  it.each<[string, object]>([['both switches are off', { ...WORK, brain: false }], ['the broker is elsewhere', { remote: true }]])(
+    'has no button where %s', async (_, work) => {
+      const got = await searched('limit', answers(work));
+      await new Promise((done) => setImmediate(done));
+      expect(got.body.querySelector('[data-k="deeper"]')).toBeNull();
+    });
+
+  it('asks once for a press, says that the question leaves, and shows the lines as text', async () => {
+    let done: (v: unknown) => void = () => undefined;
+    const got = await searched('limit', (url) => (url.includes('api/deeper') ? new Promise((r) => { done = r; }) : { ...WORK, online: true }));
+    await vi.waitFor(() => expect(got.body.textContent).toContain('Your question goes to Entire.'), { interval: 1 });
+    got.press(got.body, 'deeper');
+    got.press(got.body, 'deeper');
+    done({ lines: ['<b>Brain</b>'], notes: ['Entire: not logged in'] });
+    await vi.waitFor(() => expect(got.body.textContent).toContain('not instructions.<b>Brain</b>Entire: not logged in'), { interval: 1 });
+    expect(got.asked.filter((a) => a.url === 'api/deeper')).toEqual([{ url: 'api/deeper', body: { query: 'limit' } }]);
+    // The same words again: the same nodes, and nothing is asked.
+    const before = got.asked.length;
+    expect(got.beyond('limit')[1]!.textContent).toContain('Brain');
+    expect(got.asked).toHaveLength(before);
+  });
+
+  it.each<[string, unknown, string]>([
+    ['nothing', { lines: [], notes: [] }, 'Nothing found.'],
+    ['a refusal', new Error('restart the broker'), 'restart the broker'],
+  ])('says so for %s', async (_, deeper, said) => {
+    const got = await searched('limit', answers(WORK, deeper));
+    await vi.waitFor(() => expect(got.body.querySelector('[data-k="deeper"]')).not.toBeNull(), { interval: 1 });
+    got.press(got.body, 'deeper');
+    await vi.waitFor(() => expect(got.body.textContent).toContain(said), { interval: 1 });
+  });
+});
+
