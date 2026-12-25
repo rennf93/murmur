@@ -15,6 +15,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 - Dashboard: links, buttons, numbers, badges, times and chart parts say what they are in one tooltip, with the key where there is one. It comes on hover, on Tab and on a held finger, stays while you point at it, and closes with Escape. The browser's own tooltips are gone.
 - Usage: the table of **New tokens per day**, and what its copy button gives, start with the newest day. The chart still runs from left to right.
+- A question a session asks you is in a thread named after the question, in the session's group, and a new thread starts once you have answered. The old threads named `Questions from ...` show their first question after the broker restarts.
 
 ### Fixed
 
