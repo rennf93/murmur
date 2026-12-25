@@ -211,6 +211,12 @@ describe('what it sends', () => {
     ['a named key', 'the key is sk-abcdefghij0123456789'],
     ['an assignment', 'password=hunter22'],
     ['a long word next to the word token', 'token is 9f8a7b6c5d4e3f2a1b0c'],
+    // Put together here, so no scanner takes this file for a leak.
+    ['a Google key', 'use ' + 'AI' + 'za' + 'SyInvented0Invented0Invented0Invented0'],
+    ['a Stripe key', 'use ' + 'sk_' + 'live_' + 'Invented0Invented0Invented0'],
+    ['a restricted Stripe test key', 'use ' + 'rk_' + 'test_' + 'Invented0Invented0Invented0'],
+    ['an AWS session key id', 'use ' + 'AS' + 'IA' + 'INVENTED00000000'],
+    ['a password in an address', 'use ' + 'postgres://app:' + 'Zebra!9quartz' + '@db.example/prod'],
   ])('never sends a thread with %s', async (_what, body) => {
     const id = say(null, 'fine');
     say(id, body);
@@ -340,6 +346,26 @@ describe('what it writes', () => {
     expect([titleOf(hostile), groupOf(hostile), titleOf(bystander)]).toEqual(['Y', null, 'quiet']);
   });
 
+  it('keeps the title on a later part after the owner cleared their name', async () => {
+    const first = say(null, 'start', { to: ['boss'] });
+    core.updateThread('boss', { threadId: first, name: 'Mine' });
+    core.updateThread('boss', { threadId: first, name: '' });
+    await run();
+    const second = store.createThread('ann', HOUR_AGO, { threadId: first, name: 'start' });
+    expect(titleOf(second)).toBe('Title of ' + String(first));
+  });
+
+  it('never files a thread the owner started in a group they then deleted', async () => {
+    team('team-a', ['ben']);
+    team('team-b', ['ben']);
+    const id = store.createThread('boss', HOUR_AGO, undefined, 'team-a');
+    say(id, 'a');
+    core.groups('delete', 'team-a');
+    answer = named(() => 'T', 'team-b');
+    await run();
+    expect([titleOf(id), groupOf(id)]).toEqual(['T', null]);
+  });
+
   const good = { title: 'Good', team: 'none', theme: '' };
   it.each<[string, (id: number) => unknown]>([
     ['a wrong id', (id) => ({ threads: [{ ...good, id: id + 99 }] })],
@@ -348,6 +374,9 @@ describe('what it writes', () => {
     ['a title of 5,000 characters', (id) => ({ threads: [{ ...good, id, title: 'x'.repeat(5000) }] })],
     ['an empty title', (id) => ({ threads: [{ ...good, id, title: '  ' }] })],
     ['two lines', (id) => ({ threads: [{ ...good, id, title: 'a\nb' }] })],
+    ['only zero width spaces', (id) => ({ threads: [{ ...good, id, title: '\u200b\u200b' }] })],
+    ['a direction override', (id) => ({ threads: [{ ...good, id, title: 'Export \u202eyad a sesol' }] })],
+    ['an invisible character in the theme', (id) => ({ threads: [{ ...good, id, theme: 'De\u2066sk' }] })],
     ['a long theme', (id) => ({ threads: [{ ...good, id, theme: 'x'.repeat(21) }] })],
     ['a number for a title', (id) => ({ threads: [{ ...good, id, title: 7 }] })],
     ['a number for a theme', (id) => ({ threads: [{ ...good, id, theme: 7 }] })],
@@ -364,7 +393,7 @@ describe('what it writes', () => {
     expect([titleOf(id), changes(), asked.length]).toEqual(['plain', [], 1]);
   });
 
-  it('writes nothing to a thread archived during the call', async () => {
+  it('writes nothing to a thread archived during the call, and looks at it again when it is back', async () => {
     const id = say(null, 'a');
     answer = (a) => {
       store.updateThread(id, { archivedAt: 1 });
@@ -372,6 +401,10 @@ describe('what it writes', () => {
     };
     await run();
     expect(changes()).toEqual([]);
+    store.updateThread(id, { archivedAt: null });
+    assistant.poke();
+    await pass(10 * MINUTE);
+    expect(asked).toHaveLength(2);
   });
 });
 
@@ -523,6 +556,54 @@ describe('the daily limit and failures', () => {
     expect([asked.length, assistant.state().pausedUntil, store.conversations(0)[0]!.titledN]).toEqual([2, first + 10 * MINUTE, null]);
   });
 
+  it.each<[string, (answered: (v: unknown) => void, failed: (e: Error) => void) => void]>([
+    ['fails', (_answered, failed) => failed(new ModelError('haiku is retired', 9))],
+    ['answers', (answered) => answered(named(() => 'Late')(asked[0]!))],
+  ])('lets a call of the old settings only count its cost when it %s', async (_how, end) => {
+    const id = say(null, 'a');
+    let answered: (v: unknown) => void = () => {};
+    let failed: (e: Error) => void = () => {};
+    answer = () => new Promise((resolve, reject) => { answered = resolve; failed = reject; });
+    setUp();
+    assistant.start();
+    await vi.advanceTimersByTimeAsync(1000);
+    answer = named(() => 'T');
+    setUp({ model: 'opus' });
+    assistant.reload();
+    await vi.advanceTimersByTimeAsync(1);
+    end(answered, failed);
+    await assistant.done;
+    // The thread is asked about again at once, of the new model.
+    expect([titleOf(id), asked.map((a) => a.model), assistant.state().pausedUntil]).toEqual(['T', ['haiku', 'opus'], undefined]);
+    expect(assistant.state().used).toBeGreaterThan(100);
+  });
+
+  it('writes nothing when it is stopped during a call that still answers', async () => {
+    const id = say(null, 'a');
+    let done: (v: unknown) => void = () => {};
+    answer = () => new Promise((resolve) => { done = resolve; });
+    setUp();
+    assistant.start();
+    await vi.advanceTimersByTimeAsync(1000);
+    const stopped = assistant.stop();
+    done(named(() => 'Late')(asked[0]!));
+    await stopped;
+    expect([titleOf(id), assistant.state().used]).toEqual(['a', 100]);
+  });
+
+  it('pauses after an answer it could not write, and goes on when the pause is over', async () => {
+    say(null, 'a');
+    vi.spyOn(store, 'assistantChange').mockImplementation(() => { throw new Error('database is locked'); });
+    await run();
+    const until = assistant.state().pausedUntil!;
+    expect(until).toBeGreaterThan(Date.now() + 9 * MINUTE);
+    assistant.poke();
+    await pass(until - Date.now() - 1000);
+    expect(asked).toHaveLength(1);
+    await pass(1000);
+    expect(asked).toHaveLength(2);
+  });
+
   it('runs one call at a time: a try and another look wait for the one under way', async () => {
     say(null, 'a');
     let done: (v: unknown) => void = () => {};
@@ -538,7 +619,8 @@ describe('the daily limit and failures', () => {
     done(named(() => 'T')(asked[0]!));
     await tried;
     await assistant.done;
-    expect(asked).toHaveLength(2);
+    // The try, then the thread again: the answer to a call from before the reload is not written.
+    expect(asked).toHaveLength(3);
   });
 
   it('ends what hangs when it stops, and records no error for it', async () => {

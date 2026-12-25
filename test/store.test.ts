@@ -1543,6 +1543,16 @@ describe('what the assistant needs of a database', () => {
     }
   });
 
+  it('marks the threads of a deleted group as filed by hand, and keeps who filed one before', () => {
+    store.upsertPeer('boss', null, null, true, 1);
+    store.createGroup('squad', 1);
+    const [plain, filed] = [store.createThread('ann', 1, undefined, 'squad'), store.createThread('ann', 1)];
+    store.setThreadGroup(filed, 'squad', 'ann');
+    store.deleteGroup('squad');
+    const by = (id: number): unknown => row('SELECT filed_by FROM threads WHERE id = ' + String(id));
+    expect([by(plain), by(filed)]).toEqual([{ filed_by: 'boss' }, { filed_by: 'ann' }]);
+  });
+
   it('logs nothing when a change changes nothing', () => {
     const id = store.createThread('ann', 1);
     store.assistantChange(id, { at: 1, model: 'm', titleWas: null, title: null, theme: 'Desk', group: null });

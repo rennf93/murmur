@@ -40,7 +40,8 @@ const GROWN = 5;
 const CHANGES = 50;
 const TITLE_MAX = 70;
 const THEME_MAX = 20;
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+// \p{Cf}: invisible and direction-changing characters, which let a title read as something else.
+const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
 export const offSetup = (): AssistantSetup => ({ on: false, provider: 'claude', model: 'haiku', address: null, limit: 50_000, since: 0 });
 
@@ -80,7 +81,7 @@ export class AssistantFile {
 
 // Whether a text looks like it holds a key, token or password. False alarms keep the plain first line.
 const WORD = '(?:key|token|passw(?:or)?d|passwd|secret|bearer|cookie|credential)';
-const KNOWN_KEY = /PRIVATE KEY|\b(?:sk-[\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[abp]-[\w-]{10,}|eyJ[\w-]{10,}\.[\w-]{10,})|bearer\s+[\w.~+/=-]{12,}/i;
+const KNOWN_KEY = /PRIVATE KEY|\b(?:sk-[\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[\w-]{30,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|xox[abp]-[\w-]{10,}|eyJ[\w-]{10,}\.[\w-]{10,})|bearer\s+[\w.~+/=-]{12,}|:\/\/[^\s/:@]*:[^\s/@]+@/i;
 const ASSIGNED = new RegExp(WORD + `["']?\\s*[:=]\\s*["']?[^\\s"'\`]{6,}`, 'i');
 const NEAR = new RegExp(WORD, 'i');
 
@@ -167,6 +168,8 @@ export class Assistant {
   private stopped = false;
   private failed = 0;
   private pausedUntil = 0;
+  // Counts the reloads: a call that began before the last one says nothing about the setup of now.
+  private era = 0;
   // By thread, the failed calls for it alone that cost tokens. Kept in memory: new settings or a restart ask again.
   private readonly refusals = new Map<number, number>();
   // One call at a time, a try included.
@@ -195,6 +198,7 @@ export class Assistant {
 
   reload(): void {
     this.load();
+    this.era += 1;
     this.failed = 0;
     this.pausedUntil = 0;
     this.refusals.clear();
@@ -402,7 +406,12 @@ export class Assistant {
       return false;
     }
     const { model } = this.setup;
+    const { era } = this;
     const got = await this.ask(batch, teams);
+    // The setup changed during the call: its cost is counted, nothing else follows from it.
+    if (era !== this.era) {
+      return true;
+    }
     if ('reason' in got) {
       // The provider answered and charged for this one thread alone.
       const alone = batch.length === 1 && got.tokens > 0 ? batch[0]!.id : null;
@@ -414,17 +423,27 @@ export class Assistant {
       if (refused < REFUSALS) {
         this.failed += 1;
       }
-      this.pausedUntil = Date.now() + Math.min(FAIL_MS * 2 ** Math.max(this.failed - 1, 0), FAIL_MAX_MS);
-      this.nextAt = this.pausedUntil;
+      return this.pause();
+    }
+    // Stopped during the call: nothing is written.
+    if (this.stopped) {
       return false;
+    }
+    try {
+      this.apply(batch, checked(got.answer, batch.map((t) => t.id), Object.keys(teams)), model);
+    } catch {
+      // Paid for and not written: without a pause the next message would pay again at once.
+      this.failed += 1;
+      return this.pause();
     }
     this.failed = 0;
-    // Turned off or stopped during the call: nothing is written.
-    if (this.stopped || !this.setup.on) {
-      return false;
-    }
-    this.apply(batch, checked(got.answer, batch.map((t) => t.id), Object.keys(teams)), model);
     return true;
+  }
+
+  private pause(): false {
+    this.pausedUntil = Date.now() + Math.min(FAIL_MS * 2 ** Math.max(this.failed - 1, 0), FAIL_MAX_MS);
+    this.nextAt = this.pausedUntil;
+    return false;
   }
 
   private thread(c: { id: number; n: number }, teams: Record<string, string[]>): Thread {
@@ -502,11 +521,12 @@ export class Assistant {
     for (const t of batch) {
       const parts = this.store.conversationParts(t.id);
       const root = parts[0]!;
-      if (root.titledN === -1) {
+      // Archived during the call: not looked at, so it is when it comes back.
+      if (root.titledN === -1 || parts.every((p) => p.archived)) {
         continue;
       }
       const a = named.get(t.id);
-      if (a !== undefined && parts.some((p) => !p.archived)) {
+      if (a !== undefined) {
         const title = nameable(parts) ? a.title : root.title;
         const members = offered[a.team];
         const group = unfiled(parts) && members !== undefined && takesPart(members, t.members) ? a.team : null;

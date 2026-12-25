@@ -1291,7 +1291,8 @@ export class Store {
   deleteGroup(name: string): void {
     const drop = this.db.transaction(() => {
       this.stmt('DELETE FROM group_members WHERE group_name = ?').run(name);
-      this.stmt('UPDATE threads SET group_name = NULL WHERE group_name = ?').run(name);
+      // Cleared by hand, so never filed again. The mark is the owner's: who asks for a delete is not passed this far.
+      this.stmt('UPDATE threads SET group_name = NULL, filed_by = coalesce(filed_by, (SELECT handle FROM peers WHERE is_owner = 1)) WHERE group_name = ?').run(name);
       this.moveLoggedGroup(name, null);
       this.stmt('DELETE FROM groups WHERE name = ?').run(name);
     });
@@ -1410,7 +1411,8 @@ export class Store {
     const info = this.stmt(
       'INSERT INTO threads (created_at, created_by, continues, name, group_name, ask_id, named_by, filed_by) ' +
       'VALUES (@now, @createdBy, @from, @name, coalesce((SELECT group_name FROM threads WHERE id = @from), @group), (SELECT ask_id FROM threads WHERE id = @from), ' +
-      '(SELECT named_by FROM threads WHERE id = @from), (SELECT filed_by FROM threads WHERE id = @from))',
+      // A cleared name is nobody's: the part's own first line would pass for it.
+      '(SELECT named_by FROM threads WHERE id = @from AND name IS NOT NULL), (SELECT filed_by FROM threads WHERE id = @from))',
     ).run({ now, createdBy, from: from?.threadId ?? null, name: from?.name || null, group });
     return Number(info.lastInsertRowid);
   }

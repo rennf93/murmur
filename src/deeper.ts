@@ -1,7 +1,7 @@
 // The search goes on where murmur's own messages end: Entire Brain on this computer, then Entire's search service.
 // What comes back is text of past sessions, so every result is one short line.
 
-import { findTool, oneLine, plainLine, runTool } from './models.js';
+import { findTool, hideKeys, oneLine, plainLine, runTool } from './models.js';
 import type { ToolOptions } from './models.js';
 import type { Deeper } from './protocol.js';
 import { findRepos, repoAt } from './work.js';
@@ -31,7 +31,7 @@ interface Hit {
 function hit(parts: { source: string; kind: unknown; id: unknown; repo?: unknown; date: unknown; title: string }, all: Fields): Hit {
   const id = first(parts.id);
   const line = [parts.source, first(parts.kind), /^[0-9a-f]{40,}$/.test(id) ? id.slice(0, 10) : id.slice(0, ID_MAX), first(parts.repo),
-    /^\d{4}-\d\d-\d\d/.exec(first(parts.date))?.[0], parts.title].filter(Boolean).join(' | ');
+    /^\d{4}-\d\d-\d\d/.exec(first(parts.date))?.[0], hideKeys(parts.title)].filter(Boolean).join(' | ');
   return { line: plainLine(line, LINE_MAX), text: Object.values(all).filter((v) => typeof v === 'string').join(' ').toLowerCase() };
 }
 

@@ -33,9 +33,10 @@ function gitBytes(dir: string, args: string[], opts: GitOptions, input = '', max
   // A hook may have these set, and they would win over the folder.
   const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_COMMON_DIR: _common, GIT_INDEX_FILE: _index, ...env } = opts.env ?? process.env;
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['--no-pager', '-C', dir, ...args], {
+    const child = execFile('git', ['--no-pager', '-c', 'diff.orderFile=/dev/null', '-C', dir, ...args], {
       encoding: 'buffer',
-      env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+      // No fetch, also where a partial clone lacks an object: a git older than GIT_NO_LAZY_FETCH is allowed no transport.
+      env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
       timeout: opts.limitMs ?? GIT_MS,
       killSignal: 'SIGKILL',
       maxBuffer,
@@ -46,6 +47,9 @@ function gitBytes(dir: string, args: string[], opts: GitOptions, input = '', max
     child.stdin?.end(input);
   });
 }
+
+// What a user's settings could change in what log finds or prints. -z already ends core.quotePath, and no path is given for log.follow.
+const AS_ASKED = ['--basic-regexp', '--root', '--no-show-signature', '--no-renames', '--no-relative', '--ignore-submodules=none', '--no-color', '--encoding=UTF-8'];
 
 const git = async (dir: string, args: string[], opts: GitOptions, input?: string, maxBuffer?: number): Promise<string> =>
   (await gitBytes(dir, args, opts, input, maxBuffer)).toString();
@@ -124,7 +128,7 @@ interface Logged {
 async function log(dir: string, which: string[], opts: GitOptions): Promise<Logged[]> {
   const mark = randomUUID();
   const format = '--format=%x00' + mark + '%x00%H%x00%ct%x00%s%x00%B%x00';
-  const fields = (await git(dir, ['log', '--no-show-signature', '--no-renames', '--name-only', '-z', format, ...which, '--'], opts)).split('\0');
+  const fields = (await git(dir, ['log', ...AS_ASKED, '--name-only', '-z', format, ...which, '--'], opts)).split('\0');
   const commits: Logged[] = [];
   for (let i = 0; i < fields.length; i += 1) {
     if (fields[i] === mark) {
@@ -271,7 +275,8 @@ export async function findWork(input: { cwd: string; cliSessionId: string; ask: 
       for (const [hash, sha] of resolved) found.push({ hash, repo: repo.name, sha });
       open = open.filter((hash) => !resolved.has(hash));
     } catch {
-      // A repository that cannot be read does not hide the others.
+      // It does not hide the others, but it is not left out without a word.
+      reason ??= 'a repository on this computer cannot be read';
     }
   }
   const all = new Map<string, WorkCommit>();
