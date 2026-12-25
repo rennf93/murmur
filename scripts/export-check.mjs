@@ -574,10 +574,9 @@ async function checkButtons(devtools, ids, want) {
   /** The one file the browser saves. */
   const saved = async (what) => {
     for (let i = 0; i < 400; i++) {
-      const all = readdirSync(down);
-      const names = all.filter((n) => n.startsWith('murmur-') && !n.endsWith('.crdownload'));
-      // Chrome holds the name with an empty file while it writes beside it.
-      if (names.length && !all.some((n) => n.endsWith('.crdownload')) && statSync(join(down, names[0])).size) {
+      // Chrome holds the name with an empty file while it writes beside it, and puts its own packages here too.
+      const names = readdirSync(down).filter((n) => n.startsWith('murmur-'));
+      if (names.length === 1 && !names[0].endsWith('.crdownload') && statSync(join(down, names[0])).size) {
         const bytes = readFileSync(join(down, names[0]));
         rmSync(join(down, names[0]));
         return { name: names[0], bytes, text: bytes.toString() };
