@@ -58,7 +58,7 @@ describe('the Overview', () => {
 describe('one table of a page', () => {
   it.each([[true, 'usage By session'], [false, 'usage']])('is a report of its own, named with it: %s', async (named, name) => {
     const found = read.only(await read.usage(ctx(), { days: 7 }), 'By session', named);
-    expect([found.name, found.title, found.parts.length]).toEqual([name, 'By session', 1]);
+    expect([found.name, found.title, found.parts.length]).toEqual([name, 'By session, last 7 days', 1]);
   });
 
   it('can be a chart, named as the command names its file', async () => {
@@ -79,13 +79,49 @@ describe('one table of a page', () => {
 
 describe('the title says what a page was narrowed to', () => {
   it.each<[string, () => Promise<Found>, string]>([
-    ['usage', () => read.usage(ctx(), { days: 14 }, undefined, 'last 14 days, @api'), 'Usage, last 14 days, @api'],
+    ['usage', () => read.usage(ctx(), { days: 14, group: 'api' }), 'Usage, last 14 days, @api'],
+    ['usage of one session over all days', () => read.usage(ctx(), { days: 0, group: null, session: 'ann' }), 'Usage, ann'],
+    ['usage as the command asks for it', () => read.usage(ctx(), { days: 0 }), 'Usage'],
     ['sessions', () => read.sessions(ctx(), [], 'archived'), 'Sessions, archived'],
     ['the map', () => read.map(ctx(), 7, 'last day'), 'Map, last day'],
     ['a search', () => read.search({ source: { search: async () => ({ total: 0, hits: [] }) } }, { query: 'a' }, 'a', 'from ann'), 'Search: a, from ann'],
-    ['one table of usage', async () => read.only(await read.usage(ctx(), { days: 7 }, undefined, 'last 7 days'), 'By session'), 'By session, last 7 days'],
+    ['one table of usage', async () => read.only(await read.usage(ctx(), { days: 7 }), 'By session'), 'By session, last 7 days'],
   ])('for %s', async (_n, get, title) => {
     expect((await get()).title).toBe(title);
+  });
+});
+
+describe('usage with one day chosen', () => {
+  const DAY = '2026-12-02';
+  const ofDay = {
+    ...usage, days: [{ day: DAY, fresh: 900, cached: 0 }], left: { lookup: 400, card: 0, shortened: 0, own: 0 },
+    sessions: [{ handle: 'cat', chars: 0, left: 0 }, { handle: 'bob', chars: 0, left: 0 }],
+  };
+  const chosen = (answer: object = ofDay): object => ({ source: { usage: async (q: { day?: string }) => (q.day ? answer : usage) } });
+  const get = (answer?: object): Promise<any> => read.usage(chosen(answer), { days: 14, group: 'api', day: DAY }, ['bob', 'cat']);
+  const LEFT = 'Left out by murmur, part by part (tokens, estimate)';
+
+  it('has the days of the period and the rest of the day, as the page does', async () => {
+    const found = await get();
+    expect(found.parts.map((p: { title: string }) => p.title)).toEqual(['New tokens per day', LEFT + ', ' + DAY, 'Tokens per day', 'By session, ' + DAY]);
+    expect(found.title).toBe('Usage, last 14 days, @api');
+    expect(firsts(found, 'By session, ' + DAY)).toEqual(['bob', 'cat']);
+    expect(found.parts[2].rows).toEqual([['2026-12-02', 3, 0]]);
+    expect(found.parts[1].svg).toContain('>100</text>');
+  });
+
+  it.each([
+    ['New tokens per day', 'New tokens per day, last 14 days, @api'],
+    ['Tokens per day', 'Tokens per day, last 14 days, @api'],
+    [LEFT, LEFT + ', ' + DAY + ', @api'],
+    ['By session', 'By session, ' + DAY + ', @api'],
+  ])('saves %s alone under its own title', async (part, title) => {
+    const found = read.only(await get(), part);
+    expect([found.name, found.title, found.parts.length]).toEqual(['usage ' + part, title, 1]);
+  });
+
+  it('saves nothing when the broker does not know a day', async () => {
+    await expect(get({ days: null })).rejects.toThrow('Restart the broker to use this.');
   });
 });
 

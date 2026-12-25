@@ -12,14 +12,16 @@ const ENTITY = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#
 const xml = (v) => String(v).replace(BAD, '\uFFFD').replace(/[&<>"']/g, (c) => ENTITY[c]);
 const said = new Intl.NumberFormat('en-US');
 
-/** A page that shows the chart may set --chart-bg and the rest; a file of its own gets the theme's colors. */
-const paint = (theme, name) => 'style="fill:var(--chart-' + name + ',' + THEMES[Object.hasOwn(THEMES, theme) ? theme : 'light'][name] + ')"';
+/** The color is a plain attribute, which every program that draws SVG knows; a page that shows the chart may give the class another.
+    own: a class the element already has. */
+const paint = (theme, name, own = '') => 'class="' + (own ? own + ' ' : '') + 'c-' + name
+  + '" fill="' + THEMES[Object.hasOwn(THEMES, theme) ? theme : 'light'][name] + '"';
 
 const drawing = (width, height, font, theme, drawn) => '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height
   + '" viewBox="0 0 ' + width + ' ' + height + '" font-family="system-ui,sans-serif" font-size="' + font + '">'
-  + '<rect width="100%" height="100%" ' + paint(theme, 'bg') + '/>' + drawn.join('') + '</svg>';
-const text = (theme, color, x, y, value, attrs = '') =>
-  '<text' + attrs + ' x="' + x.toFixed(1) + '" y="' + y + '" ' + paint(theme, color) + '>' + xml(value) + '</text>';
+  + '<rect width="' + width + '" height="' + height + '" ' + paint(theme, 'bg') + '/>' + drawn.join('') + '</svg>';
+const text = (theme, color, x, y, value, attrs = '', own = '') =>
+  '<text ' + paint(theme, color, own) + attrs + ' x="' + x.toFixed(1) + '" y="' + y + '">' + xml(value) + '</text>';
 
 /** rows: { label, value: number or null, note? }. A negative value gets the other color. */
 export function partsSvg(rows, theme = 'light', width = WIDE) {
@@ -111,40 +113,40 @@ export function daysSvg(days, since, theme = 'light') {
   const drawn = (highest ? [4, 3, 2, 1, 0] : [0]).map((q) => {
     const y = BASE - (q / 4) * HIGH;
     return '<rect x="' + LEFT + '" y="' + y + '" width="' + SPAN + '" height="1" ' + paint(theme, 'muted') + ' opacity="0.3"/>'
-      + text(theme, 'muted', LEFT - 6, y + 5, short.format((top * q) / 4), ' class="scale" text-anchor="end"');
+      + text(theme, 'muted', LEFT - 6, y + 5, short.format((top * q) / 4), ' text-anchor="end"', 'scale');
   });
   days.forEach((d, i) => {
     if (!d.fresh) return;
     const high = (d.fresh / top) * HIGH;
-    drawn.push('<rect class="day" x="' + (middle(i) - wide / 2).toFixed(1) + '" y="' + (BASE - high).toFixed(1) + '" width="' + wide.toFixed(1)
-      + '" height="' + high.toFixed(1) + '" ' + paint(theme, 'bar') + '/>');
+    drawn.push('<rect ' + paint(theme, 'bar', 'day') + ' x="' + (middle(i) - wide / 2).toFixed(1) + '" y="' + (BASE - high).toFixed(1)
+      + '" width="' + wide.toFixed(1) + '" height="' + high.toFixed(1) + '"/>');
   });
   const best = highest ? days.findIndex((d) => d.fresh === highest) : -1;
   if (best >= 0) {
     const label = short.format(highest);
     drawn.push(text(theme, 'fg', Math.max(LEFT + (label.length * LETTER) / 2, middle(best)), BASE - (highest / top) * HIGH - 6, label,
-      ' class="top" text-anchor="middle"'));
+      ' text-anchor="middle"', 'top'));
   }
   // A label every `step` days, counted back from the last day, which always has one.
   const step = Math.max(1, Math.ceil(APART / each));
   const year = days.at(-1)?.day.slice(0, 4);
   days.forEach((d, i) => {
     if ((days.length - 1 - i) % step) return;
-    drawn.push(text(theme, 'muted', middle(i), BASE + 20, Number(d.day.slice(8)), ' class="date" text-anchor="middle"'));
+    drawn.push(text(theme, 'muted', middle(i), BASE + 20, Number(d.day.slice(8)), ' text-anchor="middle"', 'date'));
     if (i >= step && d.day.slice(0, 7) === days[i - step].day.slice(0, 7)) return;
     const named = MONTHS[Number(d.day.slice(5, 7)) - 1] + (d.day.slice(0, 4) === year ? '' : ' ' + d.day.slice(0, 4));
-    drawn.push(text(theme, 'muted', middle(i), BASE + 40, named, ' class="month" text-anchor="middle"'));
+    drawn.push(text(theme, 'muted', middle(i), BASE + 40, named, ' text-anchor="middle"', 'month'));
   });
   const below = [];
   for (const run of gaps(days, since)) {
     const room = (run.to - run.from + 1) * each;
     if (room >= run.reason.length * LETTER + 4) {
-      drawn.push(text(theme, 'muted', LEFT + run.from * each + room / 2, BASE - 8, run.reason, ' class="why" text-anchor="middle"'));
+      drawn.push(text(theme, 'muted', LEFT + run.from * each + room / 2, BASE - 8, run.reason, ' text-anchor="middle"', 'why'));
     } else {
       below.push(run);
     }
   }
   const lines = listed(days, below);
-  lines.forEach((line, i) => drawn.push(text(theme, 'muted', 8, BASE + 66 + i * 22, line, ' class="runs"')));
+  lines.forEach((line, i) => drawn.push(text(theme, 'muted', 8, BASE + 66 + i * 22, line, '', 'runs')));
   return drawing(WIDE, BASE + 50 + (lines.length ? lines.length * 22 + 8 : 0), 16, theme, drawn);
 }

@@ -14,7 +14,7 @@ describe('a chart', () => {
     const svg = charts.partsSvg([{ label: 'a', value: 2000 }, { label: 'b', value: -1000 }, { label: 'c', value: 0 }, { label: 'd', value: null }]);
     expect(texts(svg)).toEqual(['a', '2,000', 'b', '-1,000', 'c', '0', 'd', 'not reported']);
     expect(bars(svg)).toEqual(['864.0', '432.0']);
-    expect(svg).toContain('var(--chart-less,#a8501a)');
+    expect(svg).toContain('class="c-less" fill="#a8501a"');
   });
 
   it('takes more rows than a call takes arguments', () => {
@@ -41,7 +41,7 @@ describe('a chart', () => {
   });
 
   it.each([['light', '#ffffff'], ['dark', '#111318'], ['mauve', '#ffffff'], ['constructor', '#ffffff']])('takes the colors of the theme %s', (theme, ground) => {
-    expect(charts.partsSvg([], theme)).toContain('var(--chart-bg,' + ground + ')');
+    expect(charts.partsSvg([], theme)).toContain('<rect width="880" height="48" class="c-bg" fill="' + ground + '"/>');
   });
 
   it('gives the narrow rows of the days, each with why it has no number', () => {
@@ -63,8 +63,8 @@ describe('a chart', () => {
 const month = (values: Array<number | null>, from = Date.UTC(2026, 11, 1)): Array<{ day: string; fresh: number | null }> =>
   values.map((fresh, i) => ({ day: new Date(from + i * 86_400_000).toISOString().slice(0, 10), fresh }));
 const columns = (svg: string): Array<{ x: number; height: number }> =>
-  [...svg.matchAll(/<rect class="day" x="([\d.]+)" y="[\d.]+" width="[\d.]+" height="([\d.]+)"/g)].map((m) => ({ x: Number(m[1]), height: Number(m[2]) }));
-const under = (svg: string, kind: string): string[] => [...svg.matchAll(new RegExp('<text class="' + kind + '"[^>]*>([^<]*)</text>', 'g'))].map((m) => m[1] as string);
+  [...svg.matchAll(/<rect class="day c-bar" fill="#\w+" x="([\d.]+)" y="[\d.]+" width="[\d.]+" height="([\d.]+)"/g)].map((m) => ({ x: Number(m[1]), height: Number(m[2]) }));
+const under = (svg: string, kind: string): string[] => [...svg.matchAll(new RegExp('<text class="' + kind + ' c-\\w+"[^>]*>([^<]*)</text>', 'g'))].map((m) => m[1] as string);
 
 describe('the chart of the days', () => {
   it('has a column a day, the oldest left, a scale, and the highest day labelled', () => {

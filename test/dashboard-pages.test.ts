@@ -85,6 +85,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.doUnmock('../dashboard/frame.js');
+  vi.doUnmock('../dashboard/windows.js');
 });
 
 const QUIET = { messages: 0, copies: 0, tools: 0, quiet: 0, waited: 0, longestMs: 0, asked: 0, answered: 0, found: 0 };
@@ -567,6 +568,23 @@ describe('the Usage page and its address', () => {
     press(host, 'whole');
     await settle();
     expect([address(), by(host, 'whole'), asked.length]).toEqual(['/usage', undefined, 4]);
+  });
+
+  it('saves the day on screen with its button', async () => {
+    const menus: Array<Array<{ label?: string; run?: () => void }>> = [];
+    const said = vi.fn();
+    vi.doMock('../dashboard/windows.js', async (actual) => ({ ...(await actual<object>()),
+      openMenu: (_a: unknown, items: Array<{ label?: string; run?: () => void }>) => menus.push(items), toast: said }));
+    const { host, asked } = await open('usage', whole, undefined, '?day=2026-12-23');
+    Object.assign(document, { querySelectorAll: () => [], body: new El('body') });
+    Object.assign(window, { removeEventListener: () => undefined });
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:x');
+    const before = asked.length;
+    press(host, 'dl:usage');
+    menus[0]!.find((i) => i.label === 'JSON')!.run!();
+    await vi.waitFor(() => expect(said).toHaveBeenCalled(), { interval: 1 });
+    expect(asked.slice(before).filter((u) => u.includes('usage?')).map((u) => u.replace(/^.*usage\?/, ''))).toEqual(['days=14', 'days=14&day=2026-12-23']);
+    vi.restoreAllMocks();
   });
 
   it('leaves the day with Escape', async () => {

@@ -93,35 +93,38 @@ export function hitsSheet(ctx, hits, text, note) {
 const NARROW = 360;
 const bars = (rows) => ({ svg: partsSvg(rows), narrow: partsSvg(rows, 'light', NARROW) });
 
-function usageCharts(u, days) {
-  const { left, other } = u;
+/** u: the period. one, day: the numbers of the chosen day and its date; without one they are the period's. */
+function usageCharts(u, days, one, day, of) {
+  const { left, other } = one;
   const net = left.lookup + left.card + left.shortened - left.own;
   // With what was written on both sides, as the Usage page compares them.
   const compared = other === null ? [] : ways(other).map(([, label, chars]) => ({ label, value: tokens(chars) }));
   return [
     { kind: 'chart', title: 'New tokens per day', svg: daysSvg(u.days, u.since), narrow: partsSvg(dayRows(days, u.since), 'light', NARROW) },
     {
-      kind: 'chart', title: 'Left out by murmur, part by part (tokens, estimate)',
+      kind: 'chart', title: of('Left out by murmur, part by part (tokens, estimate)'),
       ...bars([
         { label: 'Lookups', value: tokens(left.lookup) }, { label: 'One-line cards', value: tokens(left.card) },
         { label: 'Shortened messages', value: tokens(left.shortened) }, { label: 'murmur itself', value: 0 - tokens(left.own) },
         { label: 'Net left out', value: tokens(net) },
       ]),
     },
-    {
+    // The comparison is made over a period, not one day.
+    ...(day ? [] : [{
       kind: 'chart', title: 'The same conversations, other ways (tokens, estimate)',
       ...(other === null ? { note: 'No full day has been counted yet.' } : {}), ...bars(compared),
-    },
+    }]),
   ];
 }
 
-/** The charts, then the tables; the newest day first in a table. */
-export function usageParts(ctx, u) {
+/** The charts, then the tables; the newest day first in a table. What is of one day ends with it. */
+export function usageParts(ctx, u, one = u, day = '') {
   const days = [...u.days].reverse();
+  const of = (title) => (day ? title + ', ' + day : title);
   return [
-    ...usageCharts(u, days),
+    ...usageCharts(u, days, one, day, of),
     sheet(ctx, 'Tokens per day', days, [['Day', 'day', (d) => d.day], ['New', 'number', (d) => d.fresh], ['From cache', 'number', (d) => d.cached]]),
-    sheet(ctx, 'By session', u.sessions, [
+    sheet(ctx, of('By session'), one.sessions, [
       ['Session', 'text', (s) => s.handle], ['Client', 'text', (s) => s.client], ['Model', 'text', (s) => s.model],
       ['New', 'number', (s) => s.fresh], ['From cache', 'number', (s) => s.cached],
       ['Through murmur (estimate)', 'number', (s) => tokens(s.chars)], ['Left out (estimate)', 'number', (s) => tokens(s.left)],

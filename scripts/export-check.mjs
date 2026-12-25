@@ -500,7 +500,13 @@ async function checkFiles() {
   passed.push('Python read ' + counts.csv + ' CSV files with ' + counts.rows + ' rows back, and parsed ' + counts.svg + ' SVG files as XML');
 }
 
+// Forms a program other than a browser draws black, empty or not at all.
+const BROWSER_ONLY = /var\(|rgba\(|oklch\(|color-mix\(|paint-order|(?:width|height)="[^"]*%/;
+/** An SVG the command or a button wrote, as plain SVG 1.1. */
+const plainSvg = (text, what) => check(!BROWSER_ONLY.test(text), what + ': holds "' + BROWSER_ONLY.exec(text)?.[0] + '"');
+
 function checkNames() {
+  for (const file of filesIn(out).filter((f) => f.endsWith('.svg'))) plainSvg(readFileSync(file, 'utf8'), file.slice(out.length + 1));
   const bad = filesIn(out).filter((f) => readFileSync(f, 'utf8').includes('[native code]'));
   check(bad.length === 0, bad.length + ' files print a function where a name belongs, first ' + basename(bad[0] ?? ''));
   check(readFileSync(join(out, 'thread.html'), 'utf8').includes('<b>constructor</b> <time>'), 'thread.html: the sender constructor is not named');
@@ -603,6 +609,8 @@ async function checkButtons(devtools, ids, want) {
 
   await go('overview#code=' + access.linkCode());
   await until(page, 'signing in', `!!document.querySelector('${button('the overview')}')`);
+  plainSvg((await grab('the usage chart', 'SVG')).text, 'the chart of Overview');
+  count += 1;
   await go('chat/t' + ids.first);
   for (const [format, as] of [['HTML', 'html'], ['JSON', 'json']]) {
     await press(page, '#tv-more');
@@ -627,6 +635,7 @@ async function checkButtons(devtools, ids, want) {
   const charts = ['the daily numbers', 'the chart of what was left out'];
   for (const what of charts) {
     const svg = await grab(what, 'SVG');
+    plainSvg(svg.text, 'the button "' + what + '" as SVG');
     sameFile(svg.text, readFileSync(join(out, 'usage-svg', svg.name), 'utf8'), 'the button "' + what + '" as SVG against usage-svg/' + svg.name);
     twice((await grab(what, 'PNG')).bytes, svg.text, what);
     count += 1;
@@ -636,6 +645,7 @@ async function checkButtons(devtools, ids, want) {
   const drawing = await grab('the map', 'SVG');
   const file = join(work, 'map.svg');
   writeFileSync(file, drawing.bytes);
+  plainSvg(drawing.text, 'the map drawing');
   await run('python3', ['-I', '-c', 'import sys, xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])', file]);
   check(!/ class=| data-|<script/.test(drawing.text) && drawing.text.includes('<circle'), 'the map drawing holds page attributes, or no point');
   twice((await grab('the map', 'PNG')).bytes, drawing.text, 'the map');

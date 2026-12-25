@@ -1,9 +1,7 @@
 /* What an export reads, asked of the dashboard server: the source of export-read.js in a browser. No DOM; get(path) is handed in. */
 
-import { ExportError } from './export-read.js';
+import { ExportError, OLD } from './export-read.js';
 
-// The words of restartNote (rows.js), which needs a DOM.
-const OLD = 'Restart the broker to use this.';
 // The broker's largest page of threads and of hits (THREADS_MAX, SEARCH_MAX).
 const PAGE = 50;
 const query = (fields) => String(new URLSearchParams(Object.entries(fields).filter(([, v]) => v !== undefined && v !== null && v !== '')));
@@ -38,7 +36,7 @@ export function apiSource(get) {
     replaced,
     status: () => get('/api/status'),
     groups: () => get('/api/groups'),
-    usage: ({ days, group, session }) => get('/api/usage?' + query({ days, group, session })),
+    usage: ({ days, group, session, day }) => get('/api/usage?' + query({ days, group, session, day })),
     health: () => get('/api/health'),
     map: (sinceMs) => get('/api/map?' + query({ since: sinceMs })),
   };

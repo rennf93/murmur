@@ -103,14 +103,15 @@ async function count() {
   paint();
 }
 
-/** An export holds the period, group and session on screen, the sessions in their order. */
-const narrowed = () => [view.days && 'last ' + view.days + ' days', view.group && '@' + view.group, view.session].filter(Boolean).join(', ');
-const readUsage = (read, ctx) => read.usage(ctx, { days: view.days, group: view.group, session: view.session },
-  sorted(data.sessions).map((s) => s.handle), narrowed());
+/** An export holds the period, group, session and day on screen, the sessions in their order. A broker that knows the period only
+    has no sessions of a day. */
+const readUsage = (read, ctx, day = dayShown) => read.usage(ctx, { days: view.days, group: view.group, session: view.session, day },
+  data.sessions && sorted(data.sessions).map((s) => s.handle));
 const tableBtn = (what, title) => downloadBtn(what, TABLE, async (read, ctx) => read.only(await readUsage(read, ctx), title));
 /** A chart as the command draws it. table: the sheet of its numbers, where the same button saves that too. */
+// The one with a table is of the days, which are the period's: it asks for no day.
 const chartBtn = (what, chart, table) => downloadBtn(what, table ? [...TABLE, ...PICTURE] : PICTURE, async (read, ctx, as) =>
-  read.only(await readUsage(read, ctx), PICTURE.includes(as) ? chart : table), { subs: CHART_SAYS });
+  read.only(await readUsage(read, ctx, table ? null : dayShown), PICTURE.includes(as) ? chart : table), { subs: CHART_SAYS });
 const panel = (title, explain, extra, ...kids) => h('section', { class: 'panel', 'aria-label': title },
   h('div', { class: 'panel-h' }, h('h2', { text: title, tabindex: '-1' }), explain, h('span', { class: 'spacer' }), extra), ...kids);
 const estimate = () => h('span', { class: 'badge', tip: ESTIMATE_SAYS, text: 'Estimate' });
@@ -348,7 +349,7 @@ start({
     const periods = radioGroup([{ label: '7 days', value: 7, tip: 'The last seven days' }, { label: '14 days', value: 14, tip: 'The last two weeks' },
       { label: 'All', value: 0, tip: 'Everything counted' }], view.days,
       (v) => show({ days: v, day: null }), 'Period', 'seg2');
-    save = downloadBtn('usage', PAGE, readUsage);
+    save = downloadBtn('usage', PAGE, (read, ctx) => readUsage(read, ctx));
     main.replaceChildren(h('div', { class: 'page-in' }, h('div', { class: 'ph' }, h('div', { class: 'ph-t' },
       h('p', { text: 'What your sessions spend, and what murmur saves or costs them.' })), h('div', { class: 'ph-btns' }, periods, save)), body));
     paint();

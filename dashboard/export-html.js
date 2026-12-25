@@ -11,7 +11,7 @@ const cls = (name) => ' class="' + name + '"';
 
 const CSS = `:root{--bg:#fafafb;--card:#fff;--sunken:#f2f3f5;--line:#e4e5e9;--fg:#16181d;--fg2:#4a4e58;--accent:#3448b4;color-scheme:light dark}
 @media screen and (prefers-color-scheme:dark){:root{--bg:#0d0e11;--card:#15171c;--sunken:#101216;--line:#2b2e36;--fg:#f1f2f5;--fg2:#b4b8c2;--accent:#8ea0f5;
---chart-bg:#15171c;--chart-fg:#f1f2f5;--chart-muted:#b4b8c2;--chart-bar:#8ea0f5;--chart-less:#e9a066}}
+}.c-bg{fill:#15171c}.c-fg{fill:#f1f2f5}.c-muted{fill:#b4b8c2}.c-bar{fill:#8ea0f5}.c-less{fill:#e9a066}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/22px ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}
 main{max-width:880px;margin:0 auto;padding:16px}

@@ -2,12 +2,15 @@
    ctx.source answers as the broker does: threads(filter), thread(id), search(query, offset), replaced(threads), status(), groups(),
    usage(query), health(), map(sinceMs). ctx.noPaths leaves out folders, session ids and machine names.
    Where a reader takes handles or names, they are the rows a page shows, in its order; narrowed says what the page was narrowed to,
-   for the title. */
+   for the title (usage makes its own words from its query). */
 import {
   decisionSheet, groupSheet, healthSheets, hitsSheet, joinedSheet, mapSheet, memberSheet, rightNowSheet, sessionSheet, sinceSheet,
   threadSheet, usageParts,
 } from './export-tables.js';
 import { tagsIn } from './tags.js';
+
+/** What a broker too old for a question is answered with: the words of restartNote (rows.js), which needs a DOM. */
+export const OLD = 'Restart the broker to use this.';
 
 /** Why there is no export, as a bare sentence. code: the broker's own for a name nobody has. */
 export class ExportError extends Error {
@@ -195,11 +198,18 @@ export async function search(ctx, query, words = query.query, narrowed = '') {
 /** The named ones of a list, in the order of the names. */
 const inOrder = (list, key, names) => names.map((name) => list.find((x) => x[key] === name)).filter(Boolean);
 
-/** query: { days, group, session }, the period and whose it is; 0 days is all of them. */
-export async function usage(ctx, query, handles, narrowed) {
-  const u = await ctx.source.usage(query);
-  const shown = handles ? { ...u, sessions: inOrder(u.sessions, 'handle', handles) } : u;
-  return { name: 'usage', title: titled('Usage', narrowed), narrowed, parts: usageParts(ctx, shown) };
+/** query: { days, group, session, day }, the period and whose it is, and one day of it where the page shows one; 0 days is all of them.
+    As on the page, the daily chart and table are of the period and the rest is of the day. */
+export async function usage(ctx, query, handles) {
+  const { day, ...period } = query;
+  const u = await ctx.source.usage(period);
+  const one = day ? await ctx.source.usage(query) : u;
+  // Never the period's numbers under a day's name.
+  if (one.days === null) throw new ExportError(OLD);
+  const shown = handles ? { ...one, sessions: inOrder(one.sessions, 'handle', handles) } : one;
+  const whose = [query.group && '@' + query.group, query.session].filter(Boolean).join(', ');
+  const narrowed = [query.days && 'last ' + query.days + ' days', whose].filter(Boolean).join(', ');
+  return { name: 'usage', title: titled('Usage', narrowed), narrowed, day, whose, parts: usageParts(ctx, u, shown, day) };
 }
 
 export async function health(ctx) {
@@ -260,9 +270,12 @@ export async function everything(ctx) {
   return { name: 'all', title: 'murmur: everything', parts };
 }
 
-/** One table or chart of what a reader gave. named: the file says which, as where the command writes several. */
+/** One table or chart of what a reader gave. named: the file says which, as where the command writes several. A part of one day
+    ends with the day, which says more than the period. */
 export function only(found, title, named = true) {
-  const part = found.parts.find((p) => p.title === title);
+  const dated = found.day && title + ', ' + found.day;
+  const part = found.parts.find((p) => p.title === title || p.title === dated);
   if (part === undefined) throw new ExportError('this table holds only what the switch leaves out');
-  return { name: named ? found.name + ' ' + title : found.name, title: titled(title, found.narrowed), parts: [part] };
+  const narrowed = part.title === dated ? found.whose : found.narrowed;
+  return { name: named ? found.name + ' ' + title : found.name, title: titled(part.title, narrowed), parts: [part] };
 }

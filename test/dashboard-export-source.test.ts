@@ -21,6 +21,7 @@ describe('an export in the browser asks', () => {
     ['groups', [], '/api/groups'],
     ['usage', [{ days: 0, group: null, session: null }], '/api/usage?days=0'],
     ['usage', [{ days: 7, group: 'api', session: 'ann' }], '/api/usage?days=7&group=api&session=ann'],
+    ['usage', [{ days: 7, day: '2026-12-18' }], '/api/usage?days=7&day=2026-12-18'],
     ['health', [], '/api/health'],
     ['map', [0], '/api/map?since=0'],
   ])('for %s with %j', async (what, args, path) => {
