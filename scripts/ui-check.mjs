@@ -43,6 +43,7 @@ const NO_TIP = [
   ['#confirm-cancel, #confirm-ok, .win-foot [data-close]', 'the two answers of a question and Cancel: the words say it all'],
 ];
 
+const LONG_TEAM = 'platform-reliability-and-billing';
 // The windows every page opens the same.
 const FRAME = ['new-btn', 'cmdk-btn', 'foot-keys'];
 const framed = new Set();
@@ -405,6 +406,47 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     return load();
   };
 
+  // A question renames the open thread: the title follows without a reload, and one being typed is left alone.
+  const follows = async () => {
+    const ask = (name) => run(`(async () => {
+      await fetch('/api/thread-update', { method: 'POST', body: JSON.stringify({ threadId: 180, name: '${name}' }) });
+      window.murmurDemo.post(180, 'api-lead', '${name}', {}, { kind: 'question' });
+    })()`);
+    const titled = async (name, what) => {
+      const is = `() => document.querySelector('#tv-title .tv-t')?.textContent === '${name}'`;
+      if (!await until(is, 3000)) fail(`${what}: the title does not say ${name}`);
+    };
+    await ask('Which port now?');
+    await titled('Which port now?', 'a question renamed the thread');
+    await load();
+    await run('document.querySelector("#tv-edit").click(); document.querySelector(".tv-rename").value = "Half typ"');
+    await ask('Which host now?');
+    await wait(500);
+    if (await run('document.querySelector(".tv-rename")?.value') !== 'Half typ') fail('a title being edited is not left alone');
+    await key('Escape', 27);
+    await titled('Which host now?', 'after the edit is given up');
+  };
+  // A long team name, a waiting count and a kind in one row: no badge is cut, and nothing is wider than its row.
+  const rows = async () => {
+    await run(`fetch('/api/groups', { method: 'POST', body: JSON.stringify({ action: 'rename', name: 'team-api', to: '${LONG_TEAM}' }) }).then(() => 0)`);
+    await load('chat', '#threadlist .badge.grp');
+    const { full, bad } = await run(`(() => {
+      const all = [...document.querySelectorAll('#threadlist [role=option]')];
+      const full = all.filter((row) => row.querySelector('.tags .badge.ink') && row.querySelector('.tags .badge.grp')?.textContent === '@${LONG_TEAM}'
+        && !row.querySelector('.plus.badge').hidden).length;
+      const bad = all.flatMap((row) => {
+        const edge = row.getBoundingClientRect().right + 0.5;
+        const left = row.querySelector('.tags').getBoundingClientRect().left - 0.5;
+        return [...[...row.querySelectorAll('.tags .badge')].filter((n) => !n.hidden && (n.scrollWidth > n.clientWidth + 1 || n.getBoundingClientRect().left < left))
+          .map((n) => 'cut: ' + window.__c.name(n)),
+        ...[...row.querySelectorAll('*')].filter((n) => n.checkVisibility() && n.getBoundingClientRect().right > edge).map((n) => 'wider: ' + window.__c.name(n))];
+      });
+      return { full, bad };
+    })()`);
+    if (!full) fail('rows: none with the long team, a waiting count and a kind');
+    for (const what of bad) fail(`rows: ${what}`);
+  };
+
   try {
     await page('Log.enable');
     await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
@@ -441,8 +483,10 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     await covering('body', '');
     await load();
     await windows();
+    if (link === 'chat/t180') await follows();
     if (link === 'chat') {
       // Chat remembers the list, so this comes after everything else.
+      await rows();
       await load('chat?list=people', '.peer');
       await audit('body', 'in People: ');
       await axe('html', 'in People: ');

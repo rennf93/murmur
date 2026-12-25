@@ -227,6 +227,8 @@ function appendLive(m) {
   if (WHO_IS_IN.test(says)) followGroup();
   else if (/^Resolved this thread/.test(says)) { if (!late) { resolveThread(t, m); repaintHeadFull(); } }
   else if (!late && (t.state === 'resolved' || t.archived)) { reopenThread(t); repaintHeadFull(); }
+  // The thread of what a session asks its user is named after the newest question.
+  if (m.kind === 'question') followGroup();
   // The live feed carries recipients but not their states: show them as updating, then read the real ones.
   if (!m.deliveries) { setDeliveries(m, (m.recipients || []).map((r) => ({ recipient: r, state: 'unknown' }))); refreshDeliveriesSoon(); }
   const scroll = $('.tv-scroll', el.view);

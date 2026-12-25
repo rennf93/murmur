@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // What a chat address says about the thread list, both ways.
-interface State { threads: object[]; index: Map<number, object>; view: string; people: boolean; tfilter: string; kinds: Set<string>; person: string | null; peerQ: string; words: string; inbox: object | null; peerMap: Map<string, object> }
+interface State { threads: object[]; index: Map<number, object>; view: string; people: boolean; tfilter: string; kinds: Set<string>; person: string | null; peerQ: string; words: string; inbox: object | null; peerMap: Map<string, object>; owner: string }
 interface Rows {
   listAsk: () => Record<string, string | null>;
   listAddress: (path: string) => string;
   readList: (params: Record<string, string>) => void;
-  baseRows: () => Array<{ id: number; preview: string; hit?: object }>;
+  baseRows: () => Array<{ id: number; preview: string; hit?: object; group?: string | null }>;
+  rowGroups: (group: string | null | undefined, sentTo: string[]) => { team: string | null; more: number; listed: Array<{ name: string; says: string }> };
 }
 let rows: Rows;
 let state: State;
@@ -93,16 +94,53 @@ describe('the words over the list', () => {
 });
 
 describe('the line under a thread', () => {
+  const PEOPLE = new Map([['me', { handle: 'me', isOwner: true }], ['ann', { handle: 'ann' }]]);
+  beforeEach(() => { state.owner = 'me'; state.peerMap = PEOPLE; });
+  const long = 'Which port should the service listen on once it has moved behind the new proxy of the whole team, the old one or a free one?';
+
   it.each([
-    ['one message, whose first line is the title', null, 1, ''],
-    ['one message under a name', 'Questions from ann', 1, 'ann: Which port?'],
-    ['two messages', null, 2, 'ann: Which port?'],
-  ])('with %s', (_, name, messages, preview) => {
-    const thread = { threadId: 7, first: name ?? 'Which port?', name, messages, participants: ['ann'], kinds: [], latest: { sender: 'ann', firstLine: 'Which port?' } };
+    ['one message of an unnamed thread, the people, the owner last', null, 'Which port?', 'Which port?', 'ann, You'],
+    ['one message of a question thread named after it', 'Which port?', 'Which port?', 'Which port?', 'ann, You'],
+    ['a last message that repeats the name', 'Which port?', 'Hello', 'Which port? ', 'ann, You'],
+    ['a name the broker cut later than the line', long.slice(0, 120), long.slice(0, 100), long.slice(0, 100), 'ann, You'],
+    ['a name set by hand, the message', 'Ports', 'Which port?', 'Which port?', 'ann: Which port?'],
+    ['two messages, the last one', null, 'Which port?', 'Port 80.', 'ann: Port 80.'],
+    ['a message without text', null, 'Which port?', '', 'ann, You'],
+  ])('shows %s', (_, name, first, last, preview) => {
+    const thread = { threadId: 7, first, name, messages: 1, participants: ['me', 'ann'], kinds: [], latest: { sender: 'ann', firstLine: last } };
     rows.readList({ list: 'threads' });
     state.threads = [thread];
     state.index = new Map([[7, thread]]);
     expect(rows.baseRows().map((r) => r.preview)).toEqual([preview]);
+  });
+
+  it.each([
+    ['the senders where the one message is the title', ['Ship it?'], 'ann'],
+    ['the newest waiting message where it says more', ['Ship it?', 'Today?'], 'ann: Today?'],
+  ])('of a waiting thread that is not loaded shows %s', (_, lines, preview) => {
+    state.index = new Map();
+    state.inbox = { threads: [{ threadId: 8, unread: lines.length,
+      messages: lines.map((firstLine, i) => ({ id: 80 + i, seq: i, sender: 'ann', firstLine, createdAt: i })) }] };
+    rows.readList({});
+    expect(rows.baseRows().map((r) => r.preview)).toEqual([preview]);
+    state.inbox = null;
+  });
+});
+
+describe('the groups of a row', () => {
+  const OWN = 'The thread belongs to this group';
+  const SENT = 'Sent to the whole group';
+
+  it.each<[string, string | null | undefined, string[], string | null, number, string[]]>([
+    ['its own team only', 'api', [], 'api', 0, ['api ' + OWN]],
+    ['its team and two others it was sent to', 'api', ['docs', 'data'], 'api', 2, ['api ' + OWN, 'docs ' + SENT, 'data ' + SENT]],
+    ['its team once where it was sent there too', 'api', ['api', 'docs'], 'api', 1, ['api ' + OWN, 'docs ' + SENT]],
+    ['no badge without a team, the sent group behind', null, ['docs'], null, 1, ['docs ' + SENT]],
+    ['the first sent group where an older broker names no team', undefined, ['docs', 'data'], 'docs', 1, ['docs ' + SENT, 'data ' + SENT]],
+    ['nothing where there is nothing', null, [], null, 0, []],
+  ])('shows %s', (_, own, sent, team, more, listed) => {
+    const got = rows.rowGroups(own, sent);
+    expect([got.team, got.more, got.listed.map((g) => g.name + ' ' + g.says)]).toEqual([team, more, listed]);
   });
 });
 

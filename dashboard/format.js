@@ -67,6 +67,14 @@ export function initials(handle) {
   if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
   return (words[0] || '?').slice(0, 2).toUpperCase();
 }
+// The broker cuts a message's line at 100 characters and a thread's name at 120.
+const asLine = (s) => String(s || '').trim().slice(0, 100).trim();
+/** The line under a title: the last message, or who is in the thread where that would only say the title again. */
+export function lineUnder(title, latest, people) {
+  const said = asLine(latest && latest.firstLine);
+  if (said && said !== asLine(title)) return nameOf(latest.sender) + ': ' + latest.firstLine;
+  return people.filter((x) => x !== state.owner).concat(people.filter((x) => x === state.owner)).map(nameOf).join(', ');
+}
 export const isArchived = (hd) => !!(peerOf(hd) && peerOf(hd).archived);
 export const plural = (n, one, many) => fmtN(n) + ' ' + (n === 1 ? one : many);
 export const PRES_WORD = { busy: 'working', idle: 'idle', online: 'online', offline: 'offline', 'presumed-offline': 'presumed offline' };

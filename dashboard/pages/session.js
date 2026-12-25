@@ -1,7 +1,7 @@
 /* The page of one session. */
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
-import { DATE_SHORT, GROUP_SAYS, SHORT, STATE_SAYS, clientName, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts,
+import { DATE_SHORT, GROUP_SAYS, SHORT, STATE_SAYS, clientName, lineUnder, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts,
   timeEl } from '../format.js';
 import { api } from '../api.js';
 import { confirmFresh, copyBtn, here, once, openMenu, toast } from '../windows.js';
@@ -269,7 +269,8 @@ function paintThreads(p) {
     onclick: () => visit(toList({ list: 'threads', with: one.name })),
     text: 'Show in chat' }));
   const rows = one.threads;
-  draw(nodes.threads.body, JSON.stringify(rows && rows.map((t) => [t.threadId, t.name, t.first, t.latest, t.lastAt])), () => {
+  const under = (t) => lineUnder(t.name || t.first, t.latest, t.participants);
+  draw(nodes.threads.body, JSON.stringify(rows && rows.map((t) => [t.threadId, t.name, t.first, under(t), t.lastAt])), () => {
     if (!rows) return [skRow(), skRow()];
     if (!rows.length) return none('No threads yet.');
     return rows.map((t) => {
@@ -277,7 +278,7 @@ function paintThreads(p) {
       return h('div', { class: 'att' }, h('span', { class: 'att-ic' }, icon('message', 's')),
         h('a', { class: 'att-t', href: thread(t.threadId), 'data-k': 't' + t.threadId, tip: 'Open this thread' },
           h('b', null, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || '(no subject)'),
-          h('small', { text: t.latest && t.latest.firstLine ? nameOf(t.latest.sender) + ': ' + t.latest.firstLine : '' })),
+          h('small', { text: under(t) })),
         timeEl(t.lastAt, 'muted num'),
         h('a', { class: 'btn btn-outline btn-s', href: thread(t.threadId), 'aria-label': 'Open t' + t.threadId, tip: 'Open this thread', text: 'Open' }));
     });

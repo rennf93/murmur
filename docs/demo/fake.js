@@ -1125,5 +1125,5 @@ if (saved) {
   for (const [id] of due) setTimeout(() => answerNow(id), 2500);
 }
 
-window.murmurDemo = { routes: Object.keys(ROUTES), tell };
+window.murmurDemo = { routes: Object.keys(ROUTES), tell, post };
 })();

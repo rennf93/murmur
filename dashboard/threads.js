@@ -14,7 +14,7 @@ import {
   toggleKind,
   unpickThread
 } from './store.js';
-import { baseRows, currentRows, listAddress, listAsk, readList } from './list-rows.js';
+import { baseRows, currentRows, listAddress, listAsk, readList, rowGroups } from './list-rows.js';
 import { marked } from './search-query.js';
 import { clearPicks, hideRowAct, renderBulk, showRowAct, togglePick } from './picks.js';
 
@@ -50,11 +50,13 @@ function setPerson(handle) {
 function rowEl(r, tabbable, idx) {
   const picked = state.picked.has(r.id);
   const sp = subjectParts(r.name, r.subject);
-  const extra = (r.groups.length ? 1 : 0) + (r.tstate === 'resolved' ? 1 : 0) + (r.archived ? 1 : 0);
+  const { team, more, listed } = rowGroups(r.group, r.groups);
+  const extra = (team ? 1 : 0) + (r.tstate === 'resolved' ? 1 : 0) + (r.archived ? 1 : 0);
   // A waiting count and a group leave no room for a kind: it goes behind the "+N".
-  const shown = r.kinds.slice(0, r.pending && r.groups.length ? 0 : extra ? 1 : 2);
-  const hidden = Math.max(0, r.groups.length - 1) + r.kinds.length - shown.length;
-  const labels = () => r.groups.map(groupItem).concat(r.kinds.map((k) => ({ dot: k, label: k })));
+  const shown = r.kinds.slice(0, r.pending && team ? 0 : extra ? 1 : 2);
+  const hidden = more + r.kinds.length - shown.length;
+  const labels = () => listed.map((g) => ({ ...groupItem(g.name), sub: g.says }))
+    .concat(r.kinds.map((k) => ({ dot: k, label: k })));
   const fresh = freshRows.has(r.id);
   const node = h('a', { href: listAddress(thread(r.id, r.hit?.id)), draggable: 'false',
     class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '') + (rowsEnter && idx < 10 ? ' row-in' : ''),
@@ -76,7 +78,7 @@ function rowEl(r, tabbable, idx) {
       h('span', { class: 'tags' },
         r.pending ? rolls(h('span', { class: 'badge ink num', tip: WAITING_SAYS,
           text: fmtN(r.pending) + ' waiting' }), 'row:' + r.id) : null,
-        r.groups.length ? h('span', { class: 'badge grp', tip: 'Sent to the whole group', text: '@' + r.groups[0] }) : null,
+        team ? h('span', { class: 'badge grp', tip: listed[0].says, text: '@' + team }) : null,
         r.tstate === 'resolved' ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved }, icon('check', 'xs'), 'Resolved') : null,
         r.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null,
         shown.map((k) => h('span', { class: 'badge k-' + k, tip: KIND_SAYS[k], text: k }))),

@@ -49,7 +49,7 @@ interface Page { open: (host: El, args: string[]) => unknown; refresh: () => voi
 interface State { health: unknown; healthError: unknown; peers: unknown[]; peerMap: Map<string, unknown> }
 
 /** A fresh copy of the page's script, and the element it was opened in. `answer` is what a request gets, or says it by address. */
-async function open(name: 'usage' | 'health' | 'settings' | 'group', answer: unknown, set: (state: State) => void = () => undefined,
+async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session', answer: unknown, set: (state: State) => void = () => undefined,
   search = '', args: string[] = []): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void }> {
   vi.resetModules();
   if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // a refresh the page still waits for must not outlive its test
@@ -1275,5 +1275,24 @@ describe('the download button', () => {
     await at.choose('CSV');
     expect(at.toasts).toEqual([[said, 'err']]);
     expect(at.files).toEqual([]);
+  });
+});
+
+describe('the line under a thread on a group\u2019s and a session\u2019s page', () => {
+  const thread = (threadId: number, name: string | null, last: string): unknown => ({ threadId, first: 'Which port?', name, messages: 1, lastAt: 1,
+    participants: ['me', 'ann'], waitsFor: [], latest: { sender: 'ann', firstLine: last } });
+  const answer = (url: string): unknown => {
+    if (url.includes('api/status')) return { now: 0, peers: [{ handle: 'me', isOwner: true }, { handle: 'ann', presence: 'idle', createdAt: 1 }] };
+    if (url.includes('api/groups')) return [{ name: 'api', members: ['ann'], createdAt: 5, week: 0, waiting: 0, threads: 2, decisions: 0 }];
+    if (url.includes('api/inbox')) return { handle: 'ann', threads: [] };
+    return url.includes('api/threads') ? [thread(7, null, 'Which port?'), thread(8, 'Ports', 'Which port?')] : {};
+  };
+
+  it.each([['group' as const, 'api'], ['session' as const, 'ann']])('names the people where the last message only says the title, on a %s page', async (page, at) => {
+    vi.stubGlobal('ResizeObserver', class { observe(): void {} });
+    const { host } = await open(page, answer, (s) => { Object.assign(s, { owner: 'me' }); }, '', [at]);
+    await vi.waitFor(() => expect(host.find((n) => n.tag === 'small' && n.textContent.includes('ann'))).not.toEqual([]), { interval: 1 });
+    expect(host.find((n) => n.attrs['data-k'] === 't7' || n.attrs['data-k'] === 't8').flatMap((n) => n.find((x) => x.tag === 'small').map((x) => x.textContent)))
+      .toEqual(['ann, You', 'ann: Which port?']);
   });
 });

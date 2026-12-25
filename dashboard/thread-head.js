@@ -63,13 +63,14 @@ function groupBadges(own, sent) {
   return [own ? badge(own) : state.groups.length ? h('span', { class: 'no-group', text: 'No group' }) : null,
     sent.length ? h('span', { class: 'sent-to' }, 'Sent to ', badge(sent[0]), more) : null];
 }
-/* A move made elsewhere sends no message, and who leaves says only that, so the open thread is asked where it stands. */
+/* A move or a new name made elsewhere sends no message, and who leaves says only that, so the open thread is asked where it stands. */
 export const followGroup = atMostEvery(8000, async () => {
   const t = state.thread;
   if (!t || t.group === undefined || document.hidden) return;
   const now = await api('/api/thread?threadId=' + t.id + '&around=0&radius=0').catch(() => null);
-  if (!now || state.thread !== t || (now.group === t.group && now.parent === t.parent && String(outOf(now)) === String(outOf(t)))) return;
-  Object.assign(t, { group: now.group, parent: now.parent, left: now.left });
+  if (!now || state.thread !== t) return;
+  if (now.name === t.name && now.group === t.group && now.parent === t.parent && String(outOf(now)) === String(outOf(t))) return;
+  Object.assign(t, { name: now.name, group: now.group, parent: now.parent, left: now.left });
   repaintHeadFull();
 });
 async function moveTo(t, name) {
