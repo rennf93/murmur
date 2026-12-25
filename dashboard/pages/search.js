@@ -153,7 +153,7 @@ function content() {
   if (searchPath(view, 0, 0) === null) return intro();
   if (!found) return h('div', { class: 'panel' }, skRow(), skRow(), skRow());
   if (found.total === undefined) return restartNote();
-  const main = found.total ? results(found, more) : [nothing()];
+  const main = found.total ? results(found, more, view.q) : [nothing()];
   return h('div', { class: 'two sr-two' }, h('div', { class: 'sr-main' }, main),
     h('aside', { class: 'sr-side', 'aria-label': 'Also matching' }, beside(found, threads, view.q, WIDE.matches)));
 }

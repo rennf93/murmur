@@ -40,11 +40,18 @@ export function byThread(hits) {
   }
   return [...threads];
 }
-function threadPanel(id, hits, meta = {}) {
+/** The title with the searched words marked, when it holds them all: then it is why the thread is here. */
+function titleSays(title, words) {
+  const asked = words.replace(/[*"]/g, ' ').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!asked.length || !asked.every((w) => title.toLowerCase().includes(w))) return [title];
+  const any = asked.sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return title.split(new RegExp('(' + any + ')', 'i')).map((part, i) => (i % 2 ? h('mark', { text: part }) : part));
+}
+function threadPanel(id, words, hits, meta = {}) {
   const title = meta.title || 't' + id;
   return h('section', { class: 'panel sr-thread', 'aria-label': (meta.title ? title + ', ' : '') + 't' + id },
     h('div', { class: 'panel-h' },
-      h('h2', null, h('a', { href: thread(id), 'data-k': 'thread:' + id, tip: 'Open this thread', text: title })),
+      h('h2', null, h('a', { href: thread(id), 'data-k': 'thread:' + id, tip: 'Open this thread' }, titleSays(title, words))),
       meta.group ? h('a', { class: 'badge grp', href: group(meta.group), tip: GROUP_SAYS, text: '@' + meta.group }) : null,
       meta.state === 'resolved' ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved, text: 'Resolved' }) : null,
       meta.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null,
@@ -53,11 +60,11 @@ function threadPanel(id, hits, meta = {}) {
     h('ul', { class: 'sr-hits' }, hits.map(hitRow)));
 }
 /** `found`: { hits, total, any, threads }. `more` loads the next ones. */
-export function results(found, more) {
+export function results(found, more, words = '') {
   return [
     h('p', { class: 'sr-count', text: plural(found.total, 'message', 'messages') }),
     found.any ? h('p', { class: 'muted', text: 'No message has all these words. These have some of them.' }) : null,
-    byThread(found.hits).map(([id, hits]) => threadPanel(id, hits, found.threads[id])),
+    byThread(found.hits).map(([id, hits]) => threadPanel(id, words, hits, found.threads[id])),
     (found.read ?? found.hits.length) < (found.end ?? found.total) ? h('button', { type: 'button', class: 'btn btn-outline sr-more', 'data-k': 'more',
       text: 'Show more', tip: 'Load the next matches',
       onclick: more }) : null,

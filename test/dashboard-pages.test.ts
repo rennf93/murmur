@@ -105,6 +105,21 @@ const health = (total: number, last: unknown[], machine: object = {}): unknown =
 });
 const shown = async (answer: unknown): Promise<string> => (await open('health', answer, (s) => { s.health = answer; })).host.textContent;
 
+describe('the Usage page on the assistant', () => {
+  const spent = [{ day: '2020-12-22', model: 'haiku', tokens: 1200 }, { day: '2020-12-23', model: '<b>local</b>', tokens: 30 }];
+
+  it('lists its tokens by day and model, the newest first', async () => {
+    const { host } = await open('usage', { ...(usage('2020-12-16', '2020-12-17') as object), assistant: spent });
+    const rows = host.find((n) => n.attrs['aria-label'] === 'Assistant')[0]!.find((n) => n.tag === 'tr').map((tr) => tr.children.map((c) => c.textContent));
+    expect(rows.slice(1)).toEqual([['Dec 23, 2020', '<b>local</b>', '30'], ['Dec 22, 2020', 'haiku', '1,200']]);
+  });
+
+  it('says nothing of it where it spent nothing', async () => {
+    const { host } = await open('usage', usage('2020-12-16', '2020-12-17'));
+    expect(host.find((n) => n.attrs['aria-label'] === 'Assistant')).toEqual([]);
+  });
+});
+
 describe('a request that is stopped', () => {
   it.each([['before the answer', true], ['while it comes in', false]])('throws as it is %s, and says nothing about the connection', async (_n, early) => {
     vi.resetModules();

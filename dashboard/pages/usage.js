@@ -307,6 +307,16 @@ function dayLine(day) {
   return h('p', { class: 'u-day' }, h('b', { text: 'Showing ' + dateOf(day) + ' only.' }),
     h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'whole', text: 'Whole period', tip: 'Show every day again', onclick: whole }));
 }
+/** The assistant's own tokens, newest day first. They are in no number above: those are your sessions'. */
+function assistantPanel() {
+  const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
+  return panel('Assistant', why('Assistant', 'The tokens murmur\'s assistant used to name your threads, as the model reports them.',
+    'A local model\'s are listed too, and do not count toward the daily limit.'), [h('span', { class: 'badge ok', tip: MEASURED_SAYS, text: 'Measured' })],
+  h('div', { class: 'panel-b' }, h('div', { class: 'u-table', tabindex: '0', role: 'region', 'aria-label': 'Tokens of the assistant by day and model' },
+    h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Day'), th('Model'), th('Tokens', 'r'))),
+      h('tbody', null, data.assistant.toReversed().map((r) => h('tr', null, h('td', { text: dateOf(r.day) }),
+        h('td', { 'data-l': 'Model', text: r.model }), h('td', { 'data-l': 'Tokens', class: 'r num', text: fmtN(r.tokens) }))))))));
+}
 function numbers() {
   if (!period) return failed ? failure(failed, count) : skeleton();
   if (period.days === null) return restartNote();
@@ -319,7 +329,7 @@ function numbers() {
   if (data.days === null) return [...day, restartNote(), chartPanel()];
   const story = storyPanel(data, opener, tableBtn('the murmur or SendMessage table', 'murmur or SendMessage'));
   return [countedLine(), leadLine(data, view.session), ...day, tiles(), story, h('div', { class: 'two' }, chartPanel(), leftPanel()),
-    otherPanel(), sessionPanel()];
+    data.assistant ? assistantPanel() : null, otherPanel(), sessionPanel()];
 }
 const content = () => [view.session ? whoHead(view.session) : null, numbers()];
 function paint() {
