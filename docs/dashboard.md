@@ -66,7 +66,9 @@ The search field over the list looks in the open tab. On **Threads** it finds a 
 
 On **Threads**, the first menu over the list filters by state (**Active**, **Open**, **Resolved**, **Archived**, **Everything**). On **Waiting** and **Threads**, **Any kind** filters by one kind or several. The line under the list says how many sessions are live and working, and opens **People**.
 
-Under a thread's title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **People**, **Decided here** and **Files and messages**, and each part folds away.
+A row in the list shows the title and when the thread last moved, then a second line, then the people, the number of messages and the thread's group. The second line is the last message as `name: first line`; where that only says the title again, or there is no first line, it names the people, you last. Groups the thread was also sent to are behind **+N**, with the kinds that do not fit. A thread without a group shows none as its own. A group's page and a session's page have the same second line.
+
+In an open thread, under its title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **People**, **Decided here** and **Files and messages**, and each part folds away.
 
 The cross beside a name under **People** takes that session out of this thread: nothing there reaches it any more, also not through its group ([Leaving a thread](concepts.md#leaving-a-thread)). Whoever was removed, or left by itself, stands below with **Add back**. Writing to it by name brings it back too, and the box says so before you send. On a small screen, **People** in the thread's menu opens the same list.
 

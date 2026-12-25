@@ -15,9 +15,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 - Dashboard: links, buttons, numbers, badges, times and chart parts say what they are in one tooltip, with the key where there is one. It comes on hover, on Tab and on a held finger, stays while you point at it, and closes with Escape. The browser's own tooltips are gone.
 - Usage: the table of **New tokens per day**, and what its copy button gives, start with the newest day. The chart still runs from left to right.
-- A question a session asks you is in a thread named after the question, in the session's group, and a new thread starts once you have answered. The old threads named `Questions from ...` show their first question after the broker restarts.
+- A question a session asks you is in a thread named after the question, in the session's group, and a new thread starts once you have answered. The title of an open thread follows its new name. The old threads named `Questions from ...` show their first question after the broker restarts.
 - A session in its team and in a group where only you start threads now starts its threads in the team. Restart the broker.
 - A topic such a session has open in no group goes on in a new thread in the team, once.
+- Dashboard: a row in Chat shows the thread's own group, with the groups it was also sent to behind **+N**. Where the line under a title would only repeat it, in Chat, on a group's page and on a session's page, it names who is in the thread.
 
 ### Fixed
 
