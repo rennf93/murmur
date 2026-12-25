@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Access } from '../src/access.js';
 import { proof } from '../src/address.js';
 import { NtfyFile } from '../src/ntfy.js';
+import { AssistantFile } from '../src/assistant.js';
 import type { LoginService } from '../src/at-login.js';
 import { runCli } from '../src/cli.js';
 import { startDashboard } from '../src/dashboard.js';
@@ -1343,5 +1344,100 @@ describe('the phone notifications routes', () => {
     } finally {
       rmSync(join(home, 'ntfy.json'), { recursive: true });
     }
+  });
+});
+
+describe('the assistant routes', () => {
+  const file = new AssistantFile(home);
+  const STATE = { on: true, used: 9, changes: [], pausedUntil: 7, error: { at: 1, provider: 'local', model: 'm', message: 'refused by http://pc.lan' } };
+  const broker = (msg: Record<string, unknown>): unknown => {
+    const answers: Record<string, unknown> = { models: { models: ['m1'] }, try: { ok: false, reason: 'no' }, undo: { undone: true } };
+    return answers[msg.action as string] ?? STATE;
+  };
+  const post = (body: unknown, path = '/api/assistant', remote = false): Promise<Answer> => call(dash, 'POST', path, { body, remote });
+  const view = async (remote = false): Promise<Record<string, unknown>> => (await call(dash, 'GET', '/api/assistant', { remote })).body;
+  beforeEach(() => {
+    rmSync(join(home, 'assistant.json'), { force: true });
+    responder = broker;
+  });
+  const settings = { on: false, provider: 'claude', model: 'haiku', limit: 50_000 };
+
+  it('shows the settings with the state, and another device no address or words of a provider', async () => {
+    expect(await view()).toEqual({ here: true, ...STATE, ...settings, address: null });
+    access.set({ sharing: true });
+    expect(await view(true)).toEqual({ here: false, ...settings, used: 9, changes: [], pausedUntil: 7 });
+    access.set({ sharing: false });
+  });
+
+  it('checks each field, writes it and has the broker read the file', async () => {
+    const body = { on: true, provider: 'local', model: 'qwen', address: 'http://pc.lan:80/', limit: 9 };
+    expect((await post(body)).body).toMatchObject({ here: true, address: 'http://pc.lan', limit: 9 });
+    expect(fake.request).toHaveBeenCalledWith({ type: 'assistant', action: 'reload' });
+    const since = file.read().since;
+    expect(since).toBeGreaterThan(0);
+    await post({ on: true, address: null });
+    expect(file.read()).toMatchObject({ on: true, address: null, since });
+  });
+
+  it.each<[Record<string, unknown>]>([
+    [{ on: 'yes' }], [{ provider: 'gemini' }], [{ model: '-x' }], [{ address: 'http://a/b' }], [{ limit: 1.5 }],
+  ])('refuses %j and writes nothing', async (body) => {
+    expect((await post(body)).status).toBe(400);
+    expect(existsSync(join(home, 'assistant.json'))).toBe(false);
+  });
+
+  it('asks the broker for models, a try and an undo', async () => {
+    expect((await post({ provider: 'local', address: 'http://pc.lan' }, '/api/assistant/models')).body).toEqual({ models: ['m1'] });
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'assistant', action: 'models', provider: 'local', address: 'http://pc.lan' });
+    await post({ provider: 'claude' }, '/api/assistant/models');
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'assistant', action: 'models', provider: 'claude' });
+    expect((await post({}, '/api/assistant/try')).body).toEqual({ ok: false, reason: 'no' });
+    access.set({ sharing: true });
+    expect((await post({ change: 3 }, '/api/assistant/undo', true)).body).toEqual({ undone: true });
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'assistant', action: 'undo', change: 3 });
+    for (const path of ['/api/assistant', '/api/assistant/models', '/api/assistant/try']) {
+      const res = await post({}, path, true);
+      expect([res.status, code(res)]).toEqual([403, 'only_here']);
+    }
+    access.set({ sharing: false });
+  });
+
+  it('says a damaged file is damaged, and leaves it', async () => {
+    writeFileSync(join(home, 'assistant.json'), 'no');
+    expect(await view()).toMatchObject({ reason: 'the setup file is damaged', on: false });
+    const res = await post({ on: true });
+    expect([res.status, (res.body.error as { message: string }).message]).toEqual([400, 'the setup file is damaged; fix or delete assistant.json in the murmur home']);
+    expect(readFileSync(join(home, 'assistant.json'), 'utf8')).toBe('no');
+  });
+
+  it('passes on a file it cannot read at all', async () => {
+    mkdirSync(join(home, 'assistant.json'));
+    try {
+      expect((await call(dash, 'GET', '/api/assistant')).status).toBe(500);
+      expect((await post({ on: true })).status).toBe(500);
+    } finally {
+      rmSync(join(home, 'assistant.json'), { recursive: true });
+    }
+  });
+
+  it('knows a home whose broker is elsewhere', async () => {
+    writeFileSync(join(home, 'remote'), '');
+    try {
+      expect(await view()).toEqual({ remote: true });
+      expect((await post({ on: true })).status).toBe(400);
+    } finally {
+      rmSync(join(home, 'remote'));
+    }
+  });
+
+  it('says to restart a broker too old for it, and works without one', async () => {
+    responder = () => { throw new MurmurError('bad_request', 'unknown message type: assistant'); };
+    expect(await view()).toMatchObject({ here: true, old: true });
+    expect((await post({}, '/api/assistant/try')).status).toBe(409);
+    responder = () => { throw new MurmurError('broker_down', 'the broker is not running'); };
+    expect(await view()).toEqual({ here: true, ...settings, address: null });
+    responder = () => { throw new MurmurError('bad_request', 'only the dashboard sets up the assistant'); };
+    expect((await call(dash, 'GET', '/api/assistant')).status).toBe(400);
+    expect((await post({ on: true })).status).toBe(400);
   });
 });

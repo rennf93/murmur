@@ -56,6 +56,8 @@ import type {
   ThreadResult,
   WaitResult,
 } from '../src/protocol.js';
+import { AssistantFile } from '../src/assistant.js';
+import type { Models } from '../src/models.js';
 import { NtfyFile } from '../src/ntfy.js';
 import { Store } from '../src/store.js';
 import { fillThread } from './fixtures/full.js';
@@ -4779,7 +4781,7 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     expect(await ask(command, 'beta')).toBe(plain);
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).upTo).toBe(stack.store.newestMessageId());
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).threads).toEqual(
-      (JSON.parse(plain) as InboxResult).threads.map((t) => ({ ...t, group: 'crew', name: 'releases' })));
+      (JSON.parse(plain) as InboxResult).threads.map((t) => ({ ...t, group: 'crew', name: 'releases', label: 'releases' })));
     expect(owner).not.toBe('beta');
   });
 
@@ -5386,5 +5388,100 @@ describe('phone notifications', () => {
     expect(topics()).toEqual(['crew']);
     await req(page.client, { type: 'groups', action: 'delete', name: 'crew' });
     expect(topics()).toEqual([]);
+  });
+});
+
+describe('the assistant over the wire', () => {
+  const TITLE = 'Xylophone invoices lose a day';
+  let hang: Array<(e: Error) => void> = [];
+  const models = (ask: Models['ask']): Models => ({
+    list: async () => ({ models: ['m1'] }),
+    ask,
+    stop: async () => { hang.splice(0).forEach((end) => end(new Error('stopped'))); },
+  });
+  const titling = models(async (_provider, _model, question) => ({
+    answer: { threads: (JSON.parse(question.body) as { threads: Array<{ id: number }> }).threads.map(({ id }) => ({ id, title: TITLE, team: 'none', theme: 'Desk' })) },
+    tokens: 9,
+    ms: 1,
+  }));
+
+  async function setUp(fake: Models): Promise<{ stack: Stack; page: Peer; command: Peer; alpha: Peer; beta: Peer; sent: SendResult }> {
+    const stack = await buildStack(undefined, { models: fake });
+    const command = await connectOwner(stack);
+    const page = await connectPeer(stack);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const beta = await connectPeer(stack, { handle: 'beta' });
+    const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta', 'boss'], body: 'export is short\nsecond line', kind: 'question' });
+    new AssistantFile(stack.home).update((s) => { s.on = true; });
+    return { stack, page, command, alpha, beta, sent };
+  }
+  const ask = <T>(peer: Peer, msg: Record<string, unknown>): Promise<T> => req<T>(peer.client, { type: 'assistant', ...msg });
+
+  it('lets only the dashboard of the owner use it', async () => {
+    const { page, command, alpha, sent } = await setUp(titling);
+    for (const [peer, said] of [[alpha, 'only the owner sets up the assistant'], [command, 'only the dashboard sets up the assistant']] as const) {
+      await expect(ask(peer, { action: 'state' })).rejects.toMatchObject({ code: 'bad_request', message: said });
+    }
+    await expect(ask(page, { action: 'nap' })).rejects.toMatchObject({ code: 'bad_request' });
+    expect(await ask(page, { action: 'state' })).toEqual({ on: false, used: 0, changes: [] });
+    expect(await ask(page, { action: 'reload' })).toMatchObject({ on: true });
+    expect(await ask(page, { action: 'models', provider: 'codex' })).toEqual({ models: ['m1'] });
+    expect(await ask(page, { action: 'models', provider: 'local', address: 'nonsense' })).toEqual({ reason: 'give the address of the server first' });
+    expect(await ask(page, { action: 'try' })).toMatchObject({ ok: true, threads: [{ threadId: sent.threadId, title: TITLE }] });
+    expect(await ask(page, { action: 'undo', change: 99 })).toEqual({ undone: false });
+  });
+
+  it('gives the owner the title and shows it to no agent', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { page, command, alpha, beta, sent } = await setUp(titling);
+    const threadId = sent.threadId;
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    await ask(page, { action: 'reload' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await ask(page, { action: 'state' })).toMatchObject({ changes: [{ title: TITLE }] });
+
+    const shown = { title: TITLE, titleBy: 'assistant', theme: 'Desk', label: TITLE };
+    for (const owner of [page, command]) {
+      expect(await req(owner.client, { type: 'thread', threadId, sinceSeq: null, full: false })).toMatchObject(shown);
+      expect(await req(owner.client, { type: 'threads' })).toEqual([expect.objectContaining(shown)]);
+      expect(await req(owner.client, { type: 'threads', text: 'xylophone' })).toHaveLength(1);
+      expect(await req(owner.client, { type: 'search', query: 'xylophone', offset: 0 })).toMatchObject({ total: 1, threads: { [threadId]: { title: TITLE } } });
+    }
+    expect(await req(page.client, { type: 'inbox', unreadOnly: true, handle: 'beta' })).toMatchObject({ threads: [shown] });
+    expect(await req(page.client, { type: 'thread-update', threadId, state: 'open' })).toMatchObject(shown);
+    expect(await req(page.client, { type: 'map', sinceMs: 0 })).toMatchObject({ threads: [{ title: TITLE }] });
+    expect(await req(page.client, { type: 'usage', list: true, days: 7 })).toMatchObject({ assistant: [{ model: 'haiku', tokens: 9 }] });
+
+    const agent = [
+      await req(beta.client, { type: 'thread', threadId, sinceSeq: null, full: true, deliveries: true, mentions: true }),
+      await req(beta.client, { type: 'threads', pending: true }),
+      await req(beta.client, { type: 'threads', text: 'xylophone' }),
+      await req(beta.client, { type: 'threads', words: 'xylophone' }),
+      await req(beta.client, { type: 'search', query: 'xylophone' }),
+      await req(beta.client, { type: 'search', query: 'export' }),
+      await req(beta.client, { type: 'inbox', unreadOnly: false }),
+      await req(beta.client, { type: 'thread-update', threadId, state: 'open' }),
+      await req(alpha.client, { type: 'collect', threadId }),
+      await req(beta.client, { type: 'fetch-push', handle: 'beta', limit: 10 }),
+      await req(alpha.client, { type: 'status' }),
+      ...alpha.events,
+      ...beta.events,
+    ];
+    vi.useRealTimers();
+    agent.push(await req(alpha.client, { type: 'wait', threadId, until: 'all_replied', timeoutMs: 1 }));
+    expect(JSON.stringify(agent)).not.toContain(TITLE);
+  });
+
+  it('stops within a second while a call hangs', async () => {
+    let asked = 0;
+    const { stack, page } = await setUp(models(() => new Promise((_resolve, reject) => { asked += 1; hang.push(reject); })));
+    await ask(page, { action: 'reload' });
+    const tried = ask(page, { action: 'try' }).catch(() => undefined);
+    await settle(() => asked === 1, 'the call');
+    const before = Date.now();
+    await stack.broker.stop();
+    await tried;
+    expect(Date.now() - before).toBeLessThan(1000);
   });
 });

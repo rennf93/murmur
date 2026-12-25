@@ -21,6 +21,7 @@ import {
   THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
 } from '../src/protocol.js';
+import { dayOf } from '../src/protocol.js';
 import type { DeliveryMode, ErrorCode, HookEvent, MessageKind, ServedKind, ThreadListEntry, UsageListResult, UsagePart, Verdict } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import type { DeliveryRow, SessionRow } from '../src/store.js';
@@ -5047,5 +5048,63 @@ describe('replies to others in a thread of three or more', () => {
     reply('ben', messageId);
     news('cat');
     expect(news(move())).toBeUndefined();
+  });
+});
+
+describe('titles the owner reads', () => {
+  const found = (query: string, offset = 0, limit = 20) => core.search({ query, offset, limit });
+  const title = (threadId: number, text: string): void => {
+    store.assistantChange(threadId, { at: now, model: 'm', titleWas: null, title: text, theme: null, group: null });
+  };
+  beforeEach(() => {
+    register('builder', 'beta');
+    store.upsertPeer('boss', null, null, true, 1);
+  });
+
+  it('labels a thread by the name the owner gave, else the title, the topic or the first line', () => {
+    const id = store.createThread('builder', 1);
+    appendRaw(id, { body: 'first line\nmore' });
+    expect(core.titled(id)).toEqual({ label: 'first line' });
+    core.updateThread('boss', { threadId: id, name: '' });
+    store.updateThread(id, { name: 'a topic', namedBy: 'builder' });
+    expect(core.titled(id)).toEqual({ label: 'a topic' });
+    title(id, 'The title');
+    expect(core.titled(id)).toEqual({ title: 'The title', titleBy: 'assistant', undo: 1, label: 'The title' });
+    core.updateThread('boss', { threadId: id, name: 'Mine' });
+    expect(core.titled(id)).toEqual({ undo: 1, label: 'Mine' });
+    expect(found('title').total).toBe(0);
+  });
+
+  it('puts the threads only a title finds first, a page at a time', () => {
+    const said = store.createThread('builder', 1);
+    appendRaw(said, { body: 'the invoice is short', createdAt: 5 });
+    const named = store.createThread('builder', 1);
+    appendRaw(named, { body: 'something else', createdAt: 4 });
+    title(named, 'Invoice export');
+    title(said, 'Invoice total');
+    const other = store.createThread('builder', 1);
+    appendRaw(other, { body: 'and more', createdAt: 3 });
+    title(other, 'Invoice layout');
+    const ids = (offset: number, limit: number) => found('invoice', offset, limit).hits.map((h) => h.threadId);
+    expect(found('invoice').total).toBe(3);
+    expect([ids(0, 20), ids(0, 2), ids(2, 2), ids(1, 1)]).toEqual([[named, other, said], [named, other], [said], [other]]);
+    expect(found('invoice').hits[0]!.snippet).toBe('something else');
+    expect(found('invoice* "export"')).toMatchObject({ total: 1, hits: [{ threadId: named }] });
+    expect(found('invoice nothing').any).toBe(true);
+  });
+
+  it('counts what the assistant spent by day and model, for no group or session', () => {
+    const call = (at: number, model: string, tokens: number): void => store.assistantCall({ at, provider: 'claude', model, threads: 1, tokens, ms: 1, error: null });
+    setNow(Date.UTC(2026, 0, 20, 12));
+    call(now - 30 * 86_400_000, 'haiku', 1);
+    call(now, 'haiku', 2);
+    call(now, 'haiku', 3);
+    call(now, 'opus', 4);
+    const today = dayOf(now);
+    expect(core.usageList(7).assistant).toEqual([{ day: today, model: 'haiku', tokens: 5 }, { day: today, model: 'opus', tokens: 4 }]);
+    expect(core.usageList(0).assistant).toHaveLength(3);
+    expect(core.usageList(7, undefined, { day: today }).assistant).toHaveLength(2);
+    expect(core.usageList(7, 'none')).not.toHaveProperty('assistant');
+    expect(core.usageList(7, undefined, { handle: 'beta' })).not.toHaveProperty('assistant');
   });
 });
