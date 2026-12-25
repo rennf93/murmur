@@ -1260,17 +1260,54 @@ export class MurmurCore {
       return null;
     }
     const line = firstLine(body);
-    const last = this.store.askThread(row.handle);
+    const start = row.start === null ? null : this.store.messageById(row.start);
+    const under = start !== null && !this.store.leftThread(start.threadId).has(row.handle) ? start : null;
+    const last = under !== null ? null : this.store.askThread(row.handle);
     // Once the owner answered, only the same question stays there.
     const kept = last === null || (last.answered && firstLine(last.asked) !== line) ? null : last;
-    const { result, pushes } = this.send(row.handle, { threadId: kept?.threadId ?? null, newThread: kept === null, to: [owner], body, kind: 'question', quoted: true });
-    // A name follows the question only while it is still the one the last question gave it.
-    const follows = kept === null || this.store.threadMeta(result.threadId)!.name === asName(firstLine(kept.asked));
-    this.store.updateThread(result.threadId, { askId: result.messageId, ...(follows ? { name: asName(line) } : {}) });
+    let sent: { result: { messageId: number; threadId: number }; pushes: PushTarget[] };
+    if (under !== null) {
+      sent = this.askUnder(row.handle, owner, under, body);
+    } else {
+      sent = this.send(row.handle, { threadId: kept?.threadId ?? null, newThread: kept === null, to: [owner], body, kind: 'question', quoted: true });
+      // A name follows the question only while it is still the one the last question gave it.
+      const follows = kept === null || this.store.threadMeta(sent.result.threadId)!.name === asName(firstLine(kept.asked));
+      this.store.updateThread(sent.result.threadId, { askId: sent.result.messageId, ...(follows ? { name: asName(line) } : {}) });
+    }
+    const { result, pushes } = sent;
     // Only now: a refused question leaves the open one.
     this.settleAsk(sessionId);
     this.store.updateSession(sessionId, { askId: result.messageId });
     return { threadId: result.threadId, pushes };
+  }
+
+  // A question under the message that started the turn. It answers nothing, so no delivery is marked replied, and
+  // it is no reply, so it keeps waiting once it arrived. The thread takes it even when full, as it takes a reply.
+  private askUnder(sender: string, owner: string, parent: MessageRow, body: string): { result: { messageId: number; threadId: number }; pushes: PushTarget[] } {
+    const { threadId } = parent;
+    this.checkLimits(sender, body, [owner], [owner], 't' + String(threadId), true);
+    const ts = this.nowMs();
+    const truncation = truncateForDelivery(body);
+    const { id } = this.store.appendMessage({
+      threadId,
+      sender,
+      body,
+      deliveredBody: truncation.delivered,
+      truncated: truncation.truncated,
+      refs: [],
+      mode: 'push',
+      isReply: false,
+      inReplyTo: parent.id,
+      verdict: null,
+      via: null,
+      kind: 'question',
+      supersedes: null,
+      createdAt: ts,
+    });
+    this.reopen(threadId, sender, ts);
+    this.store.addDeliveries(id, [owner], ts);
+    this.events.onAppend({ threadId, messageId: id, isReply: false, sender });
+    return { result: { messageId: id, threadId }, pushes: this.pushesFor(this.store.messageById(id) as MessageRow, [owner], 'push') };
   }
 
   // A prompt, or what the Stop hook hands out, begins a turn. A message counts as its start only if it came to this session.

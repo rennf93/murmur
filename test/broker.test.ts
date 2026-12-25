@@ -5206,6 +5206,18 @@ describe('the open question of a session', () => {
     expect(s.start()).toBe(handed.messages[0]!.id);
   });
 
+  it('neither answers the owner nor comes back from their wait', async () => {
+    const s = await started();
+    const owner = await connectPeer(s.stack);
+    await req(owner.client, { type: 'register', owner: true, clientKind: 'cli' });
+    const first = await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['asker'], body: 'do it' });
+    await s.turn(first.messageId);
+    await s.hook('stop', { ask: 'Go?' });
+    expect(s.inbox()).toEqual(['Go?']);
+    await expect(req(owner.client, { type: 'wait', threadId: first.threadId, until: 'any_replied', timeoutMs: 0 }))
+      .resolves.toMatchObject({ conditionMet: false, replies: [] });
+  });
+
   it.each([
     [{ ask: 4 }, 'ask must be a string'],
     [{ start: 'x' }, 'start must be a message id or kept'],

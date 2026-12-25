@@ -1805,7 +1805,7 @@ export class Broker {
     const ask = this.ownAsk(threadId, handle);
     for (const row of this.store.threadMessages(threadId, null)) {
       const delivery = this.store.getDeliveries(row.id).find((d) => d.recipient === handle);
-      if ((row.inReplyTo === ask || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.isInFlight(row.id, delivery.recipient)) {
+      if (((row.isReply && row.inReplyTo === ask) || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.isInFlight(row.id, delivery.recipient)) {
         // A reply held for this wait never waited on a session that was down:
         // no queued_delivered notice, which would wake the replier for nothing.
         this.markDeliveredHop(row.id, delivery.recipient, held?.has(row.id) !== true);

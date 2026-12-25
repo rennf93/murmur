@@ -4514,6 +4514,12 @@ describe('a session asking its user', () => {
   });
 
   const asker = (): string => store.sessionById(id)!.handle;
+  // beta's message to the session, which then starts its turn with it.
+  const startedBy = (body = 'do it'): { threadId: number; messageId: number } => {
+    const { threadId, messageId } = core.send('beta', { threadId: null, newThread: true, to: [asker()], body, kind: 'question' }).result;
+    core.startTurn(id, messageId);
+    return { threadId, messageId };
+  };
   const ask = (body: string): number => {
     advance(10 * 60 * 1000);
     return core.askOwner(id, body)!.threadId;
@@ -4526,6 +4532,53 @@ describe('a session asking its user', () => {
   const close = (threadId: number, patch: { state?: 'resolved'; archived?: boolean }): void => {
     core.updateThread('boss', { threadId, ...patch });
   };
+
+  it('asks in the thread of the message that started the turn, without answering it', () => {
+    const { threadId, messageId } = startedBy();
+    const name = meta(threadId).name;
+    const sent = core.askOwner(id, 'Ask @beta first?')!;
+    const copy = store.messageById(open()!)!;
+    expect(sent.threadId).toBe(threadId);
+    expect(sent.pushes.map((p) => p.recipient)).toEqual(['boss']);
+    expect(copy).toMatchObject({ threadId, inReplyTo: messageId, isReply: false, kind: 'question' });
+    expect(store.getDeliveries(copy.id).map((d) => d.recipient)).toEqual(['boss']);
+    expect(state(messageId)).toBe('queued');
+    expect(meta(threadId).name).toBe(name);
+    expect(store.askThread(asker())).toBeNull();
+    // Unlike a reply, it keeps waiting once it has arrived.
+    core.read('boss', [copy.id]);
+    expect(state(copy.id)).toBe('delivered');
+    expect(store.unanswered(0, now + 1).map((u) => u.messageId)).toContain(messageId);
+    expect(store.versus(0, now + 1, null)).toMatchObject({ answered: 0 });
+  });
+
+  it('leaves the ask a session made in that thread as its latest', () => {
+    const own = core.send(asker(), { threadId: null, newThread: true, to: ['beta'], body: 'which one?' }).result;
+    core.startTurn(id, core.send('beta', { threadId: own.threadId, to: [asker()], body: 'look' }).result.messageId);
+    core.askOwner(id, 'Go?');
+    expect(store.latestAsk(own.threadId, asker())!.id).toBe(own.messageId);
+    expect(store.latestAsk(own.threadId)!.inReplyTo).toBeNull();
+  });
+
+  it.each<[string, (threadId: number) => void]>([
+    ['resolved', (t) => close(t, { state: 'resolved' })],
+    ['archived', (t) => close(t, { archived: true })],
+    ['full', (t) => fillThread(store, t)],
+    ['renamed', () => { core.renameSession(store.sessionById(id)!, 'other-name'); }],
+  ])('stays in the thread that started the turn when it is %s', (_what, change) => {
+    const { threadId } = startedBy();
+    change(threadId);
+    expect(core.askOwner(id, 'Go?')!.threadId).toBe(threadId);
+    expect(meta(threadId)).toMatchObject({ state: 'open', archived: false });
+  });
+
+  it('asks in the thread of its questions once it is out of the one that started the turn', () => {
+    const { threadId } = startedBy();
+    core.updateThread(asker(), { threadId, left: true });
+    const sent = core.askOwner(id, 'Go?')!;
+    expect(sent.threadId).not.toBe(threadId);
+    expect(meta(sent.threadId).name).toBe('Go?');
+  });
 
   it('names the thread after the newest question while the owner has not written', () => {
     const first = ask('Go?');

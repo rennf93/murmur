@@ -416,7 +416,7 @@ END;
 // resolved or archived thread asks nothing, and nobody waits for an archived session.
 const WAITING_SQL =
   "m.to_all = 0 AND m.kind IN ('question', 'action', 'blocker') AND d.state IN ('queued','sent','delivered') " +
-  'AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.thread_id AND a.seq > m.seq AND a.sender = d.recipient) ' +
+  'AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.thread_id AND a.seq > m.seq AND a.sender = d.recipient AND (a.is_reply = 1 OR a.in_reply_to IS NULL)) ' +
   'AND NOT EXISTS (SELECT 1 FROM threads c JOIN messages a ON a.thread_id = c.id WHERE c.continues = m.thread_id AND a.id > m.id AND a.sender = d.recipient) ' +
   'AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.handle = d.recipient AND p.archived_at IS NOT NULL) ' +
   'AND m.sender != d.recipient AND t.state IS NULL AND t.archived_at IS NULL';
@@ -480,8 +480,8 @@ const VERSUS_WAIT = "CASE WHEN m.mode = 'push' THEN d.sent_at - m.created_at END
 // other: the sessions that are not Claude Code; a session runs the client of its newest row. Parameters: fromMs.
 const VERSUS_WITH =
   "WITH other AS MATERIALIZED (SELECT handle FROM sessions WHERE id IN (SELECT MAX(id) FROM sessions GROUP BY handle) AND client <> 'claude'), " +
-  'm AS MATERIALIZED (SELECT id, sender, mode, kind, created_at, in_reply_to FROM messages WHERE created_at >= ?), ' +
-  'q AS MATERIALIZED (SELECT DISTINCT asked.id FROM m JOIN messages asked ON asked.id = m.in_reply_to AND asked.sender <> m.sender) ';
+  'm AS MATERIALIZED (SELECT id, sender, mode, kind, created_at, in_reply_to, is_reply FROM messages WHERE created_at >= ?), ' +
+  'q AS MATERIALIZED (SELECT DISTINCT asked.id FROM m JOIN messages asked ON asked.id = m.in_reply_to AND asked.sender <> m.sender AND m.is_reply = 1) ';
 // Parameters: toMs, then the members as JSON or null, three times.
 const VERSUS_FROM =
   'FROM m CROSS JOIN deliveries d ON d.message_id = m.id WHERE m.created_at < ? ' +
@@ -1538,9 +1538,9 @@ export class Store {
   latestAsk(threadId: number, by: string | null = null): MessageRow | null {
     const own = by === null
       ? undefined
-      : (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND (sender = ? OR via = ?) ORDER BY seq DESC LIMIT 1')
+      : (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND in_reply_to IS NULL AND (sender = ? OR via = ?) ORDER BY seq DESC LIMIT 1')
         .get(threadId, by, by) as MessageRecord | undefined);
-    const rec = own ?? (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 ORDER BY seq DESC LIMIT 1')
+    const rec = own ?? (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND in_reply_to IS NULL ORDER BY seq DESC LIMIT 1')
       .get(threadId) as MessageRecord | undefined);
     return rec === undefined ? null : toMessageRow(rec);
   }
