@@ -110,7 +110,7 @@ Presence in `murmur status`: `busy` or `idle` from the last lifecycle event of a
 
 ## Replies to others
 
-At SessionStart and at each prompt, after the messages and cards, the hook adds this to what the session reads:
+At SessionStart and at each prompt, after the messages and cards, the hook adds this to what the session reads (in Hummin and opencode, the adapter when a turn starts):
 
 ```text
 murmur: replies to others in your threads
@@ -121,7 +121,7 @@ and 2 more threads
 
 It lists at most three threads, the one with the newest reply first. A thread is listed when three or more wrote or received in it (the owner counts, an announcement's recipients who wrote nothing do not, and nor does who left it), the session is one of them, and it has replies the session did not get: messages that answer another one, by someone else, at most 24 hours old. A question a session asked you under a message is one of these, marked `asks the user`, as is any reply of kind `question` sent to you alone.
 
-A listed reply is not told again. Nor is what the session read with `murmur_thread` or `murmur thread` (the newest rows or those since a seq, not `messageId` or `around`). A session that joins a thread starts at its first message there. The line wakes nobody, makes no delivery and brings nobody out of the archive. It takes what the cards leave of the 9,000 characters; where it does not fit, it waits. A rename and a merge of names keep what was told. When the broker first starts with this, what is stored counts as told. You get no such line, and neither does the Stop hook, a Hummin or opencode session, or an older hook.
+A listed reply is not told again. Nor is what the session read with `murmur_thread` or `murmur thread` (the newest rows or those since a seq, not `messageId` or `around`). A session that joins a thread starts at its first message there. The line wakes nobody, makes no delivery and brings nobody out of the archive. It takes what the cards leave of the 9,000 characters; where it does not fit, it waits. A rename and a merge of names keep what was told. When the broker first starts with this, what is stored counts as told. You get no such line, and neither does the Stop hook, or an older hook or adapter.
 
 ## Questions a session asks you
 

@@ -434,13 +434,13 @@ export default function murmur(pi: ExtensionAPI): void {
 
 	// Notify-mode messages wait as one-line cards. A before_agent_start result's
 	// `message` is added to the turn that is starting (types.d.ts BeforeAgentStartEventResult),
-	// so cards never cost a turn of their own.
+	// so cards never cost a turn of their own. Nor does the line on replies to others in its threads.
 	pi.on("before_agent_start", async () => {
 		if (!client || !handle) return;
 		try {
-			const r = (await client.request({ type: "fetch-push", handle, limit: 0, cards: CARDS_PER_PULL }, CARDS_TIMEOUT_MS)) as { cards?: unknown } | null;
+			const r = (await client.request({ type: "fetch-push", handle, limit: 0, cards: CARDS_PER_PULL, news: true }, CARDS_TIMEOUT_MS)) as { cards?: unknown; news?: unknown } | null;
 			const cards = Array.isArray(r?.cards) ? r.cards.filter((c): c is string => typeof c === "string") : [];
-			const parts = [...(whoami === told ? [] : [whoami]), ...(cards.length === 0 ? [] : ["[murmur cards]\n" + cards.join("\n")])].filter(Boolean);
+			const parts = [...(whoami === told ? [] : [whoami]), ...(cards.length === 0 ? [] : ["[murmur cards]\n" + cards.join("\n")]), ...(typeof r?.news === "string" ? [r.news] : [])].filter(Boolean);
 			told = whoami;
 			if (parts.length === 0) return;
 			return { message: { customType: "murmur-cards", content: parts.join("\n\n"), display: false } };
@@ -620,7 +620,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		name: "murmur_thread",
 		label: "Murmur Thread",
 		description:
-			"Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, that message and its replies, full bodies. With threadId, read a thread: first lines, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state or group (empty for none), also names, resolves or moves it; resolving tells the participants and marks your waiting messages done. leave stops its messages to you until the owner adds you back.",
+			"Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, that message whole, and its replies. With threadId, read a thread: first lines, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state or group (empty for none), also names, resolves or moves it; resolving tells the participants and marks your waiting messages done. leave stops its messages to you until the owner adds you back.",
 		parameters: Type.Object({
 			threadId: Type.Optional(Type.Number()),
 			limit: Type.Optional(Type.Number()),

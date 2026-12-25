@@ -28,13 +28,14 @@ let ctxStale = false;
 let header: Frame | null = null;
 let fire: (event: string) => unknown;
 let cards: string[] = [];
+let news: string | undefined;
 const INTRO = 'murmur: you are alpha, in @crew. Write to a group by that name.';
 let server: Server;
 let home: string;
 
 function answer(f: Frame): unknown {
   if (f.type === 'session') return { handle: 'alpha', intro: INTRO };
-  if (f.type === 'fetch-push') return { cards };
+  if (f.type === 'fetch-push') return { cards, ...(f.news === true && news !== undefined ? { news } : {}) };
   if (f.type === 'send') return { messageId: 4, threadId: 40, seq: 0, deliveries: [{ recipient: 'gamma', state: 'queued' }], ...moved };
   if (f.type === 'status' && !oldBroker) return { tags: true };
   if (f.type === 'reply') return { messageId: 3, threadId: 1, seq: 2, ...(oldBroker ? {} : { recipients: ['beta'] }) };
@@ -197,6 +198,17 @@ describe.each([
     expect(await host.turn()).toBe(INTRO + '\n\n[murmur cards]\nm1 a card');
     expect(await host.turn()).toBe('[murmur cards]\nm1 a card');
     cards = [];
+    expect(await host.turn()).toBeUndefined();
+  });
+
+  it('adds the line on replies to others after the cards, or alone', async () => {
+    await host.turn();
+    news = 'murmur: replies to others in your threads\nt1, 1 new, m2 from beta: done';
+    cards = ['m1 a card'];
+    expect(await host.turn()).toBe('[murmur cards]\nm1 a card\n\n' + news);
+    cards = [];
+    expect(await host.turn()).toBe(news);
+    news = undefined;
     expect(await host.turn()).toBeUndefined();
   });
 
