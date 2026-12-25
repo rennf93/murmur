@@ -1026,6 +1026,80 @@ export interface WorkMessage {
   reason?: string;
 }
 
+// The dashboard's commits, all the owner's alone. A commit is its repo and sha.
+
+// An AGREE or DISAGREE whose own text, or the message it answers, names the commit; the newest of each sender.
+export interface CommitVerdict {
+  sender: string;
+  verdict: 'agree' | 'disagree';
+  threadId: number;
+  messageId: number;
+  at: number;
+  // The message names more than one commit, and counts for each.
+  several?: true;
+}
+
+export interface CommitThread {
+  threadId: number;
+  label: string;
+  // A message of it names the commit; else a session made the commit while it took part.
+  named: boolean;
+}
+
+export interface CommitInfo extends Pick<WorkCommit, 'repo' | 'sha' | 'title' | 'at' | 'branch' | 'files' | 'filesTotal' | 'checkpoint' | 'fresh' | 'cached'> {
+  // Handles.
+  sessions: string[];
+  threads: CommitThread[];
+  verdicts: CommitVerdict[];
+  // Commits with the same checkpoint and title that this one, the newest, stands for.
+  earlier: number;
+}
+
+// GET /api/commits?thread=ID or ?session=HANDLE or ?hash=HEX, newest first. reason: why there is no checkpoint data.
+export interface CommitsResult {
+  on: boolean;
+  commits: CommitInfo[];
+  reason?: string;
+}
+
+// What stayed open and what was tried and dropped, as the assistant read the sessions of a commit.
+export interface OpenPoints {
+  model: string;
+  at: number;
+  tokens: number;
+  open: string[];
+  dropped: string[];
+}
+
+// GET /api/commit?repo=R&sha=S.
+export interface CommitDetail extends CommitInfo {
+  // Kept from the last time it was asked.
+  points?: OpenPoints;
+  // The likely tokens of asking; absent when it cannot be asked: no checkpoint to read here, or the assistant off.
+  cost?: number;
+}
+
+// POST /api/commit/open takes { repo, sha }, from the computer that runs murmur.
+export type CommitOpenResult = { ok: true; points: OpenPoints } | { ok: false; reason: string };
+
+// What work.json holds beside since; POST /api/work takes any of these.
+export interface WorkSwitches {
+  commits: boolean;
+  brain: boolean;
+  online: boolean;
+}
+
+// GET and POST /api/work, as AssistantView. known: commits murmur has, missing when the broker is down or too old.
+export type WorkView =
+  | { remote: true }
+  | (WorkSwitches & { here: boolean; known?: number; reason?: string; old?: true });
+
+// POST /api/deeper takes { query }.
+export interface DeeperResult {
+  lines: string[];
+  notes: string[];
+}
+
 export type ClientMessage =
   | AuthMessage
   | RegisterMessage

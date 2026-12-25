@@ -281,6 +281,94 @@ function assistantUndo(b) {
   return { undone: true };
 }
 
+/* ---------- commits ---------- */
+
+// The switches and what was found: invented. A commit's thread is found by its opening line, a verdict by who gave it there.
+const work = { commits: true, brain: true, online: false };
+const sha = (start) => (start + '0'.repeat(40)).slice(0, 40);
+
+// [repo, sha, title, age, branch, files, sessions, tokens or none, threads [opening, named], verdicts [sender, verdict, several]]
+const commits = [
+  ['studio/shop-api', '4f2a9c1d7e', 'Limit requests to 60 a minute per key', 90, 'rate-limit',
+    ['src/middleware/limits.ts', 'test/limits.test.ts', 'docs/api.md'], ['api-builder', 'reviewer'], [48200, 391000],
+    [['Please review the limit middleware', true], ['Which rate limit headers', false]], [['reviewer', 'agree']]],
+  ['studio/shop-api', 'b83e05a6c2', 'Page exports the same way as every list', 420, 'pagination',
+    ['src/exports/list.ts', 'test/exports.test.ts'], ['api-builder'], [21700, 118000],
+    [['Should exports page the same way', false]], [['test-runner', 'agree']], 2],
+  ['studio/warehouse', '9d17c4e0fa', 'Index orders by customer', 3000, null,
+    ['migrations/0007_customer_index.sql'], [], null, [['Find why the daily report', true]], []],
+  ['studio/warehouse', 'e61f0b92d4', 'Start the nightly job at 02:00', 20, 'main',
+    ['jobs/nightly.yml', 'jobs/README.md'], ['query-tuner'], [6300, 54000],
+    [['May the nightly job run', true]], [['data-lead', 'disagree', true]]],
+].map(([repo, start, title, age, branch, files, sessions, tokens, named, verdicts, earlier = 0], i) => ({
+  repo, sha: sha(start), title, at: ago(age), branch, files, filesTotal: files.length, checkpoint: tokens ? 'a1b2c3d4e5f' + i : null,
+  sessions, fresh: tokens ? tokens[0] : null, cached: tokens ? tokens[1] : null, earlier,
+  threads: named.map(([opening, is]) => ({ threadId: threadStarting(opening), named: is })),
+  verdicts: verdicts.map(([sender, verdict, several]) => {
+    const threadId = threadStarting(named[0][0]);
+    const last = inThread(threadId).pop();
+    return { sender, verdict, threadId, messageId: last.id, at: last.createdAt, ...(several ? { several: true } : {}) };
+  }),
+}));
+// What was asked about a commit before.
+const points = {
+  [commits[0].repo + commits[0].sha]: {
+    model: 'haiku', at: ago(60), tokens: 3900,
+    open: ['The limit is kept in memory, so two instances count apart'],
+    dropped: ['A fixed window: it let twice the limit through at the edge'],
+  },
+};
+
+const commitInfo = (c) => ({ ...c, threads: c.threads.map((t) => ({ ...t, label: subject(t.threadId) })) });
+const findCommit = (repo, id) => commits.find((c) => c.repo === repo && c.sha === id);
+
+function commitList(q) {
+  const [thread, session, hash] = [Number(q.get('thread')), q.get('session'), q.get('hash')];
+  const wanted = (c) => (session ? c.sessions.includes(session) : hash ? c.sha.startsWith(hash) : c.threads.some((t) => t.threadId === thread));
+  return { on: work.commits, commits: work.commits ? commits.filter(wanted).sort((a, b) => b.at - a.at).map(commitInfo) : [] };
+}
+
+function commitDetail(q) {
+  const c = findCommit(q.get('repo'), q.get('sha'));
+  need(c, 'unknown commit');
+  const kept = points[c.repo + c.sha];
+  return { ...commitInfo(c), ...(kept ? { points: kept } : {}), ...(c.checkpoint && assistant.on ? { cost: 5200 } : {}) };
+}
+
+function commitOpen(b) {
+  const c = findCommit(b.repo, b.sha);
+  need(c, 'unknown commit');
+  if (!assistant.on) return { ok: false, reason: 'the assistant is off' };
+  if (!c.checkpoint) return { ok: false, reason: 'no checkpoint of this commit can be read on this computer' };
+  assistant.used += 4100;
+  points[c.repo + c.sha] = {
+    model: assistant.model, at: Date.now(), tokens: 4100,
+    open: ['No test runs the change against a full copy of the data'], dropped: [],
+  };
+  return { ok: true, points: points[c.repo + c.sha] };
+}
+
+const workView = () => ({ ...work, here: true, known: commits.length });
+
+function workWrite(b) {
+  for (const key of ['commits', 'brain', 'online']) {
+    need(b[key] === undefined || typeof b[key] === 'boolean', key + ' must be true or false');
+    if (b[key] !== undefined) work[key] = b[key];
+  }
+  return workView();
+}
+
+function deeper(b) {
+  need(typeof b.query === 'string' && b.query.trim(), 'query must be a non-empty string');
+  return {
+    lines: [
+      ...(work.brain ? ['Brain | decision | c41d7a90 | ' + dayOf(ago(2 * 1440)) + ' | Rate limits are counted per key, not per address'] : []),
+      ...(work.online ? ['Entire | commit | b83e05a6c2 | studio/shop-api | ' + dayOf(ago(420)) + ' | Page exports the same way as every list'] : []),
+    ],
+    notes: [],
+  };
+}
+
 /* ---------- what one message or thread looks like ---------- */
 
 const summary = (m) => ({
@@ -1022,6 +1110,10 @@ function rename(from, to) {
     }
   }
   for (const t of threads.values()) t.stateBy = swap(t.stateBy);
+  for (const c of commits) {
+    c.sessions = c.sessions.map(swap);
+    for (const v of c.verdicts) v.sender = swap(v.sender);
+  }
   for (const pair of paused) pair.splice(0, 2, ...pair.map(swap));
 }
 
@@ -1109,6 +1201,12 @@ const ROUTES = {
   'POST /api/assistant/models': (_q, b) => assistantModels(b),
   'POST /api/assistant/try': assistantTry,
   'POST /api/assistant/undo': (_q, b) => assistantUndo(b),
+  'GET /api/commits': commitList,
+  'GET /api/commit': commitDetail,
+  'POST /api/commit/open': (_q, b) => commitOpen(b),
+  'GET /api/work': workView,
+  'POST /api/work': (_q, b) => workWrite(b),
+  'POST /api/deeper': (_q, b) => deeper(b),
   'GET /api/who': () => ({ murmur: VERSION, proof: 'demo' }),
   // Served by the EventSource below.
   'GET /api/stream': () => ({}),
@@ -1238,7 +1336,7 @@ setInterval(tell, 7000);
 
 // Every page of the dashboard is a document of its own, so what happened is put away and read back by the next.
 function save() {
-  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers, assistant };
+  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers, assistant, work, commits, points };
   try {
     tab.setItem('demo-state', JSON.stringify(state));
   } catch (_) { /* full: the next page starts over */ }
@@ -1256,6 +1354,9 @@ if (saved) {
   paused.splice(0, paused.length, ...saved.paused);
   Object.assign(access, saved.access);
   Object.assign(assistant, saved.assistant);
+  Object.assign(work, saved.work);
+  commits.splice(0, commits.length, ...saved.commits);
+  Object.assign(points, saved.points);
   ({ nextMessage, nextThread, answered, told, browsers, due } = saved);
   for (const [id] of due) setTimeout(() => answerNow(id), 2500);
 }

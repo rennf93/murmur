@@ -176,7 +176,9 @@ describe('the demo in the docs', () => {
     const source = readFileSync(new URL('../src/dashboard.ts', import.meta.url), 'utf8');
     const server = new Set([...source.matchAll(/'(\/api\/[a-z/-]+)'/g)].map((m) => m[1]));
     const fake = new Set((win.murmurDemo.routes as string[]).map((r) => r.split(' ')[1]));
-    expect([...fake].sort()).toEqual([...server].sort());
+    // The demo is ahead: the page is built against these before the server has them.
+    const ahead = ['/api/commits', '/api/commit', '/api/commit/open', '/api/work', '/api/deeper'];
+    expect([...fake].filter((r) => !ahead.includes(r as string)).sort()).toEqual([...server].sort());
   });
 
   it('answers a route it does not know like an older broker', async () => {
@@ -252,6 +254,31 @@ describe('the demo in the docs', () => {
     const before = (await demo('/api/assistant')).used;
     const tried = await demo('/api/assistant/try', {});
     expect([tried.threads.length, (await demo('/api/assistant')).used]).toEqual([3, before + tried.tokens]);
+  });
+
+  it('answers for commits in the demo: of a thread, a session or a hash, and what stayed open', async () => {
+    const mine = await demo('/api/commits?session=api-builder');
+    expect(mine.commits.map((c: Json) => [c.earlier, c.sessions.length, c.fresh > 0])).toEqual([[0, 2, true], [2, 1, true]]);
+    const [first] = mine.commits;
+    expect((await demo('/api/commits?thread=' + String(first.threads[0].threadId))).commits).toContainEqual(first);
+    const bare = (await demo('/api/commits?hash=9d17c4e')).commits[0];
+    const at = (c: Json): string => '/api/commit?repo=' + encodeURIComponent(c.repo) + '&sha=' + String(c.sha);
+    expect([bare.checkpoint, (await demo(at(bare))).cost]).toEqual([null, undefined]);
+    expect(await demo('/api/commit/open', { repo: bare.repo, sha: bare.sha })).toMatchObject({ ok: false });
+    expect((await demo(at(first))).points.open).toHaveLength(1);
+    const second = mine.commits[1];
+    const got = await demo('/api/commit/open', { repo: second.repo, sha: second.sha });
+    expect((await demo(at(second))).points).toEqual(got.points);
+  });
+
+  it('keeps the switches for commits in the demo, and searches further only where one is on', async () => {
+    const lines = async (): Promise<number> => (await demo('/api/deeper', { query: 'limit' })).lines.length;
+    expect(await lines()).toBe(1);
+    expect(await demo('/api/work', { online: true })).toMatchObject({ commits: true, brain: true, online: true, here: true, known: 4 });
+    expect(await lines()).toBe(2);
+    await demo('/api/work', { commits: false, brain: false, online: false });
+    expect([await lines(), (await demo('/api/commits?session=api-builder')).commits]).toEqual([0, []]);
+    await demo('/api/work', { commits: true, brain: true });
   });
 
   it('streams messages in the shape the server streams', async () => {
