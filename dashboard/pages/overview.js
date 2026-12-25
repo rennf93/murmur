@@ -237,7 +237,7 @@ const readPage = (read, ctx) => read.overview(ctx, {
   listed: owed().length,
   numbers: { need: state.inbox.unreadTotal, ...liveNow(), waiting: state.health?.waitingTotal, problems: state.health ? problems() : null },
 });
-const readNow = async (read, ctx) => read.only(await readPage(read, ctx), 'Right now');
+const readOne = (title) => async (read, ctx) => read.only(await readPage(read, ctx), title);
 /** The chart of the days alone, as the Usage page saves it: nothing else is read for it. */
 const readChart = async (read, ctx) => read.only(await read.usage(ctx, { days: 14 }), 'New tokens per day');
 
@@ -246,17 +246,19 @@ function build() {
   const working = number('Working now', sessions(), undefined, 'Sessions busy at this moment');
   const waiting = number('Waiting on each other', health(), undefined, 'Sessions that wait for a reply');
   const trouble = number('Problems', health(), undefined, 'What is stuck, full or refused');
-  const saveNow = downloadBtn('the Right now table', TABLE, readNow);
+  const saveNow = downloadBtn('the Right now table', TABLE, readOne('Right now'));
+  const [saveAttention, saveSince, saveGroups] = [['the Needs attention list', 'Needs attention'], ['the Since you left list', 'Since you left'],
+    ['the Groups list', 'Groups']].map(([what, title]) => downloadBtn(what, TABLE, readOne(title)));
   const saveChart = downloadBtn('the usage chart', PICTURE, readChart, { subs: CHART_SAYS });
   const panels = {
-    attention: panel('Needs attention'),
-    since: panel('Since you left', h('button', { type: 'button', class: 'text-btn lk', tip: 'Search every decision',
-      onclick: () => openKinds(['decision']) }, 'All decisions')),
+    attention: panel('Needs attention', saveAttention),
+    since: panel('Since you left', [h('button', { type: 'button', class: 'text-btn lk', tip: 'Search every decision',
+      onclick: () => openKinds(['decision']) }, 'All decisions'), saveSince]),
     map: panel('Right now', [h('span', { class: 'legend' }, h('span', null, h('i', { class: 'now' }), 'Last 5 min'), h('span', null, h('i'), 'Last hour')),
       headLink('Explore', withAsked(map(), { period: 'hour' }), 'Open the map of the last hour'),
       headLink('All sessions', sessions(), 'Every agent on the bus'), saveNow]),
     spent: panel('Usage, last 14 days', [headLink('Details', usage(), 'Tokens by session and day'), saveChart]),
-    groups: panel('Groups', headLink('All groups', allGroups(), 'Open the Groups page')),
+    groups: panel('Groups', [headLink('All groups', allGroups(), 'Open the Groups page'), saveGroups]),
   };
   const col = (...of) => h('div', { class: 'col' }, of.map((x) => x.node));
   const save = downloadBtn('the overview', PAGE, readPage);
@@ -266,7 +268,8 @@ function build() {
   const away = note('The broker is not running. This is what was loaded before.');
   away.hidden = true;
   away.classList.add('ov-away');
-  return { need, working, waiting, trouble, panels, all, saves: [save, saveNow, saveChart], away, wait: h('div', { class: 'ov-wait' }), failed: null };
+  return { need, working, waiting, trouble, panels, all, away,
+    saves: [save, saveNow, saveChart, saveAttention, saveSince, saveGroups], wait: h('div', { class: 'ov-wait' }), failed: null };
 }
 start({
   id: 'overview',

@@ -119,6 +119,7 @@ The download button saves what a page shows to one file. The browser makes the f
 | Head of Usage, Health and Overview | The page | HTML, JSON |
 | Head of Sessions and Groups | The page, as CSV its table | HTML, CSV, JSON |
 | The bar of the map | The page, as CSV who wrote to whom, as SVG or PNG the drawing as you see it | HTML, CSV, JSON, SVG, PNG |
+| Overview, **Needs attention**, **Since you left** and **Groups**; Usage, **murmur or SendMessage** | That panel | CSV, JSON |
 | Overview, **Usage, last 14 days** | The chart of new tokens per day | SVG, PNG |
 | Usage, **New tokens per day** | The table or the chart | CSV, JSON, SVG, PNG |
 | Usage, **Left out by murmur** and **The same conversations, other ways** | The chart | SVG, PNG |

@@ -153,13 +153,16 @@ const PERIOD_OPTIONS = [
   { label: 'Week', value: 'week', tip: 'Messages of the last week' },
   { label: 'All', value: 'all', tip: 'Every stored message' },
 ];
-/** An export holds the pairs of the period shown, and a picture of it the drawing as it stands. */
+/** An export holds the tables of the period shown, and a picture of it the drawing as it stands; the HTML has both. */
 async function readMap(read, ctx, as) {
   const narrowed = { hour: 'last hour', '': 'last day', week: 'last week' }[view.period];
-  if (!PICTURE.includes(as)) return read.map(ctx, since(), narrowed);
+  const picture = PICTURE.includes(as);
+  const found = picture ? null : await read.map(ctx, since(), narrowed);
+  if (!picture && as !== 'html') return found;
   const { mapPicture } = await import('../map-picture.js');
   const title = ['Map', narrowed].filter(Boolean).join(', ');
-  return { name: 'map', title, parts: [{ kind: 'chart', title, svg: mapPicture(document.querySelector('.mp-svg'), title) }] };
+  const drawn = (name) => ({ kind: 'chart', title: name, svg: mapPicture(document.querySelector('.mp-svg'), name) });
+  return picture ? { name: 'map', title, parts: [drawn(title)] } : { ...found, parts: [drawn('Drawing'), ...found.parts] };
 }
 
 function controls() {
