@@ -11,6 +11,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ### Fixed
 
+- Search is much faster where many messages match: a snippet is made for the hits of the page only.
 - A numbered list in a message keeps the numbers as written. After a blank line, a quote or a code block it started again at 1.
 
 ## [0.11.0] - 2026-12-24
