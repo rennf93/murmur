@@ -114,8 +114,8 @@ export function runTool(
     };
     child.stdout.on('data', take(out));
     child.stderr.on('data', take(err));
-    // A tool may end before it has read its input.
-    child.stdin.on('error', () => {});
+    // A tool may end before it has read its input. No stream may end the process: close says how it went.
+    for (const stream of [child.stdin, child.stdout, child.stderr]) stream.on('error', () => {});
     child.on('error', (error) => settle(() => reject(error)));
     child.on('close', (code) => settle(() => resolve({ code, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() })));
     child.stdin.end(opts.input ?? '');
@@ -187,7 +187,7 @@ function answerIn(said: string, tokens: number): unknown {
 const failed = (run: Run): string => run.err.trim() || run.out.trim() || 'ended with code ' + String(run.code);
 
 const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
-const CODEX_TOOLS = /shell|exec|tool|browser|computer|apps|in_app|plugin|hook|mcp|skill|agent|image|goal|memor|code_mode|workspace|search|artifact|repl/;
+const CODEX_TOOLS = /shell|exec|tool|browser|computer|apps|in_app|plugin|hook|mcp|skill|agent|image|goal|memory|memories|code_mode|workspace|search|artifact|repl/;
 
 type Asked = { answer: unknown; tokens: number };
 type Exec = (args: string[], input?: string) => Promise<Run>;

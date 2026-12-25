@@ -148,7 +148,8 @@ describe('off', () => {
 
   it('asks the real providers when none are handed to it', async () => {
     const own = new Assistant(home, store);
-    await expect(own.models('claude', null)).rejects.toThrow();
+    // A port that fetch refuses: nothing leaves this computer and no tool is needed.
+    expect(await own.models('local', 'http://127.0.0.1:1')).toEqual({ reason: 'could not reach the server' });
     await own.stop();
   });
 });
@@ -498,23 +499,28 @@ describe('the daily limit and failures', () => {
     expect(assistant.state()).toMatchObject({ pausedUntil: Date.now() + 10 * MINUTE, error: { message: 'odd' } });
   });
 
-  it('asks one thread at a time after a failure, and gives up only the one the provider charged for and refused', async () => {
+  it('asks one thread at a time after a failure, and passes over one refused twice until the settings change', async () => {
     const [a, bad, b, c] = [1, 2, 3, 4].map((i) => say(null, i === 2 ? 'refused' : 'fine ' + String(i), { at: HOUR_AGO + i }));
     answer = (asked) => (asked.threads.some((t) => t.first === 'refused') ? new ModelError('cannot', 5) : named(() => 'T')(asked));
+    const alone = (): number => asked.filter((q) => q.threads.length === 1 && q.threads[0]!.id === bad).length;
     await run();
     for (let i = 0; i < 8; i += 1) await pass(10 * MINUTE);
     expect([a!, b!, c!, bad!].map(titleOf)).toEqual(['T', 'T', 'T', 'refused']);
-    expect(asked.filter((q) => q.threads.length === 1 && q.threads[0]!.id === bad)).toHaveLength(1);
-    const calls = asked.length;
+    expect(alone()).toBe(2);
     await pass(60 * MINUTE);
-    expect([asked.length, assistant.state().used]).toEqual([calls, asked.reduce((n, q) => n + (q.threads.some((t) => t.id === bad) ? 5 : 100), 0)]);
+    expect(alone()).toBe(2);
+    assistant.reload();
+    await pass(0);
+    expect(alone()).toBe(3);
   });
 
-  it('pauses no longer for a thread it gives up', async () => {
+  it('pauses no longer for the refusal that passes a thread over, and marks nothing in the database', async () => {
     say(null, 'a');
     answer = () => new ModelError('cannot', 5);
     await run();
-    expect([assistant.state().pausedUntil, store.conversations(0)[0]!.titledN]).toEqual([Date.now() + 10 * MINUTE, 1]);
+    const first = assistant.state().pausedUntil!;
+    await pass(10 * MINUTE);
+    expect([asked.length, assistant.state().pausedUntil, store.conversations(0)[0]!.titledN]).toEqual([2, first + 10 * MINUTE, null]);
   });
 
   it('runs one call at a time: a try and another look wait for the one under way', async () => {

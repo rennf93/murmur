@@ -57,6 +57,7 @@ import type {
   WaitResult,
 } from '../src/protocol.js';
 import { AssistantFile } from '../src/assistant.js';
+import { ModelError } from '../src/models.js';
 import type { Models } from '../src/models.js';
 import { NtfyFile } from '../src/ntfy.js';
 import { Store } from '../src/store.js';
@@ -5430,6 +5431,22 @@ describe('the assistant over the wire', () => {
     expect(await ask(page, { action: 'models', provider: 'local', address: 'nonsense' })).toEqual({ reason: 'give the address of the server first' });
     expect(await ask(page, { action: 'try' })).toMatchObject({ ok: true, threads: [{ threadId: sent.threadId, title: TITLE }] });
     expect(await ask(page, { action: 'undo', change: 99 })).toEqual({ undone: false });
+  });
+
+  it('closes its connections at once when it stops, and is stopped only after the call under way has ended', async () => {
+    let end: (() => void) | undefined;
+    const { stack, page } = await setUp({ ...titling, ask: () => new Promise((_resolve, reject) => { end = () => reject(new ModelError('late', 3)); }), stop: async () => {} });
+    const tried = ask(page, { action: 'try' });
+    tried.catch(() => {});
+    await settle(() => end !== undefined, 'the call');
+    let stopped = false;
+    const stopping = stack.broker.stop().then(() => { stopped = true; });
+    await expect(tried).rejects.toMatchObject({ code: 'broker_closed' });
+    expect(stopped).toBe(false);
+    end!();
+    await stopping;
+    // What the call cost is in the database by then.
+    expect(stack.store.assistantUsed(0).used).toBe(3);
   });
 
   it('gives the owner the title and shows it to no agent', async () => {

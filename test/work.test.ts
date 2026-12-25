@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LineReader, WORK_COMMITS_MAX, WORK_FILES_MAX, WORK_TEXT_MAX, encodeLine } from '../src/protocol.js';
 import { findRepos, findWork, readTranscript, repoName, runWork } from '../src/work.js';
 import type { Work } from '../src/work.js';
-import { checkpointRef, commit, fakeTool, git, newRepo } from './fixtures/tools.js';
+import { checkpointRef, commit, fakeTool, git, newRepo, scriptTool } from './fixtures/tools.js';
 
 const root = mkdtempSync(join(tmpdir(), 'mw-'));
 const work = join(root, 'work');
@@ -158,6 +158,26 @@ describe('a checkpoint that does not fit its list of sessions', () => {
     const got = await find(dir, 's1', [made]);
     expect(got.commits[0]!.sessions).toEqual([]);
     expect(got.reason).toBe(reason);
+  });
+});
+
+describe('a git that ends without reading its input', () => {
+  it('gives the normal reason and no uncaught error', async () => {
+    const bin = join(root, 'deaf');
+    mkdirSync(bin);
+    // Enough checkpoints that their names fill any pipe or socket buffer, on Linux too.
+    scriptTool(bin, 'git', `
+const args = process.argv.slice(2).join(' ');
+const ids = Array.from({ length: 5000 }, (_, n) => '01M5' + String(n).padStart(22, '0'));
+if (args.includes('rev-parse')) process.stdout.write('/x/.git\\n/x\\n');
+else if (args.includes(' log ')) {
+  const mark = /--format=%x00([^%]+)%x00/.exec(args)[1];
+  const body = ids.map((id) => 'Entire-Checkpoint: ' + id).join('\\n');
+  process.stdout.write(['', mark, 'a'.repeat(40), '1', 'many', body, ''].join('\\0'));
+} else if (args.includes('for-each-ref')) process.stdout.write(ids.map((id) => 'refs/entire/checkpoints/aa/' + id).join('\\n'));
+else if (!args.includes('cat-file')) process.exitCode = 1;`);
+    const got = await findWork({ cwd: root, cliSessionId: 's1', ask: { since, hashes: [] } }, { env: { PATH: bin } });
+    expect(got).toEqual({ commits: [], found: [], reason: 'a checkpoint on this computer cannot be read' });
   });
 });
 

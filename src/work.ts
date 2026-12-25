@@ -41,6 +41,8 @@ function gitBytes(dir: string, args: string[], opts: GitOptions, input = '', max
       maxBuffer,
       ...(opts.signal ? { signal: opts.signal } : {}),
     }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+    // git may end before it has read its input. The callback says what went wrong.
+    child.stdin?.on('error', () => {});
     child.stdin?.end(input);
   });
 }

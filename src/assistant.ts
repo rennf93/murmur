@@ -34,6 +34,7 @@ const SOON_MS = 1000;
 const FAIL_MS = 10 * 60_000;
 const FAIL_MAX_MS = 60 * 60_000;
 const BATCH = 4;
+const REFUSALS = 2;
 const TRIES = 3;
 const GROWN = 5;
 const CHANGES = 50;
@@ -166,6 +167,8 @@ export class Assistant {
   private stopped = false;
   private failed = 0;
   private pausedUntil = 0;
+  // By thread, the failed calls for it alone that cost tokens. Kept in memory: new settings or a restart ask again.
+  private readonly refusals = new Map<number, number>();
   // One call at a time, a try included.
   private queue: Promise<unknown> = Promise.resolve();
   // The run under way, or the last one.
@@ -194,6 +197,7 @@ export class Assistant {
     this.load();
     this.failed = 0;
     this.pausedUntil = 0;
+    this.refusals.clear();
     this.unschedule();
     if (this.setup.on) {
       this.schedule(Date.now());
@@ -376,7 +380,7 @@ export class Assistant {
       if (batch.length === size) {
         break;
       }
-      if (!this.wanted(c)) {
+      if (!this.wanted(c) || this.refusals.get(c.id) === REFUSALS) {
         continue;
       }
       if (!this.quiet(c)) {
@@ -400,10 +404,14 @@ export class Assistant {
     const { model } = this.setup;
     const got = await this.ask(batch, teams);
     if ('reason' in got) {
-      // The provider answered and charged for this one thread alone: asking again would only cost again.
-      if (batch.length === 1 && got.tokens > 0 && !this.stopped && this.setup.on) {
-        this.store.setTitled(batch[0]!.id, batch[0]!.n);
-      } else {
+      // The provider answered and charged for this one thread alone.
+      const alone = batch.length === 1 && got.tokens > 0 ? batch[0]!.id : null;
+      const refused = alone === null ? 0 : (this.refusals.get(alone) ?? 0) + 1;
+      if (alone !== null) {
+        this.refusals.set(alone, refused);
+      }
+      // At the last refusal the thread is passed over, so the pause does not grow by it.
+      if (refused < REFUSALS) {
         this.failed += 1;
       }
       this.pausedUntil = Date.now() + Math.min(FAIL_MS * 2 ** Math.max(this.failed - 1, 0), FAIL_MAX_MS);
