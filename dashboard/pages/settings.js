@@ -16,6 +16,7 @@ import { forgetDrafts } from '../box.js';
 import { lostKey } from '../signin.js';
 import { phoneSection } from '../ntfy-settings.js';
 import { assistantSection } from '../assistant-settings.js';
+import { workSection } from '../work-settings.js';
 import { start } from '../frame.js';
 
 const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') },
@@ -304,6 +305,7 @@ function build(host) {
   const notify = notifySection();
   const phone = phoneSection({ row, switchEl, section, btn });
   const assistant = assistantSection({ row, switchEl, section, btn });
+  const work = workSection({ row, switchEl, section, btn });
   const pick = (value, label, options, onChange) => radioGroup(options, value, onChange, label, 'seg2');
   const delivery = [{ value: 'push', label: 'Push', tip: 'Wake them now' }, { value: 'notify', label: 'Notify', tip: 'They see it at their next turn' },
     { value: 'silent', label: 'Silent', tip: 'Stored, no notice' }];
@@ -342,8 +344,8 @@ function build(host) {
       }))),
     exportSection()];
   host.append(h('div', { class: 'page-in' }, h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'For this machine and this browser.' }))),
-    h('div', { class: 'duo' }, h('div', { class: 'col' }, left), h('div', { class: 'col' }, right)), phone.sec, assistant.sec));
-  return () => Promise.all([access.refresh(), mine.refresh(), notify.refresh(), phone.refresh(), assistant.refresh()]);
+    h('div', { class: 'duo' }, h('div', { class: 'col' }, left), h('div', { class: 'col' }, right)), phone.sec, assistant.sec, work.sec));
+  return () => Promise.all([access.refresh(), mine.refresh(), notify.refresh(), phone.refresh(), assistant.refresh(), work.refresh()]);
 }
 
 let refresh = null;

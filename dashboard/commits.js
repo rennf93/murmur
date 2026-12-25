@@ -1,0 +1,132 @@
+/* The commits of a thread, a session or a hash: the list, and the window one of them opens. Everything a commit says is text from
+   outside: it is only ever textContent, and the one link built from it is checked first. */
+import { h, icon } from './dom.js';
+import { api } from './api.js';
+import { SHORT, companyOf, fmtN, nameOf, plural, timeEl } from './format.js';
+import { session, settings, thread } from './links.js';
+import { win } from './new-group.js';
+import { muted } from './rows.js';
+import { state } from './state.js';
+import { unfold } from './unfold.js';
+import { copyBtn } from './windows.js';
+
+const FILES = 50;
+const REPO = /^(?!\.)[\w.-]+\/(?!\.)[\w.-]+$/;
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/* Marks that turn the reading direction: they can make a file name read as another one. */
+const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+export const plain = (text) => String(text).replace(TURNS, '');
+const text = (tag, said, cls) => h(tag, { class: 'cm-text' + (cls ? ' ' + cls : ''), text: plain(said) });
+const who = (handle) => (handle === state.owner ? 'you' : nameOf(handle));
+const tokens = (c) => [c.fresh == null ? null : SHORT.format(c.fresh) + ' new tokens',
+  c.cached == null ? null : SHORT.format(c.cached) + ' from cache'].filter(Boolean).join(', ');
+const counted = (c, verdict) => c.verdicts.filter((v) => v.verdict === verdict).length;
+const verdicts = (c) => [['agree', 'agreed'], ['disagree', 'disagreed']]
+  .flatMap(([verdict, word]) => (counted(c, verdict) ? [counted(c, verdict) + ' ' + word] : [])).join(', ');
+
+function row(c) {
+  const facts = [c.repo, plural(c.filesTotal, 'file', 'files'), tokens(c), c.sessions.map(who).join(', '), verdicts(c),
+    c.earlier ? 'and ' + plural(c.earlier, 'earlier version', 'earlier versions') : null].filter(Boolean).join(' \u00b7 ');
+  return h('li', null, h('button', { type: 'button', class: 'cm-row', 'data-k': 'c:' + c.sha, tip: 'Files, verdicts and what stayed open',
+    onclick: () => openCommit(c) }, h('code', { text: c.sha.slice(0, 10) }), ' ', text('b', c.title), text('small', facts), timeEl(c.at, 'muted num')));
+}
+export const rows = (commits) => h('ul', { class: 'cm-list' }, commits.map(row));
+
+/** An answer of /api/commits, or why it lists nothing. */
+function listed({ on, commits, reason }) {
+  if (!on) return [muted('Commits are off.'), h('a', { class: 'lk', href: settings(), tip: 'Switch commits on', text: 'Open Settings' })];
+  return [muted(commits.length ? plural(commits.length, 'commit', 'commits') : 'No commit found yet.'),
+    commits.length ? rows(commits) : null, reason ? muted(plain(reason)) : null].filter(Boolean);
+}
+function load(query) {
+  const node = h('div', { class: 'cm-part' }, muted('Loading'));
+  api('/api/commits?' + new URLSearchParams(query)).then((res) => node.replaceChildren(...listed(res)))
+    .catch((e) => node.replaceChildren(muted(e.message)));
+  return node;
+}
+/** The button that shows them, and the part it opens: nothing is asked while it is shut. */
+export function commitsFold(query) {
+  const key = 'commits:' + Object.values(query).join();
+  const toggle = h('button', { type: 'button', class: 'lk', 'data-k': key, tip: 'Show or hide the commits' }, 'Commits', icon('down', 'xs'));
+  return [toggle, unfold(key, toggle, () => load(query))];
+}
+
+/* ---------- one commit ---------- */
+
+function points({ open, dropped, model, at, tokens: spent }) {
+  const list = (title, lines) => [h('h4', { text: title }),
+    lines.length ? h('ul', null, lines.map((line) => text('li', line))) : muted('Nothing found')];
+  return h('div', { class: 'cm-points' }, list('Stayed open', open), list('Tried and dropped', dropped),
+    h('p', { class: 'muted' }, plain(model) + ', ', timeEl(at), ', ' + fmtN(spent) + ' tokens'));
+}
+/* Why it cannot be asked, or null. */
+function whyNot(d, view) {
+  if (!view || view.remote || view.here === false) return 'What stayed open can be asked only on the computer that runs murmur.';
+  if (d.cost !== undefined) return null;
+  return view.on ? 'What stayed open cannot be asked: there is no checkpoint of this commit to read here.'
+    : 'Switch the assistant on under Settings to ask what stayed open.';
+}
+function stayedOpen(d, view) {
+  const answer = h('div', null, d.points ? points(d.points) : null);
+  const why = whyNot(d, view);
+  if (why) return [answer, muted(why)];
+  const said = h('p', { class: 'muted', role: 'status' });
+  const company = companyOf(view);
+  const label = () => (d.points ? 'Ask again' : 'What stayed open?') + ' (about ' + fmtN(d.cost) + ' tokens)';
+  let busy = false;
+  const ask = h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'ask', text: label(),
+    tip: company ? plain(company) + ' reads the text of its sessions' : 'Read on your network: nothing leaves it', onclick: async () => {
+      if (busy) return;
+      busy = true;
+      ask.textContent = 'Asking...';
+      said.textContent = '';
+      try {
+        const got = await api('/api/commit/open', { method: 'POST', body: { repo: d.repo, sha: d.sha } });
+        if (got.ok) { d.points = got.points; answer.replaceChildren(points(got.points)); }
+        else said.textContent = 'It did not work: ' + plain(got.reason) + '.';
+      } catch (e) { said.textContent = e.message; }
+      busy = false;
+      ask.textContent = label();
+    } });
+  return [answer, muted(company ? 'The text of its sessions goes to ' + plain(company) + '.' : 'Read on your network: nothing leaves it.'), ask, said];
+}
+const copied = (what, value) => [h('code', { class: 'cm-text', text: plain(value) }), copyBtn(what, value)];
+function github(d) {
+  if (d.github !== true || !REPO.test(d.repo) || !SHA.test(d.sha)) return null;
+  return h('a', { class: 'btn btn-outline btn-s', href: 'https://github.com/' + d.repo + '/commit/' + d.sha, target: '_blank',
+    rel: 'noopener noreferrer', tip: 'This commit on github.com', text: 'Open on GitHub' });
+}
+const verdictRow = (v) => h('li', { tip: v.several ? 'The message names several commits and counts for each' : null },
+  who(v.sender) + (v.verdict === 'agree' ? ' agreed, ' : ' disagreed, '), timeEl(v.at), ' ',
+  h('a', { class: 'lk', href: thread(v.threadId, v.messageId), tip: 'Open that message', text: 'm' + v.messageId }),
+  v.several ? ' (several)' : null);
+const part = (title, list, none) => [h('h3', { text: title }), list.length ? h('ul', null, list) : muted(none)];
+
+function detail(d, view) {
+  const fact = (name, ...value) => [h('dt', { text: name }), h('dd', null, value)];
+  const shown = d.files.slice(0, FILES);
+  const more = d.filesTotal - shown.length;
+  return [
+    text('p', d.title, 'cm-title'),
+    h('dl', { class: 'kv' }, fact('Repository', text('span', d.repo)), d.branch ? fact('Branch', text('span', d.branch)) : null,
+      fact('Commit', copied('full hash', d.sha)), fact('When', timeEl(d.at)), tokens(d) ? fact('Tokens', tokens(d)) : null,
+      d.checkpoint ? fact('Checkpoint', copied('checkpoint', d.checkpoint)) : null,
+      d.earlier ? fact('Versions', 'and ' + plural(d.earlier, 'earlier version', 'earlier versions')) : null),
+    github(d),
+    part('Files', shown.map((file) => text('li', file)), 'No files.'),
+    more > 0 ? muted('and ' + fmtN(more) + ' more') : null,
+    part('Sessions', d.sessions.map((s) => h('li', null, h('a', { class: 'lk', href: session(s), tip: 'Open this session', text: nameOf(s) }))),
+      'No session is known.'),
+    part('Threads', d.threads.map((t) => h('li', null,
+      h('a', { class: 'lk cm-text', href: thread(t.threadId), tip: 'Open this thread', text: plain(t.label) }),
+      h('small', { text: t.named ? ' names it' : ' was taking part' }))), 'No thread.'),
+    part('Verdicts', d.verdicts.map(verdictRow), 'No verdict yet.'),
+    h('h3', { text: 'What stayed open' }), stayedOpen(d, view),
+  ].flat(Infinity).filter(Boolean);
+}
+export function openCommit(c) {
+  const body = h('div', { class: 'cm-detail' }, muted('Loading'));
+  win('Commit ' + c.sha.slice(0, 10), [body]);
+  Promise.all([api('/api/commit?' + new URLSearchParams({ repo: c.repo, sha: c.sha })), api('/api/assistant').catch(() => null)])
+    .then(([d, view]) => body.replaceChildren(...detail(d, view))).catch((e) => body.replaceChildren(muted(e.message)));
+}

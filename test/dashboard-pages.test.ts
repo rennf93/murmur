@@ -1647,11 +1647,45 @@ describe('the Assistant section in Settings', () => {
 
   it.each<[string, string, Record<string, unknown>]>([
     ['the switch', 'assistant', { on: true }],
-    ['a provider', 'provider:codex', { provider: 'codex' }],
   ])('saves %s', async (_, key, body) => {
     const got = await assistant(view(), { assistant: view(body) });
     got.press(key);
     await vi.waitFor(() => expect(got.posted).toEqual([{ url: 'api/assistant', body }]));
+  });
+
+  it('changes nothing on a press of another provider: it lists its models, and one of them saves both at once', async () => {
+    const got = await assistant(view({ on: true }), { models: { models: ['gpt-5'] }, assistant: view({ on: true, provider: 'codex', model: 'gpt-5' }) });
+    got.press('provider:codex');
+    await vi.waitFor(() => expect(got.k('model:gpt-5')).toBeDefined());
+    expect(got.sec.textContent).toContain('Until then haiku stays in use.');
+    expect(got.sec.textContent).toContain('OpenAI');
+    expect(got.posted).toEqual([{ url: 'api/assistant/models', body: { provider: 'codex' } }]);
+    got.press('model:gpt-5');
+    await vi.waitFor(() => expect(got.posted.at(-1)).toEqual({ url: 'api/assistant', body: { provider: 'codex', model: 'gpt-5' } }));
+    await vi.waitFor(() => expect(got.sec.textContent).not.toContain('Not saved yet'));
+  });
+
+  it('asks for the address of a local server first, and goes back with nothing saved', async () => {
+    const got = await assistant(view(), { models: { models: ['qwen'] } });
+    got.press('provider:local');
+    expect(got.k('browse')).toBeUndefined();
+    const box = got.k('address');
+    box.value = 'http://127.0.0.1:8080';
+    (box.listeners.input as () => void)();
+    got.press('save-address');
+    await vi.waitFor(() => expect(got.k('model:qwen')).toBeDefined());
+    got.press('keep');
+    expect(got.sec.textContent).not.toContain('Not saved yet');
+    expect(got.posted).toEqual([{ url: 'api/assistant/models', body: { provider: 'local', address: 'http://127.0.0.1:8080' } }]);
+  });
+
+  it('shows the newest five changes, and the rest with their count on a press', async () => {
+    const changes = [1, 2, 3, 4, 5, 6, 7].map((id) => change({ id, title: 'Change ' + String(id) }));
+    const got = await assistant(view({ changes }));
+    expect(got.sec.textContent).not.toContain('Change 6');
+    expect(got.k('all').textContent).toBe('Show all 7');
+    got.press('all');
+    expect(got.sec.textContent).toContain('Change 7');
   });
 
   it('asks for the models on a press, and takes the one pressed', async () => {
@@ -1691,6 +1725,44 @@ describe('the Assistant section in Settings', () => {
     const got = await assistant({ remote: true });
     expect(got.sec.textContent).toContain('Set it on the computer that runs murmur.');
     expect(got.sec.find((n) => n.tag === 'button')).toEqual([]);
+  });
+});
+
+describe('the Commits and search section in Settings', () => {
+  const view = (more: object = {}): object => ({ here: true, commits: true, brain: true, online: false, known: 4, ...more });
+  async function work(answer: unknown, reply: unknown = answer) {
+    const posted: unknown[] = [];
+    const opened = await open('settings', ((url: string, method?: string) => {
+      if (url.endsWith('api/settings')) return { handle: 'sam', display: '', role: '', version: '1' };
+      if (url.includes('api/ntfy') || url.includes('api/assistant')) return { remote: true };
+      if (url.includes('api/work')) return method === 'POST' ? reply : answer;
+      return { now: 0, peers: [{ handle: 'sam', isOwner: true }], browsers: [], address: '', here: true };
+    }), () => { vi.stubGlobal('navigator', { serviceWorker: { addEventListener: () => undefined } }); });
+    const real = fetch;
+    vi.stubGlobal('fetch', (url: string, o?: { method?: string; body?: string }) => {
+      if (o?.method === 'POST') posted.push(JSON.parse(o.body as string));
+      return real(url, o);
+    });
+    const sec = opened.host.find((n) => n.attrs.id === 'set-commits-and-search')[0]!;
+    await vi.waitFor(() => expect(sec.textContent).toContain(' '));
+    return { sec, posted, switches: () => sec.find((n) => n.attrs.role === 'switch') };
+  }
+
+  it('has three switches that say what they read, how many commits are known and the last problem', async () => {
+    const got = await work(view({ reason: 'a checkpoint cannot be read' }), view({ online: true }));
+    expect(got.switches()).toHaveLength(3);
+    for (const said of ['The words of the search go to Entire.', '4 commits known.', 'Last problem: a checkpoint cannot be read.']) expect(got.sec.textContent).toContain(said);
+    (got.switches()[2]!.listeners.click as () => void)();
+    await vi.waitFor(() => expect(got.posted).toEqual([{ online: true }]));
+  });
+
+  it.each<[string, object, string]>([
+    ['another device', view({ here: false, old: true, known: undefined }), 'Change these on the computer that runs murmur.'],
+    ['a home with its broker elsewhere', { remote: true }, 'Set it on the computer that runs murmur.'],
+  ])('has no switch on %s', async (_, answer, said) => {
+    const got = await work(answer);
+    expect(got.sec.textContent).toContain(said);
+    expect(got.switches()).toEqual([]);
   });
 });
 

@@ -77,6 +77,12 @@ export function lineUnder(title, latest, people) {
 }
 export const isArchived = (hd) => !!(peerOf(hd) && peerOf(hd).archived);
 export const plural = (n, one, many) => fmtN(n) + ' ' + (n === 1 ? one : many);
+/** Who reads what the assistant is asked, or null where it stays on the network. */
+export function companyOf({ provider, model }) {
+  if (provider === 'local') return null;
+  if (provider === 'hummin') return 'the company behind the Hummin model' + (model ? ': ' + model.split('/')[0] : '');
+  return provider === 'codex' ? 'OpenAI' : 'Anthropic';
+}
 export const PRES_WORD = { busy: 'working', idle: 'idle', online: 'online', offline: 'offline', 'presumed-offline': 'presumed offline' };
 const CLIENTS = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', zcode: 'zcode', opencode: 'opencode', hummin: 'Hummin' };
 /** A client the way people know it; one not listed as it is. */

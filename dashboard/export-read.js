@@ -4,7 +4,7 @@
    Where a reader takes handles or names, they are the rows a page shows, in its order; narrowed says what the page was narrowed to,
    for the title (usage makes its own words from its query). */
 import {
-  OLD, attentionSheet, decisionSheet, groupSheet, healthSheets, hitsSheet, joinedSheet, mapSessionsSheet, mapSheet, memberSheet, overviewSheet,
+  OLD, attentionSheet, commitSheet, decisionSheet, groupSheet, healthSheets, hitsSheet, joinedSheet, mapSessionsSheet, mapSheet, memberSheet, overviewSheet,
   rightNowSheet, sessionSheet, sinceSheet, threadSheet, unansweredSheet, usageParts,
 } from './export-tables.js';
 import { tagsIn } from './tags.js';
@@ -121,12 +121,39 @@ export async function* conversations(ctx, at, all, replaced) {
 
 /* ---------- one of each: { name, title, parts }, name being what the files are called after ---------- */
 
+// The commits of these threads and sessions, each once, newest first, with what was asked about it. A reader the broker refuses says so.
+async function commitsOf(ctx, queries) {
+  const found = new Map();
+  try {
+    for (const query of queries) {
+      for (const c of (await ctx.source.commits(query)).commits) found.set(c.repo + ' ' + c.sha, c);
+    }
+    for (const [key, c] of found) if (c.checkpoint) found.set(key, await ctx.source.commit(c));
+  } catch (e) {
+    if (e.code !== 'bad_request') throw e;
+    return { list: [], refused: 'Commits are not in this export: ' + e.message + '.' };
+  }
+  return { list: [...found.values()].sort((a, b) => b.at - a.at) };
+}
+// Nothing to add where there is no commit and nothing to say about it.
+async function commitParts(ctx, queries) {
+  const { list, refused } = await commitsOf(ctx, queries);
+  return list.length || refused ? [commitSheet(ctx, list, refused)] : [];
+}
+
+/** The commits alone, as their list on a page saves them. query: { thread } or { session }. */
+export async function commits(ctx, query) {
+  const { list, refused } = await commitsOf(ctx, [query]);
+  const name = query.session ?? 't' + String(query.thread);
+  return { name: 'commits-' + name, title: 'Commits of ' + name, parts: [commitSheet(ctx, list, refused)] };
+}
+
 export async function thread(ctx, word) {
   const id = /^t?(\d+)$/.exec(word)?.[1];
   if (id === undefined) throw new ExportError('a thread id is a number, not "' + word + '"');
   const parts = await chain(ctx, Number(id));
   const one = talk(await bus(ctx), await allThreads(ctx), parts, await ctx.source.replaced(parts));
-  return { name: 'thread-' + id, title: one.title, parts: [one] };
+  return { name: 'thread-' + id, title: one.title, parts: [one, ...await commitParts(ctx, parts.map((t) => ({ thread: t.threadId })))] };
 }
 
 export async function group(ctx, word) {
@@ -156,6 +183,7 @@ export async function group(ctx, word) {
       memberSheet(ctx, at, [found]),
       decisionSheet(ctx, decisions.hits),
       threadSheet(ctx, listed, true),
+      ...await commitParts(ctx, conversations.flat().map((t) => ({ thread: t.threadId }))),
       ...conversations.map((parts) => talk(at, all, parts, replaced)),
     ],
   };
@@ -187,6 +215,7 @@ export async function session(ctx, handle) {
       await unanswered(ctx, handle),
       joinedSheet(ctx, groups),
       threadSheet(ctx, await allThreads(ctx, { participant: handle })),
+      ...await commitParts(ctx, [{ session: handle }]),
     ],
   };
 }
@@ -286,7 +315,9 @@ export async function everything(ctx) {
   const messages = [...read.values()].flatMap((t) => t.messages).sort((a, b) => a.id - b.id);
   const replaced = new Map(messages.filter((m) => m.supersedes).map((m) => [m.supersedes, m.id]));
   const kept = { ...ctx, source: { ...ctx.source, thread: async (id) => read.get(id) ?? ctx.source.thread(id) } };
-  const parts = [...tables];
+  // A commit stands in the threads that name it and in the sessions that made it.
+  const queries = [...all.map((t) => ({ thread: t.threadId })), ...at.peers.map((p) => ({ session: p.handle }))];
+  const parts = [...tables, ...await commitParts(ctx, queries)];
   for await (const one of conversations(kept, at, all, replaced)) parts.push(one);
   return { name: 'all', title: 'murmur: everything', parts };
 }

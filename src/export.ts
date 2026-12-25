@@ -2,7 +2,9 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, rmdirS
 import { join, resolve } from 'node:path';
 import { MurmurError, SEARCH_MAX, TAIL_MAX, THREADS_MAX } from './protocol.js';
 import type {
-  ClientMessage, ErrorCode, GroupsResult, HealthResult, InboxResult, MapResult, MessageKind, PeerStatus, SearchResult, StatusResult, TailResult,
+  ClientMessage,
+  CommitDetail,
+  CommitsResult, ErrorCode, GroupsResult, HealthResult, InboxResult, MapResult, MessageKind, PeerStatus, SearchResult, StatusResult, TailResult,
   ThreadListEntry, ThreadResult, UsageListResult,
 } from './protocol.js';
 
@@ -39,6 +41,8 @@ interface Source {
   health: () => Promise<HealthResult>;
   map: (sinceMs: number) => Promise<MapResult>;
   inbox: (handle: string) => Promise<InboxResult>;
+  commits: (of: { thread?: number; session?: string }) => Promise<CommitsResult>;
+  commit: (of: { repo: string; sha: string }) => Promise<CommitDetail>;
 }
 
 export interface ExportRequest { what: string; args: string[]; as: string | null; out: string | null; noPaths: boolean }
@@ -137,6 +141,8 @@ function brokerSource(ask: Ask): Source {
     health: () => ask({ type: 'health' }),
     map: (sinceMs) => ask({ type: 'map', sinceMs }),
     inbox: (handle) => ask({ type: 'inbox', unreadOnly: true, handle }),
+    commits: (of) => ask({ type: 'commits', action: 'list', ...of }),
+    commit: ({ repo, sha }) => ask({ type: 'commits', action: 'one', repo, sha }),
   };
 }
 
