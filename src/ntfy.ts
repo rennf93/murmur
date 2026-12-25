@@ -294,7 +294,8 @@ export class Ntfy {
         continue;
       }
       // Off, one try is all, but for a pause the server asks for: nothing keeps running then.
-      if ((await this.clear(row)) || (!this.setup.on && Date.now() >= this.pausedUntil)) {
+      const last = !this.setup.on;
+      if ((await this.clear(row)) || (last && Date.now() >= this.pausedUntil)) {
         this.store.ntfyCleared(row.conversation);
       }
       return true;

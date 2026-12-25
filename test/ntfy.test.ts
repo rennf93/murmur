@@ -529,6 +529,23 @@ describe('when the server says no', () => {
     expect(ntfy.state().pausedUntil !== undefined).toBe(paused);
   });
 
+  it('turned off, tries a clear again that was under way and failed', async () => {
+    setUp();
+    const ntfy = start();
+    const made = await sent(ntfy);
+    reply = () => 'hang';
+    answer(made.id);
+    ntfy.poke();
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    setUp({ on: false });
+    ntfy.reload();
+    reply = () => ({ status: 200 });
+    server.closeAllConnections();
+    await tick(ntfy, 0);
+    expect([clears().length, store.ntfyStanding()]).toEqual([2, []]);
+  });
+
   it('turned off, clears once and keeps no timer, whatever the server says', async () => {
     setUp();
     const ntfy = start();
