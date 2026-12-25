@@ -1058,6 +1058,8 @@ export interface CommitInfo extends Pick<WorkCommit, 'repo' | 'sha' | 'title' | 
   verdicts: CommitVerdict[];
   // Commits with the same checkpoint and title that this one, the newest, stands for.
   earlier: number;
+  // Only in the list of a thread: a message of the thread names it, or an earlier version of it.
+  named?: true;
 }
 
 // GET /api/commits?thread=ID or ?session=HANDLE or ?hash=HEX, newest first. reason: why there is no checkpoint data.

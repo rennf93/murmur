@@ -357,13 +357,13 @@ describe('what was said in a checkpoint', () => {
     expect(await readTranscript(one, id('A'))).toBe('user: build it\nassistant: done\nuser: build it\nassistant: done');
   });
 
-  it('is at most the last 100,000 characters', async () => {
-    expect(await readTranscript(one, id('F'))).toBe('x'.repeat(110_000));
+  it('is at most the last 35,000 characters, 10,000 more than is sent', async () => {
+    expect(await readTranscript(one, id('F'))).toBe('x'.repeat(35_000));
   });
 
   it('reads no further session once there is enough', async () => {
     checkpoint(two, 'I', ['s1', 's2'], '0.14.1', ['skipped', JSON.stringify({ type: 'user', content: 'y'.repeat(150_000) })]);
-    expect(await readTranscript(two, id('I'))).toBe('y'.repeat(110_000));
+    expect(await readTranscript(two, id('I'))).toBe('y'.repeat(35_000));
   });
 
   it.each([['missing', id('C')], ['damaged', id('E')], ['no id', '--all'], ['without sessions', id('D').replace('D', 'G')]])('is empty when the checkpoint is %s', async (_, checkpointId) => {

@@ -348,6 +348,23 @@ describe('reading', () => {
     for (const query of [{ hash: '4f2a' }, { hash: 'zzzzzzz' }, {}]) expect(commits.list(query).commits).toEqual([]);
   });
 
+  it('lists what a thread names first, also when the limit cuts, and each commit once', async () => {
+    await turn({ commits: true });
+    const t = say(null, 'ship ' + sha('dd1').slice(0, 9) + ' and ' + sha('ee1').slice(0, 9), { at: T0 - 9 * DAY });
+    say(t.threadId, 'done', { at: T0 + DAY });
+    const meanwhile = Array.from({ length: 100 }, (_, i) => made({ sha: sha('a1' + String(1000 + i) + 'b'), checkpoint: null, title: 'n' + String(i), at: T0 - i }));
+    // dd1 is older than everything and also made while taking part; ee1 is an older version of the newest.
+    const older = [made({ sha: sha('dd1'), checkpoint: null, title: 'Old', at: T0 - 8 * DAY }), made({ sha: sha('ee1'), at: T0 - 2 * HOUR }), made({ sha: sha('ff2'), at: T0 + HOUR })];
+    for (const slice of [meanwhile.slice(0, 50), meanwhile.slice(50), older]) {
+      stop();
+      send(slice);
+    }
+    const got = commits.list({ thread: t.threadId }).commits;
+    expect([got.length, got.filter((c) => c.named).length]).toEqual([100, 2]);
+    expect(got.slice(0, 3).map((c) => [c.sha.slice(0, 3), c.named, c.earlier])).toEqual([['ff2', true, 1], ['dd1', true, 0], ['a11', undefined, 0]]);
+    expect(listed().some((c) => 'named' in c)).toBe(false);
+  });
+
   it('lists the newest of commits with one checkpoint and title, with what the older ones were named in', async () => {
     await turn({ commits: true });
     const old = say(null, 'look at ' + sha('aaaaaa1').slice(0, 9), { from: 'ben', to: ['boss'], at: T0 - 9 * DAY });
@@ -380,6 +397,17 @@ describe('reading', () => {
     store.mergePeer('anna', 'ben');
     expect(commits.list({ session: 'ben' }).commits).toMatchObject([{ sessions: ['ben'] }]);
   });
+
+  it.each<[string, number]>([['claude', 3600], ['codex', 10_000], ['hummin', 0], ['local', 0]])(
+    'estimates a question for %s as its characters / 2.1 and %i for the provider\'s own prompt', async (provider, own) => {
+      await reported(made({ sha: real }));
+      new AssistantFile(home).update((s) => { Object.assign(s, { on: true, provider, address: 'http://127.0.0.1:1' }); });
+      assistant.reload();
+      const { cost } = await commits.one('acme/rocket', real);
+      answers = [{ open: [], dropped: [] }];
+      expect((await commits.open('acme/rocket', real)).ok).toBe(true);
+      expect(cost).toBe(Math.ceil((asked[0]!.rules.length + asked[0]!.body.length) / 2.1) + own);
+    });
 
   it('gives one commit with the likely tokens only where it can be asked, else why not', async () => {
     await reported(made({ repo: 'acme/rocket', sha: real }), made({ sha: sha('b1'), title: 'Other', checkpoint: null }));
@@ -450,10 +478,8 @@ describe('what stayed open', () => {
 
   it.each<[string, unknown]>([
     ['no lists', {}],
-    ['seven lines', { open: Array(7).fill('x'), dropped: [] }],
-    ['a line of 161 characters', { open: ['x'.repeat(161)], dropped: [] }],
-    ['a direction override', { open: [], dropped: ['a\u202eb'] }],
-    ['an empty line', { open: [' '], dropped: [] }],
+    ['one list', { open: [] }],
+    ['text for a list', { open: 'x', dropped: [] }],
     ['a number', { open: [1], dropped: [] }],
     ['nothing', null],
   ])('asks once more for an answer with %s, then says so', async (_what, answer) => {
@@ -461,6 +487,19 @@ describe('what stayed open', () => {
     answers = [answer];
     expect(await open(c)).toEqual({ ok: false, reason: 'the answer cannot be read' });
     expect([asked.length, store.openPoints(c.repo, c.sha)]).toEqual([2, null]);
+  });
+
+  it.each<[string, string[], string[]]>([
+    ['8 lines', ['a', '', 'b', 'c', 'd', 'e', 'f', 'g'], ['a', 'b', 'c', 'd', 'e', 'f']],
+    ['a line of 400 characters', ['x'.repeat(400)], ['x'.repeat(157) + '...']],
+    ['a line of 160', ['x'.repeat(160)], ['x'.repeat(160)]],
+    ['an emoji at the cut', ['x'.repeat(156) + '\u{1f600}'.repeat(10)], ['x'.repeat(156) + '\u{1f600}...']],
+    ['control and direction characters', ['  a\u202eb\u0007\nc  ', '\u200b'], ['a b c']],
+  ])('keeps an answer with %s, cut to size, after one call', async (_what, open_, kept) => {
+    const c = await ready();
+    answers = [{ open: open_, dropped: [] }];
+    expect(await open(c)).toMatchObject({ ok: true, points: { open: kept, dropped: [] } });
+    expect(asked).toHaveLength(1);
   });
 
   it('takes the second answer when the first is damaged, and counts both', async () => {
@@ -555,10 +594,12 @@ describe('which commit a word or a verdict stands for', () => {
     const first = say(null, 'start', { at: T0 - 5 * DAY });
     const next = store.createThread('ann', T0 + DAY, { threadId: first.threadId, name: 'go on' });
     say(next, 'later', { at: T0 + DAY });
+    // One part names it: every part of the conversation does.
+    say(first.threadId, 'see ' + sha('4f2a9c1').slice(0, 9), { at: T0 - 5 * DAY });
     stop();
     send([made({ at: T0 - 2 * DAY })]);
     const [c] = commits.list({ thread: first.threadId }).commits;
-    expect(c!.threads.map((t) => t.threadId)).toEqual([first.threadId, next]);
+    expect(c!.threads.map((t) => [t.threadId, t.named])).toEqual([[first.threadId, true], [next, true]]);
   });
 
   it.each(['acme/rk-firmware', 'acme/sk-learn-fork'])('keeps the name of the repository %s', async (name) => {
@@ -656,7 +697,7 @@ describe('switched off in the middle', () => {
     const pem = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey.trim();
     const body = pem.split('\n').slice(1, -1);
     // The limit of what is sent falls just behind the BEGIN line.
-    const tail = 'a plain line about the limit\n'.repeat(3600).slice(0, 100_000 - pem.length + pem.indexOf('\n') - 'user: '.length + 40);
+    const tail = 'a plain line about the limit\n'.repeat(3600).slice(0, 25_000 - pem.length + pem.indexOf('\n') - 'user: '.length + 40);
     const made1 = checkpointed(dir, pem + '\n' + tail);
     session('ben', dir, { id: 's-pem' });
     await turn({ commits: true });

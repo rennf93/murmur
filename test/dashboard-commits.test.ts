@@ -44,7 +44,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
 
 describe('the commits of a thread', () => {
   it('are not asked for while their heading is out of sight', async () => {
-    const got = await commits(() => ({ on: true, commits: [commit()] }));
+    const got = await commits(() => ({ on: true, commits: [commit({ named: true })] }));
     got.body.append(...got.commitsFold({ id: 4 }, false));
     expect(got.asked).toEqual([]);
     got.press(got.body, 'commits:4');
@@ -52,7 +52,7 @@ describe('the commits of a thread', () => {
   });
 
   it('are asked for once, numbered beside the heading and listed from the same answer', async () => {
-    const got = await commits(() => ({ on: true, commits: [commit()] }));
+    const got = await commits(() => ({ on: true, commits: [commit({ named: true })] }));
     got.body.append(...got.commitsFold({ id: 4 }, true));
     await vi.waitFor(() => expect(got.body.textContent).toBe('Commits1'), { interval: 1 });
     got.press(got.body, 'commits:4');
@@ -67,7 +67,30 @@ describe('the commits of a thread', () => {
     await new Promise((done) => setImmediate(done));
     expect(got.body.textContent).toBe('Commits');
     got.press(got.body, 'commits:4');
-    await vi.waitFor(() => expect(got.body.textContent).toContain('No commit found yet.'), { interval: 1 });
+    await vi.waitFor(() => expect(got.body.textContent).toContain('No message here names a commit.'), { interval: 1 });
+    expect(got.body.querySelector('[data-k="all"]')).toBeNull();
+  });
+
+  it.each<[string, object[], string, number]>([
+    ['the named ones', [commit({ named: true }), commit(), commit()], '1', 1],
+    ['nothing where none is named, and says so', [commit(), commit()], '0', 0],
+  ])('count and list %s, and the others on a press', async (_, list, count, shown) => {
+    const got = await commits(() => ({ on: true, commits: list }));
+    got.body.append(...got.commitsFold({ id: 4 }, true));
+    got.press(got.body, 'commits:4');
+    await vi.waitFor(() => expect(got.body.textContent).toContain('2 more made by its sessions meanwhile'), { interval: 1 });
+    expect([got.body.textContent.startsWith('Commits' + count), got.body.querySelectorAll('li').length]).toEqual([true, shown]);
+    expect(got.body.textContent.includes('No message here names a commit.')).toBe(shown === 0);
+    got.press(got.body, 'all');
+    expect([got.body.querySelectorAll('li').length, got.body.querySelector('[data-k="all"]')]).toEqual([shown + 2, null]);
+    expect(document.activeElement).toBe(got.body.querySelectorAll('li')[shown]!.querySelector('button'));
+  });
+
+  it('say that they are off', async () => {
+    const got = await commits(() => ({ on: false, commits: [] }));
+    got.body.append(...got.commitsFold({ id: 4 }, true));
+    got.press(got.body, 'commits:4');
+    await vi.waitFor(() => expect(got.body.textContent).toContain('Commits are off.'), { interval: 1 });
   });
 });
 
@@ -128,12 +151,26 @@ describe('the window of one commit', () => {
       { sender: 'eve', verdict: 'agree', threadId: 4, messageId: 8, at: 0, earlier: true }],
       threads: [{ threadId: 4, label: 'Limits', named: false }] }));
     const box = await got.opened();
+    got.press(box, 'all');
     expect(got.shown.title).toBe('Commit ' + SHA.slice(0, 10));
     for (const said of ['studio/shop-api', 'main', SHA, 'cp1', 'f49', 'and 25 more', 'and 1 earlier version', 'Limits its session was in this thread', 'bob disagreed', 'm9 (several)', 'eve agreed, on an earlier version, ']) {
       expect(box.textContent).toContain(said);
     }
     expect(box.textContent).not.toContain('f50');
     expect(box.querySelectorAll('a').map((a) => a.getAttribute('href'))).toContain('/chat/t4/m9');
+  });
+
+  it.each<[string, boolean[], string, number]>([
+    ['names it', [true, false, false], '2 more its sessions were in', 1],
+    ['only had its session', [false, false], 'No message names this commit.', 0],
+  ])('lists the threads that name it, the others on a press, where one %s', async (_, named, said, shown) => {
+    const got = await commits(detail({ threads: named.map((is, i) => ({ threadId: i + 1, label: 'T' + String(i), named: is })), sessions: [] }));
+    const box = await got.opened();
+    const links = (): string[] => box.querySelectorAll('a').map((a) => a.textContent).filter((t) => /^T\d$/.test(t));
+    expect([box.textContent.includes(said), links().length]).toEqual([true, shown]);
+    got.press(box, 'all');
+    expect([links().length, box.querySelector('[data-k="all"]')]).toEqual([named.length, null]);
+    expect((document.activeElement as unknown as Fake).textContent).toBe('T' + String(shown));
   });
 
   it.each<[string, object, string | null]>([

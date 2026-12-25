@@ -547,7 +547,8 @@ const MADE_AFTER_MS = 60 * 60_000;
 export type StoredCommit = Pick<WorkCommit, 'repo' | 'sha' | 'title' | 'at' | 'branch' | 'files' | 'filesTotal' | 'checkpoint' | 'fresh' | 'cached' | 'github'>;
 
 // What tells two commits apart before their details are read.
-export type CommitKey = Pick<WorkCommit, 'repo' | 'sha' | 'title' | 'at' | 'checkpoint'>;
+// named: in the list of a thread, one its messages name.
+export type CommitKey = Pick<WorkCommit, 'repo' | 'sha' | 'title' | 'at' | 'checkpoint'> & { named?: true };
 export interface Span {
   first: number;
   last: number;
@@ -2192,11 +2193,18 @@ export class Store {
     ).iterate(handle) as IterableIterator<CommitKey>;
   }
 
-  // Named in a message of the conversation, or made by a session while it took part in it. Newest first.
-  commitsOfThread(threadId: number): Iterable<CommitKey> {
+  // First those a message of the conversation names, then those a session made while it took part in it (which may
+  // repeat a named one). Both newest first.
+  *commitsOfThread(threadId: number): Iterable<CommitKey> {
     const memo = threadMemo();
     const conversation = this.talks(memo).get(threadId);
-    if (conversation === undefined) return [];
+    if (conversation === undefined) return;
+    const parts = JSON.stringify(conversation.parts);
+    const named = this.stmt(
+      'SELECT ' + KEY_COLUMNS + ' FROM commits c WHERE c.sha IN (SELECT r.sha FROM messages m CROSS JOIN commit_refs r ON r.message_id = m.id ' +
+      "WHERE r.sha != '' AND m.thread_id IN (SELECT value FROM json_each(?))) ORDER BY c.at DESC, c.sha",
+    ).iterate(parts) as IterableIterator<CommitKey>;
+    for (const row of named) yield { ...row, named: true as const };
     // Only those who made a commit are asked for: a long thread has far more messages than sessions have commits.
     const committers = this.stmt(
       'SELECT DISTINCT s.handle FROM (SELECT DISTINCT cli_session_id FROM commit_sessions) cs JOIN sessions s ON s.cli_session_id = cs.cli_session_id',
@@ -2206,14 +2214,12 @@ export class Store {
       return span === null ? [] : [[handle, span.first, span.last + MADE_AFTER_MS]];
     });
     // The commits are walked from the newest and the caller stops when it has enough.
-    return this.stmt(
-      'WITH p(handle, first, last) AS (SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(@spans)) ' +
-      'SELECT ' + KEY_COLUMNS + ' FROM commits c WHERE EXISTS (SELECT 1 FROM commit_refs r JOIN messages m ON m.id = r.message_id ' +
-      "WHERE r.sha = c.sha AND r.sha != '' AND m.thread_id IN (SELECT value FROM json_each(@parts))) " +
-      'OR EXISTS (SELECT 1 FROM commit_sessions cs JOIN sessions s ON s.cli_session_id = cs.cli_session_id JOIN p ON p.handle = s.handle ' +
-      'WHERE cs.repo = c.repo AND cs.sha = c.sha AND c.at BETWEEN p.first AND p.last) ' +
+    yield* this.stmt(
+      'WITH p(handle, first, last) AS (SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?)) ' +
+      'SELECT ' + KEY_COLUMNS + ' FROM commits c WHERE EXISTS (SELECT 1 FROM commit_sessions cs JOIN sessions s ON s.cli_session_id = cs.cli_session_id ' +
+      'JOIN p ON p.handle = s.handle WHERE cs.repo = c.repo AND cs.sha = c.sha AND c.at BETWEEN p.first AND p.last) ' +
       'ORDER BY c.at DESC, c.sha',
-    ).iterate({ spans: JSON.stringify(spans), parts: JSON.stringify(conversation.parts) }) as IterableIterator<CommitKey>;
+    ).iterate(JSON.stringify(spans)) as IterableIterator<CommitKey>;
   }
 
   private talks(memo: ThreadMemo): Map<number, Conversation> {
@@ -2259,8 +2265,8 @@ export class Store {
   // The parts of the conversations a message of which names the commit (named), or a session of it was in when it was made.
   commitThreads(c: { sha: string; at: number }, handles: string[], memo: ThreadMemo): Array<{ threadId: number; named: boolean }> {
     const talks = this.talks(memo);
-    const named = new Set(this.refsTo(c.sha).map((r) => r.threadId));
-    const listing = new Set([...named].map((id) => talks.get(id)!));
+    const naming = new Set(this.refsTo(c.sha).map((r) => talks.get(r.threadId)!));
+    const listing = new Set(naming);
     // Only a conversation that was going on then can have had a session in it.
     for (const conversation of new Set(talks.values())) {
       if (c.at < conversation.first || c.at > conversation.last + MADE_AFTER_MS || listing.has(conversation)) continue;
@@ -2269,7 +2275,7 @@ export class Store {
         return span !== null && c.at >= span.first && c.at <= span.last + MADE_AFTER_MS;
       })) listing.add(conversation);
     }
-    return [...listing].flatMap((conversation) => conversation.parts).sort((a, b) => a - b).map((threadId) => ({ threadId, named: named.has(threadId) }));
+    return [...listing].flatMap((conversation) => conversation.parts).sort((a, b) => a - b).map((threadId) => ({ threadId, named: naming.has(talks.get(threadId)!) }));
   }
 
   // The messages that name a commit.

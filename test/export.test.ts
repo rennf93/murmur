@@ -299,6 +299,13 @@ describe('the commits in an export', () => {
       expect([column('Repository'), column('Agreed')]).toEqual([repo, 'bob (earlier version), ann']);
     });
 
+  it('list the threads that name one apart from those it was made during', async () => {
+    const threads = [{ threadId: 12, named: true }, { threadId: 40, named: false }, { threadId: 41, named: false }];
+    const got = sheet(await json('thread', { args: ['1'] }, world({ commits: [made('ddd', [1], { threads })] })));
+    const column = (name: string): unknown => got.rows[0][got.columns.findIndex((c: any) => c.name === name)];
+    expect([column('Threads'), column('Made during threads')]).toEqual(['t12', 't40, t41']);
+  });
+
   it('are in the export of everything, and nothing is added where there is none', async () => {
     expect((await exported('all', { out: 'd' }, world({ commits }))).names).toEqual(['d']);
     expect(titles(await json('thread', { args: ['1'] }))).not.toContain('Commits');

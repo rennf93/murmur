@@ -294,7 +294,7 @@ const commits = [
     [['Please review the limit middleware', true], ['Which rate limit headers', false]], [['reviewer', 'agree']]],
   ['studio/shop-api', 'b83e05a6c2', 'Page exports the same way as every list', 420, 'pagination',
     ['src/exports/list.ts', 'test/exports.test.ts'], ['api-builder'], [21700, 118000],
-    [['Should exports page the same way', false]], [['test-runner', 'agree']], 2],
+    [['Should exports page the same way', true], ['Please review the limit middleware', false]], [['test-runner', 'agree']], 2],
   ['studio/warehouse', '9d17c4e0fa', 'Index orders by customer', 3000, null,
     ['migrations/0007_customer_index.sql'], [], null, [['Find why the daily report', true]], []],
   ['studio/warehouse', 'e61f0b92d4', 'Start the nightly job at 02:00', 20, 'main',
@@ -327,7 +327,10 @@ const findCommit = (repo, id) => commits.find((c) => c.repo === repo && c.sha ==
 function commitList(q) {
   const [thread, session, hash] = [Number(q.get('thread')), q.get('session'), q.get('hash')];
   const wanted = (c) => (session ? c.sessions.includes(session) : hash ? c.sha.startsWith(hash) : c.threads.some((t) => t.threadId === thread));
-  return { on: work.commits, commits: work.commits ? commits.filter(wanted).sort((a, b) => b.at - a.at).map(commitInfo) : [] };
+  // Only the list of a thread says which of them it names, and puts those first.
+  const named = (c) => (!session && !hash && c.threads.some((t) => t.threadId === thread && t.named) ? { named: true } : {});
+  const found = commits.filter(wanted).map((c) => ({ ...commitInfo(c), ...named(c) })).sort((a, b) => !!b.named - !!a.named || b.at - a.at);
+  return { on: work.commits, commits: work.commits ? found : [] };
 }
 
 function commitDetail(q) {

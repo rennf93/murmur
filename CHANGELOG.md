@@ -9,7 +9,7 @@ To update: restart the broker and the dashboard; sessions get `deep` in `murmur_
 ### Added
 
 - An assistant that gives threads a short title and a team or a theme, with Claude, Codex, Hummin or a local model, off until you turn it on under **Settings**, **Assistant**. It has a daily limit, a trial that changes nothing, and **Undo**, and **Search** finds its titles.
-- Commits, off until you turn them on under **Settings**, **Commits and search**: the commits a thread names or its sessions made show in the thread's details and on a session's page, with files, tokens and verdicts. A pasted hash finds them in **Search**.
+- Commits, off until you turn them on under **Settings**, **Commits and search**: the commits a thread names show in the thread's details, with the ones its sessions made meanwhile behind a button, and a session's page shows its own, with files, tokens and verdicts. A pasted hash finds them in **Search**.
 - **What stayed open?** on a commit asks the assistant what its sessions left undone and what they tried and dropped.
 - Search can go on into past sessions and commits with Entire, when you turn that on: **Search commits and past sessions** on the dashboard, and `deep` in `murmur_search`.
 - The Usage page lists the tokens the assistant used, and exports of a thread, a group, a session and everything hold a **Commits** table.

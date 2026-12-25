@@ -44,6 +44,29 @@ function load(get, show = listed) {
   return node;
 }
 const ask = (query) => api('/api/commits?' + new URLSearchParams(query));
+// The rest of a list, behind a button that puts it at its end.
+function rest(list, items, text, tip) {
+  const more = h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'all', text, tip, onclick: () => {
+    const first = list.children.length;
+    list.append(...items);
+    more.parentNode.remove();
+    // The button went: the focus goes to the first one it brought.
+    const brought = list.children[first];
+    (brought.querySelector('button') ?? brought.querySelector('a')).focus();
+  } });
+  return h('div', { class: 'set-row end' }, more);
+}
+
+/* Of a thread: the commits its messages name, and the others of its sessions on a press. */
+function ofThread(res) {
+  if (!res.on) return listed(res);
+  const named = res.commits.filter((c) => c.named);
+  const others = res.commits.filter((c) => !c.named);
+  const list = rows(named);
+  return [named.length ? null : muted('No message here names a commit.'), list,
+    others.length ? rest(list, [...rows(others).children], fmtN(others.length) + ' more made by its sessions meanwhile', 'List them here') : null,
+    res.reason ? muted(plain(res.reason)) : null].filter(Boolean);
+}
 /** The part of the thread details, shut until pressed. t: the thread, which keeps the one answer for its number and its list.
     seen: whether the heading is on screen; where it is not, nothing is asked. */
 export function commitsFold(t, seen) {
@@ -53,12 +76,12 @@ export function commitsFold(t, seen) {
   const once = async () => {
     t.commitsAsked ??= ask({ thread: t.id }).catch((e) => { t.commitsAsked = null; throw e; });
     const res = await t.commitsAsked;
-    if (res.on) count.textContent = fmtN(res.commits.length);
+    if (res.on) count.textContent = fmtN(res.commits.filter((c) => c.named).length);
     return res;
   };
   // A number that cannot be had is left out; the press says why.
   if (seen) once().catch(() => {});
-  return [toggle, unfold(key, toggle, () => load(once), t)];
+  return [toggle, unfold(key, toggle, () => load(once, ofThread), t)];
 }
 
 // How many stand in a card before the rest is asked for.
@@ -71,14 +94,7 @@ export function commitsCard(query, count) {
     if (res.on && res.commits.length > FIRST) {
       const all = res.commits;
       const list = rows(all.slice(0, FIRST));
-      const more = h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'all', text: 'Show all ' + fmtN(all.length),
-        tip: 'List the rest here', onclick: () => {
-          list.append(...rows(all.slice(FIRST)).children);
-          more.parentNode.remove();
-          // The button went: the focus goes to the first commit it brought.
-          list.children[FIRST].querySelector('button').focus();
-        } });
-      nodes.splice(0, 1, list, h('div', { class: 'set-row end' }, more));
+      nodes.splice(0, 1, list, rest(list, [...rows(all.slice(FIRST)).children], 'Show all ' + fmtN(all.length), 'List the rest here'));
     }
     return nodes;
   });
@@ -133,6 +149,17 @@ const verdictRow = (v) => h('li', { tip: v.several ? 'The message names several 
   v.several ? ' (several)' : null);
 const part = (title, list, none) => [h('h3', { text: title }), list.length ? h('ul', null, list) : muted(none)];
 
+const threadRow = (t) => h('li', null, h('a', { class: 'lk cm-text', href: thread(t.threadId), tip: 'Open this thread', text: plain(t.label) }),
+  h('small', { text: t.named ? ' names this commit' : ' its session was in this thread' }));
+function threadsPart(threads) {
+  const named = threads.filter((t) => t.named);
+  const others = threads.filter((t) => !t.named);
+  const list = h('ul', null, named.map(threadRow));
+  if (!others.length) return [h('h3', { text: 'Threads' }), named.length ? list : muted('No thread.')];
+  return [h('h3', { text: 'Threads' }), named.length ? null : muted('No message names this commit.'), list,
+    rest(list, others.map(threadRow), fmtN(others.length) + ' more its sessions were in', 'List them here')];
+}
+
 function detail(d, view) {
   const fact = (name, ...value) => [h('dt', { text: name }), h('dd', null, value)];
   const shown = d.files.slice(0, FILES);
@@ -148,9 +175,7 @@ function detail(d, view) {
     more > 0 ? muted('and ' + fmtN(more) + ' more') : null,
     part('Sessions', d.sessions.map((s) => h('li', null, h('a', { class: 'lk', href: session(s), tip: 'Open this session', text: nameOf(s) }))),
       'No session is known.'),
-    part('Threads', d.threads.map((t) => h('li', null,
-      h('a', { class: 'lk cm-text', href: thread(t.threadId), tip: 'Open this thread', text: plain(t.label) }),
-      h('small', { text: t.named ? ' names this commit' : ' its session was in this thread' }))), 'No thread.'),
+    threadsPart(d.threads),
     part('Verdicts', d.verdicts.map(verdictRow), 'No verdict yet.'),
     h('h3', { text: 'What stayed open' }), stayedOpen(d, view),
   ].flat(Infinity).filter(Boolean);

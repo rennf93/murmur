@@ -39,7 +39,7 @@ With **Search Entire online** on, a session's own `murmur_search` can send its w
 
 For a thread it is asked to title, the assistant sends: up to 8 names of its sessions, its topic, up to 4 reference labels, its first message cut at 1,000 characters, and the opening line, cut at 160 characters, of up to 10 other messages. With them go the names of your groups that own threads and of their members, so that it can choose a team. Archived messages are not sent.
 
-**What stayed open?** sends what was said in the sessions of the commit, from their Entire checkpoint on this computer: at most the last 100,000 characters, without their tool calls. It is sent only when you press the button.
+**What stayed open?** sends what was said in the sessions of the commit, from their Entire checkpoint on this computer: at most the last 25,000 characters, without their tool calls. It is sent only when you press the button.
 
 The programs run with no tools, in an empty folder, and, for Codex, in a read-only sandbox. Codex's answer is thrown away if it used a tool. A redirect from a local server is refused. The text of your threads is data for the model, and the request says so. A thread that tries to instruct the model can at most get a wrong title, team or theme, which **Undo** takes back, or wrong lines in **What stayed open?**. It cannot make murmur send, delete or run anything.
 

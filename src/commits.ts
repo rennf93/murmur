@@ -8,14 +8,14 @@ import { goDeeper } from './deeper.js';
 import { damaged, block, readObject, replaceFile } from './jsonfile.js';
 import { hideKeys, plainLine } from './models.js';
 import { withoutKeys } from './secrets.js';
-import type { ToolOptions } from './models.js';
+import type { Provider, ToolOptions } from './models.js';
 import { CLI_NAMES, MurmurError, WORK_COMMITS_MAX, WORK_FILES_MAX, WORK_HASHES_MAX, WORK_TEXT_MAX } from './protocol.js';
 import type {
   CommitDetail, CommitInfo, CommitOpenResult, CommitsResult, CommitVerdict, Deeper, DeeperResult, OpenPoints, WorkAsk, WorkCommit, WorkResult, WorkSwitches,
 } from './protocol.js';
 import { threadMemo } from './store.js';
 import type { SessionRow, Store, StoredCommit, CommitKey, ThreadMemo } from './store.js';
-import { findRepos, readTranscript } from './work.js';
+import { findRepos, readTranscript, SENT_CHARS } from './work.js';
 
 const BACK_MS = 14 * 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -28,7 +28,8 @@ const LISTED = 100;
 const ASK_AGAIN_MS = 10_000;
 const HASH_TRIES = 6;
 const TRIES_KEPT = 20_000;
-const SENT_CHARS = 100_000;
+// What a provider's own prompt adds to a question, in tokens.
+const PROMPT_TOKENS: Partial<Record<Provider, number>> = { claude: 3600, codex: 10_000 };
 const REPOS_SEARCHED = 12;
 const LINES_MAX = 6;
 const LINE_MAX = 160;
@@ -105,12 +106,20 @@ function commitOf(value: unknown): WorkCommit[] {
   }];
 }
 
-// The two lists, or null when the answer is not what was asked for.
+const INVISIBLE = new RegExp(CONTROL, 'gu');
+
+// A line as it is shown: nothing invisible, and whole characters where it is cut.
+function lineOf(text: string): string {
+  const chars = [...text.replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim()];
+  return chars.length > LINE_MAX ? chars.slice(0, LINE_MAX - 3).join('') + '...' : chars.join('');
+}
+
+// The two lists cut to size, or null when the answer is not two lists of text.
 function pointsOf(answer: unknown): Pick<OpenPoints, 'open' | 'dropped'> | null {
   const { open, dropped } = (answer ?? {}) as Record<string, unknown>;
-  const fits = (v: unknown): v is string[] =>
-    Array.isArray(v) && v.length <= LINES_MAX && v.every((l) => typeof l === 'string' && l.trim() !== '' && l.length <= LINE_MAX && !CONTROL.test(l));
-  return fits(open) && fits(dropped) ? { open, dropped } : null;
+  const isLines = (v: unknown): v is string[] => Array.isArray(v) && v.every((l) => typeof l === 'string');
+  const cut = (lines: string[]): string[] => lines.map(lineOf).filter((l) => l !== '').slice(0, LINES_MAX);
+  return isLines(open) && isLines(dropped) ? { open: cut(open), dropped: cut(dropped) } : null;
 }
 
 export class Commits {
@@ -235,11 +244,13 @@ export class Commits {
     const newest = new Map<string, CommitKey>();
     for (const row of rows) {
       const key = row.repo + ' ' + (row.checkpoint === null ? row.sha : row.checkpoint + ' ' + row.title);
+      // The named ones come first, so the limit takes them first and a commit is named when any version of it is.
       if (!newest.has(key) && newest.set(key, row).size === LISTED) break;
     }
     const memo = threadMemo();
-    const commits = [...newest.values()].map((row) => this.info(this.store.commitVersions(this.store.commit(row.repo, row.sha)!), memo))
-      .sort((a, b) => b.at - a.at);
+    const commits = [...newest.values()]
+      .map((row): CommitInfo => ({ ...this.info(this.store.commitVersions(this.store.commit(row.repo, row.sha)!), memo), ...(row.named ? { named: true } : {}) }))
+      .sort((a, b) => Number(b.named ?? false) - Number(a.named ?? false) || b.at - a.at);
     return { on: true, commits, ...this.why() };
   }
 
@@ -314,11 +325,12 @@ export class Commits {
     const newest = versions[0]!;
     const points = this.store.openPoints(newest.repo, newest.sha);
     const said = !read ? undefined : this.assistant.state().on ? await this.said(versions) : { why: ASSISTANT_OFF };
+    const tokens = (text: string): number => Math.ceil((RULES.length + text.length) / 2.1) + (PROMPT_TOKENS[this.assistant.provider()] ?? 0);
     return {
       ...this.info(versions),
       ...(points === null ? {} : { points }),
-      // The likely tokens: four characters each.
-      ...(said === undefined ? {} : 'why' in said ? said : { cost: Math.ceil((RULES.length + said.text.length) / 4) }),
+      // The likely tokens: 2.1 characters each and the provider's own prompt, measured 2026-12-26.
+      ...(said === undefined ? {} : 'why' in said ? said : { cost: tokens(said.text) }),
     };
   }
 

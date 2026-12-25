@@ -81,6 +81,7 @@ export function commitSheet(ctx, commits) {
     .map((v) => v.sender + (v.earlier ? ' (earlier version)' : '')).join(', ');
   // A repository without an owner is named after its folder.
   const repo = (c) => (ctx.noPaths && !c.repo.includes('/') ? null : c.repo);
+  const talks = (c, named) => c.threads.filter((t) => t.named === named).map((t) => 't' + String(t.threadId)).join(', ');
   // What was asked about a commit, only where something was.
   const asked = commits.some((c) => c.points) ? [
     ['Stayed open', 'text', (c) => c.points?.open.join('\n')], ['Tried and dropped', 'text', (c) => c.points?.dropped.join('\n')],
@@ -88,7 +89,8 @@ export function commitSheet(ctx, commits) {
   return sheet(ctx, 'Commits', commits, [
     ['Repository', 'text', repo], ['Commit', 'text', (c) => c.sha], ['Title', 'text', (c) => c.title], ['Time', 'time', (c) => c.at],
     ['Branch', 'text', (c) => c.branch], ['Files', 'text', (c) => c.files.join('\n'), 'place'], ['Files changed', 'number', (c) => c.filesTotal],
-    ['Sessions', 'text', (c) => c.sessions.join(', ')], ['Threads', 'text', (c) => c.threads.map((t) => 't' + String(t.threadId)).join(', ')],
+    ['Sessions', 'text', (c) => c.sessions.join(', ')], ['Threads', 'text', (c) => talks(c, true)],
+    ['Made during threads', 'text', (c) => talks(c, false)],
     ['Agreed', 'text', (c) => said(c, 'agree')], ['Disagreed', 'text', (c) => said(c, 'disagree')],
     ['New tokens', 'number', (c) => c.fresh], ['Tokens from cache', 'number', (c) => c.cached], ['Earlier versions', 'number', (c) => c.earlier],
     ['Checkpoint', 'text', (c) => c.checkpoint, 'place'], ...asked,

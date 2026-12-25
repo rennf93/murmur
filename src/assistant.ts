@@ -242,6 +242,10 @@ export class Assistant {
   }
 
   // The changes without what their threads are called: core.titled says that.
+  provider(): Provider {
+    return this.setup.provider;
+  }
+
   state(): Omit<AssistantState, 'changes'> & { changes: Array<Omit<AssistantChange, 'label'>> } {
     const error = this.store.assistantError();
     return {

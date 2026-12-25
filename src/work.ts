@@ -15,8 +15,10 @@ const ENTRIES_MAX = 2000;
 const LOG_BYTES = 16 * 1024 * 1024;
 // A compact transcript is often over 10 MB.
 const TRANSCRIPT_BYTES = 256 * 1024 * 1024;
-// More than is sent: what looks like a key is cut out first, and a key block must be seen from its beginning.
-const TRANSCRIPT_CHARS = 110_000;
+// What the assistant is sent of a transcript.
+export const SENT_CHARS = 25_000;
+// More than is sent is read: what looks like a key is cut out first, and a key block must be seen from its beginning.
+const TRANSCRIPT_CHARS = SENT_CHARS + 10_000;
 const BATCH_BYTES = 64 * 1024 * 1024;
 const SESSIONS_MAX = 20;
 // Only these can be read: older ones are 12 hex characters and have no ref.

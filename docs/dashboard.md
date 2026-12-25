@@ -173,7 +173,7 @@ A file holds what the page shows: the period, group and session of Usage, the ta
 
 **Export everything** reads every conversation first, and its button says how far it is. One export runs at a time. After a moment a notice says what is read, and the browser asks before you leave the page. While it runs its button stops it (in a thread: **Stop the export** in the menu), and a stopped or failed export saves nothing. A page served by an older broker that cannot give the numbers has no button.
 
-Where a thread, a session or a group has [commits](#see-the-commits), the files also hold a **Commits** table: repository, hash, title, time, branch, files, sessions, threads, who agreed and disagreed, tokens, earlier versions, checkpoint, and what was asked about them. A thread's details and a session's page can save just that table, as CSV or JSON. With folders left out, the table drops file names, checkpoints and repository names that are only a folder name.
+Where a thread, a session or a group has [commits](#see-the-commits), the files also hold a **Commits** table: repository, hash, title, time, branch, files, sessions, the threads that name the commit (**Threads**), the threads it was only made during (**Made during threads**), who agreed and disagreed, tokens, earlier versions, checkpoint, and what was asked about them. A thread's details and a session's page can save just that table, as CSV or JSON. With folders left out, the table drops file names, checkpoints and repository names that are only a folder name.
 
 ## Write to a session or a group
 
@@ -275,18 +275,18 @@ On **Members**, add a session by name or press **Remove**. **Table** and **Cards
 
 Turn on **Commits** under [Settings](#commits-and-search). murmur then shows which commits belong to a thread and to a session. [Commits in threads](concepts.md#commits) says how a commit gets there.
 
-- A thread's details have a **Commits** part.
+- A thread's details have a **Commits** part. Its number and its list are the commits the messages of the thread name. A button below, such as **12 more made by its sessions meanwhile**, lists the others in place. The list holds at most 100, the named ones first.
 - A session's page has a **Commits** card with the commits it took part in.
 
 A commit shows its hash, date, title, repository, number of files, tokens, sessions and verdicts. Press it for the whole window:
 
 - **Repository**, **Branch**, **Commit** (a button copies the full hash), **When**, **Tokens** and **Checkpoint**.
-- **Files** (the first 50 of them), **Sessions** and **Threads**. A thread says whether it names the commit or a session made it while taking part.
+- **Files** (the first 50 of them), **Sessions** and **Threads**. **Threads** lists the threads that name the commit. A button with a number lists, in place, the ones its sessions were only in.
 - **Verdicts**: each sender's newest `AGREE` or `DISAGREE` whose message, or the message it answers, names the commit. A verdict on an earlier version says so and is not counted on the row.
 - **Versions**: commits with the same checkpoint and title, such as an amended commit, show as one, the newest.
 - **Open on GitHub**, for a repository on github.com.
 
-**What stayed open?** asks the assistant what the sessions of that commit left undone, and what they tried and dropped. The button says about how many tokens it costs. It needs the [assistant](#let-the-assistant-name-threads) on and the commit's Entire checkpoint on the computer that runs murmur, and works only from that computer. What is sent is the text the sessions said (their tool calls left out), at most the last 100,000 characters, without the lines that look like a key. The answer is kept, so the next look costs nothing, and **Ask again** asks once more.
+**What stayed open?** asks the assistant what the sessions of that commit left undone, and what they tried and dropped. The button says about how many tokens it costs: the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex for their own prompt. It needs the [assistant](#let-the-assistant-name-threads) on and the commit's Entire checkpoint on the computer that runs murmur, and works only from that computer. What is sent is the text the sessions said (their tool calls left out), at most the last 25,000 characters, without the lines that look like a key. Each of the two lists shows at most 6 lines, and a line over 160 characters is cut. The answer is kept, so the next look costs nothing, and **Ask again** asks once more.
 
 ## Look after sessions
 

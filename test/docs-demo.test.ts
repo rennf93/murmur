@@ -279,7 +279,9 @@ describe('the demo in the docs', () => {
     const mine = await demo('/api/commits?session=api-builder');
     expect(mine.commits.map((c: Json) => [c.earlier, c.sessions.length, c.fresh > 0])).toEqual([[0, 2, true], [2, 1, true]]);
     const [first] = mine.commits;
-    expect((await demo('/api/commits?thread=' + String(first.threads[0].threadId))).commits).toContainEqual(first);
+    expect((await demo('/api/commits?thread=' + String(first.threads[0].threadId))).commits).toContainEqual({ ...first, named: true });
+    // That thread has one more its sessions made meanwhile, listed after.
+    expect((await demo('/api/commits?thread=' + String(first.threads[0].threadId))).commits.map((c: Json) => c.named)).toEqual([true, undefined]);
     const bare = (await demo('/api/commits?hash=9d17c4e')).commits[0];
     const at = (c: Json): string => '/api/commit?repo=' + encodeURIComponent(c.repo) + '&sha=' + String(c.sha);
     expect([bare.checkpoint, (await demo(at(bare))).cost]).toEqual([null, undefined]);
