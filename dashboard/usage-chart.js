@@ -70,11 +70,12 @@ export function bars(days, since, dateOf, short, { animate, chosen, pick, was })
 
 export function dayTable(days, since, dateOf, num, { chosen, pick }) {
   const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
-  const cell = (label, d, value) => h('td', { 'data-l': label, class: 'r' },
-    d.fresh == null ? h('span', { class: 'muted', text: UNKNOWN(d.day, since) }) : num(value));
+  const cell = (label, d, value, what) => h('td', { 'data-l': label, class: 'r' },
+    d.fresh == null ? h('span', { class: 'muted', text: UNKNOWN(d.day, since) }) : num(value, what, dateOf(d.day)));
   return h('div', { class: 'u-table', tabindex: '0', role: 'region', 'aria-label': 'New tokens per day as a table' },
     h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Day'), th('New', 'r'), th('From cache', 'r'))),
       h('tbody', null, days.toReversed().map((d) => h('tr', { class: d.day === chosen ? 'on' : null, onclick: () => pick(d.day) },
-        h('td', null, h('button', { type: 'button', class: 'lk', 'data-k': 'day:' + d.day, 'aria-pressed': String(d.day === chosen), text: dateOf(d.day) })),
-        cell('New', d, d.fresh), cell('From cache', d, d.cached))))));
+        h('td', null, h('button', { type: 'button', class: 'lk', 'data-k': 'day:' + d.day, 'aria-pressed': String(d.day === chosen),
+          tip: 'Show this day alone', text: dateOf(d.day) })),
+        cell('New', d, d.fresh, 'new tokens'), cell('From cache', d, d.cached, 'tokens from cache'))))));
 }

@@ -1,7 +1,7 @@
 /* Sessions: every agent on the bus, as a table or as cards. */
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
-import { clientName, machineOf, nameOf, peerOf, peerSince, plural, timeEl } from '../format.js';
+import { GROUP_SAYS, STATE_SAYS, clientName, fullName, machineOf, nameOf, peerOf, peerSince, plural, timeEl } from '../format.js';
 import { once, openMenu } from '../windows.js';
 import { asked, group, session, sessions as listAt, withAsked } from '../links.js';
 import { handed } from '../handover.js';
@@ -43,11 +43,12 @@ function shown() {
     && (!view.machine || machineOf(p.machine || 'Unknown') === view.machine) && (!members || members.includes(p.handle)))
     .sort((a, b) => rank(a) - rank(b) || (a.lastActivityAgeMs ?? Infinity) - (b.lastActivityAgeMs ?? Infinity) || a.handle.localeCompare(b.handle));
 }
+const SHOW_SAYS = { all: 'Every session', live: 'Sessions running now', offline: 'Sessions that are away', archived: 'Hidden sessions' };
 const stateCell = (p) => {
   const since = peerSince(p);
   return h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence,
     since != null ? timeEl(since, 'muted num', true) : null,
-    p.archived ? h('span', { class: 'badge', text: 'Archived' }) : null);
+    p.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null);
 };
 
 function rowMenu(anchor, p) {
@@ -79,14 +80,15 @@ function bulkBar(list) {
   table.bulk.hidden = !picked.length;
   if (!picked.length) { delete table.bulk.dataset.sig; table.bulk.replaceChildren(); return; }
   const archived = picked.every((x) => peerOf(x).archived);
-  const btn = (k, ic, text, label, run) => h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': k, 'aria-label': label,
+  const btn = (k, ic, text, label, tip, run) => h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': k, 'aria-label': label, tip,
     onclick: (e) => run(e.currentTarget) }, icon(ic, 's'), h('span', { text }));
   draw(table.bulk, JSON.stringify([picked, hidden, archived, oldBroker()]), () => [
     h('span', { class: 'bulk-n num', text: plural(picked.length, 'selected', 'selected') + (hidden ? ', ' + hidden + ' hidden' : '') }),
     h('span', { class: 'spacer' }),
-    btn('add', 'userplus', 'Group', 'Add to group', (a) => addToGroup(a, picked)),
-    oldBroker() ? null : btn('clear', 'check2', 'Clear', 'Clear waiting messages', () => clearWaiting(picked)),
-    oldBroker() ? null : btn('arch', 'archive', archived ? 'Unarchive' : 'Archive', archived ? 'Unarchive' : 'Archive', once(async () => {
+    btn('add', 'userplus', 'Group', 'Add to group', 'Put the selected sessions in a group', (a) => addToGroup(a, picked)),
+    oldBroker() ? null : btn('clear', 'check2', 'Clear', 'Clear waiting messages', 'Drop what waits for them', () => clearWaiting(picked)),
+    oldBroker() ? null : btn('arch', 'archive', archived ? 'Unarchive' : 'Archive', archived ? 'Unarchive' : 'Archive',
+      archived ? 'Show them in the lists again' : 'Hide them from the lists', once(async () => {
       if (!(await archive(picked, !archived))) return;
       view.picked.clear();
       paintTable();
@@ -107,6 +109,7 @@ function filterMenu(anchor, label, key, values) {
 
 /* One function for each piece of a session, for its row and its card. */
 const pickBox = (p) => h('input', { type: 'checkbox', class: 'cb', 'data-k': 'c:' + p.handle, 'aria-label': 'Select ' + nameOf(p.handle),
+  tip: 'Pick it for an action on several; Shift+Click takes a range',
   checked: view.picked.has(p.handle), onclick: (e) => pick(p.handle, e.shiftKey) });
 /** The face and the name. Following the link takes the face along to the session's page. */
 function whoBox(p) {
@@ -114,9 +117,9 @@ function whoBox(p) {
   if (p.handle === opened) av.classList.add('hero');
   const travel = () => { for (const x of table.body.querySelectorAll('.hero')) x.classList.remove('hero'); av.classList.add('hero'); opened = p.handle; };
   const node = h('div', { class: 'who' }, av, h('div', null,
-    h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, title: nameOf(p.handle) },
+    h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, tip: fullName(p.handle) },
       h('span', { class: 'clip', text: nameOf(p.handle) })),
-    h('small', { class: 'clip', title: p.display ? p.handle : null, text: p.display ? p.handle : clientName(p.client) || 'Unknown client' })));
+    h('small', { class: 'clip', text: p.display ? p.handle : clientName(p.client) || 'Unknown client' })));
   return { node, travel };
 }
 const machineText = (p) => (p.machine ? cut(machineOf(p.machine)) : muted('Unknown'));
@@ -124,8 +127,9 @@ const folderText = (p) => (p.cwd ? cut(baseName(p.cwd), p.cwd) : muted('Unknown'
 function groupBadges(p) {
   const gs = groupsOf(p.handle).map((g) => g.name);
   if (!gs.length) return muted('None');
-  return [h('a', { class: 'badge', href: group(gs[0]), title: gs[0] }, cut(gs[0])),
+  return [h('a', { class: 'badge', href: group(gs[0]), tip: GROUP_SAYS }, cut(gs[0])),
     gs.length > 1 ? h('button', { type: 'button', class: 'badge num', 'data-k': 'g:' + p.handle, 'aria-label': (gs.length - 1) + ' more, show all groups',
+      tip: (gs.length - 1) + ' more, show all groups',
       text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', href: group(g) })),
         { label: 'Groups' }) }) : null];
 }
@@ -160,7 +164,8 @@ function sessionCard(p) {
 }
 const selectAll = (list, cls) => {
   const allOn = list.every((p) => view.picked.has(p.handle));
-  return h('input', { type: 'checkbox', class: cls, 'data-k': 'all', 'aria-label': 'Select all shown', checked: allOn, onclick: () => {
+  return h('input', { type: 'checkbox', class: cls, 'data-k': 'all', 'aria-label': 'Select all shown', checked: allOn, tip: 'Pick every session listed',
+    onclick: () => {
     for (const p of list) if (allOn) view.picked.delete(p.handle); else view.picked.add(p.handle);
     paintTable();
   } });
@@ -179,7 +184,8 @@ function nobody(all) {
   const why = view.q ? 'No session matches "' + view.q.trim() + '".' : view.machine ? 'No session on ' + view.machine + '.'
     : view.group ? 'No session of @' + view.group + ' here.' : 'No ' + (view.show === 'all' ? '' : view.show + ' ') + 'sessions.';
   const narrowed = view.q || view.machine || view.group || view.show !== 'all';
-  return none(why, narrowed ? h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'showall', text: 'Show all', onclick: () => {
+  return none(why, narrowed ? h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'showall', text: 'Show all',
+    tip: 'Drop the search and filters', onclick: () => {
     Object.assign(view, { q: '', show: 'all', machine: null, group: null });
     table.search.value = '';
     paintTable();
@@ -200,11 +206,11 @@ function paintTable(error) {
   const list = shown();
   for (const x of view.picked) if (!all.some((p) => p.handle === x)) view.picked.delete(x);
   draw(table.chips, JSON.stringify([view.show, SHOWS.map((s) => all.filter(s[2]).length)]), () => SHOWS.map(([id, label, is]) => h('button', {
-    type: 'button', class: 'chip', 'data-k': id, 'aria-pressed': String(view.show === id), onclick: () => {
+    type: 'button', class: 'chip', 'data-k': id, 'aria-pressed': String(view.show === id), tip: SHOW_SAYS[id], onclick: () => {
       view.show = id;
       paintTable();
     },
-  }, label + ' ', h('span', { class: 'num', text: String(all.filter(is).length) }))));
+  }, label + ' ', h('span', { class: 'num', tip: 'Sessions this would show', text: String(all.filter(is).length) }))));
   table.machine.firstChild.textContent = view.machine || 'Machine';
   table.group.firstChild.textContent = view.group || 'Group';
   table.old.hidden = !oldBroker();
@@ -222,7 +228,7 @@ function buildTable(host) {
   search.addEventListener('input', () => { view.q = search.value; paintTable(); });
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' });
   const menuBtn = (label, key, values) => h('button', { type: 'button', class: 'chip', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
-    onclick: (e) => filterMenu(e.currentTarget, label, key, values()) }, h('span'), icon('down', 'xs'));
+    tip: 'Show only one ' + label, onclick: (e) => filterMenu(e.currentTarget, label, key, values()) }, h('span'), icon('down', 'xs'));
   const machine = menuBtn('machine', 'machine', () => [...new Set(sessions().map((p) => machineOf(p.machine || 'Unknown')))].sort());
   const group = menuBtn('group', 'group', () => state.groups.map((g) => g.name));
   const body = h('div');

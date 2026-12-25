@@ -9,7 +9,7 @@ export const VERDICTS = ['agree', 'disagree', 'info', 'choice'];
 const RTF = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 export const DATE_SHORT = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
 export const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
-const DATE_FULL = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium' });
+export const DATE_FULL = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium' });
 export const now = () => Date.now() + state.skew;
 export function rel(ts, withSec) {
   const d = Math.max(0, (now() - ts) / 1000);
@@ -24,7 +24,7 @@ export function rel(ts, withSec) {
   return DATE_SHORT.format(ts);
 }
 export function timeEl(ts, cls, withSec) {
-  return h('time', { class: 'rt ' + (cls || ''), 'data-t': ts, 'data-s': withSec ? 1 : null, title: DATE_FULL.format(ts), datetime: new Date(ts).toISOString(),
+  return h('time', { class: 'rt ' + (cls || ''), 'data-t': ts, 'data-s': withSec ? 1 : null, tip: DATE_FULL.format(ts), datetime: new Date(ts).toISOString(),
     text: rel(ts, withSec) });
 }
 export function refreshTimes() {
@@ -94,3 +94,19 @@ export function presenceLine(p) {
 
 /** 4100 as 4.1K, for numbers that are read at a glance. */
 export const SHORT = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+
+/** The whole name, with the handle where a display name stands for it. */
+export const fullName = (handle) => (nameOf(handle) === handle ? handle : nameOf(handle) + ' (' + handle + ')');
+/* What a badge means where it stands, one wording on every page. */
+export const KIND_SAYS = { decision: 'A choice that was made', pivot: 'A change of plan', action: 'Something to do',
+  question: 'It asks for an answer', answer: 'It answers a question', status: 'A progress note', blocker: 'Something is stuck',
+  fyi: 'For information' };
+export const VERDICT_SAYS = { agree: 'The sender agrees', disagree: 'The sender does not agree', choice: 'The sender picked one of the options',
+  info: 'Information, neither yes nor no' };
+export const STATE_SAYS = { resolved: 'Marked finished; a new message reopens it', archived: 'Hidden from the default list' };
+export const WAITING_SAYS = 'Messages here that wait for your answer';
+export const COUNT_SAYS = 'All messages of this thread';
+export const MEASURED_SAYS = 'Counted from what each CLI reports';
+export const ESTIMATE_SAYS = 'Worked out from characters, four to a token';
+export const GROUP_SAYS = 'Open this group\u2019s page';
+export const SESSION_SAYS = 'Open this session\u2019s page';

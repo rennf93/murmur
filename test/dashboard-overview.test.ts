@@ -203,14 +203,14 @@ describe('dashboard overview answer box', () => {
   it.each([
     ['API design', 'alpha has not answered beta in API design'],
     ['', 'alpha has not answered beta in (no subject)'],
-  ])('names the thread of a question between sessions, "%s", and keeps the whole text on hover', async (subject, said) => {
+  ])('names the thread of a question between sessions, "%s", in the text of its row', async (subject, said) => {
     const p = await attention([]);
     const { state } = await load<{ state: Record<string, unknown> }>('state.js');
     const waiting = [{ from: 'beta', on: ['alpha'], messageId: 7, threadId: 3, subject, since: 1_000_000 - 31 * 60_000, paused: false }];
     Object.assign(state, { health: { version: '1', dashboard: '1', near: { sessions: [] }, waiting } });
     p.paint();
     const name = p.host.querySelector('b')!;
-    expect([name.textContent, name.getAttribute('title')]).toEqual([said, said]);
+    expect(name.textContent).toBe(said);
   });
 
   it('lets a row answered elsewhere go as soon as its box is closed', async () => {
@@ -395,15 +395,15 @@ describe('dashboard overview "Right now"', () => {
   });
 
   it.each([
-    ['two', 2, 'You talked with p0 (9), p1 (8)', 'You talked with p0 (9), p1 (8)'],
+    ['two', 2, 'You talked with p0 (9), p1 (8)', undefined],
     ['the two busiest of four', 4, 'You talked with p0 (9), p1 (8) and 2 more', 'You talked with p0 (9), p1 (8), p2 (7), p3 (6)'],
-  ])('names %s partners in the line and all of them in its title', async (_, partners, line, whole) => {
+  ])('names %s partners in the line, and all of them in a tooltip where the line leaves some out', async (_, partners, line, whole) => {
     const names = Array.from({ length: partners }, (_p, i) => 'p' + String(i));
     const m = await rightNow(names.map((n) => peer(n)));
     m.paint(names.map((n, i) => ({ a: 'sam', b: n, count: 9 - i })).reverse());
     m.row('sam').dispatch('focus');
     const p = m.host.querySelector('.talk-c')!.querySelector('p')!;
-    expect([p.textContent, p.getAttribute('title')]).toEqual([line, whole]);
+    expect([p.textContent, p.dataset.tip]).toEqual([line, whole]);
   });
 
   it('says state and time in the list behind "N more" as a row does', async () => {

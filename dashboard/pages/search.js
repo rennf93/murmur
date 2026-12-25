@@ -67,10 +67,10 @@ async function more() {
   // The first of the new ones takes the focus: the button moved down under them.
   ui.body.querySelector('[data-k="hit:' + found.hits[at]?.id + '"]')?.focus();
 }
-const chip = (key, text, on, onclick) => h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''),
-  'data-k': key, onclick }, text);
-const menu = (key, text, on, label, items) => {
-  const node = chip(key, text, on, (e) => openMenu(e.currentTarget, items(), { label }));
+const chip = (key, text, on, tip, onclick) => h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''),
+  'data-k': key, tip, onclick }, text);
+const menu = (key, text, on, label, tip, items) => {
+  const node = chip(key, text, on, tip, (e) => openMenu(e.currentTarget, items(), { label }));
   node.setAttribute('aria-haspopup', 'menu');
   node.setAttribute('aria-expanded', 'false');
   return node;
@@ -99,37 +99,37 @@ const sortItems = () => [pick('sort', '', 'Best match'), pick('sort', 'new', 'Ne
 function threadChip() {
   const title = found?.threads?.[view.thread]?.title || 't' + view.thread;
   return h('button', { type: 'button', class: 'chip on sr-thread-chip', 'data-k': 'thread',
-    'aria-label': 'Remove the thread ' + title, onclick: () => change({ thread: 0 }) },
+    'aria-label': 'Remove the thread ' + title, tip: 'Search every thread again', onclick: () => change({ thread: 0 }) },
     h('span', { class: 'cut', text: 'In ' + title }),
     icon('x', 'xs'));
 }
 function chips() {
   const current = h('button', { type: 'button', class: 'chip', 'data-k': 'current',
-    'aria-pressed': String(view.current), title: 'Hide decisions that were replaced',
+    'aria-pressed': String(view.current), tip: 'Hide decisions that were replaced',
     text: 'Current decisions only', onclick: () => change({ current: !view.current }) });
-  const clear = h('button', { type: 'button', class: 'text-btn', 'data-k': 'clear', text: 'Clear all',
+  const clear = h('button', { type: 'button', class: 'text-btn', 'data-k': 'clear', text: 'Clear all', tip: 'Remove every filter',
     onclick: () => change(CLEAR) });
   return [
-    menu('kinds', view.kinds.join(', ') || 'Any kind', view.kinds.length, 'Kinds', kindItems),
-    menu('from', view.from ? 'From ' + nameOf(view.from) : 'From anyone', view.from, 'Sender', senders),
-    menu('group', view.group ? '@' + view.group : 'Any group', view.group, 'Group', groupItems),
-    menu('since', SINCE_LABEL[view.since], view.since, 'Period', sinceItems),
-    menu('sort', view.sort ? 'Newest first' : 'Best match', view.sort, 'Order', sortItems),
+    menu('kinds', view.kinds.join(', ') || 'Any kind', view.kinds.length, 'Kinds', 'Filter by kind of message', kindItems),
+    menu('from', view.from ? 'From ' + nameOf(view.from) : 'From anyone', view.from, 'Sender', 'Filter by who wrote it', senders),
+    menu('group', view.group ? '@' + view.group : 'Any group', view.group, 'Group', 'Filter by group', groupItems),
+    menu('since', SINCE_LABEL[view.since], view.since, 'Period', 'Filter by when it was sent', sinceItems),
+    menu('sort', view.sort ? 'Newest first' : 'Best match', view.sort, 'Order', 'Change the order', sortItems),
     current,
     view.thread ? threadChip() : null,
     filtered(view) || view.current ? clear : null,
   ];
 }
-const example = (label, params) => h('a', { class: 'btn btn-outline', href: withAsked(ROOT + 'search', params),
+const example = (label, tip, params) => h('a', { class: 'btn btn-outline', tip, href: withAsked(ROOT + 'search', params),
   text: label });
 function intro() {
   return h('div', { class: 'panel sr-start' }, h('div', { class: 'panel-b' },
     h('p', { class: 'none', text: 'Search every message by its words, a reference or a name. '
       + 'from:, in: and kind: narrow it down.' }),
     h('div', { class: 'sr-examples' },
-      example('Latest decisions', { kinds: 'decision', current: '1', sort: 'new' }),
-      example('Questions of this week', { kinds: 'question', since: 'week', sort: 'new' }),
-      state.owner ? example('What you wrote', { from: state.owner, sort: 'new' }) : null)));
+      example('Latest decisions', 'Current ones, newest first', { kinds: 'decision', current: '1', sort: 'new' }),
+      example('Questions of this week', 'Asked in the last seven days', { kinds: 'question', since: 'week', sort: 'new' }),
+      state.owner ? example('What you wrote', 'Your messages, newest first', { from: state.owner, sort: 'new' }) : null)));
 }
 function filtersSaid() {
   return [
@@ -144,7 +144,7 @@ function filtersSaid() {
 function nothing() {
   const said = filtersSaid();
   const hint = said ? 'Filters on: ' + said + '.' : 'Try fewer or different words.';
-  const action = said ? { label: 'Clear filters', run: () => change(CLEAR) } : null;
+  const action = said ? { label: 'Clear filters', tip: 'Search again without them', run: () => change(CLEAR) } : null;
   return h('div', { class: 'panel' }, empty('search', 'Nothing found', hint, action));
 }
 function content() {

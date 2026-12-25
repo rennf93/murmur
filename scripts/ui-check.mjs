@@ -1,11 +1,12 @@
 // Every page of the dashboard in a real browser, on the demo's invented data: node scripts/ui-check.mjs
-// A tooltip shows on hover, on Tab and after the page redraws, and no page logs an error.
+// At both widths, and in every window and menu: everything that can be pointed at says what it is in one tooltip, no
+// native one is left, axe-core finds nothing, and the tooltip behaves (hover, Tab, redraw, Escape, held touch).
 // Needs a build (npm run build) and Chrome or Chromium, see scripts/chrome.mjs.
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { quiet, root, withChrome } from './chrome.mjs';
 
-const SIZE = { width: 1280, height: 900 };
+const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -13,7 +14,10 @@ const PAGES = [
   ['chat/t180', 'chat', '.msg'],
   ['groups', 'groups', 'a[href$="group/team-api"]'],
   ['group/team-api', 'group', '.thread-row'],
-  ['sessions', 'sessions', '.tbl tbody tr'],
+  ['group/team-api/members', 'group', '.tbl, .card-grid'],
+  ['group/team-api/decisions', 'group', '.main > main section'],
+  ['group/team-api/settings', 'group', '.set-sec'],
+  ['sessions', 'sessions', '.tbl tbody tr, .card-grid > *'],
   ['session/load-tester', 'session', '.att'],
   ['usage', 'usage', '.tbl tbody tr'],
   ['health', 'health', '.mach'],
@@ -23,19 +27,111 @@ const PAGES = [
   ['map/@team-api', 'map', '.mp-svg .mp-name'],
   ['no-such-page', 'missing', '#rail a'],
 ];
-// The header's button is on every page; a page may have a control of its own as well.
-const CONTROLS = [['of the page', '.main > main :is([data-tip], .icon-btn[aria-label])'], ['in the header', '#theme-btn']];
+// What opens a window or a menu. Every one on a page is opened.
+const OPENERS = '[aria-haspopup]:not([disabled]), #new-btn, #cmdk-btn, #foot-keys, #tv-info-btn, .ph-btns .btn-primary, .btn-danger-t';
+// What must have a tooltip.
+const MUST = 'a[href], button, [role=button], [role=tab], [role=radio], [role^=menuitem], input[type=checkbox], .badge, .rb, .count, .dchip, .dot,'
+  + ' .mdot, .num, time, .bar, .meter, .mp-point, .mp-line, .arc .hit, .arc-n';
+// A part of a control may leave the words to the control it is in.
+const PARTS = '.num, .dot, .mdot';
+// selector and reason. At most 15, each one signed by the lead.
+const NO_TIP = [
+  ['.pal-item', 'a search result or command: its row shows what it is, where it leads and its key'],
+  ['.menu .mi, .menu .mi .mdot', 'a menu choice: its words and second line say what it does'],
+  ['#threadlist [role=option]', 'a thread row: it shows subject, last line, people and time, and a press opens it'],
+  ['#confirm-cancel, #confirm-ok, .win-foot [data-close]', 'the two answers of a question and Cancel: the words say it all'],
+];
 
+// The windows every page opens the same.
+const FRAME = ['new-btn', 'cmdk-btn', 'foot-keys'];
+const framed = new Set();
 const failed = [];
 for (const file of readdirSync(join(root, 'dashboard/pages'))) {
   const name = /^(.*)\.html$/.exec(file)?.[1];
-  if (name && !PAGES.some(([, page]) => page === name)) {
-    failed.push(`dashboard/pages/${file} has no address in this script`);
-  }
+  if (name && !PAGES.some(([, page]) => page === name)) failed.push(`dashboard/pages/${file} has no address in this script`);
 }
+if (NO_TIP.length > 15) failed.push('NO_TIP has more than 15 entries');
+const AXE = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
+const spent = {};
+const covered = NO_TIP.map(() => new Set());
+const findings = new Map();
 
-async function check({ newPage, listeners }, [link, file, ready]) {
-  const lines = [];
+// Runs in the page.
+const HELPERS = `window.__c = {
+  seen(n) {
+    const r = n.getBoundingClientRect();
+    return (r.width > 1 || r.height > 1) && r.bottom + scrollY > 0 && !n.closest('[hidden], [inert]') && n.checkVisibility({ visibilityProperty: true });
+  },
+  name: (n) => n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + [...n.classList].map((c) => '.' + c).join('')
+    + ' "' + (n.getAttribute('aria-label') || n.textContent).trim().replace(/\\s+/g, ' ').slice(0, 30) + '"',
+  tipped: (n) => !!n.dataset.tip || (n.classList.contains('icon-btn') && n.hasAttribute('aria-label')),
+  audit(scope) {
+    const root = document.querySelector(scope) || document.body;
+    const none = ${JSON.stringify(NO_TIP.map(([s]) => s))};
+    const bare = [], excused = none.map(() => []);
+    for (const n of root.querySelectorAll(${JSON.stringify(MUST)})) {
+      if (!this.seen(n) || this.tipped(n)) continue;
+      if (n.matches(${JSON.stringify(PARTS)}) && n.parentElement.closest('[data-tip], .icon-btn[aria-label]')) continue;
+      const i = none.findIndex((s) => n.matches(s));
+      if (i < 0) bare.push(this.name(n)); else excused[i].push(this.name(n));
+    }
+    return { bare, excused,
+      titles: [...document.querySelectorAll('[title], svg title')].map((n) => this.name(n.closest('[title]') || n.parentNode)) };
+  },
+  // A link stretched over its tile or its row takes the pointer from what lies in it: that tooltip can never show.
+  under(scope) {
+    const found = [];
+    for (const n of (document.querySelector(scope) || document.body).querySelectorAll('[data-tip]')) {
+      if (!this.seen(n) || n.disabled) continue;
+      const inside = (r) => r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
+      if (!inside(n.getClientRects()[0])) n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const r = n.getClientRects()[0];
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const hit = document.elementFromPoint(x, y)?.closest('a, button');
+      if (!hit || hit.contains(n) || n.contains(hit)) continue;
+      // Its own box is elsewhere: only what it stretches over the rest is here.
+      const own = hit.getBoundingClientRect();
+      if (x < own.left || x > own.right || y < own.top || y > own.bottom) found.push(this.name(n) + ' under ' + this.name(hit));
+    }
+    return found;
+  },
+  tip() {
+    const t = document.getElementById('tip');
+    return t && !t.hidden && t.textContent ? t : null;
+  },
+  // Where the tooltip stands, against the control it describes.
+  place() {
+    const t = this.tip();
+    const n = document.querySelector('[aria-describedby~="tip"]');
+    if (!t || !n) return null;
+    t.getAnimations().forEach((a) => a.finish());
+    const a = t.getBoundingClientRect(), b = n.getBoundingClientRect();
+    if (a.left < 0 || a.top < 0 || a.right > innerWidth || a.bottom > innerHeight) return 'tooltip outside the window';
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) return 'tooltip covers ' + this.name(n);
+    const gap = a.top >= b.bottom - 0.5 ? a.top - b.bottom : b.top - a.bottom;
+    if (gap < 4 || gap > 8) return 'tooltip ' + Math.round(gap) + ' px from ' + this.name(n);
+    if (!t.contains(document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2))) return 'something lies over the tooltip of ' + this.name(n);
+    return '';
+  },
+  // Points where a tipped element can be pointed at.
+  points(scope, most) {
+    const out = [];
+    for (const n of (document.querySelector(scope) || document.body).querySelectorAll('*')) {
+      if (!n.dataset || !this.tipped(n) || !this.seen(n) || n.disabled) continue;
+      if (n.classList.contains('av') && n.parentElement.textContent.includes(n.dataset.tip)) continue;
+      const r = n.getClientRects()[0];
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const at = document.elementFromPoint(x, y);
+      if (at && n.contains(at)) out.push({ x, y });
+    }
+    const step = Math.max(1, out.length / most);
+    return Array.from({ length: Math.min(most, out.length) }, (_, i) => out[Math.floor(i * step)]);
+  },
+};`;
+
+async function check({ newPage, listeners }, size, [link, file, ready]) {
+  const where = `${link} at ${String(size.width)}`;
+  const wrong = [];
   const errors = [];
   const { sessionId, page, goto, close } = await newPage({ newWindow: true });
   const listen = (m) => {
@@ -59,13 +155,62 @@ async function check({ newPage, listeners }, [link, file, ready]) {
       if (got || Date.now() > end) return got || null;
     }
   })()`);
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   const frames = 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))';
-  const mouse = (x, y) => page('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-  const key = async (name, code, modifiers = 0) => {
-    for (const type of ['rawKeyDown', 'keyUp']) {
-      await page('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, modifiers });
+  const mouse = (x, y, type = 'mouseMoved', more = {}) => page('Input.dispatchMouseEvent', { type, x, y, ...more });
+  const key = async (name, code, modifiers = 0, text) => {
+    for (const type of [text ? 'keyDown' : 'rawKeyDown', 'keyUp']) {
+      await page('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, modifiers, text: type === 'keyDown' ? text : undefined });
     }
   };
+  const fail = (what) => wrong.push(what);
+  const timed = async (part, fn) => {
+    const at = Date.now();
+    try { return await fn(); } finally { spent[part] = (spent[part] ?? 0) + Date.now() - at; }
+  };
+  const audit = (scope, what) => timed('words', async () => {
+    const { bare, titles, excused } = await run(`window.__c.audit(${JSON.stringify(scope)})`);
+    for (const [i, names] of excused.entries()) for (const n of names) covered[i].add(`${link} ${n}`);
+    for (const n of new Set(bare)) fail(`${what}no tooltip: ${n}`);
+    for (const n of new Set(titles)) fail(`${what}a title is left: ${n}`);
+  });
+  const covering = (scope, what) => timed('words', async () => {
+    for (const n of new Set(await run(`window.__c.under(${JSON.stringify(scope)})`))) fail(`${what}its tooltip cannot be reached: ${n}`);
+  });
+  // Half faded in, everything has too little contrast.
+  const settled = () => run(`${frames}.then(() => Promise.all(document.getAnimations()
+    .filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {})))).then(() => 0)`);
+  const axe = (scope, what) => timed('axe-core', async () => {
+    if (!await run('!!window.axe')) await run(`${AXE};0`);
+    await settled();
+    const found = await run(`window.axe.run(document.querySelectorAll(${JSON.stringify(scope)}), { resultTypes: ['violations'] })
+      .then((r) => r.violations.flatMap((v) => v.nodes.map((n) => v.id + ' ' + n.target.join(' '))))`);
+    for (const f of found) {
+      if (!findings.has(f)) findings.set(f, `${where} ${what}`);
+      fail(`${what}axe-core: ${f}`);
+    }
+  });
+  const away = async () => {
+    await mouse(1, 1);
+    await run('document.activeElement?.blur()');
+    await until('() => !window.__c.tip()', 800);
+  };
+  const shown = async () => {
+    const got = await until('() => window.__c.place() !== null', 1000);
+    return got === null ? 'no tooltip' : run('window.__c.place()');
+  };
+  // Pointer from one to the next, as a reader does: the first waits, the rest follow at once.
+  const hover = (scope, what, most) => timed('pointer', async () => {
+    await away();
+    const seen = new Set();
+    for (const { x, y } of await run(`window.__c.points(${JSON.stringify(scope)}, ${most})`)) {
+      await mouse(1, 1);
+      await run('document.querySelector("[aria-describedby~=tip]")?.removeAttribute("aria-describedby")');
+      await mouse(x, y);
+      const bad = await shown();
+      if (bad && !seen.has(bad)) { seen.add(bad); fail(`${what}pointer: ${bad}`); }
+    }
+  });
   // The first control that can be reached by pointer and by Tab. It is kept as window.__control.
   const pick = (selector) => run(`(async () => {
     for (const n of document.querySelectorAll(${JSON.stringify(selector)})) {
@@ -76,91 +221,195 @@ async function check({ newPage, listeners }, [link, file, ready]) {
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       if (!n.contains(document.elementFromPoint(x, y))) continue;
       window.__control = n;
-      return { x, y, name: (n.getAttribute('aria-label') || n.dataset.tip || n.textContent).slice(0, 40) };
+      return { x, y };
     }
     return null;
   })()`);
-  const tip = async () => {
-    const got = await until(`() => {
-      const t = document.getElementById('tip');
-      if (!t || t.hidden || !t.textContent) return null;
-      const r = t.getBoundingClientRect();
-      return { inside: r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
-    }`, 1000);
-    return !got ? 'no tooltip' : got.inside ? '' : 'tooltip outside the window';
-  };
-  const away = async () => {
-    await mouse(1, 1);
-    await run('document.activeElement?.blur()');
-  };
-  const hover = async (at) => {
-    await away();
-    await mouse(at.x, at.y);
-    return tip();
-  };
-  const tab = async () => {
+  const tab = () => timed('Tab and redraw', async () => {
     await away();
     await run(frames);
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 200; i++) {
       await key('Tab', 9);
-      if (await run('document.activeElement === window.__control')) return tip();
+      if (await run('document.activeElement === window.__control')) {
+        const bad = await shown();
+        return bad && fail(`Tab: ${bad}`);
+      }
     }
-    return 'Tab never got there';
-  };
-  const redraw = () => run(`(async () => {
+    return fail('Tab never got there');
+  });
+  const redraw = () => timed('Tab and redraw', () => run(`(async () => {
     const { redraw } = await import('/state.js');
     for (const part of ['page', 'people', 'list', 'health']) redraw(part);
     await new Promise((done) => setTimeout(done, 200));
-  })()`);
-  const say = (what, wrong) => {
-    lines.push(`  ${wrong ? 'FAIL' : 'ok  '} ${what}${wrong ? `: ${wrong}` : ''}`);
-    if (wrong) failed.push(`${link}: ${what}: ${wrong}`);
+  })()`));
+  // Pointer onto the tooltip keeps it; Escape closes it and nothing else.
+  const reach = (scope, what) => timed('reach and Escape', async () => {
+    await away();
+    const [at] = await run(`window.__c.points(${JSON.stringify(scope)}, 1)`);
+    if (!at) return;
+    await mouse(at.x, at.y);
+    if (await shown() === 'no tooltip') return fail(`${what}pointer: no tooltip`);
+    const of = await run('window.__c.name(document.querySelector("[aria-describedby~=tip]"))');
+    const to = await run('(() => { const r = window.__c.tip().getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
+    for (let i = 1; i <= 6; i++) await mouse(at.x + (to.x - at.x) * i / 6, at.y + (to.y - at.y) * i / 6);
+    await wait(300);
+    if (!await run('!!window.__c.tip()')) fail(`${what}the tooltip closes on the way to it from ${of}`);
+    await run('window.__c.open = document.querySelectorAll(".layer.open, .menu:not(.out)").length, window.__c.focus = document.activeElement');
+    await key('Escape', 27);
+    if (await run('!!window.__c.tip()')) fail(`${what}Escape does not close the tooltip of ${of}`);
+    const after = await run('document.querySelectorAll(".layer.open, .menu:not(.out)").length === window.__c.open && document.activeElement === window.__c.focus');
+    if (!after) fail(`${what}Escape on a tooltip closed or moved something else`);
+  });
+  const held = () => timed('held touch', async () => {
+    await away();
+    // Before the places are measured: a coarse pointer gets larger controls.
+    await page('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const at = await run(`(() => {
+      for (const p of window.__c.points('body', 40)) {
+        const n = document.elementFromPoint(p.x, p.y).closest('button');
+        if (!n || !window.__c.tipped(n)) continue;
+        window.__c.pressed = 0;
+        n.addEventListener('click', () => window.__c.pressed++);
+        return { ...p, name: window.__c.name(n) };
+      }
+      return null;
+    })()`);
+    if (!at) return;
+    await page('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
+    const tipped = await until('() => window.__c.tip()', 3000);
+    await page('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await wait(100);
+    if (!tipped) fail(`a held touch shows no tooltip on ${at.name}`);
+    if (await run('window.__c.pressed')) fail('a held touch presses the button');
+    await page('Emulation.setTouchEmulationEnabled', { enabled: false });
+  });
+  const load = async () => {
+    await goto(link);
+    await run(HELPERS);
+    if (!await until(`() => document.querySelector(${JSON.stringify(ready)})`, 5000)) fail(`is not drawn: no ${ready}`);
+    await run('document.fonts.ready.then(() => new Promise((done) => setTimeout(done, 300)))');
+  };
+  const windows = async () => {
+    // Scrolled away or not: opening one moves the page, and the list must stay the same.
+    const openers = `[...document.querySelectorAll(${JSON.stringify(OPENERS)})].filter((n) => n.checkVisibility({ visibilityProperty: true }))`;
+    const count = await run(`${openers}.length`);
+    for (let i = 0; i < count; i++) {
+      // The header's own windows are the same on every page: each is opened once at each width.
+      const id = await run(`${openers}[${i}]?.id`);
+      if (FRAME.includes(id)) {
+        if (framed.has(`${size.width} ${id}`)) continue;
+        framed.add(`${size.width} ${id}`);
+      }
+      const at = await run(`(async () => {
+        const n = ${openers}[${i}];
+        if (!n) return { gone: true };
+        n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        await ${frames};
+        const r = n.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        return { x, y, name: window.__c.name(n), covered: !n.contains(document.elementFromPoint(x, y)) };
+      })()`);
+      if (at.gone || at.covered) { fail(at.gone ? `opener ${i + 1} of ${count} is gone` : `cannot be pressed: ${at.name}`); continue; }
+      await mouse(at.x, at.y);
+      await mouse(at.x, at.y, 'mousePressed', { button: 'left', clickCount: 1 });
+      await mouse(at.x, at.y, 'mouseReleased', { button: 'left', clickCount: 1 });
+      const scope = await until(`() => document.querySelector('.menu:not(.out)') ? '.menu:not(.out)'
+        : document.querySelector('.layer.open') ? '.layer.open' : null`, 600);
+      // Beside a wide thread its details stand open already.
+      if (!scope && id === 'tv-info-btn' && size.width > 1000) continue;
+      if (!scope) { fail(`opens nothing: ${at.name}`); continue; }
+      opened++;
+      await settled();
+      const what = `in the window of ${at.name}: `;
+      await audit(scope, what);
+      await covering(scope, what);
+      await axe(scope, what);
+      await hover(scope, what, 4);
+      await reach(scope, what);
+      for (let n = 0; n < 3 && await run('!!document.querySelector(".layer.open, .menu:not(.out)")'); n++) {
+        await key('Escape', 27);
+        await wait(300);
+      }
+      if (!await run(`location.pathname.endsWith(${JSON.stringify('/' + link.split('?')[0])}) && !document.querySelector(".layer.open, .menu:not(.out)")`)) await load();
+    }
+  };
+  // The control under the pointer goes away: the tooltip goes with it.
+  const stale = async () => {
+    await away();
+    const at = await pick('.msg .idchip');
+    if (!at) return fail('stale case: no message id to point at');
+    await mouse(at.x, at.y);
+    if (await shown() === 'no tooltip') return fail('stale case: no tooltip on the message id');
+    await run('window.__c.first = location.pathname');
+    await key('j', 74, 0, 'j');
+    if (!await until('() => location.pathname !== window.__c.first', 2000)) return fail('stale case: j did not change the thread');
+    await wait(400);
+    if (await run('!!window.__c.tip() && !window.__c.place()') !== false) fail('stale case: the tooltip stays without its control');
+    return load();
   };
 
   try {
     await page('Log.enable');
-    await page('Emulation.setDeviceMetricsOverride', { ...SIZE, deviceScaleFactor: 1, mobile: false });
+    await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
     await page('Emulation.setFocusEmulationEnabled', { enabled: true });
     await page('Page.addScriptToEvaluateOnNewDocument', { source: quiet });
-    await goto(link);
-    if (!await until(`() => document.querySelector(${JSON.stringify(ready)})`, 5000)) say('is drawn', `no ${ready}`);
-    await run('document.fonts.ready.then(() => new Promise((done) => setTimeout(done, 300)))');
-    for (const [where, selector] of CONTROLS) {
+    await timed('load', load);
+    await audit('body', '');
+    await axe('html', '');
+    await hover('body', '', 10);
+    if (await run('!!window.__c.tip()')) await axe('#tip, [aria-describedby~="tip"]', 'with a tooltip open: ');
+    await reach('body', '');
+    for (const selector of ['.main > main :is([data-tip], .icon-btn[aria-label])', '#theme-btn']) {
       let at = await pick(selector);
-      if (!at) {
-        lines.push(`  -    no control ${where} has a tooltip`);
-        continue;
-      }
-      const what = `control ${where} "${at.name}"`;
-      say(`${what}, pointer`, await hover(at));
-      say(`${what}, Tab`, await tab());
+      if (!at) continue;
+      await away();
+      await mouse(at.x, at.y);
+      const bad = await shown();
+      if (bad) fail(`pointer: ${bad}`);
+      // The keyboard is checked on the wide window, a held finger on the phone's width.
+      if (size.width > 1000) await tab();
       await redraw();
       at = await pick(selector);
-      say(`${what}, pointer after a redraw`, at ? await hover(at) : 'the control is gone');
+      await away();
+      if (at) await mouse(at.x, at.y);
+      const after = at ? await shown() : 'the control is gone';
+      if (after) fail(`pointer after a redraw: ${after}`);
     }
-    say('no console error', [...new Set(errors)].join('; '));
+    if (link === 'chat/t180' && size.width > 1000) await stale();
+    if (size.width < 1000) await held();
+    // It scrolls through the page, so it comes last.
+    await covering('body', '');
+    await load();
+    await windows();
+    for (const e of new Set(errors)) fail(`console error: ${e}`);
   } catch (e) {
-    say('could be checked', e.message);
+    fail(`could not be checked: ${e.message}`);
   } finally {
     listeners.delete(listen);
     await close();
   }
-  return `${link}\n${lines.join('\n')}`;
+  failed.push(...wrong.map((w) => `${where}: ${w}`));
+  return `${wrong.length ? 'FAIL' : 'ok  '} ${where}${wrong.map((w) => `\n       ${w}`).join('')}`;
 }
 
 const started = Date.now();
+let opened = 0;
+const jobs = SIZES.flatMap((size) => PAGES.map((p) => [size, p]));
 await withChrome('murmur-ui-check-', async (bus) => {
   const done = [];
   let next = 0;
-  await Promise.all(Array.from({ length: 4 }, async () => {
-    while (next < PAGES.length) {
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (next < jobs.length) {
       const i = next++;
-      done[i] = await check(bus, PAGES[i]);
+      done[i] = await check(bus, ...jobs[i]);
     }
   }));
   console.log(done.join('\n'));
 });
-console.log(`${String(PAGES.length)} pages in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+console.log(`NO_TIP:${NO_TIP.map(([selector, reason], i) => `\n  ${selector}: ${reason} (${String(covered[i].size)})`).join('') || ' empty'}`);
+console.log(`axe-core findings: ${String(findings.size)}${[...findings].map(([f, at]) => `\n  ${f} (first: ${at})`).join('')}`);
+console.log(`time spent, added over the eight: ${Object.entries(spent).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(', ')}`);
+console.log(`${String(PAGES.length)} pages at ${SIZES.map((s) => s.width).join(' and ')} px, ${String(opened)} windows and menus, in ${((Date.now() - started) / 1000).toFixed(1)} s`);
 if (failed.length) {
   console.error(`${String(failed.length)} failed:\n${failed.join('\n')}`);
   process.exitCode = 1;

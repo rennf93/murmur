@@ -1,7 +1,8 @@
 /* The thread list. */
 import { $, cutName, el, empty, h, icon, reduced, rolls, skRow } from './dom.js';
 import { onRedraw, redraw, state } from './state.js';
-import { KINDS, fmtN, nameOf, plural, subjectParts, timeEl } from './format.js';
+import { COUNT_SAYS, KINDS, KIND_SAYS, STATE_SAYS, WAITING_SAYS, fmtN, nameOf, plural, subjectParts, timeEl } from './format.js';
+import { GO, withGo } from './keymap.js';
 import { api } from './api.js';
 import { announce, openMenu, openedPop, toast } from './windows.js';
 import { mqNarrow, showList } from './nav.js';
@@ -65,20 +66,20 @@ function rowEl(r, tabbable, idx) {
       icon('check', 'xs')),
     h('div', { class: 'row-top' },
       sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
-      h('span', { class: 'row-subject', title: sp.full, text: sp.text || '(no subject)' }),
+      h('span', { class: 'row-subject', text: sp.text || '(no subject)' }),
       timeEl(r.lastAt, 'row-time')),
     r.hit ? h('div', { class: 'row-prev hit' }, h('span', { text: nameOf(r.hit.sender) }), h('span', null, marked(r.hit.snippet)))
       : r.preview ? h('div', { class: 'row-prev', text: r.preview }) : null,
     h('div', { class: 'row-bot' }, stack(r.participants, 3, true),
-      h('span', { class: 'num count-l' }, icon('message', 'xs'), fmtN(r.count),
+      h('span', { class: 'num count-l', tip: COUNT_SAYS }, icon('message', 'xs'), fmtN(r.count),
         h('span', { class: 'count-w', text: r.count === 1 ? ' message' : ' messages' })),
       h('span', { class: 'tags' },
-        r.pending ? rolls(h('span', { class: 'badge ink num', title: plural(r.pending, 'message', 'messages') + ' waiting on you',
+        r.pending ? rolls(h('span', { class: 'badge ink num', tip: WAITING_SAYS,
           text: fmtN(r.pending) + ' waiting' }), 'row:' + r.id) : null,
-        r.groups.length ? h('span', { class: 'badge grp', title: 'Addressed to @' + r.groups[0], text: '@' + r.groups[0] }) : null,
-        r.tstate === 'resolved' ? h('span', { class: 'badge ok', title: 'Resolved' }, icon('check', 'xs'), 'Resolved') : null,
-        r.archived ? h('span', { class: 'badge', title: 'Archived', text: 'Archived' }) : null,
-        shown.map((k) => h('span', { class: 'badge k-' + k, title: k, text: k }))),
+        r.groups.length ? h('span', { class: 'badge grp', tip: 'Sent to the whole group', text: '@' + r.groups[0] }) : null,
+        r.tstate === 'resolved' ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved }, icon('check', 'xs'), 'Resolved') : null,
+        r.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null,
+        shown.map((k) => h('span', { class: 'badge k-' + k, tip: KIND_SAYS[k], text: k }))),
       Object.assign(plusBtn(hidden, 'Groups and kinds', labels, 'badge', true), { hidden: !hidden })));
   $('.plus.badge', node).dataset.n = String(hidden);
   return node;
@@ -95,7 +96,7 @@ function fitRow(row) {
   const count = (n) => {
     const say = n + ' more, show all groups and kinds';
     plus.hidden = !n;
-    plus.title = say;
+    plus.dataset.tip = say;
     plus.firstChild.textContent = '+' + n;
     plus.lastChild.textContent = say;
   };
@@ -125,7 +126,9 @@ function renderSeg() {
   el.segWaitingN.textContent = n ? fmtN(n) : '';
   el.segWaitingN.classList.remove('roll');
   if (state.inbox) { void el.segWaitingN.offsetWidth; rolls(el.segWaitingN, 'seg'); }
-  el.segWaiting.title = plural(n, 'message', 'messages') + ' waiting on you';
+  el.segWaiting.dataset.tip = withGo(plural(n, 'message', 'messages') + ' waiting on you', GO.waiting);
+  el.segAll.dataset.tip = withGo('Every thread, newest first', GO.all);
+  el.segPeople.dataset.tip = 'Who is on the bus';
   el.segWaiting.setAttribute('aria-label', n ? 'Waiting ' + fmtN(n) + ', on you' : 'Waiting on you');
   const tab = tabNow();
   for (const [link, is, list] of [[el.segWaiting, 'waiting', null], [el.segAll, 'all', 'threads'], [el.segPeople, 'people', 'people']]) {
@@ -157,8 +160,8 @@ function setTFilter(v) {
   renderList();
   loadThreads().catch(listError);
 }
-const menuChip = (id, on, ic, text, label, items, title) => h('button', { type: 'button', class: 'chip fchip' + (on ? ' on' : ''), id,
-  'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': label, onclick: (e) => openMenu(e.currentTarget, items(), { label: title }) },
+const menuChip = (id, on, ic, text, label, items, title, tip) => h('button', { type: 'button', class: 'chip fchip' + (on ? ' on' : ''), id,
+  'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': label, tip, onclick: (e) => openMenu(e.currentTarget, items(), { label: title }) },
   icon(ic, 'xs'), text, icon('down', 'xs'));
 function tally() {
   const n = currentRows().length;
@@ -178,21 +181,23 @@ function renderChips() {
   const parts = [
     // What waits on the owner is shown whatever its state.
     state.view === 'all' ? menuChip('tfilter-btn', state.tfilter !== 'unarchived', 'filter', cur[1], 'Show: ' + cur[1],
-      () => TFILTERS.map((f) => ({ label: f[1], sub: f[2], checked: f[0] === state.tfilter, run: () => setTFilter(f[0]) })), 'Show threads') : null,
-    menuChip('kind-btn', !!state.kinds.size, 'tag', chosen || 'Any kind', chosen ? 'Kinds: ' + [...state.kinds].join(', ') : 'Any kind', kinds, 'Kinds'),
+      () => TFILTERS.map((f) => ({ label: f[1], sub: f[2], checked: f[0] === state.tfilter, run: () => setTFilter(f[0]) })), 'Show threads',
+        'Choose which threads are listed') : null,
+    menuChip('kind-btn', !!state.kinds.size, 'tag', chosen || 'Any kind', chosen ? 'Kinds: ' + [...state.kinds].join(', ') : 'Any kind', kinds, 'Kinds',
+      'Show only threads with these kinds'),
     state.person ? h('button', { type: 'button', class: 'chip on person', id: 'person-btn', 'aria-label': 'Clear filter, with ' + nameOf(state.person),
-      title: 'With ' + nameOf(state.person), onclick: () => { setPerson(null); $('#kind-btn', el.chips)?.focus({ preventScroll: true }); } },
+      tip: 'Show threads with everyone again', onclick: () => { setPerson(null); $('#kind-btn', el.chips)?.focus({ preventScroll: true }); } },
     h('span', { class: 'with', text: 'With' }), cutName(nameOf(state.person)), icon('x', 'xs')) : null,
     h('span', { class: 'tally' },
-      h('span', { class: 'total num', text: tally() })),
+      h('span', { class: 'total num', tip: state.view === 'all' && state.hasMore ? 'Loaded so far; there are more' : 'Listed below', text: tally() })),
   ];
   const keepFocus = el.chips.contains(document.activeElement) ? document.activeElement.id : null;
   el.chips.replaceChildren(...parts.filter(Boolean));
   if (keepFocus) $('#' + keepFocus, el.chips)?.focus({ preventScroll: true });
 }
 function sayNotFound(box, filtered) {
-  const more = state.view === 'waiting' ? { label: 'Search all threads', run: () => setView('all') }
-    : { label: 'Open Search', run: () => visit(search(state.words.trim())) };
+  const more = state.view === 'waiting' ? { label: 'Search all threads', tip: 'Look beyond what waits on you', run: () => setView('all') }
+    : { label: 'Open Search', tip: 'Search every message', run: () => visit(search(state.words.trim())) };
   const line = filtered || (state.view === 'all' && !['all', 'unarchived'].includes(state.tfilter)) ? 'The filters above are on, too.'
     : state.view === 'waiting' ? 'Only what waits on you was searched.'
     : 'Search also finds ' + (state.tfilter === 'all' ? '' : 'archived threads and ') + 'messages with some of the words.';

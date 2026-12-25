@@ -34,6 +34,7 @@ class El {
   dispatchEvent(): void {}
   get lastChild(): El | string | undefined { return this.kids.at(-1); }
   get children(): El[] { return this.kids.filter((k): k is El => k instanceof El); }
+  getBoundingClientRect(): object { return { left: 0, right: 0, top: -100, bottom: -100 }; }
   querySelector(tag: string): El | null { return this.find((n) => n !== this && (n.tag === tag || '.' + n.className === tag))[0] ?? null; }
   static focused: El | null = null;
   focus(): void { El.focused = this; }
@@ -68,7 +69,7 @@ async function open(name: 'usage' | 'health' | 'settings' | 'group', answer: unk
   vi.doMock('../dashboard/frame.js', () => ({ start: (it: Page) => { page = it; } }));
   const load = (file: string): Promise<unknown> => import(new URL('../dashboard/' + file, import.meta.url).href);
   const { state } = await load('state.js') as { state: State };
-  Object.assign((await load('dom.js') as { el: object }).el, { title: new El('h1') });
+  Object.assign((await load('dom.js') as { el: object }).el, { pageTitle: new El('h1') });
   set(state);
   await load('pages/' + name + '.js');
   const host = new El('main');
@@ -107,9 +108,19 @@ describe('the Usage page', () => {
     expect((await open('usage', usage(since, '2026-12-17'))).host.textContent).toContain(said);
   });
 
-  it('carries the whole name and model in the title, for when they are cut', async () => {
+  it.each([['a number or badge', true, [['click', true]]], ['anything else', false, []]])('passes a press on %s in a tile on to its link, keys held and all', async (_n, hit, sent) => {
     const { host } = await open('usage', usage('2026-12-16', '2026-12-17'));
-    expect(host.find((n) => n.className === 'clip').map((n) => n.attrs.title)).toEqual(
+    const tile = host.find((n) => n.className === 'kpi')[0]!;
+    vi.stubGlobal('MouseEvent', class { constructor(readonly type: string, readonly init: { metaKey: boolean }) {} });
+    const got: unknown[] = [];
+    (tile.listeners.click as (e: object) => void)({ metaKey: true, target: { closest: () => (hit ? {} : null) },
+      currentTarget: { querySelector: () => ({ dispatchEvent: (e: { type: string; init: { metaKey: boolean } }) => got.push([e.type, e.init.metaKey]) }) } });
+    expect(got).toEqual(sent);
+  });
+
+  it('carries the whole name and model as its text, for the tooltip to show when they are cut', async () => {
+    const { host } = await open('usage', usage('2026-12-16', '2026-12-17'));
+    expect(host.find((n) => n.className === 'clip').map((n) => n.textContent)).toEqual(
       expect.arrayContaining(['a-very-long-name', 'a-very-long-model-name']));
   });
 });
@@ -136,21 +147,223 @@ describe('the Usage page by day', () => {
   });
 });
 
+/** A control as the tooltip sees it. */
+interface Spot {
+  dataset: Record<string, string>; attrs: Record<string, string>; textContent: string; gone: boolean; link: boolean; acts: boolean;
+  scrollWidth: number; clientWidth: number; rect: { left: number; top: number; width: number; right: number; bottom: number };
+}
+function spot(over: Partial<Spot> = {}): Spot & { [k: string]: unknown } {
+  const n: Spot & { [k: string]: unknown } = {
+    dataset: { tip: 'Zoom in' }, attrs: {}, textContent: '', gone: false, link: false, acts: true, scrollWidth: 0, clientWidth: 0,
+    rect: { left: 0, top: 100, width: 20, right: 20, bottom: 120 }, parentElement: null, classList: { contains: () => false },
+    getBoundingClientRect: () => n.rect, getClientRects: () => [1], contains: (x: unknown) => x === n, matches: () => true,
+    getAttribute: (k: string) => n.attrs[k] ?? null, setAttribute: (k: string, v: string) => { n.attrs[k] = v; },
+    removeAttribute: (k: string) => { delete n.attrs[k]; },
+    closest: (sel: string) => {
+      if (sel.startsWith('[data-tip]')) return n.dataset.tip ? n : null;
+      if (sel === '[inert], [hidden]') return n.gone ? n : null;
+      if (sel === 'a[href]') return n.link ? n : null;
+      return sel.startsWith('a[href], ') && n.acts ? n : null;
+    },
+    ...over,
+  };
+  return n;
+}
+
+describe('the floating Mark done of a list', () => {
+  it.each([['waits while its tooltip is up', 'tip', false, false], ['goes once that is closed', '', false, true], ['goes at once when the rows move', 'tip', true, true]])(
+    '%s', async (_n, describedBy, force, gone) => {
+      await open('usage', usage('2026-12-16', '2026-12-17'));
+      const load = (file: string): Promise<Record<string, unknown>> => import(new URL('../dashboard/' + file, import.meta.url).href);
+      const act = Object.assign(new El('button'), { matches: () => false });
+      act.setAttribute('aria-describedby', describedBy);
+      Object.assign((await load('dom.js') as { el: object }).el, { rowAct: act, list: { querySelectorAll: () => [] } });
+      (await load('picks.js') as { hideRowAct: (now: boolean, force: boolean) => void }).hideRowAct(true, force);
+      vi.advanceTimersByTime(500);
+      expect(act.hidden).toBe(gone);
+    });
+});
+
 describe('the tooltip', () => {
   const load = (file: string): Promise<Record<string, unknown>> => import(new URL('../dashboard/' + file, import.meta.url).href);
-
-  it('shows after a page has redrawn its whole area', async () => {
+  /** A wired page: `on` sends an event, `shown` is the tooltip's words or null, `changed` is what a redraw tells the observer. */
+  async function tips() {
     const { host } = await open('usage', usage('2026-12-16', '2026-12-17'));
+    vi.useRealTimers();
+    vi.useFakeTimers();
     const on: Record<string, (e: object) => void> = {};
-    (document as unknown as { addEventListener: (type: string, fn: (e: object) => void) => void }).addEventListener = (type, fn) => { on[type] = fn; };
+    let changed: (records?: unknown[]) => void = () => undefined;
+    Object.assign(document, { addEventListener: (type: string, fn: (e: object) => void) => { on[type] = fn; }, contains: () => true, body: {} });
     vi.stubGlobal('innerWidth', 1000);
+    vi.stubGlobal('innerHeight', 800);
+    vi.stubGlobal('getComputedStyle', (n: { ellipsis?: boolean }) => ({ textOverflow: n.ellipsis ? 'ellipsis' : 'clip' }));
+    vi.stubGlobal('MutationObserver', class { constructor(fn: () => void) { changed = fn; } observe(): void {} disconnect(): void {} });
     ((await load('dom.js')).el as { main?: El }).main = host;
     (await load('windows.js') as { wireTips: () => void }).wireTips();
-    host.replaceChildren(new El('div'));
-    const button = { dataset: { tip: 'Zoom in' }, closest: () => button, matches: () => true, setAttribute: () => undefined,
-      removeAttribute: () => undefined, getBoundingClientRect: () => ({ left: 0, top: 100, width: 20, bottom: 120 }) };
-    on.focusin!({ target: button });
-    expect(host.find((n) => n.attrs.id === 'tip').map((n) => [n.textContent, n.hidden])).toEqual([['Zoom in', false]]);
+    const tip = (): El | undefined => host.find((n) => n.attrs.id === 'tip')[0];
+    const send = (type: string, e: object) => {
+      const event = { pointerType: 'mouse', clientX: 0, clientY: 0, detail: 1, key: '', relatedTarget: null,
+        stopped: false, preventDefault() {}, stopImmediatePropagation() { this.stopped = true; }, ...e };
+      on[type]!(event);
+      return event;
+    };
+    return { host, send, tip, changed: () => changed(), shown: () => (tip() && !tip()!.hidden ? tip()!.textContent : null),
+      over: (n: unknown, e: object = {}) => send('pointerover', { target: n, ...e }), wait: (ms: number) => vi.advanceTimersByTime(ms) };
+  }
+
+  it('shows after a pointer has rested 350 ms, also when the page has redrawn its whole area, and names the control it describes', async () => {
+    const t = await tips();
+    t.host.replaceChildren(new El('div'));
+    const button = spot({ attrs: { 'aria-describedby': 'own' } });
+    t.over(button);
+    t.wait(349);
+    expect(t.shown()).toBeNull();
+    t.wait(1);
+    expect([t.shown(), button.attrs['aria-describedby']]).toEqual(['Zoom in', 'own tip']);
+    t.over(spot({ dataset: {} }), { clientY: 500 });
+    expect([t.shown(), button.attrs['aria-describedby']]).toEqual([null, 'own']);
+  });
+
+  it.each([['at once within 500 ms of the last one', 499, 'Fit'], ['after the wait again later', 500, null]])('shows the next one %s', async (_n, later, said) => {
+    const t = await tips();
+    t.over(spot());
+    t.wait(350);
+    t.over(spot({ dataset: {} }), { clientY: 500 });
+    t.wait(later);
+    t.over(spot({ dataset: { tip: 'Fit' } }));
+    expect(t.shown()).toBe(said);
+  });
+
+  it.each([['on the tooltip itself', 'tip', 0, 'Zoom in'], ['on the way across the gap to it', 'page', 97, 'Zoom in'], ['elsewhere', 'page', 400, null]])(
+    'with the pointer %s', async (_n, at, clientY, said) => {
+      const t = await tips();
+      t.over(spot());
+      t.wait(350);
+      const tip = t.tip() as unknown as { contains: (x: unknown) => boolean; getBoundingClientRect: () => object };
+      tip.contains = (x) => x === tip;
+      tip.getBoundingClientRect = () => ({ left: 0, right: 80, top: 74, bottom: 94 });
+      t.over(at === 'tip' ? tip : spot({ dataset: {} }), { clientX: 10, clientY });
+      expect(t.shown()).toBe(said);
+    });
+
+  it.each([['where nothing has a tooltip', {}, 'Zoom in'], ['on a neighbour that has one', { tip: 'Fit' }, 'Fit']])(
+    'with the pointer past the corner of its control, %s', async (_n, dataset, said) => {
+      const t = await tips();
+      t.over(spot());
+      t.wait(350);
+      const tip = t.tip() as unknown as { getBoundingClientRect: () => object };
+      tip.getBoundingClientRect = () => ({ left: 0, right: 200, top: 126, bottom: 146 });
+      t.over(spot({ dataset }), { clientX: 60, clientY: 118 });
+      expect(t.shown()).toBe(said);
+    });
+
+  it('stays closed when closing it uncovers another control under a resting pointer', async () => {
+    const t = await tips();
+    t.over(spot(), { clientX: 10, clientY: 110 });
+    t.wait(350);
+    t.send('keydown', { key: 'Escape' });
+    t.over(spot({ dataset: { tip: 'Fit' } }), { clientX: 10, clientY: 110 });
+    t.wait(1000);
+    expect(t.shown()).toBeNull();
+    t.over(spot({ dataset: { tip: 'Fit' } }), { clientX: 12, clientY: 110 });
+    t.wait(350);
+    expect(t.shown()).toBe('Fit');
+  });
+
+  it('closes on Escape, which goes no further; the next Escape does', async () => {
+    const t = await tips();
+    const button = spot();
+    t.over(button);
+    t.wait(350);
+    expect(t.send('keydown', { key: 'Escape' }).stopped).toBe(true);
+    expect(t.shown()).toBeNull();
+    t.over(button);
+    t.wait(1000);
+    expect([t.shown(), t.send('keydown', { key: 'Escape' }).stopped]).toEqual([null, false]);
+  });
+
+  it.each([['the keyboard', 'Tab', 'Zoom in'], ['a script or a mouse', 'x', null]])('shows at once on focus moved by %s only', async (_n, key, said) => {
+    const t = await tips();
+    const button = spot();
+    t.send('keydown', { key });
+    t.send('focusin', { target: button });
+    expect(t.shown()).toBe(said);
+    t.send('focusout', { target: button });
+    expect(t.shown()).toBeNull();
+  });
+
+  it('closes when its control is pressed, and stays closed until the pointer has left it', async () => {
+    const t = await tips();
+    const button = spot();
+    t.over(button);
+    t.wait(350);
+    t.send('pointerdown', { target: button });
+    t.over(button);
+    t.wait(1000);
+    expect(t.shown()).toBeNull();
+  });
+
+  it.each([
+    ['a tap on a badge', { acts: false }, 100, 'Zoom in', false],
+    ['a tap on a button', {}, 100, null, false],
+    ['a finger held on a button', {}, 500, 'Zoom in', true],
+    ['a finger held on a link', { link: true }, 500, null, false],
+  ] as const)('on touch: %s', async (_n, over, held, said, swallowed) => {
+    const t = await tips();
+    const control = spot(over);
+    const touch = { target: control, pointerType: 'touch' };
+    t.send('pointerdown', touch);
+    t.wait(held);
+    t.send('pointerup', touch);
+    expect(t.shown()).toBe(said);
+    expect(t.send('click', { target: control }).stopped).toBe(swallowed);
+  });
+
+  it.each([
+    ['is gone from the page', (n: Spot) => { n.gone = true; }, null],
+    ['has new words', (n: Spot) => { n.dataset.tip = 'Zoom out'; }, 'Zoom out'],
+  ])('follows its control when that %s', async (_n, change, said) => {
+    const t = await tips();
+    const button = spot();
+    t.over(button);
+    t.wait(350);
+    change(button);
+    t.changed();
+    expect(t.shown()).toBe(said);
+  });
+
+  it.each([['its name beside it', 'alpha', null], ['initials only', 'AL', 'alpha']])('on an avatar with %s', async (_n, around, said) => {
+    const t = await tips();
+    const av = spot({ dataset: { tip: 'alpha' } }) as unknown as { classList: object; parentElement: object };
+    av.classList = { contains: (c: string) => c === 'av' };
+    av.parentElement = { textContent: around, scrollWidth: 0, clientWidth: 0, parentElement: null };
+    t.over(av as never);
+    t.wait(350);
+    expect(t.shown()).toBe(said);
+  });
+
+  it('shows the whole of a line that is cut with an ellipsis', async () => {
+    const t = await tips();
+    t.over(spot({ dataset: {}, textContent: 'a-very-long-name', scrollWidth: 200, clientWidth: 80, ellipsis: true } as Partial<Spot>));
+    t.wait(350);
+    expect(t.shown()).toBe('a-very-long-name');
+  });
+
+  it.each([
+    ['above its control', { left: 500, top: 400 }, { left: '460px', top: '374px' }],
+    ['below where there is no room above', { left: 500, top: 10 }, { left: '460px', top: '36px' }],
+    ['inside the window at its right edge', { left: 990, top: 400 }, { left: '892px', top: '374px' }],
+    ['inside the window at its left edge', { left: 0, top: 400 }, { left: '8px', top: '374px' }],
+  ])('stands %s', async (_n, at, style) => {
+    const t = await tips();
+    t.over(spot());
+    t.wait(350);
+    t.send('pointerdown', { target: spot({ dataset: {} }) });
+    Object.assign(t.tip()!, { offsetWidth: 100, offsetHeight: 20 });
+    t.wait(1000);
+    t.over(spot({ rect: { ...at, width: 20, right: at.left + 20, bottom: at.top + 20 } }));
+    t.wait(350);
+    expect(t.tip()!.style).toMatchObject(style);
   });
 });
 
@@ -676,9 +889,9 @@ describe('copying', () => {
     cards.renderCards();
     message.body += '\nmore';
     hit(by(col, 'copy-message m7')!);
-    hit(col.find((n) => n.attrs.title === 'Copy token expiry')[0]!);
+    hit(col.find((n) => n.dataset.tip === 'Copy token expiry')[0]!);
     expect(copied).toEqual(['**Look**\n> `x`\nmore', 'token expiry']);
-    expect(col.find((n) => n.attrs.title === 'Copy m3')).toEqual([]);
+    expect(col.find((n) => n.dataset.tip === 'Copy m3')).toEqual([]);
   });
 
   it('gives the handle a group has now', async () => {

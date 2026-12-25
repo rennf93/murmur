@@ -2,7 +2,7 @@
    changes and on request, never on an event: the broker needs up to 100 ms for it on a large bus. */
 import { empty, h, radioGroup } from '../dom.js';
 import { onRedraw, state } from '../state.js';
-import { DATE_SHORT, SHORT, TIME, clientName, fmtN, nameOf, peerOf, plural } from '../format.js';
+import { MEASURED_SAYS, ESTIMATE_SAYS, SESSION_SAYS, DATE_SHORT, SHORT, TIME, clientName, fmtN, nameOf, peerOf, plural } from '../format.js';
 import { api } from '../api.js';
 import { copyBtn, openMenu } from '../windows.js';
 import { asked, session, usage, withAsked } from '../links.js';
@@ -38,8 +38,11 @@ let leftHead = null;
 const LONG_AGO = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' });
 const dateOf = (day) => (day.slice(0, 4) === String(new Date().getFullYear()) ? DATE_SHORT : LONG_AGO).format(new Date(day + 'T00:00'));
 const dayAfter = (day) => new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
+/** The days the numbers on screen are of, as words. */
+const span = () => (dayShown ? dateOf(dayShown) : dateOf(period.days[0].day) + ' to ' + dateOf(period.days.at(-1).day));
 /** null is what nobody reported, and never a zero. */
-const num = (n) => (n == null ? muted('Not reported') : h('span', { class: 'num', title: fmtN(n), text: SHORT.format(n) }));
+const num = (n, what = 'tokens', when = span()) => (n == null ? muted('Not reported')
+  : h('span', { class: 'num', tip: fmtN(n) + ' ' + what + ', ' + when, text: SHORT.format(n) }));
 const sum = (list) => list.reduce((a, b) => (b == null ? a : (a || 0) + b), null);
 
 /** A day that is one: written as the broker writes it, and in the calendar. */
@@ -99,41 +102,45 @@ async function count() {
 
 const panel = (title, explain, extra, ...kids) => h('section', { class: 'panel', 'aria-label': title },
   h('div', { class: 'panel-h' }, h('h2', { text: title, tabindex: '-1' }), explain, h('span', { class: 'spacer' }), extra), ...kids);
-const estimate = () => h('span', { class: 'badge', text: 'Estimate' });
+const estimate = () => h('span', { class: 'badge', tip: ESTIMATE_SAYS, text: 'Estimate' });
 
 function tile(label, value, kind, line, explain, to) {
   const about = why(label, ...explain);
   // A panel may carry the same title: this key keeps the focus on the tile's own button.
   about.setAttribute('data-k', 'why:kpi:' + label);
-  return h('div', { class: 'kpi' }, h('small', null, tileLink(label, to.href, to.go), about), h('b', null, value),
-    h('span', null, h('em', { class: 'badge ' + (kind === 'Measured' ? 'ok' : ''), text: kind }), ' ', h('span', { class: 'kpi-say', text: line })));
+  // With the keys held, so that a Cmd-click still opens a tab.
+  const through = (e) => e.target.closest('.num, .badge') && e.currentTarget.querySelector('.kpi-go').dispatchEvent(new MouseEvent('click', e));
+  return h('div', { class: 'kpi', onclick: through }, h('small', null, tileLink(label, to.href, to.go), about), h('b', null, value),
+    h('span', null, h('em', { class: 'badge ' + (kind === 'Measured' ? 'ok' : ''), tip: kind === 'Measured' ? MEASURED_SAYS : ESTIMATE_SAYS, text: kind }),
+      ' ', h('span', { class: 'kpi-say', text: line })));
 }
 const bySort = (sort) => ({ href: address({ sort }), go: () => { change({ sort }); landAt(sessionsHead); } });
 function tiles() {
   const { fresh, left: n } = usageSums(data);
   const toLeft = { href: address(), go: () => landAt(leftHead) };
   return h('div', { class: 'kpis' },
-    tile('New tokens', num(fresh), 'Measured', 'Read or written for the first time', ['Tokens your sessions read or wrote for the first time, '
+    tile('New tokens', num(fresh, 'new tokens'), 'Measured', 'Read or written for the first time', ['Tokens your sessions read or wrote for the first time, '
       + 'as their CLIs report them.', 'A day nobody reported is not counted as zero.'], bySort('fresh')),
-    tile('Read again from cache', num(sum(data.days.map((d) => d.cached))), 'Measured', 'Re-read at every step, priced lower',
+    tile('Read again from cache', num(sum(data.days.map((d) => d.cached)), 'tokens from cache'), 'Measured', 'Re-read at every step, priced lower',
       ['Tokens the model read again from its cache, as the CLIs report them.', 'They are priced lower than new tokens.'], bySort('cached')),
-    tile('Read through murmur', num(tokens(data.served.chars)), 'Estimate', 'What murmur put in front of your sessions',
+    tile('Read through murmur', num(tokens(data.served.chars), 'tokens through murmur'), 'Estimate', 'What murmur put in front of your sessions',
       ['Everything murmur put in front of your sessions: messages, cards, lookups and its own notes.', 'Counted in characters, four to a token.'],
       bySort('chars')),
-    n < 0 ? tile('Added by murmur', num(-n), 'Estimate', 'murmur cost more tokens than it left out',
+    n < 0 ? tile('Added by murmur', num(-n, 'tokens added'), 'Estimate', 'murmur cost more tokens than it left out',
       ['murmur\'s own text was more than what it left out.', 'The panel Left out by murmur shows the parts.'], toLeft)
-      : tile('Left out by murmur', num(n), 'Estimate', 'Tokens not read, after murmur\'s own text',
+      : tile('Left out by murmur', num(n, 'tokens left out'), 'Estimate', 'Tokens not read, after murmur\'s own text',
         ['What your sessions did not have to read, minus the text murmur added.', 'Its panel shows the parts.'], toLeft));
 }
 
 function chartPanel() {
   const swap = h('button', { type: 'button', class: 'text-btn', 'data-k': 'table', 'aria-pressed': String(view.table),
-    text: view.table ? 'Show as chart' : 'Show as table', onclick: () => change({ table: !view.table }) });
+    text: view.table ? 'Show as chart' : 'Show as table',
+    tip: 'The same numbers, ' + (view.table ? 'as bars' : 'as a list of days'), onclick: () => change({ table: !view.table }) });
   const chosen = { chosen: view.day, pick };
   const was = body.querySelector('.u-scroll');
   const el = panel('New tokens per day', why('New tokens per day', 'Each session reports the token counts its own CLI writes down. '
     + 'Only numbers leave the session, never text.', 'Subagents count toward the session that started them. Choose a day to see it alone.'),
-  [h('span', { class: 'badge ok', text: 'Measured' }), swap, copyBtn('daily numbers', () => sheet([['Day', 'New', 'From cache'],
+  [h('span', { class: 'badge ok', tip: MEASURED_SAYS, text: 'Measured' }), swap, copyBtn('daily numbers', () => sheet([['Day', 'New', 'From cache'],
     ...period.days.toReversed().map((d) => [d.day, d.fresh, d.cached])]))], h('div', { class: 'panel-b' },
     view.table ? dayTable(period.days, period.since, dateOf, num, chosen)
       : bars(period.days, period.since, dateOf, (n) => SHORT.format(n), { animate: !drawn, was, ...chosen })));
@@ -147,7 +154,9 @@ const opener = (name, cls, ...kids) => behind(name, { ...shown, data, counted: c
 const bar = (width) => h('i', { 'aria-hidden': 'true', style: { width: width + '%' } });
 function barRow(name, label, value, max, line, cls) {
   return h('div', { class: 'sv' + (value < 0 ? ' neg' : '') + (cls ? ' ' + cls : '') }, opener(name, 'sv-b',
-    h('span', { class: 'sv-l' }, h('b', { text: label }), h('span', { class: 'num', text: (value < 0 ? '-' : '') + SHORT.format(Math.abs(value)) })),
+    h('span', { class: 'sv-l' }, h('b', { text: label }), h('span', { class: 'num',
+      tip: fmtN(Math.abs(value)) + (value < 0 ? ' tokens added, ' : ' tokens, ') + span(),
+      text: (value < 0 ? '-' : '') + SHORT.format(Math.abs(value)) })),
     value ? bar((Math.abs(value) / max) * 100) : null, line ? h('small', { text: line }) : null));
 }
 function leftPanel() {
@@ -194,7 +203,7 @@ function otherPanel() {
       + '. Fewer tokens is better.' }),
     rows.map(([name, label, chars, line, cls]) => h('div', { class: 'cmp' + (cls ? ' ' + cls : '') }, opener(name, 'cmp-btn',
       h('span', null, h('b', { text: label }), h('small', { text: line })),
-      h('span', { class: 'cmp-b' }, bar(Math.max(0.6, (chars / max) * 80)), num(tokens(chars))))))));
+      h('span', { class: 'cmp-b' }, bar(Math.max(0.6, (chars / max) * 80)), num(tokens(chars), 'tokens', 'since ' + dateOf(other.since))))))));
 }
 
 const SORTS = [['fresh', 'New'], ['cached', 'From cache'], ['chars', 'Through murmur'], ['left', 'Left out'], ['handle', 'Name']];
@@ -203,38 +212,40 @@ const byName = (a, b) => a.handle.localeCompare(b.handle);
 const sorted = (rows) => [...rows].sort(view.sort === 'handle' ? byName
   : (a, b) => (b[view.sort] ?? -Infinity) - (a[view.sort] ?? -Infinity) || byName(a, b));
 
-function chip(key, text, label, items) {
-  return h('button', { type: 'button', class: 'chip', 'data-k': key, 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+function chip(key, text, label, items, tip) {
+  return h('button', { type: 'button', class: 'chip', 'data-k': key, 'aria-haspopup': 'menu', 'aria-expanded': 'false', tip,
     onclick: (e) => openMenu(e.currentTarget, items(), { label }) }, text);
 }
 const groupChip = () => chip('group', view.group ? '@' + view.group : 'Any group', 'Group', () => [null, ...state.groups.map((g) => g.name)]
   // A group and one session are not combined: choosing one leaves the other.
-  .map((g) => ({ label: g || 'Any group', checked: view.group === g, run: () => show({ group: g, session: null }) })));
+  .map((g) => ({ label: g || 'Any group', checked: view.group === g, run: () => show({ group: g, session: null }) })), 'Show the sessions of one group');
 const sortChip = () => chip('sort', 'Sort: ' + SORTS.find((s) => s[0] === view.sort)[1], 'Sort by', () => SORTS
-  .map(([id, label]) => ({ label, checked: view.sort === id, run: () => change({ sort: id }) })));
+  .map(([id, label]) => ({ label, checked: view.sort === id, run: () => change({ sort: id }) })), 'Change the order of the sessions');
 
 /** The row of the session already shown leads on to its own page. */
 const sessionTo = (s) => (view.session ? session(s.handle) : address({ session: s.handle, group: null }));
 function sessionWho(s) {
   return h('div', { class: 'who' }, avatar(s.handle, '', peerOf(s.handle)?.presence), h('div', null,
-    h('a', { class: 'who-name', href: sessionTo(s), 'data-k': 's:' + s.handle }, clip(nameOf(s.handle))),
+    h('a', { class: 'who-name', href: sessionTo(s), 'data-k': 's:' + s.handle, tip: view.session ? SESSION_SAYS : 'Show this session alone' },
+      clip(nameOf(s.handle))),
     h('small', { class: 'clip', text: clientName(s.client) || 'Unknown client' })));
 }
 const modelOf = (s) => (s.model ? clip(s.model) : muted('Not reported'));
 function sessionRow(s) {
   const cell = (label, ...kids) => h('td', { 'data-l': label, class: label === 'Model' ? null : 'r' }, kids);
   // On a phone there is no heading row, so the value itself says it is an estimate.
-  const estimated = (label, chars) => cell(label, h('span', null, num(tokens(chars)), h('span', { class: 'u-est muted', text: ' estimate' })));
+  const estimated = (label, chars, what) => cell(label, h('span', null, num(tokens(chars), what), h('span', { class: 'u-est muted', text: ' estimate' })));
   const row = h('tr', null, h('td', { class: 'who-cell' }, sessionWho(s)),
-    cell('Model', modelOf(s)), cell('New', num(s.fresh)), cell('From cache', num(s.cached)),
-    estimated('Through murmur', s.chars), estimated('Left out', s.left));
+    cell('Model', modelOf(s)), cell('New', num(s.fresh, 'new tokens')), cell('From cache', num(s.cached, 'tokens from cache')),
+    estimated('Through murmur', s.chars, 'tokens through murmur'), estimated('Left out', s.left, 'tokens left out'));
   return rowLink(row, sessionTo(s));
 }
 function sessionCard(s) {
   const fact = (label, value) => [h('dt', { text: label }), h('dd', null, value)];
   const card = h('article', { class: 'panel card-box' }, h('div', { class: 'card-h' }, sessionWho(s)), h('dl', { class: 'card-facts' },
-    fact('Model', modelOf(s)), fact('New', num(s.fresh)), fact('From cache', num(s.cached)),
-    fact('Through murmur (estimate)', num(tokens(s.chars))), fact('Left out (estimate)', num(tokens(s.left)))));
+    fact('Model', modelOf(s)), fact('New', num(s.fresh, 'new tokens')), fact('From cache', num(s.cached, 'tokens from cache')),
+    fact('Through murmur (estimate)', num(tokens(s.chars), 'tokens through murmur')),
+    fact('Left out (estimate)', num(tokens(s.left), 'tokens left out'))));
   return rowLink(card, sessionTo(s));
 }
 function sessionTable(list) {
@@ -252,7 +263,8 @@ const sessionSheet = () => sheet([['Session', 'Model', 'New', 'From cache', 'Thr
 function sessionPanel() {
   const box = h('div', null, sessionList());
   const el = panel('By session', why('By session', 'One row for each session that read or reported something in the time shown.',
-    'Choose a row to see that session alone.'), [h('span', { class: 'num muted', text: fmtN(data.sessions.length) }), sortChip(), groupChip(),
+    'Choose a row to see that session alone.'), [h('span', { class: 'num muted', tip: 'Sessions listed below', text: fmtN(data.sessions.length) }),
+      sortChip(), groupChip(),
     layoutSwitch('usage', box, () => box.replaceChildren(sessionList())), data.sessions.length ? copyBtn('session numbers', sessionSheet) : null], box);
   sessionsHead = el.querySelector('h2');
   return el;
@@ -264,28 +276,28 @@ function countedLine() {
   const since = data.since ? ' Counting since ' + dateOf(data.since) + ': nothing earlier is in these numbers.' : '';
   return h('p', { class: 'u-counted muted' }, (failed ? 'murmur cannot be reached. ' : '') + 'Counted at ' + TIME.format(countedAt) + '.' + since
     + (view.group ? ' Only the ' + plural(data.sessions.length, 'session', 'sessions') + ' of @' + view.group + '.' : '') + ' ',
-  h('button', { type: 'button', class: 'text-btn', 'data-k': 'again', text: 'Count again', onclick: () => count() }));
+  h('button', { type: 'button', class: 'text-btn', 'data-k': 'again', text: 'Count again', tip: 'Read the numbers again', onclick: () => count() }));
 }
 
 function whoHead(handle) {
   const peer = peerOf(handle);
   faced = !!peer;
-  return h('div', { class: 'u-who' }, avatar(handle, '', peer?.presence), h('h2', { title: handle, text: nameOf(handle) }),
-    h('a', { class: 'btn btn-outline btn-s', href: session(handle), 'data-k': 'open', text: 'Open session' }),
-    h('a', { class: 'btn btn-ghost btn-s', href: address({ session: null }), 'data-k': 'allsessions', text: 'All sessions' }));
+  return h('div', { class: 'u-who' }, avatar(handle, '', peer?.presence), h('h2', { text: nameOf(handle) }),
+    h('a', { class: 'btn btn-outline btn-s', href: session(handle), 'data-k': 'open', tip: SESSION_SAYS, text: 'Open session' }),
+    h('a', { class: 'btn btn-ghost btn-s', href: address({ session: null }), 'data-k': 'allsessions', tip: 'Show every session again', text: 'All sessions' }));
 }
 function dayLine(day) {
   // The button goes with the day: the focus moves to the bar or row that was chosen.
   const whole = () => { body.querySelector('[data-k="bar:' + day + '"], [data-k="day:' + day + '"]')?.focus(); show({ day: null }); };
   return h('p', { class: 'u-day' }, h('b', { text: 'Showing ' + dateOf(day) + ' only.' }),
-    h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'whole', text: 'Whole period', onclick: whole }));
+    h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'whole', text: 'Whole period', tip: 'Show every day again', onclick: whole }));
 }
 function numbers() {
   if (!period) return failed ? failure(failed, count) : skeleton();
   if (period.days === null) return restartNote();
   if (period.since === null) {
     return h('div', { class: 'panel' }, empty('chart', 'Nothing counted yet', 'Numbers are only counted from the day the new broker runs.',
-      { label: 'Count again', run: () => count() }));
+      { label: 'Count again', tip: 'Read the numbers again', run: () => count() }));
   }
   const day = dayShown ? [dayLine(dayShown)] : [];
   // An older broker knows the period and not one day of it.
@@ -316,7 +328,8 @@ start({
     body = h('div', { class: 'u-body' });
     readView();
     say();
-    const periods = radioGroup([{ label: '7 days', value: 7 }, { label: '14 days', value: 14 }, { label: 'All', value: 0 }], view.days,
+    const periods = radioGroup([{ label: '7 days', value: 7, tip: 'The last seven days' }, { label: '14 days', value: 14, tip: 'The last two weeks' },
+      { label: 'All', value: 0, tip: 'Everything counted' }], view.days,
       (v) => show({ days: v, day: null }), 'Period', 'seg2');
     main.replaceChildren(h('div', { class: 'page-in' }, h('div', { class: 'ph' }, h('div', { class: 'ph-t' },
       h('p', { text: 'What your sessions spend, and what murmur saves or costs them.' })), periods), body));

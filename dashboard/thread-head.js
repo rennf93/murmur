@@ -1,13 +1,16 @@
 /* One thread's header and details. */
 import { $, cutName, debounce, el, elsewhere, h, icon } from './dom.js';
 import { onRedraw, redraw, state } from './state.js';
-import { ago, fmtN, nameOf, peerOf, plural, subjectParts } from './format.js';
+import {
+  COUNT_SAYS, GROUP_SAYS, STATE_SAYS, WAITING_SAYS, ago, fmtN, nameOf, peerOf, plural, subjectParts
+} from './format.js';
+import { KEY, withKey } from './keymap.js';
 import { api } from './api.js';
 import { closePop, copyText, once, openMenu, openPopover, openedPop, toast } from './windows.js';
 import { chat, group, search, thread, where, withAsked } from './links.js';
 import { headGroups } from './group-facts.js';
 import { atMostEvery } from './pace.js';
-import { chatTo, openMessage, openRef } from './jump.js';
+import { chatTo, openMessage, openRef, refTip } from './jump.js';
 import { avatar, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
 import { listButton, paintFolds, toggleInfo } from './nav.js';
 import { foldSection, prefs } from './prefs.js';
@@ -22,10 +25,9 @@ import { OLD, none } from './rows.js';
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
 /** A link with the other thread's title, in the title's own style. */
 function threadLink(id) {
-  const a = h('a', { href: thread(id) });
+  const a = h('a', { href: thread(id), tip: 'Open that thread' });
   const paint = (name, first) => {
     const sp = subjectParts(name, first);
-    a.title = sp.full;
     a.replaceChildren(...[sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || 'Thread t' + id].filter(Boolean));
   };
   const known = state.index.get(id);
@@ -53,7 +55,7 @@ export async function relink(t) {
 }
 /** The thread's own group, "No group" where it would stand, and apart from it the other groups it was sent to. */
 function groupBadges(own, sent) {
-  const badge = (name) => h('a', { class: 'badge grp', href: group(name), text: '@' + name });
+  const badge = (name) => h('a', { class: 'badge grp', href: group(name), tip: GROUP_SAYS, text: '@' + name });
   const more = sent.length > 1
     ? Object.assign(plusBtn(sent.length - 1, 'Groups', () => sent.map(groupItem), 'badge'), { id: 'tv-plus-groups' }) : null;
   if (own === undefined) return sent.length ? [badge(sent[0]), more] : null;
@@ -95,7 +97,7 @@ function actions(t) {
   ].filter(Boolean);
 }
 const detailsButton = () => h('button', { type: 'button', class: 'icon-btn sm info-btn', id: 'tv-info-btn', 'aria-label': 'Thread details',
-  tip: 'Hide or show the details ( ] )', onclick: (e) => {
+  tip: withKey('Hide or show the details', KEY.info), onclick: (e) => {
     if (window.matchMedia('(min-width: 1280px)').matches) toggleInfo();
     else openPopover(e.currentTarget, infoNodes(state.thread), { label: 'Thread details', cls: 'tv-pop', align: 'end' });
   } }, icon('panelr', 's'));
@@ -113,22 +115,24 @@ export function buildHead(t) {
     } }, icon('left')),
     h('div', { class: 'tv-head-main' },
       h('div', { class: 'tv-title', id: 'tv-titlebox' },
-        h('h2', { id: 'tv-title', title: sp.full }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
-          h('span', { class: 'tv-t', title: sp.full, onclick: startRename, text: sp.text || 'Thread t' + t.id })),
+        h('h2', { id: 'tv-title' }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
+          h('span', { class: 'tv-t', tip: 'Click to rename', onclick: startRename, text: sp.text || 'Thread t' + t.id })),
         h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename }, icon('pencil', 's'))),
       h('div', { class: 'tv-meta' },
         // An announcement would be a row of everyone.
         t.writers ? h('span', { class: 'who', text: 'To everyone' }) : plusId(stack(threadParticipants(t), 6), 'tv-plus-people'),
-        h('span', { class: 'num', id: 'tv-count', text: plural(threadCount(t), 'message', 'messages') }),
+        h('span', { class: 'num', id: 'tv-count', tip: COUNT_SAYS, text: plural(threadCount(t), 'message', 'messages') }),
         groupBadges(own, sent),
-        resolved ? h('span', { class: 'badge ok' }, icon('check', 'xs'), 'Resolved') : null,
-        t.archived ? h('span', { class: 'badge', text: 'Archived' }) : null,
+        resolved ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved }, icon('check', 'xs'), 'Resolved') : null,
+        t.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null,
         h('span', { class: 'wait-slot', id: 'tv-wait' })),
       // It says where to write: a line of its own.
       linkLine('Goes on in', t.continuedBy)),
     h('div', { class: 'tv-actions' },
       h('span', { class: 'wait-slot', id: 'tv-done' }),
-      h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-resolve', onclick: () => bulkApply(resolved ? 'reopen' : 'resolve', [t.id]) },
+      h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-resolve',
+        tip: withKey(resolved ? 'Open this thread again' : 'Say this thread is finished', KEY.resolve),
+          onclick: () => bulkApply(resolved ? 'reopen' : 'resolve', [t.id]) },
         icon(resolved ? 'undo' : 'ccheck', 's'), h('span', { class: 'btn-text', text: resolved ? 'Reopen' : 'Resolve' })),
       h('button', { type: 'button', class: 'icon-btn sm', id: 'tv-more', 'aria-label': 'More thread actions', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
         onclick: (e) => openMenu(e.currentTarget, actions(t), { align: 'end', label: 'Thread actions' }) }, icon('dots')),
@@ -190,7 +194,7 @@ function startRename() {
 /** One part of the details, folded by its title; which are folded is remembered. */
 function section(id, title, n, ...body) {
   const box = h('div', { class: 'sec-b', hidden: prefs.shut.has(id) }, body);
-  const btn = h('button', { type: 'button', 'data-k': id, 'aria-expanded': String(!box.hidden), onclick: () => {
+  const btn = h('button', { type: 'button', 'data-k': id, 'aria-expanded': String(!box.hidden), tip: 'Show or hide this part', onclick: () => {
     box.hidden = !box.hidden;
     btn.setAttribute('aria-expanded', String(!box.hidden));
     foldSection(id, box.hidden);
@@ -200,7 +204,7 @@ function section(id, title, n, ...body) {
 /** Where the thread belongs, what it grew out of and how it goes on. An older broker says nothing of groups. */
 function about(t) {
   const row = (label, ...value) => [h('dt', { text: label }), h('dd', null, value)];
-  const link = (name) => h('a', { href: group(name), 'data-k': 'g:' + name, text: '@' + name });
+  const link = (name) => h('a', { href: group(name), 'data-k': 'g:' + name, tip: GROUP_SAYS, text: '@' + name });
   const of = groupOfThread(t.id);
   const own = t.group ? link(t.group) : t.group === null && state.groups.length ? 'No group' : null;
   const chain = [['Grew out of', t.parent], ['Goes on from', t.continues], ['Goes on in', t.continuedBy]];
@@ -217,7 +221,7 @@ function about(t) {
 function personRow(handle, sub, action) {
   const it = personItem(handle);
   const p = peerOf(handle);
-  return h('div', { class: 'ti-row' }, h(it.href ? 'a' : 'div', { class: 'ti', href: it.href, 'data-k': 'p:' + handle },
+  return h('div', { class: 'ti-row' }, h(it.href ? 'a' : 'div', { class: 'ti', href: it.href, tip: it.tip, 'data-k': 'p:' + handle },
     avatar(handle, 's', p && !p.isOwner ? p.presence : null), cutName(it.label), h('small', { text: sub === undefined ? it.sub : sub })), action);
 }
 const letOut = once(async (t, handle, left) => {
@@ -234,7 +238,8 @@ function peopleSection(t) {
   const button = (x, cls, label, left, props) => h('button', { type: 'button', class: cls, 'data-k': 'x:' + x, 'aria-label': label,
     onclick: () => letOut(t, x, left), ...props }, left ? icon('x', 's') : null);
   const removeBtn = (x) => button(x, 'icon-btn sm', 'Remove ' + nameOf(x) + ' from this thread', true);
-  const backBtn = (x) => button(x, 'btn btn-outline btn-s', 'Add back ' + nameOf(x) + ' to this thread', false, { text: 'Add back' });
+  const backBtn = (x) => button(x, 'btn btn-outline btn-s', 'Add back ' + nameOf(x) + ' to this thread', false,
+    { text: 'Add back', tip: 'Let them into this thread again' });
   // Under a heading of their own, so a long name has the room beside its button.
   const out = (title, removed) => {
     const list = (t.left || []).filter((x) => x.removed === removed);
@@ -247,7 +252,7 @@ function showPeople(t) {
   foldSection('people', false);
   openPopover($('#tv-more', el.view), peopleSection(t), { label: 'People', cls: 'tv-pop', align: 'end' });
 }
-const decidedRow = (t) => (d) => h('a', { href: thread(t.id, d.id), class: 'ti two-l', 'data-k': 'd' + d.id, onclick: (e) => {
+const decidedRow = (t) => (d) => h('a', { href: thread(t.id, d.id), class: 'ti two-l', 'data-k': 'd' + d.id, tip: 'Jump to this decision', onclick: (e) => {
   if (elsewhere(e)) return;
   e.preventDefault();
   closePop(false);
@@ -256,9 +261,10 @@ const decidedRow = (t) => (d) => h('a', { href: thread(t.id, d.id), class: 'ti t
 const FILES_SHOWN = 8;
 let allFilesOf = null; // the thread whose files are all shown
 function files(t, refs) {
-  const chip = (r) => h('button', { type: 'button', class: 'badge mono', title: r, 'data-k': 'f:' + r, onclick: () => openRef(r), text: r });
+  const chip = (r) => h('button', { type: 'button', class: 'badge mono', tip: refTip(r), 'data-k': 'f:' + r, onclick: () => openRef(r), text: r });
   const box = h('div', { class: 'ti-refs' }, refs.slice(0, allFilesOf === t.id ? refs.length : FILES_SHOWN).map(chip));
-  const more = refs.length > box.children.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s sec-more', 'data-k': 'all', onclick: () => {
+  const more = refs.length > box.children.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s sec-more', 'data-k': 'all',
+    tip: 'List every file and message', onclick: () => {
     allFilesOf = t.id;
     const first = chip(refs[FILES_SHOWN]);
     box.append(first, ...refs.slice(FILES_SHOWN + 1).map(chip));
@@ -318,12 +324,13 @@ export function paintHead() {
   const actSlot = $('#tv-done', el.view);
   if (!t || !pillSlot || !actSlot) return;
   const ids = threadWaitingIds(t);
-  pillSlot.replaceChildren(ids.length ? h('span', { class: 'badge waiting num', title: plural(ids.length, 'message', 'messages') + ' waiting on you',
+  pillSlot.replaceChildren(ids.length ? h('span', { class: 'badge waiting num', tip: WAITING_SAYS,
     text: 'Waiting on you: ' + fmtN(ids.length) }) : '');
   const had = actSlot.contains(document.activeElement);
   actSlot.dataset.n = String(ids.length);
   actSlot.replaceChildren(ids.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-done-btn',
-    onclick: () => markDone(threadWaitingIds(t)) }, icon('check2', 's'), h('span', { class: 'btn-text', text: 'Mark done' })) : '');
+    tip: 'Take them all off your waiting list without an answer', onclick: () => markDone(threadWaitingIds(t)) }, icon('check2', 's'), h('span',
+      { class: 'btn-text', text: 'Mark done' })) : '');
   if (had && !ids.length) { const d = $('.dock textarea', el.view); if (d) d.focus(); }
   if (state.dock) state.dock.paint();
 }

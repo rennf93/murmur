@@ -84,7 +84,8 @@ function makeRow(p) {
   const st = h('span', { class: 'st', 'aria-hidden': 'true' });
   const sr = h('span', { class: 'sr-only' });
   // A press focuses the row under the pointer: that stays the pointer's choice.
-  const node = h('a', { class: 'talk-r', href: withAsked(map(who), { period: 'hour' }), 'data-k': who, onpointerenter: () => point({ who }),
+  const node = h('a', { class: 'talk-r', href: withAsked(map(who), { period: 'hour' }), 'data-k': who, tip: 'Open the map around it',
+    onpointerenter: () => point({ who }),
     onfocus: () => { if (hover?.who !== who) point({ who, keys: true }); } },
     av, cutName(nameOf(who)), h('span', { class: 'where', text: folderOf(p.cwd) }), st, sr);
   return { node, av, st, sr };
@@ -103,8 +104,9 @@ function build(host, zones, rest, drawn, owner) {
   const rows = new Map();
   const row = (p) => { const r = makeRow(p); rows.set(p.handle, r); return r.node; };
   const list = [owner ? row(owner) : null, zones.flatMap(([zone, mine]) => [
-    h('div', { class: 'talk-m' }, zone, h('span', { class: 'num', text: String(mine.length) })), ...mine.map(row)]),
-  rest.length ? h('button', { type: 'button', class: 'talk-r talk-more', 'data-k': 'more', onclick: (e) => showList(e.currentTarget, 'Also live',
+    h('div', { class: 'talk-m' }, zone, h('span', { class: 'num', tip: 'Live sessions on this machine', text: String(mine.length) })), ...mine.map(row)]),
+  rest.length ? h('button', { type: 'button', class: 'talk-r talk-more', 'data-k': 'more', tip: 'List the other live sessions',
+    onclick: (e) => showList(e.currentTarget, 'Also live',
     rest.map(({ handle }) => ({ label: nameOf(handle), sub: stateText(state.peerMap.get(handle)), href: session(handle) }))) },
   rest.length + ' more') : null];
   const order = [...rows.keys()];
@@ -214,6 +216,9 @@ function fill() {
     x.num.classList.toggle('now', fresh(x.pair));
     x.line.setAttribute('stroke-width', width(x.pair.count));
     x.num.textContent = String(x.pair.count);
+    const said = nameOf(x.a) + ' and ' + nameOf(x.b) + ': ' + plural(x.pair.count, 'message', 'messages') + ' in the last hour';
+    x.num.dataset.tip = said;
+    x.hit.dataset.tip = said;
   }
 }
 
@@ -246,9 +251,9 @@ function caption(sel) {
   const to = newest?.threadId === undefined ? null : thread(newest.threadId, newest.messageId);
   const away = !!hover && !hover.keys && !view.cap.contains(document.activeElement);
   draw(view.cap, JSON.stringify([whole, small, to, away]), () => [
-    h('div', null, h('p', { title: whole }, line), small ? h('small', { title: small, text: small }) : null),
+    h('div', null, h('p', { tip: whole === line.map((x) => x.textContent ?? x).join('') ? null : whole }, line), small ? h('small', { text: small }) : null),
     // From a row chosen by keyboard, focus here goes back to what was chosen at rest: it opens what its caption says from then on.
-    to ? h('a', { class: 'btn btn-outline btn-s' + (away ? ' gone' : ''), href: to, 'data-k': 'open', text: 'Open',
+    to ? h('a', { class: 'btn btn-outline btn-s' + (away ? ' gone' : ''), href: to, 'data-k': 'open', tip: 'Read the newest message', text: 'Open',
       onfocus: () => { if (hover?.keys) point(null); } }) : null]);
 }
 function light() {

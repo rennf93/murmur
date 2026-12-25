@@ -33,7 +33,7 @@ function written(node: Node): Node | undefined {
 /** Whether it is state, or a property of it. A call on the way makes a copy, and ends the search. */
 // What the browser brings; anything else a module names is its own or imported.
 const GLOBALS = new Set([...Object.getOwnPropertyNames(globalThis), 'window', 'document', 'location', 'history', 'localStorage', 'sessionStorage',
-  'addEventListener', 'removeEventListener', 'dispatchEvent', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame',
+  'addEventListener', 'removeEventListener', 'dispatchEvent', 'MouseEvent', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame',
   'innerWidth', 'innerHeight', 'getSelection', 'open', 'Node', 'Element', 'HTMLElement', 'DocumentFragment', 'EventSource', 'ResizeObserver',
   'IntersectionObserver', 'MutationObserver', 'CSS', 'scrollTo',
   // theme.js, a plain script every page loads first.
@@ -275,5 +275,50 @@ describe('dashboard addresses', () => {
     const found = readFileSync(new URL(file, DIR), 'utf8').split('\n')
       .flatMap((text, i) => (/['"`](?:#\/|\/(?:chat|group|session|settings))/.test(text) ? ['line ' + String(i + 1) + ': ' + text.trim()] : []));
     expect(found).toEqual([]);
+  });
+});
+
+/** Every `title` a browser would show as its own tooltip: an attribute given to h() or svg(), one set on an element, an SVG title. */
+function nativeTitles(code: string): string[] {
+  const found: string[] = [];
+  for (const node of nodes(parseAst(code) as unknown as Node)) {
+    const { type, callee, left } = node as Node & { callee?: Node & { name?: string; property?: { name?: string } }; left?: Node & { object?: Node & { name?: string }; property?: { name?: string } } };
+    const args = (node as Node & { arguments?: Array<Node & { value?: unknown; properties?: Array<Node & { key?: { name?: string; value?: unknown } }> }> }).arguments ?? [];
+    const builds = type === 'CallExpression' && (callee?.name === 'h' || callee?.name === 'svg');
+    const titled = builds && args[1]?.properties?.some((p) => (p.key?.name ?? p.key?.value) === 'title');
+    const shape = builds && args[0]?.value === 'title';
+    const set = type === 'CallExpression' && callee?.property?.name === 'setAttribute' && args[0]?.value === 'title';
+    const assigned = type === 'AssignmentExpression' && left?.property?.name === 'title' && left.object?.name !== 'document';
+    if (titled || shape || set || assigned) found.push(code.slice(node.start, node.end).split('\n')[0]!);
+  }
+  return found;
+}
+
+describe('one tooltip, no native one', () => {
+  it.each([
+    ['an attribute', "h('a', { title: 'x' })"], ['an SVG title', "svg('title', {})"], ['a property', "n.title = 'x';"], ['setAttribute', "n.setAttribute('title', 'x');"],
+  ])('is told by %s', (_n, code) => { expect(nativeTitles(code)).toHaveLength(1); });
+
+  it('leaves the title of the document and of a plain object alone', () => {
+    expect(nativeTitles("document.title = 'x'; const item = { title: 'x' }; h('a', { tip: item.title });")).toEqual([]);
+  });
+
+  const files = readdirSync(DIR, { recursive: true }).map(String).filter((f) => /\.(js|html)$/.test(f));
+
+  it.each(files)('has none in %s', (file) => {
+    const text = readFileSync(new URL(file, DIR), 'utf8');
+    expect(file.endsWith('.js') ? nativeTitles(text) : text.match(/<[^>]*\stitle=[^>]*>/g) ?? []).toEqual([]);
+  });
+});
+
+describe('the keys', () => {
+  const read = (file: string): string => readFileSync(new URL(file, DIR), 'utf8');
+
+  it.each([['KEY', ['keys.js']], ['GO', ['keys.js', 'jump.js']]] as const)('of %s each have a handler', async (name, handlers) => {
+    const table = await import(new URL('keymap.js', DIR).href) as Record<string, Record<string, string>>;
+    const code = handlers.map(read).join('\n');
+    // KEY.go is handled by being waited for; GO names the places, which the handlers look up in the table.
+    const unhandled = Object.keys(table[name]!).filter((k) => !new RegExp(name + '\\.' + k + '\\b').test(code));
+    expect(unhandled).toEqual([]);
   });
 });

@@ -2,7 +2,7 @@
 import { h, icon, rolls, sk, skRow } from '../dom.js';
 import { brokerAway } from '../api.js';
 import { onRedraw, state } from '../state.js';
-import { ago, fmtN, machineOf, momentOf, nameOf, peerOf, plural, rel } from '../format.js';
+import { SESSION_SAYS, ago, fmtN, machineOf, momentOf, nameOf, peerOf, plural, rel } from '../format.js';
 import { chat, session, sessions, withAsked } from '../links.js';
 import { healthSoon } from '../store.js';
 import { avatar, personItem, plusBtn } from '../people.js';
@@ -39,6 +39,8 @@ const ABOUT = {
   near: ['Close to a limit', 'Sessions with 150 or more messages still on their way to them. At 200, new messages to one are refused.',
     'It goes down as the session takes them in, or when you clear them on its page.'],
 };
+const COUNTS = { waiting: 'Sessions that wait for a reply', near: 'Sessions close to the limit', machines: 'Machines on this bus',
+  undelivered: 'Messages still on their way', refused: 'Refused since the broker started' };
 /** `to` is the panel the tile leads to, `spot` the place in it when that is not its heading. */
 function number(key, to, spot = () => parts.panels[to].head) {
   const [label, ...lines] = ABOUT[key];
@@ -53,7 +55,7 @@ function setNumber(k, key, value, line) {
   rolls(k.value, key);
 }
 function panel(key, title, explain, note) {
-  const count = h('span', { class: 'num' });
+  const count = h('span', { class: 'num', tip: COUNTS[key] });
   const body = h('div', { class: 'panel-rows' });
   const said = note ? h('span', { class: 'muted map-note', text: note }) : null;
   const head = h('h2', { id: 'hl-' + key, text: title, tabindex: '-1' });
@@ -80,7 +82,7 @@ function paintNumbers(a, down) {
 /** The first `most` rows and, until it is pressed, a row that opens the rest where they are. */
 function upTo(name, list, most, row) {
   if (parts.open.has(name) || list.length <= most) return list.map(row);
-  return [...list.slice(0, most).map(row), h('button', { type: 'button', class: 'att att-more', 'data-k': 'all', onclick: () => {
+  return [...list.slice(0, most).map(row), h('button', { type: 'button', class: 'att att-more', 'data-k': 'all', tip: 'List the rest here', onclick: () => {
     parts.open.add(name);
     paint();
     // The button went: the focus goes to the first row it brought, or to what that row opens.
@@ -104,13 +106,14 @@ function nearRow(s) {
   const own = s.handle === state.owner;
   const to = own ? chat() : session(s.handle);
   const row = h('div', { class: 'att' }, avatar(s.handle),
-    h('a', { class: 'att-t', href: to, 'data-k': 'n:' + s.handle }, h('b', { title: s.handle, text: own ? 'You' : nameOf(s.handle) }),
+    h('a', { class: 'att-t', href: to, 'data-k': 'n:' + s.handle, tip: own ? 'See what waits for you in Chat' : SESSION_SAYS }, h('b',
+      { text: own ? 'You' : nameOf(s.handle) }),
       h('small', { text: fmtN(s.backlog) + ' of ' + fmtN(s.limit) + ' messages waiting' })),
     h('span', { class: 'fill', 'aria-hidden': 'true' }, h('i', { style: { width: Math.min(100, (s.backlog / s.limit) * 100) + '%' } })),
     own || !p || live(p) ? null : h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'a' + s.handle,
-      'aria-label': 'Archive ' + nameOf(s.handle), onclick: () => archive([s.handle]) }, 'Archive'),
+      'aria-label': 'Archive ' + nameOf(s.handle), tip: 'Hide this session from the lists', onclick: () => archive([s.handle]) }, 'Archive'),
     own ? null : h('a', { class: 'btn btn-outline btn-s', href: to, 'data-k': 'o' + s.handle,
-      'aria-label': 'Open ' + nameOf(s.handle) }, 'Open'));
+      'aria-label': 'Open ' + nameOf(s.handle), tip: SESSION_SAYS }, 'Open'));
   return rowLink(row, to);
 }
 function paintNear(a) {
@@ -140,10 +143,11 @@ function machineRow(m) {
   const sub = m.bus ? 'Holds the bus, ' + when : m.heardAt ? 'Heard ' + heard(m) : 'Not heard yet';
   const to = withAsked(sessions(), { machine: machineOf(m.name) });
   const row = h('div', { class: 'att mach' }, h('span', { class: 'att-i' }, icon('screen', 's')),
-    h('a', { class: 'att-t', href: to, 'data-k': 'm:' + m.name }, h('b', { title: m.name, text: m.name }), h('small', { text: sub })),
+    h('a', { class: 'att-t', href: to, 'data-k': 'm:' + m.name, tip: 'Show the sessions on this machine' }, h('b', { text: m.name }), h('small',
+      { text: sub })),
     h('span', { class: 'stack' }, on.slice(0, 4).map((x) => avatar(x)),
       on.length > 4 ? plusBtn(on.length - 4, 'Sessions', () => on.map(personItem), 'more') : null),
-    h('span', { class: 'muted num', text: fmtN(m.live) + ' live' }));
+    h('span', { class: 'muted num', tip: 'Sessions running there now', text: fmtN(m.live) + ' live' }));
   return rowLink(row, to);
 }
 function paintQueued(a) {

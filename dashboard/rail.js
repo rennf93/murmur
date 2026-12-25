@@ -2,6 +2,7 @@
    beside it. On a phone the entries that do not fit are under More. */
 import { $, el, h } from './dom.js';
 import { fmtN, plural } from './format.js';
+import { GO, withGo } from './keymap.js';
 import { ROOT, health, map, search, settings, usage } from './links.js';
 import { openMenu } from './windows.js';
 
@@ -11,8 +12,7 @@ let name = document.title.replace(/ - murmur$/, '');
 const paintTitle = () => { document.title = (count ? '(' + count + ') ' : '') + name + ' - murmur'; };
 /** The heading of the page, and in the tab's title what follows the count: the heading and the part of it shown. */
 export function setPageName(heading, part = '') {
-  el.title.textContent = heading;
-  el.title.title = heading;
+  el.pageTitle.textContent = heading;
   name = heading + part;
   paintTitle();
 }
@@ -22,7 +22,7 @@ export function setCount(n) {
   count = n;
   const old = $('.rb', link);
   if (old) old.remove();
-  if (n) link.append(h('span', { class: 'rb', text: fmtN(n) }));
+  if (n) link.append(h('span', { class: 'rb', tip: plural(n, 'message', 'messages') + ' waiting on you', text: fmtN(n) }));
   paintTitle();
   el.favicon.href = ROOT + (n ? 'logo-dot.svg' : 'logo.svg');
 }
@@ -30,15 +30,26 @@ export function setCount(n) {
 export function setProblems(n) {
   for (const link of [$('.r-health', el.rail), $('.r-more', el.rail)]) {
     $('.rb', link)?.remove();
-    if (n) link.append(h('span', { class: 'rb bad', title: plural(n, 'problem', 'problems'), text: fmtN(n) }));
+    if (n) link.append(h('span', { class: 'rb bad', tip: plural(n, 'problem', 'problems') + ' listed on Health', text: fmtN(n) }));
   }
+}
+const ABOUT = { overview: 'What needs you and what happens now', map: 'Who talks with whom', chat: 'Read and answer threads',
+  groups: 'Your groups and their threads', sessions: 'Every agent on the bus and what it does', usage: 'Tokens used, and what murmur left out',
+  health: 'Who waits on whom, machines, refused messages', settings: 'Theme, profile, access and version' };
+/** Each entry of the rail says what its page answers, and its key. */
+export function tipRail() {
+  for (const [id, says] of Object.entries(ABOUT)) {
+    const link = $('.r-' + id, el.rail);
+    if (link) link.dataset.tip = GO[id] ? withGo(says, GO[id]) : says;
+  }
+  $('.r-more', el.rail).dataset.tip = 'Map, Search, Usage, Health and Settings';
 }
 export function wireMore() {
   $('.r-more', el.rail).addEventListener('click', (e) => openMenu(e.currentTarget, [
-    { label: 'Map', icon: 'map', href: map() },
-    { label: 'Search', icon: 'search', href: search() },
-    { label: 'Usage', icon: 'chart', href: usage() },
-    { label: 'Health', icon: 'pulse', href: health() },
-    { label: 'Settings', icon: 'gear', href: settings() },
+    { label: 'Map', tip: ABOUT.map, icon: 'map', href: map() },
+    { label: 'Search', tip: 'Find any message by its words', icon: 'search', href: search() },
+    { label: 'Usage', tip: ABOUT.usage, icon: 'chart', href: usage() },
+    { label: 'Health', tip: ABOUT.health, icon: 'pulse', href: health() },
+    { label: 'Settings', tip: ABOUT.settings, icon: 'gear', href: settings() },
   ], { label: 'More pages' }));
 }

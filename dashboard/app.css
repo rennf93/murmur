@@ -471,7 +471,8 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .prose > * + * { margin-top: 10px; }
 .prose p { white-space: pre-line; }
 .prose .hd { font-weight: 600; }
-.prose ul, .prose ol { padding-left: 20px; }
+.prose ul { padding-left: 20px; }
+.prose ol { padding-left: calc(3ch + 8px); font-variant-numeric: tabular-nums; }
 .prose li { padding-left: 2px; white-space: pre-line; }
 .prose li + li { margin-top: 3px; }
 .prose code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); white-space: pre-wrap; }
@@ -748,7 +749,10 @@ textarea.sm { min-height: 56px; }
 .mi-ck { margin-left: auto; color: var(--fg-2); }
 .mi kbd { margin-left: auto; }
 .menu-sep { height: 1px; margin: 4px -4px; background: var(--line); }
-.tip { position: fixed; z-index: 90; max-width: 260px; padding: 5px 10px; border-radius: 6px; background: var(--fg); color: var(--surface-0); font-size: 12px; line-height: 16px; pointer-events: none; }
+.tip { position: fixed; z-index: 90; width: max-content; max-width: min(260px, calc(100vw - 16px)); padding: 5px 10px; border-radius: 6px; background: var(--fg); color: var(--surface-0); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.tip > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+@media (forced-colors: active) { .tip { border: 1px solid CanvasText; } }
+@media (pointer: coarse) { button, .badge, .num, time { -webkit-touch-callout: none; user-select: none; } }
 .tip.in { animation: pop-in 120ms var(--ease-out-expo); }
 
 /* Switch, segmented settings, topic toggle --------------------------------- */
@@ -972,7 +976,7 @@ a.btn { text-decoration: none; }
 .tbl tbody tr { position: relative; }
 .tbl tbody tr .who-name { position: static; }
 .tbl tbody tr a.who-name::after { content: ""; position: absolute; inset: 0; }
-.tbl tbody tr :is(button, input, a:not(.who-name), [title]:not(.who-name)) { position: relative; z-index: 1; }
+.tbl tbody tr :is(button, input, a:not(.who-name), [data-tip]:not(.who-name)) { position: relative; z-index: 1; }
 .who > div { flex: 1; min-width: 0; }
 .cut { display: inline-block; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .tbl a.badge .cut { max-width: 16ch; }
@@ -1163,6 +1167,8 @@ a.btn { text-decoration: none; }
 .kpi small .why { display: inline-grid; position: relative; z-index: 1; margin: -4px 0 -4px 4px; vertical-align: middle; }
 .kpi-go { color: inherit; text-decoration: none; }
 .kpi-go::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius); }
+/* Above the link stretched over the tile, or their tooltip could never show; a press on them is passed on to it. */
+.kpi:has(.kpi-go) :is(.num, .badge) { position: relative; z-index: 1; cursor: pointer; }
 .kpi-go:focus-visible { outline: none; }
 .kpi-go:focus-visible::after { outline: 2px solid var(--accent); }
 .kpi:has(.kpi-go):hover { box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-1); }

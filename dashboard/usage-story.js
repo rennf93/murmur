@@ -1,6 +1,6 @@
 /* Why murmur and not SendMessage, Claude Code's own tool: what the Usage page says about it. */
 import { elsewhere, h } from './dom.js';
-import { SHORT, fmtN, now, plural, rel } from './format.js';
+import { MEASURED_SAYS, SHORT, fmtN, now, plural, rel } from './format.js';
 import { why } from './explain.js';
 import { restartNote } from './rows.js';
 import { tokens, usageSums } from './usage-sums.js';
@@ -62,7 +62,7 @@ const openRow = (button) => (e) => {
 function vsRows([what, , n, rest, other, name], open) {
   const [button, fold] = open(name, 'vs-open', h('span', { text: what }));
   return [h('tr', { class: 'vs-row', onclick: openRow(button) }, h('th', { scope: 'row' }, button),
-    h('td', { 'data-l': 'murmur' }, h('span', null, h('b', { class: 'num', text: fmtN(n) }), rest)),
+    h('td', { 'data-l': 'murmur' }, h('span', null, h('b', { class: 'num', tip: 'Counted from your messages', text: fmtN(n) }), rest)),
     h('td', { 'data-l': 'SendMessage', class: 'muted', text: other })),
   h('tr', { class: 'vs-more' }, h('td', { colspan: '3' }, fold))];
 }
@@ -98,7 +98,7 @@ export function storyPanel({ versus, other }, open) {
       why(title, 'SendMessage is Claude Code\'s own tool for writing to another session.',
         'The numbers are counted from your messages. The right side is what SendMessage does with the same messages, by its documentation. '
         + 'Choose a row to see what is behind it.'),
-      h('span', { class: 'spacer' }), h('span', { class: 'badge ok', text: 'Measured' })),
+      h('span', { class: 'spacer' }), h('span', { class: 'badge ok', tip: MEASURED_SAYS, text: 'Measured' })),
     h('div', { class: 'panel-b' }, h('p', { class: 'vs-lead', text: headline(versus, rows) })),
     table(rows, open),
     h('div', { class: 'panel-b' }, price(other), bench()));

@@ -24,6 +24,8 @@ function drop(at) {
   return true;
 }
 
+const TAB_SAYS = { threads: 'Every thread of the group', conversation: 'The thread a message to the group joins', decisions: 'What it decided',
+  members: 'Who is in it', settings: 'Name, conversation and who starts threads' };
 const MAKE = { threads: topicsTab, conversation: conversationTab, decisions: decisionsTab, members: membersTab, settings: (at) => settingsTab(at, drop) };
 
 /* ---------- one group: the page ---------- */
@@ -33,10 +35,12 @@ let nodes = null;
 
 function build() {
   host.classList.add('grp');
-  const meta = h('p', { class: 'num' });
-  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: () => openComposer({ to: ['@' + one.name], newThread: false }) },
+  const meta = h('p', { class: 'num', tip: 'Who is in it and what was sent to it' });
+  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'Write in the group\u2019s conversation',
+    onclick: () => openComposer({ to: ['@' + one.name], newThread: false }) },
     icon('send', 's'), 'Message group');
-  const fresh = h('button', { type: 'button', class: 'btn btn-primary btn-s', onclick: () => openComposer({ to: ['@' + one.name], newThread: true }) },
+  const fresh = h('button', { type: 'button', class: 'btn btn-primary btn-s', tip: 'Start a thread of its own',
+    onclick: () => openComposer({ to: ['@' + one.name], newThread: true }) },
     icon('plus', 's'), 'New thread');
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
   const edges = () => {
@@ -76,8 +80,9 @@ const countOf = (g, id) => ({ threads: g.threads, decisions: g.decisions, member
 function paintTabs(g) {
   draw(nodes.tabs, JSON.stringify([one.tab, one.name, g.threads, g.members.length, g.decisions]), () => TABS.map(([id, label]) => {
     const n = countOf(g, id);
-    return h('a', { href: href(one.name, id), role: 'tab', 'data-k': id, 'aria-selected': String(id === one.tab), 'aria-controls': 'group-tab',
-      tabindex: id === one.tab ? '0' : '-1' }, label, n === undefined ? null : h('span', { class: 'num', text: ' ' + n }));
+    return h('a', { href: href(one.name, id), role: 'tab', 'data-k': id, tip: TAB_SAYS[id], 'aria-selected': String(id === one.tab),
+      'aria-controls': 'group-tab',
+      tabindex: id === one.tab ? '0' : '-1' }, label, n === undefined ? null : h('span', { class: 'num', tip: 'How many there are', text: ' ' + n }));
   }));
 }
 
@@ -99,14 +104,14 @@ function paintGroup(error) {
     delete nodes.body.dataset.sig;
     nodes.body.replaceChildren(!loaded ? (error ? failure(error, () => groupPage.refresh()) : skeleton())
       : h('div', { class: 'empty lost fade-in' }, h('p', { class: 'empty-t', text: 'There is no group called ' + one.name + '.' }),
-        h('a', { class: 'lk', href: groups(), text: 'All groups' })));
+        h('a', { class: 'lk', href: groups(), tip: 'Back to the list', text: 'All groups' })));
     return;
   }
   one.born = g.createdAt;
   nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = false;
   nodes.body.hidden = true;
   nameIt(g.name, one.tab);
-  if (takeNamed(g.name)) { el.title.tabIndex = -1; el.title.focus({ preventScroll: true }); }
+  if (takeNamed(g.name)) { el.pageTitle.tabIndex = -1; el.pageTitle.focus({ preventScroll: true }); }
   const gone = g.members.filter((hd) => (peerOf(hd) || {}).presence === 'offline').length;
   nodes.meta.textContent = [plural(g.members.length, 'member', 'members') + (gone ? ', ' + gone + ' gone' : ''),
     ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', unsettled(g).n + ' ' + unsettled(g).word]),
@@ -130,7 +135,7 @@ export const groupPage = {
   every: 4000,
   asks: ['inbox', 'threads'],
   parent: 'groups',
-  up: () => h('a', { class: 'up', href: groups() }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Groups' })),
+  up: () => h('a', { class: 'up', href: groups(), tip: 'Back to the list' }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Groups' })),
   open(node, args) {
     const name = args[0];
     if (!name) { visit(groups(), { replace: true }); return null; }

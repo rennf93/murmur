@@ -1,7 +1,7 @@
 /* The message box docked at the foot of a thread, and replying in it. */
 import { $, autogrow, el, h, icon, radioGroup } from './dom.js';
 import { redraw, state } from './state.js';
-import { VERDICTS, fmtN, isArchived, isGroupName, nameOf, subjectParts } from './format.js';
+import { VERDICTS, VERDICT_SAYS, fmtN, isArchived, isGroupName, nameOf, subjectParts } from './format.js';
 import { api, failHead } from './api.js';
 import { clearDock, openedPop, toast } from './windows.js';
 import { where } from './links.js';
@@ -47,9 +47,10 @@ function paint(dk) {
   const none = reply ? 'Nobody is waiting for it. It stays in the thread.'
     : gone.length ? gone.join(', ') + (gone.length > 1 ? ' are' : ' is') + ' archived. Add a recipient.' : 'Add recipients';
   toSum.disabled = !!reply;
+  toSum.dataset.tip = names.length > 3 ? names.join(', ') : 'Choose who gets this';
   toSum.replaceChildren(...[h('span', { class: 'to-lbl', text: 'To' }),
     to.length ? h('span', { class: 'stack' }, to.slice(0, 3).map((x) => (isGroupName(x) ? groupAv('s') : avatar(x)))) : null,
-    h('span', { class: 'to-names' + (to.length ? '' : ' muted'), title: names.join(', ') || null,
+    h('span', { class: 'to-names' + (to.length ? '' : ' muted'),
       text: !to.length ? none : reply ? names.join(', ') : names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '') }),
     reply ? null : icon('down', 'xs'), reply ? null : h('span', { class: 'sr-only', text: ', edit recipients' })].filter(Boolean));
   if (reply ? dk.toOpen : !to.length && !dk.toOpen && m.c.chosen) setTo(dk, !reply);
@@ -189,7 +190,8 @@ function showReply(dk) {
   const { reply, quote, qLabel, qVerdicts } = dk;
   quote.hidden = false;
   qLabel.textContent = 'Replying to ' + nameOf(reply.sender) + ', m' + reply.id;
-  const opts = [{ value: null, label: 'No verdict' }].concat(VERDICTS.filter((v) => v !== 'choice' || reply.canChoice).map((v) => ({ value: v, label: v })));
+  const opts = [{ value: null, label: 'No verdict', tip: 'Reply without saying yes or no' }]
+    .concat(VERDICTS.filter((v) => v !== 'choice' || reply.canChoice).map((v) => ({ value: v, label: v, tip: VERDICT_SAYS[v] })));
   qVerdicts.replaceChildren(radioGroup(opts, reply.verdict, (v) => setVerdict(dk, v), 'Verdict'));
 }
 async function askWho(dk) {

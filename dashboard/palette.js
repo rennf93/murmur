@@ -1,4 +1,5 @@
 /* Search and commands. */
+import { GO, KEY } from './keymap.js';
 import { $, debounce, el, elsewhere, empty, h, icon } from './dom.js';
 import { state } from './state.js';
 import { KINDS, PRES_ORDER, PRES_WORD, nameOf, plural, rel } from './format.js';
@@ -85,12 +86,12 @@ function paletteItems(v) {
   if (ppl.length) groups.push({ label: 'People', items: ppl.map((p) => ({ icon: 'users', title: p.display || p.handle, sub: p.display ? p.handle : null,
     right: PRES_WORD[p.presence], href: session(p.handle) })) });
   const acts = [
-    { icon: 'plus', title: 'New message', right: 'c', run: () => openComposer() },
-    { icon: 'inbox', title: 'Waiting on you', right: 'g w', run: () => goView('waiting') },
-    { icon: 'message', title: 'All threads', right: 'g a', run: () => goView('all') },
-    ...PLACES.map((x) => ({ icon: x.icon, title: 'Go to ' + x.label, right: x.key ? 'g ' + x.key : '', href: x.at(), run: () => goPlace(x) })),
+    { icon: 'plus', title: 'New message', right: KEY.compose, run: () => openComposer() },
+    { icon: 'inbox', title: 'Waiting on you', right: KEY.go + ' ' + GO.waiting, run: () => goView('waiting') },
+    { icon: 'message', title: 'All threads', right: KEY.go + ' ' + GO.all, run: () => goView('all') },
+    ...PLACES.map((x) => ({ icon: x.icon, title: 'Go to ' + x.label, right: x.key ? KEY.go + ' ' + x.key : '', href: x.at(), run: () => goPlace(x) })),
     { icon: state.themeDark ? 'sun' : 'moon', title: 'Switch theme', run: toggleTheme },
-    { icon: 'keyboard', title: 'Keyboard shortcuts', right: '?', run: () => setTimeout(openKeys, 270) },
+    { icon: 'keyboard', title: 'Keyboard shortcuts', right: KEY.help, run: () => setTimeout(openKeys, 270) },
   ].filter((a) => !ql || a.title.toLowerCase().includes(ql));
   const actions = acts.length ? [{ label: 'Actions', items: acts }] : [];
   return [...messageGroups(v, groups), ...actions];
@@ -112,7 +113,7 @@ export function buildPalette() {
           onmousemove: () => { if (pal.active !== idx) setPalActive(idx, false); },
           onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); runPalItem(idx); } },
           h('span', { class: 'pal-ic' }, icon(it.icon, 's')),
-          h('span', { class: 'pal-t' }, h('b', { title: it.title, text: it.title }),
+          h('span', { class: 'pal-t' }, h('b', { text: it.title }),
             it.snippet ? h('small', null, marked(it.snippet, pal.old)) : (it.sub ? h('small', { text: it.sub }) : null)),
           it.right ? h('span', { class: 'pal-r', text: it.right }) : null);
       })));
@@ -171,11 +172,12 @@ export function buildPalFilters() {
   const change = () => { paintKinds(); palFilterVis(); buildPalette(); return findHits(); };
   el.palFilters.replaceChildren(
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Kinds' },
-      KINDS.map((k) => h('button', { type: 'button', class: 'chip', 'data-k': k, 'aria-pressed': 'false', onclick: () => {
+      KINDS.map((k) => h('button', { type: 'button', class: 'chip', 'data-k': k, 'aria-pressed': 'false', tip: 'Show only messages of this kind',
+        onclick: () => {
         if (pal.kinds.has(k)) pal.kinds.delete(k); else pal.kinds.add(k);
         change();
       } }, k))),
-    h('button', { type: 'button', class: 'chip cur', 'data-k': '__cur', 'aria-pressed': 'false', title: 'Hide decisions that were replaced', onclick: () => {
+    h('button', { type: 'button', class: 'chip cur', 'data-k': '__cur', 'aria-pressed': 'false', tip: 'Hide decisions that were replaced', onclick: () => {
       pal.current = !pal.current;
       change();
     } }, 'Current decisions only'),

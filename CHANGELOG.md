@@ -6,10 +6,13 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ### Changed
 
+- Dashboard: links, buttons, numbers, badges, times and chart parts say what they are in one tooltip, with the key where there is one. It comes on hover, on Tab and on a held finger, stays while you point at it, and closes with Escape. The browser's own tooltips are gone.
 - Usage: the table of **New tokens per day**, and what its copy button gives, start with the newest day. The chart still runs from left to right.
 
 ### Fixed
 
+- A tooltip goes away with the control it describes, for instance when `j` changes the thread under the pointer.
+- A numbered list in a message shows numbers of up to three digits whole.
 - Tooltips show again on Overview, Map, Search, Usage and Health.
 - Usage: the date labels under the chart no longer run into each other. The month is on a second line, under the first day and where it changes.
 - `murmur dashboard` opens at the computer's name also when the name leads to link-local addresses of this computer.

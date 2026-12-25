@@ -50,6 +50,12 @@ Every page handles these:
 
 Keyboard, focus and screen reader behavior are part of each state.
 
+## Tooltips
+
+There is one, in `windows.js`, and no native one. Give an element `tip` in `h()` (`data-tip` in HTML or SVG); an icon-only button with an `aria-label` has its label. The line says what the text beside it does not, in about 80 characters, and never holds the only copy of what someone needs to act. It is a description, not a name: an element still needs its text or label. A key named in one comes from `keymap.js`, which the key handler and the shortcuts window also read. It shows after 350 ms (at once within 500 ms of the last), on keyboard focus, or after a 500 ms hold on touch, never covers its control or leaves the window, and closes with Escape, a press, or when its control goes away.
+
+`scripts/ui-check.mjs` fails on a link, button, badge, number, time or chart part without one, unless its `NO_TIP` list names it with a reason (at most 15 entries).
+
 ## How a page is made
 
 Every page is a document of its own, and a page change is a link the browser follows.

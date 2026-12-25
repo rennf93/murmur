@@ -17,8 +17,8 @@ function drawn(part) {
   if (type === 'code') return h('code', { tip: 'Click to copy', text });
   if (type === 'strong') return h('strong', null, part.kids.map(drawn));
   if (type === 'path') return h('code', { class: 'path', tip: 'Click to copy', text });
-  if (type === 'message') return h('button', { type: 'button', class: 'ref', title: 'Open message ' + text, onclick: () => openMessage(id), text });
-  if (type === 'thread') return h('a', { href: thread(id), class: 'ref', title: 'Open thread ' + text, text });
+  if (type === 'message') return h('button', { type: 'button', class: 'ref', tip: 'Open it in its thread', onclick: () => openMessage(id), text });
+  if (type === 'thread') return h('a', { href: thread(id), class: 'ref', tip: 'Open that thread', text });
   return tagNode(part);
 }
 export function inline(text) {

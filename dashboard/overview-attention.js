@@ -54,13 +54,15 @@ function wanted(now) {
 }
 /* One list: rows by key, at most one box open. */
 const list = { host: null, rows: new Map(), open: null,
-  mine: h('a', { class: 'att att-more', onclick: () => toList({}) }), other: h('a', { class: 'att att-more' }) };
+  mine: h('a', { class: 'att att-more', tip: 'See the rest in Chat', onclick: () => toList({}) }),
+  other: h('a', { class: 'att att-more', tip: 'See them on Health' }) };
 function makeRow(item) {
   const title = h('b');
   const sub = h('small');
-  const link = h('a', { class: 'att-t', href: item.go, 'data-k': item.key }, title, sub);
-  const button = item.ask ? h('button', { type: 'button', class: 'btn btn-outline btn-s', 'aria-expanded': 'false' }, 'Answer')
-    : h('a', { class: 'btn btn-outline btn-s', href: item.go }, 'Open');
+  const link = h('a', { class: 'att-t', href: item.go, 'data-k': item.key, tip: 'Open where it happened' }, title, sub);
+  const button = item.ask ? h('button', { type: 'button', class: 'btn btn-outline btn-s', 'aria-expanded': 'false', tip: 'Answer without leaving this page' },
+    'Answer')
+    : h('a', { class: 'btn btn-outline btn-s', href: item.go, tip: 'Open where it happened' }, 'Open');
   const head = h('div', { class: 'att' }, h('span', { class: 'att-i ' + item.tone }, icon(item.icon, 's')), link, button);
   const row = { item, title, sub, link, button, box: h('div', { class: 'collapse-in' }), fold: null, answer: null };
   row.fold = h('div', { class: 'collapse' }, row.box);
@@ -72,7 +74,6 @@ function fill(row, item) {
   row.item = item;
   row.left = false;
   row.title.textContent = item.title;
-  row.title.setAttribute('title', item.title);
   row.sub.textContent = item.sub;
   row.link.href = item.go;
   if (!item.ask) row.button.setAttribute('href', item.go);

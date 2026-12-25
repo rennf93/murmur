@@ -19,7 +19,7 @@ interface Graph {
   talksWith: (data: object, handle: string) => Array<{ handle: string; count: number }>;
   namedAround: (points: object[], near: Set<string>) => Set<string>;
 }
-interface Names { tipOf: (p: object) => string; placeNames: (items: object[], points: object[], width?: number) => Map<string, { x: number; y: number; anchor: string }> }
+interface Names { tipOf: (p: object) => string; lineTip: (l: object) => string; placeNames: (items: object[], points: object[], width?: number) => Map<string, { x: number; y: number; anchor: string }> }
 
 let layout: Layout;
 let graph: Graph;
@@ -143,6 +143,17 @@ describe('dashboard map graph', () => {
   it('says what a session did where the pointer rests', () => {
     const built = graph.buildGraph(data, { groups, showGroups: false, threads: [], chosen: null });
     expect(draw.tipOf(built.points[0]!)).toBe('a, 9 messages, 2 threads');
+  });
+
+  const [ann, ben, team, plan] = [{ id: 'ann', kind: 'session' }, { id: 'ben', kind: 'session' }, { id: '@team', kind: 'group' },
+    { id: 't7', kind: 'thread', title: 'The plan' }];
+  it.each([
+    ['two that talked', { a: ann, b: ben, kind: 'talk', count: 1 }, 'ann and ben: 1 message'],
+    ['a member', { a: team, b: ann, kind: 'member' }, 'ann, member of @team'],
+    ['someone in a thread', { a: plan, b: ann, kind: 'in' }, 'ann, in the thread: The plan'],
+    ['a thread and its group', { a: plan, b: team, kind: 'in' }, 'A thread of @team: The plan'],
+  ])('says what a line means between %s', (_n, line, said) => {
+    expect(draw.lineTip(line)).toBe(said);
   });
 
   it.each([

@@ -1,7 +1,8 @@
 /* The page of one session. */
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
-import { DATE_SHORT, SHORT, clientName, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts, timeEl } from '../format.js';
+import { DATE_SHORT, GROUP_SAYS, SHORT, STATE_SAYS, clientName, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts,
+  timeEl } from '../format.js';
 import { api } from '../api.js';
 import { confirmFresh, copyBtn, here, once, openMenu, toast } from '../windows.js';
 import { group, sessions as listAt, settings, thread, usage, visit, withAsked } from '../links.js';
@@ -22,8 +23,9 @@ let one = null; // what the page shows: { name, born, waiting, threads, more, ed
 let host = null;
 let nodes = null;
 
+const COUNTS = { 'Waiting for it': 'Messages it has not answered', Groups: 'Groups it is in' };
 const panel = (title) => {
-  const count = h('span', { class: 'muted num' });
+  const count = h('span', { class: 'muted num', tip: COUNTS[title] || 'Listed below' });
   const act = h('span', { class: 'panel-act' });
   const body = h('div');
   return { el: h('section', { class: 'panel', 'aria-label': title },
@@ -82,7 +84,7 @@ function editName() {
   input.value = one.name;
   const err = h('p', { class: 'err', id: 'sn-err', role: 'alert' });
   const hint = h('p', { class: 'muted' });
-  const save = h('button', { type: 'button', class: 'btn btn-primary btn-s', text: 'Save' });
+  const save = h('button', { type: 'button', class: 'btn btn-primary btn-s', tip: 'Keep the new name', text: 'Save' });
   const done = () => { one.editing = null; nodes.form.hidden = true; nodes.form.replaceChildren(); nodes.rename.focus(); };
   const submit = once(async () => {
     const to = input.value.trim();
@@ -137,7 +139,7 @@ function editRole(p) {
     if (e.key === 'Enter') { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); }
   });
   nodes.details.body.querySelector('[data-role]').replaceChildren(h('div', { class: 'inline-new' }, input,
-    h('button', { type: 'button', class: 'btn btn-primary btn-s', onclick: save, text: 'Save' }),
+    h('button', { type: 'button', class: 'btn btn-primary btn-s', onclick: save, tip: 'Keep the role', text: 'Save' }),
     h('button', { type: 'button', class: 'btn btn-ghost btn-s', onclick: done, text: 'Cancel' })));
   input.focus();
 }
@@ -146,7 +148,8 @@ function paintWaiting(p) {
   const { waiting } = one;
   const count = p.unanswered ?? p.unread ?? 0;
   nodes.waiting.count.textContent = String(count);
-  draw(nodes.waiting.act, String(p.unread > 0), () => (p.unread > 0 ? h('button', { type: 'button', class: 'lk', 'data-k': 'clear', onclick: async () => {
+  draw(nodes.waiting.act, String(p.unread > 0), () => (p.unread > 0 ? h('button', { type: 'button', class: 'lk', 'data-k': 'clear',
+    tip: 'Drop every message that waits for it', onclick: async () => {
     await clearWaiting([one.name]);
     landOn(nodes.rename);
   }, text: 'Clear all' }) : null));
@@ -162,11 +165,13 @@ function paintWaiting(p) {
     if (!rows.length) return [full, none(p.backlog > 0 ? 'Nothing needs an answer. ' + plural(p.backlog, 'notice is', 'notices are') + ' waiting for it.'
       : 'Nothing is waiting for this session.')];
     return [full, ...rows.slice(0, one.more).map((m) => h('div', { class: 'att' }, avatar(m.sender),
-      h('div', { class: 'att-t' }, h('b', { title: m.firstLine, text: m.firstLine || '(no text)' }),
+      h('div', { class: 'att-t' }, h('b', { text: m.firstLine || '(no text)' }),
         h('small', null, nameOf(m.sender) + ', ', timeEl(m.createdAt))),
       h('a', { class: 'btn btn-outline btn-s', href: thread(m.threadId, m.id), 'data-k': 'w' + m.id, 'aria-label': 'Open m' + m.id,
+        tip: 'Read it in its thread',
         text: 'Open' }))),
-    rows.length > one.more ? h('div', { class: 'rows-foot' }, h('button', { type: 'button', class: 'text-btn', 'data-k': 'more', onclick: () => {
+    rows.length > one.more ? h('div', { class: 'rows-foot' }, h('button', { type: 'button', class: 'text-btn', 'data-k': 'more', tip: 'List more of them',
+      onclick: () => {
       const shown = one.more;
       one.more += 20;
       paintSession();
@@ -175,7 +180,8 @@ function paintWaiting(p) {
   });
 }
 
-const usageLink = (p) => h('a', { class: 'lk', href: withAsked(usage(), { session: p.handle }), 'data-k': 'usage', text: 'Usage details' });
+const usageLink = (p) => h('a', { class: 'lk', href: withAsked(usage(), { session: p.handle }), 'data-k': 'usage', tip: 'Its tokens by day',
+  text: 'Usage details' });
 function paintDetails(p) {
   if (one.editing === 'role') return;
   const old = oldBroker();
@@ -185,11 +191,12 @@ function paintDetails(p) {
     return h('div', { class: 'panel-b' }, h('dl', { class: 'kv' },
       kv('Handle', h('span', { class: 'pp-path' }, h('code', { text: p.handle }), copyBtn('handle', p.handle))),
       kv('Role', h('div', { 'data-role': true }, p.role ? p.role + ' ' : null, old ? (p.role ? null : muted('None'))
-        : h('button', { type: 'button', class: 'lk', 'data-k': 'role', onclick: () => editRole(p), text: p.role ? 'Change' : 'Add a role' }))),
+        : h('button', { type: 'button', class: 'lk', 'data-k': 'role', tip: 'Say what this session does', onclick: () => editRole(p),
+          text: p.role ? 'Change' : 'Add a role' }))),
       kv('Client', clientName(p.client) || 'Unknown'),
       // A broker that does not send it, and a name no CLI session stands on: no row.
       p.sessionId ? kv('Session ID', h('span', { class: 'pp-path' }, h('code', { text: p.sessionId }), copyBtn('session ID', p.sessionId))) : null,
-      kv('Folder', p.cwd ? h('span', { class: 'pp-path' }, h('code', { title: p.cwd, text: p.cwd }), copyBtn('folder path', p.cwd)) : muted('Unknown')),
+      kv('Folder', p.cwd ? h('span', { class: 'pp-path' }, h('code', { text: p.cwd }), copyBtn('folder path', p.cwd)) : muted('Unknown')),
       kv('Machine', p.machine ? machineOf(p.machine) : muted('Unknown')),
       kv('Status', presenceLine(p)),
       one.usage ? kv('Usage', one.usage, ' ', usageLink(p)) : null,
@@ -202,7 +209,8 @@ function paintDetails(p) {
 function newGroupField(at) {
   const input = h('input', { type: 'text', 'data-k': 'gname', 'aria-label': 'New group name', placeholder: 'New group name', maxlength: '33',
     autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-  const make = h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'gmake', disabled: true, text: 'Create' });
+  const make = h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'gmake', disabled: true, tip: 'Add it to this group, made if new',
+    text: 'Create' });
   const hint = h('p', { class: 'muted' });
   const create = once(async () => {
     const name = input.value.trim().replace(/^@/, '');
@@ -235,13 +243,13 @@ function paintGroups(p) {
   const at = one;
   nodes.groups.count.textContent = String(mine.length);
   draw(nodes.groups.act, 'add', () => h('button', { type: 'button', class: 'lk', 'data-k': 'add', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
-    onclick: (e) => addToGroup(e.currentTarget, [one.name]), text: 'Add to group' }));
+    tip: 'Pick a group for it', onclick: (e) => addToGroup(e.currentTarget, [one.name]), text: 'Add to group' }));
   draw(nodes.groups.body, JSON.stringify(mine), () => {
     at.field = at.field || newGroupField(at);
     return h('div', { class: 'panel-b' },
       mine.length ? h('div', { class: 'chips' }, mine.map((g, i) => h('span', { class: 'to-chip' },
-        h('a', { href: group(g), 'data-k': 'g:' + g, title: g }, cut(g)),
-        h('button', { type: 'button', 'data-k': 'x:' + g, 'aria-label': 'Remove from ' + g, onclick: once(async () => {
+        h('a', { href: group(g), 'data-k': 'g:' + g, tip: GROUP_SAYS }, cut(g)),
+        h('button', { type: 'button', 'data-k': 'x:' + g, 'aria-label': 'Remove from ' + g, tip: 'Take it out of this group', onclick: once(async () => {
           try {
             await groupCall('remove', g, [at.name]);
             toast('Removed ' + nameOf(at.name) + ' from ' + g);
@@ -256,7 +264,7 @@ function paintGroups(p) {
 }
 
 function paintThreads(p) {
-  draw(nodes.threads.act, 'show', () => h('button', { type: 'button', class: 'lk', 'data-k': 'show',
+  draw(nodes.threads.act, 'show', () => h('button', { type: 'button', class: 'lk', 'data-k': 'show', tip: 'Every thread it is in',
     onclick: () => visit(toList({ list: 'threads', with: one.name })),
     text: 'Show in chat' }));
   const rows = one.threads;
@@ -266,11 +274,11 @@ function paintThreads(p) {
     return rows.map((t) => {
       const sp = subjectParts(t.name, t.first);
       return h('div', { class: 'att' }, h('span', { class: 'att-ic' }, icon('message', 's')),
-        h('a', { class: 'att-t', href: thread(t.threadId), 'data-k': 't' + t.threadId },
+        h('a', { class: 'att-t', href: thread(t.threadId), 'data-k': 't' + t.threadId, tip: 'Open this thread' },
           h('b', null, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || '(no subject)'),
           h('small', { text: t.latest && t.latest.firstLine ? nameOf(t.latest.sender) + ': ' + t.latest.firstLine : '' })),
         timeEl(t.lastAt, 'muted num'),
-        h('a', { class: 'btn btn-outline btn-s', href: thread(t.threadId), 'aria-label': 'Open t' + t.threadId, text: 'Open' }));
+        h('a', { class: 'btn btn-outline btn-s', href: thread(t.threadId), 'aria-label': 'Open t' + t.threadId, tip: 'Open this thread', text: 'Open' }));
     });
   });
 }
@@ -292,7 +300,7 @@ function paintSession(error) {
     nodes.gone.hidden = false;
     nodes.gone.replaceChildren(!loaded ? (error ? failure(error, () => sessionPage.refresh()) : skeleton())
       : h('div', { class: 'empty lost fade-in' }, h('p', { class: 'empty-t', text: 'There is no session called ' + one.name + '.' }),
-        h('a', { class: 'lk', href: listAt(), text: 'All sessions' })));
+        h('a', { class: 'lk', href: listAt(), tip: 'Back to the list', text: 'All sessions' })));
     return;
   }
   one.born = p.createdAt;
@@ -304,7 +312,7 @@ function paintSession(error) {
   draw(nodes.meta, JSON.stringify([p.presence, since && Math.round(since / 60000), p.client, p.machine, p.archived]), () => [
     STATE_WORD[p.presence] || p.presence, since != null ? [' ', timeEl(since, 'num', true)] : null,
     ' \u00b7 ' + (clientName(p.client) || 'Unknown client') + ' on ' + (p.machine ? machineOf(p.machine) : 'an unknown machine'),
-    p.archived ? [' ', h('span', { class: 'badge', text: 'Archived' })] : null]);
+    p.archived ? [' ', h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' })] : null]);
   nodes.old.hidden = !oldBroker();
   nodes.rename.disabled = oldBroker();
   paintWaiting(p);
@@ -335,9 +343,10 @@ function build() {
   host.classList.add('grp', 'ses');
   const av = h('span', { class: 'ph-av' });
   const form = h('div', { class: 'ph-form', hidden: true });
-  const meta = h('p', { class: 'num' });
-  const renameBtn = h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: editName }, icon('pencil', 's'), 'Rename');
-  const msg = h('button', { type: 'button', class: 'btn btn-primary btn-s', onclick: () => openComposer({ to: [one.name] }) }, icon('message', 's'), 'Message');
+  const meta = h('p', { class: 'num', tip: 'Its state, its program and its machine' });
+  const renameBtn = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'Change its handle', onclick: editName }, icon('pencil', 's'), 'Rename');
+  const msg = h('button', { type: 'button', class: 'btn btn-primary btn-s', tip: 'Write to this session', onclick: () => openComposer({ to: [one.name] }) },
+    icon('message', 's'), 'Message');
   const more = h('button', { type: 'button', class: 'icon-btn sm', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More actions',
     onclick: (e) => {
     const p = peerOf(one.name);
@@ -366,7 +375,7 @@ export const sessionPage = {
   every: 4000,
   asks: ['inbox'],
   parent: 'sessions',
-  up: () => h('a', { class: 'up', href: listAt() }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Sessions' })),
+  up: () => h('a', { class: 'up', href: listAt(), tip: 'Back to the list' }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Sessions' })),
   open(node, args) {
     const name = args[0];
     if (!name) { visit(listAt(), { replace: true }); return null; }

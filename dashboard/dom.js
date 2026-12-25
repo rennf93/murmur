@@ -6,7 +6,7 @@ export function cutName(name) {
   const i = Math.max(name.lastIndexOf('-'), name.lastIndexOf(' '));
   const part = (text) => h('span', { 'aria-hidden': 'true', text });
   // A screen reader would read the two parts as two words: it gets the whole name once.
-  return h('b', { class: 'name-cut', title: name }, part(i > 0 ? name.slice(0, i) : name), i > 0 ? part(name.slice(i)) : null,
+  return h('b', { class: 'name-cut', 'data-cut': name }, part(i > 0 ? name.slice(0, i) : name), i > 0 ? part(name.slice(i)) : null,
     h('span', { class: 'sr-only', text: name }));
 }
 /** A click that asks for a new tab or window: the link does that itself. */
@@ -123,7 +123,7 @@ export function empty(ic, title, line, action) {
     h('span', { class: 'empty-ic' }, icon(ic, 'l')),
     h('p', { class: 'empty-t', text: title }),
     line ? h('p', { class: 'empty-l', text: line }) : null,
-    action ? h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: action.run, text: action.label }) : null);
+    action ? h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: action.run, text: action.label, tip: action.tip }) : null);
 }
 export const sk = (w, hgt, extra) => h('div', { class: 'sk', style: Object.assign({ height: hgt, width: w }, extra || {}) });
 export const skRow = () => h('div', { class: 'sk-row' }, sk('70%', '14px'), sk('45%', '12px'));
@@ -132,7 +132,7 @@ export const skCard = () => h('div', { class: 'sk-card' }, sk('30%', '14px'), sk
 export const nearBottom = (s) => s.scrollHeight - s.scrollTop - s.clientHeight < 140;
 export function radioGroup(options, value, onChange, label, cls) {
   const wrap = h('div', { class: 'pills' + (cls ? ' ' + cls : ''), role: 'radiogroup', 'aria-label': label });
-  const btns = options.map((o) => h('button', { type: 'button', class: 'pill', role: 'radio', text: o.label }));
+  const btns = options.map((o) => h('button', { type: 'button', class: 'pill', role: 'radio', text: o.label, tip: o.tip }));
   const paint = (v) => btns.forEach((b, i) => {
     const on = options[i].value === v;
     b.setAttribute('aria-checked', String(on));
