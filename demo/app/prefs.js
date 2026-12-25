@@ -26,4 +26,7 @@ export function setNoPaths(on) {
   prefs.noPaths = on;
   lsSet('murmur-export-no-paths', on ? '1' : null);
 }
+// Read each time: a switch in one tab holds in the others.
+export const notifyOn = () => lsGet('murmur-notify') === '1';
+export const setNotify = (on) => lsSet('murmur-notify', on ? '1' : null);
 export const themePref = () => (lsGet('murmur-theme') === 'dark' ? 'dark' : lsGet('murmur-theme') === 'light' ? 'light' : 'system');

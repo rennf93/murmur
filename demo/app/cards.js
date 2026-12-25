@@ -172,6 +172,18 @@ export function approveNewest() {
   if (!m) { toast('Nothing waiting on you in this thread.', 'info'); return; }
   openReply(m, { verdict: 'agree', prefill: 'AGREE ' });
 }
+/** Puts a message's new words into its card. */
+function paintBody(m, body) {
+  if (m.body === body) return;
+  setBody(m, body);
+  const at = $('#m-' + m.id + ' .msg-body', el.view);
+  if (at) at.replaceChildren(bodyBlock(String(body)));
+}
+/** A question asked again changes its message. */
+export function showEdit(m) {
+  const known = state.thread.messages.find((x) => x.id === m.id);
+  if (known) paintBody(known, m.body);
+}
 /** Fetch the newest window and append anything not yet shown. */
 export async function syncThread() {
   const t = state.thread;
@@ -198,6 +210,7 @@ export async function refreshDeliveries() {
     for (const fresh of data.messages) {
       const known = t.messages.find((x) => x.id === fresh.id);
       if (!known || !$('#m-' + fresh.id, el.view)) continue;
+      paintBody(known, fresh.body);
       setDeliveries(known, fresh.deliveries || []);
       paintFoot(known);
     }

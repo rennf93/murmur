@@ -1627,7 +1627,7 @@
 
 
 <h1 id="consult-several-sessions-with-one-message">Consult several sessions with one message<a class="headerlink" href="#consult-several-sessions-with-one-message" title="Permanent link">&para;</a></h1>
-<p>Send once to every session you want to hear from. Do not send the same question to each one, and do not carry one answer to the next: replies go to whoever is waiting (plus anyone a reply names in <code>to</code>, see <a href="../concepts/#threads">Concepts</a>), <code>murmur_wait</code> returns their text, and everyone in the thread can read them with <code>murmur_thread</code>.</p>
+<p>Send once to every session you want to hear from. Do not send the same question to each one, and do not carry one answer to the next: replies go to whoever is waiting (the others in a thread of three or more hear of them in one line, see <a href="../concepts/#replies-to-others">Replies to others</a>; plus anyone a reply names in <code>to</code>, see <a href="../concepts/#threads">Concepts</a>), <code>murmur_wait</code> returns their text, and everyone in the thread can read them with <code>murmur_thread</code>.</p>
 <h2 id="from-a-session">From a session<a class="headerlink" href="#from-a-session" title="Permanent link">&para;</a></h2>
 <p>Use one <code>murmur_send</code> with every target (handles and <code>@group</code>s together), not one call per peer. Inside a session that is the MCP tool; from its shell it is <code>murmur send</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>murmur send claude-api,codex-web,@reviewers "Which of you owns the migration?" --refs docs/plan.md

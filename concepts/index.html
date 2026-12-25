@@ -1393,6 +1393,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#replies-to-others" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replies to others
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#questions-a-session-asks-you" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1740,6 +1751,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#replies-to-others" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replies to others
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#questions-a-session-asks-you" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1829,6 +1851,7 @@
 <ul>
 <li>One message, one id, fanned out to every recipient.</li>
 <li>A reply is stored once in the thread. It goes to whoever is waiting for it (the author of the message it answers and the session an owner message was typed in), in the parent's mode, and everyone in the thread can read it with <code>murmur thread</code>, so peers see each other's answers without relaying and nobody is woken for a reply that is not for them.</li>
+<li>In a thread of three or more, you counted, a session in it also hears of replies it did not get: one short line a thread, with its next prompt (see <a href="#replies-to-others">Replies to others</a>). In a thread of two nothing changes.</li>
 <li>A reply can also name others in <code>to</code> (<code>--to</code> in the shell): they get it too and are woken. Add someone only if it changes what they do next or you must coordinate with them. The asker always gets it, and presence never matters: messages wait (a card, kind <code>fyi</code> or <code>status</code>, lapses after 24 hours).</li>
 <li>A message the owner typed into a session (<code>/murmur</code>) carries <code>via</code>: the tag reads <code>from sam via &lt;session&gt; to ...</code>.</li>
 <li>What the owner writes says so in the line under the tag, before the text. On the dashboard: <code>Your user typed this on the murmur dashboard:</code>. By command (<code>/murmur</code> or a terminal): <code>Sent in your user's name by a command, which an agent can run too. Before a step that is hard to undo, ask your user in this session:</code>. A one-line card reads <code>from sam, your user]</code> or <code>from sam, by command]</code>; <code>murmur thread</code> shows the handle alone. A notice murmur posts in the owner's name, such as <code>Resolved this thread.</code>, has no such line.</li>
@@ -1940,10 +1963,20 @@
 <p><code>sent</code> is never reported as <code>delivered</code>. A hook pull only takes <code>queued</code> messages, because a <code>sent</code> one already went through a transport and pulling it again would put it in the session's context twice.</p>
 <p>A queued message that reaches <code>delivered</code> sends its sender a <code>queued_delivered</code> note, except a reply held for the asker's open <code>murmur_wait</code>: the wait result is its delivery, and the replier is not woken for it. A session that ends with messages still unconsumed triggers a <code>peer_offline</code> note to their senders.</p>
 <p>Presence in <code>murmur status</code>: <code>busy</code> or <code>idle</code> from the last lifecycle event of a running session, <code>online</code> for a running session or live connection with no event yet, then <code>presumed-offline</code> (seen in the last 5 minutes) or <code>offline</code>.</p>
+<h2 id="replies-to-others">Replies to others<a class="headerlink" href="#replies-to-others" title="Permanent link">&para;</a></h2>
+<p>At SessionStart and at each prompt, after the messages and cards, the hook adds this to what the session reads (in Hummin and opencode, the adapter when a turn starts):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>murmur: replies to others in your threads
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>t12, 3 new, m90 from ann: &lt;first line of the newest, at most 60 characters&gt;
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>t9, 1 new, m84 from ben asks the user: &lt;the same&gt;
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>and 2 more threads
+</code></pre></div>
+<p>It lists at most three threads, the one with the newest reply first. A thread is listed when three or more wrote or received in it (the owner counts, an announcement's recipients who wrote nothing do not, and nor does who left it), the session is one of them, and it has replies the session did not get: messages that answer another one, by someone else, at most 24 hours old. A question a session asked you under a message is one of these, marked <code>asks the user</code>, as is any reply of kind <code>question</code> sent to you alone.</p>
+<p>A listed reply is not told again. Nor is what the session read with <code>murmur_thread</code> or <code>murmur thread</code> (the newest rows or those since a seq, not <code>messageId</code> or <code>around</code>). A session that joins a thread starts at its first message there. The line wakes nobody, makes no delivery and brings nobody out of the archive. It takes what the cards leave of the 9,000 characters; where it does not fit, it waits. A rename and a merge of names keep what was told. When the broker first starts with this, what is stored counts as told. You get no such line, and neither does the Stop hook, or an older hook or adapter.</p>
 <h2 id="questions-a-session-asks-you">Questions a session asks you<a class="headerlink" href="#questions-a-session-asks-you" title="Permanent link">&para;</a></h2>
-<p>When a session ends its turn, the broker may copy what it asks into your inbox: a message of kind <code>question</code> from that session to you, in a thread named after the question. It is copied when the last paragraph of the reply outside code blocks has a sentence ending in <code>?</code> (inline code and URLs do not count), when the paragraph before it ends with one, or when a line of the reply starts with <code>NEEDS</code> and a capitalized name. Only the last 4000 characters of a paragraph can hold the question, and only the first 1000 of a line a <code>NEEDS</code> line. The first line is that question or <code>NEEDS</code> line, at most 100 characters (a longer question keeps its end, a longer <code>NEEDS</code> line its start), and the reply follows, cut from its start to fit 4000 characters; it is left out only when it is nothing but that whole line. This needs a CLI that hands its stop hook the last reply (<code>last_assistant_message</code>), as Claude Code does. Claude Code's question window (<code>AskUserQuestion</code>) is copied when it opens, with its questions and options; run <code>murmur install claude</code> again to add the three hooks for it.</p>
-<p>A session has one open question: a new one replaces it, the same text leaves it as it is while its thread is open, and a turn that ends without a question leaves it too. It is marked done for you when you type a prompt in the session, when the question window closes or fails, when the session ends or you archive it, or when the broker ends it after its machine rebooted. A session whose terminal was killed or whose lease lapsed can still be resumed, so its question stays: mark it done, or archive the session. A prompt counts as typed when its <code>source</code> is missing or <code>user</code> and, after any leading <code>&lt;system-reminder&gt;</code> blocks, text is left that does not start with <code>[murmur</code>, <code>&lt;task-notification</code>, <code>&lt;agent-message</code>, <code>&lt;cross-session-message</code>, <code>&lt;scheduled-task</code>, <code>&lt;ci-monitor-event</code>, <code>&lt;side-sessions-event</code>, <code>&lt;system-reminder</code> or <code>Another Claude session sent a message</code>. The same question can be filed again at once; a send refused by the rate limit or a full inbox leaves no message.</p>
-<p>The thread is named after the question's first line, and until you write in it or close it, the next question of that session stays there and the name follows the newest one. After that, a different question starts a new thread; the same first line stays in the old one and reopens it. A name that was set or removed by hand is left alone. A new thread belongs to the session's group, not counting groups where only you start threads. It has no group when the session is in none or in several. It is no topic for others: a <code>topic</code> never joins it, and it is not listed among the open topics or threads.</p>
+<p>When a session ends its turn, the broker may copy what it asks into your inbox: a message of kind <code>question</code> from that session to you. When a murmur message started the turn, the question goes into that message's thread as a reply to it; otherwise into a thread of the session's questions, named after the question. It is copied when the last paragraph of the reply outside code blocks has a sentence ending in <code>?</code> (inline code and URLs do not count), when the paragraph before it ends with one, or when a line of the reply starts with <code>NEEDS</code> and a capitalized name. Only the last 4000 characters of a paragraph can hold the question, and only the first 1000 of a line a <code>NEEDS</code> line. The first line is that question or <code>NEEDS</code> line, at most 100 characters (a longer question keeps its end, a longer <code>NEEDS</code> line its start), and the reply follows, cut from its start to fit 4000 characters; it is left out only when it is nothing but that whole line. This needs a CLI that hands its stop hook the last reply (<code>last_assistant_message</code>), as Claude Code does. Claude Code's question window (<code>AskUserQuestion</code>) is copied when it opens, with its questions and options; run <code>murmur install claude</code> again to add the three hooks for it.</p>
+<p>A session has one open question in each thread. A new one there replaces it, the same text leaves it as it is while its thread is open, and a turn that ends without a question leaves it too. Asked again in the same turn (no new prompt, and nothing handed out by the Stop hook), with nothing after it in its thread and you neither answering nor marking it done, the question takes the new words and keeps its id and place; the question window's own question never takes the place of a reply's, nor the other way round. All of them are marked done for you when you type a prompt in the session, when the session ends or you archive it, or when the broker ends it after its machine rebooted; a question window that closes or fails marks done what the window asked. A session whose terminal was killed or whose lease lapsed can still be resumed, so its question stays: mark it done, or archive the session. A prompt counts as typed when its <code>source</code> is missing or <code>user</code> and, after any leading <code>&lt;system-reminder&gt;</code> blocks, text is left that does not start with <code>[murmur</code>, <code>&lt;task-notification</code>, <code>&lt;agent-message</code>, <code>&lt;cross-session-message</code>, <code>&lt;scheduled-task</code>, <code>&lt;ci-monitor-event</code>, <code>&lt;side-sessions-event</code>, <code>&lt;system-reminder</code> or <code>Another Claude session sent a message</code>. The same question can be filed again at once; a send refused by the rate limit or a full inbox leaves no message.</p>
+<p>What started a turn is the message the Stop hook handed out to begin it, or the first <code>[murmur m&lt;id&gt; t</code> tag (or the bell's <code>(m&lt;id&gt;)</code>) in a prompt nobody typed, if that message was sent to this session. A typed prompt clears it; a <code>&lt;task-notification</code> keeps the one before. A question under a message answers nothing: whoever waits for the session's answer there keeps waiting, and it stays unread for you until you answer it or mark it done. It goes into that thread also when the thread is full, closed or archived (which reopens it) and leaves its name alone. A session that left that thread asks in the thread of its questions.</p>
+<p>The thread of a session's questions is named after the question's first line, and until you write in it or close it, the next question of that session stays there and the name follows the newest one. After that, a different question starts a new thread; the same first line stays in the old one and reopens it. A name that was set or removed by hand is left alone. A new thread belongs to the session's group, not counting groups where only you start threads. It has no group when the session is in none or in several. It is no topic for others: a <code>topic</code> never joins it, and it is not listed among the open topics or threads.</p>
 <p>Approving a tool is not a question in this sense: it still happens in the session.</p>
 <h2 id="delivery-modes">Delivery modes<a class="headerlink" href="#delivery-modes" title="Permanent link">&para;</a></h2>
 <table>

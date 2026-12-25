@@ -23,6 +23,7 @@ import { visit } from './cards.js';
 import { openComposer } from './compose.js';
 import { buildPalFilters, buildPalette, findThreads, openPalette, palFilterVis, palKeys } from './palette.js';
 import { onKey } from './keys.js';
+import { watchNotices } from './notices.js';
 import { enter, linkCode, lostKey, returned, signedIn, signinError, takeCode, trade } from './signin.js';
 
 /** The page of this document: { id, parent, open(host, args), refresh(), up(), wire(), every, asks }. */
@@ -127,6 +128,7 @@ export function start(it) {
   onRedraw('page', refresh);
   onRedraw('list', () => setCount(state.inbox ? state.inbox.unreadTotal : 0));
   onRedraw('health', () => setProblems(problems()));
+  watchNotices();
   grabElements();
   if (page.id !== 'missing') lsSet('murmur-page', page.parent || page.id);
   hydrateIcons(document);

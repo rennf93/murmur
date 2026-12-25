@@ -1728,7 +1728,7 @@ npm link        # puts murmur on PATH
 <a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>refs: docs/plan.md
 <a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>(answer only with murmur_reply messageId 42; plain text never reaches the sender)
 </code></pre></div>
-<p>The sessions answer with <code>murmur_reply</code>, and each reply goes to whoever asked; everyone in the thread can read it. Read the thread with <code>murmur thread 7</code>.</p>
+<p>The sessions answer with <code>murmur_reply</code>, and each reply goes to whoever asked; everyone in the thread can read it, and in a thread of three or more the others hear of it in <a href="../concepts/#replies-to-others">one line</a>. Read the thread with <code>murmur thread 7</code>.</p>
 <h2 id="murmur">/murmur<a class="headerlink" href="#murmur" title="Permanent link">&para;</a></h2>
 <p><code>/murmur &lt;group | @group | handle[,more]&gt; &lt;message&gt;</code> sends as the owner from inside any session; bare <code>/murmur</code> lists peers and groups. In Codex the command is <code>/prompts:murmur</code>. See <a href="../concepts/#identity">Concepts</a> for who speaks as whom.</p>
 

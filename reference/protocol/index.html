@@ -1693,7 +1693,7 @@
 </tr>
 <tr>
 <td><code>session</code></td>
-<td><code>event</code> (<code>session-start</code>|<code>prompt</code>|<code>stop</code>|<code>session-end</code>), <code>client</code>, <code>cliSessionId</code>, <code>host</code>, <code>transcriptPath?</code>, <code>title?</code>, <code>cwd?</code>, <code>handle?</code>, <code>native?</code> ({<code>socketPath</code>,<code>token</code>}), <code>listen?</code></td>
+<td><code>event</code> (<code>session-start</code>|<code>prompt</code>|<code>stop</code>|<code>session-end</code>|<code>ask</code>|<code>answered</code>), <code>client</code>, <code>cliSessionId</code>, <code>host</code>, <code>transcriptPath?</code>, <code>title?</code>, <code>cwd?</code>, <code>handle?</code>, <code>native?</code> ({<code>socketPath</code>,<code>token</code>}), <code>listen?</code>, <code>ask?</code> (at <code>stop</code> and <code>ask</code>: what the session asks its user, or null), <code>typed?</code> (a person typed this prompt), <code>start?</code> (at <code>prompt</code>, untyped: the id of the message that started the turn, or <code>kept</code>; the broker takes an id only for a message sent to this session, and a prompt without <code>start</code> clears it)</td>
 <td><code>{handle, intro?}</code> (<code>intro</code> at <code>session-start</code>: one line for the model with its name, its groups and those in which only the owner starts threads; left out for a session in no group)</td>
 </tr>
 <tr>
@@ -1724,11 +1724,11 @@
 <tr>
 <td><code>inbox</code></td>
 <td><code>unreadOnly</code>, <code>handle?</code> (another session's inbox, without messages of kind <code>fyi</code> and <code>status</code>; the owner only)</td>
-<td><code>{handle, unreadTotal, threads}</code>; only on the dashboard's own connection (<code>register</code> with <code>owner: true</code> and <code>dashboard: true</code>) each thread also carries <code>group</code> and <code>name</code></td>
+<td><code>{handle, unreadTotal, threads}</code>; only on the dashboard's own connection (<code>register</code> with <code>owner: true</code> and <code>dashboard: true</code>) each thread also carries <code>group</code> and <code>name</code>, and the answer <code>upTo</code>, the bus's newest message id when it was read</td>
 </tr>
 <tr>
 <td><code>thread</code></td>
-<td><code>threadId</code> (null only with <code>messageId</code>: opens that message's thread; <code>unknown_message</code> for an unknown id), <code>sinceSeq</code> (or null), <code>full</code>, <code>messageId?</code> (only that message and its replies, full bodies; <code>bad_request</code> if not in the thread), <code>around?</code> (a seq) and <code>radius?</code> (default 10, max 50): the rows with seq within radius of it, <code>deliveries?</code> (each message also gets <code>deliveries: [{recipient, state}]</code>), <code>replyTo?</code> (with <code>messageId</code>: the result also gets <code>replyTo: string[]</code>, who a reply from the caller to that message would reach, the asker first; needs a registered caller), <code>mentions?</code> (the result also gets <code>mentions: string[]</code>, every reference in the thread, newest first, each once, at most 50). With none of <code>sinceSeq</code>, <code>messageId</code>, <code>around</code>: the newest 50 rows</td>
+<td><code>threadId</code> (null only with <code>messageId</code>: opens that message's thread; <code>unknown_message</code> for an unknown id), <code>sinceSeq</code> (or null), <code>full</code>, <code>messageId?</code> (only that message, its whole body, and its replies, delivered bodies; <code>bad_request</code> if not in the thread), <code>around?</code> (a seq) and <code>radius?</code> (default 10, max 50): the rows with seq within radius of it, <code>deliveries?</code> (each message also gets <code>deliveries: [{recipient, state}]</code>), <code>replyTo?</code> (with <code>messageId</code>: the result also gets <code>replyTo: string[]</code>, who a reply from the caller to that message would reach, the asker first; needs a registered caller), <code>mentions?</code> (the result also gets <code>mentions: string[]</code>, every reference in the thread, newest first, each once, at most 50). With none of <code>sinceSeq</code>, <code>messageId</code>, <code>around</code>: the newest 50 rows</td>
 <td><code>{threadId, name, state, stateAt, stateBy, archived, group, parent, left?, latestSeq, continues?, continuedBy?, messages, omitted?, replyTo?, mentions?}</code> (<code>left</code>: who is out of it, as in <code>thread-update</code>; <code>group</code>: the group the thread belongs to, or null; <code>parent</code>: the thread of that group it grew out of, or null; <code>omitted</code>: older rows left out of the default view; <code>continues</code>: the full thread this one goes on from; <code>continuedBy</code>: the thread it goes on in)</td>
 </tr>
 <tr>
@@ -1743,8 +1743,8 @@
 </tr>
 <tr>
 <td><code>tail</code></td>
-<td><code>afterId</code>, <code>limit?</code> (default and max 200)</td>
-<td><code>{messages}</code>: every message with an id above <code>afterId</code>, oldest first, delivered body and <code>recipients</code></td>
+<td><code>afterId</code>, <code>limit?</code> (default and max 200), <code>changedAfter?</code></td>
+<td><code>{messages, change, changed?}</code>: <code>messages</code>: every message with an id above <code>afterId</code>, oldest first, delivered body and <code>recipients</code>. A question asked again takes new words, which gets it a rising change number: <code>change</code> is the one to name as <code>changedAfter</code> next, and with <code>changedAfter</code>, <code>changed</code> holds the messages changed after it, in the same shape, at most <code>limit</code></td>
 </tr>
 <tr>
 <td><code>threads</code></td>
@@ -1808,8 +1808,8 @@
 </tr>
 <tr>
 <td><code>fetch-push</code></td>
-<td><code>handle</code>, <code>limit</code>, <code>cards?</code> (how many notify-mode messages to hand over as cards; the hooks and the Hummin and opencode adapters ask for 20 at SessionStart and prompt or turn start, none at stop; <code>limit</code> 0 hands over cards only; at most 9,000 characters in all, the first message always)</td>
-<td><code>{messages, texts?, cards?}</code> (each card is one line, <code>[murmur m&lt;id&gt; t&lt;thread&gt; &lt;KIND&gt; from &lt;sender&gt;] &lt;first line&gt;  (full: murmur_thread &lt;thread&gt; messageId &lt;id&gt;)</code>, and is marked delivered)</td>
+<td><code>handle</code>, <code>limit</code>, <code>cards?</code> (how many notify-mode messages to hand over as cards; the hooks and the Hummin and opencode adapters ask for 20 at SessionStart and prompt or turn start, none at stop; <code>limit</code> 0 hands over cards only; at most 9,000 characters in all, the first message always), <code>news?</code> (also the line on <a href="../../concepts/#replies-to-others">replies to others</a>, in the room left; the hooks ask at SessionStart and prompt, the Hummin and opencode adapters at turn start)</td>
+<td><code>{messages, texts?, cards?, news?}</code> (each card is one line, <code>[murmur m&lt;id&gt; t&lt;thread&gt; &lt;KIND&gt; from &lt;sender&gt;] &lt;first line&gt;  (full: murmur_thread &lt;thread&gt; messageId &lt;id&gt;)</code>, and is marked delivered)</td>
 </tr>
 </tbody>
 </table>

@@ -10,6 +10,7 @@ import { closeStream, connectSSE } from './stream.js';
 import { draftsBack, resume, showKept } from './box.js';
 import { refreshDeliveries, syncThread, visit } from './cards.js';
 import { setCount } from './rail.js';
+import { clearNotices } from './notices.js';
 
 // Only #code= is a sign-in code; it leaves the address bar (and so history) at once. Other hashes stay.
 export function takeCode() {
@@ -38,8 +39,9 @@ function showSignin() {
   closePop(false); hideTip();
   // The message sheet and the reply boxes stay as they are, so typed text is there after signing in.
   closeLayer(el.confirmLayer);
-  // Nothing of a thread may show here: no notice, no count in the tab. Kept notices come back with the sign-in.
+  // Nothing of a thread may show here: no notice, no notification, no count in the tab. Kept notices come back with the sign-in.
   el.toasts.replaceChildren();
+  clearNotices();
   setCount(0);
   el.signinTitle.textContent = 'Sign in to murmur on ' + location.hostname;
   el.signinCode.value = '';
