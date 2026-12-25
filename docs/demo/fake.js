@@ -218,17 +218,16 @@ function within(threadId, to, meant) {
 }
 const KINDS = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
 
-// Who a thread waits for, by the broker's rule: asked something in an open thread and silent since, there or where it goes on.
+// Who a message waits for, by the broker's rule: asked something in an open thread and silent since, there or where it goes on.
 const WAITS = ['question', 'action', 'blocker'];
-function waitingIn(list) {
-  const meta = threads.get(list[0].threadId);
-  if (meta.state === 'resolved' || meta.archived) return [];
-  const answered = (m, who) => list.some((a) => a.sender === who && a.seq > m.seq)
-    || messages.some((a) => a.sender === who && a.id > m.id && threads.get(a.threadId).continues === m.threadId);
-  return [...new Set(list.filter((m) => WAITS.includes(m.kind) && !m.everyone).flatMap((m) => m.deliveries
-    .filter((d) => UNREAD.includes(d.state) && d.recipient !== m.sender && !peer(d.recipient).archived && !answered(m, d.recipient))
-    .map((d) => d.recipient)))].sort();
+function waitingOn(m) {
+  const meta = threads.get(m.threadId);
+  if (!WAITS.includes(m.kind) || m.everyone || meta.state === 'resolved' || meta.archived) return [];
+  const answered = (who) => messages.some((a) => a.sender === who && a.id > m.id && (a.threadId === m.threadId || threads.get(a.threadId).continues === m.threadId));
+  return m.deliveries.filter((d) => UNREAD.includes(d.state) && d.recipient !== m.sender && !peer(d.recipient).archived && !answered(d.recipient)).map((d) => d.recipient);
 }
+const waitingIn = (list) => [...new Set(list.flatMap(waitingOn))].sort();
+const firstPart = (id) => (threads.get(id).continues ? firstPart(threads.get(id).continues) : id);
 const members = (name) => groups.find((g) => g.name === name)?.members ?? [];
 // The other groups a thread asked: named there, or their member written to by one of its own.
 function askedOf(threadId) {
@@ -390,6 +389,7 @@ function inbox(q) {
   return {
     handle,
     upTo: nextMessage - 1,
+    ...(handle === OWNER ? { waits: [...new Map(mine.filter((m) => waitingOn(m).includes(OWNER)).map((m) => [firstPart(m.threadId), m.id])).values()] } : {}),
     unreadTotal: mine.length,
     threads: ids.map((threadId) => {
       const list = mine.filter((m) => m.threadId === threadId);

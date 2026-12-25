@@ -10,6 +10,10 @@ To update: restart the broker and the dashboard.
 
 - Phone notifications through ntfy, off until you turn them on under **Settings**, **Phone (ntfy)**. The broker sends one for each conversation that waits for your answer, 60 seconds after the message and at most one in 10 minutes, and clears it once nothing there waits. Each group, and threads without one, has its own topic. See the how-to **Get a notification on your phone**.
 
+### Changed
+
+- Desktop notifications go by what waits for your answer, as the ones on your phone do: one closes too when its thread is resolved or archived, or when you wrote in it since.
+
 ### Fixed
 
 - A session that compacts its context while it works stays **busy** instead of showing as idle until its next prompt.

@@ -1169,7 +1169,8 @@ export class Broker {
       const { group, name } = this.store.threadMeta(t.threadId)!;
       return { ...t, group, name };
     });
-    return { ...result, threads, upTo: this.store.newestMessageId() };
+    const waits = result.handle === conn.handle ? { waits: this.store.waitingOwner(result.handle).map((w) => w.id) } : {};
+    return { ...result, threads, upTo: this.store.newestMessageId(), ...waits };
   }
 
   private handleThread(conn: ConnState, rec: Record<string, unknown>): ThreadResult {

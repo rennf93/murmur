@@ -4741,6 +4741,26 @@ describe('what the owner does to sessions', () => {
 });
 
 describe('what the groups and sessions pages ask for, over the wire', () => {
+  it('says which of the owner\'s unread messages wait for an answer, the newest of each thread', async () => {
+    const stack = await buildStack();
+    addOwner(stack);
+    const page = await connectPeer(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const ask = (threadId: number | null, kind = 'question'): Promise<SendResult> =>
+      req<SendResult>(alpha.client, { type: 'send', threadId, to: ['boss'], body: 'which port? ' + kind, kind, newThread: threadId === null });
+    const first = await ask(null);
+    const newer = await ask(first.threadId, 'blocker');
+    await ask(first.threadId, 'fyi');
+    const other = await ask(null, 'action');
+    const inbox = (): Promise<InboxResult> => req<InboxResult>(page.client, { type: 'inbox', unreadOnly: true });
+    expect((await inbox()).waits).toEqual([newer.messageId, other.messageId]);
+    await req(page.client, { type: 'read', ids: [newer.messageId] });
+    await req(page.client, { type: 'ack', ids: [newer.messageId] });
+    await req(page.client, { type: 'thread-update', threadId: other.threadId, archived: true });
+    expect(await inbox()).toMatchObject({ waits: [first.messageId], unreadTotal: 3 });
+  });
+
   it('says the group and name of each inbox thread to the dashboard alone', async () => {
     const stack = await buildStack();
     const command = await connectOwner(stack);
@@ -4753,6 +4773,7 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
     const ask = async (from: Peer, handle: string): Promise<string> => JSON.stringify(await req(from.client, { type: 'inbox', unreadOnly: true, handle }));
     const plain = JSON.stringify(stack.core.inbox('beta', true, true));
+    expect(JSON.parse(await ask(page, 'beta'))).not.toHaveProperty('waits');
     expect(await ask(beta, 'beta')).toBe(JSON.stringify(stack.core.inbox('beta', true)));
     expect(await ask(command, 'beta')).toBe(plain);
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).upTo).toBe(stack.store.newestMessageId());
@@ -4780,6 +4801,7 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const theirs = await req<InboxResult>(owner.client, { type: 'inbox', unreadOnly: true, handle: 'beta' });
     expect(theirs).toMatchObject({ handle: 'beta', unreadTotal: 1 });
     expect(theirs).not.toHaveProperty('upTo');
+    expect(theirs).not.toHaveProperty('waits');
     expect(await req<InboxResult>(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'alpha' })).toMatchObject({ handle: 'alpha' });
     await expect(req(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'beta' })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads another inbox' });
     await expect(req(owner.client, { type: 'inbox', unreadOnly: true, handle: 'ghost' })).rejects.toMatchObject({ code: 'unknown_handle' });

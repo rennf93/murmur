@@ -50,7 +50,11 @@ describe('what a page tells the notifications worker', () => {
     const notices = await load<{ watchNotices: () => void; clearNotices: () => void; canNotify: () => boolean }>('notices.js');
     notices.watchNotices();
     const upTo = (threads: Waiting[]): number => Math.max(0, ...threads.flatMap((x) => x.messages.map((m) => m.id)));
-    const inbox = async (...threads: Waiting[]): Promise<void> => { state.inbox = { threads, upTo: upTo(threads) }; redraw('list'); await vi.advanceTimersByTimeAsync(0); };
+    const inbox = async (...threads: Waiting[]): Promise<void> => {
+      state.inbox = { threads, upTo: upTo(threads), waits: threads.flatMap((x) => x.messages.map((m) => m.id)) };
+      redraw('list');
+      await vi.advanceTimersByTimeAsync(0);
+    };
     return { ...notices, setKey, state, said, store, register, inbox, redraw, opened, loadInbox, click: (data: unknown) => clicked({ data }) };
   }
 
@@ -92,11 +96,13 @@ describe('what a page tells the notifications worker', () => {
     expect(at.register).toHaveBeenCalledTimes(1);
   });
 
-  it('gives the newest question of a thread, and none for what asks nothing', async () => {
+  it('gives in each thread the message the broker says waits, whatever else is unread there', async () => {
     const at = await page({ told: 1 });
     const two = waits(1, 2, { line: 'Older?' });
     two.messages.push(...waits(1, 3, { line: 'Newer?', kind: 'blocker' }).messages, ...waits(1, 4, { kind: 'answer' }).messages);
-    await at.inbox(two, waits(2, 5, { kind: 'fyi' }), waits(3, 6, { kind: null }), waits(4, 7, { kind: 'action' }));
+    at.state.inbox = { threads: [two, waits(2, 5), waits(4, 7, { kind: 'action' })], upTo: 7, waits: [3, 7] };
+    at.redraw('list');
+    await vi.advanceTimersByTimeAsync(0);
     expect(at.said[0]!.waiting.map((w) => [w.threadId, w.id, w.body])).toEqual([[1, 3, 'Newer?'], [4, 7, 'Which port?']]);
   });
 
@@ -124,7 +130,7 @@ describe('what a page tells the notifications worker', () => {
     const at = await page({ told: 1 });
     await at.inbox(waits(1, 5));
     at.redraw('list');
-    at.state.inbox = { threads: [waits(1, 6)] };
+    at.state.inbox = { threads: [waits(1, 6)], upTo: 6 };
     at.redraw('list');
     await vi.advanceTimersByTimeAsync(0);
     expect(at.said).toHaveLength(1);

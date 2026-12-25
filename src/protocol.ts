@@ -210,8 +210,10 @@ export interface InboxResult {
   handle: string;
   unreadTotal: number;
   threads: InboxThread[];
-  // Only for the dashboard: the newest message of the bus when this was read.
+  // Both only for the dashboard: the newest message of the bus when this was read, and in the owner's own inbox
+  // the newest message that waits for an answer in each conversation.
   upTo?: number;
+  waits?: number[];
 }
 
 // Digest by default: summaries only. full: true adds every body.
