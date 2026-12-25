@@ -12,6 +12,8 @@ import { fillInbox, fillThread } from './fixtures/full.js';
 import { loopbackPort } from './fixtures/port.js';
 import { usageRows } from './fixtures/usage.js';
 import { THREAD_CAP } from '../src/protocol.js';
+import { WorkFile } from '../src/commits.js';
+import { commit, newRepo } from './fixtures/tools.js';
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
 import { identityMessage, nameMessage, newOwnerHandle } from '../src/cli-identity.js';
@@ -972,6 +974,40 @@ describe('work', () => {
     await runCli(argv, cap.io);
     expect(exit).toHaveBeenCalledWith(0);
     expect([cap.out, cap.err]).toEqual([[], []]);
+    exit.mockRestore();
+  });
+
+  // The whole way: the broker asks at a stop, the hook answers and leaves `murmur work` behind, and that finds the commit.
+  it('stores the commit a stop hook was asked for', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as never);
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-cli-repo-'));
+    extraHomes.push(dir);
+    newRepo(dir, 'git@github.com:acme/rocket.git');
+    const sha = commit(dir, 'Add the limit', ['a.txt']);
+    new WorkFile(home).update((s) => { s.commits = true; });
+    broker.commits.reload();
+    hostState.host = hostOf(9002, 'S2');
+    const hook = async (event: string): Promise<Capture> => {
+      const cap = capture();
+      await withStdin(JSON.stringify({ session_id: 's-work', cwd: dir }), () => runCli(['hook', event, '--client', 'claude'], cap.io));
+      return cap;
+    };
+    await hook('session-start');
+    const { handle } = store.sessionByCliId('claude', 's-work')!;
+    const peer = await connectPeer('work-asker');
+    await req(peer.client, { type: 'send', threadId: null, to: [handle], body: 'Is ' + sha.slice(0, 10) + ' in?' });
+    spawnState.calls.length = 0;
+
+    expect((await hook('stop')).out.join('')).toContain(sha.slice(0, 10));
+    const [, command, work] = spawnState.calls[0]!.args;
+    expect(command).toBe('work');
+    await runCli([command!, work!], capture().io);
+
+    expect(broker.commits.list({ session: handle }).commits).toEqual([]);
+    expect(broker.commits.list({ hash: sha }).commits).toMatchObject([{ sha, repo: 'acme/rocket', title: 'Add the limit', github: true }]);
+    new WorkFile(home).update((s) => { s.commits = false; });
+    broker.commits.reload();
+    spawnState.calls.length = 0;
     exit.mockRestore();
   });
 });

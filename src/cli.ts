@@ -8,7 +8,7 @@ import { loginService } from './at-login.js';
 import { LastingClient, MurmurClient, connectBroker, isBrokerDown, noteDroppedTopic } from './client.js';
 import { ensureHome, getPaths, isRemoteHome, readToken } from './config.js';
 import type { CoreEvents } from './core.js';
-import { HOOK_CLIENTS, runHook } from './hooks.js';
+import { HOOK_CLIENTS, runHook, startWork } from './hooks.js';
 import type { HookClient } from './hooks.js';
 import { INSTALL_CLIENTS, installClient } from './install.js';
 import type { InstallClient } from './install.js';
@@ -270,6 +270,7 @@ async function cmdHook(args: string[], out: Sink, err: Sink): Promise<number> {
   const stdinText = await readAllStdin();
   const outcome = await runHook(event, stdinText, process.env, { client: client as HookClient });
   out(withNewline(outcome.stdout));
+  if (outcome.work !== undefined) startWork(process.argv[1]!, outcome.work);
   return outcome.exitCode;
 }
 
