@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
+import type { Provider } from './models.js';
 
 // Wire protocol constants. Newline-delimited JSON over a Unix domain socket.
+
 export const PROTOCOL_VERSION = 2;
 export const MAX_BODY_CHARS = 4000;
 export const RATE_WINDOW_MS = 60000;
@@ -76,6 +78,8 @@ export interface UsageListResult {
   since: string | null;
   // Tokens, measured. Every day of the period, null on a day nobody reported.
   days: Array<{ day: string; fresh: number | null; cached: number | null }>;
+  // The assistant's tokens by day and model; absent without any, and for a group or a session.
+  assistant?: Array<{ day: string; model: string; tokens: number }>;
   // Everything else is in characters. served.chars: what reached the sessions.
   served: { chars: number };
   // lookup + card + shortened - own is what murmur left out; own is what it added.
@@ -204,6 +208,12 @@ export interface InboxThread {
   // Both only for the dashboard's own connection.
   group?: string | null;
   name?: string | null;
+  // And with them, as ThreadTitle.
+  title?: string;
+  theme?: string;
+  titleBy?: 'assistant';
+  undo?: number;
+  label?: string;
 }
 
 export interface InboxResult {
@@ -222,7 +232,18 @@ export type ThreadState = 'open' | 'resolved';
 export type ThreadFilter = 'unarchived' | 'open' | 'resolved' | 'archived' | 'waiting';
 export const THREAD_FILTERS: readonly ThreadFilter[] = ['unarchived', 'open', 'resolved', 'archived', 'waiting'];
 
-export interface ThreadInfo {
+// Only in answers to the owner. title and titleBy: the assistant's, absent when there is none or the owner named
+// the thread. theme: its word for a thread without a team. undo: the change to name in an undo. label: what people
+// read, a name the owner gave, else the title, the topic or the first line.
+export interface ThreadTitle {
+  title?: string;
+  theme?: string;
+  titleBy?: 'assistant';
+  undo?: number;
+  label?: string;
+}
+
+export interface ThreadInfo extends ThreadTitle {
   threadId: number;
   name: string | null;
   state: ThreadState;
@@ -299,7 +320,7 @@ export interface TailResult {
 }
 
 // One line per thread for murmur_thread without a threadId; lastAt is epoch ms.
-export interface ThreadListEntry {
+export interface ThreadListEntry extends ThreadTitle {
   threadId: number;
   latestSeq: number;
   lastAt: number;
@@ -921,6 +942,77 @@ export interface NtfyMessage {
   group?: string | null;
 }
 
+export const ASSISTANT_ACTIONS = ['state', 'reload', 'models', 'try', 'undo'] as const;
+
+// The dashboard's own connection only.
+export interface AssistantMessage {
+  v: number;
+  id: number;
+  type: 'assistant';
+  action: (typeof ASSISTANT_ACTIONS)[number];
+  // With models: the provider, and for local the address.
+  provider?: Provider;
+  address?: string | null;
+  // With undo, as change: the change to take back.
+  change?: number;
+}
+
+// What assistant.json holds beside since, and the dashboard may change: POST /api/assistant takes any of these.
+export interface AssistantSettings {
+  on: boolean;
+  provider: Provider;
+  model: string;
+  // Only the local provider has one.
+  address: string | null;
+  // Tokens a day, over all calls that are not local.
+  limit: number;
+}
+
+export interface AssistantChange {
+  id: number;
+  threadId: number;
+  at: number;
+  model: string;
+  titleWas: string | null;
+  title: string | null;
+  groupWas: string | null;
+  // The team the thread was filed under, null when it was only titled.
+  groupNow: string | null;
+  undoneAt: number | null;
+  // What the thread is called now.
+  label: string;
+}
+
+export interface AssistantState {
+  on: boolean;
+  // Tokens today, local calls left out.
+  used: number;
+  // Newest first, at most 50.
+  changes: AssistantChange[];
+  // Until when nothing is asked after a failure.
+  pausedUntil?: number;
+  // The last failed call, in the provider's words.
+  error?: { at: number; provider: Provider; model: string; message: string };
+  // Why it is off, when the setup file cannot be used.
+  reason?: string;
+}
+
+// GET and POST /api/assistant. {remote}: this home belongs to a broker elsewhere. Without here (another device), no
+// address, error or reason. old: the broker is too old, and used and changes are missing, as when it is down.
+export type AssistantView =
+  | { remote: true }
+  | (Partial<AssistantState> & Omit<AssistantSettings, 'address'> & { here: boolean; address?: string | null; old?: true });
+
+// POST /api/assistant/models takes { provider, address? } and /try takes {}.
+export type AssistantModelsResult = { models: string[] } | { reason: string };
+export type AssistantTryResult =
+  | { ok: true; threads: Array<{ threadId: number; title: string; team: string | null; theme: string }>; tokens: number; ms: number }
+  | { ok: false; reason: string };
+// POST /api/assistant/undo takes { change: id of an AssistantChange or the undo of a thread }.
+export interface AssistantUndoResult {
+  undone: boolean;
+}
+
 // From the machine a session runs on, after a turn: the commits found there.
 export interface WorkMessage {
   v: number;
@@ -963,7 +1055,8 @@ export type ClientMessage =
   | UsageMessage
   | MapMessage
   | NtfyMessage
-  | WorkMessage;
+  | WorkMessage
+  | AssistantMessage;
 
 export interface OkReply {
   v: number;

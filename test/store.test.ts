@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -1467,5 +1467,85 @@ describe('the old names of the threads a session asked its user in', () => {
     store.updateThread(threadId, { name: 'Questions from ann' });
     reopen();
     expect(store.threadMeta(threadId)!.name).toBe('Questions from ann');
+  });
+});
+
+describe('what the assistant needs of a database', () => {
+  const reopen = (sql: string): void => {
+    store.close();
+    const raw = new Database(dbPath);
+    raw.exec(sql);
+    raw.close();
+    store = Store.open(dbPath);
+  };
+  const row = (sql: string): unknown => {
+    const raw = new Database(dbPath);
+    const found = raw.prepare(sql).get();
+    raw.close();
+    return found;
+  };
+
+  it('brings an old database up, with the tables of the commits', () => {
+    const old = join(dir, 'old.db');
+    copyFileSync(join(import.meta.dirname, 'fixtures', 'murmur-master-schema.db'), old);
+    Store.open(old).close();
+    const raw = new Database(old);
+    expect(raw.pragma('user_version', { simple: true })).toBe(5);
+    expect(raw.prepare('SELECT title, theme, titled_n, named_by, filed_by FROM threads').all()).toBeDefined();
+    for (const table of ['assistant_log', 'assistant_calls', 'commits', 'commit_sessions', 'commit_refs', 'commit_open']) {
+      expect(raw.prepare('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
+    }
+    raw.close();
+  });
+
+  it('counts a named thread the owner takes part in as named by them, once', () => {
+    store.upsertPeer('boss', null, null, true, 1);
+    const thread = (sender: string, to: string[]): number => {
+      const id = store.createThread(sender, 1);
+      store.addDeliveries(appendMessage(id, { sender }).id, to, 1);
+      store.updateThread(id, { name: 'a topic' });
+      return id;
+    };
+    const threads = [thread('boss', ['ann']), thread('ann', ['boss']), thread('ann', ['ben'])];
+    const unnamed = store.createThread('boss', 1);
+    appendMessage(unnamed, { sender: 'boss' });
+    reopen('PRAGMA user_version = 4');
+    expect([...threads, unnamed].map((id) => store.titles(id).ownName)).toEqual([true, true, false, false]);
+    reopen('UPDATE threads SET named_by = NULL');
+    expect(store.titles(threads[0]!).ownName).toBe(false);
+  });
+
+  it('keeps who named and filed a thread through renames, merges and continuations', () => {
+    for (const handle of ['ann', 'ben']) store.upsertPeer(handle, null, null, false, 1);
+    store.createGroup('squad', 1);
+    const first = store.createThread('ann', 1);
+    store.updateThread(first, { name: 'n', namedBy: 'ann' });
+    store.setThreadGroup(first, 'squad', 'ann');
+    const next = store.createThread('ann', 2, { threadId: first, name: 'n' });
+    const who = (): unknown => row('SELECT named_by, filed_by FROM threads WHERE id = ' + String(next));
+    expect(who()).toEqual({ named_by: 'ann', filed_by: 'ann' });
+    store.renamePeer('ann', 'anna');
+    expect(who()).toEqual({ named_by: 'anna', filed_by: 'anna' });
+    store.mergePeer('anna', 'ben');
+    expect(who()).toEqual({ named_by: 'ben', filed_by: 'ben' });
+  });
+
+  it('finds a title for the owner alone, in the thread and in those that go on from it', () => {
+    const first = store.createThread('ann', 1);
+    appendMessage(first, { sender: 'ann' });
+    const next = store.createThread('ann', 2, { threadId: first, name: '' });
+    appendMessage(next, { sender: 'ann' });
+    store.assistantChange(first, { at: 1, model: 'm', titleWas: null, title: 'Invoice Export', theme: null, group: null });
+    const ids = (opts: Parameters<Store['threadList']>[2]): number[] => store.threadList(10, undefined, opts).map((t) => t.threadId).sort();
+    for (const opts of [{ text: 'invoice' }, { words: ['export', 'invoice'] }]) {
+      expect(ids(opts)).toEqual([]);
+      expect(ids({ ...opts, titles: true })).toEqual([first, next]);
+    }
+  });
+
+  it('logs nothing when a change changes nothing', () => {
+    const id = store.createThread('ann', 1);
+    store.assistantChange(id, { at: 1, model: 'm', titleWas: null, title: null, theme: 'Desk', group: null });
+    expect([store.assistantChanges(5), store.titles(id).theme]).toEqual([[], 'Desk']);
   });
 });
