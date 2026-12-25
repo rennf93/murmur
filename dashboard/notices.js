@@ -4,9 +4,18 @@ import { lsGet, lsSet, notifyOn } from './prefs.js';
 import { nameOf } from './format.js';
 import { loadInbox } from './store.js';
 import { openThread } from './jump.js';
+import { key } from './api.js';
 import { ROOT, thread } from './links.js';
 
-const TOLD = 'murmur-told'; // the newest message id any tab has looked up to
+/* Up to which message id this browser was told, on which bus: a new one at the same address counts from 1 again.
+   A key is good for one bus, so its first characters name it. */
+const TOLD = 'murmur-told';
+const bus = () => key.slice(0, 8);
+function toldUpTo() {
+  const [of, id] = (lsGet(TOLD) || '').split(' ');
+  return of === bus() ? Number(id) : null;
+}
+function mark(id) { if (id > (toldUpTo() ?? -1)) lsSet(TOLD, bus() + ' ' + id); }
 // What the broker counts as asking too; the rest is news.
 const ASKS = ['question', 'action', 'blocker'];
 
@@ -19,13 +28,15 @@ async function start() {
   const first = reg.installing || reg.waiting;
   return new Promise((done) => { first.addEventListener('statechange', () => { if (reg.active) done(reg); }); });
 }
+/* Done once the worker has drawn, or where nothing can be shown. */
 async function say(told, upTo, waiting) {
   if (!canNotify() || window.Notification.permission !== 'granted') return;
-  try {
-    (await (started ??= start())).active.postMessage({ told, upTo, waiting });
-  } catch (_) { /* the page works without them */ }
+  const { active } = await (started ??= start().catch((e) => { started = null; throw e; }));
+  const { port1, port2 } = new MessageChannel();
+  await new Promise((done) => { port1.onmessage = done; active.postMessage({ told, upTo, waiting }, [port2]); });
 }
-export const clearNotices = () => say(0, Infinity, []);
+const without = () => { /* the page works without them */ };
+export const clearNotices = () => say(0, Infinity, []).catch(without);
 
 let last = null;
 let some = false;
@@ -43,9 +54,9 @@ function notices() {
   }
   some = waiting.length > 0;
   // A browser that never looked: what waits already is no news.
-  const told = Number(lsGet(TOLD) ?? upTo);
-  if (upTo >= told) lsSet(TOLD, String(upTo));
-  if (notifyOn()) say(told, upTo, waiting);
+  if (toldUpTo() === null || !notifyOn()) mark(upTo);
+  // Marked only once shown: a page that is left before that leaves it to the next.
+  if (notifyOn()) say(toldUpTo() ?? upTo, upTo, waiting).then(() => mark(upTo), without);
 }
 export function watchNotices() {
   onRedraw('list', notices);

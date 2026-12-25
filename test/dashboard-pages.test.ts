@@ -1190,17 +1190,41 @@ describe('the Notifications row in Settings', () => {
     expect([!!got.sw(), !!got.button()]).toEqual([sw, button]);
   });
 
-  it.each([['granted', 'true', '1', true], ['denied', 'false', undefined, true], ['default', 'false', undefined, true], ['granted', 'false', undefined, false]])(
-    'asks the browser when switched on, and on "%s" the switch says %s, kept %s in a browser that keeps things: %s', async (answer, checked, kept, keeps) => {
+  it.each([['granted', 'true', '1'], ['denied', 'false', undefined], ['default', 'false', undefined]])(
+    'asks the browser when switched on, and on "%s" the switch says %s', async (answer, checked, kept) => {
       const got = await settings({ answer });
       const stored = new Map<string, string>();
-      vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { if (keeps) stored.set(k, v); }, removeItem: () => undefined });
+      vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => stored.set(k, v), removeItem: () => undefined });
       expect(got.sw()!.attrs['aria-checked']).toBe('false');
       (got.sw()!.listeners.click as () => void)();
       await vi.waitFor(() => expect(got.asked).toHaveBeenCalledTimes(1), { interval: 1 });
       await vi.waitFor(() => expect(got.sw()!.attrs['aria-checked']).toBe(checked), { interval: 1 });
       expect(stored.get('murmur-notify')).toBe(kept);
     });
+
+  it('shows what another tab has switched since, and leaves its own switch in place', async () => {
+    const got = await settings({ permission: 'granted' });
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => stored.set(k, v), removeItem: (k: string) => stored.delete(k) });
+    const first = got.sw()!;
+    (first.listeners.click as () => void)();
+    await vi.waitFor(() => expect(stored.get('murmur-notify')).toBe('1'), { interval: 1 });
+    got.page.refresh();
+    await vi.waitFor(() => expect(got.sw()).toBe(first), { interval: 1 });
+    stored.delete('murmur-notify');
+    got.page.refresh();
+    await vi.waitFor(() => expect(got.sw()!.attrs['aria-checked']).toBe('false'), { interval: 1 });
+  });
+
+  it('says why the switch stays off in a browser that keeps nothing', async () => {
+    const got = await settings({});
+    const toasts = new El('div');
+    Object.assign(toasts, { querySelectorAll: () => [] });
+    Object.assign((await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: object }).el, { signin: { hidden: true }, toasts });
+    (got.sw()!.listeners.click as () => void)();
+    await vi.waitFor(() => expect(toasts.textContent).toContain('keeps no settings'), { interval: 1 });
+    expect(got.sw()!.attrs['aria-checked']).toBe('false');
+  });
 
   it('opens localhost signed in, with a new code', async () => {
     const got = await settings({ secure: false });

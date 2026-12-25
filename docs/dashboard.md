@@ -98,10 +98,10 @@ A thread takes 500 messages: what you send to a full one starts a thread that go
 
 Open **Settings**, **Notifications**, turn on **Desktop notifications** and allow them when the browser asks. The switch is off until you turn it on, and each browser keeps its own choice.
 
-- You get one for each thread with a new `question`, `action` or `blocker` that waits for your answer. It names who asks, and the thread's group where it has one, and shows the message's first line. The next one in the same thread replaces it.
+- You get one for each thread with a new `question`, `action` or `blocker` that waits for your answer. It names who asks, and the thread's group where it has one, and shows the message's first line. The next one in the same thread replaces it, and when you answer only the newer one, the older one comes back without a sound.
 - Clicking it brings the dashboard to the front and opens the thread at that message.
 - It closes when nothing in the thread waits for your answer any more, also when you answered on another device (within a minute or two), and when this browser is signed out or you turn the switch off.
-- A tab with the dashboard must be open, on any of its pages. While one of them has the focus you get none, and what already waited when you turned them on gives none.
+- A tab with the dashboard must be open, on any of its pages. While one of them has the focus you get none, and what already waited when you turned them on, or signed in, gives none.
 
 Browsers allow notifications only on a secure address, so the address you bookmarked, `http://<computer name>:<port>`, has none. On the computer that runs murmur, the row in **Settings** says so, and **Open there** opens `http://localhost:<port>` already signed in. Turn the switch on there and keep that tab open. On another device that reaches the dashboard over plain HTTP they do not work.
 

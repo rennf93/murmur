@@ -153,17 +153,18 @@ async function openLocal() {
     visit(local() + settings() + '#code=' + code);
   } catch (e) { toast(e.message, 'err'); }
 }
-function notifySwitch(permission) {
+function notifySwitch(permission, switched) {
   const sw = switchEl('Desktop notifications', notifyOn() && permission === 'granted', 'Off: this browser says nothing', async (on) => {
     const answer = on ? await window.Notification.requestPermission() : null;
     if (!on) clearNotices();
     setNotify(on && answer === 'granted');
-    // As kept: a browser that keeps nothing leaves it off.
     sw.setAttribute('aria-checked', String(notifyOn()));
+    switched();
+    if (answer === 'granted' && !notifyOn()) toast('This browser keeps no settings, so notifications stay off.', 'err');
   });
   return sw;
 }
-function notifyRow(here) {
+function notifyRow(here, switched) {
   const say = (text, control) => row('Desktop notifications', text, control || null);
   if (!window.isSecureContext) {
     if (!here) return say('Notifications work only on the computer that runs murmur.');
@@ -173,7 +174,7 @@ function notifyRow(here) {
   if (!canNotify()) return say('This browser cannot show notifications.');
   const { permission } = window.Notification;
   if (permission === 'denied') return say('This browser blocks them. Allow notifications for this address in its site settings.');
-  return say('Tells you when a session waits for your answer. A dashboard tab must be open.', notifySwitch(permission));
+  return say('Tells you when a session waits for your answer. A dashboard tab must be open.', notifySwitch(permission, switched));
 }
 function notifySection() {
   const sec = section('Notifications');
@@ -184,10 +185,11 @@ function notifySection() {
       try { ({ here } = await api('/api/access')); } catch (_) { return; }
     }
     // An unchanged row is left alone: a repaint would take the focus.
-    const now = [here, window.Notification?.permission, notifyOn()].join(' ');
-    if (now === drawn) return;
-    drawn = now;
-    sec.lastChild.replaceChildren(notifyRow(here));
+    const permission = window.Notification?.permission;
+    const now = () => [here, permission, notifyOn()].join(' ');
+    if (now() === drawn) return;
+    drawn = now();
+    sec.lastChild.replaceChildren(notifyRow(here, () => { drawn = now(); }));
   }
   return { sec, refresh };
 }

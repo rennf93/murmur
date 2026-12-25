@@ -14,10 +14,11 @@ async function draw({ told, upTo, waiting }) {
   for (const { threadId, id, title, body, url } of waiting) {
     const tag = tagOf(threadId);
     const there = standing.find((n) => n.tag === tag);
-    // Asked again it keeps its id and takes new words: no news. Else another tab may have told of it a moment ago.
-    const again = there?.data.id === id;
-    if (again ? there.body === body : id <= told || there?.data.id > id) continue;
-    await self.registration.showNotification(title, { tag, body, renotify: !again, data: { threadId, id, url } });
+    // Another tab may have told of it a moment ago.
+    const news = id > told && !(there?.data.id >= id);
+    // Without a sound: the new words of a question asked again, or the older question once the newer one is answered.
+    const other = there && there.data.id <= upTo && (there.data.id !== id || there.body !== body);
+    if (news || other) await self.registration.showNotification(title, { tag, body, renotify: news, data: { threadId, id, url } });
   }
 }
 async function open({ threadId, id, url }) {
@@ -29,7 +30,7 @@ async function open({ threadId, id, url }) {
 
 let turn = Promise.resolve();
 self.addEventListener('message', (e) => {
-  turn = turn.then(() => draw(e.data)).catch(() => { /* the system refused one: the next goes on */ });
+  turn = turn.then(() => draw(e.data)).catch(() => { /* the system refused one: the next goes on */ }).then(() => e.ports[0].postMessage(0));
   e.waitUntil(turn);
 });
 self.addEventListener('notificationclick', (e) => {

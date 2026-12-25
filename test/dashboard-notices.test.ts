@@ -17,14 +17,17 @@ const waits = (threadId: number, id: number, more: { group?: string; line?: stri
   messages: [{ id, sender: 'ann', firstLine: more.line ?? 'Which port?', kind: more.kind === undefined ? 'question' : more.kind }] });
 
 describe('what a page tells the notifications worker', () => {
-  async function page(o: { on?: boolean; permission?: string; hidden?: boolean; none?: boolean; broken?: boolean; first?: boolean; told?: number } = {}) {
+  async function page(o: { on?: boolean; permission?: string; hidden?: boolean; none?: boolean; broken?: boolean; first?: boolean; told?: number; deaf?: boolean } = {}) {
     vi.resetModules();
     vi.useFakeTimers();
     const said: Told[] = [];
-    const store = new Map<string, string>(o.told === undefined ? [] : [['murmur-told', String(o.told)]]);
+    const store = new Map<string, string>(o.told === undefined ? [] : [['murmur-told', 'aaaaaaaa ' + String(o.told)]]);
     if (o.on !== false) store.set('murmur-notify', '1');
     let clicked: (e: { data: unknown }) => void = () => {};
-    const active = { postMessage: (m: Told) => said.push(m) };
+    store.set('murmur-key', 'aaaaaaaa-old-bus');
+    // The worker answers once it has drawn, unless the page is gone by then.
+    const active = { postMessage: (m: Told, [port]: [() => void]) => { said.push(m); if (!o.deaf) port(); } };
+    vi.stubGlobal('MessageChannel', class { port1: { onmessage?: () => void } = {}; port2 = () => this.port1.onmessage!(); });
     const reg: { active: typeof active | null; installing?: object } = { active };
     if (o.first) {
       reg.active = null;
@@ -43,24 +46,24 @@ describe('what a page tells the notifications worker', () => {
     vi.doMock('../dashboard/format.js', () => ({ nameOf: (h: string) => h.toUpperCase() }));
     vi.doMock('../dashboard/store.js', () => ({ loadInbox }));
     const { state, redraw } = await load<{ state: { inbox: unknown }; redraw: (part: string) => void }>('state.js');
+    const { setKey } = await load<{ setKey: (key: string) => void }>('api.js');
     const notices = await load<{ watchNotices: () => void; clearNotices: () => void; canNotify: () => boolean }>('notices.js');
     notices.watchNotices();
     const upTo = (threads: Waiting[]): number => Math.max(0, ...threads.flatMap((x) => x.messages.map((m) => m.id)));
     const inbox = async (...threads: Waiting[]): Promise<void> => { state.inbox = { threads, upTo: upTo(threads) }; redraw('list'); await vi.advanceTimersByTimeAsync(0); };
-    return { ...notices, state, said, store, register, inbox, redraw, opened, loadInbox, click: (data: unknown) => clicked({ data }) };
+    return { ...notices, setKey, state, said, store, register, inbox, redraw, opened, loadInbox, click: (data: unknown) => clicked({ data }) };
   }
 
   it.each<[string, Parameters<typeof page>[0]]>([
     ['switched off', { on: false }],
     ['the browser did not allow them', { permission: 'default' }],
     ['the browser has no worker', { none: true }],
-    ['the worker cannot start', { broken: true }],
   ])('is nothing when %s, and what was there counts as told', async (_n, how) => {
     const at = await page(how);
     at.redraw('list');
     await at.inbox(waits(1, 5));
     expect(at.said).toEqual([]);
-    expect(at.store.get('murmur-told')).toBe('5');
+    expect(at.store.get('murmur-told')).toBe('aaaaaaaa 5');
     expect(at.canNotify()).toBe(how?.none !== true);
   });
 
@@ -85,7 +88,7 @@ describe('what a page tells the notifications worker', () => {
     await at.inbox(waits(1, 5), waits(2, 9));
     await at.inbox(waits(1, 5), waits(2, 9), waits(3, 12));
     expect(at.said.map((s) => s.told)).toEqual([9, 9]);
-    expect(at.store.get('murmur-told')).toBe('12');
+    expect(at.store.get('murmur-told')).toBe('aaaaaaaa 12');
     expect(at.register).toHaveBeenCalledTimes(1);
   });
 
@@ -97,6 +100,26 @@ describe('what a page tells the notifications worker', () => {
     expect(at.said[0]!.waiting.map((w) => [w.threadId, w.id, w.body])).toEqual([[1, 3, 'Newer?'], [4, 7, 'Which port?']]);
   });
 
+  it.each<[string, Parameters<typeof page>[0]]>([
+    ['the page is left before the worker has shown it', { told: 1, deaf: true }],
+    ['the worker cannot start', { told: 1, broken: true }],
+  ])('stays news when %s', async (_n, how) => {
+    const at = await page(how);
+    await at.inbox(waits(1, 5));
+    await at.inbox(waits(1, 5), waits(2, 6));
+    expect(at.store.get('murmur-told')).toBe('aaaaaaaa 1');
+    expect(at.said.map((s) => s.told)).toEqual(how?.deaf ? [1, 1] : []);
+    expect(at.register).toHaveBeenCalledTimes(how?.deaf ? 1 : 2);
+  });
+
+  it('begins again on a new bus, where the ids are low', async () => {
+    const at = await page({ told: 11 });
+    at.setKey('bbbbbbbb-new-bus');
+    await at.inbox(waits(1, 2));
+    await at.inbox(waits(1, 2), waits(2, 3));
+    expect(at.said.map((s) => [s.told, s.upTo])).toEqual([[2, 2], [2, 3]]);
+  });
+
   it('says each inbox once, and nothing of one from an older broker', async () => {
     const at = await page({ told: 1 });
     await at.inbox(waits(1, 5));
@@ -105,7 +128,7 @@ describe('what a page tells the notifications worker', () => {
     at.redraw('list');
     await vi.advanceTimersByTimeAsync(0);
     expect(at.said).toHaveLength(1);
-    expect(at.store.get('murmur-told')).toBe('5');
+    expect(at.store.get('murmur-told')).toBe('aaaaaaaa 5');
   });
 
   it('clears them all when signed out or switched off, unless none can be there', async () => {
@@ -165,14 +188,15 @@ describe('the notifications worker', () => {
       },
     });
     await load('notices-worker.js');
+    const answered = vi.fn();
     const fire = async (type: string, event: object = {}): Promise<void> => {
       const until: Array<Promise<unknown>> = [];
-      on.get(type)!({ ...event, waitUntil: (p: Promise<unknown>) => until.push(p) });
+      on.get(type)!({ ports: [{ postMessage: answered }], ...event, waitUntil: (p: Promise<unknown>) => until.push(p) });
       await Promise.all(until);
     };
     const wait = (threadId: number, id: number) => ({ threadId, id, title: 'ANN', body: 'Which port?', url: 'http://localhost/chat/t' + String(threadId) });
     const say = (told: number, ...waiting: Array<ReturnType<typeof wait>>): Promise<void> => fire('message', { data: { told, upTo: 9, waiting } });
-    return { made, open: () => standing.map((n) => [n.tag, n.data.id]), fire, wait, say, openWindow, skipWaiting };
+    return { made, open: () => standing.map((n) => [n.tag, n.data.id]), fire, wait, say, answered, openWindow, skipWaiting };
   }
   const tab = (focused = false, url = 'http://localhost/demo/app/chat'): Tab => ({ url, focused, postMessage: vi.fn(), focus: vi.fn(() => Promise.resolve()) });
 
@@ -217,6 +241,13 @@ describe('the notifications worker', () => {
     expect(w.openWindow).toHaveBeenCalled();
   });
 
+  it('goes back to the older question without a sound once the newer one is answered', async () => {
+    const w = await worker();
+    await w.say(4, w.wait(1, 6));
+    await w.say(6, w.wait(1, 5));
+    expect(w.made.map((n) => [n.data.id, n.renotify])).toEqual([[6, true], [5, false]]);
+  });
+
   it('takes over the new words of a question asked again, without a sound', async () => {
     const w = await worker();
     await w.say(4, w.wait(1, 5));
@@ -231,6 +262,7 @@ describe('the notifications worker', () => {
     await w.say(4, bad);
     await w.say(5, w.wait(2, 6));
     expect(w.open()).toEqual([['murmur-thread-2', 6]]);
+    expect(w.answered).toHaveBeenCalledTimes(2);
   });
 
   it.each([['the tab used last', true], ['a new tab when none is open', false]])('opens the thread on a click in %s', async (_n, there) => {
