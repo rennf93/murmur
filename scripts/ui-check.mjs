@@ -464,6 +464,31 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     }
   };
 
+  // No badge lies over the count, at any width of the list, also while rows are picked.
+  const clear = async () => {
+    await load('chat?list=threads&show=all', '#threadlist [role=option] .badge.ink');
+    await run(`Promise.all([...document.querySelectorAll('#threadlist [role=option]:has(.badge.ink)')].map((row) =>
+      fetch('/api/thread-update', { method: 'POST', body: JSON.stringify({ threadId: Number(row.dataset.id), archived: true }) }))).then(() => 0)`);
+    for (const width of [320, 390, 1024, 1440]) {
+      await page('Emulation.setDeviceMetricsOverride', { ...size, width, deviceScaleFactor: 1, mobile: false });
+      await load('chat?list=threads&show=all', '#threadlist [role=option] .badge.ink');
+      for (const picking of [false, true]) {
+        if (picking) await run(`document.querySelector('#threadlist .chk').click()`);
+        // A picked row slides to its indent: measured once it stands.
+        await settled();
+        const { both, over } = await run(`${frames}.then(() => {
+          const rows = [...document.querySelectorAll('#threadlist [role=option]')];
+          const lies = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+          return { both: rows.filter((row) => row.querySelector('.tags .badge.ink') && row.textContent.includes('Archived')).length,
+            over: rows.flatMap((row) => [...row.querySelectorAll('.row-bot .badge')].filter((n) => n.checkVisibility()
+              && lies(n.getBoundingClientRect(), row.querySelector('.count-l').getBoundingClientRect())).map((n) => window.__c.name(n))) };
+        })`);
+        if (!both) fail(`rows: at ${width}: no archived row that waits`);
+        for (const what of over) fail(`rows: at ${width}${picking ? ' while picking' : ''}: lies over the count: ${what}`);
+      }
+    }
+    await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
+  };
   try {
     await page('Log.enable');
     await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
@@ -504,6 +529,7 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     if (link === 'chat') {
       // Chat remembers the list, so this comes after everything else.
       await rows();
+      if (size.width > 1000) await clear();
       await load('chat?list=people', '.peer');
       await audit('body', 'in People: ');
       await axe('html', 'in People: ');
