@@ -1,7 +1,7 @@
 /* Sessions: every agent on the bus, as a table or as cards. */
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
-import { GROUP_SAYS, STATE_SAYS, clientName, fullName, machineOf, nameOf, peerOf, peerSince, plural, timeEl } from '../format.js';
+import { GROUP_SAYS, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl } from '../format.js';
 import { once, openMenu } from '../windows.js';
 import { asked, group, session, sessions as listAt, withAsked } from '../links.js';
 import { handed } from '../handover.js';
@@ -117,7 +117,7 @@ function whoBox(p) {
   if (p.handle === opened) av.classList.add('hero');
   const travel = () => { for (const x of table.body.querySelectorAll('.hero')) x.classList.remove('hero'); av.classList.add('hero'); opened = p.handle; };
   const node = h('div', { class: 'who' }, av, h('div', null,
-    h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, tip: fullName(p.handle) },
+    h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, tip: nameTip(p.handle) },
       h('span', { class: 'clip', text: nameOf(p.handle) })),
     h('small', { class: 'clip', text: p.display ? p.handle : clientName(p.client) || 'Unknown client' })));
   return { node, travel };

@@ -1,7 +1,7 @@
 /* The tabs of one group but Settings, and the window that chooses its conversation. */
 import { empty, h, icon, skRow } from './dom.js';
 import { state } from './state.js';
-import { DATE_FULL, DATE_SHORT, STATE_SAYS, clientName, fullName, folderOf, machineOf, nameOf, peerOf, peerSince, plural, subjectParts,
+import { DATE_FULL, DATE_SHORT, STATE_SAYS, clientName, folderOf, machineOf, nameOf, nameTip, peerOf, peerSince, plural, subjectParts,
   timeEl } from './format.js';
 import { api } from './api.js';
 import { openMessage } from './jump.js';
@@ -250,7 +250,7 @@ function joiners(found, name, add) {
   if (!found.length) return null;
   return [h('div', { class: 'panel-h' }, h('h2', { text: 'Running in the same folder, in no group' })),
     found.map((p) => h('div', { class: 'att' }, avatar(p.handle, '', p.presence),
-      h('div', { class: 'att-t' }, h('b', null, h('a', { class: 'who-name', href: session(p.handle), 'data-k': 'p:' + p.handle, tip: fullName(p.handle),
+      h('div', { class: 'att-t' }, h('b', null, h('a', { class: 'who-name', href: session(p.handle), 'data-k': 'p:' + p.handle, tip: nameTip(p.handle),
         text: nameOf(p.handle) })),
         h('small', { text: [folderOf(p.cwd), machineOf(p.machine)].filter(Boolean).join(' on ') })),
       h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'a:' + p.handle, 'aria-label': 'Add ' + nameOf(p.handle) + ' to ' + name,
@@ -259,7 +259,7 @@ function joiners(found, name, add) {
 
 /* One function for each piece of a member, for its row and its card. `remove` is the button that takes it out. */
 const memberWho = (p) => h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
-  h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: session(p.handle), tip: fullName(p.handle) },
+  h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: session(p.handle), tip: nameTip(p.handle) },
     h('span', { class: 'clip', text: nameOf(p.handle) })),
   h('small', null, h('span', { class: 'clip', text: p.display ? p.handle : clientName(p.client) || 'Unknown client' }),
     p.archived ? [' ', h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' })] : null)));

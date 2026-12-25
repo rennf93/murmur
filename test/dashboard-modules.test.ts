@@ -321,4 +321,10 @@ describe('the keys', () => {
     const unhandled = Object.keys(table[name]!).filter((k) => !new RegExp(name + '\\.' + k + '\\b').test(code));
     expect(unhandled).toEqual([]);
   });
+
+  it.each([['withKey', 'a', 'Do it (a)'], ['withKey', 'E', 'Do it (Shift\u00a0E)'], ['withGo', 'u', 'Do it (g\u00a0u)']])(
+    'stay on one line in %s(%s)', async (name, key, said) => {
+      const keymap = await import(new URL('keymap.js', DIR).href) as Record<string, (text: string, key: string) => string>;
+      expect(keymap[name]!('Do it', key)).toBe(said);
+    });
 });

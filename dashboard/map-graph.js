@@ -3,6 +3,8 @@ import { MAX_POINTS } from './map-layout.js';
 
 export const threadId = (id) => 't' + id;
 export const PERIODS = { hour: 3600000, '': 86400000, week: 7 * 86400000, all: 0 };
+/** What a count of messages covers. */
+export const DURING = { hour: ' in the last hour', '': ' in the last day', week: ' in the last week', all: ' so far' };
 /** How many thread names show around what is chosen; the others show on hover and in the list. */
 export const NAMED_THREADS = 8;
 
@@ -29,9 +31,9 @@ function sessionPoints(data, chosen) {
       return { id, kind: 'session', r: 10 + 14 * share, weight: 1 + share, sent: n, threads: threads.get(id) ?? 0 };
     });
 }
-/** `opts`: { groups: the broker's groups, showGroups, threads: those to show as points, chosen }. */
+/** `opts`: { groups: the broker's groups, showGroups, threads: those to show as points, chosen, during: one of DURING }. */
 export function buildGraph(data, opts) {
-  const by = new Map(sessionPoints(data, opts.chosen).map((p) => [p.id, p]));
+  const by = new Map(sessionPoints(data, opts.chosen).map((p) => [p.id, { ...p, during: opts.during }]));
   const lines = [];
   const line = (a, b, kind, length, pull, more) => {
     const x = by.get(a);
@@ -40,19 +42,19 @@ export function buildGraph(data, opts) {
   };
   for (const p of data.pairs) {
     const pull = 0.1 + 0.05 * Math.log10(1 + p.count);
-    line(p.a, p.b, 'talk', 90, pull, { count: p.count, at: p.at });
+    line(p.a, p.b, 'talk', 90, pull, { count: p.count, at: p.at, during: opts.during });
   }
   for (const g of opts.groups) {
     const id = '@' + g.name;
     const here = g.members.filter((m) => by.get(m)?.kind === 'session');
     if (!(opts.showGroups && here.length) && opts.chosen?.id !== id) continue;
-    by.set(id, { id, kind: 'group', r: 11, weight: 1.2, sent: 0 });
+    by.set(id, { id, kind: 'group', r: 11, weight: 1.2, sent: 0, members: g.members.length, threads: g.threads });
     for (const m of here) line(id, m, 'member', 70, 0.06);
   }
   for (const t of opts.threads) {
     const id = threadId(t.threadId);
     if (by.has(id) || by.size >= MAX_POINTS) continue;
-    by.set(id, { id, kind: 'thread', r: 4, weight: 0.4, sent: 0, title: t.title, at: t.at });
+    by.set(id, { id, kind: 'thread', r: 4, weight: 0.4, sent: 0, title: t.title, at: t.at, messages: t.messages, during: opts.during });
     for (const h of t.participants) line(id, h, 'in', 50, 0.04);
     if (t.group) line(id, '@' + t.group, 'in', 60, 0.03);
   }

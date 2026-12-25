@@ -749,10 +749,11 @@ textarea.sm { min-height: 56px; }
 .mi-ck { margin-left: auto; color: var(--fg-2); }
 .mi kbd { margin-left: auto; }
 .menu-sep { height: 1px; margin: 4px -4px; background: var(--line); }
-.tip { position: fixed; z-index: 90; width: max-content; max-width: min(260px, calc(100vw - 16px)); padding: 5px 10px; border-radius: 6px; background: var(--fg); color: var(--surface-0); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.tip { position: fixed; z-index: 90; width: max-content; max-width: min(260px, calc(100vw - 16px)); padding: 5px 10px; border-radius: 6px; background: var(--fg); color: var(--surface-0); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; white-space: pre-line; }
 .tip > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 @media (forced-colors: active) { .tip { border: 1px solid CanvasText; } }
 @media (pointer: coarse) { button, .badge, .num, time { -webkit-touch-callout: none; user-select: none; } }
+.tip.through { pointer-events: none; }
 .tip.in { animation: pop-in 120ms var(--ease-out-expo); }
 
 /* Switch, segmented settings, topic toggle --------------------------------- */

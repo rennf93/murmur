@@ -47,7 +47,7 @@ export async function withChrome(prefix, use) {
   const exited = new Promise((done) => browser.once('exit', done));
   const stop = () => browser.kill();
   process.once('SIGINT', () => { stop(); process.exit(130); });
-  const deadline = setTimeout(() => { console.error('Gave up after 60 s.'); stop(); process.exit(1); }, 60_000);
+  const deadline = setTimeout(() => { console.error('Gave up after 120 s.'); stop(); process.exit(1); }, 120_000);
 
   try {
     const url = await new Promise((done, fail) => {

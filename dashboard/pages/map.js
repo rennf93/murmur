@@ -5,7 +5,7 @@ import { nameOf, peerOf } from '../format.js';
 import { api } from '../api.js';
 import { askFor, asked, map, where, withAsked } from '../links.js';
 import { draw, failure, load, none, restartNote, skeleton } from '../rows.js';
-import { PERIODS, around, buildGraph, chosenFrom, namedAround, threadId } from '../map-graph.js';
+import { DURING, PERIODS, around, buildGraph, chosenFrom, namedAround, threadId } from '../map-graph.js';
 import { mapView } from '../map-view.js';
 import { legend } from '../map-draw.js';
 import { panelFor } from '../map-panel.js';
@@ -116,7 +116,8 @@ function paint() {
   else if (data?.pairs) {
     // A name nobody has adds no point.
     const known = chosen?.kind === 'session' && !peerOf(chosen.name) ? null : chosen;
-    graph = buildGraph(data, { groups: state.groups, showGroups: view.groups, threads: shownThreads(), chosen: known });
+    graph = buildGraph(data, { groups: state.groups, showGroups: view.groups, threads: shownThreads(), chosen: known,
+      during: DURING[view.period] });
     ui.about.textContent = graph.points.length + ' points and ' + graph.lines.length +
       ' lines. The list beside the picture names them all.';
     ui.camera.set(graph, choice());

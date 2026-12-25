@@ -72,9 +72,11 @@ function makePoint(p) {
   return { g, ...parts };
 }
 /** What a point says of itself when the pointer rests on it. */
-export const tipOf = (p) => (p.kind === 'session'
-  ? [nameOf(p.id), plural(p.sent, 'message', 'messages'), plural(p.threads, 'thread', 'threads')].join(', ')
-  : fullName(p));
+export function tipOf(p) {
+  const threads = p.threads === undefined ? [] : [plural(p.threads, 'thread', 'threads')];
+  if (p.kind === 'group') return [p.id, plural(p.members, 'member', 'members'), ...threads].join(', ');
+  return [fullName(p), plural(p.kind === 'thread' ? p.messages : p.sent, 'message', 'messages'), ...threads].join(', ') + p.during;
+}
 function shape(node, p, at, r) {
   set(node.halo, { cx: at.x, cy: at.y, r: r + 5 });
   if (p.kind === 'group') set(node.face, { x: at.x - r, y: at.y - r, width: 2 * r, height: 2 * r });
@@ -89,7 +91,8 @@ function shape(node, p, at, r) {
   node.g.dataset.tip = tipOf(p);
 }
 /** A line's values: who it joins, and how many messages or by what. */
-export const lineTip = ({ a, b, kind, count }) => (kind === 'talk' ? fullName(a) + ' and ' + fullName(b) + ': ' + plural(count, 'message', 'messages')
+export const lineTip = ({ a, b, kind, count, during }) => (kind === 'talk'
+  ? fullName(a) + ' and ' + fullName(b) + ': ' + plural(count, 'message', 'messages') + during
   : b.kind === 'group' ? 'A thread of ' + fullName(b) + ': ' + fullName(a)
     : fullName(b) + (kind === 'member' ? ', member of ' : ', in the thread: ') + fullName(a));
 function tie(node, l, to, lit, hub) {

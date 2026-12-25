@@ -97,6 +97,8 @@ export const SHORT = new Intl.NumberFormat('en', { notation: 'compact', maximumF
 
 /** The whole name, with the handle where a display name stands for it. */
 export const fullName = (handle) => (nameOf(handle) === handle ? handle : nameOf(handle) + ' (' + handle + ')');
+/** The tooltip of a name: nothing where it would only say the name again. */
+export const nameTip = (handle) => (nameOf(handle) === handle ? null : fullName(handle));
 /* What a badge means where it stands, one wording on every page. */
 export const KIND_SAYS = { decision: 'A choice that was made', pivot: 'A change of plan', action: 'Something to do',
   question: 'It asks for an answer', answer: 'It answers a question', status: 'A progress note', blocker: 'Something is stuck',

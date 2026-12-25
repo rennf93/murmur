@@ -39,6 +39,7 @@ const NO_TIP = [
   ['.pal-item', 'a search result or command: its row shows what it is, where it leads and its key'],
   ['.menu .mi, .menu .mi .mdot', 'a menu choice: its words and second line say what it does'],
   ['#threadlist [role=option]', 'a thread row: it shows subject, last line, people and time, and a press opens it'],
+  ['.who-name', 'a name leads to its page; cut, or under a display name, it shows the whole name and the handle'],
   ['#confirm-cancel, #confirm-ok, .win-foot [data-close]', 'the two answers of a question and Cancel: the words say it all'],
 ];
 
@@ -75,7 +76,12 @@ const HELPERS = `window.__c = {
       const i = none.findIndex((s) => n.matches(s));
       if (i < 0) bare.push(this.name(n)); else excused[i].push(this.name(n));
     }
-    return { bare, excused,
+    // The text beside it says it already. A cut one shows itself whole.
+    const plain = (text) => text.trim().replace(/\\s+/g, ' ');
+    const cut = (n) => [n, ...n.querySelectorAll('*')].some((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).textOverflow === 'ellipsis');
+    const again = [...root.querySelectorAll('[data-tip]')].filter((n) => this.seen(n) && !cut(n)
+      && [n, n.querySelector('.mp-name')].some((x) => x && plain(x.textContent) === plain(n.dataset.tip))).map((n) => this.name(n));
+    return { bare, excused, again,
       titles: [...document.querySelectorAll('[title], svg title')].map((n) => this.name(n.closest('[title]') || n.parentNode)) };
   },
   // A link stretched over its tile or its row takes the pointer from what lies in it: that tooltip can never show.
@@ -99,21 +105,47 @@ const HELPERS = `window.__c = {
     const t = document.getElementById('tip');
     return t && !t.hidden && t.textContent ? t : null;
   },
+  // What one sees of a control: the bar of a day with the number on it, the words of a name.
+  sees(n) {
+    const { left, right, top, bottom } = n.getBoundingClientRect();
+    if (n.matches('.bar')) return { left, right, bottom, top: n.firstElementChild ? n.firstElementChild.getBoundingClientRect().top - (n.dataset.top ? 16 : 0) : bottom };
+    if (!n.matches('.who-name')) return { left, right, top, bottom };
+    const words = document.createRange();
+    words.selectNodeContents(n);
+    const r = words.getBoundingClientRect();
+    return { left: Math.max(left, r.left), right: Math.min(right, r.right), top, bottom };
+  },
   // Where the tooltip stands, against the control it describes.
   place() {
     const t = this.tip();
     const n = document.querySelector('[aria-describedby~="tip"]');
     if (!t || !n) return null;
     t.getAnimations().forEach((a) => a.finish());
-    const a = t.getBoundingClientRect(), b = n.getBoundingClientRect();
+    const a = t.getBoundingClientRect();
+    const entry = n.closest('.rail a, .peer');
+    const beside = !!entry && a.left >= entry.getBoundingClientRect().right;
+    const b = this.sees(beside ? entry : n);
     if (a.left < 0 || a.top < 0 || a.right > innerWidth || a.bottom > innerHeight) return 'tooltip outside the window';
     if (a.left < b.right && b.left < a.right && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) return 'tooltip covers ' + this.name(n);
-    const gap = a.top >= b.bottom - 0.5 ? a.top - b.bottom : b.top - a.bottom;
+    const gap = beside ? a.left - b.right : a.top >= b.bottom - 0.5 ? a.top - b.bottom : b.top - a.bottom;
+    const middle = (a.left + a.right) / 2 - (b.left + b.right) / 2;
+    if (!beside && Math.abs(middle) > 1 && a.left > 9 && a.right < innerWidth - 9) return 'tooltip ' + Math.round(middle) + ' px beside the middle of ' + this.name(n);
     if (gap < 4 || gap > 8) return 'tooltip ' + Math.round(gap) + ' px from ' + this.name(n);
-    if (!t.contains(document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2))) return 'something lies over the tooltip of ' + this.name(n);
+    // The one of a day lets the pointer through to the other days; what lies over it is looked for all the same.
+    t.style.pointerEvents = 'auto';
+    const over = document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2);
+    t.style.pointerEvents = '';
+    if (!t.contains(over)) return 'something lies over the tooltip of ' + this.name(n);
     return '';
   },
-  // Points where a tipped element can be pointed at.
+  // Brings the first tipped element that is not whole in the window to its middle; false at the end of the page.
+  further() {
+    const n = [...document.querySelectorAll('main [data-tip]')].find((x) => this.seen(x) && x.getClientRects()[0].bottom > innerHeight);
+    const top = n?.getBoundingClientRect().top;
+    n?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    return !!n && n.getBoundingClientRect().top !== top;
+  },
+  // Points where a tipped element can be pointed at: so many of them, evenly, and every day of a chart.
   points(scope, most) {
     const out = [];
     for (const n of (document.querySelector(scope) || document.body).querySelectorAll('*')) {
@@ -121,11 +153,14 @@ const HELPERS = `window.__c = {
       if (n.classList.contains('av') && n.parentElement.textContent.includes(n.dataset.tip)) continue;
       const r = n.getClientRects()[0];
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      // The foot of a day is where the tooltip of an empty one stands.
+      if (n.matches('.bar') && r.bottom > innerHeight) continue;
       const at = document.elementFromPoint(x, y);
-      if (at && n.contains(at)) out.push({ x, y });
+      if (at && n.contains(at)) out.push({ x, y, day: n.matches('.bar') });
     }
     const step = Math.max(1, out.length / most);
-    return Array.from({ length: Math.min(most, out.length) }, (_, i) => out[Math.floor(i * step)]);
+    const some = Array.from({ length: Math.min(most, out.length) }, (_, i) => out[Math.floor(i * step)]);
+    return [...new Set([...some, ...out.filter((p) => p.day)])];
   },
 };`;
 
@@ -169,9 +204,10 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     try { return await fn(); } finally { spent[part] = (spent[part] ?? 0) + Date.now() - at; }
   };
   const audit = (scope, what) => timed('words', async () => {
-    const { bare, titles, excused } = await run(`window.__c.audit(${JSON.stringify(scope)})`);
+    const { bare, again, titles, excused } = await run(`window.__c.audit(${JSON.stringify(scope)})`);
     for (const [i, names] of excused.entries()) for (const n of names) covered[i].add(`${link} ${n}`);
     for (const n of new Set(bare)) fail(`${what}no tooltip: ${n}`);
+    for (const n of new Set(again)) fail(`${what}its tooltip only says its text again: ${n}`);
     for (const n of new Set(titles)) fail(`${what}a title is left: ${n}`);
   });
   const covering = (scope, what) => timed('words', async () => {
@@ -209,6 +245,20 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
       await mouse(x, y);
       const bad = await shown();
       if (bad && !seen.has(bad)) { seen.add(bad); fail(`${what}pointer: ${bad}`); }
+    }
+  });
+  // Up and down a column of entries: with the tooltip of one open, the pointer reaches the next one and not the tooltip.
+  const column = (selector) => timed('columns', async () => {
+    await away();
+    const spots = `[...document.querySelectorAll(${JSON.stringify(selector)})].filter((n) => window.__c.seen(n)).slice(0, 10)
+      .map((n) => { const r = n.getBoundingClientRect(); return { n, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })`;
+    const all = await run(`${spots}.map(({ x, y }) => ({ x, y }))`);
+    if (all.length < 3) fail(`column ${selector}: ${all.length} entries`);
+    for (const [i, { x, y }] of all.entries()) {
+      await mouse(x, y);
+      if (!await until(`() => window.__c.tip() && ${spots}[${i}].n.contains(document.querySelector('[aria-describedby~="tip"]'))`, 1000)) fail(`column ${selector}: no tooltip on entry ${i + 1}`);
+      const bad = await run(`${spots}.filter(({ n, x, y }, j) => Math.abs(j - ${i}) === 1 && !n.contains(document.elementFromPoint(x, y))).map(({ n }) => window.__c.name(n))`);
+      for (const n of bad) fail(`column ${selector}: the tooltip of entry ${i + 1} covers ${n}`);
     }
   });
   // The first control that can be reached by pointer and by Tab. It is kept as window.__control.
@@ -283,10 +333,10 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     if (await run('window.__c.pressed')) fail('a held touch presses the button');
     await page('Emulation.setTouchEmulationEnabled', { enabled: false });
   });
-  const load = async () => {
-    await goto(link);
+  const load = async (to = link, sign = ready) => {
+    await goto(to);
     await run(HELPERS);
-    if (!await until(`() => document.querySelector(${JSON.stringify(ready)})`, 5000)) fail(`is not drawn: no ${ready}`);
+    if (!await until(`() => document.querySelector(${JSON.stringify(sign)})`, 5000)) fail(`is not drawn: no ${sign}`);
     await run('document.fonts.ready.then(() => new Promise((done) => setTimeout(done, 300)))');
   };
   const windows = async () => {
@@ -376,11 +426,22 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
       if (after) fail(`pointer after a redraw: ${after}`);
     }
     if (link === 'chat/t180' && size.width > 1000) await stale();
+    if (link === 'chat' && size.width > 1000) await column('.rail a[data-tip]');
     if (size.width < 1000) await held();
-    // It scrolls through the page, so it comes last.
+    // These scroll through the page, so they come last.
+    await run('document.querySelector("main [data-tip]")?.scrollIntoView({ block: "center", behavior: "instant" })');
+    for (let i = 0; i < 20 && await run('window.__c.further()'); i++) await hover('main', 'further down: ', 5);
     await covering('body', '');
     await load();
     await windows();
+    if (link === 'chat') {
+      // Chat remembers the list, so this comes after everything else.
+      await load('chat?list=people', '.peer');
+      await audit('body', 'in People: ');
+      await axe('html', 'in People: ');
+      if (size.width > 1000) await column('.peer');
+      await covering('body', 'in People: ');
+    }
     for (const e of new Set(errors)) fail(`console error: ${e}`);
   } catch (e) {
     fail(`could not be checked: ${e.message}`);

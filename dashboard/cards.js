@@ -2,7 +2,7 @@
 import { thread } from './links.js';
 import { $, el, elsewhere, h, icon, nearBottom, reduced } from './dom.js';
 import { onRedraw, state } from './state.js';
-import { KIND_SAYS, VERDICT_SAYS, fullName, momentOf, nameOf, plural, timeEl } from './format.js';
+import { KIND_SAYS, VERDICT_SAYS, momentOf, nameOf, nameTip, plural, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, copyBtn, copyText, toast } from './windows.js';
 import { isMsgRef, openMessage, openRef, refTip, viewShown } from './jump.js';
@@ -134,7 +134,7 @@ function card(m) {
     h('div', { class: 'msg-head' },
       avatar(m.sender, 'm'),
       h('div', { class: 'msg-who' },
-        h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), tip: fullName(m.sender), text: nameOf(m.sender) }),
+        h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), tip: nameTip(m.sender), text: nameOf(m.sender) }),
           timeEl(m.createdAt, 'msg-time')),
         meta.length ? h('div', { class: 'msg-meta' }, meta) : null),
       copyBtn('message m' + m.id, () => m.body),

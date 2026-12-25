@@ -189,7 +189,7 @@ function renderChips() {
       tip: 'Show threads with everyone again', onclick: () => { setPerson(null); $('#kind-btn', el.chips)?.focus({ preventScroll: true }); } },
     h('span', { class: 'with', text: 'With' }), cutName(nameOf(state.person)), icon('x', 'xs')) : null,
     h('span', { class: 'tally' },
-      h('span', { class: 'total num', tip: state.view === 'all' && state.hasMore ? 'Loaded so far; there are more' : 'Listed below', text: tally() })),
+      h('span', { class: 'total num', tip: state.view === 'all' && state.hasMore ? 'Loaded so far; there are more' : 'Threads listed below', text: tally() })),
   ];
   const keepFocus = el.chips.contains(document.activeElement) ? document.activeElement.id : null;
   el.chips.replaceChildren(...parts.filter(Boolean));

@@ -15,9 +15,9 @@ import { start } from '../frame.js';
 
 const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') },
   h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: title }), desc ? h('span', { class: 'set-d', text: desc }) : null), control);
-function switchEl(label, on, onChange) {
+function switchEl(label, on, tip, onChange) {
   const b = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(on), 'aria-label': label,
-    tip: 'Turn this on or off' }, h('i', { class: 'sw-k' }));
+    tip }, h('i', { class: 'sw-k' }));
   b.addEventListener('click', () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); onChange(v); });
   return b;
 }
@@ -70,9 +70,9 @@ function hostForm(ac) {
     'btn-outline', 'Save name'),
     btn('default', 'Use the default', 'Go back to the usual name', () => save(null), 'btn-ghost')));
 }
-function toggle(ac, name, label, on) {
+function toggle(ac, name, label, on, tip) {
   if (!ac.a.here) return h('span', { class: 'muted', text: on ? 'On' : 'Off' });
-  const sw = switchEl(label, on, (v) => post('/api/access', { [name]: v }).then((next) => { ac.a = next; paintAccess(ac); }).catch((e) => fail(ac, e)));
+  const sw = switchEl(label, on, tip, (v) => post('/api/access', { [name]: v }).then((next) => { ac.a = next; paintAccess(ac); }).catch((e) => fail(ac, e)));
   sw.dataset.k = name;
   return sw;
 }
@@ -88,7 +88,7 @@ async function signOut(ac, b) {
 const browserRow = (ac, b) => row(b.name, (b.you ? 'This browser, signed in ' : 'Signed in ') + DATE_SHORT.format(b.createdAt)
   + (b.you ? '' : ', last used ' + ago(b.usedAt)),
   h('div', { class: 'set-ctl' }, b.you ? h('span', { class: 'muted', text: 'now' }) : null,
-    ac.a.here || b.you ? btn('out:' + b.id, 'Sign out', 'This browser needs a new code after', () => signOut(ac, b), 'btn-ghost',
+    ac.a.here || b.you ? btn('out:' + b.id, 'Sign out', 'This browser then needs a new code', () => signOut(ac, b), 'btn-ghost',
       'Sign out ' + b.name) : null));
 function deviceRow(ac) {
   const { a } = ac;
@@ -112,9 +112,9 @@ function paintAccess(ac) {
     addressRow(ac),
     row('Share on the local network',
       'Other devices can open this address and sign in with a code. Traffic is not encrypted, so use it on a network you trust.',
-      toggle(ac, 'sharing', 'Share on the local network', a.sharing)),
+      toggle(ac, 'sharing', 'Share on the local network', a.sharing, 'Off: only this computer can open the dashboard')),
     a.atLogin == null ? null : row('Start with the computer', 'Keeps this page available after a restart. Takes effect at your next login.',
-      toggle(ac, 'atLogin', 'Start with the computer', a.atLogin)),
+      toggle(ac, 'atLogin', 'Start with the computer', a.atLogin, 'Off: you start it yourself, with murmur dashboard')),
     ...a.browsers.slice().sort((x, y) => y.you - x.you).map((b) => browserRow(ac, b)),
     deviceRow(ac),
     a.here ? null : h('p', { class: 'set-note', text: 'Change these on the computer that runs murmur.' }),
@@ -267,7 +267,8 @@ function build(host) {
         })))];
   const right = [mine.about, access.sec,
     section('People list',
-      row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline, (v) => {
+      row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline,
+        'Off: they stay folded under one line', (v) => {
         prefs.offline = v;
         lsSet('murmur-offline', v ? '1' : null);
         setOfflineOpen(v);

@@ -182,35 +182,64 @@ let onTip = false; // the last press was on the tooltip
 let watcher = null;
 let at = null; // where the pointer was last
 let still = null; // where it rested when Escape closed one
+let tipBox = null; // what the tooltip stands at: the part of its control one sees
 
-/** The line cut with an ellipsis that `from` stands in, or null. */
+/** The line cut with an ellipsis that `from` stands in, or null. A name's link covers its row, so its own text is looked at. */
 function cutLine(from) {
-  for (let n = from, i = 0; n && n !== document.body && i < 4; n = n.parentElement, i++) {
+  const inName = from.classList.contains('who-name') && from.querySelector('.clip');
+  for (let n = inName || from, i = 0; n && n !== document.body && i < 4; n = n.parentElement, i++) {
     if (n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).textOverflow === 'ellipsis') return n.closest('.name-cut') || n;
   }
   return null;
 }
 // An avatar beside its own name would only say it again.
 const named = (n) => !!n.classList.contains('av') && !!n.parentElement?.textContent.includes(n.dataset.tip);
-const tipText = (n) => (named(n) ? '' : n.dataset.tip) || (n.classList.contains('icon-btn') && n.getAttribute('aria-label'))
-  || (cutLine(n) ? n.dataset.cut || n.textContent.trim() : '');
+const lineOf = (cut) => cut.dataset.cut || cut.textContent.trim();
+const saysAll = (n, cut) => !!n.dataset.tip?.includes(lineOf(cut));
+/** A name that is cut shows all of it, whatever else its tooltip says. */
+function nameCut(n) {
+  const cut = n.classList.contains('who-name') && cutLine(n);
+  return !!cut && !saysAll(n, cut);
+}
+const tipText = (n) => (named(n) || nameCut(n) ? '' : n.dataset.tip) || (n.classList.contains('icon-btn') && n.getAttribute('aria-label'))
+  || (cutLine(n) ? lineOf(n) : '');
 /** What the pointer is at: a cut line, unless the control around it already says all of it. */
 function target(e) {
   const from = e.target;
   if (!from || !from.closest) return null;
   const own = from.closest(TIPPED);
   const cut = cutLine(from);
-  if (cut && (!own || (own !== cut && own.contains(cut) && !own.dataset.tip?.includes(cut.dataset.cut || cut.textContent.trim())))) return cut;
+  if (cut && (!own || (own !== cut && own.contains(cut) && !saysAll(own, cut)))) return cut.closest('.who-name') || cut;
   return own;
 }
-/** Above its control, else below, and never past the window. */
+/** What one sees of a control: of a day its bar, with the number on it; of a name its words, not the cell they stand in. */
+function seen(n) {
+  const { left, right, top, bottom } = n.getBoundingClientRect();
+  if (n.classList.contains('bar')) {
+    const bar = n.querySelector('i')?.getBoundingClientRect().top ?? bottom;
+    return { left, right, top: bar - (n.dataset.top ? 16 : 0), bottom };
+  }
+  if (!n.classList.contains('who-name')) return { left, right, top, bottom };
+  const text = document.createRange();
+  text.selectNodeContents(n);
+  const r = text.getBoundingClientRect();
+  return { left: Math.max(left, r.left), right: Math.min(right, r.right), top, bottom };
+}
+/** Above its control, else below, and never past the window. In a column of pages or people it stands to the right, where it
+    covers none of the others; on a phone the rail lies along the bottom. */
 function placeTip() {
-  const r = tipFor.getBoundingClientRect();
   const w = tipEl.offsetWidth;
   const hh = tipEl.offsetHeight;
+  const entry = el.rail.offsetHeight > el.rail.offsetWidth && tipFor.closest('.rail a, .peer');
+  const r = tipBox = seen(entry || tipFor);
+  if (entry && r.right + 6 + w <= innerWidth - 8) {
+    Object.assign(tipEl.style, { left: r.right + 6 + 'px', transformOrigin: 'left center',
+      top: Math.max(8, Math.min((r.top + r.bottom - hh) / 2, innerHeight - hh - 8)) + 'px' });
+    return;
+  }
   const up = r.top - 6 - hh;
   const below = up < 8 && (r.bottom + 6 + hh <= innerHeight - 8 || innerHeight - r.bottom > r.top);
-  Object.assign(tipEl.style, { left: Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px',
+  Object.assign(tipEl.style, { left: Math.max(8, Math.min((r.left + r.right - w) / 2, innerWidth - w - 8)) + 'px',
     top: Math.max(0, Math.min(below ? r.bottom + 6 : up, innerHeight - hh)) + 'px', transformOrigin: below ? 'top center' : 'bottom center' });
 }
 /** The page changed under an open tooltip: it follows its control, or goes with it. */
@@ -231,6 +260,8 @@ function showTip(n) {
   el.main.append(tipEl);
   words.textContent = t;
   tipEl.hidden = false;
+  // Over the columns of other days: the pointer and a press go through to them.
+  tipEl.classList.toggle('through', n.classList.contains('bar'));
   placeTip();
   tipEl.classList.remove('in'); void tipEl.offsetWidth; tipEl.classList.add('in');
   n.setAttribute('aria-describedby', [n.getAttribute('aria-describedby'), 'tip'].filter(Boolean).join(' '));
@@ -249,14 +280,19 @@ export function hideTip() {
   tipEl.hidden = true;
   closedAt = Date.now();
 }
+const within = (v, from, to) => v >= from && v <= to;
 /** The pointer on its way from the control to the tooltip: across the 6 px between them, or past a corner where nothing
     else has a tooltip of its own. */
 function between(e, other) {
-  const a = tipFor.getBoundingClientRect();
+  const a = tipBox;
   const b = tipEl.getBoundingClientRect();
+  const wide = within(e.clientX, Math.min(a.left, b.left), Math.max(a.right, b.right));
+  const high = within(e.clientY, Math.min(a.top, b.top), Math.max(a.bottom, b.bottom));
+  if (!other) return wide && high;
+  if (tipEl.classList.contains('through')) return false;
+  if (b.left >= a.right) return high && within(e.clientX, a.right - 1, b.left + 1);
   const [from, to] = b.bottom <= a.top ? [b.bottom, a.top] : [a.bottom, b.top];
-  const [top, end] = other ? [from - 1, to + 1] : [Math.min(a.top, b.top), Math.max(a.bottom, b.bottom)];
-  return e.clientX >= Math.min(a.left, b.left) && e.clientX <= Math.max(a.right, b.right) && e.clientY >= top && e.clientY <= end;
+  return wide && within(e.clientY, from - 1, to + 1);
 }
 function point(e) {
   if (e.pointerType === 'touch') {

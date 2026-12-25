@@ -100,7 +100,8 @@ export function renderPeers() {
         cleanBtn()),
       h('div', { id: 'offline-list', class: offlineAnim ? 'fade-in' : null, hidden: !offOpen }, offOpen ? off.map(peerRow) : null)) : null,
     // With no offline row the button stands here: unused names still need a way out.
-    archived ? h('div', { class: 'disclose-row' }, h('a', { class: 'peer-arch', id: 'archived-link', href: sessions(true) },
+    archived ? h('div', { class: 'disclose-row' }, h('a', { class: 'peer-arch', id: 'archived-link', href: sessions(true),
+      tip: 'Show the archived sessions' },
       'Archived (' + fmtN(archived) + ')'), off.length ? null : cleanBtn()) : null,
     !ps.length && !gs.length ? none(state.peerQ.trim() ? 'Nobody matches "' + state.peerQ.trim() + '".' : 'No one to show yet.') : null,
   ];

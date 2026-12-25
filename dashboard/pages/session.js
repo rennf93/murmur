@@ -23,9 +23,9 @@ let one = null; // what the page shows: { name, born, waiting, threads, more, ed
 let host = null;
 let nodes = null;
 
-const COUNTS = { 'Waiting for it': 'Messages it has not answered', Groups: 'Groups it is in' };
+const COUNTS = { Unanswered: 'Messages it has not answered', Groups: 'Groups it is in', Threads: 'Threads listed below' };
 const panel = (title) => {
-  const count = h('span', { class: 'muted num', tip: COUNTS[title] || 'Listed below' });
+  const count = h('span', { class: 'muted num', tip: COUNTS[title] });
   const act = h('span', { class: 'panel-act' });
   const body = h('div');
   return { el: h('section', { class: 'panel', 'aria-label': title },

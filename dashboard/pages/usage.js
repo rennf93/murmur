@@ -2,7 +2,7 @@
    changes and on request, never on an event: the broker needs up to 100 ms for it on a large bus. */
 import { empty, h, radioGroup } from '../dom.js';
 import { onRedraw, state } from '../state.js';
-import { MEASURED_SAYS, ESTIMATE_SAYS, SESSION_SAYS, DATE_SHORT, SHORT, TIME, clientName, fmtN, nameOf, peerOf, plural } from '../format.js';
+import { MEASURED_SAYS, ESTIMATE_SAYS, SESSION_SAYS, DATE_SHORT, SHORT, TIME, clientName, fmtN, nameOf, nameTip, peerOf, plural } from '../format.js';
 import { api } from '../api.js';
 import { copyBtn, openMenu } from '../windows.js';
 import { asked, session, usage, withAsked } from '../links.js';
@@ -42,7 +42,7 @@ const dayAfter = (day) => new Date(Date.parse(day) + 86400000).toISOString().sli
 const span = () => (dayShown ? dateOf(dayShown) : dateOf(period.days[0].day) + ' to ' + dateOf(period.days.at(-1).day));
 /** null is what nobody reported, and never a zero. */
 const num = (n, what = 'tokens', when = span()) => (n == null ? muted('Not reported')
-  : h('span', { class: 'num', tip: fmtN(n) + ' ' + what + ', ' + when, text: SHORT.format(n) }));
+  : h('span', { class: 'num', tip: fmtN(Math.abs(n)) + ' ' + (n < 0 ? 'tokens added' : what) + ', ' + when, text: SHORT.format(n) }));
 const sum = (list) => list.reduce((a, b) => (b == null ? a : (a || 0) + b), null);
 
 /** A day that is one: written as the broker writes it, and in the calendar. */
@@ -226,7 +226,7 @@ const sortChip = () => chip('sort', 'Sort: ' + SORTS.find((s) => s[0] === view.s
 const sessionTo = (s) => (view.session ? session(s.handle) : address({ session: s.handle, group: null }));
 function sessionWho(s) {
   return h('div', { class: 'who' }, avatar(s.handle, '', peerOf(s.handle)?.presence), h('div', null,
-    h('a', { class: 'who-name', href: sessionTo(s), 'data-k': 's:' + s.handle, tip: view.session ? SESSION_SAYS : 'Show this session alone' },
+    h('a', { class: 'who-name', href: sessionTo(s), 'data-k': 's:' + s.handle, tip: nameTip(s.handle) || (view.session ? null : 'Show this session alone') },
       clip(nameOf(s.handle))),
     h('small', { class: 'clip', text: clientName(s.client) || 'Unknown client' })));
 }

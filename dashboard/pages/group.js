@@ -75,6 +75,7 @@ function leaveView() {
 
 const nameIt = (name, tab) => setPageName(name, ', ' + TABS.find((t) => t[0] === tab)[1]);
 
+const COUNTS = { threads: 'Threads of this group', decisions: 'Decisions in its threads', members: 'Its members' };
 /** What stands behind a tab's name. A broker that does not count leaves it bare. */
 const countOf = (g, id) => ({ threads: g.threads, decisions: g.decisions, members: g.members.length })[id];
 function paintTabs(g) {
@@ -82,7 +83,7 @@ function paintTabs(g) {
     const n = countOf(g, id);
     return h('a', { href: href(one.name, id), role: 'tab', 'data-k': id, tip: TAB_SAYS[id], 'aria-selected': String(id === one.tab),
       'aria-controls': 'group-tab',
-      tabindex: id === one.tab ? '0' : '-1' }, label, n === undefined ? null : h('span', { class: 'num', tip: 'How many there are', text: ' ' + n }));
+      tabindex: id === one.tab ? '0' : '-1' }, label, n === undefined ? null : h('span', { class: 'num', tip: COUNTS[id], text: ' ' + n }));
   }));
 }
 

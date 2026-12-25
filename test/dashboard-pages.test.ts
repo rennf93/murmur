@@ -8,7 +8,9 @@ class El {
   dataset: Record<string, string> = {};
   style = { setProperty: () => undefined, removeProperty: () => undefined };
   classes = new Set<string>();
-  classList = { add: (c: string) => this.classes.add(c), remove: (c: string) => this.classes.delete(c),
+  offsetWidth = 0;
+  offsetHeight = 0;
+  classList = { contains: (c: string) => this.classes.has(c), add: (c: string) => this.classes.add(c), remove: (c: string) => this.classes.delete(c),
     toggle: (c: string, on: boolean) => (on ? this.classes.add(c) : this.classes.delete(c)) };
   scrollIntoView(): void {}
   animate(): void {}
@@ -192,13 +194,16 @@ describe('the tooltip', () => {
     vi.useRealTimers();
     vi.useFakeTimers();
     const on: Record<string, (e: object) => void> = {};
-    let changed: (records?: unknown[]) => void = () => undefined;
-    Object.assign(document, { addEventListener: (type: string, fn: (e: object) => void) => { on[type] = fn; }, contains: () => true, body: {} });
+    // What a redraw tells the page: only while it watches.
+    let watch: ((records?: unknown[]) => void) | null = null;
+    Object.assign(document, { addEventListener: (type: string, fn: (e: object) => void) => { on[type] = fn; }, contains: () => true, body: {},
+      createRange: () => ({ selectNodeContents: () => undefined, getBoundingClientRect: () => ({ left: 0, right: 50 }) }) });
     vi.stubGlobal('innerWidth', 1000);
     vi.stubGlobal('innerHeight', 800);
     vi.stubGlobal('getComputedStyle', (n: { ellipsis?: boolean }) => ({ textOverflow: n.ellipsis ? 'ellipsis' : 'clip' }));
-    vi.stubGlobal('MutationObserver', class { constructor(fn: () => void) { changed = fn; } observe(): void {} disconnect(): void {} });
-    ((await load('dom.js')).el as { main?: El }).main = host;
+    vi.stubGlobal('MutationObserver', class { constructor(private readonly fn: () => void) {}
+      observe(): void { watch = this.fn; } disconnect(): void { watch = null; } });
+    Object.assign((await load('dom.js')).el as object, { main: host, rail: { offsetWidth: 76, offsetHeight: 800 } });
     (await load('windows.js') as { wireTips: () => void }).wireTips();
     const tip = (): El | undefined => host.find((n) => n.attrs.id === 'tip')[0];
     const send = (type: string, e: object) => {
@@ -207,7 +212,13 @@ describe('the tooltip', () => {
       on[type]!(event);
       return event;
     };
-    return { host, send, tip, changed: () => changed(), shown: () => (tip() && !tip()!.hidden ? tip()!.textContent : null),
+    /** Where it stands once it has a size, which this document gives no element. */
+    const placed = (): { left: string; top: string } => {
+      Object.assign(tip()!, { offsetWidth: 80, offsetHeight: 20 });
+      send('scroll', {});
+      return tip()!.style as unknown as { left: string; top: string };
+    };
+    return { host, send, tip, placed, changed: () => watch?.(), shown: () => (tip() && !tip()!.hidden ? tip()!.textContent : null),
       over: (n: unknown, e: object = {}) => send('pointerover', { target: n, ...e }), wait: (ms: number) => vi.advanceTimersByTime(ms) };
   }
 
@@ -256,6 +267,51 @@ describe('the tooltip', () => {
       t.over(spot({ dataset }), { clientX: 60, clientY: 118 });
       expect(t.shown()).toBe(said);
     });
+
+  /** A control among others of its kind: `box` is what the page draws of it. */
+  const kind = (cls: string, over: object): Spot => spot({ classList: { contains: (c: string) => c === cls }, ...over } as Partial<Spot>);
+
+  it.each([
+    ['beside an entry of the rail', 76, 800, { left: '66px', top: '110px' }],
+    ['above an entry of the rail that lies along the bottom of a phone', 390, 60, { left: '8px', top: '74px' }],
+  ])('stands %s', async (_n, offsetWidth, offsetHeight, style) => {
+    const t = await tips();
+    Object.assign(((await load('dom.js')).el as { rail: object }).rail, { offsetWidth, offsetHeight });
+    const entry = spot({ rect: { left: 0, right: 60, width: 60, top: 100, bottom: 140 } });
+    const closest = entry.closest as (sel: string) => unknown;
+    entry.closest = (sel: string) => (sel.startsWith('.rail') ? entry : closest(sel));
+    t.over(entry);
+    t.wait(350);
+    expect(t.placed()).toMatchObject(style);
+  });
+
+  it.each([
+    ['above the bar one sees, not above its column', { top: 400 }, {}, '374px'],
+    ['above the number on the highest bar', { top: 400 }, { top: '9K' }, '358px'],
+    ['above the foot of a day without a bar', null, {}, '574px'],
+  ])('stands %s, and lets the pointer through to the other days', async (_n, bar, data, top) => {
+    const t = await tips();
+    const day = kind('bar', { dataset: { tip: 'Zoom in', ...data }, rect: { left: 300, right: 320, width: 20, top: 100, bottom: 600 },
+      querySelector: () => bar && { getBoundingClientRect: () => bar } });
+    t.over(day);
+    t.wait(350);
+    expect([t.placed().top, t.tip()!.classes.has('through')]).toEqual([top, true]);
+  });
+
+  it.each([
+    ['nothing where it says all there is', undefined, 90, null],
+    ['the whole of it where it is cut', undefined, 200, 'api-builder-of-the-north'],
+    ['the whole of it where it is cut and does something else', 'Show this session alone', 200, 'api-builder-of-the-north'],
+    ['its handle under a display name, also when it is cut', 'api-builder-of-the-north (abn)', 200, 'api-builder-of-the-north (abn)'],
+  ])('of a name says %s', async (_n, tip, scrollWidth, said) => {
+    const t = await tips();
+    const text = spot({ dataset: {}, scrollWidth, clientWidth: 90, ellipsis: true, textContent: 'api-builder-of-the-north' } as Partial<Spot>);
+    const name = kind('who-name', { dataset: tip ? { tip } : {}, textContent: 'api-builder-of-the-north', querySelector: () => text });
+    text.closest = (sel: string) => (sel === '.who-name' ? name : null);
+    t.over(name);
+    t.wait(350);
+    expect(t.shown()).toBe(said);
+  });
 
   it('stays closed when closing it uncovers another control under a resting pointer', async () => {
     const t = await tips();

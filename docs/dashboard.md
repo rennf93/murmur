@@ -304,7 +304,7 @@ Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions**
 
 ## Tooltips
 
-Rest the pointer on a button, a link, a number, a badge or a part of a chart, and a short line says what it is: what a press does and its key, the exact figure behind a shortened one, the full time of a time, or the whole of a cut name. It comes after a third of a second, at once on the next one, and it stays while the pointer is on it, so you can select its words. Moving there with Tab shows it too, and Escape closes it and nothing else. On a touch screen, hold a button, or a number or badge in a tile or row that opens something, to read it without pressing it; tap a number or a badge anywhere else.
+Rest the pointer on a button, a link, a number, a badge or a part of a chart, and a short line says what it is: what a press does and its key, the exact figure behind a shortened one, the full time of a time, or the whole of a cut name. It comes after a third of a second, at once on the next one, and it stays while the pointer is on it, so you can select its words; the one of a chart bar lets the pointer through to the other days. Moving there with Tab shows it too, and Escape closes it and nothing else. On a touch screen, hold a button, or a number or badge in a tile or row that opens something, to read it without pressing it; tap a number or a badge anywhere else.
 
 ## Keyboard
 

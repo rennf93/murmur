@@ -141,14 +141,21 @@ describe('dashboard map graph', () => {
   });
 
   it('says what a session did where the pointer rests', () => {
-    const built = graph.buildGraph(data, { groups, showGroups: false, threads: [], chosen: null });
-    expect(draw.tipOf(built.points[0]!)).toBe('a, 9 messages, 2 threads');
+    const built = graph.buildGraph(data, { groups, showGroups: false, threads: [], chosen: null, during: ' in the last day' });
+    expect(draw.tipOf(built.points[0]!)).toBe('a, 9 messages, 2 threads in the last day');
+  });
+
+  it.each([
+    ['a group', { id: '@team', kind: 'group', members: 3, threads: 1 }, '@team, 3 members, 1 thread'],
+    ['a thread', { id: 't7', kind: 'thread', title: 'The plan', messages: 4, during: ' in the last week' }, 'The plan, 4 messages in the last week'],
+  ])('says more of %s than its label does', (_n, point, said) => {
+    expect(draw.tipOf(point)).toBe(said);
   });
 
   const [ann, ben, team, plan] = [{ id: 'ann', kind: 'session' }, { id: 'ben', kind: 'session' }, { id: '@team', kind: 'group' },
     { id: 't7', kind: 'thread', title: 'The plan' }];
   it.each([
-    ['two that talked', { a: ann, b: ben, kind: 'talk', count: 1 }, 'ann and ben: 1 message'],
+    ['two that talked', { a: ann, b: ben, kind: 'talk', count: 1, during: ' so far' }, 'ann and ben: 1 message so far'],
     ['a member', { a: team, b: ann, kind: 'member' }, 'ann, member of @team'],
     ['someone in a thread', { a: plan, b: ann, kind: 'in' }, 'ann, in the thread: The plan'],
     ['a thread and its group', { a: plan, b: team, kind: 'in' }, 'A thread of @team: The plan'],

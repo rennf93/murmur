@@ -1,7 +1,7 @@
 /* Groups: every one of them, as a table or as cards. */
 import { empty, h, icon } from '../dom.js';
 import { state } from '../state.js';
-import { GROUP_SAYS, nameOf, peerOf, plural, timeEl } from '../format.js';
+import { nameOf, peerOf, plural, timeEl } from '../format.js';
 import { handed } from '../handover.js';
 import { avatar, groupAv, personItem, showList } from '../people.js';
 import { OLD, draw, failure, href, layoutSwitch, load, loaded, muted, note, rowLink, skeleton, youStart } from '../rows.js';
@@ -14,12 +14,12 @@ import { start } from '../frame.js';
 /* One function for each piece of a group, for its row and its card. */
 const live = (hd) => ['busy', 'idle', 'online'].includes((peerOf(hd) || {}).presence);
 const liveLine = (g) => (g.members.length ? g.members.filter(live).length + ' live of ' + g.members.length : 'No members yet') + youStart(g);
-const nameLink = (g) => h('a', { class: 'who-name', href: href(g.name), 'data-k': g.name, tip: GROUP_SAYS }, h('span', { class: 'clip', text: g.name }));
-const faces = (g) => (g.members.length
+const nameLink = (g) => h('a', { class: 'who-name', href: href(g.name), 'data-k': g.name }, h('span', { class: 'clip', text: g.name }));
+const faces = (g, more = g.members.length - 4) => (g.members.length
   ? h('button', { type: 'button', class: 'stack-btn', 'data-k': 'm:' + g.name, 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
     tip: 'List the members', onclick: (e) => showList(e.currentTarget, 'Members', g.members.map(personItem)) },
     h('span', { class: 'stack', 'aria-hidden': 'true' }, g.members.slice(0, 4).map((hd) => avatar(hd))),
-    g.members.length > 4 ? h('span', { class: 'muted num', 'aria-hidden': 'true', tip: 'More members', text: '+' + (g.members.length - 4) }) : null,
+    more > 0 ? h('span', { class: 'muted num', 'aria-hidden': 'true', tip: plural(more, 'more member', 'more members'), text: '+' + more }) : null,
     h('span', { class: 'sr-only', text: 'Show the ' + plural(g.members.length, 'member', 'members') + ' of ' + g.name }))
   : muted('None'));
 const conversation = (g) => (g.threadId ? h('span', { class: 'clip', text: titleOf(g.threadId) }) : muted('None yet'));

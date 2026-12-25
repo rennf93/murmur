@@ -41,7 +41,7 @@ let step;
 let store;
 const clients = [];
 
-// Also when chrome.mjs gives up after 60 s and ends the process.
+// Also when chrome.mjs gives up and ends the process.
 process.on('exit', () => rmSync(work, { recursive: true, force: true, maxRetries: 5 }));
 
 /* ---------- the bus ---------- */
@@ -513,7 +513,7 @@ function checkNoPaths() {
 }
 
 try {
-  // The whole run, so that the 60 s of chrome.mjs cover it.
+  // The whole run, so that the limit of chrome.mjs covers it.
   await withChrome('murmur-export-check-chrome-', async (devtools) => {
     const ids = await seed();
     await exportAll(ids);

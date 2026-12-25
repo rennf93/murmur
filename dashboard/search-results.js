@@ -102,5 +102,5 @@ export function beside(found, threads, q, open) {
 const fold = (label, n, open, body) => h('details', { class: 'panel sr-fold', open: open || null },
   h('summary', { 'data-k': 'fold:' + label },
     h('h2', { text: label }),
-    h('span', { class: 'muted num', tip: 'How many are listed', text: String(n) })),
+    h('span', { class: 'muted num', tip: label + ' listed', text: String(n) })),
   body);

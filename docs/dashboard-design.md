@@ -54,7 +54,11 @@ Keyboard, focus and screen reader behavior are part of each state.
 
 There is one, in `windows.js`, and no native one. Give an element `tip` in `h()` (`data-tip` in HTML or SVG); an icon-only button with an `aria-label` has its label. The line says what the text beside it does not, in about 80 characters, and never holds the only copy of what someone needs to act. It is a description, not a name: an element still needs its text or label. A key named in one comes from `keymap.js`, which the key handler and the shortcuts window also read. It shows after 350 ms (at once within 500 ms of the last), on keyboard focus, or after a 500 ms hold on touch, never covers its control or leaves the window, and closes with Escape, a press, or when its control goes away.
 
-`scripts/ui-check.mjs` fails on a link, button, badge, number, time or chart part without one, unless its `NO_TIP` list names it with a reason (at most 15 entries).
+It stands 6 px above what one sees of its control, or below where there is no room: above the bar of a chart, not above its column, and centred on the words of a name, not on its cell. On an entry of the rail and on a person in Chat's list it stands to the right, so it covers none of the others. The one of a chart bar lets the pointer through to the other days.
+
+A name that is a link has one only when it is cut or stands under a display name.
+
+`scripts/ui-check.mjs` fails on a link, button, badge, number, time or chart part without one, unless its `NO_TIP` list names it with a reason (at most 15 entries). It also fails when a tooltip only repeats the text beside it, and when the one of an entry in the rail or in Chat's list covers the next entry.
 
 ## How a page is made
 
