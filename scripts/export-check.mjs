@@ -365,6 +365,12 @@ const HEADS = `(() => {
       if (range.getClientRects().length > 1) broken.push(m[0]);
     }
   }
+  // A time stays on one line.
+  for (const td of document.querySelectorAll('td.t')) {
+    const range = document.createRange();
+    range.selectNodeContents(td);
+    if (range.getClientRects().length > 1) broken.push(td.textContent);
+  }
   return { words, broken, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth };
 })()`;
 // 718: what is left of the width of A4 paper.

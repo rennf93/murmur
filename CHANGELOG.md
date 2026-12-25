@@ -24,6 +24,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - `murmur dashboard` opens at the computer's name also when the name leads to link-local addresses of this computer.
 - Search is much faster where many messages match: a snippet is made for the hits of the page only.
 - A numbered list in a message keeps the numbers as written. After a blank line, a quote or a code block it started again at 1.
+- HTML export: from 600 px up and on paper, a time in a table stays on one line.
 
 ## [0.11.0] - 2026-12-24
 

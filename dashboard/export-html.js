@@ -41,6 +41,7 @@ figure{margin:0}svg{max-width:100%;height:auto}
 @media screen and (max-width:600px){main{padding:8px}ol,ul{padding-left:36px}thead{display:none}table,tbody,tr,td{display:block}
 tr{margin:0 0 8px;border:1px solid var(--line)}td,td.r{border:0;text-align:left}td[data-l]::before{content:attr(data-l) ": ";color:var(--fg2)}}
 @media screen and (max-width:599px){.wide{display:none}.narrow{display:block}}
+@media (min-width:600px){td.t{white-space:nowrap}}
 @media print{body{background:#fff}table{font-size:12px;line-height:18px}th{font-size:10px}th,td{padding:3px}
 main{max-width:none;padding:0}.msg,tr,figure,pre{break-inside:avoid}h2{break-after:avoid}}`;
 
