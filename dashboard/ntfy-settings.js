@@ -6,8 +6,8 @@ import { copyBtn, toast } from './windows.js';
 
 const OFF = 'Tells your phone through ntfy when a session waits for your answer.';
 const nameOfGroup = (group) => (group === null ? 'Threads without a group' : '@' + group);
-const hostOf = (server) => { try { return new URL(server).hostname; } catch (_) { return ''; } };
-const openToAll = (v) => v.hasToken && v.server.startsWith('http://') && !['localhost', '127.0.0.1', '[::1]'].includes(hostOf(v.server));
+const urlOf = (server) => { try { return new URL(server); } catch (_) { return {}; } };
+const openToAll = (v) => v.hasToken && urlOf(v.server).protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(urlOf(v.server).hostname);
 
 const groupsFor = async (v) => (v.on && v.here ? (await api('/api/groups')).map((g) => g.name) : []);
 
@@ -37,7 +37,7 @@ function field(ph, k, label, value, more, save) {
 }
 function serverRows(ph) {
   const { v, kit } = ph;
-  const notes = [hostOf(v.server) === 'ntfy.sh' ? 'On ntfy.sh, whoever knows a topic\'s name can read it.' : null,
+  const notes = [urlOf(v.server).hostname === 'ntfy.sh' ? 'On ntfy.sh, whoever knows a topic\'s name can read it.' : null,
     openToAll(v) ? 'The token travels unencrypted.' : null].filter(Boolean).join(' ');
   return [
     kit.row('Server', notes || null, h('div', { class: 'set-ctl' }, field(ph, 'server', 'Server', v.server, {}, (server) => change(ph, { server }))), true),

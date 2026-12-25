@@ -1287,6 +1287,8 @@ describe('the phone notifications routes', () => {
     file.update((s) => { s.topics.squad!.since = 5; });
     await post({ on: true });
     expect(file.read().topics.squad!.since).toBe(5);
+    await post({ server: 'http://other.lan' });
+    expect(file.read()).toMatchObject({ on: true, server: 'http://other.lan', token: 'tk_1' });
     await post({ on: false, token: null });
     expect(file.read().token).toBeNull();
     await post({ on: true });
@@ -1329,5 +1331,17 @@ describe('the phone notifications routes', () => {
     expect((await call(dash, 'GET', '/api/ntfy')).body).toMatchObject({ here: true, on: false, reason: 'the setup file is damaged' });
     const res = await post({ on: true });
     expect([res.status, res.text.includes(home)]).toEqual([400, false]);
+  });
+
+  it('does not hide what else goes wrong while it reads', async () => {
+    responder = () => { throw new MurmurError('bad_request', 'only the dashboard sets up ntfy'); };
+    expect((await call(dash, 'GET', '/api/ntfy')).status).toBe(400);
+    mkdirSync(join(home, 'ntfy.json'));
+    try {
+      expect((await call(dash, 'GET', '/api/ntfy')).status).toBe(500);
+      expect((await post({ server: 'http://pi.lan' })).status).toBe(500);
+    } finally {
+      rmSync(join(home, 'ntfy.json'), { recursive: true });
+    }
   });
 });
