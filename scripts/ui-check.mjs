@@ -598,7 +598,7 @@ await withChrome('murmur-ui-check-', async (bus) => {
   }));
   await noticed;
   console.log(done.join('\n'));
-});
+}, 60);
 console.log(`NO_TIP:${NO_TIP.map(([selector, reason], i) => `\n  ${selector}: ${reason} (${String(covered[i].size)})`).join('') || ' empty'}`);
 console.log(`axe-core findings: ${String(findings.size)}${[...findings].map(([f, at]) => `\n  ${f} (first: ${at})`).join('')}`);
 console.log(`time spent, added over the eight: ${Object.entries(spent).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(', ')}`);

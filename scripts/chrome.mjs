@@ -12,8 +12,8 @@ export const root = fileURLToPath(new URL('..', import.meta.url));
 // Runs in the page. quiet: the demo's news (every 7 s) would change a picture on a slow machine.
 export const quiet = 'const every = window.setInterval; window.setInterval = (f, ms, ...a) => (ms === 7000 ? 0 : every(f, ms, ...a));';
 
-/** Starts both, runs `use`, and takes both down again, however it ends. */
-export async function withChrome(prefix, use) {
+/** Starts both, runs `use`, and takes both down again, however it ends. Gives up `patience` seconds after the last page closed, or after 300. */
+export async function withChrome(prefix, use, patience = 120) {
   const chrome = process.env.CHROME || [
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
@@ -48,7 +48,9 @@ export async function withChrome(prefix, use) {
   const exited = new Promise((done) => browser.once('exit', done));
   const stop = () => browser.kill();
   process.once('SIGINT', () => { stop(); process.exit(130); });
-  const deadline = setTimeout(() => { console.error('Gave up after 120 s.'); stop(); process.exit(1); }, 120_000);
+  const giveUp = (why) => { console.error(`Gave up: ${why}.`); stop(); process.exit(1); };
+  const silence = setTimeout(giveUp, patience * 1000, `no page finished for ${String(patience)} s`);
+  const deadline = setTimeout(giveUp, 300_000, 'not done after 300 s');
 
   try {
     const url = await new Promise((done, fail) => {
@@ -113,11 +115,12 @@ export async function withChrome(prefix, use) {
         await page('Page.navigate', { url: base + link });
         await loaded;
       };
-      return { sessionId, page, goto, close: () => send('Target.closeTarget', { targetId }) };
+      return { sessionId, page, goto, close: () => { silence.refresh(); return send('Target.closeTarget', { targetId }); } };
     };
     await use({ newPage, listeners, problems, send });
     ws.close();
   } finally {
+    clearTimeout(silence);
     clearTimeout(deadline);
     stop();
     await exited;
