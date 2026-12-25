@@ -1885,3 +1885,22 @@ describe('dashboard command', () => {
     expect(cap.err.join('')).toBe('murmur dashboard: --at-login is not available on this system\n');
   });
 });
+
+describe('the thread list in a terminal', () => {
+  it('shows the assistant title with the topic beside it, or alone, to the owner', async () => {
+    const alpha = await connectPeer('titled-alpha');
+    const send = (topic?: string): Promise<{ threadId: number }> =>
+      req(alpha.client, { type: 'send', threadId: null, newThread: true, to: ['titled-beta'], body: 'first words ' + String(topic), ...(topic === undefined ? {} : { topic }) });
+    await connectPeer('titled-beta');
+    const withTopic = await send('a-topic');
+    const bare = await send();
+    for (const [threadId, title] of [[withTopic.threadId, 'Titled with topic'], [bare.threadId, 'Titled alone']] as const) {
+      store.assistantChange(threadId, { at: 1, model: 'm', titleWas: null, title, theme: null, group: null });
+    }
+    const list = capture();
+    expect(await runCli(['thread'], list.io)).toBe(0);
+    const lines = list.out.join('');
+    expect(lines).toContain(' 1 Titled with topic | a-topic\n');
+    expect(lines).toContain(' 1 Titled alone\n');
+  });
+});

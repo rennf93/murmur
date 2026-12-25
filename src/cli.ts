@@ -222,7 +222,10 @@ async function cmdServe(args: string[], out: Sink): Promise<number> {
     store.upsertPeer(newOwnerHandle(), null, null, true, Date.now());
   }
   // Core says something only while the broker, made just below, handles a request.
-  const changed = (): void => broker.ntfy.poke();
+  const changed = (): void => {
+    broker.ntfy.poke();
+    broker.assistant.poke();
+  };
   const events: CoreEvents = { onAppend: changed, onStateChange: changed };
   const core = new MurmurCore(store, events);
   const broker = await Broker.start({ paths, store, core });
@@ -779,10 +782,14 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
   if (idArg === undefined && !full && sinceSeq === null && messageId === undefined && change === undefined) {
     const client = await connectCli();
     try {
+      // As the owner outside a session, which alone is told the assistant's titles.
+      await client.request<RegisterResult>(identityMessage(null, 'session'));
       const list: Omit<ThreadsMessage, 'v' | 'id'> = { type: 'threads' };
       for (const t of await client.request<ThreadListEntry[]>(list)) {
         out('t' + String(t.threadId) + ' s' + String(t.latestSeq) + ' ' + new Date(t.lastAt).toISOString() + ' ' +
-          t.participants.join(',') + ' ' + String(t.messages) + ' ' + t.first + '\n');
+          t.participants.join(',') + ' ' + String(t.messages) + ' ' +
+          // A title has the topic beside it.
+          (t.title === undefined ? t.first : t.title + (t.name === null ? '' : ' | ' + t.name)) + '\n');
       }
       return 0;
     } finally {
