@@ -13,6 +13,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - Tooltips show again on Overview, Map, Search, Usage and Health.
 - Usage: the date labels under the chart no longer run into each other. The month is on a second line, under the first day and where it changes.
 - `murmur dashboard` opens at the computer's name also when the name leads to link-local addresses of this computer.
+- A numbered list in a message keeps the numbers as written. After a blank line, a quote or a code block it started again at 1.
 
 ## [0.11.0] - 2026-12-24
 

@@ -712,6 +712,11 @@ describe('copying', () => {
     expect(box.find((n) => n.tag === 'blockquote')).toHaveLength(3);
   });
 
+  it('numbers each item of a numbered list as it was written, also after what cuts the list', async () => {
+    const { box } = await drawn('1. one\n\n2) two\n> said\n3. three\n```\nx\n```\n4. four\n- loose');
+    expect(box.find((n) => n.tag === 'li').map((n) => n.attrs.value)).toEqual(['1', '2', '3', '4', undefined]);
+  });
+
   it('marks no tag in a quote, where it reaches nobody', async () => {
     await open('usage', usage('2026-12-16', '2026-12-17'));
     const { state } = await load<{ state: { tags: boolean; groups: object[] } }>('state.js');
