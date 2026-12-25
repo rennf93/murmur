@@ -236,7 +236,8 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
   };
   const shown = async () => {
     const got = await until('() => window.__c.place() !== null', 1000);
-    return got === null ? 'no tooltip' : run('window.__c.place()');
+    // A row slides aside under the pointer: its tooltip stands once the row does.
+    return got === null ? 'no tooltip' : await until('() => window.__c.place() === ""', 500) === null ? run('window.__c.place()') : '';
   };
   // Pointer from one to the next, as a reader does: the first waits, the rest follow at once.
   const hover = (scope, what, most) => timed('pointer', async () => {
@@ -446,16 +447,20 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     })()`);
     if (!full) fail('rows: none with the long team, a waiting count and a kind');
     for (const what of bad) fail(`rows: ${what}`);
+    // Beside a long team, the word a search found stays in sight, in front of the fade.
+    await load('chat?list=threads&show=all&words=limit', '#threadlist .row-prev.hit mark');
+    const lost = await run(`[...document.querySelectorAll('#threadlist .row-prev.hit')].filter((n) => n.parentNode.querySelector('.grp'))
+      .map((n) => n.querySelector('mark')).filter((m) => m.getBoundingClientRect().left > m.parentNode.getBoundingClientRect().right - 24)
+      .map((m) => m.closest('[role=option]').textContent.slice(0, 40))`);
+    for (const what of lost) fail(`rows: the word found is out of sight: ${what}`);
     // A row slides aside under the pointer: the tooltip of its count goes along.
     await away();
     const counts = await run(`[...document.querySelectorAll('#threadlist .count-l')].slice(0, 2).map((n) => n.getBoundingClientRect())
       .map((r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 }))`);
     for (const { x, y } of counts) {
       await mouse(x, y);
-      const first = await shown();
-      await settled();
-      const then = await until('() => window.__c.place() === ""', 500) === null ? await run('window.__c.place()') : '';
-      if (first === 'no tooltip' || then) fail(`rows: after the slide: ${then || first}`);
+      const got = await shown();
+      if (got) fail(`rows: after the slide: ${got}`);
     }
   };
 
