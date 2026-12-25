@@ -76,7 +76,7 @@ The button left of the title, or `[`, hides the list. The button at the right, o
 
 ## Read and answer what waits on you
 
-A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named after the question; once you have answered or closed it, a different question starts a new thread. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
+A session that ends its turn with a question for you is listed here too, as a question from that session. When a murmur message started the turn, it is in that message's thread; otherwise in a thread named after the question, and once you have answered or closed it, a different question starts a new thread. A question asked again in the same turn changes in place, without a reload. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
 
 1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.

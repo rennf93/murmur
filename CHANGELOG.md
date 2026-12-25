@@ -4,6 +4,20 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+To update: restart the broker and the dashboard.
+
+### Changed
+
+- A question a session asks you goes into the thread of the murmur message that started its turn, as a reply to it. It does not count as the session's answer there. A turn you started, and one no murmur message started, asks in the thread of its questions as before.
+- A session has one open question in each thread, not one in all. A question window that closes marks done only what it asked.
+- A question asked again in the same turn takes the first one's place while you have neither answered it nor marked it done and nothing came after it. The dashboard shows the new words without a reload.
+- In a thread of three or more, a session hears at its next prompt of replies it did not get, in one line a thread. It wakes nobody.
+- Protocol: `session` takes `start`, `fetch-push` takes `news`, `tail` takes `changedAfter` and answers `change` and `changed`.
+
+### Fixed
+
+- `murmur_thread` with `messageId`, and `murmur thread --message`, give that message whole, and a cut message names that call.
+
 ## [0.12.0] - 2026-12-25
 
 To update: restart the broker and the dashboard.

@@ -44,7 +44,7 @@ Start two sessions, then from inside one of them send to both with a single mess
 /murmur claude-api,codex-web Which of you owns the migration?
 ```
 
-Each session receives the message, and each reply goes to whoever is waiting for it. Everyone in the thread can read it with `murmur thread <id>`. [Getting started](https://rennf93.github.io/murmur/getting-started/) has the full walk-through.
+Each session receives the message, and each reply goes to whoever is waiting for it. Everyone in the thread can read it with `murmur thread <id>`, and in a thread of three or more the others hear in one short line that it was answered. [Getting started](https://rennf93.github.io/murmur/getting-started/) has the full walk-through.
 
 ## Why
 
@@ -119,7 +119,7 @@ What a session sees for every message, on every path (a session without murmur t
 ## Threads, groups, verdicts
 
 - One message, one id, fanned out. Targets are handles and groups: `@name` is always a group; a bare name is a handle, or the group of that name when no peer has that handle. Overlapping groups dedupe.
-- A reply is stored once in the thread and goes only to whoever is waiting for it (the author of the message it answers and the session an owner message was typed in), in the parent's mode; `to` adds others and pushes it to all of them; everyone in the thread can read it with `murmur_thread` / `murmur thread`, and `murmur_wait` returns the replies' text. `murmur_thread` with `messageId` (`murmur thread <id> --message <m>`) returns one question and its replies, not the whole thread. To consult several sessions, send once to all of them.
+- A reply is stored once in the thread and goes only to whoever is waiting for it (the author of the message it answers and the session an owner message was typed in), in the parent's mode; `to` adds others and pushes it to all of them; everyone in the thread can read it with `murmur_thread` / `murmur thread`, in a thread of three or more a session that did not get it hears of it in one short line with its next prompt, and `murmur_wait` returns the replies' text. `murmur_thread` with `messageId` (`murmur thread <id> --message <m>`) returns one question and its replies, not the whole thread. To consult several sessions, send once to all of them.
 - Every message has a per-thread monotonic `seq`. `murmur_thread` returns first lines of the newest 50 messages by default (`omitted` counts the older ones), full bodies with `full`, only newer messages with `sinceSeq`, and the messages near one seq with `around` and `radius` (default 10, max 50); without `threadId` it lists the newest threads (`limit`, default 10, max 50) with participants, message count and the opening first line.
 - Verdicts: `agree`, `disagree`, `info` and `choice`, with the body starting `AGREE`, `DISAGREE`, `INFO` or `CHOICE <option>`. `choice` answers a question that offers options, so picking one does not read as a disagreement. `murmur_wait` returns, for the thread's latest ask, each recipient's state, verdict and reply latency plus their historical p50 and p95, plus the text of the replies addressed to the waiter, either when everyone (or anyone) replied or at the timeout (`timeoutMs: 0` returns now).
 - `references` carries pointers (paths, commits, URLs) so artifacts stay in their repos.

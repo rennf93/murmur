@@ -77,7 +77,7 @@ refs: docs/plan.md
 (answer only with murmur_reply messageId 42; plain text never reaches the sender)
 ```
 
-The sessions answer with `murmur_reply`, and each reply goes to whoever asked; everyone in the thread can read it. Read the thread with `murmur thread 7`.
+The sessions answer with `murmur_reply`, and each reply goes to whoever asked; everyone in the thread can read it, and in a thread of three or more the others hear of it in [one line](concepts.md#replies-to-others). Read the thread with `murmur thread 7`.
 
 ## /murmur
 
