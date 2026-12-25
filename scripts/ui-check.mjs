@@ -414,7 +414,8 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     })()`);
     const titled = async (name, what) => {
       const is = `() => document.querySelector('#tv-title .tv-t')?.textContent === '${name}'`;
-      if (!await until(is, 3000)) fail(`${what}: the title does not say ${name}`);
+      // The page asks for the name at most every 8 s, and every 10 s by itself.
+      if (!await until(is, 9000)) fail(`${what}: the title does not say ${name}`);
     };
     await ask('Which port now?');
     await titled('Which port now?', 'a question renamed the thread');
