@@ -207,7 +207,8 @@ function json(text: string | undefined): Fields | undefined {
 // repository can hold thousands, and this runs after every turn.
 async function checkpoints(dir: string, ids: string[], opts: GitOptions): Promise<Map<string, Checkpoint | string>> {
   const refs = await checkpointRefs(dir, ids, opts);
-  const read = new Map<string, Checkpoint | string>(ids.map((id) => [id, 'a checkpoint is not on this computer']));
+  // One that is not here was made on another computer: no reason.
+  const read = new Map<string, Checkpoint | string>();
   const listed = [...refs];
   const tops = await objects(dir, listed.map(([, ref]) => ref + ':metadata.json'), opts);
   const readable = listed.flatMap(([id, ref], i) => {

@@ -903,8 +903,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         throw e;
       }
     }
-    const { since: _since, ...settings } = setup;
-    const view = { ...state, ...settings, here, ...(damaged ? { reason: 'the setup file is damaged' } : {}) };
+    const view = { ...state, ...setup, here, ...(damaged ? { reason: 'the setup file is damaged' } : {}) };
     if (here) {
       return view;
     }
@@ -931,7 +930,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     try {
       new AssistantFile(access.home).update((s) => {
-        Object.assign(s, patch, patch.on === true && !s.on ? { since: Date.now() } : {});
+        Object.assign(s, patch);
       });
     } catch (e) {
       // Its message holds the path.
@@ -977,8 +976,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         throw e;
       }
     }
-    const { since: _since, ...switches } = setup;
-    return { ...state, ...switches, here, ...(damaged ? { reason: 'the setup file is damaged' } : {}) };
+    return { ...state, ...setup, here, ...(damaged ? { reason: 'the setup file is damaged' } : {}) };
   };
 
   const writeWork = async (b: Record<string, unknown>, here: boolean): Promise<WorkView> => {
@@ -992,8 +990,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     try {
       new WorkFile(access.home).update((s) => {
-        const since = b.commits === true && !s.commits ? Date.now() : s.since;
-        Object.assign(s, Object.fromEntries(names.map((n) => [n, b[n]])), { since });
+        Object.assign(s, Object.fromEntries(names.map((n) => [n, b[n]])));
       });
     } catch (e) {
       throw e instanceof DamagedFile ? new MurmurError('bad_request', 'the setup file is damaged; fix or delete work.json in the murmur home') : e;

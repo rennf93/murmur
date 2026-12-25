@@ -5,6 +5,7 @@ import { accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { validServer } from './ntfy.js';
+import { KEYS } from './secrets.js';
 
 export type Provider = 'claude' | 'codex' | 'hummin' | 'local';
 export const PROVIDERS: readonly Provider[] = ['claude', 'codex', 'hummin', 'local'];
@@ -26,29 +27,16 @@ export interface Answer {
 const ERROR_MAX = 300;
 const CALL_MS = 90_000;
 const ANSWER_MAX = 1024 * 1024;
-// The kinds of keys that can be told by how they look or stand.
-const KEYS = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----.*/g,
-  /\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{8,}/g,
-  /\b(?:gh[opsur]_|github_pat_|xox[abposr]-|AIza|AKIA|ASIA)[A-Za-z0-9_-]{10,}/g,
-  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
-  /(?<=\bBearer\s+)\S+/gi,
-  /(?<=(?:key|token|secret|password)["']?\s*[:=]\s*["']?)[^\s"',}]{6,}/gi,
-  // The password inside an address.
-  /(?<=:\/\/[^\s/:@]*:)[^\s/?#]+(?=@)/g,
-];
-const SECRETS = [
-  ...KEYS,
-  // Any other long run of letters and digits.
-  /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}/g,
-];
+// Any other long run of letters and digits, hidden in an error or a note.
+const LONG = /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}/g;
+const SECRETS = [...KEYS, LONG];
 
 const flat = (text: string): string => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
 
 // One line without control characters. It keeps ids and long names, which the next function would hide.
 export const plainLine = (text: string, max: number): string => flat(text).slice(0, max);
 
-const hidden = (secrets: RegExp[], text: string): string => secrets.reduce((out, secret) => out.replace(secret, '[hidden]'), flat(text));
+const hidden = (secrets: RegExp[], text: string): string => secrets.reduce((out, secret) => out.replace(secret, (_all, lead: unknown) => (typeof lead === 'string' ? lead : '') + '[hidden]'), flat(text));
 
 // For a title: hashes and long names stay.
 export const hideKeys = (text: string): string => hidden(KEYS, text);

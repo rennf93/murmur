@@ -1445,15 +1445,16 @@ export class Broker {
 
   private async handleCommits(conn: ConnState, rec: Record<string, unknown>): Promise<CommitsResult | CommitDetail | CommitOpenResult | DeeperResult | ReturnType<Commits['work']>> {
     this.requireOwner(conn, 'reads the commits');
-    if (!conn.dashboard) {
+    const action = reqEnum(rec, 'action', COMMITS_ACTIONS);
+    // An export reads what it writes to files, and asks nothing of anybody.
+    if (!conn.dashboard && !(conn.export && (action === 'list' || action === 'one'))) {
       throw badRequest('only the dashboard reads the commits');
     }
-    const action = reqEnum(rec, 'action', COMMITS_ACTIONS);
     if (action === 'list') {
       return this.commits.list({ thread: optNumber(rec, 'thread'), session: optString(rec, 'session'), hash: optString(rec, 'hash') });
     }
     if (action === 'one') {
-      return this.commits.one(reqString(rec, 'repo'), reqString(rec, 'sha'));
+      return this.commits.one(reqString(rec, 'repo'), reqString(rec, 'sha'), !conn.export);
     }
     if (action === 'open') {
       return this.commits.open(reqString(rec, 'repo'), reqString(rec, 'sha'));

@@ -334,7 +334,7 @@ function commitDetail(q) {
   const c = findCommit(q.get('repo'), q.get('sha'));
   need(c, 'unknown commit');
   const kept = points[c.repo + c.sha];
-  return { ...commitInfo(c), ...(kept ? { points: kept } : {}), ...(c.checkpoint && assistant.on ? { cost: 5200 } : {}) };
+  return { ...commitInfo(c), ...(kept ? { points: kept } : {}), ...(!assistant.on ? { why: 'the assistant is off' } : c.checkpoint ? { cost: 5200 } : { why: 'no checkpoint of this commit can be read on this computer' }) };
 }
 
 function commitOpen(b) {

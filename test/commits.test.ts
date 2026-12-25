@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -146,13 +147,18 @@ describe('the switches', () => {
     expect(await commits.deeper('limit')).toEqual({ lines: [], notes: [] });
   });
 
-  it.each([['not JSON', 'no'], ['a word for a switch', '{"brain":"yes"}'], ['a word for the time', '{"since":"now"}']])(
+  it.each([['not JSON', 'no'], ['a word for a switch', '{"brain":"yes"}'], ['a list for a switch', '{"online":[]}']])(
     'are all off with a reason when the file holds %s', async (_what, text) => {
       writeFileSync(join(home, 'work.json'), text);
       commits.reload();
       expect(commits.work()).toMatchObject({ commits: false, brain: false, online: false, reason: 'the setup file is damaged' });
       expect(commits.list({})).toEqual({ on: false, commits: [], reason: 'the setup file is damaged' });
     });
+
+  it('loads a file from before, which also says since', () => {
+    writeFileSync(join(home, 'work.json'), '{"commits":true,"since":"5"}');
+    expect(new WorkFile(home).read()).toEqual({ commits: true, brain: false, online: false });
+  });
 
   it('says where a search may go on to when one of them is on', async () => {
     await turn({ online: true });
@@ -184,6 +190,13 @@ describe('the hashes of messages', () => {
     expect(rows('commit_refs')).toBe(50);
     say(null, 'and 5d6e7f8');
     expect(rows('commit_refs')).toBe(50);
+  });
+
+  it('leaves the broker running when a piece of the filling fails', async () => {
+    const fill = vi.spyOn(store, 'fillRefs').mockImplementation(() => { throw new Error('disk full'); });
+    await turn({ commits: true });
+    await expect(commits.filled).resolves.toBeUndefined();
+    fill.mockRestore();
   });
 
   it('stops filling when the broker stops', async () => {
@@ -352,12 +365,15 @@ describe('reading', () => {
     expect(commits.list({ session: 'ben' }).commits).toMatchObject([{ sessions: ['ben'] }]);
   });
 
-  it('gives one commit with the likely tokens only where it can be asked', async () => {
-    await reported(made({ repo: 'acme/rocket', sha: real }));
-    expect(await commits.one('acme/rocket', real)).not.toHaveProperty('cost');
+  it('gives one commit with the likely tokens only where it can be asked, else why not', async () => {
+    await reported(made({ repo: 'acme/rocket', sha: real }), made({ sha: sha('b1'), title: 'Other', checkpoint: null }));
+    expect(await commits.one('acme/rocket', real)).toMatchObject({ why: 'the assistant is off' });
     new AssistantFile(home).update((s) => { s.on = true; });
     assistant.reload();
     expect((await commits.one('acme/rocket', real)).cost).toBeGreaterThan(100);
+    expect(await commits.one('acme/rocket', sha('b1'))).toMatchObject({ why: 'no checkpoint of this commit can be read on this computer' });
+    // An export asks nothing: no transcript is read, so neither of the two.
+    for (const field of ['cost', 'why']) expect(await commits.one('acme/rocket', real, false)).not.toHaveProperty(field);
     await expect(commits.one('acme/rocket', sha('dead'))).rejects.toThrow('unknown commit');
   });
 });
@@ -397,11 +413,20 @@ describe('what stayed open', () => {
     expect((await open(c)).ok).toBe(false);
   });
 
-  it('sends nothing when the sessions hold a password', async () => {
+  it('leaves the lines with a password out, and refuses when nothing is left', async () => {
     session('ben', secretRepo);
     const c = await ready({ repo: 'acme/vault', sha: keyed, sessions: ['s-ben'] });
-    expect(await open(c)).toEqual({ ok: false, reason: 'the sessions hold what looks like a key or password, so they are not sent' });
+    const why = 'nothing is left of the sessions without the lines that look like a key';
+    expect(await commits.one(c.repo, c.sha)).toMatchObject({ why });
+    expect(await open(c)).toEqual({ ok: false, reason: why });
     expect(asked).toEqual([]);
+    checkpointRef(secretRepo, CHECKPOINT, {
+      'metadata.json': JSON.stringify({ cli_version: '0.14.1', sessions: [{}] }),
+      '0/metadata.json': JSON.stringify({ session_id: 's-ben', compact_transcript_start: 0 }),
+      '0/transcript.jsonl': JSON.stringify({ type: 'user', content: 'add the limit\nconnect with postgres://app:Zebra9quartz@db.example/prod' }),
+    });
+    expect((await open(c)).ok).toBe(true);
+    expect(asked[0]!.body).toBe('user: add the limit');
   });
 
   it.each<[string, unknown]>([
@@ -447,23 +472,41 @@ describe('what stayed open', () => {
 });
 
 describe('the search further', () => {
-  it('says in a note that there is no entire on this computer', async () => {
-    const tools = { env: { PATH: home }, dirs: [] };
-    const bare = new Commits(home, store, core, assistant, tools);
-    new WorkFile(home).update((s) => { s.brain = true; });
-    bare.reload();
+  const further = (path: string): Commits => new Commits(home, store, core, assistant, { env: { PATH: path }, dirs: [] });
+  const on = (own: Commits, places: Partial<WorkSwitches>): void => {
+    new WorkFile(home).update((s) => { Object.assign(s, places); });
+    own.reload();
+  };
+
+  it('says in a note that no repository is here, and that there is no entire', async () => {
+    // git and no entire.
+    const only = mkdtempSync(join(root, 'git-'));
+    symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(only, 'git'));
+    const bare = further(only);
+    on(bare, { brain: true });
+    expect(await bare.deeper('limit')).toEqual({ lines: [], notes: ['Brain: no repository of these commits is on this computer'] });
+    await reported(made());
+    on(bare, { brain: true });
     expect(await bare.deeper('limit')).toEqual({ lines: [], notes: ['Brain: entire was not found on this computer'] });
   });
 
-  it('names the repositories there are commits from', async () => {
+  it('looks for no folder when Brain is off', async () => {
+    const own = further(home);
+    on(own, { online: true });
+    expect(await own.deeper('limit')).toEqual({ lines: [], notes: ['Entire: entire was not found on this computer'] });
+  });
+
+  it('asks Brain in the folders of the repositories and names them online', async () => {
     const bin = mkdtempSync(join(root, 'bin-'));
     const entire = fakeTool(bin, 'entire', `say({ results: [] })`);
-    const own = new Commits(home, store, core, assistant, { env: { PATH: bin }, dirs: [] });
+    const own = further(bin + ':' + process.env.PATH!);
     await reported(made(), made({ repo: 'notes', sha: sha('b1') }));
-    new WorkFile(home).update((s) => { s.online = true; });
-    own.reload();
+    on(own, { brain: true, online: true });
     expect(await own.deeper('limit')).toEqual({ lines: [], notes: [] });
     await own.stop();
-    expect(entire.calls()[0]!.args).toEqual(['search', '--json', '--compact', '--limit', '5', '--types', 'commits,sessions,checkpoints,prs', '--repo', 'acme/rocket', '--', 'limit']);
+    const calls = entire.calls();
+    expect(calls.map((c) => c.args[0]).sort()).toEqual(['brain', 'search']);
+    expect(calls.find((c) => c.args[0] === 'brain')!.cwd.endsWith('/rocket')).toBe(true);
+    expect(calls.find((c) => c.args[0] === 'search')!.args).toContain('acme/rocket');
   });
 });
