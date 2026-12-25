@@ -20,7 +20,8 @@ const text = (tag, said, cls) => h(tag, { class: 'cm-text' + (cls ? ' ' + cls : 
 const who = (handle) => (handle === state.owner ? 'you' : nameOf(handle));
 const tokens = (c) => [c.fresh == null ? null : SHORT.format(c.fresh) + ' new tokens',
   c.cached == null ? null : SHORT.format(c.cached) + ' from cache'].filter(Boolean).join(', ');
-const counted = (c, verdict) => c.verdicts.filter((v) => v.verdict === verdict).length;
+// A verdict on an older version says nothing about this one: the row counts the newest only.
+const counted = (c, verdict) => c.verdicts.filter((v) => v.verdict === verdict && !v.earlier).length;
 const verdicts = (c) => [['agree', 'agreed'], ['disagree', 'disagreed']]
   .flatMap(([verdict, word]) => (counted(c, verdict) ? [counted(c, verdict) + ' ' + word] : [])).join(', ');
 
@@ -127,7 +128,7 @@ function github(d) {
     rel: 'noopener noreferrer', tip: 'This commit on github.com', text: 'Open on GitHub' });
 }
 const verdictRow = (v) => h('li', { tip: v.several ? 'The message names several commits and counts for each' : null },
-  who(v.sender) + (v.verdict === 'agree' ? ' agreed, ' : ' disagreed, '), timeEl(v.at), ' ',
+  who(v.sender) + (v.verdict === 'agree' ? ' agreed, ' : ' disagreed, ') + (v.earlier ? 'on an earlier version, ' : ''), timeEl(v.at), ' ',
   h('a', { class: 'lk', href: thread(v.threadId, v.messageId), tip: 'Open that message', text: 'm' + v.messageId }),
   v.several ? ' (several)' : null);
 const part = (title, list, none) => [h('h3', { text: title }), list.length ? h('ul', null, list) : muted(none)];

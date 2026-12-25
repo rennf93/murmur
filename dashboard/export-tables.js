@@ -77,13 +77,16 @@ export function decisionSheet(ctx, hits) {
 
 /** Commits as their details say them. What a folder or a session id would tell stays out with noPaths: file names and checkpoint. */
 export function commitSheet(ctx, commits) {
-  const said = (c, verdict) => c.verdicts.filter((v) => v.verdict === verdict).map((v) => v.sender).join(', ');
+  const said = (c, verdict) => c.verdicts.filter((v) => v.verdict === verdict)
+    .map((v) => v.sender + (v.earlier ? ' (earlier version)' : '')).join(', ');
+  // A repository without an owner is named after its folder.
+  const repo = (c) => (ctx.noPaths && !c.repo.includes('/') ? null : c.repo);
   // What was asked about a commit, only where something was.
   const asked = commits.some((c) => c.points) ? [
     ['Stayed open', 'text', (c) => c.points?.open.join('\n')], ['Tried and dropped', 'text', (c) => c.points?.dropped.join('\n')],
   ] : [];
   return sheet(ctx, 'Commits', commits, [
-    ['Repository', 'text', (c) => c.repo], ['Commit', 'text', (c) => c.sha], ['Title', 'text', (c) => c.title], ['Time', 'time', (c) => c.at],
+    ['Repository', 'text', repo], ['Commit', 'text', (c) => c.sha], ['Title', 'text', (c) => c.title], ['Time', 'time', (c) => c.at],
     ['Branch', 'text', (c) => c.branch], ['Files', 'text', (c) => c.files.join('\n'), 'place'], ['Files changed', 'number', (c) => c.filesTotal],
     ['Sessions', 'text', (c) => c.sessions.join(', ')], ['Threads', 'text', (c) => c.threads.map((t) => 't' + String(t.threadId)).join(', ')],
     ['Agreed', 'text', (c) => said(c, 'agree')], ['Disagreed', 'text', (c) => said(c, 'disagree')],

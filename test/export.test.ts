@@ -291,6 +291,14 @@ describe('the commits in an export', () => {
       }
     });
 
+  it.each<[boolean, unknown]>([[false, 'scratch'], [true, null]])(
+    'mark a verdict on an earlier version and, with paths hidden (%s), name no repository after a folder', async (noPaths, repo) => {
+      const old = made('ccc', [1], { repo: 'scratch', verdicts: [{ sender: 'bob', verdict: 'agree', earlier: true }, { sender: 'ann', verdict: 'agree' }] });
+      const got = sheet(await json('thread', { args: ['1'], noPaths }, world({ commits: [old] })));
+      const column = (name: string): unknown => got.rows[0][got.columns.findIndex((c: any) => c.name === name)];
+      expect([column('Repository'), column('Agreed')]).toEqual([repo, 'bob (earlier version), ann']);
+    });
+
   it('are in the export of everything, and nothing is added where there is none', async () => {
     expect((await exported('all', { out: 'd' }, world({ commits }))).names).toEqual(['d']);
     expect(titles(await json('thread', { args: ['1'] }))).not.toContain('Commits');

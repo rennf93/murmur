@@ -100,9 +100,10 @@ describe('the commits card of a session', () => {
 });
 
 describe('a commit row and its window', () => {
-  it('count what agreed and disagreed and the earlier versions', async () => {
+  it('count what agreed and disagreed on the newest version, and the earlier versions', async () => {
     const got = await commits();
-    const list = got.rows([commit({ verdicts: [{ verdict: 'agree' }, { verdict: 'disagree' }, { verdict: 'agree' }], earlier: 2, fresh: null, cached: 5 })]);
+    const verdicts = [{ verdict: 'agree' }, { verdict: 'disagree' }, { verdict: 'agree' }, { verdict: 'agree', earlier: true }];
+    const list = got.rows([commit({ verdicts, earlier: 2, fresh: null, cached: 5 })]);
     expect(list.textContent).toContain('5 from cache \u00b7 ann \u00b7 2 agreed, 1 disagreed \u00b7 and 2 earlier versions');
   });
 
@@ -123,11 +124,12 @@ describe('a commit row and its window', () => {
 describe('the window of one commit', () => {
   it('has its facts, at most fifty files, its sessions, threads and verdicts', async () => {
     const files = Array.from({ length: 60 }, (_, i) => 'f' + String(i));
-    const got = await commits(detail({ files, filesTotal: 75, earlier: 1, verdicts: [{ sender: 'bob', verdict: 'disagree', threadId: 4, messageId: 9, at: 0, several: true }],
+    const got = await commits(detail({ files, filesTotal: 75, earlier: 1, verdicts: [{ sender: 'bob', verdict: 'disagree', threadId: 4, messageId: 9, at: 0, several: true },
+      { sender: 'eve', verdict: 'agree', threadId: 4, messageId: 8, at: 0, earlier: true }],
       threads: [{ threadId: 4, label: 'Limits', named: false }] }));
     const box = await got.opened();
     expect(got.shown.title).toBe('Commit ' + SHA.slice(0, 10));
-    for (const said of ['studio/shop-api', 'main', SHA, 'cp1', 'f49', 'and 25 more', 'and 1 earlier version', 'Limits its session was in this thread', 'bob disagreed', 'm9 (several)']) {
+    for (const said of ['studio/shop-api', 'main', SHA, 'cp1', 'f49', 'and 25 more', 'and 1 earlier version', 'Limits its session was in this thread', 'bob disagreed', 'm9 (several)', 'eve agreed, on an earlier version, ']) {
       expect(box.textContent).toContain(said);
     }
     expect(box.textContent).not.toContain('f50');
