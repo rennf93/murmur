@@ -120,7 +120,7 @@ Reads from the broker and writes files. Nothing is sent anywhere. It speaks as t
 | What | Holds | `--as` |
 | --- | --- | --- |
 | `thread <id>` | The whole conversation: every part of a chain of threads, and the titles of the threads that began inside it. | `html`, `json` |
-| `group <name>` | Details, members, decisions, threads (with what each waits for, asked and began in) and every conversation of the group, the threads that began inside one included. Owner only. | `html`, `json` |
+| `group <name>` | Details, members, decisions, threads (with who each waits for, which groups it asked and the thread it began in) and every conversation of the group, the threads that began inside one included. Owner only. | `html`, `json` |
 | `session <handle>` | Details, what waits for it (newest first, without `fyi` and `status`), groups and threads of one session. Inside an agent's session the part about another session's waiting messages has no rows and says that only the owner can read it. | `html`, `json` |
 | `search <words>` | Every message found, newest first, with its whole text. Owner only. | `html`, `csv`, `json` |
 | `usage` | Usage numbers, murmur or SendMessage, tokens per day and per session, and the charts of the Usage page, over all that was counted. Owner only. | `html`, `json`, `csv`, `svg` |

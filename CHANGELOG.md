@@ -6,7 +6,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ### Added
 
-- Dashboard: export buttons save a thread, a group, a session, a search, a page or a table as HTML, JSON or CSV, and the Usage charts and the map drawing as SVG or PNG, and Settings saves everything as one JSON file, all made in the browser. A file holds what its page shows, the number tiles, **Needs attention**, **murmur or SendMessage**, **Unanswered** the sessions of the map included, and the map's HTML from its button starts with the drawing.
+- Dashboard: export buttons save a thread, a group, a session, a search, a page or a table as HTML, JSON or CSV, and the Usage charts and the map drawing as SVG or PNG, and Settings saves everything as one JSON file, all made in the browser. A page's file also holds its numbers and lists, such as **Needs attention** and **Unanswered**, and the map's HTML starts with the drawing.
 - `murmur export` writes a thread, a group, a session, a search, usage, health, sessions, groups, the map or everything to files: HTML that opens without a network, JSON, CSV, and SVG charts. `--no-paths` leaves out folders, session ids and machine names.
 - Protocol: `register` takes `export`. What an export reads is not counted as served, so the Usage page does not show it. Restart the broker.
 - `GET /api/thread` takes `since`; `since=-1` is the whole thread.

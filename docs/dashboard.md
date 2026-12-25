@@ -129,11 +129,11 @@ The download button saves what a page shows to one file. The browser makes the f
 Some things on screen become tables of their own:
 
 - **Usage**: **Usage numbers** (the tiles) and **murmur or SendMessage** (its rows, with its headline).
-- **Overview**: **Overview numbers** and **Needs attention** with every row, not only the six on screen.
+- **Overview**: **Overview numbers** and **Needs attention** with every row, not only the first six.
 - **Health**: **Health numbers** (version, start, live sessions, waiting to be delivered, refused).
 - **Map**: **Map sessions** beside who wrote to whom. Its HTML from the button starts with the drawing.
 - A session: what waits for it under **Unanswered**, and the number of sessions that held its name under **Details**.
-- A group: its row of the Groups table under **Details**, and what each thread waits for, asked and began in.
+- A group: its row of the Groups table under **Details**, and for each thread who it waits for, which groups it asked and the thread it began in.
 
 A file holds what the page shows: the period, group and session of Usage, the tab, filters and order of Sessions and Groups, the period of the map. Its title says what the page was narrowed to, such as **Usage, last 14 days, @team-api**. With a day chosen on Usage, the file holds that day as the page does: the daily chart and table are of the period, the rest is of the day, and the comparison with other ways is left out. The drawing of the map comes with your zoom and position.
 
