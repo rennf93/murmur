@@ -269,6 +269,7 @@ describe('the child a hook leaves behind', () => {
 
   it('finds its home in the environment of the process', async () => {
     vi.stubEnv('MURMUR_HOME', home);
+    silent = false;
     got.length = 0;
     await runWork(JSON.stringify(arg(one)));
     vi.unstubAllEnvs();
