@@ -1249,12 +1249,13 @@ export class MurmurCore {
   }
 
   // Copies what a session asks its user into the owner's inbox. One is open per
-  // session: a new one replaces it, the same text leaves it and its age alone.
+  // session: a new one replaces it, the same text leaves it and its age alone unless its thread was closed.
   askOwner(sessionId: number, body: string): { threadId: number; pushes: PushTarget[] } | null {
     const row = this.store.sessionById(sessionId)!;
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
-    if (row.askId !== null && this.store.messageById(row.askId)?.body === body &&
-      this.store.getDeliveries(row.askId).some((d) => d.recipient === owner && ['queued', 'sent', 'delivered'].includes(d.state))) {
+    const open = row.askId === null ? null : this.store.messageById(row.askId);
+    if (open?.body === body && this.continuable(open.threadId) &&
+      this.store.getDeliveries(open.id).some((d) => d.recipient === owner && ['queued', 'sent', 'delivered'].includes(d.state))) {
       return null;
     }
     const line = firstLine(body);

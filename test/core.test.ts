@@ -4484,6 +4484,17 @@ describe('a session asking its user', () => {
     expect([meta(first).name, meta(next).name]).toEqual(['Go?', 'Now?']);
   });
 
+  it.each([
+    ['resolved', { state: 'resolved' }],
+    ['archived', { archived: true }],
+  ] as const)('asks the same again where the owner %s the thread with the question unread', (_what, patch) => {
+    const first = ask('Go?');
+    close(first, patch);
+    expect(ask('Go?')).toBe(first);
+    expect(meta(first)).toMatchObject({ state: 'open', archived: false });
+    expect(state(open()!)).toBe('queued');
+  });
+
   it("does not count a notice in the owner's name as an answer", () => {
     const first = ask('Go?');
     core.updateThread('boss', { threadId: first, left: true, handle: asker() });
@@ -4581,11 +4592,21 @@ describe('a session asking its user', () => {
     expect(ask('Then?')).toBe(next);
   });
 
-  it('counts the owner as having answered who wrote only where a full thread goes on', () => {
+  it.each([
+    ['only where a full thread goes on', false, 'boss'],
+    ['only in the full thread before', true, 'asker'],
+  ])('counts the owner as having answered who wrote %s, and no topic joins either', (_what, inside, by) => {
+    crew(['asker', 'beta']);
     const first = ask('Go?');
+    if (inside) {
+      core.reply('boss', { messageId: open()!, body: 'yes' });
+    }
     fillThread(store, first);
-    const onward = core.send('boss', { threadId: first, to: [asker()], body: 'wait' }).result.threadId;
+    const [from, to] = by === 'boss' ? ['boss', asker()] : [asker(), 'boss'];
+    const onward = core.send(from, { threadId: first, to: [to], body: 'wait' }).result.threadId;
     expect(onward).not.toBe(first);
+    expect(meta(onward).name).toBe('Go?');
+    expect(core.send('beta', { threadId: null, to: ['crew'], body: 'y', topic: 'Go?' }).result.threadId).not.toBe(onward);
     const next = ask('Now?');
     expect([first, onward]).not.toContain(next);
   });

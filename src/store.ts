@@ -1207,12 +1207,12 @@ export class Store {
     this.stmt('UPDATE groups SET thread_id = ? WHERE name = ?').run(threadId, name);
   }
 
-  // A thread that goes on from another takes over its group.
+  // A thread that goes on from another takes over its group, and holds a session's questions where that one did.
   createThread(createdBy: string, now: number, from?: { threadId: number; name: string }, group: string | null = null): number {
     const info = this.stmt(
-      'INSERT INTO threads (created_at, created_by, continues, name, group_name) ' +
-      'VALUES (?, ?, ?, ?, coalesce((SELECT group_name FROM threads WHERE id = ?), ?))',
-    ).run(now, createdBy, from?.threadId ?? null, from?.name || null, from?.threadId ?? null, group);
+      'INSERT INTO threads (created_at, created_by, continues, name, group_name, ask_id) ' +
+      'VALUES (@now, @createdBy, @from, @name, coalesce((SELECT group_name FROM threads WHERE id = @from), @group), (SELECT ask_id FROM threads WHERE id = @from))',
+    ).run({ now, createdBy, from: from?.threadId ?? null, name: from?.name || null, group });
     return Number(info.lastInsertRowid);
   }
 
@@ -1232,11 +1232,12 @@ export class Store {
     return rows.map((r) => ({ id: r.id, name: r.name, open: r.state === null && r.archived_at === null }));
   }
 
-  // The newest thread that holds questions the session asked its user; answered once the owner closed it or wrote there.
+  // The newest thread that holds questions the session asked its user; answered once it was closed or the owner wrote there,
+  // in the full thread before it or in the one after it.
   askThread(handle: string): { threadId: number; asked: string; answered: boolean } | null {
     const rec = this.stmt(
       'SELECT t.id, m.body, (t.state IS NOT NULL OR t.archived_at IS NOT NULL OR EXISTS (SELECT 1 FROM messages o WHERE o.owner_by IS NOT NULL ' +
-      'AND (o.thread_id = t.id OR o.thread_id IN (SELECT id FROM threads WHERE continues = t.id)))) AS answered ' +
+      'AND o.thread_id IN (SELECT id FROM threads WHERE t.id IN (id, continues) OR id = t.continues))) AS answered ' +
       'FROM threads t JOIN messages m ON m.id = t.ask_id WHERE t.created_by = ? ORDER BY t.id DESC LIMIT 1',
     ).get(handle) as { id: number; body: string; answered: number } | undefined;
     return rec === undefined ? null : { threadId: rec.id, asked: rec.body, answered: rec.answered === 1 };
