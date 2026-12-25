@@ -1,0 +1,200 @@
+/* Reads what an export holds. No DOM: the dashboard and `murmur export` use it, each with a source of its own.
+   ctx.source answers as the broker does: threads(filter), thread(id), search(query, offset), replaced(threads), status(), groups(),
+   usage(query), health(), map(sinceMs). ctx.noPaths leaves out folders, session ids and machine names. */
+import {
+  decisionSheet, groupSheet, healthSheets, hitsSheet, joinedSheet, mapSheet, memberSheet, sessionSheet, threadSheet, usageParts,
+} from './export-tables.js';
+import { tagsIn } from './tags.js';
+
+/** Why there is no export, as a bare sentence. code: the broker's own for a name nobody has. */
+export class ExportError extends Error {
+  constructor(message, code = 'bad_request') {
+    super(message);
+    this.code = code;
+  }
+}
+
+/* ---------- reading ---------- */
+
+const PASSES = 5;
+// A full page of the thread list (THREADS_MAX): a shorter one is the last.
+const PAGE = 50;
+
+// Every thread. A thread that gets a message while the pages are read moves to
+// the top, so the list is read until a pass brings nothing new.
+export async function allThreads(ctx, filter = {}) {
+  const seen = new Map();
+  for (let pass = 0; pass < PASSES; pass += 1) {
+    const had = seen.size;
+    let before;
+    for (;;) {
+      const page = await ctx.source.threads({ ...filter, ...(before === undefined ? {} : { before }) });
+      for (const t of page) seen.set(t.threadId, t);
+      if (page.length < PAGE) break;
+      const last = page.at(-1);
+      before = { lastAt: last.lastAt, threadId: last.threadId };
+    }
+    if (pass > 0 && seen.size === had) return [...seen.values()].sort((a, b) => b.lastAt - a.lastAt || b.threadId - a.threadId);
+  }
+  throw new ExportError('new threads kept arriving while the list was read; run it again');
+}
+
+// Every hit, page by page, until as many are read as there are.
+export async function allHits(ctx, query) {
+  for (let pass = 0; pass < PASSES; pass += 1) {
+    const seen = new Map();
+    let offset = 0;
+    let found;
+    do {
+      found = await ctx.source.search(query, offset);
+      for (const hit of found.hits) seen.set(hit.id, hit);
+      offset += found.hits.length;
+    } while (found.hits.length > 0 && offset < found.total);
+    if (seen.size === found.total) return { hits: [...seen.values()], any: found.any === true };
+  }
+  throw new ExportError('new messages kept arriving while the search was read; run it again');
+}
+
+// The whole conversation a thread is part of, oldest part first; a loop ends it.
+export async function chain(ctx, threadId) {
+  const parts = [await ctx.source.thread(threadId)];
+  const seen = new Set([threadId]);
+  for (const [link, add] of [['continues', 'unshift'], ['continuedBy', 'push']]) {
+    for (;;) {
+      const next = parts.at(add === 'push' ? -1 : 0)[link];
+      if (next === undefined || seen.has(next)) break;
+      seen.add(next);
+      parts[add](await ctx.source.thread(next));
+    }
+  }
+  return parts;
+}
+
+/* ---------- conversations ---------- */
+
+export async function bus(ctx) {
+  const status = await ctx.source.status();
+  const groups = await ctx.source.groups();
+  return { peers: status.peers, now: status.now, tags: status.tags === true, groups };
+}
+
+// The first line as the broker cuts it (src/protocol.ts).
+const firstOf = (body) => body.split('\n', 1)[0].trim().slice(0, 100);
+const titleOf = ([first]) => first.name || firstOf(first.messages[0]?.body ?? '') || 't' + String(first.threadId);
+
+// A conversation as the writers take it. It names only who wrote, got a message or is tagged there.
+export function talk(at, all, parts, replaced) {
+  const messages = parts.flatMap((t) => t.messages);
+  const used = new Set(messages.flatMap((m) => [m.sender, ...(m.deliveries ?? []).map((d) => d.recipient), ...tagsIn(m.body)]));
+  const ids = new Set(parts.map((t) => t.threadId));
+  return {
+    kind: 'talk',
+    title: titleOf(parts),
+    names: Object.fromEntries(at.peers.filter((p) => used.has(p.handle)).map((p) => [p.handle, p.display ?? p.handle])),
+    groups: at.groups.map((g) => g.name).filter((g) => used.has(g)),
+    tags: at.tags,
+    threads: parts,
+    subthreads: all.filter((t) => t.parent !== null && ids.has(t.parent) && !ids.has(t.threadId))
+      .map((t) => ({ threadId: t.threadId, title: t.name || t.first })),
+    replaced: Object.fromEntries(messages.flatMap((m) => (replaced.has(m.id) ? [[m.id, replaced.get(m.id)]] : []))),
+  };
+}
+
+/* ---------- one of each: { name, title, parts }, name being what the files are called after ---------- */
+
+export async function thread(ctx, word) {
+  const id = /^t?(\d+)$/.exec(word)?.[1];
+  if (id === undefined) throw new ExportError('a thread id is a number, not "' + word + '"');
+  const parts = await chain(ctx, Number(id));
+  const one = talk(await bus(ctx), await allThreads(ctx), parts, await ctx.source.replaced(parts));
+  return { name: 'thread-' + id, title: one.title, parts: [one] };
+}
+
+export async function group(ctx, word) {
+  const name = word.replace(/^@/, '');
+  const at = await bus(ctx);
+  const found = at.groups.find((g) => g.name === name);
+  if (found === undefined) throw new ExportError('unknown group: ' + name, 'unknown_group');
+  const decisions = await allHits(ctx, { query: '', group: name, kinds: ['decision', 'pivot'], sort: 'new' });
+  const listed = await allThreads(ctx, { group: name });
+  const all = await allThreads(ctx);
+  const queue = listed.map((t) => t.threadId);
+  const done = new Set();
+  const conversations = [];
+  // The queue grows with the threads that began inside one of these.
+  for (const id of queue) {
+    if (done.has(id)) continue;
+    const parts = await chain(ctx, id);
+    for (const t of parts) done.add(t.threadId);
+    const ids = new Set(parts.map((t) => t.threadId));
+    for (const t of all) if (t.parent !== null && ids.has(t.parent)) queue.push(t.threadId);
+    conversations.push(parts);
+  }
+  const replaced = await ctx.source.replaced(conversations.flat());
+  return {
+    name: 'group-' + name, title: 'Group @' + name, parts: [
+      memberSheet(ctx, at, [found]),
+      decisionSheet(ctx, decisions.hits),
+      threadSheet(ctx, listed),
+      ...conversations.map((parts) => talk(at, all, parts, replaced)),
+    ],
+  };
+}
+
+export async function session(ctx, handle) {
+  const at = await bus(ctx);
+  const peer = at.peers.find((p) => p.handle === handle);
+  if (peer === undefined) throw new ExportError('unknown session: ' + handle, 'unknown_handle');
+  const groups = at.groups.filter((g) => g.members.includes(handle));
+  return {
+    name: 'session-' + handle, title: 'Session ' + handle, parts: [
+      sessionSheet(ctx, at, 'Details', [peer]),
+      joinedSheet(ctx, groups),
+      threadSheet(ctx, await allThreads(ctx, { participant: handle })),
+    ],
+  };
+}
+
+/** query: the words, the filters and the order of a search, as the broker takes them. */
+export async function search(ctx, query) {
+  const { hits, any } = await allHits(ctx, query);
+  // A hit carries its first line; the whole text is in its thread, read one at a time.
+  const bodies = new Map();
+  for (const id of new Set(hits.map((h) => h.threadId))) {
+    for (const m of (await ctx.source.thread(id)).messages) bodies.set(m.id, m.body);
+  }
+  const text = (hit) => {
+    const body = bodies.get(hit.id);
+    if (body === undefined) throw new ExportError('m' + String(hit.id) + ' could not be read');
+    return body;
+  };
+  // The words may be a path, which noPaths keeps out of names and titles.
+  const said = ctx.noPaths && /[\\/]/.test(query.query) ? '' : query.query;
+  return {
+    name: 'search ' + said, title: said === '' ? 'Search' : 'Search: ' + said,
+    parts: [hitsSheet(ctx, hits, text, any ? 'No message has all these words. These have some of them.' : undefined)],
+  };
+}
+
+/** query: { days, group, session }, the period and whose it is; 0 days is all of them. */
+export async function usage(ctx, query) {
+  return { name: 'usage', title: 'Usage', parts: usageParts(ctx, await ctx.source.usage(query)) };
+}
+
+export async function health(ctx) {
+  return { name: 'health', title: 'Health', parts: healthSheets(ctx, await ctx.source.health()) };
+}
+
+export async function sessions(ctx) {
+  const at = await bus(ctx);
+  return { name: 'sessions', title: 'Sessions', parts: [sessionSheet(ctx, at, 'Sessions', at.peers.filter((p) => !p.isOwner))] };
+}
+
+export async function groups(ctx) {
+  const at = await bus(ctx);
+  return { name: 'groups', title: 'Groups', parts: [groupSheet(ctx, at), memberSheet(ctx, at, at.groups)] };
+}
+
+export async function map(ctx) {
+  return { name: 'map', title: 'Map', parts: [mapSheet(ctx, await ctx.source.map(0))] };
+}

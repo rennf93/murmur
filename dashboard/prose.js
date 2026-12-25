@@ -21,7 +21,7 @@ function tagged(text, live, out) {
 /** A loop, since /[.,;:)]+$/ takes seconds on a long run of dots inside a path. */
 function withoutPunctuation(path) {
   let end = path.length;
-  while ('.,;:)'.includes(path[end - 1] || ' ')) end--;
+  while ('.,;:)'.includes(path[end - 1])) end--;
   return path.slice(0, end);
 }
 /** What one line or paragraph holds, added to out: pushed one by one, a long one would overflow the stack as arguments. */

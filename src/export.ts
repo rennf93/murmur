@@ -1,14 +1,14 @@
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { MurmurError, SEARCH_MAX, TAIL_MAX, THREADS_MAX, firstLine } from './protocol.js';
+import { MurmurError, SEARCH_MAX, TAIL_MAX, THREADS_MAX } from './protocol.js';
 import type {
-  ClientMessage, GroupsResult, HealthResult, MapResult, MessageKind, PeerStatus, SearchHit, SearchResult, StatusResult, TailResult,
+  ClientMessage, ErrorCode, GroupsResult, HealthResult, MapResult, MessageKind, PeerStatus, SearchResult, StatusResult, TailResult,
   ThreadListEntry, ThreadResult, UsageListResult,
 } from './protocol.js';
-import { tagsIn } from './tags.js';
 
-// What `murmur export` reads from the broker, and the files it makes of it. The
-// writers are the dashboard's own modules, so both sides write the same files.
+// What `murmur export` asks the broker, and the files it makes of it. What is read,
+// the tables and the writers are the dashboard's own modules, so both sides write
+// the same files.
 
 type Value = string | number | null;
 // id: a number that names a message or a thread; a page writes it without separators.
@@ -22,15 +22,22 @@ interface Talk {
 }
 type Part = Sheet | Chart | Talk;
 interface Report { title: string; madeAt: number; zone: string; version: string; parts: Part[] }
-type ChartRow = { label: string; value: number | null };
-interface Writers {
-  toCsv: (sheet: Sheet, zone: string) => string;
-  toJson: (report: Report) => string;
-  fileName: (what: string, ext: string, madeAt: number, zone: string) => string;
-  toHtml: (report: Report) => string;
-  daysSvg: (days: UsageListResult['days'], since: string | null) => string;
-  dayRows: (days: UsageListResult['days'], since: string | null) => ChartRow[];
-  partsSvg: (rows: ChartRow[], theme?: string, width?: number) => string;
+interface Query {
+  query: string; group?: string; kinds?: MessageKind[]; sender?: string; threadId?: number; sinceMs?: number; current?: boolean; sort: 'new' | 'relevance';
+}
+interface UsageQuery { days: number; group?: string; session?: string }
+interface Filter { group?: string; participant?: string; before?: { lastAt: number; threadId: number } }
+// What dashboard/export-read.js reads from: every answer is the broker's own.
+interface Source {
+  threads: (filter: Filter) => Promise<ThreadListEntry[]>;
+  thread: (threadId: number) => Promise<ThreadResult>;
+  search: (query: Query, offset: number) => Promise<SearchResult>;
+  replaced: (threads: ThreadResult[]) => Promise<Map<number, number>>;
+  status: () => Promise<StatusResult>;
+  groups: () => Promise<GroupsResult[]>;
+  usage: (query: UsageQuery) => Promise<UsageListResult>;
+  health: () => Promise<HealthResult>;
+  map: (sinceMs: number) => Promise<MapResult>;
 }
 
 export interface ExportRequest { what: string; args: string[]; as: string | null; out: string | null; noPaths: boolean }
@@ -41,9 +48,35 @@ export interface ExportContext {
   cwd: string;
   version: string;
 }
-interface Reader extends ExportContext { writers: Writers; noPaths: boolean }
+interface Reader extends ExportContext { source: Source; shared: Shared; noPaths: boolean }
 // name: what the files are called after.
 interface Found { name: string; title: string; parts: Part[] }
+interface Bus { peers: PeerStatus[]; groups: GroupsResult[] }
+type Read<A extends unknown[] = []> = (ctx: Reader, ...args: A) => Promise<Found>;
+// The dashboard's modules, as far as the command calls them.
+interface Shared {
+  toCsv: (sheet: Sheet, zone: string) => string;
+  toJson: (report: Report) => string;
+  fileName: (what: string, ext: string, madeAt: number, zone: string) => string;
+  toHtml: (report: Report) => string;
+  ExportError: new (message: string) => Error & { code: ErrorCode };
+  bus: (ctx: Reader) => Promise<Bus>;
+  allThreads: (ctx: Reader) => Promise<ThreadListEntry[]>;
+  chain: (ctx: Reader, threadId: number) => Promise<ThreadResult[]>;
+  talk: (at: Bus, all: ThreadListEntry[], parts: ThreadResult[], replaced: Map<number, number>) => Talk;
+  sessionSheet: (ctx: Reader, at: Bus, title: string, peers: PeerStatus[]) => Sheet;
+  groupSheet: (ctx: Reader, at: Bus) => Sheet;
+  memberSheet: (ctx: Reader, at: Bus, groups: GroupsResult[]) => Sheet;
+  thread: Read<[word: string]>;
+  group: Read<[name: string]>;
+  session: Read<[handle: string]>;
+  search: Read<[query: Query]>;
+  usage: Read<[query: UsageQuery]>;
+  health: Read;
+  sessions: Read;
+  groups: Read;
+  map: Read;
+}
 
 const FORMATS: Record<string, string[]> = {
   thread: ['html', 'json'], group: ['html', 'json'], session: ['html', 'json'], search: ['html', 'csv', 'json'],
@@ -72,362 +105,55 @@ function checked(req: ExportRequest): { word: string; as: string } {
   return { word: req.args.join(' '), as };
 }
 
-/* ---------- reading ---------- */
+/* ---------- the broker as the source ---------- */
 
-const PASSES = 5;
-
-// Every thread. A thread that gets a message while the pages are read moves to
-// the top, so the list is read until a pass brings nothing new.
-async function allThreads(ctx: Reader, filter: { group?: string; participant?: string } = {}): Promise<ThreadListEntry[]> {
-  const seen = new Map<number, ThreadListEntry>();
-  for (let pass = 0; pass < PASSES; pass += 1) {
-    const had = seen.size;
-    let before: { lastAt: number; threadId: number } | undefined;
-    for (;;) {
-      const page: ThreadListEntry[] = await ctx.request<ThreadListEntry[]>({
-        type: 'threads', limit: THREADS_MAX, ...filter, ...(before === undefined ? {} : { before }),
-      } as Omit<ClientMessage, 'v' | 'id'>);
-      for (const t of page) seen.set(t.threadId, t);
-      if (page.length < THREADS_MAX) break;
-      const last = page.at(-1) as ThreadListEntry;
-      before = { lastAt: last.lastAt, threadId: last.threadId };
-    }
-    if (pass > 0 && seen.size === had) return [...seen.values()].sort((a, b) => b.lastAt - a.lastAt || b.threadId - a.threadId);
-  }
-  throw no('new threads kept arriving while the list was read; run it again');
-}
-
-// Every hit, page by page, until as many are read as there are.
-async function allHits(ctx: Reader, query: { query: string; group?: string; kinds?: MessageKind[] }): Promise<{ hits: SearchHit[]; any: boolean }> {
-  for (let pass = 0; pass < PASSES; pass += 1) {
-    const seen = new Map<number, SearchHit>();
-    let offset = 0;
-    let found: SearchResult;
-    do {
-      found = await ctx.request<SearchResult>({ type: 'search', ...query, offset, limit: SEARCH_MAX, sort: 'new' } as Omit<ClientMessage, 'v' | 'id'>);
-      for (const hit of found.hits) seen.set(hit.id, hit);
-      offset += found.hits.length;
-    } while (found.hits.length > 0 && offset < (found.total as number));
-    if (seen.size === found.total) return { hits: [...seen.values()], any: found.any === true };
-  }
-  throw no('new messages kept arriving while the search was read; run it again');
-}
-
-const threadOf = (ctx: Reader, threadId: number): Promise<ThreadResult> =>
-  ctx.request<ThreadResult>({ type: 'thread', threadId, sinceSeq: -1, full: true, deliveries: true } as Omit<ClientMessage, 'v' | 'id'>);
-
-// The whole conversation a thread is part of, oldest part first; a loop ends it.
-async function chain(ctx: Reader, threadId: number): Promise<ThreadResult[]> {
-  const parts = [await threadOf(ctx, threadId)];
-  const seen = new Set([threadId]);
-  for (const [link, add] of [['continues', 'unshift'], ['continuedBy', 'push']] as const) {
-    for (;;) {
-      const next = (parts.at(add === 'push' ? -1 : 0) as ThreadResult)[link];
-      if (next === undefined || seen.has(next)) break;
-      seen.add(next);
-      parts[add](await threadOf(ctx, next));
-    }
-  }
-  return parts;
-}
+type Ask = <T>(msg: Record<string, unknown>) => Promise<T>;
+const asking = (context: ExportContext): Ask => <T>(msg: Record<string, unknown>) => context.request<T>(msg as unknown as Omit<ClientMessage, 'v' | 'id'>);
 
 // Which message replaced which, from every message after `after`: the newer one may stand in another thread.
-async function replacements(ctx: Reader, after: number): Promise<Map<number, number>> {
+async function replacements(ask: Ask, after: number): Promise<Map<number, number>> {
   const found = new Map<number, number>();
   let afterId = after;
   for (;;) {
-    const { messages } = await ctx.request<TailResult>({ type: 'tail', afterId, limit: TAIL_MAX } as Omit<ClientMessage, 'v' | 'id'>);
+    const { messages } = await ask<TailResult>({ type: 'tail', afterId, limit: TAIL_MAX });
     if (messages.length === 0) return found;
     for (const m of messages) if (m.supersedes !== null) found.set(m.supersedes, m.id);
     afterId = (messages.at(-1) as { id: number }).id;
   }
 }
 
-/* ---------- conversations ---------- */
-
-// now: the broker's clock, which the ages in peers are counted back from.
-interface Bus { peers: PeerStatus[]; now: number; tags: boolean; groups: GroupsResult[] }
-async function bus(ctx: Reader): Promise<Bus> {
-  const status = await ctx.request<StatusResult>({ type: 'status', detail: true } as Omit<ClientMessage, 'v' | 'id'>);
-  const groups = await ctx.request<GroupsResult[]>({ type: 'groups', action: 'list', detail: true } as Omit<ClientMessage, 'v' | 'id'>);
-  return { peers: status.peers, now: status.now, tags: status.tags === true, groups };
-}
-
-const titleOf = (parts: ThreadResult[]): string => {
-  const first = parts[0] as ThreadResult;
-  return first.name || firstLine(first.messages[0]?.body ?? '') || 't' + String(first.threadId);
-};
-
-// A conversation as the writers take it. It names only who wrote, got a message or is tagged there.
-function talk(at: Bus, all: ThreadListEntry[], parts: ThreadResult[], replaced: Map<number, number>): Talk {
-  const messages = parts.flatMap((t) => t.messages);
-  const used = new Set(messages.flatMap((m) => [m.sender, ...(m.deliveries ?? []).map((d) => d.recipient), ...tagsIn(m.body as string)]));
-  const ids = new Set(parts.map((t) => t.threadId));
-  return {
-    kind: 'talk',
-    title: titleOf(parts),
-    names: Object.fromEntries(at.peers.filter((p) => used.has(p.handle)).map((p) => [p.handle, p.display ?? p.handle])),
-    groups: at.groups.map((g) => g.name).filter((g) => used.has(g)),
-    tags: at.tags,
-    threads: parts,
-    subthreads: all.filter((t) => t.parent !== null && ids.has(t.parent) && !ids.has(t.threadId))
-      .map((t) => ({ threadId: t.threadId, title: t.name || t.first })),
-    replaced: Object.fromEntries(messages.flatMap((m) => (replaced.has(m.id) ? [[m.id, replaced.get(m.id) as number]] : []))),
-  };
-}
-
-/* ---------- tables ---------- */
-
-// place: a folder, a machine or a session id, left out with --no-paths.
-type Column<T> = [name: string, type: ColumnType, get: (row: T) => Value | undefined, place?: 'place'];
-function sheet<T>(ctx: Reader, title: string, rows: T[], columns: Array<Column<T>>, note?: string): Sheet {
-  const kept = columns.filter((c) => !(ctx.noPaths && c[3] === 'place'));
-  return {
-    kind: 'sheet', title, ...(note === undefined ? {} : { note }), columns: kept.map(([name, type]) => ({ name, type })),
-    rows: rows.map((row) => kept.map((c) => c[2](row) ?? null)),
-  };
-}
-const yes = (v: unknown): string => (v ? 'yes' : 'no');
-
-function sessionSheet(ctx: Reader, at: Bus, title: string, peers: PeerStatus[]): Sheet {
-  return sheet(ctx, title, peers, [
-    ['Handle', 'text', (p) => p.handle], ['Name', 'text', (p) => p.display], ['Role', 'text', (p) => p.role], ['Client', 'text', (p) => p.client],
-    ['State', 'text', (p) => p.presence], ['Waiting messages', 'number', (p) => p.unread],
-    ['Last active', 'time', (p) => (p.lastActivityAgeMs === null ? null : at.now - p.lastActivityAgeMs)],
-    ['First seen', 'time', (p) => p.createdAt], ['Archived', 'text', (p) => yes(p.archived)],
-    ['Groups', 'text', (p) => at.groups.filter((g) => g.members.includes(p.handle)).map((g) => g.name).join(', ')],
-    ['Folder', 'text', (p) => p.cwd, 'place'], ['Machine', 'text', (p) => p.machine, 'place'], ['Session id', 'text', (p) => p.sessionId, 'place'],
-  ]);
-}
-
-function groupSheet(ctx: Reader, at: Bus): Sheet {
-  return sheet(ctx, 'Groups', at.groups, [
-    ['Group', 'text', (g) => g.name], ['Members', 'number', (g) => g.members.length], ['Created', 'time', (g) => g.createdAt],
-    ['Conversation', 'id', (g) => g.threadId], ['Threads', 'number', (g) => g.threads], ['Decisions', 'number', (g) => g.decisions],
-    ['Threads waiting', 'number', (g) => g.waiting], ['Messages in 7 days', 'number', (g) => g.week], ['Last message', 'time', (g) => g.lastAt],
-    ['Who starts threads', 'text', (g) => g.starters ?? 'all'],
-  ]);
-}
-
-function memberSheet(ctx: Reader, at: Bus, groups: GroupsResult[]): Sheet {
-  const peers = new Map(at.peers.map((p) => [p.handle, p]));
-  const rows = groups.flatMap((g) => g.members.map((handle) => ({ group: g.name, handle, peer: peers.get(handle) })));
-  return sheet(ctx, 'Members', rows, [
-    ['Group', 'text', (r) => r.group], ['Handle', 'text', (r) => r.handle], ['Name', 'text', (r) => r.peer?.display],
-    ['State', 'text', (r) => r.peer?.presence], ['Archived', 'text', (r) => yes(r.peer?.archived)],
-  ]);
-}
-
-function threadSheet(ctx: Reader, threads: ThreadListEntry[]): Sheet {
-  return sheet(ctx, 'Threads', threads, [
-    ['Thread', 'id', (t) => t.threadId], ['Title', 'text', (t) => t.name || t.first], ['Group', 'text', (t) => t.group],
-    ['State', 'text', (t) => t.state], ['Messages', 'number', (t) => t.messages], ['Last message', 'time', (t) => t.lastAt],
-    ['Participants', 'text', (t) => t.participants.join(', ')],
-  ]);
-}
-
-// The broker counts in characters; four are about one token (dashboard/usage-sums.js).
-const tokens = (chars: number): number => Math.round(chars / 4);
-
-const NARROW = 360;
-
-async function usage(ctx: Reader): Promise<{ sheets: Sheet[]; charts: Chart[] }> {
-  const u = await ctx.request<UsageListResult>({ type: 'usage', list: true, days: 0 } as Omit<ClientMessage, 'v' | 'id'>);
-  const days = [...u.days].reverse();
-  const sheets = [
-    sheet(ctx, 'Tokens per day', days, [['Day', 'day', (d) => d.day], ['New', 'number', (d) => d.fresh], ['From cache', 'number', (d) => d.cached]]),
-    sheet(ctx, 'By session', u.sessions, [
-      ['Session', 'text', (s) => s.handle], ['Client', 'text', (s) => s.client], ['Model', 'text', (s) => s.model],
-      ['New', 'number', (s) => s.fresh], ['From cache', 'number', (s) => s.cached],
-      ['Through murmur (estimate)', 'number', (s) => tokens(s.chars)], ['Left out (estimate)', 'number', (s) => tokens(s.left)],
-    ]),
-  ];
-  const { left, other } = u;
-  const net = left.lookup + left.card + left.shortened - left.own;
-  // With what was written on both sides, as the Usage page compares them.
-  const ways = other === null ? [] : [
-    { label: 'With murmur', value: tokens(other.murmur + other.written) },
-    { label: 'With SendMessage, one message for each reader', value: tokens(other.once + other.copied) },
-    { label: 'A shared log, last 50 messages read each time', value: tokens(other.last50 + other.written) },
-    { label: 'The whole conversation read each time', value: tokens(other.whole + other.written) },
-  ];
-  const parts = (rows: ChartRow[]): { svg: string; narrow: string } => ({ svg: ctx.writers.partsSvg(rows), narrow: ctx.writers.partsSvg(rows, 'light', NARROW) });
-  const charts: Chart[] = [
-    {
-      kind: 'chart', title: 'New tokens per day', svg: ctx.writers.daysSvg(u.days, u.since),
-      narrow: ctx.writers.partsSvg(ctx.writers.dayRows(days, u.since), 'light', NARROW),
-    },
-    {
-      kind: 'chart', title: 'Left out by murmur, part by part (tokens, estimate)',
-      ...parts([
-        { label: 'Lookups', value: tokens(left.lookup) }, { label: 'One-line cards', value: tokens(left.card) },
-        { label: 'Shortened messages', value: tokens(left.shortened) }, { label: 'murmur itself', value: 0 - tokens(left.own) },
-        { label: 'Net left out', value: tokens(net) },
-      ]),
-    },
-    {
-      kind: 'chart', title: 'The same conversations, other ways (tokens, estimate)',
-      ...(other === null ? { note: 'No full day has been counted yet.' } : {}), ...parts(ways),
-    },
-  ];
-  return { sheets, charts };
-}
-
-const cut = (shown: number, total: number): string | undefined =>
-  (total > shown ? 'The first ' + String(shown) + ' of ' + String(total) + ': the broker lists no more.' : undefined);
-
-async function health(ctx: Reader): Promise<Sheet[]> {
-  const h = await ctx.request<HealthResult>({ type: 'health' } as Omit<ClientMessage, 'v' | 'id'>);
-  const sheets = [
-    sheet(ctx, 'Who is waiting', h.waiting, [
-      ['From', 'text', (w) => w.from], ['Waits on', 'text', (w) => w.on.join(', ')], ['Message', 'id', (w) => w.messageId],
-      ['Thread', 'id', (w) => w.threadId], ['Subject', 'text', (w) => w.subject], ['Since', 'time', (w) => w.since],
-      ['Paused', 'text', (w) => yes(w.paused)],
-    ], cut(h.waiting.length, h.waitingTotal)),
-    sheet(ctx, 'Waiting to be delivered', h.undelivered.list, [['Session', 'text', (u) => u.handle], ['Messages', 'number', (u) => u.messages]],
-      cut(h.undelivered.list.length, h.undelivered.sessions)),
-    sheet(ctx, 'Close to a limit', h.near.sessions, [
-      ['Session', 'text', (s) => s.handle], ['Messages', 'number', (s) => s.backlog], ['Limit', 'number', (s) => s.limit],
-      ['Groups', 'text', (s) => s.groups.join(', ')],
-    ]),
-    sheet(ctx, 'Refused', h.refused.last, [
-      ['At', 'time', (r) => r.at], ['From', 'text', (r) => r.from], ['To', 'text', (r) => r.to.join(', ')], ['Reason', 'text', (r) => r.code],
-      ['Full inboxes', 'text', (r) => r.full?.join(', ')],
-    ], cut(h.refused.last.length, h.refused.total)),
-    sheet(ctx, 'Who wrote to whom in the last hour', h.pairs, [
-      ['One', 'text', (p) => p.a], ['Other', 'text', (p) => p.b], ['Messages', 'number', (p) => p.count], ['Last', 'time', (p) => p.at],
-      ['Thread', 'id', (p) => p.threadId], ['Message', 'id', (p) => p.messageId], ['Subject', 'text', (p) => p.subject],
-    ]),
-  ];
-  // Nothing in this table but machine names.
-  if (!ctx.noPaths) {
-    sheets.push(sheet(ctx, 'Machines', h.machines, [
-      ['Machine', 'text', (m) => m.name], ['Live sessions', 'number', (m) => m.live], ['Last heard', 'time', (m) => m.heardAt],
-      ['Holds the bus', 'text', (m) => yes(m.bus)],
-    ]));
-  }
-  return sheets;
-}
-
-async function mapPairs(ctx: Reader): Promise<Sheet> {
-  const map = await ctx.request<MapResult>({ type: 'map', sinceMs: 0 } as Omit<ClientMessage, 'v' | 'id'>);
-  return sheet(ctx, 'Map pairs', map.pairs, [
-    ['One', 'text', (p) => p.a], ['Other', 'text', (p) => p.b], ['Messages', 'number', (p) => p.count], ['Threads', 'number', (p) => p.threads],
-    ['Last message', 'time', (p) => p.at],
-  ]);
-}
-
-/* ---------- one of each ---------- */
-
 // Loops, not spreads into a call: a large group has more messages than a call takes arguments.
-const lowest = (talks: ThreadResult[][]): number =>
-  talks.flat().reduce((low, t) => t.messages.reduce((least, m) => Math.min(least, m.id), low), Infinity);
+const lowest = (threads: ThreadResult[]): number => threads.reduce((low, t) => t.messages.reduce((least, m) => Math.min(least, m.id), low), Infinity);
 
-async function thread(ctx: Reader, word: string): Promise<Found> {
-  const id = /^t?(\d+)$/.exec(word)?.[1];
-  if (id === undefined) throw no('a thread id is a number, not "' + word + '"');
-  const parts = await chain(ctx, Number(id));
-  const one = talk(await bus(ctx), await allThreads(ctx), parts, await replacements(ctx, lowest([parts])));
-  return { name: 'thread-' + id, title: one.title, parts: [one] };
-}
-
-async function group(ctx: Reader, word: string): Promise<Found> {
-  const name = word.replace(/^@/, '');
-  const at = await bus(ctx);
-  const found = at.groups.find((g) => g.name === name);
-  if (found === undefined) throw new MurmurError('unknown_group', 'murmur export: unknown group: ' + name);
-  const decisions = await allHits(ctx, { query: '', group: name, kinds: ['decision', 'pivot'] });
-  const listed = await allThreads(ctx, { group: name });
-  const all = await allThreads(ctx);
-  const queue = listed.map((t) => t.threadId);
-  const done = new Set<number>();
-  const conversations: ThreadResult[][] = [];
-  // The queue grows with the threads that began inside one of these.
-  for (const id of queue) {
-    if (done.has(id)) continue;
-    const parts = await chain(ctx, id);
-    for (const t of parts) done.add(t.threadId);
-    const ids = new Set(parts.map((t) => t.threadId));
-    for (const t of all) if (t.parent !== null && ids.has(t.parent)) queue.push(t.threadId);
-    conversations.push(parts);
-  }
-  const replaced = conversations.length === 0 ? new Map<number, number>() : await replacements(ctx, lowest(conversations));
+function brokerSource(ask: Ask): Source {
   return {
-    name: 'group-' + name, title: 'Group @' + name, parts: [
-      memberSheet(ctx, at, [found]),
-      sheet(ctx, 'Decisions', decisions.hits, [
-        ['Message', 'id', (m) => m.id], ['Thread', 'id', (m) => m.threadId], ['Time', 'time', (m) => m.createdAt],
-        ['From', 'text', (m) => m.sender], ['Kind', 'text', (m) => m.kind], ['First line', 'text', (m) => m.firstLine],
-        ['Replaced by', 'text', (m) => (m.supersededBy === undefined ? '' : 'm' + String(m.supersededBy))],
-      ]),
-      threadSheet(ctx, listed),
-      ...conversations.map((parts) => talk(at, all, parts, replaced)),
-    ],
+    threads: (filter) => ask({ type: 'threads', limit: THREADS_MAX, ...filter }),
+    thread: (threadId) => ask({ type: 'thread', threadId, sinceSeq: -1, full: true, deliveries: true }),
+    search: (query, offset) => ask({ type: 'search', ...query, offset, limit: SEARCH_MAX }),
+    replaced: async (threads) => (threads.length === 0 ? new Map() : replacements(ask, lowest(threads))),
+    status: () => ask({ type: 'status', detail: true }),
+    groups: () => ask({ type: 'groups', action: 'list', detail: true }),
+    usage: (query) => ask({ type: 'usage', list: true, ...query }),
+    health: () => ask({ type: 'health' }),
+    map: (sinceMs) => ask({ type: 'map', sinceMs }),
   };
 }
 
-async function session(ctx: Reader, handle: string): Promise<Found> {
-  const at = await bus(ctx);
-  const peer = at.peers.find((p) => p.handle === handle);
-  if (peer === undefined) throw new MurmurError('unknown_handle', 'murmur export: unknown session: ' + handle);
-  const groups = at.groups.filter((g) => g.members.includes(handle));
-  return {
-    name: 'session-' + handle, title: 'Session ' + handle, parts: [
-      sessionSheet(ctx, at, 'Details', [peer]),
-      sheet(ctx, 'Groups', groups, [['Group', 'text', (g) => g.name], ['Members', 'number', (g) => g.members.length]]),
-      threadSheet(ctx, await allThreads(ctx, { participant: handle })),
-    ],
-  };
-}
-
-async function search(ctx: Reader, words: string): Promise<Found> {
-  const { hits, any } = await allHits(ctx, { query: words });
-  // A hit carries its first line; the whole text is in its thread, read one at a time.
-  const bodies = new Map<number, string>();
-  for (const id of new Set(hits.map((h) => h.threadId))) {
-    for (const m of (await threadOf(ctx, id)).messages) bodies.set(m.id, m.body as string);
-  }
-  const text = (hit: SearchHit): string => {
-    const body = bodies.get(hit.id);
-    if (body === undefined) throw no('m' + String(hit.id) + ' could not be read');
-    return body;
-  };
-  // The words may be a path, which --no-paths keeps out of names and titles.
-  const said = ctx.noPaths && /[\\/]/.test(words) ? '' : words;
-  return {
-    name: 'search ' + said, title: said === '' ? 'Search' : 'Search: ' + said,
-    parts: [sheet(ctx, 'Messages', hits, [
-      ['Message', 'id', (m) => m.id], ['Thread', 'id', (m) => m.threadId], ['Time', 'time', (m) => m.createdAt],
-      ['From', 'text', (m) => m.sender], ['Kind', 'text', (m) => m.kind], ['Verdict', 'text', (m) => m.verdict],
-      ['References', 'text', (m) => m.references.join(', ')],
-      ['Replaced by', 'text', (m) => (m.supersededBy === undefined ? '' : 'm' + String(m.supersededBy))], ['Text', 'text', text],
-    ], any ? 'No message has all these words. These have some of them.' : undefined)],
-  };
-}
-
-const TABLES: Record<string, (ctx: Reader) => Promise<Part[]>> = {
-  usage: async (ctx) => {
-    const { sheets, charts } = await usage(ctx);
-    return [...charts, ...sheets];
-  },
-  health,
-  sessions: async (ctx) => {
-    const at = await bus(ctx);
-    return [sessionSheet(ctx, at, 'Sessions', at.peers.filter((p) => !p.isOwner))];
-  },
-  groups: async (ctx) => {
-    const at = await bus(ctx);
-    return [groupSheet(ctx, at), memberSheet(ctx, at, at.groups)];
-  },
-  map: async (ctx) => [{ ...(await mapPairs(ctx)), note: 'The drawing of the map is exported from the dashboard.' }],
-};
+// The period the command exports: every day.
+const ALL_DAYS = { days: 0 };
 
 async function find(ctx: Reader, what: string, word: string): Promise<Found> {
-  if (what === 'thread') return thread(ctx, word);
-  if (what === 'group') return group(ctx, word);
-  if (what === 'session') return session(ctx, word);
-  if (what === 'search') return search(ctx, word);
-  return { name: what, title: what[0]!.toUpperCase() + what.slice(1), parts: await TABLES[what]!(ctx) };
+  const read = ctx.shared;
+  if (what === 'thread') return read.thread(ctx, word);
+  if (what === 'group') return read.group(ctx, word);
+  if (what === 'session') return read.session(ctx, word);
+  if (what === 'search') return read.search(ctx, { query: word, sort: 'new' });
+  if (what === 'usage') return read.usage(ctx, ALL_DAYS);
+  if (what === 'health') return read.health(ctx);
+  if (what === 'sessions') return read.sessions(ctx);
+  if (what === 'groups') return read.groups(ctx);
+  const found = await read.map(ctx);
+  return { ...found, parts: found.parts.map((p) => ({ ...p, note: 'The drawing of the map is exported from the dashboard.' })) };
 }
 
 /* ---------- writing ---------- */
@@ -436,17 +162,17 @@ interface File { name: string; text: string }
 
 const report = (ctx: Reader, title: string, parts: Part[]): Report =>
   ({ title, madeAt: ctx.now, zone: ctx.zone, version: ctx.version, parts });
-const named = (ctx: Reader, what: string, ext: string): string => ctx.writers.fileName(what, ext, ctx.now, ctx.zone);
+const named = (ctx: Reader, what: string, ext: string): string => ctx.shared.fileName(what, ext, ctx.now, ctx.zone);
 
 function filesOf(ctx: Reader, found: Found, as: string): File[] {
   const { name, title, parts } = found;
-  if (as === 'html') return [{ name: named(ctx, name, as), text: ctx.writers.toHtml(report(ctx, title, parts)) }];
-  if (as === 'json') return [{ name: named(ctx, name, as), text: ctx.writers.toJson(report(ctx, title, parts)) }];
+  if (as === 'html') return [{ name: named(ctx, name, as), text: ctx.shared.toHtml(report(ctx, title, parts)) }];
+  if (as === 'json') return [{ name: named(ctx, name, as), text: ctx.shared.toJson(report(ctx, title, parts)) }];
   // CSV and SVG hold one table or one chart each.
   const each = parts.filter((p): p is Sheet | Chart => p.kind === (as === 'csv' ? 'sheet' : 'chart'));
   return each.map((p) => ({
     name: named(ctx, each.length > 1 ? name + ' ' + p.title : name, as),
-    text: p.kind === 'sheet' ? ctx.writers.toCsv(p, ctx.zone) : p.svg,
+    text: p.kind === 'sheet' ? ctx.shared.toCsv(p, ctx.zone) : p.svg,
   }));
 }
 
@@ -513,13 +239,15 @@ async function everything(ctx: Reader, out: string | null): Promise<string[]> {
     throw no(folder + ' is already there and not an empty folder; nothing is overwritten');
   }
   // What only the owner may read is asked for first: a refusal leaves nothing behind.
-  const at = await bus(ctx);
+  const read = ctx.shared;
+  const at = await read.bus(ctx);
+  const sheetsOf = (found: Found): Sheet[] => found.parts.filter((p): p is Sheet => p.kind === 'sheet');
   const tables = [
-    sessionSheet(ctx, at, 'Sessions', at.peers.filter((p) => !p.isOwner)), groupSheet(ctx, at), memberSheet(ctx, at, at.groups),
-    ...(await usage(ctx)).sheets, ...(await health(ctx)), await mapPairs(ctx),
+    read.sessionSheet(ctx, at, 'Sessions', at.peers.filter((p) => !p.isOwner)), read.groupSheet(ctx, at), read.memberSheet(ctx, at, at.groups),
+    ...sheetsOf(await read.usage(ctx, ALL_DAYS)), ...sheetsOf(await read.health(ctx)), ...sheetsOf(await read.map(ctx)),
   ];
-  const all = await allThreads(ctx);
-  const replaced = await replacements(ctx, 0);
+  const all = await read.allThreads(ctx);
+  const replaced = await replacements(asking(ctx), 0);
   const made = output();
   try {
     made.folder(folder);
@@ -528,12 +256,12 @@ async function everything(ctx: Reader, out: string | null): Promise<string[]> {
       return name;
     };
     const listed = tables.map((t) => [t.title,
-      put(named(ctx, t.title, 'csv'), ctx.writers.toCsv(t, ctx.zone)), put(named(ctx, t.title, 'json'), ctx.writers.toJson(report(ctx, t.title, [t])))]);
+      put(named(ctx, t.title, 'csv'), ctx.shared.toCsv(t, ctx.zone)), put(named(ctx, t.title, 'json'), ctx.shared.toJson(report(ctx, t.title, [t])))]);
     const done = new Set<number>();
     const conversations: Value[][] = [];
     for (const { threadId } of all) {
       if (done.has(threadId)) continue;
-      const one = talk(at, all, await chain(ctx, threadId), replaced);
+      const one = read.talk(at, all, await read.chain(ctx, threadId), replaced);
       for (const t of one.threads) done.add(t.threadId);
       const [start, end] = [one.threads[0]!, one.threads.at(-1)!];
       const first = start.threadId;
@@ -542,7 +270,7 @@ async function everything(ctx: Reader, out: string | null): Promise<string[]> {
       const messages = one.threads.reduce((n, t) => n + t.messages.length, 0);
       conversations.push([one.title, start.group, messages, end.messages.at(-1)!.createdAt, html!, json!]);
     }
-    put('index.html', ctx.writers.toHtml(report(ctx, 'murmur: everything', [
+    put('index.html', ctx.shared.toHtml(report(ctx, 'murmur: everything', [
       {
         kind: 'sheet', title: 'Conversations', columns: [
           { name: 'Title', type: 'text' }, { name: 'Group', type: 'text' }, { name: 'Messages', type: 'number' }, { name: 'Last message', type: 'time' },
@@ -561,12 +289,18 @@ async function everything(ctx: Reader, out: string | null): Promise<string[]> {
 }
 
 const dashboardModule = (file: string): Promise<object> => import(new URL('../dashboard/' + file, import.meta.url).href) as Promise<object>;
+const MODULES = ['export-files.js', 'export-html.js', 'export-read.js', 'export-tables.js'];
 
 /** Reads, writes and gives the paths of what it wrote: files, or the one folder of `all`. */
 export async function runExport(context: ExportContext, req: ExportRequest): Promise<string[]> {
   const { word, as } = checked(req);
-  const modules = await Promise.all(['export-files.js', 'export-html.js', 'export-charts.js'].map(dashboardModule));
-  const ctx: Reader = { ...context, noPaths: req.noPaths, writers: Object.assign({}, ...modules) as Writers };
-  if (req.what === 'all') return everything(ctx, req.out);
-  return save(ctx, filesOf(ctx, await find(ctx, req.what, word), as), req.out);
+  const shared = Object.assign({}, ...await Promise.all(MODULES.map(dashboardModule))) as Shared;
+  const ctx: Reader = { ...context, noPaths: req.noPaths, source: brokerSource(asking(context)), shared };
+  try {
+    if (req.what === 'all') return await everything(ctx, req.out);
+    return save(ctx, filesOf(ctx, await find(ctx, req.what, word), as), req.out);
+  } catch (e) {
+    if (e instanceof shared.ExportError) throw new MurmurError(e.code, 'murmur export: ' + e.message);
+    throw e;
+  }
 }

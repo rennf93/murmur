@@ -4,6 +4,7 @@ import { MEASURED_SAYS, SHORT, fmtN, now, plural, rel } from './format.js';
 import { why } from './explain.js';
 import { restartNote } from './rows.js';
 import { tokens, usageSums } from './usage-sums.js';
+import { ways } from './usage-ways.js';
 
 /** Medians of docs/bench/consult.json, arms murmur and native-told; a test keeps them in step. */
 export const BENCH = { murmurTokens: 362879, murmurCalls: 9, nativeTokens: 510931, nativeCalls: 13, date: 'Oct 20, 2026' };
@@ -18,7 +19,10 @@ export function leadLine(data, one) {
 }
 
 /** What each way moves, in characters: what is read and what is written. */
-export const moved = (o) => ({ murmur: o.murmur + (o.written ?? 0), sendMessage: o.once + (o.copied ?? 0) });
+export const moved = (o) => {
+  const [murmur, sendMessage] = ways(o).map(([, , chars]) => chars);
+  return { murmur, sendMessage };
+};
 
 function headline(v, rows) {
   if (!v.copies) return 'No messages between sessions in this time.';

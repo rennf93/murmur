@@ -21,6 +21,9 @@ describe('the tree of a message text', () => {
       { type: 'list', ordered: true, items: [{ value: '3', kids: ['c'] }] },
       { type: 'list', ordered: true, items: [{ value: '07', kids: ['d', '\n', 'more'] }] },
       { type: 'list', ordered: false, items: [{ kids: ['e'] }] }]],
+    ['a path without the marks that end its sentence, and none where only a slash is left', 'see /tmp/x.; or /.', [
+      p('see ', { type: 'path', text: '/tmp/x' }, '.; or /.')]],
+    ['items of one kind in one list', '- a\n- b', [{ type: 'list', ordered: false, items: [{ kids: ['a'] }, { kids: ['b'] }] }]],
     ['all that stands after a fence', '```ts\nx\n```\n  ``` sh title\n  y\n```\n```a = 1;```', [code('x', 'ts'), code('y', 'sh title'), code('', 'a = 1;```')]],
     ['a quote with its text and its blocks', '> one\n> > two', [
       { type: 'quote', text: 'one\n> two', blocks: [p('one'), { type: 'quote', text: 'two', blocks: [p('two')] }] }]],

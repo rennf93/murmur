@@ -14,7 +14,8 @@ import { why } from '../explain.js';
 import { start } from '../frame.js';
 import { bars, dayTable } from '../usage-chart.js';
 import { sheet, tokens, usageSums } from '../usage-sums.js';
-import { leadLine, moved, storyPanel } from '../usage-story.js';
+import { ways } from '../usage-ways.js';
+import { leadLine, storyPanel } from '../usage-story.js';
 
 const view = { days: 14, group: null, session: null, sort: 'fresh', table: false, day: null };
 
@@ -190,13 +191,14 @@ function otherPanel() {
   const { written, copied } = other;
   const wrote = (n) => (n == null ? '' : ', ' + SHORT.format(tokens(n)) + ' written');
   const read = (chars) => SHORT.format(tokens(chars)) + ' read';
-  const all = moved(other);
-  const rows = [['murmur', 'With murmur', all.murmur, read(other.murmur) + wrote(written) + ': pushes, cards and lookups, and each message once', 'me'],
-    ['once', 'With SendMessage, one message for each reader', all.sendMessage,
-      read(other.once) + wrote(copied) + '. The least it could be: no lookups, nothing found again'],
-    ['last50', 'A shared log, last 50 messages read each time', other.last50 + (written ?? 0), 'What agents do with a shared file or chat'],
-    ['whole', 'The whole conversation read each time', other.whole + (written ?? 0),
-      'A ceiling that no session reaches. A few very long threads make up most of it']];
+  // What stands under the label of each way, and the look of its row.
+  const under = {
+    murmur: [read(other.murmur) + wrote(written) + ': pushes, cards and lookups, and each message once', 'me'],
+    once: [read(other.once) + wrote(copied) + '. The least it could be: no lookups, nothing found again'],
+    last50: ['What agents do with a shared file or chat'],
+    whole: ['A ceiling that no session reaches. A few very long threads make up most of it'],
+  };
+  const rows = ways(other).map(([name, label, chars]) => [name, label, chars, ...under[name]]);
   const max = Math.max(1, ...rows.map((r) => r[2]));
   return panel('The same conversations, other ways', otherWhy(), estimate(), h('div', { class: 'panel-b' },
     h('p', { class: 'muted', text: 'Since ' + dateOf(other.since) + (other.since === dayAfter(since) ? ', the first full day of counting' : '')

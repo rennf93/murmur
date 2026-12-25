@@ -141,6 +141,12 @@ describe('what can be exported as what', () => {
   });
 });
 
+describe('a name nobody has', () => {
+  it.each([['group', 'unknown_group'], ['session', 'unknown_handle']])('of a %s is refused with the code %s', async (what, code) => {
+    await expect(runExport(context(world(), folder()), request(what, { args: ['nope'] }))).rejects.toMatchObject({ code });
+  });
+});
+
 describe('a conversation', () => {
   it('is the whole chain from any part of it, with what began inside and what was replaced', async () => {
     const out = await json('thread', { args: ['t3'] });

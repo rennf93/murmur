@@ -65,7 +65,7 @@ const LINE = 90;
 /** A round number at or above the highest day, as the Usage page picks it. */
 function ceiling(n) {
   const unit = 10 ** Math.floor(Math.log10(Math.max(1, n)));
-  return [1, 2, 4, 5, 8, 10].map((x) => x * unit).find((x) => x >= n) || 1;
+  return [1, 2, 4, 5, 8, 10].map((x) => x * unit).find((x) => x >= n);
 }
 
 /** Days in a row without a number for the same reason. */

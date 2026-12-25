@@ -1,9 +1,9 @@
 /* The numbers of the usage answer, as Overview and Usage show them. */
 import { runs } from './export-files.js';
 import { SHORT } from './format.js';
+import { tokens } from './usage-ways.js';
 
-/** The broker counts in characters; four are about one token. The one place that says so. */
-export const tokens = (chars) => Math.round(chars / 4);
+export { tokens };
 export const short = SHORT.format;
 /* A session names its own model: text that a spreadsheet would run, or that would swallow the cells after it, gets the mark for plain text. */
 function cell(v) {
