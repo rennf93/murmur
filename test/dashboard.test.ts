@@ -1374,10 +1374,8 @@ describe('the assistant routes', () => {
     const body = { on: true, provider: 'local', model: 'qwen', address: 'http://pc.lan:80/', limit: 9 };
     expect((await post(body)).body).toMatchObject({ here: true, address: 'http://pc.lan', limit: 9 });
     expect(fake.request).toHaveBeenCalledWith({ type: 'assistant', action: 'reload' });
-    const since = file.read().since;
-    expect(since).toBeGreaterThan(0);
     await post({ on: true, address: null });
-    expect(file.read()).toMatchObject({ on: true, address: null, since });
+    expect(file.read()).toMatchObject({ on: true, address: null });
   });
 
   it.each<[Record<string, unknown>]>([
@@ -1479,13 +1477,11 @@ describe('the commit routes', () => {
     access.set({ sharing: false });
   });
 
-  it('checks each switch, writes it with the time commits were turned on, and has the broker read it', async () => {
+  it('checks each switch, writes it and has the broker read it', async () => {
     expect((await post('/api/work', { commits: true, online: true })).body).toEqual({ here: true, commits: true, brain: false, online: true, known: 3, reason: 'r' });
     expect(fake.request).toHaveBeenCalledWith({ type: 'commits', action: 'reload' });
-    const { since } = file.read();
-    expect(since).toBeGreaterThan(0);
     await post('/api/work', { commits: true, brain: true });
-    expect(file.read()).toEqual({ commits: true, brain: true, online: true, since });
+    expect(file.read()).toEqual({ commits: true, brain: true, online: true });
     expect((await post('/api/work', { brain: 'yes' })).status).toBe(400);
     expect(file.read().brain).toBe(true);
   });

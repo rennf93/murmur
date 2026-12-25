@@ -2230,6 +2230,12 @@ export class Store {
     return (this.stmt('SELECT COUNT(*) AS n FROM commits').get() as { n: number }).n;
   }
 
+  // Folders on the broker's own machine of sessions that reported commits, the latest first.
+  workedFolders(): string[] {
+    const rows = this.stmt('SELECT cwd FROM sessions WHERE worked_at IS NOT NULL AND host_machine IS NULL AND cwd IS NOT NULL GROUP BY cwd ORDER BY MAX(worked_at) DESC LIMIT 12').all() as Array<{ cwd: string }>;
+    return rows.map((r) => r.cwd);
+  }
+
   // The newest first.
   commitRepos(): string[] {
     return (this.stmt('SELECT repo FROM commits GROUP BY repo ORDER BY MAX(at) DESC, repo').all() as Array<{ repo: string }>).map((r) => r.repo);

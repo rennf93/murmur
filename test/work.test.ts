@@ -289,7 +289,8 @@ describe('a named commit', () => {
   it.each([
     ['plain', null, null],
     ['older', '0123456789ab', null],
-    ['missing', id('C'), 'a checkpoint is not on this computer'],
+    // Made on another computer: normal, so no reason.
+    ['missing', id('C'), null],
     ['version', id('D'), 'checkpoints of Entire 0.12.2 are not read, only 0.13 and 0.14'],
     ['damaged', id('E'), 'a checkpoint on this computer cannot be read'],
   ])('shows without checkpoint data (%s)', async (name, checkpointId, reason) => {

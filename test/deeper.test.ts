@@ -36,7 +36,7 @@ describe('the deeper search', () => {
     const tool = entire(json({ results: [fact] }), json({ results: [found, {}, null, { type: 'pr' }] }));
     const got = await goDeeper('--help', BOTH, { both: false, cwd: repo }, tool.set);
     expect(got.notes).toEqual([]);
-    expect(got.lines[0]).toBe('Brain | fact | fact:abc | 2026-11-02 | Tokens rotate daily');
+    expect(got.lines[0]).toBe('Brain | fact | fact:abc | 2026-11-02 | the rotation runs at noon');
     expect(got.lines[1]).toMatch(/^Entire \| commit \| aaaaaaaaaa \| acme\/rocket \| 2026-10-01 \| Rotate the tokens long/);
     expect(got.lines[1]).toHaveLength(200);
     expect(got.lines.slice(2)).toEqual(['Entire | pr']);
@@ -108,11 +108,29 @@ describe('the deeper search', () => {
   });
 
   it.each([
+    ['a memory its text', { source: 'memory', id: 'm1', heading: 'Why', text: 'the rotation runs at noon' }, 'the rotation runs at noon'],
+    ['a document its heading and excerpt', { source: 'document', id: 'd1', heading: 'invariant', excerpt: 'one run at a time' }, 'invariant: one run at a time'],
+  ])('shows of %s', async (_what, result, title) => {
+    const tool = entire(json({ results: [result] }));
+    const got = await goDeeper('q', { brain: true, online: false }, { both: true, cwd: repo }, tool.set);
+    expect(got.lines).toEqual(['Brain | ' + result.source + ' | ' + result.id + ' | ' + title]);
+  });
+
+  it('asks Brain in each folder it is given, once a line, and says when it is given none', async () => {
+    const tool = entire(json({ results: [fact] }));
+    const places = { brain: true, online: false };
+    const got = await goDeeper('q', places, { both: true, cwd: root, brainDirs: [repo, root] }, tool.set);
+    expect(got.lines).toHaveLength(1);
+    expect(tool.calls().map((c) => c.cwd.split('/').at(-1)).sort()).toEqual([repo, root].map((d) => d.split('/').at(-1)).sort());
+    expect(await goDeeper('q', places, { both: true, cwd: root, brainDirs: [] }, tool.set)).toEqual({ lines: [], notes: ['Brain: no repository of these commits is on this computer'] });
+  });
+
+  it.each([
     ['a key', 'sk-' + 'invented0invented0invented0'],
     ['a password in an address', 'Zebra!9quartz'],
   ])('keeps %s in a title out of the line', async (_, secret) => {
     const heading = 'set it to ' + (secret.startsWith('sk-') ? secret : 'postgres://app:' + secret + '@db.example');
-    const tool = entire(json({ results: [{ ...fact, heading }] }));
+    const tool = entire(json({ results: [{ ...fact, text: heading }] }));
     const got = await goDeeper('tokens', { brain: true, online: false }, { both: false, cwd: repo }, tool.set);
     expect(got.lines[0]).toContain('[hidden]');
     expect(got.lines[0]).not.toContain(secret);

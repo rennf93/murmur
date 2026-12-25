@@ -5550,6 +5550,16 @@ describe('commits over the wire', () => {
     await expect(req(command.client, msg)).rejects.toMatchObject({ message: 'only the dashboard reads the commits' });
   });
 
+  it('lets an export list and read one commit, and nothing else', async () => {
+    const { stack, ask } = await setUp();
+    await turnOn(stack, ask);
+    const out = await connectPeer(stack);
+    await req(out.client, { type: 'register', clientKind: 'cli', owner: true, export: true });
+    expect(await req(out.client, { type: 'commits', action: 'list', hash: '4f2a9c1' })).toMatchObject({ on: true, commits: [] });
+    await expect(req(out.client, { type: 'commits', action: 'one', repo: 'a/b', sha: SHA })).rejects.toMatchObject({ message: 'unknown commit' });
+    await expect(req(out.client, { type: 'commits', action: 'work' })).rejects.toMatchObject({ message: 'only the dashboard reads the commits' });
+  });
+
   it('refuses a question without words, and searches further for the owner', async () => {
     const { ask } = await setUp();
     await expect(ask({ action: 'deeper', query: '  ' })).rejects.toMatchObject({ code: 'bad_request' });

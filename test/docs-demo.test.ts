@@ -245,7 +245,7 @@ describe('the demo in the docs', () => {
     const first = (await demo('/api/commits?session=api-builder')).commits[0];
     const got = await demo('/api/commit?repo=' + encodeURIComponent(first.repo) + '&sha=' + String(first.sha));
     // The server asks what it costs only with the assistant on; a verdict on several commits says so.
-    const kept = (v: Json): string[] => names(v).filter((n) => !/\.(cost|several)$/.test(n));
+    const kept = (v: Json): string[] => names(v).filter((n) => !/\.(cost|why|several)$/.test(n));
     expect(kept(got)).toEqual(kept(want));
   });
 

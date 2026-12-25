@@ -5,18 +5,21 @@ import type { Answer, Models, Provider, Question } from './models.js';
 import { validServer } from './ntfy.js';
 import type { AssistantChange, AssistantModelsResult, AssistantSettings, AssistantState, AssistantTryResult } from './protocol.js';
 import type { ConversationPart, Store } from './store.js';
+import { secret } from './secrets.js';
+
+export { secret };
 
 // Gives threads a title people can read and files a thread without a team, with the model the owner picked.
 // It writes title, theme and a missing group, and nothing else.
 
 export interface AssistantSetup extends AssistantSettings {
-  since: number;
 }
 
 export const LIMIT_MAX = 1_000_000_000;
 // Read by the model as they are: from the trials, word for word.
 export const RULES = `You give chat threads between coding agents a title. Their owner reads it weeks later in a long list and must recognise the thread at once. The date, the team and the people already stand beside the title.
-You get the first message and, in order, the opening line of messages from the whole thread. Threads often move on: the first message is only the start. Decide which matter most of the lines are about and title that one. If two matters share the thread, name both, joined by "and".
+You get the first message and, in order, the opening line of messages from the whole thread. Threads often move on: the first message is only the start. Decide which matter most of the lines are about and title that one. If two matters share the thread, name both, joined by "and". If a long thread runs through many small matters, name the larger work they belong to and its main result or problem, not one of the small ones.
+Claim nothing the lines do not say: a question, a plan, a trial on a copy or a fix under way is not done.
 title: 4 to 9 words, at most 70 characters, plain words, a statement of the matter, not a question. Name the product, feature, file, customer, machine or decision in the words the owner would search for, plus what is wrong with it or done to it.
 Never in the title: people, the team, dates, greetings, verdicts, a dash, row or message numbers, or empty words standing for the subject (discussion, coordination, review, status, progress, question, thread, changes, issue).
 Too vague: "Config changes set aside", "Gate run again". Good: "Invoice export drops the last day of the month", "Photo archive moved to the new disk and old copies deleted".
@@ -38,7 +41,8 @@ const REFUSALS = 2;
 const TRIES = 3;
 const GROWN = 5;
 const CHANGES = 50;
-const TITLE_MAX = 70;
+// The rules ask for 70; Haiku writes right up to that, so a little more passes.
+const TITLE_MAX = 90;
 const THEME_MAX = 20;
 // \p{Cf}: invisible and direction-changing characters, which let a title read as something else.
 const OFF = 'the assistant is off';
@@ -46,7 +50,7 @@ const PAUSED = 'the assistant pauses after a failed call';
 const UNREADABLE = 'the answer cannot be read';
 export const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
-export const offSetup = (): AssistantSetup => ({ on: false, provider: 'claude', model: 'haiku', address: null, limit: 50_000, since: 0 });
+export const offSetup = (): AssistantSetup => ({ on: false, provider: 'claude', model: 'haiku', address: null, limit: 50_000 });
 
 // Handed to a command as one argument, so it may not look like a flag.
 export const validModel = (v: unknown): v is string => typeof v === 'string' && v.length <= 200 && /^[^-\s]/.test(v) && !CONTROL.test(v);
@@ -54,7 +58,7 @@ export const validLimit = (v: unknown): v is number => Number.isInteger(v) && (v
 
 function validSetup(s: AssistantSetup): boolean {
   const address = s.address === null || validServer(s.address) !== null;
-  return typeof s.on === 'boolean' && PROVIDERS.includes(s.provider) && validModel(s.model) && address && validLimit(s.limit) && typeof s.since === 'number';
+  return typeof s.on === 'boolean' && PROVIDERS.includes(s.provider) && validModel(s.model) && address && validLimit(s.limit);
 }
 
 // assistant.json: the broker reads it, the dashboard server writes it.
@@ -66,7 +70,8 @@ export class AssistantFile {
   }
 
   read(): AssistantSetup {
-    const setup = { ...offSetup(), ...readObject(this.file) } as AssistantSetup;
+    // An older file also says since, which nothing reads.
+    const { since: _since, ...setup } = { ...offSetup(), ...readObject(this.file) } as AssistantSetup & { since?: unknown };
     if (!validSetup(setup)) {
       throw damaged(this.file);
     }
@@ -80,20 +85,6 @@ export class AssistantFile {
       return [setup, undefined];
     });
   }
-}
-
-// Whether a text looks like it holds a key, token or password. False alarms keep the plain first line.
-const WORD = '(?:key|token|passw(?:or)?d|passwd|secret|bearer|cookie|credential)';
-const KNOWN_KEY = /PRIVATE KEY|\b(?:sk-[\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[\w-]{30,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|xox[abp]-[\w-]{10,}|eyJ[\w-]{10,}\.[\w-]{10,})|bearer\s+[\w.~+/=-]{12,}|:\/\/[^\s/:@]*:[^\s/@]+@/i;
-const ASSIGNED = new RegExp(WORD + `["']?\\s*[:=]\\s*["']?[^\\s"'\`]{6,}`, 'i');
-const NEAR = new RegExp(WORD, 'i');
-
-export function secret(text: string): boolean {
-  if (KNOWN_KEY.test(text) || ASSIGNED.test(text)) {
-    return true;
-  }
-  return [...text.matchAll(/[A-Za-z0-9+/_=-]{16,}/g)].some((m) =>
-    /\d/.test(m[0]) && /[A-Za-z]/.test(m[0]) && NEAR.test(text.slice(Math.max(0, m.index - 60), m.index + m[0].length + 60)));
 }
 
 // The opening line of a message, without markup, fences and table rows.

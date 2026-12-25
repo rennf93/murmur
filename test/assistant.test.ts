@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Assistant, AssistantFile, RULES, line, secret, spread } from '../src/assistant.js';
+import { Assistant, AssistantFile, offSetup, RULES, line, secret, spread } from '../src/assistant.js';
 import type { AssistantSetup } from '../src/assistant.js';
 import { MurmurCore } from '../src/core.js';
 import { ModelError } from '../src/models.js';
@@ -140,10 +140,15 @@ describe('off', () => {
   });
 
   it.each<[Record<string, unknown>]>([
-    [{ on: 1 }], [{ provider: 'other' }], [{ model: '--dangerous' }], [{ model: '' }], [{ address: 'http://a/b' }], [{ limit: 0 }], [{ limit: 2e9 }], [{ since: 'now' }],
+    [{ on: 1 }], [{ provider: 'other' }], [{ model: '--dangerous' }], [{ model: '' }], [{ address: 'http://a/b' }], [{ limit: 0 }], [{ limit: 2e9 }],
   ])('refuses a setup file with %j', (bad) => {
     writeFileSync(join(home, 'assistant.json'), JSON.stringify(bad));
     expect(() => new AssistantFile(home).read()).toThrow('assistant.json is not a JSON object');
+  });
+
+  it('loads a file from before, which also says since', () => {
+    writeFileSync(join(home, 'assistant.json'), JSON.stringify({ on: true, since: 5 }));
+    expect(new AssistantFile(home).read()).toEqual({ ...offSetup(), on: true });
   });
 
   it('asks the real providers when none are handed to it', async () => {
@@ -371,7 +376,7 @@ describe('what it writes', () => {
     ['a wrong id', (id) => ({ threads: [{ ...good, id: id + 99 }] })],
     ['two answers', (id) => ({ threads: [{ ...good, id }, { ...good, id }] })],
     ['an unknown team', (id) => ({ threads: [{ ...good, id, team: 'team-z' }] })],
-    ['a title of 5,000 characters', (id) => ({ threads: [{ ...good, id, title: 'x'.repeat(5000) }] })],
+    ['a title of 91 characters', (id) => ({ threads: [{ ...good, id, title: 'x'.repeat(91) }] })],
     ['an empty title', (id) => ({ threads: [{ ...good, id, title: '  ' }] })],
     ['two lines', (id) => ({ threads: [{ ...good, id, title: 'a\nb' }] })],
     ['only zero width spaces', (id) => ({ threads: [{ ...good, id, title: '\u200b\u200b' }] })],

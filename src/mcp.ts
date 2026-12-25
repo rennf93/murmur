@@ -71,7 +71,7 @@ export const INSTRUCTIONS =
   'status are one-line cards that wake no one and lapse after 24 hours).';
 
 // Characters of INSTRUCTIONS plus the tool list as JSON, which every context holds; a test gives the new number.
-export const INTRO_CHARS = 9030;
+export const INTRO_CHARS = 9039;
 
 export const REPLY_TO =
   'Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message';
@@ -272,7 +272,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_search', {
     _meta: META,
-    description: 'Search every message (words or exact ids like m5936, ports, paths; word* for prefix). Filter by kinds, sender, threadId; current drops superseded decisions. Zoom into a hit with murmur_thread threadId around <seq>. deep: also past sessions and commits.',
+    description: 'Search every message (words or exact ids like m5936, ports, paths; word* for prefix). Filter by kinds, sender, threadId; current drops superseded decisions. Zoom into a hit with murmur_thread threadId around <seq>.',
     inputSchema: {
       query: z.string().min(1),
       kinds: z.array(z.enum(MESSAGE_KINDS as [MessageKind, ...MessageKind[]])).optional(),
@@ -280,7 +280,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
       threadId: z.number().int().optional(),
       current: z.boolean().optional(),
       limit: z.number().int().optional(),
-      deep: z.boolean().optional(),
+      deep: z.boolean().optional().describe('also past sessions and commits'),
     },
   }, async (args) => {
     const msg: Omit<SearchMessage, 'v' | 'id'> = {

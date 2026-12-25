@@ -35,7 +35,8 @@ function hit(parts: { source: string; kind: unknown; id: unknown; repo?: unknown
   return { line: plainLine(line, LINE_MAX), text: Object.values(all).filter((v) => typeof v === 'string').join(' ').toLowerCase() };
 }
 
-const brainHit = (r: Fields): Hit => hit({ source: 'Brain', kind: r.source, id: r.id, date: r.created_at, title: first(r.heading, r.excerpt, r.text) }, r);
+// Brain gives no title: a memory says it in its text, a document in its heading and excerpt.
+const brainHit = (r: Fields): Hit => hit({ source: 'Brain', kind: r.source, id: r.id, date: r.created_at, title: first(r.text, [first(r.heading), first(r.excerpt)].filter(Boolean).join(': ')) }, r);
 
 // Commits and sessions as seen live; checkpoints and pull requests were not, so every field may be missing.
 const entireHit = (r: Fields): Hit => hit({ source: 'Entire', kind: r.type, id: r.id, repo: r.repo, date: r.date, title: first(r.title, r.snippet, r.description) }, r);
@@ -70,11 +71,18 @@ async function ask(name: string, args: (limitMs: number) => Promise<string[]>, l
   }
 }
 
-export async function goDeeper(question: string, places: Deeper, opts: { both: boolean; cwd: string; repos?: string[] }, set: DeeperOptions = {}): Promise<{ lines: string[]; notes: string[] }> {
-  const brain = async (): Promise<Step> => places.brain
+export async function goDeeper(question: string, places: Deeper, opts: { both: boolean; cwd: string; repos?: string[]; brainDirs?: string[] }, set: DeeperOptions = {}): Promise<{ lines: string[]; notes: string[] }> {
+  // Brain answers for the folder it is asked in: several are asked at once, inside the one limit.
+  const brain = async (): Promise<Step> => {
+    if (!places.brain) return { hits: [] };
+    const dirs = opts.brainDirs ?? [opts.cwd];
+    if (dirs.length === 0) return { hits: [], note: 'Brain: no repository of these commits is on this computer' };
     // The options stand before --, or Brain takes them for more questions.
-    ? ask('Brain', async () => ['brain', 'query', '--json', '--limit', '3', '--', question], set.brainMs ?? BRAIN_MS, opts.cwd, brainHit, set)
-    : { hits: [] };
+    const each = await Promise.all(dirs.map((dir) => ask('Brain', async () => ['brain', 'query', '--json', '--limit', '3', '--', question], set.brainMs ?? BRAIN_MS, dir, brainHit, set)));
+    const hits = new Map(each.flatMap((s) => s.hits).map((h) => [h.line, h]));
+    const notes = [...new Set(each.flatMap((s) => s.note ?? []))];
+    return { hits: [...hits.values()], ...(notes.length === 0 ? {} : { note: notes.join('; ') }) };
+  };
   const online = async (): Promise<Step> => {
     if (!places.online) return { hits: [] };
     return ask('Entire', async (limitMs) => {

@@ -1078,14 +1078,15 @@ export interface OpenPoints {
 export interface CommitDetail extends CommitInfo {
   // Kept from the last time it was asked.
   points?: OpenPoints;
-  // The likely tokens of asking; absent when it cannot be asked: no checkpoint to read here, or the assistant off.
+  // The likely tokens of asking; absent when it cannot be asked, and why says why. An export gets neither.
   cost?: number;
+  why?: string;
 }
 
 // POST /api/commit/open takes { repo, sha }, from the computer that runs murmur.
 export type CommitOpenResult = { ok: true; points: OpenPoints } | { ok: false; reason: string };
 
-// What work.json holds beside since; POST /api/work takes any of these.
+// What work.json holds; POST /api/work takes any of these.
 export interface WorkSwitches {
   commits: boolean;
   brain: boolean;
