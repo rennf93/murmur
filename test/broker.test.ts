@@ -5462,7 +5462,7 @@ describe('the assistant over the wire', () => {
     for (const owner of [page, command]) {
       expect(await req(owner.client, { type: 'thread', threadId, sinceSeq: null, full: false })).toMatchObject(shown);
       expect(await req(owner.client, { type: 'threads' })).toEqual([expect.objectContaining(shown)]);
-      expect(await req(owner.client, { type: 'threads', text: 'xylophone' })).toHaveLength(1);
+      expect(await req(owner.client, { type: 'threads', text: 'XyloPhone' })).toHaveLength(1);
       expect(await req(owner.client, { type: 'search', query: 'xylophone', offset: 0 })).toMatchObject({ total: 1, threads: { [threadId]: { title: TITLE } } });
     }
     expect(await req(page.client, { type: 'inbox', unreadOnly: true, handle: 'beta' })).toMatchObject({ threads: [shown] });

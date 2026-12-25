@@ -148,7 +148,8 @@ describe('off', () => {
 
   it('asks the real providers when none are handed to it', async () => {
     const own = new Assistant(home, store);
-    await expect(own.models('claude', null)).rejects.toThrow();
+    // A port that fetch refuses: nothing leaves this computer and no tool is needed.
+    expect(await own.models('local', 'http://127.0.0.1:1')).toEqual({ reason: 'could not reach the server' });
     await own.stop();
   });
 });
