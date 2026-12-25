@@ -4,6 +4,12 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- `murmur export` writes a thread, a group, a session, a search, usage, health, sessions, groups, the map's pairs or everything to files: HTML that opens without a network, JSON, CSV, and SVG charts. `--no-paths` leaves out folders, session ids and machine names.
+- Protocol: `register` takes `export`. What an export reads is not counted as served, so the Usage page does not show it. Restart the broker.
+- `GET /api/thread` takes `since`; `since=-1` is the whole thread.
+
 ### Changed
 
 - Dashboard: links, buttons, numbers, badges, times and chart parts say what they are in one tooltip, with the key where there is one. It comes on hover, on Tab and on a held finger, stays while you point at it, and closes with Escape. The browser's own tooltips are gone.
@@ -16,6 +22,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - Tooltips show again on Overview, Map, Search, Usage and Health.
 - Usage: the date labels under the chart no longer run into each other. The month is on a second line, under the first day and where it changes.
 - `murmur dashboard` opens at the computer's name also when the name leads to link-local addresses of this computer.
+- Search is much faster where many messages match: a snippet is made for the hits of the page only.
 - A numbered list in a message keeps the numbers as written. After a blank line, a quote or a code block it started again at 1.
 
 ## [0.11.0] - 2026-12-24

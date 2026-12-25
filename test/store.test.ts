@@ -755,6 +755,48 @@ describe('Store', () => {
     });
   });
 
+  // The page is chosen first and its snippets are made after: rows, order and snippets as one query gave them.
+  describe('a page of search hits', () => {
+    const long = 'port ' + 'filler '.repeat(40) + 'at the end of a long note';
+    function seed(): void {
+      const t1 = store.createThread('alice', 1, undefined, 'api');
+      const t2 = store.createThread('bob', 1);
+      const d1 = appendMessage(t1, { sender: 'alice', body: 'port port port, the decision', kind: 'decision', createdAt: 10 }).id;
+      appendMessage(t2, { sender: 'bob', body: long, createdAt: 20 });
+      appendMessage(t1, { sender: 'alice', body: 'the port moves', kind: 'pivot', supersedes: d1, createdAt: 30 });
+      appendMessage(t2, { sender: 'bob', body: 'port and port again', kind: 'status', createdAt: 40 });
+      appendMessage(t2, { sender: 'carol', body: 'nothing of it here', createdAt: 50 });
+    }
+    const page = (extra: Partial<Parameters<Store['search']>[0]>): Array<[number, string]> =>
+      store.search({ match: '"port"', current: false, limit: 10, ...extra }).map((h) => [h.message.id, h.snippet]);
+    const one: [number, string] = [1, '[port] [port] [port], the decision'];
+    const two: [number, string] = [2, '[port] ' + 'filler '.repeat(15).trimEnd() + '...'];
+    const three: [number, string] = [3, 'the [port] moves'];
+    const four: [number, string] = [4, '[port] and [port] again'];
+
+    it.each<[string, Partial<Parameters<Store['search']>[0]>, Array<[number, string]>]>([
+      ['by relevance', {}, [one, four, three, two]],
+      ['newest first', { sort: 'new' }, [four, three, two, one]],
+      ['the second page by relevance', { limit: 2, offset: 2 }, [three, two]],
+      ['the second page, newest first', { sort: 'new', limit: 2, offset: 2 }, [two, one]],
+      ['past the end', { offset: 9 }, []],
+      ['of one kind', { kinds: ['status'] }, [four]],
+      ['of one sender', { sender: 'alice' }, [one, three]],
+      ['of one thread', { threadId: 2 }, [four, two]],
+      ['since a time', { sinceMs: 30, limit: 1 }, [four]],
+      ['still current', { current: true }, [four, three, two]],
+      ['of one group', { group: 'api' }, [one, three]],
+    ])('%s', (_name, extra, want) => {
+      seed();
+      expect(page(extra)).toEqual(want);
+    });
+
+    it('marks the hits of a longer snippet where asked', () => {
+      seed();
+      expect(page({ marked: true, sort: 'new', limit: 2 })).toEqual([[4, '\u0002port\u0003 and \u0002port\u0003 again'], [3, 'the \u0002port\u0003 moves']]);
+    });
+  });
+
   it('threadTail, threadRange and threadLatestSeq read only the rows asked for', () => {
     const t = store.createThread('a', 1);
     const all = Array.from({ length: 8 }, () => appendMessage(t, {}).seq);

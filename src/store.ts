@@ -1415,10 +1415,13 @@ export class Store {
   }): Array<{ message: MessageRow; snippet: string }> {
     const { from, params } = this.searchFrom(arg);
     const snippet = arg.match === undefined ? "''" : 'snippet(messages_fts, 0, ' + (arg.marked === true ? "char(2), char(3), '...', 32)" : "'[', ']', '...', 16)");
-    const recs = this.db.prepare(
-      'SELECT m.*, ' + snippet + ' AS snippet' + from +
-      ' ORDER BY ' + (arg.match === undefined || arg.sort === 'new' ? '' : 'bm25(messages_fts) ASC, ') + 'm.created_at DESC, m.id DESC LIMIT ? OFFSET ?',
-    ).all(...params, arg.limit, arg.offset ?? 0) as Array<MessageRecord & { snippet: string }>;
+    const order = ' ORDER BY ' + (arg.match === undefined || arg.sort === 'new' ? '' : 'bm25(messages_fts) ASC, ') + 'm.created_at DESC, m.id DESC';
+    // A snippet is costly and SQLite makes one for every row it sorts, so with a match the page is chosen first.
+    const only = arg.match === undefined ? from : ' FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid' +
+      ' WHERE messages_fts MATCH ? AND messages_fts.rowid IN (SELECT m.id' + from + order + ' LIMIT ? OFFSET ?)';
+    const page = [arg.limit, arg.offset ?? 0];
+    const recs = this.db.prepare('SELECT m.*, ' + snippet + ' AS snippet' + only + order + (arg.match === undefined ? ' LIMIT ? OFFSET ?' : ''))
+      .all(...(arg.match === undefined ? [] : [arg.match]), ...params, ...page) as Array<MessageRecord & { snippet: string }>;
     return recs.map((r) => ({ message: toMessageRow(r), snippet: r.snippet }));
   }
 

@@ -112,6 +112,8 @@ interface ConnState {
   via: string | null;
   // The dashboard's own registration, gone with the next binding: it never passes to another identity.
   dashboard: boolean;
+  // An export's connection, as its last register said: nothing it gets counts as served.
+  export: boolean;
   // Long-lived connections (mcp, adapter) count as presence; cli and hook
   // connections only carry an identity for their own requests.
   live: boolean;
@@ -507,6 +509,7 @@ export class Broker {
       formerly: new Set<string>(),
       via: null,
       dashboard: false,
+      export: false,
       live: false,
       listening: false,
       ownsSession: false,
@@ -790,6 +793,7 @@ export class Broker {
     const live = kind === 'mcp' || kind === 'adapter';
     let resolved: string;
     conn.via = null;
+    conn.export = optBool(rec, 'export') === true;
     // A rename registers again without these, so only a given value changes them.
     const listen = optBool(rec, 'listen');
     if (host !== undefined) {
@@ -1517,7 +1521,9 @@ export class Broker {
     this.rung.set(key, false);
     const text = bellText(payload.message.id);
     let accepted = false;
+    let toExport = false;
     if (listener !== undefined && listener.listening && !listener.socket.destroyed) {
+      toExport = listener.export;
       const event: PushEvent = { v: PROTOCOL_VERSION, type: 'event', event: 'push', payload: { ...payload, text } };
       this.writeLine(listener.socket, encodeLine(event));
       accepted = true;
@@ -1527,10 +1533,10 @@ export class Broker {
         accepted = await this.nativeSendFn(transport.socketPath, transport.token, text).then((sent) => sent.ok, () => false);
       }
     }
-    if (accepted) {
-      this.core.countServed(recipient, 'notice', text.length, text.length, 0);
-    } else {
+    if (!accepted) {
       this.rung.delete(key);
+    } else if (!toExport) {
+      this.core.countServed(recipient, 'notice', text.length, text.length, 0);
     }
   }
 
@@ -1661,7 +1667,7 @@ export class Broker {
     const peer = this.presence.get(recipient);
     if (peer !== undefined && peer.listening && !peer.socket.destroyed) {
       this.writeLine(peer.socket, encodeLine(event));
-      count();
+      if (!peer.export) count();
       return;
     }
     // No listening adapter: fall back to the native transport as plain text
@@ -1954,7 +1960,7 @@ export class Broker {
   private answer(conn: ConnState, id: number, type: string, result: unknown): void {
     this.replyOk(conn.socket, id, result);
     const kind = ANSWER_KINDS[type];
-    if (kind === undefined || conn.socket.destroyed || conn.handle === null) {
+    if (kind === undefined || conn.socket.destroyed || conn.handle === null || conn.export) {
       return;
     }
     const chars = JSON.stringify(result).length;

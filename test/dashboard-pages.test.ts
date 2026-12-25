@@ -991,7 +991,7 @@ describe('copying', () => {
   });
 
   it.each<[string | number, string]>([
-    ['=HYPERLINK("x")', '\'=HYPERLINK("x")'], ['+1', "'+1"], ['-x', "'-x"], ['@x', "'@x"], ['"a', '\'"a'], ['\t=1', "' =1"], ['opus', 'opus'], [-5, '-5'],
+    ['=HYPERLINK("x")', '\'=HYPERLINK("x")'], ['+1', "'+1"], ['-x', "'-x"], ['@x', "'@x"], ['"a', '\'"a'], ['\t=1', "' =1"], [' "y', '\' "y'], ['opus', 'opus'], [-5, '-5'],
   ])('puts %j into a sheet as %j', async (value, want) => {
     const { sheet } = await load<{ sheet: (rows: unknown[][]) => string }>('usage-sums.js');
     expect(sheet([[value]])).toBe(want);

@@ -547,6 +547,8 @@ export interface RegisterMessage {
   owner?: boolean;
   // The dashboard's own owner registration: @everyone counts only on such a connection.
   dashboard?: boolean;
+  // `murmur export` writes files nobody reads in a session: nothing on this connection counts as served.
+  export?: boolean;
   listen?: boolean;
 }
 
