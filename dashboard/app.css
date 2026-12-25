@@ -789,6 +789,14 @@ textarea.sm { min-height: 56px; }
 .set-more { flex: 1 1 100%; min-width: 0; }
 .set-ctl .field { flex: 1 1 200px; min-width: 0; }
 .set-line { flex-wrap: nowrap; justify-content: space-between; gap: 16px; }
+.set-two { border-top: 1px solid var(--line); }
+@media (min-width: 1024px) {
+  .set-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .set-two > .set-row { align-content: flex-start; }
+  .set-two > :nth-child(2) { border-top: 0; }
+  .set-two > :nth-child(even) { border-left: 1px solid var(--line); }
+  .set-two > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
 .code { font: 600 28px/36px var(--mono); letter-spacing: 0.14em; }
 .set-note { padding: 10px 14px 12px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--fg-3); }
 .set-card .field input[type="text"], .set-card .field input[type="password"] { background: var(--surface-1); }
@@ -1149,8 +1157,6 @@ a.btn { text-decoration: none; }
 @media (min-width: 1024px) {
   /* Both columns end on one line: every panel takes a share of the slack, and what it holds shares that or sits centred. */
   .duo > .col > :is(.panel, .set-sec):not([hidden]) { display: flex; flex-direction: column; flex: 1 0 auto; }
-  /* On, Phone is as long as there are groups: the cards beside it keep their own height. */
-  .duo:has(#set-phone-ntfy .field) > .col > .set-sec:not([hidden]) { flex: none; }
   .duo :is(.panel-rows, .set-card, .panel-b) { flex: 1; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
   .duo .panel-rows > .full-b { flex: none; }
   /* A row that holds more than its line (a field, a code, an open answer) keeps its own height: a cap would spill it. */

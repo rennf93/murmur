@@ -108,7 +108,7 @@ function paint(ph) {
   const sw = kit.switchEl('Phone notifications', v.on, 'Off: nothing is sent to your phone', (on) => change(ph, { on }));
   sw.dataset.k = 'ntfy';
   card.replaceChildren(...[kit.row('Phone notifications', OFF, sw),
-    ...(v.on ? [...serverRows(ph), ...ph.groups.map((g) => groupRow(ph, g)), groupRow(ph, null)] : []), ...trouble(ph)]);
+    ...(v.on ? [serverRows(ph), [...ph.groups, null].map((g) => groupRow(ph, g))].map((rows) => h('div', { class: 'set-two' }, rows)) : []), ...trouble(ph)]);
   // A topic's field that closed leaves the focus on the button that opened it.
   const at = (k) => card.querySelector('[data-k="' + k + '"]');
   if (had) (at(had) || at('change-' + had.replace(/^save-/, '')))?.focus({ preventScroll: true });

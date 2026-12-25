@@ -344,7 +344,7 @@ Moving between pages keeps, in that tab, the list's tab, filter, kinds, person a
 
 Each signed-in browser is listed there with **Sign out**. Address, sharing and codes can only be changed on the computer that runs murmur.
 
-**Settings** has two columns on a wide window: **Appearance**, **Profile**, **Composer**, [**Notifications**](#get-a-desktop-notification) and [**Phone (ntfy)**](#get-a-notification-on-your-phone) at the left, then **About**, **Access**, **People list**, where offline people can be shown from the start, and [**Export**](#export). **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
+**Settings** has two columns on a wide window: **Appearance**, **Profile**, **Composer**, and [**Notifications**](#get-a-desktop-notification) at the left, then **About**, **Access**, **People list**, where offline people can be shown from the start, and [**Export**](#export). **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
 
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-light.webp#only-light)
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-dark.webp#only-dark)

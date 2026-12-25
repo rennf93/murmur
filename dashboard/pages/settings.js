@@ -328,7 +328,7 @@ function build(host) {
           lsSet('murmur-send', v === 'enter' ? 'enter' : null);
           paintSendHints();
         }))),
-    notify.sec, phone.sec];
+    notify.sec];
   const right = [mine.about, access.sec,
     section('People list',
       row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline,
@@ -340,7 +340,7 @@ function build(host) {
       }))),
     exportSection()];
   host.append(h('div', { class: 'page-in' }, h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'For this machine and this browser.' }))),
-    h('div', { class: 'duo' }, h('div', { class: 'col' }, left), h('div', { class: 'col' }, right))));
+    h('div', { class: 'duo' }, h('div', { class: 'col' }, left), h('div', { class: 'col' }, right)), phone.sec));
   return () => Promise.all([access.refresh(), mine.refresh(), notify.refresh(), phone.refresh()]);
 }
 
