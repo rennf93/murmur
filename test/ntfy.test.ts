@@ -118,7 +118,8 @@ const clears = (): string[] => hits.filter((h) => h.method === 'PUT').map((h) =>
 async function sent(ntfy: Ntfy, what: Ask = {}): Promise<{ thread: number; id: number }> {
   const made = ask(what);
   await poke(ntfy);
-  await tick(ntfy, MINUTE);
+  // Ends as the send is due, so the clock stands still while it is on its way.
+  await tick(ntfy, MINUTE - 1000);
   return made;
 }
 
