@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ModelError, findTool, oneLine, openModels, runTool } from '../src/models.js';
 import type { Models, Provider, Question } from '../src/models.js';
-import { fakeTool } from './fixtures/tools.js';
+import { fakeTool, runOut, textOf } from './fixtures/tools.js';
 
 const root = mkdtempSync(join(tmpdir(), 'murmur-models-'));
 const question: Question = { rules: 'Give a title.', schema: { type: 'object' }, body: 'the thread' };
@@ -51,6 +51,7 @@ const humminEnd = (message: object) => ({ type: 'message_end', message: { role: 
 const hummin = (...events: unknown[]) => `say(...${JSON.stringify(events)})`;
 
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all(open.splice(0).map((m) => m.stop()));
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -114,15 +115,29 @@ describe('a tool', () => {
 
   it('that hangs is ended with its children', async () => {
     const { bin, models } = setup({ claude: `const c = require('child_process').spawn('/bin/sleep', ['30'], { stdio: 'inherit' }); fs.writeFileSync(__dirname + '/pid', String(c.pid)); setInterval(() => {}, 1000);` }, 300);
-    await expect(models.ask('claude', 'haiku', question, null)).rejects.toThrow('did not answer in 0.3 s');
-    const pid = Number(readFileSync(join(bin, 'pid'), 'utf8'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const asked = expect(models.ask('claude', 'haiku', question, null)).rejects.toThrow('did not answer in 0.3 s');
+    await runOut(() => textOf(join(bin, 'pid')) !== '', 300);
+    await asked;
+    const pid = Number(textOf(join(bin, 'pid')));
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
   });
 
   it('whose group is gone while something still holds its pipe is given up on', async () => {
-    const { bin, models } = setup({ claude: `const c = require('child_process').spawn('/bin/sleep', ['30'], { stdio: 'inherit', detached: true }); c.unref(); fs.writeFileSync(__dirname + '/pid', String(c.pid));` }, 300);
-    await expect(models.ask('claude', 'haiku', question, null)).rejects.toThrow('did not answer');
-    process.kill(Number(readFileSync(join(bin, 'pid'), 'utf8')));
+    const { bin, models } = setup({ claude: `const c = require('child_process').spawn('/bin/sleep', ['30'], { stdio: 'inherit', detached: true }); c.unref(); fs.writeFileSync(__dirname + '/pid', process.pid + ' ' + c.pid);` }, 300);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const asked = expect(models.ask('claude', 'haiku', question, null)).rejects.toThrow('did not answer');
+    const pids = (): number[] => textOf(join(bin, 'pid')).split(' ').map(Number);
+    const over = (pid: number): boolean => {
+      try {
+        return !process.kill(pid, 0);
+      } catch {
+        return true;
+      }
+    };
+    await runOut(() => pids().length === 2 && over(pids()[0]!), 300);
+    await asked;
+    process.kill(pids()[1]!);
   });
 
   it('that answers more than 1 MB is cut off', async () => {

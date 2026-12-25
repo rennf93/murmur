@@ -1,10 +1,10 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { goDeeper } from '../src/deeper.js';
 import type { Deeper } from '../src/protocol.js';
-import { fakeTool, newRepo } from './fixtures/tools.js';
+import { fakeTool, newRepo, runOut, textOf } from './fixtures/tools.js';
 
 const root = mkdtempSync(join(tmpdir(), 'md-'));
 const folder = join(root, 'work');
@@ -17,6 +17,7 @@ beforeAll(() => {
   // Without an origin there is no owner/name to give.
   newRepo(join(folder, 'two'));
 });
+afterEach(() => vi.useRealTimers());
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 // A fake entire that answers the two commands with these scripts.
@@ -154,10 +155,12 @@ describe('the deeper search', () => {
   });
 
   it('gives up on a hanging entire and ends its children', async () => {
-    const tool = entire(`const c = require('child_process').spawn('/bin/sleep', ['30'], { stdio: 'inherit' }); fs.writeFileSync(__dirname + '/pid', String(c.pid)); setInterval(() => {}, 1000);`, 'setInterval(() => {}, 1000);');
-    const got = await goDeeper('q', BOTH, { both: true, cwd: repo }, { ...tool.set, brainMs: 300, onlineMs: 300 });
-    expect(got.notes).toEqual(['Brain: did not answer in 0.3 s', 'Entire: did not answer in 0.3 s']);
-    const pid = Number(readFileSync(join(tool.bin, 'pid'), 'utf8'));
+    const tool = entire(`const c = require('child_process').spawn('/bin/sleep', ['30'], { stdio: 'inherit' }); fs.writeFileSync(__dirname + '/pid', String(c.pid)); setInterval(() => {}, 1000);`, "fs.writeFileSync(__dirname + '/up', 'x'); setInterval(() => {}, 1000);");
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const asked = goDeeper('q', BOTH, { both: true, cwd: repo }, tool.set);
+    await runOut(() => textOf(join(tool.bin, 'pid')) !== '' && textOf(join(tool.bin, 'up')) !== '', 6000);
+    expect((await asked).notes).toEqual(['Brain: did not answer in 2 s', 'Entire: did not answer in 6 s']);
+    const pid = Number(textOf(join(tool.bin, 'pid')));
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
   });
 

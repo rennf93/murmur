@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { vi } from 'vitest';
 
 export interface Call {
   args: string[];
@@ -66,4 +67,14 @@ export function checkpointRef(dir: string, id: string, files: Record<string, str
   };
   const made = git(dir, ['commit-tree', tree(files), '-F', '-'], 'Checkpoint: ' + id + '\n\nEntire-Checkpoint: ' + id);
   git(dir, ['update-ref', 'refs/entire/checkpoints/' + id.slice(-2).toLowerCase() + '/' + id, made]);
+}
+
+export const textOf = (file: string): string => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+
+// Lets a tool's time run out only once ready says so: how long it takes to start depends on the computer.
+// The caller faked the timers before it started the tool.
+export async function runOut(ready: () => boolean, ms: number): Promise<void> {
+  while (!ready()) await new Promise((go) => setImmediate(go));
+  vi.advanceTimersByTime(ms);
+  vi.useRealTimers();
 }
