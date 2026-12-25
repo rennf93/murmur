@@ -1153,6 +1153,62 @@ describe('copying', () => {
   });
 });
 
+describe('the Notifications row in Settings', () => {
+  interface At { secure?: boolean; permission?: string; here?: boolean; answer?: string }
+  async function settings({ secure = true, permission = 'default', here = true, answer = 'granted' }: At) {
+    const asked = vi.fn(async () => answer);
+    const went: string[] = [];
+    const posted: string[] = [];
+    vi.doMock('../dashboard/links.js', async (actual) => ({ ...(await actual<object>()), visit: (to: string) => went.push(to) }));
+    const opened = await open('settings', (url: string, method?: string) => {
+      if (method === 'POST') posted.push(url);
+      if (url.endsWith('api/access/code')) return { code: 'ABCD-EFGH', expiresAt: 1 };
+      if (url.endsWith('api/settings')) return { handle: 'sam', display: '', role: '', version: '1' };
+      return { now: 0, peers: [{ handle: 'sam', isOwner: true }], browsers: [], address: '', here };
+    }, () => {
+      Object.assign(window, { isSecureContext: secure, Notification: { permission, requestPermission: asked } });
+      Object.assign(location, { protocol: 'http:', port: '7000' });
+    });
+    const sec = opened.host.find((n) => n.attrs.id === 'set-notifications')[0]!;
+    await vi.waitFor(() => expect(sec.textContent).toContain(' '));
+    const sw = () => sec.find((n) => n.attrs.role === 'switch')[0];
+    const button = () => sec.find((n) => n.tag === 'button' && n.attrs.role !== 'switch')[0];
+    return { ...opened, sec, sw, button, asked, went, posted };
+  }
+  afterEach(() => { vi.doUnmock('../dashboard/links.js'); });
+
+  it.each<[string, At, boolean, boolean, string]>([
+    ['has the switch where the browser can still be asked', {}, true, false, 'A dashboard tab must be open.'],
+    ['says where to change a block, with no switch', { permission: 'denied' }, false, false, 'site settings'],
+    ['offers localhost on the computer that runs murmur', { secure: false, permission: 'denied' }, false, true, 'only at http://localhost:7000'],
+    ['says it works only there on another device, with no button', { secure: false, permission: 'denied', here: false }, false, false,
+      'only on the computer that runs murmur'],
+  ])('%s', async (_n, at, sw, button, said) => {
+    const got = await settings(at);
+    expect(got.sec.textContent).toContain(said);
+    expect([!!got.sw(), !!got.button()]).toEqual([sw, button]);
+  });
+
+  it.each([['granted', 'true', '1'], ['denied', 'false', undefined], ['default', 'false', undefined]])(
+    'asks the browser when switched on, and on "%s" the switch says %s', async (answer, checked, kept) => {
+      const got = await settings({ answer });
+      const stored = new Map<string, string>();
+      vi.stubGlobal('localStorage', { getItem: () => null, setItem: (k: string, v: string) => stored.set(k, v), removeItem: () => undefined });
+      expect(got.sw()!.attrs['aria-checked']).toBe('false');
+      (got.sw()!.listeners.click as () => void)();
+      await vi.waitFor(() => expect(got.sw()!.attrs['aria-checked']).toBe(checked), { interval: 1 });
+      expect(got.asked).toHaveBeenCalledTimes(1);
+      expect(stored.get('murmur-notify')).toBe(kept);
+    });
+
+  it('opens localhost signed in, with a new code', async () => {
+    const got = await settings({ secure: false });
+    (got.button()!.listeners.click as () => void)();
+    await vi.waitFor(() => expect(got.went).toEqual(['http://localhost:7000/settings#code=ABCD-EFGH']), { interval: 1 });
+    expect(got.posted.filter((u) => u.endsWith('api/access/code'))).toHaveLength(1);
+  });
+});
+
 describe('the download button', () => {
   interface Item { label?: string; checked?: boolean; run?: () => void }
   type Button = El & { paint: () => void };

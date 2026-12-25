@@ -489,6 +489,27 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     }
     await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
   };
+  // A question that arrives gives one notification, and the answer closes it.
+  const notified = async () => {
+    await load('chat', '#threadlist [role=option]');
+    await run(`(async () => {
+      window.__made = [];
+      window.Notification = class { static permission = 'granted'; constructor(title, o) { window.__made.push({ title, ...o, closed: false, n: this }); }
+        close() { window.__made.find((x) => x.n === this).closed = true; } };
+      document.hasFocus = () => false;
+      localStorage.setItem('murmur-notify', '1');
+      const { state } = await import('/state.js');
+      window.__asked = window.murmurDemo.post(180, 'api-lead', 'Which region first?\\nThe second line.', { [state.owner]: 'delivered' }, { kind: 'question' }).id;
+    })()`);
+    if (!await until('() => window.__made.length', 9000)) return fail('notices: a question that arrives gives none');
+    const got = await run('window.__made.map(({ title, body, tag }) => [title, body, tag].join(" | "))');
+    const want = 'api-lead in @team-api | Which region first? | murmur-thread-180';
+    if (got.length !== 1 || got[0] !== want) fail(`notices: ${JSON.stringify(got)}, not ["${want}"]`);
+    await run(`fetch('/api/reply', { method: 'POST', body: JSON.stringify({ messageId: window.__asked, body: 'The north one.' }) }).then(() => 0)`);
+    if (!await until('() => window.__made[0].closed', 12000)) fail('notices: the answer does not close it');
+    await run(`localStorage.removeItem('murmur-notify')`);
+  };
+
   try {
     await page('Log.enable');
     await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
@@ -526,6 +547,7 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     await load();
     await windows();
     if (link === 'chat/t180') await follows();
+    if (link === 'chat' && size.width > 1000) await notified();
     if (link === 'chat') {
       // Chat remembers the list, so this comes after everything else.
       await rows();

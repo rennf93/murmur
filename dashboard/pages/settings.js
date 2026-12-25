@@ -1,6 +1,6 @@
 /* Settings: how the dashboard is reached, who you are, and how this browser looks and writes. */
 import { MOD, h, icon, radioGroup } from '../dom.js';
-import { lsSet, prefs, themePref } from '../prefs.js';
+import { lsSet, notifyOn, prefs, setNotify, themePref } from '../prefs.js';
 import { redraw, state } from '../state.js';
 import { DATE_SHORT, ago, now, peerOf } from '../format.js';
 import { api, key } from '../api.js';
@@ -8,6 +8,7 @@ import { announce, confirmDialog, copyBtn, here, once, openKeys, toast } from '.
 import { setThemePref } from '../looks.js';
 import { KEY, withKey } from '../keymap.js';
 import { loadSettings, loadStatus, setOfflineOpen, setProfile } from '../store.js';
+import { settings, visit } from '../links.js';
 import { paintSendHints } from '../box-tools.js';
 import { downloadBtn } from '../download.js';
 import { forgetDrafts } from '../box.js';
@@ -142,6 +143,52 @@ function accessSection() {
   return { sec, refresh: () => refreshAccess(ac) };
 }
 
+/* Browsers give notifications to secure addresses only: localhost is one, the dashboard's own name over http is not. */
+// This server under its other name, so built from the page's own protocol and port.
+const local = () => location.protocol + '//localhost:' + location.port;
+async function openLocal() {
+  try {
+    const { code } = await post('/api/access/code', {});
+    visit(local() + settings() + '#code=' + code);
+  } catch (e) { toast(e.message, 'err'); }
+}
+function notifySwitch(permission) {
+  const sw = switchEl('Desktop notifications', notifyOn() && permission === 'granted', 'Off: this browser says nothing', async (on) => {
+    const answer = on ? await window.Notification.requestPermission() : null;
+    if (on && answer !== 'granted') { sw.setAttribute('aria-checked', 'false'); return; }
+    setNotify(on);
+  });
+  return sw;
+}
+function notifyRow(here) {
+  const say = (text, control) => row('Desktop notifications', text, control || null);
+  if (!window.isSecureContext) {
+    if (!here) return say('Notifications work only on the computer that runs murmur.');
+    return say('Browsers allow notifications only at ' + local() + '.',
+      btn('local', 'Open there', 'Opens this page at localhost, signed in', openLocal));
+  }
+  if (!window.Notification) return say('This browser cannot show notifications.');
+  const { permission } = window.Notification;
+  if (permission === 'denied') return say('This browser blocks them. Allow notifications for this address in its site settings.');
+  return say('Tells you when a session asks you something. A dashboard tab must be open.', notifySwitch(permission));
+}
+function notifySection() {
+  const sec = section('Notifications');
+  let drawn = '';
+  async function refresh() {
+    let here = false;
+    if (!window.isSecureContext) {
+      try { ({ here } = await api('/api/access')); } catch (_) { return; }
+    }
+    // An unchanged row is left alone: a repaint would take the focus.
+    const now = [here, window.Notification?.permission, notifyOn()].join(' ');
+    if (now === drawn) return;
+    drawn = now;
+    sec.lastChild.replaceChildren(notifyRow(here));
+  }
+  return { sec, refresh };
+}
+
 /* The profile form's fields and what the broker holds (st) share one object, pf. */
 const dirty = ({ save, dispIn, roleIn, handleIn, st }) => {
   save.disabled = dispIn.value.trim() === (st.display || '') && roleIn.value.trim() === (st.role || '') && handleIn.value.trim() === (st.handle || '');
@@ -246,6 +293,7 @@ function profileSections() {
 function build(host) {
   const access = accessSection();
   const mine = profileSections();
+  const notify = notifySection();
   const pick = (value, label, options, onChange) => radioGroup(options, value, onChange, label, 'seg2');
   const delivery = [{ value: 'push', label: 'Push', tip: 'Wake them now' }, { value: 'notify', label: 'Notify', tip: 'They see it at their next turn' },
     { value: 'silent', label: 'Silent', tip: 'Stored, no notice' }];
@@ -271,7 +319,8 @@ function build(host) {
           prefs.send = v;
           lsSet('murmur-send', v === 'enter' ? 'enter' : null);
           paintSendHints();
-        })))];
+        }))),
+    notify.sec];
   const right = [mine.about, access.sec,
     section('People list',
       row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline,
@@ -284,7 +333,7 @@ function build(host) {
     exportSection()];
   host.append(h('div', { class: 'page-in' }, h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'For this machine and this browser.' }))),
     h('div', { class: 'duo' }, h('div', { class: 'col' }, left), h('div', { class: 'col' }, right))));
-  return () => Promise.all([access.refresh(), mine.refresh()]);
+  return () => Promise.all([access.refresh(), mine.refresh(), notify.refresh()]);
 }
 
 let refresh = null;
