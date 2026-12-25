@@ -76,7 +76,7 @@ export function decisionSheet(ctx, hits) {
 }
 
 /** Commits as their details say them. What a folder or a session id would tell stays out with noPaths: file names and checkpoint. */
-export function commitSheet(ctx, commits, note) {
+export function commitSheet(ctx, commits) {
   const said = (c, verdict) => c.verdicts.filter((v) => v.verdict === verdict).map((v) => v.sender).join(', ');
   // What was asked about a commit, only where something was.
   const asked = commits.some((c) => c.points) ? [
@@ -89,7 +89,7 @@ export function commitSheet(ctx, commits, note) {
     ['Agreed', 'text', (c) => said(c, 'agree')], ['Disagreed', 'text', (c) => said(c, 'disagree')],
     ['New tokens', 'number', (c) => c.fresh], ['Tokens from cache', 'number', (c) => c.cached], ['Earlier versions', 'number', (c) => c.earlier],
     ['Checkpoint', 'text', (c) => c.checkpoint, 'place'], ...asked,
-  ], note);
+  ]);
 }
 
 /** What waits for one session, newest first. */

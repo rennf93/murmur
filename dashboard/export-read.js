@@ -121,7 +121,7 @@ export async function* conversations(ctx, at, all, replaced) {
 
 /* ---------- one of each: { name, title, parts }, name being what the files are called after ---------- */
 
-// The commits of these threads and sessions, each once, newest first, with what was asked about it. A reader the broker refuses says so.
+// The commits of these threads and sessions, each once, newest first, with what was asked about it.
 async function commitsOf(ctx, queries) {
   const found = new Map();
   try {
@@ -130,22 +130,23 @@ async function commitsOf(ctx, queries) {
     }
     for (const [key, c] of found) if (c.checkpoint) found.set(key, await ctx.source.commit(c));
   } catch (e) {
+    // A broker older than commits refuses the question: it has none to leave out.
     if (e.code !== 'bad_request') throw e;
-    return { list: [], refused: 'Commits are not in this export: ' + e.message + '.' };
+    return [];
   }
-  return { list: [...found.values()].sort((a, b) => b.at - a.at) };
+  return [...found.values()].sort((a, b) => b.at - a.at);
 }
-// Nothing to add where there is no commit and nothing to say about it.
+// Nothing to add where there is no commit.
 async function commitParts(ctx, queries) {
-  const { list, refused } = await commitsOf(ctx, queries);
-  return list.length || refused ? [commitSheet(ctx, list, refused)] : [];
+  const list = await commitsOf(ctx, queries);
+  return list.length ? [commitSheet(ctx, list)] : [];
 }
 
 /** The commits alone, as their list on a page saves them. query: { thread } or { session }. */
 export async function commits(ctx, query) {
-  const { list, refused } = await commitsOf(ctx, [query]);
+  const list = await commitsOf(ctx, [query]);
   const name = query.session ?? 't' + String(query.thread);
-  return { name: 'commits-' + name, title: 'Commits of ' + name, parts: [commitSheet(ctx, list, refused)] };
+  return { name: 'commits-' + name, title: 'Commits of ' + name, parts: [commitSheet(ctx, list)] };
 }
 
 export async function thread(ctx, word) {

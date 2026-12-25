@@ -34,7 +34,27 @@ const PAGES = [
 // States that only a few presses reach: name, where to start, what shows it is drawn, then in order what is pressed or run and
 // what has to show after it. `into`: what the picture is scrolled to. A step that starts with "go:" answers the address to load.
 const ofCommit = (hash) => `go:fetch('/api/commits?hash=${hash}').then((r) => r.json()).then((r) => 'chat/t' + r.commits[0].threads[0].threadId)`;
+// Titles may have 90 characters: put in place of one thread's, before the page's modules ask for anything.
+const LONG = 'Daily report slowed by a missing customer index on the orders table of the warehouse copy A';
+const longTitle = `document.addEventListener('readystatechange', () => {
+  if (document.readyState !== 'interactive') return;
+  const real = window.fetch;
+  window.fetch = async (...a) => {
+    const res = await real(...a);
+    // The demo answers with an object that only has json().
+    // The second one stands near the top of the thread list, the first is old.
+    const said = ['Daily report slowed by a missing customer index', 'Job queue retries: three or five']
+      .reduce((text, title) => text.replaceAll(title, ${JSON.stringify(LONG)}), JSON.stringify(await res.json()));
+    return { ok: res.ok, status: res.status, json: async () => JSON.parse(said) };
+  };
+});`;
+const ofTitle = "go:fetch('/api/assistant').then((r) => r.json()).then((r) => 'chat/t' + r.changes.find((c) => c.title.startsWith('Daily report')).threadId)";
 const STATES = [
+  ['long-title-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', [`init:${longTitle}`, ofTitle, '.tv-head']],
+  ['long-title-list', 'chat?list=threads&show=all', '#threadlist [role=option]',
+    [`init:${longTitle}`, 'go:Promise.resolve("chat?list=threads&show=all")', '#threadlist [role=option]']],
+  ['long-title-assistant', 'settings', '[data-k="try"]', [`init:${longTitle}`, 'go:Promise.resolve("settings")', '[data-k^="undo:"]'],
+    '[data-k="undo:3"]'],
   ['thread-named', 'chat', '#threadlist [role=option]',
     ["go:fetch('/api/assistant').then((r) => r.json()).then((r) => 'chat/t' + r.changes.find((c) => c.title.startsWith('Daily report')).threadId)", '.tv-head']],
   ['thread-commits', 'chat', '#threadlist [role=option]', [ofCommit('4f2a9c1'), '#tv-info-btn', 'press:[data-k^="commits:"]', '.cm-row'], '.cm-list'],
@@ -571,8 +591,9 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
   const reachState = async ([name, , , steps, into]) => {
     await load();
     for (const step of steps) {
-      if (step.startsWith('go:')) await load(await run(step.slice(3)), '.msg');
+      if (step.startsWith('go:')) await load(await run(step.slice(3)), 'main');
       else if (step.startsWith('run:')) await run(step.slice(4));
+      else if (step.startsWith('init:')) await page('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
       else if (step.startsWith('press:')) await press(step.slice(6));
       // Beside a wide thread the details stand open already.
       else if (step === '#tv-info-btn') { if (!await run('!!document.querySelector("#tv-info:not([inert])") && innerWidth >= 1280')) await press(step); }

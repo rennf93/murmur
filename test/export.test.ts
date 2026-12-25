@@ -296,11 +296,11 @@ describe('the commits in an export', () => {
     expect(titles(await json('thread', { args: ['1'] }))).not.toContain('Commits');
   });
 
-  it('are said to be missing where the broker refuses to read them', async () => {
+  it('are left out without a word where an older broker refuses the question', async () => {
     const w = world({ before: (m) => {
-      if (m.type === 'commits') throw new MurmurError('bad_request', 'only the dashboard reads the commits');
+      if (m.type === 'commits') throw new MurmurError('bad_request', 'unknown type');
     } });
-    expect(sheet(await json('thread', { args: ['1'] }, w)).note).toBe('Commits are not in this export: only the dashboard reads the commits.');
+    expect(titles(await json('thread', { args: ['1'] }, w))).not.toContain('Commits');
     await expect(exported('thread', { args: ['1'] }, world({ before: (m) => {
       if (m.type === 'commits') throw new MurmurError('broker_closed', 'gone');
     } }))).rejects.toThrow('gone');
