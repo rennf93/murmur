@@ -105,6 +105,7 @@ Groups and Sessions show the same data as a table or as cards (`layoutSwitch` in
 | `map-layout.js` | A small force layout with no dependency: points push apart, lines pull, everything is drawn to the middle. Start places come from the names, so the same data gives the same picture. At most 300 points |
 | `map-draw.js` | The SVG and the legend. Points keep their size; the distances stretch |
 | `map-view.js` | Camera, pointer, drag and zoom, and the settling frame by frame |
+| `map-picture.js` | The drawing on screen as an SVG of its own, its computed styles written into it, for an export |
 | `map-panel.js` | The same things as a list. The SVG is hidden from screen readers, so this list is how the keyboard and a screen reader use the map |
 
 Points keep their place while the page is open: new data only adds the newcomers, and a dragged point stays under the pointer.

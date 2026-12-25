@@ -109,17 +109,21 @@ The download button saves what a page shows to one file. The browser makes the f
 - **HTML**: one file that opens without a network.
 - **JSON**: for a program to read.
 - **CSV**: one table, for a spreadsheet.
+- **SVG** and **PNG**: a chart or the drawing of the map, as a picture. PNG is twice the size of the SVG.
 
 | Where | What you get | Formats |
 |---|---|---|
 | A thread, in its menu: **Export** | The whole conversation | HTML, JSON |
 | Head of a group or a session | All of it | HTML, JSON |
 | Head of Usage, Health and Overview | The page | HTML, JSON |
-| Head of Sessions and Groups, the bar of the map | The page, as CSV its table (on the map: who wrote to whom) | HTML, CSV, JSON |
+| Head of Sessions and Groups | The page, as CSV its table | HTML, CSV, JSON |
+| The bar of the map | The page, as CSV who wrote to whom, as SVG or PNG the drawing as you see it | HTML, CSV, JSON, SVG, PNG |
+| Usage, **New tokens per day** | The table or the chart | CSV, JSON, SVG, PNG |
+| Usage, **Left out by murmur** and **The same conversations, other ways** | The chart | SVG, PNG |
 | Search | Every hit of the words and filters, not only the hits on screen | HTML, CSV, JSON |
-| A table: Members, the two of Usage, the lists of Health, **Right now** | That table | CSV, JSON |
+| A table: Members, the sessions of Usage, the lists of Health, **Right now** | That table | CSV, JSON |
 
-A file holds what the page shows: the period, group and session of Usage, the tab, filters and order of Sessions and Groups, the period of the map. Its title says what the page was narrowed to, such as **Usage, last 14 days, @team-api**. The drawing of the map is not in it.
+A file holds what the page shows: the period, group and session of Usage, the tab, filters and order of Sessions and Groups, the period of the map. Its title says what the page was narrowed to, such as **Usage, last 14 days, @team-api**. The drawing of the map comes with your zoom and position, in the colors of your theme.
 
 **Leave out folders and session ids** in the same menu also leaves out machine names. The text of messages stays as it is. The browser keeps your choice.
 

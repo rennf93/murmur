@@ -35,7 +35,7 @@ function written(node: Node): Node | undefined {
 const GLOBALS = new Set([...Object.getOwnPropertyNames(globalThis), 'window', 'document', 'location', 'history', 'localStorage', 'sessionStorage',
   'addEventListener', 'removeEventListener', 'dispatchEvent', 'MouseEvent', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame',
   'innerWidth', 'innerHeight', 'getSelection', 'open', 'Node', 'Element', 'HTMLElement', 'DocumentFragment', 'EventSource', 'ResizeObserver',
-  'IntersectionObserver', 'MutationObserver', 'CSS', 'scrollTo',
+  'IntersectionObserver', 'MutationObserver', 'CSS', 'scrollTo', 'Image', 'XMLSerializer',
   // theme.js, a plain script every page loads first.
   'root', 'mqDark']);
 

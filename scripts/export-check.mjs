@@ -1,7 +1,7 @@
 // Exports from a private broker with invented data and checks the files against its database: node scripts/export-check.mjs
 // Needs a build (npm run build), python3 and what chrome.mjs needs.
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -42,6 +42,7 @@ let broker;
 let step;
 let store;
 const clients = [];
+const dashboards = [];
 
 // Also when chrome.mjs gives up and ends the process.
 process.on('exit', () => rmSync(work, { recursive: true, force: true, maxRetries: 5 }));
@@ -554,6 +555,7 @@ async function checkButtons(devtools, ids) {
   await client.request({ type: 'register', owner: true, clientKind: 'cli', ancestors: [], ...thisMachineRef() });
   const access = new Access(home);
   const dashboard = await startDashboard(client, { port: 0, access, busToken: ids.token });
+  dashboards.push(dashboard);
   const down = join(work, 'down');
   mkdirSync(down);
   const base = 'http://127.0.0.1:' + String(dashboard.port) + '/';
@@ -566,17 +568,30 @@ async function checkButtons(devtools, ids) {
   /** The one file the browser saves. */
   const saved = async (what) => {
     for (let i = 0; i < 400; i++) {
-      const names = readdirSync(down).filter((n) => n.startsWith('murmur-') && !n.endsWith('.crdownload'));
-      if (names.length) {
-        const text = readFileSync(join(down, names[0]), 'utf8');
+      const all = readdirSync(down);
+      const names = all.filter((n) => n.startsWith('murmur-') && !n.endsWith('.crdownload'));
+      // Chrome holds the name with an empty file while it writes beside it.
+      if (names.length && !all.some((n) => n.endsWith('.crdownload')) && statSync(join(down, names[0])).size) {
+        const bytes = readFileSync(join(down, names[0]));
         rmSync(join(down, names[0]));
-        return { name: names[0], text };
+        return { name: names[0], bytes, text: bytes.toString() };
       }
       await later(25);
     }
     throw new Error('the dashboard: no file for ' + what);
   };
   let count = 0;
+  const grab = async (what, format) => {
+    await press(page, button(what));
+    await choose(page, format);
+    return saved(what + ' as ' + format);
+  };
+  // A PNG says its size in its first chunk, IHDR.
+  const twice = (png, svg, what) => {
+    const size = /<svg[^>]*? width="(\d+)" height="(\d+)"/.exec(svg);
+    const got = png.subarray(12, 16).toString() === 'IHDR' && [png.readUInt32BE(16), png.readUInt32BE(20)].join('x');
+    check(size && got === [2 * size[1], 2 * size[2]].join('x'), what + ': the PNG is ' + got + ', the SVG ' + size?.slice(1).join('x'));
+  };
   const exports = async (what, format, wanted, anyOrder) => {
     await press(page, button(what));
     await choose(page, format);
@@ -608,6 +623,22 @@ async function checkButtons(devtools, ids) {
   await until(page, 'all days', `(() => { const b = [...document.querySelectorAll('.seg2 button')].find((x) => x.textContent === 'All'); b?.click(); return !!b; })()`);
   await until(page, 'all days on screen', `[...document.querySelectorAll('.seg2 button')].some((x) => x.textContent === 'All' && x.getAttribute('aria-checked') === 'true')`);
   await exports('usage', 'JSON', 'usage.json');
+  // The seeded bus has no full day counted, so the page has no chart of other ways and no button for it.
+  const charts = ['the daily numbers', 'the chart of what was left out'];
+  for (const what of charts) {
+    const svg = await grab(what, 'SVG');
+    sameFile(svg.text, readFileSync(join(out, 'usage-svg', svg.name), 'utf8'), 'the button "' + what + '" as SVG against usage-svg/' + svg.name);
+    twice((await grab(what, 'PNG')).bytes, svg.text, what);
+    count += 1;
+  }
+  await go('map?period=all');
+  await until(page, 'the drawing', `!!document.querySelector('.mp-point')`);
+  const drawing = await grab('the map', 'SVG');
+  const file = join(work, 'map.svg');
+  writeFileSync(file, drawing.bytes);
+  await run('python3', ['-I', '-c', 'import sys, xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])', file]);
+  check(!/ class=| data-|<script/.test(drawing.text) && drawing.text.includes('<circle'), 'the map drawing holds page attributes, or no point');
+  twice((await grab('the map', 'PNG')).bytes, drawing.text, 'the map');
   await go('sessions');
   // The page has its own order of sessions, the command the broker's: the same lines, sorted.
   await exports('the sessions', 'CSV', 'sessions.csv', true);
@@ -648,7 +679,6 @@ async function checkButtons(devtools, ids) {
   check(!readdirSync(down).some((n) => n.startsWith('murmur-')), 'a stopped or refused export left ' + readdirSync(down).join(', '));
   check(devtools.problems.length === 0, 'the dashboard: ' + devtools.problems.slice(0, 3).join(', '));
   await close();
-  await dashboard.close();
   passed.push(count + ' files saved by the buttons of the dashboard are what the command writes; a stopped and a refused export save nothing');
 }
 
@@ -671,6 +701,7 @@ try {
 } catch (e) {
   failures.push(e.stderr || e.stack || String(e));
 } finally {
+  for (const d of dashboards) await d.close();
   for (const c of clients) c.close();
   await broker?.stop();
   store?.close();

@@ -62,7 +62,7 @@ function build() {
     visit(to.getAttribute('href'), { replace: true });
   });
   tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
-  const save = downloadBtn('this group', PAGE, (read, ctx) => read.group(ctx, one.name), () => '@' + one.name);
+  const save = downloadBtn('this group', PAGE, (read, ctx) => read.group(ctx, one.name), { title: () => '@' + one.name });
   const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta),
     h('div', { class: 'ph-btns' }, fresh, msg, copyBtn('group handle', () => '@' + one.name),
       save));

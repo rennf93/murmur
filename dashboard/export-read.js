@@ -227,9 +227,9 @@ export async function overview(ctx, handles, hits) {
   };
 }
 
-/** One table of what a reader gave. named: the file says which, as where the command writes several. */
+/** One table or chart of what a reader gave. named: the file says which, as where the command writes several. */
 export function only(found, title, named = true) {
-  const sheet = found.parts.find((p) => p.kind === 'sheet' && p.title === title);
-  if (sheet === undefined) throw new ExportError('this table holds only what the switch leaves out');
-  return { name: named ? found.name + ' ' + title : found.name, title: titled(title, found.narrowed), parts: [sheet] };
+  const part = found.parts.find((p) => p.title === title);
+  if (part === undefined) throw new ExportError('this table holds only what the switch leaves out');
+  return { name: named ? found.name + ' ' + title : found.name, title: titled(title, found.narrowed), parts: [part] };
 }

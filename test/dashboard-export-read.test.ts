@@ -61,6 +61,11 @@ describe('one table of a page', () => {
     expect([found.name, found.title, found.parts.length]).toEqual([name, 'By session', 1]);
   });
 
+  it('can be a chart, named as the command names its file', async () => {
+    const found = read.only(await read.usage(ctx(), { days: 7 }), 'New tokens per day');
+    expect([found.name, found.parts.length, found.parts[0].kind]).toEqual(['usage New tokens per day', 1, 'chart']);
+  });
+
   it('that the switch leaves out altogether is refused', async () => {
     const all = await read.health(ctx(true));
     expect(() => read.only(all, 'Machines')).toThrow('this table holds only what the switch leaves out');

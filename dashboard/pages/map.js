@@ -3,7 +3,7 @@ import { debounce, h, radioGroup, typing } from '../dom.js';
 import { state, onRedraw } from '../state.js';
 import { nameOf, peerOf } from '../format.js';
 import { api } from '../api.js';
-import { ALL, downloadBtn } from '../download.js';
+import { ALL, MAP_SAYS, PICTURE, downloadBtn } from '../download.js';
 import { askFor, asked, map, where, withAsked } from '../links.js';
 import { draw, failure, load, none, restartNote, skeleton } from '../rows.js';
 import { DURING, PERIODS, around, buildGraph, chosenFrom, namedAround, threadId } from '../map-graph.js';
@@ -153,8 +153,14 @@ const PERIOD_OPTIONS = [
   { label: 'Week', value: 'week', tip: 'Messages of the last week' },
   { label: 'All', value: 'all', tip: 'Every stored message' },
 ];
-/** An export holds the pairs of the period shown. */
-const readMap = (read, ctx) => read.map(ctx, since(), { hour: 'last hour', '': 'last day', week: 'last week' }[view.period]);
+/** An export holds the pairs of the period shown, and a picture of it the drawing as it stands. */
+async function readMap(read, ctx, as) {
+  const narrowed = { hour: 'last hour', '': 'last day', week: 'last week' }[view.period];
+  if (!PICTURE.includes(as)) return read.map(ctx, since(), narrowed);
+  const { mapPicture } = await import('../map-picture.js');
+  const title = ['Map', narrowed].filter(Boolean).join(', ');
+  return { name: 'map', title, parts: [{ kind: 'chart', title, svg: mapPicture(document.querySelector('.mp-svg'), title) }] };
+}
 
 function controls() {
   ui.field = h('input', {
@@ -173,7 +179,7 @@ function controls() {
     toggle('threads', 'Threads', view.threads, () => ({ threads: !view.threads })),
     toggle('groups', 'Groups', view.groups, () => ({ groups: !view.groups })),
   ];
-  ui.save = downloadBtn('the map', ALL, readMap);
+  ui.save = downloadBtn('the map', [...ALL, ...PICTURE], readMap, { subs: MAP_SAYS });
   return h('div', { class: 'mp-bar' }, ui.period, ui.chips, ui.field, ui.save);
 }
 const tool = (label, text, onclick) => h('button', { type: 'button', class: 'icon-btn', 'aria-label': label, text,

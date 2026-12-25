@@ -1097,7 +1097,7 @@ describe('the download button', () => {
 
   async function bench(refuse = false): Promise<{
     menus: Item[][]; toasts: unknown[][]; files: Array<{ name: string; blob: Blob }>; store: Map<string, string>; leaving: Set<(e: object) => void>;
-    button: (read?: (reader: unknown, ctx: Read) => unknown) => Button; choose: (label: string) => Promise<void>; press: (b: Button) => void;
+    button: (read?: (reader: unknown, ctx: Read) => unknown, formats?: string[]) => Button; choose: (label: string) => Promise<void>; press: (b: Button) => void;
     exportItem: (what: string) => Item;
   }> {
     vi.resetModules();
@@ -1134,7 +1134,7 @@ describe('the download button', () => {
     };
     return {
       menus, toasts, files, store, leaving,
-      button: (read = () => FOUND) => { const b = at.downloadBtn('sessions', at.TABLE, read); buttons.push(b); return b; },
+      button: (read = () => FOUND, formats = at.TABLE) => { const b = at.downloadBtn('sessions', formats, read); buttons.push(b); return b; },
       press: (b) => b.listeners.click!(),
       // The export ends with a notice: the modules it loads first take no time a fake clock knows.
       choose: async (label) => {
@@ -1163,6 +1163,25 @@ describe('the download button', () => {
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x');
+  });
+
+  it.each<[string, string, Blob | null, string]>([
+    ['SVG', 'the drawing itself', null, '<svg/>'],
+    ['PNG', 'it at twice its size', new Blob(['png']), 'png'],
+    ['PNG', 'nothing where the canvas gives no picture', null, 'This browser could not make the picture. Save it as SVG.'],
+  ])('saves %s as %s', async (label, _n, painted, holds) => {
+    const at = await bench();
+    const drawn: unknown[][] = [];
+    vi.stubGlobal('Image', class { src = ''; width = 4; height = 3; decode(): Promise<void> { return Promise.resolve(); } });
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => (tag !== 'canvas' ? create(tag)
+      : Object.assign(new El(tag), { getContext: () => ({ drawImage: (...a: unknown[]) => drawn.push(a.slice(1)) }),
+        toBlob: (done: (b: Blob | null) => void) => done(painted) }))) as typeof document.createElement);
+    at.press(at.button(() => ({ name: 'usage', title: 'Usage', parts: [{ kind: 'chart', title: 'Usage', svg: '<svg/>' }] }), ['svg', 'png']));
+    await at.choose(label);
+    if (holds.startsWith('This')) expect([at.files, at.toasts]).toEqual([[], [[holds, 'err']]]);
+    else expect(await at.files[0]!.blob.text()).toBe(holds);
+    if (painted) expect(drawn).toEqual([[0, 0, 8, 6]]);
   });
 
   it('keeps the switch in the browser and opens the menu again with it', async () => {

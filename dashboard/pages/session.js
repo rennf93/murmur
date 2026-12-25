@@ -364,7 +364,7 @@ function build() {
   const groups = panel('Groups');
   const threads = panel('Threads');
   waiting.body.className = 'panel-rows';
-  const save = downloadBtn('this session', PAGE, (read, ctx) => read.session(ctx, one.name), () => one.name);
+  const save = downloadBtn('this session', PAGE, (read, ctx) => read.session(ctx, one.name), { title: () => one.name });
   const all = h('div', { class: 'ph-body' },
     h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, save, more)), old,
     h('div', { class: 'duo' }, h('div', { class: 'col' }, waiting.el, groups.el), h('div', { class: 'col' }, details.el)), threads.el);

@@ -4,7 +4,7 @@ import { empty, h, radioGroup } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import { MEASURED_SAYS, ESTIMATE_SAYS, SESSION_SAYS, DATE_SHORT, SHORT, TIME, clientName, fmtN, nameOf, nameTip, peerOf, plural } from '../format.js';
 import { api } from '../api.js';
-import { PAGE, TABLE, downloadBtn } from '../download.js';
+import { CHART_SAYS, PAGE, PICTURE, TABLE, downloadBtn } from '../download.js';
 import { copyBtn, openMenu } from '../windows.js';
 import { asked, session, usage, withAsked } from '../links.js';
 import { avatar } from '../people.js';
@@ -108,6 +108,9 @@ const narrowed = () => [view.days && 'last ' + view.days + ' days', view.group &
 const readUsage = (read, ctx) => read.usage(ctx, { days: view.days, group: view.group, session: view.session },
   sorted(data.sessions).map((s) => s.handle), narrowed());
 const tableBtn = (what, title) => downloadBtn(what, TABLE, async (read, ctx) => read.only(await readUsage(read, ctx), title));
+/** A chart as the command draws it. table: the sheet of its numbers, where the same button saves that too. */
+const chartBtn = (what, chart, table) => downloadBtn(what, table ? [...TABLE, ...PICTURE] : PICTURE, async (read, ctx, as) =>
+  read.only(await readUsage(read, ctx), PICTURE.includes(as) ? chart : table), { subs: CHART_SAYS });
 const panel = (title, explain, extra, ...kids) => h('section', { class: 'panel', 'aria-label': title },
   h('div', { class: 'panel-h' }, h('h2', { text: title, tabindex: '-1' }), explain, h('span', { class: 'spacer' }), extra), ...kids);
 const estimate = () => h('span', { class: 'badge', tip: ESTIMATE_SAYS, text: 'Estimate' });
@@ -149,7 +152,8 @@ function chartPanel() {
   const el = panel('New tokens per day', why('New tokens per day', 'Each session reports the token counts its own CLI writes down. '
     + 'Only numbers leave the session, never text.', 'Subagents count toward the session that started them. Choose a day to see it alone.'),
   [h('span', { class: 'badge ok', tip: MEASURED_SAYS, text: 'Measured' }), swap, copyBtn('daily numbers', () => sheet([['Day', 'New', 'From cache'],
-    ...period.days.toReversed().map((d) => [d.day, d.fresh, d.cached])])), tableBtn('the daily numbers', 'Tokens per day')], h('div', { class: 'panel-b' },
+    ...period.days.toReversed().map((d) => [d.day, d.fresh, d.cached])])),
+  chartBtn('the daily numbers', 'New tokens per day', 'Tokens per day')], h('div', { class: 'panel-b' },
     view.table ? dayTable(period.days, period.since, dateOf, num, chosen)
       : bars(period.days, period.since, dateOf, (n) => SHORT.format(n), { animate: !drawn, was, ...chosen })));
   el.classList.add('u-days');
@@ -179,7 +183,7 @@ function leftPanel() {
   const el = panel('Left out by murmur', why('Left out, part by part', 'murmur knows how many characters it served and how many the full '
     + 'text had. The difference, divided by 4, is the estimate in tokens.', 'It can go below zero in a quiet week, and then this page says so. '
     + 'Choose a row to see what is behind it.'),
-  estimate(), h('div', { class: 'panel-b u-left' },
+  [estimate(), chartBtn('the chart of what was left out', 'Left out by murmur, part by part (tokens, estimate)')], h('div', { class: 'panel-b u-left' },
     rows.map(([name, label, value, line]) => barRow(name, label, value, max, line)), barRow('net', said, total, max, null, 'net')));
   leftHead = el.querySelector('h2');
   return el;
@@ -207,7 +211,8 @@ function otherPanel() {
   };
   const rows = ways(other).map(([name, label, chars]) => [name, label, chars, ...under[name]]);
   const max = Math.max(1, ...rows.map((r) => r[2]));
-  return panel('The same conversations, other ways', otherWhy(), estimate(), h('div', { class: 'panel-b' },
+  return panel('The same conversations, other ways', otherWhy(), [estimate(),
+    chartBtn('the chart of other ways', 'The same conversations, other ways (tokens, estimate)')], h('div', { class: 'panel-b' },
     h('p', { class: 'muted', text: 'Since ' + dateOf(other.since) + (other.since === dayAfter(since) ? ', the first full day of counting' : '')
       + '. Fewer tokens is better.' }),
     rows.map(([name, label, chars, line, cls]) => h('div', { class: 'cmp' + (cls ? ' ' + cls : '') }, opener(name, 'cmp-btn',
