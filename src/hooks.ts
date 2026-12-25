@@ -256,7 +256,7 @@ function startOf(prompt: string): number | 'kept' | undefined {
   if (afterReminders(prompt).startsWith('<task-notification')) {
     return 'kept';
   }
-  const id = /\[murmur m(\d+) t/.exec(prompt) ?? (prompt.includes(BELL) ? /\(m(\d+)\)/.exec(prompt) : null);
+  const id = /\[murmur m(\d{1,15}) t/.exec(prompt) ?? (prompt.includes(BELL) ? /\(m(\d{1,15})\)/.exec(prompt) : null);
   return id === null ? undefined : Number(id[1]);
 }
 

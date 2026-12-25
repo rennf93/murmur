@@ -4582,6 +4582,14 @@ describe('a session asking its user', () => {
     expect(core.tail(0).messages.at(-1)!.body).toBe('Ship otter?');
   });
 
+  it('keeps the words of a question that the question window follows in the same turn', () => {
+    core.askOwner(id, 'Stopped?');
+    const stopped = open()!;
+    core.askOwner(id, 'Window?', true);
+    expect(open()).not.toBe(stopped);
+    expect(store.messageById(stopped)!.body).toBe('Stopped?');
+  });
+
   it('cuts a long rewrite as it cuts a long message', () => {
     core.askOwner(id, 'Go?');
     core.askOwner(id, 'x'.repeat(MAX_BODY_CHARS + 1));
@@ -4611,7 +4619,7 @@ describe('a session asking its user', () => {
     const sent = core.askOwner(id, 'Ask @beta first?')!;
     const copy = store.messageById(open()!)!;
     expect(sent.threadId).toBe(threadId);
-    expect(sent.pushes.map((p) => p.recipient)).toEqual(['boss']);
+    expect(sent.pushes.map((p) => [p.recipient, p.text.includes('you were added to this reply')])).toEqual([['boss', false]]);
     expect(copy).toMatchObject({ threadId, inReplyTo: messageId, isReply: false, kind: 'question' });
     expect(store.getDeliveries(copy.id).map((d) => d.recipient)).toEqual(['boss']);
     expect(state(messageId)).toBe('queued');
@@ -4622,6 +4630,16 @@ describe('a session asking its user', () => {
     expect(state(copy.id)).toBe('delivered');
     expect(store.unanswered(0, now + 1).map((u) => u.messageId)).toContain(messageId);
     expect(store.versus(0, now + 1, null)).toMatchObject({ answered: 0 });
+  });
+
+  it('answers nothing in the full thread that the one of its start goes on from', () => {
+    const asked = startedBy();
+    fillThread(store, asked.threadId);
+    const next = core.send('beta', { threadId: asked.threadId, to: [asker()], body: 'and this' }).result;
+    expect(next.threadId).not.toBe(asked.threadId);
+    core.startTurn(id, next.messageId);
+    expect(core.askOwner(id, 'Go?')!.threadId).toBe(next.threadId);
+    expect(store.unanswered(0, now + 1).map((u) => u.messageId)).toContain(asked.messageId);
   });
 
   it('leaves the ask a session made in that thread as its latest', () => {
@@ -4973,7 +4991,9 @@ describe('replies to others in a thread of three or more', () => {
   it('starts a session that joins at its first message there', () => {
     const { threadId, messageId } = thread(['ben']);
     const early = reply('ben', messageId, 'early');
+    expect(store.toldSeq('cat', threadId)).toBeNull();
     const late = core.send('ann', { threadId, to: ['cat'], body: 'you too' }).result.messageId;
+    expect(['ann', 'ben', 'cat'].map((h) => store.toldSeq(h, threadId))).toEqual([0, 0, 2]);
     expect(news('cat')).toBeUndefined();
     const m = reply('ben', late, 'late');
     expect(news('cat')).toContain('1 new, m' + String(m));

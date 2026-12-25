@@ -1086,7 +1086,7 @@ export class MurmurCore {
   // True for a session that only a reply's to brought in. A correction keeps
   // the standing each recipient had in the message it corrects.
   private wasAdded(row: MessageRow, recipient: string): boolean {
-    if (row.inReplyTo === null) {
+    if (row.inReplyTo === null || !row.isReply) {
       return false;
     }
     const parent = this.store.messageById(row.inReplyTo) as MessageRow;
@@ -1263,8 +1263,8 @@ export class MurmurCore {
       if (open.body === body) {
         return null;
       }
-      // Asked again in the same turn, with nothing after it: the copy takes the new words.
-      if (held!.fresh && this.store.threadLatestSeq(open.threadId) === open.seq) {
+      // Asked again in the same turn and the same way, with nothing after it: the copy takes the new words.
+      if (held!.fresh && held!.window === window && this.store.threadLatestSeq(open.threadId) === open.seq) {
         this.rewrite(row.handle, owner, open, body);
         this.store.putOpenQuestion(sessionId, open.threadId, open.id, window);
         return { threadId: open.threadId, pushes: [] };

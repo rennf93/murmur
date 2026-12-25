@@ -654,6 +654,7 @@ describe('the open question', () => {
     ['prompt', 'a delivery', { prompt: ' [murmur m7 t2 from ann] hi [murmur m9 t2 from ben]' }, { start: 7 }],
     ['prompt', 'a delivery after a reminder', { prompt: '<system-reminder>a</system-reminder>[murmur m7 t2 from ann] hi' }, { start: 7 }],
     ['prompt', 'a delivery in another session message', { prompt: 'Another Claude session sent a message: <cross-session-message>[murmur m8 t2 from ann] hi' }, { start: 8 }],
+    ['prompt', 'a tag with no real id', { prompt: '[murmur m' + '9'.repeat(400) + ' t2 from ann] hi' }, {}],
     ['prompt', 'a typed quote of a delivery', { prompt: 'what is [murmur m7 t2 from ann]?' }, { typed: true }],
     ['prompt', 'a task notification that quotes one', { prompt: '<system-reminder>a</system-reminder><task-notification>[murmur m7 t2' }, { start: 'kept' }],
     ['prompt', 'a wrapped bell', { prompt: 'Another Claude session sent a message: ' + bellText(6) }, { start: 6 }],

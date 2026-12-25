@@ -649,6 +649,8 @@ describe('Store', () => {
       ['sessionByCliId', () => store.sessionByCliId('claude', 'x')],
       ['sessionsForHandle', () => store.sessionsForHandle('b')],
       ['markDelivered', () => store.markDelivered(id, 'b', 2)],
+      ['addDeliveries', () => store.addDeliveries(id, ['c'], 2)],
+      ['unheardReplies', () => store.unheardReplies('b', 1)],
     ];
     for (const [name, call] of calls) {
       const scans = plansOf(call).filter((detail) => /^SCAN\b/.test(detail));
@@ -1356,6 +1358,18 @@ describe('a database from before questions stayed in their thread', () => {
       expect(store.openQuestions(session!.id)).toEqual([{ threadId, messageId: id, fresh: false, window: false }]);
       // What was stored counts as seen; the owner has no marks.
       expect([store.toldSeq('ann', threadId), store.toldSeq('boss', threadId)]).toEqual([0, null]);
+      store.close();
+    }
+    // An older version ran on this database for a while and asked once more.
+    const older = new Database(dbPath);
+    older.prepare('UPDATE sessions SET ask_id = ?').run(id);
+    older.exec('DELETE FROM open_questions');
+    older.close();
+    for (const left of [1, 0]) {
+      store = Store.open(dbPath);
+      const [session] = store.sessionsForHandle('ann');
+      expect(store.openQuestions(session!.id)).toHaveLength(left);
+      store.dropOpenQuestion(session!.id, threadId);
       store.close();
     }
     store = Store.open(dbPath);
