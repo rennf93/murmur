@@ -1962,10 +1962,12 @@ export class Store {
     return recs.map((r) => ({ sender: r.sender, body: r.body, to: JSON.parse(r.to_json) as string[], refs: JSON.parse(r.refs_json) as string[] }));
   }
 
-  // The groups that own a thread: a group that only lists sessions is no team.
+  // The groups that own a thread: a group that only lists sessions is no team. The owner is no member of one:
+  // they are in every thread they wrote in, which would tell nothing about whose work it is.
   teams(): Record<string, string[]> {
+    const owners = new Set(this.listPeers().filter((p) => p.isOwner).map((p) => p.handle));
     const owning = new Set((this.stmt('SELECT DISTINCT group_name AS handle FROM threads WHERE group_name IS NOT NULL').all() as HandleRecord[]).map((r) => r.handle));
-    return Object.fromEntries(this.listGroups().filter((g) => owning.has(g.name)).map((g) => [g.name, g.members]));
+    return Object.fromEntries(this.listGroups().filter((g) => owning.has(g.name)).map((g) => [g.name, g.members.filter((m) => !owners.has(m))]));
   }
 
   setTitled(threadId: number, n: number): void {

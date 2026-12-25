@@ -1414,7 +1414,8 @@ export class Broker {
     if (action === 'reload') {
       this.assistant.reload();
     }
-    return this.assistant.state();
+    const state = this.assistant.state();
+    return { ...state, changes: state.changes.map((c) => ({ ...c, label: this.core.titled(c.threadId).label })) };
   }
 
   // The owner's answers alone carry what people read in place of a thread's name.

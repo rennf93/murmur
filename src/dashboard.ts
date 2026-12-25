@@ -7,7 +7,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DamagedFile, browserName } from './access.js';
 import type { Access } from './access.js';
-import { AssistantFile, validLimit, validModel } from './assistant.js';
+import { AssistantFile, offSetup, validLimit, validModel } from './assistant.js';
 import type { AssistantSetup } from './assistant.js';
 import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } from './address.js';
 import type { Lookup } from './address.js';
@@ -872,7 +872,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     if (isRemoteHome(access.home)) {
       return { remote: true };
     }
-    let setup: AssistantSetup = { on: false, provider: 'claude', model: 'haiku', address: null, limit: 50_000, since: 0 };
+    let setup = offSetup();
     let damaged = false;
     try {
       setup = new AssistantFile(access.home).read();

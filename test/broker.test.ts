@@ -5439,7 +5439,7 @@ describe('the assistant over the wire', () => {
     vi.setSystemTime(Date.now() + 11 * 60_000);
     await ask(page, { action: 'reload' });
     await vi.advanceTimersByTimeAsync(1);
-    expect(await ask(page, { action: 'state' })).toMatchObject({ changes: [{ title: TITLE }] });
+    expect(await ask(page, { action: 'state' })).toMatchObject({ changes: [{ title: TITLE, label: TITLE }] });
 
     const shown = { title: TITLE, titleBy: 'assistant', theme: 'Desk', label: TITLE };
     for (const owner of [page, command]) {

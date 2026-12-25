@@ -236,10 +236,19 @@ describe('what it writes', () => {
     await run();
     expect([titleOf(mine), groupOf(mine), core.titled(mine).theme]).toEqual(['Export drops a day', 'team-a', undefined]);
     expect([groupOf(other), core.titled(other).theme]).toEqual([null, undefined]);
-    expect(changes().map((c) => [c.threadId, c.titleWas, c.title, c.groupWas, c.groupNow, c.label])).toEqual([
+    expect(changes().map((c) => [c.threadId, c.titleWas, c.title, c.groupWas, c.groupNow, titleOf(c.threadId)])).toEqual([
       [other, null, 'Export drops a day', null, null, 'Export drops a day'],
       [mine, null, 'Export drops a day', null, 'team-a', 'Export drops a day'],
     ]);
+  });
+
+  it('does not count the owner as a member of a team', async () => {
+    team('team-a', ['boss', 'cid']);
+    const id = say(null, 'a', { to: ['boss'] });
+    answer = named(() => 'T', 'team-a');
+    await run();
+    expect(asked[0]!.teams).toEqual({ 'team-a': ['cid'] });
+    expect([titleOf(id), groupOf(id)]).toEqual(['T', null]);
   });
 
   it('keeps a theme for a thread without a team', async () => {
@@ -275,7 +284,8 @@ describe('what it writes', () => {
     expect([titleOf(cleared), groupOf(cleared)]).toEqual(['T' + String(cleared), null]);
     expect([titleOf(byAgent), groupOf(byAgent)]).toEqual(['T' + String(byAgent), 'team-a']);
     expect(core.titled(byOwner)).not.toHaveProperty('title');
-    expect(changes().find((c) => c.threadId === byOwner)).toMatchObject({ title: null, groupNow: 'team-a', label: 'Mine' });
+    expect(changes().find((c) => c.threadId === byOwner)).toMatchObject({ title: null, groupNow: 'team-a' });
+    expect(titleOf(byOwner)).toBe('Mine');
   });
 
   it('gives a title again once the owner clears their name, and does not send what it may not change', async () => {
@@ -472,9 +482,9 @@ describe('the daily limit and failures', () => {
 
   it('waits 10 minutes after a failure, doubling to 60, and counts what it cost', async () => {
     fill(1);
-    answer = () => new ModelError('no credit', 5);
+    answer = () => new ModelError('no login', 0);
     await run();
-    expect(assistant.state()).toMatchObject({ used: 5, pausedUntil: Date.now() + 10 * MINUTE, error: { provider: 'claude', model: 'haiku', message: 'no credit' } });
+    expect(assistant.state()).toMatchObject({ used: 0, pausedUntil: Date.now() + 10 * MINUTE, error: { provider: 'claude', model: 'haiku', message: 'no login' } });
     for (const [i, minutes] of [10, 20, 40, 60, 60].entries()) {
       assistant.poke();
       await pass(minutes * MINUTE - 1000);
@@ -488,15 +498,23 @@ describe('the daily limit and failures', () => {
     expect(assistant.state()).toMatchObject({ pausedUntil: Date.now() + 10 * MINUTE, error: { message: 'odd' } });
   });
 
-  it('does not ask while a timer fires within a pause', async () => {
-    say(null, 'a');
-    answer = () => new ModelError('down', 0);
+  it('asks one thread at a time after a failure, and gives up only the one the provider charged for and refused', async () => {
+    const [a, bad, b, c] = [1, 2, 3, 4].map((i) => say(null, i === 2 ? 'refused' : 'fine ' + String(i), { at: HOUR_AGO + i }));
+    answer = (asked) => (asked.threads.some((t) => t.first === 'refused') ? new ModelError('cannot', 5) : named(() => 'T')(asked));
     await run();
-    // A poke that comes first sets the timer before the pause ends.
-    await pass(1);
-    assistant.poke();
-    await pass(10 * MINUTE);
-    expect(asked.length).toBeGreaterThanOrEqual(1);
+    for (let i = 0; i < 8; i += 1) await pass(10 * MINUTE);
+    expect([a!, b!, c!, bad!].map(titleOf)).toEqual(['T', 'T', 'T', 'refused']);
+    expect(asked.filter((q) => q.threads.length === 1 && q.threads[0]!.id === bad)).toHaveLength(1);
+    const calls = asked.length;
+    await pass(60 * MINUTE);
+    expect([asked.length, assistant.state().used]).toEqual([calls, asked.reduce((n, q) => n + (q.threads.some((t) => t.id === bad) ? 5 : 100), 0)]);
+  });
+
+  it('pauses no longer for a thread it gives up', async () => {
+    say(null, 'a');
+    answer = () => new ModelError('cannot', 5);
+    await run();
+    expect([assistant.state().pausedUntil, store.conversations(0)[0]!.titledN]).toEqual([Date.now() + 10 * MINUTE, 1]);
   });
 
   it('runs one call at a time: a try and another look wait for the one under way', async () => {

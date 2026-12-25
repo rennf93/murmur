@@ -123,6 +123,9 @@ beforeAll(async () => {
   core.countServed('lead', 'card', 60, 20, 100);
   await ask(owner, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
   real = { thread: first.threadId, message: first.messageId, long: long.threadId };
+  // As the assistant leaves a thread: a title, a theme and a line in its log, and what the call cost.
+  store.assistantChange(toMe.threadId, { at: clock, model: 'haiku', titleWas: null, title: 'Changelog approval', theme: 'Release', group: null });
+  store.assistantCall({ at: clock, provider: 'claude', model: 'haiku', threads: 1, tokens: 900, ms: 5, error: null });
 
   const access = new Access(home);
   key = (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
@@ -201,6 +204,7 @@ describe('the demo in the docs', () => {
     ['map of one session', (_i, _g, h) => '/api/map?since=0&session=' + h],
     ['map of one group', (_i, g) => '/api/map?since=0&group=' + g],
     ['status', () => '/api/status'],
+    ['the assistant', () => '/api/assistant'],
     ['settings', () => '/api/settings'],
     ['groups', () => '/api/groups'],
     ['access', () => '/api/access'],
@@ -210,7 +214,44 @@ describe('the demo in the docs', () => {
     const got = await demo(url(await demoIds(), 'team-api', 'load-tester'));
     // A paged search keys its threads by id, and the ids differ: compare what one holds.
     const flat = (v: Json): Json => (v.threads === undefined ? v : { ...v, threads: Object.values(v.threads) });
-    expect(names(flat(got))).toEqual(names(flat(want)));
+    // Which threads have a title differs from bus to bus; their fields have a case of their own.
+    const titled = /\.(title|titleBy|theme|undo)$/;
+    const kept = (v: Json): string[] => names(flat(v)).filter((n) => !(/thread|inbox|message/.test(name) && titled.test(n)));
+    expect(kept(got)).toEqual(kept(want));
+  });
+
+  it('gives a titled thread the fields the server gives it', async () => {
+    const titled = async (ask: (path: string) => Promise<Json>): Promise<string[]> => {
+      const list = await ask('/api/threads?limit=200');
+      return names(list.filter((t: Json) => t.title !== undefined && t.theme !== undefined).map(({ title, titleBy, theme, undo, label }: Json) => ({ title, titleBy, theme, undo, label })));
+    };
+    expect(await titled(demo)).toEqual(await titled(served));
+  });
+
+  it('titles threads in the demo, and takes a change back', async () => {
+    const view = await demo('/api/assistant');
+    expect([view.on, view.provider, view.model, view.limit]).toEqual([true, 'claude', 'haiku', 50_000]);
+    expect(view.changes.filter((c: Json) => c.undoneAt !== null)).toHaveLength(1);
+    const filed = view.changes.find((c: Json) => c.groupNow !== null);
+    const read = async (): Promise<Json> => demo('/api/thread?full=1&threadId=' + String(filed.threadId));
+    expect(await read()).toMatchObject({ title: filed.title, label: filed.title, titleBy: 'assistant', undo: filed.id, group: filed.groupNow });
+    expect(await demo('/api/assistant/undo', { change: filed.id })).toEqual({ undone: true });
+    const back = await read();
+    expect([back.title, back.label, back.group]).toEqual([undefined, back.name, null]);
+    expect(await demo('/api/assistant/undo', { change: filed.id })).toEqual({ undone: false });
+  });
+
+  it('changes the demo assistant as the server would', async () => {
+    expect(await demo('/api/assistant', { provider: 'local', model: 'qwen3-30b' })).toMatchObject({ provider: 'local', address: null });
+    expect(await demo('/api/assistant/models', { provider: 'local' })).toEqual({ reason: 'give the address of the server first' });
+    expect(await demo('/api/assistant/try', {})).toEqual({ ok: false, reason: 'give the address of the server first' });
+    expect((await demo('/api/assistant', { limit: 0 })).error.code).toBe('bad_request');
+    expect(await demo('/api/assistant', { address: 'http://pc.lan:8080/' })).toMatchObject({ address: 'http://pc.lan:8080' });
+    expect((await demo('/api/assistant/models', { provider: 'local' })).models.length).toBeGreaterThan(0);
+    await demo('/api/assistant', { provider: 'claude', model: 'haiku' });
+    const before = (await demo('/api/assistant')).used;
+    const tried = await demo('/api/assistant/try', {});
+    expect([tried.threads.length, (await demo('/api/assistant')).used]).toEqual([3, before + tried.tokens]);
   });
 
   it('streams messages in the shape the server streams', async () => {
