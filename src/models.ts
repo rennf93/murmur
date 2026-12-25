@@ -101,7 +101,7 @@ export function runTool(
       reject(new Error(why));
     });
     const stopped = (): void => end('stopped');
-    const timer = setTimeout(() => end('did not answer in ' + String(opts.limitMs / 1000) + ' s'), opts.limitMs);
+    const timer = setTimeout(() => end('did not answer in ' + String(Math.round(opts.limitMs / 100) / 10) + ' s'), opts.limitMs);
     opts.signal?.addEventListener('abort', stopped);
     const take = (into: Buffer[]) => (chunk: Buffer): void => {
       size += chunk.length;
