@@ -1232,13 +1232,14 @@ export class Store {
     return rows.map((r) => ({ id: r.id, name: r.name, open: r.state === null && r.archived_at === null }));
   }
 
-  // The newest thread that holds questions the session asked its user; answered once it was closed or the owner wrote there,
-  // in the full thread before it or in the one after it.
+  // Where the session's last question to its user stands, whoever began that thread: a full one is gone on from by anybody.
+  // Answered once it was closed or the owner wrote there, or in the full threads before it.
   askThread(handle: string): { threadId: number; asked: string; answered: boolean } | null {
     const rec = this.stmt(
-      'SELECT t.id, m.body, (t.state IS NOT NULL OR t.archived_at IS NOT NULL OR EXISTS (SELECT 1 FROM messages o WHERE o.owner_by IS NOT NULL ' +
-      'AND o.thread_id IN (SELECT id FROM threads WHERE t.id IN (id, continues) OR id = t.continues))) AS answered ' +
-      'FROM threads t JOIN messages m ON m.id = t.ask_id WHERE t.created_by = ? ORDER BY t.id DESC LIMIT 1',
+      'WITH RECURSIVE last AS (SELECT t.id, t.continues, m.body, (t.state IS NOT NULL OR t.archived_at IS NOT NULL) AS closed ' +
+      'FROM threads t JOIN messages m ON m.id = t.ask_id WHERE m.sender = ? ORDER BY t.ask_id DESC, t.id DESC LIMIT 1), ' +
+      'chain(id, continues) AS (SELECT id, continues FROM last UNION SELECT t.id, t.continues FROM threads t JOIN chain c ON t.id = c.continues) ' +
+      'SELECT id, body, (closed OR EXISTS (SELECT 1 FROM messages WHERE owner_by IS NOT NULL AND thread_id IN (SELECT id FROM chain))) AS answered FROM last',
     ).get(handle) as { id: number; body: string; answered: number } | undefined;
     return rec === undefined ? null : { threadId: rec.id, asked: rec.body, answered: rec.answered === 1 };
   }

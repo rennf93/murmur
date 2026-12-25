@@ -4611,6 +4611,34 @@ describe('a session asking its user', () => {
     expect([first, onward]).not.toContain(next);
   });
 
+  it("stays in its own thread, not in a full one's next that another session began", () => {
+    const first = ask('Go?');
+    fillThread(store, first);
+    const other = core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'd', host: alive(10) });
+    const onward = core.send(other.handle, { threadId: first, to: [asker()], body: 'more' }).result.threadId;
+    advance(10 * 60 * 1000);
+    const theirs = core.askOwner(other.id, 'Delete it?')!.threadId;
+    expect([first, onward]).not.toContain(theirs);
+    expect(ask('Now?')).toBe(onward);
+    expect([meta(onward).name, meta(theirs).name]).toEqual(['Now?', 'Delete it?']);
+  });
+
+  it.each([0, 1, 2])('counts what the owner wrote in thread %i of three that go on from each other', (at) => {
+    const chain = [ask('Go?')];
+    for (let i = 0; i < 3; i += 1) {
+      if (i === at) {
+        core.send('boss', { threadId: chain[i]!, to: [asker()], body: 'wait' });
+      }
+      if (i < 2) {
+        fillThread(store, chain[i]!);
+        advance(10 * 60 * 1000);
+        chain.push(core.send('beta', { threadId: chain[i]!, to: [asker()], body: 'more' }).result.threadId);
+      }
+    }
+    expect(new Set(chain).size).toBe(3);
+    expect(chain).not.toContain(ask('Now?'));
+  });
+
   it('changes neither name nor thread for a refused question', () => {
     const first = core.askOwner(id, 'Question?')!.threadId;
     let n = 0;
