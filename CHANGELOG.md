@@ -6,6 +6,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 To update: restart the broker and the dashboard.
 
+### Added
+
+- Dashboard: desktop notifications for what waits for your answer, one for each thread, off until you turn them on under **Settings**, **Notifications**. They need an open tab and, on the computer that runs murmur, the address `http://localhost:<port>`, which a button there opens.
+
 ### Changed
 
 - A question a session asks you goes into the thread of the murmur message that started its turn, as a reply to it. It does not count as the session's answer there. A turn you started, and one no murmur message started, asks in the thread of its questions as before.
@@ -17,6 +21,7 @@ To update: restart the broker and the dashboard.
 ### Fixed
 
 - `murmur_thread` with `messageId`, and `murmur thread --message`, give that message whole, and a cut message names that call.
+- Dashboard: on a narrow list in Chat, the badges of a waiting row no longer lie over its message count.
 
 ## [0.12.0] - 2026-12-25
 
