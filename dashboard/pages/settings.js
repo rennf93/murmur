@@ -174,7 +174,7 @@ function notifyRow(here, switched) {
   if (!canNotify()) return say('This browser cannot show notifications.');
   const { permission } = window.Notification;
   if (permission === 'denied') return say('This browser blocks them. Allow notifications for this address in its site settings.');
-  return say('Tells you when a session waits for your answer. A dashboard tab must be open.', notifySwitch(permission, switched));
+  return say('Tells you when a session waits for your answer. A dashboard tab must be open, and this computer must allow the browser to notify.', notifySwitch(permission, switched));
 }
 function notifySection() {
   const sec = section('Notifications');

@@ -1179,7 +1179,7 @@ describe('the Notifications row in Settings', () => {
   afterEach(() => { vi.doUnmock('../dashboard/links.js'); });
 
   it.each<[string, At, boolean, boolean, string]>([
-    ['has the switch where the browser can still be asked', {}, true, false, 'A dashboard tab must be open.'],
+    ['has the switch where the browser can still be asked', {}, true, false, 'A dashboard tab must be open, and this computer'],
     ['says where to change a block, with no switch', { permission: 'denied' }, false, false, 'site settings'],
     ['offers localhost on the computer that runs murmur', { secure: false, permission: 'denied' }, false, true, 'only at http://localhost:7000'],
     ['says it works only there on another device, with no button', { secure: false, permission: 'denied', here: false }, false, false,

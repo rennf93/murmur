@@ -43,7 +43,8 @@ export async function withChrome(prefix, use) {
   const base = `http://127.0.0.1:${String(server.address().port)}/`;
 
   const profile = mkdtempSync(join(tmpdir(), prefix));
-  const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--lang=en-US', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // NativeNotifications off: a headless Chrome's notifications go to the Mac's own Notification Center.
+  const browser = spawn(chrome, ['--headless=new', '--disable-features=NativeNotifications', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--lang=en-US', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const exited = new Promise((done) => browser.once('exit', done));
   const stop = () => browser.kill();
   process.once('SIGINT', () => { stop(); process.exit(130); });

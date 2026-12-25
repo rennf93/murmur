@@ -96,7 +96,7 @@ A thread takes 500 messages: what you send to a full one starts a thread that go
 
 ## Get a desktop notification
 
-Open **Settings**, **Notifications**, turn on **Desktop notifications** and allow them when the browser asks. The switch is off until you turn it on, and each browser keeps its own choice.
+Open **Settings**, **Notifications**, turn on **Desktop notifications** and allow them when the browser asks. The switch is off until you turn it on, and each browser keeps its own choice. The computer must allow the browser too: on a Mac under **System Settings**, **Notifications**, where the browser needs **Allow notifications** and a banner style. murmur cannot see that setting.
 
 - You get one for each thread with a new `question`, `action` or `blocker` that waits for your answer. It names who asks, and the thread's group where it has one, and shows the message's first line. The next one in the same thread replaces it, and when you answer only the newer one, the older one comes back without a sound.
 - Clicking it brings the dashboard to the front and opens the thread at that message.
