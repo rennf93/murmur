@@ -314,7 +314,7 @@ describe('output dialects', () => {
     await queueFor(stack, 'agent-long', 'z'.repeat(MAX_BODY_CHARS + 10));
     const outcome = await runHook('prompt', '{}', env, CLIENT_OPT('claude'));
     const context = (JSON.parse(outcome.stdout) as HookOutput).hookSpecificOutput.additionalContext;
-    expect(context).toContain('[truncated: full body stored, read it with murmur_thread full: true]');
+    expect(context).toContain('[truncated: full body stored, read it with murmur_thread messageId ');
     expect(context).not.toContain('z'.repeat(MAX_BODY_CHARS + 1));
   });
 

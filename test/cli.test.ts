@@ -1,3 +1,4 @@
+import { MAX_BODY_CHARS } from '../src/protocol.js';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { Server } from 'node:net';
@@ -583,6 +584,16 @@ describe('thread', () => {
       '0 renn hello multi word body',
       '1 renn second message here',
     ]);
+  });
+
+  it('prints a long message whole when it is asked for by its id', async () => {
+    const body = 'x'.repeat(MAX_BODY_CHARS + 1) + ' end';
+    const cap = capture();
+    expect(await runCli(['send', 'alice', body], cap.io)).toBe(0);
+    const [, id, threadId] = /message (\d+) thread (\d+)/.exec(cap.out.join(''))!;
+    const one = capture();
+    expect(await runCli(['thread', threadId!, '--message', id!], one.io)).toBe(0);
+    expect(one.out.join('')).toBe('0 renn ' + body + '\n');
   });
 
   it('lists recent threads when no id is given', async () => {

@@ -831,13 +831,10 @@ export class MurmurCore {
       }
       threadId = existing;
     }
-    const truncation = truncateForDelivery(arg.body);
-    const appended = this.store.appendMessage({
+    const appended = this.append({
       threadId,
       sender,
       body: arg.body,
-      deliveredBody: truncation.delivered,
-      truncated: truncation.truncated,
       refs: arg.references ?? [],
       mode,
       isReply: false,
@@ -1168,13 +1165,10 @@ export class MurmurCore {
     here.back.forEach((h) => this.store.setLeft(parent.threadId, h, null));
     const mode: DeliveryMode = added.length > 0 || tags.everyone ? 'push' : (parent.mode as DeliveryMode);
     const ts = this.nowMs();
-    const truncation = truncateForDelivery(arg.body);
-    const appended = this.store.appendMessage({
+    const appended = this.append({
       threadId: parent.threadId,
       sender,
       body: arg.body,
-      deliveredBody: truncation.delivered,
-      truncated: truncation.truncated,
       refs: arg.references ?? [],
       mode,
       isReply: true,
@@ -1296,12 +1290,22 @@ export class MurmurCore {
 
   private rewrite(sender: string, owner: string, open: MessageRow, body: string): void {
     this.checkLimits(sender, body, [], [owner], 't' + String(open.threadId), true);
-    const truncation = truncateForDelivery(body);
+    const truncation = truncateForDelivery(body, open.id);
     this.store.editMessage(open.id, body, truncation.delivered, truncation.truncated);
     // As in askOwner, a name follows the question only while the question gave it.
     if (open.inReplyTo === null && this.store.threadMeta(open.threadId)!.name === asName(firstLine(open.body))) {
       this.store.updateThread(open.threadId, { name: asName(firstLine(body)) });
     }
+  }
+
+  // Stores a message, then cuts what is delivered of it: the cut names the message's id.
+  private append(args: Omit<Parameters<Store['appendMessage']>[0], 'deliveredBody' | 'truncated'>): { id: number; seq: number } {
+    const appended = this.store.appendMessage({ ...args, deliveredBody: args.body, truncated: false });
+    const cut = truncateForDelivery(args.body, appended.id);
+    if (cut.truncated) {
+      this.store.cutMessage(appended.id, cut.delivered);
+    }
+    return appended;
   }
 
   private waitsOn(messageId: number, owner: string): boolean {
@@ -1314,13 +1318,10 @@ export class MurmurCore {
     const { threadId } = parent;
     this.checkLimits(sender, body, [owner], [owner], 't' + String(threadId), true);
     const ts = this.nowMs();
-    const truncation = truncateForDelivery(body);
-    const { id } = this.store.appendMessage({
+    const { id } = this.append({
       threadId,
       sender,
       body,
-      deliveredBody: truncation.delivered,
-      truncated: truncation.truncated,
       refs: [],
       mode: 'push',
       isReply: false,
@@ -1492,7 +1493,8 @@ export class MurmurCore {
       if (!asked.some((row) => row.id === messageId)) {
         throw new MurmurError('bad_request', 'message ' + String(messageId) + ' is not in thread ' + String(threadId));
       }
-      return { ...this.viewHead(threadId), latestSeq, messages: asked.map((row) => ({ ...summaryOf(row), body: row.deliveredBody })) };
+      // The one asked for comes whole, as its cut says; its replies as they were sent.
+      return { ...this.viewHead(threadId), latestSeq, messages: asked.map((row) => ({ ...summaryOf(row), body: row.id === messageId ? row.body : row.deliveredBody })) };
     }
     const render = full ? fullOf : summaryOf;
     if (around !== undefined) {

@@ -1577,6 +1577,11 @@ export class Store {
     }));
   }
 
+  // What recipients are sent of a body too long to deliver whole.
+  cutMessage(id: number, deliveredBody: string): void {
+    this.stmt('UPDATE messages SET delivered_body = ?, truncated = 1 WHERE id = ?').run(deliveredBody, id);
+  }
+
   editMessage(id: number, body: string, deliveredBody: string, truncated: boolean): void {
     this.stmt('UPDATE messages SET body = ?, delivered_body = ?, truncated = ?, changed = (SELECT COALESCE(MAX(changed), 0) + 1 FROM messages) WHERE id = ?')
       .run(body, deliveredBody, truncated ? 1 : 0, id);

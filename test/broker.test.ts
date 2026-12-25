@@ -696,7 +696,7 @@ describe('native transport sends', () => {
     expect(stack.store.getDeliveries(result.messageId)[0]).toMatchObject({ recipient: 'bob', state: 'sent' });
     expect(stack.store.messageById(result.messageId)?.truncated).toBe(true);
     expect(fake.calls[0]?.text).toContain(
-      'x'.repeat(MAX_BODY_CHARS) + '\n[truncated: full body stored, read it with murmur_thread full: true]',
+      'x'.repeat(MAX_BODY_CHARS) + '\n[truncated: full body stored, read it with murmur_thread messageId ' + String(result.messageId) + ']',
     );
     expect(fake.calls[0]?.text).not.toContain('x'.repeat(MAX_BODY_CHARS + 1));
   });
@@ -3171,7 +3171,7 @@ describe('fetch-push texts', () => {
     expect(fetched.texts).toHaveLength(1);
     const text = fetched.texts?.[0] ?? '';
     expect(text.startsWith(deliveryTag(sent.messageId) + 't' + String(sent.threadId) + ' s0 from alice to bob, carol]\n')).toBe(true);
-    expect(text).toContain('[truncated: full body stored, read it with murmur_thread full: true]');
+    expect(text).toContain('[truncated: full body stored, read it with murmur_thread messageId ');
     expect(text).toContain('\nrefs: x, y\n');
     expect(text.endsWith('plain text never reaches the sender)')).toBe(true);
   });

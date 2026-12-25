@@ -988,12 +988,13 @@ export function firstLine(body: string): string {
   return line;
 }
 
-export function truncateForDelivery(body: string): { delivered: string; truncated: boolean } {
+// The cut names the call that gives the message whole.
+export function truncateForDelivery(body: string, messageId: number): { delivered: string; truncated: boolean } {
   if (body.length <= MAX_BODY_CHARS) {
     return { delivered: body, truncated: false };
   }
   return {
-    delivered: body.slice(0, MAX_BODY_CHARS) + '\n[truncated: full body stored, read it with murmur_thread full: true]',
+    delivered: body.slice(0, MAX_BODY_CHARS) + '\n[truncated: full body stored, read it with murmur_thread messageId ' + String(messageId) + ']',
     truncated: true,
   };
 }
