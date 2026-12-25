@@ -226,7 +226,7 @@ A line above the numbers says how much of the new tokens was read through murmur
 
 murmur usually moves more text than SendMessage would. The panel says so with both numbers, counting what is read and what is written, and **The same conversations, other ways** shows the parts. The panel also gives the result of [one measured task done both ways](bench/consult.md).
 
-Below are the new tokens by day (**Show as table** gives the figures), what was left out, the same conversations read other ways, and **By session** with model and client. Claude Code, Codex, Hummin, zcode and opencode are counted. Gemini CLI keeps no token counts, so it reads **Not reported**. The call opencode makes to title a session is not counted.
+Below are the new tokens by day (**Show as table** gives the figures, the newest day first), what was left out, the same conversations read other ways, and **By session** with model and client. Claude Code, Codex, Hummin, zcode and opencode are counted. Gemini CLI keeps no token counts, so it reads **Not reported**. The call opencode makes to title a session is not counted.
 
 To look closer:
 

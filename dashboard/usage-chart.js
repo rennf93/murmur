@@ -6,6 +6,9 @@ const UNKNOWN = (day, since) => (day < since ? 'Not counted' : 'Nothing reported
 const said = (d, since, dateOf) => dateOf(d.day) + ': ' + (d.fresh == null ? UNKNOWN(d.day, since)
   : fmtN(d.fresh) + ' new tokens, ' + fmtN(d.cached) + ' from cache');
 
+const MONTH = new Intl.DateTimeFormat('en', { month: 'short' });
+const monthOf = (day) => MONTH.format(new Date(day + 'T00:00')) + (day.slice(0, 4) === String(new Date().getFullYear()) ? '' : ' ' + day.slice(0, 4));
+
 /** A round number at or above the highest day, so the lines of the scale read well. */
 function ceiling(n) {
   const unit = 10 ** Math.floor(Math.log10(Math.max(1, n)));
@@ -45,9 +48,11 @@ export function bars(days, since, dateOf, short, { animate, chosen, pick, was })
     d.fresh ? h('i', { style: { height: height + '%' } }) : null);
     // The texts are drawn by CSS, so the button's name is the whole sentence and nothing else.
     if (d.fresh && i === best) button.dataset.top = short(d.fresh);
-    // The month is named on the first label and when it changes.
-    const month = i - step < 0 || d.day.slice(0, 7) !== days[i - step].day.slice(0, 7);
-    if (Number.isInteger(nth)) button.dataset[nth % 4 ? 'more' : 'day'] = month ? dateOf(d.day) : String(Number(d.day.slice(8)));
+    // The day, and under it the month: on the first label and when it changes since the label `back` days before.
+    const label = (back) => Number(d.day.slice(8)) + (i < back || d.day.slice(0, 7) !== days[i - back].day.slice(0, 7) ? '\n' + monthOf(d.day) : '');
+    if (Number.isInteger(nth)) button.dataset[nth % 4 ? 'more' : 'day'] = label(step);
+    // A phone shows every fourth label only, so there the month is compared over that longer step.
+    if (Number.isInteger(nth / 4)) button.dataset.phone = label(4 * step);
     button.style.setProperty('--i', String(i));
     button.style.setProperty('--h', height + '%');
     return button;
@@ -69,7 +74,7 @@ export function dayTable(days, since, dateOf, num, { chosen, pick }) {
     d.fresh == null ? h('span', { class: 'muted', text: UNKNOWN(d.day, since) }) : num(value));
   return h('div', { class: 'u-table', tabindex: '0', role: 'region', 'aria-label': 'New tokens per day as a table' },
     h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Day'), th('New', 'r'), th('From cache', 'r'))),
-      h('tbody', null, days.map((d) => h('tr', { class: d.day === chosen ? 'on' : null, onclick: () => pick(d.day) },
+      h('tbody', null, days.toReversed().map((d) => h('tr', { class: d.day === chosen ? 'on' : null, onclick: () => pick(d.day) },
         h('td', null, h('button', { type: 'button', class: 'lk', 'data-k': 'day:' + d.day, 'aria-pressed': String(d.day === chosen), text: dateOf(d.day) })),
         cell('New', d, d.fresh), cell('From cache', d, d.cached))))));
 }

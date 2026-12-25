@@ -134,7 +134,7 @@ function chartPanel() {
   const el = panel('New tokens per day', why('New tokens per day', 'Each session reports the token counts its own CLI writes down. '
     + 'Only numbers leave the session, never text.', 'Subagents count toward the session that started them. Choose a day to see it alone.'),
   [h('span', { class: 'badge ok', text: 'Measured' }), swap, copyBtn('daily numbers', () => sheet([['Day', 'New', 'From cache'],
-    ...period.days.map((d) => [d.day, d.fresh, d.cached])]))], h('div', { class: 'panel-b' },
+    ...period.days.toReversed().map((d) => [d.day, d.fresh, d.cached])]))], h('div', { class: 'panel-b' },
     view.table ? dayTable(period.days, period.since, dateOf, num, chosen)
       : bars(period.days, period.since, dateOf, (n) => SHORT.format(n), { animate: !drawn, was, ...chosen })));
   el.classList.add('u-days');

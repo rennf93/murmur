@@ -8,6 +8,11 @@ import type { Lookup } from '../src/address.js';
 
 const dnsState = vi.hoisted(() => ({ answer: (_name: string): Promise<Array<{ address: string }>> => Promise.resolve([]) }));
 vi.mock('node:dns/promises', () => ({ lookup: (name: string) => dnsState.answer(name) }));
+const osState = vi.hoisted(() => ({ interfaces: undefined as object | undefined }));
+vi.mock('node:os', async (real) => {
+  const os = await real<typeof import('node:os')>();
+  return { ...os, networkInterfaces: () => osState.interfaces ?? os.networkInterfaces() };
+});
 
 const OWN = ['127.0.0.1', '::1', '192.168.1.5'];
 const table =
@@ -34,6 +39,7 @@ const answering =
   };
 
 afterEach(() => {
+  osState.interfaces = undefined;
   vi.useRealTimers();
   for (const s of servers.splice(0)) {
     s.close();
@@ -177,6 +183,39 @@ describe('who holds a port', () => {
     const port = await serve(answering('token'));
     await serve((_req, res) => res.writeHead(404).end(), '::1', port);
     expect(await leadsToUs('studio', port, 'token', () => Promise.resolve(['127.0.0.1', '::1']))).toBe(false);
+  });
+
+  // A link-local address cannot be had on every test machine, so the question itself is replaced.
+  const ZONED = ['fe80::1%lo0', 'fe80::1234%en0', 'fe80::5678%en0', 'fe80::5678%en1'];
+  const asking = async (found: string[], own: string[] | undefined, silent: string[] = []) => {
+    const asked: string[] = [];
+    const ok = await leadsToUs('studio', 1, 'token', () => Promise.resolve(found), own, (host) => {
+      asked.push(host);
+      return Promise.resolve(silent.includes(host) ? 'other' : 'us');
+    });
+    return { asked, ok };
+  };
+
+  it.each([
+    ['an own link-local address', ['fe80::1234'], ['fe80::1234%en0']],
+    ['one on loopback', ['fe80::1'], ['fe80::1%lo0']],
+    ['one that two interfaces have', ['fe80::5678'], ['fe80::5678%en0', 'fe80::5678%en1']],
+    ['one that is not our own', ['fe80::9999'], ['fe80::9999']],
+    ['one that only begins like our own', ['fe80::12'], ['fe80::12']],
+    ['other addresses', ['::ffff:192.168.1.5', '::1'], ['192.168.1.5', '::1']],
+  ])('asks %s as the computer can reach it', async (_case, found, hosts) => {
+    expect((await asking(found, ZONED)).asked).toEqual(hosts);
+  });
+
+  it('counts a silent link-local address of another computer against the name', async () => {
+    expect((await asking(['127.0.0.1', 'fe80::9999'], ZONED, ['fe80::9999'])).ok).toBe(false);
+  });
+
+  it('takes the zones from the interfaces of this computer', async () => {
+    const v6 = (address: string, scopeid: number) => ({ address, scopeid, family: 'IPv6' });
+    osState.interfaces = { en0: [v6('fe80::1234', 4), v6('2001:db8::1', 0), { address: '192.168.1.5', family: 'IPv4' }] };
+    const found = ['fe80::1234', '2001:db8::1', '192.168.1.5'];
+    expect((await asking(found, undefined)).asked).toEqual(['fe80::1234%en0', '2001:db8::1', '192.168.1.5']);
   });
 
   it('asks the system where a name leads when told nothing', async () => {

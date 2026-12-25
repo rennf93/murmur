@@ -4,6 +4,16 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- Usage: the table of **New tokens per day**, and what its copy button gives, start with the newest day. The chart still runs from left to right.
+
+### Fixed
+
+- Tooltips show again on Overview, Map, Search, Usage and Health.
+- Usage: the date labels under the chart no longer run into each other. The month is on a second line, under the first day and where it changes.
+- `murmur dashboard` opens at the computer's name also when the name leads to link-local addresses of this computer.
+
 ## [0.11.0] - 2026-12-24
 
 To update: restart the broker and the dashboard, then run `murmur install hummin` and `murmur install opencode` if you use them.

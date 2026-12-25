@@ -42,6 +42,12 @@ const systemLookup: Lookup = (name) =>
 // Every listed interface has a list; the type only says it may not.
 const ownAddresses = (): string[] => (Object.values(networkInterfaces()) as NetworkInterfaceInfo[][]).flat().map((i) => i.address);
 
+// This computer's addresses that lead nowhere without their zone (link-local IPv6), written with it.
+const zonedAddresses = (): string[] =>
+  Object.entries(networkInterfaces() as Record<string, NetworkInterfaceInfo[]>).flatMap(([zone, list]) =>
+    list.filter((i) => i.family === 'IPv6' && i.scopeid !== 0).map((i) => `${i.address}%${zone}`),
+  );
+
 export async function leadsHere(name: string, lookup: Lookup = systemLookup, own: string[] = ownAddresses()): Promise<'network' | 'loopback' | null> {
   const found = (await lookup(name)).map(unmapped);
   if (found.some((a) => !isLoopback(a) && own.includes(a))) {
@@ -83,8 +89,20 @@ export async function whoHolds(port: number, token: string): Promise<Holder> {
 
 // Whether a browser sent to the name reaches this dashboard: every address it
 // leads to is asked, one must prove itself and none may be another program.
-export async function leadsToUs(name: string, port: number, token: string, lookup: Lookup = systemLookup): Promise<boolean> {
-  const answers = await Promise.all((await lookup(name)).map((a) => ask(unmapped(a), port, token)));
+// A lookup gives a link-local address without its zone: one of our own is asked on each interface that has it.
+export async function leadsToUs(
+  name: string,
+  port: number,
+  token: string,
+  lookup: Lookup = systemLookup,
+  own: string[] = zonedAddresses(),
+  asker: typeof ask = ask,
+): Promise<boolean> {
+  const hosts = (await lookup(name)).map(unmapped).flatMap((a) => {
+    const zoned = own.filter((z) => z.startsWith(a + '%'));
+    return zoned.length ? zoned : [a];
+  });
+  const answers = await Promise.all(hosts.map((host) => asker(host, port, token)));
   return answers.includes('us') && !answers.includes('other');
 }
 

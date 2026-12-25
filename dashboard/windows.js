@@ -163,6 +163,8 @@ function showTip(n) {
   const t = tipText(n);
   if (!t || (openedPop && openedPop.anchor === n)) return;
   tipFor = n;
+  // Put there each time: a page that redraws its whole area takes the tooltip with it. Inside the main landmark, it never counts as stray page content.
+  el.main.append(tipEl);
   tipEl.textContent = t;
   tipEl.hidden = false;
   const r = n.getBoundingClientRect();
@@ -180,7 +182,6 @@ export function hideTip() {
   tipEl.hidden = true;
 }
 export function wireTips() {
-  el.main.append(tipEl); // inside the main landmark so a visible tip never counts as stray page content
   const target = (e) => e.target.closest && e.target.closest('[data-tip], .icon-btn[aria-label]');
   document.addEventListener('mouseover', (e) => {
     const n = target(e);

@@ -114,6 +114,46 @@ describe('the Usage page', () => {
   });
 });
 
+describe('the Usage page by day', () => {
+  const load = (file: string): Promise<Record<string, unknown>> => import(new URL('../dashboard/' + file, import.meta.url).href);
+  const two = { ...(usage('2026-12-16', '2026-12-17') as object), days: [{ day: '2026-12-22', fresh: 4, cached: 0 }, { day: '2026-12-23', fresh: 5, cached: 1 }] };
+
+  it.each([
+    ['the table', '?view=table', /^day:/, ['day:2026-12-23', 'day:2026-12-22']],
+    ['the chart, left to right', '', /^bar:/, ['bar:2026-12-22', 'bar:2026-12-23']],
+  ])('orders %s', async (_n, search, keys, want) => {
+    const { host } = await open('usage', two, undefined, search);
+    expect(host.find((n) => keys.test(n.attrs['data-k'] ?? '')).map((n) => n.attrs['data-k'])).toEqual(want);
+  });
+
+  it('names the month under the first day and where it changes, over the longer step on a phone', async () => {
+    await open('usage', two);
+    const { bars } = await load('usage-chart.js') as { bars: (...a: unknown[]) => El };
+    const days = ['2020-11-29', '2020-11-30', '2020-12-01', '2020-12-02', '2020-12-03'].map((day) => ({ day, fresh: 1, cached: 0 }));
+    const chart = bars(days, days[0]!.day, String, String, { pick: () => undefined });
+    const labels = chart.find((n) => n.className === 'bar').map(({ dataset }) => [dataset.day ?? dataset.more, dataset.phone]);
+    expect(labels).toEqual([['29\nNov 2020', '29\nNov 2020'], ['30', undefined], ['1\nDec 2020', undefined], ['2', undefined], ['3', '3\nDec 2020']]);
+  });
+});
+
+describe('the tooltip', () => {
+  const load = (file: string): Promise<Record<string, unknown>> => import(new URL('../dashboard/' + file, import.meta.url).href);
+
+  it('shows after a page has redrawn its whole area', async () => {
+    const { host } = await open('usage', usage('2026-12-16', '2026-12-17'));
+    const on: Record<string, (e: object) => void> = {};
+    (document as unknown as { addEventListener: (type: string, fn: (e: object) => void) => void }).addEventListener = (type, fn) => { on[type] = fn; };
+    vi.stubGlobal('innerWidth', 1000);
+    ((await load('dom.js')).el as { main?: El }).main = host;
+    (await load('windows.js') as { wireTips: () => void }).wireTips();
+    host.replaceChildren(new El('div'));
+    const button = { dataset: { tip: 'Zoom in' }, closest: () => button, matches: () => true, setAttribute: () => undefined,
+      removeAttribute: () => undefined, getBoundingClientRect: () => ({ left: 0, top: 100, width: 20, bottom: 120 }) };
+    on.focusin!({ target: button });
+    expect(host.find((n) => n.attrs.id === 'tip').map((n) => [n.textContent, n.hidden])).toEqual([['Zoom in', false]]);
+  });
+});
+
 describe('the Usage page on murmur or SendMessage', () => {
   const base = usage('2026-12-16', '2026-12-17') as { other: object; served: object };
   const busy = { messages: 3, copies: 7, tools: 2, quiet: 1, waited: 1, longestMs: 7_200_000, asked: 4, answered: 3, found: 1 };
@@ -706,7 +746,7 @@ describe('copying', () => {
   });
 
   it.each([
-    ['daily numbers', 'Day\tNew\tFrom cache\n2026-12-22\t\t\n2026-12-23\t5\t1'],
+    ['daily numbers', 'Day\tNew\tFrom cache\n2026-12-23\t5\t1\n2026-12-22\t\t'],
     ['session numbers', 'Session\tModel\tNew\tFrom cache\tThrough murmur (estimate)\tLeft out (estimate)\nb\tbig model\t7\t1\t10\t3\na\t\t\t\t5\t0'],
   ])('gives the %s of Usage as a spreadsheet takes them', async (what, want) => {
     const { host } = await open('usage', { ...(usage('2026-12-16', '2026-12-17') as object),

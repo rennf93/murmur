@@ -4,6 +4,8 @@ Releases are cut from a tag. `.github/workflows/release.yml` runs on tags `v*`.
 
 ## Flow
 
+Before a release, run `npm run build && node scripts/ui-check.mjs` on your own machine; CI does not run it. It opens every page of the dashboard in headless Chrome on the demo's invented data and fails when a tooltip does not show, by pointer, by Tab or after a redraw, or when a page logs an error.
+
 1. Update `version` in `package.json` and add a `## [x.y.z] - date` section to `CHANGELOG.md`.
 2. Merge to `master`, then tag and push: `git tag vx.y.z && git push origin vx.y.z`.
 3. The workflow runs, in order:
