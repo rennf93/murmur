@@ -5075,6 +5075,22 @@ describe('titles the owner reads', () => {
     expect(found('title').total).toBe(0);
   });
 
+  it('counts a topic the owner starts a thread with as their name', () => {
+    const sent = core.send('boss', { threadId: null, to: ['beta'], body: 'start here', topic: 'Release plan' }).result;
+    title(sent.threadId, 'The title');
+    expect(core.titled(sent.threadId)).toEqual({ undo: 1, label: 'Release plan' });
+  });
+
+  it('leaves the owner their name when an agent sends the same one, and takes a new one', () => {
+    const { threadId } = core.send('builder', { threadId: null, to: ['beta'], body: 'start here' }).result;
+    core.updateThread('boss', { threadId, name: 'Mine' });
+    title(threadId, 'The title');
+    core.updateThread('builder', { threadId, name: 'Mine' });
+    expect(core.titled(threadId).label).toBe('Mine');
+    core.updateThread('builder', { threadId, name: 'its topic' });
+    expect(core.titled(threadId).label).toBe('The title');
+  });
+
   it('puts the threads only a title finds first, a page at a time', () => {
     const said = store.createThread('builder', 1);
     appendRaw(said, { body: 'the invoice is short', createdAt: 5 });

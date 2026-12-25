@@ -57,6 +57,7 @@ import type {
   WaitResult,
 } from '../src/protocol.js';
 import { AssistantFile } from '../src/assistant.js';
+import { ModelError } from '../src/models.js';
 import type { Models } from '../src/models.js';
 import { NtfyFile } from '../src/ntfy.js';
 import { Store } from '../src/store.js';
@@ -5432,6 +5433,22 @@ describe('the assistant over the wire', () => {
     expect(await ask(page, { action: 'undo', change: 99 })).toEqual({ undone: false });
   });
 
+  it('closes its connections at once when it stops, and is stopped only after the call under way has ended', async () => {
+    let end: (() => void) | undefined;
+    const { stack, page } = await setUp({ ...titling, ask: () => new Promise((_resolve, reject) => { end = () => reject(new ModelError('late', 3)); }), stop: async () => {} });
+    const tried = ask(page, { action: 'try' });
+    tried.catch(() => {});
+    await settle(() => end !== undefined, 'the call');
+    let stopped = false;
+    const stopping = stack.broker.stop().then(() => { stopped = true; });
+    await expect(tried).rejects.toMatchObject({ code: 'broker_closed' });
+    expect(stopped).toBe(false);
+    end!();
+    await stopping;
+    // What the call cost is in the database by then.
+    expect(stack.store.assistantUsed(0).used).toBe(3);
+  });
+
   it('gives the owner the title and shows it to no agent', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const { page, command, alpha, beta, sent } = await setUp(titling);
@@ -5439,7 +5456,7 @@ describe('the assistant over the wire', () => {
     vi.setSystemTime(Date.now() + 11 * 60_000);
     await ask(page, { action: 'reload' });
     await vi.advanceTimersByTimeAsync(1);
-    expect(await ask(page, { action: 'state' })).toMatchObject({ changes: [{ title: TITLE }] });
+    expect(await ask(page, { action: 'state' })).toMatchObject({ changes: [{ title: TITLE, label: TITLE }] });
 
     const shown = { title: TITLE, titleBy: 'assistant', theme: 'Desk', label: TITLE };
     for (const owner of [page, command]) {

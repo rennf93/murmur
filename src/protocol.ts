@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import type { Provider } from './models.js';
 
 // Wire protocol constants. Newline-delimited JSON over a Unix domain socket.
-
 export const PROTOCOL_VERSION = 2;
 export const MAX_BODY_CHARS = 4000;
 export const RATE_WINDOW_MS = 60000;

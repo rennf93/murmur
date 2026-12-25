@@ -496,7 +496,8 @@ export class Broker {
   private async stopInner(): Promise<void> {
     this.stopped = true;
     this.proof.stop();
-    await Promise.all([this.ntfy.stop(), this.assistant.stop()]);
+    // Both take no new work from here on, but may wait long for a call under way: no session is served meanwhile.
+    const ended = Promise.all([this.ntfy.stop(), this.assistant.stop()]);
     for (const set of this.waiters.values()) {
       for (const waiter of set) {
         clearTimeout(waiter.timer);
@@ -513,9 +514,11 @@ export class Broker {
     }
     this.conns.clear();
     this.presence.clear();
-    await new Promise<void>((resolve) => {
+    const closed = new Promise<void>((resolve) => {
       this.server.close(() => resolve());
     });
+    // Whoever closes the store waits for this: both write what their last call cost.
+    await Promise.all([ended, closed]);
   }
 
   // Connection lifecycle.
@@ -1414,7 +1417,8 @@ export class Broker {
     if (action === 'reload') {
       this.assistant.reload();
     }
-    return this.assistant.state();
+    const state = this.assistant.state();
+    return { ...state, changes: state.changes.map((c) => ({ ...c, label: this.core.titled(c.threadId).label })) };
   }
 
   // The owner's answers alone carry what people read in place of a thread's name.

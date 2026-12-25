@@ -833,7 +833,7 @@ export class MurmurCore {
       const from = continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) };
       threadId = this.store.createThread(sender, ts, from, from === undefined ? owned : null);
       if (topic !== undefined && from === undefined) {
-        this.store.updateThread(threadId, { name: topic });
+        this.store.updateThread(threadId, { name: topic, namedBy: sender });
       }
     } else {
       if (this.store.messageCount(existing) === 0) {
@@ -1931,7 +1931,9 @@ export class MurmurCore {
     const ts = this.nowMs();
     let pushes: PushTarget[] = [];
     if (name !== undefined) {
-      this.store.updateThread(arg.threadId, { name: name === '' ? null : name, namedBy: caller });
+      const next = name === '' ? null : name;
+      // Sending the name a thread already has does not take it over from the owner.
+      this.store.updateThread(arg.threadId, { name: next, ...(owner || next !== meta.name ? { namedBy: caller } : {}) });
     }
     if (group !== undefined) {
       this.store.setThreadGroup(arg.threadId, group, caller);

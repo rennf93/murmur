@@ -3,7 +3,7 @@ import { damaged, block, readObject, replaceFile } from './jsonfile.js';
 import { ModelError, PROVIDERS, openModels } from './models.js';
 import type { Answer, Models, Provider, Question } from './models.js';
 import { validServer } from './ntfy.js';
-import type { AssistantModelsResult, AssistantSettings, AssistantState, AssistantTryResult } from './protocol.js';
+import type { AssistantChange, AssistantModelsResult, AssistantSettings, AssistantState, AssistantTryResult } from './protocol.js';
 import type { ConversationPart, Store } from './store.js';
 
 // Gives threads a title people can read and files a thread without a team, with the model the owner picked.
@@ -34,6 +34,7 @@ const SOON_MS = 1000;
 const FAIL_MS = 10 * 60_000;
 const FAIL_MAX_MS = 60 * 60_000;
 const BATCH = 4;
+const REFUSALS = 2;
 const TRIES = 3;
 const GROWN = 5;
 const CHANGES = 50;
@@ -41,7 +42,7 @@ const TITLE_MAX = 70;
 const THEME_MAX = 20;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
-const offSetup = (): AssistantSetup => ({ on: false, provider: 'claude', model: 'haiku', address: null, limit: 50_000, since: 0 });
+export const offSetup = (): AssistantSetup => ({ on: false, provider: 'claude', model: 'haiku', address: null, limit: 50_000, since: 0 });
 
 // Handed to a command as one argument, so it may not look like a flag.
 export const validModel = (v: unknown): v is string => typeof v === 'string' && v.length <= 200 && /^[^-\s]/.test(v) && !CONTROL.test(v);
@@ -113,6 +114,12 @@ interface Thread {
   secret: boolean;
 }
 
+// A call that gave nothing: the provider's words and what it cost.
+interface Failed {
+  reason: string;
+  tokens: number;
+}
+
 interface Named {
   title: string;
   team: string;
@@ -160,6 +167,8 @@ export class Assistant {
   private stopped = false;
   private failed = 0;
   private pausedUntil = 0;
+  // By thread, the failed calls for it alone that cost tokens. Kept in memory: new settings or a restart ask again.
+  private readonly refusals = new Map<number, number>();
   // One call at a time, a try included.
   private queue: Promise<unknown> = Promise.resolve();
   // The run under way, or the last one.
@@ -188,18 +197,20 @@ export class Assistant {
     this.load();
     this.failed = 0;
     this.pausedUntil = 0;
+    this.refusals.clear();
     this.unschedule();
     if (this.setup.on) {
       this.schedule(Date.now());
     }
   }
 
-  state(): AssistantState {
+  // The changes without what their threads are called: core.titled says that.
+  state(): Omit<AssistantState, 'changes'> & { changes: Array<Omit<AssistantChange, 'label'>> } {
     const error = this.store.assistantError();
     return {
       on: this.setup.on,
       used: this.store.assistantUsed(midnight(0)).used,
-      changes: this.store.assistantChanges(CHANGES).map((c) => ({ ...c, label: this.label(c.threadId) })),
+      changes: this.store.assistantChanges(CHANGES),
       ...(this.pausedUntil > Date.now() ? { pausedUntil: this.pausedUntil } : {}),
       ...(error === null ? {} : { error }),
       ...(this.reason === undefined ? {} : { reason: this.reason }),
@@ -241,8 +252,8 @@ export class Assistant {
         return { ok: false, reason: NOTHING };
       }
       const got = await this.ask(picked, teams);
-      if (typeof got === 'string') {
-        return { ok: false, reason: got };
+      if ('reason' in got) {
+        return { ok: false, reason: got.reason };
       }
       const named = checked(got.answer, picked.map((t) => t.id), Object.keys(teams));
       const threads = picked.flatMap((t) => {
@@ -267,11 +278,6 @@ export class Assistant {
     await this.asker.stop();
     await this.queue;
     await this.done;
-  }
-
-  private label(threadId: number): string {
-    const { name, ownName, title } = this.store.titles(threadId);
-    return (ownName ? name : (title ?? name)) ?? line(this.store.threadHeading(threadId).first).slice(0, 100);
   }
 
   private load(): void {
@@ -368,11 +374,13 @@ export class Assistant {
     }
     const teams = this.store.teams();
     const batch: Thread[] = [];
+    // After a failure one at a time, so that a thread the provider refuses is found and holds up no other.
+    const size = this.failed > 0 ? 1 : BATCH;
     for (const c of this.store.conversations(Date.now() - ACTIVE_MS)) {
-      if (batch.length === BATCH) {
+      if (batch.length === size) {
         break;
       }
-      if (!this.wanted(c)) {
+      if (!this.wanted(c) || this.refusals.get(c.id) === REFUSALS) {
         continue;
       }
       if (!this.quiet(c)) {
@@ -395,9 +403,18 @@ export class Assistant {
     }
     const { model } = this.setup;
     const got = await this.ask(batch, teams);
-    if (typeof got === 'string') {
-      this.failed += 1;
-      this.pausedUntil = Date.now() + Math.min(FAIL_MS * 2 ** (this.failed - 1), FAIL_MAX_MS);
+    if ('reason' in got) {
+      // The provider answered and charged for this one thread alone.
+      const alone = batch.length === 1 && got.tokens > 0 ? batch[0]!.id : null;
+      const refused = alone === null ? 0 : (this.refusals.get(alone) ?? 0) + 1;
+      if (alone !== null) {
+        this.refusals.set(alone, refused);
+      }
+      // At the last refusal the thread is passed over, so the pause does not grow by it.
+      if (refused < REFUSALS) {
+        this.failed += 1;
+      }
+      this.pausedUntil = Date.now() + Math.min(FAIL_MS * 2 ** Math.max(this.failed - 1, 0), FAIL_MAX_MS);
       this.nextAt = this.pausedUntil;
       return false;
     }
@@ -440,7 +457,7 @@ export class Assistant {
   }
 
   // The answer, or why there is none. Every call is counted.
-  private async ask(threads: Thread[], teams: Record<string, string[]>): Promise<Answer | string> {
+  private async ask(threads: Thread[], teams: Record<string, string[]>): Promise<Answer | Failed> {
     const { provider, model, address } = this.setup;
     const question: Question = {
       rules: RULES,
@@ -471,10 +488,11 @@ export class Assistant {
       record(got.tokens, got.ms, null);
       return got;
     } catch (e) {
-      const message = (e as Error).message;
+      const reason = (e as Error).message;
+      const tokens = e instanceof ModelError ? e.tokens : 0;
       // Ended by stop: what it cost counts, but the provider said nothing wrong.
-      record(e instanceof ModelError ? e.tokens : 0, Date.now() - at, this.stopped ? null : message);
-      return message;
+      record(tokens, Date.now() - at, this.stopped ? null : reason);
+      return { reason, tokens };
     }
   }
 
