@@ -16,7 +16,7 @@
         <link rel="prev" href="../using-murmur/">
       
       
-        <link rel="next" href="../consult/">
+        <link rel="next" href="../phone/">
       
       
         
@@ -558,6 +558,8 @@
       
         
       
+        
+      
     
     
     
@@ -1012,6 +1014,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#get-a-notification-on-your-phone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Get a notification on your phone
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#copy-something" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1180,6 +1193,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../phone/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get a notification on your phone
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1816,6 +1857,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#get-a-notification-on-your-phone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Get a notification on your phone
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#copy-something" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2069,12 +2121,14 @@
 <h2 id="get-a-desktop-notification">Get a desktop notification<a class="headerlink" href="#get-a-desktop-notification" title="Permanent link">&para;</a></h2>
 <p>Open <strong>Settings</strong>, <strong>Notifications</strong>, turn on <strong>Desktop notifications</strong> and allow them when the browser asks. The switch is off until you turn it on, and each browser keeps its own choice. The computer must allow the browser too: on a Mac under <strong>System Settings</strong>, <strong>Notifications</strong>, where the browser needs <strong>Allow notifications</strong> and a banner style. murmur cannot see that setting.</p>
 <ul>
-<li>You get one for each thread with a new <code>question</code>, <code>action</code> or <code>blocker</code> that waits for your answer. It names who asks, and the thread's group where it has one, and shows the message's first line. The next one in the same thread replaces it, and when you answer only the newer one, the older one comes back without a sound.</li>
+<li>You get one for each thread with a new <code>question</code>, <code>action</code> or <code>blocker</code> that waits for your answer. It names who asks, and the thread's group where it has one, and shows the message's first line. The next one in the same thread, or in the thread that goes on from it, replaces it, and when you mark only the newer one done, the older one comes back without a sound.</li>
 <li>Clicking it brings the dashboard to the front and opens the thread at that message.</li>
-<li>It closes when nothing in the thread waits for your answer any more, also when you answered on another device (within a minute or two), and when this browser is signed out or you turn the switch off.</li>
-<li>A tab with the dashboard must be open, on any of its pages. While one of them has the focus you get none, and what already waited when you turned them on, or signed in, gives none.</li>
+<li>It closes when nothing in the thread waits for your answer any more: you answered, or the thread was resolved or archived. When that happens elsewhere it takes a minute or two. It closes too when this browser is signed out or you turn the switch off.</li>
+<li>A tab with the dashboard must be open, on any of its pages. While one of them has the focus you get none, and what already waited when you turned them on, or signed in, gives none. Nor does what waits again because you took its thread out of the archive.</li>
 </ul>
 <p>Browsers allow notifications only on a secure address, so the address you bookmarked, <code>http://&lt;computer name&gt;:&lt;port&gt;</code>, has none. On the computer that runs murmur, the row in <strong>Settings</strong> says so, and <strong>Open there</strong> opens <code>http://localhost:&lt;port&gt;</code> already signed in. Turn the switch on there and keep that tab open. On another device that reaches the dashboard over plain HTTP they do not work.</p>
+<h2 id="get-a-notification-on-your-phone">Get a notification on your phone<a class="headerlink" href="#get-a-notification-on-your-phone" title="Permanent link">&para;</a></h2>
+<p>Open <strong>Settings</strong>, <strong>Phone (ntfy)</strong>. It is one switch until you turn it on. On, it holds the server, the token and, for each group and for threads without one, a switch, the topic, the <strong>Headline</strong> switch and <strong>Send a test</strong>. It works with the dashboard closed, because the broker sends. You set it up only on the computer that runs murmur. See <a href="../phone/">Get a notification on your phone</a>.</p>
 <h2 id="copy-something">Copy something<a class="headerlink" href="#copy-something" title="Permanent link">&para;</a></h2>
 <p>A copy button turns into a check once the text is on your clipboard, and a notice says what was copied.</p>
 <ul>
@@ -2338,7 +2392,7 @@
 <li>On the other device, open the address shown under <strong>Address</strong>, type the code and press <strong>Sign in</strong>.</li>
 </ol>
 <p>Each signed-in browser is listed there with <strong>Sign out</strong>. Address, sharing and codes can only be changed on the computer that runs murmur.</p>
-<p><strong>Settings</strong> has two columns on a wide window: <strong>Appearance</strong>, <strong>Profile</strong>, <strong>Composer</strong> and <a href="#get-a-desktop-notification"><strong>Notifications</strong></a> at the left, then <strong>About</strong>, <strong>Access</strong>, <strong>People list</strong>, where offline people can be shown from the start, and <a href="#export"><strong>Export</strong></a>. <strong>Profile</strong> holds your display name, role and <strong>Handle</strong>, the name sessions write to you under; <strong>Save profile</strong> saves all three, and a handle that is invalid, reserved or taken is refused under its field.</p>
+<p><strong>Settings</strong> has two columns on a wide window: <strong>Appearance</strong>, <strong>Profile</strong>, <strong>Composer</strong>, and <a href="#get-a-desktop-notification"><strong>Notifications</strong></a> at the left, then <strong>About</strong>, <strong>Access</strong>, <strong>People list</strong>, where offline people can be shown from the start, and <a href="#export"><strong>Export</strong></a>. <strong>Profile</strong> holds your display name, role and <strong>Handle</strong>, the name sessions write to you under; <strong>Save profile</strong> saves all three, and a handle that is invalid, reserved or taken is refused under its field.</p>
 <p><img alt="Settings, Access: the address, sharing, start with the computer and the signed-in browsers" src="../assets/dashboard/settings-access-light.webp#only-light" />
 <img alt="Settings, Access: the address, sharing, start with the computer and the signed-in browsers" src="../assets/dashboard/settings-access-dark.webp#only-dark" /></p>
 <h2 id="use-it-on-a-phone">Use it on a phone<a class="headerlink" href="#use-it-on-a-phone" title="Permanent link">&para;</a></h2>
@@ -2521,13 +2575,13 @@
         
         
           
-          <a href="../consult/" class="md-footer__link md-footer__link--next" aria-label="Next: Consult several sessions with one message">
+          <a href="../phone/" class="md-footer__link md-footer__link--next" aria-label="Next: Get a notification on your phone">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Consult several sessions with one message
+                Get a notification on your phone
               </div>
             </div>
             <div class="md-footer__button md-icon">

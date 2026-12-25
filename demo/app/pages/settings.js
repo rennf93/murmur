@@ -14,6 +14,7 @@ import { paintSendHints } from '../box-tools.js';
 import { downloadBtn } from '../download.js';
 import { forgetDrafts } from '../box.js';
 import { lostKey } from '../signin.js';
+import { phoneSection } from '../ntfy-settings.js';
 import { start } from '../frame.js';
 
 const row = (title, desc, control, full) => h('div', { class: 'set-row' + (full ? ' full' : '') },
@@ -24,7 +25,8 @@ function switchEl(label, on, tip, onChange) {
   b.addEventListener('click', () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); onChange(v); });
   return b;
 }
-const section = (name, ...rows) => h('section', { class: 'set-sec', id: 'set-' + name.toLowerCase().replace(' ', '-'), 'aria-label': name },
+const slug = (name) => name.toLowerCase().replace(/[^a-z]+/g, '-').replace(/-$/, '');
+const section = (name, ...rows) => h('section', { class: 'set-sec', id: 'set-' + slug(name), 'aria-label': name },
   h('h2', { text: name }),
   h('div', { class: 'set-card' }, rows));
 
@@ -299,6 +301,7 @@ function build(host) {
   const access = accessSection();
   const mine = profileSections();
   const notify = notifySection();
+  const phone = phoneSection({ row, switchEl, section, btn });
   const pick = (value, label, options, onChange) => radioGroup(options, value, onChange, label, 'seg2');
   const delivery = [{ value: 'push', label: 'Push', tip: 'Wake them now' }, { value: 'notify', label: 'Notify', tip: 'They see it at their next turn' },
     { value: 'silent', label: 'Silent', tip: 'Stored, no notice' }];
@@ -337,8 +340,8 @@ function build(host) {
       }))),
     exportSection()];
   host.append(h('div', { class: 'page-in' }, h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'For this machine and this browser.' }))),
-    h('div', { class: 'duo' }, h('div', { class: 'col' }, left), h('div', { class: 'col' }, right))));
-  return () => Promise.all([access.refresh(), mine.refresh(), notify.refresh()]);
+    h('div', { class: 'duo' }, h('div', { class: 'col' }, left), h('div', { class: 'col' }, right)), phone.sec));
+  return () => Promise.all([access.refresh(), mine.refresh(), notify.refresh(), phone.refresh()]);
 }
 
 let refresh = null;

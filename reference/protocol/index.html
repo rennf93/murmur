@@ -554,6 +554,8 @@
       
         
       
+        
+      
     
     
     
@@ -884,6 +886,34 @@
     
   
     Use the dashboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../phone/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get a notification on your phone
   
 
     
@@ -1693,7 +1723,7 @@
 </tr>
 <tr>
 <td><code>session</code></td>
-<td><code>event</code> (<code>session-start</code>|<code>prompt</code>|<code>stop</code>|<code>session-end</code>|<code>ask</code>|<code>answered</code>), <code>client</code>, <code>cliSessionId</code>, <code>host</code>, <code>transcriptPath?</code>, <code>title?</code>, <code>cwd?</code>, <code>handle?</code>, <code>native?</code> ({<code>socketPath</code>,<code>token</code>}), <code>listen?</code>, <code>ask?</code> (at <code>stop</code> and <code>ask</code>: what the session asks its user, or null), <code>typed?</code> (a person typed this prompt), <code>start?</code> (at <code>prompt</code>, untyped: the id of the message that started the turn, or <code>kept</code>; the broker takes an id only for a message sent to this session, and a prompt without <code>start</code> clears it)</td>
+<td><code>event</code> (<code>session-start</code>|<code>prompt</code>|<code>stop</code>|<code>session-end</code>|<code>ask</code>|<code>answered</code>), <code>client</code>, <code>cliSessionId</code>, <code>host</code>, <code>transcriptPath?</code>, <code>title?</code>, <code>cwd?</code>, <code>handle?</code>, <code>native?</code> ({<code>socketPath</code>,<code>token</code>}), <code>compacted?</code> (at <code>session-start</code>: the CLI only compacted its context, so the session stays <code>busy</code> or <code>idle</code> as it was), <code>listen?</code>, <code>ask?</code> (at <code>stop</code> and <code>ask</code>: what the session asks its user, or null), <code>typed?</code> (a person typed this prompt), <code>start?</code> (at <code>prompt</code>, untyped: the id of the message that started the turn, or <code>kept</code>; the broker takes an id only for a message sent to this session, and a prompt without <code>start</code> clears it)</td>
 <td><code>{handle, intro?}</code> (<code>intro</code> at <code>session-start</code>: one line for the model with its name, its groups and those in which only the owner starts threads; left out for a session in no group)</td>
 </tr>
 <tr>
@@ -1724,7 +1754,7 @@
 <tr>
 <td><code>inbox</code></td>
 <td><code>unreadOnly</code>, <code>handle?</code> (another session's inbox, without messages of kind <code>fyi</code> and <code>status</code>; the owner only)</td>
-<td><code>{handle, unreadTotal, threads}</code>; only on the dashboard's own connection (<code>register</code> with <code>owner: true</code> and <code>dashboard: true</code>) each thread also carries <code>group</code> and <code>name</code>, and the answer <code>upTo</code>, the bus's newest message id when it was read</td>
+<td><code>{handle, unreadTotal, threads}</code>; only on the dashboard's own connection (<code>register</code> with <code>owner: true</code> and <code>dashboard: true</code>) each thread also carries <code>group</code> and <code>name</code>, and the answer <code>upTo</code>, the bus's newest message id when it was read, and for the owner's own inbox <code>waits</code>: <code>{conversation, id}</code> for each conversation with a message that waits for an answer, <code>conversation</code> its first thread and <code>id</code> the newest such message</td>
 </tr>
 <tr>
 <td><code>thread</code></td>
@@ -1785,6 +1815,11 @@
 <td><code>health</code></td>
 <td>none; the owner only</td>
 <td><code>{now, version, startedAt, machine, machines, undelivered, waiting, waitingTotal, near, refused, pairs}</code>. <code>version</code> is the broker's, <code>machine</code> the name of the machine that holds the bus. <code>machines</code>: <code>{name, live, heardAt, bus}</code>, <code>live</code> counting the sessions <code>status</code> shows as <code>busy</code>, <code>idle</code> or <code>online</code>, <code>heardAt</code> the last lifecycle event of its sessions or null. <code>undelivered</code>: <code>{messages, sessions, list}</code>, the deliveries of <code>push</code> messages still <code>queued</code> or <code>sent</code> to sessions, how many sessions they wait for, and <code>list</code>: <code>{handle, messages}</code> for each of them, most first, at most 100. <code>waiting</code>: <code>{from, on, messageId, threadId, subject, since, paused}</code>, open waits (<code>paused</code>, listing whoever has not replied) and <code>question</code>, <code>action</code> and <code>blocker</code> messages of the last 24 hours that after 5 minutes are still unread by the recipient's measure (as <code>unanswered</code> in <code>status</code>, so not one it acknowledged or the owner cleared) and after which it sent nothing in that thread (not those of resolved or archived threads; writing in the thread that goes on from it counts), one asker and answerer once, paused rows first, then longest first, at most 100; <code>waitingTotal</code> is the number of rows before that cut. <code>near</code>: <code>sessions</code> with 150 or more deliveries toward the inbox cap (<code>{handle, backlog, limit, groups}</code>). <code>refused</code>: <code>{total, last}</code>, the sends and replies a limit or a group's setting turned down since the broker started, newest first, at most 100 <code>{at, from, to, code, full}</code> (<code>duplicate</code>, <code>rate_limited</code>, <code>cap_inbox</code> or <code>owner_starts</code>; <code>full</code>, only with <code>cap_inbox</code>, holds the recipients whose inbox was full, cut like <code>to</code>; <code>to</code> holds handles, a group as typed, after whom a reply answers, at most 20 of those typed, each cut to 48 characters; never the text; a rename or merge carries the entries along). <code>pairs</code>: <code>{a, b, count, at, threadId, messageId, subject}</code>, messages between two handles in the last hour, both ways together, the busiest first; <code>at</code>, <code>threadId</code> and <code>messageId</code> are of the newest of them, <code>subject</code> is made as in <code>waiting</code>. An archived session is in none of the lists</td>
+</tr>
+<tr>
+<td><code>ntfy</code></td>
+<td><code>action</code> (<code>reload</code>|<code>state</code>|<code>test</code>), <code>group?</code> (with <code>test</code>: a group name, or null for threads without one). Only on the dashboard's own connection (<code>register</code> with <code>owner: true</code> and <code>dashboard: true</code>); <code>bad_request</code> for every other</td>
+<td><code>reload</code> and <code>state</code>: <code>{on, pausedUntil?, failures, reason?}</code> (<code>reload</code> reads <code>ntfy.json</code> anew first; <code>failures</code>: <code>{group, reason, until}</code> for each topic that is paused; <code>reason</code>: why it is off, when <code>ntfy.json</code> cannot be used). <code>test</code> sends a test message at once: <code>{sent: true}</code> or <code>{sent: false, reason}</code>. No answer holds the server, a topic or the token. See <a href="../../phone/">Phone notifications</a></td>
 </tr>
 <tr>
 <td><code>peer</code></td>

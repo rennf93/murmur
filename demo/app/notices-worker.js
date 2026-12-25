@@ -1,18 +1,20 @@
 /* The browser runs this beside the pages. A notification a page shows itself is gone with the page; these stay, and every tab shares them. */
-const tagOf = (threadId) => 'murmur-thread-' + threadId;
+// By conversation, so a question comes back in the place of one in the thread that went on. A page older than this file names the thread alone.
+const tagOf = (w) => 'murmur-thread-' + (w.conversation ?? w.threadId);
 // The dashboard's own: the demo shares its address with the docs.
 const ROOT = new URL('.', self.location.href).href;
 const tabs = async () => (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((t) => t.url.startsWith(ROOT));
 
-/* waiting: the newest question of each thread that waits for an answer. told: up to which message this browser was told.
+/* waiting: the newest question of each conversation that waits for an answer. told: up to which message this browser was told.
    upTo: the newest message that page knows of, for its inbox may be older than another tab's. */
 async function draw({ told, upTo, waiting }) {
   const standing = await self.registration.getNotifications();
-  const stays = new Set(waiting.map((w) => tagOf(w.threadId)));
+  const stays = new Set(waiting.map(tagOf));
   for (const n of standing) if (n.data.id <= upTo && !stays.has(n.tag)) n.close();
   if ((await tabs()).some((t) => t.focused)) return;
-  for (const { threadId, id, title, body, url } of waiting) {
-    const tag = tagOf(threadId);
+  for (const w of waiting) {
+    const { threadId, id, title, body, url } = w;
+    const tag = tagOf(w);
     const there = standing.find((n) => n.tag === tag);
     // Another tab may have told of it a moment ago.
     const news = id > told && !(there?.data.id >= id);
