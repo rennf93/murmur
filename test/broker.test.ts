@@ -56,6 +56,7 @@ import type {
   ThreadResult,
   WaitResult,
 } from '../src/protocol.js';
+import { NtfyFile } from '../src/ntfy.js';
 import { Store } from '../src/store.js';
 import { fillThread } from './fixtures/full.js';
 import { usageRows } from './fixtures/usage.js';
@@ -5290,5 +5291,54 @@ describe('the open question of a session', () => {
   ])('refuses %o', async (extra, message) => {
     const { hook } = await asking();
     await expect(hook('stop', extra)).rejects.toMatchObject({ code: 'bad_request', message });
+  });
+});
+
+describe('phone notifications', () => {
+  async function dashboardOf(stack: Stack): Promise<Peer> {
+    addOwner(stack);
+    const page = await connectPeer(stack);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    return page;
+  }
+  const setUp = (stack: Stack): void => new NtfyFile(stack.home).update((s) => {
+    Object.assign(s, { on: true, server: 'http://127.0.0.1:1', token: 'tk_hidden', topics: { squad: { topic: 't-hidden', since: 0, headline: false, on: true } } });
+  });
+
+  it.each(['reload', 'state', 'test'])('refuses %s to all but the dashboard', async (action) => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const agent = await connectPeer(stack, { handle: 'alpha' });
+    for (const [peer, said] of [[agent, 'only the owner sets up ntfy'], [owner, 'only the dashboard sets up ntfy']] as const) {
+      await expect(req(peer.client, { type: 'ntfy', action, group: null })).rejects.toMatchObject({ code: 'bad_request', message: said });
+    }
+  });
+
+  it('reads the setup anew, says how it stands and sends a test', async () => {
+    const stack = await buildStack();
+    const page = await dashboardOf(stack);
+    await expect(req(page.client, { type: 'ntfy', action: 'state' })).resolves.toEqual({ on: false, failures: [] });
+    setUp(stack);
+    await expect(req(page.client, { type: 'ntfy', action: 'reload' })).resolves.toEqual({ on: true, failures: [] });
+    const sent = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+    await expect(req(page.client, { type: 'ntfy', action: 'test', group: 'squad' })).resolves.toEqual({ sent: true });
+    await expect(req(page.client, { type: 'ntfy', action: 'test', group: null })).resolves.toEqual({ sent: false, reason: 'there is no topic here yet' });
+    expect(sent).toHaveBeenCalledTimes(1);
+    sent.mockRestore();
+    await expect(req(page.client, { type: 'ntfy', action: 'nap' })).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(req(page.client, { type: 'ntfy', action: 'test', group: 7 })).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
+  it('moves a renamed group\'s topic with it and drops a deleted group\'s', async () => {
+    const stack = await buildStack();
+    const page = await dashboardOf(stack);
+    await req(page.client, { type: 'groups', action: 'create', name: 'squad' });
+    setUp(stack);
+    await req(page.client, { type: 'ntfy', action: 'reload' });
+    const topics = (): string[] => Object.keys(new NtfyFile(stack.home).read().topics);
+    await req(page.client, { type: 'groups', action: 'rename', name: '@squad', to: '@crew' });
+    expect(topics()).toEqual(['crew']);
+    await req(page.client, { type: 'groups', action: 'delete', name: 'crew' });
+    expect(topics()).toEqual([]);
   });
 });

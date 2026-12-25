@@ -221,10 +221,9 @@ async function cmdServe(args: string[], out: Sink): Promise<number> {
   if (!store.listPeers().some((peer) => peer.isOwner)) {
     store.upsertPeer(newOwnerHandle(), null, null, true, Date.now());
   }
-  const events: CoreEvents = {
-    onAppend: () => {},
-    onStateChange: () => {},
-  };
+  // Core says something only while the broker, made just below, handles a request.
+  const changed = (): void => broker.ntfy.poke();
+  const events: CoreEvents = { onAppend: changed, onStateChange: changed };
   const core = new MurmurCore(store, events);
   const broker = await Broker.start({ paths, store, core });
   out(paths.socketPath + '\n');

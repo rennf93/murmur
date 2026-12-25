@@ -6,6 +6,7 @@ import { parseWireMachine, validBootId } from './machine.js';
 import type { MurmurPaths } from './config.js';
 import { isLive, wordsOf, type MurmurCore, type PushTarget } from './core.js';
 import { nativeSend } from './native.js';
+import { Ntfy } from './ntfy.js';
 import type { NativeSendResult } from './native.js';
 import { ProofWatcher } from './proof.js';
 import type { MessageRow, SessionRow, Store } from './store.js';
@@ -81,6 +82,8 @@ import type {
   WaitReply,
   WaitResult,
   WaitUntil,
+  NtfyState,
+  NtfyTestResult,
 } from './protocol.js';
 
 // The Unix socket server. Newline-delimited JSON, one shared token from the
@@ -407,6 +410,8 @@ export class Broker {
   private refusedTotal = 0;
   private readonly version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   private stopped = false;
+  // Told of changes by whoever builds core's events.
+  readonly ntfy: Ntfy;
   private stopPromise: Promise<void> | null = null;
 
   private constructor(opts: BrokerOptions, server: Server) {
@@ -414,6 +419,7 @@ export class Broker {
     this.paths = opts.paths;
     this.store = opts.store;
     this.core = opts.core;
+    this.ntfy = new Ntfy(opts.paths.home, opts.store);
     this.nativeSendFn = opts.nativeSend ?? nativeSend;
     this.wakeFn = opts.wake ?? defaultWake;
     this.core.hasTools = (handle) => this.presence.has(handle);
@@ -462,6 +468,7 @@ export class Broker {
     server.on('error', () => {
       // no-op
     });
+    broker.ntfy.start();
     return broker;
   }
 
@@ -476,6 +483,7 @@ export class Broker {
   private async stopInner(): Promise<void> {
     this.stopped = true;
     this.proof.stop();
+    await this.ntfy.stop();
     for (const set of this.waiters.values()) {
       for (const waiter of set) {
         clearTimeout(waiter.timer);
@@ -755,6 +763,9 @@ export class Broker {
         return;
       case 'health':
         this.replyOk(conn.socket, id, this.handleHealth(conn));
+        return;
+      case 'ntfy':
+        this.replyOk(conn.socket, id, await this.handleNtfy(conn, rec));
         return;
       case 'peer':
         this.replyOk(conn.socket, id, this.handlePeer(conn, rec));
@@ -1329,12 +1340,35 @@ export class Broker {
     const members = optStringArray(rec, 'members');
     const to = optString(rec, 'to');
     const detail = optBool(rec, 'detail');
-    return this.core.groups(action, name, members, {
+    const listed = this.core.groups(action, name, members, {
       ...(to === undefined ? {} : { to }),
       ...(rec.threadId === undefined ? {} : { threadId: reqNumberOrNull(rec, 'threadId') }),
       ...(detail === undefined ? {} : { detail }),
       ...(starters === undefined ? {} : { starters }),
     });
+    // The group's topic goes with its name, or with the group.
+    const bare = (v: string): string => v.replace(/^@/, '');
+    if (action === 'rename') {
+      this.ntfy.renameGroup(bare(name!), bare(to!));
+    } else if (action === 'delete') {
+      this.ntfy.dropGroup(bare(name!));
+    }
+    return listed;
+  }
+
+  private async handleNtfy(conn: ConnState, rec: Record<string, unknown>): Promise<NtfyState | NtfyTestResult> {
+    this.requireOwner(conn, 'sets up ntfy');
+    if (!conn.dashboard) {
+      throw badRequest('only the dashboard sets up ntfy');
+    }
+    const action = reqEnum(rec, 'action', ['reload', 'state', 'test'] as const);
+    if (action === 'test') {
+      return this.ntfy.test(rec.group === null ? null : reqString(rec, 'group'));
+    }
+    if (action === 'reload') {
+      this.ntfy.reload();
+    }
+    return this.ntfy.state();
   }
 
   private handleStatus(rec: Record<string, unknown>): StatusResult {

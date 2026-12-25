@@ -16,6 +16,7 @@ import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
 import { identityMessage, nameMessage, newOwnerHandle } from '../src/cli-identity.js';
 import { thisMachineRef } from '../src/machine.js';
+import { Ntfy } from '../src/ntfy.js';
 import { runCli } from '../src/cli.js';
 import { Access } from '../src/access.js';
 import { startDashboard } from '../src/dashboard.js';
@@ -26,7 +27,7 @@ import type { MurmurPaths } from '../src/config.js';
 import { MurmurCore } from '../src/core.js';
 import { INSTALL_CLIENTS } from '../src/install.js';
 import type { HostInfo, ProcInfo } from '../src/proc.js';
-import type { ClientMessage, RegisterResult, SendResult, ServerEvent } from '../src/protocol.js';
+import type { ClientMessage, RegisterResult, SendResult, ServerEvent, StatusResult } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 
 // runCli with injected io against a real broker stack. Three contained
@@ -1126,6 +1127,20 @@ describe('serve', () => {
       }
     }
   }
+
+  it('tells the phone notifications when the bus changes', async () => {
+    const poke = vi.spyOn(Ntfy.prototype, 'poke');
+    await serveOnce(mkdtempSync(join(tmpdir(), 'murmur-serve-ntfy-')), async (servePaths) => {
+      const agent = await MurmurClient.connect({ socketPath: servePaths.socketPath, token: readToken(servePaths) });
+      await req(agent, { type: 'register', handle: 'alpha', clientKind: 'mcp' });
+      const owner = (await req<StatusResult>(agent, { type: 'status' })).peers.find((p) => p.isOwner)!.handle;
+      expect(poke).not.toHaveBeenCalled();
+      await req(agent, { type: 'send', threadId: null, to: [owner], body: 'May I?', kind: 'question' });
+      expect(poke).toHaveBeenCalled();
+      agent.close();
+    });
+    poke.mockRestore();
+  });
 
   it('runs a broker in the foreground, seeds the owner when init never ran, and serves real traffic', async () => {
     const serveHome = mkdtempSync(join(tmpdir(), 'murmur-cli-serve-'));

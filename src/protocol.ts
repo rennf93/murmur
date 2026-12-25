@@ -868,6 +868,16 @@ export interface MapMessage {
   group?: string;
 }
 
+// The dashboard's own connection only.
+export interface NtfyMessage {
+  v: number;
+  id: number;
+  type: 'ntfy';
+  action: 'reload' | 'state' | 'test';
+  // With test: the group, null for the threads without one.
+  group?: string | null;
+}
+
 export type ClientMessage =
   | AuthMessage
   | RegisterMessage
@@ -894,7 +904,8 @@ export type ClientMessage =
   | NativeRegisterMessage
   | FetchPushMessage
   | UsageMessage
-  | MapMessage;
+  | MapMessage
+  | NtfyMessage;
 
 export interface OkReply {
   v: number;
