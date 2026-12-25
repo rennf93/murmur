@@ -268,8 +268,16 @@ export interface SearchResult {
   total?: number;
   // No message has every word: these have some of them.
   any?: true;
+  // For agents: which places a search may go on to when no message here has every word. Absent: none.
+  deeper?: Deeper;
   // The threads of the hits; title is the name, else the opening line.
   threads?: Record<string, { title: string; group: string | null; state: ThreadState; archived: boolean; messages: number }>;
+}
+
+// Brain is on the computer that searches; online sends the question to Entire.
+export interface Deeper {
+  brain: boolean;
+  online: boolean;
 }
 
 export const MAP_THREADS = 150;
@@ -458,6 +466,37 @@ export interface SessionResult {
   handle: string;
   // At session-start: its name and its groups in one line, for the model. Absent in no group.
   intro?: string;
+  // At a hook's stop, with the switch for commits on: what to look up where the session runs.
+  work?: WorkAsk;
+}
+
+export interface WorkAsk {
+  since: number;
+  // Hash-like words of messages in the session's threads that nobody found a commit for yet.
+  hashes: string[];
+}
+
+export const WORK_COMMITS_MAX = 50;
+export const WORK_FILES_MAX = 50;
+export const WORK_TEXT_MAX = 200;
+export const WORK_HASHES_MAX = 100;
+
+export interface WorkCommit {
+  // owner/name from the origin address, never its login data, else the folder's name.
+  repo: string;
+  sha: string;
+  title: string;
+  at: number;
+  branch: string | null;
+  // At most WORK_FILES_MAX; filesTotal counts them all.
+  files: string[];
+  filesTotal: number;
+  checkpoint: string | null;
+  // The CLI sessions its checkpoint names; empty without one.
+  sessions: string[];
+  // As UsageDay counts them; null without a checkpoint.
+  fresh: number | null;
+  cached: number | null;
 }
 
 export interface DeliveredResult {
@@ -882,6 +921,20 @@ export interface NtfyMessage {
   group?: string | null;
 }
 
+// From the machine a session runs on, after a turn: the commits found there.
+export interface WorkMessage {
+  v: number;
+  id: number;
+  type: 'work';
+  client: CliName;
+  cliSessionId: string;
+  commits: WorkCommit[];
+  // The asked hashes that are commits, each with the commit it stands for, which is among commits.
+  found: Array<{ hash: string; repo: string; sha: string }>;
+  // Why there is no checkpoint data, when there is a checkpoint.
+  reason?: string;
+}
+
 export type ClientMessage =
   | AuthMessage
   | RegisterMessage
@@ -909,7 +962,8 @@ export type ClientMessage =
   | FetchPushMessage
   | UsageMessage
   | MapMessage
-  | NtfyMessage;
+  | NtfyMessage
+  | WorkMessage;
 
 export interface OkReply {
   v: number;
