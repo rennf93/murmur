@@ -336,6 +336,8 @@ describe('the text', () => {
 describe('when the server says no', () => {
   it.each<[string, Record<string, string> | undefined, (at: number) => number]>([
     ['for the time Retry-After names', { 'retry-after': '3600' }, (at) => at + 3600_000],
+    ['for a second at least', { 'retry-after': '0' }, (at) => at + 1000],
+    ['for as long as a timer can wait at most', { 'retry-after': '9'.repeat(400) }, (at) => at + 2 ** 31 - 1],
     ['until the next local day without one', undefined, () => new Date(2026, 0, 11).getTime()],
   ])('sends and clears nothing after a 429, %s', async (_n, headers, end) => {
     setUp();
@@ -350,11 +352,11 @@ describe('when the server says no', () => {
     expect(ntfy.state()).toEqual({ on: true, pausedUntil: until, failures: [] });
     answer(first.id);
     ask();
-    await poke(ntfy);
-    await tick(ntfy, until - Date.now() - 10_000);
+    ntfy.poke();
+    await tick(ntfy, until - Date.now() - 1);
     expect(hits).toHaveLength(2);
     answer(second.id);
-    await tick(ntfy, 10_000);
+    await tick(ntfy, MINUTE);
     expect(hits).toHaveLength(4);
     expect(ntfy.state().pausedUntil).toBeUndefined();
   });
@@ -461,7 +463,33 @@ describe('when the server says no', () => {
     expect([ntfy.state().failures, sends().length]).toEqual([[], 2]);
   });
 
-  it.each<[number, number]>([[403, 1], [500, 2]])('drops a clear refused with 4xx and tries one that failed with %d again (%d in all)', async (status, tries) => {
+  it.each<[string, Partial<NtfySetup>, boolean]>([
+    ['another server', { server: 'http://127.0.0.1:1' }, false],
+    ['another token', { token: 'tk_new' }, false],
+    ['another topic', { topics: { squad: topic('t-new') } }, true],
+  ])('a 429 is about the server and the token: after %s', async (_n, change, paused) => {
+    setUp();
+    reply = () => ({ status: 429 });
+    const ntfy = start();
+    await sent(ntfy);
+    setUp(change);
+    ntfy.reload();
+    expect(ntfy.state().pausedUntil !== undefined).toBe(paused);
+  });
+
+  it('turned off, clears once and keeps no timer, whatever the server says', async () => {
+    setUp();
+    const ntfy = start();
+    await sent(ntfy);
+    reply = () => ({ status: 500 });
+    setUp({ on: false });
+    ntfy.reload();
+    await tick(ntfy, 5 * MINUTE);
+    expect([clears().length, vi.getTimerCount()]).toEqual([1, 0]);
+  });
+
+  // A token can be put right; a server without that path never takes the clear.
+  it.each<[number, number]>([[404, 1], [401, 2], [403, 2], [500, 2]])('tries a clear refused with %d %d times in five minutes', async (status, tries) => {
     setUp();
     const ntfy = start();
     const made = await sent(ntfy);

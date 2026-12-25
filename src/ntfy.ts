@@ -155,10 +155,13 @@ export class Ntfy {
   }
 
   reload(): void {
-    const before = JSON.stringify(this.setup);
+    const before = this.setup;
     this.load();
-    if (JSON.stringify(this.setup) !== before) {
+    if (JSON.stringify(this.setup) !== JSON.stringify(before)) {
       this.pauses.clear();
+    }
+    if (this.setup.server !== before.server || this.setup.token !== before.token) {
+      this.pausedUntil = 0;
     }
     this.schedule(Date.now());
   }
@@ -285,7 +288,8 @@ export class Ntfy {
     const owner = this.setup.on ? this.store.listPeers().find((p) => p.isOwner) : undefined;
     const waiting = new Map((owner === undefined ? [] : this.store.waitingOwner(owner.handle)).map((w) => [w.conversation, w]));
     for (const row of this.store.ntfyStanding()) {
-      if (!this.stays(row, waiting.get(row.conversation)) && (await this.clear(row))) {
+      // Off, one try is all: nothing keeps running then.
+      if (!this.stays(row, waiting.get(row.conversation)) && ((await this.clear(row)) || !this.setup.on)) {
         this.store.ntfyCleared(row.conversation);
       }
     }
@@ -376,7 +380,7 @@ export class Ntfy {
     } catch {
       return this.stopper.signal.aborted ? UNREACHABLE : this.failed(topic, UNREACHABLE);
     }
-    if (res.ok || (method === 'PUT' && res.status >= 400 && res.status < 500 && res.status !== 429)) {
+    if (res.ok || (method === 'PUT' && res.status >= 400 && res.status < 500 && ![401, 403, 429].includes(res.status))) {
       this.pauses.delete(topic);
       return null;
     }
@@ -392,15 +396,17 @@ export class Ntfy {
     const failed = (this.pauses.get(topic)?.failed ?? 0) + 1;
     const until = Date.now() + Math.min(2 ** (failed - 1), PAUSE_MAX_MINUTES) * 60_000;
     this.pauses.set(topic, { failed, until, reason });
-    this.later(until);
+    if (this.setup.on) {
+      this.later(until);
+    }
     return reason;
   }
 }
 
-// Retry-After in seconds, or the next local day.
+// Retry-After in seconds, at least one and at most what a timer can wait, or the next local day.
 function retryAt(header: string | null): number {
   if (header !== null && /^\d+$/.test(header)) {
-    return Date.now() + Number(header) * 1000;
+    return Date.now() + Math.min(Math.max(Number(header), 1) * 1000, 2 ** 31 - 1);
   }
   const day = new Date();
   day.setHours(24, 0, 0, 0);

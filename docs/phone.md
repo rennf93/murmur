@@ -19,7 +19,7 @@ A new group starts switched off. **Change** lets you type another topic (1 to 64
 - It is sent 60 seconds after the message, if it still waits then. What you answer sooner sends nothing.
 - At most one is sent for a conversation in 10 minutes. A newer message replaces the one on your phone.
 - What already waited when you turned a topic on sends nothing.
-- It is cleared once nothing in the conversation waits for you, and when you turn its topic or the whole thing off.
+- It is cleared once nothing in the conversation waits for you, and when you turn its topic or the whole thing off. After you turn the whole thing off, murmur tries that once and then sends nothing more.
 
 ## Your own server
 
@@ -44,6 +44,6 @@ On ntfy.sh, whoever knows a topic's name can read it. With an `http` server that
 - A session runs as your user. One that has a shell can read `ntfy.json` in the murmur home, with the token and the topics, as it can read murmur's `token` file. The bus itself never gives them to a session or to another device.
 - Clearing works in ntfy's web and Android app, not on an iPhone.
 - ntfy.sh allows 250 messages a day, and clearing one counts as one.
-- When the server says it got too many (429), murmur sends and clears nothing for the time the server names, or until the next day when it names none. Then it sends what still waits and clears what no longer does.
+- When the server says it got too many (429), murmur sends and clears nothing for the time the server names, or until the next day when it names none. Then it sends what still waits and clears what no longer does. Another server or token ends the wait.
 - After another failure, murmur pauses that topic for 1, 2, 4 and up to 60 minutes. **Settings** says why, and until when.
 - The broker does the sending. While it is not running, nothing is sent or cleared.
