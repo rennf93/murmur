@@ -13,6 +13,8 @@ export const mqNarrow = window.matchMedia('(max-width: 1023.98px)');
 const COLUMN = '(min-width: 1280px)';
 const OPEN_BY_ITSELF = '(min-width: 1600px)';
 const infoOpen = () => prefs.info ?? window.matchMedia(OPEN_BY_ITSELF).matches;
+/** The details stand beside the thread and are not folded away. */
+export const detailsSeen = () => window.matchMedia(COLUMN).matches && infoOpen();
 /** Says what is folded: to the styles, to the buttons, and to whoever tabs or listens. */
 export function paintFolds() {
   const column = window.matchMedia(COLUMN).matches;
@@ -33,6 +35,7 @@ let held = null; // the styles drop the focus of what they hide before the windo
 function resized() {
   const at = document.activeElement === document.body ? held : document.activeElement;
   paintFolds();
+  if (detailsSeen()) redraw('details');
   const narrow = mqNarrow.matches;
   // On one pane the list button goes too.
   const lost = el.foldList.contains(at) || (narrow && !!at && at === $('#tv-list-btn', el.view));
@@ -73,6 +76,7 @@ export function toggleInfo() {
   if (!window.matchMedia(COLUMN).matches) { $('#tv-info-btn', el.view)?.click(); return; }
   prefs.info = !infoOpen();
   lsSet('murmur-info-open', prefs.info ? '1' : '0');
+  if (prefs.info) redraw('details'); // what is asked only for details on screen is asked now
   if (!prefs.info && $('#tv-info', el.view)?.contains(document.activeElement)) $('#tv-info-btn', el.view)?.focus({ preventScroll: true });
   paintFolds();
 }

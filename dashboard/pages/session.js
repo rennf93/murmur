@@ -17,7 +17,7 @@ import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBro
 import { PAGE, TABLE, downloadBtn } from '../download.js';
 import { start } from '../frame.js';
 import { givenName } from '../thread-name.js';
-import { commitsFold } from '../commits.js';
+import { commitsCard } from '../commits.js';
 
 const WARN = 150; // waiting messages from which the page says what happens at the cap
 
@@ -26,7 +26,7 @@ let one = null; // what the page shows: { name, born, waiting, threads, more, ed
 let host = null;
 let nodes = null;
 
-const COUNTS = { Unanswered: 'Messages it has not answered', Groups: 'Groups it is in', Threads: 'Threads listed below' };
+const COUNTS = { Unanswered: 'Messages it has not answered', Groups: 'Groups it is in', Threads: 'Threads listed below', Commits: 'Commits it took part in' };
 const panel = (title) => {
   const count = h('span', { class: 'muted num', tip: COUNTS[title] });
   const act = h('span', { class: 'panel-act' });
@@ -288,7 +288,7 @@ function paintThreads(p) {
 }
 
 function paintCommits(name) {
-  draw(nodes.commits.body, 'commits ' + name, () => commitsFold({ session: name }));
+  draw(nodes.commits.body, 'commits ' + name, () => commitsCard({ session: name }, nodes.commits.count));
   draw(nodes.commits.act, 'commits ' + name, () => downloadBtn('the commits of this session', TABLE, (read, ctx) => read.commits(ctx, { session: name })));
 }
 function paintSession(error) {

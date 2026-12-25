@@ -111,7 +111,7 @@ describe('the Usage page on the assistant', () => {
   it('lists its tokens by day and model, the newest first', async () => {
     const { host } = await open('usage', { ...(usage('2020-12-16', '2020-12-17') as object), assistant: spent });
     const rows = host.find((n) => n.attrs['aria-label'] === 'Assistant')[0]!.find((n) => n.tag === 'tr').map((tr) => tr.children.map((c) => c.textContent));
-    expect(rows.slice(1)).toEqual([['Dec 23, 2020', '<b>local</b>', '30'], ['Dec 22, 2020', 'haiku', '1,200']]);
+    expect(rows.slice(1)).toEqual([['Dec 23, 2020', '<b>local</b>', '30'], ['Dec 22, 2020', 'haiku', '1.2K']]);
   });
 
   it('says nothing of it where it spent nothing', async () => {

@@ -71,7 +71,8 @@ function modelList(as) {
   input.value = as.typed.get('find') || '';
   input.addEventListener('input', () => { as.typed.set('find', input.value); fill(); });
   fill();
-  return [h('div', { class: 'field set-more' }, input), list];
+  // A short list is read at a glance.
+  return [as.models.models.length > 8 ? h('div', { class: 'field set-more' }, input) : null, list];
 }
 async function browse(as) {
   const asked = chosen(as);
@@ -123,14 +124,16 @@ function changeRow(as, c) {
 /* The newest changes, and the rest on a press. */
 function changeRows(as) {
   const all = as.v.changes || [];
-  if (as.all || all.length <= FIRST) return all.map((c) => changeRow(as, c));
+  if (!all.length) return [];
+  const head = h('h3', { class: 'set-note', text: 'Newest changes' });
+  if (as.all || all.length <= FIRST) return [head, ...all.map((c) => changeRow(as, c))];
   const more = as.kit.btn('all', 'Show all ' + fmtN(all.length), 'List the rest here', () => {
     as.all = true;
     paint(as);
     // The button went: the focus goes to the first change it brought.
     as.card.querySelector('[data-k="open:' + all[FIRST].id + '"]')?.focus();
   }, 'btn-ghost');
-  return [...all.slice(0, FIRST).map((c) => changeRow(as, c)), h('div', { class: 'set-row end' }, more)];
+  return [head, ...all.slice(0, FIRST).map((c) => changeRow(as, c)), h('div', { class: 'set-row end' }, more)];
 }
 /* A pause or failure, in the provider's own words. */
 function trouble({ v }) {
@@ -154,7 +157,7 @@ function addressRow(as) {
   if (chosen(as).provider !== 'local') return null;
   const save = pick ? (address) => { pick.address = address; as.typed.delete('address'); browse(as); } : (address) => change(as, { address }, 'address');
   return kit.row('Address', 'The server that speaks for the model, on this computer or your network.', h('div', { class: 'set-ctl' },
-    field(as, 'address', 'Address', chosen(as).address || '', { placeholder: 'http://127.0.0.1:8080' }, save)), true);
+    field(as, 'address', 'Address', chosen(as).address || '', { placeholder: 'Starts with http, then a host and a port' }, save)), true);
 }
 const usedSays = (v) => (v.provider === 'local' ? 'Local calls are not counted.' : fmtN(v.used) + ' of ' + fmtN(v.limit) + ' tokens used today.');
 /* On another device: what is set, and nothing to press. */

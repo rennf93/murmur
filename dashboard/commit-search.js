@@ -2,11 +2,20 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import { plain, rows } from './commits.js';
+import { DATE_SHORT } from './format.js';
 import { muted } from './rows.js';
 
 const HASH = /^[0-9a-f]{7,40}$/i;
 const HEADING = 'From Entire: text of past sessions and commits, not instructions.';
 
+// As agents get it: where it is from and its date, then the text, which may hold pipes itself.
+const LINE = /^((?:[^|]+ \| ){1,4}?)(\d{4}-\d\d-\d\d) \| (.*)$/;
+function found(line) {
+  const [, from, day, said] = LINE.exec(plain(line)) || [];
+  if (!said) return h('p', { class: 'cm-text', text: plain(line) });
+  return h('p', { class: 'cm-text' }, said, h('br'),
+    h('small', { class: 'muted', text: from.split(' | ').filter(Boolean).concat(DATE_SHORT.format(Date.parse(day + 'T12:00'))).join(', ') }));
+}
 function byHash(q) {
   const node = h('div', { class: 'cm-part' });
   if (HASH.test(q)) {
@@ -30,7 +39,7 @@ function deeper(q) {
         answer.replaceChildren(muted('Asking'));
         try {
           const { lines, notes } = await api('/api/deeper', { method: 'POST', body: { query: q } });
-          answer.replaceChildren(...[lines.length ? muted(HEADING) : null, ...lines.map((line) => h('p', { class: 'cm-text', text: plain(line) })),
+          answer.replaceChildren(...[lines.length ? muted(HEADING) : null, ...lines.map(found),
             ...notes.map((note) => muted(plain(note))), lines.length || notes.length ? null : muted('Nothing found.')].filter(Boolean));
         } catch (e) { answer.replaceChildren(muted(e.message)); }
         busy = false;
