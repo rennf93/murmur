@@ -98,6 +98,11 @@ describe('a tool', () => {
     await expect(runTool(join(root, 'nothing'), [], { cwd: root, env: {}, limitMs: 500 })).rejects.toThrow('ENOENT');
   });
 
+  it('may end before it has read its input', async () => {
+    const run = await runTool('/bin/sh', ['-c', 'exit 0'], { cwd: root, env: {}, limitMs: 900, input: 'x'.repeat(4 * 1024 * 1024) });
+    expect(run.code).toBe(0);
+  });
+
   it('that hangs is ended with its children', async () => {
     const { bin, models } = setup({ claude: `const c = require('child_process').spawn('/bin/sleep', ['30'], { stdio: 'inherit' }); fs.writeFileSync(__dirname + '/pid', String(c.pid)); setInterval(() => {}, 1000);` }, 300);
     await expect(models.ask('claude', 'haiku', question, null)).rejects.toThrow('did not answer in 0.3 s');

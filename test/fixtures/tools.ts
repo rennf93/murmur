@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface Call {
@@ -22,4 +23,44 @@ ${body}
 `);
   chmodSync(file, 0o755);
   return { calls: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Call) : []) };
+}
+
+// Real git, without the machine's own settings.
+export function git(dir: string, args: string[], input = '', env: NodeJS.ProcessEnv = {}): string {
+  return execFileSync('git', ['-C', dir, ...args], {
+    encoding: 'utf8',
+    input,
+    env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Ada', GIT_AUTHOR_EMAIL: 'ada@example.com', GIT_COMMITTER_NAME: 'Ada', GIT_COMMITTER_EMAIL: 'ada@example.com', ...env },
+  }).trim();
+}
+
+export function newRepo(dir: string, origin?: string): void {
+  mkdirSync(dir, { recursive: true });
+  git(dir, ['init', '-q', '-b', 'main']);
+  if (origin !== undefined) git(dir, ['remote', 'add', 'origin', origin]);
+}
+
+// A commit that adds these files; returns its sha.
+export function commit(dir: string, message: string, files: string[] = [], at?: string): string {
+  for (const file of files) writeFileSync(join(dir, file), message);
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-q', '--allow-empty', '-F', '-'], message, at === undefined ? {} : { GIT_COMMITTER_DATE: at });
+  return git(dir, ['rev-parse', 'HEAD']);
+}
+
+// A checkpoint as Entire 0.14 stores it: a ref to a commit that holds these files.
+export function checkpointRef(dir: string, id: string, files: Record<string, string>): void {
+  const tree = (entries: Record<string, string>): string => {
+    const folders = new Map<string, Record<string, string>>();
+    const lines: string[] = [];
+    for (const [path, content] of Object.entries(entries)) {
+      const [first = '', ...rest] = path.split('/');
+      if (rest.length === 0) lines.push('100644 blob ' + git(dir, ['hash-object', '-w', '--stdin'], content) + '\t' + first);
+      else folders.set(first, { ...folders.get(first), [rest.join('/')]: content });
+    }
+    for (const [name, inner] of folders) lines.push('040000 tree ' + tree(inner) + '\t' + name);
+    return git(dir, ['mktree'], lines.join('\n') + '\n');
+  };
+  const made = git(dir, ['commit-tree', tree(files), '-F', '-'], 'Checkpoint: ' + id + '\n\nEntire-Checkpoint: ' + id);
+  git(dir, ['update-ref', 'refs/entire/checkpoints/' + id.slice(-2).toLowerCase() + '/' + id, made]);
 }
