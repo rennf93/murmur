@@ -49,7 +49,7 @@ export class Access {
   private second = 0;
   private wrong = 0;
 
-  constructor(private readonly home: string, opts: { now?: () => number; wait?: (ms: number) => void } = {}) {
+  constructor(readonly home: string, opts: { now?: () => number; wait?: (ms: number) => void } = {}) {
     this.file = join(home, 'dashboard.json');
     this.page = join(home, 'open.html');
     this.now = opts.now ?? Date.now;

@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Access } from '../src/access.js';
 import { proof } from '../src/address.js';
+import { NtfyFile } from '../src/ntfy.js';
 import type { LoginService } from '../src/at-login.js';
 import { runCli } from '../src/cli.js';
 import { startDashboard } from '../src/dashboard.js';
@@ -1228,5 +1229,105 @@ describe('murmur dashboard command', () => {
     expect(await runCli(['dashboard', ...args], { out: () => undefined, err: (s) => err.push(s) })).toBe(1);
     expect(err.join('')).toContain('murmur dashboard');
     vi.unstubAllEnvs();
+  });
+});
+
+describe('the phone notifications routes', () => {
+  const file = new NtfyFile(home);
+  const STATE = { on: true, pausedUntil: 99, failures: [{ group: 'squad', reason: 'the server answered 500', until: 7 }] };
+  const broker = (msg: Record<string, unknown>): unknown => (msg.action === 'test' ? { sent: true } : STATE);
+  const post = (body: unknown, path = '/api/ntfy'): Promise<Answer> => call(dash, 'POST', path, { body });
+  beforeEach(() => {
+    rmSync(join(home, 'ntfy.json'), { force: true });
+    responder = broker;
+  });
+
+  it('shows the whole setup here, with whether there is a token in place of it', async () => {
+    file.update((s) => { Object.assign(s, { token: 'tk_hidden', topics: { '': { topic: 't1', since: 1, headline: true, on: true } } }); });
+    expect((await call(dash, 'GET', '/api/ntfy')).body).toEqual({
+      here: true, ...STATE, on: false, server: 'https://ntfy.sh', hasToken: true, topics: { '': { topic: 't1', headline: true, on: true } },
+    });
+  });
+
+  it('tells another device only whether it is on, and a remote home only that it is one', async () => {
+    access.set({ sharing: true });
+    file.update((s) => { Object.assign(s, { on: true, token: 'tk_hidden' }); });
+    expect((await call(dash, 'GET', '/api/ntfy', { remote: true })).body).toEqual({ here: false, on: true, pausedUntil: 99 });
+    access.set({ sharing: false });
+    writeFileSync(join(home, 'remote'), '');
+    try {
+      expect((await call(dash, 'GET', '/api/ntfy')).body).toEqual({ remote: true });
+      expect((await post({ on: true })).status).toBe(400);
+      expect((await post({ group: null }, '/api/ntfy/test')).status).toBe(400);
+    } finally {
+      rmSync(join(home, 'remote'));
+    }
+  });
+
+  it.each([['/api/ntfy', { on: true }], ['/api/ntfy/test', { group: null }]])('refuses %s from another device', async (path, body) => {
+    access.set({ sharing: true });
+    const res = await call(dash, 'POST', path, { body, remote: true });
+    expect([res.status, code(res)]).toEqual([403, 'only_here']);
+    access.set({ sharing: false });
+  });
+
+  it('names a topic itself, keeps since from when it was turned on, and has the broker read the file', async () => {
+    expect((await post({ on: true, server: 'http://pi.lan:80/', token: 'tk_1' })).status).toBe(200);
+    expect(fake.request).toHaveBeenCalledWith({ type: 'ntfy', action: 'reload' });
+    expect(file.read()).toMatchObject({ on: true, server: 'http://pi.lan', token: 'tk_1', topics: {} });
+    await post({ group: 'squad', headline: true });
+    const made = file.read().topics.squad!;
+    expect(made).toMatchObject({ headline: true, on: false });
+    expect(made.topic).toMatch(/^murmur-/);
+    await post({ group: '@squad', on: true });
+    const since = file.read().topics.squad!.since;
+    expect(since).toBeGreaterThanOrEqual(made.since);
+    await post({ group: 'squad', on: true, topic: 'mine' });
+    expect(file.read().topics.squad).toEqual({ topic: 'mine', since, headline: true, on: true });
+    file.update((s) => { s.topics.squad!.since = 5; });
+    await post({ on: true });
+    expect(file.read().topics.squad!.since).toBe(5);
+    await post({ on: false, token: null });
+    expect(file.read().token).toBeNull();
+    await post({ on: true });
+    expect(file.read().topics.squad!.since).toBeGreaterThan(5);
+    await post({ group: null, on: true });
+    expect(file.read().topics['']).toMatchObject({ on: true });
+  });
+
+  it.each<[Record<string, unknown>]>([
+    [{ on: 'yes' }], [{ server: 'http://a/b' }], [{ token: 'two words' }], [{ token: 5 }], [{ group: 'No Group', on: true }], [{ group: 7 }],
+    [{ group: null, on: 1 }], [{ group: null, topic: 'a b' }], [{ group: null, headline: 'no' }],
+  ])('refuses %j and writes nothing', async (body) => {
+    expect((await post(body)).status).toBe(400);
+    expect(existsSync(join(home, 'ntfy.json'))).toBe(false);
+  });
+
+  it('asks the broker for a test', async () => {
+    expect((await post({ group: 'squad' }, '/api/ntfy/test')).body).toEqual({ sent: true });
+    expect(fake.request).toHaveBeenCalledWith({ type: 'ntfy', action: 'test', group: 'squad' });
+    expect((await post({ group: 3 }, '/api/ntfy/test')).status).toBe(400);
+  });
+
+  it.each([['/api/ntfy', { on: true }], ['/api/ntfy/test', { group: null }]])('says to restart a broker too old for %s', async (path, body) => {
+    responder = () => { throw new MurmurError('bad_request', 'unknown message type: ntfy'); };
+    const res = await post(body, path);
+    expect([res.status, (res.body.error as { message: string }).message]).toEqual([409, 'restart the broker: it is older than this dashboard']);
+    expect((await call(dash, 'GET', '/api/ntfy')).body).toMatchObject({ here: true, old: true });
+  });
+
+  it('shows the setup without the broker, and passes on what else it refuses', async () => {
+    responder = () => { throw new MurmurError('broker_down', 'the broker is not running'); };
+    expect((await call(dash, 'GET', '/api/ntfy')).body).toMatchObject({ here: true, on: false, failures: [] });
+    expect((await post({ on: true })).status).toBe(503);
+    responder = () => { throw new MurmurError('bad_request', 'only the dashboard sets up ntfy'); };
+    expect((await post({ on: true })).status).toBe(400);
+  });
+
+  it('says that the setup file is damaged, without its path', async () => {
+    writeFileSync(join(home, 'ntfy.json'), 'no');
+    expect((await call(dash, 'GET', '/api/ntfy')).body).toMatchObject({ here: true, on: false, reason: 'the setup file is damaged' });
+    const res = await post({ on: true });
+    expect([res.status, res.text.includes(home)]).toEqual([400, false]);
   });
 });

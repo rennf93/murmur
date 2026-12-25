@@ -1,14 +1,21 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, request as httpRequest } from 'node:http';
 import type { IncomingHttpHeaders, Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Access } from '../src/access.js';
+import { Broker } from '../src/broker.js';
+import { runCli } from '../src/cli.js';
+import { MurmurClient } from '../src/client.js';
+import { ensureHome, getPaths, readToken } from '../src/config.js';
+import { MurmurCore } from '../src/core.js';
+import { startDashboard } from '../src/dashboard.js';
 import { Ntfy, NtfyFile, newTopic, validServer } from '../src/ntfy.js';
 import type { NtfySetup, NtfyTopic } from '../src/ntfy.js';
 import { Store } from '../src/store.js';
+import { loopbackPort } from './fixtures/port.js';
 
 // A fake ntfy server on 127.0.0.1 and a fake clock: no real waits, and nothing leaves the machine.
 
@@ -562,5 +569,94 @@ describe('stop', () => {
     const ntfy = start();
     vi.spyOn(store, 'waitingOwner').mockImplementation(() => { throw new Error('boom'); });
     await expect(poke(ntfy)).resolves.toBeUndefined();
+  });
+});
+
+// The most important one: nobody but the owner, on this computer, may learn the server, a topic or the token.
+describe('what the setup holds', () => {
+  const SECRETS = ['tk_HIDDENTOKEN', 'HIDDENTOPIC-squad', 'HIDDENTOPIC-loose', 'hidden-ntfy-host'];
+  const TYPES = [
+    'auth', 'register', 'hook', 'session', 'delivered', 'native-register', 'send', 'reply', 'ack', 'read', 'inbox', 'threads', 'thread', 'thread-update',
+    'search', 'tail', 'collect', 'wait', 'groups', 'status', 'health', 'peer', 'prune', 'usage', 'map', 'fetch-push', 'ntfy', 'no-such-request',
+  ];
+  const GETS = [
+    '/api/access', '/api/ntfy', '/api/settings', '/api/status', '/api/groups', '/api/threads', '/api/inbox', '/api/thread?threadId=1&full=true',
+    '/api/search?q=May', '/api/map', '/api/health', '/api/usage', '/api/who?n=' + 'a'.repeat(32), '/api/visit', '/', '/settings',
+  ];
+
+  it('reaches no session, no other device, no export and no log', async () => {
+    vi.useRealTimers();
+    const printed: string[] = [];
+    const keep = (chunk: unknown): boolean => { printed.push(String(chunk)); return true; };
+    const spies = [
+      vi.spyOn(process.stdout, 'write').mockImplementation(keep), vi.spyOn(process.stderr, 'write').mockImplementation(keep),
+      ...(['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation((...a) => { keep(a.join(' ')); })),
+    ];
+    const failing = vi.fn(async () => { throw new TypeError('getaddrinfo ENOTFOUND hidden-ntfy-host'); });
+    vi.stubGlobal('fetch', failing);
+    const topics = { squad: topic('HIDDENTOPIC-squad', { since: 0 }), '': topic('HIDDENTOPIC-loose', { since: 0 }) };
+    setUp({ server: 'http://hidden-ntfy-host:9', token: 'tk_HIDDENTOKEN', topics });
+    const paths = getPaths(home);
+    ensureHome(paths);
+    vi.stubEnv('MURMUR_HOME', home);
+    let broker: Broker;
+    const poke = (): void => broker.ntfy.poke();
+    const core = new MurmurCore(store, { onAppend: poke, onStateChange: poke });
+    broker = await Broker.start({ paths, store, core });
+    const clients: MurmurClient[] = [];
+    const connect = async (register: Record<string, unknown>): Promise<MurmurClient> => {
+      const client = await MurmurClient.connect({ socketPath: paths.socketPath, token: readToken(paths) });
+      clients.push(client);
+      await client.request({ type: 'register', ...register } as never);
+      return client;
+    };
+    const page = await connect({ clientKind: 'cli', owner: true, dashboard: true });
+    const access = new Access(home);
+    const dash = await startDashboard(page, { port: await loopbackPort(), access, busToken: readToken(paths), pollMs: 3_600_000, pingMs: 3_600_000 });
+    try {
+      await page.request({ type: 'ntfy', action: 'test', group: 'squad' } as never);
+      expect(failing).toHaveBeenCalled();
+      const agent = await connect({ clientKind: 'mcp', handle: 'alpha' });
+      const owner = await connect({ clientKind: 'cli', owner: true });
+      await agent.request({ type: 'send', threadId: null, to: ['boss'], body: 'May I?', kind: 'question' } as never);
+      const seen: string[] = [];
+      const fields = { threadId: 1, messageId: 1, ids: [1], to: ['boss'], body: 'x', action: 'state', group: 'squad', name: 'squad', handle: 'alpha',
+        sinceSeq: null, unreadOnly: false, full: true, limit: 10, query: 'May', until: 'all_replied', timeoutMs: 0, afterId: 0, sinceMs: 0, list: true, days: 7 };
+      for (const who of [agent, owner]) {
+        for (const type of TYPES) {
+          for (const sent of [{ type }, { ...fields, type }, ...(type === 'ntfy' ? ['reload', 'test'].map((action) => ({ type, action, group: 'squad' })) : [])]) {
+            seen.push(await who.request(sent as never).then((r) => JSON.stringify(r), (e: Error) => e.message));
+          }
+        }
+      }
+      access.set({ sharing: true });
+      const key = (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
+      for (const path of GETS) {
+        dash.server.prependOnceListener('connection', (socket: Socket) => Object.defineProperty(socket, 'remoteAddress', { value: '192.168.1.9' }));
+        seen.push(await new Promise<string>((done, fail) => {
+          httpRequest({ host: '127.0.0.1', port: dash.port, path, agent: false, headers: { authorization: 'Bearer ' + key } }, (res) => {
+            let text = '';
+            res.on('data', (c: Buffer) => { text += c.toString(); });
+            res.on('end', () => done(text));
+          }).on('error', fail).end();
+        }));
+      }
+      const out = join(home, 'exported');
+      expect(await runCli(['export', 'all', '--out', out], { out: keep, err: keep })).toBe(0);
+      const files = readdirSync(out, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+      expect(files.length).toBeGreaterThan(0);
+      seen.push(...files.map((f) => readFileSync(join(f.parentPath, f.name), 'utf8')), ...printed);
+      expect(seen.join('\n')).toContain('May I?');
+      for (const secret of SECRETS) {
+        expect(seen.filter((text) => text.includes(secret)), secret).toEqual([]);
+      }
+    } finally {
+      await dash.close();
+      clients.forEach((c) => c.close());
+      await broker.stop();
+      spies.forEach((spy) => spy.mockRestore());
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 });
