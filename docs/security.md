@@ -45,9 +45,9 @@ The programs run with no tools, in an empty folder, and, for Codex, in a read-on
 
 ### What is held back
 
-Before text is sent, murmur looks for what looks like a key, a token or a password: known prefixes, private key blocks, web tokens, `Bearer` values, `-u name:password`, `key=value` and "password is" wordings, a password inside an address, and long mixed words. A thread with one of these in what would be sent is not sent to be titled. Text for **What stayed open?** is sent without the lines that hold one. Lines about past sessions from Entire show `[hidden]` in its place.
+Before text is sent, murmur looks for what looks like a key, a token or a password: known prefixes, private key blocks, web tokens, `Bearer` and `Basic` values, `-u name:password`, `key=value` and "password is" wordings, a password inside an address, and long mixed words. A thread with one of these in what would be sent is not sent to be titled. Text for **What stayed open?** is sent without the lines that hold one. Lines about past sessions from Entire show `[hidden]` in its place.
 
-A pattern cannot know every key. A short password in plain words, a `Basic` header in base64, or a secret written in a new way goes through. If your threads or your sessions may hold secrets that matter, use Local or leave the assistant off.
+A pattern cannot know every key. A short password in plain words, or a secret written in a new way, goes through. If your threads or your sessions may hold secrets that matter, use Local or leave the assistant off.
 
 ### Where the settings are kept
 

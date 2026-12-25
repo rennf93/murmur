@@ -14,6 +14,8 @@ export const KEYS = [
   /\b\d{8,10}:[\w-]{30,}/g,
   /(?<![\w-])eyJ[\w-]{4,}\.[\w-]{4,}(?:\.[\w-]*)?/g,
   /(\bbearer\s+)[\w.~+/=-]{8,}/gi,
+  // A login in base64; the digit or = keeps the words after basic.
+  /(\b[Bb]asic\s+)(?=[A-Za-z+/]{0,200}[0-9=])[A-Za-z0-9+/]{12,}={0,2}/g,
   /((?:^|\s)(?:-u|--user)\s+["']?[^\s:"']+:)[^\s"']{6,}/g,
   new RegExp('(' + ASSIGNED + `["']?\\s*[:=]\\s*["']?)[^\\s"'\`,}][^\\s"'\`]{4,}[^\\s"'\`,}]`, 'gi'),
   /(\bpassw(?:or)?d\s+(?:is|was)\s+)(?=\S*[\d\W])\S{6,}/gi,
@@ -78,7 +80,9 @@ export function withoutKeys(text: string): string {
     if (cut && RUN.test(line)) continue;
     // A word on one line can stand for the value on the next, also when its own line is gone already.
     const lead = secret(before) ? (LEADS_UP.exec(before.trimEnd())?.[0] ?? '') : before;
-    const drop = secret(line) || (line.trim() !== '' && lead !== '' && secret(lead + '\n' + line));
+    // Or a narrow window broke a key right after its beginning, too early to tell by the first piece.
+    const rest = RUN.test(line) && secret((/\S+$/.exec(before.trimEnd())?.[0] ?? '') + line.trim());
+    const drop = secret(line) || rest || (line.trim() !== '' && lead !== '' && secret(lead + '\n' + line));
     cut = drop && endsInKey(line);
     if (!drop) kept.push(line);
   }

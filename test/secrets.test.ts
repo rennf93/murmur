@@ -30,6 +30,7 @@ describe('one list of what looks like a key', () => {
     ['Tailscale', 'ts' + 'key-auth-', r(30)],
     ['age', 'AGE-SECRET-' + 'KEY-1', r(50, 'QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L')],
     ['a bearer header', 'Authorization: Bea', 'rer ' + r(30)],
+    ['a basic header', 'Authorization: Bas', 'ic ' + r(30) + '9A=='],
     ['a password after a colon', 'pass', 'word: Tr0ub4dor&3'],
     ['a password in words', 'the password ', 'is Tr0ub4dor&3'],
     ['a variable', 'API_TO', 'KEN=' + r(20)],
@@ -49,12 +50,12 @@ describe('one list of what looks like a key', () => {
   });
 
   it('leaves what only names a thing, a path or a hash', () => {
-    const text = 'Ada changed src/UserAuth2Controller.ts in 4f2a9c1b0d';
+    const text = 'Ada changed src/UserAuth2Controller.ts in 4f2a9c1b0d to basic authentication, Basic Authentication';
     expect([secret(text), hideKeys(text)]).toEqual([false, text]);
   });
 
   it('takes no noticeable time on 180,000 characters of near-matches', () => {
-    const near = ['a1B', 'a-', 'eyJ-', 'xoxb-', 'password is ', '1234567890:', '://a:', 'key ', 'token = ', '-----BEGIN ', 'sk-', ' '];
+    const near = ['a1B', 'a-', 'eyJ-', 'xoxb-', 'password is ', '1234567890:', '://a:', 'key ', 'token = ', '-----BEGIN ', 'sk-', 'basic ', ' '];
     const from = performance.now();
     for (const part of near) {
       const text = part.repeat(Math.ceil(180_000 / part.length));
@@ -95,6 +96,7 @@ describe('a key as a person would read it', () => {
     ['under its word and a blank line', 'password:\n\n' + pw, pw],
     ['under a line that had a key and ends in password:', 'token=' + gh + ' and password:\n' + pw, pw],
     ['wrapped over two lines', sk.slice(0, 14) + '\n' + sk.slice(14), sk.slice(14)],
+    ['wrapped right after its beginning', 'export KEY\n' + sk.slice(0, 9) + '\n' + sk.slice(9), sk.slice(9)],
     ['wrapped over three lines', sk.slice(0, 14) + '\nabcdefgh1\nijklmnop2', 'ijklmnop2'],
     ['in a curl -u pair', 'curl -u app:' + pw + ' https://db.example', pw],
     ['in a PGP block', '-----BEGIN PGP PRIVATE ' + 'KEY BLOCK-----\n\nlQOYBGZ0abcdefgh/ijkl\n-----END PGP PRIVATE ' + 'KEY BLOCK-----', 'lQOYBGZ0'],
