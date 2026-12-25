@@ -9,6 +9,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fillInbox, fillThread } from './fixtures/full.js';
 import { loopbackPort } from './fixtures/port.js';
+import { usageRows } from './fixtures/usage.js';
 import { THREAD_CAP } from '../src/protocol.js';
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
@@ -835,6 +836,8 @@ describe('export', () => {
       expect(await runCli(['export', ...what, '--out', join(dir, what[0]! + '.html')], cap.io), cap.err.join('')).toBe(0);
     }
     expect(readdirSync(dir).sort()).toEqual(['groups.html', 'sessions.html', 'thread.html']);
+    // An export is not reading: the Usage page would show text nobody read.
+    expect(usageRows(paths.dbPath).served.filter((r) => r['handle'] === 'export-claude')).toEqual([]);
   });
 
   // Taken as a search word, a mistyped --no-paths wrote the file with everything in it.

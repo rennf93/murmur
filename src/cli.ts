@@ -860,7 +860,9 @@ async function cmdExport(args: string[], out: Sink, err: Sink): Promise<number> 
   const client = await connectCli();
   try {
     // Run inside an agent's session, this speaks as that session: what only the owner may read stays refused.
-    await client.request<RegisterResult>(identityMessage(null, 'session'));
+    // export: what it reads goes into files, not into a session, so the broker counts none of it as served.
+    const identity = { ...identityMessage(null, 'session'), export: true };
+    await client.request<RegisterResult>(identity);
     // Loaded here: no other command needs it.
     const { runExport } = await import('./export.js');
     const paths = await runExport(

@@ -3304,6 +3304,17 @@ describe('what the owner types for a Claude session', () => {
     expect(native.calls).toEqual([]);
   });
 
+  it('counts no bell rung on a connection marked as an export', async () => {
+    const { stack, say } = await room();
+    const mcp = await connectAdapter(stack, 'agent', 6100);
+    await req(mcp.client, { type: 'register', clientKind: 'adapter', handle: 'agent', listen: true, export: true });
+    const counted = vi.spyOn(stack.core, 'countServed');
+    await say();
+    await settle(() => pushesOf(mcp).length > 0, 'the bell');
+    await yieldTurn();
+    expect(counted.mock.calls.filter((c) => c[1] === 'notice')).toEqual([]);
+  });
+
   it.each(['fail', 'throw'] as const)('rings again after a ring that did not go (%s)', async (mode) => {
     const { stack, native, say } = await room();
     native.mode = mode;
@@ -4222,6 +4233,43 @@ describe('counting what is served', () => {
     await req(owner.client, { type: 'search', query: 'report' });
     await req(owner.client, { type: 'status' });
     expect(served(stack)).toEqual([]);
+  });
+
+  it('counts nothing on the connection of an export, and as before on the others of its session', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const { threadId } = await send(alice, 'bob', 'ping?');
+    const exporting = await connectPeer(stack);
+    await req(exporting.client, { type: 'register', clientKind: 'cli', handle: 'bob', export: true });
+    for (const msg of [{ type: 'thread', threadId, sinceSeq: -1, full: true }, { type: 'threads' }, { type: 'status' },
+      { type: 'groups', action: 'list' }, { type: 'search', query: 'ping' }]) await req(exporting.client, msg);
+    expect(served(stack).filter((r) => r['handle'] === 'bob')).toEqual([]);
+    await req(bob.client, { type: 'status' });
+    // Said again without the field, the connection counts like any other.
+    await req(exporting.client, { type: 'register', clientKind: 'cli', handle: 'bob' });
+    await req(exporting.client, { type: 'status' });
+    expect(row(stack, 'bob', 'result')).toMatchObject({ count: 2 });
+  });
+
+  it('refuses an export mark that is not a boolean', async () => {
+    const stack = await buildStack();
+    const peer = await connectPeer(stack);
+    await expect(req(peer.client, { type: 'register', clientKind: 'cli', handle: 'bob', export: 'yes' }))
+      .rejects.toMatchObject({ code: 'bad_request' });
+  });
+
+  it('counts no notice written to a connection marked as an export', async () => {
+    fakeWaitWindow();
+    const stack = await buildStack(fakeNative().fn);
+    const alice = await connectAdapter(stack, 'alice', 7002);
+    await req(alice.client, { type: 'register', clientKind: 'adapter', handle: 'alice', listen: true, export: true });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    await send(alice, 'bob', 'ping');
+    await pull(bob, 'bob');
+    await advanceUntil(() => notificationsOf(alice).length === 1, 'the notice');
+    await yieldTurn();
+    expect(served(stack).filter((r) => r['handle'] === 'alice')).toEqual([]);
   });
 
   it('counts nothing for a session that left before its answer', async () => {
