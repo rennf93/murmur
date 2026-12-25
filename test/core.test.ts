@@ -4523,6 +4523,7 @@ describe('a session asking its user', () => {
   };
   const ask = (body: string): number => {
     advance(10 * 60 * 1000);
+    core.startTurn(id, null);
     return core.askOwner(id, body)!.threadId;
   };
   const meta = (threadId: number) => store.threadMeta(threadId)!;
@@ -4579,6 +4580,13 @@ describe('a session asking its user', () => {
     expect(core.search({ query: 'otter' }).hits.map((h) => h.id)).toContain(one);
     expect(meta(before.threadId).name).toBe(under ? name : 'Ship otter?');
     expect(core.tail(0).messages.at(-1)!.body).toBe('Ship otter?');
+  });
+
+  it('cuts a long rewrite as it cuts a long message', () => {
+    core.askOwner(id, 'Go?');
+    core.askOwner(id, 'x'.repeat(MAX_BODY_CHARS + 1));
+    expect(store.messageById(open()!)!.truncated).toBe(true);
+    expect(core.tail(0).messages.at(-1)!.body).toContain('murmur_thread messageId ' + String(open()) + ']');
   });
 
   it.each<[string, (messageId: number, threadId: number) => void]>([
