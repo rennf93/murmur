@@ -50,6 +50,16 @@ Every page handles these:
 
 Keyboard, focus and screen reader behavior are part of each state.
 
+## Tooltips
+
+There is one, in `windows.js`, and no native one. Give an element `tip` in `h()` (`data-tip` in HTML or SVG); an icon-only button with an `aria-label` has its label. The line says what the text beside it does not, in about 80 characters, and never holds the only copy of what someone needs to act. It is a description, not a name: an element still needs its text or label. A key named in one comes from `keymap.js`, which the key handler and the shortcuts window also read. It shows after 350 ms (at once within 500 ms of the last), on keyboard focus, or after a 500 ms hold on touch, never covers its control or leaves the window, and closes with Escape, a press, or when its control goes away.
+
+It stands 6 px above what one sees of its control, or below where there is no room: above the bar of a chart, not above its column, and centred on the words of a name, not on its cell. On an entry of the rail and on a person in Chat's list it stands to the right, so it covers none of the others. The one of a chart bar lets the pointer through to the other days.
+
+In a table or card, a name that leads to its own page has one only when it is cut or stands under a display name.
+
+`scripts/ui-check.mjs` fails on a link, button, badge, number, time or chart part without one, unless its `NO_TIP` list names it with a reason (at most 15 entries). It also fails when a tooltip only repeats the text beside it, and when the one of an entry in the rail or in Chat's list covers the next entry.
+
 ## How a page is made
 
 Every page is a document of its own, and a page change is a link the browser follows.
@@ -62,12 +72,14 @@ Every page is a document of its own, and a page change is a link the browser fol
 | `handover.js` | What one page leaves for the next, such as the notice of what was just done. It is read once. |
 | `state.js` | The shared data, and `redraw` and `onRedraw`: the module that draws a part registers it, and code below it asks for a redraw without importing it. |
 | `store.js` | Loads the shared data and is the only module that changes it. |
+| `export-source.js` | What an export reads, asked of the server's routes. No DOM: `get(path)` is handed in. |
+| `download.js` | The download button, its format menu, the one export that runs and the saving. The other `export-*.js` modules, the same ones `murmur export` uses, load with `import()` when a format is chosen. |
 
 A new page needs its two files in `pages/`, its address in `links.js` and its route in `src/dashboard.ts`. No page script imports another page script.
 
 Chat alone changes what it shows without a new document: choosing a thread swaps it beside the list and moves the address with `history.pushState`.
 
-`test/dashboard-modules.test.ts` holds the shape: every import exists, no import cycle, no import of a page, the limits on the size of files and functions, and no change to shared data outside `store.js`. `test/dashboard-links.test.ts` holds the addresses.
+`test/dashboard-modules.test.ts` holds the shape: every import exists, no import cycle, no import of a page (an `import()` has to exist and counts for cycles, but no page preloads it), the limits on the size of files and functions, and no change to shared data outside `store.js`. `test/dashboard-links.test.ts` holds the addresses.
 
 ## Addresses
 
@@ -93,6 +105,7 @@ Groups and Sessions show the same data as a table or as cards (`layoutSwitch` in
 | `map-layout.js` | A small force layout with no dependency: points push apart, lines pull, everything is drawn to the middle. Start places come from the names, so the same data gives the same picture. At most 300 points |
 | `map-draw.js` | The SVG and the legend. Points keep their size; the distances stretch |
 | `map-view.js` | Camera, pointer, drag and zoom, and the settling frame by frame |
+| `map-picture.js` | The drawing on screen as an SVG of its own, its computed styles written into it, for an export |
 | `map-panel.js` | The same things as a list. The SVG is hidden from screen readers, so this list is how the keyboard and a screen reader use the map |
 
 Points keep their place while the page is open: new data only adds the newcomers, and a dragged point stays under the pointer.

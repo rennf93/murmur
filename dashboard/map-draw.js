@@ -10,7 +10,7 @@ const JUST = 5 * 60000;
 
 export function svg(tag, attrs, ...kids) {
   const node = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+  for (const [k, v] of Object.entries(attrs)) if (k === 'tip') node.dataset.tip = v; else node.setAttribute(k, String(v));
   node.append(...kids);
   return node;
 }
@@ -66,16 +66,17 @@ function makePoint(p) {
     face: face(p),
     ini: p.kind === 'session' ? svg('text', { class: 'mp-ini', 'text-anchor': 'middle' }) : null,
     name: svg('text', { class: 'mp-name' }),
-    tip: svg('title', {}),
   };
   const g = svg('g', { class: 'mp-point mp-' + p.kind + (you ? ' you' : '') }, ...Object.values(parts).filter(Boolean));
   g.dataset.id = p.id;
   return { g, ...parts };
 }
 /** What a point says of itself when the pointer rests on it. */
-export const tipOf = (p) => (p.kind === 'session'
-  ? [nameOf(p.id), plural(p.sent, 'message', 'messages'), plural(p.threads, 'thread', 'threads')].join(', ')
-  : fullName(p));
+export function tipOf(p) {
+  const threads = p.threads === undefined ? [] : [plural(p.threads, 'thread', 'threads')];
+  if (p.kind === 'group') return [p.id, plural(p.members, 'member', 'members'), ...threads].join(', ');
+  return [fullName(p), plural(p.kind === 'thread' ? p.messages : p.sent, 'message', 'messages'), ...threads].join(', ') + p.during;
+}
 function shape(node, p, at, r) {
   set(node.halo, { cx: at.x, cy: at.y, r: r + 5 });
   if (p.kind === 'group') set(node.face, { x: at.x - r, y: at.y - r, width: 2 * r, height: 2 * r });
@@ -87,8 +88,13 @@ function shape(node, p, at, r) {
     node.ini.textContent = r >= 9 ? mine : '';
     set(node.ini, { x: at.x, y: at.y + 4 });
   }
-  node.tip.textContent = tipOf(p);
+  node.g.dataset.tip = tipOf(p);
 }
+/** A line's values: who it joins, and how many messages or by what. */
+export const lineTip = ({ a, b, kind, count, during }) => (kind === 'talk'
+  ? fullName(a) + ' and ' + fullName(b) + ': ' + plural(count, 'message', 'messages') + during
+  : b.kind === 'group' ? 'A thread of ' + fullName(b) + ': ' + fullName(a)
+    : fullName(b) + (kind === 'member' ? ', member of ' : ', in the thread: ') + fullName(a));
 function tie(node, l, to, lit, hub) {
   const a = to(l.a);
   const b = to(l.b);
@@ -100,6 +106,7 @@ function tie(node, l, to, lit, hub) {
   const fresh = !aside && l.kind === 'talk' && now() - l.at <= JUST;
   const marks = [fresh && 'now', faded && 'faded', aside && 'aside'].filter(Boolean);
   node.setAttribute('class', ['mp-line', 'mp-' + l.kind, ...marks].join(' '));
+  node.dataset.tip = lineTip(l);
 }
 function names(drawnPoints, circles, { lit, named, chosen, width }) {
   const shows = (c) => c.key === chosen

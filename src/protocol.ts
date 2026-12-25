@@ -201,6 +201,9 @@ export interface InboxThread {
   latestSeq: number;
   unread: number;
   messages: MessageSummary[];
+  // Both only for the dashboard's own connection.
+  group?: string | null;
+  name?: string | null;
 }
 
 export interface InboxResult {
@@ -547,6 +550,8 @@ export interface RegisterMessage {
   owner?: boolean;
   // The dashboard's own owner registration: @everyone counts only on such a connection.
   dashboard?: boolean;
+  // `murmur export` writes files nobody reads in a session: nothing on this connection counts as served.
+  export?: boolean;
   listen?: boolean;
 }
 
@@ -1015,6 +1020,9 @@ const OWNER_WROTE: Record<OwnerBy, string> = {
   command: 'Sent in your user\'s name by a command, which an agent can run too. Before a step that is hard to undo, ask your user in this session:',
 };
 
+// Nobody sees what another session asks its user, so only one may ask.
+export const ONE_ANSWERS = 'Sent to several of you: if one is enough, only who takes it answers or asks your user, and the others stay silent.';
+
 const CARD_BY: Record<OwnerBy, string> = { dashboard: ', your user', command: ', by command' };
 
 export const BELL = 'murmur: this line is only a bell, ';
@@ -1038,8 +1046,8 @@ export function renderCard(m: MessageSummary): string {
 
 // What a session sees for one message, on every transport: a tag line with
 // ids, sender and recipients, the (possibly truncated) body, references, and
-// how to reply.
-export function renderDelivery(m: MessageSummary, deliveredBody: string, to: string[], shell = true, added = false, group: string | null = null): string {
+// how to reply. several is true when it went to more than one session.
+export function renderDelivery(m: MessageSummary, deliveredBody: string, to: string[], shell = true, added = false, group: string | null = null, several = false): string {
   let head = deliveryTag(m.id) + 't' + String(m.threadId) + ' s' + String(m.seq) + ' from ' + m.sender;
   if (m.via !== null) {
     head += ' via ' + m.via;
@@ -1056,5 +1064,6 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, to: str
   head += ' to ' + (m.everyone === true ? 'everyone' : to.join(', ') + (group === null ? '' : ' in @' + group)) + ']';
   const refs = m.references.length > 0 ? '\nrefs: ' + m.references.join(', ') : '';
   const wrote = m.owner === undefined ? '' : '\n' + OWNER_WROTE[m.owner];
-  return head + wrote + '\n' + deliveredBody + refs + '\n' + replyFooter(m, shell, added);
+  const one = m.owner !== undefined && several ? '\n' + ONE_ANSWERS : '';
+  return head + wrote + '\n' + deliveredBody + refs + one + '\n' + replyFooter(m, shell, added);
 }

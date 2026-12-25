@@ -389,6 +389,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['threads', 'parent', 'INTEGER'],
   // The owner's open copy of what the session asked its user.
   ['sessions', 'ask_id', 'INTEGER'],
+  // The last question a session asked its user that was copied into this thread.
+  ['threads', 'ask_id', 'INTEGER'],
 ];
 
 // External-content index over messages. Messages are never deleted or have
@@ -625,9 +627,10 @@ export function groupOfMembers(groups: Array<{ name: string; members: string[] }
 }
 
 // The group a new thread belongs to: the starter's one group; of several, the
-// one it sends to. A starter in none, and the owner, give it the group it sends to.
-export function groupForStarter(groups: Array<{ name: string; members: string[] }>, isOwner: boolean, starter: string, sentTo: string[]): string | null {
-  const mine = isOwner ? [] : groups.filter((g) => g.members.includes(starter)).map((g) => g.name);
+// one it sends to. A starter in none, and the owner, give it the group it sends
+// to. A group where only the owner starts threads is not one of the starter's.
+export function groupForStarter(groups: Array<{ name: string; members: string[]; starters?: 'owner' | null }>, isOwner: boolean, starter: string, sentTo: string[]): string | null {
+  const mine = isOwner ? [] : groups.filter((g) => g.members.includes(starter) && g.starters !== 'owner').map((g) => g.name);
   if (mine.length === 1) {
     return mine[0] as string;
   }
@@ -776,6 +779,17 @@ export class Store {
       if ((db.pragma('user_version', { simple: true }) as number) < 2) {
         backfillThreadGroups(db);
         db.pragma('user_version = 2');
+      }
+      // Every question of a session used to share one name; without it a thread shows its first question.
+      if ((db.pragma('user_version', { simple: true }) as number) < 3) {
+        db.exec(
+          "UPDATE threads SET name = NULL WHERE substr(name, 1, 15) = 'Questions from ' AND length(name) > 15 AND instr(substr(name, 16), ' ') = 0 " +
+          "AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = threads.id AND m.seq = 0 AND m.kind = 'question' " +
+          'AND m.sender NOT IN (SELECT handle FROM peers WHERE is_owner = 1) ' +
+          'AND (SELECT COUNT(*) FROM deliveries d WHERE d.message_id = m.id) = 1 ' +
+          'AND EXISTS (SELECT 1 FROM deliveries d JOIN peers p ON p.handle = d.recipient WHERE d.message_id = m.id AND p.is_owner = 1))',
+        );
+        db.pragma('user_version = 3');
       }
       // Replies an older version left at delivered count as read. Idempotent.
       db.exec(
@@ -1119,7 +1133,7 @@ export class Store {
   // A group's open threads, the one written to last first.
   openThreads(group: string, limit: number): number[] {
     const rows = this.stmt(
-      'SELECT id FROM threads t WHERE group_name = ? AND state IS NULL AND archived_at IS NULL ' +
+      'SELECT id FROM threads t WHERE group_name = ? AND ask_id IS NULL AND state IS NULL AND archived_at IS NULL ' +
       'ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.thread_id = t.id) DESC LIMIT ?',
     ).all(group, limit) as Array<{ id: number }>;
     return rows.map((r) => r.id);
@@ -1194,12 +1208,12 @@ export class Store {
     this.stmt('UPDATE groups SET thread_id = ? WHERE name = ?').run(threadId, name);
   }
 
-  // A thread that goes on from another takes over its group.
+  // A thread that goes on from another takes over its group, and holds a session's questions where that one did.
   createThread(createdBy: string, now: number, from?: { threadId: number; name: string }, group: string | null = null): number {
     const info = this.stmt(
-      'INSERT INTO threads (created_at, created_by, continues, name, group_name) ' +
-      'VALUES (?, ?, ?, ?, coalesce((SELECT group_name FROM threads WHERE id = ?), ?))',
-    ).run(now, createdBy, from?.threadId ?? null, from?.name || null, from?.threadId ?? null, group);
+      'INSERT INTO threads (created_at, created_by, continues, name, group_name, ask_id) ' +
+      'VALUES (@now, @createdBy, @from, @name, coalesce((SELECT group_name FROM threads WHERE id = @from), @group), (SELECT ask_id FROM threads WHERE id = @from))',
+    ).run({ now, createdBy, from: from?.threadId ?? null, name: from?.name || null, group });
     return Number(info.lastInsertRowid);
   }
 
@@ -1213,10 +1227,22 @@ export class Store {
     const mine = group !== null ? '' :
       ' AND t.id IN (SELECT thread_id FROM messages WHERE sender = ? UNION SELECT r.thread_id FROM deliveries d JOIN messages r ON r.id = d.message_id WHERE d.recipient = ?)';
     const rows = this.stmt(
-      'SELECT t.id, t.name, t.state, t.archived_at FROM threads t WHERE t.group_name IS ? AND t.name IS NOT NULL' + mine +
+      'SELECT t.id, t.name, t.state, t.archived_at FROM threads t WHERE t.group_name IS ? AND t.name IS NOT NULL AND t.ask_id IS NULL' + mine +
       ' ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.thread_id = t.id) DESC',
     ).all(group, ...(group !== null ? [] : [participant, participant])) as Array<{ id: number; name: string; state: string | null; archived_at: number | null }>;
     return rows.map((r) => ({ id: r.id, name: r.name, open: r.state === null && r.archived_at === null }));
+  }
+
+  // Where the session's last question to its user stands, whoever began that thread: a full one is gone on from by anybody.
+  // Answered once it was closed or the owner wrote there, or in the full threads before it.
+  askThread(handle: string): { threadId: number; asked: string; answered: boolean } | null {
+    const rec = this.stmt(
+      'WITH RECURSIVE last AS (SELECT t.id, t.continues, m.body, (t.state IS NOT NULL OR t.archived_at IS NOT NULL) AS closed ' +
+      'FROM threads t JOIN messages m ON m.id = t.ask_id WHERE m.sender = ? ORDER BY t.ask_id DESC, t.id DESC LIMIT 1), ' +
+      'chain(id, continues) AS (SELECT id, continues FROM last UNION SELECT t.id, t.continues FROM threads t JOIN chain c ON t.id = c.continues) ' +
+      'SELECT id, body, (closed OR EXISTS (SELECT 1 FROM messages WHERE owner_by IS NOT NULL AND thread_id IN (SELECT id FROM chain))) AS answered FROM last',
+    ).get(handle) as { id: number; body: string; answered: number } | undefined;
+    return rec === undefined ? null : { threadId: rec.id, asked: rec.body, answered: rec.answered === 1 };
   }
 
   // Both names are in the groups of from: the new one gets them too, and the old one leaves unless it stays in use.
@@ -1415,10 +1441,13 @@ export class Store {
   }): Array<{ message: MessageRow; snippet: string }> {
     const { from, params } = this.searchFrom(arg);
     const snippet = arg.match === undefined ? "''" : 'snippet(messages_fts, 0, ' + (arg.marked === true ? "char(2), char(3), '...', 32)" : "'[', ']', '...', 16)");
-    const recs = this.db.prepare(
-      'SELECT m.*, ' + snippet + ' AS snippet' + from +
-      ' ORDER BY ' + (arg.match === undefined || arg.sort === 'new' ? '' : 'bm25(messages_fts) ASC, ') + 'm.created_at DESC, m.id DESC LIMIT ? OFFSET ?',
-    ).all(...params, arg.limit, arg.offset ?? 0) as Array<MessageRecord & { snippet: string }>;
+    const order = ' ORDER BY ' + (arg.match === undefined || arg.sort === 'new' ? '' : 'bm25(messages_fts) ASC, ') + 'm.created_at DESC, m.id DESC';
+    // A snippet is costly and SQLite makes one for every row it sorts, so with a match the page is chosen first.
+    const only = arg.match === undefined ? from : ' FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid' +
+      ' WHERE messages_fts MATCH ? AND messages_fts.rowid IN (SELECT m.id' + from + order + ' LIMIT ? OFFSET ?)';
+    const page = [arg.limit, arg.offset ?? 0];
+    const recs = this.db.prepare('SELECT m.*, ' + snippet + ' AS snippet' + only + order + (arg.match === undefined ? ' LIMIT ? OFFSET ?' : ''))
+      .all(...(arg.match === undefined ? [] : [arg.match]), ...params, ...page) as Array<MessageRecord & { snippet: string }>;
     return recs.map((r) => ({ message: toMessageRow(r), snippet: r.snippet }));
   }
 
@@ -1628,7 +1657,7 @@ export class Store {
   // Applies only the keys present in the patch; null clears a key.
   updateThread(
     threadId: number,
-    patch: { name?: string | null; state?: 'resolved' | null; stateAt?: number | null; stateBy?: string | null; archivedAt?: number | null },
+    patch: { name?: string | null; state?: 'resolved' | null; stateAt?: number | null; stateBy?: string | null; archivedAt?: number | null; askId?: number },
   ): void {
     const columns: Array<[keyof typeof patch, string]> = [
       ['name', 'name'],
@@ -1636,6 +1665,7 @@ export class Store {
       ['stateAt', 'state_at'],
       ['stateBy', 'state_by'],
       ['archivedAt', 'archived_at'],
+      ['askId', 'ask_id'],
     ];
     const sets: string[] = [];
     const params: Array<string | number | null> = [];

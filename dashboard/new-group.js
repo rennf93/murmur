@@ -30,11 +30,11 @@ export function newGroup(preset = []) {
     spellcheck: 'false', 'aria-describedby': 'ng-err' });
   const chips = h('span', { class: 'to-chips' });
   const hint = h('p', { class: 'muted' });
-  const create = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, text: 'Create group' });
+  const create = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, tip: 'Make the group with these members', text: 'Create group' });
   const say = (text) => { nameErr.textContent = text; if (text) nameIn.setAttribute('aria-invalid', 'true'); else nameIn.removeAttribute('aria-invalid'); };
   const paint = () => {
-    chips.replaceChildren(...members.map((hd) => h('span', { class: 'to-chip' }, avatar(hd), h('span', { class: 'clip', title: nameOf(hd), text: nameOf(hd) }),
-      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), onclick: () => {
+    chips.replaceChildren(...members.map((hd) => h('span', { class: 'to-chip' }, avatar(hd), h('span', { class: 'clip', text: nameOf(hd) }),
+      h('button', { type: 'button', 'aria-label': 'Remove ' + nameOf(hd), tip: 'Take out of the new group', onclick: () => {
         members.splice(members.indexOf(hd), 1);
         paint();
         picker.input.focus();

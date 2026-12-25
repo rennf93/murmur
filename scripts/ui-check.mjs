@@ -1,0 +1,545 @@
+// Every page of the dashboard in a real browser, on the demo's invented data: node scripts/ui-check.mjs
+// At both widths, and in every window and menu: everything that can be pointed at says what it is in one tooltip, no
+// native one is left, axe-core finds nothing, and the tooltip behaves (hover, Tab, redraw, Escape, held touch).
+// Needs a build (npm run build) and Chrome or Chromium, see scripts/chrome.mjs.
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { quiet, root, withChrome } from './chrome.mjs';
+
+const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
+// link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
+const PAGES = [
+  ['overview', 'overview', '.att'],
+  ['chat', 'chat', '#threadlist [role=option]'],
+  ['chat/t180', 'chat', '.msg'],
+  ['groups', 'groups', 'a[href$="group/team-api"]'],
+  ['group/team-api', 'group', '.thread-row'],
+  ['group/team-api/members', 'group', '.tbl, .card-grid'],
+  ['group/team-api/decisions', 'group', '.main > main section'],
+  ['group/team-api/settings', 'group', '.set-sec'],
+  ['sessions', 'sessions', '.tbl tbody tr, .card-grid > *'],
+  ['session/load-tester', 'session', '.att'],
+  ['usage', 'usage', '.tbl tbody tr'],
+  ['health', 'health', '.mach'],
+  ['settings', 'settings', '.set-row'],
+  ['search?q=limit', 'search', '.sr-hit'],
+  ['map', 'map', '.mp-svg .mp-name'],
+  ['map/@team-api', 'map', '.mp-svg .mp-name'],
+  ['no-such-page', 'missing', '#rail a'],
+];
+// What opens a window or a menu. Every one on a page is opened.
+const OPENERS = '[aria-haspopup]:not([disabled]), #new-btn, #cmdk-btn, #foot-keys, #tv-info-btn, .ph-btns .btn-primary, .btn-danger-t';
+// What must have a tooltip.
+const MUST = 'a[href], button, [role=button], [role=tab], [role=radio], [role^=menuitem], input[type=checkbox], .badge, .rb, .count, .dchip, .dot,'
+  + ' .mdot, .num, time, .bar, .meter, .mp-point, .mp-line, .arc .hit, .arc-n';
+// A part of a control may leave the words to the control it is in.
+const PARTS = '.num, .dot, .mdot';
+// selector and reason. At most 15, each one signed by the lead.
+const NO_TIP = [
+  ['.pal-item', 'a search result or command: its row shows what it is, where it leads and its key'],
+  ['.menu .mi, .menu .mi .mdot', 'a menu choice: its words and second line say what it does'],
+  ['#threadlist [role=option]', 'a thread row: it shows subject, last line, people and time, and a press opens it'],
+  ['.who-name', 'a name leads to its page; cut, or under a display name, it shows the whole name and the handle'],
+  ['#confirm-cancel, #confirm-ok, .win-foot [data-close]', 'the two answers of a question and Cancel: the words say it all'],
+];
+
+const LONG_TEAM = 'platform-reliability-and-billing';
+// The windows every page opens the same.
+const FRAME = ['new-btn', 'cmdk-btn', 'foot-keys'];
+const framed = new Set();
+const failed = [];
+for (const file of readdirSync(join(root, 'dashboard/pages'))) {
+  const name = /^(.*)\.html$/.exec(file)?.[1];
+  if (name && !PAGES.some(([, page]) => page === name)) failed.push(`dashboard/pages/${file} has no address in this script`);
+}
+if (NO_TIP.length > 15) failed.push('NO_TIP has more than 15 entries');
+const AXE = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
+const spent = {};
+const covered = NO_TIP.map(() => new Set());
+const findings = new Map();
+
+// Runs in the page.
+const HELPERS = `window.__c = {
+  seen(n) {
+    const r = n.getBoundingClientRect();
+    return (r.width > 1 || r.height > 1) && r.bottom + scrollY > 0 && !n.closest('[hidden], [inert]') && n.checkVisibility({ visibilityProperty: true });
+  },
+  name: (n) => n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + [...n.classList].map((c) => '.' + c).join('')
+    + ' "' + (n.getAttribute('aria-label') || n.textContent).trim().replace(/\\s+/g, ' ').slice(0, 30) + '"',
+  tipped: (n) => !!n.dataset.tip || (n.classList.contains('icon-btn') && n.hasAttribute('aria-label')),
+  audit(scope) {
+    const root = document.querySelector(scope) || document.body;
+    const none = ${JSON.stringify(NO_TIP.map(([s]) => s))};
+    const bare = [], excused = none.map(() => []);
+    for (const n of root.querySelectorAll(${JSON.stringify(MUST)})) {
+      if (!this.seen(n) || this.tipped(n)) continue;
+      if (n.matches(${JSON.stringify(PARTS)}) && n.parentElement.closest('[data-tip], .icon-btn[aria-label]')) continue;
+      const i = none.findIndex((s) => n.matches(s));
+      if (i < 0) bare.push(this.name(n)); else excused[i].push(this.name(n));
+    }
+    // The text beside it says it already. A cut one shows itself whole.
+    const plain = (text) => text.trim().replace(/\\s+/g, ' ');
+    const cut = (n) => [n, ...n.querySelectorAll('*')].some((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).textOverflow === 'ellipsis');
+    const again = [...root.querySelectorAll('[data-tip]')].filter((n) => this.seen(n) && !cut(n)
+      && [n, n.querySelector('.mp-name')].some((x) => x && plain(x.textContent) === plain(n.dataset.tip))).map((n) => this.name(n));
+    return { bare, excused, again,
+      titles: [...document.querySelectorAll('[title], svg title')].map((n) => this.name(n.closest('[title]') || n.parentNode)) };
+  },
+  // A link stretched over its tile or its row takes the pointer from what lies in it: that tooltip can never show.
+  under(scope) {
+    const found = [];
+    for (const n of (document.querySelector(scope) || document.body).querySelectorAll('[data-tip]')) {
+      if (!this.seen(n) || n.disabled) continue;
+      const inside = (r) => r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
+      if (!inside(n.getClientRects()[0])) n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const r = n.getClientRects()[0];
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const hit = document.elementFromPoint(x, y)?.closest('a, button');
+      if (!hit || hit.contains(n) || n.contains(hit)) continue;
+      // Its own box is elsewhere: only what it stretches over the rest is here.
+      const own = hit.getBoundingClientRect();
+      if (x < own.left || x > own.right || y < own.top || y > own.bottom) found.push(this.name(n) + ' under ' + this.name(hit));
+    }
+    return found;
+  },
+  tip() {
+    const t = document.getElementById('tip');
+    return t && !t.hidden && t.textContent ? t : null;
+  },
+  // What one sees of a control: the bar of a day with the number on it, the words of a name.
+  sees(n) {
+    const { left, right, top, bottom } = n.getBoundingClientRect();
+    if (n.matches('.bar')) return { left, right, bottom, top: n.firstElementChild ? n.firstElementChild.getBoundingClientRect().top - (n.dataset.top ? 16 : 0) : bottom };
+    if (!n.matches('.who-name')) return { left, right, top, bottom };
+    const words = document.createRange();
+    words.selectNodeContents(n);
+    const r = words.getBoundingClientRect();
+    return { left: Math.max(left, r.left), right: Math.min(right, r.right), top, bottom };
+  },
+  // Where the tooltip stands, against the control it describes.
+  place() {
+    const t = this.tip();
+    const n = document.querySelector('[aria-describedby~="tip"]');
+    if (!t || !n) return null;
+    t.getAnimations().forEach((a) => a.finish());
+    const a = t.getBoundingClientRect();
+    const entry = n.closest('.rail a, .peer');
+    const beside = !!entry && a.left >= entry.getBoundingClientRect().right;
+    const b = this.sees(beside ? entry : n);
+    if (a.left < 0 || a.top < 0 || a.right > innerWidth || a.bottom > innerHeight) return 'tooltip outside the window';
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) return 'tooltip covers ' + this.name(n);
+    const gap = beside ? a.left - b.right : a.top >= b.bottom - 0.5 ? a.top - b.bottom : b.top - a.bottom;
+    const middle = (a.left + a.right) / 2 - (b.left + b.right) / 2;
+    if (!beside && Math.abs(middle) > 1 && a.left > 9 && a.right < innerWidth - 9) return 'tooltip ' + Math.round(middle) + ' px beside the middle of ' + this.name(n);
+    if (gap < 4 || gap > 8) return 'tooltip ' + Math.round(gap) + ' px from ' + this.name(n);
+    // The one of a day lets the pointer through to the other days; what lies over it is looked for all the same.
+    t.style.pointerEvents = 'auto';
+    const over = document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2);
+    t.style.pointerEvents = '';
+    if (!t.contains(over)) return 'something lies over the tooltip of ' + this.name(n);
+    return '';
+  },
+  // Brings the first tipped element that is not whole in the window to its middle; false at the end of the page.
+  further() {
+    const n = [...document.querySelectorAll('main [data-tip]')].find((x) => this.seen(x) && x.getClientRects()[0].bottom > innerHeight);
+    const top = n?.getBoundingClientRect().top;
+    n?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    return !!n && n.getBoundingClientRect().top !== top;
+  },
+  // Points where a tipped element can be pointed at: so many of them, evenly, and every day of a chart.
+  points(scope, most) {
+    const out = [];
+    for (const n of (document.querySelector(scope) || document.body).querySelectorAll('*')) {
+      if (!n.dataset || !this.tipped(n) || !this.seen(n) || n.disabled) continue;
+      if (n.classList.contains('av') && n.parentElement.textContent.includes(n.dataset.tip)) continue;
+      const r = n.getClientRects()[0];
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      // The foot of a day is where the tooltip of an empty one stands.
+      if (n.matches('.bar') && r.bottom > innerHeight) continue;
+      const at = document.elementFromPoint(x, y);
+      if (at && n.contains(at)) out.push({ x, y, day: n.matches('.bar'), name: this.name(n) });
+    }
+    const step = Math.max(1, out.length / most);
+    const some = Array.from({ length: Math.min(most, out.length) }, (_, i) => out[Math.floor(i * step)]);
+    return [...new Set([...some, ...out.filter((p) => p.day)])];
+  },
+};`;
+
+async function check({ newPage, listeners }, size, [link, file, ready]) {
+  const where = `${link} at ${String(size.width)}`;
+  const wrong = [];
+  const errors = [];
+  const { sessionId, page, goto, close } = await newPage({ newWindow: true });
+  const listen = (m) => {
+    if (m.sessionId !== sessionId) return;
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+    // The page for a wrong address is itself answered with 404.
+    if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !(file === 'missing' && m.params.entry.url?.endsWith(`/${link}`))) {
+      errors.push(`${m.params.entry.text} ${m.params.entry.url ?? ''}`);
+    }
+  };
+  listeners.add(listen);
+  const run = async (expression) => {
+    const { result, exceptionDetails } = await page('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+  // Looks are counted, not time: a page that stood still first gets to do what was due.
+  const until = (test, ms) => run(`(async () => {
+    for (let left = ${ms / 25}; ; left--) {
+      const got = (${test})();
+      if (got || left <= 0) return got || null;
+      await new Promise((done) => setTimeout(done, 25));
+    }
+  })()`);
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  const frames = 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))';
+  const mouse = (x, y, type = 'mouseMoved', more = {}) => page('Input.dispatchMouseEvent', { type, x, y, ...more });
+  const key = async (name, code, modifiers = 0, text) => {
+    for (const type of [text ? 'keyDown' : 'rawKeyDown', 'keyUp']) {
+      await page('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, modifiers, text: type === 'keyDown' ? text : undefined });
+    }
+  };
+  const fail = (what) => wrong.push(what);
+  const timed = async (part, fn) => {
+    const at = Date.now();
+    try { return await fn(); } finally { spent[part] = (spent[part] ?? 0) + Date.now() - at; }
+  };
+  const audit = (scope, what) => timed('words', async () => {
+    const { bare, again, titles, excused } = await run(`window.__c.audit(${JSON.stringify(scope)})`);
+    for (const [i, names] of excused.entries()) for (const n of names) covered[i].add(`${link} ${n}`);
+    for (const n of new Set(bare)) fail(`${what}no tooltip: ${n}`);
+    for (const n of new Set(again)) fail(`${what}its tooltip only says its text again: ${n}`);
+    for (const n of new Set(titles)) fail(`${what}a title is left: ${n}`);
+  });
+  const covering = (scope, what) => timed('words', async () => {
+    for (const n of new Set(await run(`window.__c.under(${JSON.stringify(scope)})`))) fail(`${what}its tooltip cannot be reached: ${n}`);
+  });
+  // Half faded in, everything has too little contrast.
+  const settled = () => run(`${frames}.then(() => Promise.all(document.getAnimations()
+    .filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {})))).then(() => 0)`);
+  const axe = (scope, what) => timed('axe-core', async () => {
+    if (!await run('!!window.axe')) await run(`${AXE};0`);
+    await settled();
+    const found = await run(`window.axe.run(document.querySelectorAll(${JSON.stringify(scope)}), { resultTypes: ['violations'] })
+      .then((r) => r.violations.flatMap((v) => v.nodes.map((n) => v.id + ' ' + n.target.join(' '))))`);
+    for (const f of found) {
+      if (!findings.has(f)) findings.set(f, `${where} ${what}`);
+      fail(`${what}axe-core: ${f}`);
+    }
+  });
+  const away = async () => {
+    await mouse(1, 1);
+    await run('document.activeElement?.blur()');
+    await until('() => !window.__c.tip()', 800);
+  };
+  const shown = async () => {
+    const got = await until('() => window.__c.place() !== null', 1000);
+    // A row slides aside under the pointer: its tooltip stands once the row does.
+    return got === null ? 'no tooltip' : await until('() => window.__c.place() === ""', 500) === null ? run('window.__c.place()') : '';
+  };
+  // Pointer from one to the next, as a reader does: the first waits, the rest follow at once.
+  const hover = (scope, what, most) => timed('pointer', async () => {
+    await away();
+    const seen = new Set();
+    for (const { x, y, name } of await run(`window.__c.points(${JSON.stringify(scope)}, ${most})`)) {
+      await mouse(1, 1);
+      await run('document.querySelector("[aria-describedby~=tip]")?.removeAttribute("aria-describedby")');
+      await mouse(x, y);
+      let bad = await shown();
+      if (bad === 'no tooltip') {
+        bad += ` on ${name}, under the pointer is ${await run(`(() => { const n = document.elementFromPoint(${x}, ${y}); return n ? window.__c.name(n) : 'nothing'; })()`)}`;
+      }
+      if (bad && !seen.has(bad)) { seen.add(bad); fail(`${what}pointer: ${bad}`); }
+    }
+  });
+  // Up and down a column of entries: with the tooltip of one open, the pointer reaches the next one and not the tooltip.
+  const column = (selector) => timed('columns', async () => {
+    await away();
+    const spots = `[...document.querySelectorAll(${JSON.stringify(selector)})].filter((n) => window.__c.seen(n)).slice(0, 10)
+      .map((n) => { const r = n.getBoundingClientRect(); return { n, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })`;
+    const all = await run(`${spots}.map(({ x, y }) => ({ x, y }))`);
+    if (all.length < 3) fail(`column ${selector}: ${all.length} entries`);
+    for (const [i, { x, y }] of all.entries()) {
+      await mouse(x, y);
+      if (!await until(`() => window.__c.tip() && ${spots}[${i}].n.contains(document.querySelector('[aria-describedby~="tip"]'))`, 1000)) fail(`column ${selector}: no tooltip on entry ${i + 1}`);
+      const bad = await run(`${spots}.filter(({ n, x, y }, j) => Math.abs(j - ${i}) === 1 && !n.contains(document.elementFromPoint(x, y))).map(({ n }) => window.__c.name(n))`);
+      for (const n of bad) fail(`column ${selector}: the tooltip of entry ${i + 1} covers ${n}`);
+    }
+  });
+  // The first control that can be reached by pointer and by Tab. It is kept as window.__control.
+  const pick = (selector) => run(`(async () => {
+    for (const n of document.querySelectorAll(${JSON.stringify(selector)})) {
+      if (n.disabled || n.tabIndex < 0 || !n.getClientRects().length) continue;
+      n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      await ${frames};
+      const r = n.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (!n.contains(document.elementFromPoint(x, y))) continue;
+      window.__control = n;
+      return { x, y };
+    }
+    return null;
+  })()`);
+  const tab = () => timed('Tab and redraw', async () => {
+    await away();
+    await run(frames);
+    for (let i = 0; i < 200; i++) {
+      await key('Tab', 9);
+      if (await run('document.activeElement === window.__control')) {
+        const bad = await shown();
+        return bad && fail(`Tab: ${bad}`);
+      }
+    }
+    return fail('Tab never got there');
+  });
+  const redraw = () => timed('Tab and redraw', () => run(`(async () => {
+    const { redraw } = await import('/state.js');
+    for (const part of ['page', 'people', 'list', 'health']) redraw(part);
+    await new Promise((done) => setTimeout(done, 200));
+  })()`));
+  // Pointer onto the tooltip keeps it; Escape closes it and nothing else.
+  const reach = (scope, what) => timed('reach and Escape', async () => {
+    await away();
+    const [at] = await run(`window.__c.points(${JSON.stringify(scope)}, 1)`);
+    if (!at) return;
+    await mouse(at.x, at.y);
+    if (await shown() === 'no tooltip') return fail(`${what}pointer: no tooltip`);
+    const of = await run('window.__c.name(document.querySelector("[aria-describedby~=tip]"))');
+    const to = await run('(() => { const r = window.__c.tip().getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
+    for (let i = 1; i <= 6; i++) await mouse(at.x + (to.x - at.x) * i / 6, at.y + (to.y - at.y) * i / 6);
+    await wait(300);
+    if (!await run('!!window.__c.tip()')) fail(`${what}the tooltip closes on the way to it from ${of}`);
+    await run('window.__c.open = document.querySelectorAll(".layer.open, .menu:not(.out)").length, window.__c.focus = document.activeElement');
+    await key('Escape', 27);
+    if (await run('!!window.__c.tip()')) fail(`${what}Escape does not close the tooltip of ${of}`);
+    const after = await run('document.querySelectorAll(".layer.open, .menu:not(.out)").length === window.__c.open && document.activeElement === window.__c.focus');
+    if (!after) fail(`${what}Escape on a tooltip closed or moved something else`);
+  });
+  const held = () => timed('held touch', async () => {
+    await away();
+    // Before the places are measured: a coarse pointer gets larger controls.
+    await page('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const at = await run(`(() => {
+      for (const p of window.__c.points('body', 40)) {
+        const n = document.elementFromPoint(p.x, p.y).closest('button');
+        if (!n || !window.__c.tipped(n)) continue;
+        window.__c.pressed = 0;
+        n.addEventListener('click', () => window.__c.pressed++);
+        return { ...p, name: window.__c.name(n) };
+      }
+      return null;
+    })()`);
+    if (!at) return;
+    await page('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
+    const tipped = await until('() => window.__c.tip()', 3000);
+    await page('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await wait(100);
+    if (!tipped) fail(`a held touch shows no tooltip on ${at.name}`);
+    if (await run('window.__c.pressed')) fail('a held touch presses the button');
+    await page('Emulation.setTouchEmulationEnabled', { enabled: false });
+  });
+  const load = async (to = link, sign = ready) => {
+    await goto(to);
+    await run(HELPERS);
+    if (!await until(`() => document.querySelector(${JSON.stringify(sign)})`, 5000)) fail(`is not drawn: no ${sign}`);
+    await run('document.fonts.ready.then(() => new Promise((done) => setTimeout(done, 300)))');
+  };
+  const windows = async () => {
+    // Scrolled away or not: opening one moves the page, and the list must stay the same.
+    const openers = `[...document.querySelectorAll(${JSON.stringify(OPENERS)})].filter((n) => n.checkVisibility({ visibilityProperty: true }))`;
+    const count = await run(`${openers}.length`);
+    for (let i = 0; i < count; i++) {
+      // The header's own windows are the same on every page: each is opened once at each width.
+      const id = await run(`${openers}[${i}]?.id`);
+      if (FRAME.includes(id)) {
+        if (framed.has(`${size.width} ${id}`)) continue;
+        framed.add(`${size.width} ${id}`);
+      }
+      const at = await run(`(async () => {
+        ${openers}[${i}]?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        await ${frames};
+        // Only now: a refresh of the page may have put a new one in its place.
+        const n = ${openers}[${i}];
+        if (!n) return { gone: true };
+        const r = n.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const top = document.elementFromPoint(x, y);
+        return { x, y, name: window.__c.name(n), covered: n.contains(top) ? null : top ? 'under ' + window.__c.name(top) : 'off the screen' };
+      })()`);
+      if (at.gone || at.covered) { fail(at.gone ? `opener ${i + 1} of ${count} is gone` : `cannot be pressed: ${at.name}, ${at.covered}`); continue; }
+      await mouse(at.x, at.y);
+      await mouse(at.x, at.y, 'mousePressed', { button: 'left', clickCount: 1 });
+      await mouse(at.x, at.y, 'mouseReleased', { button: 'left', clickCount: 1 });
+      const scope = await until(`() => document.querySelector('.menu:not(.out)') ? '.menu:not(.out)'
+        : document.querySelector('.layer.open') ? '.layer.open' : null`, 600);
+      // Beside a wide thread its details stand open already.
+      if (!scope && id === 'tv-info-btn' && size.width > 1000) continue;
+      if (!scope) { fail(`opens nothing: ${at.name}`); continue; }
+      opened++;
+      await settled();
+      const what = `in the window of ${at.name}: `;
+      await audit(scope, what);
+      await covering(scope, what);
+      await axe(scope, what);
+      await hover(scope, what, 4);
+      await reach(scope, what);
+      for (let n = 0; n < 3 && await run('!!document.querySelector(".layer.open, .menu:not(.out)")'); n++) {
+        await key('Escape', 27);
+        await wait(300);
+      }
+      if (!await run(`location.pathname.endsWith(${JSON.stringify('/' + link.split('?')[0])}) && !document.querySelector(".layer.open, .menu:not(.out)")`)) await load();
+    }
+  };
+  // The control under the pointer goes away: the tooltip goes with it.
+  const stale = async () => {
+    await away();
+    const at = await pick('.msg .idchip');
+    if (!at) return fail('stale case: no message id to point at');
+    await mouse(at.x, at.y);
+    if (await shown() === 'no tooltip') return fail('stale case: no tooltip on the message id');
+    await run('window.__c.first = location.pathname');
+    await key('j', 74, 0, 'j');
+    if (!await until('() => location.pathname !== window.__c.first', 2000)) return fail('stale case: j did not change the thread');
+    await wait(400);
+    if (await run('!!window.__c.tip() && !window.__c.place()') !== false) fail('stale case: the tooltip stays without its control');
+    return load();
+  };
+
+  // A question renames the open thread: the title follows without a reload, and one being typed is left alone.
+  const follows = async () => {
+    const ask = (name) => run(`(async () => {
+      await fetch('/api/thread-update', { method: 'POST', body: JSON.stringify({ threadId: 180, name: '${name}' }) });
+      window.murmurDemo.post(180, 'api-lead', '${name}', {}, { kind: 'question' });
+    })()`);
+    const titled = async (name, what) => {
+      const is = `() => document.querySelector('#tv-title .tv-t')?.textContent === '${name}'`;
+      // The page asks for the name at most every 8 s, and every 10 s by itself.
+      if (!await until(is, 9000)) fail(`${what}: the title does not say ${name}`);
+    };
+    await ask('Which port now?');
+    await titled('Which port now?', 'a question renamed the thread');
+    await load();
+    await run('document.querySelector("#tv-edit").click(); document.querySelector(".tv-rename").value = "Half typ"');
+    await ask('Which host now?');
+    await wait(500);
+    if (await run('document.querySelector(".tv-rename")?.value') !== 'Half typ') fail('a title being edited is not left alone');
+    await key('Escape', 27);
+    await titled('Which host now?', 'after the edit is given up');
+  };
+  // A long team name, a waiting count and a kind in one row: no badge is cut, and nothing is wider than its row.
+  const rows = async () => {
+    await run(`fetch('/api/groups', { method: 'POST', body: JSON.stringify({ action: 'rename', name: 'team-api', to: '${LONG_TEAM}' }) }).then(() => 0)`);
+    await load('chat', '#threadlist .badge.grp');
+    const { full, bad } = await run(`(() => {
+      const all = [...document.querySelectorAll('#threadlist [role=option]')];
+      const full = all.filter((row) => row.querySelector('.tags .badge.ink') && row.querySelector('.badge.grp')?.textContent === '@${LONG_TEAM}'
+        && row.querySelector('.tags [class*="k-"]')).length;
+      const bad = all.flatMap((row) => {
+        const edge = row.getBoundingClientRect().right + 0.5;
+        return [...[...row.querySelectorAll('.badge:not(.plus)')].filter((n) => !n.hidden
+          && (n.scrollWidth > n.clientWidth + 1 || n.getBoundingClientRect().left < n.parentNode.getBoundingClientRect().left - 0.5))
+          .map((n) => 'cut: ' + window.__c.name(n)),
+        ...[...row.querySelectorAll('*')].filter((n) => n.checkVisibility() && n.getBoundingClientRect().right > edge).map((n) => 'wider: ' + window.__c.name(n))];
+      });
+      return { full, bad };
+    })()`);
+    if (!full) fail('rows: none with the long team, a waiting count and a kind');
+    for (const what of bad) fail(`rows: ${what}`);
+    // Beside a long team, the word a search found stays in sight, in front of the fade.
+    await load('chat?list=threads&show=all&words=limit', '#threadlist .row-prev.hit mark');
+    const lost = await run(`[...document.querySelectorAll('#threadlist .row-prev.hit')].filter((n) => n.parentNode.querySelector('.grp'))
+      .map((n) => n.querySelector('mark')).filter((m) => m.getBoundingClientRect().left > m.parentNode.getBoundingClientRect().right - 24)
+      .map((m) => m.closest('[role=option]').textContent.slice(0, 40))`);
+    for (const what of lost) fail(`rows: the word found is out of sight: ${what}`);
+    // A row slides aside under the pointer: the tooltip of its count goes along.
+    await away();
+    const counts = await run(`[...document.querySelectorAll('#threadlist .count-l')].slice(0, 2).map((n) => n.getBoundingClientRect())
+      .map((r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 }))`);
+    for (const { x, y } of counts) {
+      await mouse(x, y);
+      const got = await shown();
+      if (got) fail(`rows: after the slide: ${got}`);
+    }
+  };
+
+  try {
+    await page('Log.enable');
+    await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
+    await page('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await page('Page.addScriptToEvaluateOnNewDocument', { source: quiet });
+    await timed('load', load);
+    await audit('body', '');
+    await axe('html', '');
+    await hover('body', '', 10);
+    if (await run('!!window.__c.tip()')) await axe('#tip, [aria-describedby~="tip"]', 'with a tooltip open: ');
+    await reach('body', '');
+    for (const selector of ['.main > main :is([data-tip], .icon-btn[aria-label])', '#theme-btn']) {
+      let at = await pick(selector);
+      if (!at) continue;
+      await away();
+      await mouse(at.x, at.y);
+      const bad = await shown();
+      if (bad) fail(`pointer: ${bad}`);
+      // The keyboard is checked on the wide window, a held finger on the phone's width.
+      if (size.width > 1000) await tab();
+      await redraw();
+      at = await pick(selector);
+      await away();
+      if (at) await mouse(at.x, at.y);
+      const after = at ? await shown() : 'the control is gone';
+      if (after) fail(`pointer after a redraw: ${after}`);
+    }
+    if (link === 'chat/t180' && size.width > 1000) await stale();
+    if (link === 'chat' && size.width > 1000) await column('.rail a[data-tip]');
+    if (size.width < 1000) await held();
+    // These scroll through the page, so they come last.
+    await run('document.querySelector("main [data-tip]")?.scrollIntoView({ block: "center", behavior: "instant" })');
+    for (let i = 0; i < 20 && await run('window.__c.further()'); i++) await hover('main', 'further down: ', 5);
+    await covering('body', '');
+    await load();
+    await windows();
+    if (link === 'chat/t180') await follows();
+    if (link === 'chat') {
+      // Chat remembers the list, so this comes after everything else.
+      await rows();
+      await load('chat?list=people', '.peer');
+      await audit('body', 'in People: ');
+      await axe('html', 'in People: ');
+      if (size.width > 1000) await column('.peer');
+      await covering('body', 'in People: ');
+    }
+    for (const e of new Set(errors)) fail(`console error: ${e}`);
+  } catch (e) {
+    fail(`could not be checked: ${e.message}`);
+  } finally {
+    listeners.delete(listen);
+    await close();
+  }
+  failed.push(...wrong.map((w) => `${where}: ${w}`));
+  return `${wrong.length ? 'FAIL' : 'ok  '} ${where}${wrong.map((w) => `\n       ${w}`).join('')}`;
+}
+
+const started = Date.now();
+let opened = 0;
+const jobs = SIZES.flatMap((size) => PAGES.map((p) => [size, p]));
+await withChrome('murmur-ui-check-', async (bus) => {
+  const done = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (next < jobs.length) {
+      const i = next++;
+      done[i] = await check(bus, ...jobs[i]);
+    }
+  }));
+  console.log(done.join('\n'));
+});
+console.log(`NO_TIP:${NO_TIP.map(([selector, reason], i) => `\n  ${selector}: ${reason} (${String(covered[i].size)})`).join('') || ' empty'}`);
+console.log(`axe-core findings: ${String(findings.size)}${[...findings].map(([f, at]) => `\n  ${f} (first: ${at})`).join('')}`);
+console.log(`time spent, added over the eight: ${Object.entries(spent).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(', ')}`);
+console.log(`${String(PAGES.length)} pages at ${SIZES.map((s) => s.width).join(' and ')} px, ${String(opened)} windows and menus, in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+if (failed.length) {
+  console.error(`${String(failed.length)} failed:\n${failed.join('\n')}`);
+  process.exitCode = 1;
+}

@@ -18,14 +18,19 @@ export async function api(path, opts = {}) {
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       cache: 'no-store',
       keepalive: !!opts.keepalive,
+      signal: opts.signal,
     });
-  } catch (_) {
+  } catch (e) {
+    // Stopping a request is not a lost connection.
+    if (opts.signal?.aborted) throw e;
     setConn('offline');
     throw new ApiError(0, 'network', 'Cannot reach the dashboard server.');
   }
   if (res.status === 401 && !opts.open) { lostKey(used); throw new ApiError(401, 'unauthorized', 'This browser is signed out.'); }
   let data = null;
   try { data = await res.json(); } catch (_) { /* empty body */ }
+  // Stopped while the answer came in: half of it must not pass for an empty one.
+  opts.signal?.throwIfAborted();
   if (!res.ok) {
     const e = data && data.error;
     if (e && brokerAway(e)) setConn('retry');

@@ -8,7 +8,9 @@ class El {
   dataset: Record<string, string> = {};
   style = { setProperty: () => undefined, removeProperty: () => undefined };
   classes = new Set<string>();
-  classList = { add: (c: string) => this.classes.add(c), remove: (c: string) => this.classes.delete(c),
+  offsetWidth = 0;
+  offsetHeight = 0;
+  classList = { contains: (c: string) => this.classes.has(c), add: (c: string) => this.classes.add(c), remove: (c: string) => this.classes.delete(c),
     toggle: (c: string, on: boolean) => (on ? this.classes.add(c) : this.classes.delete(c)) };
   scrollIntoView(): void {}
   animate(): void {}
@@ -34,9 +36,12 @@ class El {
   dispatchEvent(): void {}
   get lastChild(): El | string | undefined { return this.kids.at(-1); }
   get children(): El[] { return this.kids.filter((k): k is El => k instanceof El); }
+  getBoundingClientRect(): object { return { left: 0, right: 0, top: -100, bottom: -100 }; }
   querySelector(tag: string): El | null { return this.find((n) => n !== this && (n.tag === tag || '.' + n.className === tag))[0] ?? null; }
   static focused: El | null = null;
   focus(): void { El.focused = this; }
+  click(): void {}
+  remove(): void {}
   find(want: (n: El) => boolean): El[] { return (want(this) ? [this] : []).concat(this.kids.flatMap((k) => (k instanceof El ? k.find(want) : []))); }
 }
 
@@ -44,7 +49,7 @@ interface Page { open: (host: El, args: string[]) => unknown; refresh: () => voi
 interface State { health: unknown; healthError: unknown; peers: unknown[]; peerMap: Map<string, unknown> }
 
 /** A fresh copy of the page's script, and the element it was opened in. `answer` is what a request gets, or says it by address. */
-async function open(name: 'usage' | 'health' | 'settings' | 'group', answer: unknown, set: (state: State) => void = () => undefined,
+async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session', answer: unknown, set: (state: State) => void = () => undefined,
   search = '', args: string[] = []): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void }> {
   vi.resetModules();
   if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // a refresh the page still waits for must not outlive its test
@@ -68,7 +73,7 @@ async function open(name: 'usage' | 'health' | 'settings' | 'group', answer: unk
   vi.doMock('../dashboard/frame.js', () => ({ start: (it: Page) => { page = it; } }));
   const load = (file: string): Promise<unknown> => import(new URL('../dashboard/' + file, import.meta.url).href);
   const { state } = await load('state.js') as { state: State };
-  Object.assign((await load('dom.js') as { el: object }).el, { title: new El('h1') });
+  Object.assign((await load('dom.js') as { el: object }).el, { pageTitle: new El('h1') });
   set(state);
   await load('pages/' + name + '.js');
   const host = new El('main');
@@ -80,6 +85,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.doUnmock('../dashboard/frame.js');
+  vi.doUnmock('../dashboard/windows.js');
 });
 
 const QUIET = { messages: 0, copies: 0, tools: 0, quiet: 0, waited: 0, longestMs: 0, asked: 0, answered: 0, found: 0 };
@@ -99,6 +105,29 @@ const health = (total: number, last: unknown[], machine: object = {}): unknown =
 });
 const shown = async (answer: unknown): Promise<string> => (await open('health', answer, (s) => { s.health = answer; })).host.textContent;
 
+describe('a request that is stopped', () => {
+  it.each([['before the answer', true], ['while it comes in', false]])('throws as it is %s, and says nothing about the connection', async (_n, early) => {
+    vi.resetModules();
+    const stop = new AbortController();
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    vi.stubGlobal('location', { href: 'http://localhost/', pathname: '/' });
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', { documentElement: { dataset: {} }, querySelector: () => null });
+    vi.stubGlobal('fetch', async () => {
+      if (early) { stop.abort(); throw stop.signal.reason; }
+      return { ok: true, status: 200, json: async () => { stop.abort(); throw stop.signal.reason; } };
+    });
+    const at = await import(new URL('../dashboard/api.js', import.meta.url).href) as {
+      api: (path: string, o: object) => Promise<unknown>; onTrouble: (conn: () => void, lost: () => void) => void;
+    };
+    const conn = vi.fn();
+    at.onTrouble(conn, () => undefined);
+    // The reason is there only once the request has been stopped.
+    expect(await at.api('/api/status', { signal: stop.signal }).catch((e: unknown) => e)).toBe(stop.signal.reason);
+    expect(conn).not.toHaveBeenCalled();
+  });
+});
+
 describe('the Usage page', () => {
   it.each([
     ['counting began the day before', '2026-12-16', 'Since Dec 17, the first full day of counting. Fewer tokens is better.'],
@@ -107,10 +136,316 @@ describe('the Usage page', () => {
     expect((await open('usage', usage(since, '2026-12-17'))).host.textContent).toContain(said);
   });
 
-  it('carries the whole name and model in the title, for when they are cut', async () => {
+  it.each([['a number or badge', true, [['click', true]]], ['anything else', false, []]])('passes a press on %s in a tile on to its link, keys held and all', async (_n, hit, sent) => {
     const { host } = await open('usage', usage('2026-12-16', '2026-12-17'));
-    expect(host.find((n) => n.className === 'clip').map((n) => n.attrs.title)).toEqual(
+    const tile = host.find((n) => n.className === 'kpi')[0]!;
+    vi.stubGlobal('MouseEvent', class { constructor(readonly type: string, readonly init: { metaKey: boolean }) {} });
+    const got: unknown[] = [];
+    (tile.listeners.click as (e: object) => void)({ metaKey: true, target: { closest: () => (hit ? {} : null) },
+      currentTarget: { querySelector: () => ({ dispatchEvent: (e: { type: string; init: { metaKey: boolean } }) => got.push([e.type, e.init.metaKey]) }) } });
+    expect(got).toEqual(sent);
+  });
+
+  it('carries the whole name and model as its text, for the tooltip to show when they are cut', async () => {
+    const { host } = await open('usage', usage('2026-12-16', '2026-12-17'));
+    expect(host.find((n) => n.className === 'clip').map((n) => n.textContent)).toEqual(
       expect.arrayContaining(['a-very-long-name', 'a-very-long-model-name']));
+  });
+});
+
+describe('the Usage page by day', () => {
+  const load = (file: string): Promise<Record<string, unknown>> => import(new URL('../dashboard/' + file, import.meta.url).href);
+  const two = { ...(usage('2026-12-16', '2026-12-17') as object), days: [{ day: '2026-12-22', fresh: 4, cached: 0 }, { day: '2026-12-23', fresh: 5, cached: 1 }] };
+
+  it.each([
+    ['the table', '?view=table', /^day:/, ['day:2026-12-23', 'day:2026-12-22']],
+    ['the chart, left to right', '', /^bar:/, ['bar:2026-12-22', 'bar:2026-12-23']],
+  ])('orders %s', async (_n, search, keys, want) => {
+    const { host } = await open('usage', two, undefined, search);
+    expect(host.find((n) => keys.test(n.attrs['data-k'] ?? '')).map((n) => n.attrs['data-k'])).toEqual(want);
+  });
+
+  it('names the month under the first day and where it changes, over the longer step on a phone', async () => {
+    await open('usage', two);
+    const { bars } = await load('usage-chart.js') as { bars: (...a: unknown[]) => El };
+    const days = ['2020-11-29', '2020-11-30', '2020-12-01', '2020-12-02', '2020-12-03'].map((day) => ({ day, fresh: 1, cached: 0 }));
+    const chart = bars(days, days[0]!.day, String, String, { pick: () => undefined });
+    const labels = chart.find((n) => n.className === 'bar').map(({ dataset }) => [dataset.day ?? dataset.more, dataset.phone]);
+    expect(labels).toEqual([['29\nNov 2020', '29\nNov 2020'], ['30', undefined], ['1\nDec 2020', undefined], ['2', undefined], ['3', '3\nDec 2020']]);
+  });
+});
+
+/** A control as the tooltip sees it. */
+interface Spot {
+  dataset: Record<string, string>; attrs: Record<string, string>; textContent: string; gone: boolean; link: boolean; acts: boolean;
+  scrollWidth: number; clientWidth: number; rect: { left: number; top: number; width: number; right: number; bottom: number };
+}
+function spot(over: Partial<Spot> = {}): Spot & { [k: string]: unknown } {
+  const n: Spot & { [k: string]: unknown } = {
+    dataset: { tip: 'Zoom in' }, attrs: {}, textContent: '', gone: false, link: false, acts: true, scrollWidth: 0, clientWidth: 0,
+    rect: { left: 0, top: 100, width: 20, right: 20, bottom: 120 }, parentElement: null, classList: { contains: () => false },
+    getBoundingClientRect: () => n.rect, getClientRects: () => [1], contains: (x: unknown) => x === n, matches: () => true,
+    getAttribute: (k: string) => n.attrs[k] ?? null, setAttribute: (k: string, v: string) => { n.attrs[k] = v; },
+    removeAttribute: (k: string) => { delete n.attrs[k]; },
+    closest: (sel: string) => {
+      if (sel.startsWith('[data-tip]')) return n.dataset.tip ? n : null;
+      if (sel === '[inert], [hidden]') return n.gone ? n : null;
+      if (sel === 'a[href]') return n.link ? n : null;
+      return sel.startsWith('a[href], ') && n.acts ? n : null;
+    },
+    ...over,
+  };
+  return n;
+}
+
+describe('the floating Mark done of a list', () => {
+  it.each([['waits while its tooltip is up', 'tip', false, false], ['goes once that is closed', '', false, true], ['goes at once when the rows move', 'tip', true, true]])(
+    '%s', async (_n, describedBy, force, gone) => {
+      await open('usage', usage('2026-12-16', '2026-12-17'));
+      const load = (file: string): Promise<Record<string, unknown>> => import(new URL('../dashboard/' + file, import.meta.url).href);
+      const act = Object.assign(new El('button'), { matches: () => false });
+      act.setAttribute('aria-describedby', describedBy);
+      Object.assign((await load('dom.js') as { el: object }).el, { rowAct: act, list: { querySelectorAll: () => [] } });
+      (await load('picks.js') as { hideRowAct: (now: boolean, force: boolean) => void }).hideRowAct(true, force);
+      vi.advanceTimersByTime(500);
+      expect(act.hidden).toBe(gone);
+    });
+});
+
+describe('the tooltip', () => {
+  const load = (file: string): Promise<Record<string, unknown>> => import(new URL('../dashboard/' + file, import.meta.url).href);
+  /** A wired page: `on` sends an event, `shown` is the tooltip's words or null, `changed` is what a redraw tells the observer. */
+  async function tips() {
+    const { host } = await open('usage', usage('2026-12-16', '2026-12-17'));
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    const on: Record<string, (e: object) => void> = {};
+    // What a redraw tells the page: only while it watches.
+    let watch: ((records?: unknown[]) => void) | null = null;
+    Object.assign(document, { addEventListener: (type: string, fn: (e: object) => void) => { on[type] = fn; }, contains: () => true, body: {},
+      createRange: () => ({ selectNodeContents: () => undefined, getBoundingClientRect: () => ({ left: 0, right: 50 }) }) });
+    vi.stubGlobal('innerWidth', 1000);
+    vi.stubGlobal('innerHeight', 800);
+    vi.stubGlobal('getComputedStyle', (n: { ellipsis?: boolean }) => ({ textOverflow: n.ellipsis ? 'ellipsis' : 'clip' }));
+    vi.stubGlobal('MutationObserver', class { constructor(private readonly fn: () => void) {}
+      observe(): void { watch = this.fn; } disconnect(): void { watch = null; } });
+    Object.assign((await load('dom.js')).el as object, { main: host, rail: { offsetWidth: 76, offsetHeight: 800 } });
+    (await load('windows.js') as { wireTips: () => void }).wireTips();
+    const tip = (): El | undefined => host.find((n) => n.attrs.id === 'tip')[0];
+    const send = (type: string, e: object) => {
+      const event = { pointerType: 'mouse', clientX: 0, clientY: 0, detail: 1, key: '', relatedTarget: null,
+        stopped: false, preventDefault() {}, stopImmediatePropagation() { this.stopped = true; }, ...e };
+      on[type]!(event);
+      return event;
+    };
+    /** Where it stands once it has a size, which this document gives no element. */
+    const placed = (): { left: string; top: string } => {
+      Object.assign(tip()!, { offsetWidth: 80, offsetHeight: 20 });
+      send('scroll', {});
+      return tip()!.style as unknown as { left: string; top: string };
+    };
+    return { host, send, tip, placed, changed: () => watch?.(), shown: () => (tip() && !tip()!.hidden ? tip()!.textContent : null),
+      over: (n: unknown, e: object = {}) => send('pointerover', { target: n, ...e }), wait: (ms: number) => vi.advanceTimersByTime(ms) };
+  }
+
+  it('shows after a pointer has rested 350 ms, also when the page has redrawn its whole area, and names the control it describes', async () => {
+    const t = await tips();
+    t.host.replaceChildren(new El('div'));
+    const button = spot({ attrs: { 'aria-describedby': 'own' } });
+    t.over(button);
+    t.wait(349);
+    expect(t.shown()).toBeNull();
+    t.wait(1);
+    expect([t.shown(), button.attrs['aria-describedby']]).toEqual(['Zoom in', 'own tip']);
+    t.over(spot({ dataset: {} }), { clientY: 500 });
+    expect([t.shown(), button.attrs['aria-describedby']]).toEqual([null, 'own']);
+  });
+
+  it.each([['at once within 500 ms of the last one', 499, 'Fit'], ['after the wait again later', 500, null]])('shows the next one %s', async (_n, later, said) => {
+    const t = await tips();
+    t.over(spot());
+    t.wait(350);
+    t.over(spot({ dataset: {} }), { clientY: 500 });
+    t.wait(later);
+    t.over(spot({ dataset: { tip: 'Fit' } }));
+    expect(t.shown()).toBe(said);
+  });
+
+  it.each([['on the tooltip itself', 'tip', 0, 'Zoom in'], ['on the way across the gap to it', 'page', 97, 'Zoom in'], ['elsewhere', 'page', 400, null]])(
+    'with the pointer %s', async (_n, at, clientY, said) => {
+      const t = await tips();
+      t.over(spot());
+      t.wait(350);
+      const tip = t.tip() as unknown as { contains: (x: unknown) => boolean; getBoundingClientRect: () => object };
+      tip.contains = (x) => x === tip;
+      tip.getBoundingClientRect = () => ({ left: 0, right: 80, top: 74, bottom: 94 });
+      t.over(at === 'tip' ? tip : spot({ dataset: {} }), { clientX: 10, clientY });
+      expect(t.shown()).toBe(said);
+    });
+
+  it.each([['where nothing has a tooltip', {}, 'Zoom in'], ['on a neighbour that has one', { tip: 'Fit' }, 'Fit']])(
+    'with the pointer past the corner of its control, %s', async (_n, dataset, said) => {
+      const t = await tips();
+      t.over(spot());
+      t.wait(350);
+      const tip = t.tip() as unknown as { getBoundingClientRect: () => object };
+      tip.getBoundingClientRect = () => ({ left: 0, right: 200, top: 126, bottom: 146 });
+      t.over(spot({ dataset }), { clientX: 60, clientY: 118 });
+      expect(t.shown()).toBe(said);
+    });
+
+  /** A control among others of its kind: `box` is what the page draws of it. */
+  const kind = (cls: string, over: object): Spot => spot({ classList: { contains: (c: string) => c === cls }, ...over } as Partial<Spot>);
+
+  it.each([
+    ['beside an entry of the rail', 76, 800, { left: '66px', top: '110px' }],
+    ['above an entry of the rail that lies along the bottom of a phone', 390, 60, { left: '8px', top: '74px' }],
+  ])('stands %s', async (_n, offsetWidth, offsetHeight, style) => {
+    const t = await tips();
+    Object.assign(((await load('dom.js')).el as { rail: object }).rail, { offsetWidth, offsetHeight });
+    const entry = spot({ rect: { left: 0, right: 60, width: 60, top: 100, bottom: 140 } });
+    const closest = entry.closest as (sel: string) => unknown;
+    entry.closest = (sel: string) => (sel.startsWith('.rail') ? entry : closest(sel));
+    t.over(entry);
+    t.wait(350);
+    expect(t.placed()).toMatchObject(style);
+  });
+
+  it.each([
+    ['above the bar one sees, not above its column', { top: 400 }, {}, '374px'],
+    ['above the number on the highest bar', { top: 400 }, { top: '9K' }, '358px'],
+    ['above the foot of a day without a bar', null, {}, '574px'],
+  ])('stands %s, and lets the pointer through to the other days', async (_n, bar, data, top) => {
+    const t = await tips();
+    const day = kind('bar', { dataset: { tip: 'Zoom in', ...data }, rect: { left: 300, right: 320, width: 20, top: 100, bottom: 600 },
+      querySelector: () => bar && { getBoundingClientRect: () => bar } });
+    t.over(day);
+    t.wait(350);
+    expect([t.placed().top, t.tip()!.classes.has('through')]).toEqual([top, true]);
+  });
+
+  it.each([
+    ['nothing where it says all there is', undefined, 90, null],
+    ['the whole of it where it is cut', undefined, 200, 'api-builder-of-the-north'],
+    ['the whole of it where it is cut and does something else', 'Show this session alone', 200, 'api-builder-of-the-north'],
+    ['its handle under a display name, also when it is cut', 'api-builder-of-the-north (abn)', 200, 'api-builder-of-the-north (abn)'],
+  ])('of a name says %s', async (_n, tip, scrollWidth, said) => {
+    const t = await tips();
+    const text = spot({ dataset: {}, scrollWidth, clientWidth: 90, ellipsis: true, textContent: 'api-builder-of-the-north' } as Partial<Spot>);
+    const name = kind('who-name', { dataset: tip ? { tip } : {}, textContent: 'api-builder-of-the-north', querySelector: () => text });
+    text.closest = (sel: string) => (sel === '.who-name' ? name : null);
+    t.over(name);
+    t.wait(350);
+    expect(t.shown()).toBe(said);
+  });
+
+  it('stays closed when closing it uncovers another control under a resting pointer', async () => {
+    const t = await tips();
+    t.over(spot(), { clientX: 10, clientY: 110 });
+    t.wait(350);
+    t.send('keydown', { key: 'Escape' });
+    t.over(spot({ dataset: { tip: 'Fit' } }), { clientX: 10, clientY: 110 });
+    t.wait(1000);
+    expect(t.shown()).toBeNull();
+    t.over(spot({ dataset: { tip: 'Fit' } }), { clientX: 12, clientY: 110 });
+    t.wait(350);
+    expect(t.shown()).toBe('Fit');
+  });
+
+  it('closes on Escape, which goes no further; the next Escape does', async () => {
+    const t = await tips();
+    const button = spot();
+    t.over(button);
+    t.wait(350);
+    expect(t.send('keydown', { key: 'Escape' }).stopped).toBe(true);
+    expect(t.shown()).toBeNull();
+    t.over(button);
+    t.wait(1000);
+    expect([t.shown(), t.send('keydown', { key: 'Escape' }).stopped]).toEqual([null, false]);
+  });
+
+  it.each([['the keyboard', 'Tab', 'Zoom in'], ['a script or a mouse', 'x', null]])('shows at once on focus moved by %s only', async (_n, key, said) => {
+    const t = await tips();
+    const button = spot();
+    t.send('keydown', { key });
+    t.send('focusin', { target: button });
+    expect(t.shown()).toBe(said);
+    t.send('focusout', { target: button });
+    expect(t.shown()).toBeNull();
+  });
+
+  it('closes when its control is pressed, and stays closed until the pointer has left it', async () => {
+    const t = await tips();
+    const button = spot();
+    t.over(button);
+    t.wait(350);
+    t.send('pointerdown', { target: button });
+    t.over(button);
+    t.wait(1000);
+    expect(t.shown()).toBeNull();
+  });
+
+  it.each([
+    ['a tap on a badge', { acts: false }, 100, 'Zoom in', false],
+    ['a tap on a button', {}, 100, null, false],
+    ['a finger held on a button', {}, 500, 'Zoom in', true],
+    ['a finger held on a link', { link: true }, 500, null, false],
+  ] as const)('on touch: %s', async (_n, over, held, said, swallowed) => {
+    const t = await tips();
+    const control = spot(over);
+    const touch = { target: control, pointerType: 'touch' };
+    t.send('pointerdown', touch);
+    t.wait(held);
+    t.send('pointerup', touch);
+    expect(t.shown()).toBe(said);
+    expect(t.send('click', { target: control }).stopped).toBe(swallowed);
+  });
+
+  it.each([
+    ['is gone from the page', (n: Spot) => { n.gone = true; }, null],
+    ['has new words', (n: Spot) => { n.dataset.tip = 'Zoom out'; }, 'Zoom out'],
+  ])('follows its control when that %s', async (_n, change, said) => {
+    const t = await tips();
+    const button = spot();
+    t.over(button);
+    t.wait(350);
+    change(button);
+    t.changed();
+    expect(t.shown()).toBe(said);
+  });
+
+  it.each([['its name beside it', 'alpha', null], ['initials only', 'AL', 'alpha']])('on an avatar with %s', async (_n, around, said) => {
+    const t = await tips();
+    const av = spot({ dataset: { tip: 'alpha' } }) as unknown as { classList: object; parentElement: object };
+    av.classList = { contains: (c: string) => c === 'av' };
+    av.parentElement = { textContent: around, scrollWidth: 0, clientWidth: 0, parentElement: null };
+    t.over(av as never);
+    t.wait(350);
+    expect(t.shown()).toBe(said);
+  });
+
+  it('shows the whole of a line that is cut with an ellipsis', async () => {
+    const t = await tips();
+    t.over(spot({ dataset: {}, textContent: 'a-very-long-name', scrollWidth: 200, clientWidth: 80, ellipsis: true } as Partial<Spot>));
+    t.wait(350);
+    expect(t.shown()).toBe('a-very-long-name');
+  });
+
+  it.each([
+    ['above its control', { left: 500, top: 400 }, { left: '460px', top: '374px' }],
+    ['below where there is no room above', { left: 500, top: 10 }, { left: '460px', top: '36px' }],
+    ['inside the window at its right edge', { left: 990, top: 400 }, { left: '892px', top: '374px' }],
+    ['inside the window at its left edge', { left: 0, top: 400 }, { left: '8px', top: '374px' }],
+  ])('stands %s', async (_n, at, style) => {
+    const t = await tips();
+    t.over(spot());
+    t.wait(350);
+    t.send('pointerdown', { target: spot({ dataset: {} }) });
+    Object.assign(t.tip()!, { offsetWidth: 100, offsetHeight: 20 });
+    t.wait(1000);
+    t.over(spot({ rect: { ...at, width: 20, right: at.left + 20, bottom: at.top + 20 } }));
+    t.wait(350);
+    expect(t.tip()!.style).toMatchObject(style);
   });
 });
 
@@ -137,6 +472,7 @@ describe('the Usage page on murmur or SendMessage', () => {
 
   it.each([
     ['other tools took part', busy, 'SendMessage could not have made 2 of these 7 deliveries: one side was not Claude Code.'],
+    ['one delivery to another tool', { ...busy, tools: 1, copies: 1 }, 'SendMessage could not have made 1 of these 1 delivery: one side was not Claude Code.'],
     ['several readers', { ...busy, tools: 0 }, 'The same messages would have taken 7 calls of SendMessage. murmur took 3.'],
     ['only other things happened', { ...QUIET, messages: 1, copies: 1, waited: 1, longestMs: 7_200_000 },
       'SendMessage could have carried these messages, but not what is listed here.'],
@@ -144,6 +480,23 @@ describe('the Usage page on murmur or SendMessage', () => {
     ['nobody wrote', { ...QUIET, messages: 0, copies: 0 }, 'No messages between sessions in this time.'],
   ])('heads the panel when %s', async (_n, versus, said) => {
     expect(text(await page({ versus }), 'vs-lead')).toBe(said);
+  });
+
+  it.each([
+    [0, '0s'], [59_999, '59s'], [60_000, '1m'], [3_599_999, '59m'], [3_600_000, '1h'], [86_399_999, '23h'], [86_400_000, '1d'],
+  ])('says %i ms of waiting as %s', async (ms, said) => {
+    const { lasted } = await import(new URL('../dashboard/usage-story.js', import.meta.url).href) as { lasted: (ms: number) => string };
+    expect(lasted(ms)).toBe(said);
+  });
+
+  it.each<[number, string[]]>([
+    [1, ['1 delivery', '1 message, each written once', '1 one-line card, and no session was started for it',
+      '1 message waited for it, the longest 1m', '1 of 1 answered', '1 time, from the shared threads']],
+    [1200, ['1,200 deliveries', '1,200 messages, each written once', '1,200 one-line cards, and no session was started for them',
+      '1,200 messages waited for it, the longest 1m', '1,200 of 1,200 answered', '1,200 times, from the shared threads']],
+  ])('words the rows for %i of each', async (n, said) => {
+    const versus = { messages: n, copies: n + 1, tools: n, quiet: n, waited: n, longestMs: 60_000, asked: n, answered: n, found: n };
+    expect(rows(await page({ versus })).map((r) => r[1])).toEqual(said);
   });
 
   it('gives each thing that happened its row, for both tools', async () => {
@@ -233,6 +586,23 @@ describe('the Usage page and its address', () => {
     press(host, 'whole');
     await settle();
     expect([address(), by(host, 'whole'), asked.length]).toEqual(['/usage', undefined, 4]);
+  });
+
+  it('saves the day on screen with its button', async () => {
+    const menus: Array<Array<{ label?: string; run?: () => void }>> = [];
+    const said = vi.fn();
+    vi.doMock('../dashboard/windows.js', async (actual) => ({ ...(await actual<object>()),
+      openMenu: (_a: unknown, items: Array<{ label?: string; run?: () => void }>) => menus.push(items), toast: said }));
+    const { host, asked } = await open('usage', whole, undefined, '?day=2026-12-23');
+    Object.assign(document, { querySelectorAll: () => [], body: new El('body') });
+    Object.assign(window, { removeEventListener: () => undefined });
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:x');
+    const before = asked.length;
+    press(host, 'dl:usage');
+    menus[0]!.find((i) => i.label === 'JSON')!.run!();
+    await vi.waitFor(() => expect(said).toHaveBeenCalled(), { interval: 1 });
+    expect(asked.slice(before).filter((u) => u.includes('usage?')).map((u) => u.replace(/^.*usage\?/, ''))).toEqual(['days=14', 'days=14&day=2026-12-23']);
+    vi.restoreAllMocks();
   });
 
   it('leaves the day with Escape', async () => {
@@ -636,9 +1006,9 @@ describe('copying', () => {
     cards.renderCards();
     message.body += '\nmore';
     hit(by(col, 'copy-message m7')!);
-    hit(col.find((n) => n.attrs.title === 'Copy token expiry')[0]!);
+    hit(col.find((n) => n.dataset.tip === 'Copy token expiry')[0]!);
     expect(copied).toEqual(['**Look**\n> `x`\nmore', 'token expiry']);
-    expect(col.find((n) => n.attrs.title === 'Copy m3')).toEqual([]);
+    expect(col.find((n) => n.dataset.tip === 'Copy m3')).toEqual([]);
   });
 
   it('gives the handle a group has now', async () => {
@@ -670,6 +1040,11 @@ describe('copying', () => {
   it('draws a line of thousands of quote marks, three deep', async () => {
     const { box } = await drawn('>'.repeat(50_000) + ' end');
     expect(box.find((n) => n.tag === 'blockquote')).toHaveLength(3);
+  });
+
+  it('numbers each item of a numbered list as it was written, also after what cuts the list', async () => {
+    const { box } = await drawn('1. one\n\n2) two\n> said\n3. three\n```\nx\n```\n4. four\n- loose');
+    expect(box.find((n) => n.tag === 'li').map((n) => n.attrs.value)).toEqual(['1', '2', '3', '4', undefined]);
   });
 
   it('marks no tag in a quote, where it reaches nobody', async () => {
@@ -706,7 +1081,7 @@ describe('copying', () => {
   });
 
   it.each([
-    ['daily numbers', 'Day\tNew\tFrom cache\n2026-12-22\t\t\n2026-12-23\t5\t1'],
+    ['daily numbers', 'Day\tNew\tFrom cache\n2026-12-23\t5\t1\n2026-12-22\t\t'],
     ['session numbers', 'Session\tModel\tNew\tFrom cache\tThrough murmur (estimate)\tLeft out (estimate)\nb\tbig model\t7\t1\t10\t3\na\t\t\t\t5\t0'],
   ])('gives the %s of Usage as a spreadsheet takes them', async (what, want) => {
     const { host } = await open('usage', { ...(usage('2026-12-16', '2026-12-17') as object),
@@ -733,7 +1108,7 @@ describe('copying', () => {
   });
 
   it.each<[string | number, string]>([
-    ['=HYPERLINK("x")', '\'=HYPERLINK("x")'], ['+1', "'+1"], ['-x', "'-x"], ['@x', "'@x"], ['"a', '\'"a'], ['\t=1', "' =1"], ['opus', 'opus'], [-5, '-5'],
+    ['=HYPERLINK("x")', '\'=HYPERLINK("x")'], ['+1', "'+1"], ['-x', "'-x"], ['@x', "'@x"], ['"a', '\'"a'], ['\t=1', "' =1"], [' "y', '\' "y'], ['opus', 'opus'], [-5, '-5'],
   ])('puts %j into a sheet as %j', async (value, want) => {
     const { sheet } = await load<{ sheet: (rows: unknown[][]) => string }>('usage-sums.js');
     expect(sheet([[value]])).toBe(want);
@@ -747,5 +1122,177 @@ describe('copying', () => {
     await vi.waitFor(() => expect(host.textContent).toContain(version || 'Version unknown'));
     expect(button.hidden).toBe(want === null);
     if (want) { hit(button); expect(copied).toEqual(want); }
+  });
+});
+
+describe('the download button', () => {
+  interface Item { label?: string; checked?: boolean; run?: () => void }
+  type Button = El & { paint: () => void };
+  interface Read { source: { status: () => Promise<unknown> }; step: (n: number, of: number) => void }
+  const FOUND = { name: 'sessions', title: 'Sessions', parts: [{ kind: 'sheet', title: 'Sessions', columns: [{ name: 'Session', type: 'text' }], rows: [['ann']] }] };
+
+  async function bench(refuse = false): Promise<{
+    menus: Item[][]; toasts: unknown[][]; files: Array<{ name: string; blob: Blob }>; store: Map<string, string>; leaving: Set<(e: object) => void>;
+    button: (read?: (reader: unknown, ctx: Read) => unknown, formats?: string[], more?: object) => Button; choose: (label: string) => Promise<void>; press: (b: Button) => void;
+    exportItem: (what: string) => Item;
+  }> {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const menus: Item[][] = [];
+    const toasts: unknown[][] = [];
+    const files: Array<{ name: string; blob: Blob }> = [];
+    const store = new Map<string, string>();
+    const leaving = new Set<(e: object) => void>();
+    const buttons: Button[] = [];
+    let blob: Blob;
+    vi.doMock('../dashboard/windows.js', () => ({ openMenu: (_a: unknown, items: Item[]) => menus.push(items), toast: (...said: unknown[]) => toasts.push(said) }));
+    vi.stubGlobal('document', { documentElement: { dataset: {} }, activeElement: null, querySelector: () => null, querySelectorAll: () => buttons,
+      createElementNS: (_ns: string, tag: string) => new El(tag), createTextNode: (text: string) => text, body: new El('body'),
+      createElement: (tag: string) => {
+        const n = new El(tag);
+        if (tag === 'a') n.click = () => files.push({ name: n.attrs.download!, blob });
+        return n;
+      } });
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
+      addEventListener: (type: string, fn: (e: object) => void) => { if (type === 'beforeunload') leaving.add(fn); },
+      removeEventListener: (_type: string, fn: (e: object) => void) => leaving.delete(fn) });
+    vi.stubGlobal('location', { href: 'http://localhost/', pathname: '/' });
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { blob = b as Blob; return 'blob:x'; });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', async (url: string, o: { signal: AbortSignal }) => {
+      // The status never answers by itself: only stopping ends it.
+      if (url.includes('api/status')) await new Promise((_done, fail) => o.signal.addEventListener('abort', () => fail(o.signal.reason)));
+      return { ok: !refuse, status: refuse ? 500 : 200, json: async () => (refuse ? { error: { message: 'not now' } } : { version: '9.9.9' }) };
+    });
+    const at = await import(new URL('../dashboard/download.js', import.meta.url).href) as {
+      downloadBtn: (what: string, formats: string[], read: unknown, more?: object) => Button; TABLE: string[]; exportItem: (what: string, anchor: () => El, formats: string[], read: unknown) => Item;
+    };
+    return {
+      menus, toasts, files, store, leaving,
+      button: (read = () => FOUND, formats = at.TABLE, more = {}) => { const b = at.downloadBtn('sessions', formats, read, more); buttons.push(b); return b; },
+      press: (b) => b.listeners.click!(),
+      // The export ends with a notice: the modules it loads first take no time a fake clock knows.
+      choose: async (label) => {
+        const before = toasts.length;
+        menus.at(-1)!.find((i) => i.label === label)!.run!();
+        await vi.waitFor(() => expect(toasts.length).toBeGreaterThan(before), { interval: 1 });
+      },
+      exportItem: (what) => at.exportItem(what, () => new El('button'), at.TABLE, () => FOUND),
+    };
+  }
+  afterEach(() => { vi.restoreAllMocks(); vi.doUnmock('../dashboard/windows.js'); });
+
+  it.each([['CSV', 'csv', 'text/csv', 'Session\r\nann'], ['JSON', 'json', 'application/json', '"murmur": "9.9.9"']])('saves a file as %s and says so', async (label, ext, type, holds) => {
+    const at = await bench();
+    const b = at.button();
+    expect([b.attrs['aria-label'], b.attrs['aria-haspopup'], b.dataset.tip]).toEqual(['Export sessions', 'menu', 'Save it as CSV or JSON']);
+    expect(at.leaving.size).toBe(0);
+    at.press(b);
+    expect(at.menus[0]!.map((i) => i.label)).toEqual(['CSV', 'JSON', undefined, 'Leave out folders and session ids']);
+    await at.choose(label);
+    expect(at.files[0]!.name).toMatch(new RegExp('^murmur-sessions-\\d{4}-\\d\\d-\\d\\d\\.' + ext + '$'));
+    expect(at.files[0]!.blob.type).toBe(type);
+    expect(await at.files[0]!.blob.text()).toContain(holds);
+    expect(at.toasts[0]![0]).toMatch(/^murmur-sessions-.*, \d+ B$/);
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x');
+  });
+
+  it.each<[string, string, Blob | null, string]>([
+    ['SVG', 'the drawing itself', null, '<svg/>'],
+    ['PNG', 'it at twice its size', new Blob(['png']), 'png'],
+    ['PNG', 'nothing where the canvas gives no picture', null, 'This browser could not make the picture. Save it as SVG.'],
+  ])('saves %s as %s', async (label, _n, painted, holds) => {
+    const at = await bench();
+    const drawn: unknown[][] = [];
+    vi.stubGlobal('Image', class { src = ''; width = 4; height = 3; decode(): Promise<void> { return Promise.resolve(); } });
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => (tag !== 'canvas' ? create(tag)
+      : Object.assign(new El(tag), { getContext: () => ({ drawImage: (...a: unknown[]) => drawn.push(a.slice(1)) }),
+        toBlob: (done: (b: Blob | null) => void) => done(painted) }))) as typeof document.createElement);
+    at.press(at.button(() => ({ name: 'usage', title: 'Usage', parts: [{ kind: 'chart', title: 'Usage', svg: '<svg/>' }] }), ['svg', 'png']));
+    await at.choose(label);
+    if (holds.startsWith('This')) expect([at.files, at.toasts]).toEqual([[], [[holds, 'err']]]);
+    else expect(await at.files[0]!.blob.text()).toBe(holds);
+    if (painted) expect(drawn).toEqual([[0, 0, 8, 6]]);
+  });
+
+  it('with words on it says which thread is read, and offers to stop', async () => {
+    const at = await bench();
+    const b = at.button((_r, ctx) => { ctx.step(12, 480); return ctx.source.status(); }, ['json'], { text: 'Save as JSON', tip: 'All of it' });
+    expect([b.textContent, b.dataset.tip, b.className]).toEqual(['Save as JSON', 'All of it', 'btn btn-outline btn-s dl']);
+    at.press(b);
+    at.menus[0]![0]!.run!();
+    expect(b.textContent).toBe('Stop the export');
+    await vi.waitFor(() => expect(b.textContent).toBe('Reading 12 of 480, stop'), { interval: 1 });
+    at.press(b);
+    await vi.waitFor(() => expect(at.toasts.at(-1)![0]).toBe('Export stopped, nothing was saved'), { interval: 1 });
+    expect(b.textContent).toBe('Save as JSON');
+  });
+
+  it('keeps the switch in the browser and opens the menu again with it', async () => {
+    const at = await bench();
+    at.press(at.button());
+    at.menus[0]!.at(-1)!.run!();
+    expect(at.menus[1]!.at(-1)!.checked).toBe(true);
+    expect(at.store.get('murmur-export-no-paths')).toBe('1');
+    at.menus[1]!.at(-1)!.run!();
+    expect(at.store.has('murmur-export-no-paths')).toBe(false);
+  });
+
+  it('is a stop button while it runs, one export at a time, and saves nothing when stopped', async () => {
+    const at = await bench();
+    const b = at.button((_r, ctx) => ctx.source.status());
+    at.press(b);
+    at.menus[0]![0]!.run!();
+    expect([b.attrs['aria-label'], b.attrs['aria-busy'], b.attrs['aria-haspopup']]).toEqual(['Stop the export', 'true', undefined]);
+    expect(at.exportItem('sessions').label).toBe('Stop the export');
+    expect(b.dataset.tip).toBe('Stop the export, nothing is saved');
+    // The browser is made to ask before the page is left, and a slow export says what it reads.
+    const asked = vi.fn();
+    for (const fn of at.leaving) fn({ preventDefault: asked });
+    expect(asked).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(799);
+    expect(at.toasts).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(at.toasts.shift()!.slice(0, 2)).toEqual(['Reading sessions', 'info']);
+    at.exportItem('other').run!();
+    expect(at.toasts[0]!.slice(0, 2)).toEqual(['Still exporting sessions', 'info']);
+    at.press(b);
+    await vi.waitFor(() => expect(at.toasts.at(-1)![0]).toBe('Export stopped, nothing was saved'), { interval: 1 });
+    expect([at.files.length, b.attrs['aria-busy'], at.exportItem('sessions').label, at.leaving.size]).toEqual([0, 'false', 'Export', 0]);
+  });
+
+  it.each<[string, boolean, () => unknown, string]>([
+    ['what the server said', true, () => FOUND, 'not now'],
+    ['that it failed, for a fault', false, () => { throw new TypeError('no such thing'); }, 'The export failed: no such thing'],
+  ])('shows %s and saves nothing', async (_n, refuse, read, said) => {
+    const at = await bench(refuse);
+    at.press(at.button(read));
+    await at.choose('CSV');
+    expect(at.toasts).toEqual([[said, 'err']]);
+    expect(at.files).toEqual([]);
+  });
+});
+
+describe('the line under a thread on a group\u2019s and a session\u2019s page', () => {
+  const thread = (threadId: number, name: string | null, last: string): unknown => ({ threadId, first: 'Which port?', name, messages: 1, lastAt: 1,
+    participants: ['me', 'ann'], waitsFor: [], latest: { sender: 'ann', firstLine: last } });
+  const answer = (url: string): unknown => {
+    if (url.includes('api/status')) return { now: 0, peers: [{ handle: 'me', isOwner: true }, { handle: 'ann', presence: 'idle', createdAt: 1 }] };
+    if (url.includes('api/groups')) return [{ name: 'api', members: ['ann'], createdAt: 5, week: 0, waiting: 0, threads: 2, decisions: 0 }];
+    if (url.includes('api/inbox')) return { handle: 'ann', threads: [] };
+    return url.includes('api/threads') ? [thread(7, null, 'Which port?'), thread(8, 'Ports', 'Which port?')] : {};
+  };
+
+  it.each([['group' as const, 'api'], ['session' as const, 'ann']])('names the people where the last message only says the title, on a %s page', async (page, at) => {
+    vi.stubGlobal('ResizeObserver', class { observe(): void {} });
+    const { host } = await open(page, answer, (s) => { Object.assign(s, { owner: 'me' }); }, '', [at]);
+    await vi.waitFor(() => expect(host.find((n) => n.tag === 'small' && n.textContent.includes('ann'))).not.toEqual([]), { interval: 1 });
+    expect(host.find((n) => n.attrs['data-k'] === 't7' || n.attrs['data-k'] === 't8').flatMap((n) => n.find((x) => x.tag === 'small').map((x) => x.textContent)))
+      .toEqual(['ann, You', 'ann: Which port?']);
   });
 });

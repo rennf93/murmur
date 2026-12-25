@@ -311,6 +311,12 @@ function topicName(topic: string, threadId: number | null): string {
   return name;
 }
 
+// A line of a message as a thread name.
+function asName(line: string): string {
+  // The last replace drops the half of a pair the cut left.
+  return line.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, THREAD_NAME_MAX).replace(/[\ud800-\udbff]$/, '');
+}
+
 function sameTopic(a: string, b: string): boolean {
   const key = (s: string): string => s.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
   return key(a) === key(b);
@@ -719,7 +725,8 @@ export class MurmurCore {
       via?: string | null;
       // Sent from the dashboard's own connection: only there does @everyone count.
       dashboard?: boolean;
-      // The body quotes a session's reply: a name in it tags nobody, it goes into no group and may repeat.
+      // The body quotes a session's reply: a name or message id in it tags and links nothing, it may repeat, and a new
+      // thread takes the sender's one group.
       quoted?: boolean;
     },
   ): { result: SendResult; pushes: PushTarget[] } {
@@ -752,23 +759,24 @@ export class MurmurCore {
     const named = plain ? match : null;
     const groups = named === null ? resolved.groups : [named];
     // With a new thread asked for, naming a group's members still talks to it.
-    const owned = arg.quoted === true ? null : this.groupFor(sender, match === null ? resolved.groups : [match]);
+    // A group only the owner starts threads in, named or named by its members, stays the thread's, so the send is refused.
+    const mine = this.groupsOf(sender);
+    const sentGroups = match === null ? resolved.groups : [match];
+    const aimed = sentGroups.filter((g) => mine.includes(g));
+    const owned = aimed.length === 1 && this.onlyOwnerStarts(sender, aimed[0] as string)
+      ? (aimed[0] as string)
+      // One the sender is not in never becomes the thread's.
+      : this.groupFor(sender, mine.length === 0 ? sentGroups : sentGroups.filter((g) => !this.onlyOwnerStarts(sender, g)));
     // A send to one group, with no thread named, continues that group's conversation,
     // unless the sender belongs to other groups only.
     const group = plain && groups.length === 1 && this.writesInto(sender, groups[0] as string) ? (groups[0] as string) : null;
     let existing = arg.threadId;
-    // A group the sender cannot start in gets no thread from a message that does not name it.
-    const apart = this.onlyOwnerStarts(sender, owned) && match !== owned && !resolved.groups.includes(owned as string);
-    let home = apart ? null : owned;
     let closedTopic = false;
     if (topic !== undefined) {
       const named = (of: string | null) => this.store.namedThreads(of, sender).find((t) => sameTopic(t.name, topic));
-      let found = named(owned);
-      if (found?.open === true) {
-        home = owned;
-      } else if (apart) {
-        found = named(null);
-      }
+      // A session whose only group is such a one still finds its open topics.
+      const theirs = mine.length === 1 && this.onlyOwnerStarts(sender, mine[0] as string) ? named(mine[0] as string) : undefined;
+      const found = theirs?.open === true ? theirs : named(owned);
       closedTopic = found?.open === false;
       existing = found?.id ?? null;
     } else if (group !== null) {
@@ -785,7 +793,7 @@ export class MurmurCore {
       existing = null;
     }
     const team = existing ?? continues;
-    const target = team === undefined ? home : this.store.threadMeta(team)?.group ?? null;
+    const target = team === undefined ? owned : this.store.threadMeta(team)?.group ?? null;
     // What a session asks its user goes out from everywhere.
     if (team !== undefined && arg.quoted !== true) {
       this.checkIn(team, sender);
@@ -811,7 +819,7 @@ export class MurmurCore {
     let threadId: number;
     if (existing === null) {
       const from = continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) };
-      threadId = this.store.createThread(sender, ts, from, from === undefined ? home : null);
+      threadId = this.store.createThread(sender, ts, from, from === undefined ? owned : null);
       if (topic !== undefined && from === undefined) {
         this.store.updateThread(threadId, { name: topic });
       }
@@ -844,7 +852,7 @@ export class MurmurCore {
     if (tags.everyone) {
       this.store.dropOlderAnnouncements(threadId, appended.id, reached, ts);
     }
-    if (existing === null && continues === undefined) {
+    if (existing === null && continues === undefined && arg.quoted !== true) {
       this.store.linkParent(threadId, arg.body, arg.references ?? []);
     }
     if (existing !== null) {
@@ -1029,8 +1037,7 @@ export class MurmurCore {
       return name;
     }
     const first = (this.store.threadRange(threadId, 0, 0)[0] as MessageRow).body.trim().split('\n')[0] as string;
-    // The last replace drops the half of a pair the cut left.
-    return first.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, THREAD_NAME_MAX).replace(/[\ud800-\udbff]$/, '');
+    return asName(first);
   }
 
   // A new message brings a resolved or archived thread back.
@@ -1061,7 +1068,7 @@ export class MurmurCore {
     const shell = !this.hasTools(recipient);
     const added = this.wasAdded(row, recipient);
     const { to, group } = this.addressed(row, message.groups, recipients);
-    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group);
+    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1);
     return { message, footer: replyFooter(message, shell, added), text };
   }
 
@@ -1243,15 +1250,23 @@ export class MurmurCore {
   }
 
   // Copies what a session asks its user into the owner's inbox. One is open per
-  // session: a new one replaces it, the same text leaves it and its age alone.
+  // session: a new one replaces it, the same text leaves it and its age alone unless its thread was closed.
   askOwner(sessionId: number, body: string): { threadId: number; pushes: PushTarget[] } | null {
     const row = this.store.sessionById(sessionId)!;
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
-    if (row.askId !== null && this.store.messageById(row.askId)?.body === body &&
-      this.store.getDeliveries(row.askId).some((d) => d.recipient === owner && ['queued', 'sent', 'delivered'].includes(d.state))) {
+    const open = row.askId === null ? null : this.store.messageById(row.askId);
+    if (open?.body === body && this.continuable(open.threadId) &&
+      this.store.getDeliveries(open.id).some((d) => d.recipient === owner && ['queued', 'sent', 'delivered'].includes(d.state))) {
       return null;
     }
-    const { result, pushes } = this.send(row.handle, { threadId: null, to: [owner], body, kind: 'question', topic: 'Questions from ' + row.handle, quoted: true });
+    const line = firstLine(body);
+    const last = this.store.askThread(row.handle);
+    // Once the owner answered, only the same question stays there.
+    const kept = last === null || (last.answered && firstLine(last.asked) !== line) ? null : last;
+    const { result, pushes } = this.send(row.handle, { threadId: kept?.threadId ?? null, newThread: kept === null, to: [owner], body, kind: 'question', quoted: true });
+    // A name follows the question only while it is still the one the last question gave it.
+    const follows = kept === null || this.store.threadMeta(result.threadId)!.name === asName(firstLine(kept.asked));
+    this.store.updateThread(result.threadId, { askId: result.messageId, ...(follows ? { name: asName(line) } : {}) });
     // Only now: a refused question leaves the open one.
     this.settleAsk(sessionId);
     this.store.updateSession(sessionId, { askId: result.messageId });

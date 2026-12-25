@@ -1,7 +1,8 @@
 /* The rows the thread list shows, from the shared data, and what an address says about which. */
 import { state } from './state.js';
-import { KINDS, nameOf } from './format.js';
+import { KINDS, lineUnder, nameOf } from './format.js';
 import { withAsked } from './links.js';
+import { headGroups } from './group-facts.js';
 import { clearFilters, setFilter, setPeerQuery, setPeopleTab, setPersonFilter, setViewName, setWords, toggleKind } from './store.js';
 
 const SHOWS = ['open', 'resolved', 'archived', 'all'];
@@ -24,12 +25,23 @@ export function readList(params) {
   setPeerQuery(params.q || '');
 }
 
+/** A row's badge is the thread's own team; the groups it was also sent to are listed behind it, each saying which it is. */
+export function rowGroups(group, sentTo) {
+  const { own, sent } = headGroups(group, sentTo);
+  // An older broker does not say the thread's own group: the first it was sent to stands there.
+  const [team, behind] = own === undefined ? [sent[0], sent.slice(1)] : [own, sent];
+  const listed = (team ? [team, ...behind] : behind).map((name) => ({ name,
+    says: name === own ? 'The thread belongs to this group' : 'Sent to the whole group' }));
+  return { team: team || null, more: behind.length, listed };
+}
+
 const metaOf = (t) => ({ name: (t && t.name) || null, tstate: t && t.state === 'resolved' ? 'resolved' : 'open', archived: !!(t && t.archived) });
-function previewOf(id, count) {
+/** The last message of a thread as far as the page knows it; `newest` stands in for one it has not loaded. */
+function latestOf(id, newest) {
   const e = state.index.get(id);
-  const l = e && e.latest ? { sender: e.latest.sender, text: e.latest.firstLine } : state.latest.get(id);
-  // The title of a named thread does not say what its one message is about.
-  return l && (count > 1 || (e && e.name)) && l.text ? nameOf(l.sender) + ': ' + l.text : '';
+  if (e && e.latest) return e.latest;
+  const l = state.latest.get(id);
+  return l ? { sender: l.sender, firstLine: l.text } : newest;
 }
 function waitingRows() {
   if (!state.inbox) return [];
@@ -39,19 +51,22 @@ function waitingRows() {
     const last = msgs.reduce((a, m) => Math.max(a, m.createdAt), 0);
     const senders = [...new Set(msgs.map((m) => m.sender))];
     const oldest = msgs.slice().sort((a, b) => a.seq - b.seq)[0];
-    const count = known ? known.messages : msgs.length;
+    const subject = known ? known.first : (oldest ? oldest.firstLine : '');
+    const participants = known ? known.participants : [...senders, state.owner].filter(Boolean);
+    const newest = msgs.reduce((a, m) => (a && a.seq > m.seq ? a : m), null);
     return Object.assign({
       id: t.threadId,
-      subject: known ? known.first : (oldest ? oldest.firstLine : ''),
+      subject,
       said: msgs.map((m) => m.firstLine),
-      participants: known ? known.participants : senders,
-      count,
+      participants,
+      count: known ? known.messages : msgs.length,
       lastAt: known ? Math.max(known.lastAt, last) : last,
       kinds: known ? known.kinds : [...new Set(msgs.map((m) => m.kind).filter(Boolean))],
       pending: t.unread,
-      preview: previewOf(t.threadId, count),
+      preview: lineUnder((known || t).name || subject, latestOf(t.threadId, newest), participants),
+      group: (known || t).group,
       groups: (known && known.groups && known.groups.length ? known.groups : state.tgroups.get(t.threadId)) || [],
-    }, metaOf(known));
+    }, metaOf(known || t));
   }).sort((a, b) => b.lastAt - a.lastAt);
 }
 const passes = (r) => {
@@ -64,8 +79,8 @@ function waitsWith(r) {
   return state.words.toLowerCase().split(/\s+/).every((w) => text.includes(w));
 }
 const allRows = () => state.threads.map((t) => Object.assign({ id: t.threadId, subject: t.first, participants: t.participants, count: t.messages,
-  lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: previewOf(t.threadId, t.messages), hit: t.hit,
-  groups: (t.groups && t.groups.length ? t.groups : state.tgroups.get(t.threadId)) || [] }, metaOf(t))).filter(passes);
+  lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: lineUnder(t.name || t.first, latestOf(t.threadId), t.participants), hit: t.hit,
+  group: t.group, groups: (t.groups && t.groups.length ? t.groups : state.tgroups.get(t.threadId)) || [] }, metaOf(t))).filter(passes);
 export function baseRows() {
   const rows = state.view === 'waiting' ? waitingRows().filter(waitsWith) : allRows();
   return state.person ? rows.filter((r) => r.participants.includes(state.person)) : rows;

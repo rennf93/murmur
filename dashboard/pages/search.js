@@ -5,6 +5,7 @@ import { KINDS, nameOf } from '../format.js';
 import { api } from '../api.js';
 import { ROOT, askFor, asked, withAsked } from '../links.js';
 import { openMenu } from '../windows.js';
+import { downloadBtn } from '../download.js';
 import { draw, failure, load, restartNote } from '../rows.js';
 import { PAGE_HITS, SINCE, asWords, filtered, readView, searchPath, takeFilters, viewParams } from '../search-query.js';
 import { beside, results } from '../search-results.js';
@@ -67,10 +68,10 @@ async function more() {
   // The first of the new ones takes the focus: the button moved down under them.
   ui.body.querySelector('[data-k="hit:' + found.hits[at]?.id + '"]')?.focus();
 }
-const chip = (key, text, on, onclick) => h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''),
-  'data-k': key, onclick }, text);
-const menu = (key, text, on, label, items) => {
-  const node = chip(key, text, on, (e) => openMenu(e.currentTarget, items(), { label }));
+const chip = (key, text, on, tip, onclick) => h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''),
+  'data-k': key, tip, onclick }, text);
+const menu = (key, text, on, label, tip, items) => {
+  const node = chip(key, text, on, tip, (e) => openMenu(e.currentTarget, items(), { label }));
   node.setAttribute('aria-haspopup', 'menu');
   node.setAttribute('aria-expanded', 'false');
   return node;
@@ -99,37 +100,37 @@ const sortItems = () => [pick('sort', '', 'Best match'), pick('sort', 'new', 'Ne
 function threadChip() {
   const title = found?.threads?.[view.thread]?.title || 't' + view.thread;
   return h('button', { type: 'button', class: 'chip on sr-thread-chip', 'data-k': 'thread',
-    'aria-label': 'Remove the thread ' + title, onclick: () => change({ thread: 0 }) },
+    'aria-label': 'Remove the thread ' + title, tip: 'Search every thread again', onclick: () => change({ thread: 0 }) },
     h('span', { class: 'cut', text: 'In ' + title }),
     icon('x', 'xs'));
 }
 function chips() {
   const current = h('button', { type: 'button', class: 'chip', 'data-k': 'current',
-    'aria-pressed': String(view.current), title: 'Hide decisions that were replaced',
+    'aria-pressed': String(view.current), tip: 'Hide decisions that were replaced',
     text: 'Current decisions only', onclick: () => change({ current: !view.current }) });
-  const clear = h('button', { type: 'button', class: 'text-btn', 'data-k': 'clear', text: 'Clear all',
+  const clear = h('button', { type: 'button', class: 'text-btn', 'data-k': 'clear', text: 'Clear all', tip: 'Remove every filter',
     onclick: () => change(CLEAR) });
   return [
-    menu('kinds', view.kinds.join(', ') || 'Any kind', view.kinds.length, 'Kinds', kindItems),
-    menu('from', view.from ? 'From ' + nameOf(view.from) : 'From anyone', view.from, 'Sender', senders),
-    menu('group', view.group ? '@' + view.group : 'Any group', view.group, 'Group', groupItems),
-    menu('since', SINCE_LABEL[view.since], view.since, 'Period', sinceItems),
-    menu('sort', view.sort ? 'Newest first' : 'Best match', view.sort, 'Order', sortItems),
+    menu('kinds', view.kinds.join(', ') || 'Any kind', view.kinds.length, 'Kinds', 'Filter by kind of message', kindItems),
+    menu('from', view.from ? 'From ' + nameOf(view.from) : 'From anyone', view.from, 'Sender', 'Filter by who wrote it', senders),
+    menu('group', view.group ? '@' + view.group : 'Any group', view.group, 'Group', 'Filter by group', groupItems),
+    menu('since', SINCE_LABEL[view.since], view.since, 'Period', 'Filter by when it was sent', sinceItems),
+    menu('sort', view.sort ? 'Newest first' : 'Best match', view.sort, 'Order', 'Change the order', sortItems),
     current,
     view.thread ? threadChip() : null,
     filtered(view) || view.current ? clear : null,
   ];
 }
-const example = (label, params) => h('a', { class: 'btn btn-outline', href: withAsked(ROOT + 'search', params),
+const example = (label, tip, params) => h('a', { class: 'btn btn-outline', tip, href: withAsked(ROOT + 'search', params),
   text: label });
 function intro() {
   return h('div', { class: 'panel sr-start' }, h('div', { class: 'panel-b' },
     h('p', { class: 'none', text: 'Search every message by its words, a reference or a name. '
       + 'from:, in: and kind: narrow it down.' }),
     h('div', { class: 'sr-examples' },
-      example('Latest decisions', { kinds: 'decision', current: '1', sort: 'new' }),
-      example('Questions of this week', { kinds: 'question', since: 'week', sort: 'new' }),
-      state.owner ? example('What you wrote', { from: state.owner, sort: 'new' }) : null)));
+      example('Latest decisions', 'Current ones, newest first', { kinds: 'decision', current: '1', sort: 'new' }),
+      example('Questions of this week', 'Asked in the last seven days', { kinds: 'question', since: 'week', sort: 'new' }),
+      state.owner ? example('What you wrote', 'Your messages, newest first', { from: state.owner, sort: 'new' }) : null)));
 }
 function filtersSaid() {
   return [
@@ -144,7 +145,7 @@ function filtersSaid() {
 function nothing() {
   const said = filtersSaid();
   const hint = said ? 'Filters on: ' + said + '.' : 'Try fewer or different words.';
-  const action = said ? { label: 'Clear filters', run: () => change(CLEAR) } : null;
+  const action = said ? { label: 'Clear filters', tip: 'Search again without them', run: () => change(CLEAR) } : null;
   return h('div', { class: 'panel' }, empty('search', 'Nothing found', hint, action));
 }
 function content() {
@@ -156,7 +157,16 @@ function content() {
   return h('div', { class: 'two sr-two' }, h('div', { class: 'sr-main' }, main),
     h('aside', { class: 'sr-side', 'aria-label': 'Also matching' }, beside(found, threads, view.q, WIDE.matches)));
 }
+/** Every hit of the words and filters as they stand, in the page's order. */
+function readHits(read, ctx) {
+  const q = asWords(view.q);
+  return read.search(ctx, { query: q, kinds: view.kinds.length ? view.kinds : undefined, sender: view.from, group: view.group,
+    threadId: view.thread || undefined, sinceMs: view.since ? Date.now() - SINCE[view.since] : undefined, current: view.current,
+    sort: view.sort || undefined }, view.q.trim(), filtersSaid());
+}
+
 function paint() {
+  ui.save.hidden = !found?.total || searchPath(view, 0, 0) === null;
   draw(ui.chips, String(++drawn), chips);
   ui.body.classList.toggle('stale', busy && !!found);
   ui.note.textContent = failed && found ? 'murmur cannot be reached. These are the last results.' : '';
@@ -189,7 +199,8 @@ function build(main) {
     note: h('p', { class: 'muted', role: 'status' }),
     body: h('div', { class: 'sr-body-all' }),
   };
-  const bar = h('div', { class: 'sr-bar' }, icon('search'), field);
+  ui.save = downloadBtn('the search', ['html', 'csv', 'json'], readHits);
+  const bar = h('div', { class: 'sr-row' }, h('div', { class: 'sr-bar' }, icon('search'), field), ui.save);
   main.replaceChildren(h('div', { class: 'page-in' }, bar, ui.chips, ui.note, ui.body));
   WIDE.addEventListener('change', () => paint());
 }

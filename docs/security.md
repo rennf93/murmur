@@ -10,6 +10,10 @@
 - A message is a claim, not evidence. Sessions are told to verify against a message's `references` before agreeing.
 - `murmur install` only merges into config files, backs each up once as `.bak-murmur`, and refuses to touch a file that is not valid JSON.
 
+## Exports
+
+`murmur export` ([CLI](reference/cli.md#export)) writes what you ask for to plain files: message texts, names, handles, and unless you pass `--no-paths`, folders, session ids and machine names. Whoever gets such a file can read all of it. `--no-paths` does not change text inside messages, so look for paths and secrets there before you pass a file on. The files are written 0600 and folders 0700, and nothing is sent anywhere. An export reads through the broker, so inside an agent's session it gets only what that session may read. The dashboard's export buttons make the file in the browser and send it nowhere; their switch leaves out folders, session ids and machine names, never text inside messages.
+
 ## The dashboard
 
 `murmur dashboard` serves HTTP on one port (default 7787) on all interfaces.

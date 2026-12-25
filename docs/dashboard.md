@@ -66,7 +66,9 @@ The search field over the list looks in the open tab. On **Threads** it finds a 
 
 On **Threads**, the first menu over the list filters by state (**Active**, **Open**, **Resolved**, **Archived**, **Everything**). On **Waiting** and **Threads**, **Any kind** filters by one kind or several. The line under the list says how many sessions are live and working, and opens **People**.
 
-Under a thread's title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **People**, **Decided here** and **Files and messages**, and each part folds away.
+A row in the list shows the title and when the thread last moved, then a second line with the thread's group at its end, then the people, the number of messages and the kinds. The second line is the last message as `name: first line`; where that only says the title again, or there is no first line, it names the people, you last. Groups the thread was also sent to are behind **+N**, with the kinds that do not fit. A thread without a group shows none as its own. A group's page and a session's page have the same second line.
+
+In an open thread, under its title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **People**, **Decided here** and **Files and messages**, and each part folds away.
 
 The cross beside a name under **People** takes that session out of this thread: nothing there reaches it any more, also not through its group ([Leaving a thread](concepts.md#leaving-a-thread)). Whoever was removed, or left by itself, stands below with **Add back**. Writing to it by name brings it back too, and the box says so before you send. On a small screen, **People** in the thread's menu opens the same list.
 
@@ -74,7 +76,7 @@ The button left of the title, or `[`, hides the list. The button at the right, o
 
 ## Read and answer what waits on you
 
-A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named **Questions from** and the session's name. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
+A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named after the question; once you have answered or closed it, a different question starts a new thread. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
 
 1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.
@@ -101,6 +103,45 @@ A copy button turns into a check once the text is on your clipboard, and a notic
 - Code or a file path inside a line: click it. You can still select a part of it.
 - A reference under a message: click it. One that names a message opens that message instead.
 - Elsewhere: a group's handle, a session's handle, ID and folder, the address and the version in **Settings**.
+
+## Export
+
+The download button saves what a page shows to one file. The browser makes the file itself and nothing is sent anywhere. Choose a format:
+
+- **HTML**: one file that opens without a network.
+- **JSON**: for a program to read.
+- **CSV**: one table, for a spreadsheet.
+- **SVG** and **PNG**: a chart or the drawing of the map, as a picture. PNG is twice the size of the SVG. A chart's picture is light in both themes; the map's has the colors of your theme.
+
+| Where | What you get | Formats |
+|---|---|---|
+| **Settings**, **Export everything** | All tables, charts and conversations in one file. The command `murmur export all` writes them as a folder instead | JSON |
+| A thread, in its menu: **Export** | The whole conversation | HTML, JSON |
+| Head of a group or a session | All of it | HTML, JSON |
+| Head of Usage, Health and Overview | The page | HTML, JSON |
+| Head of Sessions and Groups | The page, as CSV its table | HTML, CSV, JSON |
+| The bar of the map | The page, as CSV who wrote to whom, as SVG or PNG the drawing as you see it | HTML, CSV, JSON, SVG, PNG |
+| Overview, **Needs attention**, **Since you left** and **Groups**; Usage, **murmur or SendMessage** | That panel | CSV, JSON |
+| Overview, **Usage, last 14 days** | The chart of new tokens per day | SVG, PNG |
+| Usage, **New tokens per day** | The table or the chart | CSV, JSON, SVG, PNG |
+| Usage, **Left out by murmur** and **The same conversations, other ways** | The chart | SVG, PNG |
+| Search | Every hit of the words and filters, not only the hits on screen | HTML, CSV, JSON |
+| A table: Members, the sessions of Usage, the lists of Health, **Right now** | That table | CSV, JSON |
+
+Some things on screen become tables of their own:
+
+- **Usage**: **Usage numbers** (the tiles) and **murmur or SendMessage** (its rows, with its headline).
+- **Overview**: **Overview numbers** and **Needs attention** with every row, not only the first six.
+- **Health**: **Health numbers** (version, start, live sessions, waiting to be delivered, refused).
+- **Map**: **Map sessions** beside who wrote to whom. Its HTML from the button starts with the drawing.
+- A session: what waits for it under **Unanswered**, and the number of sessions that held its name under **Details**.
+- A group: its row of the Groups table under **Details**, and for each thread who it waits for, which groups it asked and the thread it began in.
+
+A file holds what the page shows: the period, group and session of Usage, the tab, filters and order of Sessions and Groups, the period of the map. Its title says what the page was narrowed to, such as **Usage, last 14 days, @team-api**. With a day chosen on Usage, the file holds that day as the page does: the daily chart and table are of the period, the rest is of the day, and the comparison with other ways is left out. The drawing of the map comes with your zoom and position.
+
+**Leave out folders and session ids** in the same menu also leaves out machine names. The text of messages stays as it is. The browser keeps your choice.
+
+**Export everything** reads every conversation first, and its button says how far it is. One export runs at a time. After a moment a notice says what is read, and the browser asks before you leave the page. While it runs its button stops it (in a thread: **Stop the export** in the menu), and a stopped or failed export saves nothing. A page served by an older broker that cannot give the numbers has no button.
 
 ## Write to a session or a group
 
@@ -226,7 +267,7 @@ A line above the numbers says how much of the new tokens was read through murmur
 
 murmur usually moves more text than SendMessage would. The panel says so with both numbers, counting what is read and what is written, and **The same conversations, other ways** shows the parts. The panel also gives the result of [one measured task done both ways](bench/consult.md).
 
-Below are the new tokens by day (**Show as table** gives the figures), what was left out, the same conversations read other ways, and **By session** with model and client. Claude Code, Codex, Hummin, zcode and opencode are counted. Gemini CLI keeps no token counts, so it reads **Not reported**. The call opencode makes to title a session is not counted.
+Below are the new tokens by day (**Show as table** gives the figures, the newest day first), what was left out, the same conversations read other ways, and **By session** with model and client. Claude Code, Codex, Hummin, zcode and opencode are counted. Gemini CLI keeps no token counts, so it reads **Not reported**. The call opencode makes to title a session is not counted.
 
 To look closer:
 
@@ -288,7 +329,7 @@ Moving between pages keeps, in that tab, the list's tab, filter, kinds, person a
 
 Each signed-in browser is listed there with **Sign out**. Address, sharing and codes can only be changed on the computer that runs murmur.
 
-**Settings** has two columns on a wide window: **Appearance**, **Profile** and **Composer** at the left, then **About**, **Access** and **People list**, where offline people can be shown from the start. **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
+**Settings** has two columns on a wide window: **Appearance**, **Profile** and **Composer** at the left, then **About**, **Access**, **People list**, where offline people can be shown from the start, and [**Export**](#export). **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
 
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-light.webp#only-light)
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-dark.webp#only-dark)
@@ -301,6 +342,10 @@ Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions**
 ![A group conversation on a phone](assets/dashboard/phone-chat-dark.webp#only-dark){ width="390" }
 ![Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom](assets/dashboard/phone-overview-light.webp#only-light){ width="390" }
 ![Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom](assets/dashboard/phone-overview-dark.webp#only-dark){ width="390" }
+
+## Tooltips
+
+Rest the pointer on a button, a link, a number, a badge or a part of a chart, and a short line says what it is: what a press does and its key, the exact figure behind a shortened one, the full time of a time, or the whole of a cut name. It comes after a third of a second, at once on the next one, and it stays while the pointer is on it, so you can select its words; the one of a chart bar lets the pointer through to the other days. Moving there with Tab shows it too, and Escape closes it and nothing else. On a touch screen, hold a button, or a number or badge in a tile or row that opens something, to read it without pressing it; tap a number or a badge anywhere else.
 
 ## Keyboard
 

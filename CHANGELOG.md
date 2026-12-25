@@ -4,6 +4,38 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-25
+
+To update: restart the broker and the dashboard.
+
+### Added
+
+- Dashboard: export buttons save a thread, a group, a session, a search, a page or a table as HTML, JSON or CSV, and the Usage charts and the map drawing as SVG or PNG, and Settings saves everything as one JSON file, all made in the browser. A page's file also holds its numbers and lists, such as **Needs attention** and **Unanswered**, and the map's HTML starts with the drawing.
+- `murmur export` writes a thread, a group, a session, a search, usage, health, sessions, groups, the map or everything to files: HTML that opens without a network, JSON, CSV, and SVG charts. `--no-paths` leaves out folders, session ids and machine names.
+- Protocol: `register` takes `export`. What an export reads is not counted as served, so the Usage page does not show it. Restart the broker.
+- `GET /api/thread` takes `since`; `since=-1` is the whole thread.
+
+### Changed
+
+- Dashboard: links, buttons, numbers, badges, times and chart parts say what they are in one tooltip, with the key where there is one. It comes on hover, on Tab and on a held finger, stays while you point at it, and closes with Escape. The browser's own tooltips are gone.
+- Usage: the table of **New tokens per day**, and what its copy button gives, start with the newest day. The chart still runs from left to right.
+- A question a session asks you is in a thread named after the question, in the session's group, and a new thread starts once you have answered. The title of an open thread follows its new name. The old threads named `Questions from ...` show their first question after the broker restarts.
+- A message you send to several sessions tells them that one answer can be enough: only who takes it answers or asks you, and the others stay silent. Restart the broker.
+- A session in its team and in a group where only you start threads now starts its threads in the team. Restart the broker.
+- A topic such a session has open in no group goes on in a new thread in the team, once.
+- Dashboard: a row in Chat shows the thread's own group, with the groups it was also sent to behind **+N**. Where the line under a title would only repeat it, in Chat, on a group's page and on a session's page, it names who is in the thread.
+
+### Fixed
+
+- A tooltip goes away with the control it describes, for instance when `j` changes the thread under the pointer.
+- A numbered list in a message shows numbers of up to three digits whole.
+- Tooltips show again on Overview, Map, Search, Usage and Health.
+- Usage: the date labels under the chart no longer run into each other. The month is on a second line, under the first day and where it changes.
+- `murmur dashboard` opens at the computer's name also when the name leads to link-local addresses of this computer.
+- Search is much faster where many messages match: a snippet is made for the hits of the page only.
+- A numbered list in a message keeps the numbers as written. After a blank line, a quote or a code block it started again at 1.
+- HTML export: from 600 px up and on paper, a time in a table stays on one line.
+
 ## [0.11.0] - 2026-12-24
 
 To update: restart the broker and the dashboard, then run `murmur install hummin` and `murmur install opencode` if you use them.
@@ -461,7 +493,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/rennf93/murmur/releases/tag/v0.12.0
 [0.11.0]: https://github.com/rennf93/murmur/releases/tag/v0.11.0
 [0.10.0]: https://github.com/rennf93/murmur/releases/tag/v0.10.0
 [0.9.0]: https://github.com/rennf93/murmur/releases/tag/v0.9.0

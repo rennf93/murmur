@@ -1,7 +1,7 @@
 /* Avatars, stacks of them and the list behind a "+N". */
 import { h, icon } from './dom.js';
 import { state } from './state.js';
-import { PRES_WORD, initials, nameOf, peerOf } from './format.js';
+import { GROUP_SAYS, PRES_WORD, SESSION_SAYS, initials, nameOf, peerOf } from './format.js';
 import { closePop, openPopover } from './windows.js';
 import { group, session } from './links.js';
 
@@ -10,15 +10,16 @@ export function avatar(handle, size, presence) {
   const you = p && p.isOwner;
   const ini = you && !(p.display) ? 'Me' : initials(handle);
   // Small avatars hide the second letter in CSS (.a2) so the initial stays at 11px or more.
-  return h('span', { class: 'av' + (size ? ' ' + size : '') + (you ? ' you' : ''), 'aria-hidden': 'true', title: nameOf(handle) },
+  return h('span', { class: 'av' + (size ? ' ' + size : '') + (you ? ' you' : ''), 'aria-hidden': 'true', tip: nameOf(handle) },
     h('span', { class: 'ini' }, ini[0], ini.length > 1 ? h('span', { class: 'a2', text: ini.slice(1) }) : null),
     presence ? h('i', { class: 'pd ' + presence }) : null);
 }
 /** The whole list behind a "+N". An item: { label, sub, av, dot, mono, href or run }. */
 export function showList(anchor, title, items) {
   openPopover(anchor, [h('h2', { text: title }), items.map((it) => h(it.href ? 'a' : it.run ? 'button' : 'div',
-    { href: it.href || null, type: it.run ? 'button' : null, class: 'ti', onclick: it.href || it.run ? () => { closePop(true); if (it.run) it.run(); } : null },
-    it.av || null, it.dot ? h('i', { class: 'mdot k-' + it.dot }) : null, h('b', { class: it.mono ? 'mono' : null, title: it.label, text: it.label }),
+    { href: it.href || null, type: it.run ? 'button' : null, class: 'ti', onclick: it.href || it.run ? () => { closePop(true); if (it.run) it.run(); } : null,
+      tip: it.tip },
+    it.av || null, it.dot ? h('i', { class: 'mdot k-' + it.dot }) : null, h('b', { class: it.mono ? 'mono' : null, text: it.label }),
     it.sub ? h('small', { text: it.sub }) : null))], { label: title, cls: 'tv-pop' });
 }
 /* In a list row it cannot be a button (a row holds no controls): it takes focus from the row's arrow keys instead. */
@@ -27,17 +28,17 @@ export function plusBtn(n, title, items, cls, inRow) {
   const onclick = (e) => { e.preventDefault(); e.stopPropagation(); showList(e.currentTarget, title, items()); };
   const cl = 'plus num' + (cls ? ' ' + cls : '');
   return inRow
-    ? h('span', { class: cl, tabindex: '-1', title: say, onclick }, h('span', { 'aria-hidden': 'true', text: '+' + n }),
+    ? h('span', { class: cl, tabindex: '-1', tip: say, onclick }, h('span', { 'aria-hidden': 'true', text: '+' + n }),
       h('span', { class: 'sr-only', text: say }))
-    : h('button', { type: 'button', class: cl, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': say, text: '+' + n, onclick });
+    : h('button', { type: 'button', class: cl, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': say, tip: say, text: '+' + n, onclick });
 }
 export const plusId = (node, id) => { const b = node.querySelector('.plus'); if (b) b.id = id; return node; };
 export const personItem = (hd) => {
   const p = peerOf(hd);
   return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '',
-    href: p && !p.isOwner ? session(hd) : null };
+    href: p && !p.isOwner ? session(hd) : null, tip: p && !p.isOwner ? SESSION_SAYS : null };
 };
-export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, href: group(g) });
+export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, href: group(g), tip: GROUP_SAYS });
 export function stack(handles, max, inRow) {
   const owner = state.owner;
   const sorted = handles.filter((x) => x !== owner).concat(handles.filter((x) => x === owner));

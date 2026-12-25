@@ -3,9 +3,10 @@ import { debounce, h, radioGroup, typing } from '../dom.js';
 import { state, onRedraw } from '../state.js';
 import { nameOf, peerOf } from '../format.js';
 import { api } from '../api.js';
+import { ALL, MAP_SAYS, PICTURE, downloadBtn } from '../download.js';
 import { askFor, asked, map, where, withAsked } from '../links.js';
 import { draw, failure, load, none, restartNote, skeleton } from '../rows.js';
-import { PERIODS, around, buildGraph, chosenFrom, namedAround, threadId } from '../map-graph.js';
+import { DURING, PERIODS, around, buildGraph, chosenFrom, namedAround, threadId } from '../map-graph.js';
 import { mapView } from '../map-view.js';
 import { legend } from '../map-draw.js';
 import { panelFor } from '../map-panel.js';
@@ -109,6 +110,8 @@ function stageNote() {
   return nobody() ? none('Nobody wrote in this period.') : null;
 }
 function paint() {
+  // A broker that does not count pairs: nothing to save.
+  ui.save.hidden = data?.pairs === null;
   const note = stageNote();
   draw(ui.note, note ? note.textContent : '', () => note);
   ui.root.classList.toggle('away', !!(failed && data));
@@ -116,7 +119,8 @@ function paint() {
   else if (data?.pairs) {
     // A name nobody has adds no point.
     const known = chosen?.kind === 'session' && !peerOf(chosen.name) ? null : chosen;
-    graph = buildGraph(data, { groups: state.groups, showGroups: view.groups, threads: shownThreads(), chosen: known });
+    graph = buildGraph(data, { groups: state.groups, showGroups: view.groups, threads: shownThreads(), chosen: known,
+      during: DURING[view.period] });
     ui.about.textContent = graph.points.length + ' points and ' + graph.lines.length +
       ' lines. The list beside the picture names them all.';
     ui.camera.set(graph, choice());
@@ -134,7 +138,7 @@ function toggle(key, label, value, patch) {
     e.currentTarget.setAttribute('aria-pressed', String(view[key]));
   };
   return h('button', { type: 'button', class: 'chip', 'data-k': key, 'aria-pressed': String(value),
-    text: label, onclick });
+    text: label, tip: 'Draw ' + label.toLowerCase() + ' on the map, or leave them out', onclick });
 }
 const later = debounce(() => change({ q: ui.field.value }), 200);
 function findOnEnter(e) {
@@ -144,11 +148,23 @@ function findOnEnter(e) {
   if (first) choose(first);
 }
 const PERIOD_OPTIONS = [
-  { label: 'Hour', value: 'hour' },
-  { label: 'Day', value: '' },
-  { label: 'Week', value: 'week' },
-  { label: 'All', value: 'all' },
+  { label: 'Hour', value: 'hour', tip: 'Messages of the last hour' },
+  { label: 'Day', value: '', tip: 'Messages of the last day' },
+  { label: 'Week', value: 'week', tip: 'Messages of the last week' },
+  { label: 'All', value: 'all', tip: 'Every stored message' },
 ];
+/** An export holds the tables of the period shown, and a picture of it the drawing as it stands; the HTML has both. */
+async function readMap(read, ctx, as) {
+  const narrowed = { hour: 'last hour', '': 'last day', week: 'last week' }[view.period];
+  const picture = PICTURE.includes(as);
+  const found = picture ? null : await read.map(ctx, since(), narrowed);
+  if (!picture && as !== 'html') return found;
+  const { mapPicture } = await import('../map-picture.js');
+  const title = ['Map', narrowed].filter(Boolean).join(', ');
+  const drawn = (name) => ({ kind: 'chart', title: name, svg: mapPicture(document.querySelector('.mp-svg'), name) });
+  return picture ? { name: 'map', title, parts: [drawn(title)] } : { ...found, parts: [drawn('Drawing'), ...found.parts] };
+}
+
 function controls() {
   ui.field = h('input', {
     type: 'search',
@@ -166,7 +182,8 @@ function controls() {
     toggle('threads', 'Threads', view.threads, () => ({ threads: !view.threads })),
     toggle('groups', 'Groups', view.groups, () => ({ groups: !view.groups })),
   ];
-  return h('div', { class: 'mp-bar' }, ui.period, ui.chips, ui.field);
+  ui.save = downloadBtn('the map', [...ALL, ...PICTURE], readMap, { subs: MAP_SAYS });
+  return h('div', { class: 'mp-bar' }, ui.period, ui.chips, ui.field, ui.save);
 }
 const tool = (label, text, onclick) => h('button', { type: 'button', class: 'icon-btn', 'aria-label': label, text,
   onclick });
@@ -176,7 +193,7 @@ function build(main) {
   const tools = h('div', { class: 'mp-tools' },
     tool('Zoom in', '+', () => ui.camera.zoom(1.3)),
     tool('Zoom out', '\u2212', () => ui.camera.zoom(1 / 1.3)),
-    h('button', { type: 'button', class: 'btn btn-outline btn-s', text: 'Fit', onclick: () => ui.camera.fit() }));
+    h('button', { type: 'button', class: 'btn btn-outline btn-s', text: 'Fit', tip: 'Show the whole picture', onclick: () => ui.camera.fit() }));
   const note = h('div', { class: 'mp-note' });
   const frame = h('div', { class: 'panel mp-frame' }, about, box, note, tools, legend());
   const root = h('div', { class: 'page-in mp' });

@@ -33,9 +33,9 @@ function written(node: Node): Node | undefined {
 /** Whether it is state, or a property of it. A call on the way makes a copy, and ends the search. */
 // What the browser brings; anything else a module names is its own or imported.
 const GLOBALS = new Set([...Object.getOwnPropertyNames(globalThis), 'window', 'document', 'location', 'history', 'localStorage', 'sessionStorage',
-  'addEventListener', 'removeEventListener', 'dispatchEvent', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame',
+  'addEventListener', 'removeEventListener', 'dispatchEvent', 'MouseEvent', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame',
   'innerWidth', 'innerHeight', 'getSelection', 'open', 'Node', 'Element', 'HTMLElement', 'DocumentFragment', 'EventSource', 'ResizeObserver',
-  'IntersectionObserver', 'MutationObserver', 'CSS', 'scrollTo',
+  'IntersectionObserver', 'MutationObserver', 'CSS', 'scrollTo', 'Image', 'XMLSerializer',
   // theme.js, a plain script every page loads first.
   'root', 'mqDark']);
 
@@ -81,9 +81,12 @@ const code = new Map(files.map((file) => {
   const text = readFileSync(new URL(file, DIR), 'utf8');
   const all = nodes(parseAst(text) as unknown as Node);
   const line = (at: number): number => text.slice(0, at).split('\n').length;
-  const imports = all
-    .filter((n) => /^(Import|Export).*(Declaration|Expression)$/.test(n.type) && n.source)
+  const sources = (types: RegExp): string[] => all
+    .filter((n) => types.test(n.type) && n.source)
     .map((n) => posix.join(posix.dirname(file), (n.source as { value: string }).value));
+  const imports = sources(/^(Import|Export).*Declaration$/);
+  // import(): fetched when it is asked for, so no page's preload list names it.
+  const later = sources(/^ImportExpression$/);
   const long = all
     .filter((n) => /Function/.test(n.type) && line(n.end) - line(n.start) >= 60)
     .map((n) => 'line ' + String(line(n.start)));
@@ -92,12 +95,13 @@ const code = new Map(files.map((file) => {
     .map((n) => 'line ' + String(line(n.start)));
   // A string or a regular expression too long for a line stays whole.
   const whole = new Set(all.filter((n) => n.type === 'Literal' && n.end - n.start > 120).map((n) => line(n.start)));
-  return [file, { lines: text.split('\n'), imports, long, writes, whole, unknown: unknownNames(all) }] as const;
+  return [file, { lines: text.split('\n'), imports, later, long, writes, whole, unknown: unknownNames(all) }] as const;
 }));
 
 /** The first way from `file` back to itself, or null. */
 function cycle(file: string, path: string[] = [], seen = new Set<string>()): string[] | null {
-  for (const next of code.get(path.at(-1) ?? file)?.imports ?? []) {
+  const at = code.get(path.at(-1) ?? file);
+  for (const next of [...at?.imports ?? [], ...at?.later ?? []]) {
     if (next === file) {
       return [file, ...path, file];
     }
@@ -217,7 +221,8 @@ describe('dashboard pacing', () => {
 
 describe('dashboard modules', () => {
   it.each(files)('%s imports files that exist', (file) => {
-    expect(code.get(file)?.imports.filter((to) => !code.has(to))).toEqual([]);
+    const { imports, later } = code.get(file)!;
+    expect([...imports, ...later].filter((to) => !code.has(to))).toEqual([]);
   });
 
   it.each(files)('%s declares or imports every name it uses', (file) => {
@@ -276,4 +281,55 @@ describe('dashboard addresses', () => {
       .flatMap((text, i) => (/['"`](?:#\/|\/(?:chat|group|session|settings))/.test(text) ? ['line ' + String(i + 1) + ': ' + text.trim()] : []));
     expect(found).toEqual([]);
   });
+});
+
+/** Every `title` a browser would show as its own tooltip: an attribute given to h() or svg(), one set on an element, an SVG title. */
+function nativeTitles(code: string): string[] {
+  const found: string[] = [];
+  for (const node of nodes(parseAst(code) as unknown as Node)) {
+    const { type, callee, left } = node as Node & { callee?: Node & { name?: string; property?: { name?: string } }; left?: Node & { object?: Node & { name?: string }; property?: { name?: string } } };
+    const args = (node as Node & { arguments?: Array<Node & { value?: unknown; properties?: Array<Node & { key?: { name?: string; value?: unknown } }> }> }).arguments ?? [];
+    const builds = type === 'CallExpression' && (callee?.name === 'h' || callee?.name === 'svg');
+    const titled = builds && args[1]?.properties?.some((p) => (p.key?.name ?? p.key?.value) === 'title');
+    const shape = builds && args[0]?.value === 'title';
+    const set = type === 'CallExpression' && callee?.property?.name === 'setAttribute' && args[0]?.value === 'title';
+    const assigned = type === 'AssignmentExpression' && left?.property?.name === 'title' && left.object?.name !== 'document';
+    if (titled || shape || set || assigned) found.push(code.slice(node.start, node.end).split('\n')[0]!);
+  }
+  return found;
+}
+
+describe('one tooltip, no native one', () => {
+  it.each([
+    ['an attribute', "h('a', { title: 'x' })"], ['an SVG title', "svg('title', {})"], ['a property', "n.title = 'x';"], ['setAttribute', "n.setAttribute('title', 'x');"],
+  ])('is told by %s', (_n, code) => { expect(nativeTitles(code)).toHaveLength(1); });
+
+  it('leaves the title of the document and of a plain object alone', () => {
+    expect(nativeTitles("document.title = 'x'; const item = { title: 'x' }; h('a', { tip: item.title });")).toEqual([]);
+  });
+
+  const files = readdirSync(DIR, { recursive: true }).map(String).filter((f) => /\.(js|html)$/.test(f));
+
+  it.each(files)('has none in %s', (file) => {
+    const text = readFileSync(new URL(file, DIR), 'utf8');
+    expect(file.endsWith('.js') ? nativeTitles(text) : text.match(/<[^>]*\stitle=[^>]*>/g) ?? []).toEqual([]);
+  });
+});
+
+describe('the keys', () => {
+  const read = (file: string): string => readFileSync(new URL(file, DIR), 'utf8');
+
+  it.each([['KEY', ['keys.js']], ['GO', ['keys.js', 'jump.js']]] as const)('of %s each have a handler', async (name, handlers) => {
+    const table = await import(new URL('keymap.js', DIR).href) as Record<string, Record<string, string>>;
+    const code = handlers.map(read).join('\n');
+    // KEY.go is handled by being waited for; GO names the places, which the handlers look up in the table.
+    const unhandled = Object.keys(table[name]!).filter((k) => !new RegExp(name + '\\.' + k + '\\b').test(code));
+    expect(unhandled).toEqual([]);
+  });
+
+  it.each([['withKey', 'a', 'Do it (a)'], ['withKey', 'E', 'Do it (Shift\u00a0E)'], ['withGo', 'u', 'Do it (g\u00a0u)']])(
+    'stay on one line in %s(%s)', async (name, key, said) => {
+      const keymap = await import(new URL('keymap.js', DIR).href) as Record<string, (text: string, key: string) => string>;
+      expect(keymap[name]!('Do it', key)).toBe(said);
+    });
 });

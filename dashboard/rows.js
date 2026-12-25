@@ -32,13 +32,15 @@ export const note = (text) => h('p', { class: 'note-l', text });
 /** The one line that stands where a list or a table has nothing: in the middle of the room there is. */
 export const none = (text, action) => h('p', { class: 'none', text }, action);
 /* Who starts threads in a group: the setting's choices and the words of a group only the owner starts them in. */
-const STARTS = [{ label: 'Everyone in it', value: 'all' }, { label: 'Only you', value: 'owner' }];
+const STARTS = [{ label: 'Everyone in it', value: 'all', tip: 'Any member opens new threads' },
+  { label: 'Only you', value: 'owner', tip: 'Members can reply, not open threads' }];
 export const whoStarts = (value, onPick) => radioGroup(STARTS, value, onPick, 'Who starts threads');
 export const WHO_SAYS = 'Members reply and write in your threads, and cannot start one.';
 export const youStart = (g) => (g.starters ? ' \u00b7 you start threads' : '');
 /** Table or cards: a taste of this browser, not part of an address. The content fades over, the switch keeps the focus. */
 export function layoutSwitch(page, content, paint) {
-  return radioGroup([{ label: 'Table', value: 'table' }, { label: 'Cards', value: 'cards' }], prefs.layout[page], (as) => {
+  return radioGroup([{ label: 'Table', value: 'table', tip: 'One line for each' }, { label: 'Cards', value: 'cards', tip: 'One card for each' }],
+    prefs.layout[page], (as) => {
     if (as === prefs.layout[page]) return;
     setLayout(page, as);
     paint();
@@ -46,7 +48,8 @@ export function layoutSwitch(page, content, paint) {
   }, 'Show as', 'seg2');
 }
 /** A tile that leads to its panel: its name is the link, and the link covers the tile. */
-export const tileLink = (label, href, go) => h('a', { class: 'kpi-go', href, 'data-k': 'go:' + label, text: label, onclick: (e) => {
+export const tileLink = (label, href, go) => h('a', { class: 'kpi-go', href, 'data-k': 'go:' + label, text: label, tip: 'Go to the list this counts',
+  onclick: (e) => {
   if (elsewhere(e)) return;
   e.preventDefault();
   go();
@@ -60,11 +63,11 @@ export function landAt(heading) {
   heading.classList.add('flash');
 }
 export const skeleton = () => h('div', { class: 'panel' }, skRow(), skRow(), skRow());
-/** As wide as its column, the whole text in the title. */
-export const clip = (text) => h('span', { class: 'clip', title: text, text });
+/** As wide as its column; the tooltip shows the whole text when it is cut. */
+export const clip = (text) => h('span', { class: 'clip', text });
 export const muted = (text) => h('span', { class: 'muted', text });
 /** A value kept to its column; the whole of it in the tooltip and to a screen reader. */
-export const cut = (text, title = text) => h('span', { class: 'cut', title, text });
+export const cut = (text, whole = text) => h('span', { class: 'cut', tip: whole === text ? null : whole, text });
 /** The one known as `name` and made at `born`, under the name it has now. Two made in one millisecond are told apart by name only. */
 export function follow(list, key, name, born) {
   const named = list.find((x) => x[key] === name);
@@ -92,7 +95,7 @@ export function draw(node, sig, make) {
   if (back) back.focus({ preventScroll: true });
 }
 export const failure = (e, retry) => empty('alert', brokerAway(e) ? 'The broker is not running' : 'Could not load this',
-  brokerAway(e) ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry });
+  brokerAway(e) ? 'This page fills in when it is back.' : e.message, { label: 'Try again', run: retry, tip: 'Load this page again' });
 /** Groups and their members' state. What was loaded before stays, dimmed, while the broker is away. */
 export let loaded = false;
 export async function load(host) {
@@ -110,8 +113,8 @@ export const STATE_WORD = { busy: 'Working', idle: 'Idle', online: 'Online', off
 export const CAP = 200; // waiting messages at which the broker refuses more
 export function meter(p, words) {
   const open = p.unanswered ?? p.unread ?? 0;
-  if ((p.backlog || 0) < 100) return open ? h('span', { class: 'num', text: String(open) }) : muted('0');
-  return h('span', { class: 'meter hot', title: p.backlog + ' of ' + CAP + ' messages waiting' },
+  if ((p.backlog || 0) < 100) return open ? h('span', { class: 'num', tip: 'Messages it has not answered', text: String(open) }) : muted('0');
+  return h('span', { class: 'meter hot', tip: p.backlog + ' of ' + CAP + ' messages waiting; at ' + CAP + ' new ones are refused' },
     h('i', { 'aria-hidden': 'true' }, h('b', { style: { width: Math.min(100, (p.backlog / CAP) * 100) + '%' } })),
     h('span', { class: 'num', text: words || p.backlog + ' waiting' }), words ? null : h('span', { class: 'sr-only', text: ', the limit is ' + CAP }));
 }

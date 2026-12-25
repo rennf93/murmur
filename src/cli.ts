@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Access } from './access.js';
@@ -57,6 +58,10 @@ const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--messa
 const GROUPS_USAGE =
   'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name> | groups starters <name> owner|all';
 const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>] [--no-open] | dashboard --code | dashboard --at-login on|off';
+const EXPORT_USAGE =
+  'usage: murmur export thread <id> | group <name> | session <handle> | search <words> | usage | health | sessions | groups | map | all\n' +
+  '              [--as html|json|csv|svg] [--out <file or folder>] [--no-paths]\n' +
+  '--no-paths leaves out folders, session ids and machine names. Handles stay, and text inside messages is not changed.';
 const SLASH_USAGE =
   '/murmur <group | handle[,more]> <message>   (sent as you, via the session you type it in; run bare like this for peers and groups)';
 
@@ -121,6 +126,8 @@ async function dispatch(argv: string[], out: Sink, err: Sink, open: (url: string
       return cmdStatus(out);
     case 'thread':
       return cmdThread(argv.slice(1), out, err);
+    case 'export':
+      return cmdExport(argv.slice(1), out, err);
     case 'groups':
       return cmdGroups(argv.slice(1), out, err);
     case 'install':
@@ -152,6 +159,10 @@ function printUsage(err: Sink): void {
     '  thread [<id> [--since <n>] [--full] [--message <id>]]  no id lists recent threads',
     '  groups [list] | groups create <name> | groups add <name> <members...>',
     '         | groups remove <name> <members...> | groups delete <name> | groups starters <name> owner|all',
+    '  export <what> [--as html|json|csv|svg] [--out <file or folder>] [--no-paths]  write thread <id>, group <name>,',
+    '         session <handle>, search <words>, usage, health, sessions, groups, map or all to files;',
+    '         --no-paths leaves out folders, session ids and machine names; handles stay (also one made from a',
+    '         folder name), and text inside messages is not changed',
     '  dashboard [--port N] [--no-open]  web dashboard (default port 7787) to watch and join the bus as the owner; opens your browser',
     '  dashboard --code | --at-login on|off  a sign-in code for another browser; start the dashboard with the computer',
     '  install <' + INSTALL_CLIENTS.join('|') + '>',
@@ -811,6 +822,63 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
     for (const message of result.messages) {
       const text = full || messageId !== undefined ? (message.body as string) : message.firstLine;
       out(String(message.seq) + ' ' + message.sender + ' ' + text + '\n');
+    }
+    return 0;
+  } finally {
+    client.close();
+  }
+}
+
+const EXPORT_VALUED = ['--as', '--out'];
+
+// A mistyped --no-paths must not become a search word, nor --no-paths the name given to --out.
+function wrongFlag(args: string[]): string | null {
+  for (const [i, arg] of args.entries()) {
+    if (!arg.startsWith('--')) continue;
+    const before = args[i - 1] as string;
+    if (EXPORT_VALUED.includes(before)) return 'flag ' + before + ' needs a value, not ' + arg;
+    if (arg !== '--no-paths' && !EXPORT_VALUED.includes(arg)) return 'unknown flag ' + arg;
+  }
+  return null;
+}
+
+async function cmdExport(args: string[], out: Sink, err: Sink): Promise<number> {
+  const wrong = wrongFlag(args);
+  if (wrong !== null) {
+    err('murmur export: ' + wrong + '\n' + EXPORT_USAGE + '\n');
+    return 1;
+  }
+  const parsed = parseFlags(args.filter((a) => a !== '--no-paths'), EXPORT_VALUED, EXPORT_USAGE, 'export', err);
+  if (parsed === null) {
+    return 1;
+  }
+  const [what, ...rest] = parsed.positionals;
+  if (what === undefined) {
+    err(EXPORT_USAGE + '\n');
+    return 1;
+  }
+  const client = await connectCli();
+  try {
+    // Run inside an agent's session, this speaks as that session: what only the owner may read stays refused.
+    // export: what it reads goes into files, not into a session, so the broker counts none of it as served.
+    const identity = { ...identityMessage(null, 'session'), export: true };
+    await client.request<RegisterResult>(identity);
+    // Loaded here: no other command needs it.
+    const { runExport } = await import('./export.js');
+    const paths = await runExport(
+      {
+        request: (msg) => client.request(msg),
+        now: Date.now(),
+        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        cwd: process.cwd(),
+        version: (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version,
+      },
+      {
+        what, args: rest, as: parsed.values.get('--as') ?? null, out: parsed.values.get('--out') ?? null, noPaths: args.includes('--no-paths'),
+      },
+    );
+    for (const path of paths) {
+      out(path + '\n');
     }
     return 0;
   } finally {

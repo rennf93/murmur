@@ -2,10 +2,10 @@
 import { thread } from './links.js';
 import { $, el, elsewhere, h, icon, nearBottom, reduced } from './dom.js';
 import { onRedraw, state } from './state.js';
-import { momentOf, nameOf, plural, timeEl } from './format.js';
+import { KIND_SAYS, VERDICT_SAYS, momentOf, nameOf, nameTip, plural, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, copyBtn, copyText, toast } from './windows.js';
-import { isMsgRef, openMessage, openRef, viewShown } from './jump.js';
+import { isMsgRef, openMessage, openRef, refTip, viewShown } from './jump.js';
 import { bodyBlock, inline } from './body.js';
 import { avatar, personItem, plusBtn } from './people.js';
 import { addEarlier, appendMessage, isWaiting, markDone, renameHandle, reopenThread, resolveThread, setBody, setDeliveries, threadCount } from './store.js';
@@ -66,28 +66,32 @@ async function showEarlier(ev) {
     scroll.scrollTop = scroll.scrollHeight - before;
   } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
 }
-const DELIV = { queued: ['clock', 'Queued'], sent: ['arrow', 'Sent'], delivered: ['check', 'Delivered'], acknowledged: ['check2', 'Acknowledged'],
-  replied: ['reply', 'Replied'], unknown: ['clock', 'Updating'] };
+const DELIV = { queued: ['clock', 'Queued', 'waits to be sent'], sent: ['arrow', 'Sent', 'sent, not yet shown to have arrived'],
+  delivered: ['check', 'Delivered', 'it reached the session'], acknowledged: ['check2', 'Acknowledged', 'seen, an answer comes later'],
+  replied: ['reply', 'Replied', 'it answered'], unknown: ['clock', 'Updating', 'state not read yet'] };
 function delivRow(dels) {
   return h('div', { class: 'deliv' },
     dels.slice(0, 8).map((d) => {
       const info = DELIV[d.state] || ['clock', d.state];
-      return h('span', { class: 'dchip ' + d.state, 'data-r': d.recipient, title: nameOf(d.recipient) + ': ' + info[1].toLowerCase() },
+      return h('span', { class: 'dchip ' + d.state, 'data-r': d.recipient, tip: nameOf(d.recipient) + ': ' + (info[2] || info[1]) },
         avatar(d.recipient, 's'), icon(info[0], 'xs'), h('span', { class: 'sr-only', text: nameOf(d.recipient) + ' ' + info[1].toLowerCase() }));
     }),
     dels.length > 8 ? plusBtn(dels.length - 8, 'Recipients', () =>
       dels.map((d) => Object.assign(personItem(d.recipient), { sub: (DELIV[d.state] || ['', d.state])[1] })), 'dchip more') : null);
 }
 function actButtons(m) {
-  if (!isWaiting(m)) return [h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reply to m' + m.id, onclick: () => openReply(m) },
+  if (!isWaiting(m)) return [h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reply to m' + m.id,
+    tip: 'Write a reply to this message', onclick: () => openReply(m) },
     icon('reply', 's'), 'Reply')];
   return [
-    h('button', { type: 'button', class: 'btn btn-outline btn-s approve', 'aria-label': 'Approve m' + m.id,
+    h('button', { type: 'button', class: 'btn btn-outline btn-s approve', 'aria-label': 'Approve m' + m.id, tip: 'Reply AGREE: the box opens with it filled in',
       onclick: () => openReply(m, { verdict: 'agree', prefill: 'AGREE ' }) }, icon('check', 's'), 'Approve'),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reject m' + m.id,
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reject m' + m.id, tip: 'Reply DISAGREE: the box opens with it filled in',
       onclick: () => openReply(m, { verdict: 'disagree', prefill: 'DISAGREE ' }) }, icon('x', 's'), 'Reject'),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Answer m' + m.id, onclick: () => openReply(m) }, icon('reply', 's'), 'Answer'),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Mark done, m' + m.id, onclick: async () => {
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Answer m' + m.id, tip: 'Write your answer', onclick: () => openReply(m) },
+      icon('reply', 's'), 'Answer'),
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Mark done, m' + m.id, tip: 'Take it off your waiting list without an answer',
+      onclick: async () => {
       try { await markDone([m.id]); const b = $('#m-' + m.id + ' .msg-acts button', el.view); if (b) b.focus(); } catch (e) { toast(e.message, 'err'); }
     } }, icon('check2', 's'), 'Mark done'),
   ];
@@ -116,13 +120,13 @@ function card(m) {
   const dels = m.deliveries || [];
   const grps = m.groups || [];
   const meta = [
-    m.kind ? h('span', { class: 'badge k-' + m.kind, text: m.kind }) : null,
-    m.verdict ? h('span', { class: 'badge v-' + m.verdict, text: m.verdict }) : null,
+    m.kind ? h('span', { class: 'badge k-' + m.kind, tip: KIND_SAYS[m.kind], text: m.kind }) : null,
+    m.verdict ? h('span', { class: 'badge v-' + m.verdict, tip: VERDICT_SAYS[m.verdict], text: m.verdict }) : null,
     m.owner === 'command' ? h('span', { class: 'badge',
-      title: 'Sent in your name by /murmur or a terminal, not on the dashboard. An agent can run that command too.',
+      tip: 'Sent in your name by /murmur or a terminal, not on the dashboard. An agent can run that command too.',
       text: 'by command' + (m.via ? ' in ' + nameOf(m.via) : '') }) : null,
     // A reply is stored in the thread of the message it answers, so the address is known.
-    m.inReplyTo ? h('a', { href: thread(m.threadId, m.inReplyTo), class: 'msg-reply', title: 'Jump to the message this replies to',
+    m.inReplyTo ? h('a', { href: thread(m.threadId, m.inReplyTo), class: 'msg-reply', tip: 'Jump to the message this replies to',
       onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openMessage(m.inReplyTo); } }, icon('reply', 'xs'), 'reply to m' + m.inReplyTo) : null,
   ].filter(Boolean);
   return h('article', { class: 'msg' + (isWaiting(m) ? ' waiting' : ''), id: 'm-' + m.id, 'data-id': m.id, 'data-seq': m.seq,
@@ -130,7 +134,7 @@ function card(m) {
     h('div', { class: 'msg-head' },
       avatar(m.sender, 'm'),
       h('div', { class: 'msg-who' },
-        h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), title: m.sender, text: nameOf(m.sender) }),
+        h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), tip: nameTip(m.sender), text: nameOf(m.sender) }),
           timeEl(m.createdAt, 'msg-time')),
         meta.length ? h('div', { class: 'msg-meta' }, meta) : null),
       copyBtn('message m' + m.id, () => m.body),
@@ -140,15 +144,16 @@ function card(m) {
     m.truncated ? h('p', { class: 'note', text: 'Agents were sent the first 4,000 characters.' }) : null,
     m.supersedes ? h('p', { class: 'note' }, 'Supersedes ', inline('m' + m.supersedes)) : null,
     m.references && m.references.length ? h('div', { class: 'msg-refs' },
-      m.references.slice(0, 6).map((r) => (isMsgRef(r) ? h('button', { type: 'button', class: 'badge mono', title: 'Open message ' + r,
+      m.references.slice(0, 6).map((r) => (isMsgRef(r) ? h('button', { type: 'button', class: 'badge mono', tip: 'Open message ' + r,
         onclick: () => openRef(r), text: r })
-          : h('button', { type: 'button', class: 'badge mono', title: 'Copy ' + r, onclick: () => openRef(r) },
+          : h('button', { type: 'button', class: 'badge mono', tip: 'Copy ' + r, onclick: () => openRef(r) },
             h('span', { class: 'clip', text: r })))),
-      m.references.length > 6 ? plusBtn(m.references.length - 6, 'References', () => m.references.map((r) => ({ label: r, mono: true, run: () => openRef(r) })),
+      m.references.length > 6 ? plusBtn(m.references.length - 6, 'References', () => m.references.map((r) => ({ label: r, mono: true, tip: refTip(r),
+        run: () => openRef(r) })),
         'badge') : null) : null,
     h('div', { class: 'msg-foot' },
       grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }),
-        grps.map((g) => h('span', { class: 'badge grp', title: 'Addressed to the group ' + g, text: '@' + g })),
+        grps.map((g) => h('span', { class: 'badge grp', tip: 'Sent to the whole group', text: '@' + g })),
         // An announcement would be a row of everyone.
         m.everyone ? h('span', { class: 'foot-all', text: 'everyone' }) : delivRow(dels)) : null,
       h('div', { class: 'msg-acts' }, actButtons(m))));
@@ -222,6 +227,8 @@ function appendLive(m) {
   if (WHO_IS_IN.test(says)) followGroup();
   else if (/^Resolved this thread/.test(says)) { if (!late) { resolveThread(t, m); repaintHeadFull(); } }
   else if (!late && (t.state === 'resolved' || t.archived)) { reopenThread(t); repaintHeadFull(); }
+  // The thread of what a session asks its user is named after the newest question.
+  if (m.kind === 'question') followGroup();
   // The live feed carries recipients but not their states: show them as updating, then read the real ones.
   if (!m.deliveries) { setDeliveries(m, (m.recipients || []).map((r) => ({ recipient: r, state: 'unknown' }))); refreshDeliveriesSoon(); }
   const scroll = $('.tv-scroll', el.view);

@@ -575,9 +575,11 @@ describe('what a reply asks', () => {
     ['lines of underscores', fill('_'.repeat(2000) + '\n')],
     ['a dot leader before a question', 'Total ' + fill('.') + ' 4\n\nShall I go on?'],
   ])('reads %s quickly', (_name, text) => {
-    const started = performance.now();
+    // Time of the processor: a busy machine makes everything take longer.
+    const before = process.cpuUsage();
     askOf(text);
-    expect(performance.now() - started).toBeLessThan(300);
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1000).toBeLessThan(300);
   });
 
   it.each([

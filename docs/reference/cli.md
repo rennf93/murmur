@@ -27,6 +27,7 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 | `dashboard [--port N] [--no-open]` | Serve the owner's web dashboard at one address (default port 7787) and open it, signed in. |
 | `dashboard --code` | Print a code that signs another browser in. |
 | `dashboard --at-login on\|off` | Start the dashboard with the computer, or stop doing so. |
+| `export <what>` | Write a conversation, a table or everything to files. See [export](#export). |
 | `install <cli>` | Wire murmur into a CLI: `claude`, `codex`, `gemini`, `zcode`, `opencode`, `hummin`. |
 
 ## send
@@ -105,6 +106,56 @@ murmur groups starters <name> owner|all
 ## slash
 
 `murmur slash [args...]` takes the message as arguments, or on stdin with `--stdin` (the installed command files use a quoted heredoc). `--claude-escaped` turns Claude Code's `\!` back into `!`. Always speaks as the owner, and records the agent session it was typed in (the nearest live session among the command's ancestors) as `via`; from a plain terminal `via` is empty. Usage line: `/murmur <group | handle[,more]> <message>   (sent as you, via the session you type it in; run bare like this for peers and groups)`.
+
+## export
+
+```
+murmur export thread <id> | group <name> | session <handle> | search <words>
+murmur export usage | health | sessions | groups | map | all
+              [--as html|json|csv|svg] [--out <file or folder>] [--no-paths]
+```
+
+Reads from the broker and writes files. Nothing is sent anywhere. It speaks as the session it runs in, so what only the owner may read is refused inside an agent's session with the broker's words, and no file is left.
+
+| What | Holds | `--as` |
+| --- | --- | --- |
+| `thread <id>` | The whole conversation: every part of a chain of threads, and the titles of the threads that began inside it. | `html`, `json` |
+| `group <name>` | Details, members, decisions, threads (with who each waits for, which groups it asked and the thread it began in) and every conversation of the group, the threads that began inside one included. Owner only. | `html`, `json` |
+| `session <handle>` | Details, what waits for it (newest first, without `fyi` and `status`), groups and threads of one session. Inside an agent's session the part about another session's waiting messages has no rows and says that only the owner can read it. | `html`, `json` |
+| `search <words>` | Every message found, newest first, with its whole text. Owner only. | `html`, `csv`, `json` |
+| `usage` | Usage numbers, murmur or SendMessage, tokens per day and per session, and the charts of the Usage page, over all that was counted. Owner only. | `html`, `json`, `csv`, `svg` |
+| `health` | Health numbers, who is waiting, what is not delivered, who is close to a limit, what was refused, who wrote to whom, and the machines. Owner only. | `html`, `json`, `csv` |
+| `sessions`, `groups` | The sessions; the groups and their members. | `html`, `json`, `csv` |
+| `map` | Who wrote with whom (`Map pairs`) and what each session sent (`Map sessions`), as tables. CSV is one file for each. Owner only. The drawing (SVG or PNG), and PNG of any chart, come from the [dashboard's export buttons](../dashboard.md#export). | `html`, `json`, `csv` |
+| `all` | Into one folder: `index.html` (every conversation with its title, group, number of messages, last message and links to its two files), one HTML and one JSON file per conversation, and the tables of `sessions`, `groups`, `usage`, `health` and `map` as CSV and JSON. Owner only. | none |
+
+Without `--as` the format is `html`. A file is named `murmur-<what>-<date>.<ext>` (`a-z`, `0-9` and `-`, at most 80 characters, the date in your time zone) and written into the current directory. Every path written is printed.
+
+`--out` names the file, or an existing folder to write into. Where there are several files (CSV of several tables, SVG) it names a folder. For `all` it names the folder, which must not exist or be empty; the default is `murmur-all-<date>`. Nothing is ever overwritten: all names are checked before the first file is written, and when writing fails the files of that run are removed. Files are readable by you alone (0600, folders 0700).
+
+`--no-paths` leaves out folders, session ids and machine names, also from file names. Text inside messages is not changed, and neither are names and handles, also a handle made from a folder name.
+
+### HTML
+
+One file that opens from disk without a network: no script, and a content policy that allows its own style only. Numbers have their thousands separated, ids of messages and threads do not. The chart of the days has a column a day, the oldest left; below 600 px of width a chart is rows of bars instead, and paper gets the wide one. A table is a stack of cards below 680 px of width, and one of more than eight columns below 1,200 px and on paper. A table says `not reported` for tokens, a model or a client that nobody reported, and leaves a cell without a value empty. The page follows your system's light or dark setting and prints. A message shows its text as the dashboard does, and links to another message of the same file.
+
+### CSV
+
+One table per file, RFC 4180 with a byte order mark and one header row. Numbers are unformatted and times are ISO 8601 in your time zone. An empty cell means there is no value, or that nobody reported one. A text cell that a spreadsheet would run (it begins with `=`, `+`, `-`, `@`, a tab or a carriage return) gets a leading `'`.
+
+### JSON
+
+```json
+{ "murmur": "<version>", "format": 1, "madeAt": "2026-12-25T10:00:00.000+01:00", "title": "<title>", "parts": [] }
+```
+
+Message text is exactly as stored. `null` means there is no value (a message without a kind, a thread without a group), or that nobody reported one (tokens, a model, a client). Times are ISO 8601 in your time zone. Each part has a `kind` and a `title`:
+
+| `kind` | Fields |
+| --- | --- |
+| `sheet` | `columns`, each with `name` and `type` (`text`, `number`, `id`, `day`, `time`, `file`); `rows`, one array per row in column order; `note` when the list is cut or qualified. |
+| `talk` | One conversation. `threads`, oldest part first, each with its `messages`: `threadId`, `latestSeq`, `name`, `state`, `stateAt`, `stateBy`, `archived`, `group`, `parent`, and where they apply `continues`, `continuedBy`, `left`, `writers`. A message has `id`, `threadId`, `seq`, `sender`, `createdAt`, `body`, `firstLine`, `truncated`, `kind`, `verdict`, `isReply`, `inReplyTo`, `supersedes`, `references`, `groups`, `via`, `deliveries` (`recipient`, `state`), and where they apply `owner` and `everyone`. `names` (handle to shown name), `groups` and `tags` say what `@` in a body reaches; `subthreads` lists the threads that began inside (`threadId`, `title`); `replaced` maps a message id to the id of the message that replaced it. |
+| `chart` | `svg`, the drawing as text, 880 wide, and `note` where there is one. |
 
 ## dashboard
 

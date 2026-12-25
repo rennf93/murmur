@@ -21,12 +21,13 @@ export const owed = () => (state.inbox ? state.inbox.threads : [])
 export function problemRows() {
   const a = state.health;
   if ((state.healthError && brokerAway(state.healthError))) {
-    return [{ key: 'p:down', icon: 'alert', tone: 'bad', title: 'The broker is not running', sub: 'Nothing is delivered until it is back', go: health() }];
+    return [{ key: 'p:down', kind: 'problem', icon: 'alert', tone: 'bad', title: 'The broker is not running',
+      sub: 'Nothing is delivered until it is back', go: health() }];
   }
   if (!a || a.version === null) return [];
-  const rows = a.version === a.dashboard ? [] : [{ key: 'p:version', icon: 'alert', tone: 'warn', title: 'The broker still runs ' + a.version,
+  const rows = a.version === a.dashboard ? [] : [{ key: 'p:version', kind: 'problem', icon: 'alert', tone: 'warn', title: 'The broker still runs ' + a.version,
     sub: 'Restart it to use everything here', go: health() }];
-  return rows.concat(a.near.sessions.map((s) => ({ key: 'p:near:' + s.handle, icon: 'alert', tone: 'bad',
+  return rows.concat(a.near.sessions.map((s) => ({ key: 'p:near:' + s.handle, kind: 'problem', from: s.handle, icon: 'alert', tone: 'bad',
     title: nameOf(s.handle) + ' has ' + s.backlog + ' of ' + s.limit + ' messages waiting',
     sub: 'At ' + s.limit + ', new messages to it are refused', go: session(s.handle) })));
 }
@@ -37,30 +38,37 @@ export function pairRows(now) {
   return a.waiting.flatMap((w) => {
     const on = w.on.filter((x) => x !== state.owner && !isArchived(x));
     if (w.from === state.owner || !on.length || now - w.since < PAIR_AFTER) return [];
-    return [{ key: 'w:' + w.messageId, icon: 'clock', tone: 'warn', title: on.map(nameOf).join(', ') + (on.length > 1 ? ' have' : ' has')
+    return [{ key: 'w:' + w.messageId, kind: 'waiting', from: w.from, messageId: w.messageId, threadId: w.threadId, since: w.since,
+      icon: 'clock', tone: 'warn', title: on.map(nameOf).join(', ') + (on.length > 1 ? ' have' : ' has')
       + ' not answered ' + nameOf(w.from) + ' in ' + (w.subject || '(no subject)'),
     sub: 'Question sent ' + ago(w.since), go: thread(w.threadId, w.messageId) }];
   });
 }
 function askItem(m) {
   const asked = m.kind === 'question' || m.kind === 'action' ? ' asked you ' : ' wrote to you ';
-  return { key: 'm:' + m.id, ask: m, icon: m.kind === 'action' ? 'check' : 'inbox', tone: 'you',
+  return { key: 'm:' + m.id, ask: m, kind: m.kind, from: m.sender, messageId: m.id, threadId: m.threadId, since: m.createdAt,
+    icon: m.kind === 'action' ? 'check' : 'inbox', tone: 'you',
     title: subjectParts(null, m.firstLine).text || '(no subject)', sub: nameOf(m.sender) + asked + ago(m.createdAt), go: thread(m.threadId, m.id) };
 }
+const every = (now) => owed().map(askItem).concat(problemRows(), pairRows(now));
+/** Every row before the cut, in the page's order, as an export lists them. */
+export const attentionRows = (now) => every(now).map((x) => ({
+  what: x.title, from: x.from, kind: x.kind, messageId: x.messageId, threadId: x.threadId, since: x.since }));
 function wanted(now) {
-  const all = owed().map(askItem).concat(problemRows(), pairRows(now));
   const unseen = state.inbox ? state.inbox.unreadTotal - owed().length : 0;
-  return cut(all, unseen, MOST);
+  return cut(every(now), unseen, MOST);
 }
 /* One list: rows by key, at most one box open. */
 const list = { host: null, rows: new Map(), open: null,
-  mine: h('a', { class: 'att att-more', onclick: () => toList({}) }), other: h('a', { class: 'att att-more' }) };
+  mine: h('a', { class: 'att att-more', tip: 'See the rest in Chat', onclick: () => toList({}) }),
+  other: h('a', { class: 'att att-more', tip: 'See them on Health' }) };
 function makeRow(item) {
   const title = h('b');
   const sub = h('small');
-  const link = h('a', { class: 'att-t', href: item.go, 'data-k': item.key }, title, sub);
-  const button = item.ask ? h('button', { type: 'button', class: 'btn btn-outline btn-s', 'aria-expanded': 'false' }, 'Answer')
-    : h('a', { class: 'btn btn-outline btn-s', href: item.go }, 'Open');
+  const link = h('a', { class: 'att-t', href: item.go, 'data-k': item.key, tip: 'Open where it happened' }, title, sub);
+  const button = item.ask ? h('button', { type: 'button', class: 'btn btn-outline btn-s', 'aria-expanded': 'false', tip: 'Answer without leaving this page' },
+    'Answer')
+    : h('a', { class: 'btn btn-outline btn-s', href: item.go, tip: 'Open where it happened' }, 'Open');
   const head = h('div', { class: 'att' }, h('span', { class: 'att-i ' + item.tone }, icon(item.icon, 's')), link, button);
   const row = { item, title, sub, link, button, box: h('div', { class: 'collapse-in' }), fold: null, answer: null };
   row.fold = h('div', { class: 'collapse' }, row.box);
@@ -72,7 +80,6 @@ function fill(row, item) {
   row.item = item;
   row.left = false;
   row.title.textContent = item.title;
-  row.title.setAttribute('title', item.title);
   row.sub.textContent = item.sub;
   row.link.href = item.go;
   if (!item.ask) row.button.setAttribute('href', item.go);
