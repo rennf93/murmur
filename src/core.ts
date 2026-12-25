@@ -761,10 +761,12 @@ export class MurmurCore {
     // With a new thread asked for, naming a group's members still talks to it.
     // A group only the owner starts threads in, named or named by its members, stays the thread's, so the send is refused.
     const mine = this.groupsOf(sender);
-    const aimed = (match === null ? resolved.groups : [match]).filter((g) => mine.includes(g));
+    const sentGroups = match === null ? resolved.groups : [match];
+    const aimed = sentGroups.filter((g) => mine.includes(g));
     const owned = aimed.length === 1 && this.onlyOwnerStarts(sender, aimed[0] as string)
       ? (aimed[0] as string)
-      : this.groupFor(sender, match === null ? resolved.groups : [match]);
+      // One the sender is not in never becomes the thread's.
+      : this.groupFor(sender, mine.length === 0 ? sentGroups : sentGroups.filter((g) => !this.onlyOwnerStarts(sender, g)));
     // A send to one group, with no thread named, continues that group's conversation,
     // unless the sender belongs to other groups only.
     const group = plain && groups.length === 1 && this.writesInto(sender, groups[0] as string) ? (groups[0] as string) : null;

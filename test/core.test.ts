@@ -4388,6 +4388,13 @@ describe('groups only the owner starts threads in', () => {
     expect(say('dan', ['ann', 'ben', 'cat'], more)).toBeGreaterThan(ids.lab);
   });
 
+  it.each([{ newThread: true }, { topic: 'deploys' }])('gives no group to a session of another such group that names all the members: %j', (more) => {
+    newsroom();
+    core.groups('starters', 'lab', undefined, { starters: 'owner' });
+    expect(groupOf(say('dan', ['ann', 'ben', 'cat'], more))).toBeNull();
+    expectCoreError(() => say('dan', ['@news', 'boss'], more), 'owner_starts', 'only boss starts threads in @news');
+  });
+
   it.each<[string, string[]]>([['naming the group', ['@news']], ['naming all its other members', ['ben', 'cat']]])(
     'finds the open topic of such a group for a member with a team, %s', (_, to) => {
       const ids = withCrew('crew');
