@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
@@ -411,6 +411,7 @@ describe('usage and unknown commands', () => {
     expect(cap.out).toEqual([]);
     expect(cap.err.join('')).toContain('usage: murmur <command> [args]');
     expect(cap.err.join('')).toContain('install <claude|codex|gemini|zcode|opencode|hummin>');
+    expect(cap.err.join('')).toContain('handles stay');
   });
 
   it('names an unknown command and exits 1', async () => {
@@ -782,6 +783,81 @@ describe('groups', () => {
     const unknownGroup = capture();
     expect(await runCli(['groups', 'delete', 'nope'], unknownGroup.io)).toBe(1);
     expect(unknownGroup.err.join('')).toBe('unknown group: nope\n');
+  });
+});
+
+describe('export', () => {
+  const outDir = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-cli-export-'));
+    extraHomes.push(dir);
+    return dir;
+  };
+
+  it('writes a thread, a search and everything, and prints what it wrote', async () => {
+    const dir = outDir();
+    await connectPeer('export-peer');
+    const sent = capture();
+    expect(await runCli(['send', 'export-peer', 'exported', 'words', '--as', 'export-writer'], sent.io)).toBe(0);
+    const id = /thread (\d+) seq/.exec(sent.out.join(''))![1]!;
+    for (const [args, file, has] of [
+      [['thread', id, '--out', join(dir, 't.html')], 't.html', '<p>exported words</p>'],
+      [['search', 'exported', 'words', '--as', 'json', '--out', join(dir, 's.json')], 's.json', '"exported words"'],
+    ] as const) {
+      const cap = capture();
+      expect(await runCli(['export', ...args], cap.io), cap.err.join('')).toBe(0);
+      expect(cap.out.join('')).toBe(join(dir, file) + '\n');
+      expect(readFileSync(join(dir, file), 'utf8')).toContain(has);
+    }
+    const all = capture();
+    expect(await runCli(['export', 'all', '--out', join(dir, 'all'), '--no-paths'], all.io)).toBe(0);
+    expect(readFileSync(join(dir, 'all', 'index.html'), 'utf8')).toContain('exported words');
+  });
+
+  it('refuses an agent session what only the owner may read, in the broker\'s words, and leaves no file', async () => {
+    const dir = outDir();
+    await startSession('export-claude', hostOf(9001, 'S1'));
+    hostState.host = hostOf(9001, 'S1');
+    const cap = capture();
+    expect(await runCli(['export', 'health', '--out', join(dir, 'h.html')], cap.io)).toBe(1);
+    expect(cap.err.join('')).toBe('only the owner reads health\n');
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('lets an agent session export what it may read: a thread, the sessions, the groups', async () => {
+    const dir = outDir();
+    await connectPeer('export-peer');
+    const sent = capture();
+    expect(await runCli(['send', 'export-peer', 'read', 'by', 'an', 'agent', '--as', 'export-writer'], sent.io)).toBe(0);
+    await startSession('export-claude', hostOf(9001, 'S1'));
+    hostState.host = hostOf(9001, 'S1');
+    for (const what of [['thread', /thread (\d+) seq/.exec(sent.out.join(''))![1]!], ['sessions'], ['groups']]) {
+      const cap = capture();
+      expect(await runCli(['export', ...what, '--out', join(dir, what[0]! + '.html')], cap.io), cap.err.join('')).toBe(0);
+    }
+    expect(readdirSync(dir).sort()).toEqual(['groups.html', 'sessions.html', 'thread.html']);
+  });
+
+  // Taken as a search word, a mistyped --no-paths wrote the file with everything in it.
+  it.each([
+    [['search', 'secret', '--no-path'], 'unknown flag --no-path'],
+    [['sessions', '--'], 'unknown flag --'],
+    [['sessions', '--out', '--no-paths'], 'flag --out needs a value, not --no-paths'],
+    [['sessions', '--as', '--out'], 'flag --as needs a value, not --out'],
+  ])('writes nothing for %j', async (args, said) => {
+    const cap = capture();
+    expect(await runCli(['export', ...args], cap.io)).toBe(1);
+    expect(cap.out).toEqual([]);
+    expect(cap.err.join('')).toContain('murmur export: ' + said + '\nusage: murmur export ');
+  });
+
+  it.each([
+    [[], 'usage: murmur export thread <id>'],
+    [['thread', '1', '--out'], 'murmur export: flag --out needs a value'],
+    [['pictures'], 'murmur export: can export thread'],
+  ])('refuses %j', async (args, said) => {
+    const cap = capture();
+    expect(await runCli(['export', ...args], cap.io)).toBe(1);
+    expect(cap.err.join('')).toContain(said);
   });
 });
 

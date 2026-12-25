@@ -586,7 +586,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           return client.request({
             type: 'thread',
             threadId: threadId ?? null,
-            sinceSeq: null,
+            // since=-1 is the whole thread, which an export reads.
+            sinceSeq: int(q, 'since') ?? null,
             full: flag(q, 'full'),
             deliveries: true,
             ...(messageId === undefined ? {} : { messageId, replyTo: true }),
