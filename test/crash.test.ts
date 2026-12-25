@@ -7,7 +7,7 @@ import type { Server, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Broker } from '../src/broker.js';
 import { MurmurClient } from '../src/client.js';
 import { getPaths, readToken } from '../src/config.js';
@@ -170,7 +170,8 @@ describe('broker crash mid-fanout and WAL recovery', () => {
     // 1. A real broker process.
     const serve = spawnCli(['serve'], home);
     const alice = await connectWithRetry(paths, 15000);
-    expect(serve.stdout.join('')).toContain(paths.socketPath);
+    // The broker listens a moment before it prints its address.
+    await vi.waitFor(() => expect(serve.stdout.join('')).toContain(paths.socketPath));
     await req<RegisterResult>(alice, { type: 'register', handle: 'alice', clientKind: 'cli' });
 
     // 2. bob: a native peer that answers slowly. carol: registered, offline.

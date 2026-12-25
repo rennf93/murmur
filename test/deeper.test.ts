@@ -117,6 +117,7 @@ describe('the deeper search', () => {
     ['a silent end', `process.exit(2)`, 'Entire: ended with code 2'],
     ['no JSON', `say('<html>')`, 'Entire: gave an answer that cannot be read'],
     ['no results', `say({ total: 0 })`, 'Entire: gave an answer that cannot be read'],
+    ['too long an answer', `say('x'.repeat(1.1 * 1024 * 1024))`, 'Entire: answered more than 1 MB'],
     ['a key', `process.stderr.write('refused sk-ant-REDACTED'); process.exit(1)`, 'Entire: refused [hidden]'],
   ])('makes one note of a failure with %s', async (_, online, note) => {
     const tool = entire(json({ results: [] }), online);
