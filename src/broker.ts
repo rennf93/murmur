@@ -893,6 +893,7 @@ export class Broker {
     const listen = optBool(rec, 'listen') === true;
     const ask = rec.ask === null ? null : optString(rec, 'ask')?.slice(0, MAX_BODY_CHARS);
     const typed = optBool(rec, 'typed') === true;
+    const compacted = optBool(rec, 'compacted') === true;
     const { start } = rec;
     if (start !== undefined && start !== 'kept' && !Number.isInteger(start)) {
       throw badRequest('start must be a message id or kept');
@@ -917,6 +918,7 @@ export class Broker {
       ...(title !== undefined ? { title } : {}),
       ...(handle !== undefined ? { handle } : {}),
       ...(native !== undefined ? { native } : {}),
+      compacted,
     });
     if (before !== null) {
       this.rebind(before.handle, session.handle, session);

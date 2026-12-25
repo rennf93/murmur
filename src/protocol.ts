@@ -580,6 +580,8 @@ export interface SessionMessage {
   cwd?: string;
   handle?: string;
   native?: { socketPath: string; token: string };
+  // At session-start: the CLI only compacted its context, so the session is as busy as it was.
+  compacted?: boolean;
   listen?: boolean;
   // What the turn that just ended asks its user (null: nothing), or the open question window.
   ask?: string | null;

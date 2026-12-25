@@ -21,9 +21,9 @@ import {
   THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
 } from '../src/protocol.js';
-import type { DeliveryMode, ErrorCode, MessageKind, ServedKind, ThreadListEntry, UsageListResult, UsagePart, Verdict } from '../src/protocol.js';
+import type { DeliveryMode, ErrorCode, HookEvent, MessageKind, ServedKind, ThreadListEntry, UsageListResult, UsagePart, Verdict } from '../src/protocol.js';
 import { Store } from '../src/store.js';
-import type { DeliveryRow } from '../src/store.js';
+import type { DeliveryRow, SessionRow } from '../src/store.js';
 import type { ProcInfo } from '../src/proc.js';
 import type { HostRef } from '../src/protocol.js';
 import { usageRows } from './fixtures/usage.js';
@@ -2018,6 +2018,14 @@ describe('sessionEvent', () => {
       transcriptPath: '/t.jsonl', cwd: '/home/me/My Proj!', state: 'idle', stateAt: now,
     });
     expect(store.getPeer('claude-my-proj')).not.toBeNull();
+  });
+
+  it('takes a session it thought had ended as idle when it compacts', () => {
+    const host = alive(100);
+    const event = (e: HookEvent, compacted = false): SessionRow => core.sessionEvent({ event: e, client: 'claude', cliSessionId: 'c1', host, compacted });
+    event('session-start');
+    event('session-end');
+    expect(event('session-start', true).state).toBe('idle');
   });
 
   it('maps prompt to busy and session-end to ended and drops the native transport', () => {

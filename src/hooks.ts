@@ -145,6 +145,9 @@ function sessionMessage(
   if (typeof explicit === 'string' && explicit.length > 0) {
     msg.handle = explicit;
   }
+  if (event === 'session-start' && input.payload.source === 'compact') {
+    msg.compacted = true;
+  }
   askFields(msg, event, input.payload);
   // A Claude session exposes its own messaging socket to the processes it
   // spawns; registering it lets the broker push straight into the session.
