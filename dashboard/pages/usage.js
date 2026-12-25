@@ -4,6 +4,7 @@ import { empty, h, radioGroup } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import { MEASURED_SAYS, ESTIMATE_SAYS, SESSION_SAYS, DATE_SHORT, SHORT, TIME, clientName, fmtN, nameOf, nameTip, peerOf, plural } from '../format.js';
 import { api } from '../api.js';
+import { PAGE, TABLE, downloadBtn } from '../download.js';
 import { copyBtn, openMenu } from '../windows.js';
 import { asked, session, usage, withAsked } from '../links.js';
 import { avatar } from '../people.js';
@@ -21,6 +22,7 @@ const view = { days: 14, group: null, session: null, sort: 'fresh', table: false
 
 let host = null;
 let body = null;
+let save = null;
 /** The answers on screen: period for the chart, data for the rest (the chosen day's, else the same one). */
 let period = null;
 let data = null;
@@ -101,6 +103,10 @@ async function count() {
   paint();
 }
 
+/** An export holds the period, group and session on screen, the sessions in their order. */
+const readUsage = (read, ctx) => read.usage(ctx, { days: view.days, group: view.group, session: view.session },
+  sorted(data.sessions).map((s) => s.handle));
+const tableBtn = (what, title) => downloadBtn(what, TABLE, async (read, ctx) => read.only(await readUsage(read, ctx), title));
 const panel = (title, explain, extra, ...kids) => h('section', { class: 'panel', 'aria-label': title },
   h('div', { class: 'panel-h' }, h('h2', { text: title, tabindex: '-1' }), explain, h('span', { class: 'spacer' }), extra), ...kids);
 const estimate = () => h('span', { class: 'badge', tip: ESTIMATE_SAYS, text: 'Estimate' });
@@ -142,7 +148,7 @@ function chartPanel() {
   const el = panel('New tokens per day', why('New tokens per day', 'Each session reports the token counts its own CLI writes down. '
     + 'Only numbers leave the session, never text.', 'Subagents count toward the session that started them. Choose a day to see it alone.'),
   [h('span', { class: 'badge ok', tip: MEASURED_SAYS, text: 'Measured' }), swap, copyBtn('daily numbers', () => sheet([['Day', 'New', 'From cache'],
-    ...period.days.toReversed().map((d) => [d.day, d.fresh, d.cached])]))], h('div', { class: 'panel-b' },
+    ...period.days.toReversed().map((d) => [d.day, d.fresh, d.cached])])), tableBtn('daily numbers', 'Tokens per day')], h('div', { class: 'panel-b' },
     view.table ? dayTable(period.days, period.since, dateOf, num, chosen)
       : bars(period.days, period.since, dateOf, (n) => SHORT.format(n), { animate: !drawn, was, ...chosen })));
   el.classList.add('u-days');
@@ -267,7 +273,8 @@ function sessionPanel() {
   const el = panel('By session', why('By session', 'One row for each session that read or reported something in the time shown.',
     'Choose a row to see that session alone.'), [h('span', { class: 'num muted', tip: 'Sessions listed below', text: fmtN(data.sessions.length) }),
       sortChip(), groupChip(),
-    layoutSwitch('usage', box, () => box.replaceChildren(sessionList())), data.sessions.length ? copyBtn('session numbers', sessionSheet) : null], box);
+    layoutSwitch('usage', box, () => box.replaceChildren(sessionList())), data.sessions.length
+      ? [copyBtn('session numbers', sessionSheet), tableBtn('session numbers', 'By session')] : null], box);
   sessionsHead = el.querySelector('h2');
   return el;
 }
@@ -309,6 +316,8 @@ function numbers() {
 }
 const content = () => [view.session ? whoHead(view.session) : null, numbers()];
 function paint() {
+  // Nothing counted, or a broker that does not count: nothing to save.
+  save.hidden = !(data?.days && period.since !== null);
   host.classList.toggle('away', !!(failed && data));
   draw(body, String(++renders), content);
   if (period?.since) drawn = true;
@@ -333,8 +342,9 @@ start({
     const periods = radioGroup([{ label: '7 days', value: 7, tip: 'The last seven days' }, { label: '14 days', value: 14, tip: 'The last two weeks' },
       { label: 'All', value: 0, tip: 'Everything counted' }], view.days,
       (v) => show({ days: v, day: null }), 'Period', 'seg2');
+    save = downloadBtn('usage', PAGE, readUsage);
     main.replaceChildren(h('div', { class: 'page-in' }, h('div', { class: 'ph' }, h('div', { class: 'ph-t' },
-      h('p', { text: 'What your sessions spend, and what murmur saves or costs them.' })), periods), body));
+      h('p', { text: 'What your sessions spend, and what murmur saves or costs them.' })), periods, save), body));
     paint();
     return count();
   },

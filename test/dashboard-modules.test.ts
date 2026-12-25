@@ -81,9 +81,12 @@ const code = new Map(files.map((file) => {
   const text = readFileSync(new URL(file, DIR), 'utf8');
   const all = nodes(parseAst(text) as unknown as Node);
   const line = (at: number): number => text.slice(0, at).split('\n').length;
-  const imports = all
-    .filter((n) => /^(Import|Export).*(Declaration|Expression)$/.test(n.type) && n.source)
+  const sources = (types: RegExp): string[] => all
+    .filter((n) => types.test(n.type) && n.source)
     .map((n) => posix.join(posix.dirname(file), (n.source as { value: string }).value));
+  const imports = sources(/^(Import|Export).*Declaration$/);
+  // import(): fetched when it is asked for, so no page's preload list names it.
+  const later = sources(/^ImportExpression$/);
   const long = all
     .filter((n) => /Function/.test(n.type) && line(n.end) - line(n.start) >= 60)
     .map((n) => 'line ' + String(line(n.start)));
@@ -92,12 +95,13 @@ const code = new Map(files.map((file) => {
     .map((n) => 'line ' + String(line(n.start)));
   // A string or a regular expression too long for a line stays whole.
   const whole = new Set(all.filter((n) => n.type === 'Literal' && n.end - n.start > 120).map((n) => line(n.start)));
-  return [file, { lines: text.split('\n'), imports, long, writes, whole, unknown: unknownNames(all) }] as const;
+  return [file, { lines: text.split('\n'), imports, later, long, writes, whole, unknown: unknownNames(all) }] as const;
 }));
 
 /** The first way from `file` back to itself, or null. */
 function cycle(file: string, path: string[] = [], seen = new Set<string>()): string[] | null {
-  for (const next of code.get(path.at(-1) ?? file)?.imports ?? []) {
+  const at = code.get(path.at(-1) ?? file);
+  for (const next of [...at?.imports ?? [], ...at?.later ?? []]) {
     if (next === file) {
       return [file, ...path, file];
     }
@@ -217,7 +221,8 @@ describe('dashboard pacing', () => {
 
 describe('dashboard modules', () => {
   it.each(files)('%s imports files that exist', (file) => {
-    expect(code.get(file)?.imports.filter((to) => !code.has(to))).toEqual([]);
+    const { imports, later } = code.get(file)!;
+    expect([...imports, ...later].filter((to) => !code.has(to))).toEqual([]);
   });
 
   it.each(files)('%s declares or imports every name it uses', (file) => {

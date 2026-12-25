@@ -12,7 +12,7 @@
 
 ## Exports
 
-`murmur export` ([CLI](reference/cli.md#export)) writes what you ask for to plain files: message texts, names, handles, and unless you pass `--no-paths`, folders, session ids and machine names. Whoever gets such a file can read all of it. `--no-paths` does not change text inside messages, so look for paths and secrets there before you pass a file on. The files are written 0600 and folders 0700, and nothing is sent anywhere. An export reads through the broker, so inside an agent's session it gets only what that session may read.
+`murmur export` ([CLI](reference/cli.md#export)) writes what you ask for to plain files: message texts, names, handles, and unless you pass `--no-paths`, folders, session ids and machine names. Whoever gets such a file can read all of it. `--no-paths` does not change text inside messages, so look for paths and secrets there before you pass a file on. The files are written 0600 and folders 0700, and nothing is sent anywhere. An export reads through the broker, so inside an agent's session it gets only what that session may read. The dashboard's export buttons make the file in the browser and send it nowhere; their switch leaves out folders, session ids and machine names, never text inside messages.
 
 ## The dashboard
 

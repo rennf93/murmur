@@ -7,6 +7,7 @@ import {
 import { api, brokerAway } from '../api.js';
 import { chat, group, groups as allGroups, health, map, session, sessions, thread, usage, withAsked } from '../links.js';
 import { toList } from '../jump.js';
+import { PAGE, TABLE, downloadBtn } from '../download.js';
 import { healthSoon, loadInbox, loadThreads, problems, reloadAll } from '../store.js';
 import { atMostEvery, notOlderThan } from '../pace.js';
 import { counted, sinceLine, sinceTotal } from '../overview-rules.js';
@@ -15,7 +16,7 @@ import { draw, failure, none, note } from '../rows.js';
 import { unsettled } from '../group-facts.js';
 import { start } from '../frame.js';
 import { owed, paintAttention } from '../overview-attention.js';
-import { paintMap, travel } from '../overview-map.js';
+import { paintMap, rightNow, travel } from '../overview-map.js';
 import { short, usageSums } from '../usage-sums.js';
 
 const SKELETON_AFTER = 150;
@@ -223,6 +224,10 @@ async function refresh() {
   await loadUsage().catch(() => {});
   paint();
 }
+/** An export holds the rows of "Right now" in their order, and the decisions since the last visit where the page has them. */
+const readPage = (read, ctx) => read.overview(ctx, rightNow(state.health?.pairs || []), got.since ? got.hits : null);
+const readNow = async (read, ctx) => read.only(await readPage(read, ctx), 'Right now');
+
 function build() {
   const need = number('Need you', chat(), () => toList({}), 'Messages that wait for your answer');
   const working = number('Working now', sessions(), undefined, 'Sessions busy at this moment');
@@ -234,12 +239,13 @@ function build() {
       onclick: () => openKinds(['decision']) }, 'All decisions')),
     map: panel('Right now', [h('span', { class: 'legend' }, h('span', null, h('i', { class: 'now' }), 'Last 5 min'), h('span', null, h('i'), 'Last hour')),
       headLink('Explore', withAsked(map(), { period: 'hour' }), 'Open the map of the last hour'),
-      headLink('All sessions', sessions(), 'Every agent on the bus')]),
+      headLink('All sessions', sessions(), 'Every agent on the bus'), downloadBtn('right now', TABLE, readNow)]),
     spent: panel('Usage, last 14 days', headLink('Details', usage(), 'Tokens by session and day')),
     groups: panel('Groups', headLink('All groups', allGroups(), 'Open the Groups page')),
   };
   const col = (...of) => h('div', { class: 'col' }, of.map((x) => x.node));
-  const all = h('div', { class: 'ov-all', hidden: true }, h('div', { class: 'kpis' }, need.node, working.node, waiting.node, trouble.node),
+  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }), downloadBtn('the overview', PAGE, readPage));
+  const all = h('div', { class: 'ov-all', hidden: true }, head, h('div', { class: 'kpis' }, need.node, working.node, waiting.node, trouble.node),
     h('div', { class: 'duo' }, col(panels.attention, panels.since, panels.groups), col(panels.map, panels.spent)));
   const away = note('The broker is not running. This is what was loaded before.');
   away.hidden = true;

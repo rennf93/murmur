@@ -1,5 +1,6 @@
 /* The page of one group: its head, its tabs and the shown one. */
 import { el, h, icon } from '../dom.js';
+import { PAGE, downloadBtn } from '../download.js';
 import { state } from '../state.js';
 import { DATE_SHORT, peerOf, plural } from '../format.js';
 import { copyBtn, toast } from '../windows.js';
@@ -61,12 +62,14 @@ function build() {
     visit(to.getAttribute('href'), { replace: true });
   });
   tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
+  const save = downloadBtn('this group', PAGE, (read, ctx) => read.group(ctx, one.name), () => '@' + one.name);
   const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta),
-    h('div', { class: 'ph-btns' }, fresh, msg, copyBtn('group handle', () => '@' + one.name)));
+    h('div', { class: 'ph-btns' }, fresh, msg, copyBtn('group handle', () => '@' + one.name),
+      save));
   const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
   const body = h('div', { class: 'ph-body' });
   host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));
-  nodes = { meta, head, tabs, panel, body };
+  nodes = { meta, head, tabs, panel, body, save };
 }
 
 function leaveView() {
@@ -112,6 +115,7 @@ function paintGroup(error) {
   nodes.head.hidden = nodes.tabs.hidden = nodes.panel.hidden = false;
   nodes.body.hidden = true;
   nameIt(g.name, one.tab);
+  nodes.save.hidden = oldBroker(g);
   if (takeNamed(g.name)) { el.pageTitle.tabIndex = -1; el.pageTitle.focus({ preventScroll: true }); }
   const gone = g.members.filter((hd) => (peerOf(hd) || {}).presence === 'offline').length;
   nodes.meta.textContent = [plural(g.members.length, 'member', 'members') + (gone ? ', ' + gone + ' gone' : ''),

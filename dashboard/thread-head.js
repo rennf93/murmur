@@ -6,6 +6,7 @@ import {
 } from './format.js';
 import { KEY, withKey } from './keymap.js';
 import { api } from './api.js';
+import { PAGE, exportItem } from './download.js';
 import { closePop, copyText, once, openMenu, openPopover, openedPop, toast } from './windows.js';
 import { chat, group, search, thread, where, withAsked } from './links.js';
 import { headGroups } from './group-facts.js';
@@ -91,6 +92,7 @@ function actions(t) {
     { label: 'People', icon: 'userplus', run: () => showPeople(t) },
     t.group === undefined ? null : { label: 'Move to a group', icon: 'users', run: () => chooseGroup(t) },
     { sep: true },
+    exportItem('thread t' + t.id, () => $('#tv-more', el.view), PAGE, (read, ctx) => read.thread(ctx, String(t.id))),
     { label: 'Search this thread', icon: 'search', href: withAsked(search(), { thread: t.id }) },
     { label: 'Copy link', icon: 'link', run: () => copyText(location.origin + thread(t.id), 'link') },
     { label: 'Copy thread id', icon: 'copy', run: () => copyText('t' + t.id) },

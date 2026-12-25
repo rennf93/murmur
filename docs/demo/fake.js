@@ -319,6 +319,8 @@ function threadView(q) {
     const around = Number(q.get('around'));
     const radius = Math.min(Number(q.get('radius') || 10), 50);
     out.messages = list.filter((m) => Math.abs(m.seq - around) <= radius).map(view);
+  } else if (q.get('since') === '-1') {
+    out.messages = list.map(view);
   } else {
     out.messages = list.slice(-50).map(view);
     if (list.length > 50) out.omitted = list.length - 50;

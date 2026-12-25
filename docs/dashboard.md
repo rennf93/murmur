@@ -102,6 +102,28 @@ A copy button turns into a check once the text is on your clipboard, and a notic
 - A reference under a message: click it. One that names a message opens that message instead.
 - Elsewhere: a group's handle, a session's handle, ID and folder, the address and the version in **Settings**.
 
+## Export
+
+The download button saves what a page shows to one file. The browser makes the file itself and nothing is sent anywhere. Choose a format:
+
+- **HTML**: one file that opens without a network.
+- **JSON**: for a program to read.
+- **CSV**: one table, for a spreadsheet.
+
+| Where | What you get | Formats |
+|---|---|---|
+| A thread, in its menu: **Export** | The whole conversation | HTML, JSON |
+| Head of a group or a session | All of it | HTML, JSON |
+| Head of Usage, Health, Sessions, Groups, Overview and the map | The page | HTML, JSON |
+| Search | Every hit of the words and filters, not only the hits on screen | HTML, CSV, JSON |
+| A table: Sessions, Groups, Members, the two of Usage, the lists of Health, the map's sessions (its pairs), **Right now** | That table | CSV, JSON |
+
+A file holds what the page shows: the period, group and session of Usage, the tab, filters and order of Sessions and Groups, the period of the map. The drawing of the map is not in it.
+
+**Leave out folders and session ids** in the same menu also leaves out machine names. The text of messages stays as it is. The browser keeps your choice.
+
+One export runs at a time. While it runs its button stops it (in a thread: **Stop the export** in the menu), and a stopped or failed export saves nothing. A page served by an older broker that cannot give the numbers has no button.
+
 ## Write to a session or a group
 
 1. Press **New message**.

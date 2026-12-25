@@ -14,6 +14,7 @@ import { openComposer } from '../compose.js';
 import { toList } from '../jump.js';
 import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, none, skeleton, twin } from '../rows.js';
 import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, post, sessions, setRepaint } from '../session-actions.js';
+import { PAGE, downloadBtn } from '../download.js';
 import { start } from '../frame.js';
 
 const WARN = 150; // waiting messages from which the page says what happens at the cap
@@ -314,6 +315,7 @@ function paintSession(error) {
     ' \u00b7 ' + (clientName(p.client) || 'Unknown client') + ' on ' + (p.machine ? machineOf(p.machine) : 'an unknown machine'),
     p.archived ? [' ', h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' })] : null]);
   nodes.old.hidden = !oldBroker();
+  nodes.save.hidden = oldBroker();
   nodes.rename.disabled = oldBroker();
   paintWaiting(p);
   paintDetails(p);
@@ -362,12 +364,13 @@ function build() {
   const groups = panel('Groups');
   const threads = panel('Threads');
   waiting.body.className = 'panel-rows';
+  const save = downloadBtn('this session', PAGE, (read, ctx) => read.session(ctx, one.name), () => one.name);
   const all = h('div', { class: 'ph-body' },
-    h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, more)), old,
+    h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, save, more)), old,
     h('div', { class: 'duo' }, h('div', { class: 'col' }, waiting.el, groups.el), h('div', { class: 'col' }, details.el)), threads.el);
   const gone = h('div', { class: 'ph-body', hidden: true });
   host.append(h('div', { class: 'page-in' }, all, gone));
-  nodes = { all, gone, av, form, meta, rename: renameBtn, old, waiting, details, groups, threads };
+  nodes = { all, gone, av, form, meta, rename: renameBtn, save, old, waiting, details, groups, threads };
 }
 
 export const sessionPage = {

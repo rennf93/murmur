@@ -275,6 +275,15 @@ function light() {
   caption(sel);
 }
 
+/** The sessions of "Right now" as they stand on screen: the owner, machine by machine, then those behind "more". */
+export function rightNow(pairs) {
+  const live = livePeers();
+  if (!live.length) return [];
+  const owner = state.owner ? state.peerMap.get(state.owner) : null;
+  const { shown, rest } = choose(live, pairs, owner?.handle);
+  return [...(owner ? [owner] : []), ...machines(shown).flatMap(([, mine]) => mine), ...rest].map((p) => p.handle);
+}
+
 /** Fills the panel body. */
 export function paintMap(host, pairs) {
   const live = livePeers();

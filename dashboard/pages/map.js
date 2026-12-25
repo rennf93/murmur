@@ -3,6 +3,7 @@ import { debounce, h, radioGroup, typing } from '../dom.js';
 import { state, onRedraw } from '../state.js';
 import { nameOf, peerOf } from '../format.js';
 import { api } from '../api.js';
+import { PAGE, downloadBtn } from '../download.js';
 import { askFor, asked, map, where, withAsked } from '../links.js';
 import { draw, failure, load, none, restartNote, skeleton } from '../rows.js';
 import { DURING, PERIODS, around, buildGraph, chosenFrom, namedAround, threadId } from '../map-graph.js';
@@ -97,7 +98,7 @@ const nobody = () => !data.pairs.length && !data.sessions.length;
 function sideContent() {
   if (!data) return failed ? null : skeleton();
   if (data.pairs === null || nobody()) return null;
-  const panels = panelFor({ data, focus, chosen, threads: view.threads, on: chooseRow });
+  const panels = panelFor({ data, focus, chosen, threads: view.threads, on: chooseRow, read: readMap });
   const title = chosen && panels[0].querySelector('h2');
   title?.setAttribute('tabindex', '-1');
   title?.setAttribute('data-k', 'title');
@@ -109,6 +110,8 @@ function stageNote() {
   return nobody() ? none('Nobody wrote in this period.') : null;
 }
 function paint() {
+  // A broker that does not count pairs: nothing to save.
+  ui.save.hidden = data?.pairs === null;
   const note = stageNote();
   draw(ui.note, note ? note.textContent : '', () => note);
   ui.root.classList.toggle('away', !!(failed && data));
@@ -150,6 +153,9 @@ const PERIOD_OPTIONS = [
   { label: 'Week', value: 'week', tip: 'Messages of the last week' },
   { label: 'All', value: 'all', tip: 'Every stored message' },
 ];
+/** An export holds the pairs of the period shown. */
+const readMap = (read, ctx) => read.map(ctx, since());
+
 function controls() {
   ui.field = h('input', {
     type: 'search',
@@ -167,7 +173,8 @@ function controls() {
     toggle('threads', 'Threads', view.threads, () => ({ threads: !view.threads })),
     toggle('groups', 'Groups', view.groups, () => ({ groups: !view.groups })),
   ];
-  return h('div', { class: 'mp-bar' }, ui.period, ui.chips, ui.field);
+  ui.save = downloadBtn('the map', PAGE, readMap);
+  return h('div', { class: 'mp-bar' }, ui.period, ui.chips, ui.field, ui.save);
 }
 const tool = (label, text, onclick) => h('button', { type: 'button', class: 'icon-btn', 'aria-label': label, text,
   onclick });

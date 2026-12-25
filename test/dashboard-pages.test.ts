@@ -40,6 +40,8 @@ class El {
   querySelector(tag: string): El | null { return this.find((n) => n !== this && (n.tag === tag || '.' + n.className === tag))[0] ?? null; }
   static focused: El | null = null;
   focus(): void { El.focused = this; }
+  click(): void {}
+  remove(): void {}
   find(want: (n: El) => boolean): El[] { return (want(this) ? [this] : []).concat(this.kids.flatMap((k) => (k instanceof El ? k.find(want) : []))); }
 }
 
@@ -1084,5 +1086,108 @@ describe('copying', () => {
     await vi.waitFor(() => expect(host.textContent).toContain(version || 'Version unknown'));
     expect(button.hidden).toBe(want === null);
     if (want) { hit(button); expect(copied).toEqual(want); }
+  });
+});
+
+describe('the download button', () => {
+  interface Item { label?: string; checked?: boolean; run?: () => void }
+  type Button = El & { paint: () => void };
+  interface Read { source: { status: () => Promise<unknown> } }
+  const FOUND = { name: 'sessions', title: 'Sessions', parts: [{ kind: 'sheet', title: 'Sessions', columns: [{ name: 'Session', type: 'text' }], rows: [['ann']] }] };
+
+  async function bench(refuse = false): Promise<{
+    menus: Item[][]; toasts: unknown[][]; files: Array<{ name: string; blob: Blob }>; store: Map<string, string>;
+    button: (read?: (reader: unknown, ctx: Read) => unknown) => Button; choose: (label: string) => Promise<void>; press: (b: Button) => void;
+    exportItem: (what: string) => Item;
+  }> {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const menus: Item[][] = [];
+    const toasts: unknown[][] = [];
+    const files: Array<{ name: string; blob: Blob }> = [];
+    const store = new Map<string, string>();
+    const buttons: Button[] = [];
+    let blob: Blob;
+    vi.doMock('../dashboard/windows.js', () => ({ openMenu: (_a: unknown, items: Item[]) => menus.push(items), toast: (...said: unknown[]) => toasts.push(said) }));
+    vi.stubGlobal('document', { documentElement: { dataset: {} }, activeElement: null, querySelector: () => null, querySelectorAll: () => buttons,
+      createElementNS: (_ns: string, tag: string) => new El(tag), createTextNode: (text: string) => text, body: new El('body'),
+      createElement: (tag: string) => {
+        const n = new El(tag);
+        if (tag === 'a') n.click = () => files.push({ name: n.attrs.download!, blob });
+        return n;
+      } });
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
+    vi.stubGlobal('location', { href: 'http://localhost/', pathname: '/' });
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { blob = b as Blob; return 'blob:x'; });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', async (url: string, o: { signal: AbortSignal }) => {
+      // The status never answers by itself: only stopping ends it.
+      if (url.includes('api/status')) await new Promise((_done, fail) => o.signal.addEventListener('abort', () => fail(o.signal.reason)));
+      return { ok: !refuse, status: refuse ? 500 : 200, json: async () => (refuse ? { error: { message: 'not now' } } : { version: '9.9.9' }) };
+    });
+    const at = await import(new URL('../dashboard/download.js', import.meta.url).href) as {
+      downloadBtn: (what: string, formats: string[], read: unknown) => Button; TABLE: string[]; exportItem: (what: string, anchor: () => El, formats: string[], read: unknown) => Item;
+    };
+    return {
+      menus, toasts, files, store,
+      button: (read = () => FOUND) => { const b = at.downloadBtn('sessions', at.TABLE, read); buttons.push(b); return b; },
+      press: (b) => b.listeners.click!(),
+      // The export ends with a notice: the modules it loads first take no time a fake clock knows.
+      choose: async (label) => {
+        const before = toasts.length;
+        menus.at(-1)!.find((i) => i.label === label)!.run!();
+        await vi.waitFor(() => expect(toasts.length).toBeGreaterThan(before), { interval: 1 });
+      },
+      exportItem: (what) => at.exportItem(what, () => new El('button'), at.TABLE, () => FOUND),
+    };
+  }
+  afterEach(() => { vi.restoreAllMocks(); vi.doUnmock('../dashboard/windows.js'); });
+
+  it.each([['CSV', 'csv', 'text/csv', 'Session\r\nann'], ['JSON', 'json', 'application/json', '"murmur": "9.9.9"']])('saves a file as %s and says so', async (label, ext, type, holds) => {
+    const at = await bench();
+    const b = at.button();
+    expect([b.attrs['aria-label'], b.attrs['aria-haspopup'], b.dataset.tip]).toEqual(['Export sessions', 'menu', 'Save it as CSV or JSON']);
+    at.press(b);
+    expect(at.menus[0]!.map((i) => i.label)).toEqual(['CSV', 'JSON', undefined, 'Leave out folders and session ids']);
+    await at.choose(label);
+    expect(at.files[0]!.name).toMatch(new RegExp('^murmur-sessions-\\d{4}-\\d\\d-\\d\\d\\.' + ext + '$'));
+    expect(at.files[0]!.blob.type).toBe(type);
+    expect(await at.files[0]!.blob.text()).toContain(holds);
+    expect(at.toasts[0]![0]).toMatch(/^murmur-sessions-.*, \d+ B$/);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x');
+  });
+
+  it('keeps the switch in the browser and opens the menu again with it', async () => {
+    const at = await bench();
+    at.press(at.button());
+    at.menus[0]!.at(-1)!.run!();
+    expect(at.menus[1]!.at(-1)!.checked).toBe(true);
+    expect(at.store.get('murmur-export-no-paths')).toBe('1');
+    at.menus[1]!.at(-1)!.run!();
+    expect(at.store.has('murmur-export-no-paths')).toBe(false);
+  });
+
+  it('is a stop button while it runs, one export at a time, and saves nothing when stopped', async () => {
+    const at = await bench();
+    const b = at.button((_r, ctx) => ctx.source.status());
+    at.press(b);
+    at.menus[0]![0]!.run!();
+    expect([b.attrs['aria-label'], b.attrs['aria-busy'], b.attrs['aria-haspopup']]).toEqual(['Stop the export', 'true', undefined]);
+    expect(at.exportItem('sessions').label).toBe('Stop the export');
+    at.exportItem('other').run!();
+    expect(at.toasts[0]!.slice(0, 2)).toEqual(['Still exporting sessions', 'info']);
+    at.press(b);
+    await vi.waitFor(() => expect(at.toasts.at(-1)![0]).toBe('Export stopped, nothing was saved'), { interval: 1 });
+    expect([at.files.length, b.attrs['aria-busy'], at.exportItem('sessions').label]).toEqual([0, 'false', 'Export']);
+  });
+
+  it('shows the sentence of a failure and saves nothing', async () => {
+    const at = await bench(true);
+    at.press(at.button());
+    await at.choose('CSV');
+    expect(at.toasts).toEqual([['not now', 'err']]);
+    expect(at.files).toEqual([]);
   });
 });

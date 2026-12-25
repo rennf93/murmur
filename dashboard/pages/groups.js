@@ -3,6 +3,7 @@ import { empty, h, icon } from '../dom.js';
 import { state } from '../state.js';
 import { nameOf, peerOf, plural, timeEl } from '../format.js';
 import { handed } from '../handover.js';
+import { PAGE, TABLE, downloadBtn } from '../download.js';
 import { avatar, groupAv, personItem, showList } from '../people.js';
 import { OLD, draw, failure, href, layoutSwitch, load, loaded, muted, note, rowLink, skeleton, youStart } from '../rows.js';
 import { prefs } from '../prefs.js';
@@ -49,9 +50,13 @@ function groupCard(g, stale) {
     h('div', { class: 'card-foot' }, total(g.threads, 'threads'), total(unsettled(g).n, unsettled(g).word), total(g.week, 'this week')));
   return rowLink(card, href(g.name));
 }
+const readPage = (read, ctx) => read.groups(ctx, state.groups.map((g) => g.name));
+const readTable = async (read, ctx) => read.only(await readPage(read, ctx), 'Groups');
+
 function asTable(gs, stale) {
   const th = (text, cls) => h('th', { class: cls || null, scope: 'col', text });
-  return h('section', { class: 'panel', 'aria-label': 'All groups' }, h('table', { class: 'tbl' },
+  return h('section', { class: 'panel', 'aria-label': 'All groups' }, h('div', { class: 'panel-h' }, h('h2', { text: 'All groups' }),
+    h('span', { class: 'spacer' }), stale ? null : downloadBtn('groups table', TABLE, readTable)), h('table', { class: 'tbl' },
     h('thead', null, h('tr', null, th('Group'), th('Members'), th('Conversation'), th('Threads', 'r'),
       th(unsettled(gs[0]).label, 'r'), th('This week', 'r xl'), th('Last message', 'r'))),
     h('tbody', null, gs.map((g) => groupRow(g, stale)))));
@@ -63,6 +68,7 @@ function paintList(host, body, error) {
     return;
   }
   const gs = state.groups;
+  list.save.hidden = gs.some(oldBroker);
   const sig = JSON.stringify([prefs.layout.groups, !!error, gs,
     gs.map((g) => [g.threadId && titleOf(g.threadId), g.members.map((hd) => [live(hd), nameOf(hd)])])]);
   draw(body, sig, () => {
@@ -83,13 +89,14 @@ export const groupsPage = {
     if (!list) {
       host.classList.add('grp');
       const body = h('div', { class: 'ph-body' });
+      const save = downloadBtn('groups', PAGE, readPage);
       host.append(h('div', { class: 'page-in' },
         h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'Teams of sessions. A message to a group reaches everyone in it.' })),
-          h('div', { class: 'ph-btns' }, layoutSwitch('groups', body, () => paintList(host, body)),
+          h('div', { class: 'ph-btns' }, save, layoutSwitch('groups', body, () => paintList(host, body)),
             h('button', { type: 'button', class: 'btn btn-primary', tip: 'Make a group of sessions', onclick: () => newGroup() }, icon('plus', 's'),
               'New group'))),
         body));
-      list = { host, body };
+      list = { host, body, save };
     }
     paintList(list.host, list.body);
     // The group shown before was deleted on its page.

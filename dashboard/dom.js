@@ -51,6 +51,7 @@ const ICONS = {
   moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
   plus: 'M12 5v14M5 12h14',
   x: 'M18 6 6 18M6 6l12 12',
+  download: 'M12 3v12M7 11l5 5 5-5M5 21h14',
   left: 'M15 18l-6-6 6-6',
   right: 'M9 18l6-6-6-6',
   down: 'M6 9l6 6 6-6',

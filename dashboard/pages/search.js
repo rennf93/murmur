@@ -5,6 +5,7 @@ import { KINDS, nameOf } from '../format.js';
 import { api } from '../api.js';
 import { ROOT, askFor, asked, withAsked } from '../links.js';
 import { openMenu } from '../windows.js';
+import { downloadBtn } from '../download.js';
 import { draw, failure, load, restartNote } from '../rows.js';
 import { PAGE_HITS, SINCE, asWords, filtered, readView, searchPath, takeFilters, viewParams } from '../search-query.js';
 import { beside, results } from '../search-results.js';
@@ -156,7 +157,16 @@ function content() {
   return h('div', { class: 'two sr-two' }, h('div', { class: 'sr-main' }, main),
     h('aside', { class: 'sr-side', 'aria-label': 'Also matching' }, beside(found, threads, view.q, WIDE.matches)));
 }
+/** Every hit of the words and filters as they stand, in the page's order. */
+function readHits(read, ctx) {
+  const q = asWords(view.q);
+  return read.search(ctx, { query: q, kinds: view.kinds.length ? view.kinds : undefined, sender: view.from, group: view.group,
+    threadId: view.thread || undefined, sinceMs: view.since ? Date.now() - SINCE[view.since] : undefined, current: view.current,
+    sort: view.sort || undefined }, view.q.trim());
+}
+
 function paint() {
+  ui.save.hidden = !found?.total || searchPath(view, 0, 0) === null;
   draw(ui.chips, String(++drawn), chips);
   ui.body.classList.toggle('stale', busy && !!found);
   ui.note.textContent = failed && found ? 'murmur cannot be reached. These are the last results.' : '';
@@ -189,7 +199,8 @@ function build(main) {
     note: h('p', { class: 'muted', role: 'status' }),
     body: h('div', { class: 'sr-body-all' }),
   };
-  const bar = h('div', { class: 'sr-bar' }, icon('search'), field);
+  ui.save = downloadBtn('the search', ['html', 'csv', 'json'], readHits);
+  const bar = h('div', { class: 'sr-bar' }, icon('search'), field, ui.save);
   main.replaceChildren(h('div', { class: 'page-in' }, bar, ui.chips, ui.note, ui.body));
   WIDE.addEventListener('change', () => paint());
 }

@@ -2,6 +2,7 @@
 import { h, icon, rolls, sk, skRow } from '../dom.js';
 import { brokerAway } from '../api.js';
 import { onRedraw, state } from '../state.js';
+import { PAGE, TABLE, downloadBtn } from '../download.js';
 import { SESSION_SAYS, ago, fmtN, machineOf, momentOf, nameOf, peerOf, plural, rel } from '../format.js';
 import { chat, session, sessions, withAsked } from '../links.js';
 import { healthSoon } from '../store.js';
@@ -39,6 +40,9 @@ const ABOUT = {
   near: ['Close to a limit', 'Sessions with 150 or more messages still on their way to them. At 200, new messages to one are refused.',
     'It goes down as the session takes them in, or when you clear them on its page.'],
 };
+/** The sheet of each panel, as export-tables.js titles it. */
+const SHEETS = { waiting: 'Who is waiting', near: 'Close to a limit', machines: 'Machines', undelivered: 'Waiting to be delivered', refused: 'Refused' };
+const tableBtn = (key) => downloadBtn(SHEETS[key].toLowerCase() + ' list', TABLE, async (read, ctx) => read.only(await read.health(ctx), SHEETS[key]));
 const COUNTS = { waiting: 'Sessions that wait for a reply', near: 'Sessions close to the limit', machines: 'Machines on this bus',
   undelivered: 'Messages still on their way', refused: 'Refused since the broker started' };
 /** `to` is the panel the tile leads to, `spot` the place in it when that is not its heading. */
@@ -60,7 +64,7 @@ function panel(key, title, explain, note) {
   const said = note ? h('span', { class: 'muted map-note', text: note }) : null;
   const head = h('h2', { id: 'hl-' + key, text: title, tabindex: '-1' });
   return { count, body, said, head, node: h('section', { class: 'panel', 'aria-label': title },
-    h('div', { class: 'panel-h' }, head, why(title, ...explain), count, h('span', { class: 'spacer' }), said), body) };
+    h('div', { class: 'panel-h' }, head, why(title, ...explain), count, h('span', { class: 'spacer' }), said, tableBtn(key)), body) };
 }
 /** Only the last ones are kept, so with more refused the breakdown says which it covers. */
 function refusedBy({ total, last }) {
@@ -184,6 +188,7 @@ function paint() {
   const down = (state.healthError && brokerAway(state.healthError));
   parts.downSince = down ? parts.downSince || Date.now() + state.skew : 0;
   parts.host.classList.toggle('broker-away', down);
+  parts.save.hidden = !a || a.version === null;
   if (a && a.version === null) {
     parts.wait.replaceChildren(restartNote());
     parts.all.hidden = true;
@@ -233,9 +238,9 @@ start({
   every: 4000,
   asks: ['status', 'inbox'],
   open(host) {
-    parts = Object.assign(build(), { host });
+    parts = Object.assign(build(), { host, save: downloadBtn('health', PAGE, (read, ctx) => read.health(ctx)) });
     host.replaceChildren(h('div', { class: 'page-in' },
-      h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'Is everything being delivered, and is anyone stuck?' }))),
+      h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'Is everything being delivered, and is anyone stuck?' })), parts.save),
       parts.top, parts.wait, parts.all));
     setTimeout(() => {
       if (parts.all.hidden && !parts.wait.childElementCount && !state.healthError) {

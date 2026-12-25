@@ -3,6 +3,7 @@ import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
 import { GROUP_SAYS, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl } from '../format.js';
 import { once, openMenu } from '../windows.js';
+import { PAGE, TABLE, downloadBtn } from '../download.js';
 import { asked, group, session, sessions as listAt, withAsked } from '../links.js';
 import { handed } from '../handover.js';
 import { prefs } from '../prefs.js';
@@ -214,6 +215,7 @@ function paintTable(error) {
   table.machine.firstChild.textContent = view.machine || 'Machine';
   table.group.firstChild.textContent = view.group || 'Group';
   table.old.hidden = !oldBroker();
+  for (const b of table.save) b.hidden = oldBroker();
   const sig = JSON.stringify([prefs.layout.sessions, view.show, view.q, view.machine, view.group, all.length, list.map((p) => [p.handle, p.display,
     p.presence, p.client, p.machine, p.cwd, p.unanswered ?? p.unread, p.unread, p.backlog, p.archived, view.picked.has(p.handle),
     groupsOf(p.handle).map((g) => g.name)])]);
@@ -221,12 +223,17 @@ function paintTable(error) {
   bulkBar(list);
 }
 
+/** An export holds the sessions on screen, in their order. */
+const names = () => shown().map((p) => p.handle);
+const readPage = (read, ctx) => read.sessions(ctx, names());
+
 function buildTable(host) {
   host.classList.add('grp', 'ses');
   const search = h('input', { type: 'search', 'aria-label': 'Search sessions by name, folder or machine', placeholder: 'Name, folder or machine',
     autocomplete: 'off', spellcheck: 'false' });
   search.addEventListener('input', () => { view.q = search.value; paintTable(); });
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' });
+  const save = [downloadBtn('sessions', PAGE, readPage), downloadBtn('sessions table', TABLE, readPage)];
   const menuBtn = (label, key, values) => h('button', { type: 'button', class: 'chip', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
     tip: 'Show only one ' + label, onclick: (e) => filterMenu(e.currentTarget, label, key, values()) }, h('span'), icon('down', 'xs'));
   const machine = menuBtn('machine', 'machine', () => [...new Set(sessions().map((p) => machineOf(p.machine || 'Unknown')))].sort());
@@ -236,12 +243,12 @@ function buildTable(host) {
   const old = h('p', { class: 'note-l', hidden: true, text: 'Archive, clear and rename: ' + OLD });
   host.append(h('div', { class: 'page-in' },
     h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'Every agent on the bus, on every machine.' })),
-      layoutSwitch('sessions', body, () => paintTable())), old,
+      layoutSwitch('sessions', body, () => paintTable()), save[0]), old,
     h('section', { class: 'panel', 'aria-label': 'All sessions' },
       h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), search), chips,
-        h('span', { class: 'spacer' }), h('div', { class: 'chips' }, machine, group)), body),
+        h('span', { class: 'spacer' }), h('div', { class: 'chips' }, machine, group), save[1]), body),
     bulk));
-  table = { host, search, chips, machine, group, body, bulk, old };
+  table = { host, search, chips, machine, group, body, bulk, old, save };
 }
 
 export const sessionsPage = {

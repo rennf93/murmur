@@ -5,6 +5,7 @@ import { DATE_FULL, DATE_SHORT, STATE_SAYS, clientName, folderOf, machineOf, nam
   timeEl } from './format.js';
 import { api } from './api.js';
 import { openMessage } from './jump.js';
+import { TABLE, downloadBtn } from './download.js';
 import { here, once, toast } from './windows.js';
 import { askFor, asked, session, thread } from './links.js';
 import { avatar } from './people.js';
@@ -295,6 +296,7 @@ export function membersTab(at) {
       else toast('Could not ' + action + ' ' + nameOf(hd) + ': ' + e.message, 'err');
     }
   }
+  const readMembers = async (read, ctx) => ({ ...read.only(await read.groups(ctx, [at.name]), 'Members'), name: '@' + at.name + ' members' });
   const body = h('div');
   const removeButton = (p, i) => h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'x:' + p.handle,
     'aria-label': 'Remove ' + nameOf(p.handle) + ' from ' + at.name, text: 'Remove', tip: 'Take it out of this group',
@@ -320,6 +322,7 @@ export function membersTab(at) {
   const stale = state.peers.length && state.peers[0].archived === undefined;
   const el = h('div', null, stale ? note('Archived and waiting counts: ' + OLD) : null,
     h('section', { class: 'panel', 'aria-label': 'Members' }, h('div', { class: 'tbar add' }, h('div', { class: 'field' }, picker.el, err),
-      h('span', { class: 'spacer' }), layoutSwitch('members', body, paint)), body));
+      h('span', { class: 'spacer' }), layoutSwitch('members', body, paint),
+      stale ? null : downloadBtn('members', TABLE, readMembers)), body));
   return { el, refresh: paint, leave() {} };
 }

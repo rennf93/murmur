@@ -56,7 +56,7 @@ There is one, in `windows.js`, and no native one. Give an element `tip` in `h()`
 
 It stands 6 px above what one sees of its control, or below where there is no room: above the bar of a chart, not above its column, and centred on the words of a name, not on its cell. On an entry of the rail and on a person in Chat's list it stands to the right, so it covers none of the others. The one of a chart bar lets the pointer through to the other days.
 
-A name that is a link has one only when it is cut or stands under a display name.
+In a table or card, a name that leads to its own page has one only when it is cut or stands under a display name.
 
 `scripts/ui-check.mjs` fails on a link, button, badge, number, time or chart part without one, unless its `NO_TIP` list names it with a reason (at most 15 entries). It also fails when a tooltip only repeats the text beside it, and when the one of an entry in the rail or in Chat's list covers the next entry.
 
@@ -72,12 +72,14 @@ Every page is a document of its own, and a page change is a link the browser fol
 | `handover.js` | What one page leaves for the next, such as the notice of what was just done. It is read once. |
 | `state.js` | The shared data, and `redraw` and `onRedraw`: the module that draws a part registers it, and code below it asks for a redraw without importing it. |
 | `store.js` | Loads the shared data and is the only module that changes it. |
+| `export-source.js` | What an export reads, asked of the server's routes. No DOM: `get(path)` is handed in. |
+| `download.js` | The download button, its format menu, the one export that runs and the saving. The other `export-*.js` modules, the same ones `murmur export` uses, load with `import()` when a format is chosen. |
 
 A new page needs its two files in `pages/`, its address in `links.js` and its route in `src/dashboard.ts`. No page script imports another page script.
 
 Chat alone changes what it shows without a new document: choosing a thread swaps it beside the list and moves the address with `history.pushState`.
 
-`test/dashboard-modules.test.ts` holds the shape: every import exists, no import cycle, no import of a page, the limits on the size of files and functions, and no change to shared data outside `store.js`. `test/dashboard-links.test.ts` holds the addresses.
+`test/dashboard-modules.test.ts` holds the shape: every import exists, no import cycle, no import of a page (an `import()` has to exist and counts for cycles, but no page preloads it), the limits on the size of files and functions, and no change to shared data outside `store.js`. `test/dashboard-links.test.ts` holds the addresses.
 
 ## Addresses
 

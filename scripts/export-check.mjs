@@ -7,10 +7,12 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
+import { Access } from '../dist/access.js';
 import { Broker } from '../dist/broker.js';
 import { MurmurClient } from '../dist/client.js';
 import { ensureHome, getPaths, readToken } from '../dist/config.js';
 import { MurmurCore } from '../dist/core.js';
+import { startDashboard } from '../dist/dashboard.js';
 import { thisMachineRef } from '../dist/machine.js';
 import { readProcess } from '../dist/proc.js';
 import { Store } from '../dist/store.js';
@@ -518,6 +520,138 @@ function checkNoPaths() {
   passed.push(left.length + " --no-paths files hold no folder, session id, machine name or this computer's name");
 }
 
+/* ---------- 6: the buttons of the dashboard, against what the command writes ---------- */
+
+const later = (ms) => new Promise((done) => setTimeout(done, ms));
+async function until(page, what, expression) {
+  for (let i = 0; i < 200; i++) {
+    const { result } = await page('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (result.value) return result.value;
+    await later(25);
+  }
+  throw new Error('the dashboard: ' + what + ' did not happen');
+}
+const press = (page, selector) => until(page, 'pressing ' + selector,
+  `(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b || !b.getClientRects().length) return false; b.click(); return true; })()`);
+const button = (what) => `[data-k="dl:${what}"]`;
+const itemOf = (label) => `[...document.querySelectorAll('.menu:not(.out) .mi')].find((b) => b.querySelector('.mi-l').textContent === ${JSON.stringify(label)})`;
+const choose = (page, label) => until(page, 'choosing ' + label, `(() => { const b = ${itemOf(label)}; b?.click(); return !!b; })()`);
+const toastSays = (page, what, text) => until(page, what, `[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes(${JSON.stringify(text)}))`);
+
+// Every name a file has for the moment it was made.
+const timeless = (text) => text.replaceAll(/"madeAt": ?"?[^",\n]+"?/g, 'madeAt').replaceAll(/Made [^<]*/g, 'Made');
+const sameFile = (got, wanted, what, anyOrder) => {
+  const [a, b] = [got, wanted].map((t) => (anyOrder ? timeless(t).split('\n').sort().join('\n') : timeless(t)));
+  if (a === b) return;
+  let at = 0;
+  while (a[at] === b[at]) at++;
+  check(false, what + ': differs at ' + at + ': "' + a.slice(at - 40, at + 60) + '" is not "' + b.slice(at - 40, at + 60) + '"');
+};
+
+async function checkButtons(devtools, ids) {
+  const client = await MurmurClient.connect({ socketPath: getPaths(home).socketPath, token: ids.token });
+  clients.push(client);
+  await client.request({ type: 'register', owner: true, clientKind: 'cli', ancestors: [], ...thisMachineRef() });
+  const access = new Access(home);
+  const dashboard = await startDashboard(client, { port: 0, access, busToken: ids.token });
+  const down = join(work, 'down');
+  mkdirSync(down);
+  const base = 'http://127.0.0.1:' + String(dashboard.port) + '/';
+  const { page, close } = await devtools.newPage();
+  await page('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: down });
+  const go = async (address) => {
+    await page('Page.navigate', { url: base + address });
+    await until(page, 'loading ' + address, `location.pathname === ${JSON.stringify('/' + address.split(/[?#]/)[0])} && document.readyState === 'complete'`);
+  };
+  /** The one file the browser saves. */
+  const saved = async (what) => {
+    for (let i = 0; i < 400; i++) {
+      const names = readdirSync(down).filter((n) => n.startsWith('murmur-') && !n.endsWith('.crdownload'));
+      if (names.length) {
+        const text = readFileSync(join(down, names[0]), 'utf8');
+        rmSync(join(down, names[0]));
+        return { name: names[0], text };
+      }
+      await later(25);
+    }
+    throw new Error('the dashboard: no file for ' + what);
+  };
+  let count = 0;
+  const exports = async (what, format, wanted, anyOrder) => {
+    await press(page, button(what));
+    await choose(page, format);
+    const got = await saved(what + ' as ' + format);
+    sameFile(got.text, readFileSync(join(out, wanted), 'utf8'), 'the button "' + what + '" as ' + format + ' against ' + wanted, anyOrder);
+    check(/^murmur-[\w-]+-\d{4}-\d\d-\d\d\.(html|csv|json)$/.test(got.name), 'a file is called ' + got.name);
+    count += 1;
+  };
+
+  await go('overview#code=' + access.linkCode());
+  await until(page, 'signing in', `!!document.querySelector('${button('the overview')}')`);
+  await go('chat/t' + ids.first);
+  for (const [format, as] of [['HTML', 'html'], ['JSON', 'json']]) {
+    await press(page, '#tv-more');
+    await choose(page, 'Export');
+    await choose(page, format);
+    sameFile((await saved('the thread')).text, readFileSync(join(out, 'thread.' + as), 'utf8'), 'the thread as ' + format);
+    count += 1;
+  }
+  await go('group/crew');
+  await exports('this group', 'HTML', 'group.html');
+  await exports('this group', 'JSON', 'group.json');
+  await go('session/ann');
+  await exports('this session', 'HTML', 'session.html');
+  await exports('this session', 'JSON', 'session.json');
+  await go('search?q=zebra&sort=new');
+  for (const as of ['html', 'json', 'csv']) await exports('the search', as.toUpperCase(), 'search.' + as);
+  await go('usage');
+  await until(page, 'all days', `(() => { const b = [...document.querySelectorAll('.seg2 button')].find((x) => x.textContent === 'All'); b?.click(); return !!b; })()`);
+  await until(page, 'all days on screen', `[...document.querySelectorAll('.seg2 button')].some((x) => x.textContent === 'All' && x.getAttribute('aria-checked') === 'true')`);
+  await exports('usage', 'JSON', 'usage.json');
+  await go('sessions');
+  // The page has its own order of sessions, the command the broker's: the same lines, sorted.
+  await exports('sessions table', 'CSV', 'sessions.csv', true);
+
+  // With the switch on: no folder, no session id, and what is left of a table of machines is nothing.
+  await press(page, button('sessions table'));
+  await choose(page, 'Leave out folders and session ids');
+  check(await until(page, 'the switch', `${itemOf('Leave out folders and session ids')}?.getAttribute('aria-checked') === 'true'
+    && document.activeElement === ${itemOf('Leave out folders and session ids')}`), 'the switch is not on');
+  await choose(page, 'CSV');
+  sameFile((await saved('sessions without paths')).text, readFileSync(join(out, 'nopaths-sessions.csv'), 'utf8'), 'sessions without paths', true);
+  count += 1;
+  await go('health');
+  await press(page, button('machines list'));
+  await choose(page, 'CSV');
+  await toastSays(page, 'the refusal', 'this table holds only what the switch leaves out');
+  await press(page, button('machines list'));
+  await choose(page, 'Leave out folders and session ids');
+
+  // Stopped in the middle: the first request for the thread is held back until the button is pressed again.
+  await go('group/crew');
+  let held;
+  const hold = (m) => { if (m.method === 'Fetch.requestPaused') held = m.params.requestId; };
+  devtools.listeners.add(hold);
+  await page('Fetch.enable', { patterns: [{ urlPattern: '*api/thread?*' }] });
+  await press(page, button('this group'));
+  await choose(page, 'HTML');
+  await until(page, 'the button turning into a stop button', `document.querySelector('${button('this group')}').getAttribute('aria-label') === 'Stop the export'`);
+  for (let i = 0; i < 200 && !held; i++) await later(25);
+  check(!!held, 'no request was held');
+  await press(page, button('this group'));
+  await toastSays(page, 'the stop', 'Export stopped, nothing was saved');
+  await page('Fetch.disable');
+  devtools.listeners.delete(hold);
+  check(await until(page, 'the button back', `document.querySelector('${button('this group')}').getAttribute('aria-busy') === 'false'`), 'still busy');
+  const offline = await page('Runtime.evaluate', { expression: `document.body.textContent.includes('Offline')`, returnByValue: true });
+  check(!offline.result.value, 'a stopped export says the dashboard is offline');
+  check(!readdirSync(down).some((n) => n.startsWith('murmur-')), 'a stopped or refused export left ' + readdirSync(down).join(', '));
+  check(devtools.problems.length === 0, 'the dashboard: ' + devtools.problems.slice(0, 3).join(', '));
+  await close();
+  await dashboard.close();
+  passed.push(count + ' files saved by the buttons of the dashboard are what the command writes; a stopped and a refused export save nothing');
+}
+
 try {
   // The whole run, so that the limit of chrome.mjs covers it.
   await withChrome('murmur-export-check-chrome-', async (devtools) => {
@@ -530,6 +664,7 @@ try {
     await Promise.all([checkHtml(devtools, want), checkFiles()]);
     await checkHeaders(devtools);
     await checkCharts(devtools);
+    await checkButtons(devtools, ids);
     // Last: from here on the command speaks as the session and no longer as the owner.
     await checkUnchanged(ids);
   });
