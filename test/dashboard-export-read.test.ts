@@ -141,6 +141,7 @@ describe('usage with one day chosen', () => {
   const ofDay = {
     ...usage, days: [{ day: DAY, fresh: 900, cached: 0 }], left: { lookup: 400, card: 0, shortened: 0, own: 0 },
     sessions: [{ handle: 'cat', chars: 0, left: 0 }, { handle: 'bob', chars: 0, left: 0 }],
+    versus: { ...usage.versus, messages: 1, copies: 1, quiet: 0, found: 4 },
   };
   const chosen = (answer: object = ofDay): object => ({ source: { usage: async (q: { day?: string }) => (q.day ? answer : usage) } });
   const get = (answer?: object): Promise<any> => read.usage(chosen(answer), { days: 14, group: 'api', day: DAY }, ['bob', 'cat']);
@@ -153,6 +154,8 @@ describe('usage with one day chosen', () => {
     expect(found.title).toBe('Usage, last 14 days, @api');
     expect(firsts(found, 'By session, ' + DAY)).toEqual(['bob', 'cat']);
     expect(found.parts[0].rows).toEqual([[900, 0, 10, 100]]);
+    expect(found.parts[1].rows.map((r: unknown[]) => r.slice(0, 2))).toEqual([['Looking something up again', 4]]);
+    expect(found.parts[1].note).toBe('SendMessage could have carried these messages, but not what is listed here.');
     expect(found.parts[4].rows).toEqual([['2026-12-02', 3, 0]]);
     expect(found.parts[3].svg).toContain('>100</text>');
   });

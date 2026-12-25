@@ -80,7 +80,7 @@ function world(o: Partial<World> = {}): World {
 const lastAt = (t: Thread): number => (t.messages.at(-1)?.createdAt as number) ?? 0;
 const entry = (t: Thread): object => ({
   threadId: t.threadId, name: t.name, first: t.messages[0]?.body.split('\n')[0] ?? '', lastAt: lastAt(t), messages: t.messages.length,
-  participants: ['ann'], group: t.group, state: t.state, parent: t.parent,
+  participants: ['ann'], group: t.group, state: t.state, parent: t.parent, waitsFor: t.waitsFor ?? [], asks: t.asks,
 });
 
 function answer(w: World, m: Record<string, any>): unknown {
@@ -208,8 +208,17 @@ describe('a group', () => {
     expect(out.parts[0].rows.map((r: unknown[]) => [r[0], r[1]])).toEqual([['api', 2]]);
     expect(out.parts[1].rows).toEqual([['api', 'ann', 'Ann', 'idle', 'no'], ['api', 'gone', null, null, 'no']]);
     expect(out.parts[2].rows.map((r: unknown[]) => [r[0], r[6]])).toEqual([[4, ''], [1, 'm3']]);
-    expect(out.parts[3].columns.map((c: any) => c.name).slice(-3)).toEqual(['Waits for', 'Asked', 'Began in']);
     expect(out.parts[3].rows.map((r: unknown[]) => r[0])).toEqual([3, 1]);
+  });
+
+  it('says of each thread who it waits for, which groups it asked and where it began', async () => {
+    const threads = [
+      thread(7, [msg(1, 'a')], { group: 'api' }),
+      thread(9, [msg(2, 'b')], { group: 'api', parent: 7, waitsFor: ['bob', 'gone'], asks: ['idle', 'web'] }),
+    ];
+    const { columns, rows } = (await json('group', { args: ['api'] }, world({ threads }))).parts[3];
+    expect(columns.map((c: any) => c.name).slice(-3)).toEqual(['Waits for', 'Asked', 'Began in']);
+    expect(rows.map((r: unknown[]) => [r[0], ...r.slice(-3)])).toEqual([[9, 'bob, gone', 'idle, web', 7], [7, '', null, null]]);
   });
 
   it('without a thread is its tables', async () => {
