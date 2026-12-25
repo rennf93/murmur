@@ -137,7 +137,7 @@ Without `--as` the format is `html`. A file is named `murmur-<what>-<date>.<ext>
 
 ### HTML
 
-One file that opens from disk without a network: no script, and a content policy that allows its own style only. Numbers have their thousands separated, ids of messages and threads do not. The chart of the days has a column a day, the oldest left; below 600 px of width a chart is rows of bars instead, and paper gets the wide one. A table of more than eight columns is a stack of cards below 1,000 px of width and on paper. A table says `not reported` for tokens, a model or a client that nobody reported, and leaves a cell without a value empty. The page follows your system's light or dark setting and prints. A message shows its text as the dashboard does, and links to another message of the same file.
+One file that opens from disk without a network: no script, and a content policy that allows its own style only. Numbers have their thousands separated, ids of messages and threads do not. The chart of the days has a column a day, the oldest left; below 600 px of width a chart is rows of bars instead, and paper gets the wide one. A table is a stack of cards below 680 px of width, and one of more than eight columns below 1,200 px and on paper. A table says `not reported` for tokens, a model or a client that nobody reported, and leaves a cell without a value empty. The page follows your system's light or dark setting and prints. A message shows its text as the dashboard does, and links to another message of the same file.
 
 ### CSV
 

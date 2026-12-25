@@ -382,11 +382,11 @@ const HEADS = `(() => {
   return { words, broken, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth };
 })()`;
 // 718: what is left of the width of A4 paper.
-const SIZES = [[600, 'screen'], [800, 'screen'], [1200, 'screen'], [1440, 'screen'], [718, 'print']];
+const SIZES = [[600, 'screen'], [640, 'screen'], [800, 'screen'], [1000, 'screen'], [1200, 'screen'], [1440, 'screen'], [718, 'print']];
 
 async function checkHeaders(devtools) {
   const counted = [];
-  for (const file of ['all/index.html', 'sessions.html', 'health.html', 'usage.html']) {
+  for (const file of ['all/index.html', 'sessions.html', 'session.html', 'health.html', 'usage.html']) {
     const most = [];
     for (const [width, media] of SIZES) {
       const where = file + ' at ' + width + (media === 'print' ? ' on paper' : ' px');
@@ -395,11 +395,11 @@ async function checkHeaders(devtools) {
       check(found.wide <= 0, where + ': scrolls sideways by ' + found.wide + ' px');
       most.push(found.words);
     }
-    // Where a table is a stack of cards it has no header: at 600 px, and a table of many columns below 1000 px and on paper.
-    check(most[3] > 0, file + ': no header was measured: ' + most.join(', '));
+    // Where a table is a stack of cards it has no header: below 680 px, and a table of many columns below 1200 px and on paper.
+    check(most[5] > 0, file + ': no header was measured: ' + most.join(', '));
     counted.push(file + ' ' + most.join('/'));
   }
-  passed.push('no header word or short cell word broken and no page wider than its window at 600, 800, 1200, 1440 px and on paper; header words: ' + counted.join(', '));
+  passed.push('no header word or short cell word broken and no page wider than its window at 600, 640, 800, 1000, 1200, 1440 px and on paper; header words: ' + counted.join(', '));
 }
 
 /* ---------- 2c: the charts, for 1 to 400 days ---------- */

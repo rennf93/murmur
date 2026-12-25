@@ -137,7 +137,7 @@ describe('the HTML of an export', () => {
     const many = Array.from({ length: 9 }, (_, i) => ({ name: 'c' + i, type: 'text' }));
     const html = page([{ kind: 'sheet', title: 'A', columns: many, rows: [] }]);
     expect(html).toContain('<main class="broad">');
-    expect(html).toContain('@media print,screen and (max-width:999px){.broad thead');
+    expect(html).toContain('@media print,screen and (max-width:1199px){.broad thead');
     expect(page([{ kind: 'sheet', title: 'A', columns: many.slice(1), rows: [] }])).toContain('<main>');
   });
 
