@@ -1449,12 +1449,12 @@ describe('the Phone (ntfy) section in Settings', () => {
     expect(switches(got.sec)).toEqual([]);
   });
 
-  it('has a row for each group and for threads without one, and says what leaves the machine', async () => {
+  it('has a row for each group and for threads without one, only a switch for one that is off, and says what leaves the machine', async () => {
     const got = await phone(view());
     expect(switches(got.sec)).toEqual(['Phone notifications', 'Phone notifications for @squad', 'Headline for @squad',
-      'Phone notifications for Threads without a group', 'Headline for Threads without a group']);
+      'Phone notifications for Threads without a group']);
     const text = got.sec.textContent;
-    for (const line of ['t-squad', 'No topic yet', 'first line and this computer\'s name then go to the ntfy server', 'whoever knows a topic\'s name can read it']) {
+    for (const line of ['t-squad', 'first line and this computer\'s name then go to the ntfy server', 'whoever knows a topic\'s name can read it']) {
       expect(text).toContain(line);
     }
     expect(text).not.toContain('unencrypted');

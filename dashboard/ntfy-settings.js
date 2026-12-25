@@ -61,26 +61,26 @@ function topicControls(ph, group, name, topic) {
   const { kit } = ph;
   const key = name + ':topic';
   if (ph.editing === key) {
-    return field(ph, key, 'Topic of ' + name, topic || '', { maxlength: '64' }, (next) => ({ group, topic: next }));
+    return field(ph, key, 'Topic of ' + name, topic, { maxlength: '64' }, (next) => ({ group, topic: next }));
   }
   const edit = () => { ph.editing = key; paint(ph); ph.card.querySelector('[data-k="' + key + '"]')?.focus(); };
-  return [topic ? h('code', { class: 'set-code', text: topic }) : h('span', { class: 'muted', text: 'No topic yet' }),
-    topic ? copyBtn('topic of ' + name, topic) : null,
+  return [h('code', { class: 'set-code', text: topic }), copyBtn('topic of ' + name, topic),
     kit.btn('change-' + key, 'Change', 'Type another topic', edit, 'btn-ghost', 'Change the topic of ' + name),
-    topic ? kit.btn('test-' + key, 'Send a test', 'Sends a test message now', () => sendTest(group), 'btn-outline', 'Send a test to ' + name) : null];
+    kit.btn('test-' + key, 'Send a test', 'Sends a test message now', () => sendTest(group), 'btn-outline', 'Send a test to ' + name)];
 }
 function groupRow(ph, group) {
   const { kit, v } = ph;
   const name = nameOfGroup(group);
-  const set = v.topics[group ?? ''] || { topic: null, on: false, headline: false };
+  const set = v.topics[group ?? ''] || { on: false };
   const sw = (k, label, on, tip, field_) => {
     const b = kit.switchEl(label, on, tip, (next) => change(ph, { group, [field_]: next }));
     b.dataset.k = name + ':' + k;
     return b;
   };
   const out = kit.row(name, null, sw('on', 'Phone notifications for ' + name, set.on, 'Off: nothing is sent for these threads', 'on'));
+  if (!set.on) return out;
   out.append(h('div', { class: 'set-ctl set-more' }, topicControls(ph, group, name, set.topic)));
-  out.append(h('div', { class: 'set-ctl set-more' },
+  out.append(h('div', { class: 'set-ctl set-more set-line' },
     h('span', { class: 'set-d', text: 'Headline: the first line and this computer\'s name then go to the ntfy server.' }),
     sw('headline', 'Headline for ' + name, set.headline, 'Off: the message only says who asks', 'headline')));
   return out;
