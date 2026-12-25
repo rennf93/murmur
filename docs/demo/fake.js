@@ -962,6 +962,18 @@ let browsers = [
   { id: 'b2', name: 'Safari on a phone', createdAt: ago(2 * 1440), usedAt: ago(180), you: false },
 ];
 const accessView = () => ({ address: 'http://' + access.host + ':7787', ...access, browsers });
+const phone = { here: true, on: false, failures: [], server: 'https://ntfy.sh', hasToken: false, topics: {} };
+function phoneWrite(b) {
+  if (b.group === undefined) {
+    const { token, ...set } = b;
+    Object.assign(phone, set, token === undefined ? {} : { hasToken: token !== null });
+  } else {
+    const { group, ...set } = b;
+    const made = { topic: 'murmur-demo-' + (group || 'loose'), on: false, headline: false };
+    phone.topics[group || ''] = { ...made, ...phone.topics[group || ''], ...set };
+  }
+  return phone;
+}
 
 /* ---------- the routes ---------- */
 
@@ -977,6 +989,9 @@ const ROUTES = {
   'GET /api/settings': settings,
   'GET /api/groups': () => groupList(true),
   'GET /api/access': accessView,
+  'GET /api/ntfy': () => phone,
+  'POST /api/ntfy': (_q, b) => phoneWrite(b),
+  'POST /api/ntfy/test': () => ({ sent: false, reason: 'the demo sends nothing' }),
   'GET /api/who': () => ({ murmur: VERSION, proof: 'demo' }),
   // Served by the EventSource below.
   'GET /api/stream': () => ({}),

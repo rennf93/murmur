@@ -1405,3 +1405,147 @@ describe('the line under a thread on a group\u2019s and a session\u2019s page', 
       .toEqual(['ann, You', 'ann: Which port?']);
   });
 });
+
+describe('the Phone (ntfy) section in Settings', () => {
+  interface Sent { url: string; body: Record<string, unknown> }
+  const view = (more: object = {}): Record<string, unknown> => ({
+    here: true, on: true, failures: [], server: 'https://ntfy.sh', hasToken: false, topics: { squad: { topic: 't-squad', on: true, headline: false } }, ...more,
+  });
+  async function phone(answer: unknown, reply: unknown = answer) {
+    const posted: Sent[] = [];
+    const opened = await open('settings', ((url: string, method?: string) => {
+      if (url.endsWith('api/settings')) return { handle: 'sam', display: '', role: '', version: '1' };
+      if (url.endsWith('api/groups')) return [{ name: 'squad' }];
+      if (url.includes('api/ntfy')) return method === 'POST' ? reply : answer;
+      return { now: 0, peers: [{ handle: 'sam', isOwner: true }], browsers: [], address: '', here: true };
+    }), () => {
+      vi.stubGlobal('navigator', { serviceWorker: { addEventListener: () => undefined } });
+    });
+    const real = fetch;
+    vi.stubGlobal('fetch', (url: string, o?: { method?: string; body?: string }) => {
+      if (o?.method === 'POST') posted.push({ url, body: JSON.parse(o.body as string) as Record<string, unknown> });
+      return real(url, o);
+    });
+    const sec = opened.host.find((n) => n.attrs.id === 'set-phone-ntfy')[0]!;
+    await vi.waitFor(() => expect(sec.textContent).toContain(' '));
+    const k = (name: string): El => sec.find((n) => n.attrs['data-k'] === name || n.dataset.k === name)[0]!;
+    const press = (name: string): void => { (k(name).listeners.click as (e?: unknown) => void)({ preventDefault: () => undefined }); };
+    return { ...opened, sec, k, press, posted };
+  }
+  const switches = (sec: El): string[] => sec.find((n) => n.attrs.role === 'switch').map((n) => n.attrs['aria-label']!);
+
+  it('is one switch and one line while off', async () => {
+    const got = await phone(view({ on: false }));
+    expect(switches(got.sec)).toEqual(['Phone notifications']);
+    expect(got.sec.textContent).toContain('when a session waits for your answer');
+    expect(got.sec.find((n) => n.tag === 'input' || n.tag === 'button')).toHaveLength(1);
+    expect(got.asked.filter((u) => u.endsWith('api/groups'))).toEqual([]);
+  });
+
+  it.each([['another device', { here: false, on: true }], ['a remote home', { remote: true }]])('on %s only says where to set it', async (_n, answer) => {
+    const got = await phone(answer);
+    expect(got.sec.textContent).toContain('Set it on the computer that runs murmur.');
+    expect(switches(got.sec)).toEqual([]);
+  });
+
+  it('has a row for each group and for threads without one, and says what leaves the machine', async () => {
+    const got = await phone(view());
+    expect(switches(got.sec)).toEqual(['Phone notifications', 'Phone notifications for @squad', 'Headline for @squad',
+      'Phone notifications for Threads without a group', 'Headline for Threads without a group']);
+    const text = got.sec.textContent;
+    for (const line of ['t-squad', 'No topic yet', 'first line and this computer\'s name then go to the ntfy server', 'whoever knows a topic\'s name can read it']) {
+      expect(text).toContain(line);
+    }
+    expect(text).not.toContain('unencrypted');
+  });
+
+  it.each<[string, object, boolean]>([
+    ['a token over http', { server: 'http://pi.lan', hasToken: true }, true],
+    ['no token', { server: 'http://pi.lan' }, false],
+    ['a token to localhost', { server: 'http://localhost:8080', hasToken: true }, false],
+    ['a token over https', { server: 'https://pi.lan', hasToken: true }, false],
+    ['a server that is no address', { server: 'x', hasToken: true }, false],
+  ])('warns about %s: %#', async (_n, more, warns) => {
+    expect((await phone(view(more))).sec.textContent.includes('unencrypted')).toBe(warns);
+  });
+
+  it('says a pause and a failure once, with until when', async () => {
+    const failure = { group: 'squad', reason: 'the server answered 500', until: 60_000 };
+    const got = await phone(view({ pausedUntil: Date.now() + 2 * 86_400_000, failures: [failure, failure, { ...failure, group: null }], old: true, reason: 'r' }));
+    const notes = got.sec.find((n) => n.className === 'set-note').map((n) => n.textContent);
+    expect(notes).toHaveLength(5);
+    expect(notes.join(' ')).toMatch(/Paused until \d\d:\d\d on \w+ \d+: too many messages \(429\)\./);
+    expect(notes.join(' ')).toContain('@squad: the server answered 500. Next try at');
+  });
+
+  it.each<[string, string, Record<string, unknown>]>([
+    ['the switch', 'ntfy', { on: false }],
+    ['a group\'s switch', '@squad:on', { group: 'squad', on: false }],
+    ['its headline switch', '@squad:headline', { group: 'squad', headline: true }],
+    ['the switch for threads without a group', 'Threads without a group:on', { group: null, on: true }],
+    ['removing the token', 'token-remove', { token: null }],
+  ])('sends %s', async (_n, name, body) => {
+    const got = await phone(view({ hasToken: true }), view({ on: false }));
+    got.press(name);
+    await vi.waitFor(() => expect(got.posted.map((p) => p.body)).toEqual([body]), { interval: 1 });
+  });
+
+  it.each<[string, string, Record<string, unknown>]>([
+    ['server', 'server', { server: 'new' }], ['token', 'token', { token: 'new' }], ['@squad:topic', '@squad:topic', { group: 'squad', topic: 'new' }],
+  ])('saves a typed %s with Enter and with its button', async (_n, name, body) => {
+    const got = await phone(view(), { ...view(), server: 'changed' });
+    if (name.endsWith('topic')) got.press('change-' + name);
+    const input = got.k(name);
+    input.value = ' new ';
+    (input.listeners.keydown as (e: unknown) => void)({ key: 'Enter', preventDefault: () => undefined });
+    await vi.waitFor(() => expect(got.posted.map((p) => p.body)).toEqual([body]), { interval: 1 });
+  });
+
+  it('keeps an empty field to itself, and sends nothing for another key', async () => {
+    const got = await phone(view());
+    got.press('save-token');
+    const input = got.k('server');
+    (input.listeners.keydown as (e: unknown) => void)({ key: 'a' });
+    expect(got.posted).toEqual([]);
+  });
+
+  it.each([['went', { sent: true }, 'Test sent'], ['did not', { sent: false, reason: 'no such thing' }, 'Not sent: no such thing']])(
+    'says when a test %s', async (_n, reply, said) => {
+      const got = await phone(view(), reply);
+      const toasts = new El('div');
+      Object.assign(toasts, { querySelectorAll: () => [] });
+      Object.assign((await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: object }).el, { signin: { hidden: true }, toasts });
+      got.press('test-@squad:topic');
+      await vi.waitFor(() => expect(toasts.textContent).toContain(said), { interval: 1 });
+      expect(got.posted).toEqual([{ url: expect.stringContaining('api/ntfy/test'), body: { group: 'squad' } }]);
+    });
+
+  it.each([['a change', 'ntfy'], ['a test', 'test-@squad:topic']])('says why %s failed', async (_n, name) => {
+    const got = await phone(view());
+    const toasts = new El('div');
+    Object.assign(toasts, { querySelectorAll: () => [] });
+    Object.assign((await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: object }).el, { signin: { hidden: true }, toasts });
+    vi.stubGlobal('fetch', async () => ({ ok: false, status: 409, json: async () => ({ error: { message: 'restart the broker' } }) }));
+    got.press(name);
+    await vi.waitFor(() => expect(toasts.textContent).toContain('restart the broker'), { interval: 1 });
+  });
+
+  it('shows what it has when a later load fails, and says so when the first one does', async () => {
+    const got = await phone(view());
+    vi.stubGlobal('fetch', async () => ({ ok: false, status: 500, json: async () => ({ error: { message: 'no luck' } }) }));
+    got.page.refresh();
+    await new Promise((done) => setImmediate(done));
+    expect(got.sec.textContent).toContain('t-squad');
+    const section = await import(new URL('../dashboard/ntfy-settings.js', import.meta.url).href) as { phoneSection: (kit: object) => { sec: El; refresh: () => Promise<void> } };
+    const card = new El('div');
+    const made = section.phoneSection({ row: (title: string, text: string) => title + ' ' + text, section: () => Object.assign(new El('section'), { kids: [card] }) });
+    await made.refresh();
+    expect(card.textContent).toBe('Not available no luck');
+  });
+
+  it('has the group rows as soon as it is switched on', async () => {
+    const got = await phone(view({ on: false }), view());
+    got.press('ntfy');
+    await vi.waitFor(() => expect(switches(got.sec)).toContain('Phone notifications for @squad'), { interval: 1 });
+  });
+});
