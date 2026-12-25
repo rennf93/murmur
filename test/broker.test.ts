@@ -5152,8 +5152,64 @@ describe('the open question of a session', () => {
     await expect(req(owner.client, { type: 'health' })).resolves.toMatchObject({ refused: { total: 0 } });
   });
 
+  // A session, and beta who writes to it.
+  async function started(): Promise<Asking & { start: () => number | null; from: (body?: string, to?: string) => Promise<SendResult>; beta: MurmurClient; turn: (start: number) => Promise<SessionResult> }> {
+    const a = await asking();
+    const { client: beta } = await connectPeer(a.stack, { handle: 'beta' });
+    const start = (): number | null => a.stack.store.sessionsForHandle('asker')[0]!.start;
+    const from = (body = 'do it', to = 'asker'): Promise<SendResult> => req<SendResult>(beta, { type: 'send', threadId: null, newThread: true, to: [to], body });
+    const turn = (n: number): Promise<SessionResult> => a.hook('prompt', { start: n });
+    return { ...a, start, from, beta, turn };
+  }
+
+  it.each<[string, Record<string, unknown>, 'first' | null]>([
+    ['a typed prompt', { typed: true }, null],
+    ['a prompt of an older hook', {}, null],
+    ['a task notification', { start: 'kept' }, 'first'],
+    ['an id that was never sent to this session', { start: 'other' }, null],
+    ['an id that does not exist', { start: 999 }, null],
+    ['typed with an id', { typed: true, start: 'first' }, null],
+  ])('knows what started the turn, after %s', async (_name, extra, left) => {
+    const { start, from, turn, hook } = await started();
+    const first = (await from()).messageId;
+    const other = (await from('not yours', 'boss')).messageId;
+    await turn(first);
+    expect(start()).toBe(first);
+    const given = { first, other } as Record<string, number>;
+    await hook('prompt', { ...extra, ...(typeof extra.start === 'string' && extra.start in given ? { start: given[extra.start] } : {}) });
+    expect(start()).toBe(left === null ? null : first);
+  });
+
+  it('keeps the start over a session start, a stop with nothing to hand out and a restart', async () => {
+    const s = await started();
+    const first = (await s.from()).messageId;
+    await s.turn(first);
+    await s.hook('session-start');
+    await s.hook('stop', { ask: null });
+    await req(s.client, { type: 'fetch-push', handle: 'asker', limit: 10 });
+    expect(s.start()).toBe(first);
+    s.client.close();
+    await s.stack.broker.stop();
+    const store = Store.open(s.stack.paths.dbPath);
+    expect(store.sessionsForHandle('asker')[0]!.start).toBe(first);
+    store.close();
+  });
+
+  it('takes the first message the Stop hook hands out as the start of the next turn', async () => {
+    const s = await started();
+    await s.turn((await s.from()).messageId);
+    await s.from('two');
+    await s.from('three');
+    await s.hook('stop', { ask: null });
+    const handed = await req<FetchPushResult>(s.client, { type: 'fetch-push', handle: 'asker', limit: 10 });
+    expect(handed.messages.length).toBeGreaterThan(1);
+    expect(s.start()).toBe(handed.messages[0]!.id);
+  });
+
   it.each([
     [{ ask: 4 }, 'ask must be a string'],
+    [{ start: 'x' }, 'start must be a message id or kept'],
+    [{ start: 1.5 }, 'start must be a message id or kept'],
     [{ typed: 1 }, 'typed must be a boolean'],
   ])('refuses %o', async (extra, message) => {
     const { hook } = await asking();

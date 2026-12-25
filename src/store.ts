@@ -49,6 +49,8 @@ export interface SessionRow {
   // The names the owner renamed this session away from, space separated; it cannot claim them back.
   renamedFrom: string | null;
   askId: number | null;
+  // The message that started the turn, or null.
+  start: number | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -191,6 +193,7 @@ interface SessionRecord {
   displaced_from: string | null;
   renamed_from: string | null;
   ask_id: number | null;
+  start: number | null;
   started_at: number;
   updated_at: number;
 }
@@ -389,6 +392,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['threads', 'parent', 'INTEGER'],
   // The owner's open copy of what the session asked its user.
   ['sessions', 'ask_id', 'INTEGER'],
+  // The message that started the session's turn.
+  ['sessions', 'start', 'INTEGER'],
   // The last question a session asked its user that was copied into this thread.
   ['threads', 'ask_id', 'INTEGER'],
 ];
@@ -545,6 +550,7 @@ function toSessionRow(r: SessionRecord): SessionRow {
     displacedFrom: r.displaced_from,
     renamedFrom: r.renamed_from,
     askId: r.ask_id,
+    start: r.start,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
   };
@@ -2100,6 +2106,7 @@ export class Store {
       pinned?: 0 | 1;
       displacedFrom?: string | null;
       askId?: number | null;
+      start?: number | null;
       updatedAt?: number;
     },
   ): void {
@@ -2118,6 +2125,7 @@ export class Store {
       ['pinned', 'pinned'],
       ['displacedFrom', 'displaced_from'],
       ['askId', 'ask_id'],
+      ['start', 'start'],
       ['updatedAt', 'updated_at'],
     ];
     const sets: string[] = [];

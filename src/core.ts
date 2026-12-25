@@ -1273,6 +1273,16 @@ export class MurmurCore {
     return { threadId: result.threadId, pushes };
   }
 
+  // A prompt, or what the Stop hook hands out, begins a turn. A message counts as its start only if it came to this session.
+  startTurn(sessionId: number, start: number | 'kept' | null): void {
+    if (start === 'kept') {
+      return;
+    }
+    const { handle } = this.store.sessionById(sessionId)!;
+    const sent = start !== null && this.store.getDeliveries(start).some((d) => d.recipient === handle);
+    this.store.updateSession(sessionId, { start: sent ? start : null });
+  }
+
   // Marks the owner's copy done, as their ack would.
   settleAsk(sessionId: number): void {
     const { askId } = this.store.sessionById(sessionId)!;

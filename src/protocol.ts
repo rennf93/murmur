@@ -578,6 +578,8 @@ export interface SessionMessage {
   ask?: string | null;
   // A person typed this prompt.
   typed?: boolean;
+  // The message that started the turn of a prompt no person typed; kept: the same as before.
+  start?: number | 'kept';
 }
 
 // An adapter confirms its host session accepted these pushed messages.

@@ -626,8 +626,8 @@ describe('the open question', () => {
     if (event === 'ask' || event === 'answered') {
       expect(seen.map((m) => m.type)).toEqual(['session']);
     }
-    const { ask, typed } = seen[0]!;
-    return JSON.parse(JSON.stringify({ ask, typed }));
+    const { ask, typed, start } = seen[0]!;
+    return JSON.parse(JSON.stringify({ ask, typed, start }));
   }
 
   it.each<[HookEvent, string, unknown, Record<string, unknown>]>([
@@ -636,9 +636,15 @@ describe('the open question', () => {
     ['stop', 'an empty reply', { last_assistant_message: '' }, { ask: null }],
     ['stop', 'no reply field', { stop_hook_active: false }, {}],
     ['prompt', 'typed text', { prompt: '  go on' }, { typed: true }],
-    ['prompt', 'a murmur message', { prompt: ' [murmur m1 t1] hi' }, {}],
-    ['prompt', 'a task notification', { prompt: '<task-notification>x' }, {}],
-    ['prompt', 'the bell of a dashboard message', { prompt: bellText(5) }, {}],
+    ['prompt', 'a murmur message', { prompt: ' [murmur m1 t1] hi' }, { start: 1 }],
+    ['prompt', 'a delivery', { prompt: ' [murmur m7 t2 from ann] hi [murmur m9 t2 from ben]' }, { start: 7 }],
+    ['prompt', 'a delivery after a reminder', { prompt: '<system-reminder>a</system-reminder>[murmur m7 t2 from ann] hi' }, { start: 7 }],
+    ['prompt', 'a delivery in another session message', { prompt: 'Another Claude session sent a message: <cross-session-message>[murmur m8 t2 from ann] hi' }, { start: 8 }],
+    ['prompt', 'a typed quote of a delivery', { prompt: 'what is [murmur m7 t2 from ann]?' }, { typed: true }],
+    ['prompt', 'a task notification that quotes one', { prompt: '<system-reminder>a</system-reminder><task-notification>[murmur m7 t2' }, { start: 'kept' }],
+    ['prompt', 'a wrapped bell', { prompt: 'Another Claude session sent a message: ' + bellText(6) }, { start: 6 }],
+    ['prompt', 'a task notification', { prompt: '<task-notification>x' }, { start: 'kept' }],
+    ['prompt', 'the bell of a dashboard message', { prompt: bellText(5) }, { start: 5 }],
     ['prompt', 'another session', { prompt: 'Another Claude session sent a message: x' }, {}],
     ['prompt', 'no prompt', {}, {}],
     ['prompt', 'a user source', { prompt: 'go', source: 'user' }, { typed: true }],
@@ -646,7 +652,7 @@ describe('the open question', () => {
     ['prompt', 'a wakeup source', { prompt: 'go', source: 'loop_wakeup' }, {}],
     ['prompt', 'text after reminders', { prompt: ' <system-reminder>a</system-reminder>\n<system-reminder>b</system-reminder> go' }, { typed: true }],
     ['prompt', 'reminders alone', { prompt: '<system-reminder>a</system-reminder>\n' }, {}],
-    ['prompt', 'a murmur message after a reminder', { prompt: '<system-reminder>a</system-reminder>[murmur m1 t1] hi' }, {}],
+    ['prompt', 'a murmur message after a reminder', { prompt: '<system-reminder>a</system-reminder>[murmur m1 t1] hi' }, { start: 1 }],
     ['prompt', 'an unclosed reminder', { prompt: '<system-reminder>a' }, {}],
     ['prompt', 'a scheduled task', { prompt: '<scheduled-task name="x">' }, {}],
     ['prompt', 'a monitor event', { prompt: '<ci-monitor-event>' }, {}],

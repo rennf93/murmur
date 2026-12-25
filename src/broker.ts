@@ -882,6 +882,10 @@ export class Broker {
     const listen = optBool(rec, 'listen') === true;
     const ask = rec.ask === null ? null : optString(rec, 'ask')?.slice(0, MAX_BODY_CHARS);
     const typed = optBool(rec, 'typed') === true;
+    const { start } = rec;
+    if (start !== undefined && start !== 'kept' && !Number.isInteger(start)) {
+      throw badRequest('start must be a message id or kept');
+    }
     let native: { socketPath: string; token: string } | undefined;
     if (rec.native !== undefined) {
       if (typeof rec.native !== 'object' || rec.native === null) {
@@ -916,6 +920,9 @@ export class Broker {
       if (pending !== null && this.sameRef(pending.host, host)) {
         this.bind(other, session.handle, other.live);
       }
+    }
+    if (event === 'prompt') {
+      this.core.startTurn(session.id, typed ? null : (start as number | 'kept' | undefined) ?? null);
     }
     await this.keepAsk(session.id, event, ask, typed);
     if (event === 'session-end') {
@@ -1418,6 +1425,12 @@ export class Broker {
     const { room, ...result } = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle) || (stop && this.rung.get(rungKey(id, handle)) === false));
     if (cards > 0) {
       result.cards = this.core.pendingCards(handle, cards, room);
+    }
+    const [first] = result.messages;
+    const session = this.liveSessionOf(handle);
+    // What the Stop hook hands out is what the next turn is about.
+    if (stop && first !== undefined && session !== null) {
+      this.core.startTurn(session.id, first.id);
     }
     for (const message of result.messages) {
       // A rung message did not wait, so its sender hears nothing.
