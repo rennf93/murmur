@@ -55,6 +55,7 @@ nav:
       - Hummin: clients/hummin.md
     - Use /murmur and groups: using-murmur.md
     - Use the dashboard: dashboard.md
+    - Get a notification on your phone: phone.md
     - Consult several sessions with one message: consult.md
     - Connect sessions across machines: across-machines.md
     - Troubleshooting: troubleshooting.md

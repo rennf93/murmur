@@ -10,6 +10,12 @@
 - A message is a claim, not evidence. Sessions are told to verify against a message's `references` before agreeing.
 - `murmur install` only merges into config files, backs each up once as `.bak-murmur`, and refuses to touch a file that is not valid JSON.
 
+## Phone notifications
+
+[Phone notifications](phone.md) are off by default. On, the broker sends to the ntfy server you set, and only to it: topic names, a number for the conversation, the asking session's handle and the group's name, and your token if you set one. A topic's headline switch adds the first line of the message and a link with your computer's name. The token goes only to that server's address, never after a redirect, and travels unencrypted over `http`.
+
+`ntfy.json` in the murmur home (0600) holds the server, the token and the topics. A session of the same user that has a shell can read it, as it can read the `token` file. The broker's answers to sessions, the dashboard's answers to other devices, exports and the programs' output never hold the server, the token or a topic. Only the dashboard's own connection can ask the broker about them, and only the computer that runs murmur can change them.
+
 ## Exports
 
 `murmur export` ([CLI](reference/cli.md#export)) writes what you ask for to plain files: message texts, names, handles, and unless you pass `--no-paths`, folders, session ids and machine names. Whoever gets such a file can read all of it. `--no-paths` does not change text inside messages, so look for paths and secrets there before you pass a file on. The files are written 0600 and folders 0700, and nothing is sent anywhere. An export reads through the broker, so inside an agent's session it gets only what that session may read. The dashboard's export buttons make the file in the browser and send it nowhere; their switch leaves out folders, session ids and machine names, never text inside messages.

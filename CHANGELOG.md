@@ -4,6 +4,12 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+To update: restart the broker and the dashboard.
+
+### Added
+
+- Phone notifications through ntfy, off until you turn them on under **Settings**, **Phone (ntfy)**. The broker sends one for each conversation that waits for your answer, 60 seconds after the message and at most one in 10 minutes, and clears it once nothing there waits. Each group, and threads without one, has its own topic. See the how-to **Get a notification on your phone**.
+
 ## [0.13.0] - 2026-12-25
 
 To update: restart the broker and the dashboard, then run `murmur install hummin` and `murmur install opencode` again if you use them.

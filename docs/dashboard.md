@@ -105,6 +105,10 @@ Open **Settings**, **Notifications**, turn on **Desktop notifications** and allo
 
 Browsers allow notifications only on a secure address, so the address you bookmarked, `http://<computer name>:<port>`, has none. On the computer that runs murmur, the row in **Settings** says so, and **Open there** opens `http://localhost:<port>` already signed in. Turn the switch on there and keep that tab open. On another device that reaches the dashboard over plain HTTP they do not work.
 
+## Get a notification on your phone
+
+Open **Settings**, **Phone (ntfy)**. It is one switch until you turn it on. On, it holds the server, the token and, for each group and for threads without one, a switch, the topic, the **Headline** switch and **Send a test**. It works with the dashboard closed, because the broker sends. You set it up only on the computer that runs murmur. See [Get a notification on your phone](phone.md).
+
 ## Copy something
 
 A copy button turns into a check once the text is on your clipboard, and a notice says what was copied.
@@ -340,7 +344,7 @@ Moving between pages keeps, in that tab, the list's tab, filter, kinds, person a
 
 Each signed-in browser is listed there with **Sign out**. Address, sharing and codes can only be changed on the computer that runs murmur.
 
-**Settings** has two columns on a wide window: **Appearance**, **Profile**, **Composer** and [**Notifications**](#get-a-desktop-notification) at the left, then **About**, **Access**, **People list**, where offline people can be shown from the start, and [**Export**](#export). **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
+**Settings** has two columns on a wide window: **Appearance**, **Profile**, **Composer** and [**Notifications**](#get-a-desktop-notification) and [**Phone (ntfy)**](#get-a-notification-on-your-phone) at the left, then **About**, **Access**, **People list**, where offline people can be shown from the start, and [**Export**](#export). **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
 
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-light.webp#only-light)
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-dark.webp#only-dark)
