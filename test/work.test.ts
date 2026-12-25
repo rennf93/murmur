@@ -181,6 +181,65 @@ else if (!args.includes('cat-file')) process.exitCode = 1;`);
   });
 });
 
+describe('a repository that git fails in', () => {
+  it('gives one short reason without a path, however many fail', async () => {
+    const dir = join(root, 'failing');
+    for (const name of ['a', 'b']) mkdirSync(join(dir, name, '.git'), { recursive: true });
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    // Every folder below is a repository whose log fails, as one over the size limit does.
+    scriptTool(bin, 'git', `
+const args = process.argv.slice(2);
+const at = args[args.indexOf('-C') + 1];
+if (args.includes('rev-parse') && /[ab]$/.test(at)) process.stdout.write(at + '/.git\\n' + at + '\\n');
+else process.exitCode = 1;`);
+    const got = await findWork({ cwd: dir, cliSessionId: 's1', ask: { since, hashes: [] } }, { env: { PATH: bin } });
+    expect(got).toEqual({ commits: [], found: [], reason: 'a repository on this computer cannot be read' });
+  });
+});
+
+describe('the git settings of a user', () => {
+  const dir = join(root, 'settings');
+  beforeAll(() => {
+    newRepo(dir);
+    // The first commit of a repository, which log.showRoot is about.
+    commit(dir, 'Mine' + trailer(id('M')), ['a']);
+    checkpoint(dir, 'M', ['s9']);
+  });
+
+  it.each([
+    ['grep.patternType', 'fixed'],
+    ['log.showRoot', 'false'],
+    ['log.showSignature', 'true'],
+    ['log.follow', 'true'],
+    ['diff.orderFile', '/nowhere/order'],
+    ['diff.relative', 'true'],
+    ['color.ui', 'always'],
+    ['core.quotePath', 'true'],
+    ['i18n.logOutputEncoding', 'UTF-16'],
+  ])('do not change what is found: %s=%s', async (key, value) => {
+    const env = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: key, GIT_CONFIG_VALUE_0: value };
+    const got = await findWork({ cwd: dir, cliSessionId: 's9', ask: { since, hashes: [] } }, { env });
+    expect(got.commits).toEqual([expect.objectContaining({ title: 'Mine', files: ['a'], sessions: ['s9'] })]);
+  });
+});
+
+describe('a partial clone', () => {
+  it('is not fetched into, and a missing checkpoint gives the normal reason', async () => {
+    git(one, ['config', 'uploadpack.allowFilter', 'true']);
+    const part = join(root, 'part');
+    git(root, ['clone', '-q', '--no-local', '--no-checkout', '--filter=blob:none', 'file://' + one, part]);
+    git(part, ['fetch', '-q', '--filter=blob:none', 'origin', 'refs/entire/*:refs/entire/*']);
+    const missing = (): number => git(part, ['rev-list', '--objects', '--all', '--missing=print']).split('\n').filter((l) => l.startsWith('?')).length;
+    const before = missing();
+    expect(before).toBeGreaterThan(0);
+    const got = await find(part, 's1', [sha.shared!]);
+    expect(missing()).toBe(before);
+    expect(titles(got)).toEqual(['Shared work']);
+    expect(got.reason).toBe('a checkpoint on this computer cannot be read');
+  });
+});
+
 describe('the commits of a session', () => {
   it('are those whose checkpoint names it, with what the checkpoint counts', async () => {
     const got = await find(work, 's1');
@@ -260,7 +319,9 @@ describe('a named commit', () => {
     const kept = commit(join(broken, 'b'), 'kept');
     writeFileSync(join(broken, 'a', '.git', 'HEAD'), 'ref: refs/heads/main\n');
     writeFileSync(join(broken, 'a', '.git', 'refs', 'heads', 'main'), 'garbage\n');
-    expect(titles(await find(broken, 's1', [kept]))).toEqual(['kept']);
+    const got = await find(broken, 's1', [kept]);
+    expect(titles(got)).toEqual(['kept']);
+    expect(got.reason).toBe('a repository on this computer cannot be read');
   });
 });
 

@@ -63,8 +63,17 @@ describe('the one line of an error', () => {
     'Authorization: Bearer abc.def.ghi',
     'api_key="hunter2hunter2"',
     'id 0123456789abcdef0123456789abcdef01',
+    'connect postgres://app:Zebra!9quartz@db.example/prod failed',
   ])('hides what looks like a key in %s', (text) => {
     expect(oneLine(text)).toContain('[hidden]');
+  });
+
+  it.each([
+    ['postgres://app:Zebra!9@quartz@db.example/prod', 'postgres://app:[hidden]@db.example/prod'],
+    ['redis://:Zebra!9quartz@cache.example', 'redis://:[hidden]@cache.example'],
+    ['http://host.example:8080/a@b', 'http://host.example:8080/a@b'],
+  ])('hides only the password of %s', (text, shown) => {
+    expect(oneLine(text)).toBe(shown);
   });
 
   it('is one short line without control characters', () => {

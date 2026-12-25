@@ -26,13 +26,19 @@ export interface Answer {
 const ERROR_MAX = 300;
 const CALL_MS = 90_000;
 const ANSWER_MAX = 1024 * 1024;
-const SECRETS = [
+// The kinds of keys that can be told by how they look or stand.
+const KEYS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----.*/g,
   /\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{8,}/g,
   /\b(?:gh[opsur]_|github_pat_|xox[abposr]-|AIza|AKIA|ASIA)[A-Za-z0-9_-]{10,}/g,
   /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
   /(?<=\bBearer\s+)\S+/gi,
   /(?<=(?:key|token|secret|password)["']?\s*[:=]\s*["']?)[^\s"',}]{6,}/gi,
+  // The password inside an address.
+  /(?<=:\/\/[^\s/:@]*:)[^\s/?#]+(?=@)/g,
+];
+const SECRETS = [
+  ...KEYS,
   // Any other long run of letters and digits.
   /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}/g,
 ];
@@ -42,10 +48,13 @@ const flat = (text: string): string => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '
 // One line without control characters. It keeps ids and long names, which the next function would hide.
 export const plainLine = (text: string, max: number): string => flat(text).slice(0, max);
 
-// The same for an error or a note: without anything that looks like a key, too.
-export function oneLine(text: string, max = ERROR_MAX): string {
-  return SECRETS.reduce((out, secret) => out.replace(secret, '[hidden]'), flat(text)).slice(0, max);
-}
+const hidden = (secrets: RegExp[], text: string): string => secrets.reduce((out, secret) => out.replace(secret, '[hidden]'), flat(text));
+
+// For a title: hashes and long names stay.
+export const hideKeys = (text: string): string => hidden(KEYS, text);
+
+// The same for an error or a note, where any long run is hidden too.
+export const oneLine = (text: string, max = ERROR_MAX): string => hidden(SECRETS, text).slice(0, max);
 
 // The provider's own words, one line of at most 300 characters without anything that looks like a key.
 export class ModelError extends Error {

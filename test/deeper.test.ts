@@ -107,6 +107,17 @@ describe('the deeper search', () => {
     expect(tool.calls()).toEqual([]);
   });
 
+  it.each([
+    ['a key', 'sk-' + 'invented0invented0invented0'],
+    ['a password in an address', 'Zebra!9quartz'],
+  ])('keeps %s in a title out of the line', async (_, secret) => {
+    const heading = 'set it to ' + (secret.startsWith('sk-') ? secret : 'postgres://app:' + secret + '@db.example');
+    const tool = entire(json({ results: [{ ...fact, heading }] }));
+    const got = await goDeeper('tokens', { brain: true, online: false }, { both: false, cwd: repo }, tool.set);
+    expect(got.lines[0]).toContain('[hidden]');
+    expect(got.lines[0]).not.toContain(secret);
+  });
+
   it('says nothing where there is no Brain', async () => {
     const tool = entire(json({ query: 'q', blind_spot: 'no brain here' }));
     expect(await goDeeper('q', BOTH, { both: true, cwd: repo }, tool.set)).toEqual({ lines: [], notes: [] });
