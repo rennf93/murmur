@@ -16,6 +16,7 @@ import {
   WAIT_MAX_MS,
   deliveryTag,
   replyFooter,
+  ONE_ANSWERS,
   renderCard,
   renderDelivery,
   type MessageSummary,
@@ -206,6 +207,19 @@ describe('v0.2 helpers', () => {
     const m = { ...base, sender: 'sam', owner, references: ['a.ts'] };
     expect(renderDelivery(m, 'body', ['bob']).split('\n')).toEqual(['[murmur m5 t2 s1 from sam to bob]', said, 'body', 'refs: a.ts', replyFooter(m)]);
     expect(renderCard({ ...m, kind: 'fyi' })).toContain(' FYI from sam' + mark + '] x ');
+  });
+
+  it.each([
+    ['the owner to several', { owner: 'dashboard' as const }, true, true],
+    ['the owner to several, by command', { owner: 'command' as const }, true, true],
+    ['the owner to everyone', { owner: 'dashboard' as const, everyone: true as const }, true, true],
+    ['the owner to one', { owner: 'dashboard' as const }, false, false],
+    ['a session to several', {}, true, false],
+  ])('says before the footer that one answer can be enough: %s', (_what, more, several, says) => {
+    const m = { ...base, references: ['a.ts'], ...more };
+    const lines = renderDelivery(m, 'body', ['@crew'], true, false, null, several).split('\n');
+    expect(lines.slice(-3)).toEqual([...(says ? ['refs: a.ts', ONE_ANSWERS] : ['body', 'refs: a.ts']), replyFooter(m)]);
+    expect(renderCard(m)).not.toContain(ONE_ANSWERS);
   });
 
   it('rings with the message id and without the delivery tag', () => {

@@ -11,6 +11,7 @@ import {
   MAP_THREADS,
   SEARCH_MAX_TERMS,
   MAX_BODY_CHARS,
+  ONE_ANSWERS,
   PULL_CHARS,
   MurmurError,
   RATE_MAX_SENDS,
@@ -2257,6 +2258,20 @@ describe('status from sessions', () => {
   it('reports a null client for peers without sessions', () => {
     register('plain');
     expect(peerOf('plain').client).toBeNull();
+  });
+});
+
+describe('what the owner sends to a group', () => {
+  it.each([
+    ['two members', ['alpha', 'beta'], true],
+    ['one member', ['alpha'], false],
+  ])('of %s says on push and on pull whether one answer can be enough', (_what, members, says) => {
+    register('boss', 'alpha', 'beta');
+    store.upsertPeer('boss', null, null, true, now);
+    core.groups('create', 'crew', members);
+    const { pushes } = core.send('boss', { threadId: null, to: ['@crew'], body: 'who takes it?', dashboard: true });
+    expect(pushes.map((p) => p.text.includes(ONE_ANSWERS))).toEqual(members.map(() => says));
+    expect(core.pendingPush('alpha', 5).texts.map((t) => t.includes(ONE_ANSWERS))).toEqual([says]);
   });
 });
 

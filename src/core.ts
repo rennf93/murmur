@@ -769,7 +769,6 @@ export class MurmurCore {
     // unless the sender belongs to other groups only.
     const group = plain && groups.length === 1 && this.writesInto(sender, groups[0] as string) ? (groups[0] as string) : null;
     let existing = arg.threadId;
-    let home = owned;
     let closedTopic = false;
     if (topic !== undefined) {
       const named = (of: string | null) => this.store.namedThreads(of, sender).find((t) => sameTopic(t.name, topic));
@@ -792,7 +791,7 @@ export class MurmurCore {
       existing = null;
     }
     const team = existing ?? continues;
-    const target = team === undefined ? home : this.store.threadMeta(team)?.group ?? null;
+    const target = team === undefined ? owned : this.store.threadMeta(team)?.group ?? null;
     // What a session asks its user goes out from everywhere.
     if (team !== undefined && arg.quoted !== true) {
       this.checkIn(team, sender);
@@ -818,7 +817,7 @@ export class MurmurCore {
     let threadId: number;
     if (existing === null) {
       const from = continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) };
-      threadId = this.store.createThread(sender, ts, from, from === undefined ? home : null);
+      threadId = this.store.createThread(sender, ts, from, from === undefined ? owned : null);
       if (topic !== undefined && from === undefined) {
         this.store.updateThread(threadId, { name: topic });
       }
@@ -1067,7 +1066,7 @@ export class MurmurCore {
     const shell = !this.hasTools(recipient);
     const added = this.wasAdded(row, recipient);
     const { to, group } = this.addressed(row, message.groups, recipients);
-    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group);
+    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1);
     return { message, footer: replyFooter(message, shell, added), text };
   }
 
