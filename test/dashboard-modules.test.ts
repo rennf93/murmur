@@ -37,7 +37,9 @@ const GLOBALS = new Set([...Object.getOwnPropertyNames(globalThis), 'window', 'd
   'innerWidth', 'innerHeight', 'getSelection', 'open', 'Node', 'Element', 'HTMLElement', 'DocumentFragment', 'EventSource', 'ResizeObserver',
   'IntersectionObserver', 'MutationObserver', 'CSS', 'scrollTo', 'Image', 'XMLSerializer',
   // theme.js, a plain script every page loads first.
-  'root', 'mqDark']);
+  'root', 'mqDark',
+  // A worker's own name for its window.
+  'self']);
 
 /** Names a module uses and neither declares nor imports. Coarse on purpose: a name declared anywhere in the file counts. */
 function unknownNames(all: Node[]): string[] {

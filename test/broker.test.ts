@@ -696,7 +696,7 @@ describe('native transport sends', () => {
     expect(stack.store.getDeliveries(result.messageId)[0]).toMatchObject({ recipient: 'bob', state: 'sent' });
     expect(stack.store.messageById(result.messageId)?.truncated).toBe(true);
     expect(fake.calls[0]?.text).toContain(
-      'x'.repeat(MAX_BODY_CHARS) + '\n[truncated: full body stored, read it with murmur_thread full: true]',
+      'x'.repeat(MAX_BODY_CHARS) + '\n[truncated: full body stored, read it with murmur_thread messageId ' + String(result.messageId) + ']',
     );
     expect(fake.calls[0]?.text).not.toContain('x'.repeat(MAX_BODY_CHARS + 1));
   });
@@ -3171,7 +3171,7 @@ describe('fetch-push texts', () => {
     expect(fetched.texts).toHaveLength(1);
     const text = fetched.texts?.[0] ?? '';
     expect(text.startsWith(deliveryTag(sent.messageId) + 't' + String(sent.threadId) + ' s0 from alice to bob, carol]\n')).toBe(true);
-    expect(text).toContain('[truncated: full body stored, read it with murmur_thread full: true]');
+    expect(text).toContain('[truncated: full body stored, read it with murmur_thread messageId ');
     expect(text).toContain('\nrefs: x, y\n');
     expect(text.endsWith('plain text never reaches the sender)')).toBe(true);
   });
@@ -4754,6 +4754,7 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const plain = JSON.stringify(stack.core.inbox('beta', true, true));
     expect(await ask(beta, 'beta')).toBe(JSON.stringify(stack.core.inbox('beta', true)));
     expect(await ask(command, 'beta')).toBe(plain);
+    expect((JSON.parse(await ask(page, 'beta')) as InboxResult).upTo).toBe(stack.store.newestMessageId());
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).threads).toEqual(
       (JSON.parse(plain) as InboxResult).threads.map((t) => ({ ...t, group: 'crew', name: 'releases' })));
     expect(owner).not.toBe('beta');
@@ -4777,6 +4778,7 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     expect(found.hits.map((h) => h.id)).toEqual([sent.messageId]);
     const theirs = await req<InboxResult>(owner.client, { type: 'inbox', unreadOnly: true, handle: 'beta' });
     expect(theirs).toMatchObject({ handle: 'beta', unreadTotal: 1 });
+    expect(theirs).not.toHaveProperty('upTo');
     expect(await req<InboxResult>(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'alpha' })).toMatchObject({ handle: 'alpha' });
     await expect(req(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'beta' })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads another inbox' });
     await expect(req(owner.client, { type: 'inbox', unreadOnly: true, handle: 'ghost' })).rejects.toMatchObject({ code: 'unknown_handle' });
@@ -5077,6 +5079,45 @@ describe('tags over the broker', () => {
   });
 });
 
+describe('what a session heard of replies to others', () => {
+  async function three(): Promise<{ stack: Stack; cat: MurmurClient; threadId: number; messageId: number; news: () => Promise<string | undefined> }> {
+    const stack = await buildStack();
+    addOwner(stack);
+    const { client: ann } = await connectPeer(stack, { handle: 'ann' });
+    const { client: ben } = await connectPeer(stack, { handle: 'ben' });
+    const { client: cat } = await connectPeer(stack, { handle: 'cat' });
+    const { threadId, messageId } = await req<SendResult>(ann, { type: 'send', threadId: null, to: ['ben', 'cat'], body: 'who can?' });
+    await req(ben, { type: 'reply', messageId, body: 'I can' });
+    const news = async (): Promise<string | undefined> => (await req<FetchPushResult>(cat, { type: 'fetch-push', handle: 'cat', limit: 0, news: true })).news;
+    return { stack, cat, threadId, messageId, news };
+  }
+
+  it('gives nothing to a hook that does not ask, and moves no mark', async () => {
+    const { cat, news } = await three();
+    expect((await req<FetchPushResult>(cat, { type: 'fetch-push', handle: 'cat', limit: 10, cards: 20 })).news).toBeUndefined();
+    await expect(news()).resolves.toContain('from ben');
+  });
+
+  it.each<[string, (threadId: number, messageId: number) => Record<string, unknown>, boolean]>([
+    ['its newest rows', () => ({ sinceSeq: null, full: false }), false],
+    ['the rows since a seq', () => ({ sinceSeq: 0, full: true }), false],
+    ['one message', (_t, messageId) => ({ sinceSeq: null, full: false, messageId }), true],
+    ['the rows around a seq', () => ({ sinceSeq: null, full: false, around: 0 }), true],
+  ])('counts the thread as seen when the session reads %s', async (_what, read, stillNews) => {
+    const { cat, threadId, messageId, news } = await three();
+    await req(cat, { type: 'thread', threadId, ...read(threadId, messageId) });
+    expect((await news()) !== undefined).toBe(stillNews);
+  });
+
+  it('keeps no mark for the owner', async () => {
+    const { stack, threadId } = await three();
+    const { client } = await connectPeer(stack);
+    await req(client, { type: 'register', owner: true, clientKind: 'cli' });
+    await req(client, { type: 'thread', threadId, sinceSeq: null, full: true });
+    expect(stack.store.toldSeq('boss', threadId)).toBeNull();
+  });
+});
+
 describe('the open question of a session', () => {
   interface Asking {
     stack: Stack;
@@ -5152,8 +5193,99 @@ describe('the open question of a session', () => {
     await expect(req(owner.client, { type: 'health' })).resolves.toMatchObject({ refused: { total: 0 } });
   });
 
+  // A session, and beta who writes to it.
+  async function started(): Promise<Asking & { start: () => number | null; from: (body?: string, to?: string) => Promise<SendResult>; beta: MurmurClient; turn: (start: number) => Promise<SessionResult> }> {
+    const a = await asking();
+    const { client: beta } = await connectPeer(a.stack, { handle: 'beta' });
+    const start = (): number | null => a.stack.store.sessionsForHandle('asker')[0]!.start;
+    const from = (body = 'do it', to = 'asker'): Promise<SendResult> => req<SendResult>(beta, { type: 'send', threadId: null, newThread: true, to: [to], body });
+    const turn = (n: number): Promise<SessionResult> => a.hook('prompt', { start: n });
+    return { ...a, start, from, beta, turn };
+  }
+
+  it.each<[string, Record<string, unknown>, 'first' | null]>([
+    ['a typed prompt', { typed: true }, null],
+    ['a prompt of an older hook', {}, null],
+    ['a task notification', { start: 'kept' }, 'first'],
+    ['an id that was never sent to this session', { start: 'other' }, null],
+    ['an id that does not exist', { start: 999 }, null],
+    ['typed with an id', { typed: true, start: 'first' }, null],
+  ])('knows what started the turn, after %s', async (_name, extra, left) => {
+    const { start, from, turn, hook } = await started();
+    const first = (await from()).messageId;
+    const other = (await from('not yours', 'boss')).messageId;
+    await turn(first);
+    expect(start()).toBe(first);
+    const given = { first, other } as Record<string, number>;
+    await hook('prompt', { ...extra, ...(typeof extra.start === 'string' && extra.start in given ? { start: given[extra.start] } : {}) });
+    expect(start()).toBe(left === null ? null : first);
+  });
+
+  it('keeps the start over a session start, a stop with nothing to hand out and a restart', async () => {
+    const s = await started();
+    const first = (await s.from()).messageId;
+    await s.turn(first);
+    await s.hook('session-start');
+    await s.hook('stop', { ask: null });
+    await req(s.client, { type: 'fetch-push', handle: 'asker', limit: 10 });
+    expect(s.start()).toBe(first);
+    s.client.close();
+    await s.stack.broker.stop();
+    const store = Store.open(s.stack.paths.dbPath);
+    expect(store.sessionsForHandle('asker')[0]!.start).toBe(first);
+    store.close();
+  });
+
+  it('takes the first message the Stop hook hands out as the start of the next turn', async () => {
+    const s = await started();
+    await s.turn((await s.from()).messageId);
+    await s.from('two');
+    await s.from('three');
+    await s.hook('stop', { ask: null });
+    const handed = await req<FetchPushResult>(s.client, { type: 'fetch-push', handle: 'asker', limit: 10 });
+    expect(handed.messages.length).toBeGreaterThan(1);
+    expect(s.start()).toBe(handed.messages[0]!.id);
+  });
+
+  it('neither answers the owner nor comes back from their wait', async () => {
+    const s = await started();
+    const owner = await connectPeer(s.stack);
+    await req(owner.client, { type: 'register', owner: true, clientKind: 'cli' });
+    const first = await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['asker'], body: 'do it' });
+    await s.turn(first.messageId);
+    await s.hook('stop', { ask: 'Go?' });
+    expect(s.inbox()).toEqual(['Go?']);
+    await expect(req(owner.client, { type: 'wait', threadId: first.threadId, until: 'any_replied', timeoutMs: 0 }))
+      .resolves.toMatchObject({ conditionMet: false, replies: [] });
+  });
+
+  it.each<[string, (s: Awaited<ReturnType<typeof started>>) => Promise<unknown>, number]>([
+    ['nothing', async () => {}, 1],
+    ['a task notification', (s) => s.hook('prompt', { start: 'kept' }), 2],
+    ['the Stop hook handing out a message', (s) => req(s.client, { type: 'fetch-push', handle: 'asker', limit: 10 }), 2],
+  ])('sends what changed to the feed, after %s between two stops', async (_what, between, written) => {
+    const s = await started();
+    const first = await s.from();
+    await s.turn(first.messageId);
+    // Queued before the question, so handing it out later puts nothing after it.
+    await req(s.beta, { type: 'send', threadId: first.threadId, to: ['asker'], body: 'more' });
+    await s.hook('stop', { ask: 'Go?' });
+    const tail = (changedAfter?: number): Promise<TailResult> => req<TailResult>(s.client, { type: 'tail', afterId: 1000, ...(changedAfter === undefined ? {} : { changedAfter }) });
+    const before = await tail();
+    expect(before.changed).toBeUndefined();
+    await between(s);
+    await s.hook('stop', { ask: 'Go now?' });
+    expect(s.inbox()).toEqual(['Go now?']);
+    expect(s.stack.store.inboxFor('boss', false).messages).toHaveLength(written);
+    const after = await tail(before.change);
+    expect(after.changed?.map((m) => [m.body, m.recipients]) ?? []).toEqual(written === 1 ? [['Go now?', ['boss']]] : []);
+    expect((await tail(after.change)).changed).toBeUndefined();
+  });
+
   it.each([
     [{ ask: 4 }, 'ask must be a string'],
+    [{ start: 'x' }, 'start must be a message id or kept'],
+    [{ start: 1.5 }, 'start must be a message id or kept'],
     [{ typed: 1 }, 'typed must be a boolean'],
   ])('refuses %o', async (extra, message) => {
     const { hook } = await asking();

@@ -210,6 +210,8 @@ export interface InboxResult {
   handle: string;
   unreadTotal: number;
   threads: InboxThread[];
+  // Only for the dashboard: the newest message of the bus when this was read.
+  upTo?: number;
 }
 
 // Digest by default: summaries only. full: true adds every body.
@@ -281,6 +283,9 @@ export interface MapResult {
 
 export interface TailResult {
   messages: Array<MessageFull & { recipients: string[] }>;
+  // The number to name as changedAfter next.
+  change: number;
+  changed?: Array<MessageFull & { recipients: string[] }>;
 }
 
 // One line per thread for murmur_thread without a threadId; lastAt is epoch ms.
@@ -434,6 +439,8 @@ export interface FetchPushResult {
   texts?: string[];
   // One line per queued notify-mode message, oldest first.
   cards?: string[];
+  // Replies to others in the handle's threads, one line a thread; only when asked for.
+  news?: string;
 }
 
 export interface RegisterResult {
@@ -578,6 +585,8 @@ export interface SessionMessage {
   ask?: string | null;
   // A person typed this prompt.
   typed?: boolean;
+  // The message that started the turn of a prompt no person typed; kept: the same as before.
+  start?: number | 'kept';
 }
 
 // An adapter confirms its host session accepted these pushed messages.
@@ -687,6 +696,8 @@ export interface TailMessage {
   type: 'tail';
   afterId: number;
   limit?: number;
+  // Also the messages rewritten after this change.
+  changedAfter?: number;
 }
 
 export interface ThreadsMessage {
@@ -827,6 +838,8 @@ export interface FetchPushMessage {
   limit: number;
   // How many notify-mode cards to hand over; absent or 0 means none.
   cards?: number;
+  // Also the line on replies to others, in the room the cards leave.
+  news?: boolean;
 }
 
 export interface UsageMessage {
@@ -977,12 +990,13 @@ export function firstLine(body: string): string {
   return line;
 }
 
-export function truncateForDelivery(body: string): { delivered: string; truncated: boolean } {
+// The cut names the call that gives the message whole.
+export function truncateForDelivery(body: string, messageId: number): { delivered: string; truncated: boolean } {
   if (body.length <= MAX_BODY_CHARS) {
     return { delivered: body, truncated: false };
   }
   return {
-    delivered: body.slice(0, MAX_BODY_CHARS) + '\n[truncated: full body stored, read it with murmur_thread full: true]',
+    delivered: body.slice(0, MAX_BODY_CHARS) + '\n[truncated: full body stored, read it with murmur_thread messageId ' + String(messageId) + ']',
     truncated: true,
   };
 }

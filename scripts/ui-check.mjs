@@ -165,6 +165,41 @@ const HELPERS = `window.__c = {
   },
 };`;
 
+const runIn = (page) => async (expression) => {
+  const { result, exceptionDetails } = await page('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+  return result.value;
+};
+/* In a browser of its own, behind another tab: a question gives a notification, the answer closes it, and a page change leaves it. */
+async function notices({ newPage, send }) {
+  const { browserContextId } = await send('Target.createBrowserContext');
+  const { page, goto } = await newPage({ browserContextId, newWindow: true });
+  const run = runIn(page);
+  await goto('chat');
+  await send('Browser.grantPermissions', { browserContextId, origin: await run('location.origin'), permissions: ['notifications'] });
+  await run(`localStorage.setItem('murmur-notify', '1')`);
+  await (await newPage({ browserContextId })).page('Page.bringToFront');
+  const shown = async (want) => {
+    let got;
+    for (let left = 60; left > 0; left--) {
+      got = await run(`navigator.serviceWorker.getRegistration('/notices/').then((r) => r ? r.getNotifications() : [])
+        .then((all) => all.map((n) => [n.title, n.body, n.tag].join(' | ')).join())`);
+      if (got === want) return;
+      await new Promise((done) => setTimeout(done, 200));
+    }
+    failed.push(`notices: "${got}", not "${want}"`);
+  };
+  const ask = (text) => run(`import('/state.js').then(({ state }) => window.murmurDemo.post(180, 'api-lead', ${JSON.stringify(text)}, { [state.owner]: 'delivered' }, { kind: 'question' }).id)`);
+  const id = await ask('Which region first?\nThe second line.');
+  await shown('api-lead in @team-api | Which region first? | murmur-thread-180');
+  await run(`fetch('/api/reply', { method: 'POST', body: JSON.stringify({ messageId: ${id}, body: 'The north one.' }) }).then(() => 0)`);
+  await shown('');
+  await ask('And then?');
+  await shown('api-lead in @team-api | And then? | murmur-thread-180');
+  await goto('groups');
+  await new Promise((done) => setTimeout(done, 1000));
+  await shown('api-lead in @team-api | And then? | murmur-thread-180');
+}
 async function check({ newPage, listeners }, size, [link, file, ready]) {
   const where = `${link} at ${String(size.width)}`;
   const wrong = [];
@@ -180,11 +215,7 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     }
   };
   listeners.add(listen);
-  const run = async (expression) => {
-    const { result, exceptionDetails } = await page('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value;
-  };
+  const run = runIn(page);
   // Looks are counted, not time: a page that stood still first gets to do what was due.
   const until = (test, ms) => run(`(async () => {
     for (let left = ${ms / 25}; ; left--) {
@@ -464,6 +495,36 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     }
   };
 
+  // No badge lies over the count, at any width of the list, also while rows are picked.
+  const clear = async () => {
+    await load('chat?list=threads&show=all', '#threadlist [role=option] .badge.ink');
+    await run(`Promise.all([...document.querySelectorAll('#threadlist [role=option]:has(.badge.ink)')].map((row) =>
+      fetch('/api/thread-update', { method: 'POST', body: JSON.stringify({ threadId: Number(row.dataset.id), archived: true }) }))).then(() => 0)`);
+    for (const width of [320, 390, 1024, 1440]) {
+      await page('Emulation.setDeviceMetricsOverride', { ...size, width, deviceScaleFactor: 1, mobile: false });
+      await load('chat?list=threads&show=all', '#threadlist [role=option] .badge.ink');
+      let tall = null;
+      for (const picking of [false, true]) {
+        if (picking) await run(`document.querySelector('#threadlist .chk').click()`);
+        // A picked row slides to its indent: measured once it stands.
+        await settled();
+        const { both, over, high } = await run(`${frames}.then(() => {
+          const rows = [...document.querySelectorAll('#threadlist [role=option]')];
+          const lies = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+          return { both: rows.filter((row) => row.querySelector('.tags .badge.ink') && row.textContent.includes('Archived')).length,
+            high: rows.map((row) => row.offsetHeight).join(' '),
+            over: rows.flatMap((row) => [...row.querySelectorAll('.row-bot .badge')].filter((n) => n.checkVisibility()
+              && lies(n.getBoundingClientRect(), row.querySelector('.count-l').getBoundingClientRect())).map((n) => window.__c.name(n))) };
+        })`);
+        if (!both) fail(`rows: at ${width}: no archived row that waits`);
+        for (const what of over) fail(`rows: at ${width}${picking ? ' while picking' : ''}: lies over the count: ${what}`);
+        if (tall !== null && high !== tall) fail(`rows: at ${width}: picking changes their height`);
+        tall = high;
+      }
+    }
+    await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
+  };
+
   try {
     await page('Log.enable');
     await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
@@ -504,6 +565,7 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     if (link === 'chat') {
       // Chat remembers the list, so this comes after everything else.
       await rows();
+      if (size.width > 1000) await clear();
       await load('chat?list=people', '.peer');
       await audit('body', 'in People: ');
       await axe('html', 'in People: ');
@@ -527,12 +589,14 @@ const jobs = SIZES.flatMap((size) => PAGES.map((p) => [size, p]));
 await withChrome('murmur-ui-check-', async (bus) => {
   const done = [];
   let next = 0;
+  const noticed = notices(bus);
   await Promise.all(Array.from({ length: 8 }, async () => {
     while (next < jobs.length) {
       const i = next++;
       done[i] = await check(bus, ...jobs[i]);
     }
   }));
+  await noticed;
   console.log(done.join('\n'));
 });
 console.log(`NO_TIP:${NO_TIP.map(([selector, reason], i) => `\n  ${selector}: ${reason} (${String(covered[i].size)})`).join('') || ' empty'}`);

@@ -374,9 +374,9 @@ const plugin: Plugin = async ({ client, directory }) => {
         const c = ensure(sessionID);
         await c.ready;
         if (!c.handle) return;
-        const r = await rpc(c, { type: 'fetch-push', handle: c.handle, limit: 0, cards: CARDS_PER_PULL }, CARDS_TIMEOUT_MS);
+        const r = await rpc(c, { type: 'fetch-push', handle: c.handle, limit: 0, cards: CARDS_PER_PULL, news: true }, CARDS_TIMEOUT_MS);
         const cards = Array.isArray(r?.cards) ? r.cards.filter((x: unknown) => typeof x === 'string') : [];
-        const parts = [...(c.intro === c.told ? [] : [c.intro]), ...(cards.length === 0 ? [] : ['[murmur cards]\n' + cards.join('\n')])].filter(Boolean);
+        const parts = [...(c.intro === c.told ? [] : [c.intro]), ...(cards.length === 0 ? [] : ['[murmur cards]\n' + cards.join('\n')]), ...(typeof r?.news === 'string' ? [r.news] : [])].filter(Boolean);
         c.told = c.intro;
         if (parts.length === 0) return;
         // Parts sort by id; 0xfff is the highest same-millisecond counter, so this part comes last.
@@ -461,7 +461,7 @@ const plugin: Plugin = async ({ client, directory }) => {
           ctxCall({ type: 'search', query: a.query, kinds: a.kinds, sender: a.sender, threadId: a.threadId, current: a.current, limit: a.limit }, ctx),
       }),
       murmur_thread: tool({
-        description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, that message and its replies, full bodies. With threadId, read a thread: first lines, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state or group (empty for none), also names, resolves or moves it; resolving tells the participants and marks your waiting messages done. leave stops its messages to you until the owner adds you back.',
+        description: 'Without threadId or messageId, list the newest threads (limit, max 50). With messageId alone, that message whole, and its replies. With threadId, read a thread: first lines, full bodies with full, only newer than sinceSeq, or the rows near a seq with around and radius. With threadId and name, state or group (empty for none), also names, resolves or moves it; resolving tells the participants and marks your waiting messages done. leave stops its messages to you until the owner adds you back.',
         args: {
           threadId: s.number().optional(),
           limit: s.number().optional(),

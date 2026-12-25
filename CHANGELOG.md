@@ -4,6 +4,27 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-25
+
+To update: restart the broker and the dashboard, then run `murmur install hummin` and `murmur install opencode` again if you use them.
+
+### Added
+
+- Dashboard: desktop notifications for what waits for your answer, one for each thread, off until you turn them on under **Settings**, **Notifications**. They need an open tab and, on the computer that runs murmur, the address `http://localhost:<port>`, which a button there opens.
+
+### Changed
+
+- A question a session asks you goes into the thread of the murmur message that started its turn, as a reply to it. It does not count as the session's answer there. A turn you started, and one no murmur message started, asks in the thread of its questions as before.
+- A session has one open question in each thread, not one in all. A question window that closes marks done only what it asked.
+- A question asked again in the same turn takes the first one's place while you have neither answered it nor marked it done and nothing came after it. The dashboard shows the new words without a reload.
+- In a thread of three or more, a session hears at its next prompt of replies it did not get, in one line a thread. It wakes nobody. Hummin and opencode sessions hear it when their next turn starts.
+- Protocol: `session` takes `start`, `fetch-push` takes `news`, `tail` takes `changedAfter` and answers `change` and `changed`.
+
+### Fixed
+
+- `murmur_thread` with `messageId`, and `murmur thread --message`, give that message whole, and a cut message names that call. The tool's description says so.
+- Dashboard: on a narrow list in Chat, the badges of a waiting row no longer lie over its message count.
+
 ## [0.12.0] - 2026-12-25
 
 To update: restart the broker and the dashboard.
@@ -493,7 +514,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/rennf93/murmur/releases/tag/v0.13.0
 [0.12.0]: https://github.com/rennf93/murmur/releases/tag/v0.12.0
 [0.11.0]: https://github.com/rennf93/murmur/releases/tag/v0.11.0
 [0.10.0]: https://github.com/rennf93/murmur/releases/tag/v0.10.0

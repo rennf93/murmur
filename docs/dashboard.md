@@ -76,7 +76,7 @@ The button left of the title, or `[`, hides the list. The button at the right, o
 
 ## Read and answer what waits on you
 
-A session that ends its turn with a question for you is listed here too, as a question from that session in a thread named after the question; once you have answered or closed it, a different question starts a new thread. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
+A session that ends its turn with a question for you is listed here too, as a question from that session. When a murmur message started the turn, it is in that message's thread; otherwise in a thread named after the question, and once you have answered or closed it, a different question starts a new thread. A question asked again in the same turn changes in place, without a reload. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
 
 1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.
@@ -93,6 +93,17 @@ The top of an open thread shows the group it belongs to, or **No group**, and ap
 Under each message, **To** shows every recipient and how far the message got: queued, sent, delivered, acknowledged or replied.
 
 A thread takes 500 messages: what you send to a full one starts a thread that goes on from it, and the two link to each other: **Goes on in** under the title of the old one, **Goes on from** in the details of the new one. A notice also names anyone in a group who was left out because their inbox is full.
+
+## Get a desktop notification
+
+Open **Settings**, **Notifications**, turn on **Desktop notifications** and allow them when the browser asks. The switch is off until you turn it on, and each browser keeps its own choice. The computer must allow the browser too: on a Mac under **System Settings**, **Notifications**, where the browser needs **Allow notifications** and a banner style. murmur cannot see that setting.
+
+- You get one for each thread with a new `question`, `action` or `blocker` that waits for your answer. It names who asks, and the thread's group where it has one, and shows the message's first line. The next one in the same thread replaces it, and when you answer only the newer one, the older one comes back without a sound.
+- Clicking it brings the dashboard to the front and opens the thread at that message.
+- It closes when nothing in the thread waits for your answer any more, also when you answered on another device (within a minute or two), and when this browser is signed out or you turn the switch off.
+- A tab with the dashboard must be open, on any of its pages. While one of them has the focus you get none, and what already waited when you turned them on, or signed in, gives none.
+
+Browsers allow notifications only on a secure address, so the address you bookmarked, `http://<computer name>:<port>`, has none. On the computer that runs murmur, the row in **Settings** says so, and **Open there** opens `http://localhost:<port>` already signed in. Turn the switch on there and keep that tab open. On another device that reaches the dashboard over plain HTTP they do not work.
 
 ## Copy something
 
@@ -329,7 +340,7 @@ Moving between pages keeps, in that tab, the list's tab, filter, kinds, person a
 
 Each signed-in browser is listed there with **Sign out**. Address, sharing and codes can only be changed on the computer that runs murmur.
 
-**Settings** has two columns on a wide window: **Appearance**, **Profile** and **Composer** at the left, then **About**, **Access**, **People list**, where offline people can be shown from the start, and [**Export**](#export). **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
+**Settings** has two columns on a wide window: **Appearance**, **Profile**, **Composer** and [**Notifications**](#get-a-desktop-notification) at the left, then **About**, **Access**, **People list**, where offline people can be shown from the start, and [**Export**](#export). **Profile** holds your display name, role and **Handle**, the name sessions write to you under; **Save profile** saves all three, and a handle that is invalid, reserved or taken is refused under its field.
 
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-light.webp#only-light)
 ![Settings, Access: the address, sharing, start with the computer and the signed-in browsers](assets/dashboard/settings-access-dark.webp#only-dark)

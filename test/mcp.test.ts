@@ -1,3 +1,5 @@
+import type { MessageFull } from '../src/protocol.js';
+import { MAX_BODY_CHARS } from '../src/protocol.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -455,6 +457,19 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect((await call<SearchResult>(sdk, 'murmur_search', { query: 'port' })).hits).toHaveLength(2);
     const fyi = await call<SendResult>(sdk, 'murmur_send', { to: ['peerone'], body: 'heads up', kind: 'fyi' });
     expect(stack.store.messageById(fyi.messageId)?.mode).toBe('notify');
+  });
+
+  it('gives a long message whole for its id, and leaves its replies cut', async () => {
+    const stack = await buildStack();
+    const { sdk } = await pair(stack);
+    const peer = await connectRaw(stack, 'peerone');
+    await call<RegisterResult>(sdk, 'murmur_name', { handle: 'mcpagent' });
+    const long = 'x'.repeat(MAX_BODY_CHARS + 1) + ' end';
+    const sent = await call<SendResult>(sdk, 'murmur_send', { to: ['peerone'], body: long });
+    await req(peer.client, { type: 'reply', messageId: sent.messageId, body: long });
+    const [asked, reply] = (await call<ThreadResult>(sdk, 'murmur_thread', { messageId: sent.messageId })).messages as MessageFull[];
+    expect(asked!.body).toBe(long);
+    expect(reply!.body).toContain('read it with murmur_thread messageId ' + String(reply!.id) + ']');
   });
 
   it('names, resolves and moves a thread through murmur_thread, and a topic splits a group send', async () => {

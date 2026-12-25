@@ -1011,6 +1011,34 @@ describe('copying', () => {
     expect(col.find((n) => n.dataset.tip === 'Copy m3')).toEqual([]);
   });
 
+  it.each(['change', 'reconnect'])('puts the new words of a question into its card on a %s', async (how) => {
+    let body = 'Go now?';
+    await open('usage', (url: string) => (url.includes('api/thread') ? { messages: [{ id: 7, body, deliveries: [] }] } : usage('2026-12-16', '2026-12-17')));
+    const { state } = await load<{ state: { latest: Map<number, { text: string }> } }>('state.js');
+    const { el } = await load<{ el: object }>('dom.js');
+    const cards = await load<{ renderCards: () => void; refreshDeliveries: () => Promise<void> }>('cards.js');
+    const message = { id: 7, seq: 1, threadId: 1, sender: 'a', body: 'Go?', firstLine: 'Go?', createdAt: 9 };
+    Object.assign(state, { thread: { id: 1, mode: 'latest', messages: [message] } });
+    const col = new El('div');
+    const card = (): El => col.find((n) => n.attrs.id === 'm-7')[0]!;
+    Object.assign(el, { conn: new El('i'), connText: new El('i'), view: { querySelector: (s: string) => (s === '#tv-col' ? col : s === '#m-7' ? card() : s === '#m-7 .msg-body' ? card().find((n) => n.className === 'msg-body')[0]! : null) } });
+    cards.renderCards();
+    if (how === 'change') {
+      const heard: Record<string, (ev: { data: string }) => void> = {};
+      vi.stubGlobal('EventSource', class { addEventListener(type: string, fn: (ev: { data: string }) => void): void { heard[type] = fn; } close(): void {} });
+      (await load<{ connectSSE: () => void }>('stream.js')).connectSSE();
+      heard.change!({ data: 'not json' });
+      heard.change!({ data: JSON.stringify({ ...message, body, firstLine: body }) });
+      expect(state.latest.get(1)!.text).toBe(body);
+    } else {
+      await cards.refreshDeliveries();
+    }
+    expect(card().find((n) => n.className === 'msg-body')[0]!.textContent).toBe(body);
+    const copied = await clipboard();
+    hit(by(col, 'copy-message m7')!);
+    expect(copied).toEqual([body]);
+  });
+
   it('gives the handle a group has now', async () => {
     let name = 'api';
     vi.stubGlobal('ResizeObserver', class { observe(): void {} });
@@ -1122,6 +1150,87 @@ describe('copying', () => {
     await vi.waitFor(() => expect(host.textContent).toContain(version || 'Version unknown'));
     expect(button.hidden).toBe(want === null);
     if (want) { hit(button); expect(copied).toEqual(want); }
+  });
+});
+
+describe('the Notifications row in Settings', () => {
+  interface At { secure?: boolean; permission?: string; here?: boolean; answer?: string }
+  async function settings({ secure = true, permission = 'default', here = true, answer = 'granted' }: At) {
+    const asked = vi.fn(async () => answer);
+    const went: string[] = [];
+    const posted: string[] = [];
+    vi.doMock('../dashboard/links.js', async (actual) => ({ ...(await actual<object>()), visit: (to: string) => went.push(to) }));
+    const opened = await open('settings', (url: string, method?: string) => {
+      if (method === 'POST') posted.push(url);
+      if (url.endsWith('api/access/code')) return { code: 'ABCD-EFGH', expiresAt: 1 };
+      if (url.endsWith('api/settings')) return { handle: 'sam', display: '', role: '', version: '1' };
+      return { now: 0, peers: [{ handle: 'sam', isOwner: true }], browsers: [], address: '', here };
+    }, () => {
+      vi.stubGlobal('navigator', { serviceWorker: { addEventListener: () => undefined } });
+      Object.assign(window, { isSecureContext: secure, Notification: { permission, requestPermission: asked } });
+      Object.assign(location, { protocol: 'http:', port: '7000' });
+    });
+    const sec = opened.host.find((n) => n.attrs.id === 'set-notifications')[0]!;
+    await vi.waitFor(() => expect(sec.textContent).toContain(' '));
+    const sw = () => sec.find((n) => n.attrs.role === 'switch')[0];
+    const button = () => sec.find((n) => n.tag === 'button' && n.attrs.role !== 'switch')[0];
+    return { ...opened, sec, sw, button, asked, went, posted };
+  }
+  afterEach(() => { vi.doUnmock('../dashboard/links.js'); });
+
+  it.each<[string, At, boolean, boolean, string]>([
+    ['has the switch where the browser can still be asked', {}, true, false, 'A dashboard tab must be open, and this computer'],
+    ['says where to change a block, with no switch', { permission: 'denied' }, false, false, 'site settings'],
+    ['offers localhost on the computer that runs murmur', { secure: false, permission: 'denied' }, false, true, 'only at http://localhost:7000'],
+    ['says it works only there on another device, with no button', { secure: false, permission: 'denied', here: false }, false, false,
+      'only on the computer that runs murmur'],
+  ])('%s', async (_n, at, sw, button, said) => {
+    const got = await settings(at);
+    expect(got.sec.textContent).toContain(said);
+    expect([!!got.sw(), !!got.button()]).toEqual([sw, button]);
+  });
+
+  it.each([['granted', 'true', '1'], ['denied', 'false', undefined], ['default', 'false', undefined]])(
+    'asks the browser when switched on, and on "%s" the switch says %s', async (answer, checked, kept) => {
+      const got = await settings({ answer });
+      const stored = new Map<string, string>();
+      vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => stored.set(k, v), removeItem: () => undefined });
+      expect(got.sw()!.attrs['aria-checked']).toBe('false');
+      (got.sw()!.listeners.click as () => void)();
+      await vi.waitFor(() => expect(got.asked).toHaveBeenCalledTimes(1), { interval: 1 });
+      await vi.waitFor(() => expect(got.sw()!.attrs['aria-checked']).toBe(checked), { interval: 1 });
+      expect(stored.get('murmur-notify')).toBe(kept);
+    });
+
+  it('shows what another tab has switched since, and leaves its own switch in place', async () => {
+    const got = await settings({ permission: 'granted' });
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => stored.set(k, v), removeItem: (k: string) => stored.delete(k) });
+    const first = got.sw()!;
+    (first.listeners.click as () => void)();
+    await vi.waitFor(() => expect(stored.get('murmur-notify')).toBe('1'), { interval: 1 });
+    got.page.refresh();
+    await vi.waitFor(() => expect(got.sw()).toBe(first), { interval: 1 });
+    stored.delete('murmur-notify');
+    got.page.refresh();
+    await vi.waitFor(() => expect(got.sw()!.attrs['aria-checked']).toBe('false'), { interval: 1 });
+  });
+
+  it('says why the switch stays off in a browser that keeps nothing', async () => {
+    const got = await settings({});
+    const toasts = new El('div');
+    Object.assign(toasts, { querySelectorAll: () => [] });
+    Object.assign((await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: object }).el, { signin: { hidden: true }, toasts });
+    (got.sw()!.listeners.click as () => void)();
+    await vi.waitFor(() => expect(toasts.textContent).toContain('keeps no settings'), { interval: 1 });
+    expect(got.sw()!.attrs['aria-checked']).toBe('false');
+  });
+
+  it('opens localhost signed in, with a new code', async () => {
+    const got = await settings({ secure: false });
+    (got.button()!.listeners.click as () => void)();
+    await vi.waitFor(() => expect(got.went).toEqual(['http://localhost:7000/settings#code=ABCD-EFGH']), { interval: 1 });
+    expect(got.posted.filter((u) => u.endsWith('api/access/code'))).toHaveLength(1);
   });
 });
 

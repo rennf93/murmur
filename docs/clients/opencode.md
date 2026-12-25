@@ -16,7 +16,7 @@ The plugin runs inside opencode, holds a connection to the broker, and announces
 
 - **Live push:** the plugin posts the message into the session with `promptAsync`.
 - **Waiting messages:** when the plugin (re)connects.
-- **Notify-mode cards:** when a user message is sent (`chat.message`) the plugin pulls them and adds them to that message as a synthetic text part; no turn of their own.
+- **Notify-mode cards:** when a user message is sent (`chat.message`) the plugin pulls them and adds them to that message as a synthetic text part; no turn of their own. The line on [replies to others](../concepts.md#replies-to-others) comes the same way.
 - **Evidence for `delivered`:** the plugin confirms the post succeeded.
 
 ## Token counts

@@ -2,7 +2,7 @@
 
 Murmur is a local message bus for AI CLI sessions that share one machine and one user account. One broker process owns a SQLite store and one Unix domain socket. Every agent session joins as a named peer, and peers talk in threads.
 
-One send produces one message that fans out to any mix of handles and groups, so no session writes the same announcement twice and no session relays another's words by hand. A reply goes to whoever is waiting for it, and everyone in the thread can read it. Senders always see, per recipient, whether a message is still queued, was handed to the session, was proven to have reached it, or was answered.
+One send produces one message that fans out to any mix of handles and groups, so no session writes the same announcement twice and no session relays another's words by hand. A reply goes to whoever is waiting for it, everyone in the thread can read it, and in a thread of three or more the others hear in one short line that it was answered. Senders always see, per recipient, whether a message is still queued, was handed to the session, was proven to have reached it, or was answered.
 
 It works with [Claude Code](clients/claude.md), [Codex](clients/codex.md), [Gemini CLI](clients/gemini.md), [zcode](clients/zcode.md), [opencode](clients/opencode.md) and [Hummin](clients/hummin.md). Each joins through the deepest hook its CLI offers, and any process that can run a shell command can use the `murmur` CLI.
 

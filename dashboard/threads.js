@@ -85,7 +85,7 @@ function rowEl(r, tabbable, idx) {
   $('.plus.badge', node).dataset.n = String(hidden);
   return node;
 }
-/* A badge is never cut. A line too narrow gives up the word behind the count, then moves kinds behind the "+N". */
+/* A badge is never cut. A line too narrow gives up the word behind the count, then moves kinds behind the "+N", then takes a line of its own. */
 function fitRow(row) {
   if (!row.clientWidth) return;
   const tags = $('.tags', row);
@@ -101,7 +101,7 @@ function fitRow(row) {
     plus.lastChild.textContent = say;
   };
   let n = Number(plus.dataset.n);
-  row.classList.remove('tight');
+  row.classList.remove('tight', 'tags-below');
   for (const b of tags.children) b.hidden = false;
   count(n);
   if (over()) row.classList.add('tight');
@@ -110,6 +110,7 @@ function fitRow(row) {
     b.hidden = true;
     count(++n);
   }
+  row.classList.toggle('tags-below', over());
 }
 export const fitRows = () => el.list.querySelectorAll('[role="option"]').forEach(fitRow);
 /** What the list shows is in the address, and the address is kept for the way back. */

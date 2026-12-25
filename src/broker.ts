@@ -882,6 +882,10 @@ export class Broker {
     const listen = optBool(rec, 'listen') === true;
     const ask = rec.ask === null ? null : optString(rec, 'ask')?.slice(0, MAX_BODY_CHARS);
     const typed = optBool(rec, 'typed') === true;
+    const { start } = rec;
+    if (start !== undefined && start !== 'kept' && !Number.isInteger(start)) {
+      throw badRequest('start must be a message id or kept');
+    }
     let native: { socketPath: string; token: string } | undefined;
     if (rec.native !== undefined) {
       if (typeof rec.native !== 'object' || rec.native === null) {
@@ -917,6 +921,9 @@ export class Broker {
         this.bind(other, session.handle, other.live);
       }
     }
+    if (event === 'prompt') {
+      this.core.startTurn(session.id, typed ? null : (start as number | 'kept' | undefined) ?? null);
+    }
     await this.keepAsk(session.id, event, ask, typed);
     if (event === 'session-end') {
       this.notifyPeerOffline(session.handle);
@@ -935,12 +942,13 @@ export class Broker {
   private async keepAsk(sessionId: number, event: HookEvent, ask: string | null | undefined, typed: boolean): Promise<void> {
     try {
       if ((event === 'stop' || event === 'ask') && typeof ask === 'string' && ask !== '') {
-        const sent = this.core.askOwner(sessionId, ask);
+        const sent = this.core.askOwner(sessionId, ask, event === 'ask');
         if (sent !== null) {
           await this.executePushes(sent.pushes);
         }
       } else if ((event === 'prompt' && typed) || event === 'answered' || event === 'session-end') {
-        this.core.settleAsk(sessionId);
+        // The closing window answers what it asked, not what a stop asked.
+        this.core.settleAsk(sessionId, event === 'answered');
       }
     } catch {
       // The session stays as it was.
@@ -1147,7 +1155,7 @@ export class Broker {
       const { group, name } = this.store.threadMeta(t.threadId)!;
       return { ...t, group, name };
     });
-    return { ...result, threads };
+    return { ...result, threads, upTo: this.store.newestMessageId() };
   }
 
   private handleThread(conn: ConnState, rec: Record<string, unknown>): ThreadResult {
@@ -1163,7 +1171,12 @@ export class Broker {
     } else {
       threadId = reqNumber(rec, 'threadId');
     }
-    const view = this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, optNumber(rec, 'around'), optNumber(rec, 'radius'));
+    const around = optNumber(rec, 'around');
+    const view = this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, around, optNumber(rec, 'radius'));
+    // Its newest rows, or all since a seq.
+    if (messageId === undefined && around === undefined && conn.handle !== null && !conn.export) {
+      this.core.sawThread(conn.handle, threadId, view.latestSeq);
+    }
     if (messageId !== undefined && optBool(rec, 'replyTo') === true) {
       view.replyTo = this.core.replyTo(messageId, this.requireBoundHandle(conn));
     }
@@ -1261,7 +1274,7 @@ export class Broker {
   }
 
   private handleTail(rec: Record<string, unknown>): TailResult {
-    return this.core.tail(reqNumber(rec, 'afterId'), optNumber(rec, 'limit'));
+    return this.core.tail(reqNumber(rec, 'afterId'), optNumber(rec, 'limit'), optNumber(rec, 'changedAfter'));
   }
 
   private handleThreads(conn: ConnState, rec: Record<string, unknown>): ThreadListEntry[] {
@@ -1413,11 +1426,24 @@ export class Broker {
     if (!Number.isInteger(cards) || cards < 0) {
       throw badRequest('cards must be a non-negative integer');
     }
+    const news = optBool(rec, 'news') === true;
     // Without cards it is the Stop hook: the bell starts the next turn, whose prompt hook brings the words.
     const stop = rec.cards === undefined;
     const { room, ...result } = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle) || (stop && this.rung.get(rungKey(id, handle)) === false));
     if (cards > 0) {
       result.cards = this.core.pendingCards(handle, cards, room);
+    }
+    if (news) {
+      const text = this.core.news(handle, room - (result.cards ?? []).join('').length);
+      if (text !== undefined) {
+        (result as FetchPushResult).news = text;
+      }
+    }
+    const [first] = result.messages;
+    const session = this.liveSessionOf(handle);
+    // What the Stop hook hands out is what the next turn is about.
+    if (stop && first !== undefined && session !== null) {
+      this.core.startTurn(session.id, first.id);
     }
     for (const message of result.messages) {
       // A rung message did not wait, so its sender hears nothing.
@@ -1792,7 +1818,7 @@ export class Broker {
     const ask = this.ownAsk(threadId, handle);
     for (const row of this.store.threadMessages(threadId, null)) {
       const delivery = this.store.getDeliveries(row.id).find((d) => d.recipient === handle);
-      if ((row.inReplyTo === ask || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.isInFlight(row.id, delivery.recipient)) {
+      if (((row.isReply && row.inReplyTo === ask) || held?.has(row.id) === true) && delivery?.state === 'queued' && !this.isInFlight(row.id, delivery.recipient)) {
         // A reply held for this wait never waited on a session that was down:
         // no queued_delivered notice, which would wake the replier for nothing.
         this.markDeliveredHop(row.id, delivery.recipient, held?.has(row.id) !== true);

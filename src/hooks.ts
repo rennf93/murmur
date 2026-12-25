@@ -76,6 +76,7 @@ export async function runHook(
       // A stop-hook block forces a new turn, so cards (which never wake anyone) wait for the next prompt.
       if (event !== 'stop') {
         msg.cards = CARDS_PER_PULL;
+        msg.news = true;
       }
       const result = await conn.request<FetchPushResult>(msg);
       const texts = result.texts ?? [];
@@ -89,6 +90,9 @@ export async function runHook(
       }
       if (cards.length > 0) {
         parts.push('murmur: ' + String(cards.length) + ' card(s) for ' + handle + '\n' + cards.join('\n'));
+      }
+      if (result.news !== undefined) {
+        parts.push(result.news);
       }
       if (parts.length === 0) {
         return { exitCode: 0, stdout: '' };
@@ -227,11 +231,8 @@ function parseInput(stdinText: string): HookInput {
 // Prompts no person typed: what murmur, the CLI or another session puts in.
 const UNTYPED_PROMPTS = ['<scheduled-task', '<ci-monitor-event', '<side-sessions-event', '[murmur ', '<task-notification', '<agent-message', '<cross-session-message', '<system-reminder', 'Another Claude session sent a message', BELL];
 
-// Whether a person typed a prompt. The desktop app puts reminder blocks before what they typed.
-function typedByPerson(prompt: string, source: unknown): boolean {
-  if (source !== undefined && source !== 'user') {
-    return false;
-  }
+// The desktop app puts reminder blocks before what was typed.
+function afterReminders(prompt: string): string {
   const close = '</system-reminder>';
   let rest = prompt.trimStart();
   while (rest.startsWith('<system-reminder')) {
@@ -241,7 +242,22 @@ function typedByPerson(prompt: string, source: unknown): boolean {
     }
     rest = rest.slice(end + close.length).trimStart();
   }
-  return rest !== '' && !UNTYPED_PROMPTS.some((start) => rest.startsWith(start));
+  return rest;
+}
+
+// Whether a person typed a prompt.
+function typedByPerson(prompt: string, source: unknown): boolean {
+  const rest = afterReminders(prompt);
+  return (source === undefined || source === 'user') && rest !== '' && !UNTYPED_PROMPTS.some((start) => rest.startsWith(start));
+}
+
+// What started the turn of a prompt no person typed: the message it brings, or 'kept' where it goes on with the last one.
+function startOf(prompt: string): number | 'kept' | undefined {
+  if (afterReminders(prompt).startsWith('<task-notification')) {
+    return 'kept';
+  }
+  const id = /\[murmur m(\d{1,15}) t/.exec(prompt) ?? (prompt.includes(BELL) ? /\(m(\d{1,15})\)/.exec(prompt) : null);
+  return id === null ? undefined : Number(id[1]);
 }
 
 // What the broker needs to keep the owner's copy of a session's open question.
@@ -255,6 +271,11 @@ function askFields(msg: Omit<SessionMessage, 'v' | 'id'>, event: HookEvent, payl
   } else if (event === 'prompt' && typeof prompt === 'string') {
     if (typedByPerson(prompt, source)) {
       msg.typed = true;
+      return;
+    }
+    const start = startOf(prompt);
+    if (start !== undefined) {
+      msg.start = start;
     }
   } else if (event === 'ask') {
     const ask = askOfWindow(tool);

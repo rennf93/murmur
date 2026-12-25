@@ -545,7 +545,7 @@ describe('Store', () => {
     });
     expect(store.sessionById(a)).toEqual({
       id: a, client: 'claude', cliSessionId: 'c1', handle: 'h', hostPid: 10, hostStart: 'T', hostMachine: null, hostLabel: null, hostFingerprint: null,
-      transcriptPath: '/t', cwd: '/w', state: null, stateAt: null, pinned: false, displacedFrom: null, renamedFrom: null, askId: null, startedAt: 5, updatedAt: 5,
+      transcriptPath: '/t', cwd: '/w', state: null, stateAt: null, pinned: false, displacedFrom: null, renamedFrom: null, start: null, startedAt: 5, updatedAt: 5,
     });
     expect(store.sessionById(999)).toBeNull();
     expect(store.sessionByCliId('claude', 'c1')?.id).toBe(a);
@@ -569,7 +569,7 @@ describe('Store', () => {
     });
     expect(store.sessionById(a)).toEqual({
       id: a, client: 'gemini', cliSessionId: 'c2', handle: 'h', hostPid: 11, hostStart: 'U', hostMachine: 'mac#1', hostLabel: 'mac', hostFingerprint: 'f'.repeat(32),
-      transcriptPath: null, cwd: null, state: 'busy', stateAt: 20, pinned: true, displacedFrom: 'old', renamedFrom: null, askId: null, startedAt: 5, updatedAt: 30,
+      transcriptPath: null, cwd: null, state: 'busy', stateAt: 20, pinned: true, displacedFrom: 'old', renamedFrom: null, start: null, startedAt: 5, updatedAt: 30,
     });
   });
 
@@ -649,9 +649,15 @@ describe('Store', () => {
       ['sessionByCliId', () => store.sessionByCliId('claude', 'x')],
       ['sessionsForHandle', () => store.sessionsForHandle('b')],
       ['markDelivered', () => store.markDelivered(id, 'b', 2)],
+      ['addDeliveries', () => store.addDeliveries(id, ['c'], 2)],
+      ['unheardReplies', () => store.unheardReplies('b', 1)],
+      ['editMessage', () => store.editMessage(id, 'x', 'x', false)],
+      ['lastChange', () => store.lastChange()],
+      ['changedAfter', () => store.changedAfter(0, 10)],
     ];
     for (const [name, call] of calls) {
-      const scans = plansOf(call).filter((detail) => /^SCAN\b/.test(detail));
+      // A MAX() no index serves reads the whole table too, and its plan is SEARCH with no index named.
+      const scans = plansOf(call).filter((detail) => /^SCAN\b|^SEARCH \w+$/.test(detail));
       expect(scans, name).toEqual([]);
     }
   });
@@ -1336,6 +1342,41 @@ describe('a database from before threads had groups', () => {
     store.close();
     reopen('SELECT 1');
     expect(store.threadMeta(own.threadId)?.group).toBe('docs');
+  });
+});
+
+describe('a database from before questions stayed in their thread', () => {
+  it('moves the open question over once, whichever way it is opened again', () => {
+    store.upsertPeer('boss', null, null, true, 1);
+    const threadId = store.createThread('ann', 1);
+    const { id } = appendMessage(threadId, { sender: 'ann', kind: 'question' });
+    store.addDeliveries(id, ['boss'], 1);
+    store.close();
+    const raw = new Database(dbPath);
+    raw.prepare("INSERT INTO sessions (client, cli_session_id, handle, host_pid, host_start, started_at, updated_at, ask_id) VALUES ('claude', 'c', 'ann', 1, 's', 1, 1, ?)").run(id);
+    raw.exec('DELETE FROM open_questions; DELETE FROM told; PRAGMA user_version = 3;');
+    raw.close();
+    for (let opened = 0; opened < 2; opened += 1) {
+      store = Store.open(dbPath);
+      const [session] = store.sessionsForHandle('ann');
+      expect(store.openQuestions(session!.id)).toEqual([{ threadId, messageId: id, fresh: false, window: false }]);
+      // What was stored counts as seen; the owner has no marks.
+      expect([store.toldSeq('ann', threadId), store.toldSeq('boss', threadId)]).toEqual([0, null]);
+      store.close();
+    }
+    // An older version ran on this database for a while and asked once more.
+    const older = new Database(dbPath);
+    older.prepare('UPDATE sessions SET ask_id = ?').run(id);
+    older.exec('DELETE FROM open_questions');
+    older.close();
+    for (const left of [1, 0]) {
+      store = Store.open(dbPath);
+      const [session] = store.sessionsForHandle('ann');
+      expect(store.openQuestions(session!.id)).toHaveLength(left);
+      store.dropOpenQuestion(session!.id, threadId);
+      store.close();
+    }
+    store = Store.open(dbPath);
   });
 });
 

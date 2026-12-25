@@ -83,18 +83,18 @@ describe('firstLine', () => {
 describe('truncateForDelivery', () => {
   it('leaves a body at exactly the cap untouched', () => {
     const body = 'a'.repeat(MAX_BODY_CHARS);
-    expect(truncateForDelivery(body)).toEqual({ delivered: body, truncated: false });
+    expect(truncateForDelivery(body, 7)).toEqual({ delivered: body, truncated: false });
     const under = 'a'.repeat(MAX_BODY_CHARS - 1);
-    expect(truncateForDelivery(under)).toEqual({ delivered: under, truncated: false });
+    expect(truncateForDelivery(under, 7)).toEqual({ delivered: under, truncated: false });
   });
 
   it('truncates a body past the cap and appends the marker', () => {
     const body = 'b'.repeat(MAX_BODY_CHARS + 1);
-    const out = truncateForDelivery(body);
+    const out = truncateForDelivery(body, 7);
     expect(out.truncated).toBe(true);
     expect(out.delivered.startsWith('b'.repeat(MAX_BODY_CHARS))).toBe(true);
-    expect(out.delivered.endsWith('\n[truncated: full body stored, read it with murmur_thread full: true]')).toBe(true);
-    expect(out.delivered).toHaveLength(MAX_BODY_CHARS + '\n[truncated: full body stored, read it with murmur_thread full: true]'.length);
+    expect(out.delivered.endsWith('\n[truncated: full body stored, read it with murmur_thread messageId 7]')).toBe(true);
+    expect(out.delivered).toHaveLength(MAX_BODY_CHARS + '\n[truncated: full body stored, read it with murmur_thread messageId 7]'.length);
   });
 });
 

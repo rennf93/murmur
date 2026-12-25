@@ -48,7 +48,8 @@ export interface SessionRow {
   displacedFrom: string | null;
   // The names the owner renamed this session away from, space separated; it cannot claim them back.
   renamedFrom: string | null;
-  askId: number | null;
+  // The message that started the turn, or null.
+  start: number | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -190,7 +191,7 @@ interface SessionRecord {
   pinned: number;
   displaced_from: string | null;
   renamed_from: string | null;
-  ask_id: number | null;
+  start: number | null;
   started_at: number;
   updated_at: number;
 }
@@ -280,6 +281,23 @@ CREATE TABLE IF NOT EXISTS thread_left (
   handle TEXT NOT NULL,
   removed INTEGER NOT NULL,
   PRIMARY KEY (thread_id, handle)
+);
+-- The owner's copies that are still open, one for each session and thread. fresh: copied in the turn that is running;
+-- window: the question window opened it.
+CREATE TABLE IF NOT EXISTS open_questions (
+  session_id INTEGER NOT NULL,
+  thread_id INTEGER NOT NULL,
+  message_id INTEGER NOT NULL,
+  fresh INTEGER NOT NULL,
+  window INTEGER NOT NULL,
+  PRIMARY KEY (session_id, thread_id)
+);
+-- The last message of a thread a session was told of, or has read; at first the one that brought it in.
+CREATE TABLE IF NOT EXISTS told (
+  handle TEXT NOT NULL,
+  thread_id INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (handle, thread_id)
 );
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -387,15 +405,19 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['threads', 'group_name', 'TEXT'],
   // The thread the opening message named; it counts only while both are in one group.
   ['threads', 'parent', 'INTEGER'],
-  // The owner's open copy of what the session asked its user.
+  // Only an older version writes it; open_questions takes it over.
   ['sessions', 'ask_id', 'INTEGER'],
+  // The message that started the session's turn.
+  ['sessions', 'start', 'INTEGER'],
+  // Rises with each rewrite of a message's words, so the dashboard can ask what changed.
+  ['messages', 'changed', 'INTEGER'],
   // The last question a session asked its user that was copied into this thread.
   ['threads', 'ask_id', 'INTEGER'],
 ];
 
-// External-content index over messages. Messages are never deleted or have
-// body or refs rewritten (renames touch sender and via only), so insert and
-// delete triggers keep it whole; 'rebuild' backfills a database that predates it.
+// External-content index over messages, kept whole by triggers: messages are
+// inserted, deleted and, for a question asked again, given a new body. 'rebuild'
+// backfills a database that predates it.
 const FTS_SQL = `
 CREATE VIRTUAL TABLE messages_fts USING fts5(body, refs_json, content='messages', content_rowid='id', tokenize='porter unicode61');
 CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
@@ -411,8 +433,9 @@ END;
 // resolved or archived thread asks nothing, and nobody waits for an archived session.
 const WAITING_SQL =
   "m.to_all = 0 AND m.kind IN ('question', 'action', 'blocker') AND d.state IN ('queued','sent','delivered') " +
-  'AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.thread_id AND a.seq > m.seq AND a.sender = d.recipient) ' +
-  'AND NOT EXISTS (SELECT 1 FROM threads c JOIN messages a ON a.thread_id = c.id WHERE c.continues = m.thread_id AND a.id > m.id AND a.sender = d.recipient) ' +
+  'AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.thread_id AND a.seq > m.seq AND a.sender = d.recipient AND (a.is_reply = 1 OR a.in_reply_to IS NULL)) ' +
+  'AND NOT EXISTS (SELECT 1 FROM threads c JOIN messages a ON a.thread_id = c.id WHERE c.continues = m.thread_id AND a.id > m.id AND a.sender = d.recipient ' +
+  'AND (a.is_reply = 1 OR a.in_reply_to IS NULL)) ' +
   'AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.handle = d.recipient AND p.archived_at IS NOT NULL) ' +
   'AND m.sender != d.recipient AND t.state IS NULL AND t.archived_at IS NULL';
 
@@ -475,8 +498,8 @@ const VERSUS_WAIT = "CASE WHEN m.mode = 'push' THEN d.sent_at - m.created_at END
 // other: the sessions that are not Claude Code; a session runs the client of its newest row. Parameters: fromMs.
 const VERSUS_WITH =
   "WITH other AS MATERIALIZED (SELECT handle FROM sessions WHERE id IN (SELECT MAX(id) FROM sessions GROUP BY handle) AND client <> 'claude'), " +
-  'm AS MATERIALIZED (SELECT id, sender, mode, kind, created_at, in_reply_to FROM messages WHERE created_at >= ?), ' +
-  'q AS MATERIALIZED (SELECT DISTINCT asked.id FROM m JOIN messages asked ON asked.id = m.in_reply_to AND asked.sender <> m.sender) ';
+  'm AS MATERIALIZED (SELECT id, sender, mode, kind, created_at, in_reply_to, is_reply FROM messages WHERE created_at >= ?), ' +
+  'q AS MATERIALIZED (SELECT DISTINCT asked.id FROM m JOIN messages asked ON asked.id = m.in_reply_to AND asked.sender <> m.sender AND m.is_reply = 1) ';
 // Parameters: toMs, then the members as JSON or null, three times.
 const VERSUS_FROM =
   'FROM m CROSS JOIN deliveries d ON d.message_id = m.id WHERE m.created_at < ? ' +
@@ -544,7 +567,7 @@ function toSessionRow(r: SessionRecord): SessionRow {
     pinned: r.pinned === 1,
     displacedFrom: r.displaced_from,
     renamedFrom: r.renamed_from,
-    askId: r.ask_id,
+    start: r.start,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
   };
@@ -735,6 +758,7 @@ export class Store {
       );
       for (const recipient of recipients) {
         insert.run(messageId, recipient);
+        this.markFirst(recipient, messageId);
       }
     });
   }
@@ -769,6 +793,14 @@ export class Store {
         db.exec(FTS_SQL);
         db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')");
       }
+      // Apart from the table: a database that has the index lacks this one.
+      db.exec(
+        'CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF body ON messages BEGIN ' +
+        "INSERT INTO messages_fts(messages_fts, rowid, body, refs_json) VALUES ('delete', old.id, old.body, old.refs_json); " +
+        'INSERT INTO messages_fts(rowid, body, refs_json) VALUES (new.id, new.body, new.refs_json); END',
+      );
+      db.exec('CREATE INDEX IF NOT EXISTS idx_messages_replies ON messages (created_at) WHERE in_reply_to IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_messages_changed ON messages (changed) WHERE changed IS NOT NULL');
       if ((db.pragma('user_version', { simple: true }) as number) < 1) {
         backfillGroups(db);
         db.pragma('user_version = 1');
@@ -790,6 +822,21 @@ export class Store {
           'AND EXISTS (SELECT 1 FROM deliveries d JOIN peers p ON p.handle = d.recipient WHERE d.message_id = m.id AND p.is_owner = 1))',
         );
         db.pragma('user_version = 3');
+      }
+      // An older version keeps the one open question of a session in its row. Each time, for it may run in between.
+      db.exec(
+        'INSERT OR REPLACE INTO open_questions (session_id, thread_id, message_id, fresh, window) ' +
+        'SELECT s.id, m.thread_id, m.id, 0, 0 FROM sessions s JOIN messages m ON m.id = s.ask_id; ' +
+        'UPDATE sessions SET ask_id = NULL WHERE ask_id IS NOT NULL',
+      );
+      if ((db.pragma('user_version', { simple: true }) as number) < 4) {
+        // What is stored counts as seen: nobody hears of old replies.
+        db.exec(
+          'INSERT OR IGNORE INTO told (handle, thread_id, seq) SELECT p.handle, p.thread_id, (SELECT MAX(seq) FROM messages m WHERE m.thread_id = p.thread_id) ' +
+          'FROM (SELECT sender AS handle, thread_id FROM messages UNION SELECT d.recipient, m.thread_id FROM deliveries d JOIN messages m ON m.id = d.message_id) p ' +
+          'WHERE p.handle NOT IN (SELECT handle FROM peers WHERE is_owner = 1)',
+        );
+        db.pragma('user_version = 4');
       }
       // Replies an older version left at delivered count as read. Idempotent.
       db.exec(
@@ -853,6 +900,8 @@ export class Store {
       this.stmt('UPDATE sessions SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE group_members SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE thread_left SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
+      // Replaced: a pruned peer of that name may have left marks behind.
+      this.stmt('UPDATE OR REPLACE told SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE deliveries SET recipient = ? WHERE recipient = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(newHandle, oldHandle);
@@ -880,6 +929,11 @@ export class Store {
       this.stmt('DELETE FROM group_members WHERE handle = ?').run(from);
       this.stmt('UPDATE OR IGNORE thread_left SET handle = ? WHERE handle = ?').run(into, from);
       this.stmt('DELETE FROM thread_left WHERE handle = ?').run(from);
+      this.stmt(
+        'INSERT INTO told (handle, thread_id, seq) SELECT ?, thread_id, seq FROM told WHERE handle = ? ' +
+        'ON CONFLICT (handle, thread_id) DO UPDATE SET seq = MAX(seq, excluded.seq)',
+      ).run(into, from);
+      this.stmt('DELETE FROM told WHERE handle = ?').run(from);
       this.stmt(
         'DELETE FROM deliveries WHERE (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?)) ' +
         'OR (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?))',
@@ -1271,6 +1325,10 @@ export class Store {
     return rec?.n ?? null;
   }
 
+  newestMessageId(): number {
+    return (this.stmt('SELECT COALESCE(MAX(id), 0) AS n FROM messages').get() as CountRecord).n;
+  }
+
   // The newest thread that goes on from this one.
   continuationOf(threadId: number): number | null {
     return (this.stmt('SELECT MAX(id) AS n FROM threads WHERE continues = ?').get(threadId) as { n: number | null }).n;
@@ -1330,7 +1388,9 @@ export class Store {
       arg.ownerBy ?? null,
       arg.createdAt,
     );
-    return { id: Number(info.lastInsertRowid), seq };
+    const id = Number(info.lastInsertRowid);
+    this.markFirst(arg.sender, id);
+    return { id, seq };
   }
 
   addDeliveries(messageId: number, recipients: string[], now: number): void {
@@ -1526,15 +1586,36 @@ export class Store {
     }));
   }
 
+  // What recipients are sent of a body too long to deliver whole.
+  cutMessage(id: number, deliveredBody: string): void {
+    this.stmt('UPDATE messages SET delivered_body = ?, truncated = 1 WHERE id = ?').run(deliveredBody, id);
+  }
+
+  editMessage(id: number, body: string, deliveredBody: string, truncated: boolean): void {
+    this.stmt('UPDATE messages SET body = ?, delivered_body = ?, truncated = ?, changed = (SELECT COALESCE(MAX(changed), 0) + 1 FROM messages WHERE changed IS NOT NULL) WHERE id = ?')
+      .run(body, deliveredBody, truncated ? 1 : 0, id);
+  }
+
+  // The condition is what lets the partial index answer; without it every row is read, at each poll.
+  lastChange(): number {
+    return (this.stmt('SELECT COALESCE(MAX(changed), 0) AS n FROM messages WHERE changed IS NOT NULL').get() as CountRecord).n;
+  }
+
+  changedAfter(change: number, limit: number): Array<{ message: MessageRow; recipients: string[]; change: number }> {
+    const recs = this.stmt('SELECT * FROM messages WHERE changed > ? ORDER BY changed ASC LIMIT ?')
+      .all(change, limit) as Array<MessageRecord & { changed: number }>;
+    return recs.map((r) => ({ message: toMessageRow(r), recipients: this.getDeliveries(r.id).map((d) => d.recipient), change: r.changed }));
+  }
+
   // With by, that handle's own latest ask (sent by it or typed through it):
   // a group thread holds several askers, and each waits on its own question.
   // A handle that asked nothing there falls back to the thread's latest ask.
   latestAsk(threadId: number, by: string | null = null): MessageRow | null {
     const own = by === null
       ? undefined
-      : (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND (sender = ? OR via = ?) ORDER BY seq DESC LIMIT 1')
+      : (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND in_reply_to IS NULL AND (sender = ? OR via = ?) ORDER BY seq DESC LIMIT 1')
         .get(threadId, by, by) as MessageRecord | undefined);
-    const rec = own ?? (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 ORDER BY seq DESC LIMIT 1')
+    const rec = own ?? (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND in_reply_to IS NULL ORDER BY seq DESC LIMIT 1')
       .get(threadId) as MessageRecord | undefined);
     return rec === undefined ? null : toMessageRow(rec);
   }
@@ -1677,6 +1758,56 @@ export class Store {
       }
     }
     this.stmt('UPDATE threads SET ' + sets.join(', ') + ' WHERE id = ?').run(...params, threadId);
+  }
+
+  openQuestions(sessionId: number): Array<{ threadId: number; messageId: number; fresh: boolean; window: boolean }> {
+    const recs = this.stmt('SELECT thread_id, message_id, fresh, window FROM open_questions WHERE session_id = ? ORDER BY message_id')
+      .all(sessionId) as Array<{ thread_id: number; message_id: number; fresh: number; window: number }>;
+    return recs.map((r) => ({ threadId: r.thread_id, messageId: r.message_id, fresh: r.fresh === 1, window: r.window === 1 }));
+  }
+
+  putOpenQuestion(sessionId: number, threadId: number, messageId: number, window: boolean): void {
+    this.stmt('INSERT OR REPLACE INTO open_questions (session_id, thread_id, message_id, fresh, window) VALUES (?, ?, ?, 1, ?)')
+      .run(sessionId, threadId, messageId, window ? 1 : 0);
+  }
+
+  dropOpenQuestion(sessionId: number, threadId: number): void {
+    this.stmt('DELETE FROM open_questions WHERE session_id = ? AND thread_id = ?').run(sessionId, threadId);
+  }
+
+  // The next turn began: what is open was copied in an earlier one.
+  turnOver(sessionId: number): void {
+    this.stmt('UPDATE open_questions SET fresh = 0 WHERE session_id = ?').run(sessionId);
+  }
+
+  toldSeq(handle: string, threadId: number): number | null {
+    const rec = this.stmt('SELECT seq FROM told WHERE handle = ? AND thread_id = ?').get(handle, threadId) as { seq: number } | undefined;
+    return rec === undefined ? null : rec.seq;
+  }
+
+  // A mark only moves forward.
+  sawThread(handle: string, threadId: number, seq: number): void {
+    this.stmt('INSERT INTO told (handle, thread_id, seq) VALUES (?, ?, ?) ON CONFLICT (handle, thread_id) DO UPDATE SET seq = MAX(seq, excluded.seq)')
+      .run(handle, threadId, seq);
+  }
+
+  // Whoever writes in a thread or is sent something there hears of what comes after it. The owner has no marks.
+  private markFirst(handle: string, messageId: number): void {
+    this.stmt(
+      'INSERT OR IGNORE INTO told (handle, thread_id, seq) SELECT ?, thread_id, seq FROM messages WHERE id = ? ' +
+      'AND NOT EXISTS (SELECT 1 FROM peers WHERE handle = ? AND is_owner = 1)',
+    ).run(handle, messageId, handle);
+  }
+
+  // Replies since sinceMs that the handle did not get and was not told of, newest first. CROSS JOIN and +:
+  // by the index on recent replies, never whole threads or the whole table.
+  unheardReplies(handle: string, sinceMs: number): MessageRow[] {
+    const recs = this.stmt(
+      'SELECT m.* FROM messages m CROSS JOIN told t ON t.handle = ? AND t.thread_id = m.thread_id AND m.seq > t.seq ' +
+      'WHERE m.in_reply_to IS NOT NULL AND m.created_at >= ? AND m.sender <> ? ' +
+      'AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id AND d.recipient = ?) ORDER BY +m.id DESC',
+    ).all(handle, sinceMs, handle, handle) as MessageRecord[];
+    return recs.map(toMessageRow);
   }
 
   // Who is out of the thread, and whether the owner removed them.
@@ -2099,7 +2230,7 @@ export class Store {
       stateAt?: number;
       pinned?: 0 | 1;
       displacedFrom?: string | null;
-      askId?: number | null;
+      start?: number | null;
       updatedAt?: number;
     },
   ): void {
@@ -2117,7 +2248,7 @@ export class Store {
       ['stateAt', 'state_at'],
       ['pinned', 'pinned'],
       ['displacedFrom', 'displaced_from'],
-      ['askId', 'ask_id'],
+      ['start', 'start'],
       ['updatedAt', 'updated_at'],
     ];
     const sets: string[] = [];

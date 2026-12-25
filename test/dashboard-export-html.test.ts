@@ -38,7 +38,7 @@ describe('the HTML of an export', () => {
       { title: HOSTILE, names: { [HOSTILE]: HOSTILE }, threads: [{ threadId: 1, name: HOSTILE, group: HOSTILE, state: 'open', messages: [] },
         { threadId: 2, name: null, group: null, state: HOSTILE, messages: [] }], subthreads: [{ threadId: 9, title: HOSTILE }] }),
     ], { title: HOSTILE, version: HOSTILE });
-    expect(html).not.toMatch(/<script|<img|<\/style>[^\n]*<\/style>|\0/);
+    expect(html).not.toMatch(/<script|<img|<\/style>[^\n]*<\/style>|\0/i);
     expect(esc(HOSTILE)).toBe('&lt;script&gt;x&lt;/script&gt;&lt;img src=a onerror=y&gt;&lt;/style&gt;&quot;&#39;&amp;\uFFFD');
   });
 

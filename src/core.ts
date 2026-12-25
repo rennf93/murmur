@@ -297,6 +297,8 @@ function deliveryInfoOf(row: DeliveryRow): DeliveryInfo {
 }
 
 const UNDELIVERED_MAX = 100;
+const NEWS_THREADS = 3;
+const NEWS_HEAD_CHARS = 60;
 const AWAY_AFTER_MS = 60 * 60 * 1000;
 
 // A topic is the name of a thread: the same rules, with its spacing tidied.
@@ -829,13 +831,10 @@ export class MurmurCore {
       }
       threadId = existing;
     }
-    const truncation = truncateForDelivery(arg.body);
-    const appended = this.store.appendMessage({
+    const appended = this.append({
       threadId,
       sender,
       body: arg.body,
-      deliveredBody: truncation.delivered,
-      truncated: truncation.truncated,
       refs: arg.references ?? [],
       mode,
       isReply: false,
@@ -1087,7 +1086,7 @@ export class MurmurCore {
   // True for a session that only a reply's to brought in. A correction keeps
   // the standing each recipient had in the message it corrects.
   private wasAdded(row: MessageRow, recipient: string): boolean {
-    if (row.inReplyTo === null) {
+    if (row.inReplyTo === null || !row.isReply) {
       return false;
     }
     const parent = this.store.messageById(row.inReplyTo) as MessageRow;
@@ -1166,13 +1165,10 @@ export class MurmurCore {
     here.back.forEach((h) => this.store.setLeft(parent.threadId, h, null));
     const mode: DeliveryMode = added.length > 0 || tags.everyone ? 'push' : (parent.mode as DeliveryMode);
     const ts = this.nowMs();
-    const truncation = truncateForDelivery(arg.body);
-    const appended = this.store.appendMessage({
+    const appended = this.append({
       threadId: parent.threadId,
       sender,
       body: arg.body,
-      deliveredBody: truncation.delivered,
-      truncated: truncation.truncated,
       refs: arg.references ?? [],
       mode,
       isReply: true,
@@ -1249,41 +1245,126 @@ export class MurmurCore {
     return count;
   }
 
-  // Copies what a session asks its user into the owner's inbox. One is open per
-  // session: a new one replaces it, the same text leaves it and its age alone unless its thread was closed.
-  askOwner(sessionId: number, body: string): { threadId: number; pushes: PushTarget[] } | null {
+  // Copies what a session asks its user into the owner's inbox. One is open per session and thread: a new one there
+  // replaces it, the same text leaves it and its age alone unless its thread was closed.
+  askOwner(sessionId: number, body: string, window = false): { threadId: number; pushes: PushTarget[] } | null {
     const row = this.store.sessionById(sessionId)!;
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
-    const open = row.askId === null ? null : this.store.messageById(row.askId);
-    if (open?.body === body && this.continuable(open.threadId) &&
-      this.store.getDeliveries(open.id).some((d) => d.recipient === owner && ['queued', 'sent', 'delivered'].includes(d.state))) {
-      return null;
-    }
     const line = firstLine(body);
-    const last = this.store.askThread(row.handle);
+    const start = row.start === null ? null : this.store.messageById(row.start);
+    const under = start !== null && !this.store.leftThread(start.threadId).has(row.handle) ? start : null;
+    const last = under !== null ? null : this.store.askThread(row.handle);
     // Once the owner answered, only the same question stays there.
     const kept = last === null || (last.answered && firstLine(last.asked) !== line) ? null : last;
-    const { result, pushes } = this.send(row.handle, { threadId: kept?.threadId ?? null, newThread: kept === null, to: [owner], body, kind: 'question', quoted: true });
-    // A name follows the question only while it is still the one the last question gave it.
-    const follows = kept === null || this.store.threadMeta(result.threadId)!.name === asName(firstLine(kept.asked));
-    this.store.updateThread(result.threadId, { askId: result.messageId, ...(follows ? { name: asName(line) } : {}) });
+    // Where it goes on in a new part of a full thread, the one left there is done too.
+    const held = this.store.openQuestions(sessionId).find((q) => q.threadId === (under?.threadId ?? kept?.threadId));
+    const open = held === undefined ? null : this.store.messageById(held.messageId);
+    if (open !== null && this.continuable(open.threadId) && this.waitsOn(open.id, owner)) {
+      if (open.body === body) {
+        return null;
+      }
+      // Asked again in the same turn and the same way, with nothing after it: the copy takes the new words.
+      if (held!.fresh && held!.window === window && this.store.threadLatestSeq(open.threadId) === open.seq) {
+        this.rewrite(row.handle, owner, open, body);
+        this.store.putOpenQuestion(sessionId, open.threadId, open.id, window);
+        return { threadId: open.threadId, pushes: [] };
+      }
+    }
+    let sent: { result: { messageId: number; threadId: number }; pushes: PushTarget[] };
+    if (under !== null) {
+      sent = this.askUnder(row.handle, owner, under, body);
+    } else {
+      sent = this.send(row.handle, { threadId: kept?.threadId ?? null, newThread: kept === null, to: [owner], body, kind: 'question', quoted: true });
+      // A name follows the question only while it is still the one the last question gave it.
+      const follows = kept === null || this.store.threadMeta(sent.result.threadId)!.name === asName(firstLine(kept.asked));
+      this.store.updateThread(sent.result.threadId, { askId: sent.result.messageId, ...(follows ? { name: asName(line) } : {}) });
+    }
+    const { result, pushes } = sent;
     // Only now: a refused question leaves the open one.
-    this.settleAsk(sessionId);
-    this.store.updateSession(sessionId, { askId: result.messageId });
+    if (held !== undefined) {
+      this.done(sessionId, held);
+    }
+    this.store.putOpenQuestion(sessionId, result.threadId, result.messageId, window);
     return { threadId: result.threadId, pushes };
   }
 
-  // Marks the owner's copy done, as their ack would.
-  settleAsk(sessionId: number): void {
-    const { askId } = this.store.sessionById(sessionId)!;
-    if (askId === null) {
+  private rewrite(sender: string, owner: string, open: MessageRow, body: string): void {
+    this.checkLimits(sender, body, [], [owner], 't' + String(open.threadId), true);
+    const truncation = truncateForDelivery(body, open.id);
+    this.store.editMessage(open.id, body, truncation.delivered, truncation.truncated);
+    // As in askOwner, a name follows the question only while the question gave it.
+    if (open.inReplyTo === null && this.store.threadMeta(open.threadId)!.name === asName(firstLine(open.body))) {
+      this.store.updateThread(open.threadId, { name: asName(firstLine(body)) });
+    }
+  }
+
+  // Stores a message, then cuts what is delivered of it: the cut names the message's id.
+  private append(args: Omit<Parameters<Store['appendMessage']>[0], 'deliveredBody' | 'truncated'>): { id: number; seq: number } {
+    const appended = this.store.appendMessage({ ...args, deliveredBody: args.body, truncated: false });
+    const cut = truncateForDelivery(args.body, appended.id);
+    if (cut.truncated) {
+      this.store.cutMessage(appended.id, cut.delivered);
+    }
+    return appended;
+  }
+
+  private waitsOn(messageId: number, owner: string): boolean {
+    return this.store.getDeliveries(messageId).some((d) => d.recipient === owner && UNREAD_STATES.includes(d.state));
+  }
+
+  // A question under the message that started the turn. It answers nothing, so no delivery is marked replied, and
+  // it is no reply, so it keeps waiting once it arrived. The thread takes it even when full, as it takes a reply.
+  private askUnder(sender: string, owner: string, parent: MessageRow, body: string): { result: { messageId: number; threadId: number }; pushes: PushTarget[] } {
+    const { threadId } = parent;
+    this.checkLimits(sender, body, [owner], [owner], 't' + String(threadId), true);
+    const ts = this.nowMs();
+    const { id } = this.append({
+      threadId,
+      sender,
+      body,
+      refs: [],
+      mode: 'push',
+      isReply: false,
+      inReplyTo: parent.id,
+      verdict: null,
+      via: null,
+      kind: 'question',
+      supersedes: null,
+      createdAt: ts,
+    });
+    this.reopen(threadId, sender, ts);
+    this.store.addDeliveries(id, [owner], ts);
+    this.events.onAppend({ threadId, messageId: id, isReply: false, sender });
+    return { result: { messageId: id, threadId }, pushes: this.pushesFor(this.store.messageById(id) as MessageRow, [owner], 'push') };
+  }
+
+  // A prompt, or what the Stop hook hands out, begins a turn. A message counts as its start only if it came to this session.
+  startTurn(sessionId: number, start: number | 'kept' | null): void {
+    this.store.turnOver(sessionId);
+    if (start === 'kept') {
       return;
     }
+    const { handle } = this.store.sessionById(sessionId)!;
+    const sent = start !== null && this.store.getDeliveries(start).some((d) => d.recipient === handle);
+    this.store.updateSession(sessionId, { start: sent ? start : null });
+  }
+
+  // Marks the open questions done, of the question window alone when asked so.
+  settleAsk(sessionId: number, windowOnly = false): void {
+    for (const open of this.store.openQuestions(sessionId)) {
+      if (open.window || !windowOnly) {
+        this.done(sessionId, open);
+      }
+    }
+  }
+
+  // Marks the owner's copy done, as their ack would.
+  private done(sessionId: number, open: { threadId: number; messageId: number }): void {
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
     // Nothing pulls the owner's mail, so it may still be queued, which ack passes over.
-    this.read(owner, [askId]);
-    this.ack(owner, [askId]);
-    this.store.updateSession(sessionId, { askId: null });
+    this.read(owner, [open.messageId]);
+    this.ack(owner, [open.messageId]);
+    this.store.dropOpenQuestion(sessionId, open.threadId);
   }
 
   // Full bodies for the requested messages the handle was addressed in,
@@ -1412,7 +1493,8 @@ export class MurmurCore {
       if (!asked.some((row) => row.id === messageId)) {
         throw new MurmurError('bad_request', 'message ' + String(messageId) + ' is not in thread ' + String(threadId));
       }
-      return { ...this.viewHead(threadId), latestSeq, messages: asked.map((row) => ({ ...summaryOf(row), body: row.deliveredBody })) };
+      // The one asked for comes whole, as its cut says; its replies as they were sent.
+      return { ...this.viewHead(threadId), latestSeq, messages: asked.map((row) => ({ ...summaryOf(row), body: row.id === messageId ? row.body : row.deliveredBody })) };
     }
     const render = full ? fullOf : summaryOf;
     if (around !== undefined) {
@@ -1513,9 +1595,16 @@ export class MurmurCore {
   }
 
   // The dashboard feed: every message above afterId, oldest first, with who it went to.
-  tail(afterId: number, limit = TAIL_MAX): TailResult {
-    const rows = this.store.messagesAfter(afterId, Math.min(Math.max(Math.trunc(limit), 1), TAIL_MAX));
-    return { messages: rows.map(({ message, recipients }) => ({ ...fullOf(message), body: message.deliveredBody, recipients })) };
+  // With changedAfter, also the messages rewritten since that change; change is the one to ask from next.
+  tail(afterId: number, limit = TAIL_MAX, changedAfter?: number): TailResult {
+    const most = Math.min(Math.max(Math.trunc(limit), 1), TAIL_MAX);
+    const shown = ({ message, recipients }: { message: MessageRow; recipients: string[] }) => ({ ...fullOf(message), body: message.deliveredBody, recipients });
+    const changed = changedAfter === undefined ? [] : this.store.changedAfter(changedAfter, most);
+    return {
+      messages: this.store.messagesAfter(afterId, most).map(shown),
+      change: changed.at(-1)?.change ?? this.store.lastChange(),
+      ...(changed.length === 0 ? {} : { changed: changed.map(shown) }),
+    };
   }
 
   // Matrix for the thread's latest ask: each recipient's delivery state,
@@ -2571,6 +2660,56 @@ export class MurmurCore {
     return lines;
   }
 
+  // One line for each thread of three or more with replies this session did not get, at most NEWS_THREADS. It
+  // waits where it does not fit in room; only a listed thread's mark moves.
+  news(handle: string, room: number): string | undefined {
+    if (this.store.getPeer(handle)?.isOwner === true) {
+      return undefined;
+    }
+    const byThread = new Map<number, MessageRow[]>();
+    for (const row of this.store.unheardReplies(handle, this.nowMs() - CARD_MAX_AGE_MS)) {
+      byThread.set(row.threadId, [...(byThread.get(row.threadId) ?? []), row]);
+    }
+    const threads = [...byThread].filter(([threadId]) => {
+      const audience = this.store.threadAudience(threadId);
+      return audience.length >= 3 && audience.includes(handle);
+    });
+    if (threads.length === 0) {
+      return undefined;
+    }
+    const listed = threads.slice(0, NEWS_THREADS).map(([threadId, rows]) => {
+      const last = rows[0]!;
+      const to = this.store.getDeliveries(last.id);
+      const asks = last.kind === 'question' && to.length === 1 && this.store.getPeer(to[0]!.recipient)?.isOwner === true;
+      // The last replace drops the half of a pair the cut left.
+      const head = firstLine(last.body).slice(0, NEWS_HEAD_CHARS).replace(/[\ud800-\udbff]$/, '');
+      const line = 't' + String(threadId) + ', ' + String(rows.length) + ' new, m' + String(last.id) + ' from ' + last.sender +
+        (asks ? ' asks the user' : '') + ': ' + head;
+      return { threadId, last, head, line };
+    });
+    const more = threads.length - listed.length;
+    const text = [
+      'murmur: replies to others in your threads',
+      ...listed.map((t) => t.line),
+      ...(more === 0 ? [] : ['and ' + String(more) + ' more thread' + (more === 1 ? '' : 's')]),
+    ].join('\n');
+    if (text.length > room) {
+      return undefined;
+    }
+    for (const { threadId, last, head, line } of listed) {
+      this.store.sawThread(handle, threadId, last.seq);
+      this.countMessage(handle, 'card', last, line, head);
+    }
+    return text;
+  }
+
+  // A session that reads a thread's newest has nothing left to be told of it. The owner has no marks.
+  sawThread(handle: string, threadId: number, seq: number): void {
+    if (this.store.getPeer(handle)?.isOwner !== true) {
+      this.store.sawThread(handle, threadId, seq);
+    }
+  }
+
   // chars reached the session, own is murmur's part of them, plain is what the
   // same content costs without murmur. The owner is not a session.
   countServed(handle: string, kind: ServedKind, chars: number, own: number, plain: number): void {
@@ -2705,8 +2844,8 @@ export class MurmurCore {
   }
 
   // The sender's part of a push is the delivered body; of a card, the first line as shown.
-  countMessage(handle: string, kind: 'push' | 'card', row: MessageRow, text: string): void {
-    const theirs = kind === 'card' ? firstLine(row.body) : row.deliveredBody;
+  countMessage(handle: string, kind: 'push' | 'card', row: MessageRow, text: string,
+    theirs = kind === 'card' ? firstLine(row.body) : row.deliveredBody): void {
     this.countServed(handle, kind, text.length, text.length - theirs.length, row.body.length);
   }
 
