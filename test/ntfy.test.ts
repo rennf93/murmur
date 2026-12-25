@@ -352,6 +352,54 @@ describe('when the server says no', () => {
     expect(ntfy.state().pausedUntil).toBeUndefined();
   });
 
+  it('sends a clear that a 429 held back after the pause, on its topic and only once', async () => {
+    setUp();
+    const ntfy = start();
+    const made = await sent(ntfy);
+    reply = () => ({ status: 429, headers: { 'retry-after': '10' } });
+    answer(made.id);
+    await poke(ntfy);
+    setUp({ topics: { squad: topic('t-new') } });
+    ntfy.reload();
+    await tick(ntfy, 9000);
+    expect(clears()).toHaveLength(1);
+    reply = () => ({ status: 200 });
+    await tick(ntfy, 1000);
+    await poke(ntfy);
+    const path = '/t-squad/murmur-' + String(made.thread) + '/clear';
+    expect(clears()).toEqual([path, path]);
+  });
+
+  it('keeps a newer message back until the old topic is cleared, and never clears it twice', async () => {
+    setUp();
+    const ntfy = start();
+    const first = await sent(ntfy);
+    setUp({ topics: { squad: topic('t-new') } });
+    ntfy.reload();
+    ask({ thread: first.thread });
+    reply = (h) => ({ status: h.method === 'PUT' ? 500 : 200 });
+    await poke(ntfy);
+    await tick(ntfy, 10 * MINUTE);
+    expect(sends()).toHaveLength(1);
+    reply = (h) => ({ status: h.method === 'PUT' ? 200 : 500 });
+    await tick(ntfy, 60 * MINUTE);
+    const tried = clears().length;
+    reply = () => ({ status: 200 });
+    await tick(ntfy, 60 * MINUTE);
+    expect([clears().length, sends().at(-1)!.body.topic]).toEqual([tried, 't-new']);
+  });
+
+  it.each<[string, string | null, string]>([
+    ['no token', null, 'the server refused the request (403)'],
+    ['a wrong token', 'tk_wrong', 'the server refused the token (401)'],
+    ['a token without a right to the topic', 'tk_other', 'the server refused the request (403)'],
+  ])('says why a closed server refuses %s', async (_n, token, reason) => {
+    reply = (h) => ({ status: h.headers.authorization === 'Bearer tk_wrong' ? 401 : 403 });
+    setUp({ token });
+    const ntfy = start();
+    await expect(ntfy.test('squad')).resolves.toEqual({ sent: false, reason });
+  });
+
   it.each<[number | string, string]>([
     [401, 'the server refused the token (401)'],
     [403, 'the server refused the request (403)'],

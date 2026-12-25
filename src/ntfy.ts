@@ -314,7 +314,11 @@ export class Ntfy {
       return;
     }
     if (row !== null && row.topic !== '' && row.topic !== entry.topic) {
-      await this.clear(row);
+      // The row holds one topic: the old one is cleared before the new one takes it.
+      if (!(await this.clear(row))) {
+        return;
+      }
+      this.store.ntfyCleared(w.conversation);
     }
     const message = { topic: entry.topic, sequence_id: 'murmur-' + String(w.conversation), ...(await this.text(w, entry.headline)) };
     if ((await this.publish(message)) === null) {
