@@ -34,9 +34,9 @@ th,td{border:1px solid var(--line);padding:4px 6px;text-align:left;vertical-alig
 .r{text-align:right}
 th{font-size:12px;overflow-wrap:normal}td{overflow-wrap:break-word}td.long{overflow-wrap:anywhere}td.t{min-width:12ch}.narrow{display:none}
 main.broad{max-width:1200px}.broad>:not(table){max-width:848px}
-@media print,screen and (max-width:1199px){.broad thead{display:none}.broad table,.broad tbody,.broad tr,.broad td{display:block}
-.broad tr{margin:0 0 8px;border:1px solid var(--line)}
-.broad td,.broad td.r{border:0;text-align:left}.broad td[data-l]::before{content:attr(data-l) ": ";color:var(--fg2)}}
+@media print,screen and (max-width:1199px){.cards thead{display:none}.cards,.cards tbody,.cards tr,.cards td{display:block}
+.cards tr{margin:0 0 8px;border:1px solid var(--line)}
+.cards td,.cards td.r{border:0;text-align:left}.cards td[data-l]::before{content:attr(data-l) ": ";color:var(--fg2)}}
 figure{margin:0}svg{max-width:100%;height:auto}
 @media screen and (max-width:679px){main{padding:8px}ol,ul{padding-left:36px}thead{display:none}table,tbody,tr,td{display:block}
 tr{margin:0 0 8px;border:1px solid var(--line)}td,td.r{border:0;text-align:left}td[data-l]::before{content:attr(data-l) ": ";color:var(--fg2)}}
@@ -118,14 +118,17 @@ function cell(v, { name, type }, zone) {
   if (type === 'file' && FILE.test(v)) return tag('a', esc(v.slice(v.lastIndexOf('.') + 1).toUpperCase()), ' href="' + esc(v) + '"');
   return esc(v);
 }
+// More columns than fit on paper or in a small window.
+const isBroad = (part) => part.kind === 'sheet' && part.columns.length > 8;
 function table(sheet, zone, heading) {
   const head = sheet.columns.map((c) => tag('th', esc(c.name), RIGHT.has(c.type) ? cls('r') : '')).join('');
   // A path or an id may break anywhere, so that it does not push the table out of the window; a short word stays whole.
   const look = (type, v) => (RIGHT.has(type) ? cls('r') : type === 'time' ? cls('t') : type !== 'file' && /\S{17}/.test(v) ? cls('long') : '');
   const rows = sheet.rows.map((r) => tag('tr', r.map((v, i) => tag('td', cell(v, sheet.columns[i], zone),
     look(sheet.columns[i].type, v) + (sheet.columns[i].type === 'file' ? '' : ' data-l="' + esc(sheet.columns[i].name) + '"'))).join('')));
+  const grid = () => tag('table', tag('thead', tag('tr', head)) + tag('tbody', rows.join('')), isBroad(sheet) ? cls('cards') : '');
   return (sheet.title === heading ? '' : tag('h2', esc(sheet.title))) + (sheet.note ? tag('p', esc(sheet.note), cls('muted')) : '')
-    + (rows.length ? tag('table', tag('thead', tag('tr', head)) + tag('tbody', rows.join(''))) : tag('p', 'Nothing.', cls('muted')));
+    + (rows.length ? grid() : tag('p', 'Nothing.', cls('muted')));
 }
 function figure(chart) {
   // The SVG is export-charts.js's own, which escapes what goes into it.
@@ -140,7 +143,7 @@ export function toHtml(report) {
     if (p.kind === 'talk') return conversation(p, seen, zone, report.title);
     return p.kind === 'chart' ? figure(p) : table(p, zone, report.title);
   });
-  const broad = report.parts.some((p) => p.kind === 'sheet' && p.columns.length > 8);
+  const broad = report.parts.some(isBroad);
   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
     + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">\n'
     + '<meta name="referrer" content="no-referrer">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'

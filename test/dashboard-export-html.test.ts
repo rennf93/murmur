@@ -133,12 +133,15 @@ describe('the HTML of an export', () => {
     expect(html).toContain('td{overflow-wrap:break-word}td.long{overflow-wrap:anywhere}');
   });
 
-  it('gives a table of many columns more room, and cards where that is not enough and on paper', () => {
-    const many = Array.from({ length: 9 }, (_, i) => ({ name: 'c' + i, type: 'text' }));
-    const html = page([{ kind: 'sheet', title: 'A', columns: many, rows: [] }]);
+  it('gives a table of many columns more room, and makes it alone cards where that is not enough and on paper', () => {
+    const wide = (length: number, title: string): object => ({
+      kind: 'sheet', title, columns: Array.from({ length }, (_, i) => ({ name: 'c' + i, type: 'text' })), rows: [Array(length).fill('x')],
+    });
+    const html = page([wide(9, 'A'), wide(3, 'B')]);
     expect(html).toContain('<main class="broad">');
-    expect(html).toContain('@media print,screen and (max-width:1199px){.broad thead');
-    expect(page([{ kind: 'sheet', title: 'A', columns: many.slice(1), rows: [] }])).toContain('<main>');
+    expect(html.match(/<h2>.<\/h2><table[^>]*>/g)).toEqual(['<h2>A</h2><table class="cards">', '<h2>B</h2><table>']);
+    expect(html).toContain('@media print,screen and (max-width:1199px){.cards thead');
+    expect(page([wide(8, 'A')])).toMatch(/<main>[^]*<table>/);
   });
 
   it('writes a table: nothing reported is said, times have their zone, only its own file names are links', () => {

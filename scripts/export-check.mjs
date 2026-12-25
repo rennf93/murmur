@@ -347,7 +347,7 @@ function checkIndex(index) {
 
 /* ---------- 2b: the pages at other widths, and on paper ---------- */
 
-// One line box for every word of every header that is shown, and no page wider than its window.
+// One line box for every word of every header that is shown, no page wider than its window, and which tables are a stack of cards.
 const HEADS = `(() => {
   const broken = [];
   let words = 0;
@@ -361,12 +361,12 @@ const HEADS = `(() => {
       if (range.getClientRects().length !== 1) broken.push(m[0]);
     }
   }
-  // In a cell a short word without a hyphen stays whole too.
+  // In a cell a short word stays whole too, where it has no hyphen and no tag: a line may end there.
   for (const td of document.querySelectorAll('td:not(.long)')) {
     const node = td.firstChild;
     if (node?.nodeType !== 3) continue;
     for (const m of node.data.matchAll(/\\S+/g)) {
-      if (m[0].length > 16 || m[0].includes('-') && !/^\\d{4}-/.test(m[0])) continue;
+      if (m[0].length > 16 || /[-<]/.test(m[0]) && !/^\\d{4}-/.test(m[0])) continue;
       const range = document.createRange();
       range.setStart(node, m.index);
       range.setEnd(node, m.index + m[0].length);
@@ -379,27 +379,32 @@ const HEADS = `(() => {
     range.selectNodeContents(td);
     if (range.getClientRects().length > 1) broken.push(td.textContent);
   }
-  return { words, broken, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+  const tables = [...document.querySelectorAll('table')].map((t) => ({ columns: t.tHead.rows[0].cells.length, cards: !t.tHead.getClientRects().length }));
+  return { words, broken, tables, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth };
 })()`;
 // 718: what is left of the width of A4 paper.
-const SIZES = [[600, 'screen'], [640, 'screen'], [800, 'screen'], [1000, 'screen'], [1200, 'screen'], [1440, 'screen'], [718, 'print']];
+const SIZES = [[600, 'screen'], [679, 'screen'], [680, 'screen'], [1000, 'screen'], [1199, 'screen'], [1200, 'screen'], [1440, 'screen'], [718, 'print']];
 
 async function checkHeaders(devtools) {
   const counted = [];
-  for (const file of ['all/index.html', 'sessions.html', 'session.html', 'health.html', 'usage.html']) {
+  for (const file of ['all/index.html', 'sessions.html', 'session.html', 'group.html', 'overview.html', 'health.html', 'usage.html']) {
     const most = [];
     for (const [width, media] of SIZES) {
       const where = file + ' at ' + width + (media === 'print' ? ' on paper' : ' px');
       const found = await open(devtools, join(out, file), width, HEADS, media);
       check(found.broken.length === 0, where + ': broken inside a word: ' + found.broken.slice(0, 5).join(', '));
       check(found.wide <= 0, where + ': scrolls sideways by ' + found.wide + ' px');
+      for (const { columns, cards } of found.tables) {
+        const small = columns > 8 ? width < 1200 : width < 680;
+        check(cards === small, where + ': a table of ' + columns + ' columns is ' + (cards ? '' : 'not ') + 'a stack of cards');
+      }
       most.push(found.words);
     }
-    // Where a table is a stack of cards it has no header: below 680 px, and a table of many columns below 1200 px and on paper.
-    check(most[5] > 0, file + ': no header was measured: ' + most.join(', '));
+    check(most.at(-2) > 0, file + ': no header was measured: ' + most.join(', '));
     counted.push(file + ' ' + most.join('/'));
   }
-  passed.push('no header word or short cell word broken and no page wider than its window at 600, 640, 800, 1000, 1200, 1440 px and on paper; header words: ' + counted.join(', '));
+  passed.push('no header word or short cell word broken and no page wider than its window at ' + SIZES.map(([w]) => w).join(', ')
+    + ' (paper) px, and only the right tables are cards; header words: ' + counted.join(', '));
 }
 
 /* ---------- 2c: the charts, for 1 to 400 days ---------- */
@@ -726,6 +731,8 @@ async function checkButtons(devtools, ids, want) {
     check(text.replace('\ufeff', '').startsWith(header + '\r\n'), what + ': the CSV begins with ' + text.slice(0, 80));
     count += 1;
   }
+  // Only the page has this file: its widths are measured with those of the command.
+  writeFileSync(join(out, 'overview.html'), (await grab('the overview', 'HTML')).bytes);
   // The command has the same table of all groups.
   await exports('the Groups list', 'CSV', theirs('groups-csv', 'groups-groups'));
   // Nobody wrote in the last hour: the tables are empty and the drawing is still there.
@@ -820,9 +827,9 @@ try {
     checkNames();
     checkNoPaths();
     await Promise.all([checkHtml(devtools, want), checkFiles()]);
-    await checkHeaders(devtools);
     await checkCharts(devtools);
     await checkButtons(devtools, ids, want);
+    await checkHeaders(devtools);
     // Last: from here on the command speaks as the session and no longer as the owner.
     await checkUnchanged(ids);
   });
