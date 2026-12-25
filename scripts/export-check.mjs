@@ -1,7 +1,7 @@
 // Exports from a private broker with invented data and checks the files against its database: node scripts/export-check.mjs
 // Needs a build (npm run build), python3 and what chrome.mjs needs.
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,6 +11,8 @@ import { Broker } from '../dist/broker.js';
 import { MurmurClient } from '../dist/client.js';
 import { ensureHome, getPaths, readToken } from '../dist/config.js';
 import { MurmurCore } from '../dist/core.js';
+import { thisMachineRef } from '../dist/machine.js';
+import { readProcess } from '../dist/proc.js';
 import { Store } from '../dist/store.js';
 import { root, withChrome } from './chrome.mjs';
 
@@ -35,6 +37,7 @@ const passed = [];
 const check = (ok, what) => { if (!ok) failures.push(what); };
 const started = Date.now();
 let broker;
+let step;
 let store;
 const clients = [];
 
@@ -49,7 +52,7 @@ async function seed() {
   store = Store.open(paths.dbPath);
   let now = Date.UTC(2026, 11, 1);
   // Past the rate limit while seeding, and still afterwards: every export then reads the same ages.
-  let step = 61_000;
+  step = 61_000;
   const core = new MurmurCore(store, { onAppend: () => {}, onStateChange: () => {} }, () => (now += step), undefined, 'boot-bus');
   store.upsertPeer('sam', null, null, true, now);
   broker = await Broker.start({ paths, store, core });
@@ -58,7 +61,7 @@ async function seed() {
     const client = await MurmurClient.connect({ socketPath: paths.socketPath, token });
     clients.push(client);
     await client.request({ type: 'session', event: 'session-start', client: 'claude', cliSessionId: 'sess-77-secret-' + handle, handle,
-      cwd: '/srv/demo-secret/' + handle, host: { hostPid: pid, hostStart: 'S', machine: '11111111-2222-3333-4444-555555555555', machineName: 'secret-box' } });
+      cwd: '/srv/demo-secret/' + handle + '/projects/a-rather-long-folder-name/checkout-of-it', host: { hostPid: pid, hostStart: 'S', machine: '11111111-2222-3333-4444-555555555555', machineName: 'secret-box' } });
   }
   core.register({ handle: 'ann', display: NAME, role: 'lead' });
   core.register({ handle: 'cat' });
@@ -85,13 +88,28 @@ async function seed() {
   // A thread that began inside it, and one of its own.
   send('ben', 'Side question about t' + first.threadId + ' zebra', { newThread: true, references: ['t' + first.threadId] });
   send('sam', 'Unrelated note zebra', { to: ['cat'], newThread: true });
+  // Left unanswered for an hour, so that health has someone waiting.
+  core.send('ann', { threadId: null, to: ['cat'], body: 'Which port is it?', kind: 'question', newThread: true });
+  step = 3_600_000;
+  core.register({ handle: 'cat' });
   step = 0;
   // Usage is counted from the first thing murmur served: ann looks the thread up.
   await clients[0].request({ type: 'thread', threadId: first.threadId, sinceSeq: null, full: true });
   const spent = (ago, fresh) => ({ day: new Date(now - ago * 86_400_000).toISOString().slice(0, 10), fresh, cached: fresh * 3, intro: 0 });
   await clients[0].request({ type: 'usage', report: { record: 'r1', model: '<b>model</b>', days: [spent(1, 9000), spent(0, 4200)] } });
   db.close();
-  return { first: first.threadId, last: threadId, token };
+  return {
+    first: first.threadId, last: threadId, token,
+    // A session this process is the host of, so that the command run from here speaks as it, with a message waiting.
+    async announce() {
+      const client = await MurmurClient.connect({ socketPath: paths.socketPath, token });
+      clients.push(client);
+      await client.request({ type: 'session', event: 'session-start', client: 'claude', cliSessionId: 'sess-77-secret-exporter', handle: 'exporter',
+        cwd: '/srv/demo-secret/exporter', host: { hostPid: process.pid, hostStart: readProcess(process.pid).start, ...thisMachineRef() } });
+      step = 1000;
+      core.send('sam', { threadId: null, to: ['exporter'], body: 'waiting for you zebra', kind: 'question', newThread: true });
+    },
+  };
 }
 
 /* ---------- the exports ---------- */
@@ -105,6 +123,8 @@ async function cli(...args) {
 
 async function exportAll(ids) {
   const to = (name) => ['--out', join(out, name)];
+  // CSV and SVG of several tables are a folder.
+  const named = (what, as) => what + (as === 'html' || as === 'json' ? '.' : '-') + as;
   const jobs = [
     ...['html', 'json'].flatMap((as) => [
       ['thread', String(ids.first), '--as', as, ...to('thread.' + as)], ['group', 'crew', '--as', as, ...to('group.' + as)],
@@ -114,8 +134,8 @@ async function exportAll(ids) {
       ['search', 'zebra', '--as', as, ...to('search.' + as)], ['sessions', '--as', as, ...to('sessions.' + as)],
       ['sessions', '--no-paths', '--as', as, ...to('nopaths-sessions.' + as)], ['map', '--as', as, ...to('map.' + as)],
     ]),
-    ...['html', 'json', 'csv', 'svg'].map((as) => ['usage', '--as', as, ...to('usage-' + as)]),
-    ...['html', 'json', 'csv'].flatMap((as) => [['groups', '--as', as, ...to('groups-' + as)], ['health', '--as', as, ...to('health-' + as)]]),
+    ...['html', 'json', 'csv', 'svg'].map((as) => ['usage', '--as', as, ...to(named('usage', as))]),
+    ...['html', 'json', 'csv'].flatMap((as) => ['groups', 'health'].map((what) => [what, '--as', as, ...to(named(what, as))])),
     ['health', '--no-paths', ...to('nopaths-health.html')], ['all', ...to('all')], ['all', '--no-paths', ...to('nopaths-all')],
   ];
   const at = jobs[Symbol.iterator]();
@@ -126,6 +146,40 @@ async function exportAll(ids) {
 }
 
 const filesIn = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+
+/* ---------- 0: what an export changes in the database ---------- */
+
+// What a registration itself writes: that the session was seen, and that it is not archived.
+const MAY_CHANGE = ['peers.last_seen_at', 'peers.archived_at'];
+
+function tables() {
+  const names = rows("SELECT name FROM sqlite_master WHERE type = 'table'").map((t) => t.name);
+  return Object.fromEntries(names.map((name) => [name, rows('SELECT * FROM "' + name + '"')]));
+}
+
+async function checkUnchanged(ids) {
+  await ids.announce();
+  const before = tables();
+  const asked = [['thread', String(ids.first)], ['session', 'ann'], ['sessions'], ['groups']];
+  for (const args of asked) await cli(...args, '--out', join(out, 'agent-' + args[0] + '.html'));
+  const after = tables();
+  const changed = new Set();
+  for (const [name, was] of Object.entries(before)) {
+    check(after[name].length === was.length, name + ': ' + was.length + ' rows before an export in a session, ' + after[name].length + ' after');
+    was.forEach((row, i) => {
+      for (const [column, value] of Object.entries(row)) {
+        if (JSON.stringify(value) !== JSON.stringify(after[name][i]?.[column])) {
+          changed.add(name + '.' + column + (name === 'peers' && row.handle !== 'exporter' ? ' of ' + row.handle : ''));
+        }
+      }
+    });
+  }
+  const other = [...changed].filter((c) => !MAY_CHANGE.includes(c));
+  check(other.length === 0, 'an export inside a session changed ' + other.slice(0, 5).join(', '));
+  check(changed.has('peers.last_seen_at'), 'the exports did not speak as the session');
+  passed.push(asked.length + ' exports inside an agent\'s session changed, of ' + Object.keys(before).length + ' tables, only ' + [...changed].join(', ')
+    + ' (allowed: ' + MAY_CHANGE.join(', ') + ')');
+}
 
 /* ---------- 1: the texts, against the database ---------- */
 
@@ -188,6 +242,9 @@ const LOOK = `(() => {
       const [id, text] = ['Message', 'Text'].map((l) => tr.querySelector('td[data-l="' + l + '"]'));
       return id && text ? [{ id: Number(id.textContent), body: text.textContent }] : [];
     }),
+    heads: [...document.querySelectorAll('th')].map((th) => th.textContent),
+    linked: [...new Set([...document.querySelectorAll('a[href*="."]')].map((a) => a.textContent))].sort(),
+    cells: [...document.querySelectorAll('table')].map((t) => [...t.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent))),
     foreign: document.querySelectorAll('script, img, iframe, object, embed, link, base, form, [onerror], [onclick], [onload]').length,
     styles: document.querySelectorAll('style').length,
     links: [...document.querySelectorAll('a[href]')].map((a) => a.getAttribute('href')).filter((h) => !/^(#[mt]\\d+|[a-z0-9-]+\\.(html|json|csv))$/.test(h)),
@@ -196,7 +253,7 @@ const LOOK = `(() => {
   };
 })()`;
 
-async function open({ newPage, listeners }, file, width) {
+async function open({ newPage, listeners }, file, width, look = LOOK, media = 'screen') {
   const { sessionId, page, close } = await newPage();
   const url = pathToFileURL(file).href;
   const problems = [];
@@ -214,9 +271,10 @@ async function open({ newPage, listeners }, file, width) {
   for (const domain of ['Network', 'Log']) await page(domain + '.enable');
   await page('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   await page('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 768 });
+  await page('Emulation.setEmulatedMedia', { media });
   await page('Page.navigate', { url });
   await load;
-  const { result } = await page('Runtime.evaluate', { expression: LOOK, returnByValue: true });
+  const { result } = await page('Runtime.evaluate', { expression: look, returnByValue: true });
   listeners.delete(listen);
   await close();
   return { ...result.value, problems };
@@ -225,12 +283,14 @@ async function open({ newPage, listeners }, file, width) {
 async function checkHtml(devtools, want) {
   const files = filesIn(out).filter((f) => f.endsWith('.html'));
   const seen = new Map();
+  const pages = new Map();
   const at = files[Symbol.iterator]();
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (const file of at) {
       const name = file.slice(out.length + 1);
       const found = await open(devtools, file, 320);
       seen.set(name, found.messages);
+      pages.set(name, found);
       if (name === 'search.html') seen.set('hits', found.hits);
       check(found.problems.length === 0, name + ': ' + found.problems.slice(0, 3).join(', '));
       check(found.foreign === 0 && found.hit === null, name + ': ' + found.foreign + ' elements an export never writes, script ran: ' + found.hit);
@@ -246,6 +306,139 @@ async function checkHtml(devtools, want) {
   shown(seen.get('group.html'), want.group, 'group.html');
   shown([...seen].filter(([name]) => name.startsWith('all/murmur-thread-')).flatMap(([, messages]) => messages), want.all, 'all/*.html');
   shown(seen.get('hits'), want.search, 'search.html');
+  checkNumbers(pages);
+  checkIndex(pages.get('all/index.html'));
+}
+
+// Numbers have their thousands separated, ids do not; the JSON of the same export says which column is which.
+function checkNumbers(pages) {
+  const counts = { number: 0, id: 0, grouped: 0 };
+  for (const name of ['search', 'sessions', 'groups', 'health', 'usage']) {
+    const sheets = json(name + '.json').parts.filter((p) => p.kind === 'sheet' && p.rows.length > 0);
+    const { cells } = pages.get(name + '.html');
+    check(cells.length === sheets.length, name + '.html: ' + cells.length + ' tables, ' + sheets.length + ' in the JSON');
+    sheets.forEach((sheet, i) => sheet.rows.forEach((row, r) => row.forEach((v, c) => {
+      const { type, name: column } = sheet.columns[c];
+      if (v === null || (type !== 'number' && type !== 'id')) return;
+      const want = type === 'id' ? String(v) : v.toLocaleString('en-US');
+      counts[type] += 1;
+      if (want.includes(',')) counts.grouped += 1;
+      check(cells[i]?.[r]?.[c] === want, name + '.html: ' + column + ' is "' + cells[i]?.[r]?.[c] + '", not "' + want + '"');
+    })));
+  }
+  check(counts.grouped > 0 && counts.id > 0, 'no number of four digits or no id to check');
+  passed.push(counts.number + ' numbers (' + counts.grouped + ' with separators) and ' + counts.id + ' ids are written as their kind says');
+}
+
+function checkIndex(index) {
+  const heads = ['Title', 'Group', 'Messages', 'Last message', 'HTML', 'JSON', 'Table', 'CSV', 'JSON'];
+  check(index.heads.join() === heads.join(), 'index.html: columns ' + index.heads.join(', '));
+  check(index.linked.join() === 'CSV,HTML,JSON', 'index.html: links are called ' + index.linked.slice(0, 5).join(', '));
+  passed.push('index.html has the columns ' + heads.slice(0, 6).join(', ') + ' and links called HTML, CSV and JSON');
+}
+
+/* ---------- 2b: the pages at other widths, and on paper ---------- */
+
+// One line box for every word of every header that is shown, and no page wider than its window.
+const HEADS = `(() => {
+  const broken = [];
+  let words = 0;
+  for (const th of document.querySelectorAll('th')) {
+    if (!th.getClientRects().length) continue;
+    for (const m of th.textContent.matchAll(/\\S+/g)) {
+      const range = document.createRange();
+      range.setStart(th.firstChild, m.index);
+      range.setEnd(th.firstChild, m.index + m[0].length);
+      words += 1;
+      if (range.getClientRects().length !== 1) broken.push(m[0]);
+    }
+  }
+  // In a cell a short word without a hyphen stays whole too.
+  for (const td of document.querySelectorAll('td:not(.long)')) {
+    const node = td.firstChild;
+    if (node?.nodeType !== 3) continue;
+    for (const m of node.data.matchAll(/\\S+/g)) {
+      if (m[0].length > 16 || m[0].includes('-') && !/^\\d{4}-/.test(m[0])) continue;
+      const range = document.createRange();
+      range.setStart(node, m.index);
+      range.setEnd(node, m.index + m[0].length);
+      if (range.getClientRects().length > 1) broken.push(m[0]);
+    }
+  }
+  return { words, broken, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+})()`;
+// 718: what is left of the width of A4 paper.
+const SIZES = [[600, 'screen'], [800, 'screen'], [1200, 'screen'], [1440, 'screen'], [718, 'print']];
+
+async function checkHeaders(devtools) {
+  const counted = [];
+  for (const file of ['all/index.html', 'sessions.html', 'health.html', 'usage.html']) {
+    const most = [];
+    for (const [width, media] of SIZES) {
+      const where = file + ' at ' + width + (media === 'print' ? ' on paper' : ' px');
+      const found = await open(devtools, join(out, file), width, HEADS, media);
+      check(found.broken.length === 0, where + ': broken inside a word: ' + found.broken.slice(0, 5).join(', '));
+      check(found.wide <= 0, where + ': scrolls sideways by ' + found.wide + ' px');
+      most.push(found.words);
+    }
+    // Where a table is a stack of cards it has no header: at 600 px, and a table of many columns below 1000 px and on paper.
+    check(most[3] > 0, file + ': no header was measured: ' + most.join(', '));
+    counted.push(file + ' ' + most.join('/'));
+  }
+  passed.push('no header word or short cell word broken and no page wider than its window at 600, 800, 1200, 1440 px and on paper; header words: ' + counted.join(', '));
+}
+
+/* ---------- 2c: the charts, for 1 to 400 days ---------- */
+
+const CHART = `(() => {
+  const shown = [...document.querySelectorAll('svg')].filter((svg) => svg.getClientRects().length);
+  const bad = [];
+  let smallest = 1000;
+  for (const svg of shown) {
+    const frame = svg.getBoundingClientRect();
+    const texts = [...svg.querySelectorAll('text')].map((t) => ({ said: t.textContent, box: t.getBoundingClientRect(),
+      size: parseFloat(getComputedStyle(t).fontSize) * t.getScreenCTM().a }));
+    texts.forEach((a, i) => {
+      smallest = Math.min(smallest, a.size);
+      if (a.box.left < frame.left - 0.5 || a.box.right > frame.right + 0.5) bad.push('cut off: ' + a.said);
+      for (const b of texts.slice(i + 1)) {
+        if (Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left) > 0.5
+          && Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top) > 0.5) bad.push(a.said + ' on ' + b.said);
+      }
+    });
+  }
+  return { drawings: shown.map((svg) => svg.viewBox.baseVal.width), smallest, bad };
+})()`;
+
+async function checkCharts(devtools) {
+  const [{ toHtml }, charts] = await Promise.all(['export-html.js', 'export-charts.js'].map((f) => import(pathToFileURL(join(root, 'dashboard', f)).href)));
+  const parts = [{ label: 'With SendMessage, one message for each reader', value: 123_456_789 }, { label: 'murmur itself', value: -5 }, { label: 'none', value: null }];
+  const smallest = [];
+  for (const n of [1, 7, 31, 90, 400]) {
+    // Across a new year, the first tenth before counting began, and single days without a number after it.
+    const days = Array.from({ length: n }, (_, i) => ({
+      day: new Date(Date.UTC(2025, 11, 1) + i * 86_400_000).toISOString().slice(0, 10),
+      fresh: (n > 1 && i < n / 10) || i % 9 === 4 || i % 9 === 5 && i % 2 ? null : 1000 + (i * 7919) % 90_000,
+    }));
+    const since = days[Math.ceil(n / 10) % n].day;
+    const file = join(work, 'chart-' + n + '.html');
+    const chart = (title, svg, narrow) => ({ kind: 'chart', title, svg, narrow });
+    writeFileSync(file, toHtml({ title: 'Charts', madeAt: 0, version: '0', parts: [
+      chart('Days', charts.daysSvg(days, since), charts.partsSvg(charts.dayRows([...days].reverse(), since), 'light', 360)),
+      chart('Parts', charts.partsSvg(parts), charts.partsSvg(parts, 'light', 360)),
+    ] }));
+    for (const [width, media] of [[320, 'screen'], ...SIZES]) {
+      const where = n + ' days at ' + width + (media === 'print' ? ' on paper' : ' px');
+      const found = await open(devtools, file, width, CHART, media);
+      const want = width < 600 ? 360 : 880;
+      check(found.drawings.join() === want + ',' + want, where + ': drawings of width ' + found.drawings.join(' and ') + ' are shown');
+      check(found.bad.length === 0, where + ': ' + found.bad.slice(0, 3).join(', '));
+      if (width >= 600) check(found.smallest >= 10, where + ': text of ' + found.smallest.toFixed(1) + ' px');
+      if (width === 600) smallest.push(found.smallest);
+    }
+  }
+  passed.push('charts of 1, 7, 31, 90 and 400 days at 320 to 1440 px and on paper: the narrow drawing below 600 px, else the wide one, '
+    + 'no label on another or cut off; smallest text at 600 px ' + Math.min(...smallest).toFixed(1) + ' px');
 }
 
 /* ---------- 3 and 4: Python reads the CSV and the SVG ---------- */
@@ -278,7 +471,7 @@ def compare(path, sheet):
 for what in ('search', 'sessions', 'nopaths-sessions', 'map'):
     compare(os.path.join(out, what + '.csv'), sheets(os.path.join(out, what + '.json'))[0])
 for what in ('usage', 'groups', 'health'):
-    whole = sheets(os.path.join(out, what + '-json'))
+    whole = sheets(os.path.join(out, what + '.json'))
     for path in glob.glob(os.path.join(out, what + '-csv', '*.csv')):
         part = os.path.basename(path)[len('murmur-' + what + '-'):-len('-2026-00-00.csv')]
         compare(path, next(s for s in whole if slug(s['title']) == part))
@@ -329,6 +522,10 @@ try {
     checkNames();
     checkNoPaths();
     await Promise.all([checkHtml(devtools, want), checkFiles()]);
+    await checkHeaders(devtools);
+    await checkCharts(devtools);
+    // Last: from here on the command speaks as the session and no longer as the owner.
+    await checkUnchanged(ids);
   });
 } catch (e) {
   failures.push(e.stderr || e.stack || String(e));

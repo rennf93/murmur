@@ -11,22 +11,26 @@ import { tagsIn } from './tags.js';
 // writers are the dashboard's own modules, so both sides write the same files.
 
 type Value = string | number | null;
-type ColumnType = 'text' | 'number' | 'day' | 'time' | 'file';
+// id: a number that names a message or a thread; a page writes it without separators.
+type ColumnType = 'text' | 'number' | 'id' | 'day' | 'time' | 'file';
 interface Sheet { kind: 'sheet'; title: string; note?: string; columns: Array<{ name: string; type: ColumnType }>; rows: Value[][] }
-interface Chart { kind: 'chart'; title: string; note?: string; svg: string }
+// narrow: the drawing a page shows on a phone; a file and JSON hold svg only.
+interface Chart { kind: 'chart'; title: string; note?: string; svg: string; narrow?: string }
 interface Talk {
   kind: 'talk'; title: string; names: Record<string, string>; groups: string[]; tags: boolean; threads: ThreadResult[];
   subthreads: Array<{ threadId: number; title: string }>; replaced: Record<number, number>;
 }
 type Part = Sheet | Chart | Talk;
 interface Report { title: string; madeAt: number; zone: string; version: string; parts: Part[] }
+type ChartRow = { label: string; value: number | null };
 interface Writers {
   toCsv: (sheet: Sheet, zone: string) => string;
   toJson: (report: Report) => string;
   fileName: (what: string, ext: string, madeAt: number, zone: string) => string;
   toHtml: (report: Report) => string;
   daysSvg: (days: UsageListResult['days'], since: string | null) => string;
-  partsSvg: (rows: Array<{ label: string; value: number | null }>) => string;
+  dayRows: (days: UsageListResult['days'], since: string | null) => ChartRow[];
+  partsSvg: (rows: ChartRow[], theme?: string, width?: number) => string;
 }
 
 export interface ExportRequest { what: string; args: string[]; as: string | null; out: string | null; noPaths: boolean }
@@ -199,7 +203,7 @@ function sessionSheet(ctx: Reader, at: Bus, title: string, peers: PeerStatus[]):
 function groupSheet(ctx: Reader, at: Bus): Sheet {
   return sheet(ctx, 'Groups', at.groups, [
     ['Group', 'text', (g) => g.name], ['Members', 'number', (g) => g.members.length], ['Created', 'time', (g) => g.createdAt],
-    ['Conversation', 'number', (g) => g.threadId], ['Threads', 'number', (g) => g.threads], ['Decisions', 'number', (g) => g.decisions],
+    ['Conversation', 'id', (g) => g.threadId], ['Threads', 'number', (g) => g.threads], ['Decisions', 'number', (g) => g.decisions],
     ['Threads waiting', 'number', (g) => g.waiting], ['Messages in 7 days', 'number', (g) => g.week], ['Last message', 'time', (g) => g.lastAt],
     ['Who starts threads', 'text', (g) => g.starters ?? 'all'],
   ]);
@@ -216,7 +220,7 @@ function memberSheet(ctx: Reader, at: Bus, groups: GroupsResult[]): Sheet {
 
 function threadSheet(ctx: Reader, threads: ThreadListEntry[]): Sheet {
   return sheet(ctx, 'Threads', threads, [
-    ['Thread', 'number', (t) => t.threadId], ['Title', 'text', (t) => t.name || t.first], ['Group', 'text', (t) => t.group],
+    ['Thread', 'id', (t) => t.threadId], ['Title', 'text', (t) => t.name || t.first], ['Group', 'text', (t) => t.group],
     ['State', 'text', (t) => t.state], ['Messages', 'number', (t) => t.messages], ['Last message', 'time', (t) => t.lastAt],
     ['Participants', 'text', (t) => t.participants.join(', ')],
   ]);
@@ -224,6 +228,8 @@ function threadSheet(ctx: Reader, threads: ThreadListEntry[]): Sheet {
 
 // The broker counts in characters; four are about one token (dashboard/usage-sums.js).
 const tokens = (chars: number): number => Math.round(chars / 4);
+
+const NARROW = 360;
 
 async function usage(ctx: Reader): Promise<{ sheets: Sheet[]; charts: Chart[] }> {
   const u = await ctx.request<UsageListResult>({ type: 'usage', list: true, days: 0 } as Omit<ClientMessage, 'v' | 'id'>);
@@ -245,11 +251,15 @@ async function usage(ctx: Reader): Promise<{ sheets: Sheet[]; charts: Chart[] }>
     { label: 'A shared log, last 50 messages read each time', value: tokens(other.last50 + other.written) },
     { label: 'The whole conversation read each time', value: tokens(other.whole + other.written) },
   ];
+  const parts = (rows: ChartRow[]): { svg: string; narrow: string } => ({ svg: ctx.writers.partsSvg(rows), narrow: ctx.writers.partsSvg(rows, 'light', NARROW) });
   const charts: Chart[] = [
-    { kind: 'chart', title: 'New tokens per day', svg: ctx.writers.daysSvg(days, u.since) },
+    {
+      kind: 'chart', title: 'New tokens per day', svg: ctx.writers.daysSvg(u.days, u.since),
+      narrow: ctx.writers.partsSvg(ctx.writers.dayRows(days, u.since), 'light', NARROW),
+    },
     {
       kind: 'chart', title: 'Left out by murmur, part by part (tokens, estimate)',
-      svg: ctx.writers.partsSvg([
+      ...parts([
         { label: 'Lookups', value: tokens(left.lookup) }, { label: 'One-line cards', value: tokens(left.card) },
         { label: 'Shortened messages', value: tokens(left.shortened) }, { label: 'murmur itself', value: 0 - tokens(left.own) },
         { label: 'Net left out', value: tokens(net) },
@@ -257,7 +267,7 @@ async function usage(ctx: Reader): Promise<{ sheets: Sheet[]; charts: Chart[] }>
     },
     {
       kind: 'chart', title: 'The same conversations, other ways (tokens, estimate)',
-      ...(other === null ? { note: 'No full day has been counted yet.' } : {}), svg: ctx.writers.partsSvg(ways),
+      ...(other === null ? { note: 'No full day has been counted yet.' } : {}), ...parts(ways),
     },
   ];
   return { sheets, charts };
@@ -270,8 +280,8 @@ async function health(ctx: Reader): Promise<Sheet[]> {
   const h = await ctx.request<HealthResult>({ type: 'health' } as Omit<ClientMessage, 'v' | 'id'>);
   const sheets = [
     sheet(ctx, 'Who is waiting', h.waiting, [
-      ['From', 'text', (w) => w.from], ['Waits on', 'text', (w) => w.on.join(', ')], ['Message', 'number', (w) => w.messageId],
-      ['Thread', 'number', (w) => w.threadId], ['Subject', 'text', (w) => w.subject], ['Since', 'time', (w) => w.since],
+      ['From', 'text', (w) => w.from], ['Waits on', 'text', (w) => w.on.join(', ')], ['Message', 'id', (w) => w.messageId],
+      ['Thread', 'id', (w) => w.threadId], ['Subject', 'text', (w) => w.subject], ['Since', 'time', (w) => w.since],
       ['Paused', 'text', (w) => yes(w.paused)],
     ], cut(h.waiting.length, h.waitingTotal)),
     sheet(ctx, 'Waiting to be delivered', h.undelivered.list, [['Session', 'text', (u) => u.handle], ['Messages', 'number', (u) => u.messages]],
@@ -286,7 +296,7 @@ async function health(ctx: Reader): Promise<Sheet[]> {
     ], cut(h.refused.last.length, h.refused.total)),
     sheet(ctx, 'Who wrote to whom in the last hour', h.pairs, [
       ['One', 'text', (p) => p.a], ['Other', 'text', (p) => p.b], ['Messages', 'number', (p) => p.count], ['Last', 'time', (p) => p.at],
-      ['Thread', 'number', (p) => p.threadId], ['Message', 'number', (p) => p.messageId], ['Subject', 'text', (p) => p.subject],
+      ['Thread', 'id', (p) => p.threadId], ['Message', 'id', (p) => p.messageId], ['Subject', 'text', (p) => p.subject],
     ]),
   ];
   // Nothing in this table but machine names.
@@ -346,7 +356,7 @@ async function group(ctx: Reader, word: string): Promise<Found> {
     name: 'group-' + name, title: 'Group @' + name, parts: [
       memberSheet(ctx, at, [found]),
       sheet(ctx, 'Decisions', decisions.hits, [
-        ['Message', 'number', (m) => m.id], ['Thread', 'number', (m) => m.threadId], ['Time', 'time', (m) => m.createdAt],
+        ['Message', 'id', (m) => m.id], ['Thread', 'id', (m) => m.threadId], ['Time', 'time', (m) => m.createdAt],
         ['From', 'text', (m) => m.sender], ['Kind', 'text', (m) => m.kind], ['First line', 'text', (m) => m.firstLine],
         ['Replaced by', 'text', (m) => (m.supersededBy === undefined ? '' : 'm' + String(m.supersededBy))],
       ]),
@@ -387,7 +397,7 @@ async function search(ctx: Reader, words: string): Promise<Found> {
   return {
     name: 'search ' + said, title: said === '' ? 'Search' : 'Search: ' + said,
     parts: [sheet(ctx, 'Messages', hits, [
-      ['Message', 'number', (m) => m.id], ['Thread', 'number', (m) => m.threadId], ['Time', 'time', (m) => m.createdAt],
+      ['Message', 'id', (m) => m.id], ['Thread', 'id', (m) => m.threadId], ['Time', 'time', (m) => m.createdAt],
       ['From', 'text', (m) => m.sender], ['Kind', 'text', (m) => m.kind], ['Verdict', 'text', (m) => m.verdict],
       ['References', 'text', (m) => m.references.join(', ')],
       ['Replaced by', 'text', (m) => (m.supersededBy === undefined ? '' : 'm' + String(m.supersededBy))], ['Text', 'text', text],
@@ -525,16 +535,18 @@ async function everything(ctx: Reader, out: string | null): Promise<string[]> {
       if (done.has(threadId)) continue;
       const one = talk(at, all, await chain(ctx, threadId), replaced);
       for (const t of one.threads) done.add(t.threadId);
-      const first = one.threads[0]!.threadId;
+      const [start, end] = [one.threads[0]!, one.threads.at(-1)!];
+      const first = start.threadId;
       const [html, json] = ['html', 'json'].map((as) => put(named(ctx, 'thread-' + String(first), as),
         filesOf(ctx, { name: 'thread', title: one.title, parts: [one] }, as)[0]!.text));
-      conversations.push([one.title, first, one.threads.reduce((n, t) => n + t.messages.length, 0), html!, json!]);
+      const messages = one.threads.reduce((n, t) => n + t.messages.length, 0);
+      conversations.push([one.title, start.group, messages, end.messages.at(-1)!.createdAt, html!, json!]);
     }
     put('index.html', ctx.writers.toHtml(report(ctx, 'murmur: everything', [
       {
         kind: 'sheet', title: 'Conversations', columns: [
-          { name: 'Title', type: 'text' }, { name: 'Thread', type: 'number' }, { name: 'Messages', type: 'number' },
-          { name: 'Page', type: 'file' }, { name: 'Data', type: 'file' },
+          { name: 'Title', type: 'text' }, { name: 'Group', type: 'text' }, { name: 'Messages', type: 'number' }, { name: 'Last message', type: 'time' },
+          { name: 'HTML', type: 'file' }, { name: 'JSON', type: 'file' },
         ], rows: conversations,
       },
       {

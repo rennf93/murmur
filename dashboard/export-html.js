@@ -30,12 +30,19 @@ pre{background:var(--sunken);border:1px solid var(--line);border-radius:8px;padd
 .info{font-size:12px;color:var(--fg2)}
 blockquote{margin:10px 0 0;border-left:3px solid var(--line);padding-left:12px;color:var(--fg2)}
 table{width:100%;border-collapse:collapse;background:var(--card)}
-th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top;white-space:pre-wrap}
+th,td{border:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top;white-space:pre-wrap}
 .r{text-align:right}
+th{font-size:12px;overflow-wrap:normal}td{overflow-wrap:break-word}td.long{overflow-wrap:anywhere}td.t{min-width:12ch}.narrow{display:none}
+main.broad{max-width:1200px}.broad>:not(table){max-width:848px}
+@media print,screen and (max-width:999px){.broad thead{display:none}.broad table,.broad tbody,.broad tr,.broad td{display:block}
+.broad tr{margin:0 0 8px;border:1px solid var(--line)}
+.broad td,.broad td.r{border:0;text-align:left}.broad td[data-l]::before{content:attr(data-l) ": ";color:var(--fg2)}}
 figure{margin:0}svg{max-width:100%;height:auto}
 @media screen and (max-width:600px){main{padding:8px}ol,ul{padding-left:36px}thead{display:none}table,tbody,tr,td{display:block}
-tr{margin:0 0 8px;border:1px solid var(--line)}td,td.r{border:0;text-align:left}td::before{content:attr(data-l) ": ";color:var(--fg2)}}
-@media print{body{background:#fff}main{max-width:none;padding:0}.msg,tr,figure,pre{break-inside:avoid}h2{break-after:avoid}}`;
+tr{margin:0 0 8px;border:1px solid var(--line)}td,td.r{border:0;text-align:left}td[data-l]::before{content:attr(data-l) ": ";color:var(--fg2)}}
+@media screen and (max-width:599px){.wide{display:none}.narrow{display:block}}
+@media print{body{background:#fff}table{font-size:12px;line-height:18px}th{font-size:10px}th,td{padding:3px}
+main{max-width:none;padding:0}.msg,tr,figure,pre{break-inside:avoid}h2{break-after:avoid}}`;
 
 /** Where a reference leads: inside this file when what it names is in it, else it stays text. */
 const ref = (there, id, text) => (there.has(id) ? tag('a', esc(text), ' href="#' + esc(text[0] + id) + '"') : esc(text));
@@ -99,34 +106,44 @@ function conversation(talk, seen, zone, heading) {
 }
 // Only a name export itself made can be a link, so no address comes out of a message.
 const FILE = /^[a-z0-9-]+\.(html|json|csv)$/;
+const grouped = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 });
+const RIGHT = new Set(['number', 'id']);
 // Where no value means that nobody reported one; elsewhere there is just none.
 const REPORTED = new Set(['New', 'From cache', 'Model', 'Client']);
 function cell(v, { name, type }, zone) {
   if (v === null) return REPORTED.has(name) ? tag('span', 'not reported', cls('muted')) : '';
   if (type === 'time') return when(v, zone);
-  if (type === 'file' && FILE.test(v)) return tag('a', esc(v), ' href="' + esc(v) + '"');
+  if (type === 'number') return esc(grouped.format(v));
+  if (type === 'file' && FILE.test(v)) return tag('a', esc(v.slice(v.lastIndexOf('.') + 1).toUpperCase()), ' href="' + esc(v) + '"');
   return esc(v);
 }
-function table(sheet, zone) {
-  const head = sheet.columns.map((c) => tag('th', esc(c.name), c.type === 'number' ? cls('r') : '')).join('');
+function table(sheet, zone, heading) {
+  const head = sheet.columns.map((c) => tag('th', esc(c.name), RIGHT.has(c.type) ? cls('r') : '')).join('');
+  // A path or an id may break anywhere, so that it does not push the table out of the window; a short word stays whole.
+  const look = (type, v) => (RIGHT.has(type) ? cls('r') : type === 'time' ? cls('t') : type !== 'file' && /\S{17}/.test(v) ? cls('long') : '');
   const rows = sheet.rows.map((r) => tag('tr', r.map((v, i) => tag('td', cell(v, sheet.columns[i], zone),
-    (sheet.columns[i].type === 'number' ? cls('r') : '') + ' data-l="' + esc(sheet.columns[i].name) + '"')).join('')));
-  return tag('h2', esc(sheet.title)) + (sheet.note ? tag('p', esc(sheet.note), cls('muted')) : '')
+    look(sheet.columns[i].type, v) + (sheet.columns[i].type === 'file' ? '' : ' data-l="' + esc(sheet.columns[i].name) + '"'))).join('')));
+  return (sheet.title === heading ? '' : tag('h2', esc(sheet.title))) + (sheet.note ? tag('p', esc(sheet.note), cls('muted')) : '')
     + (rows.length ? tag('table', tag('thead', tag('tr', head)) + tag('tbody', rows.join(''))) : tag('p', 'Nothing.', cls('muted')));
 }
 function figure(chart) {
   // The SVG is export-charts.js's own, which escapes what goes into it.
-  return tag('h2', esc(chart.title)) + (chart.note ? tag('p', esc(chart.note), cls('muted')) : '') + tag('figure', chart.svg);
+  const drawn = chart.narrow ? tag('div', chart.svg, cls('wide')) + tag('div', chart.narrow, cls('narrow')) : chart.svg;
+  return tag('h2', esc(chart.title)) + (chart.note ? tag('p', esc(chart.note), cls('muted')) : '') + tag('figure', drawn);
 }
 export function toHtml(report) {
   const { zone = 'UTC' } = report;
   const threads = report.parts.filter((p) => p.kind === 'talk').flatMap((p) => p.threads);
   const seen = { threads: new Set(threads.map((t) => t.threadId)), messages: new Set(threads.flatMap((t) => t.messages.map((m) => m.id))) };
-  const body = report.parts.map((p) => (p.kind === 'talk' ? conversation(p, seen, zone, report.title) : p.kind === 'chart' ? figure(p) : table(p, zone)));
+  const body = report.parts.map((p) => {
+    if (p.kind === 'talk') return conversation(p, seen, zone, report.title);
+    return p.kind === 'chart' ? figure(p) : table(p, zone, report.title);
+  });
+  const broad = report.parts.some((p) => p.kind === 'sheet' && p.columns.length > 8);
   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
     + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">\n'
     + '<meta name="referrer" content="no-referrer">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-    + tag('title', esc(report.title)) + '\n' + tag('style', CSS) + '\n</head><body><main>\n' + tag('h1', esc(report.title))
+    + tag('title', esc(report.title)) + '\n' + tag('style', CSS) + '\n</head><body><main' + (broad ? cls('broad') : '') + '>\n' + tag('h1', esc(report.title))
     + tag('p', 'Made ' + when(report.madeAt, zone) + ' (' + esc(zone) + ') with murmur ' + esc(report.version), cls('muted'))
     + body.join('\n') + '\n</main></body></html>\n';
 }

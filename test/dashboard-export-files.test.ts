@@ -57,6 +57,11 @@ describe('a JSON file', () => {
     expect(out.parts[1].threads[0]).toEqual({ stateAt: null, messages: [{ createdAt: '2027-01-01T00:30:05.007+01:00', body: 'a\0b "createdAt": 1' }] });
   });
 
+  it('holds the wide drawing of a chart only', () => {
+    const out = JSON.parse(files.toJson({ title: '', madeAt: AT, version: '1', parts: [{ kind: 'chart', title: 'A', svg: '<w/>', narrow: '<n/>' }] }));
+    expect(out.parts).toEqual([{ kind: 'chart', title: 'A', svg: '<w/>' }]);
+  });
+
   it('takes UTC where no zone is given', () => {
     expect(JSON.parse(files.toJson({ title: '', madeAt: AT, version: '1', parts: [] })).madeAt).toBe('2026-12-31T23:30:05.007+00:00');
   });

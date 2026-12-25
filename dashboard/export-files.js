@@ -37,7 +37,8 @@ export function toCsv(sheet, zone = 'UTC') {
 }
 export function toJson(report) {
   const { zone = 'UTC' } = report;
-  const parts = report.parts.map((p) => (p.kind === 'sheet' ? { ...p, rows: p.rows.map((r) => timed(p, r, zone)) } : p));
+  // A chart's narrow drawing is for the page alone.
+  const parts = report.parts.map((p) => (p.kind === 'sheet' ? { ...p, rows: p.rows.map((r) => timed(p, r, zone)) } : { ...p, narrow: undefined }));
   // The messages and threads of a conversation carry these two.
   const times = (key, v) => ((key === 'createdAt' || key === 'stateAt') && typeof v === 'number' ? iso(v, zone) : v);
   return JSON.stringify({ murmur: report.version, format: 1, madeAt: iso(report.madeAt, zone), title: report.title, parts }, times, 2) + '\n';

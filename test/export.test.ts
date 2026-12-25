@@ -275,6 +275,22 @@ describe('a session, and the tables', () => {
     expect(out.parts[0].svg).toContain('not counted');
   });
 
+  it('draws the days oldest first when wide and newest first when narrow', async () => {
+    const out = await exported('usage');
+    const [wide, narrow] = /<div class="wide">(.*?)<\/div><div class="narrow">(.*?)<\/div>/s.exec(out.text)!.slice(1);
+    expect(wide).toContain('width="880"');
+    expect(narrow).toContain('width="360"');
+    expect(narrow!.indexOf('2026-12-03')).toBeLessThan(narrow!.indexOf('2026-12-01'));
+  });
+
+  it.each<[string, Partial<ExportRequest>]>([['search', { args: ['i'] }], ['group', { args: ['api'] }], ['session', { args: ['ann'] }],
+    ['groups', {}], ['health', {}]])('types the numbers of %s that name something as ids', async (what, more) => {
+    const sheets = (await json(what, more)).parts.filter((p: any) => p.kind === 'sheet');
+    const named = sheets.flatMap((s: any) => s.columns.filter((c: any) => ['Message', 'Thread', 'Conversation'].includes(c.name) && c.type !== 'text'));
+    expect(named.length).toBeGreaterThan(0);
+    expect([...new Set(named.map((c: any) => c.type))]).toEqual(['id']);
+  });
+
   it('says so where no full day is counted yet', async () => {
     const w = world();
     Object.assign(w.usage, { other: null });
@@ -358,6 +374,11 @@ describe('everything', () => {
     expect(files).not.toContain('murmur-thread-3-2026-12-25.html');
     expect(files).toContain('murmur-by-session-2026-12-25.csv');
     expect(index).toContain('The drawing of the map is not in this folder');
+    expect([...index.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]))
+      .toEqual(['Title', 'Group', 'Messages', 'Last message', 'HTML', 'JSON', 'Table', 'CSV', 'JSON']);
+    expect(index).toContain('<td data-l="Group">api</td><td class="r" data-l="Messages">3</td><td class="t" data-l="Last message">1970-01-01 00:00:01 +00:00</td>'
+      + '<td><a href="murmur-thread-1-2026-12-25.html">HTML</a></td>');
+    expect([...index.matchAll(/<a [^>]*>([^<]*)<\/a>/g)].every((m) => ['HTML', 'CSV', 'JSON'].includes(m[1]!))).toBe(true);
   });
 
   it('goes into an empty folder, and not into one that holds something or onto a file', async () => {

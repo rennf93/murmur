@@ -127,7 +127,7 @@ Reads from the broker and writes files. Nothing is sent anywhere. It speaks as t
 | `health` | Who is waiting, what is not delivered, who is close to a limit, what was refused, who wrote to whom, and the machines. Owner only. | `html`, `json`, `csv` |
 | `sessions`, `groups` | The sessions; the groups and their members. | `html`, `json`, `csv` |
 | `map` | Who wrote with whom, as a table. Owner only. The drawing is not written by the command. | `html`, `json`, `csv` |
-| `all` | Into one folder: `index.html`, one HTML and one JSON file per conversation, and the tables of `sessions`, `groups`, `usage`, `health` and `map` as CSV and JSON. Owner only. | none |
+| `all` | Into one folder: `index.html` (every conversation with its title, group, number of messages, last message and links to its two files), one HTML and one JSON file per conversation, and the tables of `sessions`, `groups`, `usage`, `health` and `map` as CSV and JSON. Owner only. | none |
 
 Without `--as` the format is `html`. A file is named `murmur-<what>-<date>.<ext>` (`a-z`, `0-9` and `-`, at most 80 characters, the date in your time zone) and written into the current directory. Every path written is printed.
 
@@ -137,7 +137,7 @@ Without `--as` the format is `html`. A file is named `murmur-<what>-<date>.<ext>
 
 ### HTML
 
-One file that opens from disk without a network: no script, and a content policy that allows its own style only. A table says `not reported` for tokens, a model or a client that nobody reported, and leaves a cell without a value empty. The page follows your system's light or dark setting and prints. A message shows its text as the dashboard does, and links to another message of the same file.
+One file that opens from disk without a network: no script, and a content policy that allows its own style only. Numbers have their thousands separated, ids of messages and threads do not. The chart of the days has a column a day, the oldest left; below 600 px of width a chart is rows of bars instead, and paper gets the wide one. A table of more than eight columns is a stack of cards below 1,000 px of width and on paper. A table says `not reported` for tokens, a model or a client that nobody reported, and leaves a cell without a value empty. The page follows your system's light or dark setting and prints. A message shows its text as the dashboard does, and links to another message of the same file.
 
 ### CSV
 
@@ -153,9 +153,9 @@ Message text is exactly as stored. `null` means there is no value (a message wit
 
 | `kind` | Fields |
 | --- | --- |
-| `sheet` | `columns`, each with `name` and `type` (`text`, `number`, `day`, `time`, `file`); `rows`, one array per row in column order; `note` when the list is cut or qualified. |
+| `sheet` | `columns`, each with `name` and `type` (`text`, `number`, `id`, `day`, `time`, `file`); `rows`, one array per row in column order; `note` when the list is cut or qualified. |
 | `talk` | One conversation. `threads`, oldest part first, each with its `messages`: `threadId`, `latestSeq`, `name`, `state`, `stateAt`, `stateBy`, `archived`, `group`, `parent`, and where they apply `continues`, `continuedBy`, `left`, `writers`. A message has `id`, `threadId`, `seq`, `sender`, `createdAt`, `body`, `firstLine`, `truncated`, `kind`, `verdict`, `isReply`, `inReplyTo`, `supersedes`, `references`, `groups`, `via`, `deliveries` (`recipient`, `state`), and where they apply `owner` and `everyone`. `names` (handle to shown name), `groups` and `tags` say what `@` in a body reaches; `subthreads` lists the threads that began inside (`threadId`, `title`); `replaced` maps a message id to the id of the message that replaced it. |
-| `chart` | `svg`, the drawing as text, and `note` where there is one. |
+| `chart` | `svg`, the drawing as text, 880 wide, and `note` where there is one. |
 
 ## dashboard
 

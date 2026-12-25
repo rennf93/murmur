@@ -104,13 +104,49 @@ describe('the HTML of an export', () => {
     expect(html.includes('<h2>')).toBe(title !== 'T');
   });
 
+  it('gives a table no heading of its own where the file has its title', () => {
+    const table = (title: string) => ({ kind: 'sheet', title, columns: [{ name: 'A', type: 'text' }], rows: [['x']] });
+    expect([...page([table('T'), table('Members')]).matchAll(/<h[12]>([^<]*)/g)].map((m) => m[1])).toEqual(['T', 'Members']);
+  });
+
+  it('holds both drawings of a chart, and one where there is one', () => {
+    const html = page([{ kind: 'chart', title: 'A', svg: '<svg id="w"></svg>', narrow: '<svg id="n"></svg>' }]);
+    expect(html).toContain('<figure><div class="wide"><svg id="w"></svg></div><div class="narrow"><svg id="n"></svg></div></figure>');
+    expect(html).toMatch(/\.narrow\{display:none\}/);
+    expect(html).toMatch(/@media screen and \(max-width:599px\)\{\.wide\{display:none\}\.narrow\{display:block\}\}/);
+    expect(page([{ kind: 'chart', title: 'A', svg: '<svg></svg>' }])).toContain('<figure><svg></svg></figure>');
+  });
+
+  it('groups the digits of a number and not of an id, and names a file link after its kind', () => {
+    const columns = [{ name: 'Messages', type: 'number' }, { name: 'Thread', type: 'id' }, { name: 'Page', type: 'file' }];
+    const html = page([{ kind: 'sheet', title: 'A', columns, rows: [[1234567, 1234567, 'murmur-thread-1.html']] }]);
+    expect(html).toContain('<td class="r" data-l="Messages">1,234,567</td><td class="r" data-l="Thread">1234567</td>'
+      + '<td><a href="murmur-thread-1.html">HTML</a></td>');
+    expect(html).toContain('<th class="r">Thread</th>');
+  });
+
+  it('breaks a cell inside a word only where the word is long', () => {
+    const columns = [{ name: 'A', type: 'text' }, { name: 'B', type: 'text' }];
+    const html = page([{ kind: 'sheet', title: 'A', columns, rows: [['offline', '/srv/a/rather/long/folder']] }]);
+    expect(html).toContain('<td data-l="A">offline</td><td class="long" data-l="B">');
+    expect(html).toContain('td{overflow-wrap:break-word}td.long{overflow-wrap:anywhere}');
+  });
+
+  it('gives a table of many columns more room, and cards where that is not enough and on paper', () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ name: 'c' + i, type: 'text' }));
+    const html = page([{ kind: 'sheet', title: 'A', columns: many, rows: [] }]);
+    expect(html).toContain('<main class="broad">');
+    expect(html).toContain('@media print,screen and (max-width:999px){.broad thead');
+    expect(page([{ kind: 'sheet', title: 'A', columns: many.slice(1), rows: [] }])).toContain('<main>');
+  });
+
   it('writes a table: nothing reported is said, times have their zone, only its own file names are links', () => {
     const columns = [{ name: 'New', type: 'number' }, { name: 'At', type: 'time' }, { name: 'File', type: 'file' }];
     const html = page([{ kind: 'sheet', title: 'A', columns, rows: [[0, AT, 'a-1.csv'], [null, null, 'javascript:x']] },
       { kind: 'sheet', title: 'B', columns, rows: [] }]);
-    expect(html).toContain('<td class="r" data-l="New">0</td><td data-l="At">2026-12-25 10:30:00 +01:00</td><td data-l="File"><a href="a-1.csv">a-1.csv</a></td>');
+    expect(html).toContain('<td class="r" data-l="New">0</td><td class="t" data-l="At">2026-12-25 10:30:00 +01:00</td><td><a href="a-1.csv">CSV</a></td>');
     expect(html).toContain('<span class="muted">not reported</span>');
-    expect(html).toContain('<td data-l="File">javascript:x</td>');
+    expect(html).toContain('<td>javascript:x</td>');
     expect(html).toContain('<h2>B</h2><p class="muted">Nothing.</p>');
   });
 });
