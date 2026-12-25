@@ -10,6 +10,7 @@ import { dropThread, noteMessage, openingThread, setDock, setFocusBox, setShown,
 import { buildHead, followChain, infoNodes, loadInfo, paintHead } from './thread-head.js';
 import { renderCards } from './cards.js';
 import { buildDock } from './dock.js';
+import { titleFacts } from './thread-name.js';
 
 /** The one thread view, moved into a page while it shows a conversation; again: built anew. */
 export function lendThread(slot, id, again = false) {
@@ -89,7 +90,8 @@ async function readThread(id, msg) {
       { writers: data.writers, group: data.group, parent: data.parent, left: data.left,
         continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null,
         state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null,
-        stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) }));
+        stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) },
+      titleFacts(data)));
     messages.forEach(noteMessage);
     renderThread();
     const scroll = $('.tv-scroll', el.view);

@@ -8,9 +8,10 @@ import { group, thread } from './links.js';
 import { OLD, groupOf, none, note } from './rows.js';
 import { oldBroker, threadFinder } from './group-tabs.js';
 import { arrange } from './thread-order.js';
+import { givenName } from './thread-name.js';
 
 const titleEl = (t) => {
-  const sp = subjectParts(t.name, t.first);
+  const sp = subjectParts(givenName(t), t.first);
   return h('b', null, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || '(no subject)');
 };
 const whom = (handle) => (handle === state.owner ? 'you' : nameOf(handle));
@@ -30,7 +31,7 @@ function status(t) {
 }
 const lastLine = (t) => (t && t.latest && t.latest.firstLine ? nameOf(t.latest.sender) + ': ' + t.latest.firstLine : '');
 const row = (t, sub) => h('a', { class: 'att thread-row' + (sub ? ' sub' : ''), href: thread(t.threadId), 'data-k': 't' + t.threadId,
-  tip: 'Open this thread' }, h('span', { class: 'att-t' }, titleEl(t), h('small', { text: lineUnder(t.name || t.first, t.latest, t.participants) }),
+  tip: 'Open this thread' }, h('span', { class: 'att-t' }, titleEl(t), h('small', { text: lineUnder(givenName(t) || t.first, t.latest, t.participants) }),
     sub ? h('span', { class: 'sr-only', text: ', grew out of the thread above' }) : null),
   h('span', { class: 'thread-st' }, status(t)),
   h('span', { class: 'hide-s' }, stack(t.participants, 3)),

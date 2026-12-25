@@ -16,6 +16,7 @@ import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, 
 import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, post, sessions, setRepaint } from '../session-actions.js';
 import { PAGE, downloadBtn } from '../download.js';
 import { start } from '../frame.js';
+import { givenName } from '../thread-name.js';
 
 const WARN = 150; // waiting messages from which the page says what happens at the cap
 
@@ -269,12 +270,12 @@ function paintThreads(p) {
     onclick: () => visit(toList({ list: 'threads', with: one.name })),
     text: 'Show in chat' }));
   const rows = one.threads;
-  const under = (t) => lineUnder(t.name || t.first, t.latest, t.participants);
-  draw(nodes.threads.body, JSON.stringify(rows && rows.map((t) => [t.threadId, t.name, t.first, under(t), t.lastAt])), () => {
+  const under = (t) => lineUnder(givenName(t) || t.first, t.latest, t.participants);
+  draw(nodes.threads.body, JSON.stringify(rows && rows.map((t) => [t.threadId, givenName(t), t.first, under(t), t.lastAt])), () => {
     if (!rows) return [skRow(), skRow()];
     if (!rows.length) return none('No threads yet.');
     return rows.map((t) => {
-      const sp = subjectParts(t.name, t.first);
+      const sp = subjectParts(givenName(t), t.first);
       return h('div', { class: 'att' }, h('span', { class: 'att-ic' }, icon('message', 's')),
         h('a', { class: 'att-t', href: thread(t.threadId), 'data-k': 't' + t.threadId, tip: 'Open this thread' },
           h('b', null, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || '(no subject)'),

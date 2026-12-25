@@ -6,6 +6,7 @@ import { group, search, session, thread } from './links.js';
 import { avatar, groupAv } from './people.js';
 import { marked } from './search-query.js';
 import { openMessage } from './jump.js';
+import { givenName } from './thread-name.js';
 
 const SIDE = 6;
 const REFS = 8;
@@ -85,7 +86,7 @@ const entry = (href, face, name, sub, tip) => h('li', null,
 export function beside(found, threads, q, open) {
   const names = namesLike(q);
   const threadRows = threads.map((t) => entry(thread(t.threadId), null,
-    subjectParts(t.name, t.first).full || 't' + t.threadId, t.lastAt ? rel(t.lastAt) : '', 'Open this thread'));
+    subjectParts(givenName(t), t.first).full || 't' + t.threadId, t.lastAt ? rel(t.lastAt) : '', 'Open this thread'));
   const groupRows = names.groups.map((g) => entry(group(g.name), groupAv('s'), '@' + g.name,
     plural(g.members.length, 'member', 'members'), GROUP_SAYS));
   const sessionRows = names.sessions.map((p) => entry(session(p.handle),

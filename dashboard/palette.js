@@ -11,6 +11,7 @@ import { PLACES, goPlace, goView, openThread } from './jump.js';
 import { loadUnasked, oldBroker, statusKnown } from './store.js';
 import { openComposer } from './compose.js';
 import { PAGE_HITS, marked, searchPath, takeFilters, viewParams } from './search-query.js';
+import { givenName } from './thread-name.js';
 
 /* palette */
 export const pal = { items: [], active: 0, kinds: new Set(), current: false, found: [], foundFor: '', hits: [], hitsFor: '', old: false };
@@ -61,20 +62,21 @@ function paletteItems(v) {
   const groups = [];
   const seen = new Set();
   const all = [];
-  state.threads.forEach((t) => { seen.add(t.threadId); all.push({ id: t.threadId, name: t.name, first: t.first, lastAt: t.lastAt }); });
+  state.threads.forEach((t) => { seen.add(t.threadId); all.push({ id: t.threadId, name: givenName(t), topic: t.name, first: t.first, lastAt: t.lastAt }); });
   if (state.inbox) {
     state.inbox.threads.forEach((t) => {
       if (seen.has(t.threadId)) return;
       const k = state.index.get(t.threadId);
       const m = (t.messages || [])[0];
       seen.add(t.threadId);
-      all.push({ id: t.threadId, name: k && k.name, first: k ? k.first : (m ? m.firstLine : ''), lastAt: m ? m.createdAt : 0 });
+      all.push({ id: t.threadId, name: givenName(k), topic: k && k.name, first: k ? k.first : (m ? m.firstLine : ''), lastAt: m ? m.createdAt : 0 });
     });
   }
-  const th = all.filter((t) => !ql || (t.name || '').toLowerCase().includes(ql) || (t.first || '').toLowerCase().includes(ql) || ('t' + t.id) === ql);
+  const has = (text) => (text || '').toLowerCase().includes(ql);
+  const th = all.filter((t) => !ql || has(t.name) || has(t.topic) || has(t.first) || ('t' + t.id) === ql);
   // What the broker found over the whole history, after the loaded matches.
-  if (ql && pal.foundFor === ql) for (const t of pal.found) if (!th.some((x) => x.id === t.threadId)) th.push({ id: t.threadId, name: t.name, first: t.first,
-    lastAt: t.lastAt });
+  if (ql && pal.foundFor === ql) for (const t of pal.found) if (!th.some((x) => x.id === t.threadId)) th.push({ id: t.threadId,
+    name: givenName(t), first: t.first, lastAt: t.lastAt });
   if (th.length) groups.push({ label: 'Threads', items: th.slice(0, ql ? 4 : 5)
     .map((t) => ({ icon: 'message', title: t.name || t.first || '(no subject)', right: t.lastAt ? rel(t.lastAt) : '',
       href: thread(t.id), run: () => openThread(t.id) })) });

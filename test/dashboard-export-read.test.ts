@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 // What a page asks of export-read.js beyond what the command does (export.test.ts): the rows it shows, in its order.
 type Found = { name: string; title: string; parts: Array<{ kind: string; title: string; note?: string; rows: unknown[][] }> };
 const read = await import(new URL('../dashboard/export-read.js', import.meta.url).href) as Record<string, any>;
+const tables = await import(new URL('../dashboard/export-tables.js', import.meta.url).href) as Record<string, any>;
 
 const peer = (handle: string, more: object = {}): object => ({
   handle, display: null, isOwner: false, presence: 'idle', unread: 0, lastActivityAgeMs: null, createdAt: 1, archived: false, cwd: '/srv/' + handle, ...more,
@@ -29,6 +30,28 @@ const source = {
 };
 const ctx = (noPaths = false): object => ({ source, noPaths });
 const firsts = (found: Found, title: string): unknown[] => found.parts.find((p) => p.kind === 'sheet' && p.title === title)!.rows.map((r) => r[0]);
+
+describe('what an export calls a thread', () => {
+  const part = (more: object) => ({ threadId: 4, name: 'api', messages: [{ id: 1, sender: 'ann', body: 'opening line', deliveries: [] }], ...more });
+  it.each<[string, object, string]>([
+    ['the assistant\'s title', { title: 'Retry limit' }, 'Retry limit'],
+    ['else the name', {}, 'api'],
+    ['else the opening line', { name: null }, 'opening line'],
+  ])('is %s', (_, more, title) => {
+    const sub = { threadId: 9, parent: 4, name: null, first: 'f', title: 'Grown out' };
+    const got = read.talk({ peers: [], groups: [], tags: false }, [sub], [part(more)], new Map()) as { title: string; subthreads: object[] };
+    expect([got.title, got.subthreads]).toEqual([title, [{ threadId: 9, title: 'Grown out' }]]);
+  });
+
+  it.each<[string, object[], string[], unknown[][]]>([
+    ['with the topic beside a title', [{ title: 'Retry limit', name: 'api' }, { name: 'Mine' }], ['Thread', 'Title', 'Topic', 'Group'], [['Retry limit', 'api'], ['Mine', null]]],
+    ['without that column where nothing has one', [{ name: 'Mine' }], ['Thread', 'Title', 'Group'], [['Mine']]],
+  ])('lists it %s', (_, threads, columns, cells) => {
+    const found = tables.threadSheet({}, threads.map((t, n) => ({ threadId: n, participants: [], ...t }))) as { columns: Array<{ name: string }>; rows: unknown[][] };
+    expect(found.columns.map((c) => c.name).slice(0, columns.length)).toEqual(columns);
+    expect(found.rows.map((r) => r.slice(1, columns.length - 1))).toEqual(cells);
+  });
+});
 
 describe('a list is read in the order a page shows it', () => {
   it.each<[string, () => Promise<Found>, string, unknown[]]>([

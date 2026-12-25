@@ -17,6 +17,7 @@ import { answerNotes } from './tag-box.js';
 import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent } from './box.js';
 import { paintHead } from './thread-head.js';
 import { refreshDeliveries, renderCards, syncThread } from './cards.js';
+import { givenName } from './thread-name.js';
 
 /* docked message box at the foot of the thread view: one surface, recipients on a quiet line above the text,
    a toolbar of popover menus below it. A reply uses the same box, with a line that says what it answers.
@@ -95,7 +96,7 @@ function giveBack(dk, d, why) {
   const box = state.dock && state.dock.id === t.id ? state.dock : null;
   if (box ? box.touched() : occupied(drafts[t.id])) {
     const k = 'u:' + Date.now() + '.' + nextUid();
-    keepDraft(k, { body: d.body, why, where: subjectParts(t.name, threadSubject(t)).text || 't' + t.id });
+    keepDraft(k, { body: d.body, why, where: subjectParts(givenName(t), threadSubject(t)).text || 't' + t.id });
     unsent(k);
     return;
   }

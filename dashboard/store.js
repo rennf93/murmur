@@ -5,6 +5,7 @@ import { redraw, state } from './state.js';
 import { fmtN } from './format.js';
 import { api, brokerAway } from './api.js';
 import { toast } from './windows.js';
+import { titleFacts } from './thread-name.js';
 
 export async function loadStatus() {
   const s = await api('/api/status');
@@ -184,6 +185,7 @@ export const groupOfThread = (id) => state.groups.find((g) => g.threadId === id)
 function applyMeta(id, r) {
   const m = { name: r.name == null ? null : r.name, state: r.state === 'resolved' ? 'resolved' : 'open', stateAt: r.stateAt || null, stateBy: r.stateBy || null,
     archived: !!r.archived };
+  Object.assign(m, titleFacts(r));
   if (r.group !== undefined) Object.assign(m, { group: r.group, parent: r.parent });
   const e = state.index.get(id);
   if (e) Object.assign(e, m);

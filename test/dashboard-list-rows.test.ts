@@ -171,3 +171,15 @@ describe('the chat address and the history', () => {
     expect(replaceState).toHaveBeenCalledTimes(times);
   });
 });
+
+describe('a row of a thread the assistant named', () => {
+  const row = { threadId: 7, name: 'api', title: 'Retry limit', first: 'opening', participants: ['ann'], messages: 1, lastAt: 1, kinds: [], pending: 0 };
+  it.each([['all', ''], ['waiting', 'retry'], ['waiting', 'api']])('goes by the title in the %s view, words "%s"', (view, words) => {
+    state.threads = [row];
+    state.index = new Map([[7, row]]);
+    state.inbox = { threads: [{ threadId: 7, unread: 1, messages: [{ sender: 'ann', firstLine: 'opening', seq: 0, createdAt: 1 }] }] };
+    Object.assign(state, { view, words, tfilter: 'all' });
+    const got = rows.baseRows() as Array<{ name?: string }>;
+    expect(got.map((r) => r.name)).toEqual(['Retry limit']);
+  });
+});
