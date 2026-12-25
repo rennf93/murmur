@@ -42,7 +42,8 @@ const ABOUT = {
 };
 /** The sheet of each panel, as export-tables.js titles it. */
 const SHEETS = { waiting: 'Who is waiting', near: 'Close to a limit', machines: 'Machines', undelivered: 'Waiting to be delivered', refused: 'Refused' };
-const tableBtn = (key) => downloadBtn(SHEETS[key].toLowerCase() + ' list', TABLE, async (read, ctx) => read.only(await read.health(ctx), SHEETS[key]));
+const tableBtn = (key) => downloadBtn(key === 'waiting' ? 'the list of who is waiting' : 'the ' + SHEETS[key] + ' list', TABLE,
+  async (read, ctx) => read.only(await read.health(ctx), SHEETS[key]));
 const COUNTS = { waiting: 'Sessions that wait for a reply', near: 'Sessions close to the limit', machines: 'Machines on this bus',
   undelivered: 'Messages still on their way', refused: 'Refused since the broker started' };
 /** `to` is the panel the tile leads to, `spot` the place in it when that is not its heading. */
@@ -238,7 +239,7 @@ start({
   every: 4000,
   asks: ['status', 'inbox'],
   open(host) {
-    parts = Object.assign(build(), { host, save: downloadBtn('health', PAGE, (read, ctx) => read.health(ctx)) });
+    parts = Object.assign(build(), { host, save: downloadBtn('the health page', PAGE, (read, ctx) => read.health(ctx)) });
     host.replaceChildren(h('div', { class: 'page-in' },
       h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'Is everything being delivered, and is anyone stuck?' })), parts.save),
       parts.top, parts.wait, parts.all));

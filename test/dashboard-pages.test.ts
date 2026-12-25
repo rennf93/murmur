@@ -1096,7 +1096,7 @@ describe('the download button', () => {
   const FOUND = { name: 'sessions', title: 'Sessions', parts: [{ kind: 'sheet', title: 'Sessions', columns: [{ name: 'Session', type: 'text' }], rows: [['ann']] }] };
 
   async function bench(refuse = false): Promise<{
-    menus: Item[][]; toasts: unknown[][]; files: Array<{ name: string; blob: Blob }>; store: Map<string, string>;
+    menus: Item[][]; toasts: unknown[][]; files: Array<{ name: string; blob: Blob }>; store: Map<string, string>; leaving: Set<(e: object) => void>;
     button: (read?: (reader: unknown, ctx: Read) => unknown) => Button; choose: (label: string) => Promise<void>; press: (b: Button) => void;
     exportItem: (what: string) => Item;
   }> {
@@ -1106,6 +1106,7 @@ describe('the download button', () => {
     const toasts: unknown[][] = [];
     const files: Array<{ name: string; blob: Blob }> = [];
     const store = new Map<string, string>();
+    const leaving = new Set<(e: object) => void>();
     const buttons: Button[] = [];
     let blob: Blob;
     vi.doMock('../dashboard/windows.js', () => ({ openMenu: (_a: unknown, items: Item[]) => menus.push(items), toast: (...said: unknown[]) => toasts.push(said) }));
@@ -1116,7 +1117,9 @@ describe('the download button', () => {
         if (tag === 'a') n.click = () => files.push({ name: n.attrs.download!, blob });
         return n;
       } });
-    vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
+      addEventListener: (type: string, fn: (e: object) => void) => { if (type === 'beforeunload') leaving.add(fn); },
+      removeEventListener: (_type: string, fn: (e: object) => void) => leaving.delete(fn) });
     vi.stubGlobal('location', { href: 'http://localhost/', pathname: '/' });
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
     vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { blob = b as Blob; return 'blob:x'; });
@@ -1130,7 +1133,7 @@ describe('the download button', () => {
       downloadBtn: (what: string, formats: string[], read: unknown) => Button; TABLE: string[]; exportItem: (what: string, anchor: () => El, formats: string[], read: unknown) => Item;
     };
     return {
-      menus, toasts, files, store,
+      menus, toasts, files, store, leaving,
       button: (read = () => FOUND) => { const b = at.downloadBtn('sessions', at.TABLE, read); buttons.push(b); return b; },
       press: (b) => b.listeners.click!(),
       // The export ends with a notice: the modules it loads first take no time a fake clock knows.
@@ -1148,6 +1151,7 @@ describe('the download button', () => {
     const at = await bench();
     const b = at.button();
     expect([b.attrs['aria-label'], b.attrs['aria-haspopup'], b.dataset.tip]).toEqual(['Export sessions', 'menu', 'Save it as CSV or JSON']);
+    expect(at.leaving.size).toBe(0);
     at.press(b);
     expect(at.menus[0]!.map((i) => i.label)).toEqual(['CSV', 'JSON', undefined, 'Leave out folders and session ids']);
     await at.choose(label);
@@ -1155,6 +1159,8 @@ describe('the download button', () => {
     expect(at.files[0]!.blob.type).toBe(type);
     expect(await at.files[0]!.blob.text()).toContain(holds);
     expect(at.toasts[0]![0]).toMatch(/^murmur-sessions-.*, \d+ B$/);
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x');
   });
@@ -1176,18 +1182,30 @@ describe('the download button', () => {
     at.menus[0]![0]!.run!();
     expect([b.attrs['aria-label'], b.attrs['aria-busy'], b.attrs['aria-haspopup']]).toEqual(['Stop the export', 'true', undefined]);
     expect(at.exportItem('sessions').label).toBe('Stop the export');
+    expect(b.dataset.tip).toBe('Stop the export, nothing is saved');
+    // The browser is made to ask before the page is left, and a slow export says what it reads.
+    const asked = vi.fn();
+    for (const fn of at.leaving) fn({ preventDefault: asked });
+    expect(asked).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(799);
+    expect(at.toasts).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(at.toasts.shift()!.slice(0, 2)).toEqual(['Reading sessions', 'info']);
     at.exportItem('other').run!();
     expect(at.toasts[0]!.slice(0, 2)).toEqual(['Still exporting sessions', 'info']);
     at.press(b);
     await vi.waitFor(() => expect(at.toasts.at(-1)![0]).toBe('Export stopped, nothing was saved'), { interval: 1 });
-    expect([at.files.length, b.attrs['aria-busy'], at.exportItem('sessions').label]).toEqual([0, 'false', 'Export']);
+    expect([at.files.length, b.attrs['aria-busy'], at.exportItem('sessions').label, at.leaving.size]).toEqual([0, 'false', 'Export', 0]);
   });
 
-  it('shows the sentence of a failure and saves nothing', async () => {
-    const at = await bench(true);
-    at.press(at.button());
+  it.each<[string, boolean, () => unknown, string]>([
+    ['what the server said', true, () => FOUND, 'not now'],
+    ['that it failed, for a fault', false, () => { throw new TypeError('no such thing'); }, 'The export failed: no such thing'],
+  ])('shows %s and saves nothing', async (_n, refuse, read, said) => {
+    const at = await bench(refuse);
+    at.press(at.button(read));
     await at.choose('CSV');
-    expect(at.toasts).toEqual([['not now', 'err']]);
+    expect(at.toasts).toEqual([[said, 'err']]);
     expect(at.files).toEqual([]);
   });
 });

@@ -189,6 +189,8 @@ function paint() {
   paintMapPanel();
   paintUsage();
   paintGroups();
+  // What an older broker cannot give, as Health and Usage hide theirs.
+  for (const b of parts.saves) b.hidden = state.health?.version === null || got.usage?.days === null;
 }
 // Every load of the inbox counts, a round's too: only when none came for a while is it asked for here.
 const inboxLoaded = notOlderThan(9500, () => (document.hidden ? Promise.resolve() : loadInbox()));
@@ -233,24 +235,26 @@ function build() {
   const working = number('Working now', sessions(), undefined, 'Sessions busy at this moment');
   const waiting = number('Waiting on each other', health(), undefined, 'Sessions that wait for a reply');
   const trouble = number('Problems', health(), undefined, 'What is stuck, full or refused');
+  const saveNow = downloadBtn('the Right now table', TABLE, readNow);
   const panels = {
     attention: panel('Needs attention'),
     since: panel('Since you left', h('button', { type: 'button', class: 'text-btn lk', tip: 'Search every decision',
       onclick: () => openKinds(['decision']) }, 'All decisions')),
     map: panel('Right now', [h('span', { class: 'legend' }, h('span', null, h('i', { class: 'now' }), 'Last 5 min'), h('span', null, h('i'), 'Last hour')),
       headLink('Explore', withAsked(map(), { period: 'hour' }), 'Open the map of the last hour'),
-      headLink('All sessions', sessions(), 'Every agent on the bus'), downloadBtn('right now', TABLE, readNow)]),
+      headLink('All sessions', sessions(), 'Every agent on the bus'), saveNow]),
     spent: panel('Usage, last 14 days', headLink('Details', usage(), 'Tokens by session and day')),
     groups: panel('Groups', headLink('All groups', allGroups(), 'Open the Groups page')),
   };
   const col = (...of) => h('div', { class: 'col' }, of.map((x) => x.node));
-  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }), downloadBtn('the overview', PAGE, readPage));
+  const save = downloadBtn('the overview', PAGE, readPage);
+  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, h('p', { text: 'What needs you, and what your sessions are doing.' })), save);
   const all = h('div', { class: 'ov-all', hidden: true }, head, h('div', { class: 'kpis' }, need.node, working.node, waiting.node, trouble.node),
     h('div', { class: 'duo' }, col(panels.attention, panels.since, panels.groups), col(panels.map, panels.spent)));
   const away = note('The broker is not running. This is what was loaded before.');
   away.hidden = true;
   away.classList.add('ov-away');
-  return { need, working, waiting, trouble, panels, all, away, wait: h('div', { class: 'ov-wait' }), failed: null };
+  return { need, working, waiting, trouble, panels, all, saves: [save, saveNow], away, wait: h('div', { class: 'ov-wait' }), failed: null };
 }
 start({
   id: 'overview',

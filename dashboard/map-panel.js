@@ -5,13 +5,11 @@ import { GROUP_SAYS, PRES_WORD, SESSION_SAYS, folderOf, machineOf, nameOf, peerO
 import { chat, group, session, thread, withAsked } from './links.js';
 import { avatar, groupAv } from './people.js';
 import { openComposer } from './compose.js';
-import { TABLE, downloadBtn } from './download.js';
 import { none } from './rows.js';
 import { talksWith, threadId } from './map-graph.js';
 
-const headed = (title, extra, ...kids) => h('section', { class: 'panel', 'aria-label': title }, h('div', { class: 'panel-h' },
-  h('h2', { text: title }), extra ? [h('span', { class: 'spacer' }), extra] : null), ...kids);
-const panel = (title, ...kids) => headed(title, null, ...kids);
+const panel = (title, ...kids) => h('section', { class: 'panel', 'aria-label': title }, h('div', { class: 'panel-h' },
+  h('h2', { text: title })), ...kids);
 const list = (items, empty) => (items.length ? h('ul', { class: 'mp-list' }, items) : none(empty));
 const pick = (on, id, face, name, sub) => h('li', null,
   h('button', { type: 'button', class: 'mp-row', 'data-k': 'pick:' + id, tip: 'Show it on the map', onclick: () => on(id) },
@@ -40,7 +38,7 @@ function threadsPanel(threads, total, all) {
       text: all ? 'All its threads' : 'All threads in Chat' })) : null;
   return panel('Threads (' + total + ')', list(threads.map(threadRow), 'No threads in this period.'), foot);
 }
-function overview({ data, threads, on, read }) {
+function overview({ data, threads, on }) {
   const sent = data.sessions.reduce((n, s) => n + s.sent, 0);
   const sessions = [...data.sessions].sort((a, b) => b.sent - a.sent || a.handle.localeCompare(b.handle));
   const here = new Set(sessions.map((s) => s.handle));
@@ -57,7 +55,7 @@ function overview({ data, threads, on, read }) {
   return [
     h('p', { class: 'mp-total', text: totals.join(', ') }),
     threads && data.threadsTotal > data.threads.length ? h('p', { class: 'muted', text: newest(data.threads.length, data.threadsTotal) }) : null,
-    headed('Sessions', downloadBtn('map pairs', TABLE, read), list(sessionRows, 'Nobody wrote in this period.')),
+    panel('Sessions', list(sessionRows, 'Nobody wrote in this period.')),
     groups.length ? panel('Groups', list(groupRows, '')) : null,
   ];
 }
@@ -115,7 +113,7 @@ function threadPanels({ data, chosen, on }) {
     panel('People', list(t.participants.map((m) => pick(on, m, face(m), nameOf(m))), '')),
   ];
 }
-/** `ctx`: { data: the period, focus: the chosen one's threads or null, chosen, threads: they are drawn, on(id), read: the pairs }. */
+/** `ctx`: { data: the period, focus: the chosen one's threads or null, chosen, threads: they are drawn, on(id) }. */
 export function panelFor(ctx) {
   const kinds = { session: sessionPanels, group: groupPanels, thread: threadPanels };
   return ctx.chosen ? kinds[ctx.chosen.kind](ctx) : overview(ctx);

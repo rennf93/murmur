@@ -323,6 +323,6 @@ export function membersTab(at) {
   const el = h('div', null, stale ? note('Archived and waiting counts: ' + OLD) : null,
     h('section', { class: 'panel', 'aria-label': 'Members' }, h('div', { class: 'tbar add' }, h('div', { class: 'field' }, picker.el, err),
       h('span', { class: 'spacer' }), layoutSwitch('members', body, paint),
-      stale ? null : downloadBtn('members', TABLE, readMembers)), body));
+      stale ? null : downloadBtn('the members table', TABLE, readMembers)), body));
   return { el, refresh: paint, leave() {} };
 }

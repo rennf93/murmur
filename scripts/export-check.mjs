@@ -610,10 +610,10 @@ async function checkButtons(devtools, ids) {
   await exports('usage', 'JSON', 'usage.json');
   await go('sessions');
   // The page has its own order of sessions, the command the broker's: the same lines, sorted.
-  await exports('sessions table', 'CSV', 'sessions.csv', true);
+  await exports('the sessions', 'CSV', 'sessions.csv', true);
 
   // With the switch on: no folder, no session id, and what is left of a table of machines is nothing.
-  await press(page, button('sessions table'));
+  await press(page, button('the sessions'));
   await choose(page, 'Leave out folders and session ids');
   check(await until(page, 'the switch', `${itemOf('Leave out folders and session ids')}?.getAttribute('aria-checked') === 'true'
     && document.activeElement === ${itemOf('Leave out folders and session ids')}`), 'the switch is not on');
@@ -621,10 +621,10 @@ async function checkButtons(devtools, ids) {
   sameFile((await saved('sessions without paths')).text, readFileSync(join(out, 'nopaths-sessions.csv'), 'utf8'), 'sessions without paths', true);
   count += 1;
   await go('health');
-  await press(page, button('machines list'));
+  await press(page, button('the Machines list'));
   await choose(page, 'CSV');
   await toastSays(page, 'the refusal', 'this table holds only what the switch leaves out');
-  await press(page, button('machines list'));
+  await press(page, button('the Machines list'));
   await choose(page, 'Leave out folders and session ids');
 
   // Stopped in the middle: the first request for the thread is held back until the button is pressed again.

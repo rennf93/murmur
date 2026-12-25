@@ -71,3 +71,15 @@ describe('one table of a page', () => {
     expect((await read.search(none, { query: 'zebra*' }, 'zebra')).name).toBe('search zebra');
   });
 });
+
+describe('the title says what a page was narrowed to', () => {
+  it.each<[string, () => Promise<Found>, string]>([
+    ['usage', () => read.usage(ctx(), { days: 14 }, undefined, 'last 14 days, @api'), 'Usage, last 14 days, @api'],
+    ['sessions', () => read.sessions(ctx(), [], 'archived'), 'Sessions, archived'],
+    ['the map', () => read.map(ctx(), 7, 'last day'), 'Map, last day'],
+    ['a search', () => read.search({ source: { search: async () => ({ total: 0, hits: [] }) } }, { query: 'a' }, 'a', 'from ann'), 'Search: a, from ann'],
+    ['one table of usage', async () => read.only(await read.usage(ctx(), { days: 7 }, undefined, 'last 7 days'), 'By session'), 'By session, last 7 days'],
+  ])('for %s', async (_n, get, title) => {
+    expect((await get()).title).toBe(title);
+  });
+});

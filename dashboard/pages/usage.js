@@ -104,8 +104,9 @@ async function count() {
 }
 
 /** An export holds the period, group and session on screen, the sessions in their order. */
+const narrowed = () => [view.days && 'last ' + view.days + ' days', view.group && '@' + view.group, view.session].filter(Boolean).join(', ');
 const readUsage = (read, ctx) => read.usage(ctx, { days: view.days, group: view.group, session: view.session },
-  sorted(data.sessions).map((s) => s.handle));
+  sorted(data.sessions).map((s) => s.handle), narrowed());
 const tableBtn = (what, title) => downloadBtn(what, TABLE, async (read, ctx) => read.only(await readUsage(read, ctx), title));
 const panel = (title, explain, extra, ...kids) => h('section', { class: 'panel', 'aria-label': title },
   h('div', { class: 'panel-h' }, h('h2', { text: title, tabindex: '-1' }), explain, h('span', { class: 'spacer' }), extra), ...kids);
@@ -148,7 +149,7 @@ function chartPanel() {
   const el = panel('New tokens per day', why('New tokens per day', 'Each session reports the token counts its own CLI writes down. '
     + 'Only numbers leave the session, never text.', 'Subagents count toward the session that started them. Choose a day to see it alone.'),
   [h('span', { class: 'badge ok', tip: MEASURED_SAYS, text: 'Measured' }), swap, copyBtn('daily numbers', () => sheet([['Day', 'New', 'From cache'],
-    ...period.days.toReversed().map((d) => [d.day, d.fresh, d.cached])])), tableBtn('daily numbers', 'Tokens per day')], h('div', { class: 'panel-b' },
+    ...period.days.toReversed().map((d) => [d.day, d.fresh, d.cached])])), tableBtn('the daily numbers', 'Tokens per day')], h('div', { class: 'panel-b' },
     view.table ? dayTable(period.days, period.since, dateOf, num, chosen)
       : bars(period.days, period.since, dateOf, (n) => SHORT.format(n), { animate: !drawn, was, ...chosen })));
   el.classList.add('u-days');
@@ -274,7 +275,7 @@ function sessionPanel() {
     'Choose a row to see that session alone.'), [h('span', { class: 'num muted', tip: 'Sessions listed below', text: fmtN(data.sessions.length) }),
       sortChip(), groupChip(),
     layoutSwitch('usage', box, () => box.replaceChildren(sessionList())), data.sessions.length
-      ? [copyBtn('session numbers', sessionSheet), tableBtn('session numbers', 'By session')] : null], box);
+      ? [copyBtn('session numbers', sessionSheet), tableBtn('the session numbers', 'By session')] : null], box);
   sessionsHead = el.querySelector('h2');
   return el;
 }
@@ -344,7 +345,7 @@ start({
       (v) => show({ days: v, day: null }), 'Period', 'seg2');
     save = downloadBtn('usage', PAGE, readUsage);
     main.replaceChildren(h('div', { class: 'page-in' }, h('div', { class: 'ph' }, h('div', { class: 'ph-t' },
-      h('p', { text: 'What your sessions spend, and what murmur saves or costs them.' })), periods, save), body));
+      h('p', { text: 'What your sessions spend, and what murmur saves or costs them.' })), h('div', { class: 'ph-btns' }, periods, save)), body));
     paint();
     return count();
   },

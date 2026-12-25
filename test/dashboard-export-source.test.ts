@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 const { apiSource } = await import(new URL('../dashboard/export-source.js', import.meta.url).href) as {
   apiSource: (get: (path: string) => Promise<unknown>) => Record<string, (...args: unknown[]) => Promise<any>>;
 };
-const asking = (answer: (path: string) => unknown = () => ({})): { source: ReturnType<typeof apiSource>; asked: string[] } => {
+const asking = (answer: (path: string) => unknown = () => ({ total: 0, hits: [] })): { source: ReturnType<typeof apiSource>; asked: string[] } => {
   const asked: string[] = [];
   return { asked, source: apiSource(async (path) => { asked.push(path); return answer(path); }) };
 };
@@ -32,8 +32,7 @@ describe('an export in the browser asks', () => {
   it('for what was replaced, every page of each thread, wherever the newer message stands', async () => {
     const pages: Record<string, unknown> = {
       '1:0': { total: 2, hits: [{ id: 2, supersededBy: 9 }] }, '1:1': { total: 2, hits: [{ id: 1 }] },
-      // A broker too old to page says no total.
-      '4:0': { hits: [] },
+      '4:0': { total: 0, hits: [] },
     };
     const { source, asked } = asking((path) => {
       const q = new URL(path, 'http://x/').searchParams;
@@ -42,4 +41,10 @@ describe('an export in the browser asks', () => {
     expect(await source.replaced!([{ threadId: 1 }, { threadId: 4 }])).toEqual(new Map([[2, 9]]));
     expect(asked).toHaveLength(3);
   });
+
+  it.each<[string, unknown[]]>([['search', [{ query: 'a' }, 0]], ['replaced', [[{ threadId: 1 }]]]])(
+    'a broker too old to page, which gives no total, to be restarted: %s', async (what, args) => {
+      const { source } = asking(() => ({ hits: [] }));
+      await expect(source[what]!(...args)).rejects.toThrow('Restart the broker to use this.');
+    });
 });

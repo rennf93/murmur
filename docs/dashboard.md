@@ -114,15 +114,16 @@ The download button saves what a page shows to one file. The browser makes the f
 |---|---|---|
 | A thread, in its menu: **Export** | The whole conversation | HTML, JSON |
 | Head of a group or a session | All of it | HTML, JSON |
-| Head of Usage, Health, Sessions, Groups, Overview and the map | The page | HTML, JSON |
+| Head of Usage, Health and Overview | The page | HTML, JSON |
+| Head of Sessions and Groups, the bar of the map | The page, as CSV its table (on the map: who wrote to whom) | HTML, CSV, JSON |
 | Search | Every hit of the words and filters, not only the hits on screen | HTML, CSV, JSON |
-| A table: Sessions, Groups, Members, the two of Usage, the lists of Health, the map's sessions (its pairs), **Right now** | That table | CSV, JSON |
+| A table: Members, the two of Usage, the lists of Health, **Right now** | That table | CSV, JSON |
 
-A file holds what the page shows: the period, group and session of Usage, the tab, filters and order of Sessions and Groups, the period of the map. The drawing of the map is not in it.
+A file holds what the page shows: the period, group and session of Usage, the tab, filters and order of Sessions and Groups, the period of the map. Its title says what the page was narrowed to, such as **Usage, last 14 days, @team-api**. The drawing of the map is not in it.
 
 **Leave out folders and session ids** in the same menu also leaves out machine names. The text of messages stays as it is. The browser keeps your choice.
 
-One export runs at a time. While it runs its button stops it (in a thread: **Stop the export** in the menu), and a stopped or failed export saves nothing. A page served by an older broker that cannot give the numbers has no button.
+One export runs at a time. After a moment a notice says what is read, and the browser asks before you leave the page. While it runs its button stops it (in a thread: **Stop the export** in the menu), and a stopped or failed export saves nothing. A page served by an older broker that cannot give the numbers has no button.
 
 ## Write to a session or a group
 

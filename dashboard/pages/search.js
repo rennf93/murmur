@@ -162,7 +162,7 @@ function readHits(read, ctx) {
   const q = asWords(view.q);
   return read.search(ctx, { query: q, kinds: view.kinds.length ? view.kinds : undefined, sender: view.from, group: view.group,
     threadId: view.thread || undefined, sinceMs: view.since ? Date.now() - SINCE[view.since] : undefined, current: view.current,
-    sort: view.sort || undefined }, view.q.trim());
+    sort: view.sort || undefined }, view.q.trim(), filtersSaid());
 }
 
 function paint() {
@@ -200,7 +200,7 @@ function build(main) {
     body: h('div', { class: 'sr-body-all' }),
   };
   ui.save = downloadBtn('the search', ['html', 'csv', 'json'], readHits);
-  const bar = h('div', { class: 'sr-bar' }, icon('search'), field, ui.save);
+  const bar = h('div', { class: 'sr-row' }, h('div', { class: 'sr-bar' }, icon('search'), field), ui.save);
   main.replaceChildren(h('div', { class: 'page-in' }, bar, ui.chips, ui.note, ui.body));
   WIDE.addEventListener('change', () => paint());
 }

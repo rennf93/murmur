@@ -1124,6 +1124,13 @@ a.btn { text-decoration: none; }
 @media (max-width: 767.98px) { #page-group .ph-t { flex-basis: 100%; } }
 .ph-av { flex: none; }
 .ph-btns { display: flex; align-items: center; gap: 8px; }
+/* The sentence of a head gives way before its controls go to a line of their own. */
+#page-sessions .ph-t { flex-basis: 120px; }
+/* An export that runs: a ring turns around the x. */
+.dl[aria-busy="true"] { position: relative; }
+.dl[aria-busy="true"]::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) { .dl[aria-busy="true"]::after { animation: spin 0.9s linear infinite; } }
+@keyframes spin { to { transform: rotate(360deg); } }
 .ph-form { display: flex; flex-direction: column; gap: 6px; max-width: 460px; }
 .ph-form[hidden] { display: none; }
 .ph-body[hidden] { display: none; }
@@ -1445,7 +1452,8 @@ button.att-t:hover b { text-decoration: underline; text-underline-offset: 3px; }
   .u-sessions .tbl td[data-l] { flex-direction: column; align-items: flex-start; gap: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 }
 /* ---- Search ---- */
-.sr-bar { position: relative; color: var(--fg-3); }
+.sr-row { display: flex; align-items: center; gap: 8px; }
+.sr-bar { position: relative; flex: 1; min-width: 0; color: var(--fg-3); }
 .sr-bar > svg { position: absolute; left: 16px; top: 50%; translate: 0 -50%; pointer-events: none; }
 .sr-field { width: 100%; height: 48px; padding: 0 14px 0 46px; border-radius: var(--radius); border: 1px solid var(--line-strong); background: var(--surface-1); box-shadow: var(--shadow-1); color: var(--fg); font-size: 16px; }
 .sr-field::placeholder { color: var(--fg-3); }

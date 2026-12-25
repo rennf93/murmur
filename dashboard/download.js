@@ -7,16 +7,18 @@ import { openMenu, toast } from './windows.js';
 
 export const PAGE = ['html', 'json'];
 export const TABLE = ['csv', 'json'];
+export const ALL = ['html', 'csv', 'json'];
 const FORMATS = { html: ['HTML', 'One file, opens without a network', 'text/html'], json: ['JSON', 'For a program to read', 'application/json'],
   csv: ['CSV', 'A table for a spreadsheet', 'text/csv'] };
-const SAYS = { [PAGE]: 'Save it as HTML or JSON', [TABLE]: 'Save it as CSV or JSON', [['html', 'csv', 'json']]: 'Save it as HTML, CSV or JSON' };
+const listed = (words) => words.slice(0, -1).join(', ') + ' or ' + words.at(-1);
+const WAIT_SAYS = 800; // from then on a notice says what is read
 let running = null; // { key, title, stop }
 
 const keyOf = (what) => 'dl:' + what;
 const stopIt = () => running?.stop.abort();
 const size = (n) => (n < 1000 ? n + ' B' : n < 1e6 ? Math.round(n / 1000) + ' KB' : (n / 1e6).toFixed(1) + ' MB');
 
-/** The button of `what`, such as "usage". formats: PAGE, TABLE or all three. read(reader, ctx) gives { name, title, parts }
+/** The button of `what`, such as "the map". formats: PAGE, TABLE or all three. read(reader, ctx) gives { name, title, parts }
     with export-read.js as reader. title: what a notice calls it, or what makes that, where `what` does not name it. */
 export function downloadBtn(what, formats, read, title) {
   const key = keyOf(what);
@@ -27,7 +29,7 @@ export function downloadBtn(what, formats, read, title) {
     button.setAttribute('aria-label', busy ? 'Stop the export' : 'Export ' + what);
     button.setAttribute('aria-busy', String(busy));
     if (busy) button.removeAttribute('aria-haspopup'); else button.setAttribute('aria-haspopup', 'menu');
-    button.dataset.tip = busy ? 'Nothing is saved then' : SAYS[formats];
+    button.dataset.tip = busy ? 'Stop the export, nothing is saved' : 'Save it as ' + listed(formats.map((as) => FORMATS[as][0]));
     button.replaceChildren(icon(busy ? 'x' : 'download', 's'));
   };
   button.paint();
@@ -83,14 +85,19 @@ function download(name, blob) {
   document.body.append(link);
   link.click();
   link.remove();
-  // Not at once: some browsers read the address after the click.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // Much later: a busy computer reads the address long after the click. Leaving the page frees it too.
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
+
+const ask = (e) => e.preventDefault();
 
 async function save(key, title, as, read) {
   const stop = new AbortController();
   running = { key, title, stop };
   repaint();
+  // Leaving the page would stop it without a word.
+  window.addEventListener('beforeunload', ask);
+  const slow = setTimeout(() => toast('Reading ' + title, 'info', { label: 'Stop', run: stopIt }), WAIT_SAYS);
   try {
     const { name, text } = await make(as, read, stop.signal);
     stop.signal.throwIfAborted();
@@ -99,8 +106,11 @@ async function save(key, title, as, read) {
     toast(name + ', ' + size(blob.size));
   } catch (e) {
     if (stop.signal.aborted) toast('Export stopped, nothing was saved', 'info');
-    else toast(e.message, 'err');
+    // The export's own refusals and the server's have a code and say what happened; anything else is a fault.
+    else toast((typeof e.code === 'string' ? '' : 'The export failed: ') + e.message, 'err');
   } finally {
+    clearTimeout(slow);
+    window.removeEventListener('beforeunload', ask);
     running = null;
     repaint();
   }
