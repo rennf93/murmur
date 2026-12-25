@@ -88,3 +88,43 @@ describe('the title says what a page was narrowed to', () => {
     expect((await get()).title).toBe(title);
   });
 });
+
+describe('everything', () => {
+  const message = (id: number, threadId: number, supersedes: number | null = null): object =>
+    ({ id, threadId, sender: 'ann', body: 'm' + String(id), supersedes, createdAt: id, references: [], deliveries: [] });
+  const thread = (threadId: number, messages: object[], more: object = {}): object => ({ threadId, name: null, messages, ...more });
+  // Thread 1 goes on in 2; what replaced its message stands in 3.
+  const threads: Record<number, object> = {
+    1: thread(1, [message(1, 1)], { continuedBy: 2 }), 2: thread(2, [message(2, 2)], { continues: 1 }), 3: thread(3, [message(4, 3, 1), message(3, 3, 1)]),
+  };
+  const listed = (threadId: number): object => ({ threadId, lastAt: 10 - threadId, parent: null, name: null, first: 'x' });
+  const bus = (ids: number[], asked: number[] = []): object => ({
+    ...source, usage: async () => usage, map: async () => ({ pairs: [] }), health: async () => ({ ...health, pairs: [] }),
+    threads: async () => ids.map(listed), thread: async (id: number) => { asked.push(id); return threads[id]; },
+  });
+
+  it('holds the tables and every conversation once, and reads each thread once', async () => {
+    const asked: number[] = [];
+    const steps: number[][] = [];
+    const found = await read.everything({ source: bus([2, 1, 3], asked), step: (n: number, of: number) => steps.push([n, of]) });
+    const talks = found.parts.filter((p: { kind: string }) => p.kind === 'talk');
+    expect(talks.map((t: { threads: Array<{ threadId: number }> }) => t.threads.map((x) => x.threadId))).toEqual([[1, 2], [3]]);
+    expect(talks[0].replaced).toEqual({ 1: 4 });
+    expect([asked, steps]).toEqual([[1, 2, 3], [[1, 3], [2, 3], [3, 3]]]);
+    expect(found.parts.slice(0, 3).map((p: { title: string }) => p.title)).toEqual(['Sessions', 'Groups', 'Members']);
+    expect([found.name, found.title]).toEqual(['all', 'murmur: everything']);
+  });
+
+  it('reads the thread a conversation went on in since the list was read', async () => {
+    const asked: number[] = [];
+    const found = await read.everything({ source: bus([1], asked) });
+    expect(found.parts.at(-1).threads.map((t: { threadId: number }) => t.threadId)).toEqual([1, 2]);
+    expect(asked).toEqual([1, 2]);
+  });
+
+  it('of a bus with no thread is the tables', async () => {
+    const found = await read.everything({ source: bus([]) });
+    expect(found.parts.filter((p: { kind: string }) => p.kind === 'talk')).toEqual([]);
+    expect(found.parts.length).toBeGreaterThan(5);
+  });
+});

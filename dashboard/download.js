@@ -16,7 +16,7 @@ const FORMATS = { html: ['HTML', 'One file, opens without a network', 'text/html
   csv: ['CSV', 'A table for a spreadsheet', 'text/csv'], svg: ['SVG', CHART_SAYS.svg, 'image/svg+xml'], png: ['PNG', CHART_SAYS.png, 'image/png'] };
 const listed = (words) => words.slice(0, -1).join(', ') + ' or ' + words.at(-1);
 const WAIT_SAYS = 800; // from then on a notice says what is read
-let running = null; // { key, title, stop }
+let running = null; // { key, title, stop, step: [n, of] once a reader counts }
 
 const keyOf = (what) => 'dl:' + what;
 const stopIt = () => running?.stop.abort();
@@ -24,17 +24,22 @@ const size = (n) => (n < 1000 ? n + ' B' : n < 1e6 ? Math.round(n / 1000) + ' KB
 
 /** The button of `what`, such as "the map". formats: names of FORMATS. read(reader, ctx, format) gives { name, title, parts } with
     export-read.js as reader. title: what a notice calls it, or what makes that, where `what` does not name it. subs: the words
-    under a format, where they are not the usual ones. */
-export function downloadBtn(what, formats, read, { title, subs } = {}) {
+    under a format, where they are not the usual ones. text: a button with these words in place of the icon; tip: its tooltip. */
+export function downloadBtn(what, formats, read, { title, subs, text, tip } = {}) {
   const key = keyOf(what);
-  const button = h('button', { type: 'button', class: 'icon-btn sm dl', 'data-k': key, 'aria-expanded': 'false',
+  const button = h('button', { type: 'button', class: (text ? 'btn btn-outline btn-s' : 'icon-btn sm') + ' dl', 'data-k': key, 'aria-expanded': 'false',
     onclick: () => (running?.key === key ? stopIt() : exportMenu(button, what, formats, read, { title, subs })) });
   button.paint = () => {
     const busy = running?.key === key;
-    button.setAttribute('aria-label', busy ? 'Stop the export' : 'Export ' + what);
     button.setAttribute('aria-busy', String(busy));
     if (busy) button.removeAttribute('aria-haspopup'); else button.setAttribute('aria-haspopup', 'menu');
-    button.dataset.tip = busy ? 'Stop the export, nothing is saved' : 'Save it as ' + listed(formats.map((as) => FORMATS[as][0]));
+    button.dataset.tip = busy ? 'Stop the export, nothing is saved' : tip ?? 'Save it as ' + listed(formats.map((as) => FORMATS[as][0]));
+    if (text) {
+      const at = running?.step;
+      button.textContent = !busy ? text : at ? 'Reading ' + at[0] + ' of ' + at[1] + ', stop' : 'Stop the export';
+      return;
+    }
+    button.setAttribute('aria-label', busy ? 'Stop the export' : 'Export ' + what);
     button.replaceChildren(icon(busy ? 'x' : 'download', 's'));
   };
   button.paint();
@@ -90,7 +95,8 @@ async function make(as, read, signal) {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const get = (path) => api(path, { signal });
   const { version } = await get('/api/settings');
-  const found = await read(reader, { source: from.apiSource(get), noPaths: prefs.noPaths }, as);
+  const step = (n, of) => { running.step = [n, of]; repaint(); };
+  const found = await read(reader, { source: from.apiSource(get), noPaths: prefs.noPaths, step }, as);
   const report = { title: found.title, madeAt, zone, version, parts: found.parts };
   const drawing = () => found.parts.find((p) => p.kind === 'chart').svg;
   const content = as === 'csv' ? files.toCsv(found.parts.find((p) => p.kind === 'sheet'), zone)

@@ -1092,12 +1092,12 @@ describe('copying', () => {
 describe('the download button', () => {
   interface Item { label?: string; checked?: boolean; run?: () => void }
   type Button = El & { paint: () => void };
-  interface Read { source: { status: () => Promise<unknown> } }
+  interface Read { source: { status: () => Promise<unknown> }; step: (n: number, of: number) => void }
   const FOUND = { name: 'sessions', title: 'Sessions', parts: [{ kind: 'sheet', title: 'Sessions', columns: [{ name: 'Session', type: 'text' }], rows: [['ann']] }] };
 
   async function bench(refuse = false): Promise<{
     menus: Item[][]; toasts: unknown[][]; files: Array<{ name: string; blob: Blob }>; store: Map<string, string>; leaving: Set<(e: object) => void>;
-    button: (read?: (reader: unknown, ctx: Read) => unknown, formats?: string[]) => Button; choose: (label: string) => Promise<void>; press: (b: Button) => void;
+    button: (read?: (reader: unknown, ctx: Read) => unknown, formats?: string[], more?: object) => Button; choose: (label: string) => Promise<void>; press: (b: Button) => void;
     exportItem: (what: string) => Item;
   }> {
     vi.resetModules();
@@ -1130,11 +1130,11 @@ describe('the download button', () => {
       return { ok: !refuse, status: refuse ? 500 : 200, json: async () => (refuse ? { error: { message: 'not now' } } : { version: '9.9.9' }) };
     });
     const at = await import(new URL('../dashboard/download.js', import.meta.url).href) as {
-      downloadBtn: (what: string, formats: string[], read: unknown) => Button; TABLE: string[]; exportItem: (what: string, anchor: () => El, formats: string[], read: unknown) => Item;
+      downloadBtn: (what: string, formats: string[], read: unknown, more?: object) => Button; TABLE: string[]; exportItem: (what: string, anchor: () => El, formats: string[], read: unknown) => Item;
     };
     return {
       menus, toasts, files, store, leaving,
-      button: (read = () => FOUND, formats = at.TABLE) => { const b = at.downloadBtn('sessions', formats, read); buttons.push(b); return b; },
+      button: (read = () => FOUND, formats = at.TABLE, more = {}) => { const b = at.downloadBtn('sessions', formats, read, more); buttons.push(b); return b; },
       press: (b) => b.listeners.click!(),
       // The export ends with a notice: the modules it loads first take no time a fake clock knows.
       choose: async (label) => {
@@ -1182,6 +1182,19 @@ describe('the download button', () => {
     if (holds.startsWith('This')) expect([at.files, at.toasts]).toEqual([[], [[holds, 'err']]]);
     else expect(await at.files[0]!.blob.text()).toBe(holds);
     if (painted) expect(drawn).toEqual([[0, 0, 8, 6]]);
+  });
+
+  it('with words on it says which thread is read, and offers to stop', async () => {
+    const at = await bench();
+    const b = at.button((_r, ctx) => { ctx.step(12, 480); return ctx.source.status(); }, ['json'], { text: 'Save as JSON', tip: 'All of it' });
+    expect([b.textContent, b.dataset.tip, b.className]).toEqual(['Save as JSON', 'All of it', 'btn btn-outline btn-s dl']);
+    at.press(b);
+    at.menus[0]![0]!.run!();
+    expect(b.textContent).toBe('Stop the export');
+    await vi.waitFor(() => expect(b.textContent).toBe('Reading 12 of 480, stop'), { interval: 1 });
+    at.press(b);
+    await vi.waitFor(() => expect(at.toasts.at(-1)![0]).toBe('Export stopped, nothing was saved'), { interval: 1 });
+    expect(b.textContent).toBe('Save as JSON');
   });
 
   it('keeps the switch in the browser and opens the menu again with it', async () => {

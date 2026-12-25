@@ -62,8 +62,7 @@ interface Shared {
   ExportError: new (message: string) => Error & { code: ErrorCode };
   bus: (ctx: Reader) => Promise<Bus>;
   allThreads: (ctx: Reader) => Promise<ThreadListEntry[]>;
-  chain: (ctx: Reader, threadId: number) => Promise<ThreadResult[]>;
-  talk: (at: Bus, all: ThreadListEntry[], parts: ThreadResult[], replaced: Map<number, number>) => Talk;
+  conversations: (ctx: Reader, at: Bus, all: ThreadListEntry[], replaced: Map<number, number>) => AsyncIterable<Talk>;
   sessionSheet: (ctx: Reader, at: Bus, title: string, peers: PeerStatus[]) => Sheet;
   groupSheet: (ctx: Reader, at: Bus) => Sheet;
   memberSheet: (ctx: Reader, at: Bus, groups: GroupsResult[]) => Sheet;
@@ -257,12 +256,8 @@ async function everything(ctx: Reader, out: string | null): Promise<string[]> {
     };
     const listed = tables.map((t) => [t.title,
       put(named(ctx, t.title, 'csv'), ctx.shared.toCsv(t, ctx.zone)), put(named(ctx, t.title, 'json'), ctx.shared.toJson(report(ctx, t.title, [t])))]);
-    const done = new Set<number>();
     const conversations: Value[][] = [];
-    for (const { threadId } of all) {
-      if (done.has(threadId)) continue;
-      const one = read.talk(at, all, await read.chain(ctx, threadId), replaced);
-      for (const t of one.threads) done.add(t.threadId);
+    for await (const one of read.conversations(ctx, at, all, replaced)) {
       const [start, end] = [one.threads[0]!, one.threads.at(-1)!];
       const first = start.threadId;
       const [html, json] = ['html', 'json'].map((as) => put(named(ctx, 'thread-' + String(first), as),

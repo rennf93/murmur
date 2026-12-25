@@ -105,6 +105,17 @@ export function talk(at, all, parts, replaced) {
 
 const titled = (title, narrowed) => (narrowed ? title + ', ' + narrowed : title);
 
+/** Each conversation once, in the order of the thread list, read as it is asked for: who takes them holds what it wants. */
+export async function* conversations(ctx, at, all, replaced) {
+  const done = new Set();
+  for (const { threadId } of all) {
+    if (done.has(threadId)) continue;
+    const one = talk(at, all, await chain(ctx, threadId), replaced);
+    for (const t of one.threads) done.add(t.threadId);
+    yield one;
+  }
+}
+
 /* ---------- one of each: { name, title, parts }, name being what the files are called after ---------- */
 
 export async function thread(ctx, word) {
@@ -225,6 +236,28 @@ export async function overview(ctx, handles, hits) {
       groupSheet(ctx, at),
     ],
   };
+}
+
+/** All tables, charts and conversations as one report. ctx.step(n, of) says which thread is read. Every thread is read first:
+    their messages say what replaced what, so no thread is searched for it. */
+export async function everything(ctx) {
+  const at = await bus(ctx);
+  const tables = [
+    sessionSheet(ctx, at, 'Sessions', at.peers.filter((p) => !p.isOwner)), groupSheet(ctx, at), memberSheet(ctx, at, at.groups),
+    ...(await usage(ctx, { days: 0 })).parts, ...(await health(ctx)).parts, ...(await map(ctx)).parts,
+  ];
+  const all = await allThreads(ctx);
+  const read = new Map();
+  for (const { threadId } of all) {
+    ctx.step?.(read.size + 1, all.length);
+    read.set(threadId, await ctx.source.thread(threadId));
+  }
+  const messages = [...read.values()].flatMap((t) => t.messages).sort((a, b) => a.id - b.id);
+  const replaced = new Map(messages.filter((m) => m.supersedes).map((m) => [m.supersedes, m.id]));
+  const kept = { ...ctx, source: { ...ctx.source, thread: async (id) => read.get(id) ?? ctx.source.thread(id) } };
+  const parts = [...tables];
+  for await (const one of conversations(kept, at, all, replaced)) parts.push(one);
+  return { name: 'all', title: 'murmur: everything', parts };
 }
 
 /** One table or chart of what a reader gave. named: the file says which, as where the command writes several. */

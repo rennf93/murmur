@@ -9,6 +9,7 @@ import { setThemePref } from '../looks.js';
 import { KEY, withKey } from '../keymap.js';
 import { loadSettings, loadStatus, setOfflineOpen, setProfile } from '../store.js';
 import { paintSendHints } from '../box-tools.js';
+import { downloadBtn } from '../download.js';
 import { forgetDrafts } from '../box.js';
 import { lostKey } from '../signin.js';
 import { start } from '../frame.js';
@@ -24,6 +25,12 @@ function switchEl(label, on, tip, onChange) {
 const section = (name, ...rows) => h('section', { class: 'set-sec', id: 'set-' + name.toLowerCase().replace(' ', '-'), 'aria-label': name },
   h('h2', { text: name }),
   h('div', { class: 'set-card' }, rows));
+
+const EXPORT_ALL = 'murmur export all';
+const exportSection = () => section('Export', row('Export everything',
+  'The command writes a folder with a page and a JSON file for each conversation, and the tables. The button saves all of it in one file.',
+  h('div', { class: 'set-ctl' }, h('code', { class: 'set-code', text: EXPORT_ALL }), copyBtn('command', EXPORT_ALL),
+    downloadBtn('everything', ['json'], (read, ctx) => read.everything(ctx), { text: 'Save as JSON', tip: 'Tables, charts and conversations' })), true));
 
 /* Access: the address, sharing, start with the computer, signed-in browsers and codes.
    Its parts share one object, ac: the card, what the broker last said (a) and what is being done with it. */
@@ -264,7 +271,8 @@ function build(host) {
           prefs.send = v;
           lsSet('murmur-send', v === 'enter' ? 'enter' : null);
           paintSendHints();
-        })))];
+        }))),
+    exportSection()];
   const right = [mine.about, access.sec,
     section('People list',
       row('Show offline people', 'Expand the offline list by default.', switchEl('Show offline people by default', prefs.offline,

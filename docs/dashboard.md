@@ -113,6 +113,7 @@ The download button saves what a page shows to one file. The browser makes the f
 
 | Where | What you get | Formats |
 |---|---|---|
+| **Settings**, **Export everything** | All tables, charts and conversations in one file. The command `murmur export all` writes them as a folder instead | JSON |
 | A thread, in its menu: **Export** | The whole conversation | HTML, JSON |
 | Head of a group or a session | All of it | HTML, JSON |
 | Head of Usage, Health and Overview | The page | HTML, JSON |
@@ -127,7 +128,7 @@ A file holds what the page shows: the period, group and session of Usage, the ta
 
 **Leave out folders and session ids** in the same menu also leaves out machine names. The text of messages stays as it is. The browser keeps your choice.
 
-One export runs at a time. After a moment a notice says what is read, and the browser asks before you leave the page. While it runs its button stops it (in a thread: **Stop the export** in the menu), and a stopped or failed export saves nothing. A page served by an older broker that cannot give the numbers has no button.
+**Export everything** reads every conversation first, and its button says how far it is. One export runs at a time. After a moment a notice says what is read, and the browser asks before you leave the page. While it runs its button stops it (in a thread: **Stop the export** in the menu), and a stopped or failed export saves nothing. A page served by an older broker that cannot give the numbers has no button.
 
 ## Write to a session or a group
 

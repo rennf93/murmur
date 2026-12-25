@@ -549,7 +549,7 @@ const sameFile = (got, wanted, what, anyOrder) => {
   check(false, what + ': differs at ' + at + ': "' + a.slice(at - 40, at + 60) + '" is not "' + b.slice(at - 40, at + 60) + '"');
 };
 
-async function checkButtons(devtools, ids) {
+async function checkButtons(devtools, ids, want) {
   const client = await MurmurClient.connect({ socketPath: getPaths(home).socketPath, token: ids.token });
   clients.push(client);
   await client.request({ type: 'register', owner: true, clientKind: 'cli', ancestors: [], ...thisMachineRef() });
@@ -658,6 +658,24 @@ async function checkButtons(devtools, ids) {
   await press(page, button('the Machines list'));
   await choose(page, 'Leave out folders and session ids');
 
+  // Everything, in one file.
+  await go('settings');
+  const all = JSON.parse((await grab('everything', 'JSON')).text);
+  same(messagesOf(all), want.all, 'the button "everything"');
+  // Each conversation and each table is the one the command writes into its folder.
+  const written = filesIn(join(out, 'all')).filter((f) => f.endsWith('.json')).flatMap((f) => JSON.parse(readFileSync(f, 'utf8')).parts);
+  const lines = (parts) => parts.filter((p) => p.kind !== 'chart').map((p) => JSON.stringify(p)).sort().join('\n');
+  sameFile(lines(all.parts), lines(written), 'the button "everything", part by part');
+  await press(page, button('everything'));
+  await choose(page, 'Leave out folders and session ids');
+  // The menu stays open with the switch.
+  await choose(page, 'JSON');
+  const bare = (await saved('everything without paths')).text;
+  for (const secret of SECRETS) check(!bare.includes(secret), 'everything with the switch on holds "' + secret + '"');
+  await press(page, button('everything'));
+  await choose(page, 'Leave out folders and session ids');
+  count += 2;
+
   // Stopped in the middle: the first request for the thread is held back until the button is pressed again.
   await go('group/crew');
   let held;
@@ -694,7 +712,7 @@ try {
     await Promise.all([checkHtml(devtools, want), checkFiles()]);
     await checkHeaders(devtools);
     await checkCharts(devtools);
-    await checkButtons(devtools, ids);
+    await checkButtons(devtools, ids, want);
     // Last: from here on the command speaks as the session and no longer as the owner.
     await checkUnchanged(ids);
   });

@@ -1127,9 +1127,9 @@ a.btn { text-decoration: none; }
 /* The sentence of a head gives way before its controls go to a line of their own. */
 #page-sessions .ph-t { flex-basis: 120px; }
 /* An export that runs: a ring turns around the x. */
-.dl[aria-busy="true"] { position: relative; }
-.dl[aria-busy="true"]::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); }
-@media (prefers-reduced-motion: no-preference) { .dl[aria-busy="true"]::after { animation: spin 0.9s linear infinite; } }
+.icon-btn.dl[aria-busy="true"] { position: relative; }
+.icon-btn.dl[aria-busy="true"]::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) { .icon-btn.dl[aria-busy="true"]::after { animation: spin 0.9s linear infinite; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 .ph-form { display: flex; flex-direction: column; gap: 6px; max-width: 460px; }
 .ph-form[hidden] { display: none; }
