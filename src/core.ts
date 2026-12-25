@@ -297,6 +297,8 @@ function deliveryInfoOf(row: DeliveryRow): DeliveryInfo {
 }
 
 const UNDELIVERED_MAX = 100;
+const NEWS_THREADS = 3;
+const NEWS_HEAD_CHARS = 60;
 const AWAY_AFTER_MS = 60 * 60 * 1000;
 
 // A topic is the name of a thread: the same rules, with its spacing tidied.
@@ -2656,6 +2658,56 @@ export class MurmurCore {
     return lines;
   }
 
+  // One line for each thread of three or more with replies this session did not get, at most NEWS_THREADS. It
+  // waits where it does not fit in room; only a listed thread's mark moves.
+  news(handle: string, room: number): string | undefined {
+    if (this.store.getPeer(handle)?.isOwner === true) {
+      return undefined;
+    }
+    const byThread = new Map<number, MessageRow[]>();
+    for (const row of this.store.unheardReplies(handle, this.nowMs() - CARD_MAX_AGE_MS)) {
+      byThread.set(row.threadId, [...(byThread.get(row.threadId) ?? []), row]);
+    }
+    const threads = [...byThread].filter(([threadId]) => {
+      const audience = this.store.threadAudience(threadId);
+      return audience.length >= 3 && audience.includes(handle);
+    });
+    if (threads.length === 0) {
+      return undefined;
+    }
+    const listed = threads.slice(0, NEWS_THREADS).map(([threadId, rows]) => {
+      const last = rows[0]!;
+      const to = this.store.getDeliveries(last.id);
+      const asks = last.kind === 'question' && to.length === 1 && this.store.getPeer(to[0]!.recipient)?.isOwner === true;
+      // The last replace drops the half of a pair the cut left.
+      const head = firstLine(last.body).slice(0, NEWS_HEAD_CHARS).replace(/[\ud800-\udbff]$/, '');
+      const line = 't' + String(threadId) + ', ' + String(rows.length) + ' new, m' + String(last.id) + ' from ' + last.sender +
+        (asks ? ' asks the user' : '') + ': ' + head;
+      return { threadId, last, head, line };
+    });
+    const more = threads.length - listed.length;
+    const text = [
+      'murmur: replies to others in your threads',
+      ...listed.map((t) => t.line),
+      ...(more === 0 ? [] : ['and ' + String(more) + ' more thread' + (more === 1 ? '' : 's')]),
+    ].join('\n');
+    if (text.length > room) {
+      return undefined;
+    }
+    for (const { threadId, last, head, line } of listed) {
+      this.store.sawThread(handle, threadId, last.seq);
+      this.countMessage(handle, 'card', last, line, head);
+    }
+    return text;
+  }
+
+  // A session that reads a thread's newest has nothing left to be told of it. The owner has no marks.
+  sawThread(handle: string, threadId: number, seq: number): void {
+    if (this.store.getPeer(handle)?.isOwner !== true) {
+      this.store.sawThread(handle, threadId, seq);
+    }
+  }
+
   // chars reached the session, own is murmur's part of them, plain is what the
   // same content costs without murmur. The owner is not a session.
   countServed(handle: string, kind: ServedKind, chars: number, own: number, plain: number): void {
@@ -2790,8 +2842,8 @@ export class MurmurCore {
   }
 
   // The sender's part of a push is the delivered body; of a card, the first line as shown.
-  countMessage(handle: string, kind: 'push' | 'card', row: MessageRow, text: string): void {
-    const theirs = kind === 'card' ? firstLine(row.body) : row.deliveredBody;
+  countMessage(handle: string, kind: 'push' | 'card', row: MessageRow, text: string,
+    theirs = kind === 'card' ? firstLine(row.body) : row.deliveredBody): void {
     this.countServed(handle, kind, text.length, text.length - theirs.length, row.body.length);
   }
 

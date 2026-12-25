@@ -1348,12 +1348,14 @@ describe('a database from before questions stayed in their thread', () => {
     store.close();
     const raw = new Database(dbPath);
     raw.prepare("INSERT INTO sessions (client, cli_session_id, handle, host_pid, host_start, started_at, updated_at, ask_id) VALUES ('claude', 'c', 'ann', 1, 's', 1, 1, ?)").run(id);
-    raw.exec('DELETE FROM open_questions; PRAGMA user_version = 3;');
+    raw.exec('DELETE FROM open_questions; DELETE FROM told; PRAGMA user_version = 3;');
     raw.close();
     for (let opened = 0; opened < 2; opened += 1) {
       store = Store.open(dbPath);
       const [session] = store.sessionsForHandle('ann');
       expect(store.openQuestions(session!.id)).toEqual([{ threadId, messageId: id, fresh: false, window: false }]);
+      // What was stored counts as seen; the owner has no marks.
+      expect([store.toldSeq('ann', threadId), store.toldSeq('boss', threadId)]).toEqual([0, null]);
       store.close();
     }
     store = Store.open(dbPath);

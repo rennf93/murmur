@@ -292,6 +292,13 @@ CREATE TABLE IF NOT EXISTS open_questions (
   window INTEGER NOT NULL,
   PRIMARY KEY (session_id, thread_id)
 );
+-- The last message of a thread a session was told of, or has read.
+CREATE TABLE IF NOT EXISTS told (
+  handle TEXT NOT NULL,
+  thread_id INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (handle, thread_id)
+);
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   thread_id INTEGER NOT NULL,
@@ -790,6 +797,7 @@ export class Store {
         "INSERT INTO messages_fts(messages_fts, rowid, body, refs_json) VALUES ('delete', old.id, old.body, old.refs_json); " +
         'INSERT INTO messages_fts(rowid, body, refs_json) VALUES (new.id, new.body, new.refs_json); END',
       );
+      db.exec('CREATE INDEX IF NOT EXISTS idx_messages_replies ON messages (created_at) WHERE in_reply_to IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_messages_changed ON messages (changed) WHERE changed IS NOT NULL');
       if ((db.pragma('user_version', { simple: true }) as number) < 1) {
         backfillGroups(db);
@@ -818,6 +826,12 @@ export class Store {
         db.exec(
           'INSERT OR IGNORE INTO open_questions (session_id, thread_id, message_id, fresh, window) ' +
           'SELECT s.id, m.thread_id, m.id, 0, 0 FROM sessions s JOIN messages m ON m.id = s.ask_id',
+        );
+        // What is stored counts as seen: nobody hears of old replies.
+        db.exec(
+          'INSERT OR IGNORE INTO told (handle, thread_id, seq) SELECT p.handle, p.thread_id, (SELECT MAX(seq) FROM messages m WHERE m.thread_id = p.thread_id) ' +
+          'FROM (SELECT sender AS handle, thread_id FROM messages UNION SELECT d.recipient, m.thread_id FROM deliveries d JOIN messages m ON m.id = d.message_id) p ' +
+          'WHERE p.handle NOT IN (SELECT handle FROM peers WHERE is_owner = 1)',
         );
         db.pragma('user_version = 4');
       }
@@ -883,6 +897,8 @@ export class Store {
       this.stmt('UPDATE sessions SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE group_members SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE thread_left SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
+      // Replaced: a pruned peer of that name may have left marks behind.
+      this.stmt('UPDATE OR REPLACE told SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE deliveries SET recipient = ? WHERE recipient = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(newHandle, oldHandle);
@@ -910,6 +926,11 @@ export class Store {
       this.stmt('DELETE FROM group_members WHERE handle = ?').run(from);
       this.stmt('UPDATE OR IGNORE thread_left SET handle = ? WHERE handle = ?').run(into, from);
       this.stmt('DELETE FROM thread_left WHERE handle = ?').run(from);
+      this.stmt(
+        'INSERT INTO told (handle, thread_id, seq) SELECT ?, thread_id, seq FROM told WHERE handle = ? ' +
+        'ON CONFLICT (handle, thread_id) DO UPDATE SET seq = MAX(seq, excluded.seq)',
+      ).run(into, from);
+      this.stmt('DELETE FROM told WHERE handle = ?').run(from);
       this.stmt(
         'DELETE FROM deliveries WHERE (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?)) ' +
         'OR (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?))',
@@ -1742,6 +1763,30 @@ export class Store {
   // The next turn began: what is open was copied in an earlier one.
   turnOver(sessionId: number): void {
     this.stmt('UPDATE open_questions SET fresh = 0 WHERE session_id = ?').run(sessionId);
+  }
+
+  toldSeq(handle: string, threadId: number): number | null {
+    const rec = this.stmt('SELECT seq FROM told WHERE handle = ? AND thread_id = ?').get(handle, threadId) as { seq: number } | undefined;
+    return rec === undefined ? null : rec.seq;
+  }
+
+  // A mark only moves forward.
+  sawThread(handle: string, threadId: number, seq: number): void {
+    this.stmt('INSERT INTO told (handle, thread_id, seq) VALUES (?, ?, ?) ON CONFLICT (handle, thread_id) DO UPDATE SET seq = MAX(seq, excluded.seq)')
+      .run(handle, threadId, seq);
+  }
+
+  // Replies since sinceMs that the handle did not get and was not told of, newest first. Without a mark it starts
+  // after its first message or delivery in the thread; a thread it has neither in gives none.
+  unheardReplies(handle: string, sinceMs: number): MessageRow[] {
+    const recs = this.stmt(
+      'SELECT m.* FROM messages m WHERE m.in_reply_to IS NOT NULL AND m.created_at >= @sinceMs AND m.sender <> @handle ' +
+      'AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id AND d.recipient = @handle) ' +
+      'AND m.seq > COALESCE((SELECT seq FROM told WHERE handle = @handle AND thread_id = m.thread_id), ' +
+      '(SELECT MIN(x.seq) FROM messages x WHERE x.thread_id = m.thread_id AND (x.sender = @handle OR EXISTS ' +
+      '(SELECT 1 FROM deliveries e WHERE e.message_id = x.id AND e.recipient = @handle)))) ORDER BY m.id DESC',
+    ).all({ handle, sinceMs }) as MessageRecord[];
+    return recs.map(toMessageRow);
   }
 
   // Who is out of the thread, and whether the owner removed them.

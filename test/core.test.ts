@@ -4899,3 +4899,117 @@ describe('the line a thread list shows of a found message', () => {
     expect(wordsOf('\u00c4RGER')).toEqual(['\u00c4rger']);
   });
 });
+
+describe('replies to others in a thread of three or more', () => {
+  const HEAD = 'murmur: replies to others in your threads\n';
+  const ROOM = PULL_CHARS;
+  const news = (handle: string): string | undefined => core.news(handle, ROOM);
+  // ann asks ben and cat, who both see the thread; a reply reaches ann alone.
+  const thread = (to = ['ben', 'cat']): { threadId: number; messageId: number } => {
+    advance(10 * 60 * 1000);
+    return core.send('ann', { threadId: null, newThread: true, to, body: 'who can?' }).result;
+  };
+  const reply = (sender: string, messageId: number, body = 'I can'): number => core.reply(sender, { messageId, body }).result.messageId;
+
+  beforeEach(() => {
+    store.upsertPeer('boss', null, null, true, now);
+    register('ann', 'ben', 'cat');
+  });
+
+  it('tells the ones a reply did not reach, once, and nobody else', () => {
+    const { threadId, messageId } = thread();
+    const m = reply('ben', messageId, 'x'.repeat(59) + '\u{1F600} and more\nsecond line');
+    expect([news('ann'), news('ben'), news('boss')]).toEqual([undefined, undefined, undefined]);
+    expect(news('cat')).toBe(HEAD + 't' + String(threadId) + ', 1 new, m' + String(m) + ' from ben: ' + 'x'.repeat(59));
+    expect(news('cat')).toBeUndefined();
+    expect(store.getDeliveries(m).map((d) => d.recipient)).toEqual(['ann']);
+    const used = usageRows(dbPath).served.filter((r) => r.kind === 'card');
+    expect(used.map((r) => [r.handle, r.count])).toEqual([['cat', 1]]);
+  });
+
+  it.each([[4, 'and 1 more thread'], [5, 'and 2 more threads']])('lists three of %i threads, the newest reply first, and keeps the rest', (count, last) => {
+    const threads = Array.from({ length: count }, () => thread());
+    threads.forEach((t, i) => reply('ben', t.messageId, 'no ' + String(i)));
+    reply('ben', threads[0]!.messageId, 'yes after all');
+    const ids = [0, count - 1, count - 2].map((i) => 't' + String(threads[i]!.threadId) + ',');
+    const lines = news('cat')!.split('\n').slice(1);
+    expect(lines.map((l) => l.split(' ')[0])).toEqual([...ids, 'and']);
+    expect(lines[0]).toContain(' 2 new, ');
+    expect(lines[3]).toBe(last);
+    expect(news('cat')!.split('\n').slice(1).map((l) => l.split(' ')[0])).toEqual(Array.from({ length: count - 3 }, (_, i) => 't' + String(threads[count - 3 - i]!.threadId) + ','));
+  });
+
+  it('waits, and moves no mark, while there is no room for it', () => {
+    reply('ben', thread().messageId);
+    expect(core.news('cat', 20)).toBeUndefined();
+    expect(news('cat')).toContain('from ben');
+  });
+
+  it.each<[string, (t: { threadId: number; messageId: number }) => void]>([
+    ['it left the thread', (t) => core.updateThread('cat', { threadId: t.threadId, left: true })],
+    ['the reply is a day old', () => advance(CARD_MAX_AGE_MS + 1)],
+    ['it read the thread', (t) => core.sawThread('cat', t.threadId, store.threadLatestSeq(t.threadId)!)],
+  ])('says nothing to a session once %s', (_what, change) => {
+    const t = thread();
+    reply('ben', t.messageId);
+    change(t);
+    expect(news('cat')).toBeUndefined();
+  });
+
+  it('says nothing in a thread of two', () => {
+    const { threadId, messageId } = thread(['ben']);
+    store.appendMessage({ threadId, sender: 'ben', body: 'undelivered', deliveredBody: 'undelivered', truncated: false, refs: [], mode: 'push', isReply: true, inReplyTo: messageId, verdict: null, via: null, kind: null, supersedes: null, createdAt: now });
+    expect(news('ann')).toBeUndefined();
+  });
+
+  it('starts a session that joins at its first message there', () => {
+    const { threadId, messageId } = thread(['ben']);
+    const early = reply('ben', messageId, 'early');
+    const late = core.send('ann', { threadId, to: ['cat'], body: 'you too' }).result.messageId;
+    expect(news('cat')).toBeUndefined();
+    const m = reply('ben', late, 'late');
+    expect(news('cat')).toContain('1 new, m' + String(m));
+    expect(early).toBeLessThan(late);
+  });
+
+  it('tells each of two sessions its own, and counts the owner as one of three', () => {
+    register('dan');
+    const { messageId } = thread(['ben', 'cat', 'dan']);
+    reply('ben', messageId);
+    expect([news('cat'), news('dan')].map((t) => t?.includes('from ben'))).toEqual([true, true]);
+    const two = thread(['ben']);
+    core.startTurn(core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'b', host: alive(9), handle: 'ben' }).id, two.messageId);
+    const asked = core.askOwner(store.sessionsForHandle('ben')[0]!.id, 'Go?')!;
+    expect(news('ann')).toContain(' from ben asks the user: Go?');
+    expect(asked.threadId).toBe(two.threadId);
+  });
+
+  it('says a reply that asks the owner alone asks the user', () => {
+    const { threadId } = thread();
+    const from = core.send('boss', { threadId, to: ['ben'], body: 'and you?' }).result.messageId;
+    core.reply('ben', { messageId: from, body: 'Which one?', kind: 'question' });
+    expect(news('cat')).toContain(' from ben asks the user: Which one?');
+  });
+
+  it.each<[string, () => string]>([
+    ['renamed', () => { store.renamePeer('cat', 'kit'); return 'kit'; }],
+    ['merged into a name with an older mark', () => {
+      register('kit');
+      store.sawThread('kit', 1, 0);
+      store.mergePeer('cat', 'kit');
+      return 'kit';
+    }],
+    ['merged into a name with a newer mark', () => {
+      register('kit');
+      store.sawThread('kit', 1, 9);
+      store.mergePeer('cat', 'kit');
+      return 'kit';
+    }],
+  ])('keeps what was told to a session %s', (_what, move) => {
+    const { threadId, messageId } = thread();
+    expect(threadId).toBe(1);
+    reply('ben', messageId);
+    news('cat');
+    expect(news(move())).toBeUndefined();
+  });
+});

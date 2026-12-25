@@ -437,6 +437,8 @@ export interface FetchPushResult {
   texts?: string[];
   // One line per queued notify-mode message, oldest first.
   cards?: string[];
+  // Replies to others in the handle's threads, one line a thread; only when asked for.
+  news?: string;
 }
 
 export interface RegisterResult {
@@ -834,6 +836,8 @@ export interface FetchPushMessage {
   limit: number;
   // How many notify-mode cards to hand over; absent or 0 means none.
   cards?: number;
+  // Also the line on replies to others, in the room the cards leave.
+  news?: boolean;
 }
 
 export interface UsageMessage {

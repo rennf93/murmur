@@ -5077,6 +5077,45 @@ describe('tags over the broker', () => {
   });
 });
 
+describe('what a session heard of replies to others', () => {
+  async function three(): Promise<{ stack: Stack; cat: MurmurClient; threadId: number; messageId: number; news: () => Promise<string | undefined> }> {
+    const stack = await buildStack();
+    addOwner(stack);
+    const { client: ann } = await connectPeer(stack, { handle: 'ann' });
+    const { client: ben } = await connectPeer(stack, { handle: 'ben' });
+    const { client: cat } = await connectPeer(stack, { handle: 'cat' });
+    const { threadId, messageId } = await req<SendResult>(ann, { type: 'send', threadId: null, to: ['ben', 'cat'], body: 'who can?' });
+    await req(ben, { type: 'reply', messageId, body: 'I can' });
+    const news = async (): Promise<string | undefined> => (await req<FetchPushResult>(cat, { type: 'fetch-push', handle: 'cat', limit: 0, news: true })).news;
+    return { stack, cat, threadId, messageId, news };
+  }
+
+  it('gives nothing to a hook that does not ask, and moves no mark', async () => {
+    const { cat, news } = await three();
+    expect((await req<FetchPushResult>(cat, { type: 'fetch-push', handle: 'cat', limit: 10, cards: 20 })).news).toBeUndefined();
+    await expect(news()).resolves.toContain('from ben');
+  });
+
+  it.each<[string, (threadId: number, messageId: number) => Record<string, unknown>, boolean]>([
+    ['its newest rows', () => ({ sinceSeq: null, full: false }), false],
+    ['the rows since a seq', () => ({ sinceSeq: 0, full: true }), false],
+    ['one message', (_t, messageId) => ({ sinceSeq: null, full: false, messageId }), true],
+    ['the rows around a seq', () => ({ sinceSeq: null, full: false, around: 0 }), true],
+  ])('counts the thread as seen when the session reads %s', async (_what, read, stillNews) => {
+    const { cat, threadId, messageId, news } = await three();
+    await req(cat, { type: 'thread', threadId, ...read(threadId, messageId) });
+    expect((await news()) !== undefined).toBe(stillNews);
+  });
+
+  it('keeps no mark for the owner', async () => {
+    const { stack, threadId } = await three();
+    const { client } = await connectPeer(stack);
+    await req(client, { type: 'register', owner: true, clientKind: 'cli' });
+    await req(client, { type: 'thread', threadId, sinceSeq: null, full: true });
+    expect(stack.store.toldSeq('boss', threadId)).toBeNull();
+  });
+});
+
 describe('the open question of a session', () => {
   interface Asking {
     stack: Stack;

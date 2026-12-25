@@ -76,6 +76,7 @@ export async function runHook(
       // A stop-hook block forces a new turn, so cards (which never wake anyone) wait for the next prompt.
       if (event !== 'stop') {
         msg.cards = CARDS_PER_PULL;
+        msg.news = true;
       }
       const result = await conn.request<FetchPushResult>(msg);
       const texts = result.texts ?? [];
@@ -89,6 +90,9 @@ export async function runHook(
       }
       if (cards.length > 0) {
         parts.push('murmur: ' + String(cards.length) + ' card(s) for ' + handle + '\n' + cards.join('\n'));
+      }
+      if (result.news !== undefined) {
+        parts.push(result.news);
       }
       if (parts.length === 0) {
         return { exitCode: 0, stdout: '' };

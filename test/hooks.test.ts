@@ -357,6 +357,20 @@ describe('cards', () => {
     expect(context.startsWith('murmur: 1 card(s) for agent-d\n[murmur m')).toBe(true);
   });
 
+  it.each(['session-start', 'prompt'] as const)('%s appends the line on replies to others, which stop leaves', async (event) => {
+    const stack = await buildStack();
+    const env = envFor(stack, { MURMUR_HANDLE: 'agent-f' });
+    await runHook('stop', '{}', env, CLIENT_OPT('claude'));
+    const alice = await connectPeer(stack, 'alice');
+    const bob = await connectPeer(stack, 'bob');
+    const asked = await req<SendResult>(alice, { type: 'send', threadId: null, to: ['bob', 'agent-f'], body: 'who can?' });
+    await runHook('prompt', '{}', env, CLIENT_OPT('claude'));
+    await req(bob, { type: 'reply', messageId: asked.messageId, body: 'I can' });
+    expect(await runHook('stop', '{}', env, CLIENT_OPT('claude'))).toEqual({ exitCode: 0, stdout: '' });
+    const context = (JSON.parse((await runHook(event, '{}', env, CLIENT_OPT('claude'))).stdout) as HookOutput).hookSpecificOutput.additionalContext;
+    expect(context).toContain('murmur: replies to others in your threads\nt' + String(asked.threadId) + ', 1 new, m');
+  });
+
   it('stop hands over no cards, because a stop-hook block forces a new turn', async () => {
     const stack = await buildStack();
     const env = envFor(stack, { MURMUR_HANDLE: 'agent-e' });

@@ -1171,7 +1171,12 @@ export class Broker {
     } else {
       threadId = reqNumber(rec, 'threadId');
     }
-    const view = this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, optNumber(rec, 'around'), optNumber(rec, 'radius'));
+    const around = optNumber(rec, 'around');
+    const view = this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, around, optNumber(rec, 'radius'));
+    // Its newest rows, or all since a seq.
+    if (messageId === undefined && around === undefined && conn.handle !== null && !conn.export) {
+      this.core.sawThread(conn.handle, threadId, view.latestSeq);
+    }
     if (messageId !== undefined && optBool(rec, 'replyTo') === true) {
       view.replyTo = this.core.replyTo(messageId, this.requireBoundHandle(conn));
     }
@@ -1421,11 +1426,18 @@ export class Broker {
     if (!Number.isInteger(cards) || cards < 0) {
       throw badRequest('cards must be a non-negative integer');
     }
+    const news = optBool(rec, 'news') === true;
     // Without cards it is the Stop hook: the bell starts the next turn, whose prompt hook brings the words.
     const stop = rec.cards === undefined;
     const { room, ...result } = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle) || (stop && this.rung.get(rungKey(id, handle)) === false));
     if (cards > 0) {
       result.cards = this.core.pendingCards(handle, cards, room);
+    }
+    if (news) {
+      const text = this.core.news(handle, room - (result.cards ?? []).join('').length);
+      if (text !== undefined) {
+        (result as FetchPushResult).news = text;
+      }
     }
     const [first] = result.messages;
     const session = this.liveSessionOf(handle);
