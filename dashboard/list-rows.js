@@ -52,7 +52,7 @@ function waitingRows() {
     const senders = [...new Set(msgs.map((m) => m.sender))];
     const oldest = msgs.slice().sort((a, b) => a.seq - b.seq)[0];
     const subject = known ? known.first : (oldest ? oldest.firstLine : '');
-    const participants = known ? known.participants : senders;
+    const participants = known ? known.participants : [...senders, state.owner].filter(Boolean);
     const newest = msgs.reduce((a, m) => (a && a.seq > m.seq ? a : m), null);
     return Object.assign({
       id: t.threadId,

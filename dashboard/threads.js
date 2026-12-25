@@ -51,9 +51,7 @@ function rowEl(r, tabbable, idx) {
   const picked = state.picked.has(r.id);
   const sp = subjectParts(r.name, r.subject);
   const { team, more, listed } = rowGroups(r.group, r.groups);
-  const extra = (team ? 1 : 0) + (r.tstate === 'resolved' ? 1 : 0) + (r.archived ? 1 : 0);
-  // A waiting count and a group leave no room for a kind: it goes behind the "+N".
-  const shown = r.kinds.slice(0, r.pending && team ? 0 : extra ? 1 : 2);
+  const shown = r.kinds.slice(0, r.tstate === 'resolved' || r.archived ? 1 : 2);
   const hidden = more + r.kinds.length - shown.length;
   const labels = () => listed.map((g) => ({ ...groupItem(g.name), sub: g.says }))
     .concat(r.kinds.map((k) => ({ dot: k, label: k })));
@@ -70,15 +68,16 @@ function rowEl(r, tabbable, idx) {
       sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
       h('span', { class: 'row-subject', text: sp.text || '(no subject)' }),
       timeEl(r.lastAt, 'row-time')),
-    r.hit ? h('div', { class: 'row-prev hit' }, h('span', { text: nameOf(r.hit.sender) }), h('span', null, marked(r.hit.snippet)))
-      : r.preview ? h('div', { class: 'row-prev', text: r.preview }) : null,
+    h('div', { class: 'row-mid' },
+      r.hit ? h('div', { class: 'row-prev hit' }, h('span', { text: nameOf(r.hit.sender) }), h('span', null, marked(r.hit.snippet)))
+        : h('div', { class: 'row-prev', text: r.preview }),
+      team ? h('span', { class: 'badge grp', tip: listed[0].says, text: '@' + team }) : null),
     h('div', { class: 'row-bot' }, stack(r.participants, 3, true),
       h('span', { class: 'num count-l', tip: COUNT_SAYS }, icon('message', 'xs'), fmtN(r.count),
         h('span', { class: 'count-w', text: r.count === 1 ? ' message' : ' messages' })),
       h('span', { class: 'tags' },
         r.pending ? rolls(h('span', { class: 'badge ink num', tip: WAITING_SAYS,
           text: fmtN(r.pending) + ' waiting' }), 'row:' + r.id) : null,
-        team ? h('span', { class: 'badge grp', tip: listed[0].says, text: '@' + team }) : null,
         r.tstate === 'resolved' ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved }, icon('check', 'xs'), 'Resolved') : null,
         r.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null,
         shown.map((k) => h('span', { class: 'badge k-' + k, tip: KIND_SAYS[k], text: k }))),
@@ -86,8 +85,7 @@ function rowEl(r, tabbable, idx) {
   $('.plus.badge', node).dataset.n = String(hidden);
   return node;
 }
-/* A badge is never cut. A line too narrow gives up the word behind the count, then moves the group, then kinds, behind
-   the "+N". */
+/* A badge is never cut. A line too narrow gives up the word behind the count, then moves kinds behind the "+N". */
 function fitRow(row) {
   if (!row.clientWidth) return;
   const tags = $('.tags', row);
@@ -107,8 +105,8 @@ function fitRow(row) {
   for (const b of tags.children) b.hidden = false;
   count(n);
   if (over()) row.classList.add('tight');
-  for (const b of [tags.querySelector('.grp'), ...[...tags.querySelectorAll('[class*="k-"]')].reverse()]) {
-    if (!b || !over()) continue;
+  for (const b of [...tags.querySelectorAll('[class*="k-"]')].reverse()) {
+    if (!over()) break;
     b.hidden = true;
     count(++n);
   }

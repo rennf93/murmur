@@ -432,12 +432,12 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     await load('chat', '#threadlist .badge.grp');
     const { full, bad } = await run(`(() => {
       const all = [...document.querySelectorAll('#threadlist [role=option]')];
-      const full = all.filter((row) => row.querySelector('.tags .badge.ink') && row.querySelector('.tags .badge.grp')?.textContent === '@${LONG_TEAM}'
-        && !row.querySelector('.plus.badge').hidden).length;
+      const full = all.filter((row) => row.querySelector('.tags .badge.ink') && row.querySelector('.badge.grp')?.textContent === '@${LONG_TEAM}'
+        && row.querySelector('.tags [class*="k-"]')).length;
       const bad = all.flatMap((row) => {
         const edge = row.getBoundingClientRect().right + 0.5;
-        const left = row.querySelector('.tags').getBoundingClientRect().left - 0.5;
-        return [...[...row.querySelectorAll('.tags .badge')].filter((n) => !n.hidden && (n.scrollWidth > n.clientWidth + 1 || n.getBoundingClientRect().left < left))
+        return [...[...row.querySelectorAll('.badge:not(.plus)')].filter((n) => !n.hidden
+          && (n.scrollWidth > n.clientWidth + 1 || n.getBoundingClientRect().left < n.parentNode.getBoundingClientRect().left - 0.5))
           .map((n) => 'cut: ' + window.__c.name(n)),
         ...[...row.querySelectorAll('*')].filter((n) => n.checkVisibility() && n.getBoundingClientRect().right > edge).map((n) => 'wider: ' + window.__c.name(n))];
       });
@@ -445,6 +445,17 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     })()`);
     if (!full) fail('rows: none with the long team, a waiting count and a kind');
     for (const what of bad) fail(`rows: ${what}`);
+    // A row slides aside under the pointer: the tooltip of its count goes along.
+    await away();
+    const counts = await run(`[...document.querySelectorAll('#threadlist .count-l')].slice(0, 2).map((n) => n.getBoundingClientRect())
+      .map((r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 }))`);
+    for (const { x, y } of counts) {
+      await mouse(x, y);
+      const first = await shown();
+      await settled();
+      const then = await until('() => window.__c.place() === ""', 500) === null ? await run('window.__c.place()') : '';
+      if (first === 'no tooltip' || then) fail(`rows: after the slide: ${then || first}`);
+    }
   };
 
   try {

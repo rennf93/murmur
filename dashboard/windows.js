@@ -377,7 +377,7 @@ function focused(e) {
 function blurred(e) {
   if (tipFor && !pointed && !onTip && tipFor.contains(e.target)) hideTip();
 }
-/** Scrolled or resized: it stays with its control while that is in the window. */
+/** Scrolled, resized or slid aside: it stays with its control while that is in the window. */
 function moveTip() {
   if (!tipFor) return;
   const r = tipFor.getBoundingClientRect();
@@ -385,8 +385,8 @@ function moveTip() {
 }
 export function wireTips() {
   const on = [['pointerover', point], ['pointermove', point], ['pointerout', gone], ['pointerdown', press], ['pointerup', release],
-    ['pointercancel', lift], ['click', pressed], ['keydown', keyed], ['focusin', focused], ['focusout', blurred], ['scroll', moveTip],
-    ['contextmenu', (e) => { if (swallow) e.preventDefault(); }]];
+    ['pointercancel', lift], ['click', pressed], ['keydown', keyed], ['focusin', focused], ['focusout', blurred],
+    ['scroll', moveTip], ['transitionend', moveTip], ['contextmenu', (e) => { if (swallow) e.preventDefault(); }]];
   for (const [type, fn] of on) document.addEventListener(type, fn, true);
   window.addEventListener('resize', moveTip);
 }

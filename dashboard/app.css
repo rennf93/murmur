@@ -302,7 +302,9 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .row-subject { flex: 1; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row.pend .row-subject { font-weight: 600; }
 .row-time { flex: none; font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.row-prev { font-size: 12.5px; line-height: 18px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The team stays whole: what was said gives way. */
+.row-mid { display: flex; align-items: center; gap: 8px; min-height: 20px; }
+.row-prev { flex: 1 1 0; min-width: 0; font-size: 12.5px; line-height: 18px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* What a search found: a long name gives way, the marked word stays in sight. */
 .row-prev.hit { display: flex; gap: 6px; }
 .row-prev.hit > span { overflow: hidden; text-overflow: ellipsis; }
@@ -317,7 +319,7 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .row-bot { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--fg-3); font-size: 12px; }
 .row-bot .tags { flex: 1 1 0; min-width: 0; margin-left: auto; display: flex; justify-content: flex-end; gap: 4px; }
 .row-bot .tags .badge { flex: none; }
-.row-bot .tags .badge.grp, .row-bot .tags .badge[class*="k-"] { display: block; line-height: 20px; }
+.row-bot .tags .badge[class*="k-"] { display: block; line-height: 20px; }
 .row-bot [hidden] { display: none !important; }
 .row-bot .stack, .row-bot .plus { flex: none; }
 .row.tight .count-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
