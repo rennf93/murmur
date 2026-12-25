@@ -318,7 +318,10 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .row-act { position: absolute; right: 20px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 8px; border-radius: 8px; background: var(--surface-1); color: var(--fg-2); font-size: 12.5px; font-weight: 500; box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-1); animation: pop-in 120ms var(--ease-out-expo); }
 .row-act:hover { color: var(--fg); background: var(--surface-sunken); }
 .row-bot { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--fg-3); font-size: 12px; }
-.row-bot .tags { flex: 1 1 0; min-width: 0; margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.row-bot .tags { flex: 1 1 0; min-width: 0; margin-left: auto; display: flex; justify-content: flex-end; gap: 4px; }
+.row.tags-below .row-bot { flex-wrap: wrap; }
+.row.tags-below .tags { order: 1; flex-basis: 100%; }
+.row.tags-below .plus { margin-left: auto; }
 .row-bot .tags .badge { flex: none; }
 .row-bot .tags .badge[class*="k-"] { display: block; line-height: 20px; }
 .row-bot [hidden] { display: none !important; }

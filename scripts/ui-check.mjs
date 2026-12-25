@@ -472,19 +472,23 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     for (const width of [320, 390, 1024, 1440]) {
       await page('Emulation.setDeviceMetricsOverride', { ...size, width, deviceScaleFactor: 1, mobile: false });
       await load('chat?list=threads&show=all', '#threadlist [role=option] .badge.ink');
+      let tall = null;
       for (const picking of [false, true]) {
         if (picking) await run(`document.querySelector('#threadlist .chk').click()`);
         // A picked row slides to its indent: measured once it stands.
         await settled();
-        const { both, over } = await run(`${frames}.then(() => {
+        const { both, over, high } = await run(`${frames}.then(() => {
           const rows = [...document.querySelectorAll('#threadlist [role=option]')];
           const lies = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
           return { both: rows.filter((row) => row.querySelector('.tags .badge.ink') && row.textContent.includes('Archived')).length,
+            high: rows.map((row) => row.offsetHeight).join(' '),
             over: rows.flatMap((row) => [...row.querySelectorAll('.row-bot .badge')].filter((n) => n.checkVisibility()
               && lies(n.getBoundingClientRect(), row.querySelector('.count-l').getBoundingClientRect())).map((n) => window.__c.name(n))) };
         })`);
         if (!both) fail(`rows: at ${width}: no archived row that waits`);
         for (const what of over) fail(`rows: at ${width}${picking ? ' while picking' : ''}: lies over the count: ${what}`);
+        if (tall !== null && high !== tall) fail(`rows: at ${width}: picking changes their height`);
+        tall = high;
       }
     }
     await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
