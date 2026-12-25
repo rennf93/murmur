@@ -37,7 +37,7 @@ class El {
   get lastChild(): El | string | undefined { return this.kids.at(-1); }
   get children(): El[] { return this.kids.filter((k): k is El => k instanceof El); }
   getBoundingClientRect(): object { return { left: 0, right: 0, top: -100, bottom: -100 }; }
-  querySelector(tag: string): El | null { return this.find((n) => n !== this && (n.tag === tag || '.' + n.className === tag))[0] ?? null; }
+  querySelector(tag: string): El | null { return this.find((n) => n !== this && (n.tag === tag || '.' + n.className === tag || '[data-k="' + (n.attrs['data-k'] ?? n.dataset.k) + '"]' === tag))[0] ?? null; }
   static focused: El | null = null;
   focus(): void { El.focused = this; }
   click(): void {}
@@ -1411,12 +1411,13 @@ describe('the Phone (ntfy) section in Settings', () => {
   const view = (more: object = {}): Record<string, unknown> => ({
     here: true, on: true, failures: [], server: 'https://ntfy.sh', hasToken: false, topics: { squad: { topic: 't-squad', on: true, headline: false } }, ...more,
   });
-  async function phone(answer: unknown, reply: unknown = answer) {
+  async function phone(answer: unknown, reply: unknown = answer, groups = (): unknown => [{ name: 'squad' }]) {
+    const now = (v: unknown): unknown => (typeof v === 'function' ? (v as () => unknown)() : v);
     const posted: Sent[] = [];
     const opened = await open('settings', ((url: string, method?: string) => {
       if (url.endsWith('api/settings')) return { handle: 'sam', display: '', role: '', version: '1' };
-      if (url.endsWith('api/groups')) return [{ name: 'squad' }];
-      if (url.includes('api/ntfy')) return method === 'POST' ? reply : answer;
+      if (url.endsWith('api/groups')) return groups();
+      if (url.includes('api/ntfy')) return now(method === 'POST' ? reply : answer);
       return { now: 0, peers: [{ handle: 'sam', isOwner: true }], browsers: [], address: '', here: true };
     }), () => {
       vi.stubGlobal('navigator', { serviceWorker: { addEventListener: () => undefined } });
@@ -1499,6 +1500,46 @@ describe('the Phone (ntfy) section in Settings', () => {
     input.value = ' new ';
     (input.listeners.keydown as (e: unknown) => void)({ key: 'Enter', preventDefault: () => undefined });
     await vi.waitFor(() => expect(got.posted.map((p) => p.body)).toEqual([body]), { interval: 1 });
+  });
+
+  it('keeps what is typed in a field through a refresh and the save of another, and drops it once saved', async () => {
+    let shown = view();
+    const got = await phone(() => shown);
+    const type = (name: string, value: string): void => {
+      got.k(name).value = value;
+      (got.k(name).listeners.input as () => void)();
+    };
+    type('server', 'http://pi.lan');
+    type('token', 'tk_half');
+    shown = view({ pausedUntil: Date.now() + 60_000 });
+    got.page.refresh();
+    await vi.waitFor(() => expect(got.sec.textContent).toContain('Paused until'), { interval: 1 });
+    expect([got.k('server').value, got.k('token').value]).toEqual(['http://pi.lan', 'tk_half']);
+    got.press('save-token');
+    await vi.waitFor(() => expect(got.k('token').value).toBe(''), { interval: 1 });
+    expect(got.k('server').value).toBe('http://pi.lan');
+  });
+
+  it.each(['Escape', 'Enter'])('leaves a topic\'s field with %s, back on its button', async (key) => {
+    const got = await phone(view());
+    got.press('change-@squad:topic');
+    const input = got.k('@squad:topic');
+    input.value = 'half';
+    (input.listeners.input as () => void)();
+    vi.spyOn(got.sec.find((n) => n.className === 'set-card')[0]!, 'contains').mockReturnValue(true);
+    Object.assign(document, { activeElement: input });
+    input.dataset.k = '@squad:topic';
+    (input.listeners.keydown as (e: unknown) => void)({ key, preventDefault: () => undefined });
+    await vi.waitFor(() => expect(got.k('@squad:topic')).toBeUndefined(), { interval: 1 });
+    expect(El.focused).toBe(got.k('change-@squad:topic'));
+    expect(got.posted).toHaveLength(key === 'Enter' ? 1 : 0);
+    got.press('change-@squad:topic');
+    expect(got.k('@squad:topic').value).toBe('t-squad');
+  });
+
+  it('shows the groups of the file while the broker is away', async () => {
+    const got = await phone(view(), undefined, () => { throw new Error('the broker is away'); });
+    expect(switches(got.sec)).toContain('Phone notifications for @squad');
   });
 
   it('keeps an empty field to itself, and sends nothing for another key', async () => {

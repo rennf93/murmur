@@ -610,10 +610,7 @@ describe('Store', () => {
     expect(store.getPeer('p')).toBeNull();
     expect(store.getNativeTransport('p')).toBeNull();
   });
-  // Each hot read or write must reach its rows through an index. The SQL is
-  // taken from the statement cache after one call, so the plan checked is the
-  // plan that runs.
-  it('gives per conversation the newest thing the owner inbox holds that asks for something', () => {
+  it('gives per conversation the newest thing that waits for the owner', () => {
     store.upsertPeer('boss', null, null, true, 1);
     store.upsertPeer('a', null, null, false, 1);
     store.createGroup('squad', 1);
@@ -643,16 +640,20 @@ describe('Store', () => {
       { conversation: first, threadId: next, id: newest, sender: 'a', group: 'squad', body: 'first\nsecond', createdAt: 5 },
       { conversation: loose, threadId: loose, id: read, sender: 'a', group: null, body: 'first\nsecond', createdAt: 5 },
     ]);
-    // The same from the inbox the desktop notifications read, the parts of a thread put together.
-    const core = new MurmurCore(store, { onAppend: () => {}, onStateChange: () => {} });
-    const newestOf = new Map<number, number>();
-    for (const t of core.inbox('boss', true).threads) {
-      const conversation = t.threadId === next ? first : (t.threadId as number);
-      for (const m of t.messages.filter((x) => ['question', 'action', 'blocker'].includes(x.kind as string))) {
-        newestOf.set(conversation, Math.max(newestOf.get(conversation) ?? 0, m.id));
-      }
-    }
-    expect(new Map(found.map((w) => [w.conversation, w.id]))).toEqual(newestOf);
+    // Still unread, but nothing to answer: the asker resolved it, the owner archived it or wrote in it since.
+    const resolved = thread(null);
+    say(resolved, 'question');
+    store.updateThread(resolved, { state: 'resolved', stateAt: 6, stateBy: 'a' });
+    const archived = thread(null);
+    say(archived, 'question');
+    store.updateThread(archived, { archivedAt: 6 });
+    const written = thread(null);
+    say(written, 'question');
+    appendMessage(written, { sender: 'boss', createdAt: 6 });
+    expect(store.waitingOwner('boss')).toEqual(found);
+    // The threads the dashboard lists as waiting, the parts of one put together.
+    const listed = (JSON.parse(store.waitingThreads()) as number[]).map((t) => (t === next ? first : t));
+    expect(new Set(found.map((w) => w.conversation))).toEqual(new Set(listed));
   });
 
   it('keeps what was sent to the phone, and which of it still stands', () => {
@@ -662,10 +663,13 @@ describe('Store', () => {
     store.ntfyNote(1, 7, 'topic-c', 12);
     store.ntfyCleared(2);
     expect(store.ntfySent(1)).toEqual({ conversation: 1, messageId: 7, topic: 'topic-c', at: 12 });
-    expect(store.ntfySent(2)).toEqual({ conversation: 2, messageId: 5, topic: '', at: 11 });
+    expect(store.ntfySent(2)).toEqual({ conversation: 2, messageId: 0, topic: '', at: 11 });
     expect(store.ntfyStanding()).toEqual([store.ntfySent(1)]);
   });
 
+  // Each hot read or write must reach its rows through an index. The SQL is
+  // taken from the statement cache after one call, so the plan checked is the
+  // plan that runs.
   it('plans every hot statement without a full table scan', () => {
     const anyStore = store as unknown as { statements: Map<string, unknown> };
     const plansOf = (call: () => void): string[] => {

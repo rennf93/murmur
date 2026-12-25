@@ -126,13 +126,10 @@ export class Ntfy {
   private timerAt = Infinity;
   private nextAt = Infinity;
   private busy = false;
-  private again = false;
   private readonly stopper = new AbortController();
   // Until when nothing is sent or cleared, after a 429.
   private pausedUntil = 0;
   private readonly pauses = new Map<string, { failed: number; until: number; reason: string }>();
-  // Topics of deleted groups, whose notifications are to go.
-  private readonly gone = new Set<string>();
   // The run under way, or the last one.
   done: Promise<void> = Promise.resolve();
 
@@ -186,7 +183,11 @@ export class Ntfy {
       return { sent: false, reason: this.reason ?? NO_TOPIC };
     }
     const failed = await this.publish({ topic: entry.topic, title: 'murmur', message: 'A test from murmur' });
-    return failed === null ? { sent: true } : { sent: false, reason: failed };
+    if (failed !== null) {
+      return { sent: false, reason: failed };
+    }
+    this.schedule(Date.now());
+    return { sent: true };
   }
 
   renameGroup(from: string, to: string): void {
@@ -196,9 +197,7 @@ export class Ntfy {
   }
 
   dropGroup(name: string): void {
-    this.move(name, (_s, entry) => {
-      this.gone.add(entry.topic);
-    });
+    this.move(name, () => undefined);
     this.schedule(Date.now());
   }
 
@@ -260,74 +259,75 @@ export class Ntfy {
 
   private run(): void {
     this.unschedule();
+    // The run under way sees what changed before its next request.
     if (this.busy) {
-      this.again = true;
       return;
     }
     this.busy = true;
-    this.nextAt = Infinity;
     this.done = this.compare()
       // No request to a session waits for this or fails by it.
       .catch(() => undefined)
       .then(() => {
         this.busy = false;
-        this.schedule(this.again ? Date.now() + SOON_MS : this.nextAt);
-        this.again = false;
+        this.schedule(this.nextAt);
       });
   }
 
-  private later(at: number): void {
-    this.nextAt = Math.min(this.nextAt, at);
+  // One request at a time, each chosen from what the bus and the setup say just before it.
+  private async compare(): Promise<void> {
+    let more = true;
+    while (more && !this.stopper.signal.aborted) {
+      this.nextAt = Infinity;
+      more = await this.step();
+    }
   }
 
-  private async compare(): Promise<void> {
-    if (Date.now() < this.pausedUntil) {
-      this.later(this.pausedUntil);
-      return;
-    }
+  // Makes the next request that is due. False when there is none.
+  private async step(): Promise<boolean> {
     const owner = this.setup.on ? this.store.listPeers().find((p) => p.isOwner) : undefined;
     const waiting = new Map((owner === undefined ? [] : this.store.waitingOwner(owner.handle)).map((w) => [w.conversation, w]));
     for (const row of this.store.ntfyStanding()) {
-      // Off, one try is all: nothing keeps running then.
-      if (!this.stays(row, waiting.get(row.conversation)) && ((await this.clear(row)) || !this.setup.on)) {
+      const waits = waiting.get(row.conversation);
+      const entry = waits === undefined ? undefined : topicOf(this.setup, waits.group);
+      // It stands only where it would be sent now.
+      if ((entry?.on === true && entry.topic === row.topic) || this.held(row.topic)) {
+        continue;
+      }
+      // Off, one try is all, but for a pause the server asks for: nothing keeps running then.
+      if ((await this.clear(row)) || (!this.setup.on && Date.now() >= this.pausedUntil)) {
         this.store.ntfyCleared(row.conversation);
       }
+      return true;
     }
     for (const w of waiting.values()) {
-      await this.tell(w);
+      if (await this.tell(w)) {
+        return true;
+      }
     }
+    return false;
   }
 
-  private stays(row: Sent, waits: Waiting | undefined): boolean {
-    const deleted = this.gone.has(row.topic) && !Object.values(this.setup.topics).some((t) => t.topic === row.topic);
-    return waits !== undefined && !deleted && topicOf(this.setup, waits.group)?.on !== false;
-  }
-
-  private async tell(w: Waiting): Promise<void> {
+  // False when there is nothing to send now.
+  private async tell(w: Waiting): Promise<boolean> {
     const entry = topicOf(this.setup, w.group);
     const row = this.store.ntfySent(w.conversation);
     if (entry === undefined || !entry.on || w.createdAt <= entry.since || (row !== null && w.id <= row.messageId)) {
-      return;
+      return false;
     }
     const due = Math.max(w.createdAt + GRACE_MS, row === null ? 0 : row.at + AGAIN_MS);
     if (Date.now() < due) {
-      this.later(due);
-      return;
+      this.nextAt = Math.min(this.nextAt, due);
+      return false;
     }
-    if (this.held(entry.topic)) {
-      return;
-    }
-    if (row !== null && row.topic !== '' && row.topic !== entry.topic) {
-      // The row holds one topic: the old one is cleared before the new one takes it.
-      if (!(await this.clear(row))) {
-        return;
-      }
-      this.store.ntfyCleared(w.conversation);
+    // The row holds one topic: what still stands on another is cleared first.
+    if (this.held(entry.topic) || (row !== null && row.topic !== '' && row.topic !== entry.topic)) {
+      return false;
     }
     const message = { topic: entry.topic, sequence_id: 'murmur-' + String(w.conversation), ...(await this.text(w, entry.headline)) };
     if ((await this.publish(message)) === null) {
       this.store.ntfyNote(w.conversation, w.id, entry.topic, Date.now());
     }
+    return true;
   }
 
   private async text(w: Waiting, headline: boolean): Promise<{ title: string; message: string; click?: string }> {
@@ -345,13 +345,13 @@ export class Ntfy {
     }
   }
 
-  // Whether a pause holds the topic back; the timer then waits for its end.
+  // Whether a pause holds the topic back; the timer then waits for its end. Off, only the server's own pause counts.
   private held(topic: string): boolean {
-    const until = Math.max(this.pausedUntil, this.pauses.get(topic)?.until ?? 0);
+    const until = Math.max(this.pausedUntil, this.setup.on ? (this.pauses.get(topic)?.until ?? 0) : 0);
     if (Date.now() >= until) {
       return false;
     }
-    this.later(until);
+    this.nextAt = Math.min(this.nextAt, until);
     return true;
   }
 
@@ -361,7 +361,7 @@ export class Ntfy {
 
   // True once there is nothing left to clear: done, or refused for good.
   private async clear(row: Sent): Promise<boolean> {
-    return !this.held(row.topic) && (await this.request(row.topic, 'PUT', '/' + row.topic + '/murmur-' + String(row.conversation) + '/clear')) === null;
+    return (await this.request(row.topic, 'PUT', '/' + row.topic + '/murmur-' + String(row.conversation) + '/clear')) === null;
   }
 
   // Null on success, else the reason.
@@ -386,7 +386,6 @@ export class Ntfy {
     }
     if (res.status === 429) {
       this.pausedUntil = retryAt(res.headers.get('retry-after'));
-      this.later(this.pausedUntil);
       return TOO_MANY;
     }
     return this.failed(topic, refusal(res.status));
@@ -396,9 +395,6 @@ export class Ntfy {
     const failed = (this.pauses.get(topic)?.failed ?? 0) + 1;
     const until = Date.now() + Math.min(2 ** (failed - 1), PAUSE_MAX_MINUTES) * 60_000;
     this.pauses.set(topic, { failed, until, reason });
-    if (this.setup.on) {
-      this.later(until);
-    }
     return reason;
   }
 }

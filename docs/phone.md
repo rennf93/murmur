@@ -13,9 +13,11 @@ Do this on the computer that runs murmur.
 
 A new group starts switched off. **Change** lets you type another topic (1 to 64 letters, digits, `-` or `_`). If you rename a group, its topic goes with it. If you delete a group, its topic is dropped.
 
+If you change a topic's name, or a thread moves to another group, what stands on the old topic is cleared. If the question still waits, it is sent to the new topic, at the earliest 10 minutes after the last one.
+
 ## What you get
 
-- One notification for each conversation where a `question`, an `action` or a `blocker` waits for your answer. A thread and the threads that go on from it are one conversation.
+- One notification for each conversation where a `question`, an `action` or a `blocker` waits for your answer, the same that the dashboard lists as waiting. A resolved or archived thread waits for nothing. A thread and the threads that go on from it are one conversation.
 - It is sent 60 seconds after the message, if it still waits then. What you answer sooner sends nothing.
 - At most one is sent for a conversation in 10 minutes. A newer message replaces the one on your phone.
 - What already waited when you turned a topic on sends nothing.
@@ -46,4 +48,4 @@ On ntfy.sh, whoever knows a topic's name can read it. With an `http` server that
 - ntfy.sh allows 250 messages a day, and clearing one counts as one.
 - When the server says it got too many (429), murmur sends and clears nothing for the time the server names, or until the next day when it names none. Then it sends what still waits and clears what no longer does. Another server or token ends the wait.
 - After another failure, murmur pauses that topic for 1, 2, 4 and up to 60 minutes. **Settings** says why, and until when.
-- The broker does the sending. While it is not running, nothing is sent or cleared.
+- The broker does the sending. While it is not running, nothing is sent or cleared. If it stops while a notification is on its way, your phone can ring twice for it, but shows it once.

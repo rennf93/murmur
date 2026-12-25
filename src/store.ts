@@ -1957,14 +1957,13 @@ export class Store {
     return { messages: recs.map(toMessageRow), unreadTotal };
   }
 
-  // Per conversation, the newest unread message to the owner that asks for something.
+  // Per conversation, the newest message that waits for the owner.
   waitingOwner(owner: string): Waiting[] {
     // With MAX() the other columns are those of that row.
     return this.stmt(
       'SELECT ' + FIRST_PART_SQL.replace('?', 'm.thread_id') + ' AS conversation, m.thread_id AS threadId, MAX(m.id) AS id, m.sender, ' +
       't.group_name AS "group", m.body, m.created_at AS createdAt ' +
-      WAITING_FROM_SQL + ' WHERE d.recipient = ? AND d.state IN ' + UNREAD_STATES_SQL +
-      " AND m.kind IN ('question', 'action', 'blocker') GROUP BY 1 ORDER BY 1",
+      WAITING_FROM_SQL + ' WHERE d.recipient = ? AND ' + WAITING_SQL + ' GROUP BY 1 ORDER BY 1',
     ).all(owner) as Waiting[];
   }
 
@@ -1980,8 +1979,9 @@ export class Store {
     this.stmt('INSERT OR REPLACE INTO ntfy_sent (conversation, message_id, topic, at) VALUES (?, ?, ?, ?)').run(conversation, messageId, topic, at);
   }
 
+  // Message 0: what still waits there, or waits again, is to be told once more.
   ntfyCleared(conversation: number): void {
-    this.stmt("UPDATE ntfy_sent SET topic = '' WHERE conversation = ?").run(conversation);
+    this.stmt("UPDATE ntfy_sent SET topic = '', message_id = 0 WHERE conversation = ?").run(conversation);
   }
 
   // Returns only the requested messages that also have a delivery row for

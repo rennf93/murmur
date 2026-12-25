@@ -1,4 +1,5 @@
-/* The Phone (ntfy) section of Settings. Its parts share one object, ph: the card, what the server last said (v), the group names and the page's kit. */
+/* The Phone (ntfy) section of Settings. Its parts share one object, ph: the card, what the server last said (v), the group names,
+   what is typed and not saved, by field, and the page's kit. */
 import { h } from './dom.js';
 import { api } from './api.js';
 import { DATE_SHORT, TIME, now } from './format.js';
@@ -9,13 +10,19 @@ const nameOfGroup = (group) => (group === null ? 'Threads without a group' : '@'
 const urlOf = (server) => { try { return new URL(server); } catch (_) { return {}; } };
 const openToAll = (v) => v.hasToken && urlOf(v.server).protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(urlOf(v.server).hostname);
 
-const groupsFor = async (v) => (v.on && v.here ? (await api('/api/groups')).map((g) => g.name) : []);
+async function groupsFor(v) {
+  if (!v.on || !v.here) return [];
+  // The broker is away: the groups the setup knows.
+  try { return (await api('/api/groups')).map((g) => g.name); } catch (_) { return Object.keys(v.topics).filter(Boolean); }
+}
 
-async function change(ph, body) {
+/* k: the field it saves, if one. */
+async function change(ph, body, k) {
   try {
     ph.v = await api('/api/ntfy', { method: 'POST', body });
     ph.groups = await groupsFor(ph.v);
-    ph.editing = null;
+    ph.typed.delete(k);
+    if (ph.editing === k) ph.editing = null;
   } catch (e) { toast(e.message, 'err'); }
   paint(ph);
 }
@@ -26,12 +33,16 @@ async function sendTest(group) {
   } catch (e) { toast(e.message, 'err'); }
 }
 
-/* A field and its Save button; Enter saves too. */
+/* A field and its Save button; Enter saves too, Escape closes a topic's. */
 function field(ph, k, label, value, more, save) {
   const input = h('input', { type: 'text', 'data-k': k, 'aria-label': label, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', ...more });
-  input.value = value;
-  const typed = () => { if (input.value.trim()) save(input.value.trim()); };
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
+  input.value = ph.typed.get(k) ?? value;
+  input.addEventListener('input', () => ph.typed.set(k, input.value));
+  const typed = () => { if (input.value.trim()) change(ph, save(input.value.trim()), k); };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); typed(); }
+    if (e.key === 'Escape' && ph.editing === k) { ph.typed.delete(k); ph.editing = null; paint(ph); }
+  });
   const what = label.toLowerCase();
   return [h('div', { class: 'field' }, input), ph.kit.btn('save-' + k, 'Save', 'Save the ' + what, typed, 'btn-outline', 'Save ' + what)];
 }
@@ -40,9 +51,9 @@ function serverRows(ph) {
   const notes = [urlOf(v.server).hostname === 'ntfy.sh' ? 'On ntfy.sh, whoever knows a topic\'s name can read it.' : null,
     openToAll(v) ? 'The token travels unencrypted.' : null].filter(Boolean).join(' ');
   return [
-    kit.row('Server', notes || null, h('div', { class: 'set-ctl' }, field(ph, 'server', 'Server', v.server, {}, (server) => change(ph, { server }))), true),
+    kit.row('Server', notes || null, h('div', { class: 'set-ctl' }, field(ph, 'server', 'Server', v.server, {}, (server) => ({ server }))), true),
     kit.row('Token', 'Only for a server that asks for one.', h('div', { class: 'set-ctl' },
-      field(ph, 'token', 'Token', '', { type: 'password', placeholder: v.hasToken ? 'set' : '' }, (token) => change(ph, { token })),
+      field(ph, 'token', 'Token', '', { type: 'password', placeholder: v.hasToken ? 'set' : '' }, (token) => ({ token })),
       v.hasToken ? kit.btn('token-remove', 'Remove', 'Send without a token', () => change(ph, { token: null }), 'btn-ghost', 'Remove the token') : null), true),
   ];
 }
@@ -50,7 +61,7 @@ function topicControls(ph, group, name, topic) {
   const { kit } = ph;
   const key = name + ':topic';
   if (ph.editing === key) {
-    return field(ph, key, 'Topic of ' + name, topic || '', { maxlength: '64' }, (next) => change(ph, { group, topic: next }));
+    return field(ph, key, 'Topic of ' + name, topic || '', { maxlength: '64' }, (next) => ({ group, topic: next }));
   }
   const edit = () => { ph.editing = key; paint(ph); ph.card.querySelector('[data-k="' + key + '"]')?.focus(); };
   return [topic ? h('code', { class: 'set-code', text: topic }) : h('span', { class: 'muted', text: 'No topic yet' }),
@@ -98,7 +109,9 @@ function paint(ph) {
   sw.dataset.k = 'ntfy';
   card.replaceChildren(...[kit.row('Phone notifications', OFF, sw),
     ...(v.on ? [...serverRows(ph), ...ph.groups.map((g) => groupRow(ph, g)), groupRow(ph, null)] : []), ...trouble(ph)]);
-  if (had) card.querySelector('[data-k="' + had + '"]')?.focus({ preventScroll: true });
+  // A topic's field that closed leaves the focus on the button that opened it.
+  const at = (k) => card.querySelector('[data-k="' + k + '"]');
+  if (had) (at(had) || at('change-' + had.replace(/^save-/, '')))?.focus({ preventScroll: true });
 }
 async function refresh(ph) {
   let v;
@@ -119,6 +132,6 @@ async function refresh(ph) {
 }
 export function phoneSection(kit) {
   const sec = kit.section('Phone (ntfy)');
-  const ph = { card: sec.lastChild, kit, v: null, groups: [], drawn: '', editing: null };
+  const ph = { card: sec.lastChild, kit, v: null, groups: [], drawn: '', editing: null, typed: new Map() };
   return { sec, refresh: () => refresh(ph) };
 }

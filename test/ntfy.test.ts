@@ -220,13 +220,11 @@ describe('the rule', () => {
     expect(sends().map((h) => h.body.topic)).toEqual(topics);
   });
 
-  it('clears on the topic it was sent to, once nothing in the conversation waits', async () => {
+  it('clears once nothing in the conversation waits', async () => {
     setUp();
     const ntfy = start();
     const first = await sent(ntfy);
     const more = ask({ thread: first.thread });
-    setUp({ topics: { squad: topic('t-new') } });
-    ntfy.reload();
     answer(first.id);
     await poke(ntfy);
     expect(clears()).toEqual([]);
@@ -236,22 +234,76 @@ describe('the rule', () => {
     expect(clears()).toEqual(['/t-squad/murmur-' + String(first.thread) + '/clear']);
   });
 
-  it('takes a newer message to the new topic after clearing the old one', async () => {
+  it('tells again what was resolved by its asker and reopened', async () => {
     setUp();
     const ntfy = start();
-    const first = await sent(ntfy);
-    setUp({ topics: { squad: topic('t-new') } });
-    ntfy.reload();
-    ask({ thread: first.thread });
+    const { thread } = await sent(ntfy);
+    store.updateThread(thread, { state: 'resolved', stateAt: Date.now(), stateBy: 'ann' });
+    await poke(ntfy);
+    expect(clears()).toHaveLength(1);
+    store.updateThread(thread, { state: null, stateAt: Date.now(), stateBy: 'ann' });
     await poke(ntfy);
     await tick(ntfy, 10 * MINUTE);
-    expect(hits.slice(1).map((h) => h.body.topic ?? h.path)).toEqual(['/t-squad/murmur-' + String(first.thread) + '/clear', 't-new']);
+    expect(sends()).toHaveLength(2);
+  });
+
+  it.each<[string, string[], (ntfy: Ntfy, thread: number) => void]>([
+    ['its topic gets another name', ['t-new'], (ntfy) => { setUp({ topics: { squad: topic('t-new') } }); ntfy.reload(); }],
+    ['its thread moves to another group', ['t-pair'], (ntfy, thread) => { store.setThreadGroup(thread, 'pair'); ntfy.poke(); }],
+    ['its thread moves to a group that is off', [], (ntfy, thread) => { store.setThreadGroup(thread, 'off'); ntfy.poke(); }],
+    ['its thread moves to a group that was never set up', [], (ntfy, thread) => { store.setThreadGroup(thread, 'new'); ntfy.poke(); }],
+    ['its group is deleted, for the threads without one', ['t-loose'], (ntfy) => { store.deleteGroup('squad'); ntfy.dropGroup('squad'); }],
+  ])('takes what stands off its topic at once when %s, and tells there ten minutes after the last', async (_n, topics, change) => {
+    store.createGroup('off', 1);
+    store.createGroup('new', 1);
+    setUp({ topics: { squad: topic('t-squad'), pair: topic('t-pair'), off: topic('t-off', { on: false }), '': topic('t-loose') } });
+    const ntfy = start();
+    const { thread } = await sent(ntfy);
+    change(ntfy, thread);
+    await tick(ntfy, 1000);
+    expect(hits.slice(1).map((h) => h.path)).toEqual(['/t-squad/murmur-' + String(thread) + '/clear']);
+    await tick(ntfy, 9 * MINUTE);
+    expect(sends()).toHaveLength(1);
+    await tick(ntfy, 20 * MINUTE);
+    expect(sends().slice(1).map((h) => h.body.topic)).toEqual(topics);
+  });
+
+  it('clears a deleted group\'s notification after a restart too, when the server would not take it before', async () => {
+    setUp({ topics: { squad: topic('t-squad') } });
+    const ntfy = start();
+    const { thread } = await sent(ntfy);
+    reply = () => ({ status: 500 });
+    store.deleteGroup('squad');
+    ntfy.dropGroup('squad');
+    await tick(ntfy, 0);
+    await ntfy.stop();
+    reply = () => ({ status: 200 });
+    await tick(start(), 1000);
+    expect(clears()).toEqual(Array.from({ length: 2 }, () => '/t-squad/murmur-' + String(thread) + '/clear'));
+  });
+
+  it.each<[string, (ntfy: Ntfy, ids: number[]) => void, number]>([
+    ['all is answered', (ntfy, ids) => { ids.forEach(answer); ntfy.poke(); }, 1],
+    ['it is turned off', (ntfy) => { setUp({ on: false }); ntfy.reload(); }, 1],
+    ['the broker stops', (ntfy) => { void ntfy.stop(); }, 0],
+  ])('sends no more of many as soon as %s', async (_n, change, cleared) => {
+    setUp();
+    const ntfy = start();
+    const ids = [ask().id, ask().id, ask().id];
+    reply = () => 'hang';
+    await poke(ntfy);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    change(ntfy, ids);
+    reply = () => ({ status: 200 });
+    held[0]!();
+    await ntfy.done;
+    expect([sends().length, clears().length]).toEqual([1, cleared]);
   });
 
   it.each<[string, (ntfy: Ntfy) => void]>([
     ['its topic is turned off', (ntfy) => { setUp({ topics: { squad: topic('t-squad', { on: false }) } }); ntfy.reload(); }],
     ['the whole thing is turned off', (ntfy) => { setUp({ on: false }); ntfy.reload(); }],
-    ['its group is deleted', (ntfy) => { store.deleteGroup('squad'); ntfy.dropGroup('squad'); }],
   ])('clears what stands when %s', async (_n, change) => {
     setUp();
     const ntfy = start();
@@ -514,6 +566,19 @@ describe('a test message', () => {
     await expect(ntfy.test('pair')).resolves.toEqual({ sent: false, reason: 'there is no topic here yet' });
   });
 
+  it('that arrives ends the pause for what waits', async () => {
+    setUp();
+    reply = () => ({ status: 500 });
+    const ntfy = start();
+    await sent(ntfy);
+    await tick(ntfy, 10 * MINUTE);
+    reply = () => ({ status: 200 });
+    hits.length = 0;
+    await ntfy.test('squad');
+    await tick(ntfy, 0);
+    expect(sends().map((h) => h.body.title)).toEqual(['murmur', 'ann asks you something']);
+  });
+
   it('leaves a failure in the state only while its pause lasts', async () => {
     setUp();
     reply = () => ({ status: 500 });
@@ -574,7 +639,7 @@ describe('stop', () => {
     expect(store.ntfyStanding()).toEqual([]);
   });
 
-  it('looks again after a run during which the bus changed', async () => {
+  it('sees what changed on the bus during a request', async () => {
     setUp();
     reply = () => 'hang';
     const ntfy = start();
@@ -588,7 +653,6 @@ describe('stop', () => {
     reply = () => ({ status: 200 });
     held[0]!();
     await ntfy.done;
-    await tick(ntfy, 1000);
     expect(clears()).toHaveLength(1);
   });
 
