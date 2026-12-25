@@ -4395,7 +4395,7 @@ describe('a session asking its user', () => {
     const one = open()!;
     expect(store.messageById(one)).toMatchObject({ kind: 'question', body: 'Ask @beta first?' });
     expect(store.getDeliveries(one).map((d) => d.recipient)).toEqual(['boss']);
-    expect(store.threadMeta(first.threadId)!.name).toBe('Questions from ' + store.sessionById(id)!.handle);
+    expect(store.threadMeta(first.threadId)!.name).toBe('Ask @beta first?');
     expect(core.askOwner(id, 'Ask @beta first?')).toBeNull();
     core.askOwner(id, 'Or second?');
     expect(state(one)).toBe('acknowledged');
@@ -4447,18 +4447,177 @@ describe('a session asking its user', () => {
     expect(state(last)).toBe('queued');
   });
 
+  const asker = (): string => store.sessionById(id)!.handle;
+  const ask = (body: string): number => {
+    advance(10 * 60 * 1000);
+    return core.askOwner(id, body)!.threadId;
+  };
+  const meta = (threadId: number) => store.threadMeta(threadId)!;
+  const crew = (members: string[], starters: 'all' | 'owner' = 'all', name = 'crew'): void => {
+    core.groups('create', name, members.map((m) => (m === 'asker' ? asker() : m)));
+    core.groups('starters', name, undefined, { starters });
+  };
+  const close = (threadId: number, patch: { state?: 'resolved'; archived?: boolean }): void => {
+    core.updateThread('boss', { threadId, ...patch });
+  };
+
+  it('names the thread after the newest question while the owner has not written', () => {
+    const first = ask('Go?');
+    expect(ask('Now?\n\nmore')).toBe(first);
+    expect(meta(first).name).toBe('Now?');
+  });
+
   it.each([
-    ['one group', 'all', ['asker', 'beta']],
-    ['a group only the owner starts threads in', 'owner', ['asker', 'beta']],
-    ['a group of the asker and the owner', 'all', ['asker', 'boss']],
-  ] as const)('files the question in no group for an asker in %s', (_name, starters, members) => {
-    const asker = store.sessionById(id)!.handle;
-    core.groups('create', 'crew', members.map((m) => (m === 'asker' ? asker : m)));
-    core.groups('starters', 'crew', undefined, { starters });
-    const first = core.askOwner(id, 'Go?')!;
-    const next = core.askOwner(id, 'Now?')!;
-    expect(store.threadMeta(first.threadId)).toMatchObject({ group: null, name: 'Questions from ' + asker });
-    expect(next.threadId).toBe(first.threadId);
+    ['replied to it', (t: number) => core.reply('boss', { messageId: store.messageById(open()!)!.id, body: 'yes in ' + String(t) })],
+    ['written into it', (t: number) => core.send('boss', { threadId: t, to: [asker()], body: 'wait' })],
+    ['resolved it', (t: number) => close(t, { state: 'resolved' })],
+    ['archived it', (t: number) => close(t, { archived: true })],
+  ])('starts a new thread for the next question once the owner has %s', (_what, answer) => {
+    const first = ask('Go?');
+    answer(first);
+    core.settleAsk(id);
+    expect(ask('Go?')).toBe(first);
+    expect(meta(first)).toMatchObject({ state: 'open', archived: false });
+    answer(first);
+    const next = ask('Now?');
+    expect(next).not.toBe(first);
+    expect([meta(first).name, meta(next).name]).toEqual(['Go?', 'Now?']);
+  });
+
+  it("does not count a notice in the owner's name as an answer", () => {
+    const first = ask('Go?');
+    core.updateThread('boss', { threadId: first, left: true, handle: asker() });
+    core.updateThread('boss', { threadId: first, left: false, handle: asker() });
+    expect(store.threadMessages(first, null).filter((m) => m.sender === 'boss')).toHaveLength(2);
+    expect(ask('Now?')).toBe(first);
+  });
+
+  it.each([
+    ['a name someone set', 'Release', 'Release'],
+    ['a name someone removed', null, null],
+  ])('keeps %s', (_what, name, after) => {
+    const first = ask('Go?');
+    core.updateThread('boss', { threadId: first, name });
+    expect(ask('Now?')).toBe(first);
+    expect(ask('Then?')).toBe(first);
+    expect(meta(first).name).toBe(after);
+  });
+
+  it.each([
+    ['set', 'other'],
+    ['removed', null],
+  ])('keeps a group someone %s', (_what, group) => {
+    crew(['asker', 'beta']);
+    crew(['beta'], 'all', 'other');
+    const first = ask('Go?');
+    core.updateThread('boss', { threadId: first, group });
+    expect(ask('Now?')).toBe(first);
+    expect(meta(first).group).toBe(group);
+  });
+
+  it('never joins a named thread, and no topic joins it', () => {
+    crew(['asker', 'beta']);
+    const named = core.send('beta', { threadId: null, to: ['crew'], body: 'x', topic: 'Go?' }).result.threadId;
+    const first = ask('Go?');
+    expect(first).not.toBe(named);
+    ask('Ship?');
+    expect(core.send('beta', { threadId: null, to: ['crew'], body: 'y', topic: 'Ship?' }).result.threadId).not.toBe(first);
+  });
+
+  it.each([
+    ['its one team', [['crew', 'all', ['asker', 'beta']]], 'crew'],
+    ['no group without a team', [], null],
+    ['no group with two teams', [['crew', 'all', ['asker', 'beta']], ['other', 'all', ['asker']]], null],
+    ['no group where only the owner starts threads', [['crew', 'owner', ['asker', 'beta']]], null],
+    ['the group it shares with the owner', [['crew', 'all', ['asker', 'boss']]], 'crew'],
+    ['no group where only the owner starts threads and shares it', [['crew', 'owner', ['asker', 'boss']]], null],
+  ] as const)('gives the thread %s', (_what, groups, group) => {
+    for (const [name, starters, members] of groups) {
+      crew([...members], starters, name);
+    }
+    const first = ask('Go?');
+    expect(meta(first).group).toBe(group);
+    expect(ask('Now?')).toBe(first);
+    expect(store.getDeliveries(open()!).map((d) => d.recipient)).toEqual(['boss']);
+  });
+
+  it('puts the thread under none for a message the question names', () => {
+    crew(['asker', 'beta']);
+    const { messageId } = core.send('beta', { threadId: null, to: ['crew'], body: 'x' }).result;
+    expect(meta(ask('Take m' + String(messageId) + '?')).parent).toBeNull();
+  });
+
+  it('shows the rest of the team the same with and without question threads', () => {
+    crew(['asker', 'beta']);
+    let n = 0;
+    const sent = () => {
+      advance(10 * 60 * 1000);
+      return core.send('beta', { threadId: null, to: ['crew'], body: 'n' + String(n++), newThread: true }).result.notes;
+    };
+    const refused = (): string => {
+      core.groups('starters', 'crew', undefined, { starters: 'owner' });
+      let message = '';
+      try {
+        sent();
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      core.groups('starters', 'crew', undefined, { starters: 'all' });
+      return message;
+    };
+    core.send('beta', { threadId: null, to: ['crew'], body: 'x', topic: 'Plan' });
+    const before = [sent(), refused().replace(/, t\d+ n0/, '')];
+    ask('Go?');
+    expect(meta(ask('Now?')).group).toBe('crew');
+    expect([sent(), refused().replace(/, t\d+ n\d/g, '')]).toEqual(before);
+  });
+
+  it('goes on in the next thread when its own is full, under the newest name', () => {
+    const first = ask('Go?');
+    fillThread(store, first);
+    const next = ask('Now?');
+    expect(next).not.toBe(first);
+    expect(meta(next).name).toBe('Now?');
+    expect(ask('Then?')).toBe(next);
+  });
+
+  it('counts the owner as having answered who wrote only where a full thread goes on', () => {
+    const first = ask('Go?');
+    fillThread(store, first);
+    const onward = core.send('boss', { threadId: first, to: [asker()], body: 'wait' }).result.threadId;
+    expect(onward).not.toBe(first);
+    const next = ask('Now?');
+    expect([first, onward]).not.toContain(next);
+  });
+
+  it('changes neither name nor thread for a refused question', () => {
+    const first = core.askOwner(id, 'Question?')!.threadId;
+    let n = 0;
+    expectCoreError(() => {
+      for (; n < 100; n += 1) {
+        core.askOwner(id, 'Question ' + String(n) + '?');
+      }
+    }, 'rate_limited');
+    expect(meta(first).name).toBe('Question ' + String(n - 1) + '?');
+    expect(store.askThread(asker())).toMatchObject({ threadId: first, asked: meta(first).name });
+  });
+
+  it('finds the thread after a rename and after a merge of the session', () => {
+    const first = ask('Go?');
+    core.renamePeerByOwner(asker(), 'renamed');
+    expect(ask('Now?')).toBe(first);
+    core.mergeByOwner('renamed', 'beta');
+    expect(ask('Then?')).toBe(first);
+  });
+
+  it.each([
+    ['a tab', 'Go\tnow?', 'Go now?'],
+    ['more characters than a name takes', 'x'.repeat(130) + '?', 'x'.repeat(120)],
+  ])('takes a first line with %s', (_what, body, name) => {
+    const first = ask(body);
+    expect(meta(first).name).toBe(name);
+    expect(ask('Now?')).toBe(first);
+    expect(meta(first).name).toBe('Now?');
   });
 
   it('settles the question of a session ended by a reboot', () => {

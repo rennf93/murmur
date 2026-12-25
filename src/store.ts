@@ -389,6 +389,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['threads', 'parent', 'INTEGER'],
   // The owner's open copy of what the session asked its user.
   ['sessions', 'ask_id', 'INTEGER'],
+  // The last question a session asked its user that was copied into this thread.
+  ['threads', 'ask_id', 'INTEGER'],
 ];
 
 // External-content index over messages. Messages are never deleted or have
@@ -777,6 +779,17 @@ export class Store {
         backfillThreadGroups(db);
         db.pragma('user_version = 2');
       }
+      // Every question of a session used to share one name; without it a thread shows its first question.
+      if ((db.pragma('user_version', { simple: true }) as number) < 3) {
+        db.exec(
+          "UPDATE threads SET name = NULL WHERE substr(name, 1, 15) = 'Questions from ' AND length(name) > 15 AND instr(substr(name, 16), ' ') = 0 " +
+          "AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = threads.id AND m.seq = 0 AND m.kind = 'question' " +
+          'AND m.sender NOT IN (SELECT handle FROM peers WHERE is_owner = 1) ' +
+          'AND (SELECT COUNT(*) FROM deliveries d WHERE d.message_id = m.id) = 1 ' +
+          'AND EXISTS (SELECT 1 FROM deliveries d JOIN peers p ON p.handle = d.recipient WHERE d.message_id = m.id AND p.is_owner = 1))',
+        );
+        db.pragma('user_version = 3');
+      }
       // Replies an older version left at delivered count as read. Idempotent.
       db.exec(
         "UPDATE deliveries SET state = 'acknowledged', acked_at = COALESCE(acked_at, delivered_at) " +
@@ -1119,7 +1132,7 @@ export class Store {
   // A group's open threads, the one written to last first.
   openThreads(group: string, limit: number): number[] {
     const rows = this.stmt(
-      'SELECT id FROM threads t WHERE group_name = ? AND state IS NULL AND archived_at IS NULL ' +
+      'SELECT id FROM threads t WHERE group_name = ? AND ask_id IS NULL AND state IS NULL AND archived_at IS NULL ' +
       'ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.thread_id = t.id) DESC LIMIT ?',
     ).all(group, limit) as Array<{ id: number }>;
     return rows.map((r) => r.id);
@@ -1213,10 +1226,20 @@ export class Store {
     const mine = group !== null ? '' :
       ' AND t.id IN (SELECT thread_id FROM messages WHERE sender = ? UNION SELECT r.thread_id FROM deliveries d JOIN messages r ON r.id = d.message_id WHERE d.recipient = ?)';
     const rows = this.stmt(
-      'SELECT t.id, t.name, t.state, t.archived_at FROM threads t WHERE t.group_name IS ? AND t.name IS NOT NULL' + mine +
+      'SELECT t.id, t.name, t.state, t.archived_at FROM threads t WHERE t.group_name IS ? AND t.name IS NOT NULL AND t.ask_id IS NULL' + mine +
       ' ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.thread_id = t.id) DESC',
     ).all(group, ...(group !== null ? [] : [participant, participant])) as Array<{ id: number; name: string; state: string | null; archived_at: number | null }>;
     return rows.map((r) => ({ id: r.id, name: r.name, open: r.state === null && r.archived_at === null }));
+  }
+
+  // The newest thread that holds questions the session asked its user; answered once the owner closed it or wrote there.
+  askThread(handle: string): { threadId: number; asked: string; answered: boolean } | null {
+    const rec = this.stmt(
+      'SELECT t.id, m.body, (t.state IS NOT NULL OR t.archived_at IS NOT NULL OR EXISTS (SELECT 1 FROM messages o WHERE o.owner_by IS NOT NULL ' +
+      'AND (o.thread_id = t.id OR o.thread_id IN (SELECT id FROM threads WHERE continues = t.id)))) AS answered ' +
+      'FROM threads t JOIN messages m ON m.id = t.ask_id WHERE t.created_by = ? ORDER BY t.id DESC LIMIT 1',
+    ).get(handle) as { id: number; body: string; answered: number } | undefined;
+    return rec === undefined ? null : { threadId: rec.id, asked: rec.body, answered: rec.answered === 1 };
   }
 
   // Both names are in the groups of from: the new one gets them too, and the old one leaves unless it stays in use.
@@ -1631,7 +1654,7 @@ export class Store {
   // Applies only the keys present in the patch; null clears a key.
   updateThread(
     threadId: number,
-    patch: { name?: string | null; state?: 'resolved' | null; stateAt?: number | null; stateBy?: string | null; archivedAt?: number | null },
+    patch: { name?: string | null; state?: 'resolved' | null; stateAt?: number | null; stateBy?: string | null; archivedAt?: number | null; askId?: number },
   ): void {
     const columns: Array<[keyof typeof patch, string]> = [
       ['name', 'name'],
@@ -1639,6 +1662,7 @@ export class Store {
       ['stateAt', 'state_at'],
       ['stateBy', 'state_by'],
       ['archivedAt', 'archived_at'],
+      ['askId', 'ask_id'],
     ];
     const sets: string[] = [];
     const params: Array<string | number | null> = [];

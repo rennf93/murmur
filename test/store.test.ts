@@ -1326,3 +1326,31 @@ describe('a database from before threads had groups', () => {
     expect(store.threadMeta(own.threadId)?.group).toBe('docs');
   });
 });
+
+describe('the old names of the threads a session asked its user in', () => {
+  it.each([
+    ['takes it from a question to the owner alone', 'Questions from ann', 'ann', 'question', ['boss'], null],
+    ['keeps one of two words', 'Questions from the team', 'ann', 'question', ['boss'], 'Questions from the team'],
+    ['keeps one that began with no question', 'Questions from ann', 'ann', 'status', ['boss'], 'Questions from ann'],
+    ['keeps one asked of more than the owner', 'Questions from ann', 'ann', 'question', ['boss', 'ben'], 'Questions from ann'],
+    ['keeps one the owner began', 'Questions from ann', 'boss', 'question', ['boss'], 'Questions from ann'],
+  ])('%s, once', (_what, name, sender, kind, to, after) => {
+    store.upsertPeer('boss', null, null, true, 1);
+    const threadId = store.createThread(sender, 1);
+    store.addDeliveries(appendMessage(threadId, { sender, kind }).id, to, 1);
+    store.updateThread(threadId, { name });
+    const reopen = (): void => {
+      store.close();
+      store = Store.open(dbPath);
+    };
+    store.close();
+    const raw = new Database(dbPath);
+    raw.pragma('user_version = 2');
+    raw.close();
+    store = Store.open(dbPath);
+    expect(store.threadMeta(threadId)!.name).toBe(after);
+    store.updateThread(threadId, { name: 'Questions from ann' });
+    reopen();
+    expect(store.threadMeta(threadId)!.name).toBe('Questions from ann');
+  });
+});
