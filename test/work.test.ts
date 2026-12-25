@@ -358,7 +358,12 @@ describe('what was said in a checkpoint', () => {
   });
 
   it('is at most the last 100,000 characters', async () => {
-    expect(await readTranscript(one, id('F'))).toBe('x'.repeat(100_000));
+    expect(await readTranscript(one, id('F'))).toBe('x'.repeat(110_000));
+  });
+
+  it('reads no further session once there is enough', async () => {
+    checkpoint(two, 'I', ['s1', 's2'], '0.14.1', ['skipped', JSON.stringify({ type: 'user', content: 'y'.repeat(150_000) })]);
+    expect(await readTranscript(two, id('I'))).toBe('y'.repeat(110_000));
   });
 
   it.each([['missing', id('C')], ['damaged', id('E')], ['no id', '--all'], ['without sessions', id('D').replace('D', 'G')]])('is empty when the checkpoint is %s', async (_, checkpointId) => {
@@ -436,5 +441,17 @@ describe('the child a hook leaves behind', () => {
     await runWork(JSON.stringify(arg(one)));
     vi.unstubAllEnvs();
     expect(got).toHaveLength(1);
+  });
+});
+
+describe('a folder of very many entries', () => {
+  it('is looked at up to 2,000 of them', async () => {
+    const home = mkdtempSync(join(root, 'many-'));
+    for (let i = 0; i < 1999; i += 1) writeFileSync(join(home, 'f' + String(i)), '');
+    newRepo(join(home, 'inner'), 'git@github.com:acme/inner.git');
+    expect((await findRepos(home)).map((r) => r.name)).toEqual(['acme/inner']);
+    for (let i = 1999; i < 2100; i += 1) writeFileSync(join(home, 'f' + String(i)), '');
+    // Which entries are left is the file system's order, so only the end without an error is sure.
+    expect((await findRepos(home)).length).toBeLessThanOrEqual(1);
   });
 });

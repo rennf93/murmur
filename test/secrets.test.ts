@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { hideKeys, oneLine } from '../src/models.js';
 import { secret, withoutKeys } from '../src/secrets.js';
@@ -74,5 +75,40 @@ describe('the lines that are sent', () => {
     ['a block on one line, alone', ['-----BEGIN PRIVATE ' + 'KEY----- MIIabc -----END PRIVATE ' + 'KEY-----', 'two'], ['two']],
   ])('leave out %s', (_what, lines, kept) => {
     expect(withoutKeys(lines.join('\n'))).toBe(kept.join('\n'));
+  });
+});
+
+const pw = 'Zebra9' + 'quartz7';
+const sk = 'sk-' + 'q7w8e9r0t1y2u3i4o5p6';
+const gh = 'ghp_' + 'q7w8e9r0t1y2u3i4o5p6a1s2d3f4';
+
+describe('a key as a person would read it', () => {
+  it.each<[string, string, string]>([
+    ['in JSON inside a string', String.raw`body: {\"password\": \"` + pw + String.raw`\"}`, pw],
+    ['after a written line break', String.raw`output: ok\n` + sk, sk],
+    ['after a written line break, from GitHub', String.raw`output: ok\n` + gh, gh],
+    ['after a written tab, with a written quote', String.raw`token\t= \"` + pw, pw],
+    ['inside colour codes', 'out: \x1b[32m' + sk + '\x1b[0m', sk],
+    ['as pwd in an address', 'GET https://db.example/q?user=app&pwd=' + pw, pw],
+    ['as DB_PASS in a shell line', 'DB_PASS=' + pw + ' ./run.sh', pw],
+    ['in an encoded parameter', 'next=%2Fx%3Fpassword%3D' + pw, pw],
+    ['under its word and a blank line', 'password:\n\n' + pw, pw],
+    ['under a line that had a key and ends in password:', 'token=' + gh + ' and password:\n' + pw, pw],
+    ['wrapped over two lines', sk.slice(0, 14) + '\n' + sk.slice(14), sk.slice(14)],
+    ['wrapped over three lines', sk.slice(0, 14) + '\nabcdefgh1\nijklmnop2', 'ijklmnop2'],
+    ['in a curl -u pair', 'curl -u app:' + pw + ' https://db.example', pw],
+    ['in a PGP block', '-----BEGIN PGP PRIVATE ' + 'KEY BLOCK-----\n\nlQOYBGZ0abcdefgh/ijkl\n-----END PGP PRIVATE ' + 'KEY BLOCK-----', 'lQOYBGZ0'],
+  ])('is not sent %s', (_what, text, value) => {
+    expect(withoutKeys(text)).not.toContain(value);
+  });
+
+  it('takes a private key whose BEGIN line is missing with everything above it', () => {
+    const pem = generateKeyPairSync('rsa', { modulusLength: 1024, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
+    expect(withoutKeys('above\n' + pem.trim().split('\n').slice(1).join('\n') + '\nbelow')).toBe('below');
+  });
+
+  it('leaves compass, a bypass and names that only start like a key', () => {
+    const text = 'compass=northwest bypass: always sk-learn-fork rk-firmware npm_config_registry_url';
+    expect(hideKeys(text)).toBe(text);
   });
 });

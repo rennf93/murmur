@@ -1584,7 +1584,11 @@ describe('the hashes a message names', () => {
     expect(refs(Array.from({ length: 3000 }, (_, i) => 'abc' + String(10_000 + i)).join(' '))).toHaveLength(100);
   });
 
-  it('asks a session for the unfound hashes of open threads it takes part in, six times each', () => {
+  const all = (): boolean => true;
+  const bare = (sha: string): Parameters<Store['saveCommits']>[0][number] =>
+    ({ repo: 'r', sha, title: 't', at: 1, branch: null, files: [], filesTotal: 0, checkpoint: null, sessions: [], fresh: null, cached: null });
+
+  it('asks a session for the unfound hashes of open threads it takes part in, the newest first', () => {
     store.namesCommits = true;
     const say = (sender: string, to: string, body: string, createdAt = 10): number => {
       const id = store.createThread(sender, createdAt);
@@ -1592,23 +1596,53 @@ describe('the hashes a message names', () => {
       return id;
     };
     say('ann', 'ben', 'aaaaaa1');
-    say('ben', 'ann', 'bbbbbb2');
+    say('ben', 'ann', 'bbbbbb2 and aaaaaa1');
     say('ben', 'cid', 'cccccc3');
     say('ann', 'ben', 'dddddd4', 1);
     const [resolved, archived] = [say('ann', 'ben', 'eeeeee5'), say('ann', 'ben', 'ffffff6')];
     store.updateThread(resolved, { state: 'resolved' });
     store.updateThread(archived, { archivedAt: 2 });
     say('ann', 'ben', '1234abc');
-    store.saveCommits([{ repo: 'r', sha: '1234abc'.padEnd(40, '0'), title: 't', at: 1, branch: null, files: [], filesTotal: 0, checkpoint: null, sessions: [], fresh: null, cached: null }], null);
-    for (let i = 0; i < 6; i += 1) expect(store.askHashes('ann', 5)).toEqual(['bbbbbb2', 'aaaaaa1']);
-    expect(store.askHashes('ann', 5)).toEqual([]);
+    store.saveCommits([bare('1234abc'.padEnd(40, '0'))], null);
+    expect(store.askHashes('ann', 5, all)).toEqual(['bbbbbb2', 'aaaaaa1']);
+    expect(store.askHashes('ann', 5, (hash) => hash !== 'bbbbbb2')).toEqual(['aaaaaa1']);
+  });
+
+  it('counts a hash for no commit once two different ones start with it, and for one stored twice', () => {
+    store.namesCommits = true;
+    const named = (sha: string): number => store.refsTo(sha).length;
+    const say = (body: string): void => void appendMessage(store.createThread('ann', 1), { sender: 'ann', body });
+    const [one, fork, other] = ['4f2a9c1'.padEnd(40, '0'), '4f2a9c1'.padEnd(40, '0'), '4f2a9c1f'.padEnd(40, '0')];
+    say('before 4f2a9c1');
+    store.saveCommits([bare(one)], null);
+    store.saveCommits([{ ...bare(fork), repo: 'fork' }], null);
+    say('after 4f2a9c1');
+    expect(named(one)).toBe(2);
+    store.saveCommits([bare(other)], null);
+    say('last 4f2a9c1');
+    expect([named(one), named(other), store.askHashes('ann', 0, all), store.commitsByHash('4f2a9c1')]).toEqual([0, 0, [], expect.objectContaining({ length: 3 })]);
+  });
+
+  it('looks every commit, hash and verdict up through an index', () => {
+    store.close();
+    const raw = new Database(dbPath);
+    const scans = (sql: string): string[] => (raw.prepare('EXPLAIN QUERY PLAN ' + sql).all() as Array<{ detail: string }>).map((r) => r.detail).filter((d) => /^SCAN (?!.*(USING|json_each|CONSTANT))/.test(d));
+    expect([
+      "SELECT DISTINCT sha FROM commits WHERE sha >= '1' AND sha < '1g'",
+      'SELECT message_id FROM commit_refs WHERE sha = \'x\' AND sha != \'\'',
+      "SELECT * FROM commits WHERE repo = 'r' AND checkpoint = 'c' AND title = 't'",
+      "SELECT handle FROM sessions WHERE cli_session_id = 's'",
+      "SELECT id FROM messages WHERE in_reply_to IN (1)",
+    ].flatMap(scans)).toEqual([]);
+    raw.close();
+    store = Store.open(dbPath);
   });
 
   it('asks for the newest 100 hashes at most', () => {
     store.namesCommits = true;
     const id = store.createThread('ann', 1);
     for (let i = 0; i < 2; i += 1) appendMessage(id, { sender: 'ann', body: Array.from({ length: 70 }, (_, n) => 'ab' + String(i) + String(100_000 + n)).join(' ') });
-    const got = store.askHashes('ann', 0);
+    const got = store.askHashes('ann', 0, () => true);
     expect([got.length, got.filter((h) => h.startsWith('ab1'))]).toEqual([100, expect.objectContaining({ length: 70 })]);
   });
 

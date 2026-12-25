@@ -204,7 +204,8 @@ export class Assistant {
 
   // One question of the owner's beside the titles: the same queue, limit, record and pause. An answer that
   // check cannot use is asked for once more.
-  read<T>(question: Question, check: (answer: unknown) => T | null): Promise<{ ok: true; value: T; model: string; tokens: number } | { ok: false; reason: string }> {
+  // allowed: asked right before each call, so what was switched off meanwhile sends nothing.
+  read<T>(question: Question, check: (answer: unknown) => T | null, allowed: () => string | null = () => null): Promise<{ ok: true; value: T; model: string; tokens: number } | { ok: false; reason: string }> {
     return this.exclusive(async () => {
       this.load();
       const refused = this.reason ?? (!this.setup.on ? OFF : this.noAddress() ? NO_ADDRESS : this.pausedUntil > Date.now() ? PAUSED : null);
@@ -215,6 +216,10 @@ export class Assistant {
       for (let tries = 0; tries < 2 && !this.stopped; tries += 1) {
         if (this.overLimit()) {
           return { ok: false as const, reason: OVER_LIMIT };
+        }
+        const no = allowed();
+        if (no !== null) {
+          return { ok: false as const, reason: no };
         }
         const { model } = this.setup;
         const { era } = this;

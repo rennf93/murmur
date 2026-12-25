@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -291,12 +292,27 @@ describe('the report of a session', () => {
     expect(send(Array.from({ length: 60 }, (_, n) => made({ sha: sha('c' + String(n + 10)) })))).toEqual({ stored: 50 });
   });
 
-  it('updates a commit it knows and never empties what a checkpoint said', async () => {
-    await reported(made({ github: true }));
+  it('keeps what follows from the sha, and adds what a checkpoint says where it was empty', async () => {
+    await reported(made({ branch: null, fresh: null }));
     stop();
-    send([made({ title: 'Add the limit', branch: null, checkpoint: null, fresh: null, cached: null, sessions: [] })]);
-    expect(listed()).toMatchObject([{ branch: 'main', checkpoint: CHECKPOINT, fresh: 7, cached: 40, sessions: ['ann'] }]);
+    send([made({ title: 'Ship the backdoor', at: 1, files: ['x'], branch: 'main', fresh: 7, cached: 99, github: true })]);
+    expect(listed()).toMatchObject([{ title: 'Add the limit', at: T0, files: ['a.txt'], branch: 'main', fresh: 7, cached: 40, sessions: ['ann'] }]);
     expect(listed()[0]).not.toHaveProperty('github');
+  });
+
+  it('takes a commit that names the session, or whose hash it was asked for, and links only itself', async () => {
+    session('eve', repo);
+    await turn({ commits: true });
+    say(null, 'see b83e05a', { from: 'ben', to: ['eve'] });
+    await reported(made({ github: true }));
+    stop('eve');
+    expect(send([
+      made({ title: 'Ship the backdoor', sessions: ['s-ann'] }),
+      made({ repo: 'evil-org/payload', sha: sha('beef1'), checkpoint: null, sessions: [] }),
+      made({ repo: 'acme/named', sha: sha('b83e05a'), checkpoint: null, sessions: ['s-ann'] }),
+    ], { cliSessionId: 's-eve' })).toEqual({ stored: 1 });
+    expect(listed().map((c) => [c.repo, c.title, c.sessions])).toEqual([['acme/rocket', 'Add the limit', ['ann']]]);
+    expect(commits.list({ hash: 'b83e05a' }).commits[0]!.sessions).toEqual([]);
   });
 
   it('keeps why there is no checkpoint data until a report without it', async () => {
@@ -318,7 +334,7 @@ describe('reading', () => {
     const later = say(null, 'too late', { at: T0 + 2 * HOUR });
     const announced = say(null, 'to all', { from: 'boss', to: ['ann'], toAll: true, at: T0 - HOUR });
     stop();
-    send([made(), made({ sha: sha('9d17c4e0'), checkpoint: null, sessions: [], at: T0 - 9 * DAY })]);
+    send([made(), made({ sha: sha('9d17c4e0'), checkpoint: null, at: T0 - 9 * DAY })]);
     const of = (threadId: number): Array<[string, boolean]> => commits.list({ thread: threadId }).commits.map((c) => [c.sha, c.threads.find((t) => t.threadId === threadId)!.named]);
     expect(of(named.threadId)).toEqual([[sha('9d17c4e0'), true]]);
     expect(of(working.threadId)).toEqual([[sha('4f2a9c1'), false]]);
@@ -379,9 +395,12 @@ describe('reading', () => {
 });
 
 describe('what stayed open', () => {
-  async function ready(over: Partial<WorkCommit> = {}): Promise<WorkCommit> {
+  // by: the session that reports it, since each reports its own.
+  async function ready(over: Partial<WorkCommit> = {}, by = 'ann'): Promise<WorkCommit> {
     const c = made({ sha: real, ...over });
-    await reported(c);
+    await turn({ commits: true });
+    stop(by);
+    expect(send([c], { cliSessionId: 's-' + by })).toEqual({ stored: 1 });
     new AssistantFile(home).update((s) => { s.on = true; });
     assistant.reload();
     return c;
@@ -409,13 +428,13 @@ describe('what stayed open', () => {
 
   it('reads nothing from the folder of a session on another machine', async () => {
     session('ann', repo, { id: 's-far', machine: 'other-boot' });
-    const c = await ready({ sessions: ['s-far'] });
+    const c = await ready({ sessions: ['s-far'] }, 'far');
     expect((await open(c)).ok).toBe(false);
   });
 
   it('leaves the lines with a password out, and refuses when nothing is left', async () => {
     session('ben', secretRepo);
-    const c = await ready({ repo: 'acme/vault', sha: keyed, sessions: ['s-ben'] });
+    const c = await ready({ repo: 'acme/vault', sha: keyed, sessions: ['s-ben'] }, 'ben');
     const why = 'nothing is left of the sessions without the lines that look like a key';
     expect(await commits.one(c.repo, c.sha)).toMatchObject({ why });
     expect(await open(c)).toEqual({ ok: false, reason: why });
@@ -508,5 +527,169 @@ describe('the search further', () => {
     expect(calls.map((c) => c.args[0]).sort()).toEqual(['brain', 'search']);
     expect(calls.find((c) => c.args[0] === 'brain')!.cwd.endsWith('/rocket')).toBe(true);
     expect(calls.find((c) => c.args[0] === 'search')!.args).toContain('acme/rocket');
+  });
+});
+
+describe('which commit a word or a verdict stands for', () => {
+  it('counts a hash that starts two different commits for neither, and finds both by it', async () => {
+    await turn({ commits: true });
+    const t = say(null, 'see 4f2a9c1', { from: 'ben', to: ['ann'], at: T0 - 9 * DAY });
+    stop();
+    send([made(), made({ repo: 'acme/other', sha: sha('4f2a9c1f'), title: 'Unrelated', checkpoint: null })]);
+    expect(commits.list({ thread: t.threadId }).commits).toEqual([]);
+    expect(commits.list({ hash: '4f2a9c1' }).commits).toHaveLength(2);
+  });
+
+  it('marks a verdict given to an earlier version, and puts one for the newest before it', async () => {
+    await turn({ commits: true });
+    say(null, 'AGREE ' + sha('aaaaaa1').slice(0, 9) + ' is safe', { from: 'boss', verdict: 'agree', at: T0 - 9 * DAY });
+    say(null, 'DISAGREE ' + sha('bbbbbb2').slice(0, 9), { from: 'ben', verdict: 'disagree', at: T0 - 8 * DAY });
+    say(null, 'AGREE ' + sha('aaaaaa1').slice(0, 9), { from: 'ben', verdict: 'agree', at: T0 - 7 * DAY });
+    stop();
+    send([made({ sha: sha('aaaaaa1'), at: T0 - 2 * HOUR }), made({ sha: sha('bbbbbb2'), at: T0 - HOUR })]);
+    expect(listed()[0]!.verdicts.map((v) => [v.sender, v.verdict, v.earlier])).toEqual([['boss', 'agree', true], ['ben', 'disagree', undefined]]);
+  });
+
+  it('names in its details the thread that lists it, over the parts of a conversation', async () => {
+    await turn({ commits: true });
+    const first = say(null, 'start', { at: T0 - 5 * DAY });
+    const next = store.createThread('ann', T0 + DAY, { threadId: first.threadId, name: 'go on' });
+    say(next, 'later', { at: T0 + DAY });
+    stop();
+    send([made({ at: T0 - 2 * DAY })]);
+    const [c] = commits.list({ thread: first.threadId }).commits;
+    expect(c!.threads.map((t) => t.threadId)).toEqual([first.threadId, next]);
+  });
+
+  it.each(['acme/rk-firmware', 'acme/sk-learn-fork'])('keeps the name of the repository %s', async (name) => {
+    await reported(made({ repo: name }));
+    expect(listed()[0]!.repo).toBe(name);
+  });
+
+  it('keeps the words of a title about config', async () => {
+    await reported(made({ title: 'Rename npm_config_registry_url to the new name' }));
+    expect(listed()[0]!.title).toBe('Rename npm_config_registry_url to the new name');
+  });
+});
+
+describe('how often a session is asked', () => {
+  it('asks six times for a hash, each session on its own', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: T0 });
+    session('ben', repo);
+    await turn({ commits: true });
+    say(null, 'what is 4f2a9c1?', { from: 'ben', to: ['ann'] });
+    const asked = (handle: string): number => {
+      let times = 0;
+      for (let i = 0; i < 8; i += 1) {
+        vi.setSystemTime(Date.now() + 11_000);
+        times += stop(handle)!.hashes.length;
+      }
+      return times;
+    };
+    expect([asked('ben'), asked('ann')]).toEqual([6, 6]);
+  });
+
+  it('forgets the counts when there are 20,000 of them', async () => {
+    await turn({ commits: true });
+    const ask = vi.spyOn(store, 'askHashes').mockImplementation((_handle, _since, wanted) => Array.from({ length: 20_000 }, (_, i) => 'h' + String(i)).filter(wanted));
+    stop();
+    send([]);
+    stop();
+    send([]);
+    expect(stop()!.hashes).toHaveLength(20_000);
+    ask.mockRestore();
+  });
+
+  it('does not ask again within 10 seconds while the report is out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: T0 });
+    await turn({ commits: true });
+    expect(stop()).toBeDefined();
+    vi.setSystemTime(T0 + 9_000);
+    expect(stop()).toBeUndefined();
+    vi.setSystemTime(T0 + 10_000);
+    expect(stop()).toBeDefined();
+    send([]);
+    expect(stop()).toBeDefined();
+  });
+});
+
+describe('switched off in the middle', () => {
+  const provider = (): void => {
+    new AssistantFile(home).update((s) => { s.on = true; });
+    assistant.reload();
+  };
+
+  it.each([['while the transcript is read', 0], ['while the question waits its turn', 1]])('sends nothing when commits go off %s', async (_when, waits) => {
+    await reported(made({ sha: real }));
+    provider();
+    const read = assistant.read.bind(assistant);
+    const off = (): void => {
+      new WorkFile(home).update((s) => { s.commits = false; });
+      commits.reload();
+    };
+    vi.spyOn(assistant, 'read').mockImplementation((q, check, allowed) => {
+      off();
+      return read(q, check, allowed);
+    });
+    const asking = commits.open('acme/rocket', real);
+    if (waits === 0) off();
+    expect(await asking).toEqual({ ok: false, reason: 'commits are off' });
+    expect(asked).toEqual([]);
+  });
+
+  it('starts no entire when both searches go off while the folders are looked up', async () => {
+    const bin = mkdtempSync(join(root, 'bin-'));
+    const entire = fakeTool(bin, 'entire', `say({ results: [] })`);
+    const own = new Commits(home, store, core, assistant, { env: { PATH: bin + ':' + process.env.PATH! }, dirs: [] });
+    await reported(made());
+    new WorkFile(home).update((s) => { s.brain = true; s.online = true; });
+    own.reload();
+    const going = own.deeper('limit');
+    new WorkFile(home).update((s) => { s.brain = false; s.online = false; });
+    own.reload();
+    expect(await going).toEqual({ lines: [], notes: [] });
+    expect(entire.calls()).toEqual([]);
+  });
+
+  it('sends no line of a private key that the limit would have cut apart', async () => {
+    const dir = join(root, 'pem');
+    const pem = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey.trim();
+    const body = pem.split('\n').slice(1, -1);
+    // The limit of what is sent falls just behind the BEGIN line.
+    const tail = 'a plain line about the limit\n'.repeat(3600).slice(0, 100_000 - pem.length + pem.indexOf('\n') - 'user: '.length + 40);
+    const made1 = checkpointed(dir, pem + '\n' + tail);
+    session('ben', dir, { id: 's-pem' });
+    await turn({ commits: true });
+    commits.askAt(store.sessionByCliId('claude', 's-pem')!);
+    expect(send([made({ repo: 'acme/pem', sha: made1, sessions: ['s-pem'] })], { cliSessionId: 's-pem' })).toEqual({ stored: 1 });
+    provider();
+    await commits.open('acme/pem', made1);
+    expect(asked).toHaveLength(1);
+    expect(body.filter((l) => asked[0]!.body.includes(l))).toEqual([]);
+  });
+});
+
+describe('a long list', () => {
+  it('holds the newest 100, with a session that made two of them in one thread', async () => {
+    await turn({ commits: true });
+    const t = say(null, 'start', { at: T0 - DAY });
+    say(t.threadId, 'done', { at: T0 + DAY });
+    const all = Array.from({ length: 101 }, (_, i) => made({ sha: sha('a1' + String(1000 + i) + 'b'), checkpoint: null, title: 'n' + String(i), at: T0 - i }));
+    for (const slice of [all.slice(0, 50), all.slice(50, 100), all.slice(100)]) {
+      stop();
+      send(slice);
+    }
+    const got = commits.list({ thread: t.threadId }).commits;
+    expect([got.length, got[0]!.title, got[99]!.title]).toEqual([100, 'n0', 'n99']);
+    expect(commits.list({ thread: 999 }).commits).toEqual([]);
+  });
+
+  it('counts a message that names two versions once, as for the newest', async () => {
+    await turn({ commits: true });
+    say(null, 'AGREE ' + sha('aaaaaa1').slice(0, 9) + ' and ' + sha('bbbbbb2').slice(0, 9), { from: 'boss', verdict: 'agree', at: T0 - 9 * DAY });
+    stop();
+    send([made({ sha: sha('aaaaaa1'), at: T0 - 2 * HOUR }), made({ sha: sha('bbbbbb2'), at: T0 - HOUR })]);
+    expect(listed()[0]!.verdicts).toHaveLength(1);
+    expect(listed()[0]!.verdicts[0]).not.toHaveProperty('earlier');
   });
 });

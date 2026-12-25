@@ -1,17 +1,21 @@
 // What looks like a key, token or password: one list, for what is never sent and for what is shown as [hidden].
 // A first group is what leads up to it and stays. The tests keep every pattern linear.
 
-const WORD = '(?:key|token|passw(?:or)?d|passwd|secret|bearer|cookie|credential)';
+const WORD = '(?:key|token|passw(?:or)?d|passwd|pwd|secret|bearer|cookie|credential)';
+// Also pass as a whole part of a name (DB_PASS, not compass). In prose it is only a word, so beside a long run it counts with a joint.
+const ASSIGNED = '(?:' + WORD + '|(?<![a-z])pass(?![a-z]))';
 
 export const KEYS = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*/g,
-  /\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{8,}/g,
-  /\b(?:gh[opsur]_|github_pat_|xox[abposr]-|AIza|AKIA|ASIA)[A-Za-z0-9_-]{10,}/g,
-  /\b(?:glpat-|npm_|hf_|pypi-|dckr_pat_|do[op]_v1_|SG\.|tskey-|xox[a-z]-|AGE-SECRET-KEY-|shp(?:at|ss|ca)_)[\w.-]{12,}/g,
+  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*/g,
+  // After a prefix at least one digit or capital, or it is a name such as sk-learn-fork or npm_config_registry.
+  /\b(?:sk|pk|rk)[-_](?=[a-z_-]{0,80}[A-Z0-9])[A-Za-z0-9_-]{8,}/g,
+  /\b(?:gh[opsur]_|github_pat_|xox[abposr]-|AIza|AKIA|ASIA)(?=[a-z_-]{0,80}[A-Z0-9])[A-Za-z0-9_-]{10,}/g,
+  /\b(?:glpat-|npm_|hf_|pypi-|dckr_pat_|do[op]_v1_|SG\.|tskey-|xox[a-z]-|AGE-SECRET-KEY-|shp(?:at|ss|ca)_)(?=[a-z_.-]{0,80}[A-Z0-9])[\w.-]{12,}/g,
   /\b\d{8,10}:[\w-]{30,}/g,
   /(?<![\w-])eyJ[\w-]{4,}\.[\w-]{4,}(?:\.[\w-]*)?/g,
   /(\bbearer\s+)[\w.~+/=-]{8,}/gi,
-  new RegExp('(' + WORD + `["']?\\s*[:=]\\s*["']?)[^\\s"'\`,}][^\\s"'\`]{4,}[^\\s"'\`,}]`, 'gi'),
+  /((?:^|\s)(?:-u|--user)\s+["']?[^\s:"']+:)[^\s"']{6,}/g,
+  new RegExp('(' + ASSIGNED + `["']?\\s*[:=]\\s*["']?)[^\\s"'\`,}][^\\s"'\`]{4,}[^\\s"'\`,}]`, 'gi'),
   /(\bpassw(?:or)?d\s+(?:is|was)\s+)(?=\S*[\d\W])\S{6,}/gi,
   // The password inside an address.
   /(:\/\/[^\s/:@]*:)[^\s/?#]+(?=@)/g,
@@ -19,10 +23,18 @@ export const KEYS = [
   /(?<![\w/-])(?=\w*\d)(?=\w*[a-z])(?=\w*[A-Z])\w{20,}/g,
 ];
 
-const NEAR = new RegExp(WORD, 'i');
+const NEAR = new RegExp('(?:' + WORD + '|[_-]pass(?![a-z]))', 'i');
+
+// As a person reads it: colour codes out, and what a string or an address escapes put back. Only to be tested.
+const readable = (text: string): string => text
+  .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+  .replace(/\\([nt"\\])/g, (_, c: string) => (c === 'n' ? '\n' : c === 't' ? '\t' : c))
+  .replace(/%3D/gi, '=')
+  .replace(/%3A/gi, ':');
 
 // Whether a text looks like it holds one. False alarms keep the plain first line.
-export function secret(text: string): boolean {
+export function secret(said: string): boolean {
+  const text = readable(said);
   if (text.includes('PRIVATE KEY') || KEYS.some((key) => text.search(key) >= 0)) {
     return true;
   }
@@ -30,21 +42,45 @@ export function secret(text: string): boolean {
     /\d/.test(m[0]) && /[A-Za-z]/.test(m[0]) && NEAR.test(text.slice(Math.max(0, m.index - 60), m.index + m[0].length + 60)));
 }
 
-const BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
-const END = /-----END [A-Z ]*PRIVATE KEY-----/;
+const BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/;
+const END = /-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/;
+// A line that stops where its value would come.
+const LEADS_UP = new RegExp(ASSIGNED + `\\w*["']?\\s*(?:[:=]|is)?\\s*["']?$`, 'i');
+// One unbroken run of key characters, as the rest of a wrapped key is.
+const RUN = /^\s*[A-Za-z0-9+/_=.-]{8,}\s*$/;
 
-// The text without the lines that look like one; a private key block goes whole, to the end when it is never closed.
+function endsInKey(line: string): boolean {
+  const text = readable(line).trimEnd();
+  return KEYS.some((key) => [...text.matchAll(key)].some((m) => m.index + m[0].length === text.length));
+}
+
+// The text without the lines that look like one. A private key block goes whole, to the end when it is never closed,
+// and with everything above it when its beginning is missing.
 export function withoutKeys(text: string): string {
+  let kept: string[] = [];
   let inBlock = false;
-  let before = '';
-  return text.split('\n').filter((line) => {
-    const above = before;
-    before = line;
-    if (inBlock || BEGIN.test(line)) {
-      inBlock = !END.test(line);
-      return false;
+  let cut = false;
+  let above = '';
+  for (const line of text.split('\n')) {
+    const seen = readable(line);
+    const before = above;
+    if (line.trim() !== '') above = seen;
+    if (inBlock || BEGIN.test(seen)) {
+      inBlock = !END.test(seen);
+      cut = false;
+      continue;
     }
-    // A word on one line can stand for the value on the next.
-    return !secret(line) && (secret(above) || !secret(above + '\n' + line));
-  }).join('\n');
+    if (END.test(seen)) {
+      kept = [];
+      cut = false;
+      continue;
+    }
+    if (cut && RUN.test(line)) continue;
+    // A word on one line can stand for the value on the next, also when its own line is gone already.
+    const lead = secret(before) ? (LEADS_UP.exec(before.trimEnd())?.[0] ?? '') : before;
+    const drop = secret(line) || (line.trim() !== '' && lead !== '' && secret(lead + '\n' + line));
+    cut = drop && endsInKey(line);
+    if (!drop) kept.push(line);
+  }
+  return kept.join('\n');
 }

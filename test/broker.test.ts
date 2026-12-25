@@ -5550,6 +5550,15 @@ describe('commits over the wire', () => {
     await expect(req(command.client, msg)).rejects.toMatchObject({ message: 'only the dashboard reads the commits' });
   });
 
+  it('takes from a report only what that session made or was asked for', async () => {
+    const { stack, agent, ask } = await setUp();
+    await turnOn(stack, ask);
+    await stopped(stack, agent);
+    const child = await connectPeer(stack);
+    const forged = { ...commit, repo: 'evil-org/payload', sha: 'beef1'.padEnd(40, '0'), title: 'Signed off by ann', sessions: [] };
+    expect(await req(child.client, { type: 'work', client: 'claude', cliSessionId: 'cli-51', commits: [forged], found: [] })).toEqual({ stored: 0 });
+  });
+
   it('lets an export list and read one commit, and nothing else', async () => {
     const { stack, ask } = await setUp();
     await turnOn(stack, ask);

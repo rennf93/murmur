@@ -1040,6 +1040,8 @@ export interface CommitVerdict {
   at: number;
   // The message names more than one commit, and counts for each.
   several?: true;
+  // It was given to an earlier version of the commit.
+  earlier?: true;
 }
 
 export interface CommitThread {

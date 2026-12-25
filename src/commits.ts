@@ -6,14 +6,15 @@ import type { Assistant } from './assistant.js';
 import type { MurmurCore } from './core.js';
 import { goDeeper } from './deeper.js';
 import { damaged, block, readObject, replaceFile } from './jsonfile.js';
-import { hideKeys } from './models.js';
+import { hideKeys, plainLine } from './models.js';
 import { withoutKeys } from './secrets.js';
 import type { ToolOptions } from './models.js';
 import { CLI_NAMES, MurmurError, WORK_COMMITS_MAX, WORK_FILES_MAX, WORK_HASHES_MAX, WORK_TEXT_MAX } from './protocol.js';
 import type {
   CommitDetail, CommitInfo, CommitOpenResult, CommitsResult, CommitVerdict, Deeper, DeeperResult, OpenPoints, WorkAsk, WorkCommit, WorkResult, WorkSwitches,
 } from './protocol.js';
-import type { SessionRow, Store, StoredCommit } from './store.js';
+import { threadMemo } from './store.js';
+import type { SessionRow, Store, StoredCommit, CommitKey, ThreadMemo } from './store.js';
 import { findRepos, readTranscript } from './work.js';
 
 const BACK_MS = 14 * 86_400_000;
@@ -24,6 +25,10 @@ const REPORT_MS = 60_000;
 const FILL = 50;
 // shortcut: a list of one thread or session stops here; page it when somebody needs more.
 const LISTED = 100;
+const ASK_AGAIN_MS = 10_000;
+const HASH_TRIES = 6;
+const TRIES_KEPT = 20_000;
+const SENT_CHARS = 100_000;
 const REPOS_SEARCHED = 12;
 const LINES_MAX = 6;
 const LINE_MAX = 160;
@@ -76,6 +81,8 @@ const refuse = (message: string): MurmurError => new MurmurError('bad_request', 
 
 // One line of another machine's text: no invisible or direction-changing character, and nothing that looks like a key.
 const clean = (text: string): string => hideKeys(text.replace(/\p{Cf}/gu, ''));
+// A repository's name is compared and shown, never hidden: sk-learn-fork is one.
+const named = (repo: string): string => plainLine(repo.replace(/\p{Cf}/gu, ''), WORK_TEXT_MAX);
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length <= WORK_TEXT_MAX;
 const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
@@ -91,9 +98,9 @@ function commitOf(value: unknown): WorkCommit[] {
     (checkpoint === null || (typeof checkpoint === 'string' && /^[0-9A-Za-z]{1,64}$/.test(checkpoint))) && isList(sessions, WORK_HASHES_MAX) &&
     (fresh === null || isCount(fresh)) && (cached === null || isCount(cached)) && (github === undefined || github === true);
   // A name that starts with - would be an option where it is handed to a tool.
-  if (!good || clean(repo) === '' || clean(repo).startsWith('-')) return [];
+  if (!good || named(repo) === '' || named(repo).startsWith('-')) return [];
   return [{
-    repo: clean(repo), sha, title: clean(title), at, branch: branch === null ? null : clean(branch), files: files.map(clean), filesTotal,
+    repo: named(repo), sha, title: clean(title), at, branch: branch === null ? null : clean(branch), files: files.map(clean), filesTotal,
     checkpoint, sessions, fresh, cached, ...(github ? { github: true as const } : {}),
   }];
 }
@@ -112,8 +119,10 @@ export class Commits {
   private damage: string | undefined;
   // Why the last report has no checkpoint data.
   private reported: string | undefined;
-  // By session row, when it was last asked: only then is its report taken.
-  private readonly asked = new Map<number, number>();
+  // By session row, when it was last asked and for which hashes: only then is its report taken.
+  private readonly asked = new Map<number, { at: number; hashes: string[]; waiting: boolean }>();
+  // How often a session was asked for a hash, by session row and hash.
+  private readonly tries = new Map<string, number>();
   // Counts the changes of the switch for commits, so that a fill under way ends.
   private era = 0;
   private stopped = false;
@@ -164,16 +173,22 @@ export class Commits {
     }
   }
 
-  // What the hook of a session that stopped is to look up. Nothing for a session without a folder.
+  // What the hook of a session that stopped is to look up. Nothing for a session without a folder, and nothing
+  // while the last question is still out: every stop would leave one more process behind.
   askAt(session: SessionRow): WorkAsk | undefined {
     if (!this.setup.commits || session.cwd === null) return undefined;
     const now = Date.now();
+    const out = this.asked.get(session.id);
+    if (out?.waiting && now - out.at < ASK_AGAIN_MS) return undefined;
     const last = this.store.workedAt(session.id);
-    this.asked.set(session.id, now);
-    return {
-      since: Math.max(last === null ? 0 : last - HOUR_MS, now - BACK_MS),
-      hashes: this.store.askHashes(session.handle, now - BACK_MS),
-    };
+    const key = (hash: string): string => session.id + ' ' + hash;
+    const hashes = this.store.askHashes(session.handle, now - BACK_MS, (hash) => (this.tries.get(key(hash)) ?? 0) < HASH_TRIES);
+    if (this.tries.size >= TRIES_KEPT) this.tries.clear();
+    for (const hash of hashes) this.tries.set(key(hash), (this.tries.get(key(hash)) ?? 0) + 1);
+    // A report under way may still answer the question before this one.
+    const before = out !== undefined && now - out.at <= REPORT_MS ? out.hashes : [];
+    this.asked.set(session.id, { at: now, hashes: [...hashes, ...before], waiting: true });
+    return { since: Math.max(last === null ? 0 : last - HOUR_MS, now - BACK_MS), hashes };
   }
 
   // speaker: whom the connection speaks as, null for the hook's own child.
@@ -184,10 +199,16 @@ export class Commits {
     if (!Array.isArray(commits)) throw refuse('commits must be an array');
     const session = this.store.sessionByCliId(client as string, cliSessionId);
     const now = Date.now();
-    if (session === null || (speaker !== null && speaker !== session.handle) || now - (this.asked.get(session.id) ?? -Infinity) > REPORT_MS) {
+    const asked = session === null ? undefined : this.asked.get(session.id);
+    if (session === null || (speaker !== null && speaker !== session.handle) || asked === undefined || now - asked.at > REPORT_MS) {
       throw refuse('this session was not asked for its commits');
     }
-    const good = commits.slice(0, WORK_COMMITS_MAX).flatMap(commitOf);
+    asked.waiting = false;
+    // Only its own work and what it was asked for, and only itself as who made it: each session reports its own.
+    const good = commits.slice(0, WORK_COMMITS_MAX).flatMap(commitOf).flatMap((c) => {
+      const own = c.sessions.includes(cliSessionId);
+      return own || asked.hashes.some((hash) => c.sha.startsWith(hash)) ? [{ ...c, sessions: own ? [cliSessionId] : [] }] : [];
+    });
     this.store.saveCommits(good, session.hostMachine);
     this.store.setWorkedAt(session.id, now);
     this.reported = typeof reason === 'string' ? clean(reason).slice(0, WORK_TEXT_MAX) : undefined;
@@ -207,25 +228,28 @@ export class Commits {
   list(query: { thread?: number | undefined; session?: string | undefined; hash?: string | undefined }): CommitsResult {
     if (!this.setup.commits) return { on: false, commits: [], ...this.why() };
     const { thread, session, hash } = query;
-    const rows = thread !== undefined ? this.store.commitsOfThread(thread)
+    const rows: Iterable<CommitKey> = thread !== undefined ? this.store.commitsOfThread(thread)
       : session !== undefined ? this.store.commitsOfHandle(session)
         : hash !== undefined && /^[0-9a-f]{7,40}$/.test(hash) ? this.store.commitsByHash(hash) : [];
-    const newest = new Map<string, StoredCommit[]>();
+    // Cut to what is listed before any detail is read. The rows come newest first.
+    const newest = new Map<string, CommitKey>();
     for (const row of rows) {
-      const versions = this.store.commitVersions(row);
-      newest.set(versions[0]!.repo + ' ' + versions[0]!.sha, versions);
+      const key = row.repo + ' ' + (row.checkpoint === null ? row.sha : row.checkpoint + ' ' + row.title);
+      if (!newest.has(key) && newest.set(key, row).size === LISTED) break;
     }
-    const commits = [...newest.values()].sort((a, b) => b[0]!.at - a[0]!.at).slice(0, LISTED).map((v) => this.info(v));
+    const memo = threadMemo();
+    const commits = [...newest.values()].map((row) => this.info(this.store.commitVersions(this.store.commit(row.repo, row.sha)!), memo))
+      .sort((a, b) => b.at - a.at);
     return { on: true, commits, ...this.why() };
   }
 
   // The newest of its versions, with what all of them were named in and by.
-  private info(versions: StoredCommit[]): CommitInfo {
+  private info(versions: StoredCommit[], memo: ThreadMemo = threadMemo()): CommitInfo {
     const newest = versions[0]!;
     const { handles } = this.store.commitSessions(versions);
     const threads = new Map<number, boolean>();
     for (const version of versions) {
-      for (const { threadId, named } of this.store.commitThreads(version, handles)) {
+      for (const { threadId, named } of this.store.commitThreads(version, handles, memo)) {
         threads.set(threadId, named || threads.get(threadId) === true);
       }
     }
@@ -238,13 +262,21 @@ export class Commits {
     };
   }
 
-  // One for each sender, the newest.
+  // One for each sender: the newest, and one for the commit as it is now before one for an earlier version.
   private verdicts(versions: StoredCommit[]): CommitVerdict[] {
-    const naming = [...new Set(versions.flatMap((v) => this.store.refsTo(v.sha).map((r) => r.messageId)))];
+    // By message that names a version: whether only earlier ones.
+    const naming = new Map<number, boolean>();
+    versions.forEach((version, i) => {
+      for (const { messageId } of this.store.refsTo(version.sha)) if (!naming.has(messageId)) naming.set(messageId, i > 0);
+    });
     const bySender = new Map<string, CommitVerdict>();
-    for (const { inReplyTo, ...v } of this.store.verdictsOn(naming)) {
-      const named = naming.includes(v.messageId) ? v.messageId : inReplyTo!;
-      bySender.set(v.sender, { ...v, ...(this.store.commitsNamed(named) > 1 ? { several: true as const } : {}) });
+    for (const { inReplyTo, ...v } of this.store.verdictsOn([...naming.keys()])) {
+      const said = naming.has(v.messageId) ? v.messageId : inReplyTo!;
+      const earlier = naming.get(said)!;
+      if (earlier && bySender.get(v.sender)?.earlier === undefined && bySender.has(v.sender)) continue;
+      bySender.set(v.sender, {
+        ...v, ...(this.store.commitsNamed(said) > 1 ? { several: true as const } : {}), ...(earlier ? { earlier: true as const } : {}),
+      });
     }
     return [...bySender.values()].sort((a, b) => a.at - b.at || a.messageId - b.messageId);
   }
@@ -260,7 +292,7 @@ export class Commits {
   private async transcript(versions: StoredCommit[]): Promise<string> {
     const { repo, checkpoint } = versions[0]!;
     for (const folder of checkpoint === null ? [] : this.store.commitSessions(versions).folders) {
-      const found = (await findRepos(folder, this.tools)).find((r) => clean(r.name) === repo);
+      const found = (await findRepos(folder, this.tools)).find((r) => named(r.name) === repo);
       const text = found === undefined ? '' : await readTranscript(found.dir, checkpoint!, this.tools);
       if (text !== '') return text;
     }
@@ -271,7 +303,8 @@ export class Commits {
   private async said(versions: StoredCommit[]): Promise<{ text: string } | { why: string }> {
     const all = await this.transcript(versions);
     if (all === '') return { why: NO_CHECKPOINT };
-    const text = withoutKeys(all);
+    // A little more than is sent was read, so that a key block is cut out before the limit can split it.
+    const text = withoutKeys(all).slice(-SENT_CHARS);
     return text.trim() === '' ? { why: NOTHING_LEFT } : { text };
   }
 
@@ -292,8 +325,11 @@ export class Commits {
   async open(repo: string, sha: string): Promise<CommitOpenResult> {
     const versions = this.found(repo, sha);
     const said = await this.said(versions);
+    // The switch may have gone while the transcript was read, or while the question waits its turn.
+    const off = (): string | null => (this.setup.commits ? null : OFF);
+    if (!this.setup.commits) return { ok: false, reason: OFF };
     if ('why' in said) return { ok: false, reason: said.why };
-    const got = await this.assistant.read({ rules: RULES, schema: SCHEMA, body: said.text }, pointsOf);
+    const got = await this.assistant.read({ rules: RULES, schema: SCHEMA, body: said.text }, pointsOf, off);
     if (!got.ok) return got;
     const points = { model: got.model, at: Date.now(), tokens: got.tokens, ...got.value };
     this.store.saveOpenPoints(versions[0]!.repo, versions[0]!.sha, points);
@@ -310,7 +346,7 @@ export class Commits {
   private async folders(names: string[]): Promise<string[]> {
     const here = new Map<string, string>();
     for (const folder of this.store.workedFolders()) {
-      for (const repo of await findRepos(folder, this.tools)) here.set(clean(repo.name), repo.dir);
+      for (const repo of await findRepos(folder, this.tools)) here.set(named(repo.name), repo.dir);
     }
     return names.flatMap((name) => here.get(name) ?? []).slice(0, BRAIN_REPOS);
   }
@@ -322,6 +358,9 @@ export class Commits {
     const names = this.store.commitRepos();
     const repos = names.filter((r) => r.includes('/')).slice(0, REPOS_SEARCHED);
     const brainDirs = places.brain ? await this.folders(names) : [];
-    return goDeeper(query, places, { both: true, cwd: this.home, repos, brainDirs }, this.tools);
+    // A switch may have gone while the folders were looked up.
+    const now = this.places();
+    if (now === undefined) return { lines: [], notes: [] };
+    return goDeeper(query, { brain: places.brain && now.brain, online: places.online && now.online }, { both: true, cwd: this.home, repos, brainDirs }, this.tools);
   }
 }

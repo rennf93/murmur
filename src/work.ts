@@ -1,8 +1,7 @@
 // Finds, on the machine where a session runs, the commits it made and the ones its threads name. Read only.
-
 import { execFile } from 'node:child_process';
+import { access, opendir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { connectBroker } from './client.js';
 import { getPaths, readToken } from './config.js';
@@ -12,10 +11,12 @@ import type { WorkAsk, WorkCommit, WorkMessage } from './protocol.js';
 const GIT_MS = 5000;
 const RUN_MS = 10_000;
 const FOLDERS_MAX = 12;
+const ENTRIES_MAX = 2000;
 const LOG_BYTES = 16 * 1024 * 1024;
 // A compact transcript is often over 10 MB.
 const TRANSCRIPT_BYTES = 256 * 1024 * 1024;
-const TRANSCRIPT_CHARS = 100_000;
+// More than is sent: what looks like a key is cut out first, and a key block must be seen from its beginning.
+const TRANSCRIPT_CHARS = 110_000;
 const BATCH_BYTES = 64 * 1024 * 1024;
 const SESSIONS_MAX = 20;
 // Only these can be read: older ones are 12 hex characters and have no ref.
@@ -111,17 +112,21 @@ export async function repoAt(dir: string, opts: GitOptions = {}): Promise<Repo |
 export async function findRepos(cwd: string, opts: GitOptions = {}): Promise<Repo[]> {
   const own = await repoAt(cwd, opts);
   if (own !== null) return [own];
-  let names: string[];
+  // A home folder can hold a great many: only so many are looked at, and the broker is not held meanwhile.
+  const names: string[] = [];
   try {
-    names = readdirSync(cwd).sort();
+    for await (const entry of await opendir(cwd)) {
+      names.push(entry.name);
+      if (names.length === ENTRIES_MAX) break;
+    }
   } catch {
     return [];
   }
   const found = new Map<string, Repo>();
-  for (const name of names) {
+  for (const name of names.sort()) {
     if (found.size === FOLDERS_MAX) break;
     const sub = join(cwd, name);
-    const repo = existsSync(join(sub, '.git')) ? await repoAt(sub, opts) : null;
+    const repo = (await access(join(sub, '.git')).then(() => true, () => false)) ? await repoAt(sub, opts) : null;
     if (repo !== null && !found.has(repo.shared)) found.set(repo.shared, repo);
   }
   return [...found.values()];
@@ -301,24 +306,29 @@ export async function findWork(input: { cwd: string; cliSessionId: string; ask: 
 // What the compact records of a checkpoint say, without the tool calls: at most the last 100,000 characters.
 export async function readTranscript(repoFolder: string, checkpointId: string, opts: GitOptions = {}): Promise<string> {
   const lines: string[] = [];
+  let length = 0;
   try {
     const ref = (await checkpointRefs(repoFolder, [checkpointId], opts)).get(checkpointId);
     if (ref === undefined) return '';
     // The numbered folders, one for each session.
     const folders = (await git(repoFolder, ['ls-tree', '--name-only', ref], opts)).split('\n').filter((name) => /^\d+$/.test(name));
-    for (const folder of folders) {
+    // From the last record backwards until there is enough: a transcript can be many megabytes.
+    for (const folder of folders.reverse()) {
+      if (length > TRANSCRIPT_CHARS) break;
       const meta = fieldsOf(JSON.parse(await git(repoFolder, ['show', ref + ':' + folder + '/metadata.json'], opts)));
       const start = count(meta.compact_transcript_start);
-      const records = await git(repoFolder, ['show', ref + ':' + folder + '/transcript.jsonl'], opts, '', TRANSCRIPT_BYTES);
-      for (const record of records.split('\n').slice(start)) {
-        const said = spoken(record);
-        if (said !== '') lines.push(said);
+      const records = (await git(repoFolder, ['show', ref + ':' + folder + '/transcript.jsonl'], opts, '', TRANSCRIPT_BYTES)).split('\n');
+      for (let i = records.length - 1; i >= start && length <= TRANSCRIPT_CHARS; i -= 1) {
+        const said = spoken(records[i]!);
+        if (said === '') continue;
+        lines.push(said);
+        length += said.length + 1;
       }
     }
   } catch {
     return '';
   }
-  return lines.join('\n').slice(-TRANSCRIPT_CHARS);
+  return lines.reverse().join('\n').slice(-TRANSCRIPT_CHARS);
 }
 
 function spoken(record: string): string {
