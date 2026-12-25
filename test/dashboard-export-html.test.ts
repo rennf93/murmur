@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 // The page export-html.js writes.
@@ -148,5 +149,16 @@ describe('the HTML of an export', () => {
     expect(html).toContain('<span class="muted">not reported</span>');
     expect(html).toContain('<td>javascript:x</td>');
     expect(html).toContain('<h2>B</h2><p class="muted">Nothing.</p>');
+  });
+});
+
+describe('the charts in a dark HTML file', () => {
+  const root = new URL('../dashboard/', import.meta.url);
+  // Every color export-charts.js can paint with is a key of its dark theme.
+  const names = /dark: \{([^}]+)\}/.exec(readFileSync(new URL('export-charts.js', root), 'utf8'))![1]!.match(/\w+(?=:)/g)!;
+  const dark = /prefers-color-scheme:dark\)\{(.*?)\n\*\{/s.exec(page([]))![1]!;
+
+  it.each(names)('paint c-%s with a fill of their own', (name) => {
+    expect(dark).toContain('.c-' + name + '{fill:#');
   });
 });

@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
@@ -135,10 +135,10 @@ async function exportAll(ids) {
     ]),
     ...['html', 'json', 'csv'].flatMap((as) => [
       ['search', 'zebra', '--as', as, ...to('search.' + as)], ['sessions', '--as', as, ...to('sessions.' + as)],
-      ['sessions', '--no-paths', '--as', as, ...to('nopaths-sessions.' + as)], ['map', '--as', as, ...to('map.' + as)],
+      ['sessions', '--no-paths', '--as', as, ...to('nopaths-sessions.' + as)],
     ]),
     ...['html', 'json', 'csv', 'svg'].map((as) => ['usage', '--as', as, ...to(named('usage', as))]),
-    ...['html', 'json', 'csv'].flatMap((as) => ['groups', 'health'].map((what) => [what, '--as', as, ...to(named(what, as))])),
+    ...['html', 'json', 'csv'].flatMap((as) => ['groups', 'health', 'map'].map((what) => [what, '--as', as, ...to(named(what, as))])),
     ['health', '--no-paths', ...to('nopaths-health.html')], ['all', ...to('all')], ['all', '--no-paths', ...to('nopaths-all')],
   ];
   const at = jobs[Symbol.iterator]();
@@ -163,9 +163,14 @@ function tables() {
 async function checkUnchanged(ids) {
   await ids.announce();
   const before = tables();
-  const asked = [['thread', String(ids.first)], ['session', 'ann'], ['sessions'], ['groups']];
-  for (const args of asked) await cli(...args, '--out', join(out, 'agent-' + args[0] + '.html'));
+  const asked = [['thread', String(ids.first)], ['session', 'ann'], ['session', 'exporter'], ['sessions'], ['groups']];
+  const file = (args) => join(out, 'agent-' + args.join('-') + '.html');
+  for (const args of asked) await cli(...args, '--out', file(args));
   const after = tables();
+  const own = readFileSync(file(['session', 'exporter']), 'utf8');
+  check(own.includes('<td data-l="First line">waiting for you zebra</td>'), 'the session\'s own export lacks what waits for it');
+  check(readFileSync(file(['session', 'ann']), 'utf8').includes('Only the owner can read what waits for another session.'),
+    'another session\'s export inside a session has no note on what waits for it');
   const changed = new Set();
   for (const [name, was] of Object.entries(before)) {
     check(after[name].length === was.length, name + ': ' + was.length + ' rows before an export in a session, ' + after[name].length + ' after');
@@ -477,9 +482,9 @@ def compare(path, sheet):
     types = [c['type'] for c in sheet['columns']]
     runs = sum(1 for row in got[1:] for v, t in zip(row, types) if t != 'number' and v[:1] in tuple('=+-@\\t\\r'))
     if runs: bad.append(name + ': %d text cells begin with a character a spreadsheet runs' % runs)
-for what in ('search', 'sessions', 'nopaths-sessions', 'map'):
+for what in ('search', 'sessions', 'nopaths-sessions'):
     compare(os.path.join(out, what + '.csv'), sheets(os.path.join(out, what + '.json'))[0])
-for what in ('usage', 'groups', 'health'):
+for what in ('usage', 'groups', 'health', 'map'):
     whole = sheets(os.path.join(out, what + '.json'))
     for path in glob.glob(os.path.join(out, what + '-csv', '*.csv')):
         part = os.path.basename(path)[len('murmur-' + what + '-'):-len('-2026-00-00.csv')]
@@ -527,7 +532,76 @@ function checkNoPaths() {
   passed.push(left.length + " --no-paths files hold no folder, session id, machine name or this computer's name");
 }
 
-/* ---------- 6: the buttons of the dashboard, against what the command writes ---------- */
+/* ---------- 6: every panel and number of a page is in the file saved there ---------- */
+
+// Per page and title (# marks a number tile): the part of the file that holds it, with the column of a number, or why there is none.
+const numbers = (part, columns) => Object.fromEntries(Object.entries(columns).map(([tile, column]) => ['# ' + tile, [part, column]]));
+const PANELS = {
+  overview: {
+    ...numbers('Overview numbers', { 'Need you': 'Need you', 'Working now': 'Working now', 'Waiting on each other': 'Waiting on each other',
+      Problems: 'Problems' }),
+    'Needs attention': ['Needs attention'], 'Since you left': ['Since you left'], Groups: ['Groups'], 'Right now': ['Right now'],
+    'Usage, last 14 days': ['New tokens per day'],
+  },
+  usage: {
+    ...numbers('Usage numbers', { 'New tokens': 'New', 'Read again from cache': 'From cache', 'Read through murmur': 'Through murmur (estimate)',
+      'Left out by murmur': 'Left out (estimate)' }),
+    'murmur or SendMessage': ['murmur or SendMessage'], 'New tokens per day': ['New tokens per day'],
+    'Left out by murmur': ['Left out by murmur, part by part (tokens, estimate)'],
+    'The same conversations, other ways': ['The same conversations, other ways (tokens, estimate)'], 'By session': ['By session'],
+  },
+  health: {
+    ...numbers('Health numbers', { Broker: 'Version', 'Waiting to be delivered': 'Waiting to be delivered', Refused: 'Refused' }),
+    '# Machines': ['Machines'], Machines: ['Machines'], 'Who is waiting on whom': ['Who is waiting'], 'Close to a limit': ['Close to a limit'],
+    'Waiting to be delivered': ['Waiting to be delivered'], 'Refused messages': ['Refused'],
+  },
+  'map?period=all': { Sessions: ['Map sessions'], Groups: 'the Groups export has the groups' },
+  sessions: { 'All sessions': ['Sessions'] },
+  groups: { 'All groups': ['Groups'] },
+  'session/ann': { Unanswered: ['Unanswered'], Details: ['Details'], Groups: ['Groups'], Threads: ['Threads'] },
+  'group/crew/threads': { Threads: ['Threads'] },
+  'group/crew/conversation': {},
+  'group/crew/decisions': { Decisions: ['Decisions'] },
+  'group/crew/members': { Members: ['Members'] },
+  'group/crew/settings': {},
+  // A panel for each thread with hits, headed by its title.
+  'search?q=zebra&sort=new': { 'Export </title><img src=x> "plan"': ['Messages'], 'Side question about t1 zebra': ['Messages'],
+    'Unrelated note zebra': ['Messages'] },
+};
+const SAVES = { overview: 'the overview', usage: 'usage', health: 'the health page', 'map?period=all': 'the map', sessions: 'the sessions',
+  groups: 'the groups', 'session/ann': 'this session', 'search?q=zebra&sort=new': 'the search' };
+const TITLES = `[...document.querySelectorAll('section.panel, .kpi')].filter((n) => n.getClientRects().length).map((n) => (n.matches('.kpi')
+  ? '# ' + n.querySelector('small').textContent : n.querySelector('h2')?.textContent || n.getAttribute('aria-label') || '').trim())`;
+
+async function checkPanels({ page, go, grab }) {
+  let found = 0;
+  for (const [address, table] of Object.entries(PANELS)) {
+    const what = SAVES[address] ?? 'this group';
+    await go(address);
+    await until(page, 'the button of ' + address, `!!document.querySelector('${button(what)}')?.getClientRects().length`);
+    let titles = [];
+    // A panel comes with its answer; one that never comes is reported below.
+    for (let i = 0; i < 80; i++) {
+      await later(25);
+      titles = (await page('Runtime.evaluate', { expression: TITLES, returnByValue: true })).result.value;
+      if (Object.keys(table).every((title) => titles.includes(title))) break;
+    }
+    const { parts } = JSON.parse((await grab(what, 'JSON')).text);
+    for (const title of titles) check(Object.hasOwn(table, title), address + ': the table of export-check has no "' + title + '"');
+    for (const [title, where] of Object.entries(table)) {
+      check(titles.includes(title), address + ': no "' + title + '" is shown, though the table of export-check has it');
+      if (typeof where === 'string') continue;
+      const [name, column] = where;
+      const part = parts.find((p) => p.title === name);
+      check(!!part && (!column || part.columns.some((c) => c.name === column)),
+        address + ': "' + title + '" is in no part "' + name + '"' + (column ? ' with a column "' + column + '"' : ''));
+    }
+    found += titles.length;
+  }
+  passed.push(found + ' panels and numbers of ' + Object.keys(PANELS).length + ' pages are in the file saved there, or have a reason');
+}
+
+/* ---------- 7: the buttons of the dashboard, against what the command writes ---------- */
 
 const later = (ms) => new Promise((done) => setTimeout(done, ms));
 async function until(page, what, expression) {
@@ -559,6 +633,8 @@ async function checkButtons(devtools, ids, want) {
   const client = await MurmurClient.connect({ socketPath: getPaths(home).socketPath, token: ids.token });
   clients.push(client);
   await client.request({ type: 'register', owner: true, clientKind: 'cli', ancestors: [], ...thisMachineRef() });
+  // A visit an hour ago, so that Overview has a "Since you left".
+  new Access(home, { now: () => Date.now() - 3_600_000 }).visit();
   const access = new Access(home);
   const dashboard = await startDashboard(client, { port: 0, access, busToken: ids.token });
   dashboards.push(dashboard);
@@ -601,7 +677,7 @@ async function checkButtons(devtools, ids, want) {
     await press(page, button(what));
     await choose(page, format);
     const got = await saved(what + ' as ' + format);
-    sameFile(got.text, readFileSync(join(out, wanted), 'utf8'), 'the button "' + what + '" as ' + format + ' against ' + wanted, anyOrder);
+    sameFile(got.text, readFileSync(resolve(out, wanted), 'utf8'), 'the button "' + what + '" as ' + format + ' against ' + wanted, anyOrder);
     check(/^murmur-[\w-]+-\d{4}-\d\d-\d\d\.(html|csv|json)$/.test(got.name), 'a file is called ' + got.name);
     count += 1;
   };
@@ -630,6 +706,8 @@ async function checkButtons(devtools, ids, want) {
   await until(page, 'all days', `(() => { const b = [...document.querySelectorAll('.seg2 button')].find((x) => x.textContent === 'All'); b?.click(); return !!b; })()`);
   await until(page, 'all days on screen', `[...document.querySelectorAll('.seg2 button')].some((x) => x.textContent === 'All' && x.getAttribute('aria-checked') === 'true')`);
   await exports('usage', 'JSON', 'usage.json');
+  const theirs = (folder, part) => join(folder, readdirSync(join(out, folder)).find((n) => n.startsWith('murmur-' + part + '-2')));
+  await exports('the murmur or SendMessage table', 'CSV', theirs('usage-csv', 'usage-murmur-or-sendmessage'));
   // The seeded bus has no full day counted, so the page has no chart of other ways and no button for it.
   const charts = ['the daily numbers', 'the chart of what was left out'];
   for (const what of charts) {
@@ -639,8 +717,29 @@ async function checkButtons(devtools, ids, want) {
     twice((await grab(what, 'PNG')).bytes, svg.text, what);
     count += 1;
   }
+  await go('overview');
+  await until(page, 'the panels of Overview', `['Needs attention', 'Since you left', 'Groups'].every((t) =>
+    document.querySelector('section.panel[aria-label="' + t + '"]')?.getClientRects().length)`);
+  for (const [what, header] of [['the Needs attention list', 'What,From,Kind,Message,Thread,Since'],
+    ['the Since you left list', 'Message,Thread,Time,From,Kind,First line']]) {
+    const { text } = await grab(what, 'CSV');
+    check(text.replace('\ufeff', '').startsWith(header + '\r\n'), what + ': the CSV begins with ' + text.slice(0, 80));
+    count += 1;
+  }
+  // The command has the same table of all groups.
+  await exports('the Groups list', 'CSV', theirs('groups-csv', 'groups-groups'));
+  // Nobody wrote in the last hour: the tables are empty and the drawing is still there.
+  await go('map?period=hour');
+  await until(page, 'the empty map', `document.querySelector('.mp-note')?.textContent.includes('Nobody wrote')`);
+  const empty = (await grab('the map', 'HTML')).text;
+  check(empty.includes('<figure><svg') && empty.split('Nothing.').length === 3, 'the HTML of an empty map lacks the drawing or its two empty tables');
   await go('map?period=all');
   await until(page, 'the drawing', `!!document.querySelector('.mp-point')`);
+  await exports('the map', 'CSV', theirs('map-csv', 'map-map-pairs'));
+  const whole = (await grab('the map', 'HTML')).text;
+  const order = ['<figure><svg', '>Map pairs</h2>', '>Map sessions</h2>'].map((s) => whole.indexOf(s));
+  check(order.every((at, i) => at > (order[i - 1] ?? -1)) && whole.includes('<circle'), 'the HTML of the map: drawing and tables at ' + order);
+  count += 2;
   const drawing = await grab('the map', 'SVG');
   const file = join(work, 'map.svg');
   writeFileSync(file, drawing.bytes);
@@ -666,6 +765,8 @@ async function checkButtons(devtools, ids, want) {
   await toastSays(page, 'the refusal', 'this table holds only what the switch leaves out');
   await press(page, button('the Machines list'));
   await choose(page, 'Leave out folders and session ids');
+
+  await checkPanels({ page, go, grab });
 
   // Everything, in one file.
   await go('settings');
