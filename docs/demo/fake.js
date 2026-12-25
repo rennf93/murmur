@@ -187,6 +187,100 @@ const more = seed(['test-runner', 'api-builder', 3400, 'status', 'Round 500: sti
 threads.get(soak.threadId).continuedBy = more.threadId;
 threads.get(more.threadId).continues = soak.threadId;
 
+/* ---------- the assistant ---------- */
+
+// Its settings and what it did: invented. titles and themes are by thread; named holds the threads the owner named.
+const assistant = { on: true, provider: 'claude', model: 'haiku', address: null, limit: 50000, used: 18400, titles: {}, changes: [], named: [], filed: [] };
+const threadStarting = (text) => [...threads.keys()].find((id) => firstLine(inThread(id)[0].body).startsWith(text));
+
+// Oldest first: the opening line, the topic if it gets one, the title, then theme, team and whether it was taken back.
+[
+  ['May the nightly job run', null, 'Nightly job moved from 04:00 to 02:00', { undone: true }],
+  ['Schema drift in the orders table', null, 'Orders columns differ between migration and model', {}],
+  ['Find why the daily report', 'Report speed', 'Daily report slowed by a missing customer index', { theme: 'Warehouse' }],
+  ['Should the guide name', 'Export route', 'Old export route left out of the guide', { group: 'team-docs' }],
+  ['Which retry limit', null, 'Job queue retries: three or five', {}],
+].forEach(([opening, topic, title, o], i) => {
+  const threadId = threadStarting(opening);
+  const meta = threads.get(threadId);
+  if (topic) meta.name = topic;
+  // The one with a theme has no team, the one that was filed had none before.
+  if (o.theme) meta.group = null;
+  if (o.group) meta.group = o.group;
+  const at = ago(600 - i * 100);
+  assistant.changes.unshift({ id: i + 1, threadId, at, model: 'haiku', titleWas: null, title, groupWas: null, groupNow: o.group || null, undoneAt: o.undone ? at + MIN : null });
+  if (!o.undone) assistant.titles[threadId] = { title, ...(o.theme ? { theme: o.theme } : {}) };
+});
+
+const ownName = (threadId) => !!threads.get(threadId).name && (assistant.named.includes(threadId) || assistant.named.includes(firstPart(threadId)));
+// As the broker: what the owner's answers carry beside the name. label: the owner's name, the title, the topic, the first line.
+function shown(threadId) {
+  const { title, theme } = assistant.titles[firstPart(threadId)] || {};
+  const own = ownName(threadId);
+  const change = assistant.changes.find((c) => c.threadId === firstPart(threadId) && c.undoneAt === null);
+  return {
+    ...(title && !own ? { title, titleBy: 'assistant' } : {}),
+    ...(theme ? { theme } : {}),
+    ...(change ? { undo: change.id } : {}),
+    label: (own ? null : title) || threads.get(threadId).name || firstLine(inThread(threadId)[0].body).slice(0, 100),
+  };
+}
+
+const PROVIDERS = ['claude', 'codex', 'hummin', 'local'];
+const MODEL_LISTS = {
+  claude: ['haiku', 'sonnet', 'opus', 'fable'],
+  codex: ['gpt-5-mini', 'gpt-5'],
+  hummin: ['glm/glm-4.6-flash', 'glm/glm-4.6'],
+  local: ['qwen3-30b', 'llama-3.3-8b'],
+};
+const NO_ADDRESS = { reason: 'give the address of the server first' };
+const assistantView = () => {
+  const { titles, named, filed, changes, ...set } = assistant;
+  return { ...set, here: true, changes: changes.map((c) => ({ ...c, label: shown(c.threadId).label })) };
+};
+
+function assistantWrite(b) {
+  need(b.on === undefined || typeof b.on === 'boolean', 'on must be true or false');
+  need(b.provider === undefined || PROVIDERS.includes(b.provider), 'provider must be one of ' + PROVIDERS.join(', '));
+  need(b.model === undefined || /^[^-\s]/.test(b.model), 'a model is a name of at most 200 characters');
+  need(b.address === undefined || b.address === null || /^https?:\/\/[^/?#@]+\/?$/.test(b.address), 'the address is http or https with nothing after the name and port');
+  need(b.limit === undefined || (Number.isInteger(b.limit) && b.limit >= 1), 'the daily limit is a whole number of tokens, 1 or more');
+  for (const key of ['on', 'provider', 'model', 'address', 'limit']) if (b[key] !== undefined) assistant[key] = b[key];
+  if (assistant.address) assistant.address = assistant.address.replace(/\/$/, '');
+  return assistantView();
+}
+
+const assistantModels = (b) => (b.provider === 'local' && !(b.address || assistant.address) ? NO_ADDRESS : { models: MODEL_LISTS[b.provider] || [] });
+
+// [opening line, title, team, theme] of what Try it answers.
+const TRIES = [
+  ['Which time format', 'Time format of the news feed', 'team-api', ''],
+  ['May I add an index', 'Index on the region column of orders', 'team-data', ''],
+  ['Is the export endpoint', 'Calling the export endpoint twice', 'team-api', ''],
+];
+function assistantTry() {
+  if (assistant.provider === 'local' && !assistant.address) return { ok: false, ...NO_ADDRESS };
+  if (assistant.provider !== 'local' && assistant.used >= assistant.limit) return { ok: false, reason: 'the daily limit is used up' };
+  const tokens = 2100;
+  if (assistant.provider !== 'local') assistant.used += tokens;
+  return { ok: true, tokens, ms: 1800, threads: TRIES.map(([opening, title, team, theme]) => ({ threadId: threadStarting(opening), title, team, theme })) };
+}
+
+// Takes back a change and every later one of that thread.
+function assistantUndo(b) {
+  const entry = assistant.changes.find((c) => c.id === b.change && c.undoneAt === null);
+  if (!entry) return { undone: false };
+  const { threadId } = entry;
+  const taken = assistant.changes.filter((c) => c.threadId === threadId && c.id >= entry.id && c.undoneAt === null);
+  if (entry.titleWas) assistant.titles[threadId] = { title: entry.titleWas };
+  else delete assistant.titles[threadId];
+  const filing = taken.find((c) => c.groupNow !== null);
+  const meta = threads.get(threadId);
+  if (filing && meta.group === filing.groupNow && !assistant.filed.includes(threadId)) meta.group = filing.groupWas;
+  for (const c of taken) c.undoneAt = Date.now();
+  return { undone: true };
+}
+
 /* ---------- what one message or thread looks like ---------- */
 
 const summary = (m) => ({
@@ -196,11 +290,11 @@ const summary = (m) => ({
   ...(m.everyone ? { everyone: true } : {}),
 });
 const full = (m) => ({ ...summary(m), body: m.body });
-const info = (threadId) => ({ threadId, ...threads.get(threadId) });
+const info = (threadId) => ({ threadId, ...threads.get(threadId), ...shown(threadId) });
 const UNREAD = ['queued', 'sent', 'delivered'];
 const asks = (m) => m.kind !== 'fyi' && m.kind !== 'status';
 const waitsFor = (handle) => messages.filter((m) => m.deliveries.some((d) => d.recipient === handle && UNREAD.includes(d.state)));
-const subject = (threadId) => threads.get(threadId).name || firstLine(inThread(threadId)[0].body).slice(0, 100);
+const subject = (threadId) => shown(threadId).label;
 const participants = (list) => [...new Set(list.flatMap((m) => [m.sender, ...m.deliveries.map((d) => d.recipient)]))].sort();
 // Who only heard a later announcement is not one of the thread's people.
 const audienceOf = (list) => participants(list[0].everyone ? list : list.map((m) => (m.everyone ? { ...m, deliveries: [] } : m)))
@@ -251,7 +345,7 @@ function threadEntry(threadId) {
     threadId, latestSeq: last.seq, lastAt: last.createdAt, participants: audienceOf(list), messages: list.length,
     first: firstLine(list[0].body).slice(0, 100), latest: { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) },
     groups: list[0].groups, name: meta.name, state: meta.state, archived: meta.archived,
-    group: meta.group, parent: meta.parent, waitsFor: waitingIn(list),
+    group: meta.group, parent: meta.parent, waitsFor: waitingIn(list), ...shown(threadId),
     pending: list.filter((m) => m.deliveries.some((d) => d.recipient === OWNER && UNREAD.includes(d.state))).length,
     kinds: KINDS.filter((k) => list.some((m) => m.kind === k)),
   };
@@ -283,7 +377,12 @@ function threadList(q) {
     .filter((t) => !group || ofGroup(t.threadId, group))
     .filter((t) => !person || participants(inThread(t.threadId)).includes(person))
     .filter((t) => !kinds.length || t.kinds.some((k) => kinds.includes(k)))
-    .filter((t) => (!text && !words.length) || (text && (subject(t.threadId).toLowerCase().includes(text) || text.replace(/^t/, '') === String(t.threadId))) || hitIn(t.threadId))
+    .filter((t) => {
+      const title = (t.title || '').toLowerCase();
+      const heading = (t.name || t.first).toLowerCase();
+      return (!text && !words.length) || (text && (heading.includes(text) || title.includes(text) || text.replace(/^t/, '') === String(t.threadId)))
+        || (words.length && title && words.every((w) => title.includes(w))) || hitIn(t.threadId);
+    })
     .filter((t) => t.lastAt < beforeAt || (t.lastAt === beforeAt && t.threadId < beforeId))
     .sort((a, b) => b.lastAt - a.lastAt || b.threadId - a.threadId)
     .slice(0, Number(q.get('limit') || 30))
@@ -394,7 +493,7 @@ function inbox(q) {
     threads: ids.map((threadId) => {
       const list = mine.filter((m) => m.threadId === threadId);
       const { group, name } = threads.get(threadId);
-      return { threadId, group, name, latestSeq: list[list.length - 1].seq, unread: list.length, messages: list.map(summary) };
+      return { threadId, group, name, ...shown(threadId), latestSeq: list[list.length - 1].seq, unread: list.length, messages: list.map(summary) };
     }).sort((a, b) => b.latestSeq - a.latestSeq),
   };
 }
@@ -604,7 +703,9 @@ function usage(q) {
     };
   });
   const versus = { ...versusOf(between(...span)), found: sessions.reduce((n, s) => n + s.parts.found, 0) };
+  const shownDays = Array.from({ length: day ? 1 : 14 - first }, (_, k) => first + k);
   return {
+    ...(group || handle ? {} : { assistant: shownDays.map((i) => ({ day: date(i), model: assistant.model, tokens: i === 13 ? assistant.used : 9000 + ((i * 7919) % 14000) })) }),
     ...(day ? { day } : {}),
     ...(handle ? { handle } : {}),
     since: date(0),
@@ -785,7 +886,8 @@ function send(b) {
   // The written list alone says where a thread belongs: whom the text brings in does not.
   const own = group ? group.name : handles.length ? homeOf(handles[0]) : null;
   if (threadId === null && group && b.topic) {
-    threadId = [...threads].find(([, t]) => t.group === group.name && sameTopic(t.name, b.topic))?.[0] ?? newThread(own, null, b.topic);
+    threadId = [...threads].find(([, t]) => t.group === group.name && sameTopic(t.name, b.topic))?.[0];
+    if (threadId === undefined) assistant.named.push(threadId = newThread(own, null, b.topic));
   } else if (threadId === null) {
     threadId = group && !b.newThread && group.threadId !== null ? group.threadId : newThread(own);
     if (group && !b.newThread) group.threadId = threadId;
@@ -847,7 +949,10 @@ function takeOut(threadId, handle, left) {
 function threadUpdate(b) {
   const meta = threads.get(b.threadId);
   need(meta, 'unknown thread: ' + b.threadId, 'unknown_thread');
-  if (b.name !== undefined) meta.name = (b.name || '').trim() || null;
+  if (b.name !== undefined) {
+    meta.name = (b.name || '').trim() || null;
+    assistant.named.push(b.threadId);
+  }
   if (b.state === 'resolved' && meta.state !== 'resolved') {
     tellOthers(b.threadId, 'Resolved this thread.');
     mark(inThread(b.threadId).map((m) => m.id), OWNER);
@@ -857,6 +962,7 @@ function threadUpdate(b) {
   if (b.group !== undefined) {
     need(b.group === null || groups.some((g) => g.name === b.group.replace(/^@/, '')), 'unknown group: ' + b.group, 'unknown_group');
     meta.group = b.group === null ? null : b.group.replace(/^@/, '');
+    assistant.filed.push(b.threadId);
   }
   if (b.left !== undefined) takeOut(b.threadId, b.handle, b.left);
   return info(b.threadId);
@@ -881,6 +987,7 @@ function groupWrite(b) {
   if (b.action === 'delete') {
     groups = groups.filter((g) => g !== group);
     for (const t of threads.values()) if (t.group === group.name) t.group = null;
+    moveChanges(group.name, null);
   }
   else if (b.action === 'add') group.members = [...new Set([...group.members, ...members])];
   else if (b.action === 'remove') group.members = group.members.filter((h) => !members.includes(h));
@@ -890,9 +997,14 @@ function groupWrite(b) {
     const to = groupName(b.to);
     for (const m of messages) m.groups = m.groups.map((g) => (g === group.name ? to : g));
     for (const t of threads.values()) if (t.group === group.name) t.group = to;
+    moveChanges(group.name, to);
     group.name = to;
   } else need(false, 'unknown action: ' + b.action);
   return groupList(false);
+}
+
+function moveChanges(from, to) {
+  for (const c of assistant.changes) if (c.groupNow === from) c.groupNow = to;
 }
 
 // A new name shows everywhere the old one did.
@@ -992,6 +1104,11 @@ const ROUTES = {
   'GET /api/ntfy': () => phone,
   'POST /api/ntfy': (_q, b) => phoneWrite(b),
   'POST /api/ntfy/test': () => ({ sent: false, reason: 'the demo sends nothing' }),
+  'GET /api/assistant': assistantView,
+  'POST /api/assistant': (_q, b) => assistantWrite(b),
+  'POST /api/assistant/models': (_q, b) => assistantModels(b),
+  'POST /api/assistant/try': assistantTry,
+  'POST /api/assistant/undo': (_q, b) => assistantUndo(b),
   'GET /api/who': () => ({ murmur: VERSION, proof: 'demo' }),
   // Served by the EventSource below.
   'GET /api/stream': () => ({}),
@@ -1121,7 +1238,7 @@ setInterval(tell, 7000);
 
 // Every page of the dashboard is a document of its own, so what happened is put away and read back by the next.
 function save() {
-  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers };
+  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers, assistant };
   try {
     tab.setItem('demo-state', JSON.stringify(state));
   } catch (_) { /* full: the next page starts over */ }
@@ -1138,6 +1255,7 @@ if (saved) {
   refused.splice(0, refused.length, ...saved.refused);
   paused.splice(0, paused.length, ...saved.paused);
   Object.assign(access, saved.access);
+  Object.assign(assistant, saved.assistant);
   ({ nextMessage, nextThread, answered, told, browsers, due } = saved);
   for (const [id] of due) setTimeout(() => answerNow(id), 2500);
 }
