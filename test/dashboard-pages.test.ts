@@ -1647,11 +1647,45 @@ describe('the Assistant section in Settings', () => {
 
   it.each<[string, string, Record<string, unknown>]>([
     ['the switch', 'assistant', { on: true }],
-    ['a provider', 'provider:codex', { provider: 'codex' }],
   ])('saves %s', async (_, key, body) => {
     const got = await assistant(view(), { assistant: view(body) });
     got.press(key);
     await vi.waitFor(() => expect(got.posted).toEqual([{ url: 'api/assistant', body }]));
+  });
+
+  it('changes nothing on a press of another provider: it lists its models, and one of them saves both at once', async () => {
+    const got = await assistant(view({ on: true }), { models: { models: ['gpt-5'] }, assistant: view({ on: true, provider: 'codex', model: 'gpt-5' }) });
+    got.press('provider:codex');
+    await vi.waitFor(() => expect(got.k('model:gpt-5')).toBeDefined());
+    expect(got.sec.textContent).toContain('Until then haiku stays in use.');
+    expect(got.sec.textContent).toContain('OpenAI');
+    expect(got.posted).toEqual([{ url: 'api/assistant/models', body: { provider: 'codex' } }]);
+    got.press('model:gpt-5');
+    await vi.waitFor(() => expect(got.posted.at(-1)).toEqual({ url: 'api/assistant', body: { provider: 'codex', model: 'gpt-5' } }));
+    await vi.waitFor(() => expect(got.sec.textContent).not.toContain('Not saved yet'));
+  });
+
+  it('asks for the address of a local server first, and goes back with nothing saved', async () => {
+    const got = await assistant(view(), { models: { models: ['qwen'] } });
+    got.press('provider:local');
+    expect(got.k('browse')).toBeUndefined();
+    const box = got.k('address');
+    box.value = 'http://127.0.0.1:8080';
+    (box.listeners.input as () => void)();
+    got.press('save-address');
+    await vi.waitFor(() => expect(got.k('model:qwen')).toBeDefined());
+    got.press('keep');
+    expect(got.sec.textContent).not.toContain('Not saved yet');
+    expect(got.posted).toEqual([{ url: 'api/assistant/models', body: { provider: 'local', address: 'http://127.0.0.1:8080' } }]);
+  });
+
+  it('shows the newest five changes, and the rest with their count on a press', async () => {
+    const changes = [1, 2, 3, 4, 5, 6, 7].map((id) => change({ id, title: 'Change ' + String(id) }));
+    const got = await assistant(view({ changes }));
+    expect(got.sec.textContent).not.toContain('Change 6');
+    expect(got.k('all').textContent).toBe('Show all 7');
+    got.press('all');
+    expect(got.sec.textContent).toContain('Change 7');
   });
 
   it('asks for the models on a press, and takes the one pressed', async () => {

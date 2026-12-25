@@ -1,8 +1,10 @@
 /* The Assistant section of Settings. Its parts share one object, as: the card, what the server last said (v), what is typed and
-   not saved, the models once asked for, the last trial and the page's kit. */
+   not saved, the provider being chosen (pick), the models once asked for, the last trial and the page's kit. */
 import { h } from './dom.js';
 import { api } from './api.js';
 import { DATE_SHORT, TIME, fmtN, now } from './format.js';
+// How many changes stand open before the rest is asked for.
+const FIRST = 5;
 import { thread } from './links.js';
 import { toast } from './windows.js';
 
@@ -12,7 +14,7 @@ const PROVIDERS = [['claude', 'Claude'], ['codex', 'Codex'], ['hummin', 'Hummin'
 /** Who gets the parts of messages the assistant reads. */
 function goes({ provider, model }) {
   if (provider === 'local') return 'Local: nothing leaves your network.';
-  if (provider === 'hummin') return 'Parts of your messages go to the company behind the Hummin model: ' + model.split('/')[0] + '.';
+  if (provider === 'hummin') return 'Parts of your messages go to the company behind the Hummin model' + (model ? ': ' + model.split('/')[0] : '') + '.';
   return 'Parts of your messages go to ' + (provider === 'codex' ? 'OpenAI.' : 'Anthropic.');
 }
 const at = (ms) => TIME.format(ms) + (DATE_SHORT.format(ms) === DATE_SHORT.format(now()) ? '' : ' on ' + DATE_SHORT.format(ms));
@@ -23,21 +25,37 @@ async function change(as, body, k) {
   try {
     as.v = await post('', body);
     as.typed.delete(k);
+    if (body.provider !== undefined) as.pick = null;
     // The list and the trial were another setup's.
     if (body.provider !== undefined || body.address !== undefined) as.models = null;
     if (body.provider !== undefined || body.model !== undefined) as.tried = null;
   } catch (e) { toast(e.message, 'err'); }
   paint(as);
 }
+/* What a model is asked of: the provider being chosen, else the one in use. */
+const chosen = (as) => as.pick || as.v;
+/* One request holds a new provider with its model and address, so no setup ever pairs one with another's model. */
+function take(as, model) {
+  const { pick } = as;
+  change(as, pick ? { provider: pick.provider, model, ...(pick.address ? { address: pick.address } : {}) } : { model }, 'model');
+}
+function choose(as, provider) {
+  as.pick = provider === as.v.provider ? null : { provider, address: as.v.address };
+  as.models = null;
+  as.typed.delete('model');
+  as.typed.delete('find');
+  if (as.pick && (provider !== 'local' || as.v.address)) browse(as);
+  else paint(as);
+}
 /* A field and its Save button; Enter saves too. */
-function field(as, k, label, value, more, body) {
+function field(as, k, label, value, more, save) {
   const input = h('input', { type: 'text', 'data-k': k, 'aria-label': label, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', ...more });
   input.value = as.typed.get(k) ?? value;
   input.addEventListener('input', () => as.typed.set(k, input.value));
-  const save = () => { if (input.value.trim()) change(as, body(input.value.trim()), k); };
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+  const typed = () => { if (input.value.trim()) save(input.value.trim()); };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
   const what = label.toLowerCase();
-  return [h('div', { class: 'field' }, input), as.kit.btn('save-' + k, 'Save', 'Save the ' + what, save, 'btn-outline', 'Save ' + what)];
+  return [h('div', { class: 'field' }, input), as.kit.btn('save-' + k, 'Save', 'Save the ' + what, typed, 'btn-outline', 'Save ' + what)];
 }
 /* The provider's own list, asked for only on a press. The box narrows it without a repaint, which would take the focus. */
 function modelList(as) {
@@ -45,8 +63,8 @@ function modelList(as) {
   const fill = () => {
     const q = (as.typed.get('find') || '').trim().toLowerCase();
     const found = as.models.models.filter((m) => m.toLowerCase().includes(q));
-    list.replaceChildren(...found.map((m) => as.kit.btn('model:' + m, m, 'Use this model', () => change(as, { model: m }),
-      m === as.v.model ? 'btn-primary' : 'btn-outline')));
+    list.replaceChildren(...found.map((m) => as.kit.btn('model:' + m, m, 'Use this model', () => take(as, m),
+      !as.pick && m === as.v.model ? 'btn-primary' : 'btn-outline')));
     if (!found.length) list.append(h('span', { class: 'set-d', text: 'No model matches.' }));
   };
   const input = h('input', { type: 'text', 'data-k': 'find', 'aria-label': 'Search models', placeholder: 'Search models',
@@ -57,16 +75,21 @@ function modelList(as) {
   return [h('div', { class: 'field set-more' }, input), list];
 }
 async function browse(as) {
+  const asked = chosen(as);
+  const { provider, address } = asked;
   try {
-    const { provider, address } = as.v;
-    as.models = await post('/models', { provider, ...(provider === 'local' && address ? { address } : {}) });
+    const got = await post('/models', { provider, ...(provider === 'local' && address ? { address } : {}) });
+    // Another provider was pressed meanwhile: this list is not its.
+    if (chosen(as).provider !== provider) return;
+    as.models = got;
   } catch (e) { toast(e.message, 'err'); }
   paint(as);
 }
 function modelRow(as) {
-  const { v, kit, models } = as;
+  const { v, kit, models, pick } = as;
+  if (pick && pick.provider === 'local' && !pick.address) return null;
   return kit.row('Model', models?.reason ? 'No list: ' + models.reason + '. Type the exact name.' : null, h('div', { class: 'set-ctl' },
-    field(as, 'model', 'Model', v.model, {}, (model) => ({ model })),
+    field(as, 'model', 'Model', pick ? '' : v.model, {}, (model) => take(as, model)),
     kit.btn('browse', 'Show models', 'Ask the provider which models it has', () => browse(as), 'btn-ghost'),
     models?.models ? modelList(as) : null), true);
 }
@@ -98,6 +121,18 @@ function changeRow(as, c) {
     ? as.kit.btn('undo:' + c.id, 'Undo', 'Take back this change and the later ones of its thread', () => undo(as, c.id), 'btn-outline', 'Undo ' + c.title)
     : h('span', { class: 'set-d', text: 'Undone' })));
 }
+/* The newest changes, and the rest on a press. */
+function changeRows(as) {
+  const all = as.v.changes || [];
+  if (as.all || all.length <= FIRST) return all.map((c) => changeRow(as, c));
+  const more = as.kit.btn('all', 'Show all ' + fmtN(all.length), 'List the rest here', () => {
+    as.all = true;
+    paint(as);
+    // The button went: the focus goes to the first change it brought.
+    as.card.querySelector('[data-k="open:' + all[FIRST].id + '"]')?.focus();
+  }, 'btn-ghost');
+  return [...all.slice(0, FIRST).map((c) => changeRow(as, c)), h('div', { class: 'set-row end' }, more)];
+}
 /* A pause or failure, in the provider's own words. */
 function trouble({ v }) {
   return [
@@ -106,6 +141,21 @@ function trouble({ v }) {
     v.error ? 'Last error, ' + at(v.error.at) + ', ' + v.error.model + ': ' + v.error.message : null,
     v.pausedUntil ? 'Paused until ' + at(v.pausedUntil) + '.' : null,
   ].filter(Boolean).map((text) => h('p', { class: 'set-note', role: 'status', text }));
+}
+/* Until a model is chosen the old setup stays: said with the way back. */
+function pending(as) {
+  const { pick, v, kit } = as;
+  if (!pick) return null;
+  const name = PROVIDERS.find(([id]) => id === pick.provider)[1];
+  return kit.row('Not saved yet', 'Choose a model to change to ' + name + '. ' + goes({ ...pick, model: '' }) + ' Until then ' + v.model + ' stays in use.',
+    kit.btn('keep', 'Keep ' + v.model, 'Leave the setup as it is', () => choose(as, v.provider), 'btn-outline'));
+}
+function addressRow(as) {
+  const { pick, v, kit } = as;
+  if (chosen(as).provider !== 'local') return null;
+  const save = pick ? (address) => { pick.address = address; as.typed.delete('address'); browse(as); } : (address) => change(as, { address }, 'address');
+  return kit.row('Address', 'The server that speaks for the model, on this computer or your network.', h('div', { class: 'set-ctl' },
+    field(as, 'address', 'Address', chosen(as).address || '', { placeholder: 'http://127.0.0.1:8080' }, save)), true);
 }
 const usedSays = (v) => (v.provider === 'local' ? 'Local calls are not counted.' : fmtN(v.used) + ' of ' + fmtN(v.limit) + ' tokens used today.');
 /* On another device: what is set, and nothing to press. */
@@ -119,8 +169,9 @@ function setUp(as) {
   const sw = kit.switchEl('Assistant', v.on, 'Off: nothing is read and no model is asked', (on) => change(as, { on }));
   sw.dataset.k = 'assistant';
   const pills = h('div', { class: 'set-ctl', role: 'group', 'aria-label': 'Provider' }, PROVIDERS.map(([id, label]) => {
-    const b = kit.btn('provider:' + id, label, 'Ask through ' + label, () => change(as, { provider: id }), v.provider === id ? 'btn-primary' : 'btn-outline');
-    b.setAttribute('aria-pressed', String(v.provider === id));
+    const on = chosen(as).provider === id;
+    const b = kit.btn('provider:' + id, label, 'Ask through ' + label, () => choose(as, id), on ? 'btn-primary' : 'btn-outline');
+    b.setAttribute('aria-pressed', String(on));
     return b;
   }));
   const trial = kit.btn('try', as.tried === 'asking' ? 'Asking...' : 'Try it', 'Name up to three recent threads, and change nothing',
@@ -128,11 +179,11 @@ function setUp(as) {
   return [
     kit.row('Assistant', DOES + goes(v), sw),
     kit.row('Provider', null, pills),
+    pending(as),
+    addressRow(as),
     modelRow(as),
-    v.provider === 'local' ? kit.row('Address', 'The server that speaks for the model, on this computer or your network.', h('div', { class: 'set-ctl' },
-      field(as, 'address', 'Address', v.address || '', { placeholder: 'http://127.0.0.1:8080' }, (address) => ({ address }))), true) : null,
     kit.row('Daily limit', v.used === undefined ? 'Tokens a day.' : usedSays(v), h('div', { class: 'set-ctl' },
-      field(as, 'limit', 'Daily limit', String(v.limit), { inputmode: 'numeric' }, (text) => ({ limit: Number(text) }))), true),
+      field(as, 'limit', 'Daily limit', String(v.limit), { inputmode: 'numeric' }, (text) => change(as, { limit: Number(text) }, 'limit'))), true),
     kit.row('Try it', 'Shows what it would do.', trial),
     ...triedRows(as),
   ];
@@ -145,7 +196,7 @@ function paint(as) {
     card.replaceChildren(kit.row('Assistant', 'Set it on the computer that runs murmur.', null));
     return;
   }
-  card.replaceChildren(...[...(v.here ? setUp(as) : readOnly(as)), ...trouble(as), ...(v.changes || []).map((c) => changeRow(as, c))].filter(Boolean));
+  card.replaceChildren(...[...(v.here ? setUp(as) : readOnly(as)), ...trouble(as), ...changeRows(as)].filter(Boolean));
   if (had) card.querySelector('[data-k="' + had + '"]')?.focus({ preventScroll: true });
 }
 async function refresh(as) {
@@ -162,6 +213,6 @@ async function refresh(as) {
 }
 export function assistantSection(kit) {
   const sec = kit.section('Assistant');
-  const as = { card: sec.lastChild, kit, v: null, drawn: '', models: null, tried: null, typed: new Map() };
+  const as = { card: sec.lastChild, kit, v: null, drawn: '', pick: null, models: null, tried: null, all: false, typed: new Map() };
   return { sec, refresh: () => refresh(as) };
 }
