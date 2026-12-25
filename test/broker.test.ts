@@ -4754,6 +4754,7 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const plain = JSON.stringify(stack.core.inbox('beta', true, true));
     expect(await ask(beta, 'beta')).toBe(JSON.stringify(stack.core.inbox('beta', true)));
     expect(await ask(command, 'beta')).toBe(plain);
+    expect((JSON.parse(await ask(page, 'beta')) as InboxResult).upTo).toBe(stack.store.newestMessageId());
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).threads).toEqual(
       (JSON.parse(plain) as InboxResult).threads.map((t) => ({ ...t, group: 'crew', name: 'releases' })));
     expect(owner).not.toBe('beta');
@@ -4777,6 +4778,7 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     expect(found.hits.map((h) => h.id)).toEqual([sent.messageId]);
     const theirs = await req<InboxResult>(owner.client, { type: 'inbox', unreadOnly: true, handle: 'beta' });
     expect(theirs).toMatchObject({ handle: 'beta', unreadTotal: 1 });
+    expect(theirs).not.toHaveProperty('upTo');
     expect(await req<InboxResult>(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'alpha' })).toMatchObject({ handle: 'alpha' });
     await expect(req(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'beta' })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner reads another inbox' });
     await expect(req(owner.client, { type: 'inbox', unreadOnly: true, handle: 'ghost' })).rejects.toMatchObject({ code: 'unknown_handle' });

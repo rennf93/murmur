@@ -1325,6 +1325,10 @@ export class Store {
     return rec?.n ?? null;
   }
 
+  newestMessageId(): number {
+    return (this.stmt('SELECT COALESCE(MAX(id), 0) AS n FROM messages').get() as CountRecord).n;
+  }
+
   // The newest thread that goes on from this one.
   continuationOf(threadId: number): number | null {
     return (this.stmt('SELECT MAX(id) AS n FROM threads WHERE continues = ?').get(threadId) as { n: number | null }).n;
