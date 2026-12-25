@@ -389,7 +389,7 @@ function inbox(q) {
   return {
     handle,
     upTo: nextMessage - 1,
-    ...(handle === OWNER ? { waits: [...new Map(mine.filter((m) => waitingOn(m).includes(OWNER)).map((m) => [firstPart(m.threadId), m.id])).values()] } : {}),
+    ...(handle === OWNER ? { waits: [...new Map(mine.filter((m) => waitingOn(m).includes(OWNER)).map((m) => [firstPart(m.threadId), m.id]))].map(([conversation, id]) => ({ conversation, id })) } : {}),
     unreadTotal: mine.length,
     threads: ids.map((threadId) => {
       const list = mine.filter((m) => m.threadId === threadId);

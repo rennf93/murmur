@@ -4754,11 +4754,12 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     await ask(first.threadId, 'fyi');
     const other = await ask(null, 'action');
     const inbox = (): Promise<InboxResult> => req<InboxResult>(page.client, { type: 'inbox', unreadOnly: true });
-    expect((await inbox()).waits).toEqual([newer.messageId, other.messageId]);
+    const waits = (sent: SendResult): object => ({ conversation: sent.threadId, id: sent.messageId });
+    expect((await inbox()).waits).toEqual([waits(newer), waits(other)]);
     await req(page.client, { type: 'read', ids: [newer.messageId] });
     await req(page.client, { type: 'ack', ids: [newer.messageId] });
     await req(page.client, { type: 'thread-update', threadId: other.threadId, archived: true });
-    expect(await inbox()).toMatchObject({ waits: [first.messageId], unreadTotal: 3 });
+    expect(await inbox()).toMatchObject({ waits: [waits(first)], unreadTotal: 3 });
   });
 
   it('says the group and name of each inbox thread to the dashboard alone', async () => {

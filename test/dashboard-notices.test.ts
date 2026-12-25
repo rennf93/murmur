@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 interface Waiting { threadId: number; group?: string | null; messages: Array<{ id: number; sender: string; firstLine: string; kind: string | null }> }
-interface Told { told: number; upTo: number; waiting: Array<{ threadId: number; id: number; title: string; body: string; url: string }> }
+interface Told { told: number; upTo: number; waiting: Array<{ conversation: number; threadId: number; id: number; title: string; body: string; url: string }> }
 
 const waits = (threadId: number, id: number, more: { group?: string; line?: string; kind?: string | null } = {}): Waiting => ({ threadId, group: more.group ?? null,
   messages: [{ id, sender: 'ann', firstLine: more.line ?? 'Which port?', kind: more.kind === undefined ? 'question' : more.kind }] });
@@ -51,7 +51,7 @@ describe('what a page tells the notifications worker', () => {
     notices.watchNotices();
     const upTo = (threads: Waiting[]): number => Math.max(0, ...threads.flatMap((x) => x.messages.map((m) => m.id)));
     const inbox = async (...threads: Waiting[]): Promise<void> => {
-      state.inbox = { threads, upTo: upTo(threads), waits: threads.flatMap((x) => x.messages.map((m) => m.id)) };
+      state.inbox = { threads, upTo: upTo(threads), waits: threads.map((x) => ({ conversation: x.threadId, id: x.messages[0]!.id })) };
       redraw('list');
       await vi.advanceTimersByTimeAsync(0);
     };
@@ -75,7 +75,7 @@ describe('what a page tells the notifications worker', () => {
     'names who asks %s, the first line and where a click leads', async (_n, group, title) => {
       const at = await page({ told: 1 });
       await at.inbox(waits(7, 3, { group }));
-      expect(at.said).toEqual([{ told: 1, upTo: 3, waiting: [{ threadId: 7, id: 3, title, body: 'Which port?', url: 'http://localhost/chat/t7/m3' }] }]);
+      expect(at.said).toEqual([{ told: 1, upTo: 3, waiting: [{ conversation: 7, threadId: 7, id: 3, title, body: 'Which port?', url: 'http://localhost/chat/t7/m3' }] }]);
     });
 
   it('waits for a worker that has just been installed, in a scope of its own', async () => {
@@ -96,14 +96,14 @@ describe('what a page tells the notifications worker', () => {
     expect(at.register).toHaveBeenCalledTimes(1);
   });
 
-  it('gives in each thread the message the broker says waits, whatever else is unread there', async () => {
+  it('gives in each conversation the message the broker says waits, whatever else is unread there', async () => {
     const at = await page({ told: 1 });
     const two = waits(1, 2, { line: 'Older?' });
     two.messages.push(...waits(1, 3, { line: 'Newer?', kind: 'blocker' }).messages, ...waits(1, 4, { kind: 'answer' }).messages);
-    at.state.inbox = { threads: [two, waits(2, 5), waits(4, 7, { kind: 'action' })], upTo: 7, waits: [3, 7] };
+    at.state.inbox = { threads: [two, waits(2, 5), waits(4, 7, { kind: 'action' })], upTo: 7, waits: [{ conversation: 1, id: 3 }, { conversation: 2, id: 7 }] };
     at.redraw('list');
     await vi.advanceTimersByTimeAsync(0);
-    expect(at.said[0]!.waiting.map((w) => [w.threadId, w.id, w.body])).toEqual([[1, 3, 'Newer?'], [4, 7, 'Which port?']]);
+    expect(at.said[0]!.waiting.map((w) => [w.conversation, w.threadId, w.id, w.body])).toEqual([[1, 1, 3, 'Newer?'], [2, 4, 7, 'Which port?']]);
   });
 
   it.each<[string, Parameters<typeof page>[0]]>([
@@ -247,11 +247,12 @@ describe('the notifications worker', () => {
     expect(w.openWindow).toHaveBeenCalled();
   });
 
-  it('goes back to the older question without a sound once the newer one is answered', async () => {
+  it.each([['thread', 1], ['thread that went on in another', 2]])('goes back to the older question of a %s without a sound once the newer one is done', async (_n, thread) => {
     const w = await worker();
-    await w.say(4, w.wait(1, 6));
-    await w.say(6, w.wait(1, 5));
+    await w.say(4, { ...w.wait(thread, 6), conversation: 1 });
+    await w.say(6, { ...w.wait(1, 5), conversation: 1 });
     expect(w.made.map((n) => [n.data.id, n.renotify])).toEqual([[6, true], [5, false]]);
+    expect(w.open()).toEqual([['murmur-thread-1', 5]]);
   });
 
   it('takes over the new words of a question asked again, without a sound', async () => {

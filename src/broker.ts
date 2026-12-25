@@ -1169,7 +1169,7 @@ export class Broker {
       const { group, name } = this.store.threadMeta(t.threadId)!;
       return { ...t, group, name };
     });
-    const waits = result.handle === conn.handle ? { waits: this.store.waitingOwner(result.handle).map((w) => w.id) } : {};
+    const waits = result.handle === conn.handle ? { waits: this.store.waitingOwner(result.handle).map(({ conversation, id }) => ({ conversation, id })) } : {};
     return { ...result, threads, upTo: this.store.newestMessageId(), ...waits };
   }
 

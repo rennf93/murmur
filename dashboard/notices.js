@@ -1,4 +1,4 @@
-/* Desktop notifications for what waits on the owner: one for each thread, gone when nothing there waits. notices-worker.js shows them. */
+/* Desktop notifications for what waits on the owner: one for each conversation, gone when nothing there waits. notices-worker.js shows them. */
 import { onRedraw, state } from './state.js';
 import { lsGet, lsSet, notifyOn } from './prefs.js';
 import { nameOf } from './format.js';
@@ -45,9 +45,11 @@ function notices() {
   const { upTo, waits } = last;
   const waiting = [];
   for (const t of last.threads) {
-    const m = t.messages.find((x) => waits.includes(x.id));
-    if (!m) continue;
-    waiting.push({ threadId: t.threadId, id: m.id, title: nameOf(m.sender) + (t.group ? ' in @' + t.group : ''), body: m.firstLine,
+    const w = waits.find((x) => t.messages.some((m) => m.id === x.id));
+    if (!w) continue;
+    const m = t.messages.find((x) => x.id === w.id);
+    waiting.push({ conversation: w.conversation, threadId: t.threadId, id: m.id,
+      title: nameOf(m.sender) + (t.group ? ' in @' + t.group : ''), body: m.firstLine,
       url: new URL(thread(t.threadId, m.id), location.href).href });
   }
   some = waiting.length > 0;

@@ -211,9 +211,9 @@ export interface InboxResult {
   unreadTotal: number;
   threads: InboxThread[];
   // Both only for the dashboard: the newest message of the bus when this was read, and in the owner's own inbox
-  // the newest message that waits for an answer in each conversation.
+  // the newest message that waits for an answer in each conversation, named by the first thread of it.
   upTo?: number;
-  waits?: number[];
+  waits?: Array<{ conversation: number; id: number }>;
 }
 
 // Digest by default: summaries only. full: true adds every body.
