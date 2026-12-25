@@ -2,7 +2,7 @@
    not saved, the provider being chosen (pick), the models once asked for, the last trial and the page's kit. */
 import { h } from './dom.js';
 import { api } from './api.js';
-import { DATE_SHORT, TIME, fmtN, now } from './format.js';
+import { DATE_SHORT, TIME, companyOf, fmtN, now } from './format.js';
 // How many changes stand open before the rest is asked for.
 const FIRST = 5;
 import { thread } from './links.js';
@@ -12,10 +12,9 @@ const ELSEWHERE = 'Change these on the computer that runs murmur.';
 const DOES = 'Gives new threads a short title, and a team or a theme. ';
 const PROVIDERS = [['claude', 'Claude'], ['codex', 'Codex'], ['hummin', 'Hummin'], ['local', 'Local']];
 /** Who gets the parts of messages the assistant reads. */
-function goes({ provider, model }) {
-  if (provider === 'local') return 'Local: nothing leaves your network.';
-  if (provider === 'hummin') return 'Parts of your messages go to the company behind the Hummin model' + (model ? ': ' + model.split('/')[0] : '') + '.';
-  return 'Parts of your messages go to ' + (provider === 'codex' ? 'OpenAI.' : 'Anthropic.');
+function goes(setup) {
+  const company = companyOf(setup);
+  return company ? 'Parts of your messages go to ' + company + '.' : 'Local: nothing leaves your network.';
 }
 const at = (ms) => TIME.format(ms) + (DATE_SHORT.format(ms) === DATE_SHORT.format(now()) ? '' : ' on ' + DATE_SHORT.format(ms));
 const post = (path, body) => api('/api/assistant' + path, { method: 'POST', body });

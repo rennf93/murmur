@@ -39,6 +39,8 @@ interface World {
   // Runs before an answer is made: a test changes the bus or throws here.
   before: (m: Record<string, any>) => void;
   asked: Array<Record<string, any>>;
+  // What the broker knows of commits, each with the threads and sessions it is listed for.
+  commits: Array<Record<string, any>>;
 }
 
 function world(o: Partial<World> = {}): World {
@@ -73,6 +75,7 @@ function world(o: Partial<World> = {}): World {
     ] }),
     before: () => undefined,
     asked: [],
+    commits: [],
     ...o,
   };
 }
@@ -91,6 +94,10 @@ function answer(w: World, m: Record<string, any>): unknown {
   if (m.type === 'health') return w.health;
   if (m.type === 'map') return { pairs: [{ a: 'ann', b: 'bob', count: 2, threads: 1, at: 9 }], sessions: [{ handle: 'ann', sent: 2, threads: 1, at: 9 }] };
   if (m.type === 'inbox') return w.inbox(m.handle);
+  if (m.type === 'commits') {
+    if (m.action === 'one') return structuredClone(w.commits.find((c) => c.repo === m.repo && c.sha === m.sha));
+    return { on: true, commits: w.commits.filter((c) => c.of.includes(m.thread ?? m.session)) };
+  }
   if (m.type === 'tail') return { messages: all.filter((x) => x.id > m.afterId).slice(0, 2) };
   if (m.type === 'thread') return structuredClone(w.threads.find((t) => t.threadId === m.threadId));
   if (m.type === 'threads') {
@@ -258,6 +265,45 @@ describe('a very large conversation or group', () => {
       return held.request<T>(m as Parameters<ExportContext['request']>[0]);
     } };
     await expect(runExport(ctx, request('group', { args: ['api'] }))).rejects.toThrow('read on: 2');
+  });
+});
+
+const made = (sha: string, of: Array<number | string>, more: object = {}): Record<string, unknown> => ({
+  of, repo: 'studio/api', sha, title: 'Limit ' + sha, at: 9, branch: 'main', files: ['src/limits.ts'], filesTotal: 1, checkpoint: null, sessions: ['ann'],
+  threads: [{ threadId: 1, label: 'Plan', named: true }], verdicts: [{ sender: 'bob', verdict: 'agree' }], earlier: 0, fresh: null, cached: null, ...more,
+});
+
+describe('the commits in an export', () => {
+  const commits = [made('aaa', [1, 3, 'ann'], { checkpoint: 'cp-77', points: { open: ['two instances count apart'], dropped: [] } }), made('bbb', [3], { at: 10 })];
+  const titles = (out: any): string[] => out.parts.map((p: any) => p.title);
+  const sheet = (out: any): any => out.parts.find((p: any) => p.title === 'Commits');
+
+  it.each<[string, string[]]>([['thread', ['1']], ['group', ['api']], ['session', ['ann']]])(
+    'of a %s are each there once, with what was asked, and without folders and ids where they are left out', async (what, args) => {
+      const full = sheet(await json(what, { args }, world({ commits })));
+      const column = (name: string): number => full.columns.findIndex((c: any) => c.name === name);
+      const limited = full.rows.find((r: unknown[]) => r[column('Commit')] === 'aaa');
+      expect([limited[column('Files')], limited[column('Checkpoint')], limited[column('Stayed open')], limited[column('Agreed')]])
+        .toEqual(['src/limits.ts', 'cp-77', 'two instances count apart', 'bob']);
+      expect(full.rows.map((r: unknown[]) => r[column('Commit')])).toEqual(what === 'session' ? ['aaa'] : ['bbb', 'aaa']);
+      for (const as of ['json', 'html']) {
+        expect((await exported(what, { args, as, noPaths: true }, world({ commits }))).text).not.toMatch(/src\/limits|cp-77/);
+      }
+    });
+
+  it('are in the export of everything, and nothing is added where there is none', async () => {
+    expect((await exported('all', { out: 'd' }, world({ commits }))).names).toEqual(['d']);
+    expect(titles(await json('thread', { args: ['1'] }))).not.toContain('Commits');
+  });
+
+  it('are said to be missing where the broker refuses to read them', async () => {
+    const w = world({ before: (m) => {
+      if (m.type === 'commits') throw new MurmurError('bad_request', 'only the dashboard reads the commits');
+    } });
+    expect(sheet(await json('thread', { args: ['1'] }, w)).note).toBe('Commits are not in this export: only the dashboard reads the commits.');
+    await expect(exported('thread', { args: ['1'] }, world({ before: (m) => {
+      if (m.type === 'commits') throw new MurmurError('broker_closed', 'gone');
+    } }))).rejects.toThrow('gone');
   });
 });
 

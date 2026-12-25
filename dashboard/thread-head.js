@@ -6,7 +6,7 @@ import {
 } from './format.js';
 import { KEY, withKey } from './keymap.js';
 import { api } from './api.js';
-import { PAGE, exportItem } from './download.js';
+import { PAGE, TABLE, downloadBtn, exportItem } from './download.js';
 import { closePop, copyText, once, openMenu, openPopover, openedPop, toast } from './windows.js';
 import { chat, group, search, thread, where, withAsked } from './links.js';
 import { headGroups } from './group-facts.js';
@@ -22,6 +22,7 @@ import {
 import { bulkApply, markDoneUi } from './bulk.js';
 import { OLD, none } from './rows.js';
 import { givenName, titleFacts } from './thread-name.js';
+import { commitsFold } from './commits.js';
 
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
@@ -300,6 +301,11 @@ function files(t, refs) {
   }, text: 'Show all ' + fmtN(refs.length) }) : null;
   return [box, more];
 }
+function commitSection(t) {
+  const [toggle, fold] = commitsFold({ thread: t.id });
+  const save = downloadBtn('the commits of this thread', TABLE, (read, ctx) => read.commits(ctx, { thread: t.id }));
+  return h('section', { class: 'sec', 'data-sec': 'commits' }, h('h2', null, toggle, save), fold);
+}
 export function infoNodes(t) {
   const info = t.info || {};
   return [
@@ -307,6 +313,7 @@ export function infoNodes(t) {
     peopleSection(t),
     info.decided ? section('decided', 'Decided here', info.decided.length,
       info.decided.length ? info.decided.map(decidedRow(t)) : none('No decisions yet.')) : null,
+    commitSection(t),
     info.mentions && info.mentions.length ? section('files', 'Files and messages', info.mentions.length, files(t, info.mentions)) : null,
   ].filter(Boolean);
 }

@@ -23,6 +23,7 @@ const source = {
   groups: async () => [{ name: 'a', members: ['ann'] }, { name: 'b', members: ['bob'] }],
   usage: async () => usage,
   health: async () => health,
+  commits: async () => ({ on: true, commits: [] }),
   map: async (since: number) => ({
     pairs: [{ a: 'ann', b: 'bob', count: since }],
     sessions: [{ handle: 'bob', sent: 1, threads: 1, at: 3 }, { handle: 'cat', sent: 2, threads: 1, at: 4 }, { handle: 'ann', sent: 1, threads: 2, at: 5 }],
@@ -50,6 +51,15 @@ describe('what an export calls a thread', () => {
     const found = tables.threadSheet({}, threads.map((t, n) => ({ threadId: n, participants: [], ...t }))) as { columns: Array<{ name: string }>; rows: unknown[][] };
     expect(found.columns.map((c) => c.name).slice(0, columns.length)).toEqual(columns);
     expect(found.rows.map((r) => r.slice(1, columns.length - 1))).toEqual(cells);
+  });
+});
+
+describe('the commits of one list', () => {
+  const commit = { repo: 'studio/api', sha: 'abc', title: 'Limit', at: 1, files: [], sessions: [], threads: [], verdicts: [], checkpoint: null };
+
+  it.each<[object, string]>([[{ thread: 4 }, 't4'], [{ session: 'ann' }, 'ann']])('is named after whose they are: %j', async (query, name) => {
+    const got = await read.commits({ source: { commits: async () => ({ on: true, commits: [commit] }) } }, query);
+    expect([got.name, got.title, got.parts[0].rows.length]).toEqual(['commits-' + name, 'Commits of ' + name, 1]);
   });
 });
 
