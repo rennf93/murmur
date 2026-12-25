@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- A numbered list in a message keeps the numbers as written. After a blank line, a quote or a code block it started again at 1.
+
 ## [0.11.0] - 2026-12-24
 
 To update: restart the broker and the dashboard, then run `murmur install hummin` and `murmur install opencode` if you use them.
