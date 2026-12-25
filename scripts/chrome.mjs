@@ -120,6 +120,8 @@ export async function withChrome(prefix, use) {
     clearTimeout(deadline);
     stop();
     await exited;
+    // Chrome's crash helper can outlive it and hold this open, and then the script never ends.
+    browser.stderr.destroy();
     server.closeAllConnections();
     server.close();
     await dashboard.close();
