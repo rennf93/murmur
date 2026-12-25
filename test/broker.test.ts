@@ -57,6 +57,7 @@ import type {
   WaitResult,
 } from '../src/protocol.js';
 import { AssistantFile } from '../src/assistant.js';
+import { WorkFile } from '../src/commits.js';
 import { ModelError } from '../src/models.js';
 import type { Models } from '../src/models.js';
 import { NtfyFile } from '../src/ntfy.js';
@@ -5500,5 +5501,71 @@ describe('the assistant over the wire', () => {
     await stack.broker.stop();
     await tried;
     expect(Date.now() - before).toBeLessThan(1000);
+  });
+});
+
+describe('commits over the wire', () => {
+  const SHA = '4f2a9c1'.padEnd(40, '0');
+  const commit = { repo: 'acme/rocket', sha: SHA, title: 'Add the limit', at: Date.now(), branch: null, files: [], filesTotal: 0, checkpoint: null, sessions: ['cli-51'], fresh: null, cached: null };
+
+  async function setUp(): Promise<{ stack: Stack; page: Peer; command: Peer; agent: Peer; session: SessionResult; ask: <T>(msg: Record<string, unknown>) => Promise<T> }> {
+    const stack = await buildStack();
+    const command = await connectOwner(stack);
+    const page = await connectPeer(stack);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const agent = await connectPeer(stack);
+    const session = await announce(stack, agent, 51, { cwd: '/w/rocket', handle: 'ann' });
+    const ask = <T>(msg: Record<string, unknown>): Promise<T> => req<T>(page.client, { type: 'commits', ...msg });
+    return { stack, page, command, agent, session, ask };
+  }
+  async function turnOn(stack: Stack, ask: (msg: Record<string, unknown>) => Promise<unknown>): Promise<void> {
+    new WorkFile(stack.home).update((s) => { s.commits = true; s.brain = true; });
+    await ask({ action: 'reload' });
+  }
+  const stopped = (stack: Stack, agent: Peer): Promise<SessionResult> => announce(stack, agent, 51, { event: 'stop', cwd: '/w/rocket' });
+
+  it('asks a stopped session only with the switch on, takes its report and shows it to the dashboard of the owner', async () => {
+    const { stack, agent, ask } = await setUp();
+    expect(await stopped(stack, agent)).not.toHaveProperty('work');
+    await turnOn(stack, ask);
+    const other = await connectPeer(stack, { handle: 'ben' });
+    await req(other.client, { type: 'send', threadId: null, to: ['ann'], body: 'see 4f2a9c1' });
+    expect((await stopped(stack, agent)).work!.hashes).toEqual(['4f2a9c1']);
+    const child = await connectPeer(stack);
+    const report = { type: 'work', client: 'claude', cliSessionId: 'cli-51', commits: [commit], found: [] };
+    await expect(req(other.client, report)).rejects.toMatchObject({ code: 'bad_request' });
+    expect(await req(child.client, report)).toEqual({ stored: 1 });
+    expect(await ask({ action: 'list', session: 'ann' })).toMatchObject({ on: true, commits: [{ sha: SHA, sessions: ['ann'] }] });
+    expect(await ask({ action: 'list', thread: 1 })).toMatchObject({ commits: [{ sha: SHA }] });
+    expect(await ask({ action: 'list', hash: '4f2a9c1' })).toMatchObject({ commits: [{ sha: SHA }] });
+    expect(await ask({ action: 'one', repo: 'acme/rocket', sha: SHA })).toMatchObject({ title: 'Add the limit' });
+    expect(await ask({ action: 'open', repo: 'acme/rocket', sha: SHA })).toMatchObject({ ok: false });
+    expect(await ask({ action: 'work' })).toMatchObject({ commits: true, known: 1 });
+  });
+
+  it.each(['list', 'work', 'deeper'])('refuses %s to an agent and to a command of the owner', async (action) => {
+    const { command, agent } = await setUp();
+    const msg = { type: 'commits', action, query: 'x' };
+    await expect(req(agent.client, msg)).rejects.toMatchObject({ message: 'only the owner reads the commits' });
+    await expect(req(command.client, msg)).rejects.toMatchObject({ message: 'only the dashboard reads the commits' });
+  });
+
+  it('refuses a question without words, and searches further for the owner', async () => {
+    const { ask } = await setUp();
+    await expect(ask({ action: 'deeper', query: '  ' })).rejects.toMatchObject({ code: 'bad_request' });
+    expect(await ask({ action: 'deeper', query: 'limit' })).toEqual({ lines: [], notes: [] });
+  });
+
+  it('tells an agent\'s search where it may go on, unless it is narrowed or an id', async () => {
+    const { stack, page, agent, ask } = await setUp();
+    const search = (peer: Peer, extra: Record<string, unknown> = {}): Promise<SearchResult> => req<SearchResult>(peer.client, { type: 'search', query: 'limit', ...extra });
+    expect(await search(agent)).not.toHaveProperty('deeper');
+    await turnOn(stack, ask);
+    expect((await search(agent)).deeper).toEqual({ brain: true, online: false });
+    expect((await search(agent, { current: false })).deeper).toBeDefined();
+    for (const narrowed of [{ current: true }, { kinds: ['decision'] }, { sender: 'ann' }, { threadId: 1 }, { query: ' m5936 ' }, { query: '42' }]) {
+      expect(await search(agent, narrowed)).not.toHaveProperty('deeper');
+    }
+    expect(await search(page)).not.toHaveProperty('deeper');
   });
 });

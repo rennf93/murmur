@@ -41,7 +41,10 @@ const CHANGES = 50;
 const TITLE_MAX = 70;
 const THEME_MAX = 20;
 // \p{Cf}: invisible and direction-changing characters, which let a title read as something else.
-const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const OFF = 'the assistant is off';
+const PAUSED = 'the assistant pauses after a failed call';
+const UNREADABLE = 'the answer cannot be read';
+export const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
 export const offSetup = (): AssistantSetup => ({ on: false, provider: 'claude', model: 'haiku', address: null, limit: 50_000, since: 0 });
 
@@ -206,6 +209,40 @@ export class Assistant {
     if (this.setup.on) {
       this.schedule(Date.now());
     }
+  }
+
+  // One question of the owner's beside the titles: the same queue, limit, record and pause. An answer that
+  // check cannot use is asked for once more.
+  read<T>(question: Question, check: (answer: unknown) => T | null): Promise<{ ok: true; value: T; model: string; tokens: number } | { ok: false; reason: string }> {
+    return this.exclusive(async () => {
+      this.load();
+      const refused = this.reason ?? (!this.setup.on ? OFF : this.noAddress() ? NO_ADDRESS : this.pausedUntil > Date.now() ? PAUSED : null);
+      if (refused !== null) {
+        return { ok: false as const, reason: refused };
+      }
+      let tokens = 0;
+      for (let tries = 0; tries < 2 && !this.stopped; tries += 1) {
+        if (this.overLimit()) {
+          return { ok: false as const, reason: OVER_LIMIT };
+        }
+        const { model } = this.setup;
+        const { era } = this;
+        const got = await this.call(question, 1);
+        if ('reason' in got) {
+          if (era === this.era && !this.stopped) {
+            this.failed += 1;
+            this.pause();
+          }
+          return { ok: false as const, reason: got.reason };
+        }
+        tokens += got.tokens;
+        const value = check(got.answer);
+        if (value !== null) {
+          return { ok: true as const, value, model, tokens };
+        }
+      }
+      return { ok: false as const, reason: UNREADABLE };
+    });
   }
 
   // The changes without what their threads are called: core.titled says that.
@@ -476,9 +513,8 @@ export class Assistant {
   }
 
   // The answer, or why there is none. Every call is counted.
-  private async ask(threads: Thread[], teams: Record<string, string[]>): Promise<Answer | Failed> {
-    const { provider, model, address } = this.setup;
-    const question: Question = {
+  private ask(threads: Thread[], teams: Record<string, string[]>): Promise<Answer | Failed> {
+    return this.call({
       rules: RULES,
       schema: {
         type: 'object',
@@ -497,10 +533,14 @@ export class Assistant {
         additionalProperties: false,
       },
       body: JSON.stringify({ teams, threads: threads.map((t) => t.send) }),
-    };
+    }, threads.length);
+  }
+
+  private async call(question: Question, threads: number): Promise<Answer | Failed> {
+    const { provider, model, address } = this.setup;
     const at = Date.now();
     const record = (tokens: number, ms: number, error: string | null): void => {
-      this.store.assistantCall({ at, provider, model, threads: threads.length, tokens, ms, error });
+      this.store.assistantCall({ at, provider, model, threads, tokens, ms, error });
     };
     try {
       const got = await this.asker.ask(provider, model, question, provider === 'local' ? address : null);

@@ -1559,3 +1559,69 @@ describe('what the assistant needs of a database', () => {
     expect([store.assistantChanges(5), store.titles(id).theme]).toEqual([[], 'Desk']);
   });
 });
+
+describe('the hashes a message names', () => {
+  const refs = (body: string): string[] => {
+    store.namesCommits = true;
+    appendMessage(store.createThread('ann', 1), { sender: 'ann', body, createdAt: 1 });
+    const raw = new Database(dbPath, { readonly: true });
+    const found = raw.prepare('SELECT hash FROM commit_refs ORDER BY hash').all() as Array<{ hash: string }>;
+    raw.close();
+    return found.map((r) => r.hash);
+  };
+
+  it.each<[string, string, string[]]>([
+    ['one before a full stop, once each', 'fixed in 4f2a9c1. See 4f2a9c1', ['4f2a9c1']],
+    ['a whole one', 'a1'.repeat(20), ['a1'.repeat(20)]],
+    ['digits or letters alone', '12345678 deadbeef', []],
+    ['too short or too long', 'a1b2c3 ' + 'a1'.repeat(21), []],
+    ['part of a word, a path or a file name', 'x4f2a9c1 4f2a9c1x /4f2a9c1 a.4f2a9c1 a_4f2a9c1 4f2a9c1-2 4F2A9C1', []],
+  ])('keeps %s', (_what, body, want) => {
+    expect(refs(body)).toEqual(want);
+  });
+
+  it('keeps at most 100 of one message with thousands', () => {
+    expect(refs(Array.from({ length: 3000 }, (_, i) => 'abc' + String(10_000 + i)).join(' '))).toHaveLength(100);
+  });
+
+  it('asks a session for the unfound hashes of open threads it takes part in, six times each', () => {
+    store.namesCommits = true;
+    const say = (sender: string, to: string, body: string, createdAt = 10): number => {
+      const id = store.createThread(sender, createdAt);
+      store.addDeliveries(appendMessage(id, { sender, body, createdAt }).id, [to], createdAt);
+      return id;
+    };
+    say('ann', 'ben', 'aaaaaa1');
+    say('ben', 'ann', 'bbbbbb2');
+    say('ben', 'cid', 'cccccc3');
+    say('ann', 'ben', 'dddddd4', 1);
+    const [resolved, archived] = [say('ann', 'ben', 'eeeeee5'), say('ann', 'ben', 'ffffff6')];
+    store.updateThread(resolved, { state: 'resolved' });
+    store.updateThread(archived, { archivedAt: 2 });
+    say('ann', 'ben', '1234abc');
+    store.saveCommits([{ repo: 'r', sha: '1234abc'.padEnd(40, '0'), title: 't', at: 1, branch: null, files: [], filesTotal: 0, checkpoint: null, sessions: [], fresh: null, cached: null }], null);
+    for (let i = 0; i < 6; i += 1) expect(store.askHashes('ann', 5)).toEqual(['bbbbbb2', 'aaaaaa1']);
+    expect(store.askHashes('ann', 5)).toEqual([]);
+  });
+
+  it('asks for the newest 100 hashes at most', () => {
+    store.namesCommits = true;
+    const id = store.createThread('ann', 1);
+    for (let i = 0; i < 2; i += 1) appendMessage(id, { sender: 'ann', body: Array.from({ length: 70 }, (_, n) => 'ab' + String(i) + String(100_000 + n)).join(' ') });
+    const got = store.askHashes('ann', 0);
+    expect([got.length, got.filter((h) => h.startsWith('ab1'))]).toEqual([100, expect.objectContaining({ length: 70 })]);
+  });
+
+  it('opens a database from before the commits twice and keeps what is in it', () => {
+    const id = store.createThread('ann', 1);
+    appendMessage(id, { sender: 'ann', body: 'see 4f2a9c1' });
+    store.close();
+    const raw = new Database(dbPath);
+    raw.exec('DROP TABLE commits; DROP TABLE commit_sessions; DROP TABLE commit_refs; DROP TABLE commit_open; ALTER TABLE sessions DROP COLUMN worked_at; PRAGMA user_version = 4');
+    raw.close();
+    store = Store.open(dbPath);
+    store.close();
+    store = Store.open(dbPath);
+    expect([store.commitCount(), store.messageCount(id), store.fillRefs(0, 0, 10)]).toEqual([0, 1, null]);
+  });
+});

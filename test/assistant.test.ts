@@ -642,6 +642,45 @@ describe('the daily limit and failures', () => {
   });
 });
 
+describe('a question of the owner beside the titles', () => {
+  const question = { rules: 'r', schema: {}, body: '{}' };
+  const read = (): ReturnType<Assistant['read']> => assistant.read(question, (answer) => answer as string);
+
+  it('is refused with the reason while the setup file is damaged', async () => {
+    writeFileSync(join(home, 'assistant.json'), 'no');
+    expect(await read()).toEqual({ ok: false, reason: 'the setup file is damaged' });
+    expect(asked).toEqual([]);
+  });
+
+  it.each<[string, () => unknown]>([
+    ['the settings changed during it', () => assistant.reload()],
+    ['the assistant stopped during it', () => void assistant.stop()],
+  ])('pauses nothing for a failed call when %s', async (_how, during) => {
+    setUp();
+    let fail: (e: Error) => void = () => {};
+    answer = () => new Promise((_resolve, reject) => { fail = reject; });
+    const got = read();
+    await vi.advanceTimersByTimeAsync(1);
+    during();
+    fail(new ModelError('gone', 0));
+    expect(await got).toEqual({ ok: false, reason: 'gone' });
+    expect(assistant.state().pausedUntil).toBeUndefined();
+  });
+
+  it('is not asked again after a damaged answer once the assistant stops', async () => {
+    setUp();
+    let done: (v: unknown) => void = () => {};
+    answer = () => new Promise((resolve) => { done = resolve; });
+    const got = assistant.read(question, () => null);
+    await vi.advanceTimersByTimeAsync(1);
+    const stopping = assistant.stop();
+    done('damaged');
+    expect((await got).ok).toBe(false);
+    await stopping;
+    expect(asked).toHaveLength(1);
+  });
+});
+
 describe('try', () => {
   it('names up to three, the due ones first and then recent ones, and changes nothing', async () => {
     team('team-a', ['ben']);

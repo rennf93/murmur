@@ -1,8 +1,8 @@
 import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import type { Provider } from './models.js';
-import { CARD_KINDS } from './protocol.js';
-import type { AssistantChange } from './protocol.js';
+import { CARD_KINDS, WORK_HASHES_MAX } from './protocol.js';
+import type { AssistantChange, OpenPoints, WorkCommit } from './protocol.js';
 import {
   THREAD_WINDOW_DEFAULT, USAGE_PART_MAX, type ServedKind, type ThreadFilter, type UsageListResult, type UsagePart, type UsageReport,
 } from './protocol.js';
@@ -420,6 +420,7 @@ CREATE TABLE IF NOT EXISTS commits (
   fresh INTEGER,
   cached INTEGER,
   machine TEXT,
+  github INTEGER,
   PRIMARY KEY (repo, sha)
 );
 CREATE TABLE IF NOT EXISTS commit_sessions (
@@ -446,6 +447,9 @@ CREATE TABLE IF NOT EXISTS commit_open (
   tokens INTEGER NOT NULL,
   PRIMARY KEY (repo, sha)
 );
+CREATE INDEX IF NOT EXISTS idx_commits_sha ON commits (sha);
+CREATE INDEX IF NOT EXISTS idx_commit_refs_message ON commit_refs (message_id);
+CREATE INDEX IF NOT EXISTS idx_commit_sessions_session ON commit_sessions (cli_session_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_recipient_state ON deliveries (recipient, state);
 CREATE INDEX IF NOT EXISTS idx_sessions_handle ON sessions (handle, updated_at, id);
 CREATE INDEX IF NOT EXISTS idx_sessions_host ON sessions (host_pid, host_start, updated_at, id);
@@ -485,6 +489,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['sessions', 'ask_id', 'INTEGER'],
   // The message that started the session's turn.
   ['sessions', 'start', 'INTEGER'],
+  // The last time the session reported its commits.
+  ['sessions', 'worked_at', 'INTEGER'],
   // Rises with each rewrite of a message's words, so the dashboard can ask what changed.
   ['messages', 'changed', 'INTEGER'],
   // The last question a session asked its user that was copied into this thread.
@@ -525,6 +531,37 @@ const WAITING_SQL =
 // The first part of the thread bound here.
 const FIRST_PART_SQL =
   '(WITH RECURSIVE up(id) AS (VALUES (?) UNION SELECT t.continues FROM threads t JOIN up ON t.id = up.id WHERE t.continues IS NOT NULL) SELECT MIN(id) FROM up)';
+
+// Every part of the conversation a thread belongs to.
+const PARTS_SQL = '(WITH RECURSIVE c(id) AS (SELECT ' + FIRST_PART_SQL + ' UNION SELECT t.id FROM threads t JOIN c ON t.continues = c.id) SELECT id FROM c)';
+
+// Who wrote or received what, and when. An announcement to all takes nobody into its thread.
+const tookPart = (where: string): string =>
+  'SELECT m.sender AS handle, m.thread_id, m.created_at AS at FROM messages m WHERE ' + where +
+  ' UNION ALL SELECT d.recipient, m.thread_id, m.created_at FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE m.to_all = 0 AND ' + where;
+
+// 7 to 40 of 0-9a-f with a digit and a letter, not part of a longer word, a path or a file name.
+const HASH_LIKE = /(?<![0-9a-zA-Z/_.-])(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![0-9a-zA-Z_-])/g;
+const HASHES_A_MESSAGE = 100;
+const HASH_TRIES = 6;
+// A commit made this long after a session's last message in a thread still belongs to it.
+const MADE_AFTER_MS = 60 * 60_000;
+
+export type StoredCommit = Pick<WorkCommit, 'repo' | 'sha' | 'title' | 'at' | 'branch' | 'files' | 'filesTotal' | 'checkpoint' | 'fresh' | 'cached' | 'github'>;
+
+interface CommitRecord {
+  repo: string;
+  sha: string;
+  title: string;
+  at: number;
+  branch: string | null;
+  files_json: string;
+  files_n: number;
+  checkpoint: string | null;
+  fresh: number | null;
+  cached: number | null;
+  github: number | null;
+}
 
 const WAITING_FROM_SQL = 'FROM messages m JOIN deliveries d ON d.message_id = m.id LEFT JOIN threads t ON t.id = m.thread_id';
 
@@ -860,6 +897,8 @@ function backfillGroups(db: Database.Database): void {
 
 export class Store {
   private readonly db: Database.Database;
+  // Set while the switch for commits is on: the hash-like words of a new message are kept.
+  namesCommits = false;
   // Serialized once in the constructor: appendMessage runs inside a
   // transaction that computes the per-thread seq.
   private readonly appendMessageTx: (arg: AppendMessageArgs) => { id: number; seq: number };
@@ -1535,6 +1574,9 @@ export class Store {
       arg.createdAt,
     );
     const id = Number(info.lastInsertRowid);
+    if (this.namesCommits) {
+      this.addRefs(id, arg.body);
+    }
     this.markFirst(arg.sender, id);
     return { id, seq };
   }
@@ -2036,6 +2078,173 @@ export class Store {
 
   assistantSpent(fromMs: number, toMs: number): Array<{ at: number; model: string; tokens: number }> {
     return this.stmt('SELECT at, model, tokens FROM assistant_calls WHERE at >= ? AND at < ? ORDER BY id').all(fromMs, toMs) as Array<{ at: number; model: string; tokens: number }>;
+  }
+
+  private addRefs(messageId: number, body: string): void {
+    for (const hash of [...new Set(body.match(HASH_LIKE))].slice(0, HASHES_A_MESSAGE)) {
+      this.stmt('INSERT OR IGNORE INTO commit_refs (hash, message_id) VALUES (?, ?)').run(hash, messageId);
+    }
+  }
+
+  // The hashes of the next messages from since on, after this id. The last id looked at, null when there is no more.
+  fillRefs(sinceMs: number, afterId: number, limit: number): number | null {
+    const rows = this.stmt('SELECT id, body FROM messages WHERE id > ? AND created_at >= ? ORDER BY id LIMIT ?').all(afterId, sinceMs, limit) as Array<{ id: number; body: string }>;
+    this.db.transaction(() => rows.forEach((r) => this.addRefs(r.id, r.body)))();
+    return rows.length < limit ? null : rows.at(-1)!.id;
+  }
+
+  // Hashes of messages since then, in open threads the handle wrote or received in, that no known commit starts with.
+  // Newest first, and each is counted as asked.
+  askHashes(handle: string, sinceMs: number): string[] {
+    const rows = this.stmt(
+      'SELECT r.hash FROM commit_refs r JOIN messages m ON m.id = r.message_id LEFT JOIN threads t ON t.id = m.thread_id ' +
+      'WHERE m.created_at >= @sinceMs AND r.tries < @tries AND t.state IS NULL AND t.archived_at IS NULL ' +
+      'AND m.thread_id IN (SELECT thread_id FROM messages WHERE sender = @handle ' +
+      'UNION SELECT x.thread_id FROM deliveries d JOIN messages x ON x.id = d.message_id WHERE d.recipient = @handle AND x.to_all = 0) ' +
+      "AND NOT EXISTS (SELECT 1 FROM commits c WHERE c.sha >= r.hash AND c.sha < r.hash || 'g') " +
+      'GROUP BY r.hash ORDER BY MAX(m.id) DESC LIMIT @limit',
+    ).all({ handle, sinceMs, tries: HASH_TRIES, limit: WORK_HASHES_MAX }) as Array<{ hash: string }>;
+    const hashes = rows.map((r) => r.hash);
+    this.stmt('UPDATE commit_refs SET tries = tries + 1 WHERE hash IN (SELECT value FROM json_each(?))').run(JSON.stringify(hashes));
+    return hashes;
+  }
+
+  workedAt(sessionId: number): number | null {
+    return (this.stmt('SELECT worked_at FROM sessions WHERE id = ?').get(sessionId) as { worked_at: number | null }).worked_at;
+  }
+
+  setWorkedAt(sessionId: number, at: number): void {
+    this.stmt('UPDATE sessions SET worked_at = ? WHERE id = ?').run(at, sessionId);
+  }
+
+  // A second report of a commit updates it and never empties what a checkpoint said.
+  saveCommits(commits: WorkCommit[], machine: string | null): void {
+    this.db.transaction(() => {
+      for (const c of commits) {
+        this.stmt(
+          'INSERT INTO commits (repo, sha, title, at, branch, files_json, files_n, checkpoint, fresh, cached, machine, github) ' +
+          'VALUES (@repo, @sha, @title, @at, @branch, @files, @filesTotal, @checkpoint, @fresh, @cached, @machine, @github) ' +
+          'ON CONFLICT (repo, sha) DO UPDATE SET title = excluded.title, at = excluded.at, files_json = excluded.files_json, files_n = excluded.files_n, ' +
+          'branch = coalesce(excluded.branch, branch), checkpoint = coalesce(excluded.checkpoint, checkpoint), ' +
+          'fresh = coalesce(excluded.fresh, fresh), cached = coalesce(excluded.cached, cached), machine = excluded.machine, github = excluded.github',
+        ).run({
+          repo: c.repo, sha: c.sha, title: c.title, at: c.at, branch: c.branch, files: JSON.stringify(c.files), filesTotal: c.filesTotal,
+          checkpoint: c.checkpoint, fresh: c.fresh, cached: c.cached, machine, github: c.github ? 1 : null,
+        });
+        for (const session of c.sessions) {
+          this.stmt('INSERT OR IGNORE INTO commit_sessions (repo, sha, cli_session_id) VALUES (?, ?, ?)').run(c.repo, c.sha, session);
+        }
+      }
+    })();
+  }
+
+  private commitRows(where: string, ...args: unknown[]): StoredCommit[] {
+    const rows = this.stmt('SELECT * FROM commits c WHERE ' + where + ' ORDER BY c.at DESC, c.sha').all(...args) as CommitRecord[];
+    return rows.map((r) => ({
+      repo: r.repo, sha: r.sha, title: r.title, at: r.at, branch: r.branch, files: JSON.parse(r.files_json) as string[], filesTotal: r.files_n,
+      checkpoint: r.checkpoint, fresh: r.fresh, cached: r.cached, ...(r.github === 1 ? { github: true as const } : {}),
+    }));
+  }
+
+  commit(repo: string, sha: string): StoredCommit | null {
+    return this.commitRows('c.repo = ? AND c.sha = ?', repo, sha)[0] ?? null;
+  }
+
+  // Those a rebase or an amend made of one another: the same checkpoint and title. Newest first.
+  commitVersions(c: StoredCommit): StoredCommit[] {
+    return c.checkpoint === null ? [c] : this.commitRows('c.repo = ? AND c.checkpoint = ? AND c.title = ?', c.repo, c.checkpoint, c.title);
+  }
+
+  commitsByHash(hash: string): StoredCommit[] {
+    return this.commitRows("c.sha >= ? AND c.sha < ? || 'g'", hash, hash);
+  }
+
+  commitsOfHandle(handle: string): StoredCommit[] {
+    return this.commitRows(
+      'EXISTS (SELECT 1 FROM commit_sessions cs JOIN sessions s ON s.cli_session_id = cs.cli_session_id WHERE cs.repo = c.repo AND cs.sha = c.sha AND s.handle = ?)',
+      handle,
+    );
+  }
+
+  // Named in a message of the conversation, or made by a session while it took part in it.
+  commitsOfThread(threadId: number): StoredCommit[] {
+    return this.commitRows(
+      '(c.repo, c.sha) IN (' +
+      'SELECT x.repo, x.sha FROM commit_refs r JOIN messages m ON m.id = r.message_id JOIN commits x ON x.sha >= r.hash AND x.sha < r.hash || \'g\' ' +
+      'WHERE m.thread_id IN ' + PARTS_SQL + ' UNION ' +
+      'SELECT cs.repo, cs.sha FROM (SELECT handle, MIN(at) AS first, MAX(at) AS last FROM (' + tookPart('m.thread_id IN ' + PARTS_SQL) + ') GROUP BY handle) p ' +
+      'JOIN sessions s ON s.handle = p.handle JOIN commit_sessions cs ON cs.cli_session_id = s.cli_session_id ' +
+      'JOIN commits x ON x.repo = cs.repo AND x.sha = cs.sha AND x.at BETWEEN p.first AND p.last + ' + String(MADE_AFTER_MS) + ')',
+      threadId, threadId, threadId,
+    );
+  }
+
+  // The threads a message of which names the commit (named), and those a session of it was in when it was made.
+  commitThreads(c: { sha: string; at: number }, handles: string[]): Array<{ threadId: number; named: boolean }> {
+    const named = this.refsTo(c.sha).map((r) => r.threadId);
+    const made = handles.flatMap((handle) => (this.stmt(
+      'SELECT thread_id AS threadId FROM (' + tookPart('m.thread_id IN (SELECT thread_id FROM messages WHERE sender = ? UNION ' +
+      'SELECT x.thread_id FROM deliveries d JOIN messages x ON x.id = d.message_id WHERE d.recipient = ?)') + ') WHERE handle = ? ' +
+      'GROUP BY thread_id HAVING ? BETWEEN MIN(at) AND MAX(at) + ' + String(MADE_AFTER_MS),
+    ).all(handle, handle, handle, handle, handle, c.at) as Array<{ threadId: number }>).map((r) => r.threadId));
+    return [...new Set([...named, ...made])].sort((a, b) => a - b).map((threadId) => ({ threadId, named: named.includes(threadId) }));
+  }
+
+  // The messages that name a commit.
+  refsTo(sha: string): Array<{ messageId: number; threadId: number }> {
+    return this.stmt(
+      'SELECT DISTINCT m.id AS messageId, m.thread_id AS threadId FROM commit_refs r JOIN messages m ON m.id = r.message_id ' +
+      'WHERE r.hash >= substr(@sha, 1, 7) AND r.hash <= @sha AND substr(@sha, 1, length(r.hash)) = r.hash ORDER BY m.id',
+    ).all({ sha }) as Array<{ messageId: number; threadId: number }>;
+  }
+
+  // The AGREE and DISAGREE messages that are one of these or answer one, oldest first.
+  verdictsOn(messageIds: number[]): Array<{ sender: string; verdict: 'agree' | 'disagree'; threadId: number; messageId: number; at: number; inReplyTo: number | null }> {
+    return this.stmt(
+      'SELECT sender, verdict, thread_id AS threadId, id AS messageId, created_at AS at, in_reply_to AS inReplyTo FROM messages ' +
+      "WHERE verdict IN ('agree', 'disagree') AND (id IN (SELECT value FROM json_each(@ids)) OR in_reply_to IN (SELECT value FROM json_each(@ids))) ORDER BY id",
+    ).all({ ids: JSON.stringify(messageIds) }) as ReturnType<Store['verdictsOn']>;
+  }
+
+  // How many different commits a message names; versions of one count once.
+  commitsNamed(messageId: number): number {
+    return (this.stmt(
+      'SELECT COUNT(DISTINCT c.repo || char(10) || coalesce(c.checkpoint || c.title, c.sha)) AS n FROM commit_refs r ' +
+      "JOIN commits c ON c.sha >= r.hash AND c.sha < r.hash || 'g' WHERE r.message_id = ?",
+    ).get(messageId) as { n: number }).n;
+  }
+
+  // The handles of the sessions a commit's checkpoint names, and the folders of those on the broker's own machine.
+  commitSessions(shas: Array<{ repo: string; sha: string }>): { handles: string[]; folders: string[] } {
+    const rows = shas.flatMap((c) => this.stmt(
+      'SELECT s.handle, s.cwd, s.host_machine AS machine FROM commit_sessions cs JOIN sessions s ON s.cli_session_id = cs.cli_session_id ' +
+      'WHERE cs.repo = ? AND cs.sha = ? ORDER BY s.handle',
+    ).all(c.repo, c.sha) as Array<{ handle: string; cwd: string | null; machine: string | null }>);
+    return {
+      handles: [...new Set(rows.map((r) => r.handle))],
+      folders: [...new Set(rows.flatMap((r) => (r.machine === null && r.cwd !== null ? [r.cwd] : [])))],
+    };
+  }
+
+  commitCount(): number {
+    return (this.stmt('SELECT COUNT(*) AS n FROM commits').get() as { n: number }).n;
+  }
+
+  // The newest first.
+  commitRepos(): string[] {
+    return (this.stmt('SELECT repo FROM commits GROUP BY repo ORDER BY MAX(at) DESC, repo').all() as Array<{ repo: string }>).map((r) => r.repo);
+  }
+
+  openPoints(repo: string, sha: string): OpenPoints | null {
+    const rec = this.stmt('SELECT model, at, text_json, tokens FROM commit_open WHERE repo = ? AND sha = ?')
+      .get(repo, sha) as { model: string; at: number; text_json: string; tokens: number } | undefined;
+    return rec === undefined ? null : { model: rec.model, at: rec.at, tokens: rec.tokens, ...(JSON.parse(rec.text_json) as Pick<OpenPoints, 'open' | 'dropped'>) };
+  }
+
+  saveOpenPoints(repo: string, sha: string, points: OpenPoints): void {
+    const { model, at, tokens, open, dropped } = points;
+    this.stmt('INSERT OR REPLACE INTO commit_open (repo, sha, model, at, text_json, tokens) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(repo, sha, model, at, JSON.stringify({ open, dropped }), tokens);
   }
 
   openQuestions(sessionId: number): Array<{ threadId: number; messageId: number; fresh: boolean; window: boolean }> {
