@@ -102,6 +102,29 @@ const health = (total: number, last: unknown[], machine: object = {}): unknown =
 });
 const shown = async (answer: unknown): Promise<string> => (await open('health', answer, (s) => { s.health = answer; })).host.textContent;
 
+describe('a request that is stopped', () => {
+  it.each([['before the answer', true], ['while it comes in', false]])('throws as it is %s, and says nothing about the connection', async (_n, early) => {
+    vi.resetModules();
+    const stop = new AbortController();
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    vi.stubGlobal('location', { href: 'http://localhost/', pathname: '/' });
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', { documentElement: { dataset: {} }, querySelector: () => null });
+    vi.stubGlobal('fetch', async () => {
+      if (early) { stop.abort(); throw stop.signal.reason; }
+      return { ok: true, status: 200, json: async () => { stop.abort(); throw stop.signal.reason; } };
+    });
+    const at = await import(new URL('../dashboard/api.js', import.meta.url).href) as {
+      api: (path: string, o: object) => Promise<unknown>; onTrouble: (conn: () => void, lost: () => void) => void;
+    };
+    const conn = vi.fn();
+    at.onTrouble(conn, () => undefined);
+    // The reason is there only once the request has been stopped.
+    expect(await at.api('/api/status', { signal: stop.signal }).catch((e: unknown) => e)).toBe(stop.signal.reason);
+    expect(conn).not.toHaveBeenCalled();
+  });
+});
+
 describe('the Usage page', () => {
   it.each([
     ['counting began the day before', '2026-12-16', 'Since Dec 17, the first full day of counting. Fewer tokens is better.'],

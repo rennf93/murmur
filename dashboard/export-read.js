@@ -1,8 +1,10 @@
 /* Reads what an export holds. No DOM: the dashboard and `murmur export` use it, each with a source of its own.
    ctx.source answers as the broker does: threads(filter), thread(id), search(query, offset), replaced(threads), status(), groups(),
-   usage(query), health(), map(sinceMs). ctx.noPaths leaves out folders, session ids and machine names. */
+   usage(query), health(), map(sinceMs). ctx.noPaths leaves out folders, session ids and machine names.
+   Where a reader takes handles or names, they are the rows a page shows, in its order. */
 import {
-  decisionSheet, groupSheet, healthSheets, hitsSheet, joinedSheet, mapSheet, memberSheet, sessionSheet, threadSheet, usageParts,
+  decisionSheet, groupSheet, healthSheets, hitsSheet, joinedSheet, mapSheet, memberSheet, rightNowSheet, sessionSheet, sinceSheet,
+  threadSheet, usageParts,
 } from './export-tables.js';
 import { tagsIn } from './tags.js';
 
@@ -155,8 +157,8 @@ export async function session(ctx, handle) {
   };
 }
 
-/** query: the words, the filters and the order of a search, as the broker takes them. */
-export async function search(ctx, query) {
+/** query: the words, the filters and the order of a search, as the broker takes them. words: what was typed, where that differs. */
+export async function search(ctx, query, words = query.query) {
   const { hits, any } = await allHits(ctx, query);
   // A hit carries its first line; the whole text is in its thread, read one at a time.
   const bodies = new Map();
@@ -169,32 +171,61 @@ export async function search(ctx, query) {
     return body;
   };
   // The words may be a path, which noPaths keeps out of names and titles.
-  const said = ctx.noPaths && /[\\/]/.test(query.query) ? '' : query.query;
+  const said = ctx.noPaths && /[\\/]/.test(words) ? '' : words;
   return {
     name: 'search ' + said, title: said === '' ? 'Search' : 'Search: ' + said,
     parts: [hitsSheet(ctx, hits, text, any ? 'No message has all these words. These have some of them.' : undefined)],
   };
 }
 
+/** The named ones of a list, in the order of the names. */
+const inOrder = (list, key, names) => names.map((name) => list.find((x) => x[key] === name)).filter(Boolean);
+
 /** query: { days, group, session }, the period and whose it is; 0 days is all of them. */
-export async function usage(ctx, query) {
-  return { name: 'usage', title: 'Usage', parts: usageParts(ctx, await ctx.source.usage(query)) };
+export async function usage(ctx, query, handles) {
+  const u = await ctx.source.usage(query);
+  return { name: 'usage', title: 'Usage', parts: usageParts(ctx, handles ? { ...u, sessions: inOrder(u.sessions, 'handle', handles) } : u) };
 }
 
 export async function health(ctx) {
   return { name: 'health', title: 'Health', parts: healthSheets(ctx, await ctx.source.health()) };
 }
 
-export async function sessions(ctx) {
+export async function sessions(ctx, handles) {
   const at = await bus(ctx);
-  return { name: 'sessions', title: 'Sessions', parts: [sessionSheet(ctx, at, 'Sessions', at.peers.filter((p) => !p.isOwner))] };
+  const peers = handles ? inOrder(at.peers, 'handle', handles) : at.peers.filter((p) => !p.isOwner);
+  return { name: 'sessions', title: 'Sessions', parts: [sessionSheet(ctx, at, 'Sessions', peers)] };
 }
 
-export async function groups(ctx) {
+export async function groups(ctx, names) {
   const at = await bus(ctx);
-  return { name: 'groups', title: 'Groups', parts: [groupSheet(ctx, at), memberSheet(ctx, at, at.groups)] };
+  const shown = names ? inOrder(at.groups, 'name', names) : at.groups;
+  return { name: 'groups', title: 'Groups', parts: [groupSheet(ctx, { ...at, groups: shown }), memberSheet(ctx, at, shown)] };
 }
 
-export async function map(ctx) {
-  return { name: 'map', title: 'Map', parts: [mapSheet(ctx, await ctx.source.map(0))] };
+export async function map(ctx, sinceMs = 0) {
+  return { name: 'map', title: 'Map', parts: [mapSheet(ctx, await ctx.source.map(sinceMs))] };
+}
+
+/** handles: the rows of "Right now". hits: what was decided since the last visit, where the page has it. */
+export async function overview(ctx, handles, hits) {
+  const at = await bus(ctx);
+  const h = await ctx.source.health();
+  const [chart] = usageParts(ctx, await ctx.source.usage({ days: 14 }));
+  return {
+    name: 'overview', title: 'Overview', parts: [
+      rightNowSheet(ctx, at, h.pairs, inOrder(at.peers, 'handle', handles)),
+      healthSheets(ctx, h)[0],
+      ...(hits ? [sinceSheet(ctx, hits)] : []),
+      chart,
+      groupSheet(ctx, at),
+    ],
+  };
+}
+
+/** One table of what a reader gave. named: the file says which, as where the command writes several. */
+export function only(found, title, named = true) {
+  const sheet = found.parts.find((p) => p.kind === 'sheet' && p.title === title);
+  if (sheet === undefined) throw new ExportError('this table holds only what the switch leaves out');
+  return { name: named ? found.name + ' ' + title : found.name, title, parts: [sheet] };
 }

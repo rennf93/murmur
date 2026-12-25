@@ -63,6 +63,24 @@ export function decisionSheet(ctx, hits) {
   ]);
 }
 
+/** What Overview's "Since you left" lists. */
+export function sinceSheet(ctx, hits) {
+  return sheet(ctx, 'Since you left', hits, [
+    ['Message', 'id', (m) => m.id], ['Thread', 'id', (m) => m.threadId], ['Time', 'time', (m) => m.createdAt],
+    ['From', 'text', (m) => m.sender], ['Kind', 'text', (m) => m.kind], ['First line', 'text', (m) => m.firstLine],
+  ]);
+}
+
+/** Overview's "Right now": the sessions shown, with who each talked to among pairs, the last hour's. */
+export function rightNowSheet(ctx, at, pairs, peers) {
+  const of = (p) => pairs.filter((x) => x.a === p.handle || x.b === p.handle);
+  return sheet(ctx, 'Right now', peers, [
+    ['Session', 'text', (p) => p.handle], ['State', 'text', (p) => (p.isOwner ? null : p.presence)], ['Folder', 'text', (p) => p.cwd, 'place'],
+    ['Talks with', 'text', (p) => of(p).map((x) => (x.a === p.handle ? x.b : x.a)).join(', ')],
+    ['Messages', 'number', (p) => of(p).reduce((n, x) => n + x.count, 0)],
+  ]);
+}
+
 /** text: the whole text of a hit, which carries its first line only. */
 export function hitsSheet(ctx, hits, text, note) {
   return sheet(ctx, 'Messages', hits, [
