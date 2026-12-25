@@ -1022,8 +1022,11 @@ describe('dashboard page', () => {
     expect(markup).not.toMatch(/<script>|<script(?![^>]*\bsrc=)[^>]*>|<style|\sstyle=|\son[a-z]+=/i);
     expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
     expect(js).toContain('createTextNode');
-    for (const text of files.values()) {
-      expect(text).not.toMatch(/https?:\/\/(?!www\.w3\.org\/)/);
+    // The one address the page may build: the link to a commit, in this file, once.
+    const link = "'https://github.com/' + d.repo";
+    expect((files.get('commits.js') as string).split(link)).toHaveLength(2);
+    for (const [name, text] of files) {
+      expect(name === 'commits.js' ? text.replace(link, '') : text).not.toMatch(/https?:\/\/(?!www\.w3\.org\/)/);
       expect(text).not.toMatch(/[\u2013\u2014]/);
       expect(text).not.toMatch(/store-?stack|gestionale/i);
       // the page works under a folder too: only the API is asked for from the root

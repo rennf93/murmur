@@ -286,7 +286,8 @@ export function renderList() {
   host.classList.toggle('picking', state.picked.size > 0);
   renderBulk();
   if (state.view === 'all' && state.hasMore && filterQS() === listQS) {
-    el.listMore.append(h('button', { type: 'button', class: 'btn btn-outline btn-s more-btn', onclick: loadOlder, text: 'Load older threads' }));
+    el.listMore.append(h('button', { type: 'button', class: 'btn btn-outline btn-s more-btn', onclick: loadOlder, text: 'Load older threads',
+      tip: 'Add the threads before these to the list' }));
   }
 }
 /** Another tab is a step in the history: Back returns to the one before. */

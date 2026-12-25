@@ -313,9 +313,10 @@ function assistantPanel() {
   return panel('Assistant', why('Assistant', 'The tokens murmur\'s assistant used to name your threads, as the model reports them.',
     'A local model\'s are listed too, and do not count toward the daily limit.'), [h('span', { class: 'badge ok', tip: MEASURED_SAYS, text: 'Measured' })],
   h('div', { class: 'panel-b' }, h('div', { class: 'u-table', tabindex: '0', role: 'region', 'aria-label': 'Tokens of the assistant by day and model' },
-    h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th('Day'), th('Model'), th('Tokens', 'r'))),
+    h('table', { class: 'tbl asst' }, h('thead', null, h('tr', null, th('Day'), th('Model'), th('Tokens', 'r'))),
       h('tbody', null, data.assistant.toReversed().map((r) => h('tr', null, h('td', { text: dateOf(r.day) }),
-        h('td', { 'data-l': 'Model', text: r.model }), h('td', { 'data-l': 'Tokens', class: 'r num', text: fmtN(r.tokens) }))))))));
+        h('td', { 'data-l': 'Model', text: r.model }),
+          h('td', { 'data-l': 'Tokens', class: 'r' }, num(r.tokens, 'tokens of the assistant', dateOf(r.day))))))))));
 }
 function numbers() {
   if (!period) return failed ? failure(failed, count) : skeleton();

@@ -13,7 +13,7 @@ import { headGroups } from './group-facts.js';
 import { atMostEvery } from './pace.js';
 import { chatTo, openMessage, openRef, refTip } from './jump.js';
 import { avatar, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
-import { listButton, paintFolds, toggleInfo } from './nav.js';
+import { detailsSeen, listButton, paintFolds, toggleInfo } from './nav.js';
 import { foldSection, prefs } from './prefs.js';
 import {
   groupOfThread, markDone, oldBroker, outOf, setChainEnd, setContinuedBy, setThreadInfo, statusKnown, threadCount, threadParticipants, threadSubject,
@@ -122,7 +122,7 @@ function actions(t) {
 const detailsButton = () => h('button', { type: 'button', class: 'icon-btn sm info-btn', id: 'tv-info-btn', 'aria-label': 'Thread details',
   tip: withKey('Hide or show the details', KEY.info), onclick: (e) => {
     if (window.matchMedia('(min-width: 1280px)').matches) toggleInfo();
-    else openPopover(e.currentTarget, infoNodes(state.thread), { label: 'Thread details', cls: 'tv-pop', align: 'end' });
+    else openPopover(e.currentTarget, infoNodes(state.thread, true), { label: 'Thread details', cls: 'tv-pop', align: 'end' });
   } }, icon('panelr', 's'));
 export function buildHead(t) {
   const sp = subjectParts(givenName(t), threadSubject(t));
@@ -301,19 +301,19 @@ function files(t, refs) {
   }, text: 'Show all ' + fmtN(refs.length) }) : null;
   return [box, more];
 }
-function commitSection(t) {
-  const [toggle, fold] = commitsFold({ thread: t.id });
+function commitSection(t, seen) {
+  const [toggle, fold] = commitsFold(t, seen);
   const save = downloadBtn('the commits of this thread', TABLE, (read, ctx) => read.commits(ctx, { thread: t.id }));
   return h('section', { class: 'sec', 'data-sec': 'commits' }, h('h2', null, toggle, save), fold);
 }
-export function infoNodes(t) {
+export function infoNodes(t, seen = detailsSeen()) {
   const info = t.info || {};
   return [
     section('about', 'About', null, about(t)),
     peopleSection(t),
     info.decided ? section('decided', 'Decided here', info.decided.length,
       info.decided.length ? info.decided.map(decidedRow(t)) : none('No decisions yet.')) : null,
-    commitSection(t),
+    commitSection(t, seen),
     info.mentions && info.mentions.length ? section('files', 'Files and messages', info.mentions.length, files(t, info.mentions)) : null,
   ].filter(Boolean);
 }
@@ -369,4 +369,5 @@ export function paintHead() {
   if (state.dock) state.dock.paint();
 }
 onRedraw('head', paintHead);
+onRedraw('details', paintInfo);
 onRedraw('thread-head', repaintHeadFull);

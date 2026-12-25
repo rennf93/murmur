@@ -4,7 +4,7 @@ import { type Fake, fakeBrowser } from './fixtures/dom.js';
 
 const load = async <T>(name: string): Promise<T> => await import(new URL('../dashboard/' + name, import.meta.url).href) as T;
 
-interface Commits { commitsFold: (query: object) => Fake[]; openCommit: (c: object) => void; rows: (list: object[]) => Fake }
+interface Commits { commitsFold: (thread: object, seen: boolean) => Fake[]; commitsCard: (query: object, count: object) => Fake; openCommit: (c: object) => void; rows: (list: object[]) => Fake }
 
 const SHA = 'a'.repeat(40);
 const commit = (more: object = {}): Record<string, unknown> => ({
@@ -42,31 +42,68 @@ const detail = (more: object, view: object = ON) => (url: string): unknown => (u
 
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
 
-describe('the commits of a thread or a session', () => {
-  it('are asked for only once the list is opened, and counted there', async () => {
+describe('the commits of a thread', () => {
+  it('are not asked for while their heading is out of sight', async () => {
     const got = await commits(() => ({ on: true, commits: [commit()] }));
-    got.body.append(...got.commitsFold({ thread: 4 }));
+    got.body.append(...got.commitsFold({ id: 4 }, false));
     expect(got.asked).toEqual([]);
     got.press(got.body, 'commits:4');
-    await vi.waitFor(() => expect(got.body.textContent).toContain('1 commit'), { interval: 1 });
+    await vi.waitFor(() => expect(got.body.textContent).toContain('Limit requests'), { interval: 1 });
+  });
+
+  it('are asked for once, numbered beside the heading and listed from the same answer', async () => {
+    const got = await commits(() => ({ on: true, commits: [commit()] }));
+    got.body.append(...got.commitsFold({ id: 4 }, true));
+    await vi.waitFor(() => expect(got.body.textContent).toBe('Commits1'), { interval: 1 });
+    got.press(got.body, 'commits:4');
+    await vi.waitFor(() => expect(got.body.textContent).toContain('studio/shop-api \u00b7 1 file \u00b7 1.2K new tokens \u00b7 ann'), { interval: 1 });
     expect(got.asked).toEqual([{ url: 'api/commits?thread=4' }]);
-    expect(got.body.textContent).toContain('studio/shop-api \u00b7 1 file \u00b7 1.2K new tokens \u00b7 ann');
+  });
+
+  it('are asked for again after a refusal, and the number stays off meanwhile', async () => {
+    let tries = 0;
+    const got = await commits(() => (++tries === 1 ? new Error('busy') : { on: true, commits: [] }));
+    got.body.append(...got.commitsFold({ id: 4 }, true));
+    await new Promise((done) => setImmediate(done));
+    expect(got.body.textContent).toBe('Commits');
+    got.press(got.body, 'commits:4');
+    await vi.waitFor(() => expect(got.body.textContent).toContain('No commit found yet.'), { interval: 1 });
+  });
+});
+
+describe('the commits card of a session', () => {
+  const card = async (answer: object) => {
+    const got = await commits(() => answer);
+    const count = { textContent: '' };
+    got.body.append(got.commitsCard({ session: 'ann' }, count));
+    await vi.waitFor(() => expect(got.body.textContent).not.toBe('Loading'), { interval: 1 });
+    return { ...got, count, listed: () => got.body.querySelectorAll('li').length };
+  };
+
+  it('shows the newest five with their number, and the rest on a press', async () => {
+    const got = await card({ on: true, commits: [1, 2, 3, 4, 5, 6, 7].map(() => commit()) });
+    expect([got.count.textContent, got.listed()]).toEqual(['7', 5]);
+    expect(got.body.textContent).toContain('Show all 7');
+    got.press(got.body, 'all');
+    expect([got.listed(), got.body.textContent.includes('Show all')]).toEqual([7, false]);
+    expect(got.asked).toEqual([{ url: 'api/commits?session=ann' }]);
   });
 
   it.each<[string, object, string]>([
     ['the switch is off', { on: false, commits: [] }, 'Commits are off.Open Settings'],
     ['none was found', { on: true, commits: [] }, 'No commit found yet.'],
     ['there is a reason', { on: true, commits: [], reason: 'a repository cannot be read' }, 'No commit found yet.a repository cannot be read'],
-  ])('say why the list is empty: %s', async (_, answer, said) => {
-    const got = await commits(() => answer);
-    got.body.append(...got.commitsFold({ session: 'ann' }));
-    got.press(got.body, 'commits:ann');
-    await vi.waitFor(() => expect(got.body.textContent).toContain(said), { interval: 1 });
+  ])('says why it lists nothing: %s', async (_, answer, said) => {
+    const got = await card(answer);
+    expect(got.body.textContent).toBe(said);
   });
+});
 
-  it('count what agreed and disagreed and the earlier versions', async () => {
+describe('a commit row and its window', () => {
+  it('count what agreed and disagreed on the newest version, and the earlier versions', async () => {
     const got = await commits();
-    const list = got.rows([commit({ verdicts: [{ verdict: 'agree' }, { verdict: 'disagree' }, { verdict: 'agree' }], earlier: 2, fresh: null, cached: 5 })]);
+    const verdicts = [{ verdict: 'agree' }, { verdict: 'disagree' }, { verdict: 'agree' }, { verdict: 'agree', earlier: true }];
+    const list = got.rows([commit({ verdicts, earlier: 2, fresh: null, cached: 5 })]);
     expect(list.textContent).toContain('5 from cache \u00b7 ann \u00b7 2 agreed, 1 disagreed \u00b7 and 2 earlier versions');
   });
 
@@ -87,11 +124,12 @@ describe('the commits of a thread or a session', () => {
 describe('the window of one commit', () => {
   it('has its facts, at most fifty files, its sessions, threads and verdicts', async () => {
     const files = Array.from({ length: 60 }, (_, i) => 'f' + String(i));
-    const got = await commits(detail({ files, filesTotal: 75, earlier: 1, verdicts: [{ sender: 'bob', verdict: 'disagree', threadId: 4, messageId: 9, at: 0, several: true }],
+    const got = await commits(detail({ files, filesTotal: 75, earlier: 1, verdicts: [{ sender: 'bob', verdict: 'disagree', threadId: 4, messageId: 9, at: 0, several: true },
+      { sender: 'eve', verdict: 'agree', threadId: 4, messageId: 8, at: 0, earlier: true }],
       threads: [{ threadId: 4, label: 'Limits', named: false }] }));
     const box = await got.opened();
     expect(got.shown.title).toBe('Commit ' + SHA.slice(0, 10));
-    for (const said of ['studio/shop-api', 'main', SHA, 'cp1', 'f49', 'and 25 more', 'and 1 earlier version', 'Limits was taking part', 'bob disagreed', 'm9 (several)']) {
+    for (const said of ['studio/shop-api', 'main', SHA, 'cp1', 'f49', 'and 25 more', 'and 1 earlier version', 'Limits its session was in this thread', 'bob disagreed', 'm9 (several)', 'eve agreed, on an earlier version, ']) {
       expect(box.textContent).toContain(said);
     }
     expect(box.textContent).not.toContain('f50');
@@ -150,8 +188,8 @@ describe('what stayed open', () => {
 
   it.each<[string, object, object, string]>([
     ['on another device', { cost: 1 }, { ...ON, here: false }, 'only on the computer that runs murmur'],
-    ['with the assistant off', {}, { ...ON, on: false }, 'Switch the assistant on under Settings'],
-    ['without a checkpoint', { checkpoint: null }, ON, 'there is no checkpoint of this commit to read here'],
+    ['where the server says why', { why: '<b>the assistant is off</b>' }, ON, '<b>the assistant is off</b>'],
+    ['where the server says nothing', {}, ON, 'What stayed open'],
   ])('cannot be asked %s', async (_, more, view, said) => {
     const got = await commits(detail(more, view));
     const box = await got.opened();

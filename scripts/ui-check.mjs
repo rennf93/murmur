@@ -2,11 +2,15 @@
 // At both widths, and in every window and menu: everything that can be pointed at says what it is in one tooltip, no
 // native one is left, axe-core finds nothing, and the tooltip behaves (hover, Tab, redraw, Escape, held touch).
 // Needs a build (npm run build) and Chrome or Chromium, see scripts/chrome.mjs.
-import { readFileSync, readdirSync } from 'node:fs';
+// SHOTS=<folder> also saves a picture of every state below, at 1024 px too.
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { quiet, root, withChrome } from './chrome.mjs';
 
-const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
+const SHOTS = process.env.SHOTS;
+const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }, ...(SHOTS ? [{ width: 1024, height: 768 }] : [])];
+// Pictured in the dark as well.
+const DARK = ['thread-named', 'commit-not-asked'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -26,6 +30,50 @@ const PAGES = [
   ['map', 'map', '.mp-svg .mp-name'],
   ['map/@team-api', 'map', '.mp-svg .mp-name'],
   ['no-such-page', 'missing', '#rail a'],
+];
+// States that only a few presses reach: name, where to start, what shows it is drawn, then in order what is pressed or run and
+// what has to show after it. `into`: what the picture is scrolled to. A step that starts with "go:" answers the address to load.
+const ofCommit = (hash) => `go:fetch('/api/commits?hash=${hash}').then((r) => r.json()).then((r) => 'chat/t' + r.commits[0].threads[0].threadId)`;
+// Titles may have 90 characters: put in place of one thread's, before the page's modules ask for anything.
+const LONG = 'Daily report slowed by a missing customer index on the orders table of the warehouse copy A';
+const longTitle = `document.addEventListener('readystatechange', () => {
+  if (document.readyState !== 'interactive') return;
+  const real = window.fetch;
+  window.fetch = async (...a) => {
+    const res = await real(...a);
+    // The demo answers with an object that only has json().
+    // The second one stands near the top of the thread list, the first is old.
+    const said = ['Daily report slowed by a missing customer index', 'Job queue retries: three or five']
+      .reduce((text, title) => text.replaceAll(title, ${JSON.stringify(LONG)}), JSON.stringify(await res.json()));
+    return { ok: res.ok, status: res.status, json: async () => JSON.parse(said) };
+  };
+});`;
+const ofTitle = "go:fetch('/api/assistant').then((r) => r.json()).then((r) => 'chat/t' + r.changes.find((c) => c.title.startsWith('Daily report')).threadId)";
+const STATES = [
+  ['long-title-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', [`init:${longTitle}`, ofTitle, '.tv-head']],
+  ['long-title-list', 'chat?list=threads&show=all', '#threadlist [role=option]',
+    [`init:${longTitle}`, 'go:Promise.resolve("chat?list=threads&show=all")', '#threadlist [role=option]']],
+  ['long-title-assistant', 'settings', '[data-k="try"]', [`init:${longTitle}`, 'go:Promise.resolve("settings")', '[data-k^="undo:"]'],
+    '[data-k="undo:3"]'],
+  ['thread-named', 'chat', '#threadlist [role=option]',
+    ["go:fetch('/api/assistant').then((r) => r.json()).then((r) => 'chat/t' + r.changes.find((c) => c.title.startsWith('Daily report')).threadId)", '.tv-head']],
+  ['thread-commits', 'chat', '#threadlist [role=option]', [ofCommit('4f2a9c1'), '#tv-info-btn', 'press:[data-k^="commits:"]', '.cm-row'], '.cm-list'],
+  ['session-commits', 'session/api-builder', '.cm-row', ['.cm-list'], '.cm-list'],
+  ['commit-asked', 'search?q=4f2a9c1', '.cm-row', ['press:.cm-row', '.cm-points'], '.cm-points'],
+  ['commit-not-asked', 'search?q=b83e05a', '.cm-row', ['press:.cm-row', '[data-k="ask"]'], '[data-k="ask"]'],
+  ['assistant-models', 'settings', '[data-k="provider:codex"]', ['press:[data-k="provider:codex"]', '[data-k^="model:"]'], '[data-k="provider:codex"]'],
+  ['assistant-trial', 'settings', '[data-k="try"]', ['press:[data-k="try"]', '.set-note[role=status]'], '.set-note[role=status]'],
+  ['assistant-paused', 'settings', '[data-k="try"]', [`run:(() => { const real = window.fetch; window.fetch = async (...a) => {
+    const res = await real(...a);
+    if (!String(a[0]).endsWith('api/assistant') || a[1]?.method === 'POST') return res;
+    const at = Date.now();
+    return new Response(JSON.stringify({ ...await res.json(), error: { at, model: 'haiku', message: 'rate limit reached' }, pausedUntil: at + 600000 }),
+      { headers: { 'content-type': 'application/json' } });
+  }; return import('/state.js').then(({ redraw }) => redraw('page')); })()`, '.set-note[role=status]'], '.set-note[role=status]'],
+  ['commits-and-search', 'settings', '[data-k="online"]', ['[data-k="online"]'], '[data-k="online"]'],
+  ['search-hash', 'search?q=4f2a9c1', '.cm-row', ['[data-k="deeper"]'], '.cm-list'],
+  ['search-deeper', 'search?q=limit', '[data-k="deeper"]', ['press:[data-k="deeper"]', '.cm-text'], '[data-k="deeper"]'],
+  ['usage-assistant', 'usage', '.tbl tbody tr', ['.u-table[aria-label*="assistant"]'], '.u-table[aria-label*="assistant"]'],
 ];
 // What opens a window or a menu. Every one on a page is opened.
 const OPENERS = '[aria-haspopup]:not([disabled]), #new-btn, #cmdk-btn, #foot-keys, #tv-info-btn, .ph-btns .btn-primary, .btn-danger-t';
@@ -200,8 +248,8 @@ async function notices({ newPage, send }) {
   await new Promise((done) => setTimeout(done, 1000));
   await shown('api-lead in @team-api | And then? | murmur-thread-180');
 }
-async function check({ newPage, listeners }, size, [link, file, ready]) {
-  const where = `${link} at ${String(size.width)}`;
+async function check({ newPage, listeners }, size, [link, file, ready], state) {
+  const where = `${state?.[0] ?? link} at ${String(size.width)}`;
   const wrong = [];
   const errors = [];
   const { sessionId, page, goto, close } = await newPage({ newWindow: true });
@@ -525,11 +573,53 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
     await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
   };
 
+  const shot = async (name) => {
+    if (!SHOTS) return;
+    for (const theme of DARK.includes(name) ? ['light', 'dark'] : ['light']) {
+      await page('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+      await away();
+      await settled();
+      const { data } = await page('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(SHOTS, `${name}-${size.width}${theme === 'dark' ? '-dark' : ''}.png`), Buffer.from(data, 'base64'));
+    }
+  };
+  const press = async (selector) => {
+    const found = await until(`() => { const n = [...document.querySelectorAll(${JSON.stringify(selector)})].find((x) => window.__c.seen(x));
+      n?.click(); return !!n; }`, 3000);
+    if (!found) fail(`nothing to press: ${selector}`);
+  };
+  const reachState = async ([name, , , steps, into]) => {
+    await load();
+    for (const step of steps) {
+      if (step.startsWith('go:')) await load(await run(step.slice(3)), 'main');
+      else if (step.startsWith('run:')) await run(step.slice(4));
+      else if (step.startsWith('init:')) await page('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
+      else if (step.startsWith('press:')) await press(step.slice(6));
+      // Beside a wide thread the details stand open already.
+      else if (step === '#tv-info-btn') { if (!await run('!!document.querySelector("#tv-info:not([inert])") && innerWidth >= 1280')) await press(step); }
+      else if (!await until(`() => document.querySelector(${JSON.stringify(step)})`, 3000)) fail(`is not drawn: no ${step}`);
+    }
+    await wait(400);
+    if (into) await run(`document.querySelector(${JSON.stringify(into)})?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
+    await settled();
+    const scope = await run(`document.querySelector('.layer.open') ? '.layer.open' : 'body'`);
+    await audit(scope, '');
+    await axe(scope === 'body' ? 'html' : scope, '');
+    await shot(name);
+    await covering(scope, '');
+  };
+
   try {
     await page('Log.enable');
     await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
     await page('Emulation.setFocusEmulationEnabled', { enabled: true });
     await page('Page.addScriptToEvaluateOnNewDocument', { source: quiet });
+    if (state) {
+      await reachState(state);
+      for (const e of new Set(errors)) fail(`console error: ${e}`);
+      failed.push(...wrong.map((w) => `${where}: ${w}`));
+      return `${wrong.length ? 'FAIL' : 'ok  '} ${where}${wrong.map((w) => `\n       ${w}`).join('')}`;
+    }
     await timed('load', load);
     await audit('body', '');
     await axe('html', '');
@@ -585,7 +675,8 @@ async function check({ newPage, listeners }, size, [link, file, ready]) {
 
 const started = Date.now();
 let opened = 0;
-const jobs = SIZES.flatMap((size) => PAGES.map((p) => [size, p]));
+const jobs = SIZES.flatMap((size) => [...(size.width === 1024 ? [] : PAGES.map((p) => [size, p])),
+  ...STATES.map((s) => [size, [s[1], s[1].split(/[/?]/)[0], s[2]], s])]);
 await withChrome('murmur-ui-check-', async (bus) => {
   const done = [];
   let next = 0;

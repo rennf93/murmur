@@ -20,7 +20,8 @@ const text = (tag, said, cls) => h(tag, { class: 'cm-text' + (cls ? ' ' + cls : 
 const who = (handle) => (handle === state.owner ? 'you' : nameOf(handle));
 const tokens = (c) => [c.fresh == null ? null : SHORT.format(c.fresh) + ' new tokens',
   c.cached == null ? null : SHORT.format(c.cached) + ' from cache'].filter(Boolean).join(', ');
-const counted = (c, verdict) => c.verdicts.filter((v) => v.verdict === verdict).length;
+// A verdict on an older version says nothing about this one: the row counts the newest only.
+const counted = (c, verdict) => c.verdicts.filter((v) => v.verdict === verdict && !v.earlier).length;
 const verdicts = (c) => [['agree', 'agreed'], ['disagree', 'disagreed']]
   .flatMap(([verdict, word]) => (counted(c, verdict) ? [counted(c, verdict) + ' ' + word] : [])).join(', ');
 
@@ -28,27 +29,59 @@ function row(c) {
   const facts = [c.repo, plural(c.filesTotal, 'file', 'files'), tokens(c), c.sessions.map(who).join(', '), verdicts(c),
     c.earlier ? 'and ' + plural(c.earlier, 'earlier version', 'earlier versions') : null].filter(Boolean).join(' \u00b7 ');
   return h('li', null, h('button', { type: 'button', class: 'cm-row', 'data-k': 'c:' + c.sha, tip: 'Files, verdicts and what stayed open',
-    onclick: () => openCommit(c) }, h('code', { text: c.sha.slice(0, 10) }), ' ', text('b', c.title), text('small', facts), timeEl(c.at, 'muted num')));
+    onclick: () => openCommit(c) }, h('code', { text: c.sha.slice(0, 10) }), timeEl(c.at, 'muted num'), text('b', c.title), text('small', facts)));
 }
 export const rows = (commits) => h('ul', { class: 'cm-list' }, commits.map(row));
 
-/** An answer of /api/commits, or why it lists nothing. */
+/** An answer of /api/commits, or why it lists nothing. How many there are is said by the heading above. */
 function listed({ on, commits, reason }) {
   if (!on) return [muted('Commits are off.'), h('a', { class: 'lk', href: settings(), tip: 'Switch commits on', text: 'Open Settings' })];
-  return [muted(commits.length ? plural(commits.length, 'commit', 'commits') : 'No commit found yet.'),
-    commits.length ? rows(commits) : null, reason ? muted(plain(reason)) : null].filter(Boolean);
+  return [commits.length ? rows(commits) : muted('No commit found yet.'), reason ? muted(plain(reason)) : null].filter(Boolean);
 }
-function load(query) {
+function load(get, show = listed) {
   const node = h('div', { class: 'cm-part' }, muted('Loading'));
-  api('/api/commits?' + new URLSearchParams(query)).then((res) => node.replaceChildren(...listed(res)))
-    .catch((e) => node.replaceChildren(muted(e.message)));
+  get().then((res) => node.replaceChildren(...show(res))).catch((e) => node.replaceChildren(muted(e.message)));
   return node;
 }
-/** The button that shows them, and the part it opens: nothing is asked while it is shut. */
-export function commitsFold(query) {
-  const key = 'commits:' + Object.values(query).join();
-  const toggle = h('button', { type: 'button', class: 'lk', 'data-k': key, tip: 'Show or hide the commits' }, 'Commits', icon('down', 'xs'));
-  return [toggle, unfold(key, toggle, () => load(query))];
+const ask = (query) => api('/api/commits?' + new URLSearchParams(query));
+/** The part of the thread details, shut until pressed. t: the thread, which keeps the one answer for its number and its list.
+    seen: whether the heading is on screen; where it is not, nothing is asked. */
+export function commitsFold(t, seen) {
+  const key = 'commits:' + t.id;
+  const count = h('span', { class: 'num' });
+  const toggle = h('button', { type: 'button', 'data-k': key, tip: 'Show or hide this part' }, 'Commits', count, icon('right', 'xs'));
+  const once = async () => {
+    t.commitsAsked ??= ask({ thread: t.id }).catch((e) => { t.commitsAsked = null; throw e; });
+    const res = await t.commitsAsked;
+    if (res.on) count.textContent = fmtN(res.commits.length);
+    return res;
+  };
+  // A number that cannot be had is left out; the press says why.
+  if (seen) once().catch(() => {});
+  return [toggle, unfold(key, toggle, () => load(once), t)];
+}
+
+// How many stand in a card before the rest is asked for.
+const FIRST = 5;
+/** The card of a session: asked once, the newest first. count: the number beside the card's title. */
+export function commitsCard(query, count) {
+  return load(() => ask(query), (res) => {
+    if (res.on) count.textContent = fmtN(res.commits.length);
+    const nodes = listed(res);
+    if (res.on && res.commits.length > FIRST) {
+      const all = res.commits;
+      const list = rows(all.slice(0, FIRST));
+      const more = h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'all', text: 'Show all ' + fmtN(all.length),
+        tip: 'List the rest here', onclick: () => {
+          list.append(...rows(all.slice(FIRST)).children);
+          more.parentNode.remove();
+          // The button went: the focus goes to the first commit it brought.
+          list.children[FIRST].querySelector('button').focus();
+        } });
+      nodes.splice(0, 1, list, h('div', { class: 'set-row end' }, more));
+    }
+    return nodes;
+  });
 }
 
 /* ---------- one commit ---------- */
@@ -56,20 +89,18 @@ export function commitsFold(query) {
 function points({ open, dropped, model, at, tokens: spent }) {
   const list = (title, lines) => [h('h4', { text: title }),
     lines.length ? h('ul', null, lines.map((line) => text('li', line))) : muted('Nothing found')];
-  return h('div', { class: 'cm-points' }, list('Stayed open', open), list('Tried and dropped', dropped),
+  return h('div', { class: 'cm-points' }, list('Still open', open), list('Tried and dropped', dropped),
     h('p', { class: 'muted' }, plain(model) + ', ', timeEl(at), ', ' + fmtN(spent) + ' tokens'));
 }
 /* Why it cannot be asked, or null. */
 function whyNot(d, view) {
   if (!view || view.remote || view.here === false) return 'What stayed open can be asked only on the computer that runs murmur.';
-  if (d.cost !== undefined) return null;
-  return view.on ? 'What stayed open cannot be asked: there is no checkpoint of this commit to read here.'
-    : 'Switch the assistant on under Settings to ask what stayed open.';
+  return d.cost === undefined ? plain(d.why || '') : null;
 }
 function stayedOpen(d, view) {
   const answer = h('div', null, d.points ? points(d.points) : null);
   const why = whyNot(d, view);
-  if (why) return [answer, muted(why)];
+  if (why !== null) return why ? [answer, muted(why)] : [answer];
   const said = h('p', { class: 'muted', role: 'status' });
   const company = companyOf(view);
   const label = () => (d.points ? 'Ask again' : 'What stayed open?') + ' (about ' + fmtN(d.cost) + ' tokens)';
@@ -97,7 +128,7 @@ function github(d) {
     rel: 'noopener noreferrer', tip: 'This commit on github.com', text: 'Open on GitHub' });
 }
 const verdictRow = (v) => h('li', { tip: v.several ? 'The message names several commits and counts for each' : null },
-  who(v.sender) + (v.verdict === 'agree' ? ' agreed, ' : ' disagreed, '), timeEl(v.at), ' ',
+  who(v.sender) + (v.verdict === 'agree' ? ' agreed, ' : ' disagreed, ') + (v.earlier ? 'on an earlier version, ' : ''), timeEl(v.at), ' ',
   h('a', { class: 'lk', href: thread(v.threadId, v.messageId), tip: 'Open that message', text: 'm' + v.messageId }),
   v.several ? ' (several)' : null);
 const part = (title, list, none) => [h('h3', { text: title }), list.length ? h('ul', null, list) : muted(none)];
@@ -119,7 +150,7 @@ function detail(d, view) {
       'No session is known.'),
     part('Threads', d.threads.map((t) => h('li', null,
       h('a', { class: 'lk cm-text', href: thread(t.threadId), tip: 'Open this thread', text: plain(t.label) }),
-      h('small', { text: t.named ? ' names it' : ' was taking part' }))), 'No thread.'),
+      h('small', { text: t.named ? ' names this commit' : ' its session was in this thread' }))), 'No thread.'),
     part('Verdicts', d.verdicts.map(verdictRow), 'No verdict yet.'),
     h('h3', { text: 'What stayed open' }), stayedOpen(d, view),
   ].flat(Infinity).filter(Boolean);
