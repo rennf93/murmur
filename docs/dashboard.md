@@ -98,7 +98,7 @@ A thread takes 500 messages: what you send to a full one starts a thread that go
 
 Open **Settings**, **Notifications**, turn on **Desktop notifications** and allow them when the browser asks. The switch is off until you turn it on, and each browser keeps its own choice.
 
-- You get one for each thread that has a new message waiting for your answer. It names who asks, and the thread's group where it has one, and shows the message's first line. A newer message in the same thread replaces it.
+- You get one for each thread that has a new message waiting for your answer. It names who asks, and the thread's group where it has one, and shows the message's first line. A newer message in the same thread replaces it. An `fyi` or a `status` gives none.
 - Clicking it brings the window to the front and opens the thread at that message.
 - It closes when nothing in the thread waits for you any more, and when you leave or reload the tab that gave it.
 - A tab with the dashboard must be open. A tab that is in front and has the focus gives none, and what already waited when a tab loaded gives none.

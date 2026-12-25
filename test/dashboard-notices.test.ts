@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // Which notification the dashboard gives for what waits on the owner, on a Notification that only keeps what it was given.
-interface Waiting { threadId: number; group?: string | null; messages: Array<{ id: number; sender: string; firstLine: string }> }
+interface Waiting { threadId: number; group?: string | null; messages: Array<{ id: number; sender: string; firstLine: string; kind: string | null }> }
 
-const waits = (threadId: number, id: number, more: { group?: string; sender?: string; line?: string } = {}): Waiting => ({ threadId, group: more.group ?? null,
-  messages: [{ id, sender: more.sender ?? 'ann', firstLine: more.line ?? 'Which port?' }] });
+const waits = (threadId: number, id: number, more: { group?: string; line?: string; kind?: string } = {}): Waiting => ({ threadId, group: more.group ?? null,
+  messages: [{ id, sender: 'ann', firstLine: more.line ?? 'Which port?', kind: more.kind ?? 'question' }] });
 
 async function page(o: { on?: boolean; permission?: string; focused?: boolean; hidden?: boolean; broken?: boolean; store?: Map<string, string> } = {}) {
   vi.resetModules();
@@ -13,7 +13,7 @@ async function page(o: { on?: boolean; permission?: string; focused?: boolean; h
     static permission = o.permission ?? 'granted';
     closed = false;
     onclick: (() => void) | null = null;
-    constructor(readonly title: string, readonly options: { body: string; tag: string }) {
+    constructor(readonly title: string, readonly options: { body: string; tag: string; renotify: boolean }) {
       if (o.broken) throw new TypeError('Illegal constructor');
       made.push(this);
     }
@@ -81,7 +81,7 @@ describe('desktop notifications', () => {
       const at = await page();
       at.inbox();
       at.inbox(waits(7, 3, { group }));
-      expect(at.made.map((n) => [n.title, n.options])).toEqual([[title, { body: 'Which port?', tag: 'murmur-thread-7' }]]);
+      expect(at.made.map((n) => [n.title, n.options])).toEqual([[title, { body: 'Which port?', tag: 'murmur-thread-7', renotify: true }]]);
     });
 
   it('give one for each thread, the newest message of it, under one tag', async () => {
@@ -94,6 +94,18 @@ describe('desktop notifications', () => {
     expect(at.made.map((n) => [n.options.tag, n.options.body])).toEqual([['murmur-thread-1', 'Newer?'], ['murmur-thread-2', 'Which port?'],
       ['murmur-thread-1', 'Again?']]);
   });
+
+  it.each(['fyi', 'status'])(
+    'say nothing about %s, and tell the question it came after', async (kind) => {
+      const at = await page();
+      at.inbox();
+      at.inbox(waits(1, 5, { kind }));
+      expect(at.made).toEqual([]);
+      const both = waits(1, 6, { line: 'Now?' });
+      both.messages.push(...waits(1, 7, { kind }).messages);
+      at.inbox(both);
+      expect(at.made.map((n) => n.options.body)).toEqual(['Now?']);
+    });
 
   it('close when nothing in the thread waits any more', async () => {
     const at = await page();
