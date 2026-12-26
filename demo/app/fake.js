@@ -9,7 +9,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const start = Date.now();
 const ago = (minutes) => start - minutes * MIN;
-const VERSION = '0.15.0';
+const VERSION = '0.15.1';
 let OWNER = 'sam';
 
 /* ---------- people and groups ---------- */
@@ -190,7 +190,7 @@ threads.get(more.threadId).continues = soak.threadId;
 /* ---------- the assistant ---------- */
 
 // Its settings and what it did: invented. titles and themes are by thread; named holds the threads the owner named.
-const assistant = { on: true, provider: 'claude', model: 'haiku', address: null, limit: 50000, used: 18400, titles: {}, changes: [], named: [], filed: [] };
+const assistant = { on: true, provider: 'claude', model: 'haiku', address: null, key: null, limit: 50000, used: 18400, titles: {}, changes: [], named: [], filed: [] };
 const threadStarting = (text) => [...threads.keys()].find((id) => firstLine(inThread(id)[0].body).startsWith(text));
 
 // Oldest first: the opening line, the topic if it gets one, the title, then theme, team and whether it was taken back.
@@ -230,13 +230,14 @@ const PROVIDERS = ['claude', 'codex', 'hummin', 'local'];
 const MODEL_LISTS = {
   claude: ['haiku', 'sonnet', 'opus', 'fable'],
   codex: ['gpt-5-mini', 'gpt-5'],
-  hummin: ['glm/glm-4.6-flash', 'glm/glm-4.6'],
+  hummin: ['glm/glm-4.6-flash', 'glm/glm-4.6', 'llamacpp-studio-9980/qwen3-30b'],
   local: ['qwen3-30b', 'llama-3.3-8b'],
 };
 const NO_ADDRESS = { reason: 'give the address of the server first' };
+const ownModel = () => assistant.provider === 'local' || assistant.model.startsWith('llamacpp-');
 const assistantView = () => {
-  const { titles, named, filed, changes, ...set } = assistant;
-  return { ...set, here: true, changes: changes.map((c) => ({ ...c, label: shown(c.threadId).label })) };
+  const { titles, named, filed, changes, key, ...set } = assistant;
+  return { ...set, hasKey: key !== null, here: true, local: ownModel(), changes: changes.map((c) => ({ ...c, label: shown(c.threadId).label })) };
 };
 
 function assistantWrite(b) {
@@ -244,9 +245,14 @@ function assistantWrite(b) {
   need(b.provider === undefined || PROVIDERS.includes(b.provider), 'provider must be one of ' + PROVIDERS.join(', '));
   need(b.model === undefined || /^[^-\s]/.test(b.model), 'a model is a name of at most 200 characters');
   need(b.address === undefined || b.address === null || /^https?:\/\/[^/?#@]+\/?$/.test(b.address), 'the address is http or https with nothing after the name and port');
+  need(b.key === undefined || b.key === null || /^[!-~]{1,200}$/.test(b.key), 'a key is at most 200 characters without spaces');
   need(b.limit === undefined || (Number.isInteger(b.limit) && b.limit >= 1), 'the daily limit is a whole number of tokens, 1 or more');
-  for (const key of ['on', 'provider', 'model', 'address', 'limit']) if (b[key] !== undefined) assistant[key] = b[key];
-  if (assistant.address) assistant.address = assistant.address.replace(/\/$/, '');
+  if (b.address !== undefined) {
+    const address = b.address && b.address.replace(/\/$/, '');
+    if (address !== assistant.address) assistant.key = null;
+    assistant.address = address;
+  }
+  for (const name of ['on', 'provider', 'model', 'key', 'limit']) if (b[name] !== undefined) assistant[name] = b[name];
   return assistantView();
 }
 
@@ -260,9 +266,9 @@ const TRIES = [
 ];
 function assistantTry() {
   if (assistant.provider === 'local' && !assistant.address) return { ok: false, ...NO_ADDRESS };
-  if (assistant.provider !== 'local' && assistant.used >= assistant.limit) return { ok: false, reason: 'the daily limit is used up' };
+  if (!ownModel() && assistant.used >= assistant.limit) return { ok: false, reason: 'the daily limit is used up' };
   const tokens = 2100;
-  if (assistant.provider !== 'local') assistant.used += tokens;
+  if (!ownModel()) assistant.used += tokens;
   return { ok: true, tokens, ms: 1800, threads: TRIES.map(([opening, title, team, theme]) => ({ threadId: threadStarting(opening), title, team, theme })) };
 }
 

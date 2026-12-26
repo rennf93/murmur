@@ -2507,9 +2507,9 @@
 <h2 id="let-the-assistant-name-threads">Let the assistant name threads<a class="headerlink" href="#let-the-assistant-name-threads" title="Permanent link">&para;</a></h2>
 <p>Open <strong>Settings</strong>, <strong>Assistant</strong>. It is off until you turn it on. It gives new threads a short title, and a team or a theme. Set it on the computer that runs murmur; other devices only see what is set.</p>
 <ul>
-<li><strong>Provider</strong>: <strong>Claude</strong>, <strong>Codex</strong>, <strong>Hummin</strong> or <strong>Local</strong>. The switch says who gets the text: Anthropic, OpenAI, the company behind the Hummin model, or, with Local, nothing leaves your network. Local needs the <strong>Address</strong> of a server you run.</li>
+<li><strong>Provider</strong>: <strong>Claude</strong>, <strong>Codex</strong>, <strong>Hummin</strong> or <strong>Local</strong>. The switch says who gets the text: Anthropic, OpenAI, the company behind the Hummin model, or your own server when that model runs there. With Local, nothing leaves your network. Local needs the <strong>Address</strong> of a server you run, and its <strong>Key</strong> if it asks for one. The key goes to that address only and is never shown again: a new address drops it, and an empty field saved removes it. With <code>http</code> to another computer it travels unencrypted.</li>
 <li><strong>Model</strong>: type a name and press <strong>Save</strong>, or press <strong>Show models</strong> to ask the provider for its list. A new provider takes effect when you choose its model.</li>
-<li><strong>Daily limit</strong>: tokens a day, 50,000 by default. Local calls are not counted. At the limit the assistant waits for the next day.</li>
+<li><strong>Daily limit</strong>: tokens a day, 50,000 by default. At the limit the assistant waits for the next day. A local model has none, and its calls are not counted: any model with Local, and in Hummin those whose provider is a server of your own, named like <code>llamacpp-studio-9980</code>.</li>
 <li><strong>Try it</strong>: names up to three recent threads and changes nothing. It costs tokens.</li>
 <li><strong>Newest changes</strong>: what it did, with <strong>Undo</strong>. Five show; <strong>Show all</strong> lists the rest.</li>
 </ul>

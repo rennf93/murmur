@@ -122,7 +122,7 @@ function stayedOpen(d, view) {
   const label = () => (d.points ? 'Ask again' : 'What stayed open?') + ' (about ' + fmtN(d.cost) + ' tokens)';
   let busy = false;
   const ask = h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'ask', text: label(),
-    tip: company ? plain(company) + ' reads the text of its sessions' : 'Read on your network: nothing leaves it', onclick: async () => {
+    tip: company ? 'Goes to ' + plain(company) : 'Read on your network: nothing leaves it', onclick: async () => {
       if (busy) return;
       busy = true;
       ask.textContent = 'Asking...';

@@ -2,7 +2,7 @@
    not saved, the provider being chosen (pick), the models once asked for, the last trial and the page's kit. */
 import { h } from './dom.js';
 import { api } from './api.js';
-import { DATE_SHORT, TIME, companyOf, fmtN, now } from './format.js';
+import { DATE_SHORT, TIME, companyOf, fmtN, now, openToAll } from './format.js';
 // How many changes stand open before the rest is asked for.
 const FIRST = 5;
 import { thread } from './links.js';
@@ -19,6 +19,11 @@ function goes(setup) {
 const at = (ms) => TIME.format(ms) + (DATE_SHORT.format(ms) === DATE_SHORT.format(now()) ? '' : ' on ' + DATE_SHORT.format(ms));
 const post = (path, body) => api('/api/assistant' + path, { method: 'POST', body });
 
+/* Drops the list of models, and the answer to one still asked for. */
+function forget(as) {
+  as.models = null;
+  as.asking = null;
+}
 /* k: the field it saves, if one. */
 async function change(as, body, k) {
   try {
@@ -26,32 +31,32 @@ async function change(as, body, k) {
     as.typed.delete(k);
     if (body.provider !== undefined) as.pick = null;
     // The list and the trial were another setup's.
-    if (body.provider !== undefined || body.address !== undefined) as.models = null;
-    if (body.provider !== undefined || body.model !== undefined) as.tried = null;
+    if (body.provider !== undefined || body.address !== undefined || body.key !== undefined) forget(as);
+    if (body.provider !== undefined || body.model !== undefined || body.key !== undefined) as.tried = null;
   } catch (e) { toast(e.message, 'err'); }
   paint(as);
 }
 /* What a model is asked of: the provider being chosen, else the one in use. */
 const chosen = (as) => as.pick || as.v;
-/* One request holds a new provider with its model and address, so no setup ever pairs one with another's model. */
+const keyFor = ({ key }) => (key === undefined ? {} : { key });
+/* One request holds a new provider with its model, address and key, so no setup ever pairs one with another's model. */
 function take(as, model) {
   const { pick } = as;
-  change(as, pick ? { provider: pick.provider, model, ...(pick.address ? { address: pick.address } : {}) } : { model }, 'model');
+  change(as, pick ? { provider: pick.provider, model, ...(pick.address ? { address: pick.address } : {}), ...keyFor(pick) } : { model }, 'model');
 }
 function choose(as, provider) {
   as.pick = provider === as.v.provider ? null : { provider, address: as.v.address };
-  as.models = null;
-  as.typed.delete('model');
-  as.typed.delete('find');
+  forget(as);
+  for (const k of ['model', 'find', 'key']) as.typed.delete(k);
   if (as.pick && (provider !== 'local' || as.v.address)) browse(as);
   else paint(as);
 }
-/* A field and its Save button; Enter saves too. */
-function field(as, k, label, value, more, save) {
+/* A field and its Save button; Enter saves too. empty: it can be saved with nothing in it. */
+function field(as, k, label, value, more, save, empty = false) {
   const input = h('input', { type: 'text', 'data-k': k, 'aria-label': label, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', ...more });
   input.value = as.typed.get(k) ?? value;
   input.addEventListener('input', () => as.typed.set(k, input.value));
-  const typed = () => { if (input.value.trim()) save(input.value.trim()); };
+  const typed = () => { if (empty || input.value.trim()) save(input.value.trim()); };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
   const what = label.toLowerCase();
   return [h('div', { class: 'field' }, input), as.kit.btn('save-' + k, 'Save', 'Save the ' + what, typed, 'btn-outline', 'Save ' + what)];
@@ -77,13 +82,22 @@ function modelList(as) {
 async function browse(as) {
   const asked = chosen(as);
   const { provider, address } = asked;
+  const mine = {};
+  as.asking = mine;
   try {
-    const got = await post('/models', { provider, ...(provider === 'local' && address ? { address } : {}) });
-    // Another provider was pressed meanwhile: this list is not its.
-    if (chosen(as).provider !== provider) return;
+    const got = await post('/models', { provider, ...(provider === 'local' && address ? { address, ...keyFor(asked) } : {}) });
+    // Another provider, address or key was given meanwhile: this list is not its.
+    if (as.asking !== mine) return;
     as.models = got;
   } catch (e) { toast(e.message, 'err'); }
   paint(as);
+}
+/* The server being chosen got this field: its old list goes at once, and it is asked again. */
+function again(as, k) {
+  as.typed.delete(k);
+  forget(as);
+  paint(as);
+  browse(as);
 }
 function modelRow(as) {
   const { v, kit, models, pick } = as;
@@ -155,16 +169,47 @@ function pending(as) {
 function addressRow(as) {
   const { pick, v, kit } = as;
   if (chosen(as).provider !== 'local') return null;
-  const save = pick ? (address) => { pick.address = address; as.typed.delete('address'); browse(as); } : (address) => change(as, { address }, 'address');
+  const save = pick ? (address) => {
+    if (address !== pick.address) delete pick.key;
+    pick.address = address;
+    again(as, 'address');
+  } : (address) => change(as, { address }, 'address');
   return kit.row('Address', 'The server that speaks for the model, on this computer or your network.', h('div', { class: 'set-ctl' },
     field(as, 'address', 'Address', chosen(as).address || '', { placeholder: 'Starts with http, then a host and a port' }, save)), true);
 }
-const usedSays = (v) => (v.provider === 'local' ? 'Local calls are not counted.' : fmtN(v.used) + ' of ' + fmtN(v.limit) + ' tokens used today.');
+/* Whether the server being chosen gets a key: the one typed for it, else the stored one, at its own address. */
+function hasKey({ pick, v }) {
+  if (!pick) return v.hasKey;
+  return pick.key === undefined ? v.hasKey && pick.address === v.address : pick.key !== null;
+}
+function keyRow(as) {
+  const { pick, kit } = as;
+  const { provider, address } = chosen(as);
+  if (provider !== 'local' || !address) return null;
+  const has = hasKey(as);
+  const save = (typed) => {
+    const key = typed || null;
+    if (!pick) { change(as, { key }, 'key'); return; }
+    pick.key = key;
+    again(as, 'key');
+  };
+  const says = ['Only for a server that asks for one.', has ? 'Save it empty to remove it.' : null,
+    has && openToAll(address) ? 'The key travels unencrypted.' : null].filter(Boolean).join(' ');
+  return kit.row('Key', says, h('div', { class: 'set-ctl' },
+    field(as, 'key', 'Key', '', { type: 'password', placeholder: has ? 'set' : '' }, save, true)), true);
+}
+/* A local model has no limit. The stored one is kept for the next that costs tokens. */
+function limitRow({ v, kit }, says, control, wide) {
+  if (v.local) return kit.row('Daily limit', 'None. A local model costs no tokens at a provider.', null);
+  return kit.row('Daily limit', v.used === undefined ? says : fmtN(v.used) + ' of ' + fmtN(v.limit) + ' tokens used today.', control, wide);
+}
 /* On another device: what is set, and nothing to press. */
-function readOnly({ v, kit }) {
+function readOnly(as) {
+  const { v, kit } = as;
   return [kit.row('Assistant', ELSEWHERE, h('span', { class: 'muted', text: v.on ? 'On' : 'Off' })),
     kit.row('Model', goes(v), h('span', { class: 'muted', text: v.model })),
-    kit.row('Daily limit', v.used === undefined ? null : usedSays(v), h('span', { class: 'muted', text: fmtN(v.limit) + ' tokens' }))];
+    v.provider === 'local' ? kit.row('Key', null, h('span', { class: 'muted', text: v.hasKey ? 'Set' : 'None' })) : null,
+    limitRow(as, null, h('span', { class: 'muted', text: fmtN(v.limit) + ' tokens' }))];
 }
 function setUp(as) {
   const { v, kit } = as;
@@ -183,8 +228,9 @@ function setUp(as) {
     kit.row('Provider', null, pills),
     pending(as),
     addressRow(as),
+    keyRow(as),
     modelRow(as),
-    kit.row('Daily limit', v.used === undefined ? 'Tokens a day.' : usedSays(v), h('div', { class: 'set-ctl' },
+    limitRow(as, 'Tokens a day.', h('div', { class: 'set-ctl' },
       field(as, 'limit', 'Daily limit', String(v.limit), { inputmode: 'numeric' }, (text) => change(as, { limit: Number(text) }, 'limit'))), true),
     kit.row('Try it', 'Shows what it would do.', trial),
     ...triedRows(as),
@@ -215,6 +261,6 @@ async function refresh(as) {
 }
 export function assistantSection(kit) {
   const sec = kit.section('Assistant');
-  const as = { card: sec.lastChild, kit, v: null, drawn: '', pick: null, models: null, tried: null, all: false, typed: new Map() };
+  const as = { card: sec.lastChild, kit, v: null, drawn: '', pick: null, models: null, asking: null, tried: null, all: false, typed: new Map() };
   return { sec, refresh: () => refresh(as) };
 }

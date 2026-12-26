@@ -1797,6 +1797,11 @@
 <td>Parts of your threads, see below</td>
 </tr>
 <tr>
+<td><strong>Assistant</strong> with a Hummin model on a server of your own</td>
+<td>That server, through Hummin</td>
+<td>The same parts</td>
+</tr>
+<tr>
 <td><strong>Assistant</strong> with Local</td>
 <td>The server at the address you set, on your computer or your network</td>
 <td>The same parts</td>
@@ -1832,7 +1837,7 @@
 <p>Before text is sent, murmur looks for what looks like a key, a token or a password: known prefixes, private key blocks, web tokens, <code>Bearer</code> and <code>Basic</code> values, <code>-u name:password</code>, <code>key=value</code> and "password is" wordings, a password inside an address, and long mixed words. A thread with one of these in what would be sent is not sent to be titled. Text for <strong>What stayed open?</strong> is sent without the lines that hold one. Lines about past sessions from Entire show <code>[hidden]</code> in its place.</p>
 <p>A pattern cannot know every key. A short password in plain words, or a secret written in a new way, goes through. If your threads or your sessions may hold secrets that matter, use Local or leave the assistant off.</p>
 <h3 id="where-the-settings-are-kept">Where the settings are kept<a class="headerlink" href="#where-the-settings-are-kept" title="Permanent link">&para;</a></h3>
-<p><code>assistant.json</code> and <code>work.json</code> in the murmur home. Only the computer that runs murmur can change them through the dashboard, and only the dashboard's own connection can ask the broker to use them. A program of the same user can read and write these files, as it can read the <code>token</code> file. murmur trusts such a program: see the first lines of this page.</p>
+<p><code>assistant.json</code> and <code>work.json</code> in the murmur home (0600). The key of a local server is in <code>assistant.json</code> as it is. It goes to the address it was saved with and to no other, and no page, session, error or log shows it. Only the computer that runs murmur can change them through the dashboard, and only the dashboard's own connection can ask the broker to use them. A program of the same user can read and write these files, as it can read the <code>token</code> file. murmur trusts such a program: see the first lines of this page.</p>
 <p>Commits, titles and the answers about them are kept in the database (0600). A session never reads them.</p>
 <h2 id="the-dashboard">The dashboard<a class="headerlink" href="#the-dashboard" title="Permanent link">&para;</a></h2>
 <p><code>murmur dashboard</code> serves HTTP on one port (default 7787) on all interfaces.</p>
