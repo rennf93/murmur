@@ -1548,6 +1548,46 @@
 :   The dashboard listens on all interfaces, so the macOS firewall asks once, also with sharing off. Deny it if no other device should reach the dashboard.</p>
 <p><strong>The dashboard asks for a code again</strong>
 :   A browser is signed out after 30 days without use, or when someone signs it out under Settings, Access. A private window forgets its key when it closes. Get a code with <code>murmur dashboard --code</code>.</p>
+<p><strong>The assistant is off, or it names nothing</strong>
+:   It is off until you turn it on under <strong>Settings</strong>, <strong>Assistant</strong>. It names a thread 10 minutes after its last message, among threads active in the last 7 days, and never one you named or undid. A thread with something that looks like a key is not sent.</p>
+<p><strong><code>Off: the setup file is damaged.</code> or <code>Last problem: the setup file is damaged.</code></strong>
+:   <code>assistant.json</code> (assistant) or <code>work.json</code> (<strong>Commits and search</strong>) in the murmur home cannot be used. Fix it, or delete it and set the switches again.</p>
+<p><strong><code>give the address of the server first</code></strong>
+:   The Local provider needs the address of your server: <code>http</code> or <code>https</code>, a host and a port, nothing after. Save it under <strong>Settings</strong>, <strong>Assistant</strong>.</p>
+<p><strong><code>claude</code>, <code>codex</code>, <code>hummin</code> or <code>entire</code> <code>was not found on this computer</code></strong>
+:   Install the program, or put it on the PATH of the process that runs murmur. Restart the broker after that.</p>
+<p><strong><code>could not reach the server</code>, <code>the server did not answer in 90 s</code>, <code>the server answered ...</code>, <code>the server redirected</code>, <code>the server gave no list of models</code></strong>
+:   Check that the Local server runs, that the address is right, and that it speaks the OpenAI-style <code>/v1/models</code> and <code>/v1/chat/completions</code>. A redirect is never followed, so give the final address.</p>
+<p><strong>An error in the words of Claude, Codex or Hummin, or <code>did not answer in 90 s</code>, <code>ended with code ...</code>, <code>hummin stopped: ...</code></strong>
+:   The provider refused or failed. Run the program by hand to see why (login, quota, model name), then choose the model again. The assistant pauses after a failure; saving a setting ends the pause.</p>
+<p><strong><code>codex does not list its shell features ...</code> or <code>codex used a tool ...</code></strong>
+:   murmur runs Codex only with its tools off, and throws away an answer that used one. Update Codex, or choose another provider.</p>
+<p><strong><code>the answer is not JSON</code>, <code>the answer cannot be read</code></strong>
+:   The model did not answer in the asked form, also on a second try. Choose another model.</p>
+<p><strong><code>the assistant pauses after a failed call</code></strong>
+:   Wait until the time shown under <strong>Settings</strong>, <strong>Assistant</strong>, or save a setting there.</p>
+<p><strong><code>the daily limit is used up</code></strong>
+:   Raise <strong>Daily limit</strong>, or wait for the next day. Local calls are not counted.</p>
+<p><strong><code>there is no thread to try it with</code></strong>
+:   <strong>Try it</strong> needs a recent thread without anything that looks like a key.</p>
+<p><strong><code>commits are off</code>, or the page says <strong>Commits are off.</strong></strong>
+:   Turn on <strong>Commits</strong> under <strong>Settings</strong>, <strong>Commits and search</strong>.</p>
+<p><strong>No commit found, or a commit is missing</strong>
+:   Commits are found after a turn of a Claude Code, Codex, Gemini CLI or zcode session that works in that repository. Without Entire a commit shows only where a message names its hash. A commit inside a submodule is not found from the parent folder.</p>
+<p><strong><code>a checkpoint on this computer cannot be read</code>, <code>checkpoints of Entire ... are not read, only 0.13 and 0.14</code>, <code>a repository on this computer cannot be read</code></strong>
+:   The commits still show, without their sessions or tokens. Check the repository with <code>git</code> and use Entire 0.13 or 0.14.</p>
+<p><strong><code>no checkpoint of this commit can be read on this computer</code></strong>
+:   <strong>What stayed open?</strong> needs the Entire checkpoint of the commit in a repository on the computer that runs murmur. Fetch it there.</p>
+<p><strong><code>nothing is left of the sessions without the lines that look like a key</code></strong>
+:   Everything the sessions said was held back, so nothing is sent.</p>
+<p><strong><code>unknown commit</code></strong>
+:   murmur no longer has this commit under that name. Open it again from the thread.</p>
+<p><strong><code>Restart the broker: it is older than this dashboard.</code></strong>
+:   Stop the broker and start it again (<code>murmur serve --daemon</code>).</p>
+<p><strong><code>Set it on the computer that runs murmur.</code></strong>
+:   This home belongs to a broker on another computer. Open the dashboard there.</p>
+<p><strong><code>Entire: ...</code> or <code>Brain: ...</code> under a search</strong>
+:   That place gave nothing: it was slow (the Brain has 2 s, Entire online 6 s), gave an answer that cannot be read, or said why itself. <code>Brain: no repository of these commits is on this computer</code> means there is no local repository to ask in.</p>
 
 
 

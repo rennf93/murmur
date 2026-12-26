@@ -19,6 +19,7 @@ import { prefs } from './prefs.js';
 import { closeWin, win } from './new-group.js';
 import { addable } from './group-facts.js';
 import { atMostEvery } from './pace.js';
+import { givenName } from './thread-name.js';
 
 const PAGE = 30;
 // The page's own pace: its rounds and the 10 s timer both ask, and one answer serves them.
@@ -38,7 +39,7 @@ export async function threadOf(id) {
 }
 export const titleOf = (id) => {
   const t = state.index.get(id) || threads.get(id);
-  return t ? t.name || subjectParts(null, t.first).text || '(no subject)' : 't' + id;
+  return t ? givenName(t) || subjectParts(null, t.first).text || '(no subject)' : 't' + id;
 };
 
 /* ---------- windows ---------- */
@@ -136,7 +137,7 @@ export function chooseConversation(g, done) {
     emptyText: () => 'Nothing was sent to this group yet.',
     row: (t) => h('button', { type: 'button', class: 'att pick', 'data-k': 't' + t.threadId, 'aria-current': t.threadId === g.threadId ? 'true' : null,
       tip: 'Make this the group\u2019s conversation', onclick: () => (t.threadId === g.threadId ? closeWin() : set(t.threadId)) },
-      h('span', { class: 'att-t' }, h('b', { text: t.name || subjectParts(null, t.first).text || '(no subject)' }),
+      h('span', { class: 'att-t' }, h('b', { text: givenName(t) || subjectParts(null, t.first).text || '(no subject)' }),
         h('small', null, plural(t.messages, 'message', 'messages') + ', ', timeEl(t.lastAt))),
       t.threadId === g.threadId ? h('span', { class: 'badge', tip: 'The conversation now', text: 'Current' }) : null),
   });

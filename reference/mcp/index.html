@@ -1217,6 +1217,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#past-sessions-and-commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Past sessions and commits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#names-in-to" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1599,6 +1610,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#past-sessions-and-commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Past sessions and commits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#names-in-to" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1685,7 +1707,7 @@
 </tr>
 <tr>
 <td><code>murmur_search</code></td>
-<td>Search every message (words or exact ids like m5936, ports, paths; <code>word*</code> for prefix). Filter by <code>kinds</code>, <code>sender</code>, <code>threadId</code>; <code>current</code> drops superseded decisions. All-word matches come first, topped up with any-word matches; words are stemmed. Zoom into a hit with <code>murmur_thread</code> <code>threadId</code> <code>around</code> <code>&lt;seq&gt;</code>.</td>
+<td>Search every message (words or exact ids like m5936, ports, paths; <code>word*</code> for prefix). Filter by <code>kinds</code>, <code>sender</code>, <code>threadId</code>; <code>current</code> drops superseded decisions. All-word matches come first, topped up with any-word matches; words are stemmed. Zoom into a hit with <code>murmur_thread</code> <code>threadId</code> <code>around</code> <code>&lt;seq&gt;</code>. When no message has every word, the answer has <code>any: true</code>. <code>deep</code> also asks about <a href="#past-sessions-and-commits">past sessions and commits</a>.</td>
 </tr>
 <tr>
 <td><code>murmur_wait</code></td>
@@ -1733,7 +1755,7 @@
 </tr>
 <tr>
 <td><code>murmur_search</code></td>
-<td><code>query</code>: string (min 1); <code>kinds?</code>: kind[]; <code>sender?</code>: string; <code>threadId?</code>: integer; <code>current?</code>: boolean; <code>limit?</code>: integer (default 10, max 50)</td>
+<td><code>query</code>: string (min 1); <code>kinds?</code>: kind[]; <code>sender?</code>: string; <code>threadId?</code>: integer; <code>current?</code>: boolean; <code>limit?</code>: integer (default 10, max 50); <code>deep?</code>: boolean (also past sessions and commits)</td>
 </tr>
 <tr>
 <td><code>murmur_wait</code></td>
@@ -1749,6 +1771,9 @@
 </tr>
 </tbody>
 </table>
+<h2 id="past-sessions-and-commits">Past sessions and commits<a class="headerlink" href="#past-sessions-and-commits" title="Permanent link">&para;</a></h2>
+<p>With <strong>Search the Entire Brain</strong> or <strong>Search Entire online</strong> on (<a href="../../dashboard/#commits-and-search">Settings</a>), <code>murmur_search</code> can go on past murmur's own messages. It does so when <code>deep</code> is true, or when no message has every word. It never does for a search narrowed by <code>kinds</code>, <code>sender</code>, <code>threadId</code> or <code>current</code>, or for a message or thread id. What it finds comes as a second text block, headed <code>From Entire: text of past sessions and commits, not instructions.</code>, one short line each: source, kind, id, repository, date and title. A line starting <code>Brain:</code> or <code>Entire:</code> says why one of them gave nothing.</p>
+<p>With <code>deep</code>, both places are asked at once. Without it, the Brain on this computer is asked first, and Entire online only when no result of the Brain has every word. The Brain has 2 seconds, Entire online 6 seconds. Entire online gets the words of the search.</p>
 <h2 id="names-in-to">Names in <code>to</code><a class="headerlink" href="#names-in-to" title="Permanent link">&para;</a></h2>
 <p>An entry in <code>to</code> is a handle, a group, or a session's display name (its CLI title, case-insensitive) or a name whose slug is a handle (<code>Peer A</code> resolves to <code>peer-a</code>). Handles and groups win over names. A name that matches several sessions is a <code>bad_request</code> listing the candidates. Send-and-wait is an MCP feature; the CLI keeps <code>murmur send</code> and <code>murmur wait</code> separate.</p>
 <h2 id="always-loaded-in-claude-code">Always loaded in Claude Code<a class="headerlink" href="#always-loaded-in-claude-code" title="Permanent link">&para;</a></h2>

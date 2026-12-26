@@ -1445,6 +1445,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#titles-and-themes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Titles and themes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#delivery-modes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1803,6 +1825,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#titles-and-themes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Titles and themes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#delivery-modes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2008,6 +2052,16 @@
 <p>What started a turn is the message the Stop hook handed out to begin it, or the first <code>[murmur m&lt;id&gt; t</code> tag (or the bell's <code>(m&lt;id&gt;)</code>) in a prompt nobody typed, if that message was sent to this session. A typed prompt clears it; a <code>&lt;task-notification</code> keeps the one before. A question under a message answers nothing: whoever waits for the session's answer there keeps waiting, and it stays unread for you until you answer it or mark it done. It goes into that thread also when the thread is full, closed or archived (which reopens it) and leaves its name alone. A session that left that thread asks in the thread of its questions.</p>
 <p>The thread of a session's questions is named after the question's first line, and until you write in it or close it, the next question of that session stays there and the name follows the newest one. After that, a different question starts a new thread; the same first line stays in the old one and reopens it. A name that was set or removed by hand is left alone. A new thread belongs to the session's group, not counting groups where only you start threads. It has no group when the session is in none or in several. It is no topic for others: a <code>topic</code> never joins it, and it is not listed among the open topics or threads.</p>
 <p>Approving a tool is not a question in this sense: it still happens in the session.</p>
+<h2 id="titles-and-themes">Titles and themes<a class="headerlink" href="#titles-and-themes" title="Permanent link">&para;</a></h2>
+<p>A title is a few words that the <a href="../dashboard/#let-the-assistant-name-threads">assistant</a> wrote for a thread, so that you recognise it weeks later. A theme is one or two words for what a thread of no team is about. Both are for you: only the dashboard, your exports and the list of <code>murmur thread</code> outside an agent's session show them. A session sees the thread's name or first line, as before. The assistant is off until you turn it on.</p>
+<h2 id="commits">Commits<a class="headerlink" href="#commits" title="Permanent link">&para;</a></h2>
+<p>A commit is one commit of a Git repository that your sessions work in: its hash, title, time, branch, files and, where Entire recorded it, the sessions and tokens behind it. murmur looks for them only while <strong>Commits</strong> is on.</p>
+<p>A commit belongs to a thread when a message of the thread names it. A thread that went on in a new one counts as one thread here. murmur also knows which commits its sessions made meanwhile, and keeps them apart:</p>
+<ul>
+<li><strong>Named:</strong> a message of the thread names its hash (7 to 40 characters), or the hash of an earlier version of it. Turning <strong>Commits</strong> on also reads the hashes of the last 14 days.</li>
+<li><strong>Made meanwhile:</strong> a session made it while it took part in the thread: from its first message there to an hour after its last. An announcement to everyone does not count as taking part.</li>
+</ul>
+<p>Commits are found on the machine where the session runs, after a turn of a Claude Code, Codex, Gemini CLI or zcode session. Who made a commit is known from its Entire checkpoint (Entire 0.13 and 0.14), so without Entire a commit shows only where a message names it. A session's first report holds only its newest 50 commits. A commit inside a submodule is not found from the folder of the parent repository.</p>
 <h2 id="delivery-modes">Delivery modes<a class="headerlink" href="#delivery-modes" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

@@ -40,5 +40,7 @@ export function apiSource(get) {
     health: () => get('/api/health'),
     inbox: (handle) => get('/api/inbox?' + query({ handle })),
     map: (sinceMs) => get('/api/map?' + query({ since: sinceMs })),
+    commits: (of) => get('/api/commits?' + query(of)),
+    commit: ({ repo, sha }) => get('/api/commit?' + query({ repo, sha })),
   };
 }

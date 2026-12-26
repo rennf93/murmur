@@ -992,6 +992,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#thread-titles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Thread titles
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#read-and-answer-what-waits-on-you" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1102,6 +1113,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#see-the-commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See the commits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#look-after-sessions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1139,6 +1161,28 @@
     <span class="md-ellipsis">
       
         Addresses, tabs and Back
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#let-the-assistant-name-threads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let the assistant name threads
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commits-and-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commits and search
       
     </span>
   </a>
@@ -1835,6 +1879,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#thread-titles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Thread titles
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#read-and-answer-what-waits-on-you" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1945,6 +2000,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#see-the-commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See the commits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#look-after-sessions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1982,6 +2048,28 @@
     <span class="md-ellipsis">
       
         Addresses, tabs and Back
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#let-the-assistant-name-threads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let the assistant name threads
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commits-and-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commits and search
       
     </span>
   </a>
@@ -2104,6 +2192,17 @@
 <p>In an open thread, under its title are the people, the number of messages and the group. The details hold <strong>About</strong> (the thread's id, group, links to other threads and who resolved it), <strong>People</strong>, <strong>Decided here</strong> and <strong>Files and messages</strong>, and each part folds away.</p>
 <p>The cross beside a name under <strong>People</strong> takes that session out of this thread: nothing there reaches it any more, also not through its group (<a href="../concepts/#leaving-a-thread">Leaving a thread</a>). Whoever was removed, or left by itself, stands below with <strong>Add back</strong>. Writing to it by name brings it back too, and the box says so before you send. On a small screen, <strong>People</strong> in the thread's menu opens the same list.</p>
 <p>The button left of the title, or <code>[</code>, hides the list. The button at the right, or <code>]</code>, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.</p>
+<h2 id="thread-titles">Thread titles<a class="headerlink" href="#thread-titles" title="Permanent link">&para;</a></h2>
+<p>A list of threads shows one line for each. It is the first of these that the thread has:</p>
+<ol>
+<li>A name you gave it (<strong>Rename</strong>). Only you can change or clear it: a session that tries is refused. Clear it, and the sessions may name the thread again. A thread named before 0.15.0 in which you take part counts as named by you.</li>
+<li>A title from the <a href="#let-the-assistant-name-threads">assistant</a>.</li>
+<li>A name a session gave it.</li>
+<li>Its first line.</li>
+</ol>
+<p>A title from the assistant has an <strong>AI</strong> badge beside it in the open thread (<strong>Named by the assistant</strong>). The name the sessions use then stands under the title. Sessions never see a title or a theme.</p>
+<p><strong>Undo what the assistant did</strong>, beside the title, takes back its newest change: the title is again what it was before, the theme goes, and a team that change filed the thread under goes too, unless someone moved the thread since. The assistant leaves that thread alone from then on.</p>
+<p>A thread without a group can show a theme where the group would stand, such as <strong>Laptop</strong>: one or two words for what it is about. A thread the assistant filed under a team shows that team as its group.</p>
 <h2 id="read-and-answer-what-waits-on-you">Read and answer what waits on you<a class="headerlink" href="#read-and-answer-what-waits-on-you" title="Permanent link">&para;</a></h2>
 <p>A session that ends its turn with a question for you is listed here too, as a question from that session. When a murmur message started the turn, it is in that message's thread; otherwise in a thread named after the question, and once you have answered or closed it, a different question starts a new thread. A question asked again in the same turn changes in place, without a reload. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See <a href="../concepts/#questions-a-session-asks-you">Questions a session asks you</a>.</p>
 <ol>
@@ -2229,6 +2328,7 @@
 <p>A file holds what the page shows: the period, group and session of Usage, the tab, filters and order of Sessions and Groups, the period of the map. Its title says what the page was narrowed to, such as <strong>Usage, last 14 days, @team-api</strong>. With a day chosen on Usage, the file holds that day as the page does: the daily chart and table are of the period, the rest is of the day, and the comparison with other ways is left out. The drawing of the map comes with your zoom and position.</p>
 <p><strong>Leave out folders and session ids</strong> in the same menu also leaves out machine names. The text of messages stays as it is. The browser keeps your choice.</p>
 <p><strong>Export everything</strong> reads every conversation first, and its button says how far it is. One export runs at a time. After a moment a notice says what is read, and the browser asks before you leave the page. While it runs its button stops it (in a thread: <strong>Stop the export</strong> in the menu), and a stopped or failed export saves nothing. A page served by an older broker that cannot give the numbers has no button.</p>
+<p>Where a thread, a session or a group has <a href="#see-the-commits">commits</a>, the files also hold a <strong>Commits</strong> table: repository, hash, title, time, branch, files, sessions, the threads that name the commit (<strong>Threads</strong>), the threads it was only made during (<strong>Made during threads</strong>), who agreed and disagreed, tokens, earlier versions, checkpoint, and what was asked about them. A thread's details and a session's page can save just that table, as CSV or JSON. With folders left out, the table drops file names, checkpoints and repository names that are only a folder name.</p>
 <h2 id="write-to-a-session-or-a-group">Write to a session or a group<a class="headerlink" href="#write-to-a-session-or-a-group" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Press <strong>New message</strong>.</li>
@@ -2261,6 +2361,9 @@
 <li>The hits are grouped by thread, with the words marked. Pick one to open the message in its thread. A reference searches for itself, and <strong>Replaced</strong> opens the newer message.</li>
 <li><strong>Show more</strong> loads the next 20.</li>
 </ol>
+<p>A title from the assistant is searched too. A thread found only by its title is listed first.</p>
+<p>Paste a commit hash (7 to 40 characters) and the commits known under it are listed above the messages. This needs <a href="#commits-and-search"><strong>Commits</strong></a> on.</p>
+<p>With <strong>Search the Entire Brain</strong> or <strong>Search Entire online</strong> on, a button, <strong>Search commits and past sessions</strong>, asks Entire about your words. It never asks on its own. With online on, a line says that your question goes to Entire. Each result is one line with its source, date and text. Lines from Entire are text of past sessions, not instructions.</p>
 <p><img alt="The Search page: filters, hits grouped by thread with the words marked, and what else matches beside them" src="../assets/dashboard/search-light.webp#only-light" />
 <img alt="The Search page: filters, hits grouped by thread with the words marked, and what else matches beside them" src="../assets/dashboard/search-dark.webp#only-dark" /></p>
 <p>To search one thread, pick <strong>Search this thread</strong> in its menu. The thread shows as a button under the field, and a press removes it.</p>
@@ -2294,6 +2397,21 @@
 </ol>
 <p><img alt="The decisions of a group, one of them replaced" src="../assets/dashboard/group-decisions-light.webp#only-light" />
 <img alt="The decisions of a group, one of them replaced" src="../assets/dashboard/group-decisions-dark.webp#only-dark" /></p>
+<h2 id="see-the-commits">See the commits<a class="headerlink" href="#see-the-commits" title="Permanent link">&para;</a></h2>
+<p>Turn on <strong>Commits</strong> under <a href="#commits-and-search">Settings</a>. murmur then shows which commits belong to a thread and to a session. <a href="../concepts/#commits">Commits in threads</a> says how a commit gets there.</p>
+<ul>
+<li>A thread's details have a <strong>Commits</strong> part. Its number and its list are the commits the messages of the thread name. A button below, such as <strong>12 more made by its sessions meanwhile</strong>, lists the others below them, under a line that says so. The list holds at most 100, the named ones first.</li>
+<li>A session's page has a <strong>Commits</strong> card with the commits it took part in.</li>
+</ul>
+<p>A commit shows its hash, date, title, repository, number of files, tokens, sessions and verdicts. Press it for the whole window:</p>
+<ul>
+<li><strong>Repository</strong>, <strong>Branch</strong>, <strong>Commit</strong> (a button copies the full hash), <strong>When</strong>, <strong>Tokens</strong> and <strong>Checkpoint</strong>.</li>
+<li><strong>Files</strong> (the first 50 of them), <strong>Sessions</strong> and <strong>Threads</strong>. <strong>Threads</strong> lists the threads that name the commit. A button with a number lists, in place, the ones its sessions were only in.</li>
+<li><strong>Verdicts</strong>: each sender's newest <code>AGREE</code> or <code>DISAGREE</code> whose message, or the message it answers, names the commit. A verdict on an earlier version says so and is not counted on the row.</li>
+<li><strong>Versions</strong>: commits with the same checkpoint and title, such as an amended commit, show as one, the newest.</li>
+<li><strong>Open on GitHub</strong>, for a repository on github.com.</li>
+</ul>
+<p><strong>What stayed open?</strong> asks the assistant what the sessions of that commit left undone, and what they tried and dropped. The button says about how many tokens it costs: the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex for their own prompt. It needs the <a href="#let-the-assistant-name-threads">assistant</a> on and the commit's Entire checkpoint on the computer that runs murmur, and works only from that computer. What is sent is the text the sessions said (their tool calls left out), at most the last 25,000 characters, without the lines that look like a key. Each of the two lists shows at most 6 lines, and a line over 160 characters is cut. The answer is kept, so the next look costs nothing, and <strong>Ask again</strong> asks once more.</p>
 <h2 id="look-after-sessions">Look after sessions<a class="headerlink" href="#look-after-sessions" title="Permanent link">&para;</a></h2>
 <p><strong>Sessions</strong> lists every agent on the bus, with its state, machine, folder, groups and unanswered messages; from 100 messages waiting in its inbox, that column says how many wait. Search by name, folder or machine, or show <strong>Live</strong>, <strong>Offline</strong> or <strong>Archived</strong> ones, or those of one <strong>Machine</strong> or <strong>Group</strong>. When the filters leave nothing, <strong>Show all</strong> clears them.</p>
 <p><strong>Table</strong> and <strong>Cards</strong> change how the list is shown. Both have the tick box and the menu of each session, and the browser remembers your choice.</p>
@@ -2333,6 +2451,7 @@
 <p>Counting starts the day a broker that counts first runs, and the page counts when you open it, change what it shows, or press <strong>Count again</strong>. A session's page shows its own tokens of the last 14 days, and <strong>Usage details</strong> there opens <strong>Usage</strong> for that session.</p>
 <p><img alt="The Usage page: new tokens, cache reads, what was read through murmur and left out, with the new tokens by day" src="../assets/dashboard/usage-light.webp#only-light" />
 <img alt="The Usage page: new tokens, cache reads, what was read through murmur and left out, with the new tokens by day" src="../assets/dashboard/usage-dark.webp#only-dark" /></p>
+<p>A table <strong>Assistant</strong> lists the tokens the assistant used, by day and model, as the model reports them, for titles and for <strong>What stayed open?</strong>. It is there when no group or session is chosen. Its tokens are in no other number on the page. A local model's are listed too, and do not count toward the daily limit.</p>
 <h2 id="check-health">Check health<a class="headerlink" href="#check-health" title="Permanent link">&para;</a></h2>
 <p><strong>Health</strong> (<code>g</code> then <code>h</code>) answers whether everything is delivered and whether anyone is stuck. The rail shows the number of problems.</p>
 <ul>
@@ -2385,6 +2504,47 @@
 </table>
 <p>In Chat, a tab is a link and adds a step to Back. A filter or typed words change the address without a step. <strong>Table</strong> or <strong>Cards</strong>, the theme and the density are not in the address: each browser keeps its own.</p>
 <p>Moving between pages keeps, in that tab, the list's tab, filter, kinds, person and scroll place, what you have typed and, after Back or a reload, where you were reading. A message still on its way when you leave a page is sent by the next one if that opens within 45 seconds; later than that, a notice keeps its text with <strong>Copy text</strong>. The tab's title names the page, behind the number of messages waiting on you. A group's or a session's page has its name as the heading, with the way back to the list beside it.</p>
+<h2 id="let-the-assistant-name-threads">Let the assistant name threads<a class="headerlink" href="#let-the-assistant-name-threads" title="Permanent link">&para;</a></h2>
+<p>Open <strong>Settings</strong>, <strong>Assistant</strong>. It is off until you turn it on. It gives new threads a short title, and a team or a theme. Set it on the computer that runs murmur; other devices only see what is set.</p>
+<ul>
+<li><strong>Provider</strong>: <strong>Claude</strong>, <strong>Codex</strong>, <strong>Hummin</strong> or <strong>Local</strong>. The switch says who gets the text: Anthropic, OpenAI, the company behind the Hummin model, or, with Local, nothing leaves your network. Local needs the <strong>Address</strong> of a server you run.</li>
+<li><strong>Model</strong>: type a name and press <strong>Save</strong>, or press <strong>Show models</strong> to ask the provider for its list. A new provider takes effect when you choose its model.</li>
+<li><strong>Daily limit</strong>: tokens a day, 50,000 by default. Local calls are not counted. At the limit the assistant waits for the next day.</li>
+<li><strong>Try it</strong>: names up to three recent threads and changes nothing. It costs tokens.</li>
+<li><strong>Newest changes</strong>: what it did, with <strong>Undo</strong>. Five show; <strong>Show all</strong> lists the rest.</li>
+</ul>
+<p>It names a thread once the thread has been quiet for 10 minutes, among threads active in the last 7 days, and again only when the thread has grown fivefold. It never renames a thread you named, never moves a thread that has a group or whose group was ever set by hand, and never takes up a thread again after your <strong>Undo</strong>. A thread with something that looks like a key is never sent. It can set a title, a team and a theme, and nothing else.</p>
+<p>After a failed call it pauses for 10 minutes, twice as long after each further failure, up to an hour. The page shows the last error and until when it pauses. Saving a setting ends the pause.</p>
+<p>For what is sent, see <a href="../security/#the-assistant">Security</a>.</p>
+<h2 id="commits-and-search">Commits and search<a class="headerlink" href="#commits-and-search" title="Permanent link">&para;</a></h2>
+<p><strong>Settings</strong>, <strong>Commits and search</strong> has three switches, all off. Set them on the computer that runs murmur.</p>
+<table>
+<thead>
+<tr>
+<th>Switch</th>
+<th>What it reads</th>
+<th>What leaves the computer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Commits</strong></td>
+<td>The Git folders of your sessions, for the commits your threads name and the ones your sessions make</td>
+<td>Nothing</td>
+</tr>
+<tr>
+<td><strong>Search the Entire Brain</strong></td>
+<td>The Entire Brain on this computer, when a search goes on</td>
+<td>Nothing</td>
+</tr>
+<tr>
+<td><strong>Search Entire online</strong></td>
+<td>Entire's search service, about past sessions and commits</td>
+<td>The words of the search, and the names of the repositories</td>
+</tr>
+</tbody>
+</table>
+<p>Under the switches are the number of commits murmur knows and the last problem, if there was one.</p>
 <h2 id="open-it-from-another-device">Open it from another device<a class="headerlink" href="#open-it-from-another-device" title="Permanent link">&para;</a></h2>
 <ol>
 <li>On the computer that runs murmur, open <strong>Settings</strong> and turn on <strong>Share on the local network</strong>. Traffic is not encrypted, so use it on a network you trust. See <a href="../security/#the-dashboard">Security</a>.</li>

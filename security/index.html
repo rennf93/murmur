@@ -1441,6 +1441,56 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-can-leave-this-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What can leave this computer
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What can leave this computer">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-assistant" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The assistant
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-is-held-back" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is held back
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#where-the-settings-are-kept" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the settings are kept
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-dashboard" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1616,6 +1666,56 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-can-leave-this-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What can leave this computer
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What can leave this computer">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-assistant" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The assistant
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-is-held-back" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is held back
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#where-the-settings-are-kept" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the settings are kept
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-dashboard" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1680,6 +1780,60 @@
 <p><code>ntfy.json</code> in the murmur home (0600) holds the server, the token and the topics. A session of the same user that has a shell can read it, as it can read the <code>token</code> file. The broker's answers to sessions, the dashboard's answers to other devices, exports and the programs' output never hold the server, the token or a topic. Only the dashboard's own connection can ask the broker about them, and only the computer that runs murmur can change them.</p>
 <h2 id="exports">Exports<a class="headerlink" href="#exports" title="Permanent link">&para;</a></h2>
 <p><code>murmur export</code> (<a href="../reference/cli/#export">CLI</a>) writes what you ask for to plain files: message texts, names, handles, and unless you pass <code>--no-paths</code>, folders, session ids and machine names. Whoever gets such a file can read all of it. <code>--no-paths</code> does not change text inside messages, so look for paths and secrets there before you pass a file on. The files are written 0600 and folders 0700, and nothing is sent anywhere. An export reads through the broker, so inside an agent's session it gets only what that session may read. The dashboard's export buttons make the file in the browser and send it nowhere; their switch leaves out folders, session ids and machine names, never text inside messages.</p>
+<h2 id="what-can-leave-this-computer">What can leave this computer<a class="headerlink" href="#what-can-leave-this-computer" title="Permanent link">&para;</a></h2>
+<p>murmur sends none of your text anywhere until you turn something on. The assistant, the commits and the two Entire searches are all off. You turn them on in the dashboard, under <strong>Settings</strong>, on the computer that runs murmur.</p>
+<table>
+<thead>
+<tr>
+<th>You turn on</th>
+<th>Goes where</th>
+<th>What goes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Assistant</strong> with Claude, Codex or Hummin</td>
+<td>Anthropic, OpenAI, or the company behind the Hummin model, through that program on your computer and your login there</td>
+<td>Parts of your threads, see below</td>
+</tr>
+<tr>
+<td><strong>Assistant</strong> with Local</td>
+<td>The server at the address you set, on your computer or your network</td>
+<td>The same parts</td>
+</tr>
+<tr>
+<td><strong>What stayed open?</strong> (a button, needs the assistant)</td>
+<td>The same provider</td>
+<td>Text of the sessions that made one commit</td>
+</tr>
+<tr>
+<td><strong>Commits</strong></td>
+<td>Nowhere</td>
+<td>Git is only read, and never fetches</td>
+</tr>
+<tr>
+<td><strong>Search the Entire Brain</strong></td>
+<td>Nowhere</td>
+<td>It reads the Brain on this computer</td>
+</tr>
+<tr>
+<td><strong>Search Entire online</strong></td>
+<td>Entire</td>
+<td>The words of a search, yours or a session's, and the names of repositories</td>
+</tr>
+</tbody>
+</table>
+<p>With <strong>Search Entire online</strong> on, a session's own <code>murmur_search</code> can send its words to Entire: when no message has every word, or when it asks with <code>deep</code>.</p>
+<h3 id="the-assistant">The assistant<a class="headerlink" href="#the-assistant" title="Permanent link">&para;</a></h3>
+<p>For a thread it is asked to title, the assistant sends: up to 8 names of its sessions, its topic, up to 4 reference labels, its first message cut at 1,000 characters, and the opening line, cut at 160 characters, of up to 10 other messages. With them go the names of your groups that own threads and of their members, so that it can choose a team. Archived messages are not sent.</p>
+<p><strong>What stayed open?</strong> sends what was said in the sessions of the commit, from their Entire checkpoint on this computer: at most the last 25,000 characters, without their tool calls. It is sent only when you press the button.</p>
+<p>The programs run with no tools, in an empty folder, and, for Codex, in a read-only sandbox. Codex's answer is thrown away if it used a tool. A redirect from a local server is refused. The text of your threads is data for the model, and the request says so. A thread that tries to instruct the model can at most get a wrong title, team or theme, which <strong>Undo</strong> takes back, or wrong lines in <strong>What stayed open?</strong>. It cannot make murmur send, delete or run anything.</p>
+<h3 id="what-is-held-back">What is held back<a class="headerlink" href="#what-is-held-back" title="Permanent link">&para;</a></h3>
+<p>Before text is sent, murmur looks for what looks like a key, a token or a password: known prefixes, private key blocks, web tokens, <code>Bearer</code> and <code>Basic</code> values, <code>-u name:password</code>, <code>key=value</code> and "password is" wordings, a password inside an address, and long mixed words. A thread with one of these in what would be sent is not sent to be titled. Text for <strong>What stayed open?</strong> is sent without the lines that hold one. Lines about past sessions from Entire show <code>[hidden]</code> in its place.</p>
+<p>A pattern cannot know every key. A short password in plain words, or a secret written in a new way, goes through. If your threads or your sessions may hold secrets that matter, use Local or leave the assistant off.</p>
+<h3 id="where-the-settings-are-kept">Where the settings are kept<a class="headerlink" href="#where-the-settings-are-kept" title="Permanent link">&para;</a></h3>
+<p><code>assistant.json</code> and <code>work.json</code> in the murmur home. Only the computer that runs murmur can change them through the dashboard, and only the dashboard's own connection can ask the broker to use them. A program of the same user can read and write these files, as it can read the <code>token</code> file. murmur trusts such a program: see the first lines of this page.</p>
+<p>Commits, titles and the answers about them are kept in the database (0600). A session never reads them.</p>
 <h2 id="the-dashboard">The dashboard<a class="headerlink" href="#the-dashboard" title="Permanent link">&para;</a></h2>
 <p><code>murmur dashboard</code> serves HTTP on one port (default 7787) on all interfaces.</p>
 <ul>
