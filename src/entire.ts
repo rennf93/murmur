@@ -68,6 +68,8 @@ export interface FoundRepo {
   hooked: boolean;
   recorder: 'project' | 'user' | null;
 }
+// What Entire does in a checkout on its own. everywhere: no settings there, but its switch for all repositories is on. remote: null is the origin.
+export interface Own extends Pick<FoundRepo, 'settings' | 'enabled' | 'upload' | 'recorder'> { everywhere: boolean; remote: string | null }
 export interface Found { version: string | null; recentEnough: boolean; user: boolean; repos: FoundRepo[] }
 
 // Empty for a file that is missing or damaged.
@@ -127,8 +129,10 @@ function records(value: unknown, dirs: Dirs): boolean {
 
 const hookRecords = (file: string, dirs: Dirs): boolean => records(jsonOf(file).hooks, dirs);
 
+const globalOn = (home: string): boolean => jsonOf(join(home, '.config', 'entire', 'settings.json')).global_enable === true;
+
 function userRecords(dirs: Dirs): boolean {
-  return hookRecords(join(dirs.home, '.claude', 'settings.json'), dirs) || jsonOf(join(dirs.home, '.config', 'entire', 'settings.json')).global_enable === true;
+  return hookRecords(join(dirs.home, '.claude', 'settings.json'), dirs) || globalOn(dirs.home);
 }
 
 export function recorderOf(project: string, opts: { env?: NodeJS.ProcessEnv } = {}): 'project' | 'user' | null {
@@ -177,26 +181,39 @@ export function checkpointRemoteOf(dir: string): string | null {
   return isText(provider) && isText(repo) ? provider + ':' + repo : null;
 }
 
+// From files alone: the dashboard asks every 10 s.
+export function ownOf(dir: string, shared: string, opts: { env?: NodeJS.ProcessEnv } = {}): Own {
+  const { project, local, merged, strategy } = settingsOf(dir);
+  const settings = statSync(project, { throwIfNoEntry: false }) ? 'project' : statSync(local, { throwIfNoEntry: false }) ? 'local' : null;
+  const manual = textOf(join(shared, 'entire', 'checkpoint-push-policy'))?.trim() === 'manual';
+  return {
+    settings,
+    enabled: settings !== null && merged.enabled !== false,
+    everywhere: settings === null && globalOn((opts.env ?? process.env).HOME ?? homedir()),
+    upload: strategy.push_sessions === false || merged.push_sessions === false ? 'off' : manual ? 'manual' : 'automatic',
+    remote: checkpointRemoteOf(dir),
+    recorder: recorderOf(dir, opts),
+  };
+}
+
 async function look(repo: Repo, opts: GitOptions): Promise<FoundRepo> {
   // A worktree stands for its main checkout.
   const dir = basename(repo.shared) === '.git' ? dirname(repo.shared) : repo.dir;
-  const { project, local, merged, strategy } = settingsOf(dir);
-  const settings = statSync(project, { throwIfNoEntry: false }) ? 'project' : statSync(local, { throwIfNoEntry: false }) ? 'local' : null;
+  const { settings, enabled, upload, remote, recorder } = ownOf(dir, repo.shared, opts);
   const ask = (args: string[]): Promise<string> => git(dir, args, opts).then((out) => out.trim(), () => '');
   const hooksDir = await ask(['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
-  const manual = textOf(join(repo.shared, 'entire', 'checkpoint-push-policy'))?.trim() === 'manual';
   return {
     dir,
     shared: repo.shared,
     name: repo.name,
-    enabled: settings !== null && merged.enabled !== false,
+    enabled,
     settings,
-    goesTo: checkpointRemoteOf(dir) ?? repoName(await ask(['config', '--get', 'remote.origin.url'])),
-    upload: strategy.push_sessions === false || merged.push_sessions === false ? 'off' : manual ? 'manual' : 'automatic',
+    goesTo: remote ?? repoName(await ask(['config', '--get', 'remote.origin.url'])),
+    upload,
     hooksDir,
     hooksOutside: hooksDir !== '' && !within(dir, hooksDir) && !within(repo.shared, hooksDir),
     hooked: hooksDir !== '' && ['prepare-commit-msg', 'post-commit'].some((name) => textOf(join(hooksDir, name))?.includes('entire hooks git') === true),
-    recorder: recorderOf(dir, opts),
+    recorder,
   };
 }
 

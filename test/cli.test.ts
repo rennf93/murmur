@@ -1000,10 +1000,10 @@ describe('work', () => {
     await hook('session-start');
     const { handle } = store.sessionByCliId('claude', 's-work')!;
     const peer = await connectPeer('work-asker');
-    await req(peer.client, { type: 'send', threadId: null, to: [handle], body: 'Is ' + sha.slice(0, 10) + ' in?' });
+    await req(peer.client, { type: 'send', threadId: null, to: [handle], body: 'Is ' + sha + ' in?' });
     spawnState.calls.length = 0;
 
-    expect((await hook('stop')).out.join('')).toContain(sha.slice(0, 10));
+    expect((await hook('stop')).out.join('')).toContain(sha);
     const [, command, work] = spawnState.calls[0]!.args;
     expect(command).toBe('work');
     await runCli([command!, work!], capture().io);

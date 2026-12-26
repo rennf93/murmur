@@ -8,14 +8,22 @@ import { goes, openEntire, showProblems } from './entire-window.js';
 const HELD = 'murmur entire held';
 const MODES = {
   off: ['Off', 'Nothing is recorded or uploaded by murmur.'],
-  compare: ['Compare', 'murmur only notes what it would record. Nothing is recorded or uploaded.'],
-  record: ['Record', 'murmur records the picked repositories with Entire. Only what is clean is uploaded, and only to the places you picked.'],
+  compare: ['Compare', 'murmur only notes what it would record. It records and uploads nothing itself; each repository says what Entire does there on its own.'],
+  record: ['Record', 'murmur records the picked repositories with Entire. It uploads only what is clean, and only to the places you picked.'],
 };
+const UPLOADS = {
+  automatic: (to) => 'uploaded automatically to ' + (to || 'origin, with the code'),
+  manual: () => 'uploaded only when you do it',
+  off: () => 'not uploaded',
+};
+function own({ enabled, everywhere, recorder, upload, remote }) {
+  if (!enabled) return everywhere ? 'Entire is on for all repositories, so it can record this one too.' : 'Entire is off there and records nothing.';
+  return recorder ? 'Recorded by Entire\'s own hooks, ' + UPLOADS[upload](remote) + '.' : 'Entire is on there, but no hook of Claude Code records it.';
+}
 // A place says where checkpoints go only while murmur records: compare stores "as-is" for every repository it never set up.
 function where(r, mode) {
-  if (mode === 'off') return 'Picked. murmur is off.';
-  if (mode === 'compare') return 'Picked. murmur only takes notes there.';
-  return r.place === 'as-is' ? 'Set up by somebody else, murmur changes nothing there.' : 'Its ' + goes(r) + '.';
+  if (mode !== 'record') return own(r.own);
+  return r.place === 'as-is' ? 'Set up by somebody else, murmur changes nothing there. ' + own(r.own) : 'Its ' + goes(r) + '.';
 }
 function lastUpload(u) {
   const sent = ['uploaded', 'changed'].filter((k) => u[k]).map((k) => u[k] + ' ' + k);
@@ -42,6 +50,7 @@ function wordsNote(words) {
 function notes(v) {
   return [
     v.damaged ? 'The setup file is damaged; fix or delete entire.json in the murmur home.' : null,
+    v.here && v.mode !== 'off' && v.repos.length ? 'Only these are picked. Change lists the other repositories of your sessions.' : null,
     v.folders.length ? 'Folders: ' + v.folders.join(', ') + '.' : null,
     wordsNote(v.words),
     v.mode === 'record' ? 'Size limit: a session over ' + v.limitMb + ' MB is not passed on any more.' : null,

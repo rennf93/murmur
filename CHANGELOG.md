@@ -4,6 +4,14 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-26
+
+To update: restart the dashboard. 0.17.0 is not on npm; from an earlier version, restart the broker too.
+
+### Fixed
+
+- **Settings**, **Entire** said "Nothing is recorded or uploaded" in the mode `compare`, also where Entire's own hooks record and upload. Each picked repository that murmur does not record now says what Entire does there on its own, and a line says that other repositories are not picked.
+
 ## [0.17.0] - 2026-12-26
 
 To update: restart the broker and the dashboard.
@@ -600,7 +608,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/rennf93/murmur/releases/tag/v0.17.1
 [0.17.0]: https://github.com/rennf93/murmur/releases/tag/v0.17.0
 [0.16.1]: https://github.com/rennf93/murmur/releases/tag/v0.16.1
 [0.16.0]: https://github.com/rennf93/murmur/releases/tag/v0.16.0

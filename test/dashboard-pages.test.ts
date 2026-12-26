@@ -1879,7 +1879,8 @@ describe('the Commits and search section in Settings', () => {
 
 
 describe('the Entire section in Settings', () => {
-  const repo = (more: object = {}): object => ({ shared: '/w/api/.git', name: 'api', dir: '/w/api', place: 'private', remote: 'github:acme/points', since: 0, ...more });
+  const own = (more: object = {}): object => ({ enabled: true, everywhere: false, upload: 'automatic', remote: 'github:acme/theirs', recorder: 'project', ...more });
+  const repo = (more: object = {}): object => ({ shared: '/w/api/.git', name: 'api', dir: '/w/api', place: 'private', remote: 'github:acme/points', since: 0, own: own(), ...more });
   const view = (more: object = {}): object => ({ here: true, mode: 'off', limitMb: 100, repos: [], folders: [], words: [], long: [], notBack: [], ...more });
   const found = (shared: string, name: string, more: object = {}): object => ({ shared, name, dir: '/w/' + name, says: 'Entire is off', picked: false, asIs: false, place: 'here', whole: false, ...more });
   const look = (more: object = {}): object => ({ version: '0.14.1', recentEnough: true, records: false,
@@ -1940,13 +1941,34 @@ describe('the Entire section in Settings', () => {
   const buttons = (shown: object): string => ((shown as { mode: string }).mode === 'off' ? 'Set up' : 'Change');
 
   it.each<[string, string, string]>([
-    ['off', 'Nothing is recorded or uploaded by murmur.', 'Picked. murmur is off.'],
-    ['compare', 'murmur only notes what it would record. Nothing is recorded or uploaded.', 'Picked. murmur only takes notes there.'],
-    ['record', 'murmur records the picked repositories with Entire. Only what is clean is uploaded, and only to the places you picked.', 'Its checkpoints go to github:acme/points.'],
+    ['off', 'Nothing is recorded or uploaded by murmur.', "Recorded by Entire's own hooks"],
+    ['compare', 'murmur only notes what it would record. It records and uploads nothing itself; each repository says what Entire does there on its own.', "Recorded by Entire's own hooks"],
+    ['record', 'murmur records the picked repositories with Entire. It uploads only what is clean, and only to the places you picked.', 'Its checkpoints go to github:acme/points.'],
   ])('says what the mode %s does, and offers to turn off what is on', async (mode, said, place) => {
     const got = await entire(view({ mode, repos: [repo()] }));
     for (const text of [said, place]) expect(got.sec.textContent).toContain(text);
     expect(got.buttons(got.sec).map((n) => n.textContent).filter(Boolean)).toEqual(mode === 'off' ? ['Set up'] : ['Change', 'Turn off']);
+  });
+
+  it.each<[string, object, string]>([
+    ['uploads by itself', {}, "Recorded by Entire's own hooks, uploaded automatically to github:acme/theirs."],
+    ['uploads with the code', { remote: null }, 'uploaded automatically to origin, with the code.'],
+    ['waits with the upload', { upload: 'manual' }, "Recorded by Entire's own hooks, uploaded only when you do it."],
+    ['uploads nothing', { upload: 'off' }, "Recorded by Entire's own hooks, not uploaded."],
+    ['has no hook', { recorder: null }, 'Entire is on there, but no hook of Claude Code records it.'],
+    ['is off', { enabled: false }, 'Entire is off there and records nothing.'],
+    ['is on for all repositories', { enabled: false, everywhere: true }, 'Entire is on for all repositories, so it can record this one too.'],
+  ])('says for a repository murmur does not record that Entire %s', async (_, more, said) => {
+    for (const shown of [{ mode: 'compare' }, { mode: 'record', place: 'as-is' }]) {
+      const { sec } = await entire(view({ mode: shown.mode, repos: [repo({ own: own(more), ...(shown.place && { place: shown.place }) })] }));
+      expect(sec.textContent).toContain(said);
+    }
+  });
+
+  it('says that other repositories are not picked, where Change can pick them', async () => {
+    const said = 'Only these are picked. Change lists the other repositories of your sessions.';
+    expect((await entire(view({ mode: 'compare', repos: [repo()] }))).sec.textContent).toContain(said);
+    for (const more of [{}, { mode: 'compare', repos: [repo()], here: false }]) expect((await entire(view(more))).sec.textContent).not.toContain(said);
   });
 
   it('gives each repository its place, last upload, what is held with its command, and what did not arrive', async () => {
