@@ -15,6 +15,8 @@ export interface Compared {
   unrecorded: Array<{ repo: string; session: string }>;
   midTurn: number;
   entireOwn: number;
+  // Commits that name a checkpoint of which nothing is on this computer.
+  elsewhere: number;
   reason?: string;
 }
 
@@ -59,7 +61,7 @@ export async function compare(home: string, opts: { days?: number; now?: number 
   const now = opts.now ?? Date.now();
   const earliest = now - Math.min(opts.days ?? 7, 30) * DAY_MS;
   const all = notesOf(home);
-  const result: Compared = { from: [], both: 0, missed: [], unrecorded: [], midTurn: 0, entireOwn: 0 };
+  const result: Compared = { from: [], both: 0, missed: [], unrecorded: [], midTurn: 0, entireOwn: 0, elsewhere: 0 };
   for (const repo of readEntire(home).repos) {
     const from = Math.max(repo.since, earliest);
     result.from.push({ repo: repo.name, at: from });
@@ -71,14 +73,16 @@ export async function compare(home: string, opts: { days?: number; now?: number 
       else list.push(note);
     }
     try {
-      // As a filter: without it git stops at the first older commit and passes over newer ones behind it.
-      const commits = await log(repo.dir, ['--exclude=refs/entire/*', '--exclude=refs/stash', '--all', '--since-as-filter=' + new Date(from).toISOString()], opts);
+      // A day of margin: git stops at an older commit, and one dated out of order may have newer ones behind it.
+      const logged = await log(repo.dir, ['--exclude=refs/entire/*', '--exclude=refs/stash', '--all', '--since=' + new Date(from - DAY_MS).toISOString()], opts);
+      const commits = logged.filter((c) => c.at >= from);
       const read = await checkpoints(repo.dir, [...new Set(commits.flatMap((c) => c.checkpoints).filter((id) => CHECKPOINT.test(id)))], opts);
       const named = new Set<string>();
       for (const commit of commits) {
         const counted = new Set<string>();
         // The earlier time: after a rebase or an amend the note must still be older than the work.
         const made = Math.min(commit.at, commit.authored);
+        if (commit.checkpoints.some((id) => !read.has(id))) result.elsewhere += 1;
         for (const id of commit.checkpoints) {
           const checkpoint = read.get(id);
           if (typeof checkpoint === 'string') result.reason ??= checkpoint;

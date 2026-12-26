@@ -101,24 +101,41 @@ const calls = (text: string): boolean => text.includes('entire hooks ');
 // An absolute path in a command: in quotes, or a word of its own.
 const PATHS = /"(\/[^"]+)"|'(\/[^']+)'|(?<![^\s=;&|(])(\/[^\s"';&|<>()]+)/g;
 
-function records(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null) return false;
-  return Object.entries(value).some(([key, v]) => key === 'command' && typeof v === 'string'
-    ? calls(v) || [...v.matchAll(PATHS)].some((m) => calls(textOf(m[1] ?? m[2] ?? m[3]!) ?? ''))
-    : records(v));
+// The variables a path in a hook can start with: with only the variable in quotes, inside quotes, or bare.
+const NAMES = '(~|\\$\\{?(?:HOME|CLAUDE_PROJECT_DIR)\\}?)';
+const REST = '(\\/[^\\s"\';&|<>()]*)';
+const VARIABLES = new RegExp('"' + NAMES + '"' + REST + '|(?<=")' + NAMES + '(?=\\/)|(?<![^\\s=;&|(])' + NAMES + REST, 'g');
+
+interface Dirs { home: string; project?: string }
+
+// A path that was not in quotes gets them: the folder's name may have a space.
+function expanded(command: string, { home, project }: Dirs): string {
+  return command.replace(VARIABLES, (all: string, alone?: string, after?: string, inside?: string, bare?: string, rest?: string) => {
+    const dir = (alone ?? inside ?? bare)!.includes('CLAUDE') ? project : home;
+    if (dir === undefined) return all;
+    return inside === undefined ? '"' + dir + (after ?? rest) + '"' : dir;
+  });
 }
 
-const hookRecords = (file: string): boolean => records(jsonOf(file).hooks);
+function records(value: unknown, dirs: Dirs): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  return Object.entries(value).some(([key, v]) => key === 'command' && typeof v === 'string'
+    ? calls(v) || [...expanded(v, dirs).matchAll(PATHS)].some((m) => calls(textOf(m[1] ?? m[2] ?? m[3]!) ?? ''))
+    : records(v, dirs));
+}
 
-function userRecords(home: string): boolean {
-  return hookRecords(join(home, '.claude', 'settings.json')) || jsonOf(join(home, '.config', 'entire', 'settings.json')).global_enable === true;
+const hookRecords = (file: string, dirs: Dirs): boolean => records(jsonOf(file).hooks, dirs);
+
+function userRecords(dirs: Dirs): boolean {
+  return hookRecords(join(dirs.home, '.claude', 'settings.json'), dirs) || jsonOf(join(dirs.home, '.config', 'entire', 'settings.json')).global_enable === true;
 }
 
 export function recorderOf(project: string, opts: { env?: NodeJS.ProcessEnv } = {}): 'project' | 'user' | null {
   const home = (opts.env ?? process.env).HOME ?? homedir();
+  const dirs = { home, project };
   // For a session started in the home folder the project's files are the user's.
-  if (real(project) !== real(home) && ['settings.json', 'settings.local.json'].some((name) => hookRecords(join(project, '.claude', name)))) return 'project';
-  return userRecords(home) ? 'user' : null;
+  if (real(project) !== real(home) && ['settings.json', 'settings.local.json'].some((name) => hookRecords(join(project, '.claude', name), dirs))) return 'project';
+  return userRecords(dirs) ? 'user' : null;
 }
 
 async function versionOf(env: NodeJS.ProcessEnv): Promise<string | null> {
@@ -183,5 +200,5 @@ export async function inspect(folders: string[], opts: GitOptions = {}): Promise
   const version = await versionOf(env);
   const found: FoundRepo[] = [];
   for (const repo of repos.values()) found.push(await look(repo, opts));
-  return { version, recentEnough: version !== null && atLeast(version, [0, 14, 1]), user: userRecords(env.HOME ?? homedir()), repos: found };
+  return { version, recentEnough: version !== null && atLeast(version, [0, 14, 1]), user: userRecords({ home: env.HOME ?? homedir() }), repos: found };
 }

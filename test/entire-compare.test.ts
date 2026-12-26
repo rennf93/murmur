@@ -31,7 +31,7 @@ beforeAll(() => {
   vi.stubEnv('MURMUR_HOME', join(root, 'none'));
   newRepo(one);
   sha = commit(one, 'Add the limit' + trailer('A'), ['a'], iso(MADE));
-  // Squashed: the same session twice, another tool, and one that names nobody.
+  // Squashed: the same session twice, another tool, and an old id that no ref can hold.
   commit(one, 'Squashed' + trailer('A', 'B') + '\n\nEntire-Checkpoint: 0123456789ab', [], iso(MADE));
   checkpoint(one, 'A', [['s1']]);
   checkpoint(one, 'B', [['s1'], ['other', 'Codex']]);
@@ -101,10 +101,8 @@ describe('the period', () => {
     const two = join(root, 'two');
     newRepo(two);
     commit(two, 'Before it was picked' + trailer('A'), [], iso(MADE - DAY));
-    commit(two, 'Older than the week' + trailer('A'), [], iso(NOW - 8 * DAY));
-    // Behind an older commit: a date out of order must not hide it.
+    commit(two, 'Older than the week' + trailer('A'), [], iso(NOW - 7.5 * DAY));
     commit(two, 'Kept' + trailer('A'), [], iso(MADE));
-    commit(two, 'A date out of order', [], iso(NOW - 60 * DAY));
     checkpoint(two, 'A', [['s1']]);
     const titles = async (since: number, days?: number): Promise<string[]> => (await run(home([], [picked(two, since, 'two')]), days)).missed.map((m) => m.title);
     expect(await titles(MADE - 1000)).toEqual(['Kept']);
@@ -112,6 +110,32 @@ describe('the period', () => {
     expect(await titles(0, 90)).toEqual(['Kept', 'Older than the week', 'Before it was picked']);
     const both = await run(home([], [picked(one), picked(two, MADE - 1000, 'two')]));
     expect(both.from).toEqual([{ repo: 'one', at: SINCE }, { repo: 'two', at: MADE - 1000 }]);
+  });
+});
+
+describe('a date out of order', () => {
+  it('does not hide the commits behind it', async () => {
+    const dir = join(root, 'order');
+    newRepo(dir);
+    commit(dir, 'Kept' + trailer('A'), [], iso(MADE));
+    for (const hours of [2, 3, 4, 5, 6, 7]) commit(dir, 'Older than since', [], iso(MADE - hours * 3_600_000));
+    checkpoint(dir, 'A', [['s1']]);
+    expect((await run(home([], [picked(dir, MADE - 1000)]))).missed.map((m) => m.title)).toEqual(['Kept']);
+  });
+});
+
+describe('a checkpoint that is not on this computer', () => {
+  it('counts each such commit once, also an old id', async () => {
+    const dir = join(root, 'away');
+    newRepo(dir);
+    commit(dir, 'Gone' + trailer('D', 'E'), [], iso(MADE));
+    commit(dir, 'Old id\n\nEntire-Checkpoint: 0123456789ab', [], iso(MADE));
+    commit(dir, 'Half here' + trailer('A', 'D'), [], iso(MADE));
+    commit(dir, 'Here' + trailer('A'), [], iso(MADE));
+    commit(dir, 'None', [], iso(MADE));
+    checkpoint(dir, 'A', [['s1']]);
+    const got = await run(home([], [picked(dir)]));
+    expect([got.elsewhere, got.missed.length, got.reason]).toEqual([3, 2, undefined]);
   });
 });
 
@@ -141,6 +165,6 @@ describe('what cannot be read', () => {
     writeFileSync(join(dir, 'entire.json'), JSON.stringify({ repos: [picked(join(root, 'gone'))] }));
     mkdirSync(join(dir, 'x'));
     expect((await run(dir)).reason).toBe('a repository on this computer cannot be read');
-    expect(await compare(join(root, 'no-home'))).toEqual({ from: [], both: 0, missed: [], unrecorded: [], midTurn: 0, entireOwn: 0 });
+    expect(await compare(join(root, 'no-home'))).toEqual({ from: [], both: 0, missed: [], unrecorded: [], midTurn: 0, entireOwn: 0, elsewhere: 0 });
   });
 });

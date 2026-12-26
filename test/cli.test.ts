@@ -2010,7 +2010,7 @@ describe('entire', () => {
 
   it('shows the mode and the current folder while nothing is picked', async () => {
     const got = await run([]);
-    expect(got.out).toBe('mode: off\nEntire: 0.14.1\none (' + one + '): Entire is off, checkpoints go to no known place, upload automatic, ' +
+    expect(got.out).toBe('mode: off\nEntire: 0.14.1\none (' + one + '): Entire is off, ' +
       "Entire's Git hooks are not in its hooks folder, no hook of Claude Code records it\n");
     expect(JSON.parse((await run(['--json'])).out)).toMatchObject({ mode: 'off', version: '0.14.1', repos: [{ name: 'one' }] });
   });
@@ -2036,8 +2036,16 @@ describe('entire', () => {
     await run(['setup'], '3\n');
     expect(file()).toMatchObject({ folders: [above] });
     expect((file().repos as Array<{ name: string }>).map((r) => r.name).sort()).toEqual(['one', 'two']);
-    await run(['setup'], 'none\n');
-    expect(file()).toMatchObject({ mode: 'compare', folders: [], repos: [] });
+    // The next time the list says what is picked, also with no session left there, and none changes nothing.
+    const kept = file();
+    vi.spyOn(MurmurClient.prototype, 'request').mockResolvedValueOnce({ handle: 'renn', owner: true }).mockResolvedValueOnce({ peers: [] });
+    const again = await run(['setup'], 'none\n');
+    expect(again.code).toBe(0);
+    expect(again.out.match(/picked, counted since 2/g)).toHaveLength(2);
+    expect(again.out).toContain('repositories. Picked.\n');
+    expect(again.out).toContain('The answer is the whole list, also of those picked before.');
+    expect(again.out).toContain('nothing was changed\n');
+    expect(file()).toEqual(kept);
   });
 
   it.each(['7\n', 'yes\n', '\n', ''])('changes nothing on the answer %j', async (answer) => {
@@ -2074,6 +2082,7 @@ describe('entire', () => {
     newRepo(dir);
     mkdirSync(join(dir, '.entire'));
     writeFileSync(join(dir, '.entire', 'settings.json'), '{}');
+    // Picked or not, a repository with Entire on says where its checkpoints go.
     mkdirSync(join(dir, '.claude'));
     writeFileSync(join(dir, '.claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: 'entire hooks claude-code stop' }] }] } }));
     writeFileSync(join(dir, '.git', 'hooks', 'post-commit'), 'entire hooks git post-commit');
@@ -2121,6 +2130,7 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
       JSON.stringify({ at: Date.now() - 60_000 + i * 120_000, event, session: 's2', shared: join(one, '.git') })).join('\n'));
     const got = await run(['compare', '--days', '1']);
     expect(got.out).toContain('missed by murmur: 1\n  ' + sha.slice(0, 10) + ' one Add the limit (session s1)\n');
+    expect(got.out).toContain('checkpoint not on this computer: 0\n');
     expect(got.out).toContain('noted by murmur, without a checkpoint: 1\n  one (session s2)\n');
     expect(JSON.parse((await run(['compare', '--json'])).out)).toMatchObject({ missed: [{ sha }] });
     checkpointRef(one, id, { 'metadata.json': '{"cli_version":"0.12.0"}' });

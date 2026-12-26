@@ -581,9 +581,11 @@ async function notTheOwner(): Promise<string | null> {
 
 function inWords(repo: FoundRepo, since: number | undefined): string {
   return repo.name + ' (' + repo.dir + '): ' + [
-    repo.enabled ? 'Entire is on, with ' + (repo.settings === 'project' ? 'committed settings' : 'local settings only') : 'Entire is off',
-    'checkpoints go to ' + (repo.goesTo ?? 'no known place'),
-    'upload ' + repo.upload,
+    // With Entire off nothing is made, so nothing goes anywhere.
+    ...(repo.enabled
+      ? ['Entire is on, with ' + (repo.settings === 'project' ? 'committed settings' : 'local settings only'),
+        'checkpoints go to ' + (repo.goesTo ?? 'no known place'), 'upload ' + repo.upload]
+      : ['Entire is off']),
     'Entire\'s Git hooks ' + (repo.hooked ? 'are' : 'are not') + ' in ' + (repo.hooksOutside ? 'a folder outside the repository' : 'its hooks folder'),
     repo.recorder === null ? 'no hook of Claude Code records it' : 'recorded by the ' + repo.recorder + '\'s own hooks',
     ...(since === undefined ? [] : ['picked, counted since ' + new Date(since).toISOString()]),
@@ -642,10 +644,13 @@ function readLine(): Promise<string> {
 }
 
 async function entireSetup(out: Sink, err: Sink): Promise<number> {
-  const { inspect, writeEntire } = await import('./entire.js');
+  const { inspect, readEntire, writeEntire } = await import('./entire.js');
   const { findRepos, repoAt } = await import('./work.js');
-  const folders = await sessionFolders();
-  const found = await inspect(folders);
+  const before = readEntire(getPaths().home);
+  const since = new Map(before.repos.map((r) => [r.shared, r.since]));
+  // What is picked is listed also when no session runs there now: the answer replaces it.
+  const folders = [...new Set([...await sessionFolders(), ...before.folders])];
+  const found = await inspect([...new Set([...folders, ...before.repos.map((r) => r.dir)])]);
   // The folders that are no repository themselves but hold some.
   const above: Array<{ folder: string; repos: FoundRepo[] }> = [];
   for (const folder of folders) {
@@ -656,12 +661,17 @@ async function entireSetup(out: Sink, err: Sink): Promise<number> {
   }
   out(versionLine(found) + '\n');
   out('Only compare can be turned on: murmur notes what it would pass on to Entire, and records and uploads nothing.\n');
-  found.repos.forEach((repo, i) => out(String(i + 1) + '. ' + inWords(repo, undefined) + '\n'));
+  found.repos.forEach((repo, i) => out(String(i + 1) + '. ' + inWords(repo, since.get(repo.shared)) + '\n'));
   above.forEach(({ folder, repos }, i) => out(String(found.repos.length + i + 1) + '. the folder ' + folder + ' (' + repos.map((r) => r.name).join(', ') +
-    '). The whole conversation goes into each of these repositories.\n'));
-  out('Which ones? Numbers, "all" (every repository, no folder) or "none":\n');
+    '). The whole conversation goes into each of these repositories.' + (before.folders.includes(folder) ? ' Picked.' : '') + '\n'));
+  out('Which ones? The answer is the whole list, also of those picked before.\n');
+  out('Numbers, "all" (every repository, no folder) or "none" (change nothing):\n');
   const answer = (await readLine()).trim();
-  const numbers = answer === 'all' ? found.repos.map((_, i) => i + 1) : answer === 'none' ? [] : answer.split(/[\s,]+/).map(Number);
+  if (answer === 'none') {
+    out('nothing was changed\n');
+    return 0;
+  }
+  const numbers = answer === 'all' ? found.repos.map((_, i) => i + 1) : answer.split(/[\s,]+/).map(Number);
   if (numbers.some((n) => !Number.isInteger(n) || n < 1 || n > found.repos.length + above.length)) {
     err('murmur entire setup: not a choice: ' + answer + '\nnothing was changed\n');
     return 1;
@@ -696,6 +706,7 @@ async function entireCompare(args: string[], json: boolean, out: Sink, err: Sink
     ...result.unrecorded.map((u) => '  ' + u.repo + ' (session ' + u.session + ')'),
     'in the middle of a turn when compare went on: ' + String(result.midTurn),
     'left to Entire\'s own hooks in the project: ' + String(result.entireOwn),
+    'checkpoint not on this computer: ' + String(result.elsewhere),
     ...(result.reason === undefined ? [] : ['not all could be read: ' + result.reason]),
   ];
   out(lines.join('\n') + '\n');

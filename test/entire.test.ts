@@ -94,6 +94,19 @@ describe('who records a project', () => {
     ['the user file', (_p, u) => put(join(u, '.claude', 'settings.json'), hook(RECORDS)), 'user'],
     ['a script that calls Entire', (p, u) => put(join(p, '.claude', 'settings.json'), hook('bash "' + put(join(u, 'my hook.sh'), RECORDS) + '" stop')), 'project'],
     ['a script named without quotes', (_p, u) => put(join(u, '.claude', 'settings.json'), hook(put(join(u, 'h.sh'), RECORDS) + ' stop')), 'user'],
+    ...([
+      '~/x.sh', '$HOME/x.sh', '${HOME}/x.sh', '"~/x.sh"', 'bash "$HOME/x.sh" stop', '"${HOME}/x.sh"', '"$HOME"/x.sh', 'A=1 "${HOME}"/x.sh',
+    ].map((command): [string, (p: string, u: string) => void, 'user'] => ['the home in ' + command, (_p, u) => {
+      put(join(u, 'x.sh'), RECORDS);
+      put(join(u, '.claude', 'settings.json'), hook(command));
+    }, 'user'])),
+    ...([
+      '$CLAUDE_PROJECT_DIR/x.sh', '${CLAUDE_PROJECT_DIR}/x.sh', '"$CLAUDE_PROJECT_DIR/x.sh"', '"$CLAUDE_PROJECT_DIR"/x.sh', 'sh "${CLAUDE_PROJECT_DIR}"/x.sh',
+    ].map((command): [string, (p: string, u: string) => void, 'project'] => ['the project in ' + command, (p) => {
+      put(join(p, 'x.sh'), RECORDS);
+      put(join(p, '.claude', 'settings.json'), hook(command));
+    }, 'project'])),
+    ['the project in a hook of the user', (p, u) => { put(join(p, 'x.sh'), RECORDS); put(join(u, '.claude', 'settings.json'), hook('"$CLAUDE_PROJECT_DIR"/x.sh')); }, 'user'],
     ['a script over 64 KB', (p, u) => put(join(p, '.claude', 'settings.json'), hook("sh '" + put(join(u, 'big.sh'), big) + "'")), null],
     ['a script that is not there, or a folder', (p, u) => put(join(p, '.claude', 'settings.json'), hook('/no/such.sh ' + u)), null],
     ['the global mode', (_p, u) => put(join(u, '.config', 'entire', 'settings.json'), { global_enable: true }), 'user'],
@@ -101,7 +114,7 @@ describe('who records a project', () => {
     ['a damaged file', (p, u) => { put(join(p, '.claude', 'settings.json'), RECORDS); put(join(u, '.config', 'entire', 'settings.json'), '['); }, null],
   ])('%s', (_name, set, by) => {
     const at = mkdtempSync(join(root, 'who-'));
-    const project = join(at, 'project');
+    const project = join(at, 'my project');
     mkdirSync(join(at, 'user'));
     mkdirSync(project);
     set(project, join(at, 'user'));
@@ -112,6 +125,13 @@ describe('who records a project', () => {
     const at = mkdtempSync(join(root, 'who-'));
     put(join(at, '.claude', 'settings.json'), hook(RECORDS));
     expect(recorderOf(at, { env: { HOME: at } })).toBe('user');
+  });
+
+  it('leaves the project in a hook of the user as it is when no project is asked about', async () => {
+    const at = mkdtempSync(join(root, 'who-'));
+    put(join(at, '.claude', 'settings.json'), hook('$CLAUDE_PROJECT_DIR/x.sh'));
+    tools.none = true;
+    expect((await inspect([], { env: { ...env, HOME: at } })).user).toBe(false);
   });
 
   it('reads HOME of the process without an environment of its own', () => {
