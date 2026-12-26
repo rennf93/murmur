@@ -12,6 +12,8 @@ import type { GitOptions, Repo } from './work.js';
 
 // Of all transcripts together.
 const TYPED_BYTES = 1024 ** 3;
+// A transcript is read from its end in pieces of this size, back to one from before the period.
+const PIECE_BYTES = 32 * 1024 ** 2;
 // shortcut: commands are looked at in the newest of these bytes only, each one is parsed. More when the search gets faster.
 const SHELL_BYTES = 256 * 1024 ** 2;
 const MARK = '"origin":{"kind":"human"';
@@ -52,6 +54,7 @@ export interface LocalOptions {
   runMs?: number;
   typedBytes?: number;
   shellBytes?: number;
+  pieceBytes?: number;
   // Folders whose pages a command wrote are not worth a word.
   temporary?: string[];
 }
@@ -146,19 +149,32 @@ function pickedIn(record: Fields): Typed[] {
   });
 }
 
+// Whether nothing above these bytes is needed: they hold no time of the period, and a closing text, which the first reply of the
+// period may answer. A record can hold older times beside its own.
+function isLast(bytes: Buffer, since: string): boolean {
+  for (let at = bytes.length; (at = bytes.subarray(0, at).lastIndexOf(TIME)) >= 0;) {
+    if (bytes.toString('latin1', at + TIME.length, at + TIME.length + since.length) >= since) return false;
+  }
+  return closingBefore(bytes, bytes.length) !== undefined;
+}
+
 // As bytes: a transcript can be hundreds of megabytes, and only the marked lines are parsed.
-async function bytesOf(file: string, max: number): Promise<Buffer> {
+async function bytesOf(file: string, max: number, since: string, piece: number): Promise<Buffer> {
   const handle = await open(file, 'r');
   try {
     const { size } = await handle.stat();
     const length = Math.min(size, max);
-    const bytes = Buffer.allocUnsafe(length);
-    let got = 0;
-    // One read may give less than asked; none at all means the file got shorter.
-    for (let read = 1; read > 0 && got < length; got += read) {
-      ({ bytesRead: read } = await handle.read(bytes, got, length - got, size - length + got));
+    // Takes no memory where nothing is read, and zeros are no record.
+    const bytes = Buffer.alloc(length);
+    let from = length;
+    for (let stop = length; stop > 0; stop = isLast(bytes.subarray(from, stop), since) ? 0 : from) {
+      from = Math.max(0, stop - piece);
+      // One read may give less than asked; none at all means the file got shorter.
+      for (let got = from, read = 1; read > 0 && got < stop; got += read) {
+        ({ bytesRead: read } = await handle.read(bytes, got, stop - got, size - length + got));
+      }
     }
-    return bytes.subarray(0, got);
+    return bytes.subarray(from);
   } finally {
     await handle.close();
   }
@@ -318,7 +334,7 @@ async function fromTranscripts(files: string[], since: number, opts: LocalOption
   let left = opts.typedBytes ?? TYPED_BYTES;
   let read = false;
   for (const file of files) {
-    const bytes = await bytesOf(file, left).catch(() => undefined);
+    const bytes = await bytesOf(file, left, new Date(since).toISOString(), opts.pieceBytes ?? PIECE_BYTES).catch(() => undefined);
     if (bytes === undefined) continue;
     read = true;
     left -= bytes.length;
@@ -533,12 +549,10 @@ export async function handoffLocal(result: HandoffResult, opts: LocalOptions = {
   const local: HandoffLocal = { trees: [], quiet: 0, unread: [], files: none, pages: none, said: none };
   // The files of a session of another computer are there, not here.
   if (session && !session.here) return local;
-  // Both at once: each takes most of a second. A folder that is gone has no repositories.
-  const [read, stand] = await Promise.all([
-    // Also when the newest run has no folder.
-    fromTranscripts(session?.transcripts ?? [], result.since, opts),
-    folder === null ? undefined : standing(folder, result, opts).catch(() => undefined),
-  ]);
+  // Git first: Linux starts a program the slower, the more memory this one holds. A folder that is gone has no repositories.
+  const stand = folder === null ? undefined : await standing(folder, result, opts).catch(() => undefined);
+  // Also when the newest run has no folder.
+  const read = await fromTranscripts(session?.transcripts ?? [], result.since, opts);
   Object.assign(local, read, stand && { trees: stand.trees, quiet: stand.quiet, unread: stand.unread });
   local.files = await existing(result.files, folder, stand?.dirs ?? [], opts);
   return local;
