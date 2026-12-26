@@ -20,7 +20,7 @@ let running = null; // { key, title, stop, step: [n, of] once a reader counts }
 
 const keyOf = (what) => 'dl:' + what;
 const stopIt = () => running?.stop.abort();
-const size = (n) => (n < 1000 ? n + ' B' : n < 1e6 ? Math.round(n / 1000) + ' KB' : (n / 1e6).toFixed(1) + ' MB');
+export const size = (n) => (n < 1000 ? n + ' B' : n < 1e6 ? Math.round(n / 1000) + ' KB' : (n / 1e6).toFixed(1) + ' MB');
 
 /** The button of `what`, such as "the map". formats: names of FORMATS. read(reader, ctx, format) gives { name, title, parts } with
     export-read.js as reader. title: what a notice calls it, or what makes that, where `what` does not name it. subs: the words
@@ -105,7 +105,7 @@ async function make(as, read, signal) {
   return { name: files.fileName(found.name, as, madeAt, zone), blob: new Blob([content], { type: FORMATS[as][2] }) };
 }
 
-function download(name, blob) {
+export function download(name, blob) {
   const url = URL.createObjectURL(blob);
   const link = h('a', { href: url, download: name });
   document.body.append(link);

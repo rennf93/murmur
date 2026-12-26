@@ -18,6 +18,7 @@ import { PAGE, TABLE, downloadBtn } from '../download.js';
 import { start } from '../frame.js';
 import { givenName } from '../thread-name.js';
 import { commitsCard } from '../commits.js';
+import { openHandoff } from '../handoff-window.js';
 
 const WARN = 150; // waiting messages from which the page says what happens at the cap
 
@@ -323,6 +324,7 @@ function paintSession(error) {
     p.archived ? [' ', h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' })] : null]);
   nodes.old.hidden = !oldBroker();
   nodes.save.hidden = oldBroker();
+  nodes.handoff.hidden = !!p.isOwner;
   nodes.rename.disabled = oldBroker();
   paintWaiting(p);
   paintDetails(p);
@@ -366,6 +368,8 @@ function build() {
         : { label: 'Archive', icon: 'archive', disabled: oldBroker() || live(p), sub: live(p) ? 'Only while offline' : null, run: () => archive([p.handle]) },
     ], { label: 'More actions' });
   } }, icon('dots', 's'));
+  const handoff = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'One page a new session goes on from',
+    onclick: () => openHandoff({ session: one.name }) }, icon('arrow', 's'), 'Handoff');
   const old = h('p', { class: 'note-l', hidden: true, text: 'Rename, role, archive and clear: ' + OLD });
   const waiting = panel('Unanswered');
   const details = panel('Details');
@@ -375,11 +379,11 @@ function build() {
   waiting.body.className = 'panel-rows';
   const save = downloadBtn('this session', PAGE, (read, ctx) => read.session(ctx, one.name), { title: () => one.name });
   const all = h('div', { class: 'ph-body' },
-    h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, save, more)), old,
+    h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, handoff, save, more)), old,
     h('div', { class: 'duo' }, h('div', { class: 'col' }, waiting.el, groups.el), h('div', { class: 'col' }, details.el)), threads.el, commits.el);
   const gone = h('div', { class: 'ph-body', hidden: true });
   host.append(h('div', { class: 'page-in' }, all, gone));
-  nodes = { all, gone, av, form, meta, rename: renameBtn, save, old, waiting, details, groups, threads, commits };
+  nodes = { all, gone, av, form, meta, rename: renameBtn, handoff, save, old, waiting, details, groups, threads, commits };
 }
 
 export const sessionPage = {

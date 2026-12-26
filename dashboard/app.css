@@ -1076,6 +1076,14 @@ a.btn { text-decoration: none; }
 .en > .win-foot { background: var(--surface-2); box-shadow: 0 -1px 0 var(--line); }
 .en > .win-foot .err { flex: 1 0 100%; }
 .en :is(input, textarea, .pill, .btn-outline) { scroll-margin-bottom: 160px; }
+.win .win-body:has(> .ho-page) { min-height: 0; overflow-y: auto; }
+.win .win-body:has(> .ho-page) > * { flex: none; }
+.ho-command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ho-command code { overflow-wrap: anywhere; }
+.ho-page { margin: 0; max-height: 38dvh; overflow: auto; padding: 12px 14px; border-radius: 10px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); font-size: 12.5px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ho-summary:empty { display: none; }
+.ho-summary { display: flex; flex-direction: column; gap: 4px; }
+.win-body:has(> .ho-page) > .win-foot { flex-wrap: wrap; }
 .en-lines { padding-left: 16px; }
 .en-fold > summary { cursor: pointer; }
 .en-fold > .en-lines { margin-top: 6px; color: var(--fg-3); }

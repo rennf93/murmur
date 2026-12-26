@@ -311,3 +311,16 @@ export function handoffText(result, local, zone) {
   const after = filled([people(result, limit.people), threads(result, zone, limit.threads), work(local, limit), session ? '' : files(local, limit.files)]);
   return filled((session ? sessionParts : otherParts)(result, local, zone, before, after)).join('\n\n') + '\n';
 }
+
+/** The page with a model's summary before "How to go on"; it comes on top of the page's limit. */
+export function withSummary(page, summary) {
+  const section = ['## Summary',
+    'Written by a model (' + short(summary.model, 100) + ') from the rest of this page. Check it before you rely on it.',
+    '- What this is for: ' + short(summary.about, 300),
+    '- Where it stands: ' + short(summary.stands, 300),
+    '- What comes next: ' + short(summary.next, 300),
+    ...summary.open.map((line) => '- Open: ' + short(line, 160))].join('\n');
+  // No quoted text can start this heading: every such line begins with "> ".
+  const at = page.indexOf('\n## How to go on\n') + 1;
+  return page.slice(0, at) + section + '\n\n' + page.slice(at);
+}

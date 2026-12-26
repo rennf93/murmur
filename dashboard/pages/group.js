@@ -10,6 +10,7 @@ import { setPageName } from '../rail.js';
 import { openComposer } from '../compose.js';
 import { draw, failure, follow, groupOf, href, load, loaded, skeleton, youStart } from '../rows.js';
 import { takeNamed } from '../new-group.js';
+import { openHandoff } from '../handoff-window.js';
 import { conversationTab, decisionsTab, membersTab, oldBroker } from '../group-tabs.js';
 import { topicsTab } from '../group-threads.js';
 import { unsettled } from '../group-facts.js';
@@ -43,6 +44,8 @@ function build() {
   const fresh = h('button', { type: 'button', class: 'btn btn-primary btn-s', tip: 'Start a thread of its own',
     onclick: () => openComposer({ to: ['@' + one.name], newThread: true }) },
     icon('plus', 's'), 'New thread');
+  const handoff = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'One page a new session goes on from',
+    onclick: () => openHandoff({ group: one.name }) }, icon('arrow', 's'), 'Handoff');
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
   const edges = () => {
     tabs.classList.toggle('more-l', tabs.scrollLeft > 1);
@@ -65,7 +68,7 @@ function build() {
   const save = downloadBtn('this group', PAGE, (read, ctx) => read.group(ctx, one.name), { title: () => '@' + one.name });
   const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta),
     h('div', { class: 'ph-btns' }, fresh, msg, copyBtn('group handle', () => '@' + one.name),
-      save));
+      handoff, save));
   const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
   const body = h('div', { class: 'ph-body' });
   host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));
