@@ -1637,12 +1637,34 @@ describe('the Assistant section in Settings', () => {
     ['claude', 'haiku', 'Parts of your messages go to Anthropic.'],
     ['codex', 'gpt-5-mini', 'Parts of your messages go to OpenAI.'],
     ['hummin', 'glm/glm-4.6', 'the company behind the Hummin model: glm.'],
-    ['local', 'qwen', 'Local: nothing leaves your network.'],
-  ])('says before it is on where %s sends messages, and asks no model', async (provider, model, said) => {
-    const got = await assistant(view({ provider, model }));
+    ['hummin', 'llamacpp-studio-9980/qwen', 'Parts of your messages go to your own server, through Hummin.', true],
+    ['local', 'qwen', 'Local: nothing leaves your network.', true],
+  ])('says before it is on where %s with %s sends messages, and asks no model', async (provider, model, said, local = false) => {
+    const got = await assistant(view({ provider, model, local }));
     expect(got.sec.textContent).toContain(said);
     expect(got.posted).toEqual([]);
     expect(got.sec.find((n) => n.attrs['data-k'] === 'save-address')).toHaveLength(provider === 'local' ? 1 : 0);
+  });
+
+  it.each([true, false])('has no daily limit for a local model, on this computer: %s', async (here) => {
+    const none = 'None. A local model costs no tokens at a provider.';
+    const local = await assistant(view({ here, local: true }));
+    expect(local.sec.textContent).toContain('Daily limit ' + none);
+    expect(local.sec.textContent).not.toContain('50,000');
+    expect(local.k('limit')).toBeUndefined();
+    const paid = await assistant(view({ here, local: false }));
+    expect(paid.sec.textContent).toContain('1,200 of 50,000 tokens used today.');
+    expect(paid.sec.textContent).not.toContain(none);
+    expect(paid.k('limit') !== undefined).toBe(here);
+  });
+
+  it('keeps the limit of the model in use until another is saved', async () => {
+    const got = await assistant(view({ provider: 'hummin', model: 'llamacpp-studio-9980/qwen', local: true }), { models: { models: ['haiku'] }, assistant: view({ local: false }) });
+    got.press('provider:claude');
+    await vi.waitFor(() => expect(got.k('model:haiku')).toBeDefined());
+    expect(got.k('limit')).toBeUndefined();
+    got.press('model:haiku');
+    await vi.waitFor(() => expect(got.k('limit').value).toBe('50000'));
   });
 
   it.each<[string, string, Record<string, unknown>]>([
@@ -1677,6 +1699,88 @@ describe('the Assistant section in Settings', () => {
     got.press('keep');
     expect(got.sec.textContent).not.toContain('Not saved yet');
     expect(got.posted).toEqual([{ url: 'api/assistant/models', body: { provider: 'local', address: 'http://127.0.0.1:8080' } }]);
+  });
+
+  const type = (got: { k: (name: string) => El; press: (name: string) => void }, name: string, value: string): void => {
+    const box = got.k(name);
+    box.value = value;
+    (box.listeners.input as () => void)();
+    got.press('save-' + name);
+  };
+
+  it.each<[string, object, string, string | null]>([
+    ['another provider', { hasKey: true }, '', null],
+    ['a server without a key', { provider: 'local', address: 'http://pc.lan', hasKey: false }, 'Only for a server that asks for one.', ''],
+    ['a key over http to another computer', { provider: 'local', address: 'http://pc.lan', hasKey: true }, 'The key travels unencrypted.', 'set'],
+    ['a key to this computer', { provider: 'local', address: 'http://127.0.0.1:8080', hasKey: true }, 'Save it empty to remove it.', 'set'],
+    ['a key over https', { provider: 'local', address: 'https://pc.lan', hasKey: true }, 'Save it empty to remove it.', 'set'],
+  ])('has a field for the key of a local server: %s', async (_, more, said, placeholder) => {
+    const got = await assistant(view(more));
+    const box = got.k('key') as El | undefined;
+    expect(box === undefined ? null : box.attrs.placeholder).toBe(placeholder);
+    if (box !== undefined) expect([box.attrs.type, box.value]).toEqual(['password', '']);
+    expect(got.sec.textContent).toContain(said);
+    expect(got.sec.textContent.includes('unencrypted')).toBe(said.includes('unencrypted'));
+  });
+
+  it('saves a key, and removes it with an empty field', async () => {
+    const local = { provider: 'local', address: 'http://pc.lan', local: true };
+    const got = await assistant(view({ ...local, hasKey: false }), { assistant: view({ ...local, hasKey: true }) });
+    type(got, 'key', 'typed');
+    await vi.waitFor(() => expect(got.k('key').attrs.placeholder).toBe('set'));
+    got.press('save-key');
+    await vi.waitFor(() => expect(got.posted.map((p) => p.body)).toEqual([{ key: 'typed' }, { key: null }]));
+  });
+
+  it('sends a key typed for a server being chosen with its list and its model, and to no other address', async () => {
+    const got = await assistant(view({ hasKey: false }), { models: { models: ['qwen'] }, assistant: view({ provider: 'local' }) });
+    const listed = (n: number) => vi.waitFor(() => expect(got.posted).toHaveLength(n));
+    got.press('provider:local');
+    expect(got.k('key')).toBeUndefined();
+    type(got, 'address', 'http://pc.lan');
+    await listed(1);
+    await vi.waitFor(() => expect(got.k('key')).toBeDefined());
+    type(got, 'key', 'typed');
+    await listed(2);
+    await vi.waitFor(() => expect(got.k('key').attrs.placeholder).toBe('set'));
+    type(got, 'address', 'http://nas.lan');
+    await listed(3);
+    await vi.waitFor(() => expect(got.k('key').attrs.placeholder).toBe(''));
+    type(got, 'key', 'other');
+    await listed(4);
+    await vi.waitFor(() => expect(got.k('model:qwen')).toBeDefined());
+    got.press('model:qwen');
+    await listed(5);
+    expect(got.posted.map((p) => p.body)).toEqual([
+      { provider: 'local', address: 'http://pc.lan' }, { provider: 'local', address: 'http://pc.lan', key: 'typed' },
+      { provider: 'local', address: 'http://nas.lan' }, { provider: 'local', address: 'http://nas.lan', key: 'other' },
+      { provider: 'local', model: 'qwen', address: 'http://nas.lan', key: 'other' }]);
+  });
+
+  it('drops a list that comes after the address or the key it was asked with has changed', async () => {
+    const lists: Array<(list: unknown) => void> = [];
+    const got = await assistant(view({ hasKey: false }), { get models() { return new Promise((done) => { lists.push(done); }); } });
+    const asked = (n: number) => vi.waitFor(() => expect(lists).toHaveLength(n));
+    got.press('provider:local');
+    type(got, 'address', 'http://pc.lan');
+    await asked(1);
+    type(got, 'address', 'http://nas.lan');
+    await asked(2);
+    type(got, 'key', 'typed');
+    await asked(3);
+    lists[2]!({ models: ['of-nas'] });
+    await vi.waitFor(() => expect(got.k('model:of-nas')).toBeDefined());
+    lists[0]!({ models: ['of-pc'] });
+    lists[1]!({ reason: 'the server asks for a key' });
+    await new Promise((done) => setImmediate(done));
+    expect(got.k('model:of-nas')).toBeDefined();
+    expect(got.k('model:of-pc')).toBeUndefined();
+    expect(got.sec.textContent).not.toContain('asks for a key');
+  });
+
+  it.each([[true, 'Key Set'], [false, 'Key None']])('says on another device only whether there is a key: %s', async (hasKey, said) => {
+    const got = await assistant(view({ here: false, provider: 'local', local: true, hasKey }));
+    expect(got.sec.textContent).toContain(said);
   });
 
   it('shows the newest five changes, and the rest with their count on a press', async () => {

@@ -6,7 +6,7 @@ import { parseWireMachine, validBootId } from './machine.js';
 import type { MurmurPaths } from './config.js';
 import { isLive, wordsOf, type MurmurCore, type PushTarget } from './core.js';
 import { nativeSend } from './native.js';
-import { Assistant } from './assistant.js';
+import { Assistant, BAD_KEY, validKey } from './assistant.js';
 import { Commits } from './commits.js';
 import { PROVIDERS } from './models.js';
 import type { Models, ToolOptions } from './models.js';
@@ -1428,7 +1428,10 @@ export class Broker {
     }
     const action = reqEnum(rec, 'action', ASSISTANT_ACTIONS);
     if (action === 'models') {
-      return this.assistant.models(reqEnum(rec, 'provider', PROVIDERS), optString(rec, 'address') ?? null);
+      if (rec.key !== undefined && !validKey(rec.key)) {
+        throw badRequest(BAD_KEY);
+      }
+      return this.assistant.models(reqEnum(rec, 'provider', PROVIDERS), optString(rec, 'address') ?? null, rec.key);
     }
     if (action === 'try') {
       return this.assistant.try();

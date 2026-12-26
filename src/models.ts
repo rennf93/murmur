@@ -9,6 +9,11 @@ import { KEYS } from './secrets.js';
 
 export type Provider = 'claude' | 'codex' | 'hummin' | 'local';
 export const PROVIDERS: readonly Provider[] = ['claude', 'codex', 'hummin', 'local'];
+// What Hummin calls a server of the owner's own: engine, host, port. The host may hold spaces.
+const OWN_SERVER = /^(?:colibri|llamacpp)-.+-\d+$/;
+// Whether a model costs no tokens at a provider.
+export const isLocal = (provider: string, model: string): boolean =>
+  provider === 'local' || (provider === 'hummin' && OWN_SERVER.test(model.split('/')[0]!));
 
 export interface Question {
   rules: string;
@@ -53,10 +58,10 @@ export class ModelError extends Error {
 }
 
 export interface Models {
-  // address: only for local, and there never null.
-  list(provider: Provider, address: string | null): Promise<{ models: string[] } | { reason: string }>;
+  // address and key: only for local, and there the address is never null.
+  list(provider: Provider, address: string | null, key?: string | null): Promise<{ models: string[] } | { reason: string }>;
   // Throws a ModelError.
-  ask(provider: Provider, model: string, question: Question, address: string | null): Promise<Answer>;
+  ask(provider: Provider, model: string, question: Question, address: string | null, key?: string | null): Promise<Answer>;
   // Ends what runs. Nothing starts after it.
   stop(): Promise<void>;
 }
@@ -173,15 +178,24 @@ function parse(json: string): unknown {
 
 const events = (out: string): Fields[] => out.split('\n').map((line) => fields(parse(line)));
 
+// A server may say the key back, also inside JSON. Taken out before a line is cut, so no half of it stays.
+const without = (key: string | null, said: string): string =>
+  (key === null ? said : said.replaceAll(JSON.stringify(key).slice(1, -1), '[hidden]').replaceAll(key, '[hidden]'));
+
 // The JSON object in a text, which may stand in a fenced block.
-function answerIn(said: string, tokens: number): unknown {
+function answerIn(said: string, tokens: number, key: string | null = null): unknown {
   const fenced = /```(?:json)?\s*\n([\s\S]*?)```/.exec(said)?.[1];
   const found = parse(fenced ?? said.slice(said.indexOf('{'), said.lastIndexOf('}') + 1));
-  if (found === undefined) throw new ModelError('the answer is not JSON: ' + said, tokens);
+  if (found === undefined) throw new ModelError('the answer is not JSON: ' + without(key, said), tokens);
   return found;
 }
 
-const failed = (run: Run): string => run.err.trim() || run.out.trim() || 'ended with code ' + String(run.code);
+// Hummin warns about each old pattern in its settings before it says what went wrong.
+const WARNING = /^(?:\x1b\[[0-9;]*m)*Warning:/;
+const failed = (run: Run): string => {
+  const told = [run.err, run.out].map((said) => said.split('\n').filter((line) => !WARNING.test(line)).join('\n').trim());
+  return told.find(Boolean) ?? (run.err.trim() || run.out.trim() || 'ended with code ' + String(run.code));
+};
 
 const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
 const CODEX_TOOLS = /shell|exec|tool|browser|computer|apps|in_app|plugin|hook|mcp|skill|agent|image|goal|memory|memories|code_mode|workspace|search|artifact|repl/;
@@ -261,15 +275,17 @@ export function openModels(home: string, opts: ToolOptions & { limitMs?: number 
     return (args, input) => runTool(found.file, args, { cwd: emptyFolder(home), env: found.env, limitMs, signal: stopper.signal, ...(input === undefined ? {} : { input }) });
   };
 
-  async function server(address: string | null, path: string, body?: unknown): Promise<{ status: number; body: string }> {
+  async function server(address: string | null, key: string | null, path: string, body?: unknown): Promise<{ status: number; body: string }> {
     const origin = validServer(address);
     if (origin === null) throw new ModelError('the address must be http or https with a host and port only', 0);
     const signal = AbortSignal.any([stopper.signal, AbortSignal.timeout(limitMs)]);
     try {
       const res = await fetch(origin + path, {
+        // The key must not follow a redirect.
         redirect: 'manual',
         signal,
-        ...(body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        headers: { ...(key === null ? {} : { authorization: 'Bearer ' + key }), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
       });
       const got = await capped(res);
       if (res.status >= 300 && res.status < 400) throw new ModelError('the server redirected (' + String(res.status) + ')', 0);
@@ -283,12 +299,14 @@ export function openModels(home: string, opts: ToolOptions & { limitMs?: number 
     }
   }
 
-  const refused = (res: { status: number; body: string }): ModelError => new ModelError('the server answered ' + String(res.status) + ': ' + res.body, 0);
+  const refused = (res: { status: number; body: string }, key: string | null): ModelError => new ModelError(
+    ![401, 403].includes(res.status) ? 'the server answered ' + String(res.status) + ': ' + without(key, res.body)
+      : key === null ? 'the server asks for a key' : 'the server refused the key', 0);
 
-  async function models(provider: Provider, address: string | null): Promise<string[]> {
+  async function models(provider: Provider, address: string | null, key: string | null): Promise<string[]> {
     if (provider === 'local') {
-      const res = await server(address, '/v1/models');
-      if (res.status !== 200) throw refused(res);
+      const res = await server(address, key, '/v1/models');
+      if (res.status !== 200) throw refused(res, key);
       const data = fields(parse(res.body)).data;
       if (!Array.isArray(data)) throw new ModelError('the server gave no list of models', 0);
       return data.map((m) => text(fields(m).id)).filter(Boolean);
@@ -305,29 +323,30 @@ export function openModels(home: string, opts: ToolOptions & { limitMs?: number 
     const header = lines.findIndex((line) => /^provider\s+model\b/.test(line));
     if (header < 0) throw new ModelError(failed(run), 0);
     return lines.slice(header + 1).flatMap((line) => {
-      const [from, model] = line.trim().split(/\s+/);
+      // A provider's name may hold a space: the columns stand at least two apart.
+      const [from, model] = line.trim().split(/\s{2,}/);
       return model === undefined ? [] : [from + '/' + model];
     });
   }
 
-  async function local(model: string, question: Question, address: string | null): Promise<Asked> {
+  async function local(model: string, question: Question, address: string | null, key: string | null): Promise<Asked> {
     const body = {
       model,
       temperature: 0,
       messages: [{ role: 'system', content: question.rules }, { role: 'user', content: question.body }],
       response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: question.schema } },
     };
-    let res = await server(address, '/v1/chat/completions', { ...body, chat_template_kwargs: { enable_thinking: false } });
-    if (res.status === 400 || res.status === 422) res = await server(address, '/v1/chat/completions', body);
-    if (res.status !== 200) throw refused(res);
+    let res = await server(address, key, '/v1/chat/completions', { ...body, chat_template_kwargs: { enable_thinking: false } });
+    if (res.status === 400 || res.status === 422) res = await server(address, key, '/v1/chat/completions', body);
+    if (res.status !== 200) throw refused(res, key);
     const reply = fields(parse(res.body));
     const usage = fields(reply.usage);
     const tokens = num(usage.total_tokens) || num(usage.prompt_tokens) + num(usage.completion_tokens);
-    return { answer: answerIn(text(fields(fields(list(reply.choices)[0]).message).content), tokens), tokens };
+    return { answer: answerIn(text(fields(fields(list(reply.choices)[0]).message).content), tokens, key), tokens };
   }
 
-  async function call(provider: Provider, model: string, question: Question, address: string | null): Promise<Asked> {
-    if (provider === 'local') return local(model, question, address);
+  async function call(provider: Provider, model: string, question: Question, address: string | null, key: string | null): Promise<Asked> {
+    if (provider === 'local') return local(model, question, address, key);
     const exec = tool(provider);
     const schema = JSON.stringify(question.schema);
     if (provider === 'claude') {
@@ -336,7 +355,9 @@ export function openModels(home: string, opts: ToolOptions & { limitMs?: number 
     }
     if (provider === 'hummin') {
       const rules = question.rules + '\n\nAnswer with one JSON object and nothing else. It follows this JSON schema:\n' + schema;
-      return humminAnswer(await exec(['-p', '--model', model, '--thinking', 'off', '--no-tools', '--no-session', '--no-extensions', '--no-skills',
+      // Hummin knows the servers of the owner's own only through this extension of its own.
+      const servers = isLocal(provider, model) ? ['--extension', join(opts.env?.HOME ?? homedir(), '.hummin', 'agent', 'extensions', 'hummin-local.ts')] : [];
+      return humminAnswer(await exec(['-p', '--model', model, '--thinking', 'off', '--no-tools', '--no-session', '--no-extensions', ...servers, '--no-skills',
         '--no-context-files', '--system-prompt', rules, '--mode', 'json'], question.body));
     }
     const disable = await codexFlags(exec);
@@ -363,10 +384,10 @@ export function openModels(home: string, opts: ToolOptions & { limitMs?: number 
   const words = (error: unknown): string => (error as Error).message;
 
   return {
-    list: (provider, address) => tracked(async () => ({ models: await models(provider, address) })).catch((error: unknown) => ({ reason: oneLine(words(error)) })),
-    ask: (provider, model, question, address) => tracked(async () => {
+    list: (provider, address, key = null) => tracked(async () => ({ models: await models(provider, address, key) })).catch((error: unknown) => ({ reason: oneLine(words(error)) })),
+    ask: (provider, model, question, address, key = null) => tracked(async () => {
       const from = Date.now();
-      const got = await call(provider, model, question, address);
+      const got = await call(provider, model, question, address, key);
       return { ...got, ms: Date.now() - from };
     }).catch((error: unknown) => {
       throw error instanceof ModelError ? error : new ModelError(words(error), 0);

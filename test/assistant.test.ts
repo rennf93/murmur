@@ -15,7 +15,7 @@ const T0 = new Date(2026, 0, 10, 12, 0, 0).getTime();
 const MINUTE = 60_000;
 
 interface Sent { id: number; people: string[]; topic?: string; labels: string[]; first: string; lines: string[] }
-interface Asked { provider: string; model: string; address: string | null; question: Question; teams: Record<string, string[]>; threads: Sent[] }
+interface Asked { provider: string; model: string; address: string | null; key: string | null | undefined; question: Question; teams: Record<string, string[]>; threads: Sent[] }
 type Row = Record<string, unknown>;
 
 let home: string;
@@ -34,9 +34,9 @@ const named = (title: (t: Sent) => string, team = 'none', theme = '') => (a: Ask
 
 const fake: Models = {
   list: listed,
-  ask: async (provider, model, question, address): Promise<Answer> => {
+  ask: async (provider, model, question, address, key): Promise<Answer> => {
     const body = JSON.parse(question.body) as { teams: Record<string, string[]>; threads: Sent[] };
-    const a = { provider, model, address, question, ...body };
+    const a = { provider, model, address, key, question, ...body };
     asked.push(a);
     const got = answer(a);
     if (got === 'hang') {
@@ -505,11 +505,18 @@ describe('the daily limit and failures', () => {
     expect((await assistant.try()).ok).toBe(false);
   });
 
-  it('leaves local calls out of the limit', async () => {
+  it.each<[string, Partial<AssistantSetup>, string | null]>([
+    ['at an address', { provider: 'local', address: 'http://pc.lan:1' }, 'http://pc.lan:1'],
+    ['through Hummin', { provider: 'hummin', model: 'llamacpp-studio 1-9980/qwen3-30b' }, null],
+  ])('does not hold for a local model %s, whose calls use up nothing of a paid one', async (_, local, address) => {
     fill(12);
     tokens = 400;
-    await run({ provider: 'local', address: 'http://pc.lan:1', limit: 1 });
-    expect([asked.length, asked[0]!.address, assistant.state().used]).toEqual([3, 'http://pc.lan:1', 0]);
+    await run({ ...local, limit: 1 });
+    expect([asked.length, asked[0]!.address, assistant.state().used]).toEqual([3, address, 0]);
+    setUp({ provider: 'claude', model: 'haiku', limit: 400 });
+    expect((await assistant.try()).ok).toBe(true);
+    expect(assistant.state().used).toBe(400);
+    expect(await assistant.try()).toEqual({ ok: false, reason: 'the daily limit is used up' });
   });
 
   it('asks nothing without an address for a local model', async () => {
@@ -726,10 +733,53 @@ describe('try', () => {
 
 describe('models', () => {
   it('lists those of a provider, a local one at the given or the stored address', async () => {
-    expect(await assistant.models('codex', 'http://ignored.lan')).toEqual({ models: ['m1'] });
+    expect(await assistant.models('codex', 'http://ignored.lan', 'ignored')).toEqual({ models: ['m1'] });
     expect(listed).toHaveBeenLastCalledWith('codex', null);
     expect(await assistant.models('local', null)).toEqual({ reason: 'give the address of the server first' });
     await assistant.models('local', 'http://pc.lan:80/');
-    expect(listed).toHaveBeenLastCalledWith('local', 'http://pc.lan');
+    expect(listed).toHaveBeenLastCalledWith('local', 'http://pc.lan', null);
+  });
+});
+
+describe('the key of a local server', () => {
+  const KEY = 'pc-lan' + '-42';
+  const local = { provider: 'local', address: 'http://pc.lan', key: KEY } as const;
+
+  it.each<[string, string | null, string | null | undefined, string | null]>([
+    ['the stored key to the stored address', null, undefined, KEY],
+    ['the stored key to the same address written out', 'http://pc.lan:80/', undefined, KEY],
+    ['no key to another address', 'http://nas.lan', undefined, null],
+    ['the key typed for another address', 'http://nas.lan', 'typed', 'typed'],
+    ['a typed key in place of the stored one', null, 'typed', 'typed'],
+    ['no key where it was taken out', null, null, null],
+  ])('goes with a list of models: %s', async (_, address, typed, sent) => {
+    setUp({ ...local, on: false });
+    assistant.start();
+    await assistant.models('local', address, typed);
+    expect(listed).toHaveBeenLastCalledWith('local', address === 'http://nas.lan' ? address : 'http://pc.lan', sent);
+  });
+
+  it.each<[string, Partial<AssistantSetup>, string | null]>([
+    ['goes with a question to that server', local, KEY],
+    ['stays here for another provider', { ...local, provider: 'claude' }, null],
+    ['stays here for a local model through Hummin', { ...local, provider: 'hummin', model: 'llamacpp-studio-9980/qwen3-30b' }, null],
+  ])('%s', async (_, setup, key) => {
+    say(null, 'a');
+    await run(setup);
+    expect(asked.map((a) => [a.address, a.key])).toEqual([[key === null ? null : 'http://pc.lan', key]]);
+    expect(JSON.stringify(assistant.state())).not.toContain(KEY);
+  });
+
+  it.each<[string, object, boolean]>([
+    ['is missing in an older file', { provider: 'local' }, true],
+    ['is null', { key: null }, true],
+    ['holds a space', { key: 'a b' }, false],
+    ['is empty', { key: '' }, false],
+    ['is no text', { key: 7 }, false],
+  ])('%s: %#', (_, content, fine) => {
+    writeFileSync(join(home, 'assistant.json'), JSON.stringify(content));
+    const read = () => new AssistantFile(home).read();
+    if (fine) expect(read().key).toBeNull();
+    else expect(read).toThrow('fix or delete it');
   });
 });

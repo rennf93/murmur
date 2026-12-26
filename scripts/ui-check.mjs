@@ -68,6 +68,9 @@ const STATES = [
     ['press:.cm-row', '[data-k="all"]', 'press:[data-k="all"]', '.cm-detail li:nth-child(2) a.cm-text'], '.cm-detail li:nth-child(2) a.cm-text'],
   ['commit-not-asked', 'search?q=b83e05a', '.cm-row', ['press:.cm-row', '[data-k="ask"]'], '[data-k="ask"]'],
   ['assistant-models', 'settings', '[data-k="provider:codex"]', ['press:[data-k="provider:codex"]', '[data-k^="model:"]'], '[data-k="provider:codex"]'],
+  ['assistant-key', 'settings', '[data-k="try"]', [`run:fetch('/api/assistant', { method: 'POST',
+    body: JSON.stringify({ provider: 'local', address: 'http://pc.lan:8080', key: 'typed', model: 'qwen3-30b' }) })
+    .then(() => import('/state.js')).then(({ redraw }) => redraw('page'))`, '[data-k="key"]'], '[data-k="key"]'],
   ['assistant-trial', 'settings', '[data-k="try"]', ['press:[data-k="try"]', '.set-note[role=status]'], '.set-note[role=status]'],
   ['assistant-paused', 'settings', '[data-k="try"]', [`run:(() => { const real = window.fetch; window.fetch = async (...a) => {
     const res = await real(...a);

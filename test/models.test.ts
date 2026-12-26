@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ModelError, findTool, oneLine, openModels, runTool } from '../src/models.js';
+import { ModelError, findTool, isLocal, oneLine, openModels, runTool } from '../src/models.js';
 import type { Models, Provider, Question } from '../src/models.js';
 import { fakeTool, runOut, textOf } from './fixtures/tools.js';
 
@@ -281,6 +281,30 @@ describe('hummin', () => {
     expect(args).toContain('--no-tools');
   });
 
+  it.each<[string, NodeJS.ProcessEnv, string | null]>([
+    ['llamacpp-studio 1-9980/qwen3-30b', { HOME: '/home/ada' }, '/home/ada'],
+    ['colibri-studio-8080/qwen3-30b', {}, homedir()],
+    ['openrouter/llamacpp-studio-9980', { HOME: '/home/ada' }, null],
+  ])('loads no extension but the one that knows your own servers, and only for them: %s', async (model, env, home) => {
+    const { fakes, models } = setup({ hummin: hummin(humminEnd({ content: text('{"a":1}') })) }, undefined, env);
+    await models.ask('hummin', model, question, null);
+    const { args } = fakes.hummin!.calls()[0]!;
+    expect(args[args.indexOf('--model') + 1]).toBe(model);
+    expect(args.slice(args.indexOf('--no-extensions'), args.indexOf('--no-skills'))).toEqual(
+      ['--no-extensions', ...(home === null ? [] : ['--extension', join(home, '.hummin', 'agent', 'extensions', 'hummin-local.ts')])]);
+  });
+
+  const warnings = Array.from({ length: 11 }, (_, i) => 'Warning: No models match pattern "old-' + String(i) + '/*"');
+  it.each<[string, string[], string[], string]>([
+    ['the error behind its warnings', [...warnings, 'Error: Model "x" not found'], [], 'Error: Model "x" not found'],
+    ['the error between colored ones', ['\x1b[33m' + warnings[0]! + '\x1b[39m', 'Error: no', warnings[1]!], [], 'Error: no'],
+    ['what it printed, not the warnings', warnings, ['No models available.'], 'No models available.'],
+    ['the warnings when there is nothing else', [warnings[0]!], [], warnings[0]!],
+  ])('gives as its reason %s', async (_, err, out, reason) => {
+    const body = `process.stderr.write(${JSON.stringify(err.join('\n'))}); say(...${JSON.stringify(out)}); process.exitCode = 1;`;
+    expect(await setup({ hummin: body }).models.list('hummin', null)).toEqual({ reason });
+  });
+
   it('adds the four counts when there is no total', async () => {
     const { models } = setup({ hummin: hummin(humminEnd({ content: text('so: {"a":3}.'), usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 } })) });
     expect(await models.ask('hummin', 'p/m', question, null)).toMatchObject({ answer: { a: 3 }, tokens: 10 });
@@ -296,9 +320,25 @@ describe('hummin', () => {
 
   it.each([
     ['provider/model', `say('provider  model      context', 'acme      big-one    200K', '')`, { models: ['acme/big-one'] }],
+    ['a provider with a space in its name', `say('provider  model  context', 'llamacpp-studio 1-9980  qwen3-30b  32K')`, { models: ['llamacpp-studio 1-9980/qwen3-30b'] }],
     ['a reason', `say('No models available.')`, { reason: 'No models available.' }],
   ])('lists %s', async (_, body, expected) => {
     expect(await setup({ hummin: body }).models.list('hummin', null)).toEqual(expected);
+  });
+});
+
+describe('a local model', () => {
+  it.each<[Provider, string, boolean]>([
+    ['local', 'qwen3-30b', true],
+    ['hummin', 'llamacpp-studio-9980/qwen3-30b', true],
+    ['hummin', 'colibri-studio-8080/qwen/qwen3-30b', true],
+    ['hummin', 'llamacpp-studio 1-9980/qwen3-30b', true],
+    ['hummin', 'openrouter/llamacpp-studio-9980', false],
+    ['hummin', 'local-cloud-1/qwen3-30b', false],
+    ['hummin', 'llamacpp/qwen3-30b', false],
+    ['claude', 'llamacpp-studio-9980/qwen3-30b', false],
+  ])('%s with %s: %s', (provider, model, local) => {
+    expect(isLocal(provider, model)).toBe(local);
   });
 });
 
@@ -352,6 +392,49 @@ describe('a local server', () => {
   ])('gives a reason for %s', async (_, status, body, reason) => {
     handle = (__, ___, res) => reply(res, status, body);
     expect(await setup().models.list('local', address)).toEqual({ reason: expect.stringContaining(reason) });
+  });
+
+  // In two parts, so that no scanner takes it for a real one. The quote is escaped where a server says it back in JSON.
+  const KEY = 'pc"lan' + '-42';
+
+  it('gets the key as a bearer token with every request, and no header without one', async () => {
+    const seen: Array<[string, string | undefined]> = [];
+    handle = (req, body, res) => {
+      seen.push([req.url!, req.headers.authorization]);
+      if (req.url === '/v1/models') reply(res, 200, { data: [] });
+      else reply(res, 'chat_template_kwargs' in body ? 400 : 200, answer);
+    };
+    const { models } = setup();
+    for (const key of [KEY, null]) {
+      await models.list('local', address, key);
+      await models.ask('local', 'm', question, address, key);
+    }
+    const paths = ['/v1/models', '/v1/chat/completions', '/v1/chat/completions'];
+    expect(seen).toEqual([...paths.map((path) => [path, 'Bearer ' + KEY]), ...paths.map((path) => [path, undefined])]);
+  });
+
+  it.each([
+    [401, KEY, 'the server refused the key'],
+    [403, KEY, 'the server refused the key'],
+    [401, null, 'the server asks for a key'],
+    [403, null, 'the server asks for a key'],
+  ])('says for %i with the key %s: %s', async (status, key, reason) => {
+    handle = (_, __, res) => reply(res, status, 'no entry with ' + KEY);
+    const { models } = setup();
+    expect(await models.list('local', address, key)).toEqual({ reason });
+    await expect(models.ask('local', 'm', question, address, key)).rejects.toThrow(new ModelError(reason, 0));
+  });
+
+  it.each<[string, number, unknown]>([
+    ['plainly', 500, 'bad key ' + KEY],
+    ['in JSON', 500, { error: 'bad key ' + KEY }],
+    ['where the line is cut', 500, '-'.repeat(267) + KEY],
+    ['as its answer', 200, { choices: [{ message: { content: 'bad key ' + KEY } }] }],
+  ])('that says the key back %s does not get it into the reason', async (_, status, body) => {
+    handle = (__, ___, res) => reply(res, status, body);
+    const error = await setup().models.ask('local', 'm', question, address, KEY).catch((e: unknown) => e as Error);
+    expect((error as Error).message).toContain('[hidden]');
+    expect((error as Error).message).not.toMatch(/pc|lan/);
   });
 
   it('that gives no choices is no answer', async () => {

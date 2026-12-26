@@ -4,6 +4,25 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-26
+
+To update: restart the broker and the dashboard.
+
+### Added
+
+- A **Key** for a local model server that asks for one, under **Settings**, **Assistant**. It goes only to the address it was saved with and is never shown again.
+
+### Changed
+
+- A local model has no **Daily limit**, and **Settings** says so in place of the field. This holds for Local and for Hummin models on a server of your own.
+- For such a Hummin model, **Settings** and **What stayed open?** say that the text goes to your own server.
+
+### Fixed
+
+- A Hummin model on a server of your own could not be used: Hummin said it was not found.
+- The reason for a failed Hummin call was cut off behind Hummin's warnings about its settings.
+- **Show models** gave Hummin models a wrong name when their provider's name holds a space, and picking one could not work.
+
 ## [0.15.0] - 2026-12-26
 
 To update: restart the broker and the dashboard; sessions get `deep` in `murmur_search` when they start again. Going back to an older version afterwards is not supported: titles, themes and commits are not shown there, and a thread named or moved there is not recorded as yours, so the assistant may title or file it after you update again.
@@ -552,7 +571,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/rennf93/murmur/releases/tag/v0.15.1
 [0.15.0]: https://github.com/rennf93/murmur/releases/tag/v0.15.0
 [0.14.0]: https://github.com/rennf93/murmur/releases/tag/v0.14.0
 [0.13.0]: https://github.com/rennf93/murmur/releases/tag/v0.13.0

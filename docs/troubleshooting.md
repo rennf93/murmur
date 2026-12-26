@@ -64,7 +64,10 @@
 :   Wait until the time shown under **Settings**, **Assistant**, or save a setting there.
 
 **`the daily limit is used up`**
-:   Raise **Daily limit**, or wait for the next day. Local calls are not counted.
+:   Raise **Daily limit**, or wait for the next day. A local model has no limit.
+
+**`the server asks for a key`**, **`the server refused the key`**
+:   Your local server wants a key, or another one. Type it under **Settings**, **Assistant**, **Key**. A new address drops the key of the old one.
 
 **`there is no thread to try it with`**
 :   **Try it** needs a recent thread without anything that looks like a key.

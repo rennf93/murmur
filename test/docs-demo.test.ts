@@ -269,10 +269,17 @@ describe('the demo in the docs', () => {
     expect((await demo('/api/assistant', { limit: 0 })).error.code).toBe('bad_request');
     expect(await demo('/api/assistant', { address: 'http://pc.lan:8080/' })).toMatchObject({ address: 'http://pc.lan:8080' });
     expect((await demo('/api/assistant/models', { provider: 'local' })).models.length).toBeGreaterThan(0);
+    expect((await demo('/api/assistant', { key: 'a b' })).error.code).toBe('bad_request');
+    expect((await demo('/api/assistant', { key: 'typed' })).hasKey).toBe(true);
+    expect((await demo('/api/assistant', { address: 'http://nas.lan' })).hasKey).toBe(false);
     await demo('/api/assistant', { provider: 'claude', model: 'haiku' });
     const before = (await demo('/api/assistant')).used;
     const tried = await demo('/api/assistant/try', {});
     expect([tried.threads.length, (await demo('/api/assistant')).used]).toEqual([3, before + tried.tokens]);
+    const own = (await demo('/api/assistant/models', { provider: 'hummin' })).models.at(-1);
+    expect(await demo('/api/assistant', { provider: 'hummin', model: own, limit: 1 })).toMatchObject({ local: true });
+    expect((await demo('/api/assistant/try', {})).ok).toBe(true);
+    expect((await demo('/api/assistant')).used).toBe(before + tried.tokens);
   });
 
   it('answers for commits in the demo: of a thread, a session or a hash, and what stayed open', async () => {
