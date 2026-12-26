@@ -1678,17 +1678,20 @@ describe('the Entire routes', () => {
     });
   });
 
-  it('leaves out what has nothing to record, unless it was named itself', async () => {
-    const [store, tool] = [join(work, 'store'), join(work, '.tool')];
-    cpSync(join(root, 'bare'), store, { recursive: true });
+  const listed = async (): Promise<unknown[]> => ((await post('/look')).body.repos as Array<{ dir: string }>).map((r) => r.dir).sort();
+  it('leaves out a hidden repository, unless a session was started in it', async () => {
+    const tool = join(work, '.tool');
     cpSync(join(root, 'made', 'bb'), tool, { recursive: true });
-    const listed = async (): Promise<unknown[]> => ((await post('/look')).body.repos as Array<{ dir: string }>).map((r) => r.dir).sort();
-    expect((await post('/look')).body).toMatchObject({ folders: [{ names: [AA, 'bb'] }] });
-    expect(await listed()).toEqual([aa, bb]);
+    expect((await post('/look')).body).toMatchObject({ folders: [{ names: [AA, 'bb'] }], repos: [{ dir: aa }, { dir: bb }] });
     responder = () => ({ peers: [work, tool].map((cwd) => ({ cwd, machine: hostname() })) });
     expect(await listed()).toEqual([tool, aa, bb].sort());
+  });
+
+  it('leaves out a repository without a commit, unless it was picked by itself', async () => {
+    const store = join(work, 'store');
+    cpSync(join(root, 'bare'), store, { recursive: true });
+    expect((await post('/look')).body).toMatchObject({ folders: [{ names: [AA, 'bb'] }], repos: [{ dir: aa }, { dir: bb }] });
     // Picked by itself it stays, picked with its folder it goes.
-    responder = sessions;
     const pick = { ...picked(), dir: store, shared: shared(store), name: 'store' };
     written({ mode: 'compare', repos: [pick] });
     expect(await listed()).toEqual([aa, bb, store]);
