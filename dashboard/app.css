@@ -1060,6 +1060,24 @@ a.btn { text-decoration: none; }
 .win .win-body:has(> .rows) { gap: 0; padding: 0; min-height: 0; }
 .win .rows { min-height: 0; max-height: min(420px, 55dvh); overflow-y: auto; }
 .win .tbar .side-search { flex: 1 1 auto; }
+/* The Entire window: a long form scrolls inside it. */
+.win .win-body:has(> .en) { min-height: 0; overflow-y: auto; }
+.en { display: flex; flex-direction: column; gap: 16px; overflow-wrap: anywhere; }
+.en:empty, .en [hidden] { display: none; }
+.en-pick { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.en-pick > .cb { flex: none; margin-top: 2px; }
+.en .en-pick { font-size: inherit; font-weight: 400; color: var(--fg); }
+.en-pick + .en-pick { margin-top: 6px; }
+.en-txt { display: flex; flex-direction: column; min-width: 0; }
+.en .seg2 { align-self: flex-start; }
+/* The foot stays in sight over the scrolling form, and a field reached by Tab is scrolled clear of it. */
+.win .win-body:has(> .en > .win-foot) { padding-bottom: 0; border-radius: 0 0 14px 14px; }
+.en > .win-foot { position: sticky; bottom: 0; z-index: 1; flex-wrap: wrap; margin-inline: -20px; padding: 12px 20px 20px; }
+.en > .win-foot { background: var(--surface-2); box-shadow: 0 -1px 0 var(--line); }
+.en > .win-foot .err { flex: 1 0 100%; }
+.en :is(input, textarea, .pill, .btn-outline) { scroll-margin-bottom: 160px; }
+.en-lines { padding-left: 16px; }
+@media (pointer: coarse) { .en-pick { min-height: 36px; } }
 .top .up { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 15px; line-height: 20px; color: var(--fg-3); white-space: nowrap; text-decoration: none; }
 .top .up:hover { color: var(--fg); text-decoration: underline; }
 /* Narrow, the way up is its mark alone, and a long name takes two lines. */

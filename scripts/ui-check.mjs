@@ -12,7 +12,7 @@ const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }, ...(SH
 // Wider than a phone, and the details of a thread still open over it.
 const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
-const DARK = ['thread-named', 'commit-not-asked'];
+const DARK = ['thread-named', 'commit-not-asked', 'entire-form', 'entire-plan'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -51,6 +51,29 @@ const longTitle = `document.addEventListener('readystatechange', () => {
   };
 });`;
 const ofTitle = "go:fetch('/api/assistant').then((r) => r.json()).then((r) => 'chat/t' + r.changes.find((c) => c.title.startsWith('Daily report')).threadId)";
+// The Entire window: the track of Compare and Record is as wide as its buttons, the foot stays at the bottom of the window
+// while the form scrolls, and no field that takes the focus lies behind it.
+const entireFits = `run:(() => {
+  const body = document.querySelector('#group-layer .win-body');
+  const foot = body.querySelector('.en > .win-foot');
+  const track = body.querySelector('.seg2');
+  const spare = track ? track.offsetWidth - [...track.children].reduce((sum, pill) => sum + pill.offsetWidth, 4) : 0;
+  if (Math.abs(spare) > 1) throw new Error('the track is ' + spare + ' px wider than its buttons');
+  for (const part of [0, 0.5, 1]) {
+    body.scrollTop = (body.scrollHeight - body.clientHeight) * part;
+    const off = body.getBoundingClientRect().bottom - foot.getBoundingClientRect().bottom;
+    if (Math.abs(off) > 1) throw new Error('the foot is ' + off + ' px above the bottom of the window, scrolled to ' + part);
+  }
+  for (const field of body.querySelectorAll('.en input, .en textarea, .en .pill, .en .btn-outline')) {
+    if (field.disabled || field.tabIndex < 0 || !field.getClientRects().length) continue;
+    body.scrollTop = 0;
+    field.focus();
+    const behind = field.getBoundingClientRect().bottom - foot.getBoundingClientRect().top;
+    if (behind > 0.5) throw new Error('the foot hides ' + behind + ' px of a field: ' + window.__c.name(field));
+  }
+  body.scrollTop = 0;
+})()`;
+const ENTIRE = ['press:[data-k="entire-setup"]', '.en .seg2', 'press:.en .seg2 .pill:last-child', entireFits];
 const STATES = [
   ['long-title-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', [`init:${longTitle}`, ofTitle, '.tv-head']],
   ['long-title-list', 'chat?list=threads&show=all', '#threadlist [role=option]',
@@ -83,6 +106,8 @@ const STATES = [
   ['search-hash', 'search?q=4f2a9c1', '.cm-row', ['[data-k="deeper"]'], '.cm-list'],
   ['search-deeper', 'search?q=limit', '[data-k="deeper"]', ['press:[data-k="deeper"]', '.cm-text'], '[data-k="deeper"]'],
   ['usage-assistant', 'usage', '.tbl tbody tr', ['.u-table[aria-label*="assistant"]'], '.u-table[aria-label*="assistant"]'],
+  ['entire-form', 'settings', '[data-k="entire-setup"]', ENTIRE],
+  ['entire-plan', 'settings', '[data-k="entire-setup"]', [...ENTIRE, 'press:.en > .win-foot .btn-primary', '.en-lines', entireFits]],
 ];
 // What opens a window or a menu. Every one on a page is opened.
 const OPENERS = '[aria-haspopup]:not([disabled]), #new-btn, #cmdk-btn, #foot-keys, #tv-info-btn, .ph-btns .btn-primary, .btn-danger-t';

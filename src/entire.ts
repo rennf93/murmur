@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import type { Change } from './entire-setup.js';
 import { block, readObject, replaceFile } from './jsonfile.js';
 import { findRepos, git, repoName } from './work.js';
 import type { GitOptions, Repo } from './work.js';
@@ -10,13 +11,13 @@ import type { GitOptions, Repo } from './work.js';
 export type Mode = 'off' | 'compare' | 'record';
 export type Place = 'as-is' | 'private' | 'here' | 'code';
 export interface Picked { dir: string; shared: string; name: string; place: Place; since: number; remote?: string }
-export interface EntireFile { mode: Mode; repos: Picked[]; folders: string[]; limitMb: number; changes: unknown[] }
+export interface EntireFile { mode: Mode; repos: Picked[]; folders: string[]; limitMb: number; changes: Change[] }
 
 const MODES: readonly unknown[] = ['off', 'compare', 'record'];
 const PLACES: readonly unknown[] = ['as-is', 'private', 'here', 'code'];
 const LIMIT_MB = 100;
 const SCRIPT_BYTES = 64 * 1024;
-const VERSION_MS = 3000;
+const VERSION_MS = 10_000;
 
 type Fields = Record<string, unknown>;
 const fieldsOf = (v: unknown): Fields => (typeof v === 'object' && v !== null ? (v as Fields) : {});
@@ -38,7 +39,7 @@ export function readEntire(home: string): EntireFile {
     repos: listOf(read.repos).flatMap(picked),
     folders: listOf(read.folders).filter(isText),
     limitMb: Number.isFinite(read.limitMb) && (read.limitMb as number) > 0 ? (read.limitMb as number) : LIMIT_MB,
-    changes: listOf(read.changes),
+    changes: listOf(read.changes).filter((c): c is Change => isText(fieldsOf(c).file)),
   };
 }
 
@@ -162,18 +163,26 @@ const within = (folder: string, path: string): boolean => {
   return !way.startsWith('..') && !isAbsolute(way);
 };
 
-async function look(repo: Repo, opts: GitOptions): Promise<FoundRepo> {
-  // A worktree stands for its main checkout.
-  const dir = basename(repo.shared) === '.git' ? dirname(repo.shared) : repo.dir;
+const settingsOf = (dir: string): { project: string; local: string; merged: Fields; strategy: Fields } => {
   const project = join(dir, '.entire', 'settings.json');
   const local = join(dir, '.entire', 'settings.local.json');
   const committed = jsonOf(project);
   const own = jsonOf(local);
-  const merged = { ...committed, ...own };
-  const strategy = { ...fieldsOf(committed.strategy_options), ...fieldsOf(own.strategy_options) };
+  return { project, local, merged: { ...committed, ...own }, strategy: { ...fieldsOf(committed.strategy_options), ...fieldsOf(own.strategy_options) } };
+};
+
+// The checkpoint_remote Entire takes, the local setting over the committed one.
+export function checkpointRemoteOf(dir: string): string | null {
+  const { provider, repo } = fieldsOf(settingsOf(dir).strategy.checkpoint_remote);
+  return isText(provider) && isText(repo) ? provider + ':' + repo : null;
+}
+
+async function look(repo: Repo, opts: GitOptions): Promise<FoundRepo> {
+  // A worktree stands for its main checkout.
+  const dir = basename(repo.shared) === '.git' ? dirname(repo.shared) : repo.dir;
+  const { project, local, merged, strategy } = settingsOf(dir);
   const settings = statSync(project, { throwIfNoEntry: false }) ? 'project' : statSync(local, { throwIfNoEntry: false }) ? 'local' : null;
   const ask = (args: string[]): Promise<string> => git(dir, args, opts).then((out) => out.trim(), () => '');
-  const { provider, repo: there } = fieldsOf(strategy.checkpoint_remote);
   const hooksDir = await ask(['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
   const manual = textOf(join(repo.shared, 'entire', 'checkpoint-push-policy'))?.trim() === 'manual';
   return {
@@ -182,7 +191,7 @@ async function look(repo: Repo, opts: GitOptions): Promise<FoundRepo> {
     name: repo.name,
     enabled: settings !== null && merged.enabled !== false,
     settings,
-    goesTo: isText(provider) && isText(there) ? provider + ':' + there : repoName(await ask(['config', '--get', 'remote.origin.url'])),
+    goesTo: checkpointRemoteOf(dir) ?? repoName(await ask(['config', '--get', 'remote.origin.url'])),
     upload: strategy.push_sessions === false || merged.push_sessions === false ? 'off' : manual ? 'manual' : 'automatic',
     hooksDir,
     hooksOutside: hooksDir !== '' && !within(dir, hooksDir) && !within(repo.shared, hooksDir),

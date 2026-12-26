@@ -22,7 +22,7 @@
 
 ## What can leave this computer
 
-murmur sends none of your text anywhere until you turn something on. The assistant, the commits and the two Entire searches are all off. You turn them on in the dashboard, under **Settings**, on the computer that runs murmur.
+murmur sends none of your text anywhere until you turn something on. The assistant, the commits, the two Entire searches and recording with Entire are all off. You turn them on in the dashboard, under **Settings**, on the computer that runs murmur.
 
 | You turn on | Goes where | What goes |
 |---|---|---|
@@ -33,8 +33,19 @@ murmur sends none of your text anywhere until you turn something on. The assista
 | **Commits** | Nowhere | Git is only read, and never fetches |
 | **Search the Entire Brain** | Nowhere | It reads the Brain on this computer |
 | **Search Entire online** | Entire | The words of a search, yours or a session's, and the names of repositories |
+| **Entire**, record, with a `private` or `code` repository | The Git repository you picked for its checkpoints | [Checkpoints](#recording-with-entire): whole conversations, file contents included |
 
 With **Search Entire online** on, a session's own `murmur_search` can send its words to Entire: when no message has every word, or when it asks with `deep`.
+
+### Recording with Entire
+
+A checkpoint holds the whole conversation, file contents included. Entire filters keys and, in a repository murmur set up, emails. Your own words are replaced by Entire too, but file names are not.
+
+To tell whether a place is public, murmur asks its Git host with `git ls-remote`, first as a stranger. That tells the host the repository's name.
+
+Before an upload murmur reads every file of every version of the checkpoint, the file names and the commit messages, and looks for private key blocks, tokens of known shapes (also web tokens), a password inside an address and your words. A file that is not text, or over 256 MB, holds its checkpoint. It does not look for a password in plain words, `key=value` wordings or `Bearer` values, a secret written in a new way, or the author line of a commit, and your words are not looked for in the data of pictures and other files, in Claude's signatures or in its ids. A value that already stands in a text file of the origin's default branch, or that you passed with `murmur entire held`, is not held. A pattern cannot know every key: with secrets that matter, pick **This computer only**.
+
+See [Record sessions with Entire](entire.md).
 
 ### The assistant
 

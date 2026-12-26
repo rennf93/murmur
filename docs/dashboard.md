@@ -406,6 +406,10 @@ For what is sent, see [Security](security.md#the-assistant).
 
 Under the switches are the number of commits murmur knows and the last problem, if there was one.
 
+## Entire
+
+**Settings**, **Entire** shows whether murmur records your sessions with [Entire](entire.md): the mode, each picked repository with where its checkpoints go and its last upload, and what is held, too long or could not be put back. **Set up** (or **Change**) asks the same questions as `murmur entire setup`, lists what will be written and writes only after **Go on**. **Turn off** takes back what murmur wrote. Only the computer that runs murmur can change it; other devices see it.
+
 ## Open it from another device
 
 1. On the computer that runs murmur, open **Settings** and turn on **Share on the local network**. Traffic is not encrypted, so use it on a network you trust. See [Security](security.md#the-dashboard).

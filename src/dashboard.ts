@@ -9,6 +9,8 @@ import { DamagedFile, browserName } from './access.js';
 import type { Access } from './access.js';
 import { AssistantFile, BAD_KEY, offSetup, validKey, validLimit, validModel } from './assistant.js';
 import { WorkFile, offWork } from './commits.js';
+import type { Plan } from './entire-choose.js';
+import type { EntireFile } from './entire.js';
 import type { AssistantSetup } from './assistant.js';
 import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } from './address.js';
 import type { Lookup } from './address.js';
@@ -19,7 +21,7 @@ import { PROVIDERS, isLocal } from './models.js';
 import { NO_GROUP, NtfyFile, TOKEN_RE, TOPIC_RE, newTopic, topicOf, validServer } from './ntfy.js';
 import type { NtfySetup } from './ntfy.js';
 import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS, USAGE_PERIODS } from './protocol.js';
-import type { AssistantState, AssistantView, MessageFull, NtfyState, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult, WorkView } from './protocol.js';
+import type { AssistantState, AssistantView, EntireDone, EntireLook, EntireView, MessageFull, NtfyState, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult, WorkView } from './protocol.js';
 
 // The local web dashboard: a node:http server in front of one owner-registered
 // broker client. Every /api request but the sign-in presents the key of its
@@ -1003,6 +1005,112 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     return workView(here);
   };
 
+  // Reads files and starts no process: the page asks every 10 s. The Entire modules load on first use.
+  const entireView = async (here: boolean): Promise<EntireView> => {
+    const { readEntire } = await import('./entire.js');
+    const { readState } = await import('./entire-record.js');
+    const { wordsOf } = await import('./entire-setup.js');
+    let file: EntireFile = { mode: 'off', repos: [], folders: [], limitMb: 100, changes: [] };
+    let damaged = false;
+    try {
+      file = readEntire(access.home);
+    } catch (e) {
+      if (!(e instanceof DamagedFile)) {
+        throw e;
+      }
+      damaged = true;
+    }
+    const state = readState(access.home);
+    let words: string[] | null = null;
+    try {
+      words = wordsOf();
+    } catch {
+      // Null says it cannot be read.
+    }
+    return {
+      here,
+      mode: file.mode,
+      limitMb: file.limitMb,
+      repos: file.repos.map(({ shared, name, dir, place, remote, since }) => {
+        const last = state.uploads[shared];
+        const lost = state.lost[shared];
+        return { shared, name, dir, place, since, ...(remote === undefined ? {} : { remote }), ...(last === undefined ? {} : { last }), ...(lost === undefined ? {} : { lost }) };
+      }),
+      folders: file.folders,
+      words: here || words === null ? words : words.length,
+      long: Object.entries(state.sessions).map(([session, { mb }]) => ({ session, mb })),
+      // With the mode off, what is still in the journal could not be put back.
+      notBack: file.mode === 'off' ? [...new Set(file.changes.map((c) => c.file))] : [],
+      ...(damaged ? { damaged: true as const } : {}),
+    };
+  };
+
+  // Without a broker no session is known, and the dashboard's own folder is none.
+  const entireFolders = async (): Promise<string[]> => {
+    const { foldersOf } = await import('./entire-choose.js');
+    try {
+      return foldersOf((await client.request<StatusResult>({ type: 'status' })).peers);
+    } catch (e) {
+      if (!(e instanceof MurmurError && isBrokerDown(e))) {
+        throw e;
+      }
+      return [];
+    }
+  };
+
+  const writeEntireRoute = async (path: string, b: Record<string, unknown>): Promise<unknown> => {
+    const { Busy, carryOut, listed, planOf, saysOf, turnOff } = await import('./entire-choose.js');
+    const changed = async (problems: EntireDone['problems']): Promise<EntireDone> => ({ view: await entireView(true), problems });
+    const wrong = (reason: string): never => {
+      throw new MurmurError('bad_request', reason);
+    };
+    // The list is made anew for each request: only what is in it is taken.
+    const planned = async (): Promise<Plan> => {
+      const plan = planOf(await listed(access.home, await entireFolders()), b);
+      return 'reason' in plan ? wrong(plan.reason) : plan;
+    };
+    try {
+      if (path === '/api/entire/off') {
+        return await changed((await turnOff(access.home)).map(({ file, why, lines }) => ({ name: file, why, ...(lines === undefined ? {} : { lines }) })));
+      }
+      if (path === '/api/entire/plan') {
+        return { writes: (await planned()).writes };
+      }
+      if (path === '/api/entire') {
+        const plan = await planned();
+        // Only what the owner saw is written.
+        if (JSON.stringify(b.seen) !== JSON.stringify(plan.writes)) {
+          throw new HttpError(409, 'changed', 'what would be written has changed since you saw it; press Continue to see the new list');
+        }
+        const done = await carryOut(access.home, plan);
+        if ('reason' in done) {
+          return wrong(done.reason);
+        }
+        return await changed(done.problems.map(({ name, why, left }) => ({
+          name, why, ...(left === undefined ? {} : { lines: left.flatMap((l) => [l.file + ': ' + l.why, ...(l.lines ?? [])]) }),
+        })));
+      }
+      const list = await listed(access.home, await entireFolders());
+      const look: EntireLook = {
+        version: list.found.version,
+        recentEnough: list.found.recentEnough,
+        records: list.records,
+        folders: list.above.map(({ folder, repos, picked }) => ({ folder, names: repos.map((r) => r.name), repos: repos.map((r) => r.shared), picked })),
+        repos: list.repos.map(({ repo, before, asIs, place, remote, whole }) => ({
+          shared: repo.shared, name: repo.name, dir: repo.dir, says: saysOf(repo, before), picked: before !== undefined,
+          asIs, place, ...(remote === undefined ? {} : { remote }), whole,
+        })),
+      };
+      return look;
+    } catch (e) {
+      if (e instanceof Busy) {
+        throw new HttpError(409, 'busy', e.message);
+      }
+      // Its message holds the path.
+      throw e instanceof DamagedFile ? new MurmurError('bad_request', 'the setup file is damaged; fix or delete entire.json in the murmur home') : e;
+    }
+  };
+
   // The access routes need no broker. Undefined: not one of them.
   const accessRoute = async (method: string, path: string, req: IncomingMessage, me: string): Promise<unknown> => {
     const here = isOwnConnection(req.socket.remoteAddress, req.socket.localAddress);
@@ -1022,6 +1130,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     if (method === 'GET' && path === '/api/work') {
       return workView(here);
+    }
+    if (method === 'GET' && path === '/api/entire') {
+      return entireView(here);
     }
     if (method !== 'POST') {
       return undefined;
@@ -1046,6 +1157,12 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       case '/api/work':
         onlyHere();
         return writeWork(await readJson(req), here);
+      case '/api/entire':
+      case '/api/entire/look':
+      case '/api/entire/plan':
+      case '/api/entire/off':
+        onlyHere();
+        return writeEntireRoute(path, await readJson(req));
       case '/api/commit/open': {
         onlyHere();
         const b = await readJson(req);

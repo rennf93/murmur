@@ -683,7 +683,7 @@ describe('the open question', () => {
   const window = 'Answer it in the session: its question window is open.';
 
   // A broker that only notes what a hook reports.
-  async function sent(event: HookEvent, payload: unknown): Promise<unknown> {
+  async function sent(event: HookEvent, payload: unknown, client: HookClient = 'claude'): Promise<unknown> {
     const dir = freshHome();
     writeFileSync(getPaths(dir).tokenPath, 'token');
     const seen: Record<string, unknown>[] = [];
@@ -692,7 +692,7 @@ describe('the open question', () => {
       answer({ handle: 'fake' });
     });
     try {
-      expect(await runHook(event, JSON.stringify(payload), { MURMUR_HOME: dir }, CLIENT_OPT('claude'))).toEqual({ exitCode: 0, stdout: '' });
+      expect(await runHook(event, JSON.stringify(payload), { MURMUR_HOME: dir }, CLIENT_OPT(client))).toEqual({ exitCode: 0, stdout: '' });
     } finally {
       await close();
     }
@@ -731,6 +731,7 @@ describe('the open question', () => {
     ['prompt', 'a scheduled task', { prompt: '<scheduled-task name="x">' }, {}],
     ['prompt', 'a monitor event', { prompt: '<ci-monitor-event>' }, {}],
     ['prompt', 'a side session event', { prompt: '<side-sessions-event>' }, {}],
+    ['prompt', 'the end of a usage limit', { prompt: 'Your claude.ai usage limit has reset. Continue the task.' }, {}],
     ['answered', 'the closed window', {}, {}],
     ['ask', 'no questions', {}, {}],
     ['ask', 'unreadable questions', { tool_input: { questions: [null, { question: 3 }] } }, {}],
@@ -739,5 +740,22 @@ describe('the open question', () => {
     }, { ask: 'Which colour?\n\nWhich colour?\n- Red: warm\n- Blue\n\nNow?\n\n' + window }],
   ])('%s reports %s', async (event, _name, payload, fields) => {
     expect(await sent(event, payload)).toEqual(fields);
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>, HookClient?]>([
+    ['a timer set by CronCreate', { name: 'CronCreate', input: { cron: '7 9 * * *', prompt: 'Do the "round"' } }, {}],
+    ['a timer set by ScheduleWakeup', { name: 'ScheduleWakeup', input: { prompt: 'Do the "round"' } }, {}],
+    ['a timer that fired before', { type: 'user', message: { role: 'user', content: 'Do the "round"' }, wakeupSource: 'schedule_wakeup' }, {}],
+    ['words given to another tool', { name: 'Agent', input: { prompt: 'Do the "round"' } }, { typed: true }],
+    ['words typed before', { type: 'user', message: { role: 'user', content: 'Do the "round"' } }, { typed: true }],
+    ['a part of a timer prompt', { name: 'CronCreate', input: { prompt: 'Do the "round" now' } }, { typed: true }],
+    ['words elsewhere in the call of a timer', { name: 'CronCreate', input: { prompt: 'Go' }, note: 'Do the "round"' }, { typed: true }],
+    ['words elsewhere beside a firing', { message: { content: 'Go' }, wakeupSource: 'schedule_wakeup', note: 'Do the "round"' }, { typed: true }],
+    ['the same in another CLI', { name: 'CronCreate', input: { prompt: 'Do the "round"' } }, { typed: true }, 'codex'],
+  ])('a prompt reports %s', async (_name, entry, fields, client) => {
+    const transcript = join(freshHome(), 't.jsonl');
+    writeFileSync(transcript, '{"type":"mode"}\n' + JSON.stringify(entry) + '\n');
+    const prompt = '<system-reminder>a</system-reminder>\nDo the "round"';
+    expect(await sent('prompt', { prompt, transcript_path: transcript }, client)).toEqual(fields);
   });
 });

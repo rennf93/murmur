@@ -133,6 +133,7 @@ MCP tools (Claude, Codex, Gemini, zcode): `murmur_send`, `murmur_reply`, `murmur
 
 The human surface, as the owner:
 
+- `murmur entire`, or **Settings**, **Entire** on the dashboard, records your Claude Code sessions with Entire when you turn it on ([how](docs/entire.md)).
 - `/murmur <group | @group | handle[,more]> <message>`; bare `/murmur` lists peers and groups. In Claude Code and zcode the command file runs `murmur slash --stdin` with the message in a quoted heredoc, so quotes, `$(...)`, backticks and `;` arrive verbatim (Claude Code turns a word-initial `!` into `\!` before the shell sees it; `--claude-escaped` turns it back); the model only shows the output. Hummin's `/murmur` runs with no model turn at all.
 - `murmur send <targets> <body...> [--mode push|notify|silent] [--refs a,b] [--thread <id>] [--topic <name>] [--as <handle>]`
 - `murmur reply <id> <body...> [--verdict agree|disagree|info|choice] [--refs a,b] [--to a,b] [--as <handle>]`

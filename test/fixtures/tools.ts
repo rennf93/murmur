@@ -19,7 +19,7 @@ export function scriptTool(dir: string, name: string, body: string): void {
 
 // A stand-in for a command line tool: a small script that notes each call and then runs `body`, which has args, input and say().
 export function fakeTool(dir: string, name: string, body: string): { calls: () => Call[] } {
-  const log = join(dir, name + '.calls');
+  const log = join(dir, name.replace(/-node$/, '') + '.calls');
   scriptTool(dir, name, `const fs = require('fs');
 const args = process.argv.slice(2);
 const input = fs.readFileSync(0, 'utf8');
@@ -78,3 +78,95 @@ export async function runOut(ready: () => boolean, ms: number): Promise<void> {
   vi.advanceTimersByTime(ms);
   vi.useRealTimers();
 }
+
+// Entire 0.14.1 as far as murmur meets it. FAIL or HANG name a command ('configure --force') that does its work and then fails or
+// never ends, SKIP leaves the Git hooks out, DROP has enable lose push_sessions,
+// LOSE names a repository whose committed settings lose it at the next version call, LEAVE puts a file of another's into .entire/.
+export function fakeEntire(bin: string): { calls: () => Call[] } {
+  const stand = fakeTool(bin, 'entire-node', `const path = require('path');
+const cmd = args.join(' ');
+const is = (name) => cmd.startsWith(name);
+const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
+const write = (f, text, mode) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); if (mode) fs.chmodSync(f, mode); };
+const local = '.entire/settings.local.json';
+const gitDir = () => fs.statSync('.git').isFile() ? fs.readFileSync('.git', 'utf8').slice(8).trim() : '.git';
+const hooks = () => {
+  if (process.env.SKIP) return;
+  for (const name of ['commit-msg', 'post-commit', 'post-rewrite', 'pre-push', 'prepare-commit-msg']) {
+    const file = gitDir() + '/hooks/' + name;
+    if (fs.existsSync(file) && !fs.readFileSync(file, 'utf8').includes('entire hooks git')) fs.renameSync(file, file + '.pre-entire');
+    write(file, '#!/bin/sh\\nentire hooks git ' + name + '\\nif [ -x "$0.pre-entire" ]; then "$0.pre-entire"; fi\\n', 0o755);
+  }
+};
+if (is('version')) {
+  say('Entire CLI 0.14.1');
+  const committed = process.env.LOSE + '/.entire/settings.json';
+  if (process.env.LOSE && fs.existsSync(committed)) write(committed, '{"enabled":true}');
+}
+if (is('configure --checkpoint-push-policy manual')) {
+  write(gitDir() + '/entire/checkpoint-push-policy', 'manual\\n');
+  write(gitDir() + '/entire/checkpoint-push-policy.lock', '');
+}
+if (is('configure --force')) { write(local, JSON.stringify(read(local), null, 4)); hooks(); }
+if (is('enable --project')) {
+  const was = read(local);
+  if (process.env.DROP) delete was.strategy_options;
+  write(local, JSON.stringify(was, null, 4));
+  write('.entire/settings.json', JSON.stringify({ enabled: true }));
+  write('.entire/.gitignore', 'logs/\\ntmp/\\n');
+  const claude = read('.claude/settings.json');
+  claude.hooks = { ...claude.hooks, Stop: [...(claude.hooks?.Stop ?? []), { hooks: [{ type: 'command', command: 'entire hooks claude-code stop' }] }] };
+  claude.permissions = { ...claude.permissions, deny: [...(claude.permissions?.deny ?? []), 'Read(./.entire/metadata/**)'] };
+  write('.claude/settings.json', JSON.stringify(claude));
+  hooks();
+}
+// What waits is in a file of the repository's, as the test wrote it. PUSH says how each upload ends, or what is answered instead.
+if (is('checkpoint list')) process.stdout.write(fs.readFileSync(gitDir() + '/outgoing.json', 'utf8'));
+if (is('checkpoint push')) {
+  const status = process.env.PUSH || 'uploaded';
+  if (status.startsWith('{') || status === 'junk') say(status);
+  else say({ results: args.slice(2, -1).map(() => ({ status })) });
+}
+if (is('redaction-config') && process.env.HOME) {
+  if (fs.readFileSync(process.env.HOME + '/.config/entire/settings.json', 'utf8').includes('refused')) process.exit(1);
+}
+if (process.env.LEAVE && is('configure')) write('.entire/notes.txt', 'x');
+if (process.env.FAIL && is(process.env.FAIL)) { process.stderr.write('it broke\\n'); process.exit(1); }
+if (process.env.MUTE && is(process.env.MUTE)) process.exit(3);
+if (process.env.HANG && is(process.env.HANG)) { write(process.env.HOME + '/hanging', ''); setInterval(() => {}, 1000); }`);
+  // The version alone is answered in shell, and not noted: it is asked often and starting node is slow.
+  writeFileSync(join(bin, 'entire'), `#!/bin/sh
+[ "$*" = version ] && [ -z "$LOSE$FAIL$MUTE$HANG" ] && { echo 'Entire CLI 0.14.1'; exit 0; }
+exec '${process.execPath}' '${join(bin, 'entire-node')}' "$@"
+`);
+  chmodSync(join(bin, 'entire'), 0o755);
+  return stand;
+}
+
+// A git that answers ls-remote as hosts do, by the name of the repository; all else is real git. Each question goes into `log`.
+// All in shell: starting node for every call of git makes tests slow.
+export function fakeHosts(dir: string, realGit: string, log: string): void {
+  writeFileSync(join(dir, 'git'), `#!/bin/sh
+case " $* " in *" ls-remote "*) ;; *) exec '${realGit}' "$@";; esac
+{ for a; do printf 'arg %s\\n' "$a"; done; /usr/bin/env; echo end; } >> '${log}'
+while [ $# -gt 2 ]; do shift; done
+url=$1
+no() { echo "$1" >&2; exit 128; }
+case $url in *open*) exit 0;; *nohost*) no 'fatal: Could not resolve host';; esac
+if [ "$GIT_ALLOW_PROTOCOL" = https ]; then
+  case $url in *denied*) no 'fatal: Authentication failed';; *) no "fatal: could not read Username for 'https://x'";; esac
+fi
+case $url in *gone*|https*sshonly*) no 'fatal: not found';; esac
+`);
+  chmodSync(join(dir, 'git'), 0o755);
+}
+
+// What that git was asked: the arguments and the environment of each question.
+export const askedOf = (log: string): Array<{ args: string[]; env: Record<string, string> }> =>
+  textOf(log).split('\nend\n').filter(Boolean).map((call) => {
+    const all = call.split('\n');
+    return {
+      args: all.filter((l) => l.startsWith('arg ')).map((l) => l.slice(4)),
+      env: Object.fromEntries(all.filter((l) => !l.startsWith('arg ')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])),
+    };
+  });

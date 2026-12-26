@@ -176,34 +176,39 @@ function sessionMessage(
 // last custom-title entry in the tail of its transcript. Anything unreadable
 // reads as no title; a hook never fails over it.
 function readClaudeTitle(path: string): string | undefined {
+  let title: string | undefined;
+  for (const line of lastLines(path, TITLE_TAIL_BYTES)) {
+    if (!line.includes('"custom-title"')) {
+      continue;
+    }
+    try {
+      const rec = JSON.parse(line) as Record<string, unknown>;
+      const name = stringField(rec, 'customTitle');
+      if (rec.type === 'custom-title' && name !== null) {
+        title = name;
+      }
+    } catch {
+      // A line cut by the tail window, or not JSON: skip it.
+    }
+  }
+  return title;
+}
+
+// The lines in the last bytes of a file, the first one perhaps cut. None when it cannot be read.
+function lastLines(path: string, bytes: number): string[] {
   try {
     const fd = openSync(path, 'r');
     try {
       const size = fstatSync(fd).size;
-      const start = Math.max(0, size - TITLE_TAIL_BYTES);
+      const start = Math.max(0, size - bytes);
       const buf = Buffer.alloc(size - start);
       readSync(fd, buf, 0, buf.length, start);
-      let title: string | undefined;
-      for (const line of buf.toString('utf8').split('\n')) {
-        if (!line.includes('"custom-title"')) {
-          continue;
-        }
-        try {
-          const rec = JSON.parse(line) as Record<string, unknown>;
-          const name = stringField(rec, 'customTitle');
-          if (rec.type === 'custom-title' && name !== null) {
-            title = name;
-          }
-        } catch {
-          // A line cut by the tail window, or not JSON: skip it.
-        }
-      }
-      return title;
+      return buf.toString('utf8').split('\n');
     } finally {
       closeSync(fd);
     }
   } catch {
-    return undefined;
+    return [];
   }
 }
 
@@ -245,7 +250,9 @@ function parseInput(stdinText: string): HookInput {
 }
 
 // Prompts no person typed: what murmur, the CLI or another session puts in.
-const UNTYPED_PROMPTS = ['<scheduled-task', '<ci-monitor-event', '<side-sessions-event', '[murmur ', '<task-notification', '<agent-message', '<cross-session-message', '<system-reminder', 'Another Claude session sent a message', BELL];
+const UNTYPED_PROMPTS = ['<scheduled-task', '<ci-monitor-event', '<side-sessions-event', '[murmur ', '<task-notification', '<agent-message', '<cross-session-message', '<system-reminder', 'Another Claude session sent a message', 'Your claude.ai usage limit has reset', BELL];
+// shortcut: a timer set further back in the transcript than this, and not fired since, counts as typed; read more if that shows up.
+const TIMER_TAIL_BYTES = 16 * 1024 * 1024;
 
 // The desktop app puts reminder blocks before what was typed.
 function afterReminders(prompt: string): string {
@@ -267,6 +274,14 @@ function typedByPerson(prompt: string, source: unknown): boolean {
   return (source === undefined || source === 'user') && rest !== '' && !UNTYPED_PROMPTS.some((start) => rest.startsWith(start));
 }
 
+// Whether a timer of a Claude session sent this prompt. The hook gets it like a typed one, without a source,
+// so the transcript has to tell: the call that set the timer, or the last time it fired.
+function fromTimer(prompt: string, transcript: string): boolean {
+  const text = JSON.stringify(afterReminders(prompt));
+  return lastLines(transcript, TIMER_TAIL_BYTES).some((line) =>
+    (line.includes('"prompt":' + text) && /"(?:CronCreate|ScheduleWakeup)"/.test(line)) || (line.includes('"content":' + text) && line.includes('"wakeupSource"')));
+}
+
 // What started the turn of a prompt no person typed: the message it brings, or 'kept' where it goes on with the last one.
 function startOf(prompt: string): number | 'kept' | undefined {
   if (afterReminders(prompt).startsWith('<task-notification')) {
@@ -278,14 +293,14 @@ function startOf(prompt: string): number | 'kept' | undefined {
 
 // What the broker needs to keep the owner's copy of a session's open question.
 function askFields(msg: Omit<SessionMessage, 'v' | 'id'>, event: HookEvent, payload: Record<string, unknown>): void {
-  const { last_assistant_message: reply, prompt, source, tool_input: tool } = payload;
+  const { last_assistant_message: reply, prompt, source, tool_input: tool, transcript_path: transcript } = payload;
   if (event === 'stop') {
     // Without the field (other CLIs) the open question is left alone.
     if (typeof reply === 'string') {
       msg.ask = askOf(reply);
     }
   } else if (event === 'prompt' && typeof prompt === 'string') {
-    if (typedByPerson(prompt, source)) {
+    if (typedByPerson(prompt, source) && !(msg.client === 'claude' && typeof transcript === 'string' && fromTimer(prompt, transcript))) {
       msg.typed = true;
       return;
     }
