@@ -6,7 +6,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ### Added
 
-- `murmur handoff` writes one Markdown page from which a fresh session goes on: the owner's words, current decisions, what is open, who does what, and where the work stands in Git. Where things stand comes from the session's own last words: the Markdown pages it wrote, what its last turns ended with and its own notes.
+- `murmur handoff` writes one Markdown page from which a fresh session goes on: the owner's words, current decisions, what is open, who does what, and where the work stands in Git. Where things stand comes from the session's own last words: the Markdown pages it wrote, what others last asked of it, what its last turns ended with and its own notes.
 
 ## [0.17.2] - 2026-12-26
 

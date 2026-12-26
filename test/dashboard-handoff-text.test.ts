@@ -58,12 +58,11 @@ describe('text of others', () => {
       waits: list([message(3, { text: nasty, from: nasty, on: [nasty] })]), people: list([{ handle: nasty, role: nasty, presence: 'presumed-offline', messages: 2 }]),
       threads: list([{ threadId: 7, title: nasty, at: AT, messages: 3 }]),
     }, {
-      typed: list([{ at: AT, text: nasty }]), unread: [nasty], files: list(['```evil', '# head.md', 'src/a.ts']),
+      typed: list([{ at: AT, text: nasty }]), unread: [nasty],
       trees: [{ repo: nasty, dir: nasty, branch: nasty, commits: [{ sha: 'a'.repeat(40), title: nasty }], files: list([nasty]) }],
     });
     expect(text).not.toMatch(/[\x00-\x09\x0b-\x1f\u202e]/);
     expect(text.split('\n').filter((l) => /^\s*(```|~~~)/.test(l) || /^#+ Head/.test(l))).toEqual([]);
-    expect(text).toContain('- ./```evil\n- ./# head.md\n- src/a.ts');
     expect(text).toContain(', offline, 2 messages');
   });
 
@@ -206,8 +205,10 @@ describe('limits', () => {
     expect(part(little, 'Decisions')).toContain('m500');
   });
 
-  it('leaves out a path that is too long to show whole, and counts it', () => {
-    expect(part(page({}, { files: list([long(121), 'a']) }), 'Files named')).toBe('## Files named\n- a\n1 more is named in these threads.');
+  it('shows a path whole or only counts it, and never as a heading or a fence', () => {
+    expect(part(page({ what: 'thread' }, { files: list([long(121), '```evil', '# head.md', 'src/a.ts']) }), 'Files named'))
+      .toBe('## Files named\n- ./```evil\n- ./# head.md\n- src/a.ts\n1 more is named in these threads.');
+    expect(page({}, { files: list(['src/a.ts']) })).not.toContain('Files named');
   });
 });
 
@@ -243,8 +244,8 @@ describe('the page of a session says where things stand', () => {
       pages: list([{ at: AT, path: '/w/stand.md' }]), said: list([{ at: AT, text: 'Done.\n\nNext: the valve.' }]), notes: { at: AT - 60_000, text: 'the pump\n- paint it' },
     });
     expect(titles(text)).toEqual(['How to go on', 'Pages it wrote last', 'Last said', 'Its own notes', 'From the owner', 'Decisions', 'Open']);
-    expect(titles(page({ own: list([message(3)]) }, { pages: list([{ at: AT, path: '/w/stand.md' }]), said: list([{ at: AT, text: 'Done.' }]) })))
-      .toEqual(['How to go on', 'Pages it wrote last', 'Its last messages', 'Last said', 'Open']);
+    expect(titles(page({ own: list([message(3)]), asked: list([message(4)]) }, { pages: list([{ at: AT, path: '/w/stand.md' }]), said: list([{ at: AT, text: 'Done.' }]) })))
+      .toEqual(['How to go on', 'Pages it wrote last', 'Last asked of it', 'Its last messages', 'Last said', 'Open']);
     expect(part(text, 'Pages')).toBe('## Pages it wrote last\nRead the first one before you start.\n- 2026-12-26 11:00: /w/stand.md');
     expect(part(text, 'Last said')).toBe('## Last said\n- 2026-12-26 11:00:\n> Done.\n> Next: the valve.');
     expect(part(text, 'Its own')).toBe('## Its own notes\nWritten 2026-12-26 10:59, when its context was shortened.\n> the pump\n> - paint it');
@@ -259,6 +260,14 @@ describe('the page of a session says where things stand', () => {
     ].join('\n'));
     expect(page({ own })).not.toContain('## Its last messages');
     expect(part(page({ own }, { said: list([{ at: AT, text: 'from the transcript' }]) }), 'Last said')).not.toContain('I turned');
+  });
+
+  it('gives the headlines of what it was last asked to do', () => {
+    const asked = [message(1, { text: 'Build it: ' + long(200) + '\nnot this' }), ...messages(3, { text: '# up\nnot this' }, 2)];
+    expect(part(page({ asked: list(asked, 9) }), 'Last asked').split('\n').slice(1)).toEqual([
+      '- 2026-12-26 10:59, m1, ben: Build it: ' + long(140) + ' [...]', '- 2026-12-26 10:58, m2, ben: # up', '- 2026-12-26 10:57, m3, ben: # up',
+      '6 more: `murmur_search` with a word as `query` and `kinds` ["action"].',
+    ]);
   });
 
   it('gives the headlines of its seven newest messages that are no question', () => {
@@ -305,15 +314,15 @@ describe('the page of a session says where things stand', () => {
     ]);
   });
 
-  it('shows five of who does what, threads and files, and 900 characters of the work', () => {
+  it('shows five of who does what and threads, and 900 characters of the work', () => {
     const tree = {
       repo: long(500), dir: long(500), branch: long(500), commits: many(5, () => ({ sha: 'a'.repeat(40), title: long(500) })), files: list(many(10, () => long(500)), 40),
     };
     const text = page({
       people: list(many(7, () => ({ handle: 'p', role: null, presence: 'idle' as const, messages: 1 }))),
       threads: list(many(7, (i) => ({ threadId: i, title: 't', at: AT, messages: 1 }))),
-    }, { files: list(many(7, (i) => 'f' + String(i))), trees: many(4, () => tree) });
-    expect(['Who', 'Threads', 'Files'].map((t) => entries(text, t))).toEqual([5, 5, 5]);
+    }, { trees: many(4, () => tree) });
+    expect(['Who', 'Threads'].map((t) => entries(text, t))).toEqual([5, 5]);
     const work = part(text, 'Where');
     expect(work.length).toBeLessThanOrEqual(900);
     // The longest entry there can be still fits.
@@ -323,51 +332,52 @@ describe('the page of a session says where things stand', () => {
 
   // Everything it can say, in small entries, so that a part is about as long as its room; the load is what the fixed sections take.
   interface Load { wait: number; trees: number; rest: number; from: number }
-  function loaded({ wait, trees, rest, from }: Load, turns = 100): string {
+  function loaded({ wait, trees, rest, from }: Load, over: Partial<HandoffLocal> = {}, more: Partial<HandoffResult> = {}): string {
     const who = long(from);
     const open = (start: number): ReturnType<typeof messages> => messages(6, { text: long(wait), from: who, on: [who, who, 'e'] }, start);
     return page({
       ...(rest ? { name: long(40), session: session({ role: long(200), cwd: long(200), groups: [long(200)] }) } : {}),
       owner: list(messages(60, { text: long(60) }), 100), decisions: list(messages(60, { text: long(60) }, 100)),
-      ...(from > 40 ? { own: list(messages(17, { text: long(900), kind: 'decision' }, 400), 99) } : {}),
+      ...(from > 40 ? { own: list(messages(17, { text: long(900) }, 400), 99), asked: list(messages(3, { text: long(300), from: who }, 500), 9) } : {}),
       waits: list(open(200), 9), waitsFor: list(open(300), 9),
       people: list(many(rest, () => ({ handle: long(48), role: long(50), presence: 'idle' as const, messages: 1 }))),
-      threads: list(many(rest, (i) => ({ threadId: i, title: long(80), at: AT, messages: 1 }))),
+      threads: list(many(rest, (i) => ({ threadId: i, title: long(80), at: AT, messages: 1 }))), ...more,
     }, {
-      said: list(many(turns, (i) => ({ at: AT - i, text: long(70) }))), notes: { at: AT, text: many(60, () => long(48)).join('\n') },
+      said: list(many(100, (i) => ({ at: AT - i, text: long(70) }))), notes: { at: AT, text: many(60, () => long(48)).join('\n') },
       trees: many(trees, () => ({ repo: 'r', dir: '/w', branch: 'main', commits: many(5, () => ({ sha: 'a'.repeat(40), title: long(80) })) })),
-      pages: list(many(rest, () => ({ at: AT, path: long(110) }))), files: list(many(rest, (i) => long(110) + String(i))),
+      pages: list(many(rest, () => ({ at: AT, path: long(110) }))), ...over,
     });
   }
 
-  // Each row: the shortest and longest that Last said, the notes and the owner's part may be, and how many wait on each side.
+  // Each row: the shortest and longest that Last said, the notes, the owner's part and Decisions may be, and how many wait on each side.
   type Span = [number, number];
   const whole: Span = [2850, 3000];
-  const less: Span = [1850, 2000];
-  const owner: Span = [1850, 2000];
-  it.each<[string, Load, Span, Span, number]>([
-    ['nothing gives way', { wait: 1, trees: 0, rest: 0, from: 3 }, whole, owner, 6],
-    ['first its own words', { wait: 140, trees: 2, rest: 2, from: 3 }, [2001, 2500], owner, 6],
-    ['then what waits', { wait: 140, trees: 2, rest: 4, from: 3 }, less, owner, 4],
-    ['then the owner', { wait: 140, trees: 2, rest: 5, from: 3 }, less, [1001, 1850], 4],
-    ['then its own words again', { wait: 140, trees: 2, rest: 5, from: 48 }, [1000, 1849], [850, 1000], 4],
-  ])('gives way in order: %s', (_, load, words, mine, waiting) => {
+  const less: Span = [1900, 2000];
+  const kept: Span = [800, 900];
+  const few: Span = [300, 450];
+  it.each<[string, Load, Span, Span, Span, Span, number]>([
+    ['nothing gives way', { wait: 1, trees: 0, rest: 0, from: 3 }, whole, whole, less, [900, 3000], 6],
+    ['first its own words', { wait: 140, trees: 2, rest: 1, from: 3 }, [2001, 2500], [2001, 2500], less, kept, 6],
+    ['then what waits and Decisions, which leaves Last said more', { wait: 140, trees: 2, rest: 5, from: 3 }, [2001, 3000], less, less, few, 4],
+    ['then the owner', { wait: 60, trees: 2, rest: 1, from: 48 }, [1900, 2100], less, [1500, 1850], few, 4],
+    ['then its own words again', { wait: 140, trees: 2, rest: 5, from: 48 }, [900, 1100], [900, 1100], [1400, 1600], few, 4],
+  ])('gives way in order: %s', (_, load, said, notes, owner, decisions, waiting) => {
     const text = loaded(load);
     expect(text.length).toBeLessThanOrEqual(12_000);
-    for (const [title, [min, max]] of [['Last said', words], ['Its own', words], ['From the owner', mine]] as const) {
+    expect(text.length).toBeGreaterThan(11_900);
+    for (const [title, [min, max]] of [['Last said', said], ['Its own', notes], ['From the owner', owner], ['Decisions', decisions]] as const) {
       expect(part(text, title).length, title).toBeGreaterThanOrEqual(min);
       expect(part(text, title).length, title).toBeLessThanOrEqual(max);
     }
     expect(part(text, 'Open').split('\n').filter((l) => l.startsWith('- '))).toHaveLength(2 * waiting);
     expect(part(text, 'Open')).toContain(String(9 - waiting) + ' more (');
-    // The oldest of each side stays, and Decisions keep their room.
+    // The oldest of each side stays.
     for (const id of ['m205,', 'm305,']) expect(part(text, 'Open')).toContain(id);
-    expect(part(text, 'Decisions').length).toBeGreaterThan(750);
     expect(part(text, 'Its own').endsWith('\n> [...]')).toBe(true);
   });
 
   it('gives the notes what a short Last said does not use', () => {
-    const notes = part(loaded({ wait: 140, trees: 2, rest: 5, from: 3 }, 1), 'Its own');
+    const notes = part(loaded({ wait: 60, trees: 2, rest: 1, from: 48 }, { said: list([{ at: AT, text: long(70) }]) }), 'Its own');
     expect(notes.length).toBeGreaterThan(2100);
     expect(notes.length).toBeLessThan(2900);
   });
@@ -380,15 +390,48 @@ describe('the page of a session says where things stand', () => {
   });
 
   it('gives Decisions only what they need when that is little, and the room to its own words', () => {
-    const over: Partial<HandoffLocal> = {
-      said: list(many(100, (i) => ({ at: AT - i, text: long(70) }))), notes: { at: AT, text: many(100, () => long(48)).join('\n') },
-      pages: list(many(5, () => ({ at: AT, path: long(110) }))), files: list(many(5, (i) => long(110) + String(i))),
-    };
-    const full: Partial<HandoffResult> = { owner: list(messages(40, { text: long(300) })), waits: list(messages(6, { text: long(140), from: long(48) }, 200)), waitsFor: list(messages(6, { text: long(140) }, 300)) };
-    const none = page(full, over);
-    const some = page({ ...full, decisions: list(messages(30, { text: long(200) }, 500)) }, over);
-    expect(part(some, 'Decisions').length).toBeGreaterThan(650);
-    expect(part(none, 'Last said').length + part(none, 'Its own').length + part(none, 'From').length)
-      .toBeGreaterThan(part(some, 'Last said').length + part(some, 'Its own').length + part(some, 'From').length + 500);
+    const load = { wait: 140, trees: 2, rest: 1, from: 3 };
+    const [some, none] = [loaded(load), loaded(load, {}, { decisions: list([]) })];
+    const words = (text: string): number => ['Last said', 'Its own', 'From'].reduce((n, title) => n + part(text, title).length, 0);
+    expect(part(some, 'Decisions').length).toBeGreaterThan(800);
+    expect(words(none)).toBeGreaterThan(words(some) + 500);
+  });
+
+  it('cuts no notes for the owner while whole texts leave the room for them', () => {
+    const lines = many(10, (i) => String(i) + long(600)).join('\n');
+    const text = loaded({ wait: 60, trees: 2, rest: 1, from: 48 }, { said: list(many(9, (i) => ({ at: AT - i, text: long(890) }))), notes: { at: AT, text: lines } });
+    expect(part(text, 'Its own').split('\n').filter((l) => /^> \dw/.test(l))).toHaveLength(3);
+    expect(part(text, 'From the owner').length).toBeGreaterThan(1400);
+  });
+
+  it('gives the owner first what whole texts leave', () => {
+    const said = list(many(9, (i) => ({ at: AT - i, text: long(890) })));
+    expect(part(loaded({ wait: 140, trees: 2, rest: 5, from: 48 }, { said }), 'From the owner').length).toBeGreaterThan(1600);
+  });
+
+  it('cuts the last text to fill the page, wherever that falls: no half character, no heading, no line outside the quote', () => {
+    const text = many(40, () => '#tag \u{1f600}\u{1f600}\n- #tag \u{1f600}\n===a').join('\n');
+    // Each round leaves one character less.
+    for (const cwd of many(60, (i) => long(i + 1))) {
+      const whole = loaded({ wait: 60, trees: 2, rest: 1, from: 48 }, { said: list(many(9, (i) => ({ at: AT - i, text }))) }, { session: session({ cwd }) });
+      expect(whole.length).toBeLessThanOrEqual(12_000);
+      const said = part(whole, 'Last said').split('\n').slice(1);
+      expect(said.filter((l) => !/^(> \S|- 2026-12-26 \d\d:\d\d:$|\d more: )/.test(l))).toEqual([]);
+      expect(said.join('\n')).not.toMatch(/[\ud800-\udfff]|^> (- )?#+( |$)|^> =+$/mu);
+      expect(said.at(-2)).toMatch(/ ?\[\.\.\.\]$/);
+      const shown = said.filter((l) => l.startsWith('- ')).length;
+      expect(said.at(-1)).toBe(String(9 - shown) + ' more: the transcript of the session holds them.');
+    }
+  });
+
+  it('starts no text for which there is hardly room', () => {
+    // The three take 6 characters more each round, more than one text in all.
+    const last = many(75, (i) => {
+      const [role, cwd, group] = many(3, () => long(2 * i + 1)) as [string, string, string];
+      const text = loaded({ wait: 60, trees: 2, rest: 1, from: 48 }, { said: list(many(9, () => ({ at: AT, text: long(400) }))) }, { session: session({ role, cwd, groups: [group] }) });
+      return part(text, 'Last said').split('\n').at(-2)!.length;
+    });
+    expect(Math.min(...last)).toBeGreaterThan(200);
+    expect(new Set(last).size).toBeGreaterThan(20);
   });
 });

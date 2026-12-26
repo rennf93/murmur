@@ -1183,6 +1183,8 @@ export const HANDOFF_NOTES = 3000;
 export const HANDOFF_SHORT = 60;
 // So many headlines of a session's own messages stand on its page, without its questions.
 export const HANDOFF_TOLD = 7;
+// And so many of what it was asked to do.
+export const HANDOFF_ASKED = 3;
 
 // Of a session, a thread with all its parts, or a group's own threads. None of the three: the caller's own session.
 export interface HandoffMessage {
@@ -1222,6 +1224,9 @@ export interface HandoffResult {
   };
   // Only of a session: its own newest messages in the period, 10 of them and, past those, what makes HANDOFF_TOLD that are no question.
   own?: HandoffList<HandoffLine>;
+  // Only of a session: the newest HANDOFF_ASKED that others, not the owner, sent it as an action, answered or not, with line breaks. The last one is
+  // the newest that is no reply when none of them is: it began the work.
+  asked?: HandoffList<HandoffLine>;
   // Newest first. In waits and waitsFor the oldest is always the last one.
   owner: HandoffList<HandoffLine>;
   decisions: HandoffList<HandoffLine>;
@@ -1231,9 +1236,9 @@ export interface HandoffResult {
   waitsFor?: HandoffList<HandoffWait>;
   // The others who wrote there, most messages first, without the owner.
   people: HandoffList<{ handle: string; role: string | null; presence: PresenceKind; messages: number }>;
-  // Most messages first.
+  // The one with the newest message first.
   threads: HandoffList<{ threadId: number; title: string; at: number; messages: number }>;
-  // References that look like paths, most named first; whether they exist only the asking computer knows.
+  // References that look like paths, last named first; whether they exist only the asking computer knows.
   files: string[];
 }
 

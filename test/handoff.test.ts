@@ -249,7 +249,7 @@ describe('the lists', () => {
     const plain = thread();
     say(named, 'anna', { body: 'start\nmore', at: NOW - 500 });
     say(later, 'anna', { at: NOW - 400 });
-    // The fullest thread is the oldest: the order is by number, not by time.
+    // The fullest thread is the oldest: the order is by time, not by number.
     say(plain, 'anna', { body: 'Valve\nrest', at: NOW - 700 });
     say(plain, 'anna', { at: NOW - 600 });
     const db = new Database(join(dir, 'murmur.db'));
@@ -257,19 +257,19 @@ describe('the lists', () => {
     db.close();
     const result = ask({ session: 'anna' });
     expect(result.threads.items).toEqual([
-      { threadId: plain, title: 'Valve', at: NOW - 600, messages: 2 },
       { threadId: later, title: 'Pump [hidden]', at: NOW - 400, messages: 1 },
       { threadId: named, title: 'start', at: NOW - 500, messages: 1 },
+      { threadId: plain, title: 'Valve', at: NOW - 600, messages: 2 },
     ]);
     expect(JSON.stringify([result, ask({ thread: plain })])).not.toMatch(/only for the owner|secret theme/);
     expect(ask({ thread: later }).name).toBe('Pump [hidden]');
   });
 
-  it('gives the references that look like paths, each once, most named first', () => {
+  it('gives the references that look like paths, each once, last named first', () => {
     const t = thread();
     say(t, 'anna', { refs: ['pump', 'm12', 'https://example.com/a.ts', 'two words/x', 'src/pump.ts', 'v1.2'] });
     say(t, 'ben', { refs: ['valve.py', 'docs/', 'src/pump.ts', 'note/' + KEY, 'note/sk-' + 'Q7'.repeat(12)] });
-    expect(ask({ session: 'anna' }).files).toEqual(['src/pump.ts', 'valve.py', 'docs/', 'note/[hidden]']);
+    expect(ask({ session: 'anna' }).files).toEqual(['valve.py', 'docs/', 'src/pump.ts', 'note/[hidden]']);
   });
 });
 
@@ -406,6 +406,34 @@ describe('what the session itself wrote, and what a short reply answers', () => 
     const { own } = ask({});
     expect(own!.total).toBe(20);
     expect(ids(own)).toEqual([...asked.slice(0, 10), ...told.slice(0, 7)]);
+  });
+
+  it('gives what others sent it as an action, answered or not, and nothing else', () => {
+    const t = thread();
+    const order = (sender: string, opts: Said = {}): number => say(t, sender, { kind: 'action', to: ['anna'], ...opts });
+    order('ben', { at: NOW - 9 * DAY });
+    const answered = order('ben', { body: 'build  the pump\nwith ' + KEY, at: NOW - 100 });
+    say(t, 'anna', { reply: true, answers: answered, kind: 'answer', at: NOW - 90 });
+    order('renn');
+    order('ben', { to: ['cleo'] });
+    order('ben', { kind: 'question' });
+    order('anna', { to: ['ben'] });
+    const { asked } = ask({});
+    expect(asked).toEqual({ total: 1, items: [{ id: answered, threadId: t, from: 'ben', kind: 'action', at: NOW - 100, text: 'build the pump\nwith [hidden]' }] });
+    expect(ask({ thread: t }).asked).toBeUndefined();
+  });
+
+  // Newest first: r is a reply, o opens a piece of work.
+  it.each([
+    ['the newest three', 'orro', [0, 1, 2]],
+    ['the opening one in the third place when three replies are newer', 'rrrroo', [0, 1, 4]],
+    ['the newest three when none of them opened it', 'rrrr', [0, 1, 2]],
+    ['all when there are fewer', 'rr', [0, 1]],
+  ])('shows of what it was asked to do %s', (_, kinds, shown) => {
+    const t = thread();
+    const sent = [...kinds].map((k, i) => say(t, 'ben', { kind: 'action', to: ['anna'], reply: k === 'r', at: NOW - 100 - i }));
+    const { asked } = ask({});
+    expect([asked!.total, ids(asked)]).toEqual([kinds.length, shown.map((i) => sent[i])]);
   });
 
   const question = 'I built the pump.\n\nShall I paint it ' + KEY + ' blue?';

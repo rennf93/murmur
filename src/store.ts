@@ -537,8 +537,8 @@ const WAITING_SQL = OWED_SQL + ' AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.h
 // What a session sent or was sent, for a handoff. Parameters: the handle twice.
 // shortcut: the first half reads every message, there is no index by sender; add one when a handoff gets slow.
 const SEEN_SQL =
-  'SELECT thread_id AS threadId, created_at AS at, 1 AS sent FROM messages WHERE sender = ? ' +
-  'UNION ALL SELECT m.thread_id, m.created_at, 0 FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.recipient = ?';
+  'SELECT id, thread_id AS threadId, created_at AS at, 1 AS sent FROM messages WHERE sender = ? ' +
+  'UNION ALL SELECT m.id, m.thread_id, m.created_at, 0 FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.recipient = ?';
 
 // The first part of the thread bound here.
 const FIRST_PART_SQL =
@@ -688,7 +688,7 @@ const DELIVERY_RANK_SQL = (column: string): string =>
 
 // The messages of some threads in a period, newest first, without their words. Parameters: the thread ids as JSON, from, to.
 const PERIOD_SQL =
-  'SELECT m.id, m.thread_id AS threadId, m.sender, m.kind, m.created_at AS at, m.refs_json AS refs, ' + CURRENT_SQL + ' AS current ' +
+  'SELECT m.id, m.thread_id AS threadId, m.sender, m.kind, m.created_at AS at, m.is_reply AS reply, m.refs_json AS refs, ' + CURRENT_SQL + ' AS current ' +
   'FROM messages m WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND m.created_at BETWEEN ? AND ? ORDER BY m.created_at DESC, m.id DESC';
 
 // Whose waits: what waits for a session, what it waits for, or all in some threads (their ids as JSON).
@@ -698,7 +698,8 @@ const WAITS_OF = {
   threads: 'm.thread_id IN (SELECT value FROM json_each(?))',
 };
 
-export interface PeriodRow { id: number; threadId: number; sender: string; kind: string | null; at: number; refs: string; current: number }
+export interface SeenRow { id: number; threadId: number; at: number; sent: 0 | 1 }
+export interface PeriodRow { id: number; threadId: number; sender: string; kind: string | null; at: number; reply: 0 | 1; refs: string; current: number }
 
 // Delivery states that still count as unread for inbox purposes.
 const UNREAD_STATES_SQL = "('queued','sent','delivered')";
@@ -2637,8 +2638,8 @@ export class Store {
     ).all(sinceMs, beforeMs) as Array<{ from: string; on: string; messageId: number; threadId: number; since: number }>;
   }
 
-  seenBy(handle: string): Array<{ threadId: number; at: number; sent: 0 | 1 }> {
-    return this.stmt(SEEN_SQL).all(handle, handle) as Array<{ threadId: number; at: number; sent: 0 | 1 }>;
+  seenBy(handle: string): SeenRow[] {
+    return this.stmt(SEEN_SQL).all(handle, handle) as SeenRow[];
   }
 
   // Every part of a thread's conversation.

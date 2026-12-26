@@ -5,15 +5,19 @@ import { iso } from './export-files.js';
 const MAX = 12_000;
 const OPEN = 6;
 // The page of a session says where it stands; that of a thread or a group holds more of what was said.
-const SESSION = { owner: 2000, decisions: 900, work: 900, commits: 2, changed: 3, people: 5, threads: 5, files: 5 };
+const SESSION = { owner: 2000, decisions: 900, work: 900, commits: 2, changed: 3, people: 5, threads: 5 };
 const OTHERS = { owner: 3500, decisions: 2000, work: 1500, commits: 5, changed: 10, people: 8, threads: 8, files: 8 };
 // Only of a session: its own words in the room that the rest leaves, and what gives way when that is not enough.
 const PAGES = 5;
+const ASKED = 3;
 const TOLD = 7;
 const SAID = 3000;
 const SAID_LESS = 2000;
 const OPEN_LESS = 4;
-const OWNER_LESS = 1000;
+const OWNER_LESS = 1500;
+const DECISIONS_LESS = 450;
+// Less than this of a text says nothing.
+const CLIP = 250;
 
 const cut = (text, max) => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
 // Every string goes through here, so no text of others can start a line or move a terminal.
@@ -119,14 +123,27 @@ function decisions(result, zone, said, budget) {
   return fit('## Decisions', left.map((m) => decisionLine(m, zone)), total, moreDecisions, budget).text;
 }
 
-// From the transcript of the session, else its own messages.
+// The start of an entry of quoted text. What the cut leaves of a line is made plain again: it could start a heading now.
+function clipped(entry, max) {
+  const lines = cut(entry, max - 8).split('\n');
+  const last = lines.pop();
+  return [...lines, '> ' + plain(last.slice(2) + ' [...]')].join('\n');
+}
+
+// From the transcript of the session, else its own messages. fill: the next text is cut to what the whole ones leave.
 function lastSaid(result, local, zone) {
   const told = local.said.items.length > 0;
   const { items, total } = told ? local.said : (result.own ?? { items: [], total: 0 });
   const named = (s) => '- ' + when(s.at, zone) + (told ? '' : ', m' + Number(s.id)) + ':';
   const entries = items.map((s) => [named(s), ...quoted(s.text), ...(s.cut ? ['> [...]'] : [])].join('\n'));
   const where = told ? 'the transcript of the session holds them.' : '`murmur_search` with a word as `query` finds them.';
-  return (budget) => fit('## Last said', entries, total, (n) => n + ' more: ' + where, budget).text;
+  const more = (n) => n + ' more: ' + where;
+  return (budget, fill = false) => {
+    const { text, shown } = fit('## Last said', entries, total, more, budget);
+    const left = budget - text.length - 1;
+    if (!fill || shown === entries.length || left < CLIP) return text;
+    return fit('## Last said', [...entries.slice(0, shown), clipped(entries[shown], left)], total, more, budget).text;
+  };
 }
 
 function notes(local, zone) {
@@ -186,14 +203,19 @@ function pages(local, zone) {
     (p) => '- ' + when(p.at, zone) + ': ' + p.path, (n) => count(n, 'more was', 'more were') + ' written.');
 }
 
+const headline = (m) => ': ' + short(m.text.split('\n')[0], 150);
+
+// What others told it to do, answered or not: a worker's orders stand there.
+const orders = (result, zone) => listed('## Last asked of it', result.asked ?? { items: [], total: 0 }, ASKED, (m) => line(m, zone) + headline(m),
+  (n) => n + ' more: `murmur_search` with a word as `query` and `kinds` ["action"].');
+
 // The headlines of its newest messages. Its questions stand under Open, and without closing texts Last said shows its messages whole.
 function told(result, local, zone) {
   const own = result.own ?? { items: [], total: 0 };
   const items = local.said.items.length ? own.items.filter((m) => m.kind !== 'question') : [];
   if (!items.length) return '';
   const kind = (m) => (m.kind ? ' (' + short(m.kind, 10) + ')' : '');
-  const headline = (m) => '- ' + when(m.at, zone) + ', m' + Number(m.id) + kind(m) + ': ' + short(m.text.split('\n')[0], 150);
-  return listed('## Its last messages', { total: own.total, items }, TOLD, headline,
+  return listed('## Its last messages', { total: own.total, items }, TOLD, (m) => '- ' + when(m.at, zone) + ', m' + Number(m.id) + kind(m) + headline(m),
     (n) => n + ' more, with its questions: `murmur_search` with a word as `query` and `sender` ' + short(result.name, 48) + '.');
 }
 
@@ -242,13 +264,14 @@ const filled = (parts) => parts.filter(Boolean);
 // The room that the fixed sections leave for so many others, each with its break, and the break at the end.
 const roomFor = (fixed, others) => MAX - filled(fixed).join('\n\n').length - others * '\n\n'.length - 1;
 
-// Too much at once: first its own words are cut to SAID_LESS each, then fewer of what waits, then less of the owner, then its own words as far as needed.
+// Too much at once: first its own words are cut to SAID_LESS each, then fewer of what waits and of Decisions, which can be searched, then less of the
+// owner, then its own words as far as needed. What whole entries leave of the room goes to the owner, then to Last said.
 function sessionParts(result, local, zone, before, after) {
   const [said, ownNotes, owner] = [lastSaid(result, local, zone), notes(local, zone), ownerPart(result, local, zone)];
-  const keep = Math.min(SESSION.decisions, needed(result, zone));
+  let keep = Math.min(SESSION.decisions, needed(result, zone));
   const wanted = [said(SAID).length, ownNotes(SAID).length];
   const taken = (cap) => said(cap).length + ownNotes(cap).length;
-  const top = [...before, pages(local, zone), told(result, local, zone)];
+  const top = [...before, pages(local, zone), orders(result, zone), told(result, local, zone)];
   const fixed = (shown) => [...top, open(result, zone, shown), ...after];
   let room = roomFor(fixed(OPEN), 4);
   let mine = owner(SESSION.owner);
@@ -256,13 +279,20 @@ function sessionParts(result, local, zone, before, after) {
   let shown = OPEN;
   if (taken(cap) + mine.text.length + keep > room) {
     shown = OPEN_LESS;
+    keep = Math.min(DECISIONS_LESS, keep);
     room = roomFor(fixed(shown), 4);
     mine = owner(Math.max(OWNER_LESS, Math.min(SESSION.owner, room - keep - taken(cap))));
-    cap = Math.min(cap, share(...wanted, room - keep - mine.text.length));
+    const left = room - keep - mine.text.length;
+    if (taken(cap) > left) {
+      cap = share(...wanted, left);
+      mine = owner(Math.min(SESSION.owner, room - keep - taken(cap)));
+    }
   }
-  const words = [said(cap), ownNotes(cap), mine.text];
-  const rest = decisions(result, zone, mine.ids, room - words.join('').length);
-  return [...top, ...words, rest, open(result, zone, shown), ...after];
+  const written = ownNotes(cap);
+  const free = room - written.length - mine.text.length;
+  // Where no entry fits into what Decisions keep, they need less.
+  const last = said(Math.min(SAID, free - decisions(result, zone, mine.ids, keep).length), true);
+  return [...top, last, written, mine.text, decisions(result, zone, mine.ids, free - last.length), open(result, zone, shown), ...after];
 }
 
 // The owner's words leave Decisions their room.
@@ -278,6 +308,6 @@ export function handoffText(result, local, zone) {
   const session = result.what === 'session';
   const limit = session ? SESSION : OTHERS;
   const before = filled([head(result, zone), elsewhere(result), howTo(result)]);
-  const after = filled([people(result, limit.people), threads(result, zone, limit.threads), work(local, limit), files(local, limit.files)]);
+  const after = filled([people(result, limit.people), threads(result, zone, limit.threads), work(local, limit), session ? '' : files(local, limit.files)]);
   return filled((session ? sessionParts : otherParts)(result, local, zone, before, after)).join('\n\n') + '\n';
 }

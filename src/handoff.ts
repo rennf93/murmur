@@ -3,7 +3,7 @@
 import { hostname } from 'node:os';
 import { askOf } from './hooks.js';
 import { clean, cleanLines } from './models.js';
-import { HANDOFF_DAYS, HANDOFF_DAYS_MAX, HANDOFF_ITEMS, HANDOFF_SAID, HANDOFF_SHORT, HANDOFF_TEXT, HANDOFF_TOLD, MurmurError } from './protocol.js';
+import { HANDOFF_ASKED, HANDOFF_DAYS, HANDOFF_DAYS_MAX, HANDOFF_ITEMS, HANDOFF_SAID, HANDOFF_SHORT, HANDOFF_TEXT, HANDOFF_TOLD, MurmurError } from './protocol.js';
 import type { CliName, HandoffLine, HandoffList, HandoffMessage, HandoffResult, HandoffWait, MessageKind, PeerStatus } from './protocol.js';
 import type { PeriodRow, Store } from './store.js';
 
@@ -27,6 +27,8 @@ interface Scope {
   threadId?: number;
   // The session it is of.
   handle?: string;
+  // The messages that were sent to it.
+  got?: Set<number>;
   threads: number[];
   since: number;
   until: number;
@@ -111,7 +113,8 @@ function scope(store: Store, broker: HandoffBroker, caller: string | null, ask: 
     // Back from the last one it wrote: what others still send to a session that ended would push its own work out.
     const since = seen.length === 0 ? now : (last(seen.filter((m) => m.sent)) || until) - back;
     const threads = [...new Set(seen.filter((m) => m.at >= since).map((m) => m.threadId))];
-    return { what: 'session', name: session, handle: session, threads, since, until };
+    const got = new Set(seen.filter((m) => !m.sent).map((m) => m.id));
+    return { what: 'session', name: session, handle: session, got, threads, since, until };
   }
   if (thread !== undefined && store.threadMeta(thread) === null) {
     throw new MurmurError('unknown_thread', 'unknown thread: ' + String(thread));
@@ -173,25 +176,28 @@ function threadsOf(store: Store, rows: PeriodRow[]): HandoffResult['threads'] {
     thread.messages += 1;
     found.set(m.threadId, thread);
   }
-  const most = [...found].sort((a, b) => b[1].messages - a[1].messages);
-  return capped(most, ([threadId, t]) => ({ threadId, title: title(store, threadId), ...t }));
+  return capped([...found], ([threadId, t]) => ({ threadId, title: title(store, threadId), ...t }));
 }
 
 const isPath = (ref: string): boolean => !ref.includes('://') && !/\s/.test(ref) && (ref.includes('/') || /\.[a-z][a-z0-9]{0,7}$/i.test(ref));
 
 function filesOf(rows: PeriodRow[]): string[] {
-  const named = new Map<string, number>();
-  for (const m of rows) {
-    for (const ref of (JSON.parse(m.refs) as string[]).filter(isPath)) {
-      named.set(ref, (named.get(ref) ?? 0) + 1);
-    }
+  const named = new Set(rows.flatMap((m) => (JSON.parse(m.refs) as string[]).filter(isPath)));
+  return [...new Set([...named].map((ref) => short(ref).text))].slice(0, HANDOFF_ITEMS);
+}
+
+// The newest, and the one that began the work: it names the contract, and the replies after it would push it out.
+function orders(store: Store, all: PeriodRow[]): HandoffList<HandoffLine> {
+  const shown = all.slice(0, HANDOFF_ASKED);
+  const opening = all.find((m) => m.reply === 0);
+  if (opening !== undefined && !shown.includes(opening)) {
+    shown.splice(-1, 1, opening);
   }
-  const most = [...named].sort((a, b) => b[1] - a[1]).map(([ref]) => short(ref).text);
-  return [...new Set(most)].slice(0, HANDOFF_ITEMS);
+  return { total: all.length, items: shown.map((m) => line(store, m.id, HANDOFF_TEXT, cleanLines)) };
 }
 
 export function handoff(store: Store, broker: HandoffBroker, caller: string | null, ask: HandoffAsk, now: number): HandoffResult {
-  const { what, name, threadId, handle, threads, since, until } = scope(store, broker, caller, ask, now);
+  const { what, name, threadId, handle, got, threads, since, until } = scope(store, broker, caller, ask, now);
   const rows = store.periodMessages(threads, since, until);
   const owners = new Set(store.listPeers().filter((p) => p.isOwner).map((p) => p.handle));
   const lines = (kept: PeriodRow[]): HandoffList<HandoffLine> => capped(kept, (m) => line(store, m.id));
@@ -206,6 +212,7 @@ export function handoff(store: Store, broker: HandoffBroker, caller: string | nu
     until,
     ...(handle === undefined ? {} : { session: about(store, broker, handle, ask.machine, since) }),
     ...(handle === undefined ? {} : { own: { total: own.length, items: own.filter((m, i) => i < OWN || told.has(m)).map((m) => line(store, m.id, HANDOFF_SAID, cleanLines)) } }),
+    ...(got === undefined ? {} : { asked: orders(store, rows.filter((m) => m.kind === 'action' && got.has(m.id) && !owners.has(m.sender))) }),
     owner: capped(rows.filter((m) => owners.has(m.sender)), (m) => ownerLine(store, m.id)),
     decisions: lines(rows.filter((m) => (m.kind === 'decision' || m.kind === 'pivot') && m.current === 1)),
     ...(handle === undefined
