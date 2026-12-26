@@ -9,7 +9,7 @@ import { quiet, root, withChrome } from './chrome.mjs';
 
 const SHOTS = process.env.SHOTS;
 const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }, ...(SHOTS ? [{ width: 1024, height: 768 }] : [])];
-// The narrowest phones: every page once, to see that nothing lies over an edge.
+// The narrowest phones: every page once, to see that nothing lies over an edge. A touch screen, where buttons are bigger.
 const NARROW = { width: 360, height: 780 };
 // What can be pressed, or is read out by a name of its own; text is found by its words.
 const READ = 'a[href], button, input, select, textarea, summary, [tabindex="0"], [aria-label], [role=img]';
@@ -714,7 +714,8 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
 
   try {
     await page('Log.enable');
-    await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
+    await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: size === NARROW });
+    await page('Emulation.setTouchEmulationEnabled', { enabled: size === NARROW });
     await page('Emulation.setFocusEmulationEnabled', { enabled: true });
     await page('Page.addScriptToEvaluateOnNewDocument', { source: quiet });
     if (state) {
