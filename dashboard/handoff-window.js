@@ -66,7 +66,8 @@ export function openHandoff(of) {
       const got = await api('/api/handoff?' + new URLSearchParams(of), { signal: stop.signal });
       // Who would read it; without that word the button is not offered.
       const view = got.cost === undefined ? null : await api('/api/assistant', { signal: stop.signal }).catch(() => null);
-      status.textContent = '';
+      // Empty, it would still take its gap.
+      status.hidden = true;
       page.hidden = false;
       copy.disabled = save.disabled = false;
       show(got.page);
