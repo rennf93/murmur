@@ -7,7 +7,7 @@ import { inspect, readEntire, writeEntire } from '../src/entire.js';
 import type { FoundRepo } from '../src/entire.js';
 import { journaled, placeOf, setUp, setWords, takeBack } from '../src/entire-setup.js';
 import type { ToolOptions } from '../src/models.js';
-import { commit, fakeEntire, git, newRepo, runOut, scriptTool } from './fixtures/tools.js';
+import { commit, fakeEntire, fakeHosts, git, newRepo, runOut, scriptTool } from './fixtures/tools.js';
 
 // No real entire may be reached, also in a test without one on its PATH.
 vi.mock('../src/models.js', async (importOriginal) => {
@@ -42,21 +42,6 @@ let user = '';
 let home = '';
 
 const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
-// ls-remote as hosts answer it, by the name of the repository; all else is real git.
-const HOSTS = `const fs = require('fs');
-const args = process.argv.slice(2);
-if (!args.includes('ls-remote')) {
-  const run = require('child_process').spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
-  process.exit(run.status);
-}
-fs.appendFileSync(${JSON.stringify(join(root, 'asked'))}, JSON.stringify({ args, cwd: process.cwd(), env: process.env }) + '\\n');
-const url = args.at(-2);
-const stranger = process.env.GIT_ALLOW_PROTOCOL === 'https';
-const no = (text) => { process.stderr.write(text + '\\n'); process.exit(128); };
-if (url.includes('open')) process.exit(0);
-if (url.includes('nohost')) no('fatal: Could not resolve host');
-if (stranger) no(url.includes('denied') ? 'fatal: Authentication failed' : "fatal: could not read Username for 'https://x'");
-if (url.includes('gone') || (url.includes('sshonly') && url.startsWith('https'))) no('fatal: not found');`;
 const asked = (): Array<{ args: string[]; cwd: string; env: Record<string, string> }> =>
   readFileSync(join(root, 'asked'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; cwd: string; env: Record<string, string> });
 
@@ -114,7 +99,7 @@ beforeAll(() => {
   for (const folder of [bin, gitOnly, hosts]) mkdirSync(folder);
   symlinkSync(realGit, join(gitOnly, 'git'));
   entire = fakeEntire(bin);
-  scriptTool(hosts, 'git', HOSTS);
+  fakeHosts(hosts, realGit, join(root, 'asked'));
 });
 beforeEach(() => {
   Object.assign(murmur, { writes: 0, dieAt: 0, dead: false });

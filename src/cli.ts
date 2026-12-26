@@ -546,6 +546,9 @@ async function cmdEntire(args: string[], out: Sink, err: Sink): Promise<number> 
   if (args.length === 1 && args[0] === 'upload') {
     const text = process.stdin.isTTY === true ? '' : await readAllStdin();
     if (text !== '') await (await import('./entire-record.js')).sessionEnd(text);
+    // Only now the upload looks at its lock, so a lock another one holds costs no event.
+    const { upload } = await import('./entire-upload.js');
+    await upload(getPaths().home, { ended: text !== '' }).catch(() => {});
     return 0;
   }
   if (args.length !== 1 || (args[0] !== 'setup' && args[0] !== 'off')) {

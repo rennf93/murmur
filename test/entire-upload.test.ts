@@ -1,0 +1,465 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Picked } from '../src/entire.js';
+import { readState } from '../src/entire-record.js';
+import { held, look, pass, upload } from '../src/entire-upload.js';
+import type { UploadOptions } from '../src/entire-upload.js';
+import type { ToolOptions } from '../src/models.js';
+import { checkpointRef, commit, fakeEntire, fakeHosts, git, newRepo, runOut, scriptTool, textOf } from './fixtures/tools.js';
+
+// No real entire may be reached, also in a test without one on its PATH.
+vi.mock('../src/models.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/models.js')>();
+  return { ...actual, findTool: (name: string, opts: ToolOptions = {}) => actual.findTool(name, { ...opts, dirs: [] }) };
+});
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'mu-')));
+const bin = join(root, 'bin');
+const gitOnly = join(root, 'git-only');
+const hosts = join(root, 'hosts');
+const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+const NOON = Date.parse('2026-03-10T12:00:00Z');
+let entire: ReturnType<typeof fakeEntire>;
+let dir = '';
+let user = '';
+let home = '';
+
+// Invented, and put together here so that no scanner reads them as real.
+const KEY = 'sk-' + 'ant-Invented0000111';
+const OTHER = 'sk-' + 'ant-Invented0000222';
+const pem = (body: string): string => '-----BEGIN ' + 'PRIVATE KEY-----\n' + body + '\n-----END ' + 'PRIVATE KEY-----';
+const WORD = 'Zebra.Lamp';
+const ID = '01M5' + 'A'.repeat(22);
+const SECOND = '01M5' + 'B'.repeat(22);
+
+const opts = (extra: NodeJS.ProcessEnv = {}, more: UploadOptions = {}, path = [hosts, bin, gitOnly]): UploadOptions => ({
+  env: { PATH: path.join(':'), HOME: user, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...extra }, now: NOON, ...more,
+});
+
+function picked(place: Picked['place'], remote?: string): void {
+  writeFileSync(join(home, 'entire.json'), JSON.stringify({ mode: 'record', repos: [{ dir, shared: join(dir, '.git'), name: 'repo', place, since: 1, ...(remote ? { remote } : {}) }] }));
+}
+const words = (custom: object): void => {
+  mkdirSync(join(user, '.config', 'entire'), { recursive: true });
+  writeFileSync(join(user, '.config', 'entire', 'settings.json'), JSON.stringify({ user_redaction: { all: { custom_redactions: custom } } }));
+};
+const strategy = (content: object): void => {
+  mkdirSync(join(dir, '.entire'), { recursive: true });
+  writeFileSync(join(dir, '.entire', 'settings.local.json'), JSON.stringify({ strategy_options: content }));
+};
+const at = (id: string): string => git(dir, ['rev-parse', 'refs/entire/checkpoints/' + id.slice(-2).toLowerCase() + '/' + id]);
+function waiting(ids = [ID], answer: object = {}): void {
+  writeFileSync(join(dir, '.git', 'outgoing.json'), JSON.stringify({
+    checkpoint_sync_remote: 'acme/hidden', checkpoint_sync_remote_source: 'dedicated', checkpoints: ids.map((id) => ({ checkpoint_id: id, commit: at(id) })), ...answer,
+  }));
+}
+function made(files: Record<string, string>, id = ID): void {
+  checkpointRef(dir, id, files);
+}
+// A newer version of a checkpoint on top of the one there is.
+function newer(message: string, id = ID): void {
+  const before = at(id);
+  const after = git(dir, ['commit-tree', before + '^{tree}', '-p', before, '-F', '-'], message);
+  git(dir, ['update-ref', 'refs/entire/checkpoints/' + id.slice(-2).toLowerCase() + '/' + id, after]);
+}
+// A git that does this instead once its arguments hold the mark.
+function gitThat(mark: string, then: string): { path: string[]; up: () => boolean } {
+  const odd = join(dirname(dir), 'odd');
+  mkdirSync(odd);
+  scriptTool(odd, 'git', `const a = process.argv.slice(2);
+if (a.join(' ').includes('${mark}')) { require('fs').writeFileSync(__dirname + '/up', 'x'); ${then}; }
+else process.exit(require('child_process').spawnSync(${JSON.stringify(join(hosts, 'git'))}, a, { stdio: 'inherit' }).status);`);
+  return { path: [odd, bin, gitOnly], up: () => textOf(join(odd, 'up')) !== '' };
+}
+const NEVER_ENDS = 'setInterval(() => {}, 1000)';
+const pushes = (): string[][] => entire.calls().filter((c) => c.args[1] === 'push').map((c) => c.args.slice(2, -1));
+const said = () => readState(home).uploads[join(dir, '.git')]!;
+
+beforeAll(() => {
+  for (const folder of [bin, gitOnly, hosts]) mkdirSync(folder);
+  symlinkSync(realGit, join(gitOnly, 'git'));
+  entire = fakeEntire(bin);
+  fakeHosts(hosts, realGit, join(root, 'asked'));
+});
+beforeEach(() => {
+  const here = mkdtempSync(join(root, 'at-'));
+  dir = join(here, 'repo');
+  user = join(here, 'user');
+  home = join(here, 'murmur');
+  mkdirSync(user);
+  mkdirSync(home);
+  newRepo(dir, 'https://example.com/acme/code.git');
+  strategy({ checkpoint_remote: { provider: 'github', repo: 'acme/hidden' } });
+  picked('private', 'github:acme/hidden');
+  rmSync(join(bin, 'entire.calls'), { force: true });
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const kindsOf = async (files: Record<string, string>, more: UploadOptions = {}): Promise<string[]> => {
+  made(files);
+  return (await look(dir, at(ID), opts({}, more))).map((f) => f.kind).sort();
+};
+const line = (value: unknown): string => JSON.stringify(value) + '\n';
+
+// The default branch of the origin, as a fetch leaves it.
+function publish(content: string, ref = 'refs/remotes/origin/main'): void {
+  writeFileSync(join(dir, 'public.txt'), content);
+  git(dir, ['update-ref', ref, commit(dir, 'Publish')]);
+}
+
+describe('the look at a checkpoint', () => {
+  it.each<[string, Record<string, string>, string[]]>([
+    ['nothing in plain text', { 'a.txt': 'hello', 'b.jsonl': line({ text: 'hello', n: 3, x: null }) }, []],
+    ['a key in a file', { 'a.txt': 'x ' + KEY }, ['sk- and the like']],
+    ['every shape', { 'a.txt': [pem('abc'), 'gh' + 'p_Invented000011', 'glp' + 'at-Invented0000111', '123456789' + ':' + 'a'.repeat(30), 'ey' + 'Jabcd.efgh.ij', 'https://ada:' + 'pw1@example.com'].join(' ') },
+      ['gh, aws, slack, google', 'gitlab, npm and others', 'password in an address', 'private key', 'telegram', 'web token']],
+    ['a key that only shows decoded', { 's.jsonl': '{"text":"sk\\u002dant-Invented0000111"}\n' }, ['sk- and the like']],
+    ['a key as a field name', { 's.jsonl': line({ [KEY]: 1 }) }, ['sk- and the like']],
+    ['a key behind a line that is no JSON', { 's.jsonl.2': 'not json ' + KEY }, ['sk- and the like']],
+    ['asterisks for a password', { 'a.txt': 'https://ada:****@example.com' }, []],
+    ['an id of Claude\'s', { 's.jsonl': line({ id: 'msg_' + 'A1'.repeat(10), deep: [{ toolUseId: 'toolu_' + 'A1'.repeat(10) }] }) }, []],
+    ['the signature of Claude\'s own message', { 's.jsonl': line({ message: { content: [{ signature: KEY }] } }) }, []],
+    ['a signature anywhere else', { 's.jsonl': line({ content: [{ signature: KEY }] }) }, ['sk- and the like']],
+    ['a word, whatever its case', { 'a.txt': 'the zebra.LAMP is on' }, ['your word']],
+    ['a line that is one string', { 's.jsonl': JSON.stringify(KEY) + '\n' + JSON.stringify('msg_' + 'A1'.repeat(10)) + '\n' }, ['sk- and the like']],
+    ['the word with other letters between', { 'a.txt': 'zebraXlamp' }, []],
+    ['a file that is not text', { 'a.bin': 'a\0b' }, ['a file that is not text']],
+  ])('finds %s', async (_name, files, kinds) => {
+    words({ 'murmur-1': '(?i)Zebra\\.Lamp', other: '(' });
+    expect(await kindsOf(files)).toEqual(kinds);
+  });
+
+  it('holds what is not UTF-8, too large or not a file', async () => {
+    made({ 'a.txt': 'x' });
+    const blob = execFileSync(realGit, ['-C', dir, 'hash-object', '-w', '--stdin'], { input: Buffer.from([0x66, 0xfc, 0x72]), encoding: 'utf8' }).trim();
+    const tree = git(dir, ['mktree'], '100644 blob ' + blob + '\tlatin\n160000 commit ' + at(ID) + '\tsub\n');
+    git(dir, ['update-ref', 'refs/entire/checkpoints/aa/' + ID, git(dir, ['commit-tree', tree, '-m', 'x'])]);
+    expect((await look(dir, at(ID), opts())).map((f) => f.kind)).toEqual(['something that is not a file', 'a file that is not text']);
+    made({ 'big.txt': 'y'.repeat(200_000), 'small.txt': 'z' });
+    expect(await look(dir, at(ID), opts({}, { maxBytes: 1000 }))).toEqual([{ kind: 'an object that is too large' }]);
+  });
+
+  it.each<[string, () => void]>([
+    ['only in an earlier version', () => { made({ 'a.txt': KEY }); const first = at(ID); made({ 'a.txt': 'clean' }); git(dir, ['update-ref', 'refs/entire/checkpoints/aa/' + ID, git(dir, ['commit-tree', at(ID) + '^{tree}', '-p', first, '-m', 'clean'])]); }],
+    ['only in the message of a version', () => { made({ 'a.txt': 'clean' }); newer('said ' + KEY); newer('clean again'); }],
+  ])('finds a key %s', async (_name, make) => {
+    make();
+    expect(await look(dir, at(ID), opts())).toEqual([{ kind: 'sk- and the like', value: KEY }]);
+  });
+
+  it('does not look once the time is over, or without a git', async () => {
+    made({ 'a.txt': 'x' });
+    await expect(look(dir, at(ID), { ...opts(), until: 0 } as UploadOptions)).rejects.toThrow('time was over');
+    await expect(look(dir, at(ID), opts({}, {}, [bin]))).rejects.toThrow('ENOENT');
+  });
+
+  it('takes the settings of the process when given none', async () => {
+    words({ 'murmur-1': '(?i)Zebra\\.Lamp' });
+    made({ 'a.txt': WORD });
+    waiting();
+    vi.stubEnv('PATH', [hosts, bin, gitOnly].join(':'));
+    vi.stubEnv('HOME', user);
+    expect(await look(dir, at(ID))).toEqual([{ kind: 'your word' }]);
+    expect(await held(home)).toHaveLength(1);
+    await upload(home);
+    expect(said().held).toBe(1);
+    expect(await look(dir, at(ID), { env: { PATH: process.env.PATH } })).toEqual([{ kind: 'your word' }]);
+    vi.unstubAllEnvs();
+  });
+
+  it('looks at the real objects, not at the ones that replace them', async () => {
+    made({ 'a.txt': KEY });
+    const blob = git(dir, ['rev-parse', at(ID) + ':a.txt']);
+    git(dir, ['replace', blob, git(dir, ['hash-object', '-w', '--stdin'], 'clean')]);
+    expect(await look(dir, at(ID), opts())).toHaveLength(1);
+  });
+
+  it.each<[string, object]>([
+    ['another pattern', { 'murmur-1': 'a.*b' }],
+    ['no text', { 'murmur-1': 5 }],
+  ])('does not guess at words written as %s', async (_name, custom) => {
+    words(custom);
+    made({ 'a.txt': 'x' });
+    await expect(look(dir, at(ID), opts())).rejects.toThrow('cannot be read');
+  });
+});
+
+describe('the upload', () => {
+  it('sends a clean checkpoint by its id and the commit that was looked at', async () => {
+    made({ 'a.txt': 'clean' });
+    made({ 'a.txt': KEY }, SECOND);
+    waiting([ID, SECOND]);
+    await upload(home, opts());
+    expect(pushes()).toEqual([[ID + '@' + at(ID)]]);
+    expect(said()).toEqual({ at: NOON, waiting: 2, held: 1, kinds: ['sk- and the like'], uploaded: 1, changed: 0, failed: 0 });
+    expect(entire.calls().every((c) => c.env.ENTIRE_NO_AUTO_UPDATE === '1' && c.cwd === dir)).toBe(true);
+    expect(existsSync(join(home, 'entire-upload.lock'))).toBe(false);
+  });
+
+  it('sends with the code when every push address is private', async () => {
+    picked('code');
+    strategy({});
+    made({ 'a.txt': 'clean' });
+    waiting([ID], { checkpoint_sync_remote: 'origin', checkpoint_sync_remote_source: 'origin' });
+    await upload(home, opts());
+    expect(said()).toMatchObject({ uploaded: 1 });
+  });
+
+  it.each<[string, () => void, NodeJS.ProcessEnv, string]>([
+    ['another name than the picked one', () => waiting([ID], { checkpoint_sync_remote: 'acme/other' }), {}, 'another place'],
+    ['the same name on another host', () => { strategy({ checkpoint_remote: { provider: 'gitlab', repo: 'acme/hidden' } }); waiting(); }, {}, 'another place'],
+    ['a place picked without a name', () => { picked('private'); waiting(); }, {}, 'another place'],
+    ['an upload Entire calls off', () => waiting([ID], { checkpoint_push_disabled: true }), {}, 'upload is off'],
+    ['a public private place', () => { picked('private', 'github:acme/open'); strategy({ checkpoint_remote: { provider: 'github', repo: 'acme/open' } }); waiting([ID], { checkpoint_sync_remote: 'acme/open' }); }, {}, '(public)'],
+    ['a place that cannot be told', () => { picked('private', 'github:acme/gone'); strategy({ checkpoint_remote: { provider: 'github', repo: 'acme/gone' } }); waiting([ID], { checkpoint_sync_remote: 'acme/gone' }); }, {}, '(unknown)'],
+    ['a public push address beside a private origin', () => { picked('code'); strategy({}); git(dir, ['remote', 'set-url', '--push', 'origin', 'https://example.com/acme/open.git']); waiting([ID], { checkpoint_sync_remote: 'origin', checkpoint_sync_remote_source: 'origin' }); }, {}, '(public)'],
+    ['code that would go to a named place', () => { picked('code'); waiting([ID], { checkpoint_sync_remote: 'origin' }); }, {}, 'another place'],
+    ['code without an origin', () => { picked('code'); strategy({}); git(dir, ['remote', 'remove', 'origin']); waiting([ID], { checkpoint_sync_remote: 'origin', checkpoint_sync_remote_source: 'origin' }); }, {}, 'git remote failed'],
+    ['an answer that is no JSON', () => writeFileSync(join(dir, '.git', 'outgoing.json'), 'nope ' + KEY), {}, 'cannot be read'],
+    ['an answer without a list', () => writeFileSync(join(dir, '.git', 'outgoing.json'), '{}'), {}, 'cannot be read'],
+    ['an id that is none', () => waiting([ID], { checkpoints: [{ checkpoint_id: '--force', commit: 'a'.repeat(40) }] }), {}, 'cannot be read'],
+    ['a commit that is not there', () => waiting([ID], { checkpoints: [{ checkpoint_id: ID, commit: 'a'.repeat(40) }] }), {}, 'git rev-list failed'],
+    ['a missing object', () => { waiting(); const blob = git(dir, ['rev-parse', at(ID) + ':a.txt']); rmSync(join(dir, '.git', 'objects', blob.slice(0, 2), blob.slice(2))); }, {}, 'missing'],
+    ['a list that fails', () => waiting(), { FAIL: 'checkpoint list' }, 'could not list'],
+    ['words that cannot be read', () => { words({ 'murmur-1': '(' }); waiting(); }, {}, 'your words'],
+    ['a damaged list of passed values', () => { writeFileSync(join(home, 'entire-passed.json'), '{'); waiting(); }, {}, 'it could not be read'],
+  ])('sends nothing for %s', async (_name, set, env, why) => {
+    made({ 'a.txt': 'clean' });
+    set();
+    await upload(home, opts(env));
+    expect(pushes()).toEqual([]);
+    expect(said().why).toContain(why);
+    expect(JSON.stringify(said())).not.toContain(KEY);
+  });
+
+  it.each<[string, string, string]>([
+    ['lists no version', 'rev-list', 'did not give all'],
+    ['ends before it has given every object', 'cat-file', 'did not give all'],
+    ['gives no push address', 'get-url', 'no origin'],
+  ])('sends nothing when git %s', async (_name, command, why) => {
+    picked('code');
+    strategy({});
+    made({ 'a.txt': 'clean' });
+    waiting([ID], { checkpoint_sync_remote: 'origin', checkpoint_sync_remote_source: 'origin' });
+    await upload(home, opts({}, {}, gitThat(command, 'process.exit(0)').path));
+    expect(pushes()).toEqual([]);
+    expect(said().why).toContain(why);
+  });
+
+  it.each([
+    ['list its objects', '--objects', 'process.exit(1)'],
+    // The first cat-file is the look, the second the search.
+    ['read them', 'cat-file', `require('fs').appendFileSync(__dirname + '/n', 'x'); if (require('fs').statSync(__dirname + '/n').size > 1) process.exit(1); process.exit(require('child_process').spawnSync('git', a, { stdio: 'inherit', env: { ...process.env, PATH: process.env.PATH.split(':').slice(1).join(':') } }).status)`],
+  ])('holds a value when the search of what is published cannot %s', async (_name, mark, then) => {
+    publish('here ' + KEY);
+    made({ 'a.txt': KEY });
+    waiting();
+    await upload(home, opts({}, {}, gitThat(mark, then).path));
+    expect(said()).toMatchObject({ held: 1, uploaded: 0 });
+  });
+
+  it('holds what is over the size limit', async () => {
+    made({ 'a.txt': 'y'.repeat(2000) });
+    waiting();
+    await upload(home, opts({}, { maxBytes: 1000 }));
+    expect(said()).toMatchObject({ held: 1, kinds: ['an object that is too large'] });
+  });
+
+  it.each(['off', 'compare'])('does nothing in mode %s', async (mode) => {
+    writeFileSync(join(home, 'entire.json'), JSON.stringify({ mode, repos: [{ dir, shared: join(dir, '.git'), name: 'repo', place: 'private', since: 1 }] }));
+    await upload(home, opts());
+    expect(entire.calls()).toEqual([]);
+  });
+
+  it('sends nothing without an Entire', async () => {
+    made({ 'a.txt': 'clean' });
+    waiting();
+    await upload(home, opts({}, {}, [hosts, gitOnly]));
+    expect(said().why).toBe('Entire was not found');
+  });
+
+  it('sends nothing when Entire hangs at the list', async () => {
+    made({ 'a.txt': 'clean' });
+    waiting();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const done = upload(home, opts({ HANG: 'checkpoint list' }));
+    await runOut(() => existsSync(join(user, 'hanging')), 20_000);
+    await done;
+    expect(pushes()).toEqual([]);
+    expect(said().why).toBe('Entire did not answer');
+  });
+
+  it.each([
+    ['changed', { changed: 1 }, undefined],
+    ['failed', { failed: 1 }, undefined],
+    ['junk', { uploaded: 0 }, 'Entire gave an answer that cannot be read'],
+    ['{"results":1}', { uploaded: 0 }, 'the upload gave an answer that cannot be read'],
+  ])('notes an upload that ends %s', async (push, counts, why) => {
+    made({ 'a.txt': 'clean' });
+    waiting();
+    await upload(home, opts({ PUSH: push }));
+    expect(said()).toMatchObject(counts);
+    expect(said().why).toBe(why);
+  });
+
+  it.each(['cat-file', 'ls-tree'])('sends nothing when git hangs at %s', async (command) => {
+    made({ 'a.txt': 'clean' });
+    waiting();
+    const { path, up } = gitThat(command, NEVER_ENDS);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const done = upload(home, opts({}, {}, path));
+    await runOut(up, 120_000);
+    await done;
+    expect(pushes()).toEqual([]);
+    expect(said()).toMatchObject({ held: 0, why: 'the time was over, it goes on next time' });
+  });
+
+  it('sends what it looked through before the time was over', async () => {
+    made({ 'a.txt': 'clean' });
+    made({ 'a.txt': 'also clean' }, SECOND);
+    waiting([ID, SECOND]);
+    await upload(home, opts({}, { limitMs: 0 }));
+    expect(entire.calls()).toEqual([]);
+    const { path, up } = gitThat(at(SECOND), NEVER_ENDS);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const done = upload(home, opts({}, {}, path));
+    await runOut(up, 120_000);
+    await done;
+    expect(pushes()).toEqual([[ID + '@' + at(ID)]]);
+    expect(said()).toMatchObject({ waiting: 2, held: 0, uploaded: 1, why: 'the time was over, it goes on next time' });
+  });
+
+  it('reads a clean object once, until the rules or the words change', async () => {
+    made({ 'a.txt': 'clean', 'b.txt': KEY });
+    waiting();
+    await upload(home, opts());
+    const kept = (): string[] => (JSON.parse(readFileSync(join(home, 'entire-clean.json'), 'utf8')) as { repos: Record<string, Record<string, string[]>> }).repos[join(dir, '.git')]![ID]!;
+    const first = kept();
+    expect(first).toHaveLength(2);
+    await upload(home, opts({}, { ended: true }));
+    expect(kept()).toEqual(first);
+    words({ 'murmur-1': '(?i)clean' });
+    await upload(home, opts({}, { ended: true }));
+    expect(said().kinds.sort()).toEqual(['sk- and the like', 'your word']);
+    expect(kept()).not.toContain(git(dir, ['rev-parse', at(ID) + ':a.txt']));
+    // What no longer waits is forgotten.
+    waiting([]);
+    await upload(home, opts({}, { ended: true }));
+    expect(JSON.parse(readFileSync(join(home, 'entire-clean.json'), 'utf8'))).toMatchObject({ repos: { [join(dir, '.git')]: {} } });
+    writeFileSync(join(home, 'entire-clean.json'), '{');
+    waiting();
+    await upload(home, opts({}, { ended: true }));
+    expect(said().held).toBe(1);
+  });
+
+  it.each<[string, number | undefined, boolean, number]>([
+    ['nothing 9 minutes after the last one', 9, false, 0],
+    ['again after 11', 11, false, 1],
+    ['at once after a session-end', 1, true, 1],
+  ])('starts %s', async (_name, minutes, ended, count) => {
+    made({ 'a.txt': 'clean' });
+    waiting();
+    await upload(home, opts());
+    rmSync(join(bin, 'entire.calls'));
+    await upload(home, opts({}, { now: NOON + minutes! * 60_000, ended }));
+    expect(pushes()).toHaveLength(count);
+  });
+
+  it.each([[1, 0], [4, 1]])('meets a lock of %i minutes and starts %i', async (minutes, count) => {
+    made({ 'a.txt': 'clean' });
+    waiting();
+    const lock = join(home, 'entire-upload.lock');
+    writeFileSync(lock, '');
+    utimesSync(lock, new Date(NOON - minutes * 60_000), new Date(NOON - minutes * 60_000));
+    await upload(home, opts());
+    expect(pushes()).toHaveLength(count);
+  });
+
+  it('runs one at a time', async () => {
+    made({ 'a.txt': 'clean' });
+    waiting();
+    await Promise.all([upload(home, opts()), upload(home, opts({}, { ended: true }))]);
+    expect(pushes()).toHaveLength(1);
+  });
+
+  it.each(['here', 'as-is'] as const)('has nothing to do for a repository picked %s', async (place) => {
+    picked(place);
+    await upload(home, opts());
+    expect(entire.calls()).toEqual([]);
+  });
+});
+
+describe('what does not hold a checkpoint', () => {
+  it.each(['refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/remotes/origin/trunk'])('is a value in %s of the origin', async (ref) => {
+    publish('here ' + KEY, ref);
+    if (ref.endsWith('trunk')) git(dir, ['symbolic-ref', 'refs/remotes/origin/HEAD', ref]);
+    made({ 'a.txt': KEY });
+    waiting();
+    await upload(home, opts());
+    expect(said()).toMatchObject({ held: 0, uploaded: 1 });
+  });
+
+  it.each<[string, () => void, string]>([
+    ['only committed here', () => { writeFileSync(join(dir, 'public.txt'), KEY); commit(dir, 'Mine'); }, KEY],
+    ['in a file that is not text', () => publish('\0' + KEY), KEY],
+    ['an address whose password alone is published', () => publish('the word is swordfish'), 'https://ada:' + 'swordfish@example.com'],
+    ['a key that is longer than the published one', () => publish(KEY), KEY + 'more'],
+  ])('is not a value %s', async (_name, set, value) => {
+    set();
+    made({ 'a.txt': value });
+    waiting();
+    await upload(home, opts());
+    expect(said()).toMatchObject({ held: 1, uploaded: 0 });
+  });
+
+  it('is a value the owner passed, block by block', async () => {
+    made({ 'a.txt': pem('one') + '\n' + pem('two') });
+    waiting();
+    const first = await held(home, opts());
+    expect(first).toEqual([
+      { repo: 'repo', checkpoint: ID, kind: 'private key', start: '----', length: pem('one').length, hash: expect.any(String) },
+      { repo: 'repo', checkpoint: ID, kind: 'private key', start: '----', length: pem('two').length, hash: expect.any(String) },
+    ]);
+    pass(home, first[0]!.hash);
+    await upload(home, opts());
+    expect(said()).toMatchObject({ held: 1, uploaded: 0 });
+    pass(home, first[1]!.hash);
+    pass(home, 'not a hash');
+    await upload(home, opts({}, { ended: true }));
+    expect(said()).toMatchObject({ held: 0, uploaded: 1 });
+    expect(await held(home, opts())).toEqual([]);
+    expect(readFileSync(join(home, 'entire-passed.json'), 'utf8')).not.toContain('PRIVATE');
+  });
+
+  it('shows each value once, a word without its characters, and why it could not look', async () => {
+    words({ 'murmur-1': '(?i)Zebra\\.Lamp' });
+    made({ 'a.txt': KEY + ' ' + WORD });
+    made({ 'a.txt': KEY + ' ' + OTHER + ' ' + WORD }, SECOND);
+    waiting([ID, SECOND]);
+    expect((await held(home, opts())).map((h) => [h.checkpoint, h.kind, h.start, h.length])).toEqual([
+      [ID, 'sk- and the like', KEY.slice(0, 4), KEY.length], [ID, 'your word', '', 0],
+      [SECOND, 'sk- and the like', KEY.slice(0, 4), OTHER.length], [SECOND, 'your word', '', 0],
+    ]);
+    expect(await held(home, opts({ FAIL: 'checkpoint list' }))).toEqual([expect.objectContaining({ kind: 'not looked at: Entire could not list what waits', hash: '' })]);
+    writeFileSync(join(home, 'entire-passed.json'), '{');
+    expect(await held(home, opts({}, { maxBytes: 5 }))).toEqual([expect.objectContaining({ kind: 'not looked at: it could not be read' })]);
+  });
+
+  it('leaves no value in any argument, file or state', async () => {
+    words({ 'murmur-1': '(?i)Zebra\\.Lamp' });
+    publish('nothing');
+    made({ 'a.txt': KEY, 's.jsonl': line({ text: WORD }) });
+    waiting();
+    await upload(home, opts());
+    const [first] = await held(home, opts());
+    pass(home, first!.hash);
+    const files = readdirSync(home).map((name) => readFileSync(join(home, name), 'utf8'));
+    const everything = [...files, readFileSync(join(bin, 'entire.calls'), 'utf8'), textOf(join(root, 'asked'))].join('\n');
+    // The stand-in notes the environment too, where the test's own folders stand.
+    for (const value of [KEY, KEY.slice(3), WORD]) expect(everything).not.toContain(value);
+    expect(files.length).toBeGreaterThan(2);
+  });
+});

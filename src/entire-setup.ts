@@ -125,7 +125,7 @@ function addressOf(url: string): { host: string; path: string } | null {
   return found ? { host: found[1]!, path: found[2]! } : null;
 }
 
-export async function placeOf(url: string, opts: ToolOptions = {}): Promise<'public' | 'private' | 'unknown'> {
+export async function placeOf(url: string, opts: ToolOptions & { until?: number } = {}): Promise<'public' | 'private' | 'unknown'> {
   const address = addressOf(url);
   if (address === null || url.startsWith('-')) return 'unknown';
   const https = 'https://' + address.host + '/' + address.path;
@@ -133,7 +133,7 @@ export async function placeOf(url: string, opts: ToolOptions = {}): Promise<'pub
   const empty = mkdtempSync(join(tmpdir(), 'murmur-stranger-'));
   const look = async (from: string, own: NodeJS.ProcessEnv, args: string[] = []): Promise<{ code: number | null; err: string }> =>
     // HEAD alone: each checkpoint is a ref, and the list of all is soon over the limit of runTool.
-    runTool('git', [...args, 'ls-remote', '--', from, 'HEAD'], { cwd: empty, env: { ...own, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }, limitMs: LIMIT_MS })
+    runTool('git', [...args, 'ls-remote', '--', from, 'HEAD'], { cwd: empty, env: { ...own, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }, limitMs: Math.max(1, Math.min(LIMIT_MS, (opts.until ?? Infinity) - Date.now())) })
       .catch(() => ({ code: null, err: '' }));
   try {
     // Nothing of the caller's: an inherited askpass or a netrc could log in.
@@ -238,6 +238,14 @@ function withWords(data: Fields, words: string[]): Fields {
   const custom = Object.fromEntries(Object.entries(redactions(data)).filter(([name]) => !OURS.test(name)));
   words.forEach((word, i) => { custom['murmur-' + String(i + 1)] = escaped(word); });
   return { ...data, user_redaction: { ...user, all: { ...all, custom_redactions: custom } } };
+}
+
+// The owner's words as they were given. Null when Entire's settings hold them in a form murmur did not write.
+export function wordsOf(userHome: string): string[] | null {
+  const custom = redactions(readObject(join(userHome, '.config', 'entire', 'settings.json')) ?? {});
+  const words = Object.entries(custom).filter(([name]) => OURS.test(name))
+    .map(([, pattern]) => (typeof pattern === 'string' ? /^\(\?i\)((?:\\.|[^\\.+*?()|[\]{}^$])+)$/.exec(pattern)?.[1]?.replace(/\\(.)/g, '$1') : undefined));
+  return words.every((word) => word !== undefined) ? (words as string[]) : null;
 }
 
 // Entire is asked in an empty repository of its own: its check reads the settings of the user from anywhere.

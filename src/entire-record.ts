@@ -26,7 +26,10 @@ export interface State {
   lost: Record<string, { at: number; event: HookEvent; why: string }>;
   // Sessions over the size limit, with when their last session-end was sent.
   sessions: Record<string, { mb: number; at: number }>;
+  // By the Git folder: what the last upload found. Never a value, not its first characters either.
+  uploads: Record<string, Upload>;
 }
+export interface Upload { at: number; waiting: number; held: number; kinds: string[]; uploaded: number; changed: number; failed: number; why?: string }
 
 const ENTIRE_EVENT: Partial<Record<HookEvent, string>> = { 'session-start': 'session-start', prompt: 'user-prompt-submit', stop: 'stop', 'session-end': 'session-end' };
 // Claude Code gives a prompt hook 30 s and then throws murmur's messages away with it.
@@ -108,10 +111,10 @@ export function readState(home: string): State {
   } catch {
     // As said above.
   }
-  return { lost: read.lost ?? {}, sessions: read.sessions ?? {} };
+  return { lost: read.lost ?? {}, sessions: read.sessions ?? {}, uploads: read.uploads ?? {} };
 }
 
-function changeState(home: string, change: (state: State) => void): void {
+export function changeState(home: string, change: (state: State) => void): void {
   replaceFile(home, stateFile(home), block, () => {
     const state = readState(home);
     change(state);

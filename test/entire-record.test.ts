@@ -315,7 +315,7 @@ describe('a hook beside record', () => {
     expect(existsSync(from)).toBe(true);
   });
 
-  const lost = (why: string, event = 'prompt'): object => ({ lost: { [join(one, '.git')]: { at: NOON, event, why } }, sessions: {} });
+  const lost = (why: string, event = 'prompt'): object => ({ lost: { [join(one, '.git')]: { at: NOON, event, why } }, sessions: {}, uploads: {} });
   it.each<[string, () => NodeJS.ProcessEnv, string]>([
     ['fails', () => ({ ...env(), FAIL: '1' }), 'Entire ended with 2'],
     ['is missing', () => ({ ...env(), PATH: join(root, 'git-only') }), 'Entire was not found'],

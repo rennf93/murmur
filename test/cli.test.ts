@@ -42,6 +42,8 @@ import { Store } from '../src/store.js';
 const spawnState = vi.hoisted(() => ({
   calls: [] as Array<{ cmd: string; args: string[]; opts: Record<string, unknown> }>,
   unrefs: 0,
+  // For a test that needs a stand-in tool to run.
+  real: false,
 }));
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -49,6 +51,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   return {
     ...actual,
     spawn: (cmd: string, args: string[], opts: Record<string, unknown>) => {
+      if (spawnState.real) return actual.spawn(cmd, args, opts);
       spawnState.calls.push({ cmd, args, opts });
       return {
         unref: () => {
@@ -2148,11 +2151,31 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
     ['nothing on stdin', '', false, 0],
     ['a terminal', 'ignored', true, 0],
   ])('upload says nothing and ends with 0 for %s', async (_name, text, terminal, count) => {
-    const sessionEnd = vi.fn(async () => {});
+    const order: string[] = [];
+    const sessionEnd = vi.fn(async () => void order.push('event'));
+    // An upload that fails says nothing either.
+    const upload = vi.fn(async () => { order.push('upload'); throw new Error('x'); });
     vi.doMock('../src/entire-record.js', () => ({ sessionEnd }));
+    vi.doMock('../src/entire-upload.js', () => ({ upload }));
     expect(await run(['upload'], text, terminal)).toEqual({ code: 0, out: '', err: '' });
-    expect(sessionEnd.mock.calls).toHaveLength(count);
+    expect(order).toEqual(count === 1 ? ['event', 'upload'] : ['upload']);
+    expect(upload).toHaveBeenCalledWith(busHome, { ended: count === 1 });
     vi.doUnmock('../src/entire-record.js');
+    vi.doUnmock('../src/entire-upload.js');
+  });
+
+  it('passes the session-end on although another upload holds the lock', async () => {
+    const bin = mkdtempSync(join(root, 'ends-'));
+    const tool = fakeTool(bin, 'entire', '');
+    vi.stubEnv('PATH', bin + ':' + process.env.PATH!);
+    writeFileSync(join(busHome, 'entire.json'), JSON.stringify({ mode: 'record', repos: [{ dir: one, shared: join(one, '.git'), name: 'one', place: 'private', since: 1 }] }));
+    const lock = join(busHome, 'entire-upload.lock');
+    writeFileSync(lock, '');
+    spawnState.real = true;
+    expect(await run(['upload'], JSON.stringify({ session_id: 'u2', cwd: one }), false)).toEqual({ code: 0, out: '', err: '' });
+    spawnState.real = false;
+    expect(tool.calls().map((c) => c.args.join(' '))).toEqual(['hooks claude-code session-end']);
+    rmSync(lock);
   });
 
   // The hook answers the same, whatever becomes of the note.

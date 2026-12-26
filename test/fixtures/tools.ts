@@ -120,6 +120,13 @@ if (is('enable --project')) {
   write('.claude/settings.json', JSON.stringify(claude));
   hooks();
 }
+// What waits is in a file of the repository's, as the test wrote it. PUSH says how each upload ends, or what is answered instead.
+if (is('checkpoint list')) process.stdout.write(fs.readFileSync(gitDir() + '/outgoing.json', 'utf8'));
+if (is('checkpoint push')) {
+  const status = process.env.PUSH || 'uploaded';
+  if (status.startsWith('{') || status === 'junk') say(status);
+  else say({ results: args.slice(2, -1).map(() => ({ status })) });
+}
 if (is('redaction-config') && process.env.HOME) {
   if (fs.readFileSync(process.env.HOME + '/.config/entire/settings.json', 'utf8').includes('refused')) process.exit(1);
 }
@@ -127,4 +134,22 @@ if (process.env.LEAVE && is('configure')) write('.entire/notes.txt', 'x');
 if (process.env.FAIL && is(process.env.FAIL)) { process.stderr.write('it broke\\n'); process.exit(1); }
 if (process.env.MUTE && is(process.env.MUTE)) process.exit(3);
 if (process.env.HANG && is(process.env.HANG)) { write(process.env.HOME + '/hanging', ''); setInterval(() => {}, 1000); }`);
+}
+
+// A git that answers ls-remote as hosts do, by the name of the repository; all else is real git. Each question goes into `log`.
+export function fakeHosts(dir: string, realGit: string, log: string): void {
+  scriptTool(dir, 'git', `const fs = require('fs');
+const args = process.argv.slice(2);
+if (!args.includes('ls-remote')) {
+  const run = require('child_process').spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+  process.exit(run.status);
+}
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), env: process.env }) + '\\n');
+const url = args.at(-2);
+const stranger = process.env.GIT_ALLOW_PROTOCOL === 'https';
+const no = (text) => { process.stderr.write(text + '\\n'); process.exit(128); };
+if (url.includes('open')) process.exit(0);
+if (url.includes('nohost')) no('fatal: Could not resolve host');
+if (stranger) no(url.includes('denied') ? 'fatal: Authentication failed' : "fatal: could not read Username for 'https://x'");
+if (url.includes('gone') || (url.includes('sshonly') && url.startsWith('https'))) no('fatal: not found');`);
 }
