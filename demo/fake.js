@@ -9,7 +9,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const start = Date.now();
 const ago = (minutes) => start - minutes * MIN;
-const VERSION = '0.17.0';
+const VERSION = '0.17.1';
 let OWNER = 'sam';
 
 /* ---------- people and groups ---------- */
@@ -891,14 +891,21 @@ const entire = {
     picked(1, { place: 'code', last: uploaded({ waiting: 2, held: 2, kinds: ['a token of GitLab, npm or similar', 'one of your words'] }) })],
 };
 
-const entireView = () => ({ here: true, limitMb: 100, long: [], notBack: [], ...entire });
 // What murmur set up and has not taken back: off takes all of it back, compare changes nothing.
 const oursNow = (now) => (entire.mode !== 'off' && now && now.place !== 'as-is' ? now : null);
+function setIn(r, now) {
+  const ours = oursNow(now);
+  return ours ? { committed: ours.whole, goesTo: ours.place === 'here' ? null : ours.place === 'private' ? ours.remote : 'studio/' + r.name,
+    upload: 'manual', recorder: ours.whole ? 'project' : null } : r.disk;
+}
+const entireView = () => ({ here: true, limitMb: 100, long: [], notBack: [], ...entire, repos: entire.repos.map((now) => {
+  const set = setIn(FOUND.find((r) => r.shared === now.shared), now);
+  return { ...now, own: { settings: set ? (set.committed ? 'project' : 'local') : null, enabled: !!set, everywhere: false,
+    upload: set?.upload ?? 'automatic', remote: set?.goesTo ?? null, recorder: set?.recorder ?? null } };
+}) });
 // In the words of saysOf in src/entire-choose.ts.
 function entireSays(r, now) {
-  const ours = oursNow(now);
-  const set = ours ? { committed: ours.whole, goesTo: ours.place === 'here' ? null : ours.place === 'private' ? ours.remote : 'studio/' + r.name,
-    upload: 'manual', recorder: ours.whole ? 'project' : null } : r.disk;
+  const set = setIn(r, now);
   return [
     ...(set ? ['Entire is on, with ' + (set.committed ? 'committed settings' : 'local settings only'),
       set.goesTo ? 'checkpoints go to ' + set.goesTo : 'checkpoints stay on this computer', 'upload ' + set.upload]
