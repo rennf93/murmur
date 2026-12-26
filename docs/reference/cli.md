@@ -62,6 +62,25 @@ murmur name <handle>
 
 Renames the agent session the command runs in; messages, deliveries and groups are kept, and the session's live connections follow. An explicit name pins the handle, so a Claude session's title no longer renames it.
 
+## entire
+
+```
+murmur entire [--json]
+murmur entire setup
+murmur entire off
+murmur entire compare [--days N] [--json]
+```
+
+Shows how this computer records its Claude Code sessions with Entire, and compares that with what murmur would pass on. murmur records and uploads nothing. Claude Code sessions only.
+
+`murmur entire` prints the mode, the version of Entire and one line for each repository: whether Entire is on and with which settings, with Entire on where checkpoints go and automatic, manual or no upload, whether Entire's Git hooks are there, who records the project, and since when a picked repository is counted. It shows the picked repositories, else those of the current folder.
+
+`setup` lists the repositories of the folders in which sessions of this computer run (without a broker: the current folder) and takes numbers, `all` or `none`. The answer replaces what was picked before, and `none` changes nothing. `all` takes every repository and no folder. A folder above repositories is a choice of its own: the whole conversation goes into each of these repositories. `setup` then turns the mode `compare` on. `off` turns it off and keeps the picked repositories and the notes. Both want a terminal and refuse inside an agent's session.
+
+In the mode `compare`, the hook of a Claude Code session notes each session start, prompt, stop and session end for the picked repositories in a file for each day in the murmur home. Files older than 30 days are removed at a session start. The hook's answer does not change, no Entire process is started and no other file is written.
+
+`compare` reads the commits of the picked repositories of the last `N` days (default 7, at most 30), counted no earlier than the day the repository was picked or the mode last changed, and the checkpoints of Entire 0.13 and 0.14 they name. For each commit and Claude Code session it says whether murmur noted a prompt or stop of that session before the commit. It lists those murmur would have missed, and the sessions murmur noted during a commit that no checkpoint names. Work from before compare went on (a turn that was under way, or a commit renewed since by a rebase or an amend), and sessions of projects with Entire's own hooks, are counted apart, as are commits of another computer: their checkpoint, or the transcript of a session murmur noted nothing of, is not on this one.
+
 ## work
 
 `murmur work` is internal: the stop hook starts it in the background to find the commits the broker asks for. You never type it.

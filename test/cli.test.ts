@@ -1,5 +1,6 @@
 import { MAX_BODY_CHARS } from '../src/protocol.js';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
@@ -13,7 +14,7 @@ import { loopbackPort } from './fixtures/port.js';
 import { usageRows } from './fixtures/usage.js';
 import { THREAD_CAP } from '../src/protocol.js';
 import { WorkFile } from '../src/commits.js';
-import { commit, newRepo } from './fixtures/tools.js';
+import { checkpointRef, commit, fakeTool, newRepo, scriptTool } from './fixtures/tools.js';
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
 import { identityMessage, nameMessage, newOwnerHandle } from '../src/cli-identity.js';
@@ -1949,5 +1950,249 @@ describe('the thread list in a terminal', () => {
     const lines = list.out.join('');
     expect(lines).toContain(' 1 Titled with topic | a-topic\n');
     expect(lines).toContain(' 1 Titled alone\n');
+  });
+});
+
+// A broker of its own: what it knows of sessions decides what setup offers and whom it takes for the owner.
+describe('entire', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'me-cli-')));
+  const busHome = join(root, 'bus');
+  const above = join(root, 'work');
+  const one = join(above, 'one');
+  const two = join(above, 'two');
+  const user = join(root, 'user');
+  let bus: Broker;
+  let db: Store;
+  let session: MurmurClient;
+
+  beforeAll(async () => {
+    mkdirSync(user);
+    mkdirSync(join(root, 'bin'));
+    fakeTool(join(root, 'bin'), 'entire', "say('Entire CLI 0.14.1');");
+    newRepo(one);
+    newRepo(two);
+    ensureHome(getPaths(busHome));
+    db = Store.open(getPaths(busHome).dbPath);
+    db.upsertPeer('renn', null, null, true, Date.now());
+    bus = await Broker.start({ paths: getPaths(busHome), store: db, core: new MurmurCore(db, { onAppend: () => {}, onStateChange: () => {} }, undefined, () => FAKE_TABLE) });
+    session = await MurmurClient.connect({ socketPath: getPaths(busHome).socketPath, token: readToken(getPaths(busHome)) });
+  });
+  afterAll(async () => {
+    session.close();
+    await bus.stop();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  beforeEach(() => {
+    process.env.MURMUR_HOME = busHome;
+    vi.stubEnv('HOME', user);
+    vi.stubEnv('PATH', join(root, 'bin') + ':' + process.env.PATH!);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+    vi.stubEnv('CLAUDECODE', '');
+    vi.stubEnv('CLAUDE_PROJECT_DIR', '');
+    vi.stubEnv('CLAUDE_CONFIG_DIR', '');
+    vi.spyOn(process, 'cwd').mockReturnValue(one);
+    rmSync(join(busHome, 'entire.json'), { force: true });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  async function run(argv: string[], answer?: string, terminal = true): Promise<{ code: number; out: string; err: string }> {
+    const cap = capture();
+    const code = await withStdin(answer ?? '', () => {
+      Object.defineProperty(process.stdin, 'isTTY', { value: terminal });
+      return runCli(['entire', ...argv], cap.io);
+    });
+    return { code, out: cap.out.join(''), err: cap.err.join('') };
+  }
+  const file = (): Record<string, unknown> => JSON.parse(readFileSync(join(busHome, 'entire.json'), 'utf8')) as Record<string, unknown>;
+  const announce = (cliSessionId: string, cwd: string, host = hostOf(9001, 'S1')): Promise<unknown> => req(session, {
+    type: 'session', event: 'session-start', client: 'claude', cliSessionId, cwd, host: { hostPid: host.hostPid, hostStart: host.hostStart },
+  });
+
+  it('shows the mode and the current folder while nothing is picked', async () => {
+    const got = await run([]);
+    expect(got.out).toBe('mode: off\nEntire: 0.14.1\none (' + one + '): Entire is off, ' +
+      "Entire's Git hooks are not in its hooks folder, no hook of Claude Code records it\n");
+    expect(JSON.parse((await run(['--json'])).out)).toMatchObject({ mode: 'off', version: '0.14.1', repos: [{ name: 'one' }] });
+  });
+
+  it('turns compare on for the numbers taken, then off, and keeps the pick', async () => {
+    // Without a session the broker knows of, the current folder is offered.
+    const got = await run(['setup'], '1\n');
+    expect(got.out).toContain('Only compare can be turned on');
+    expect(got.out).toContain('compare is on for 1 repositories');
+    expect(file()).toMatchObject({ mode: 'compare', folders: [], repos: [{ dir: one, shared: join(one, '.git'), name: 'one', place: 'as-is' }] });
+    expect((await run([])).out).toContain(', picked, counted since 2');
+    expect(JSON.parse((await run(['--json'])).out)).toMatchObject({ repos: [{ since: expect.any(Number) }] });
+    expect(await run(['off'])).toMatchObject({ code: 0, out: 'off. The picked repositories and the notes stay.\n' });
+    expect(file()).toMatchObject({ mode: 'off', repos: [{ dir: one }] });
+  });
+
+  it('offers the folders of the sessions, a folder above repositories apart', async () => {
+    await announce('e1', above);
+    await announce('e2', two, hostOf(9002, 'S2'));
+    const all = await run(['setup'], 'all\n');
+    expect(all.out).toMatch(/3\. the folder .*work \((one, two|two, one)\)\. The whole conversation goes into each of these repositories\.\n/);
+    expect(file()).toMatchObject({ folders: [], repos: [{ name: expect.any(String) }, { name: expect.any(String) }] });
+    await run(['setup'], '3\n');
+    expect(file()).toMatchObject({ folders: [above] });
+    expect((file().repos as Array<{ name: string }>).map((r) => r.name).sort()).toEqual(['one', 'two']);
+    // The next time the list says what is picked, also with no session left there, and none changes nothing.
+    const kept = file();
+    vi.spyOn(MurmurClient.prototype, 'request').mockResolvedValueOnce({ handle: 'renn', owner: true }).mockResolvedValueOnce({ peers: [] });
+    const again = await run(['setup'], 'none\n');
+    expect(again.code).toBe(0);
+    expect(again.out.match(/picked, counted since 2/g)).toHaveLength(2);
+    expect(again.out).toContain('repositories. Picked.\n');
+    expect(again.out).toContain('The answer is the whole list, also of those picked before.');
+    expect(again.out).toContain('nothing was changed\n');
+    expect(file()).toEqual(kept);
+  });
+
+  it.each(['7\n', 'yes\n', '\n', ''])('changes nothing on the answer %j', async (answer) => {
+    expect(await run(['setup'], answer)).toMatchObject({ code: 1, err: expect.stringContaining('nothing was changed') });
+    expect(existsSync(join(busHome, 'entire.json'))).toBe(false);
+  });
+
+  it.each(['setup', 'off'])('%s wants the owner at a terminal', async (command) => {
+    expect((await run([command], '1\n', false)).err).toBe('murmur entire ' + command + ': run it yourself, in a terminal\n');
+    vi.stubEnv('CLAUDECODE', '1');
+    expect((await run([command])).err).toContain("the owner's decision");
+    vi.stubEnv('CLAUDECODE', '');
+    // A session the broker knows, whatever the environment says.
+    await announce('e3', one);
+    hostState.host = hostOf(9001, 'S1');
+    expect(await run([command])).toMatchObject({ code: 1, err: expect.stringContaining("the owner's decision") });
+    expect(existsSync(join(busHome, 'entire.json'))).toBe(false);
+  });
+
+  it('works without a broker, with the current folder', async () => {
+    process.env.MURMUR_HOME = join(root, 'alone');
+    expect((await run(['setup'], '1\n')).code).toBe(0);
+    expect((await run(['off'])).code).toBe(0);
+  });
+
+  it('does not take a broker that refuses for a yes', async () => {
+    vi.spyOn(MurmurClient.prototype, 'request').mockRejectedValue(new Error('no'));
+    expect(await run(['off'])).toMatchObject({ code: 1, err: 'no\n' });
+    expect(await run(['setup'])).toMatchObject({ code: 1, err: 'no\n' });
+  });
+
+  it('says in words what a repository that is set up has, and that Entire is old', async () => {
+    const dir = join(root, 'full');
+    newRepo(dir);
+    mkdirSync(join(dir, '.entire'));
+    writeFileSync(join(dir, '.entire', 'settings.json'), '{}');
+    // Picked or not, a repository with Entire on says where its checkpoints go.
+    mkdirSync(join(dir, '.claude'));
+    writeFileSync(join(dir, '.claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: 'entire hooks claude-code stop' }] }] } }));
+    writeFileSync(join(dir, '.git', 'hooks', 'post-commit'), 'entire hooks git post-commit');
+    const old = mkdtempSync(join(root, 'old-'));
+    fakeTool(old, 'entire', "say('Entire CLI 0.13.0');");
+    vi.stubEnv('PATH', old + ':' + process.env.PATH!);
+    vi.spyOn(process, 'cwd').mockReturnValue(dir);
+    expect((await run([])).out).toBe('mode: off\nEntire: 0.13.0 (older than 0.14.1)\nfull (' + dir + '): Entire is on, with committed settings, ' +
+      "checkpoints go to no known place, upload automatic, Entire's Git hooks are in its hooks folder, recorded by the project's own hooks\n");
+    rmSync(join(dir, '.entire', 'settings.json'));
+    writeFileSync(join(dir, '.entire', 'settings.local.json'), '{}');
+    expect((await run([])).out).toContain('Entire is on, with local settings only');
+    // A stand-in git that answers with a hooks folder elsewhere, and an entire that fails.
+    const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+    scriptTool(old, 'git', `const a = process.argv.slice(2);
+if (a.includes('--git-path')) console.log('/elsewhere/hooks');
+else process.stdout.write(require('child_process').execFileSync(${JSON.stringify(real)}, a));`);
+    fakeTool(old, 'entire', 'process.exit(1);');
+    expect((await run([])).out).toMatch(/Entire: not found\n.*Git hooks are not in a folder outside the repository/);
+  });
+
+  it('passes over a folder of a session that holds no repository', async () => {
+    mkdirSync(join(root, 'empty'), { recursive: true });
+    await announce('e4', join(root, 'empty'));
+    expect((await run(['setup'], 'none\n')).out).not.toContain('the folder ');
+  });
+
+  it('does not go on when the broker fails at listing its sessions', async () => {
+    vi.spyOn(MurmurClient.prototype, 'request').mockResolvedValueOnce({ handle: 'renn', owner: true }).mockRejectedValueOnce(new Error('no list'));
+    expect(await run(['setup'])).toMatchObject({ code: 1, err: 'no list\n' });
+  });
+
+  it('lists a picked repository that is gone', async () => {
+    writeFileSync(join(busHome, 'entire.json'), JSON.stringify({ mode: 'compare', repos: [{ dir: join(root, 'gone'), shared: 'x', name: 'gone', place: 'as-is', since: 1 }] }));
+    expect((await run([])).out).toContain('gone (' + join(root, 'gone') + '): picked, but not found there\n');
+  });
+
+  it('reports what murmur would have missed', async () => {
+    expect((await run(['compare'])).out).toContain('no repository is picked: murmur entire setup\n');
+    writeFileSync(join(busHome, 'entire.json'), JSON.stringify({ mode: 'compare', repos: [{ dir: one, shared: join(one, '.git'), name: 'one', place: 'as-is', since: 1 }] }));
+    const id = '01M5' + 'Z'.repeat(22);
+    const sha = commit(one, 'Add the limit\n\nEntire-Checkpoint: ' + id);
+    checkpointRef(one, id, { 'metadata.json': '{"cli_version":"0.14.1","sessions":[{}]}', '0/metadata.json': '{"session_id":"s1","agent":"Claude Code"}' });
+    writeFileSync(join(busHome, 'entire-notes-2026-01-01.jsonl'), ['prompt', 'stop'].map((event, i) =>
+      JSON.stringify({ at: Date.now() - 60_000 + i * 120_000, event, session: 's2', shared: join(one, '.git') })).join('\n'));
+    const got = await run(['compare', '--days', '1']);
+    expect(got.out).toContain('missed by murmur: 1\n  ' + sha.slice(0, 10) + ' one Add the limit (session s1)\n');
+    expect(got.out).toContain('session or checkpoint not on this computer: 0\n');
+    expect(got.out).toContain('noted by murmur, without a checkpoint: 1\n  one (session s2)\n');
+    expect(JSON.parse((await run(['compare', '--json'])).out)).toMatchObject({ missed: [{ sha }] });
+    checkpointRef(one, id, { 'metadata.json': '{"cli_version":"0.12.0"}' });
+    expect((await run(['compare'])).out).toContain('not all could be read: checkpoints of Entire 0.12.0');
+  });
+
+  it.each([[['setup', 'now']], [['record']], [['off', '--json']], [['compare', '--days', '31']], [['compare', '--days']], [['compare', 'x']]])('shows the usage for %j', async (argv) => {
+    expect(await run(argv)).toMatchObject({ code: 1, err: expect.stringContaining('usage: murmur entire') });
+  });
+
+  // The hook answers the same, whatever becomes of the note.
+  describe('beside a hook', () => {
+    const hook = async (event: string, client = 'claude'): Promise<{ code: number; out: string }> => {
+      const cap = capture();
+      const code = await withStdin(JSON.stringify({ session_id: 'h1', cwd: one }), () => runCli(['hook', event, '--client', client], cap.io));
+      return { code, out: cap.out.join('') };
+    };
+    const on = JSON.stringify({ mode: 'compare', repos: [{ dir: one, shared: join(one, '.git'), name: 'one', place: 'as-is', since: 1 }] });
+    const noteFile = (): string => join(busHome, 'entire-notes-' + new Date().toISOString().slice(0, 10) + '.jsonl');
+    let plain = { code: 0, out: '' };
+    beforeAll(async () => {
+      process.env.MURMUR_HOME = busHome;
+      process.env.MURMUR_HANDLE = 'noted';
+      hostState.host = hostOf(9001, 'S1');
+      await req(session, { type: 'register', handle: 'noted', clientKind: 'mcp' });
+      await req(session, { type: 'groups', action: 'create', name: 'crew' });
+      await req(session, { type: 'groups', action: 'add', name: 'crew', members: ['noted'] });
+      plain = await hook('session-start');
+    });
+    beforeEach(() => {
+      process.env.MURMUR_HANDLE = 'noted';
+      hostState.host = hostOf(9001, 'S1');
+      rmSync(noteFile(), { recursive: true, force: true });
+      vi.doUnmock('../src/entire-record.js');
+    });
+
+    it.each([
+      ['compare on', (): void => writeFileSync(join(busHome, 'entire.json'), on), true],
+      ['a damaged entire.json', (): void => writeFileSync(join(busHome, 'entire.json'), '{'), false],
+      ['a file that an update is replacing', (): void => { writeFileSync(join(busHome, 'entire.json'), on); vi.doMock('../src/entire-record.js', () => { throw new Error('gone'); }); }, false],
+      ['notes that cannot be written', (): void => { writeFileSync(join(busHome, 'entire.json'), on); mkdirSync(noteFile()); }, false],
+    ])('answers as without it with %s', async (_name, set, noted) => {
+      expect(plain.out).toContain('@crew');
+      set();
+      expect(await hook('session-start')).toEqual(plain);
+      expect(existsSync(noteFile()) && statSync(noteFile()).isFile()).toBe(noted);
+    });
+
+    it('notes also while the broker is down', async () => {
+      const down = join(root, 'down');
+      mkdirSync(down, { recursive: true });
+      writeFileSync(join(down, 'entire.json'), on);
+      process.env.MURMUR_HOME = down;
+      expect(await hook('stop')).toEqual({ code: 0, out: '' });
+      expect(readdirSync(down).filter((n) => n.startsWith('entire-notes-'))).toHaveLength(1);
+    });
+
+    it.each([['session-start', 'codex'], ['ask', 'claude']])('notes nothing for %s of %s', async (event, client) => {
+      writeFileSync(join(busHome, 'entire.json'), on);
+      await hook(event, client);
+      expect(existsSync(noteFile())).toBe(false);
+    });
   });
 });

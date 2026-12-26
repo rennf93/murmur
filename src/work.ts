@@ -54,7 +54,7 @@ function gitBytes(dir: string, args: string[], opts: GitOptions, input = '', max
 // What a user's settings could change in what log finds or prints. -z already ends core.quotePath, and no path is given for log.follow.
 const AS_ASKED = ['--basic-regexp', '--root', '--no-show-signature', '--no-renames', '--no-relative', '--ignore-submodules=none', '--no-color', '--encoding=UTF-8'];
 
-const git = async (dir: string, args: string[], opts: GitOptions, input?: string, maxBuffer?: number): Promise<string> =>
+export const git = async (dir: string, args: string[], opts: GitOptions, input?: string, maxBuffer?: number): Promise<string> =>
   (await gitBytes(dir, args, opts, input, maxBuffer)).toString();
 
 // Many objects in one process. Undefined for a name that is not there. git counts sizes in bytes.
@@ -73,7 +73,7 @@ async function objects(dir: string, names: string[], opts: GitOptions): Promise<
   });
 }
 
-const plain = (text: string): string => text.replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').slice(0, WORK_TEXT_MAX);
+export const plain = (text: string): string => text.replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').slice(0, WORK_TEXT_MAX);
 
 // owner/name from an https, ssh or git@host: address. Only the path is kept, so a login never travels.
 export function repoName(origin: string): string | null {
@@ -137,21 +137,23 @@ export async function findRepos(cwd: string, opts: GitOptions = {}): Promise<Rep
 interface Logged {
   sha: string;
   at: number;
+  // When it was first made: a rebase or an amend keeps this and renews `at`.
+  authored: number;
   title: string;
   checkpoints: string[];
   files: string[];
 }
 
-async function log(dir: string, which: string[], opts: GitOptions): Promise<Logged[]> {
+export async function log(dir: string, which: string[], opts: GitOptions): Promise<Logged[]> {
   const mark = randomUUID();
-  const format = '--format=%x00' + mark + '%x00%H%x00%ct%x00%s%x00%B%x00';
+  const format = '--format=%x00' + mark + '%x00%H%x00%ct%x00%at%x00%s%x00%B%x00';
   const fields = (await git(dir, ['log', ...AS_ASKED, '--name-only', '-z', format, ...which, '--'], opts)).split('\0');
   const commits: Logged[] = [];
   for (let i = 0; i < fields.length; i += 1) {
     if (fields[i] === mark) {
-      const [sha = '', time, title = '', body = ''] = fields.slice(i + 1, i + 5);
-      commits.push({ sha, at: Number(time) * 1000, title: plain(title), checkpoints: [...body.matchAll(TRAILER)].map((m) => m[1]!), files: [] });
-      i += 4;
+      const [sha = '', time, authored, title = '', body = ''] = fields.slice(i + 1, i + 6);
+      commits.push({ sha, at: Number(time) * 1000, authored: Number(authored) * 1000, title: plain(title), checkpoints: [...body.matchAll(TRAILER)].map((m) => m[1]!), files: [] });
+      i += 5;
     } else {
       // git puts a line break before the first name.
       const file = fields[i]!.replace(/^\n/, '');
@@ -186,6 +188,8 @@ async function checkpointRefs(dir: string, ids: string[], opts: GitOptions): Pro
 
 interface Checkpoint {
   sessions: string[];
+  // The tool of each of the sessions, in the same order; '' when it does not say.
+  agents: string[];
   branch: string | null;
   // Null when the checkpoint does not say.
   usage: { fresh: number; cached: number } | null;
@@ -212,7 +216,7 @@ function json(text: string | undefined): Fields | undefined {
 
 // A string says why a checkpoint cannot be read. Two processes read the files of all of them: a
 // repository can hold thousands, and this runs after every turn.
-async function checkpoints(dir: string, ids: string[], opts: GitOptions): Promise<Map<string, Checkpoint | string>> {
+export async function checkpoints(dir: string, ids: string[], opts: GitOptions): Promise<Map<string, Checkpoint | string>> {
   const refs = await checkpointRefs(dir, ids, opts);
   // One that is not here was made on another computer: no reason.
   const read = new Map<string, Checkpoint | string>();
@@ -234,8 +238,10 @@ async function checkpoints(dir: string, ids: string[], opts: GitOptions): Promis
   let next = 0;
   for (const { id, meta, names } of readable) {
     const metas = texts.slice(next, (next += names.length)).map(json);
+    const named = metas.flatMap((m) => (typeof m?.session_id === 'string' ? [m] : []));
     read.set(id, metas.includes(undefined) ? UNREADABLE : {
-      sessions: metas.flatMap((m) => (typeof m!.session_id === 'string' ? [plain(m!.session_id)] : [])),
+      sessions: named.map((m) => plain(m.session_id as string)),
+      agents: named.map((m) => (typeof m.agent === 'string' ? plain(m.agent) : '')),
       branch: typeof meta.branch === 'string' ? plain(meta.branch) : null,
       usage: usageOf(meta.token_usage),
     });

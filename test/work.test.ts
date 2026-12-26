@@ -199,7 +199,7 @@ if (args.includes('rev-parse')) process.stdout.write('/x/.git\\n/x\\n');
 else if (args.includes(' log ')) {
   const mark = /--format=%x00([^%]+)%x00/.exec(args)[1];
   const body = ids.map((id) => 'Entire-Checkpoint: ' + id).join('\\n');
-  process.stdout.write(['', mark, 'a'.repeat(40), '1', 'many', body, ''].join('\\0'));
+  process.stdout.write(['', mark, 'a'.repeat(40), '1', '1', 'many', body, ''].join('\\0'));
 } else if (args.includes('for-each-ref')) process.stdout.write(ids.map((id) => 'refs/entire/checkpoints/aa/' + id).join('\\n'));
 else if (!args.includes('cat-file')) process.exitCode = 1;`);
     const got = await findWork({ cwd: root, cliSessionId: 's1', ask: { since, hashes: [] } }, { env: { PATH: bin } });
