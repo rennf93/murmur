@@ -1846,11 +1846,15 @@ export class Store {
 
   // With by, that handle's own latest ask (sent by it or typed through it):
   // a group thread holds several askers, and each waits on its own question.
-  // A handle that asked nothing there falls back to the thread's latest ask.
+  // A reply of a kind that wants an answer is such a question too.
+  // A handle that asked nothing there falls back to the thread's latest ask,
+  // where only what opens something counts.
   latestAsk(threadId: number, by: string | null = null): MessageRow | null {
     const own = by === null
       ? undefined
-      : (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND in_reply_to IS NULL AND (sender = ? OR via = ?) ORDER BY seq DESC LIMIT 1')
+      : (this.stmt(
+        'SELECT * FROM messages WHERE thread_id = ? AND ((is_reply = 0 AND in_reply_to IS NULL) ' +
+        "OR (is_reply = 1 AND kind IN ('question', 'action', 'blocker'))) AND (sender = ? OR via = ?) ORDER BY seq DESC LIMIT 1")
         .get(threadId, by, by) as MessageRecord | undefined);
     const rec = own ?? (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND in_reply_to IS NULL ORDER BY seq DESC LIMIT 1')
       .get(threadId) as MessageRecord | undefined);

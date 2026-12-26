@@ -8,6 +8,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 - `murmur handoff` writes one Markdown page from which a fresh session goes on: the owner's words, current decisions, what is open, who does what, and where the work stands in Git. Where things stand comes from the session's own last words: the Markdown pages it wrote, what others last asked of it, what its last turns ended with and its own notes. The dashboard shows the same page: **Handoff** on a session, on a group and in a conversation's menu, with **Copy**, **Save** and, with the assistant on, **Add a summary** (restart the broker and the dashboard).
 
+### Fixed
+
+- `murmur_wait` and `collect` passed over a question asked in a reply (kind `question`, `action` or `blocker`) and judged an older ask, so the wait could end at once. Such a reply now counts as your latest ask.
+
 ## [0.17.2] - 2026-12-26
 
 To update: restart the dashboard.

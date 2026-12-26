@@ -359,6 +359,18 @@ describe('Store', () => {
     expect(store.threadMessages(424242, null)).toEqual([]);
   });
 
+  it.each<[MessageKind | null, boolean]>([
+    ['question', true], ['action', true], ['blocker', true], ['answer', false], ['fyi', false], ['status', false], [null, false],
+  ])('counts a reply of kind %s as an ask of its sender only: %s', (kind, counts) => {
+    const tid = store.createThread('s', 1);
+    const own = appendMessage(tid, { sender: 'alpha' });
+    const other = appendMessage(tid, { sender: 'beta' });
+    const reply = appendMessage(tid, { sender: 'boss', via: 'alpha', isReply: true, inReplyTo: other.id, kind });
+    expect(store.latestAsk(tid, 'alpha')?.id).toBe(counts ? reply.id : own.id);
+    expect(store.latestAsk(tid, 'gamma')?.id).toBe(other.id);
+    expect(store.latestAsk(tid)?.id).toBe(other.id);
+  });
+
   it('finds the latest ask and the thread recipient handles', () => {
     const tid = store.createThread('s', 1);
     const ask1 = appendMessage(tid, {});

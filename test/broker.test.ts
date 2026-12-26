@@ -1209,6 +1209,39 @@ describe('wait', () => {
     expect(notificationsOf(bob)).toHaveLength(0);
   });
 
+  it.each<[string, 'all_replied' | 'any_replied', string[], boolean]>([
+    ['everyone answered', 'all_replied', [], false],
+    ['one of two answered', 'any_replied', ['carol'], false],
+    ['the wait ran out', 'all_replied', ['carol'], true],
+  ])('waits on a question asked in a reply, not on the answered ask before it: %s', async (_name, until, to, timedOut) => {
+    fakeWaitWindow();
+    const stack = await buildStack();
+    const alice = await connectAdapter(stack, 'alice', 5093);
+    const bob = await connectAdapter(stack, 'bob', 5094);
+    await connectPeer(stack, { handle: 'carol' });
+    const ask = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'first' });
+    const answer = await req<ReplyResult>(bob.client, { type: 'reply', messageId: ask.messageId, body: 'done' });
+    const question = await req<ReplyResult>(alice.client, { type: 'reply', messageId: answer.messageId, body: 'and now?', kind: 'question', to });
+    const wait = { type: 'wait', threadId: ask.threadId, until, timeoutMs: 20000 };
+    const pending = req<WaitResult>(alice.client, wait);
+    await yieldTurn();
+    await yieldTurn();
+    expect(stack.broker['waiters'].get(ask.threadId)?.size).toBe(1);
+    const second = await req<ReplyResult>(bob.client, { type: 'reply', messageId: question.messageId, body: 'this' });
+    if (timedOut) {
+      await vi.advanceTimersByTimeAsync(wait.timeoutMs);
+    }
+    const result = await pending;
+    expect(result).toMatchObject({ conditionMet: !timedOut, timedOut });
+    expect(result.matrix.map((m) => m.recipient)).toEqual(['bob', ...to]);
+    expect(result.replies.map((r) => [r.id, r.body])).toEqual([[second.messageId, 'this']]);
+    expect(pushesOf(alice).some((p) => p.payload.message.id === second.messageId)).toBe(false);
+    expect((await req<WaitResult>(alice.client, { ...wait, until: 'any_replied' })).replies).toEqual([]);
+    await vi.advanceTimersByTimeAsync(NOTIFY_BATCH_MS * 2);
+    await yieldTurn();
+    expect(notificationsOf(bob).flatMap((ev) => ev.payload).filter((p) => p.kind === 'queued_delivered')).toEqual([]);
+  });
+
   it('still sends queued_delivered for a reply that waited on a closed session and a later wait hands over', async () => {
     fakeWaitWindow();
     const stack = await buildStack();
