@@ -3,7 +3,8 @@
 import { clean } from './models.js';
 import type { HandoffSummary } from './protocol.js';
 
-export const RULES = `You read one handoff page, which a new session goes on from. Answer for the person who owns the work with three sentences and a short list.
+export const RULES = `You read one handoff page, which a new session goes on from. Answer for the person who owns the work with three fields and a short list.
+about, stands and next are one sentence each, of at most 250 characters.
 about: what this is for. stands: where it stands. next: what comes next.
 open: at most 6 points that are still open, at most 160 characters each. An empty list is a good answer.
 Plain words, no markup. Only what the page says.
@@ -19,8 +20,18 @@ const SENTENCE = 300;
 const POINT = 160;
 const POINTS = 6;
 
+const MORE = ' [...]';
+
+// Ends after a whole word, the mark inside the limit; a word without a space is cut where the limit is.
+function fit(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const room = max - MORE.length;
+  const space = text.lastIndexOf(' ', room);
+  return (space > 0 ? text.slice(0, space) : text.slice(0, room).replace(/[\uD800-\uDBFF]$/, '')) + MORE;
+}
+
 // Cleaned before it is cut, so that no cut leaves a part of a key.
-const line = (v: unknown, max: number): string => (typeof v === 'string' ? clean(v).slice(0, max) : '');
+const line = (v: unknown, max: number): string => (typeof v === 'string' ? fit(clean(v), max) : '');
 
 export function summaryOf(answer: unknown): Pick<HandoffSummary, 'about' | 'stands' | 'next' | 'open'> | null {
   const got = (answer ?? {}) as Record<string, unknown>;
