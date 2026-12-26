@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ModelError, findTool, isLocal, oneLine, openModels, runTool } from '../src/models.js';
@@ -279,6 +279,30 @@ describe('hummin', () => {
     const { args } = fakes.hummin!.calls()[0]!;
     expect(args[args.indexOf('--system-prompt') + 1]).toContain('{"type":"object"}');
     expect(args).toContain('--no-tools');
+  });
+
+  it.each<[string, NodeJS.ProcessEnv, string | null]>([
+    ['llamacpp-studio 1-9980/qwen3-30b', { HOME: '/home/ada' }, '/home/ada'],
+    ['colibri-studio-8080/qwen3-30b', {}, homedir()],
+    ['openrouter/llamacpp-studio-9980', { HOME: '/home/ada' }, null],
+  ])('loads no extension but the one that knows your own servers, and only for them: %s', async (model, env, home) => {
+    const { fakes, models } = setup({ hummin: hummin(humminEnd({ content: text('{"a":1}') })) }, undefined, env);
+    await models.ask('hummin', model, question, null);
+    const { args } = fakes.hummin!.calls()[0]!;
+    expect(args[args.indexOf('--model') + 1]).toBe(model);
+    expect(args.slice(args.indexOf('--no-extensions'), args.indexOf('--no-skills'))).toEqual(
+      ['--no-extensions', ...(home === null ? [] : ['--extension', join(home, '.hummin', 'agent', 'extensions', 'hummin-local.ts')])]);
+  });
+
+  const warnings = Array.from({ length: 11 }, (_, i) => 'Warning: No models match pattern "old-' + String(i) + '/*"');
+  it.each<[string, string[], string[], string]>([
+    ['the error behind its warnings', [...warnings, 'Error: Model "x" not found'], [], 'Error: Model "x" not found'],
+    ['the error between colored ones', ['\x1b[33m' + warnings[0]! + '\x1b[39m', 'Error: no', warnings[1]!], [], 'Error: no'],
+    ['what it printed, not the warnings', warnings, ['No models available.'], 'No models available.'],
+    ['the warnings when there is nothing else', [warnings[0]!], [], warnings[0]!],
+  ])('gives as its reason %s', async (_, err, out, reason) => {
+    const body = `process.stderr.write(${JSON.stringify(err.join('\n'))}); say(...${JSON.stringify(out)}); process.exitCode = 1;`;
+    expect(await setup({ hummin: body }).models.list('hummin', null)).toEqual({ reason });
   });
 
   it('adds the four counts when there is no total', async () => {

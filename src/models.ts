@@ -190,7 +190,12 @@ function answerIn(said: string, tokens: number, key: string | null = null): unkn
   return found;
 }
 
-const failed = (run: Run): string => run.err.trim() || run.out.trim() || 'ended with code ' + String(run.code);
+// Hummin warns about each old pattern in its settings before it says what went wrong.
+const WARNING = /^(?:\x1b\[[0-9;]*m)*Warning:/;
+const failed = (run: Run): string => {
+  const told = [run.err, run.out].map((said) => said.split('\n').filter((line) => !WARNING.test(line)).join('\n').trim());
+  return told.find(Boolean) ?? (run.err.trim() || run.out.trim() || 'ended with code ' + String(run.code));
+};
 
 const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
 const CODEX_TOOLS = /shell|exec|tool|browser|computer|apps|in_app|plugin|hook|mcp|skill|agent|image|goal|memory|memories|code_mode|workspace|search|artifact|repl/;
@@ -350,7 +355,9 @@ export function openModels(home: string, opts: ToolOptions & { limitMs?: number 
     }
     if (provider === 'hummin') {
       const rules = question.rules + '\n\nAnswer with one JSON object and nothing else. It follows this JSON schema:\n' + schema;
-      return humminAnswer(await exec(['-p', '--model', model, '--thinking', 'off', '--no-tools', '--no-session', '--no-extensions', '--no-skills',
+      // Hummin knows the servers of the owner's own only through this extension of its own.
+      const servers = isLocal(provider, model) ? ['--extension', join(opts.env?.HOME ?? homedir(), '.hummin', 'agent', 'extensions', 'hummin-local.ts')] : [];
+      return humminAnswer(await exec(['-p', '--model', model, '--thinking', 'off', '--no-tools', '--no-session', '--no-extensions', ...servers, '--no-skills',
         '--no-context-files', '--system-prompt', rules, '--mode', 'json'], question.body));
     }
     const disable = await codexFlags(exec);

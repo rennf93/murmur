@@ -15,6 +15,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ### Fixed
 
+- A Hummin model on a server of your own could not be used: Hummin said it was not found.
+- The reason for a failed Hummin call was cut off behind Hummin's warnings about its settings.
 - **Show models** gave Hummin models a wrong name when their provider's name holds a space, and picking one could not work.
 
 ## [0.15.0] - 2026-12-26
