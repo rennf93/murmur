@@ -4,6 +4,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-26
+
 To update: restart the broker and the dashboard; sessions get `deep` in `murmur_search` when they start again. Going back to an older version afterwards is not supported: titles, themes and commits are not shown there, and a thread named or moved there is not recorded as yours, so the assistant may title or file it after you update again.
 
 ### Added
@@ -550,7 +552,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/rennf93/murmur/releases/tag/v0.15.0
 [0.14.0]: https://github.com/rennf93/murmur/releases/tag/v0.14.0
 [0.13.0]: https://github.com/rennf93/murmur/releases/tag/v0.13.0
 [0.12.0]: https://github.com/rennf93/murmur/releases/tag/v0.12.0
