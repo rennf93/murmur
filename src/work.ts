@@ -54,7 +54,7 @@ function gitBytes(dir: string, args: string[], opts: GitOptions, input = '', max
 // What a user's settings could change in what log finds or prints. -z already ends core.quotePath, and no path is given for log.follow.
 const AS_ASKED = ['--basic-regexp', '--root', '--no-show-signature', '--no-renames', '--no-relative', '--ignore-submodules=none', '--no-color', '--encoding=UTF-8'];
 
-const git = async (dir: string, args: string[], opts: GitOptions, input?: string, maxBuffer?: number): Promise<string> =>
+export const git = async (dir: string, args: string[], opts: GitOptions, input?: string, maxBuffer?: number): Promise<string> =>
   (await gitBytes(dir, args, opts, input, maxBuffer)).toString();
 
 // Many objects in one process. Undefined for a name that is not there. git counts sizes in bytes.
