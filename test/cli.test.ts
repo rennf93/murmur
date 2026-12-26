@@ -1,10 +1,10 @@
 import { MAX_BODY_CHARS } from '../src/protocol.js';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -14,7 +14,7 @@ import { loopbackPort } from './fixtures/port.js';
 import { usageRows } from './fixtures/usage.js';
 import { THREAD_CAP } from '../src/protocol.js';
 import { WorkFile } from '../src/commits.js';
-import { checkpointRef, commit, fakeTool, newRepo, scriptTool } from './fixtures/tools.js';
+import { checkpointRef, commit, fakeEntire, fakeHosts, fakeTool, git, newRepo, scriptTool, textOf } from './fixtures/tools.js';
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
 import { identityMessage, nameMessage, newOwnerHandle } from '../src/cli-identity.js';
@@ -24,6 +24,7 @@ import { runCli } from '../src/cli.js';
 import { Access } from '../src/access.js';
 import { startDashboard } from '../src/dashboard.js';
 import type { CliIo } from '../src/cli.js';
+import { MurmurError } from '../src/protocol.js';
 import { MurmurClient } from '../src/client.js';
 import { ensureHome, getPaths, readToken } from '../src/config.js';
 import type { MurmurPaths } from '../src/config.js';
@@ -42,6 +43,8 @@ import { Store } from '../src/store.js';
 const spawnState = vi.hoisted(() => ({
   calls: [] as Array<{ cmd: string; args: string[]; opts: Record<string, unknown> }>,
   unrefs: 0,
+  // For a test that needs a stand-in tool to run.
+  real: false,
 }));
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -49,6 +52,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   return {
     ...actual,
     spawn: (cmd: string, args: string[], opts: Record<string, unknown>) => {
+      if (spawnState.real) return actual.spawn(cmd, args, opts);
       spawnState.calls.push({ cmd, args, opts });
       return {
         unref: () => {
@@ -2018,8 +2022,8 @@ describe('entire', () => {
 
   it('turns compare on for the numbers taken, then off, and keeps the pick', async () => {
     // Without a session the broker knows of, the current folder is offered.
-    const got = await run(['setup'], '1\n');
-    expect(got.out).toContain('Only compare can be turned on');
+    const got = await run(['setup'], 'compare\n1\n');
+    expect(got.out).toContain('compare: murmur notes what it would pass on');
     expect(got.out).toContain('compare is on for 1 repositories');
     expect(file()).toMatchObject({ mode: 'compare', folders: [], repos: [{ dir: one, shared: join(one, '.git'), name: 'one', place: 'as-is' }] });
     expect((await run([])).out).toContain(', picked, counted since 2');
@@ -2028,33 +2032,57 @@ describe('entire', () => {
     expect(file()).toMatchObject({ mode: 'off', repos: [{ dir: one }] });
   });
 
-  it('offers the folders of the sessions, a folder above repositories apart', async () => {
-    await announce('e1', above);
-    await announce('e2', two, hostOf(9002, 'S2'));
-    const all = await run(['setup'], 'all\n');
-    expect(all.out).toMatch(/3\. the folder .*work \((one, two|two, one)\)\. The whole conversation goes into each of these repositories\.\n/);
-    expect(file()).toMatchObject({ folders: [], repos: [{ name: expect.any(String) }, { name: expect.any(String) }] });
-    await run(['setup'], '3\n');
+  // What the broker says of its sessions, without announcing any.
+  const sessionsIn = (...folders: string[]): void => {
+    vi.spyOn(MurmurClient.prototype, 'request').mockImplementation(async (msg) =>
+      (msg.type === 'status' ? { peers: folders.map((cwd) => ({ cwd, machine: hostname() })) } : { handle: 'renn', owner: true }) as never);
+  };
+
+  it('lists the folders first, then the repositories, and a folder is picked by its number', async () => {
+    sessionsIn(above, two);
+    const got = await run(['setup'], 'compare\n1\n');
+    expect(got.out).toMatch(/\n1\. the folder .*work \((one, two|two, one)\)\. The whole conversation goes into each of these repositories\.\n2\. (one|two) .*\n3\. (one|two) /);
+    expect(got.out).toContain('Numbers (for example 1 3)');
+    expect(got.out).not.toContain('Left out');
     expect(file()).toMatchObject({ folders: [above] });
     expect((file().repos as Array<{ name: string }>).map((r) => r.name).sort()).toEqual(['one', 'two']);
-    // The next time the list says what is picked, also with no session left there, and none changes nothing.
+  });
+
+  it('takes every repository and no folder for all, and names the folder it left out', async () => {
+    sessionsIn(above);
+    const got = await run(['setup'], 'compare\nall\n');
+    expect(got.out).toContain('Left out: the folder ' + above + '. A session started above a repository is only covered through its folder.\n');
+    expect(file()).toMatchObject({ folders: [], repos: [{ name: expect.any(String) }, { name: expect.any(String) }] });
+  });
+
+  it('says nothing about folders for all when there is none, and keeps the pick in view', async () => {
+    sessionsIn(one);
+    expect((await run(['setup'], 'compare\nall\n')).out).not.toContain('Left out');
     const kept = file();
-    vi.spyOn(MurmurClient.prototype, 'request').mockResolvedValueOnce({ handle: 'renn', owner: true }).mockResolvedValueOnce({ peers: [] });
-    const again = await run(['setup'], 'none\n');
+    // With no session left there, and none changes nothing.
+    sessionsIn();
+    const again = await run(['setup'], 'compare\nnone\n');
     expect(again.code).toBe(0);
-    expect(again.out.match(/picked, counted since 2/g)).toHaveLength(2);
-    expect(again.out).toContain('repositories. Picked.\n');
+    expect(again.out).toContain('picked, counted since 2');
     expect(again.out).toContain('The answer is the whole list, also of those picked before.');
     expect(again.out).toContain('nothing was changed\n');
     expect(file()).toEqual(kept);
   });
 
-  it.each(['7\n', 'yes\n', '\n', ''])('changes nothing on the answer %j', async (answer) => {
+  it('keeps a picked folder in view', async () => {
+    sessionsIn(above);
+    await run(['setup'], 'compare\n1\n');
+    sessionsIn();
+    expect((await run(['setup'], 'compare\nnone\n')).out).toContain('repositories. Picked.\n');
+  });
+
+  it.each(['compare\n7\n', 'compare\nyes\n', 'compare\n\n', 'compare\n', 'both\n', '\n', ''])('changes nothing on the answer %j', async (answer) => {
+    sessionsIn(one);
     expect(await run(['setup'], answer)).toMatchObject({ code: 1, err: expect.stringContaining('nothing was changed') });
     expect(existsSync(join(busHome, 'entire.json'))).toBe(false);
   });
 
-  it.each(['setup', 'off'])('%s wants the owner at a terminal', async (command) => {
+  it.each(['setup', 'off', 'held'])('%s wants the owner at a terminal', async (command) => {
     expect((await run([command], '1\n', false)).err).toBe('murmur entire ' + command + ': run it yourself, in a terminal\n');
     vi.stubEnv('CLAUDECODE', '1');
     expect((await run([command])).err).toContain("the owner's decision");
@@ -2066,10 +2094,15 @@ describe('entire', () => {
     expect(existsSync(join(busHome, 'entire.json'))).toBe(false);
   });
 
-  it('works without a broker, with the current folder', async () => {
+  it('wants a broker to say who asks, but not for off', async () => {
     process.env.MURMUR_HOME = join(root, 'alone');
-    expect((await run(['setup'], '1\n')).code).toBe(0);
+    for (const command of ['setup', 'held']) {
+      expect((await run([command], 'compare\n1\n')).err).toContain('start it with: murmur serve --daemon');
+    }
+    expect(existsSync(join(root, 'alone', 'entire.json'))).toBe(false);
     expect((await run(['off'])).code).toBe(0);
+    // Without a broker the current folder is what is shown.
+    expect((await run([])).out).toContain('one (' + one + ')');
   });
 
   it('does not take a broker that refuses for a yes', async () => {
@@ -2078,8 +2111,9 @@ describe('entire', () => {
     expect(await run(['setup'])).toMatchObject({ code: 1, err: 'no\n' });
   });
 
-  it('says in words what a repository that is set up has, and that Entire is old', async () => {
-    const dir = join(root, 'full');
+  // A repository that Entire is set up in, with an Entire that is too old in front.
+  function setUpByOthers(name: string): { dir: string; old: string } {
+    const dir = join(root, name);
     newRepo(dir);
     mkdirSync(join(dir, '.entire'));
     writeFileSync(join(dir, '.entire', 'settings.json'), '{}');
@@ -2091,8 +2125,17 @@ describe('entire', () => {
     fakeTool(old, 'entire', "say('Entire CLI 0.13.0');");
     vi.stubEnv('PATH', old + ':' + process.env.PATH!);
     vi.spyOn(process, 'cwd').mockReturnValue(dir);
+    return { dir, old };
+  }
+
+  it('says in words what a repository that is set up has, and that Entire is old', async () => {
+    const { dir } = setUpByOthers('full');
     expect((await run([])).out).toBe('mode: off\nEntire: 0.13.0 (older than 0.14.1)\nfull (' + dir + '): Entire is on, with committed settings, ' +
       "checkpoints go to no known place, upload automatic, Entire's Git hooks are in its hooks folder, recorded by the project's own hooks\n");
+  });
+
+  it('says when the settings are local only, the hooks are elsewhere or Entire fails', async () => {
+    const { dir, old } = setUpByOthers('fuller');
     rmSync(join(dir, '.entire', 'settings.json'));
     writeFileSync(join(dir, '.entire', 'settings.local.json'), '{}');
     expect((await run([])).out).toContain('Entire is on, with local settings only');
@@ -2108,12 +2151,18 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
   it('passes over a folder of a session that holds no repository', async () => {
     mkdirSync(join(root, 'empty'), { recursive: true });
     await announce('e4', join(root, 'empty'));
-    expect((await run(['setup'], 'none\n')).out).not.toContain('the folder ');
+    expect((await run(['setup'], 'compare\nnone\n')).out).not.toContain('the folder ');
   });
 
   it('does not go on when the broker fails at listing its sessions', async () => {
     vi.spyOn(MurmurClient.prototype, 'request').mockResolvedValueOnce({ handle: 'renn', owner: true }).mockRejectedValueOnce(new Error('no list'));
     expect(await run(['setup'])).toMatchObject({ code: 1, err: 'no list\n' });
+  });
+
+  it('offers the current folder when the broker goes away before it lists its sessions', async () => {
+    vi.spyOn(MurmurClient.prototype, 'request').mockResolvedValueOnce({ handle: 'renn', owner: true })
+      .mockRejectedValueOnce(new MurmurError('broker_down', 'gone'));
+    expect((await run(['setup'], 'compare\nnone\n')).out).toContain('1. one (');
   });
 
   it('lists a picked repository that is gone', async () => {
@@ -2140,6 +2189,315 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
 
   it.each([[['setup', 'now']], [['record']], [['off', '--json']], [['compare', '--days', '31']], [['compare', '--days']], [['compare', 'x']]])('shows the usage for %j', async (argv) => {
     expect(await run(argv)).toMatchObject({ code: 1, err: expect.stringContaining('usage: murmur entire') });
+  });
+
+  // The command a hook leaves behind: silent, and nothing but the session-end it is given.
+  it.each<[string, string, boolean, number]>([
+    ['the payload of a session-end', JSON.stringify({ session_id: 'u1', cwd: one }), false, 1],
+    ['nothing on stdin', '', false, 0],
+    ['a terminal', 'ignored', true, 0],
+  ])('upload says nothing and ends with 0 for %s', async (_name, text, terminal, count) => {
+    const order: string[] = [];
+    const sessionEnd = vi.fn(async () => void order.push('event'));
+    // An upload that fails says nothing either.
+    const upload = vi.fn(async () => { order.push('upload'); throw new Error('x'); });
+    vi.doMock('../src/entire-record.js', () => ({ sessionEnd }));
+    vi.doMock('../src/entire-upload.js', () => ({ upload }));
+    expect(await run(['upload'], text, terminal)).toEqual({ code: 0, out: '', err: '' });
+    expect(order).toEqual(count === 1 ? ['event', 'upload'] : ['upload']);
+    expect(upload).toHaveBeenCalledWith(busHome, { ended: count === 1 });
+    vi.doUnmock('../src/entire-record.js');
+    vi.doUnmock('../src/entire-upload.js');
+  });
+
+  it('passes the session-end on although another upload holds the lock', async () => {
+    const bin = mkdtempSync(join(root, 'ends-'));
+    const tool = fakeTool(bin, 'entire', '');
+    vi.stubEnv('PATH', bin + ':' + process.env.PATH!);
+    writeFileSync(join(busHome, 'entire.json'), JSON.stringify({ mode: 'record', repos: [{ dir: one, shared: join(one, '.git'), name: 'one', place: 'private', since: 1 }] }));
+    const lock = join(busHome, 'entire-upload.lock');
+    writeFileSync(lock, '');
+    spawnState.real = true;
+    expect(await run(['upload'], JSON.stringify({ session_id: 'u2', cwd: one }), false)).toEqual({ code: 0, out: '', err: '' });
+    spawnState.real = false;
+    expect(tool.calls().map((c) => c.args.join(' '))).toEqual(['hooks claude-code session-end']);
+    rmSync(lock);
+  });
+
+  describe('setup for record', () => {
+    const tools = join(root, 'record-bin');
+    const WORD = 'Zebra.Lamp';
+    // The name of a repository with an origin.
+    const AA = 'acme/hidden';
+    let dir = '';
+    let other = '';
+    let mine = '';
+    // What setup asks of src/entire-setup.ts, which has its own tests: a real one takes a second of processes.
+    let done: unknown[] = [];
+    let refuses: Record<string, string> = {};
+    let left: Array<{ file: string; why: string; lines?: string[] }> = [];
+    let known: () => string[] = () => [];
+    let modeAtTakeBack: unknown;
+    const fake = {
+      setUp: async (_home: string, repo: { name: string }, choice: object) => {
+        done.push(['setUp', repo.name, choice]);
+        return refuses[repo.name] === undefined ? null : { reason: refuses[repo.name] };
+      },
+      takeBack: async (_home: string, shared: string | null) => {
+        modeAtTakeBack = file().mode;
+        done.push(['takeBack', shared]);
+        return left;
+      },
+      setWords: async (_home: string, words: string[]) => {
+        done.push(['words', words]);
+        return words.some((w) => w.length < 3) ? { reason: 'a word needs at least 3 characters' } : null;
+      },
+      wordsOf: () => known(),
+    };
+
+    beforeAll(() => {
+      mkdirSync(tools);
+      fakeEntire(tools);
+    });
+    beforeEach(() => {
+      const at = mkdtempSync(join(root, 'rec-'));
+      dir = join(at, 'aa');
+      other = join(at, 'bb');
+      mine = join(at, 'user');
+      mkdirSync(mine);
+      newRepo(dir, 'https://example.com/acme/hidden.git');
+      newRepo(other);
+      done = [];
+      refuses = {};
+      left = [];
+      known = () => ['one word'];
+      vi.stubEnv('HOME', mine);
+      vi.stubEnv('PATH', tools + ':' + process.env.PATH!);
+      vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+      vi.doMock('../src/entire-setup.js', () => fake);
+      sessionsIn(dir);
+      spawnState.real = true;
+    });
+    afterEach(() => {
+      spawnState.real = false;
+      vi.doUnmock('../src/entire-setup.js');
+      vi.restoreAllMocks();
+    });
+
+    const setup = (...answers: string[]): ReturnType<typeof run> => run(['setup'], answers.map((a) => a + '\n').join(''));
+    const picks = (): unknown => file().repos;
+    const shared = (repo = dir): string => join(repo, '.git');
+    const remote = 'github:acme/hidden';
+    // As a setup of murmur's leaves a repository behind: in the journal, with Entire's settings and Git hooks.
+    function prepared(place: 'here' | 'private', whole = false, repos = true): void {
+      mkdirSync(join(dir, '.entire'));
+      writeFileSync(join(dir, '.entire', whole ? 'settings.json' : 'settings.local.json'), '{}');
+      writeFileSync(join(shared(), 'hooks', 'post-commit'), 'entire hooks git post-commit\n');
+      if (whole) {
+        mkdirSync(join(dir, '.claude'));
+        writeFileSync(join(dir, '.claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: 'entire hooks claude-code stop' }] }] } }));
+      }
+      writeFileSync(join(busHome, 'entire.json'), JSON.stringify({
+        mode: 'record', changes: [{ repo: null, file: join(mine, 'words'), had: null, left: null }, { repo: shared(), file: join(dir, '.entire'), had: null, left: 'dir' }],
+        repos: repos ? [{ dir, shared: shared(), name: AA, place, since: 1, ...(place === 'private' ? { remote } : {}) }] : [],
+      }));
+    }
+
+    it('sets a repository up for real, says what it writes first, and shows the number of words only', async () => {
+      vi.doUnmock('../src/entire-setup.js');
+      const got = await setup('record', '1', '', '', WORD, '', 'yes');
+      expect(got).toMatchObject({ code: 0, err: '' });
+      expect(got.out).toContain(AA + ': .entire/settings.local.json, .entire/ in .git/info/exclude, the manual upload policy and Entire\'s Git hooks\n');
+      expect(got.out).toContain('1 word of yours into');
+      expect(got.out).toContain('record is on for 1 repositories');
+      expect(got.out).not.toContain('Zebra');
+      expect(existsSync(join(dir, '.entire', 'settings.local.json'))).toBe(true);
+      expect(textOf(join(mine, '.config', 'entire', 'settings.json'))).toContain('murmur-1');
+      expect(picks()).toMatchObject([{ name: AA, place: 'here' }]);
+    });
+
+    it('changes nothing where the place stays, and shows how many words there are', async () => {
+      prepared('here');
+      const got = await setup('record', '1', '', '', '', 'yes');
+      expect(got.out).toContain(': 1 now.');
+      expect(got.out).toContain(AA + ': stays as it is\n');
+      expect(done).toEqual([]);
+      expect(picks()).toMatchObject([{ place: 'here' }]);
+    });
+
+    it('takes the words out for none, and takes a repository back that is picked no more', async () => {
+      prepared('here');
+      sessionsIn(dir, other);
+      // The number of bb in the list, which follows the order of the folders.
+      const number = /(\d)\. bb \(/.exec((await setup('compare', 'none')).out)![1]!;
+      const got = await setup('record', number, '', '', 'none', 'yes');
+      expect(got.out).toContain('  ' + AA + ': murmur takes its setup back\n');
+      expect(done).toEqual([['words', []], ['takeBack', shared()], ['setUp', 'bb', { place: 'here', whole: false }]]);
+      expect(picks()).toMatchObject([{ name: 'bb' }]);
+    });
+
+    it('takes a repository back and sets it up anew for another place', async () => {
+      prepared('here');
+      const got = await setup('record', '1', 'private', remote, 'project', '', 'yes');
+      expect(got.out).toContain(AA + ': murmur takes its setup back first, then writes .claude/settings.json, .entire/settings.json');
+      expect(done).toEqual([['takeBack', shared()], ['setUp', AA, { place: 'private', whole: true, remote }]]);
+      expect(picks()).toMatchObject([{ place: 'private', remote }]);
+    });
+
+    it('keeps place, repository and whole project for Enter', async () => {
+      prepared('private', true);
+      const got = await setup('record', '1', '', '', '', '', 'yes');
+      expect(got.out).toContain('Enter: ' + remote);
+      expect(got.out).toContain('Enter: project');
+      expect(got.out).toContain('Something records here already');
+      expect(got.out).toContain(AA + ': stays as it is');
+      expect(done).toEqual([]);
+    });
+
+    it('leaves what is set up standing for compare', async () => {
+      prepared('private');
+      const got = await setup('compare', '1');
+      expect(got.code).toBe(0);
+      expect(got.out).not.toContain('Go on?');
+      expect(done).toEqual([]);
+      expect(picks()).toMatchObject([{ place: 'private', remote }]);
+    });
+
+    it('keeps or takes back what murmur set up although it is not picked any more', async () => {
+      prepared('here', false, false);
+      // Picked for compare again, it stays as it is, with nothing to say where its checkpoints go.
+      await setup('compare', '1');
+      expect(done).toEqual([]);
+      expect(picks()).toMatchObject([{ name: AA, place: 'as-is' }]);
+      writeFileSync(join(busHome, 'entire.json'), JSON.stringify({ ...file(), repos: [] }));
+      sessionsIn(other);
+      const got = await setup('compare', '1', 'yes');
+      expect(got.out).toContain('  ' + shared() + ': murmur takes its setup back\n');
+      expect(got.out).not.toContain('A checkpoint holds');
+      expect(done).toEqual([['takeBack', shared()]]);
+    });
+
+    it('keeps the others when one repository fails, and does not pick that one', async () => {
+      sessionsIn(dir, other);
+      refuses = { bb: 'Git takes its hooks from elsewhere' };
+      const got = await setup('record', 'all', '', '', '', '', '', 'yes');
+      expect(got.code).toBe(1);
+      expect(got.err).toBe('murmur entire setup: bb: Git takes its hooks from elsewhere\n');
+      expect(picks()).toMatchObject([{ name: AA }]);
+    });
+
+    it('does not pick a repository whose earlier setup cannot be taken back', async () => {
+      prepared('here');
+      left = [{ file: 'the-hook', why: 'changed', lines: ['entire hooks git post-commit'] }];
+      const got = await setup('record', '1', 'code', '', '', 'yes');
+      expect(got.code).toBe(1);
+      expect(got.err).toBe('not put back: the-hook: changed\n  entire hooks git post-commit\nmurmur entire setup: ' + AA + ': its earlier setup could not be taken back\n');
+      expect(done).toEqual([['takeBack', shared()]]);
+      expect(picks()).toEqual([]);
+    });
+
+    it('changes nothing in a repository another has set up', async () => {
+      mkdirSync(join(dir, '.entire'));
+      writeFileSync(join(dir, '.entire', 'settings.json'), '{}');
+      const got = await setup('record', '1', '', 'yes');
+      expect(got.out).toContain(AA + ': nothing is written there');
+      expect(done).toEqual([]);
+      expect(picks()).toMatchObject([{ place: 'as-is' }]);
+    });
+
+    it.each<[string, string[]]>([
+      ['no place', ['record', '1']],
+      ['a place that is none', ['record', '1', 'public']],
+      ['no repository for private', ['record', '1', 'private']],
+      ['a repository that is no address', ['record', '1', 'private', 'acme/hidden']],
+      ['an empty answer for private', ['record', '1', 'private', '']],
+      ['nothing about the project', ['record', '1', '']],
+      ['another answer about the project', ['record', '1', '', 'both']],
+      ['words that never end', ['record', '1', '', '', 'Zebra']],
+      ['a word that is too short', ['record', '1', '', '', 'ab', '', 'yes']],
+      ['no at the end', ['record', '1', '', '', '', 'no']],
+      ['no end', ['record', '1', '', '', '']],
+    ])('changes nothing for %s', async (_name, answers) => {
+      const got = await setup(...answers);
+      expect(got.out + got.err).toContain('nothing was changed');
+      expect(existsSync(join(busHome, 'entire.json'))).toBe(false);
+      expect(done.filter((d) => (d as string[])[0] !== 'words')).toEqual([]);
+    });
+
+    it('changes nothing when Entire does not take the words', async () => {
+      vi.spyOn(fake, 'setWords').mockResolvedValueOnce({ reason: 'Entire does not take these words' });
+      expect(await setup('record', '1', '', '', 'Zebra', '', 'yes')).toMatchObject({ code: 1, err: 'murmur entire setup: Entire does not take these words\nnothing was changed\n' });
+      expect(existsSync(join(busHome, 'entire.json'))).toBe(false);
+    });
+
+    it('keeps a repository out of the pick while it changes, so no event writes into it', async () => {
+      prepared('here');
+      let during: unknown;
+      vi.spyOn(fake, 'setUp').mockImplementationOnce(async () => {
+        during = picks();
+        return null;
+      });
+      await setup('record', '1', 'code', '', '', 'yes');
+      expect(during).toEqual([]);
+      expect(picks()).toMatchObject([{ place: 'code' }]);
+    });
+
+    it('says when the words there cannot be read', async () => {
+      known = () => { throw new Error('damaged'); };
+      expect((await setup('record', '1', '', '', '', 'no')).out).toContain('what is there cannot be read');
+    });
+
+    it('turns off before it takes anything back, and names what stays', async () => {
+      prepared('here');
+      left = [{ file: 'f', why: 'w' }];
+      expect(await run(['off'])).toEqual({ code: 1, out: 'off. The picked repositories and the notes stay.\n', err: 'not put back: f: w\n' });
+      expect(modeAtTakeBack).toBe('off');
+      expect(done).toEqual([['takeBack', null]]);
+      expect((await run([])).out).toContain('not put back: ' + join(dir, '.entire') + '\n');
+    });
+
+    it('shows what the uploads found, what was lost and which sessions are too long', async () => {
+      const shared = join(dir, '.git');
+      writeFileSync(join(busHome, 'entire.json'), JSON.stringify({ mode: 'record', repos: [{ dir, shared, name: AA, place: 'here', since: 1 }] }));
+      writeFileSync(join(busHome, 'entire-state.json'), JSON.stringify({
+        lost: { [shared]: { at: 0, event: 'stop', why: 'Entire ended with 1' } },
+        sessions: { s9: { mb: 120, at: 0 } },
+        uploads: { [shared]: { at: 0, waiting: 3, held: 1, kinds: ['a web token', 'one of your words'], uploaded: 2, changed: 0, failed: 0, why: 'the time was over' } },
+      }));
+      const got = (await run([])).out;
+      expect(got).toContain(AA + ': last upload 1970-01-01T00:00:00.000Z, 3 waited, 2 uploaded, 0 changed, 0 failed, 1 held (a web token; one of your words): the time was over\n');
+      expect(got).toContain(AA + ': the last event that did not reach Entire: stop, 1970-01-01T00:00:00.000Z: Entire ended with 1\n');
+      expect(got).toContain('session s9 is over the size limit (120 MB): nothing more of it is passed on\n');
+      writeFileSync(join(busHome, 'entire-state.json'), JSON.stringify({ uploads: { [shared]: { at: 0, waiting: 0, held: 0, kinds: [], uploaded: 0, changed: 0, failed: 0 } } }));
+      expect((await run([])).out).toContain('0 failed, 0 held\n');
+      expect(JSON.parse((await run(['--json'])).out)).toMatchObject({ notBack: [], state: { uploads: { [shared]: { waiting: 0 } } } });
+    });
+
+    const item = { repo: 'aa', checkpoint: '01ABC', kind: 'a key of OpenAI, Anthropic, Stripe or similar', start: 'sk-a', length: 30, hash: 'h1' };
+    const withHeld = async (found: object[], answers: string): Promise<{ out: string; passed: unknown[] }> => {
+      const pass = vi.fn();
+      vi.doMock('../src/entire-upload.js', () => ({ held: async () => found, pass }));
+      const got = await run(['held'], answers);
+      vi.doUnmock('../src/entire-upload.js');
+      expect(got.code).toBe(0);
+      return { out: got.out, passed: pass.mock.calls.map((c) => c[1]) };
+    };
+
+    it('asks about each held value, and never about a word or what it could not look through', async () => {
+      const got = await withHeld([
+        item, { ...item, hash: 'h2', start: 'a\nb' }, { repo: 'aa', checkpoint: '01ABC', kind: 'one of your words', start: '', length: 0, hash: '' },
+        { repo: 'aa', checkpoint: '', kind: 'not looked at: Entire was not found', start: '', length: 0, hash: '' },
+      ], 'yes\nno\n');
+      expect(got.passed).toEqual(['h1']);
+      const key = 'aa, checkpoint 01ABC: a key of OpenAI, Anthropic, Stripe or similar; starts with ';
+      expect(got.out).toBe(key + '"sk-a", 30 characters\npass it? yes / no\n' + key + '"a b", 30 characters\npass it? yes / no\n' +
+        'aa, checkpoint 01ABC: one of your words\naa: not looked at: Entire was not found\n');
+    });
+
+    it('passes nothing when the input ends, and says when nothing is held', async () => {
+      expect((await withHeld([item], '')).passed).toEqual([]);
+      expect((await withHeld([], '')).out).toBe('nothing is held back\n');
+    });
   });
 
   // The hook answers the same, whatever becomes of the note.

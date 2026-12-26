@@ -68,14 +68,65 @@ Renames the agent session the command runs in; messages, deliveries and groups a
 murmur entire [--json]
 murmur entire setup
 murmur entire off
+murmur entire held
 murmur entire compare [--days N] [--json]
 ```
 
-Shows how this computer records its Claude Code sessions with Entire, and compares that with what murmur would pass on. murmur records and uploads nothing. Claude Code sessions only.
+Shows how this computer records its Claude Code sessions with Entire, lets murmur record them, and compares Entire's checkpoints with what murmur would pass on. Claude Code sessions only.
 
-`murmur entire` prints the mode, the version of Entire and one line for each repository: whether Entire is on and with which settings, with Entire on where checkpoints go and automatic, manual or no upload, whether Entire's Git hooks are there, who records the project, and since when a picked repository is counted. It shows the picked repositories, else those of the current folder.
+`murmur entire` prints the mode, the version of Entire and one line for each repository: whether Entire is on and with which settings, with Entire on where checkpoints go and automatic, manual or no upload, whether Entire's Git hooks are there, who records the project, and since when a picked repository is counted. It shows the picked repositories, else those of the current folder. For a picked repository it also shows the last upload (how many checkpoints waited, were uploaded, changed, failed and are held, with the kinds and the reason when something stopped it) and the last event that did not reach Entire. It names the sessions over the size limit (`limitMb` in `entire.json`, 100 MB unless set) and, in the mode `off`, the files that could not be put back.
 
-`setup` lists the repositories of the folders in which sessions of this computer run (without a broker: the current folder) and takes numbers, `all` or `none`. The answer replaces what was picked before, and `none` changes nothing. `all` takes every repository and no folder. A folder above repositories is a choice of its own: the whole conversation goes into each of these repositories. `setup` then turns the mode `compare` on. `off` turns it off and keeps the picked repositories and the notes. Both want a terminal and refuse inside an agent's session.
+`setup`, `off` and `held` want a terminal and refuse inside an agent's session. `setup` and `held` also want a running broker (`murmur serve --daemon`), which is what tells an agent's session from you. `off` works without one.
+
+### setup
+
+`setup` asks first: `compare` or `record`. Then it lists the folders above repositories in which sessions of this computer run, then the repositories, numbered through. It takes numbers (for example `1 3`), `all` or `none`. The answer replaces what was picked before, and `none` changes nothing. A folder stands for every repository directly in it, and the whole conversation goes into each of them. `all` takes every repository and no folder, and names the folders it left out: a session started above a repository is only covered through its folder.
+
+With `record` it then asks for each repository where its checkpoints go. Enter keeps what there is, else `here`.
+
+| Place | Where the checkpoints go |
+| --- | --- |
+| `here` | They stay on this computer. |
+| `private` | To the repository you name, as `github:owner/name` or `gitlab:owner/name`, which must not be public. |
+| `code` | To `origin`, when no push address of it is public. |
+| `as-is` | Entire is set up there by somebody else: murmur changes and uploads nothing. No other place is offered. |
+
+Whether a place is public is asked of the Git host: first as a stranger, then with your own Git login. A place that cannot be told is refused.
+
+It also asks whether the setup is only for you or for the whole project. For you it writes `.entire/settings.local.json`, the line `.entire/` in `.git/info/exclude`, Entire's manual upload policy and Entire's Git hooks. For the whole project it writes `.claude/settings.json`, `.entire/settings.json`, `.entire/.gitignore` and `.entire/settings.local.json`, and turns Entire's automatic upload off for everybody else. A repository whose Git hooks lie elsewhere than in its own hooks folder is refused unless Entire is in them already (for the whole project always).
+
+Last come your own words that must never be in a checkpoint, one on a line, at least 3 characters each (spaces around it not counted). Only their number is shown. An empty first line keeps them, `none` takes them out. They go into `custom_redactions` of `~/.config/entire/settings.json`. Then `setup` lists what it will write and asks once.
+
+A repository that is no longer picked is taken back, and one whose place changes is taken back and set up anew. When one repository fails, the others stay set up, the reason is shown, that one is not picked and the command ends with 1. Choosing `compare` leaves what is set up standing.
+
+### What record does
+
+The hook of a Claude Code session passes session start, prompt, stop and session end on to Entire for the picked repositories, unless a hook of Entire's own records the project already. **A turn waits for Entire**: up to 10 s at a session start and a prompt, 30 s at a stop. Entire's output is thrown away, so recording adds nothing to the session's context. A session end is passed on in a process of its own.
+
+After a stop (with a `private` or `code` repository) and after a session end, murmur uploads in the background: one upload at a time, at most every 10 minutes for a repository (not counted after a session end), 2 minutes in total. It uploads a checkpoint only when all of this holds:
+
+- Entire would send it to the place that was picked, and that place is not public now. Both are asked again right before the upload, and so are your setup and your words. When something changed, nothing is uploaded.
+- Every file of every version of it, the names of these files, and the messages of these commits hold no private key, no token of a known shape, no password in an address and none of your words.
+- Every file is text and no larger than 256 MB.
+
+A key, token or password counts as harmless when it already stands in a text file of the origin's default branch, or when you passed it with `held`. Your Git name in the author line of a commit is not looked at, only the message. Your words are not looked for in the data of pictures and other files a session read, in Claude's signatures and in its ids: these are random letters, where a short word stands by chance. A checkpoint that cannot be read is held alone, and the others still go. Whatever cannot be read or told holds back.
+
+### held
+
+`held` shows each value that holds a checkpoint back: its repository, checkpoint, kind, first four characters and length, and asks `pass it? yes / no`. A passed value is kept only as a salted hash. A word of your own list is shown as `one of your words`, without its characters, and can never be passed.
+
+### off
+
+`off` first sets the mode `off`, then takes back what murmur wrote: files that are as murmur left them get their old content back, in changed JSON files only murmur's keys go back, and a Git hook that changed since is named with the lines to remove. What cannot be put back is named and the command ends with 1. Checkpoints already made stay.
+
+### Limits
+
+- File names are not filtered by Entire. Only murmur's look before an upload reads them.
+- Entire's own filter looks for one of your words only as you typed it. A text that stores an accent as a sign of its own keeps the word in the checkpoint on this computer; murmur finds it before an upload and does not upload that checkpoint. It can never be passed, as any of your words.
+- After a setup that was killed half way, an edit made before taking back is overwritten in a file that carries Entire's marker.
+- Where `.entire/` was there before, Entire's own `.gitignore` can show up in it after `off`.
+
+### compare
 
 In the mode `compare`, the hook of a Claude Code session notes each session start, prompt, stop and session end for the picked repositories in a file for each day in the murmur home. Files older than 30 days are removed at a session start. The hook's answer does not change, no Entire process is started and no other file is written.
 

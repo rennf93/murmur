@@ -1,11 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
 import { Socket } from 'node:net';
-import { networkInterfaces, tmpdir } from 'node:os';
+import { hostname, networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Access } from '../src/access.js';
 import { proof } from '../src/address.js';
 import { NtfyFile } from '../src/ntfy.js';
@@ -17,6 +18,7 @@ import { startDashboard } from '../src/dashboard.js';
 import type { Dashboard, DashboardClient, DashboardOptions } from '../src/dashboard.js';
 import { MurmurError } from '../src/protocol.js';
 import { loopbackPort } from './fixtures/port.js';
+import { fakeEntire, fakeHosts, fakeTool, git, newRepo, textOf } from './fixtures/tools.js';
 
 // Real HTTP to 127.0.0.1 against a fake broker client. The poll timer
 // is set far out of reach; tests drive dash.poll() themselves, so no sleeps.
@@ -1549,5 +1551,244 @@ describe('the commit routes', () => {
     expect((await get('/api/work')).body).toEqual({ here: true, ...off });
     responder = () => { throw new MurmurError('bad_request', 'only the dashboard reads the commits'); };
     expect((await get('/api/work')).status).toBe(400);
+  });
+});
+
+describe('the Entire routes', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'me-dash-')));
+  const bin = join(root, 'bin');
+  const work = join(root, 'work');
+  const aa = join(work, 'aa');
+  const bb = join(work, 'bb');
+  const user = join(root, 'user');
+  // A repository with an origin is named after it.
+  const AA = 'acme/hidden';
+  const words = join(user, '.config', 'entire', 'settings.json');
+  const shared = (repo: string): string => join(repo, '.git');
+  const setupFile = join(home, 'entire.json');
+  const HOOK = join(aa, '.git', 'hooks', 'post-commit');
+  const get = (remote = false): Promise<Answer> => call(dash, 'GET', '/api/entire', { remote });
+  const post = (path: string, body: unknown = {}, remote = false): Promise<Answer> => call(dash, 'POST', '/api/entire' + path, { body, remote });
+  const said = (a: Answer): [number, unknown] => [a.status, (a.body.error as { message: string } | undefined)?.message];
+  const sessions = (msg: Record<string, unknown>): unknown => (msg.type === 'status' ? { peers: [{ cwd: work, machine: hostname() }, { cwd: '/elsewhere', machine: 'other' }] } : {});
+  const record = (...repos: object[]): object => ({ mode: 'record', folders: [], repos });
+  // As the page does it: what the plan says goes back with the answer.
+  const goOn = async (answer: object): Promise<Answer> => post('', { ...answer, seen: (await post('/plan', answer)).body.writes });
+  const LINE = AA + ": .entire/settings.local.json, .entire/ in .git/info/exclude, the manual upload policy and Entire's Git hooks";
+  const WORD = "1 word of yours into Entire's settings of your user";
+  const written = (over: object): void => writeFileSync(setupFile, JSON.stringify({ mode: 'record', ...over }));
+  const picked = (place = 'here'): object => ({ dir: aa, shared: shared(aa), name: AA, place, since: 1, ...(place === 'private' ? { remote: 'github:acme/notes' } : {}) });
+  // A journal as a setup leaves it, whose hook somebody changed since and whose folder holds a file of another's.
+  function changedSince(): void {
+    mkdirSync(join(aa, '.entire'));
+    writeFileSync(join(aa, '.entire', 'notes.txt'), 'x');
+    writeFileSync(HOOK, '#!/bin/sh\nentire hooks git post-commit\necho own\n');
+    written({ repos: [picked()], changes: [
+      { repo: shared(aa), file: join(aa, '.entire'), had: null, left: 'dir' },
+      { repo: shared(aa), file: HOOK, had: null, left: 'as murmur left it' },
+    ] });
+  }
+  // Every file of the repositories, the user and murmur's home.
+  const everything = (): string[] => [work, user, home].flatMap((top) => readdirSync(top, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)).sort().map((f) => f + ' ' + readFileSync(f, 'base64')));
+
+  beforeAll(() => {
+    mkdirSync(bin);
+    fakeEntire(bin);
+    fakeHosts(bin, execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(root, 'asked'));
+    // Made once and copied: git init for each test is slow.
+    newRepo(join(root, 'made', 'aa'), 'https://example.com/acme/hidden.git');
+    newRepo(join(root, 'made', 'bb'));
+    // macOS looks a new program over at its first run, which takes long.
+    for (const tool of ['git', 'entire']) execFileSync(join(bin, tool), ['version']);
+  });
+  beforeEach(() => {
+    rmSync(work, { recursive: true, force: true });
+    rmSync(user, { recursive: true, force: true });
+    for (const name of ['entire.json', 'entire-state.json']) rmSync(join(home, name), { force: true });
+    mkdirSync(user);
+    cpSync(join(root, 'made'), work, { recursive: true });
+    vi.stubEnv('HOME', user);
+    vi.stubEnv('PATH', bin + ':' + process.env.PATH!);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    vi.stubEnv('CLAUDE_PROJECT_DIR', '');
+    responder = sessions;
+    access.set({ sharing: true });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    access.set({ sharing: false });
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it('shows what is set up from files alone, and starts no process', async () => {
+    const none = mkdtempSync(join(root, 'none-'));
+    const tools = [fakeTool(none, 'entire', ''), fakeTool(none, 'git', '')];
+    vi.stubEnv('PATH', none);
+    expect((await get()).body).toEqual({ here: true, mode: 'off', limitMb: 100, repos: [], folders: [], words: [], long: [], notBack: [] });
+    const last = { at: 2, waiting: 1, held: 1, kinds: ['one of your words'], uploaded: 0, changed: 0, failed: 0 };
+    const lost = { at: 3, event: 'stop', why: 'Entire ended with 1' };
+    written({ repos: [picked('private'), { ...picked(), shared: 'x', name: 'x' }], folders: [work], changes: [{ file: 'f' }] });
+    writeFileSync(join(home, 'entire-state.json'), JSON.stringify({ uploads: { [shared(aa)]: last }, lost: { [shared(aa)]: lost }, sessions: { s9: { mb: 120, at: 0 } } }));
+    mkdirSync(join(user, '.config', 'entire'), { recursive: true });
+    writeFileSync(words, JSON.stringify({ user_redaction: { all: { custom_redactions: { 'murmur-1': '(?i)Zebra' } } } }));
+    expect((await get()).body).toMatchObject({
+      mode: 'record', folders: [work], words: ['Zebra'], long: [{ session: 's9', mb: 120 }], notBack: [],
+      repos: [{ name: AA, place: 'private', remote: 'github:acme/notes', since: 1, last, lost }, { name: 'x' }],
+    });
+    expect((await get(true)).body).toMatchObject({ here: false, words: 1 });
+    written({ mode: 'off', changes: [{ file: 'f' }, { file: 'f' }] });
+    writeFileSync(words, 'no');
+    expect((await get(true)).body).toMatchObject({ words: null, notBack: ['f'] });
+    expect(tools.flatMap((t) => t.calls())).toEqual([]);
+  });
+
+  it('passes on a setup it cannot read at all', async () => {
+    mkdirSync(setupFile);
+    try {
+      expect((await get()).status).toBe(500);
+      expect((await post('/look')).status).toBe(500);
+    } finally {
+      rmSync(setupFile, { recursive: true });
+    }
+  });
+
+  it('looks at the folders of the sessions and what is in them', async () => {
+    // What murmur set up keeps its place and repository.
+    written({ mode: 'compare', repos: [picked('private')], changes: [{ repo: shared(aa), file: 'f', had: null, left: null }] });
+    expect((await post('/look')).body).toEqual({
+      version: '0.14.1', recentEnough: true, records: false,
+      folders: [{ folder: work, names: [AA, 'bb'], repos: [shared(aa), shared(bb)], picked: false }],
+      repos: [[aa, AA], [bb, 'bb']].map(([dir, name]) => ({
+        shared: shared(dir!), name, dir, says: expect.stringContaining('Entire is off, ') as string,
+        picked: name === AA, asIs: false, whole: false, ...(name === AA ? { place: 'private', remote: 'github:acme/notes' } : { place: 'here' }),
+      })),
+    });
+  });
+
+  it('offers only what is picked without a broker, and never a folder of its own', async () => {
+    responder = () => { throw new MurmurError('broker_down', 'the broker is not running'); };
+    vi.spyOn(process, 'cwd').mockReturnValue(bb);
+    expect((await post('/look')).body).toMatchObject({ folders: [], repos: [] });
+    written({ repos: [picked()] });
+    expect((await post('/look')).body).toMatchObject({ repos: [{ name: AA, picked: true }] });
+    responder = () => { throw new MurmurError('bad_request', 'no list'); };
+    expect(said(await post('/look'))).toEqual([400, 'no list']);
+  });
+
+  it('says what would be written, and writes nothing', async () => {
+    const before = everything();
+    const answer = { ...record({ shared: shared(aa), place: 'private', remote: 'github:acme/notes' }), words: ['Zebra'] };
+    expect((await post('/plan', answer)).body).toEqual({ writes: [LINE, WORD] });
+    expect(everything()).toEqual(before);
+  });
+
+  it('writes nothing when it is not what the owner saw', async () => {
+    const answer = record({ shared: shared(aa) });
+    const { writes } = (await post('/plan', answer)).body;
+    // Somebody else sets the repository up in between.
+    mkdirSync(join(aa, '.entire'));
+    writeFileSync(join(aa, '.entire', 'settings.json'), '{}');
+    const before = everything();
+    for (const seen of [writes, undefined]) {
+      const got = await post('', { ...answer, seen });
+      expect([got.status, code(got)]).toEqual([409, 'changed']);
+    }
+    expect(said(await post('', { ...record({ shared: shared(aa), place: 'here' }), seen: writes }))).toEqual([400, expect.stringContaining('set up there by somebody else')]);
+    expect(everything()).toEqual(before);
+  });
+
+  it('records the one that works, and says why the other does not', async () => {
+    const got = await goOn({ ...record({ shared: shared(aa) }, { shared: shared(bb), place: 'private', remote: 'github:acme/open' }), words: ['Zebra'] });
+    expect(got.body).toMatchObject({
+      view: { mode: 'record', words: ['Zebra'], repos: [{ name: AA, place: 'here' }] },
+      problems: [{ name: 'bb', why: 'the repository picked for the checkpoints is not known to be private (public)' }],
+    });
+    expect(existsSync(join(aa, '.entire', 'settings.local.json'))).toBe(true);
+    expect(existsSync(join(bb, '.entire'))).toBe(false);
+    expect(textOf(words)).toContain('murmur-1');
+  });
+
+  it('turns compare on without writing outside the home', async () => {
+    const before = git(aa, ['status', '--porcelain', '--ignored']);
+    expect((await goOn({ mode: 'compare', folders: [work], repos: [] })).body).toMatchObject({
+      view: { mode: 'compare', folders: [work], repos: [{ place: 'as-is' }, { place: 'as-is' }] }, problems: [],
+    });
+    expect(git(aa, ['status', '--porcelain', '--ignored'])).toBe(before);
+    expect(existsSync(words)).toBe(false);
+  });
+
+  it('turns off, and names what cannot be put back with the lines to take out', async () => {
+    written({ repos: [picked()] });
+    expect((await post('/off')).body).toMatchObject({ view: { mode: 'off', repos: [{ name: AA }] }, problems: [] });
+    changedSince();
+    expect((await post('/off')).body).toMatchObject({
+      view: { mode: 'off', notBack: [join(aa, '.entire'), HOOK] },
+      problems: [
+        { name: HOOK, why: 'changed since murmur set it up: take these lines out', lines: ['entire hooks git post-commit'] },
+        { name: join(aa, '.entire'), why: 'it holds files that are not murmur\'s' },
+      ],
+    });
+  });
+
+  it('does not set up anew what it cannot take back', async () => {
+    changedSince();
+    appendFileSync(join(aa, '.entire', 'notes.txt'), 'y');
+    expect((await goOn(record({ shared: shared(aa), place: 'code' }))).body).toMatchObject({
+      view: { repos: [] },
+      problems: [{ name: AA, why: 'its earlier setup could not be taken back', lines: [
+        HOOK + ': changed since murmur set it up: take these lines out', 'entire hooks git post-commit',
+        join(aa, '.entire') + ': it holds files that are not murmur\'s',
+      ] }],
+    });
+  });
+
+  it.each<[string, string, () => unknown, string]>([
+    ['a repository that is not in the list', '/plan', () => record({ shared: '/etc' }), 'not a choice: /etc'],
+    ['a folder that is not in the list', '', () => ({ mode: 'compare', folders: ['/etc'], repos: [] }), 'not a choice: /etc'],
+    ['words Entire does not take', '', () => ({ ...record({ shared: shared(aa) }), words: ['refused'], seen: [LINE, WORD] }), 'Entire does not take these words; its settings are as before'],
+  ])('refuses %s', async (_name, path, body, reason) => {
+    expect(said(await post(path, body()))).toEqual([400, reason]);
+    // Trying the words leaves an entire.json, with nothing picked and nothing noted.
+    expect(textOf(setupFile)).not.toMatch(/record|compare|file/);
+  });
+
+  it('refuses every change while the setup file is damaged, and leaves it', async () => {
+    writeFileSync(setupFile, 'no');
+    expect((await get()).body).toMatchObject({ mode: 'off', damaged: true });
+    for (const path of ['/look', '/plan', '', '/off']) {
+      expect(said(await post(path))).toEqual([400, 'the setup file is damaged; fix or delete entire.json in the murmur home']);
+    }
+    expect(readFileSync(setupFile, 'utf8')).toBe('no');
+  });
+
+  it('takes one change at a time, also when another program makes the other', async () => {
+    const changing = join(home, 'entire-changing.json');
+    const other = (pid: number, at = Date.now()): void => writeFileSync(changing, JSON.stringify({ pid, at }));
+    // The process with the id 1 belongs to somebody else.
+    for (const pid of [process.pid, 1]) {
+      other(pid);
+      for (const [path, body] of [['', { mode: 'compare', folders: [], repos: [{ shared: shared(aa) }], seen: [] }], ['/off', {}]] as const) {
+        const busy = await post(path, body);
+        expect([...said(busy), code(busy)]).toEqual([409, 'murmur is still changing the setup', 'busy']);
+      }
+    }
+    expect(existsSync(setupFile)).toBe(false);
+    // Left by one that died, also when its id is in use again.
+    for (const left of [() => other(spawnSync('true').pid), () => other(process.pid, Date.now() - 3_600_000)]) {
+      left();
+      expect((await post('/off')).status).toBe(200);
+      expect(existsSync(changing)).toBe(false);
+    }
+  });
+
+  it('changes nothing for another device', async () => {
+    for (const path of ['/look', '/plan', '', '/off']) {
+      const got = await post(path, {}, true);
+      expect([got.status, code(got)]).toEqual([403, 'only_here']);
+    }
+    expect(existsSync(setupFile)).toBe(false);
   });
 });

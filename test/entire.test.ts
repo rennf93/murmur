@@ -67,7 +67,8 @@ describe('entire.json', () => {
       good, { ...pick('b'), remote: 7 }, { ...pick('c'), place: 'moon' }, { ...pick('d'), since: 'now' }, { ...pick('e'), dir: '' }, { ...pick('f'), name: undefined }, null,
     ] }));
     expect(read).toEqual({ ...EMPTY, folders: ['/f'], repos: [good, pick('b')] });
-    expect(readEntire(home({ mode: 'record', limitMb: 5, changes: [1], repos: {} }))).toEqual({ ...EMPTY, mode: 'record', limitMb: 5, changes: [1] });
+    const change = { repo: null, file: '/f', had: null, left: null };
+    expect(readEntire(home({ mode: 'record', limitMb: 5, changes: [change, 1], repos: {} }))).toEqual({ ...EMPTY, mode: 'record', limitMb: 5, changes: [change] });
   });
 
   it('counts a repository since it was picked, or since the mode last changed', () => {

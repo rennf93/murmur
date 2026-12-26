@@ -873,6 +873,83 @@ function map(q) {
   };
 }
 
+/* ---------- Entire ---------- */
+
+// The checkouts murmur "finds", all in one folder: invented. web-app has two checkpoints held back.
+const WORK = '/home/sam/Documents/client-work/studio';
+// What is on disk before murmur does anything: null where Entire is off.
+const theirs = (committed, goesTo, upload) => ({ committed, goesTo, upload, recorder: 'project' });
+const FOUND = [
+  { name: 'shop-api' }, { name: 'web-app' }, { name: 'handbook', disk: theirs(true, 'studio/handbook', 'automatic') }, { name: 'billing-worker' },
+  { name: 'mobile-client' }, { name: 'design-tokens' }, { name: 'release-tools' }, { name: 'data-pipeline' }, { name: 'support-portal' },
+].map((r) => ({ disk: null, asIs: !!r.disk, ...r, dir: WORK + '/' + r.name, shared: WORK + '/' + r.name + '/.git' }));
+const uploaded = (more) => ({ at: ago(12), waiting: 0, held: 0, kinds: [], uploaded: 0, changed: 0, failed: 0, ...more });
+const picked = (at, more) => ({ shared: FOUND[at].shared, name: FOUND[at].name, dir: FOUND[at].dir, since: ago(3 * 24 * 60), ...more });
+const entire = {
+  mode: 'record', folders: [], words: ['bluebird'],
+  repos: [picked(0, { place: 'private', remote: 'github:studio/checkpoints', last: uploaded({ waiting: 3, uploaded: 3 }) }),
+    picked(1, { place: 'code', last: uploaded({ waiting: 2, held: 2, kinds: ['a token of GitLab, npm or similar', 'one of your words'] }) })],
+};
+
+const entireView = () => ({ here: true, limitMb: 100, long: [], notBack: [], ...entire });
+// What murmur set up and has not taken back: off takes all of it back, compare changes nothing.
+const oursNow = (now) => (entire.mode !== 'off' && now && now.place !== 'as-is' ? now : null);
+// In the words of saysOf in src/entire-choose.ts.
+function entireSays(r, now) {
+  const ours = oursNow(now);
+  const set = ours ? { committed: ours.whole, goesTo: ours.place === 'here' ? null : ours.place === 'private' ? ours.remote : 'studio/' + r.name,
+    upload: 'manual', recorder: ours.whole ? 'project' : null } : r.disk;
+  return [
+    ...(set ? ['Entire is on, with ' + (set.committed ? 'committed settings' : 'local settings only'),
+      set.goesTo ? 'checkpoints go to ' + set.goesTo : 'checkpoints stay on this computer', 'upload ' + set.upload]
+      : ['Entire is off']),
+    'Entire\'s Git hooks ' + (set ? 'are' : 'are not') + ' in its hooks folder',
+    set?.recorder ? 'recorded by the ' + set.recorder + '\'s own hooks' : 'no hook of Claude Code records it',
+    ...(now ? ['picked, counted since ' + new Date(now.since).toISOString()] : []),
+  ].join(', ');
+}
+const entireLook = () => ({
+  version: '0.14.1', recentEnough: true, records: true,
+  folders: [{ folder: WORK, names: FOUND.map((r) => r.name), repos: FOUND.map((r) => r.shared), picked: entire.folders.includes(WORK) }],
+  repos: FOUND.map((r) => {
+    const now = entire.repos.find((x) => x.shared === r.shared);
+    return { shared: r.shared, name: r.name, dir: r.dir, asIs: r.asIs, says: entireSays(r, now), picked: !!now,
+      place: r.asIs ? 'as-is' : oursNow(now)?.place ?? 'here', remote: now?.remote, whole: !!oursNow(now)?.whole };
+  }),
+});
+function entireChecked(b) {
+  need(b.mode === 'compare' || b.mode === 'record', 'not a choice: ' + b.mode);
+  for (const r of b.repos) {
+    need(FOUND.some((f) => f.shared === r.shared), 'no such repository');
+    need(r.place !== 'private' || /^(github|gitlab):[^/\s]+\/[^/\s]+$/.test(r.remote), entireName(r.shared) + ': name the repository as github:owner/name or gitlab:owner/name');
+  }
+  need(b.repos.length > 0, 'pick at least one repository');
+  need(!b.words?.some((w) => w.trim().length < 3), 'a word needs at least 3 characters');
+  return b;
+}
+const entireName = (shared) => FOUND.find((r) => r.shared === shared).name;
+const entireWrites = (b) => [
+  ...entire.repos.filter((r) => !b.repos.some((x) => x.shared === r.shared) && oursNow(r)).map((r) => r.name + ': murmur takes its setup back'),
+  ...(b.mode === 'compare' ? [] : b.repos.map((r) => entireName(r.shared) + (r.place === 'as-is' ? ': nothing is written there'
+    : ': ' + (r.whole ? '.claude/settings.json, .entire/settings.json, .entire/.gitignore and .entire/settings.local.json' : '.entire/settings.local.json, .entire/ in .git/info/exclude')
+      + ', the manual upload policy and Entire\'s Git hooks'))),
+  ...(b.words ? [b.words.length + (b.words.length === 1 ? ' word' : ' words') + ' of yours into Entire\'s settings of your user'] : []),
+];
+function entireWrite(b) {
+  entireChecked(b);
+  const repos = b.repos.map(({ shared, place, remote, whole }) => {
+    const before = oursNow(entire.repos.find((r) => r.shared === shared));
+    return picked(FOUND.findIndex((r) => r.shared === shared), b.mode === 'compare'
+      ? { place: before?.place ?? 'as-is', remote: before?.remote, whole: before?.whole } : { place: place ?? 'as-is', remote, whole });
+  });
+  Object.assign(entire, { mode: b.mode, folders: b.folders, repos, words: b.words ?? entire.words });
+  return { view: entireView(), problems: [] };
+}
+function entireOff() {
+  entire.mode = 'off';
+  return { view: entireView(), problems: [] };
+}
+
 /* ---------- what the visitor does ---------- */
 
 const refuse = (code, message) => Object.assign(new Error(message), { code, status: 400 });
@@ -1217,6 +1294,11 @@ const ROUTES = {
   'POST /api/commit/open': (_q, b) => commitOpen(b),
   'GET /api/work': workView,
   'POST /api/work': (_q, b) => workWrite(b),
+  'GET /api/entire': entireView,
+  'POST /api/entire/look': entireLook,
+  'POST /api/entire/plan': (_q, b) => ({ writes: entireWrites(entireChecked(b)) }),
+  'POST /api/entire': (_q, b) => entireWrite(b),
+  'POST /api/entire/off': entireOff,
   'POST /api/deeper': (_q, b) => deeper(b),
   'GET /api/who': () => ({ murmur: VERSION, proof: 'demo' }),
   // Served by the EventSource below.
@@ -1347,7 +1429,7 @@ setInterval(tell, 7000);
 
 // Every page of the dashboard is a document of its own, so what happened is put away and read back by the next.
 function save() {
-  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers, assistant, work, commits, points };
+  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers, assistant, work, entire, commits, points };
   try {
     tab.setItem('demo-state', JSON.stringify(state));
   } catch (_) { /* full: the next page starts over */ }
@@ -1366,6 +1448,7 @@ if (saved) {
   Object.assign(access, saved.access);
   Object.assign(assistant, saved.assistant);
   Object.assign(work, saved.work);
+  Object.assign(entire, saved.entire);
   commits.splice(0, commits.length, ...saved.commits);
   Object.assign(points, saved.points);
   ({ nextMessage, nextThread, answered, told, browsers, due } = saved);

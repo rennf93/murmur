@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import type { Mode, Place } from './entire.js';
+import type { Upload } from './entire-record.js';
 import type { Provider } from './models.js';
 
 // Wire protocol constants. Newline-delimited JSON over a Unix domain socket.
@@ -1106,6 +1108,35 @@ export interface WorkSwitches {
 export type WorkView =
   | { remote: true }
   | (WorkSwitches & { here: boolean; known?: number; reason?: string; old?: true });
+
+// GET /api/entire. words: from this computer as they are, elsewhere how many; null when they cannot be read.
+export interface EntireRow { shared: string; name: string; dir: string; place: Place; remote?: string; since: number; last?: Upload; lost?: { event: string; at: number; why: string } }
+export interface EntireView {
+  here: boolean;
+  mode: Mode;
+  limitMb: number;
+  repos: EntireRow[];
+  folders: string[];
+  words: string[] | number | null;
+  // Sessions over the size limit.
+  long: Array<{ session: string; mb: number }>;
+  // Mode off only: files that could not be put back.
+  notBack: string[];
+  // entire.json cannot be read.
+  damaged?: true;
+}
+// POST /api/entire/look. records: something records here already. folders.repos: their `shared`.
+export interface EntireLook {
+  version: string | null;
+  recentEnough: boolean;
+  records: boolean;
+  folders: Array<{ folder: string; names: string[]; repos: string[]; picked: boolean }>;
+  // place, remote and whole are what Enter keeps in the terminal; with asIs, "as-is" is the only choice.
+  repos: Array<{ shared: string; name: string; dir: string; says: string; picked: boolean; asIs: boolean; place: Place; remote?: string; whole: boolean }>;
+}
+// POST /api/entire/plan and POST /api/entire take it. seen: for the second, the lines the first gave.
+export interface EntireAnswer { mode: 'compare' | 'record'; folders: string[]; repos: Array<{ shared: string; place?: Place; remote?: string; whole?: boolean }>; words?: string[]; seen?: string[] }
+export interface EntireDone { view: EntireView; problems: Array<{ name: string; why: string; lines?: string[] }> }
 
 // POST /api/deeper takes { query }.
 export interface DeeperResult {

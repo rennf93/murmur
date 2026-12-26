@@ -4,6 +4,11 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- `murmur entire setup` can let murmur record repositories with Entire: it sets them up, passes the session events on and uploads only checkpoints that hold no key and none of your words, to a place that is not public. `murmur entire held` shows what holds a checkpoint back, and `murmur entire off` takes the setup back.
+- **Settings**, **Entire** in the dashboard does the same: it asks the same questions, lists what will be written before it writes, and shows what is held.
+
 ### Fixed
 
 - A timer of a Claude session (`CronCreate`, `ScheduleWakeup`) and the end of a usage limit no longer count as a prompt you typed. They marked the session's open questions done in your inbox although you had not answered, and the session then asked again.
