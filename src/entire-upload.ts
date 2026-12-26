@@ -168,7 +168,7 @@ function* strings(node: unknown, name?: string): Generator<string> {
   }
   if (name !== undefined) yield name;
   if (typeof node !== 'object' || node === null) return;
-  for (const [key, value] of Object.entries(node)) yield* strings(value, Array.isArray(node) ? undefined : key);
+  for (const [key, value] of Object.entries(node)) yield* strings(value, Array.isArray(node) || ID.test(key) ? undefined : key);
 }
 
 // The signature of a content block of Claude's own message is left out.
@@ -181,45 +181,14 @@ function unsigned(line: unknown): unknown {
 type Form = 'jsonl' | 'json' | 'text';
 const formOf = (name: string): Form => (/\.jsonl(\.\d+)?$/.test(name) ? 'jsonl' : name.endsWith('.json') ? 'json' : 'text');
 
-// One after the other: a list of all strings of a large transcript takes most of the memory.
-function* textsOf(text: string, form: Form): Generator<string> {
-  if (form !== 'jsonl') {
-    yield text;
-    if (form === 'text') return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return;
-    }
-    yield* strings(parsed);
-    return;
-  }
-  for (let from = 0, end = 0; from < text.length; from = end + 1) {
-    end = text.indexOf('\n', from);
-    if (end < 0) end = text.length;
-    if (end === from) continue;
-    const line = text.slice(from, end);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      yield line;
-      continue;
-    }
-    yield* strings(unsigned(parsed));
-  }
-}
-
 function findingsIn(content: Buffer | null, form: Form, words: RegExp[]): Finding[] {
   if (content === null) return [{ kind: 'an object that is too large' }];
   if (content.includes(0) || !isUtf8(content)) return [{ kind: 'a file that is not text' }];
   const found: Finding[] = [];
-  const whole = content.toString();
   const word = (text: string): void => {
     if (words.some((w) => w.test(text))) found.push({ kind: YOUR_WORD });
   };
-  for (const text of textsOf(whole, form)) {
+  const shapes = (text: string): void => {
     for (const [kind, shape] of SHAPES) {
       for (const match of text.matchAll(shape)) {
         if (kind !== ADDRESS) found.push({ kind, value: match[0] });
@@ -227,10 +196,37 @@ function findingsIn(content: Buffer | null, form: Form, words: RegExp[]): Findin
         else if (!/^\*+$/.test(match[0].slice(match[1]!.length))) found.push({ kind, value: match[0] + '@' });
       }
     }
-    if (!RANDOM.test(text)) word(text);
+  };
+  // False for what is no JSON.
+  const decoded = (text: string): boolean => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return false;
+    }
+    for (const each of strings(form === 'jsonl' ? unsigned(parsed) : parsed)) {
+      shapes(each);
+      if (!RANDOM.test(each)) word(each);
+    }
+    return true;
+  };
+  if (form !== 'jsonl') {
+    const whole = content.toString();
+    shapes(whole);
+    word(whole);
+    if (form === 'json') decoded(whole);
+    return found;
   }
-  // Also as it stands: a number, or a value the decoding leaves out, goes out too.
-  word(whole.replace(RANDOM_JSON, '""'));
+  // Line by line out of the bytes: a large transcript as one text takes most of the memory.
+  for (let from = 0, end = 0; from < content.length; from = end + 1) {
+    end = content.indexOf(10, from);
+    if (end < 0) end = content.length;
+    const line = content.toString('utf8', from, end);
+    if (!decoded(line)) shapes(line);
+    // Also as it stands: a number, or a value the decoding leaves out, goes out too.
+    word(line.replace(RANDOM_JSON, '""'));
+  }
   return found;
 }
 
@@ -263,7 +259,8 @@ export async function look(dir: string, commit: string, opts: LookOptions = {}):
     want(version, 'text');
     for (const entry of await lines(env, dir, ['ls-tree', '-r', '-z', version], until, '\0')) {
       const [, type, id, name] = /^\d+ (\w+) ([0-9a-f]+)\t([\s\S]*)$/.exec(entry)!;
-      names.add(name!);
+      // Entire names folders after ids.
+      names.add(name!.split('/').filter((part) => !ID.test(part)).join('/'));
       if (type === 'blob') want(id!, formOf(name!));
       else found.push({ kind: 'something that is not a file' });
     }

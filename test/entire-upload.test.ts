@@ -137,12 +137,14 @@ describe('the look at a checkpoint', () => {
     ['a word in a value the decoding leaves out', { 's.jsonl': line({ message: { content: [{ signature: WORD }] } }) }, ['your word']],
     ['a word by chance in a picture', { 's.jsonl': line({ content: [{ source: { data: BY_CHANCE + '==' } }], file: { base64: BY_CHANCE } }) }, []],
     ['a word by chance in a signature and an id', { 's.jsonl': line({ message: { content: [{ signature: BY_CHANCE }] }, id: 'toolu_' + '48213377'.repeat(3) }) }, []],
+    ['a word by chance in an id that is a field name', { 's.jsonl': line({ ['toolu_' + '48213377'.repeat(3)]: { text: 'x' } }) }, []],
     ['a word in a long value of another field', { 's.jsonl': line({ path: BY_CHANCE }) }, ['your word']],
     ['a word in a field called data', { 's.jsonl': line({ data: 'about 48213377 and more, long enough for forty characters' }) }, ['your word']],
     ['a word escaped in a .json file', { '0/metadata.json': '{"title":"Zebra\\u002eLamp"}' }, ['your word']],
     ['a key escaped in a .json file', { '0/metadata.json': '{"title":"sk\\u002dant-' + 'Invented0000111"}' }, ['sk- and the like']],
     ['a word in a .json file that is no JSON', { 'm.json': 'not json ' + WORD }, ['your word']],
     ['a word in a file name', { '0/tasks/zebra.lamp.txt': 'x' }, ['your word']],
+    ['a word by chance in the id a folder is named after', { ['0/tasks/toolu_' + '48213377'.repeat(3) + '/task.json']: '{}' }, []],
     ['a key in a file name', { ['0/' + KEY]: 'x' }, ['sk- and the like']],
   ])('finds %s', async (_name, files, kinds) => {
     words({ 'murmur-1': '(?i)Zebra\\.Lamp', 'murmur-2': '(?i)48213377', other: '(' });
