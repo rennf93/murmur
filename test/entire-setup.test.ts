@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -78,6 +78,10 @@ function world(from: string): Record<string, string> {
     const path = join(from, name);
     const stat = lstatSync(path);
     if (name === 'objects') continue;
+    if (stat.isSymbolicLink()) {
+      all[path.slice(at.length)] = 'link to ' + readlinkSync(path);
+      continue;
+    }
     all[path.slice(at.length)] = (stat.mode & 0o777).toString(8) + (stat.isDirectory() ? '' : ' ' + readFileSync(path, 'base64'));
     if (stat.isDirectory()) Object.assign(all, world(path));
   }
@@ -98,7 +102,13 @@ const here = async (o = opts()): Promise<{ reason: string } | null> => setUp(hom
 const whole = async (o = opts()): Promise<{ reason: string } | null> => setUp(home, await found(), { place: 'here', whole: true }, o);
 const shared = (): string => join(dir, '.git');
 const hookFile = (name: string): string => join(shared(), 'hooks', name);
-const ownHook = (): void => write(hookFile('pre-push'), '#!/bin/sh\necho mine\n', 0o700);
+const script = (): string => join(at, 'scripts', 'commit-msg');
+// One is a file, the other a link to a script elsewhere.
+function ownHook(): void {
+  write(hookFile('pre-push'), '#!/bin/sh\necho mine\n', 0o700);
+  write(script(), '#!/bin/sh\necho linked\n', 0o755);
+  symlinkSync('../../../scripts/commit-msg', hookFile('commit-msg'));
+}
 
 beforeAll(() => {
   for (const folder of [bin, gitOnly, hosts]) mkdirSync(folder);
@@ -213,6 +223,11 @@ describe('setting up', () => {
 
   it.each<[string, () => Promise<{ reason: string } | null>, string]>([
     ['no Entire', () => here(opts({}, [gitOnly])), 'found: none'],
+    ['a hooks folder that is a link', () => {
+      renameSync(join(shared(), 'hooks'), join(at, 'team-hooks'));
+      symlinkSync(join(at, 'team-hooks'), join(shared(), 'hooks'));
+      return here();
+    }, 'team-hooks, and murmur writes nothing there'],
     ['a repository that is gone', async () => { const repo = await found(); rmSync(dir, { recursive: true }); return setUp(home, repo, { place: 'here' }, opts()); }, 'there is no repository'],
     ['Entire set up already', async () => { write(join(dir, '.entire', 'settings.json'), '{}'); return here(); }, 'only "as-is"'],
     ['a hooks folder of another tool', async () => setUp(home, await found(), { place: 'here' }, opts({}, [hooksAt(join(dir, '.husky')), bin, gitOnly])), 'entire configure --force'],
@@ -293,6 +308,31 @@ describe('taking back', () => {
     expect(await takeBack(home, shared())).toEqual([]);
     expect(world(dir)).toEqual(before);
     expect(readEntire(home).changes).toEqual([]);
+  });
+
+  it('gives a hook back as the link it was, with what its script says by then', async () => {
+    ownHook();
+    const before = world(dir);
+    expect(await here()).toBeNull();
+    writeFileSync(script(), '#!/bin/sh\necho newer\n');
+    expect(await takeBack(home, null)).toEqual([]);
+    expect(world(dir)).toEqual(before);
+    expect(readFileSync(script(), 'utf8')).toContain('newer');
+  });
+
+  it.each(['*.log\n', null])('leaves an exclude file that is a link one, and what it stands for as it was (%j)', async (text) => {
+    const target = join(at, 'exclude');
+    const exclude = join(shared(), 'info', 'exclude');
+    rmSync(exclude, { force: true });
+    mkdirSync(dirname(exclude), { recursive: true });
+    if (text !== null) write(target, text);
+    symlinkSync(target, exclude);
+    const before = world(at);
+    expect(await here()).toBeNull();
+    expect(readFileSync(target, 'utf8')).toBe((text ?? '') + '.entire/\n');
+    expect(await takeBack(home, null)).toEqual([]);
+    expect(world(dir)).toEqual(Object.fromEntries(Object.entries(before).filter(([path]) => path.startsWith('/repo/'))));
+    expect(existsSync(target) ? readFileSync(target, 'utf8') : null).toBe(text);
   });
 
   it('leaves other repositories alone, and drops one that is gone', async () => {
@@ -420,16 +460,37 @@ describe('the words that must never be in a checkpoint', () => {
     expect(lstatSync(file()).mode & 0o777).toBe(0o640);
   });
 
-  it('leaves the file readable, with its mode, and a link to it a link', async () => {
+  it('leaves a link to the file a link, and lets only the owner read it while the words are in it', async () => {
     const kept = join(user, 'dotfiles.json');
     write(kept, { keep: 1 }, 0o640);
     mkdirSync(dirname(file()), { recursive: true });
     symlinkSync(kept, file());
+    // Of a murmur that was killed.
+    write(kept + '.murmur', 'x', 0o644);
     expect(await setWords(home, words, opts())).toBeNull();
     expect(lstatSync(file()).isSymbolicLink()).toBe(true);
     expect(readFileSync(kept, 'utf8')).toBe(JSON.stringify(json(kept), null, 2) + '\n');
+    expect(lstatSync(kept).mode & 0o777).toBe(0o600);
+    expect(existsSync(kept + '.murmur')).toBe(false);
+    write(kept, { ...json(kept), mine: 1 });
+    expect(await takeBack(home, null)).toEqual([]);
+    expect(json(kept)).toEqual({ keep: 1, mine: 1 });
     expect(lstatSync(kept).mode & 0o777).toBe(0o640);
-    expect(readdirSync(dirname(file()))).toEqual(['settings.json']);
+  });
+
+  it('keeps every other name, also one that starts with murmur-', async () => {
+    const own = { user_redaction: { all: { custom_redactions: { 'murmur-team': 'x', 'murmur-1a': 'y' } } } };
+    write(file(), own);
+    expect(await setWords(home, [], opts())).toBeNull();
+    expect(existsSync(home)).toBe(false);
+    expect(await setWords(home, words, opts())).toBeNull();
+    expect(json(file())).toEqual({ user_redaction: { all: { custom_redactions: { 'murmur-team': 'x', 'murmur-1a': 'y', ...patterns } } } });
+    expect(await setWords(home, [], opts())).toBeNull();
+    expect(json(file())).toEqual(own);
+    expect(await setWords(home, words, opts())).toBeNull();
+    write(file(), { ...json(file()), mine: 1 });
+    expect(await takeBack(home, null)).toEqual([]);
+    expect(json(file())).toEqual({ ...own, mine: 1 });
   });
 
   it('takes out only its own words where the owner changed the file since, also between two lists', async () => {

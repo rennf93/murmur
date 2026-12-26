@@ -1,6 +1,8 @@
 // Sets a repository up for Entire and takes it back. Every write is noted in the journal (`changes` in entire.json) before it is made.
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { inspect, readEntire, writeEntire } from './entire.js';
@@ -10,14 +12,15 @@ import { findTool, runTool } from './models.js';
 import type { ToolOptions } from './models.js';
 import { git } from './work.js';
 
-export interface Change { repo: string | null; file: string; had: string | null; mode?: number; left: string | null }
+export interface Change { repo: string | null; file: string; had: string | null; mode?: number; link?: string; left: string | null }
 interface Kept { why: string; lines?: string[] }
-interface State { had: string | null; mode?: number; dir?: true }
+interface State { had: string | null; mode?: number; link?: string; dir?: true }
 type Fields = Record<string, unknown>;
 
 const LIMIT_MS = 20_000;
 const HOOKS = ['commit-msg', 'post-commit', 'post-rewrite', 'pre-push', 'prepare-commit-msg'];
 const PRE = '.pre-entire';
+const OURS = /^murmur-\d+$/;
 // As the trials of Entire 0.14.1 used it. No filter for keys: Entire ignores it in this file.
 const SETTINGS = {
   enabled: true,
@@ -34,20 +37,40 @@ const textOf = (base64: string | null): string => Buffer.from(base64 ?? '', 'bas
 const homeOf = (opts: ToolOptions): string => (opts.env ?? process.env).HOME ?? homedir();
 const whyOf = (e: unknown): string => (e as Error).message;
 
-function stateOf(file: string): State {
-  const stat = statSync(file, { throwIfNoEntry: false });
-  if (stat === undefined) return { had: null };
-  if (stat.isDirectory()) return { had: null, dir: true };
-  return { had: readFileSync(file, 'base64'), mode: stat.mode & 0o777 };
+const isHook = (name: string): boolean => HOOKS.includes(name.endsWith(PRE) ? name.slice(0, -PRE.length) : name);
+
+function linkOf(file: string): { link?: string } {
+  try {
+    return { link: readlinkSync(file) };
+  } catch {
+    return {};
+  }
 }
 
-const leftOf = (s: State): string | null => (s.dir ? 'dir' : s.had === null ? null : createHash('sha256').update(s.had).digest('hex'));
-const same = (a: State, b: State): boolean => !b.dir && a.had === b.had && a.mode === b.mode;
-const entryOf = (repo: string | null, file: string, { had, mode }: State): Change => ({ repo, file, had, ...(mode === undefined ? {} : { mode }), left: null });
+function stateOf(file: string): State {
+  const link = linkOf(file);
+  // Entire moves the link of a hook away as it is, so the script behind it is nobody's business here.
+  const stat = link.link !== undefined && isHook(basename(file)) ? undefined : statSync(file, { throwIfNoEntry: false });
+  if (stat === undefined) return { had: null, ...link };
+  if (stat.isDirectory()) return { had: null, dir: true };
+  return { had: readFileSync(file, 'base64'), mode: stat.mode & 0o777, ...link };
+}
 
-function put(file: string, { had, mode }: State): void {
-  if (had === null) {
+const gone = (s: State): boolean => s.had === null && s.link === undefined;
+const leftOf = (s: State): string | null => (s.dir ? 'dir' : gone(s) ? null : createHash('sha256').update((s.link ?? '') + '\n' + (s.had ?? '')).digest('hex'));
+const alike = (a: State, b: State): boolean => a.had === b.had && a.link === b.link;
+const same = (a: State, b: State): boolean => !b.dir && alike(a, b) && a.mode === b.mode;
+const entryOf = (repo: string | null, file: string, state: State): Change => ({ repo, file, ...state, left: null });
+
+function put(file: string, { had, mode, link }: State): void {
+  // A link comes back as one. What it stands for was written only if the link is still there.
+  if (link !== undefined && linkOf(file).link !== link) {
     rmSync(file, { force: true });
+    symlinkSync(link, file);
+    return;
+  }
+  if (had === null) {
+    rmSync(link === undefined ? file : realpathSync(file), { force: true });
     return;
   }
   mkdirSync(dirname(file), { recursive: true });
@@ -55,9 +78,11 @@ function put(file: string, { had, mode }: State): void {
   chmodSync(file, mode!);
 }
 
+const asJson = (data: unknown): string => JSON.stringify(data, null, 2) + '\n';
+
 function writeJson(file: string, data: unknown): void {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+  writeFileSync(file, asJson(data));
 }
 
 const changes = (home: string, change: (all: Change[]) => Change[]): void => {
@@ -210,7 +235,7 @@ const redactions = (data: Fields): Fields => fieldsOf(fieldsOf(fieldsOf(data.use
 function withWords(data: Fields, words: string[]): Fields {
   const user = fieldsOf(data.user_redaction);
   const all = fieldsOf(user.all);
-  const custom = Object.fromEntries(Object.entries(redactions(data)).filter(([name]) => !name.startsWith('murmur-')));
+  const custom = Object.fromEntries(Object.entries(redactions(data)).filter(([name]) => !OURS.test(name)));
   words.forEach((word, i) => { custom['murmur-' + String(i + 1)] = escaped(word); });
   return { ...data, user_redaction: { ...user, all: { ...all, custom_redactions: custom } } };
 }
@@ -237,15 +262,17 @@ export async function setWords(home: string, words: string[], opts: ToolOptions 
   } catch (e) {
     return { reason: whyOf(e) };
   }
-  if (words.length === 0 && !Object.keys(redactions(data)).some((name) => name.startsWith('murmur-'))) return null;
+  if (words.length === 0 && !Object.keys(redactions(data)).some((name) => OURS.test(name))) return null;
   const before = stateOf(file);
   const first = !readEntire(home).changes.some((c) => c.file === file);
   if (first) changes(home, (all) => [...all, entryOf(null, file, before)]);
   try {
     // In one move, since Entire can read it at any time, and through a link to the file it stands for.
     const target = before.had === null ? file : realpathSync(file);
-    writeJson(target + '.murmur', withWords(data, words));
-    chmodSync(target + '.murmur', before.mode ?? 0o600);
+    // The owner's words are in it, so nobody else can read it, not for a moment.
+    rmSync(target + '.murmur', { force: true });
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target + '.murmur', asJson(withWords(data, words)), { mode: 0o600 });
     renameSync(target + '.murmur', target);
     await checked(home, opts);
   } catch {
@@ -263,12 +290,12 @@ function marked(c: Change, now: State): boolean {
   const name = basename(c.file);
   const text = textOf(now.had);
   const added = (mark: string): boolean => text.includes(mark) && !textOf(c.had).includes(mark);
-  if (name.endsWith(PRE)) return now.had === stateOf(c.file.slice(0, -PRE.length)).had;
+  if (name.endsWith(PRE)) return alike(now, stateOf(c.file.slice(0, -PRE.length)));
   if (name.endsWith('.lock')) return text === '';
   if (name === 'checkpoint-push-policy') return text.trim() === 'manual';
   if (name === 'exclude' || name === '.gitignore') return added('.entire');
   if (HOOKS.includes(name) || basename(dirname(c.file)) === '.claude') return added('entire hooks ');
-  return basename(dirname(c.file)) === '.entire' ? text.includes('"enabled"') : text.includes('"murmur-');
+  return basename(dirname(c.file)) === '.entire' ? text.includes('"enabled"') : /"murmur-\d+"/.test(text);
 }
 
 // One key goes back to what it was, and a level that only held it goes too.
@@ -315,7 +342,7 @@ function undoKeys(c: Change, now: State): void {
   } else {
     const paths = parent === '.entire'
       ? KEYS
-      : Object.keys({ ...redactions(data), ...redactions(old) }).filter((n) => n.startsWith('murmur-')).map((n) => ['user_redaction', 'all', 'custom_redactions', n]);
+      : Object.keys({ ...redactions(data), ...redactions(old) }).filter((n) => OURS.test(n)).map((n) => ['user_redaction', 'all', 'custom_redactions', n]);
     for (const path of paths) giveBack(data, old, path);
   }
   if (c.had === null && Object.keys(data).length === 0) {
@@ -323,7 +350,8 @@ function undoKeys(c: Change, now: State): void {
     return;
   }
   writeJson(c.file, data);
-  chmodSync(c.file, now.mode!);
+  // Only murmur's words made the user's settings private.
+  chmodSync(c.file, (c.repo === null ? c.mode : undefined) ?? now.mode!);
 }
 
 // Entire leaves its rules, its log and empty folders behind (tmp/, and one in metadata/ for each session).
@@ -350,7 +378,7 @@ function undo(c: Change, mine: Change[], kept: Change[]): Kept | null {
   if (name.endsWith(PRE) && kept.some((k) => k.file === c.file.slice(0, -PRE.length))) return { why: 'the hook beside it still calls it' };
   if (name === 'exclude' && kept.some((k) => k.repo === c.repo && basename(k.file) === '.entire')) return { why: '.entire/ is still there, and would show up in git status' };
   // Gone since: there is nothing to take out. A hook comes back, or the own one in .pre-entire would be lost with it.
-  if (now.had === null) {
+  if (gone(now)) {
     if (HOOKS.includes(name)) put(c.file, c);
     return null;
   }
