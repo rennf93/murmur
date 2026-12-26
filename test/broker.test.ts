@@ -3852,13 +3852,16 @@ describe('what the chat page asks for, over the wire', () => {
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectPeer(stack, { handle: 'bob' });
     const sent = await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'retry', kind: 'decision', references: ['a.ts'] });
-    await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'own note', kind: 'fyi' });
+    const own = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'own note', kind: 'fyi' });
     const threads = await req<ThreadListEntry[]>(alice.client, { type: 'threads', participant: 'bob', kinds: ['decision'], text: 'RETRY' });
     expect(threads.map((t) => t.threadId)).toEqual([sent.threadId]);
     const later = await req<SendResult>(alice.client, { type: 'send', threadId: sent.threadId, to: ['bob'], body: 'Shorter:\nretrying twice' });
     const found = await req<ThreadListEntry[]>(alice.client, { type: 'threads', text: 'OWN', words: ' Retr TWICE retr ' });
     // The newest message with the word is named; a thread found by its title alone has none.
-    expect(found.map((t) => t.hit)).toEqual([{ id: later.messageId, sender: 'alice', snippet: 'Shorter: \u0002retr\u0003ying \u0002twice\u0003' }, undefined]);
+    // Found by thread: two messages of one millisecond are listed by thread number.
+    expect(new Map(found.map((t) => [t.threadId, t.hit]))).toEqual(new Map([
+      [sent.threadId, { id: later.messageId, sender: 'alice', snippet: 'Shorter: \u0002retr\u0003ying \u0002twice\u0003' }], [own.threadId, undefined],
+    ]));
     // Capitals of other alphabets as typed, a reference by its text, and none of the signs a list of references is stored with.
     const other = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'first line\n\u00c4rger im Build', kind: 'fyi' });
     for (const [words, ids] of [['\u00c4rger BUILD', [other.threadId]], ['A.ts', [sent.threadId]], ['["', []], ['[]', []]] as const) {
