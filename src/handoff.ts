@@ -123,7 +123,8 @@ function about(store: Store, broker: HandoffBroker, handle: string, machine: str
     // As status says it: a run on the broker's own machine keeps no label.
     machine: run === undefined ? null : (run.hostLabel ?? (run.hostMachine === null ? hostname() : null)),
     here,
-    presence: broker.peers.find((p) => p.handle === handle)?.presence ?? 'offline',
+    // status has a row for every peer.
+    presence: broker.peers.find((p) => p.handle === handle)!.presence,
     ...(here && run.transcriptPath !== null ? { transcript: run.transcriptPath } : {}),
   };
 }

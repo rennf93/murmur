@@ -275,11 +275,12 @@ describe('the session itself', () => {
   });
 
   it.each([
-    [undefined, false],
-    ['far', true],
-  ])('is on another computer for a caller from %s: %s', (machine, here) => {
-    run('anna', { machine: 'far', label: 'laptop' });
-    expect(ask({ ...(machine === undefined ? {} : { machine }) }).session).toMatchObject({ machine: 'laptop', here, cwd: null });
+    [undefined, 'laptop', false],
+    ['far', 'laptop', true],
+    [undefined, undefined, false],
+  ])('is on another computer: for a caller from %s, labelled %s, here %s', (machine, label, here) => {
+    run('anna', { machine: 'far', ...(label === undefined ? {} : { label }) });
+    expect(ask({ ...(machine === undefined ? {} : { machine }) }).session).toMatchObject({ machine: label ?? null, here, cwd: null });
   });
 
   it('needs no run, folder or thread, and hides a key in its role', () => {
