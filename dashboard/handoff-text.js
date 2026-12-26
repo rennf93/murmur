@@ -9,6 +9,7 @@ const SESSION = { owner: 2000, decisions: 900, work: 900, commits: 2, changed: 3
 const OTHERS = { owner: 3500, decisions: 2000, work: 1500, commits: 5, changed: 10, people: 8, threads: 8, files: 8 };
 // Only of a session: its own words in the room that the rest leaves, and what gives way when that is not enough.
 const PAGES = 5;
+const TOLD = 7;
 const SAID = 3000;
 const SAID_LESS = 2000;
 const OPEN_LESS = 4;
@@ -185,6 +186,17 @@ function pages(local, zone) {
     (p) => '- ' + when(p.at, zone) + ': ' + p.path, (n) => count(n, 'more was', 'more were') + ' written.');
 }
 
+// The headlines of its newest messages. Its questions stand under Open, and without closing texts Last said shows its messages whole.
+function told(result, local, zone) {
+  const own = result.own ?? { items: [], total: 0 };
+  const items = local.said.items.length ? own.items.filter((m) => m.kind !== 'question') : [];
+  if (!items.length) return '';
+  const kind = (m) => (m.kind ? ' (' + short(m.kind, 10) + ')' : '');
+  const headline = (m) => '- ' + when(m.at, zone) + ', m' + Number(m.id) + kind(m) + ': ' + short(m.text.split('\n')[0], 150);
+  return listed('## Its last messages', { total: own.total, items }, TOLD, headline,
+    (n) => n + ' more, with its questions: `murmur_search` with a word as `query` and `sender` ' + short(result.name, 48) + '.');
+}
+
 // A path is shown whole or not at all, and one that would start a heading or a fence gets ./ before it.
 function files(local, shown) {
   const paths = local.files.items.map(flat).filter((p) => p.length <= 120).map((p) => '- ' + (/^[\w./~]/.test(p) ? '' : './') + p);
@@ -236,7 +248,8 @@ function sessionParts(result, local, zone, before, after) {
   const keep = Math.min(SESSION.decisions, needed(result, zone));
   const wanted = [said(SAID).length, ownNotes(SAID).length];
   const taken = (cap) => said(cap).length + ownNotes(cap).length;
-  const fixed = (shown) => [...before, pages(local, zone), open(result, zone, shown), ...after];
+  const top = [...before, pages(local, zone), told(result, local, zone)];
+  const fixed = (shown) => [...top, open(result, zone, shown), ...after];
   let room = roomFor(fixed(OPEN), 4);
   let mine = owner(SESSION.owner);
   let cap = Math.max(SAID_LESS, share(...wanted, room - keep - mine.text.length));
@@ -249,7 +262,7 @@ function sessionParts(result, local, zone, before, after) {
   }
   const words = [said(cap), ownNotes(cap), mine.text];
   const rest = decisions(result, zone, mine.ids, room - words.join('').length);
-  return [...before, pages(local, zone), ...words, rest, open(result, zone, shown), ...after];
+  return [...top, ...words, rest, open(result, zone, shown), ...after];
 }
 
 // The owner's words leave Decisions their room.

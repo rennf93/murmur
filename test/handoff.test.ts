@@ -399,6 +399,15 @@ describe('what the session itself wrote, and what a short reply answers', () => 
     expect(ask({ thread: t }).own).toBeUndefined();
   });
 
+  it('goes past the ten until seven are no question', () => {
+    const t = thread();
+    const told = Array.from({ length: 8 }, (_, i) => say(t, 'anna', { kind: i % 2 ? 'status' : 'answer', at: NOW - 200 + i })).reverse();
+    const asked = Array.from({ length: 12 }, (_, i) => say(t, 'anna', { kind: 'question', at: NOW - 100 + i })).reverse();
+    const { own } = ask({});
+    expect(own!.total).toBe(20);
+    expect(ids(own)).toEqual([...asked.slice(0, 10), ...told.slice(0, 7)]);
+  });
+
   const question = 'I built the pump.\n\nShall I paint it ' + KEY + ' blue?';
 
   it.each([

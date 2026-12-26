@@ -251,6 +251,7 @@ The page of a session, in this order:
 | Head | Name, role, groups, folder, computer and period |
 | How to go on | How to take the name over (only when the session is offline), read a message and search |
 | Pages it wrote last | Up to 5 Markdown files it wrote or edited in the period that still exist, newest first; a path over 120 characters is only counted |
+| Its last messages | The first line, up to 150 characters, of its 7 newest messages on murmur that are no question. Left out when Last said shows its messages |
 | Last said | What its last turns ended with, newest first, 900 characters each. Without a transcript here: its newest messages on murmur |
 | Its own notes | From its newest compaction summary in the period, what stands under "Pending Tasks". Without that heading there are none |
 | From the owner | Their messages in these threads and what they typed into the session or picked in a question window, newest first, up to 300 characters each. A reply under 60 characters comes with the question before it |
@@ -263,7 +264,7 @@ The page of a session, in this order:
 
 When all of this is too much for one page, in this order and only as far as needed: Last said and Its own notes go down from 3,000 to 2,000 characters each, Open shows 4 a side, From the owner goes down from 2,000 to 1,000, and Last said and Its own notes go down further. Decisions keep 900 characters, or what they need when that is less, and get all that is left.
 
-The page of a thread or a group has none of Pages it wrote last, Last said and Its own notes. It holds up to 3,500 characters of the owner's words, at least 2,000 of Decisions when there are that many, up to 8 entries in Who does what, Threads and Files named, and 1,500 characters of Where the work stands, with up to 5 commits and 10 files of a worktree.
+The page of a thread or a group has none of Pages it wrote last, Its last messages, Last said and Its own notes. It holds up to 3,500 characters of the owner's words, at least 2,000 of Decisions when there are that many, up to 8 entries in Who does what, Threads and Files named, and 1,500 characters of Where the work stands, with up to 5 commits and 10 files of a worktree.
 
 A cut section says how many are missing. A section with nothing in it is left out, except Open, which says `Nothing waits.` Text of others is one line each, without control characters and without what looks like a key. In Last said and Its own notes the lines of a text stay, each behind `>`, without `#` at its start and without code fences.
 

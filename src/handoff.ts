@@ -3,7 +3,7 @@
 import { hostname } from 'node:os';
 import { askOf } from './hooks.js';
 import { clean, cleanLines } from './models.js';
-import { HANDOFF_DAYS, HANDOFF_DAYS_MAX, HANDOFF_ITEMS, HANDOFF_SAID, HANDOFF_SHORT, HANDOFF_TEXT, MurmurError } from './protocol.js';
+import { HANDOFF_DAYS, HANDOFF_DAYS_MAX, HANDOFF_ITEMS, HANDOFF_SAID, HANDOFF_SHORT, HANDOFF_TEXT, HANDOFF_TOLD, MurmurError } from './protocol.js';
 import type { CliName, HandoffLine, HandoffList, HandoffMessage, HandoffResult, HandoffWait, MessageKind, PeerStatus } from './protocol.js';
 import type { PeriodRow, Store } from './store.js';
 
@@ -196,6 +196,7 @@ export function handoff(store: Store, broker: HandoffBroker, caller: string | nu
   const owners = new Set(store.listPeers().filter((p) => p.isOwner).map((p) => p.handle));
   const lines = (kept: PeriodRow[]): HandoffList<HandoffLine> => capped(kept, (m) => line(store, m.id));
   const own = rows.filter((m) => m.sender === handle);
+  const told = new Set(own.filter((m) => m.kind !== 'question').slice(0, HANDOFF_TOLD));
   return {
     what,
     name,
@@ -204,7 +205,7 @@ export function handoff(store: Store, broker: HandoffBroker, caller: string | nu
     since,
     until,
     ...(handle === undefined ? {} : { session: about(store, broker, handle, ask.machine, since) }),
-    ...(handle === undefined ? {} : { own: { total: own.length, items: own.slice(0, OWN).map((m) => line(store, m.id, HANDOFF_SAID, cleanLines)) } }),
+    ...(handle === undefined ? {} : { own: { total: own.length, items: own.filter((m, i) => i < OWN || told.has(m)).map((m) => line(store, m.id, HANDOFF_SAID, cleanLines)) } }),
     owner: capped(rows.filter((m) => owners.has(m.sender)), (m) => ownerLine(store, m.id)),
     decisions: lines(rows.filter((m) => (m.kind === 'decision' || m.kind === 'pivot') && m.current === 1)),
     ...(handle === undefined

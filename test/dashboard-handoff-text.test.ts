@@ -243,6 +243,8 @@ describe('the page of a session says where things stand', () => {
       pages: list([{ at: AT, path: '/w/stand.md' }]), said: list([{ at: AT, text: 'Done.\n\nNext: the valve.' }]), notes: { at: AT - 60_000, text: 'the pump\n- paint it' },
     });
     expect(titles(text)).toEqual(['How to go on', 'Pages it wrote last', 'Last said', 'Its own notes', 'From the owner', 'Decisions', 'Open']);
+    expect(titles(page({ own: list([message(3)]) }, { pages: list([{ at: AT, path: '/w/stand.md' }]), said: list([{ at: AT, text: 'Done.' }]) })))
+      .toEqual(['How to go on', 'Pages it wrote last', 'Its last messages', 'Last said', 'Open']);
     expect(part(text, 'Pages')).toBe('## Pages it wrote last\nRead the first one before you start.\n- 2026-12-26 11:00: /w/stand.md');
     expect(part(text, 'Last said')).toBe('## Last said\n- 2026-12-26 11:00:\n> Done.\n> Next: the valve.');
     expect(part(text, 'Its own')).toBe('## Its own notes\nWritten 2026-12-26 10:59, when its context was shortened.\n> the pump\n> - paint it');
@@ -255,7 +257,18 @@ describe('the page of a session says where things stand', () => {
       '## Last said', '- 2026-12-26 10:56, m4:', '> I turned', '> the pump', '- 2026-12-26 10:55, m5:', '> half', '> [...]',
       '10 more: `murmur_search` with a word as `query` finds them.',
     ].join('\n'));
-    expect(page({ own }, { said: list([{ at: AT, text: 'from the transcript' }]) })).not.toContain('I turned');
+    expect(page({ own })).not.toContain('## Its last messages');
+    expect(part(page({ own }, { said: list([{ at: AT, text: 'from the transcript' }]) }), 'Last said')).not.toContain('I turned');
+  });
+
+  it('gives the headlines of its seven newest messages that are no question', () => {
+    const said = list([{ at: AT, text: 'Done.' }]);
+    const own = [message(1, { kind: 'question', text: 'Which seal?' }), message(2, { kind: null, text: long(151) + '\nnot this' }), ...messages(8, { kind: 'status', text: '# up\nnot this' }, 3)];
+    expect(part(page({ own: list(own, 30) }, { said }), 'Its last').split('\n').slice(1)).toEqual([
+      '- 2026-12-26 10:58, m2: ' + long(150) + ' [...]', ...many(6, (i) => '- 2026-12-26 10:5' + String(7 - i) + ', m' + String(3 + i) + ' (status): # up'),
+      '23 more, with its questions: `murmur_search` with a word as `query` and `sender` ada.',
+    ]);
+    expect(page({ own: list(own.slice(0, 1)) }, { said })).not.toContain('## Its last messages');
   });
 
   const nasty = [
@@ -316,6 +329,7 @@ describe('the page of a session says where things stand', () => {
     return page({
       ...(rest ? { name: long(40), session: session({ role: long(200), cwd: long(200), groups: [long(200)] }) } : {}),
       owner: list(messages(60, { text: long(60) }), 100), decisions: list(messages(60, { text: long(60) }, 100)),
+      ...(from > 40 ? { own: list(messages(17, { text: long(900), kind: 'decision' }, 400), 99) } : {}),
       waits: list(open(200), 9), waitsFor: list(open(300), 9),
       people: list(many(rest, () => ({ handle: long(48), role: long(50), presence: 'idle' as const, messages: 1 }))),
       threads: list(many(rest, (i) => ({ threadId: i, title: long(80), at: AT, messages: 1 }))),

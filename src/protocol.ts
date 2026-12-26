@@ -1181,6 +1181,8 @@ export const HANDOFF_SAID = 900;
 export const HANDOFF_NOTES = 3000;
 // A shorter reply gets the question it answers.
 export const HANDOFF_SHORT = 60;
+// So many headlines of a session's own messages stand on its page, without its questions.
+export const HANDOFF_TOLD = 7;
 
 // Of a session, a thread with all its parts, or a group's own threads. None of the three: the caller's own session.
 export interface HandoffMessage {
@@ -1218,7 +1220,7 @@ export interface HandoffResult {
     role: string | null; groups: string[]; client: CliName | null; cwd: string | null; machine: string | null; here: boolean;
     presence: PresenceKind; transcripts: string[];
   };
-  // Only of a session: its own newest messages in the period.
+  // Only of a session: its own newest messages in the period, 10 of them and, past those, what makes HANDOFF_TOLD that are no question.
   own?: HandoffList<HandoffLine>;
   // Newest first. In waits and waitsFor the oldest is always the last one.
   owner: HandoffList<HandoffLine>;
