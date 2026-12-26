@@ -1973,8 +1973,10 @@ describe('entire', () => {
     mkdirSync(user);
     mkdirSync(join(root, 'bin'));
     fakeTool(join(root, 'bin'), 'entire', "say('Entire CLI 0.14.1');");
-    newRepo(one);
-    newRepo(two);
+    for (const dir of [one, two]) {
+      newRepo(dir);
+      commit(dir, 'Start');
+    }
     ensureHome(getPaths(busHome));
     db = Store.open(getPaths(busHome).dbPath);
     db.upsertPeer('renn', null, null, true, Date.now());
@@ -2267,6 +2269,7 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
       mkdirSync(mine);
       newRepo(dir, 'https://example.com/acme/hidden.git');
       newRepo(other);
+      for (const each of [dir, other]) commit(each, 'Start');
       done = [];
       refuses = {};
       left = [];

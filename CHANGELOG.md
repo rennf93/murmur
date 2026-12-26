@@ -4,6 +4,17 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+To update: restart the dashboard.
+
+### Changed
+
+- The window of **Settings**, **Entire** asks only what makes a difference. Repositories whose own hooks record them already are folded away with their names, a repository without a commit (a clone that only holds checkpoints) or in a hidden folder is not offered, and those with the most sessions come first. It says what the picked mode does, and when to press **Cancel**. `murmur entire setup` leaves out the same repositories and has the same order.
+- **Settings**, **Entire** also shows the repositories your sessions of the last 7 days ran in that are not picked, with what Entire does there on its own.
+
+### Fixed
+
+- Unticking a folder in that window left its repositories ticked one by one.
+
 ## [0.17.1] - 2026-12-26
 
 To update: restart the dashboard. 0.17.0 is not on npm; from an earlier version, restart the broker too.

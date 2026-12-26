@@ -1077,6 +1077,8 @@ a.btn { text-decoration: none; }
 .en > .win-foot .err { flex: 1 0 100%; }
 .en :is(input, textarea, .pill, .btn-outline) { scroll-margin-bottom: 160px; }
 .en-lines { padding-left: 16px; }
+.en-fold > summary { cursor: pointer; }
+.en-fold > .en-lines { margin-top: 6px; color: var(--fg-3); }
 @media (pointer: coarse) { .en-pick { min-height: 36px; } }
 .top .up { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 15px; line-height: 20px; color: var(--fg-3); white-space: nowrap; text-decoration: none; }
 .top .up:hover { color: var(--fg); text-decoration: underline; }

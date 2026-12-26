@@ -18,7 +18,7 @@ import { startDashboard } from '../src/dashboard.js';
 import type { Dashboard, DashboardClient, DashboardOptions } from '../src/dashboard.js';
 import { MurmurError } from '../src/protocol.js';
 import { loopbackPort } from './fixtures/port.js';
-import { fakeEntire, fakeHosts, fakeTool, git, newRepo, textOf } from './fixtures/tools.js';
+import { commit, fakeEntire, fakeHosts, fakeTool, git, newRepo, textOf } from './fixtures/tools.js';
 
 // Real HTTP to 127.0.0.1 against a fake broker client. The poll timer
 // is set far out of reach; tests drive dash.poll() themselves, so no sleeps.
@@ -1599,6 +1599,8 @@ describe('the Entire routes', () => {
     // Made once and copied: git init for each test is slow.
     newRepo(join(root, 'made', 'aa'), 'https://example.com/acme/hidden.git');
     newRepo(join(root, 'made', 'bb'));
+    for (const name of ['aa', 'bb']) commit(join(root, 'made', name), 'Start');
+    newRepo(join(root, 'bare'));
     // macOS looks a new program over at its first run, which takes long.
     for (const tool of ['git', 'entire']) execFileSync(join(bin, tool), ['version']);
   });
@@ -1627,7 +1629,7 @@ describe('the Entire routes', () => {
     const none = mkdtempSync(join(root, 'none-'));
     const tools = [fakeTool(none, 'entire', ''), fakeTool(none, 'git', '')];
     vi.stubEnv('PATH', none);
-    expect((await get()).body).toEqual({ here: true, mode: 'off', limitMb: 100, repos: [], folders: [], words: [], long: [], notBack: [] });
+    expect((await get()).body).toEqual({ here: true, mode: 'off', limitMb: 100, repos: [], folders: [], others: [], words: [], long: [], notBack: [] });
     const last = { at: 2, waiting: 1, held: 1, kinds: ['one of your words'], uploaded: 0, changed: 0, failed: 0 };
     const lost = { at: 3, event: 'stop', why: 'Entire ended with 1' };
     written({ repos: [picked('private'), { ...picked(), dir: bb, shared: shared(bb), name: 'bb' }], folders: [work], changes: [{ file: 'f' }] });
@@ -1670,10 +1672,40 @@ describe('the Entire routes', () => {
       version: '0.14.1', recentEnough: true, records: false,
       folders: [{ folder: work, names: [AA, 'bb'], repos: [shared(aa), shared(bb)], picked: false }],
       repos: [[aa, AA], [bb, 'bb']].map(([dir, name]) => ({
-        shared: shared(dir!), name, dir, says: expect.stringMatching(/^Entire is off, .*, no hook of Claude Code records it$/) as string,
+        shared: shared(dir!), name, dir, own: { settings: null, enabled: false, everywhere: false, upload: 'automatic', remote: null, recorder: null, empty: false },
         picked: name === AA, asIs: false, whole: false, ...(name === AA ? { place: 'private', remote: 'github:acme/notes' } : { place: 'here' }),
       })),
     });
+  });
+
+  it('leaves out what has nothing to record, unless it was named itself', async () => {
+    const [store, tool] = [join(work, 'store'), join(work, '.tool')];
+    cpSync(join(root, 'bare'), store, { recursive: true });
+    cpSync(join(root, 'made', 'bb'), tool, { recursive: true });
+    const listed = async (): Promise<unknown[]> => ((await post('/look')).body.repos as Array<{ dir: string }>).map((r) => r.dir).sort();
+    expect((await post('/look')).body).toMatchObject({ folders: [{ names: [AA, 'bb'] }] });
+    expect(await listed()).toEqual([aa, bb]);
+    responder = () => ({ peers: [work, tool].map((cwd) => ({ cwd, machine: hostname() })) });
+    expect(await listed()).toEqual([tool, aa, bb].sort());
+    // Picked by itself it stays, picked with its folder it goes.
+    responder = sessions;
+    const pick = { ...picked(), dir: store, shared: shared(store), name: 'store' };
+    written({ mode: 'compare', repos: [pick] });
+    expect(await listed()).toEqual([aa, bb, store]);
+    written({ mode: 'compare', repos: [pick], folders: [work] });
+    expect(await listed()).toEqual([aa, bb]);
+  });
+
+  it('shows where else the sessions of the last 7 days were started', async () => {
+    const day = 86_400_000;
+    const store = join(work, 'store');
+    cpSync(join(root, 'bare'), store, { recursive: true });
+    const peers = ([[aa, 0], [store, 0], [work, 0], [bb, 6 * day]] as Array<[string, number]>).map(([cwd, lastActivityAgeMs]) => ({ cwd, machine: hostname(), lastActivityAgeMs }));
+    responder = () => ({ peers });
+    written({ mode: 'compare', repos: [picked()] });
+    expect((await get()).body.others).toEqual([{ name: 'bb', dir: bb, own: expect.objectContaining({ enabled: false, empty: false }) as object }]);
+    peers[3]!.lastActivityAgeMs = 8 * day;
+    expect((await get()).body.others).toEqual([]);
   });
 
   it('offers only what is picked without a broker, and never a folder of its own', async () => {

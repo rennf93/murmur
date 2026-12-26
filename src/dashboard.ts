@@ -1007,7 +1007,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
 
   // Reads files and starts no process: the page asks every 10 s. The Entire modules load on first use.
   const entireView = async (here: boolean): Promise<EntireView> => {
-    const { ownOf, readEntire } = await import('./entire.js');
+    const { checkouts, ownOf, readEntire } = await import('./entire.js');
     const { readState } = await import('./entire-record.js');
     const { wordsOf } = await import('./entire-setup.js');
     let file: EntireFile = { mode: 'off', repos: [], folders: [], limitMb: 100, changes: [] };
@@ -1037,6 +1037,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         return { shared, name, dir, place, since, own: ownOf(dir, shared), ...(remote === undefined ? {} : { remote }), ...(last === undefined ? {} : { last }), ...(lost === undefined ? {} : { lost }) };
       }),
       folders: file.folders,
+      others: checkouts((await entireFolders(7 * 86_400_000)).filter((dir) => !file.repos.some((r) => r.dir === dir))).filter((r) => !r.own.empty),
       words: here || words === null ? words : words.length,
       long: Object.entries(state.sessions).map(([session, { mb }]) => ({ session, mb })),
       // With the mode off, what is still in the journal could not be put back.
@@ -1046,10 +1047,10 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   };
 
   // Without a broker no session is known, and the dashboard's own folder is none.
-  const entireFolders = async (): Promise<string[]> => {
+  const entireFolders = async (withinMs?: number): Promise<string[]> => {
     const { foldersOf } = await import('./entire-choose.js');
     try {
-      return foldersOf((await client.request<StatusResult>({ type: 'status' })).peers);
+      return foldersOf((await client.request<StatusResult>({ type: 'status' })).peers, withinMs);
     } catch (e) {
       if (!(e instanceof MurmurError && isBrokerDown(e))) {
         throw e;
@@ -1059,7 +1060,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   };
 
   const writeEntireRoute = async (path: string, b: Record<string, unknown>): Promise<unknown> => {
-    const { Busy, carryOut, listed, planOf, saysOf, turnOff } = await import('./entire-choose.js');
+    const { Busy, carryOut, listed, planOf, turnOff } = await import('./entire-choose.js');
+    const { ownOf } = await import('./entire.js');
     const changed = async (problems: EntireDone['problems']): Promise<EntireDone> => ({ view: await entireView(true), problems });
     const wrong = (reason: string): never => {
       throw new MurmurError('bad_request', reason);
@@ -1097,7 +1099,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         records: list.records,
         folders: list.above.map(({ folder, repos, picked }) => ({ folder, names: repos.map((r) => r.name), repos: repos.map((r) => r.shared), picked })),
         repos: list.repos.map(({ repo, before, asIs, place, remote, whole }) => ({
-          shared: repo.shared, name: repo.name, dir: repo.dir, says: saysOf(repo, before), picked: before !== undefined,
+          shared: repo.shared, name: repo.name, dir: repo.dir, own: ownOf(repo.dir, repo.shared), picked: before !== undefined,
           asIs, place, ...(remote === undefined ? {} : { remote }), whole,
         })),
       };

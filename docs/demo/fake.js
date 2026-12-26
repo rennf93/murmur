@@ -880,7 +880,7 @@ const WORK = '/home/sam/Documents/client-work/studio';
 // What is on disk before murmur does anything: null where Entire is off.
 const theirs = (committed, goesTo, upload) => ({ committed, goesTo, upload, recorder: 'project' });
 const FOUND = [
-  { name: 'shop-api' }, { name: 'web-app' }, { name: 'handbook', disk: theirs(true, 'studio/handbook', 'automatic') }, { name: 'billing-worker' },
+  { name: 'shop-api' }, { name: 'web-app' }, { name: 'handbook', disk: theirs(true, 'github:studio/checkpoints', 'automatic') }, { name: 'billing-worker' },
   { name: 'mobile-client' }, { name: 'design-tokens' }, { name: 'release-tools' }, { name: 'data-pipeline' }, { name: 'support-portal' },
 ].map((r) => ({ disk: null, asIs: !!r.disk, ...r, dir: WORK + '/' + r.name, shared: WORK + '/' + r.name + '/.git' }));
 const uploaded = (more) => ({ at: ago(12), waiting: 0, held: 0, kinds: [], uploaded: 0, changed: 0, failed: 0, ...more });
@@ -898,28 +898,21 @@ function setIn(r, now) {
   return ours ? { committed: ours.whole, goesTo: ours.place === 'here' ? null : ours.place === 'private' ? ours.remote : 'studio/' + r.name,
     upload: 'manual', recorder: ours.whole ? 'project' : null } : r.disk;
 }
-const entireView = () => ({ here: true, limitMb: 100, long: [], notBack: [], ...entire, repos: entire.repos.map((now) => {
-  const set = setIn(FOUND.find((r) => r.shared === now.shared), now);
-  return { ...now, own: { settings: set ? (set.committed ? 'project' : 'local') : null, enabled: !!set, everywhere: false,
-    upload: set?.upload ?? 'automatic', remote: set?.goesTo ?? null, recorder: set?.recorder ?? null } };
-}) });
-// In the words of saysOf in src/entire-choose.ts.
-function entireSays(r, now) {
+function ownIn(r, now) {
   const set = setIn(r, now);
-  return [
-    ...(set ? ['Entire is on, with ' + (set.committed ? 'committed settings' : 'local settings only'),
-      set.goesTo ? 'checkpoints go to ' + set.goesTo : 'checkpoints stay on this computer', 'upload ' + set.upload]
-      : ['Entire is off']),
-    'Entire\'s Git hooks ' + (set ? 'are' : 'are not') + ' in its hooks folder',
-    set?.recorder ? 'recorded by the ' + set.recorder + '\'s own hooks' : 'no hook of Claude Code records it',
-  ].join(', ');
+  return { settings: set ? (set.committed ? 'project' : 'local') : null, enabled: !!set, everywhere: false, empty: false,
+    upload: set?.upload ?? 'automatic', remote: set?.goesTo ?? null, recorder: set?.recorder ?? null };
 }
+const pickedNow = (r) => entire.repos.find((x) => x.shared === r.shared);
+const entireView = () => ({ here: true, limitMb: 100, long: [], notBack: [], ...entire,
+  repos: entire.repos.map((now) => ({ ...now, own: ownIn(FOUND.find((r) => r.shared === now.shared), now) })),
+  others: FOUND.filter((r) => r.disk && !pickedNow(r)).map((r) => ({ name: r.name, dir: r.dir, own: ownIn(r) })) });
 const entireLook = () => ({
   version: '0.14.1', recentEnough: true, records: true,
   folders: [{ folder: WORK, names: FOUND.map((r) => r.name), repos: FOUND.map((r) => r.shared), picked: entire.folders.includes(WORK) }],
   repos: FOUND.map((r) => {
-    const now = entire.repos.find((x) => x.shared === r.shared);
-    return { shared: r.shared, name: r.name, dir: r.dir, asIs: r.asIs, says: entireSays(r, now), picked: !!now,
+    const now = pickedNow(r);
+    return { shared: r.shared, name: r.name, dir: r.dir, asIs: r.asIs, own: ownIn(r, now), picked: !!now,
       place: r.asIs ? 'as-is' : oursNow(now)?.place ?? 'here', remote: now?.remote, whole: !!oursNow(now)?.whole };
   }),
 });

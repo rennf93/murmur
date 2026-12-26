@@ -80,7 +80,7 @@ Shows how this computer records its Claude Code sessions with Entire, lets murmu
 
 ### setup
 
-`setup` asks first: `compare` or `record`. Then it lists the folders above repositories in which sessions of this computer run, then the repositories, numbered through. It takes numbers (for example `1 3`), `all` or `none`. The answer replaces what was picked before, and `none` changes nothing. A folder stands for every repository directly in it, and the whole conversation goes into each of them. `all` takes every repository and no folder, and names the folders it left out: a session started above a repository is only covered through its folder.
+`setup` asks first: `compare` or `record`. Then it lists the folders above repositories in which sessions of this computer run, then the repositories, numbered through, those with the most sessions first. A repository that only lies in such a folder is left out when it has no commit on this computer or its name starts with a dot. It takes numbers (for example `1 3`), `all` or `none`. The answer replaces what was picked before, and `none` changes nothing. A folder stands for every repository directly in it, and the whole conversation goes into each of them. `all` takes every repository and no folder, and names the folders it left out: a session started above a repository is only covered through its folder.
 
 With `record` it then asks for each repository where its checkpoints go. Enter keeps what there is, else `here`.
 

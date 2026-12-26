@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -249,9 +249,14 @@ describe('the demo in the docs', () => {
     writeFileSync(join(home, 'entire.json'), JSON.stringify({ mode: 'record', repos: [repo] }));
     const last = { at: 1, waiting: 1, held: 1, kinds: ['one of your words'], uploaded: 0, changed: 0, failed: 0 };
     writeFileSync(join(home, 'entire-state.json'), JSON.stringify({ uploads: { [repo.shared]: last } }));
+    // A session in a checkout that is not picked.
+    const cwd = join(home, 'other');
+    mkdirSync(join(cwd, '.git'), { recursive: true });
+    const asked = vi.spyOn(MurmurClient.prototype, 'request').mockResolvedValue({ peers: [{ cwd, machine: hostname(), lastActivityAgeMs: 0 }] });
     try {
       expect(names(await demo('/api/entire'))).toEqual(names(await served('/api/entire')));
     } finally {
+      asked.mockRestore();
       vi.unstubAllEnvs();
     }
   });
