@@ -19,6 +19,22 @@ const post = (path, body, signal) => api(path, { method: 'POST', body, signal })
 /** Where the checkpoints of a repository go, in words. */
 export const goes = (r) => (r.place === 'here' ? 'checkpoints stay on this computer'
   : 'checkpoints go to ' + (r.place === 'code' ? 'origin, with the code' : r.remote));
+const UPLOADS = {
+  automatic: (to) => 'uploaded automatically to ' + (to || 'origin, with the code'),
+  manual: () => 'uploaded only when you do it',
+  off: () => 'not uploaded',
+};
+/** What Entire does in a repository on its own, in words. */
+export function own({ enabled, everywhere, recorder, upload, remote, empty }) {
+  if (empty) return 'No commit there yet, so there is nothing to record.';
+  if (!enabled) return everywhere ? 'Entire is on for all repositories, so it can record this one too.' : 'Entire is off there and records nothing.';
+  return recorder ? 'Recorded by Entire\'s own hooks, ' + UPLOADS[upload](remote) + '.' : 'Entire is on there, but no hook of Claude Code records it.';
+}
+// A place says where checkpoints go only while murmur records: compare stores "as-is" for every repository it never set up.
+export function where(r, mode) {
+  if (mode !== 'record') return own(r.own);
+  return r.place === 'as-is' ? 'Set up by somebody else, murmur changes nothing there. ' + own(r.own) : 'Its ' + goes(r) + '.';
+}
 
 function problemList(problems) {
   return problems.map((p) => h('div', { class: 'field' }, h('p', { role: 'alert', text: p.name + ': ' + p.why }),
@@ -70,38 +86,51 @@ function paintWhere(w) {
   w.where.replaceChildren(...blocks);
 }
 function paintPicks(w) {
-  for (const [shared, box] of w.boxes) {
-    box.checked = w.repos.has(shared) || covered(w, shared);
-    box.disabled = covered(w, shared);
+  // The line of a picked folder names its repositories already.
+  for (const [shared, { box, el }] of w.boxes) {
+    box.checked = w.repos.has(shared);
+    el.hidden = covered(w, shared);
   }
+  const alone = w.theirs.filter((r) => !covered(w, r.shared));
+  w.fold.hidden = !alone.length;
+  w.fold.replaceChildren(h('summary', { tip: 'Show or hide them', text: alone.length === 1 ? alone[0].name + ' needs no tick: its own hooks record it.'
+    : alone.length ? alone[0].name + ' and ' + (alone.length - 1) + ' more need no tick: their own hooks record them.' : '' }),
+    h('ul', { class: 'en-lines' }, alone.map((r) => h('li', { text: r.name + ': ' + own(r.own) }))));
   paintWhere(w);
 }
-function picks(w) {
+function picks(w, mode) {
   const left = h('p', { class: 'muted', role: 'status' });
   const toggle = (set, key) => (on) => { if (on) set.add(key); else set.delete(key); left.textContent = ''; paintPicks(w); };
   const folders = w.look.folders.map((f) => {
     const c = check('the folder ' + f.folder, [f.names.join(', '), 'The whole conversation goes into each of these repositories.'],
       'Covers sessions started in this folder', w.folders.has(f.folder), toggle(w.folders, f.folder));
     w.folderBoxes.push(c.box);
+    w.record.push(c.el.children[1].children[2]);
     return c.el;
   });
-  const repos = w.look.repos.map((r) => {
-    const c = check(r.name, [r.dir, r.says], 'Pick this repository', false, toggle(w.repos, r.shared));
-    w.boxes.set(r.shared, c.box);
+  // Where a project has its own hooks murmur stays out in both modes, so a tick would change nothing.
+  w.theirs = w.look.repos.filter((r) => r.asIs && r.own.enabled && r.own.recorder === 'project' && !w.repos.has(r.shared));
+  w.fold = h('details', { class: 'en-fold' });
+  const offered = w.look.repos.filter((r) => !w.theirs.includes(r));
+  const repos = offered.map((r) => {
+    const c = check(r.name, [r.dir, r.picked ? where(r, mode) : own(r.own)], 'Pick this repository', false, toggle(w.repos, r.shared));
+    w.boxes.set(r.shared, c);
     return c.el;
   });
   const all = button('All repositories', 'Every repository, no folder', () => {
     w.folders.clear();
     for (const box of w.folderBoxes) box.checked = false;
-    for (const r of w.look.repos) w.repos.add(r.shared);
+    for (const r of offered) w.repos.add(r.shared);
     left.textContent = w.look.folders.length ? 'Left out: ' + w.look.folders.map((f) => 'the folder ' + f.folder).join(', ')
       + '. A session started above a repository is only covered through its folder.' : '';
     paintPicks(w);
   }, 'btn-outline btn-s');
   return h('div', { class: 'field', role: 'group', 'aria-label': 'Which ones' },
-    h('span', { class: 'set-l', text: 'Which ones? The answer is the whole list, also of those picked before.' }),
-    folders, repos,
-    repos.length ? h('div', { class: 'set-ctl' }, all) : h('p', { text: 'No repository was found where the sessions of this computer run.' }), left);
+    h('span', { class: 'set-l', text: 'Which ones? ' + (w.look.repos.some((r) => r.picked)
+      ? 'Ticked is what you picked before. What you untick is left out from now on.' : 'Tick what murmur should cover.') }),
+    w.fold, folders, repos,
+    repos.length ? h('div', { class: 'set-ctl' }, all) : null,
+    w.look.repos.length ? null : h('p', { text: 'No repository was found where the sessions of this computer run.' }), left);
 }
 const typed = (w) => w.words.value.split('\n').map((s) => s.trim()).filter(Boolean);
 function wordsField(w, words) {
@@ -132,16 +161,19 @@ function answerOf(w) {
 }
 function modeField(w) {
   const { version, recentEnough, records } = w.look;
-  const paint = () => { for (const part of w.record) part.hidden = w.mode !== 'record'; };
+  const says = h('p', { role: 'status' });
+  const paint = () => {
+    for (const part of w.record) part.hidden = w.mode !== 'record';
+    says.textContent = w.mode === 'record' ? 'murmur records what you tick, except where a hook of Entire does it already, and uploads only what is clean.'
+      : 'murmur only notes whether it would have caught your sessions too. It records and uploads nothing.';
+  };
   const modes = radioGroup([{ value: 'compare', label: 'Compare', tip: 'Only notes, nothing is recorded' },
     { value: 'record', label: 'Record', tip: 'Record with Entire and upload what is clean' }],
   w.mode, (v) => { w.mode = v; paint(); }, 'Compare or record', 'seg2');
   return [h('div', { class: 'field' },
     h('p', { class: 'muted', text: 'Entire: ' + (version ?? 'not found') + (version !== null && !recentEnough ? ' (older than 0.14.1)' : '') }),
-    h('p', { text: 'compare: murmur notes what it would pass on to Entire, and records and uploads nothing.' }),
-    h('p', { text: 'record: murmur sets the repositories up for Entire, passes the session events on and uploads what is clean.' }),
-    records ? h('p', { text: 'Something records here already, so compare comes first: murmur passes nothing on where Entire\'s own hooks do.' }) : null,
-    modes), paint];
+    records ? h('p', { text: 'Entire\'s own hooks already record on this computer. To leave it that way, press Cancel.' }) : null,
+    modes, says), paint];
 }
 function confirmStep(w, answer, writes) {
   const nameOf = (shared) => w.look.repos.find((r) => r.shared === shared).name;
@@ -181,10 +213,10 @@ function finish(w, { view, problems }) {
 }
 function formStep(w, view) {
   const [mode, paintMode] = modeField(w);
-  const list = picks(w);
+  const list = picks(w, view.mode);
   w.where = h('div', { class: 'en' });
   const words = wordsField(w, view.words);
-  w.record = [w.where, words];
+  w.record.push(w.where, words);
   w.error = alert('');
   w.next = button('Continue', 'See what will be written', once(async () => {
     w.error.textContent = '';
@@ -205,13 +237,14 @@ function start(w, look, mode) {
   w.look = look;
   w.mode = mode === 'record' ? 'record' : 'compare';
   w.folders = new Set(look.folders.filter((f) => f.picked).map((f) => f.folder));
-  w.repos = new Set(look.repos.filter((r) => r.picked).map((r) => r.shared));
+  // Those picked with their folder go when the folder goes.
+  w.repos = new Set(look.repos.filter((r) => r.picked && !covered(w, r.shared)).map((r) => r.shared));
   w.choice = new Map(look.repos.map((r) => [r.shared, { place: r.place === 'as-is' ? 'here' : r.place, remote: r.remote || '', whole: r.whole }]));
 }
 /** view: the section's state. done(view) takes the new one. */
 export async function openEntire(view, done) {
   const stop = new AbortController();
-  const w = { done, closed: false, touched: false, boxes: new Map(), folderBoxes: [], blocks: new Map() };
+  const w = { done, closed: false, touched: false, boxes: new Map(), folderBoxes: [], record: [], blocks: new Map() };
   frame(() => { w.closed = true; stop.abort(); });
   show(h('p', { role: 'status', text: 'Looking for repositories...' }));
   let look;
