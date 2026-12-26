@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -201,6 +201,24 @@ describe('git', () => {
     git(join(work, 'libs/deep'), ['config', 'core.fsmonitor', join(root, 'monitor')]);
     expect((await stand(join(work, 'libs/deep'))).trees[0]!.files!.total).toBe(1);
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it('only reads: no other git command, and the index stays as it is', async () => {
+    const repo = join(work, 'libs/deep');
+    const asked = join(root, 'asked');
+    const noting = join(root, 'noting');
+    mkdirSync(noting);
+    writeFileSync(join(noting, 'git'), `#!/bin/sh
+echo "$*" >> '${asked}'
+PATH='${process.env.PATH}' exec git "$@"
+`, { mode: 0o755 });
+    // A file with a new time makes a plain git status write the index.
+    utimesSync(join(repo, 'renamed'), new Date(AT), new Date(AT));
+    const before = readFileSync(join(repo, '.git', 'index'));
+    await stand(repo, { env: { ...process.env, PATH: noting } });
+    expect(readFileSync(join(repo, '.git', 'index'))).toEqual(before);
+    const commands = readFileSync(asked, 'utf8').trim().split('\n').map((l) => / (rev-parse|config --get|worktree list|log|status) /.exec(l)?.[1] ?? l);
+    expect([...new Set(commands)].sort()).toEqual(['config --get', 'log', 'rev-parse', 'status', 'worktree list']);
   });
 
   it('leaves out a commit after now', async () => {

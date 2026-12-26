@@ -115,7 +115,6 @@ function open(result, zone) {
 }
 
 function listed(title, list, shown, entry, missing) {
-  if (list.total === 0) return '';
   const entries = list.items.slice(0, shown).map(entry);
   return fit(title, entries, list.total, missing, Infinity).text;
 }
