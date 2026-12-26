@@ -1922,6 +1922,10 @@ export class MurmurCore {
     if ((name !== undefined || arg.state !== undefined || arg.group !== undefined) && !owner && !this.store.threadParticipants(arg.threadId).includes(caller)) {
       throw new MurmurError('bad_request', 'only the thread\'s participants or the owner name, resolve, reopen or move it');
     }
+    // Sending the name a thread already has is no change.
+    if (name !== undefined && !owner && (name || null) !== meta.name && this.store.titles(arg.threadId).ownName) {
+      throw new MurmurError('bad_request', 'the name of this thread counts as the owner\'s, and only the owner changes it; leave name out');
+    }
     const group = arg.group === undefined || arg.group === null ? arg.group : this.requireGroup(arg.group);
     if (group !== meta.group) {
       this.checkStarts(caller, [group ?? null]);

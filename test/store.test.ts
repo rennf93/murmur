@@ -1511,6 +1511,11 @@ describe('what the assistant needs of a database', () => {
     appendMessage(unnamed, { sender: 'boss' });
     reopen('PRAGMA user_version = 4');
     expect([...threads, unnamed].map((id) => store.titles(id).ownName)).toEqual([true, true, false, false]);
+    // A session may have given the second one its name: nobody recorded it, so only the owner changes it now.
+    const core = new MurmurCore(store, { onAppend: () => undefined, onStateChange: () => undefined }, () => 1);
+    expect(() => core.updateThread('ann', { threadId: threads[1]!, name: 'another' })).toThrow("counts as the owner's");
+    expect(core.updateThread('ann', { threadId: threads[2]!, name: 'another' }).info.name).toBe('another');
+    expect(core.updateThread('boss', { threadId: threads[1]!, name: 'another' }).info.name).toBe('another');
     reopen('UPDATE threads SET named_by = NULL');
     expect(store.titles(threads[0]!).ownName).toBe(false);
   });

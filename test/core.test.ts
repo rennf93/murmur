@@ -3013,6 +3013,20 @@ describe('thread names, states and archiving', () => {
     expect(core.updateThread('gamma', { threadId: t, state: 'resolved' }).info.state).toBe('resolved');
   });
 
+  it.each<[string, string | null]>([['changes', 'Better'], ['clears', null]])('lets only the owner decide on a name they gave: no session %s it', (_, name) => {
+    const t = pair();
+    core.updateThread('renn', { threadId: t, name: 'Owner named' });
+    expectCoreError(() => core.updateThread('beta', { threadId: t, name, state: 'resolved' }), 'bad_request', 'leave name out');
+    expect(core.threadView(t, null)).toMatchObject({ name: 'Owner named', state: 'open' });
+    // The same name is no change, and the rest is still for everyone in the thread.
+    expect(core.updateThread('beta', { threadId: t, name: ' Owner named ', state: 'resolved' }).info).toMatchObject({ name: 'Owner named', state: 'resolved' });
+    expect(core.updateThread('renn', { threadId: t, name }).info.name).toBe(name);
+    // Once the owner cleared it, or where a session gave the name, sessions name it again.
+    core.updateThread('renn', { threadId: t, name: null });
+    core.updateThread('beta', { threadId: t, name: 'By beta' });
+    expect(core.updateThread('gamma', { threadId: t, name: 'By gamma' }).info.name).toBe('By gamma');
+  });
+
   it('still resolves a thread without the notice when the caller is over a send limit', () => {
     const t = pair();
     for (let i = 0; i < RATE_MAX_SENDS; i++) {
@@ -5091,12 +5105,13 @@ describe('titles the owner reads', () => {
     expect(core.titled(sent.threadId)).toEqual({ undo: 1, label: 'Release plan' });
   });
 
-  it('leaves the owner their name when an agent sends the same one, and takes a new one', () => {
+  it('leaves the owner their name when an agent sends the same one, and shows the title once they clear it', () => {
     const { threadId } = core.send('builder', { threadId: null, to: ['beta'], body: 'start here' }).result;
     core.updateThread('boss', { threadId, name: 'Mine' });
     title(threadId, 'The title');
     core.updateThread('builder', { threadId, name: 'Mine' });
     expect(core.titled(threadId).label).toBe('Mine');
+    core.updateThread('boss', { threadId, name: null });
     core.updateThread('builder', { threadId, name: 'its topic' });
     expect(core.titled(threadId).label).toBe('The title');
   });

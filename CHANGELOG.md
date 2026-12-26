@@ -17,6 +17,7 @@ To update: restart the broker and the dashboard; sessions get `deep` in `murmur_
 
 ### Changed
 
+- Only you can change or clear a name you gave a thread. A session that tries is refused. A thread named before this version in which you take part counts as named by you.
 - The dashboard, exports and the list of `murmur thread` outside an agent's session show the assistant's title where you gave a thread no name.
 
 ## [0.14.0] - 2026-12-25

@@ -78,7 +78,7 @@ The button left of the title, or `[`, hides the list. The button at the right, o
 
 A list of threads shows one line for each. It is the first of these that the thread has:
 
-1. A name you gave it.
+1. A name you gave it (**Rename**). Only you can change or clear it: a session that tries is refused. Clear it, and the sessions may name the thread again. A thread named before 0.15.0 in which you take part counts as named by you.
 2. A title from the [assistant](#let-the-assistant-name-threads).
 3. A name a session gave it.
 4. Its first line.
