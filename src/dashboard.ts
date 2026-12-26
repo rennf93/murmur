@@ -1058,22 +1058,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
   };
 
-  let entireChanging = false;
-  const entireChange = async (run: () => Promise<EntireDone['problems']>): Promise<EntireDone> => {
-    if (entireChanging) {
-      throw new HttpError(409, 'busy', 'murmur is still changing the setup');
-    }
-    entireChanging = true;
-    try {
-      const problems = await run();
-      return { view: await entireView(true), problems };
-    } finally {
-      entireChanging = false;
-    }
-  };
-
   const writeEntireRoute = async (path: string, b: Record<string, unknown>): Promise<unknown> => {
-    const { carryOut, listed, planOf, saysOf, turnOff } = await import('./entire-choose.js');
+    const { Busy, carryOut, listed, planOf, saysOf, turnOff } = await import('./entire-choose.js');
+    const changed = async (problems: EntireDone['problems']): Promise<EntireDone> => ({ view: await entireView(true), problems });
     const wrong = (reason: string): never => {
       throw new MurmurError('bad_request', reason);
     };
@@ -1084,26 +1071,24 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     };
     try {
       if (path === '/api/entire/off') {
-        return await entireChange(async () => (await turnOff(access.home)).map(({ file, why, lines }) => ({ name: file, why, ...(lines === undefined ? {} : { lines }) })));
+        return await changed((await turnOff(access.home)).map(({ file, why, lines }) => ({ name: file, why, ...(lines === undefined ? {} : { lines }) })));
       }
       if (path === '/api/entire/plan') {
         return { writes: (await planned()).writes };
       }
       if (path === '/api/entire') {
-        return await entireChange(async () => {
-          const plan = await planned();
-          // Only what the owner saw is written.
-          if (JSON.stringify(b.seen) !== JSON.stringify(plan.writes)) {
-            throw new HttpError(409, 'changed', 'what would be written has changed since you saw it; press Continue to see the new list');
-          }
-          const done = await carryOut(access.home, plan);
-          if ('reason' in done) {
-            return wrong(done.reason);
-          }
-          return done.problems.map(({ name, why, left }) => ({
-            name, why, ...(left === undefined ? {} : { lines: left.flatMap((l) => [l.file + ': ' + l.why, ...(l.lines ?? [])]) }),
-          }));
-        });
+        const plan = await planned();
+        // Only what the owner saw is written.
+        if (JSON.stringify(b.seen) !== JSON.stringify(plan.writes)) {
+          throw new HttpError(409, 'changed', 'what would be written has changed since you saw it; press Continue to see the new list');
+        }
+        const done = await carryOut(access.home, plan);
+        if ('reason' in done) {
+          return wrong(done.reason);
+        }
+        return await changed(done.problems.map(({ name, why, left }) => ({
+          name, why, ...(left === undefined ? {} : { lines: left.flatMap((l) => [l.file + ': ' + l.why, ...(l.lines ?? [])]) }),
+        })));
       }
       const list = await listed(access.home, await entireFolders());
       const look: EntireLook = {
@@ -1118,6 +1103,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       };
       return look;
     } catch (e) {
+      if (e instanceof Busy) {
+        throw new HttpError(409, 'busy', e.message);
+      }
       // Its message holds the path.
       throw e instanceof DamagedFile ? new MurmurError('bad_request', 'the setup file is damaged; fix or delete entire.json in the murmur home') : e;
     }

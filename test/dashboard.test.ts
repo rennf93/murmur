@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
@@ -1764,23 +1764,24 @@ describe('the Entire routes', () => {
     expect(readFileSync(setupFile, 'utf8')).toBe('no');
   });
 
-  it('takes one change at a time', async () => {
-    let reached: () => void;
-    let release: (v: unknown) => void;
-    const there = new Promise<void>((done) => { reached = done; });
-    responder = () => new Promise((done) => {
-      release = done;
-      reached();
-    });
-    const first = post('', { mode: 'compare', folders: [], repos: [], seen: [] });
-    await there;
-    for (const path of ['', '/off']) {
-      const busy = await post(path);
-      expect([...said(busy), code(busy)]).toEqual([409, 'murmur is still changing the setup', 'busy']);
+  it('takes one change at a time, also when another program makes the other', async () => {
+    const changing = join(home, 'entire-changing.json');
+    const other = (pid: number, at = Date.now()): void => writeFileSync(changing, JSON.stringify({ pid, at }));
+    // The process with the id 1 belongs to somebody else.
+    for (const pid of [process.pid, 1]) {
+      other(pid);
+      for (const [path, body] of [['', { mode: 'compare', folders: [], repos: [{ shared: shared(aa) }], seen: [] }], ['/off', {}]] as const) {
+        const busy = await post(path, body);
+        expect([...said(busy), code(busy)]).toEqual([409, 'murmur is still changing the setup', 'busy']);
+      }
     }
-    release!({ peers: [] });
-    expect((await first).status).toBe(200);
-    expect((await post('/off')).status).toBe(200);
+    expect(existsSync(setupFile)).toBe(false);
+    // Left by one that died, also when its id is in use again.
+    for (const left of [() => other(spawnSync('true').pid), () => other(process.pid, Date.now() - 3_600_000)]) {
+      left();
+      expect((await post('/off')).status).toBe(200);
+      expect(existsSync(changing)).toBe(false);
+    }
   });
 
   it('changes nothing for another device', async () => {

@@ -142,7 +142,10 @@ A held checkpoint also says what was found: `private key`, `sk- and the like`, `
 :   Something else changed the repository or the setup in between. Nothing was written.
 
 **`murmur is still changing the setup`**
-:   One change at a time. Wait for it to end.
+:   One change at a time, in the dashboard or a terminal. Wait for it to end.
+
+**`the setup changed in the meantime; start again`**
+:   Another terminal or the dashboard changed it while you answered the questions. Nothing was written.
 
 **`Not put back: ...`**
 :   `off` found a file that changed since murmur wrote it, or could not write it. `murmur entire off` names why, and the lines to take out of a Git hook.

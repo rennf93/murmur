@@ -1,6 +1,9 @@
-// planOf alone, on a list made by hand. listed, carryOut and turnOff are covered through the terminal and the dashboard.
+// On a list made by hand. The rest of listed, carryOut and turnOff is covered through the terminal and the dashboard.
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { planOf } from '../src/entire-choose.js';
+import { carryOut, planOf } from '../src/entire-choose.js';
 import type { Listed, Offer, Plan } from '../src/entire-choose.js';
 
 const offer = (shared: string, over: Partial<Offer> = {}, settings: 'project' | 'local' | null = null): Offer => ({
@@ -74,5 +77,17 @@ describe('planOf', () => {
     ['writes nothing for compare, whatever else is said', answer({ mode: 'compare', repos: [{ shared: 'kept', place: 'x' }], words: ['a'] }), TOOK],
   ])('%s', (_name, given, writes) => {
     expect((planOf(list, given) as Plan).writes).toEqual(writes);
+  });
+});
+
+describe('carryOut', () => {
+  it('changes nothing when the setup is another one than when the questions were asked', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'murmur-choose-'));
+    try {
+      expect(await carryOut(home, planOf(list, answer()) as Plan)).toEqual({ reason: 'the setup changed in the meantime; start again' });
+      expect(readdirSync(home)).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true });
+    }
   });
 });

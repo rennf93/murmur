@@ -1,9 +1,12 @@
 // The rules of `murmur entire setup` and `off`, one set for the terminal and the dashboard. Asking and printing stay with them.
+import { rmSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { inspect, readEntire, writeEntire } from './entire.js';
 import type { EntireFile, Found, FoundRepo, Picked, Place } from './entire.js';
+import { block, readObject, replaceFile } from './jsonfile.js';
 import type { ToolOptions } from './models.js';
+import { MurmurError } from './protocol.js';
 import type { StatusResult } from './protocol.js';
 import { findRepos, repoAt } from './work.js';
 
@@ -12,7 +15,7 @@ export interface Offer { repo: FoundRepo; before: Picked | undefined; ours: bool
 export interface Above { folder: string; repos: FoundRepo[]; picked: boolean }
 export interface Listed { before: EntireFile; found: Found; records: boolean; above: Above[]; repos: Offer[] }
 export interface Choice { offer: Offer; place: Place; remote?: string; whole: boolean; same: boolean }
-export interface Plan { mode: 'compare' | 'record'; repos: Offer[]; choices: Choice[]; unpicked: string[]; folders: Above[]; words?: string[]; writes: string[] }
+export interface Plan { before: EntireFile; mode: 'compare' | 'record'; repos: Offer[]; choices: Choice[]; unpicked: string[]; folders: Above[]; words?: string[]; writes: string[] }
 export interface Problem { name: string; why: string; left?: Array<{ file: string; why: string; lines?: string[] }> }
 
 const REMOTE = /^(github|gitlab):[^/\s]+\/[^/\s]+$/;
@@ -120,7 +123,7 @@ export function planOf(list: Listed, answer: unknown): Plan | { reason: string }
   const chosen = [...new Set([...entries.keys(), ...picks.flatMap((a) => a.repos.map((r) => r.shared))])];
   if (chosen.length === 0 && offers.size > 0) return { reason: 'pick at least one repository' };
 
-  const plan: Plan = { mode, repos: chosen.map((shared) => offers.get(shared)!), choices: [], unpicked: [], folders: picks, writes: [] };
+  const plan: Plan = { before: list.before, mode, repos: chosen.map((shared) => offers.get(shared)!), choices: [], unpicked: [], folders: picks, writes: [] };
   plan.unpicked = [...journalOf(list.before)].filter((shared) => !chosen.includes(shared));
   if (mode === 'record') {
     for (const offer of plan.repos) {
@@ -145,8 +148,41 @@ export function planOf(list: Listed, answer: unknown): Plan | { reason: string }
   return plan;
 }
 
+export class Busy extends MurmurError {}
+
+const HOUR = 3_600_000;
+function runs(pid: unknown): boolean {
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+// One change at a time, of the terminal or the dashboard: two that mix leave Git hooks behind that off does not know of.
+async function alone<T>(home: string, run: () => Promise<T>): Promise<T> {
+  const file = join(home, 'entire-changing.json');
+  replaceFile(home, file, block, () => {
+    const other = readObject(file);
+    // One that died leaves its id, which another program can get later.
+    if (Date.now() - Number(other?.at) < HOUR && runs(other?.pid)) throw new Busy('bad_request', 'murmur is still changing the setup');
+    return [{ pid: process.pid, at: Date.now() }, null];
+  });
+  try {
+    return await run();
+  } finally {
+    rmSync(file, { force: true });
+  }
+}
+
+const stampOf = (file: EntireFile): string => JSON.stringify([file.mode, file.repos, file.folders, [...journalOf(file)]]);
+
 // A reason: nothing was changed. Else what did not work, and for how many repositories the mode is on.
-export async function carryOut(home: string, plan: Plan, opts: ToolOptions = {}): Promise<{ reason: string } | { on: number; problems: Problem[] }> {
+export const carryOut = (home: string, plan: Plan, opts: ToolOptions = {}): Promise<{ reason: string } | { on: number; problems: Problem[] }> =>
+  alone(home, async () => (stampOf(readEntire(home)) === stampOf(plan.before) ? change(home, plan, opts) : { reason: 'the setup changed in the meantime; start again' }));
+
+async function change(home: string, plan: Plan, opts: ToolOptions): Promise<{ reason: string } | { on: number; problems: Problem[] }> {
   const { setUp, setWords, takeBack } = await import('./entire-setup.js');
   const { mode, choices, unpicked, words } = plan;
   // Before anything else: a word must be in place when the first event is recorded.
@@ -189,7 +225,9 @@ export async function carryOut(home: string, plan: Plan, opts: ToolOptions = {})
 
 export async function turnOff(home: string): Promise<Array<{ file: string; why: string; lines?: string[] }>> {
   const { takeBack } = await import('./entire-setup.js');
-  // Off first: an event in between could copy the settings into a worktree again.
-  writeEntire(home, (now) => ({ ...now, mode: 'off' }));
-  return takeBack(home, null);
+  return alone(home, () => {
+    // Off first: an event in between could copy the settings into a worktree again.
+    writeEntire(home, (now) => ({ ...now, mode: 'off' }));
+    return takeBack(home, null);
+  });
 }
