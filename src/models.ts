@@ -46,6 +46,9 @@ const hidden = (secrets: RegExp[], text: string): string => secrets.reduce((out,
 // For a title: hashes and long names stay.
 export const hideKeys = (text: string): string => hidden(KEYS, text);
 
+// One line of another's text: no invisible or direction-changing character (one must not split a key from its pattern), and nothing that looks like a key.
+export const clean = (text: string): string => hideKeys(text.replace(/\p{Cf}/gu, ''));
+
 // The same for an error or a note, where any long run is hidden too.
 export const oneLine = (text: string, max = ERROR_MAX): string => hidden(SECRETS, text).slice(0, max);
 

@@ -6,7 +6,7 @@ import type { Assistant } from './assistant.js';
 import type { MurmurCore } from './core.js';
 import { goDeeper } from './deeper.js';
 import { damaged, block, readObject, replaceFile } from './jsonfile.js';
-import { hideKeys, plainLine } from './models.js';
+import { clean, plainLine } from './models.js';
 import { withoutKeys } from './secrets.js';
 import type { Provider, ToolOptions } from './models.js';
 import { CLI_NAMES, MurmurError, WORK_COMMITS_MAX, WORK_FILES_MAX, WORK_HASHES_MAX, WORK_TEXT_MAX } from './protocol.js';
@@ -80,8 +80,6 @@ export class WorkFile {
 
 const refuse = (message: string): MurmurError => new MurmurError('bad_request', message);
 
-// One line of another machine's text: no invisible or direction-changing character, and nothing that looks like a key.
-const clean = (text: string): string => hideKeys(text.replace(/\p{Cf}/gu, ''));
 // A repository's name is compared and shown, never hidden: sk-learn-fork is one.
 const named = (repo: string): string => plainLine(repo.replace(/\p{Cf}/gu, ''), WORK_TEXT_MAX);
 
