@@ -151,7 +151,11 @@ describe('the deeper search', () => {
     ['a key', `process.stderr.write('refused sk-ant-REDACTED'); process.exit(1)`, 'Entire: refused [hidden]'],
   ])('makes one note of a failure with %s', async (_, online, note) => {
     const tool = entire(json({ results: [] }), online);
-    expect(await goDeeper('q', BOTH, { both: true, cwd: repo }, tool.set)).toEqual({ lines: [], notes: [note] });
+    // On a busy computer the real limits would end the stand-ins.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const got = await goDeeper('q', BOTH, { both: true, cwd: repo }, tool.set);
+    vi.useRealTimers();
+    expect(got).toEqual({ lines: [], notes: [note] });
   });
 
   it('gives up on a hanging entire and ends its children', async () => {

@@ -17,7 +17,7 @@ const MODES: readonly unknown[] = ['off', 'compare', 'record'];
 const PLACES: readonly unknown[] = ['as-is', 'private', 'here', 'code'];
 const LIMIT_MB = 100;
 const SCRIPT_BYTES = 64 * 1024;
-const VERSION_MS = 3000;
+const VERSION_MS = 10_000;
 
 type Fields = Record<string, unknown>;
 const fieldsOf = (v: unknown): Fields => (typeof v === 'object' && v !== null ? (v as Fields) : {});
