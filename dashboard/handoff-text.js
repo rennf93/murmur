@@ -20,6 +20,7 @@ function short(value, max, more = false) {
   return text.length > max || more ? cut(text, max) + ' [...]' : text;
 }
 
+const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const when = (at, zone) => iso(at, zone).slice(0, 16).replace('T', ' ');
 const some = (names, shown) => names.slice(0, shown).map((n) => short(n, 48)).join(', ') +
   (names.length > shown ? ' and ' + (names.length - shown) + ' more' : '');
@@ -57,7 +58,7 @@ function first(result) {
   if (result.what === 'thread') return 'Read the whole conversation: `murmur_thread` with `threadId` ' + Number(result.threadId) + '.';
   if (result.what === 'group') return 'Reach the group with `murmur_send` to `@' + name + '`.';
   if (['offline', 'presumed-offline'].includes(result.session?.presence)) return 'Take the name over: run `murmur name ' + name + '`.';
-  return name + ' still runs: ask it with `murmur_send` before you take its work over.';
+  return name + ' runs now. Unless that is you, ask it with `murmur_send` before you take its work over.';
 }
 
 const howTo = (result) => [
@@ -121,7 +122,7 @@ function listed(title, list, shown, entry, missing) {
 
 const PRESENCE = { 'presumed-offline': 'offline' };
 const person = (p) => '- ' + short(p.handle, 48) + (p.role ? ', ' + short(p.role, 50) : '') + ', ' + short(PRESENCE[p.presence] ?? p.presence, 10) +
-  ', ' + Number(p.messages) + ' messages';
+  ', ' + count(Number(p.messages), 'message', 'messages');
 
 const people = (result) => listed('## Who does what', result.people, PEOPLE, person,
   (n) => n + ' more: `murmur_status` with `all` true lists every session.');
@@ -150,10 +151,16 @@ function tree(t) {
 function work(local) {
   const { trees, quiet, unread } = local;
   if (!trees.length && !quiet && !unread.length) return '';
-  const left = (worktrees) => [
-    ...(worktrees || quiet ? ['Not shown: ' + worktrees + ' worktrees, and ' + quiet + ' repositories without a commit in this time.'] : []),
-    ...(unread.length ? ['Not read: ' + some(unread, 8) + '.'] : []),
-  ];
+  const left = (worktrees) => {
+    const hidden = [
+      ...(worktrees ? [count(worktrees, 'worktree', 'worktrees')] : []),
+      ...(quiet ? [count(quiet, 'repository', 'repositories') + ' without a commit in this time'] : []),
+    ];
+    return [
+      ...(hidden.length ? ['Not shown: ' + hidden.join(', and ') + '.'] : []),
+      ...(unread.length ? ['Not read: ' + some(unread, 8) + '.'] : []),
+    ];
+  };
   const entries = trees.map(tree);
   let best = '';
   for (let k = 0; k <= entries.length; k += 1) {

@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,12 +34,16 @@ describe('typed words', () => {
     ({ type: 'attachment', timestamp: iso(AT), attachment: { type: 'queued_command', prompt, origin: human, ...over }, ...record });
 
   let n = 0;
-  async function typed(records: Array<object | string>, opts: LocalOptions = {}): Promise<HandoffLocal['typed']> {
+  function transcript(records: Array<object | string>): string {
     const file = join(root, 't' + String((n += 1)) + '.jsonl');
     writeFileSync(file, records.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n'));
-    const r = result({ since: SINCE, session: session({ cwd: join(root, 'gone'), transcript: file }) });
+    return file;
+  }
+  async function typedOf(transcripts: string[], opts: LocalOptions = {}, over: object = {}): Promise<HandoffLocal['typed']> {
+    const r = result({ since: SINCE, session: session({ cwd: join(root, 'gone'), transcripts, ...over }) });
     return (await handoffLocal(r, { home, ...opts })).typed;
   }
+  const typed = (records: Array<object | string>): Promise<HandoffLocal['typed']> => typedOf([transcript(records)]);
   const texts = async (records: Array<object | string>): Promise<string[]> => (await typed(records))!.items.map((i) => i.text);
 
   it.each<[string, object, string[]]>([
@@ -102,25 +106,37 @@ describe('typed words', () => {
     expect([pair!.text, pair!.cut]).toEqual(['y'.repeat(299), true]);
   });
 
-  it('reads only the end of a very large file', async () => {
-    const last = JSON.stringify(user('last'));
-    expect(await typed([user('first'), user('last')], { wholeBytes: 10, tailBytes: last.length + 5 })).toMatchObject({ total: 1, items: [{ text: 'last' }] });
+  it('reads all transcripts, one that cannot be read aside', async () => {
+    const files = [transcript([user('new', { timestamp: iso(AT + 1) })]), '/nowhere/t.jsonl', transcript([user('old')])];
+    expect((await typedOf(files))!.items.map((i) => i.text)).toEqual(['new', 'old']);
   });
 
-  it('reads a small file whole when only the limit of the whole is passed', async () => {
-    expect((await typed([user('x')], { wholeBytes: 10 }))!.total).toBe(1);
+  it('counts words that a resumed session copied once', async () => {
+    const again = user('yes', { timestamp: iso(AT + 1000) });
+    const got = await typedOf([transcript([user('yes'), again]), transcript([user('yes')])]);
+    expect(got!.total).toBe(2);
+  });
+
+  it('reads the newest first and of all together only so many bytes', async () => {
+    const newest = transcript([user('newest', { timestamp: iso(AT + 2) })]);
+    const older = transcript([user('cut off'), user('end', { timestamp: iso(AT + 1) })]);
+    const room = statSync(newest).size + JSON.stringify(user('end', { timestamp: iso(AT + 1) })).length + 5;
+    const got = await typedOf([newest, older, transcript([user('not reached')])], { typedBytes: room });
+    expect(got!.items.map((i) => i.text)).toEqual(['newest', 'end']);
+  });
+
+  it.each([['another CLI', { client: 'codex' as const }], ['no folder', { cwd: null }]])('shows when the newest run is of %s', async (_, over) => {
+    expect((await typedOf([transcript([user('x')])], {}, over))!.total).toBe(1);
   });
 
   it.each([
-    ['another client', { client: 'codex' as const }],
-    ['no transcript', { transcript: undefined as never }],
-    ['one that is not there', { transcript: '/nowhere/t.jsonl' }],
-    ['no folder', { cwd: null }],
+    ['no transcript', { transcripts: [] }],
+    ['only one that is not there', { transcripts: ['/nowhere/t.jsonl'] }],
     ['another computer', { here: false }],
   ])('is missing with %s', async (_, over) => {
     const file = join(home, 'one.jsonl');
     writeFileSync(file, JSON.stringify(user('x')));
-    const r = result({ since: SINCE, session: session({ cwd: root, transcript: file, ...over }), files: [file] });
+    const r = result({ since: SINCE, session: session({ cwd: root, transcripts: [file], ...over }), files: [file] });
     const got = await handoffLocal(r, { home });
     expect(got.typed).toBeUndefined();
     if ('here' in over) expect(got).toEqual({ trees: [], quiet: 0, unread: [], files: { total: 0, items: [] } });
@@ -256,13 +272,13 @@ describe('git limits', () => {
   let bin = '';
   let many = '';
   let env: NodeJS.ProcessEnv;
-  // All in shell, so that it starts at once: hangs where HANG says, else it is real git.
+  // All in shell, so that it starts at once: where HANG says it waits until the test says go, else it is real git.
   beforeAll(() => {
     bin = join(root, 'bin');
     mkdirSync(bin);
     const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
     writeFileSync(join(bin, 'git'), `#!/bin/sh
-case "$*" in *$HANG*) : > "$FLAGS/$$"; exec /bin/sleep 30;; esac
+case "$*" in *$HANG*) : > "$FLAGS/$$"; while [ ! -e "$FLAGS/go" ]; do /bin/sleep 0.02; done;; esac
 exec '${real}' "$@"
 `, { mode: 0o755 });
     many = join(home, 'many');
@@ -278,12 +294,11 @@ exec '${real}' "$@"
     const asked = stand(folder, { env: { ...env, HANG: at, FLAGS: flags } });
     await runOut(() => readdirSync(flags).length >= processes, ms);
     expect(readdirSync(flags)).toHaveLength(processes);
-    const ended = performance.now();
+    // A git that no limit ended goes on now and answers, which the page would show.
+    writeFileSync(join(flags, 'go'), '');
     const got = await asked;
-    // At once: not by the 5 s every git call has of its own, which the fake clock does not move.
-    expect(performance.now() - ended).toBeLessThan(3000);
     // What was not reached in time is not started later.
-    expect(readdirSync(flags)).toHaveLength(processes);
+    expect(readdirSync(flags)).toHaveLength(processes + 1);
     return got;
   }
 

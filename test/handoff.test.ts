@@ -53,9 +53,9 @@ function say(threadId: number, sender: string, opts: Said = {}): number {
   return id;
 }
 
-function run(handle: string, opts: { machine?: string; label?: string; cwd?: string; transcript?: string; at?: number } = {}): void {
+function run(handle: string, opts: { machine?: string; label?: string; cwd?: string; transcript?: string; at?: number; client?: string } = {}): void {
   store.insertSession({
-    client: 'claude', cliSessionId: handle + String(opts.at ?? NOW), handle, hostPid: 1, hostStart: 'then',
+    client: opts.client ?? 'claude', cliSessionId: handle + String(opts.at ?? NOW), handle, hostPid: 1, hostStart: 'then',
     hostMachine: opts.machine ?? null, hostLabel: opts.label ?? null, hostFingerprint: null,
     transcriptPath: opts.transcript ?? null, cwd: opts.cwd ?? null, now: opts.at ?? NOW,
   });
@@ -261,17 +261,40 @@ describe('the lists', () => {
 });
 
 describe('the session itself', () => {
-  it('is read from its newest run, with the transcript only on its own computer', () => {
+  it('is read from its newest run, with the transcripts only of the computer that asks', () => {
     store.createGroup('crew', NOW);
     store.addMember('crew', 'anna', NOW);
     run('anna', { machine: 'far', label: 'laptop', cwd: '/work/old', at: NOW - DAY });
     run('anna', { cwd: '/work/pump', transcript: '/t/anna.jsonl' });
     expect(ask({}).session).toEqual({
       role: 'builds the pump', groups: ['crew'], client: 'claude', cwd: '/work/pump', machine: hostname(),
-      here: true, presence: expect.any(String), transcript: '/t/anna.jsonl',
+      here: true, presence: expect.any(String), transcripts: ['/t/anna.jsonl'],
     });
     expect(ask({ machine: 'far' }).session).toMatchObject({ here: false, machine: hostname() });
-    expect(ask({ machine: 'far' }).session).not.toHaveProperty('transcript');
+    expect(ask({ machine: 'far' }).session?.transcripts).toEqual([]);
+  });
+
+  it('gives the transcripts of all its Claude Code runs there in the period, newest first, each once', () => {
+    say(thread(), 'anna', { at: NOW });
+    const at = (n: number): number => NOW - n;
+    run('anna', { transcript: '/t/first', at: at(2 * DAY) });
+    run('anna', { transcript: '/t/too-old', at: at(2 * DAY + 1) });
+    run('anna', { transcript: '/t/second', at: at(3) });
+    run('anna', { transcript: '/t/second', at: at(4) });
+    run('anna', { transcript: '/t/far', at: at(2), machine: 'far' });
+    run('anna', { at: at(1) });
+    run('anna', { client: 'codex', transcript: '/t/codex', cwd: '/work/new', at: at(0) });
+    expect(ask({ session: 'anna' }).session).toMatchObject({ client: 'codex', cwd: '/work/new', transcripts: ['/t/second', '/t/first'] });
+    // Each run is asked for its own computer, not the newest one.
+    expect(ask({ session: 'anna', machine: 'far' }).session).toMatchObject({ here: false, transcripts: ['/t/far'] });
+  });
+
+  it('names 100 transcripts at most', () => {
+    atOnce(() => {
+      for (let i = 0; i < 101; i += 1) run('anna', { transcript: '/t/' + String(i), at: NOW + i });
+    });
+    const { transcripts } = ask({}).session!;
+    expect([transcripts.length, transcripts[0]]).toEqual([100, '/t/100']);
   });
 
   it.each([
@@ -286,7 +309,7 @@ describe('the session itself', () => {
   it('needs no run, folder or thread, and hides a key in its role', () => {
     store.setRole('cleo', 'holds ' + KEY);
     expect(ask({ session: 'cleo' }).session).toEqual({
-      role: 'holds [hidden]', groups: [], client: null, cwd: null, machine: null, here: false, presence: expect.any(String),
+      role: 'holds [hidden]', groups: [], client: null, cwd: null, machine: null, here: false, presence: expect.any(String), transcripts: [],
     });
   });
 });

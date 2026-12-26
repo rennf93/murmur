@@ -35,7 +35,7 @@ describe('head and how to go on', () => {
 
   it.each([
     ['a session that is presumed offline', { session: session({ presence: 'presumed-offline', machine: null, cwd: '/x' }) }, 'run `murmur name ada`'],
-    ['a session that runs', { session: session({ presence: 'idle' }) }, 'ada still runs: ask it with `murmur_send`'],
+    ['a session that runs', { session: session({ presence: 'idle' }) }, '1. ada runs now. Unless that is you, ask it with `murmur_send` before you take its work over.\n'],
     ['a thread', { what: 'thread' as const, name: 'the importer', threadId: 12 }, '`murmur_thread` with `threadId` 12'],
     ['a group', { what: 'group' as const, name: 'rocket' }, '`murmur_send` to `@rocket`'],
   ])('says in its first line how to go on with %s', (_, over, said) => {
@@ -137,12 +137,27 @@ describe('the sections', () => {
       '  - 012345678 Add it',
       '- repository rocket, folder /w, branch x',
       '  - 012345678 Add it',
-      'Not shown: 0 worktrees, and 2 repositories without a commit in this time.',
+      'Not shown: 2 repositories without a commit in this time.',
       'Not read: slow.',
     ].join('\n'));
     expect(part(page({}, { trees: [tree('main', ['a'])] }), 'Where the work stands')).toContain('  Not committed: a');
     expect(part(page({}, { unread: ['slow'] }), 'Where the work stands')).toBe('## Where the work stands\nNot read: slow.');
-    expect(part(page({}, { quiet: 1 }), 'Where the work stands')).toContain('1 repositories');
+  });
+
+  const many = Array.from({ length: 30 }, () => ({ repo: 'r', dir: '/' + 'w'.repeat(120), branch: null, commits: [] }));
+
+  it.each<[Partial<HandoffLocal>, RegExp]>([
+    [{ quiet: 1 }, /\nNot shown: 1 repository without a commit in this time\.$/],
+    [{ trees: many.slice(0, 10) }, /\nNot shown: 1 worktree\.$/],
+    [{ trees: many, quiet: 2 }, /\nNot shown: \d\d worktrees, and 2 repositories without a commit in this time\.$/],
+  ])('counts in words what is not shown (%#)', (over, said) => {
+    expect(part(page({}, over), 'Where the work stands')).toMatch(said);
+  });
+
+  it('says 1 message of one who wrote once', () => {
+    const text = page({ people: list([{ handle: 'ben', role: null, presence: 'idle', messages: 1 }]) });
+    expect(part(text, 'Who does what')).toContain('- ben, idle, 1 message');
+    expect(text).not.toContain('1 messages');
   });
 });
 

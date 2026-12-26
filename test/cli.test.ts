@@ -202,6 +202,9 @@ async function settle(pred: () => boolean | Promise<boolean>, label: string): Pr
 const FAKE_TABLE = new Map<number, ProcInfo>([
   [9001, { ppid: 1, start: 'S1', comm: 'claude' }],
   [9002, { ppid: 1, start: 'S2', comm: 'codex' }],
+  // The run that ends and the fresh one of the handoff test.
+  [9011, { ppid: 1, start: 'S11', comm: 'claude' }],
+  [9012, { ppid: 1, start: 'S12', comm: 'claude' }],
 ]);
 const hostOf = (pid: number, start: string, ancestors: number[] = [pid]): HostInfo => ({ hostPid: pid, hostStart: start, ancestors });
 
@@ -883,7 +886,44 @@ describe('handoff', () => {
     expect(cap.err.join('')).toBe(said);
   });
 
-  it.todo('writes the page of a session from a real broker');
+  it('writes the page of a session from a real broker', async () => {
+    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'murmur-cli-handoff-')));
+    extraHomes.push(dir);
+    const repo = join(dir, 'pump');
+    newRepo(repo);
+    commit(repo, 'fit the valve');
+    const transcript = join(dir, 'old.jsonl');
+    writeFileSync(transcript, JSON.stringify({ type: 'user', origin: { kind: 'human' }, timestamp: new Date().toISOString(), message: { content: 'paint the pump blue' } }) + '\n');
+    const hook = await MurmurClient.connect({ socketPath: paths.socketPath, token });
+    clients.push(hook);
+    const session = (event: string, pid: number, over: object): Promise<unknown> => req(hook, {
+      type: 'session', event, client: 'claude', cliSessionId: 'run-' + String(pid),
+      host: { hostPid: pid, hostStart: 'S' + String(pid - 9000), ...thisMachineRef() }, cwd: repo, ...over,
+    });
+    await session('session-start', 9011, { handle: 'ada', transcriptPath: transcript });
+    const owner = await MurmurClient.connect({ socketPath: paths.socketPath, token });
+    clients.push(owner);
+    await req(owner, { ...identityMessage(null, 'owner') });
+    await req(owner, { type: 'send', threadId: null, to: ['ada'], body: 'ship it on friday' });
+    const ben = (await connectPeer('ben-pump')).client;
+    await req(ben, { type: 'send', threadId: null, to: ['ada'], body: 'one valve, not two', kind: 'decision' });
+    await req(ben, { type: 'send', threadId: null, to: ['ada'], body: 'which seal fits?', kind: 'question' });
+    await session('session-end', 9011, {});
+    await session('session-start', 9012, {});
+    hostState.host = hostOf(9012, 'S12');
+    expect(await runCli(['name', 'ada'], capture().io)).toBe(0);
+
+    const cap = capture();
+    expect(await runCli(['handoff'], cap.io), cap.err.join('')).toBe(0);
+    await session('session-end', 9012, {});
+    const page = cap.out.join('');
+    for (const said of [
+      '# Handoff: ada\n', 'ada runs now. Unless that is you', 'typed in the session: paint the pump blue', 'ship it on friday',
+      '(decision): one valve, not two', 'Waits for ada:', 'which seal fits?', 'fit the valve',
+    ]) expect(page).toContain(said);
+  });
 });
 
 describe('export', () => {

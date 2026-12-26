@@ -12,7 +12,7 @@ export const messages = (count: number, over: Partial<HandoffWait> = {}, from = 
   Array.from({ length: count }, (_, i) => message(from + i, over));
 
 export const session = (over: Partial<NonNullable<HandoffResult['session']>> = {}): NonNullable<HandoffResult['session']> => ({
-  role: null, groups: [], client: 'claude', cwd: null, machine: 'studio', here: true, presence: 'offline', ...over,
+  role: null, groups: [], client: 'claude', cwd: null, machine: 'studio', here: true, presence: 'offline', transcripts: [], ...over,
 });
 
 export const result = (over: Partial<HandoffResult> = {}): HandoffResult => ({

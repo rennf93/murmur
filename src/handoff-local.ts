@@ -2,14 +2,14 @@
 import { access, open, opendir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
-import { hideKeys } from './models.js';
+import { clean } from './models.js';
 import { HANDOFF_ITEMS, HANDOFF_TEXT } from './protocol.js';
 import type { HandoffList, HandoffLocal, HandoffResult, HandoffTree } from './protocol.js';
 import { ENTRIES_MAX, git, repoAt } from './work.js';
 import type { GitOptions, Repo } from './work.js';
 
-const WHOLE_BYTES = 2 * 1024 ** 3;
-const TAIL_BYTES = 1024 ** 3;
+// Of all transcripts together.
+const TYPED_BYTES = 1024 ** 3;
 const MARK = '"origin":{"kind":"human"';
 const SAME_MS = 60_000;
 const REPO_MS = 2000;
@@ -26,12 +26,8 @@ export interface LocalOptions {
   now?: number;
   repoMs?: number;
   runMs?: number;
-  wholeBytes?: number;
-  tailBytes?: number;
+  typedBytes?: number;
 }
-
-// Text of others: nothing invisible, one line, nothing that looks like a key.
-const clean = (text: string): string => hideKeys(text.replace(/\p{Cf}/gu, ''));
 
 type Fields = Record<string, unknown>;
 const fieldsOf = (v: unknown): Fields => (typeof v === 'object' && v !== null ? (v as Fields) : {});
@@ -77,11 +73,11 @@ function typedIn(line: string): Typed | null {
 }
 
 // As bytes: a transcript can be hundreds of megabytes, and only the marked lines are parsed.
-async function bytesOf(file: string, opts: LocalOptions): Promise<Buffer> {
+async function bytesOf(file: string, max: number): Promise<Buffer> {
   const handle = await open(file, 'r');
   try {
     const { size } = await handle.stat();
-    const length = size > (opts.wholeBytes ?? WHOLE_BYTES) ? Math.min(size, opts.tailBytes ?? TAIL_BYTES) : size;
+    const length = Math.min(size, max);
     const bytes = Buffer.allocUnsafe(length);
     let got = 0;
     // One read may give less than asked; none at all means the file got shorter.
@@ -99,19 +95,28 @@ function cutText(at: number, text: string): { at: number; text: string; cut?: tr
   return { at, text: text.slice(0, HANDOFF_TEXT).replace(/[\uD800-\uDBFF]$/, ''), cut: true };
 }
 
-async function typedWords(file: string, since: number, opts: LocalOptions): Promise<HandoffLocal['typed']> {
-  const bytes = await bytesOf(file, opts);
+// The newest file first, and of each its last bytes, as many as are left.
+async function typedWords(files: string[], since: number, opts: LocalOptions): Promise<HandoffLocal['typed']> {
   const found: Typed[] = [];
-  for (let at = bytes.indexOf(MARK); at >= 0;) {
-    const end = bytes.indexOf(10, at);
-    const stop = end < 0 ? bytes.length : end;
-    const typed = typedIn(bytes.toString('utf8', bytes.lastIndexOf(10, at) + 1, stop));
-    if (typed !== null && typed.at >= since) found.push(typed);
-    at = bytes.indexOf(MARK, stop);
+  let left = opts.typedBytes ?? TYPED_BYTES;
+  let read = false;
+  for (const file of files) {
+    const bytes = await bytesOf(file, left).catch(() => undefined);
+    if (bytes === undefined) continue;
+    read = true;
+    left -= bytes.length;
+    for (let at = bytes.indexOf(MARK); at >= 0;) {
+      const end = bytes.indexOf(10, at);
+      const stop = end < 0 ? bytes.length : end;
+      const typed = typedIn(bytes.toString('utf8', bytes.lastIndexOf(10, at) + 1, stop));
+      if (typed !== null && typed.at >= since) found.push(typed);
+      at = bytes.indexOf(MARK, stop);
+    }
   }
+  if (!read) return undefined;
   found.sort((a, b) => b.at - a.at);
-  // A queued message is noted again when it is taken up.
-  const once = found.filter((t, i) => !found.slice(0, i).some((o) => o.queued !== t.queued && o.text === t.text && o.at - t.at <= SAME_MS));
+  // A resumed session can copy its history, and a queued message is noted again when it is taken up.
+  const once = found.filter((t, i) => !found.slice(0, i).some((o) => o.text === t.text && (o.at === t.at || (o.queued !== t.queued && o.at - t.at <= SAME_MS))));
   return { total: once.length, items: once.slice(0, HANDOFF_ITEMS).map((t) => cutText(t.at, t.text)) };
 }
 
@@ -307,11 +312,10 @@ export async function handoffLocal(result: HandoffResult, opts: LocalOptions = {
   // The files of a session of another computer are there, not here.
   if (session && !session.here) return local;
   let dirs: string[] = [];
+  // Also when the newest run has no folder.
+  const typed = await typedWords(session?.transcripts ?? [], result.since, opts);
+  if (typed) local.typed = typed;
   if (folder !== null) {
-    if (session!.client === 'claude' && session!.transcript !== undefined) {
-      const typed = await typedWords(session!.transcript, result.since, opts).catch(() => undefined);
-      if (typed) local.typed = typed;
-    }
     // A folder that is gone has no repositories.
     const stand = await standing(folder, result, opts).catch(() => undefined);
     if (stand) {

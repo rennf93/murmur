@@ -1205,10 +1205,11 @@ export interface HandoffResult {
   madeAt: number;
   since: number;
   until: number;
-  // Only of a session. here: its newest run was on the computer that asks; transcript only then.
+  // Only of a session. here: its newest run was on the computer that asks. transcripts: of its Claude Code runs on that
+  // computer, active since `since`, newest first.
   session?: {
     role: string | null; groups: string[]; client: CliName | null; cwd: string | null; machine: string | null; here: boolean;
-    presence: PresenceKind; transcript?: string;
+    presence: PresenceKind; transcripts: string[];
   };
   // Newest first. In waits and waitsFor the oldest is always the last one.
   owner: HandoffList<HandoffLine>;
@@ -1227,7 +1228,7 @@ export interface HandoffResult {
 
 // One worktree. commits: newest first. files: what is not committed, missing where it was not looked at.
 export interface HandoffTree { repo: string; dir: string; branch: string | null; commits: Array<{ sha: string; title: string }>; files?: HandoffList<string> }
-// What the computer of the session adds. typed: missing without a transcript that can be read there.
+// What the computer of the session adds. typed: missing when none of its transcripts can be read there.
 export interface HandoffLocal {
   typed?: HandoffList<{ at: number; text: string; cut?: true }>;
   // Those with a commit in the period, newest first.

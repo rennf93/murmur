@@ -258,7 +258,7 @@ One Markdown page of at most 12,000 characters, from which a fresh session of an
 
 A cut section says how many are missing. A section with nothing in it is left out, except Open, which says `Nothing waits.` Text of others is one line each, without control characters and without what looks like a key.
 
-Typed words come from the transcript of the session's newest run, for Claude Code only: the records that Claude Code marks as typed by a person. Left out are system reminders, slash commands, the output of `!` commands (the command stays, as `ran: ...`), pasted blocks, accepted suggestions and pictures. Of a file over 2 GB the last 1 GB is read.
+Typed words come from the transcripts of all the session's Claude Code runs on this computer that were active in the period: the records that Claude Code marks as typed by a person. The same words with the same time count once. Left out are system reminders, slash commands, the output of `!` commands (the command stays, as `ran: ...`), pasted blocks, accepted suggestions and pictures. At most 1 GB is read in all, the newest transcript first and of each its end.
 
 Git is only read: no fetch, checkout or reset. Looked at are the repository of the session's folder and those up to two levels below it, without hidden folders, `node_modules`, links, or anything below your home folder itself. A repository that takes over 2 seconds, or that is not reached within 5 seconds in all, is named as not read.
 

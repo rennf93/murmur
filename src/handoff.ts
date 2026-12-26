@@ -110,11 +110,15 @@ function scope(store: Store, broker: HandoffBroker, caller: string | null, ask: 
 }
 
 // What only a handoff of a session says about it.
-function about(store: Store, broker: HandoffBroker, handle: string, machine: string | undefined): NonNullable<HandoffResult['session']> {
+function about(store: Store, broker: HandoffBroker, handle: string, machine: string | undefined, since: number): NonNullable<HandoffResult['session']> {
   const peer = store.getPeer(handle)!;
   // The newest run comes first.
-  const run = store.sessionsForHandle(handle)[0];
-  const here = run !== undefined && run.hostMachine === broker.machineKey({ ...(machine === undefined ? {} : { machine }) });
+  const runs = store.sessionsForHandle(handle);
+  const run = runs[0];
+  const asking = broker.machineKey({ ...(machine === undefined ? {} : { machine }) });
+  const here = run !== undefined && run.hostMachine === asking;
+  // Not only the newest: a fresh session often takes the old name first and asks then.
+  const transcripts = runs.filter((r) => r.client === 'claude' && r.updatedAt >= since && r.hostMachine === asking).flatMap((r) => r.transcriptPath ?? []);
   return {
     role: peer.role === null ? null : short(peer.role).text,
     groups: store.listGroups().filter((g) => g.members.includes(handle)).map((g) => g.name),
@@ -125,7 +129,7 @@ function about(store: Store, broker: HandoffBroker, handle: string, machine: str
     here,
     // status has a row for every peer.
     presence: broker.peers.find((p) => p.handle === handle)!.presence,
-    ...(here && run.transcriptPath !== null ? { transcript: run.transcriptPath } : {}),
+    transcripts: [...new Set(transcripts)].slice(0, HANDOFF_ITEMS),
   };
 }
 
@@ -182,7 +186,7 @@ export function handoff(store: Store, broker: HandoffBroker, caller: string | nu
     madeAt: now,
     since,
     until,
-    ...(handle === undefined ? {} : { session: about(store, broker, handle, ask.machine) }),
+    ...(handle === undefined ? {} : { session: about(store, broker, handle, ask.machine, since) }),
     owner: lines(rows.filter((m) => owners.has(m.sender))),
     decisions: lines(rows.filter((m) => (m.kind === 'decision' || m.kind === 'pivot') && m.current === 1)),
     ...(handle === undefined
