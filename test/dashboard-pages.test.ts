@@ -1953,14 +1953,53 @@ describe('the Entire section in Settings', () => {
     const last = (more: object): object => ({ at: 0, waiting: 2, held: 0, kinds: [], uploaded: 0, changed: 0, failed: 0, ...more });
     const got = await entire(view({ mode: 'record', folders: ['/w'], words: ['falcon'], long: [{ session: 's1', mb: 120 }], notBack: ['/w/api/x'], repos: [
       repo({ place: 'here', lost: { event: 'stop', at: 0, why: 'Entire ended with 1' } }),
-      repo({ name: 'web', place: 'code', last: last({ held: 2, kinds: ['gitlab, npm and others'], uploaded: 1 }) }),
+      repo({ name: 'web', place: 'code', last: last({ held: 2, kinds: ['a private key', 'a token of GitLab, npm or similar'], uploaded: 1 }) }),
       repo({ name: 'ops', place: 'as-is', last: last({ held: 1, why: 'the place is not known to be private (public)' }) }),
       repo({ name: 'docs', last: last({}) })] }));
-    for (const said of ['stay on this computer', 'go to origin, with the code', 'Set up by somebody else, murmur changes nothing there', '1 uploaded, 2 held.', 'Size limit: a session over 100 MB is not passed on any more.',
-      '2 checkpoints held back: gitlab, npm and others.', '1 checkpoint held back: the place is not known to be private (public).', 'murmur entire held',
+    for (const said of ['stay on this computer', 'go to origin, with the code', 'Set up by somebody else, murmur changes nothing there', '1 uploaded.', 'Size limit: a session over 100 MB is not passed on any more.',
+      '2 checkpoints held back: a private key; a token of GitLab, npm or similar.', '1 checkpoint held back: the place is not known to be private (public).', 'murmur entire held',
       'nothing sent.', 'did not reach Entire: stop', 'Entire ended with 1', 'Folders: /w.', 'Your words: falcon.', 'Session s1 is over the size limit of 100 MB (120 MB)',
       'Not put back: /w/api/x']) expect(got.sec.textContent).toContain(said);
     expect(got.sec.find((n) => n.attrs['aria-label'] === 'Copy command for web')).toHaveLength(1);
+  });
+
+  it.each<[string, object, string]>([
+    ['only what went out', { uploaded: 1, changed: 2, held: 2, kinds: ['a web token'] }, '1 uploaded, 2 changed.'],
+    ['a reason the line about what is held gives', { held: 1, why: 'the place is not private' }, 'nothing sent.'],
+    ['a reason beside what is held', { held: 1, kinds: ['a web token'], why: 'the time was over' }, 'nothing sent. Reason: the time was over.'],
+    ['a reason with nothing held', { why: 'it could not be read' }, 'nothing sent. Reason: it could not be read.'],
+    ['what failed', { failed: 2 }, 'nothing sent. 2 failed.'],
+  ])('says each thing once in the last upload: %s', async (_, more, said) => {
+    const last = { at: Date.now(), waiting: 2, held: 0, kinds: [], uploaded: 0, changed: 0, failed: 0, ...more };
+    const got = await entire(view({ mode: 'record', repos: [repo({ last })] }));
+    expect(got.sec.find((n) => n.className === 'set-d set-more')[0]!.textContent).toBe('Last upload just now: ' + said);
+  });
+
+  it('lists a folder and a repository by name, with the rest on lines of its own', async () => {
+    const got = await form(view(), {});
+    const lines = got.body.find((n) => n.className === 'en-pick').slice(0, 2)
+      .map((n) => (n.children[1] as El).children.map((line) => [line.className, line.textContent]));
+    expect(lines).toEqual([
+      [['set-l', 'the folder /w'], ['set-d', 'api, web'], ['set-d', 'The whole conversation goes into each of these repositories.']],
+      [['set-l', 'api'], ['set-d', '/w/api'], ['set-d', 'Entire is off']],
+    ]);
+  });
+
+  it('labels who a repository is set up for, like the place above it', async () => {
+    const got = await form(view(), {});
+    got.click(got.body, 'Record');
+    expect(got.body.find((n) => n.className === 'label').map((n) => n.textContent))
+      .toEqual(expect.arrayContaining(['Where do its checkpoints go?', 'Who is it set up for?']));
+  });
+
+  it('keeps the refusal with the buttons at the foot, and shows what will be written from its top', async () => {
+    const got = await form(view(), { 'entire/plan': { writes: ['x'] } });
+    const foot = got.body.find((n) => n.className === 'win-foot')[0]!;
+    expect(foot.find((n) => n.attrs.role === 'alert')).toHaveLength(1);
+    const scroller = Object.assign(got.body, { scrollTop: 300 });
+    got.click(got.body, 'Continue');
+    await got.says('This will be written:');
+    expect(scroller.scrollTop).toBe(0);
   });
 
   it.each<[string, object, string]>([

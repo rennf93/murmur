@@ -30,12 +30,13 @@ export function showProblems(problems) {
   show(problemList(problems), h('div', { class: 'win-foot' }, cancel('Close')));
 }
 
-function check(text, tip, on, change) {
+function check(name, under, tip, on, change) {
   // On the box for the keyboard, on the label for the pointer and a finger.
   const box = h('input', { type: 'checkbox', class: 'cb', tip });
   box.checked = on;
   box.addEventListener('change', () => change(box.checked));
-  return { box, el: h('label', { class: 'en-pick', tip }, box, h('span', { text })) };
+  const words = h('span', { class: 'en-txt' }, h('span', { class: 'set-l', text: name }), under.map((text) => h('span', { class: 'set-d', text })));
+  return { box, el: h('label', { class: 'en-pick', tip }, box, words) };
 }
 /** The picked repositories, with those of a picked folder. */
 const chosen = (w) => w.look.repos.filter((r) => w.repos.has(r.shared) || w.look.folders.some((f) => w.folders.has(f.folder) && f.repos.includes(r.shared)));
@@ -60,7 +61,8 @@ function whereBlock(w, r) {
   const who = radioGroup([{ value: false, label: 'Only for me', tip: 'Writes files that are not committed' },
     { value: true, label: 'For the whole project', tip: 'Writes files that are committed' }],
   c.whole, (v) => { c.whole = v; }, 'Who ' + r.name + ' is set up for');
-  return h('div', { class: 'field' }, h('b', { text: r.name }), h('span', { class: 'label', text: 'Where do its checkpoints go?' }), places, name, who);
+  return h('div', { class: 'field' }, h('b', { text: r.name }), h('span', { class: 'label', text: 'Where do its checkpoints go?' }), places, name,
+    h('span', { class: 'label', text: 'Who is it set up for?' }), who);
 }
 // Built once each and kept, so unticking and ticking again loses nothing typed.
 function paintWhere(w) {
@@ -78,13 +80,13 @@ function picks(w) {
   const left = h('p', { class: 'muted', role: 'status' });
   const toggle = (set, key) => (on) => { if (on) set.add(key); else set.delete(key); left.textContent = ''; paintPicks(w); };
   const folders = w.look.folders.map((f) => {
-    const c = check('the folder ' + f.folder + ' (' + f.names.join(', ') + '). The whole conversation goes into each of these repositories.',
+    const c = check('the folder ' + f.folder, [f.names.join(', '), 'The whole conversation goes into each of these repositories.'],
       'Covers sessions started in this folder', w.folders.has(f.folder), toggle(w.folders, f.folder));
     w.folderBoxes.push(c.box);
     return c.el;
   });
   const repos = w.look.repos.map((r) => {
-    const c = check(r.name + ' (' + r.dir + '): ' + r.says, 'Pick this repository', false, toggle(w.repos, r.shared));
+    const c = check(r.name, [r.dir, r.says], 'Pick this repository', false, toggle(w.repos, r.shared));
     w.boxes.set(r.shared, c.box);
     return c.el;
   });
@@ -163,6 +165,8 @@ function confirmStep(w, answer, writes) {
     places.length ? [h('p', { class: 'set-l', text: 'Where the checkpoints go:' }), h('ul', { class: 'en-lines' }, places)] : null,
     answer.mode === 'record' ? h('p', { text: 'A checkpoint holds the whole conversation, file contents included.' }) : null,
     h('div', { class: 'win-foot' }, back, go));
+  // The form may have been at its end: the list is read from the top.
+  document.getElementById('group-layer').querySelector('.win-body').scrollTop = 0;
   back.focus();
 }
 function finish(w, { view, problems }) {
@@ -192,7 +196,7 @@ function formStep(w, view) {
     }
     if (!w.closed) confirmStep(w, answer, writes);
   }));
-  w.form = [mode, list, w.where, words, w.error, h('div', { class: 'win-foot' }, cancel('Cancel'), w.next)];
+  w.form = [mode, list, w.where, words, h('div', { class: 'win-foot' }, w.error, cancel('Cancel'), w.next)];
   paintMode();
   paintPicks(w);
   show(w.form);

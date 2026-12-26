@@ -18,15 +18,17 @@ function where(r, mode) {
   return r.place === 'as-is' ? 'Set up by somebody else, murmur changes nothing there.' : 'Its ' + goes(r) + '.';
 }
 function lastUpload(u) {
-  const counts = ['uploaded', 'changed', 'failed', 'held'].filter((k) => u[k]).map((k) => u[k] + ' ' + k);
-  return 'Last upload ' + ago(u.at) + ': ' + (counts.join(', ') || 'nothing sent') + '.' + (u.why ? ' Reason: ' + u.why + '.' : '');
+  const sent = ['uploaded', 'changed'].filter((k) => u[k]).map((k) => u[k] + ' ' + k);
+  // With nothing named to hold back, the line about what is held says the reason.
+  const why = u.why && !(u.held && !u.kinds.length) ? ' Reason: ' + u.why + '.' : '';
+  return 'Last upload ' + ago(u.at) + ': ' + (sent.join(', ') || 'nothing sent') + '.' + (u.failed ? ' ' + u.failed + ' failed.' : '') + why;
 }
 function repoRow(es, r) {
   const out = es.kit.row(r.name, where(r, es.v.mode), null);
   const say = (text, ...kids) => out.append(h('p', { class: 'set-d set-more', text }), ...kids);
   if (r.last) say(lastUpload(r.last));
   if (r.last?.held) {
-    say(plural(r.last.held, 'checkpoint', 'checkpoints') + ' held back: ' + (r.last.kinds.join(', ') || r.last.why) + '. To see why, run this in a terminal.',
+    say(plural(r.last.held, 'checkpoint', 'checkpoints') + ' held back: ' + (r.last.kinds.join('; ') || r.last.why) + '. To see why, run this in a terminal.',
       h('div', { class: 'set-ctl set-more' }, h('code', { class: 'set-code', text: HELD }), copyBtn('command for ' + r.name, HELD)));
   }
   if (r.lost) say('The last event that did not reach Entire: ' + r.lost.event + ', ' + ago(r.lost.at) + ': ' + r.lost.why + '.');
@@ -64,7 +66,7 @@ function buttons(es) {
   const open = () => openEntire(es.v, (view) => { es.v = view; paint(es); });
   return h('div', { class: 'set-ctl' }, h('span', { class: 'muted', text: MODES[v.mode][0] }),
     kit.btn('entire-setup', v.mode === 'off' ? 'Set up' : 'Change', 'Pick the mode and the repositories', open),
-    v.mode === 'off' ? null : kit.btn('entire-off', 'Turn off', 'Take back what murmur wrote', () => turnOff(es), 'btn-ghost', 'Turn Entire off'));
+    v.mode === 'off' ? null : kit.btn('entire-off', 'Turn off', 'Take back what murmur wrote', () => turnOff(es), 'btn-ghost', 'Turn off Entire'));
 }
 function paint(es) {
   const { v, card, kit } = es;

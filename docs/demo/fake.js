@@ -875,27 +875,46 @@ function map(q) {
 
 /* ---------- Entire ---------- */
 
-// The checkouts murmur "finds", all in the folder /work: invented. web-app has two checkpoints held back.
+// The checkouts murmur "finds", all in one folder: invented. web-app has two checkpoints held back.
+const WORK = '/home/sam/Documents/client-work/studio';
+// What is on disk before murmur does anything: null where Entire is off.
+const theirs = (committed, goesTo, upload) => ({ committed, goesTo, upload, recorder: 'project' });
 const FOUND = [
-  { name: 'shop-api', says: 'Entire is on, with local settings only, checkpoints go to github:studio/checkpoints, upload manual, Entire\'s Git hooks are in its hooks folder, no hook of Claude Code records it' },
-  { name: 'web-app', says: 'Entire is off, Entire\'s Git hooks are not in its hooks folder, no hook of Claude Code records it' },
-  { name: 'handbook', asIs: true, says: 'Entire is on, with committed settings, checkpoints go to studio/handbook, upload automatic, Entire\'s Git hooks are in its hooks folder, recorded by the project\'s own hooks' },
-].map((r) => ({ asIs: false, ...r, dir: '/work/' + r.name, shared: '/work/' + r.name + '/.git' }));
+  { name: 'shop-api' }, { name: 'web-app' }, { name: 'handbook', disk: theirs(true, 'studio/handbook', 'automatic') }, { name: 'billing-worker' },
+  { name: 'mobile-client' }, { name: 'design-tokens' }, { name: 'release-tools' }, { name: 'data-pipeline' }, { name: 'support-portal' },
+].map((r) => ({ disk: null, asIs: !!r.disk, ...r, dir: WORK + '/' + r.name, shared: WORK + '/' + r.name + '/.git' }));
 const uploaded = (more) => ({ at: ago(12), waiting: 0, held: 0, kinds: [], uploaded: 0, changed: 0, failed: 0, ...more });
 const picked = (at, more) => ({ shared: FOUND[at].shared, name: FOUND[at].name, dir: FOUND[at].dir, since: ago(3 * 24 * 60), ...more });
 const entire = {
   mode: 'record', folders: [], words: ['bluebird'],
   repos: [picked(0, { place: 'private', remote: 'github:studio/checkpoints', last: uploaded({ waiting: 3, uploaded: 3 }) }),
-    picked(1, { place: 'code', last: uploaded({ waiting: 2, held: 2, kinds: ['gitlab, npm and others', 'your word'] }) })],
+    picked(1, { place: 'code', last: uploaded({ waiting: 2, held: 2, kinds: ['a token of GitLab, npm or similar', 'one of your words'] }) })],
 };
 
 const entireView = () => ({ here: true, limitMb: 100, long: [], notBack: [], ...entire });
+// What murmur set up and has not taken back: off takes all of it back, compare changes nothing.
+const oursNow = (now) => (entire.mode !== 'off' && now && now.place !== 'as-is' ? now : null);
+// In the words of saysOf in src/entire-choose.ts.
+function entireSays(r, now) {
+  const ours = oursNow(now);
+  const set = ours ? { committed: ours.whole, goesTo: ours.place === 'private' ? ours.remote : 'studio/' + r.name,
+    upload: 'manual', recorder: ours.whole ? 'project' : null } : r.disk;
+  return [
+    ...(set ? ['Entire is on, with ' + (set.committed ? 'committed settings' : 'local settings only'),
+      'checkpoints go to ' + set.goesTo, 'upload ' + set.upload]
+      : ['Entire is off']),
+    'Entire\'s Git hooks ' + (set ? 'are' : 'are not') + ' in its hooks folder',
+    set?.recorder ? 'recorded by the ' + set.recorder + '\'s own hooks' : 'no hook of Claude Code records it',
+    ...(now ? ['picked, counted since ' + new Date(now.since).toISOString()] : []),
+  ].join(', ');
+}
 const entireLook = () => ({
   version: '0.14.1', recentEnough: true, records: true,
-  folders: [{ folder: '/work', names: FOUND.map((r) => r.name), repos: FOUND.map((r) => r.shared), picked: entire.folders.includes('/work') }],
+  folders: [{ folder: WORK, names: FOUND.map((r) => r.name), repos: FOUND.map((r) => r.shared), picked: entire.folders.includes(WORK) }],
   repos: FOUND.map((r) => {
     const now = entire.repos.find((x) => x.shared === r.shared);
-    return { ...r, picked: !!now, place: r.asIs ? 'as-is' : now && now.place !== 'as-is' ? now.place : 'here', remote: now?.remote, whole: false };
+    return { shared: r.shared, name: r.name, dir: r.dir, asIs: r.asIs, says: entireSays(r, now), picked: !!now,
+      place: r.asIs ? 'as-is' : oursNow(now)?.place ?? 'here', remote: now?.remote, whole: !!oursNow(now)?.whole };
   }),
 });
 function entireChecked(b) {
@@ -910,16 +929,20 @@ function entireChecked(b) {
 }
 const entireName = (shared) => FOUND.find((r) => r.shared === shared).name;
 const entireWrites = (b) => [
-  ...entire.repos.filter((r) => !b.repos.some((x) => x.shared === r.shared) && r.place !== 'as-is').map((r) => r.name + ': murmur takes its setup back'),
+  ...entire.repos.filter((r) => !b.repos.some((x) => x.shared === r.shared) && oursNow(r)).map((r) => r.name + ': murmur takes its setup back'),
   ...(b.mode === 'compare' ? [] : b.repos.map((r) => entireName(r.shared) + (r.place === 'as-is' ? ': nothing is written there'
     : ': ' + (r.whole ? '.claude/settings.json, .entire/settings.json, .entire/.gitignore and .entire/settings.local.json' : '.entire/settings.local.json, .entire/ in .git/info/exclude')
       + ', the manual upload policy and Entire\'s Git hooks'))),
-  ...(b.words ? [b.words.length + ' words of yours into Entire\'s settings of your user'] : []),
+  ...(b.words ? [b.words.length + (b.words.length === 1 ? ' word' : ' words') + ' of yours into Entire\'s settings of your user'] : []),
 ];
 function entireWrite(b) {
   entireChecked(b);
-  Object.assign(entire, { mode: b.mode, folders: b.folders, words: b.words ?? entire.words });
-  entire.repos = b.repos.map(({ shared, place = 'as-is', remote }) => picked(FOUND.findIndex((r) => r.shared === shared), { place, remote }));
+  const repos = b.repos.map(({ shared, place, remote, whole }) => {
+    const before = oursNow(entire.repos.find((r) => r.shared === shared));
+    return picked(FOUND.findIndex((r) => r.shared === shared), b.mode === 'compare'
+      ? { place: before?.place ?? 'as-is', remote: before?.remote, whole: before?.whole } : { place: place ?? 'as-is', remote, whole });
+  });
+  Object.assign(entire, { mode: b.mode, folders: b.folders, repos, words: b.words ?? entire.words });
   return { view: entireView(), problems: [] };
 }
 function entireOff() {
