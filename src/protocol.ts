@@ -1190,7 +1190,7 @@ export interface HandoffMessage {
   session?: string;
   thread?: number;
   group?: string;
-  // Back from the last message. Without it: HANDOFF_DAYS, and a thread whole.
+  // Back from the last message, for a session the last one it wrote. Without it: HANDOFF_DAYS, and a thread whole.
   days?: number;
   // The computer that asks, as in a register: only there can the session's folder and transcript be read.
   machine?: string;

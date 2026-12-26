@@ -114,11 +114,24 @@ describe('the period and the messages of it', () => {
     say(quiet, 'ben', { at: NOW - 5 * DAY });
     say(own, 'ben', { at: NOW - DAY });
     const result = ask({ session: 'anna' });
-    expect(result).toMatchObject({ madeAt: NOW, until: NOW - 4 * DAY, since: NOW - 6 * DAY });
+    expect(result).toMatchObject({ madeAt: NOW, until: NOW - 4 * DAY, since: NOW - 7 * DAY });
     expect(result.threads.items.map((t) => t.threadId).sort()).toEqual([own, got]);
     expect(result.threads.items.reduce((n, t) => n + t.messages, 0)).toBe(3);
     expect([early, sent, received]).toHaveLength(3);
-    expect(ask({ session: 'anna', days: 1 }).since).toBe(NOW - 5 * DAY);
+    expect(ask({ session: 'anna', days: 1 }).since).toBe(NOW - 6 * DAY);
+  });
+
+  it('keeps the work of a session that others went on writing to', () => {
+    const t = thread();
+    const wrote = say(t, 'anna', { kind: 'decision', at: NOW - 9 * DAY });
+    const got = say(t, 'ben', { to: ['anna'], kind: 'decision', at: NOW - DAY });
+    const result = ask({ session: 'anna' });
+    expect(result).toMatchObject({ since: NOW - 11 * DAY, until: NOW - DAY });
+    expect(ids(result.own)).toEqual([wrote]);
+    expect(ids(result.decisions)).toEqual([got, wrote]);
+    // One that never wrote has only what it was sent.
+    say(t, 'ben', { to: ['cleo'], at: NOW - 3 * DAY });
+    expect(ask({ session: 'cleo' })).toMatchObject({ since: NOW - 5 * DAY, until: NOW - 3 * DAY });
   });
 
   it('reads the own threads of a group, from its last message back', () => {

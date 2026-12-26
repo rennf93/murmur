@@ -242,7 +242,7 @@ Message text is exactly as stored. `null` means there is no value (a message wit
 murmur handoff [<session> | thread <id> | group <name>] [--days <1-30>] [--out <file>]
 ```
 
-One Markdown page of at most 12,000 characters, from which a fresh session of any CLI goes on. No model writes it and it costs no tokens to make. Without a name inside an agent's session it is about that session. It is printed, or with `--out` written to one new file that you alone can read (0600), whose path is printed; a file that is there already stays as it is and the command ends with 1. Without `--days` it goes 2 days back from the last message of the session or group, and holds a thread whole. A broker older than this command has to be restarted first, and the command says so.
+One Markdown page of at most 12,000 characters, from which a fresh session of any CLI goes on. No model writes it and it costs no tokens to make. Without a name inside an agent's session it is about that session. It is printed, or with `--out` written to one new file that you alone can read (0600), whose path is printed; a file that is there already stays as it is and the command ends with 1. Without `--days` it goes 2 days back from the last message of the group, or from the last one the session wrote itself, and holds a thread whole. A broker older than this command has to be restarted first, and the command says so.
 
 The page of a session, in this order:
 

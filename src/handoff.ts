@@ -106,8 +106,10 @@ function scope(store: Store, broker: HandoffBroker, caller: string | null, ask: 
       throw bad('the owner is not a session');
     }
     const seen = store.seenBy(session);
-    const until = seen.reduce((last, m) => Math.max(last, m.at), 0) || now;
-    const since = seen.length === 0 ? now : until - back;
+    const last = (of: typeof seen): number => of.reduce((at, m) => Math.max(at, m.at), 0);
+    const until = last(seen) || now;
+    // Back from the last one it wrote: what others still send to a session that ended would push its own work out.
+    const since = seen.length === 0 ? now : (last(seen.filter((m) => m.sent)) || until) - back;
     const threads = [...new Set(seen.filter((m) => m.at >= since).map((m) => m.threadId))];
     return { what: 'session', name: session, handle: session, threads, since, until };
   }

@@ -537,8 +537,8 @@ const WAITING_SQL = OWED_SQL + ' AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.h
 // What a session sent or was sent, for a handoff. Parameters: the handle twice.
 // shortcut: the first half reads every message, there is no index by sender; add one when a handoff gets slow.
 const SEEN_SQL =
-  'SELECT thread_id AS threadId, created_at AS at FROM messages WHERE sender = ? ' +
-  'UNION ALL SELECT m.thread_id, m.created_at FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.recipient = ?';
+  'SELECT thread_id AS threadId, created_at AS at, 1 AS sent FROM messages WHERE sender = ? ' +
+  'UNION ALL SELECT m.thread_id, m.created_at, 0 FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.recipient = ?';
 
 // The first part of the thread bound here.
 const FIRST_PART_SQL =
@@ -2637,8 +2637,8 @@ export class Store {
     ).all(sinceMs, beforeMs) as Array<{ from: string; on: string; messageId: number; threadId: number; since: number }>;
   }
 
-  seenBy(handle: string): Array<{ threadId: number; at: number }> {
-    return this.stmt(SEEN_SQL).all(handle, handle) as Array<{ threadId: number; at: number }>;
+  seenBy(handle: string): Array<{ threadId: number; at: number; sent: 0 | 1 }> {
+    return this.stmt(SEEN_SQL).all(handle, handle) as Array<{ threadId: number; at: number; sent: 0 | 1 }>;
   }
 
   // Every part of a thread's conversation.
