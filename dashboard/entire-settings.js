@@ -33,7 +33,7 @@ function wordsNote(words) {
   if (Array.isArray(words)) return words.length ? 'Your words: ' + words.join(', ') + '.' : null;
   return words ? plural(words, 'word', 'words') + ' of yours. Shown on the computer that runs murmur.' : null;
 }
-// Murmur has nothing to say about these: no commit is there, and it did not set them up.
+// Nothing to say about these: no commit is there, and murmur did not set them up.
 const isBare = (v) => (r) => r.own.empty && (v.mode !== 'record' || r.place === 'as-is');
 function notes(v) {
   const bare = v.repos.filter(isBare(v));

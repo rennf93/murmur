@@ -4,6 +4,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-26
+
 To update: restart the dashboard.
 
 ### Changed
@@ -619,7 +621,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/rennf93/murmur/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/rennf93/murmur/releases/tag/v0.17.1
 [0.17.0]: https://github.com/rennf93/murmur/releases/tag/v0.17.0
 [0.16.1]: https://github.com/rennf93/murmur/releases/tag/v0.16.1
