@@ -241,8 +241,8 @@ function withWords(data: Fields, words: string[]): Fields {
 }
 
 // The owner's words as they were given. Null when Entire's settings hold them in a form murmur did not write.
-export function wordsOf(userHome: string): string[] | null {
-  const custom = redactions(readObject(join(userHome, '.config', 'entire', 'settings.json')) ?? {});
+export function wordsOf(opts: ToolOptions = {}): string[] | null {
+  const custom = redactions(readObject(join(homeOf(opts), '.config', 'entire', 'settings.json')) ?? {});
   const words = Object.entries(custom).filter(([name]) => OURS.test(name))
     .map(([, pattern]) => (typeof pattern === 'string' ? /^\(\?i\)((?:\\.|[^\\.+*?()|[\]{}^$])+)$/.exec(pattern)?.[1]?.replace(/\\(.)/g, '$1') : undefined));
   return words.every((word) => word !== undefined) ? (words as string[]) : null;
@@ -261,7 +261,7 @@ async function checked(home: string, opts: ToolOptions): Promise<void> {
 
 // No message here may hold a word, and neither may the journal: only its first entry is kept, from before murmur wrote any.
 export async function setWords(home: string, words: string[], opts: ToolOptions = {}): Promise<{ reason: string } | null> {
-  if (words.some((word) => [...word].length < 3)) return { reason: 'a word needs at least 3 characters' };
+  if (words.some((word) => [...word.trim()].length < 3)) return { reason: 'a word needs at least 3 characters' };
   if (findTool('entire', opts) === null) return { reason: 'Entire was not found on this computer' };
   const file = join(homeOf(opts), '.config', 'entire', 'settings.json');
   let data: Fields;

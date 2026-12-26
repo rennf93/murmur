@@ -134,7 +134,8 @@ describe('who can read a place', () => {
     await placeOf('https://ada:s3cret@example.com/acme/hidden.git', caller);
     const [first, second] = asked();
     expect(first!.args).toEqual(['-c', 'credential.helper=', 'ls-remote', '--', 'https://example.com/acme/hidden.git', 'HEAD']);
-    expect(Object.keys(first!.env).filter((k) => k !== '__CF_USER_TEXT_ENCODING').sort()).toEqual(
+    // The stand-in's shell adds PWD and SHLVL, macOS the encoding.
+    expect(Object.keys(first!.env).filter((k) => !['__CF_USER_TEXT_ENCODING', 'PWD', 'SHLVL'].includes(k)).sort()).toEqual(
       ['GIT_ALLOW_PROTOCOL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LC_ALL', 'PATH']);
     expect(first!.env.HOME).not.toBe(user);
     expect(existsSync(first!.env.HOME!)).toBe(false);
@@ -517,6 +518,7 @@ describe('the words that must never be in a checkpoint', () => {
 
   it.each<[string, () => Promise<{ reason: string } | null>, string]>([
     ['a word of two characters', () => setWords(home, ['ab'], opts()), 'at least 3 characters'],
+    ['a word of spaces', () => setWords(home, ['   '], opts()), 'at least 3 characters'],
     ['no Entire', () => setWords(home, words, opts({}, [gitOnly])), 'not found'],
     ['settings that are damaged', () => { write(file(), '['); return setWords(home, words, opts()); }, 'not a JSON object'],
   ])('refuses %s', async (_name, run, reason) => {

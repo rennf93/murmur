@@ -4,7 +4,6 @@ import { spawn } from 'node:child_process';
 import { isUtf8 } from 'node:buffer';
 import { createHash, randomBytes } from 'node:crypto';
 import { rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { checkpointRemoteOf, readEntire } from './entire.js';
 import type { Picked } from './entire.js';
@@ -57,7 +56,7 @@ const fieldsOf = (v: unknown): Fields => (typeof v === 'object' && v !== null ? 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 function wordPatterns(env: NodeJS.ProcessEnv): RegExp[] {
-  const words = wordsOf(env.HOME ?? homedir());
+  const words = wordsOf({ env });
   if (words === null) throw new Hold('your words in Entire\'s settings cannot be read');
   return words.map((word) => new RegExp(word.replace(/[\\.*+?^${}()|[\]]/g, '\\$&'), 'iu'));
 }

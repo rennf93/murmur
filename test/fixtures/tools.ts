@@ -137,13 +137,10 @@ if (process.env.HANG && is(process.env.HANG)) { write(process.env.HOME + '/hangi
 }
 
 // A git that answers ls-remote as hosts do, by the name of the repository; all else is real git. Each question goes into `log`.
+// A shell script hands the rest on: starting node for every call of git makes tests slow.
 export function fakeHosts(dir: string, realGit: string, log: string): void {
-  scriptTool(dir, 'git', `const fs = require('fs');
+  scriptTool(dir, 'ls-remote', `const fs = require('fs');
 const args = process.argv.slice(2);
-if (!args.includes('ls-remote')) {
-  const run = require('child_process').spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
-  process.exit(run.status);
-}
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), env: process.env }) + '\\n');
 const url = args.at(-2);
 const stranger = process.env.GIT_ALLOW_PROTOCOL === 'https';
@@ -152,4 +149,6 @@ if (url.includes('open')) process.exit(0);
 if (url.includes('nohost')) no('fatal: Could not resolve host');
 if (stranger) no(url.includes('denied') ? 'fatal: Authentication failed' : "fatal: could not read Username for 'https://x'");
 if (url.includes('gone') || (url.includes('sshonly') && url.startsWith('https'))) no('fatal: not found');`);
+  writeFileSync(join(dir, 'git'), `#!/bin/sh\ncase " $* " in *" ls-remote "*) exec '${join(dir, 'ls-remote')}' "$@";; *) exec '${realGit}' "$@";; esac\n`);
+  chmodSync(join(dir, 'git'), 0o755);
 }

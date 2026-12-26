@@ -345,7 +345,12 @@ describe('the upload', () => {
     await upload(home, opts({}, { ended: true }));
     expect(said().kinds.sort()).toEqual(['sk- and the like', 'your word']);
     expect(kept()).not.toContain(git(dir, ['rev-parse', at(ID) + ':a.txt']));
-    // What no longer waits is forgotten.
+  });
+
+  it('forgets what no longer waits, and starts over where its list is damaged', async () => {
+    made({ 'b.txt': KEY });
+    waiting();
+    await upload(home, opts());
     waiting([]);
     await upload(home, opts({}, { ended: true }));
     expect(JSON.parse(readFileSync(join(home, 'entire-clean.json'), 'utf8'))).toMatchObject({ repos: { [join(dir, '.git')]: {} } });

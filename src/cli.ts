@@ -174,8 +174,9 @@ function printUsage(err: Sink): void {
     '         folder name), and text inside messages is not changed',
     '  dashboard [--port N] [--no-open]  web dashboard (default port 7787) to watch and join the bus as the owner; opens your browser',
     '  dashboard --code | --at-login on|off  a sign-in code for another browser; start the dashboard with the computer',
-    '  entire [--json] | entire setup | entire off | entire compare [--days N] [--json]',
-    '         how this computer records its Claude Code sessions with Entire, and which recorded commits murmur would miss',
+    '  entire [--json] | entire setup | entire off | entire held | entire compare [--days N] [--json]',
+    '         how this computer records its Claude Code sessions with Entire, what is held back from upload,',
+    '         and which recorded commits murmur would miss',
     '  install <' + INSTALL_CLIENTS.join('|') + '>',
   ];
   err(lines.join('\n') + '\n');
@@ -535,7 +536,7 @@ async function cmdName(args: string[], out: Sink, err: Sink): Promise<number> {
   }
 }
 
-const ENTIRE_USAGE = 'usage: murmur entire [--json] | entire setup | entire off | entire compare [--days <1-30>] [--json]';
+const ENTIRE_USAGE = 'usage: murmur entire [--json] | entire setup | entire off | entire held | entire compare [--days <1-30>] [--json]';
 
 async function cmdEntire(args: string[], out: Sink, err: Sink): Promise<number> {
   const json = args.includes('--json');
@@ -551,27 +552,46 @@ async function cmdEntire(args: string[], out: Sink, err: Sink): Promise<number> 
     await upload(getPaths().home, { ended: text !== '' }).catch(() => {});
     return 0;
   }
-  if (args.length !== 1 || (args[0] !== 'setup' && args[0] !== 'off')) {
+  const command = args[0]!;
+  if (args.length !== 1 || !['setup', 'off', 'held'].includes(command)) {
     err(ENTIRE_USAGE + '\n');
     return 1;
   }
-  const refused = await notTheOwner();
+  // off takes back what was written, so it works without a broker; the others write outside murmur's home.
+  const refused = await notTheOwner(command !== 'off');
   if (refused !== null) {
-    err('murmur entire ' + args[0] + ': ' + refused + '\n');
+    err('murmur entire ' + command + ': ' + refused + '\n');
     return 1;
   }
-  if (args[0] === 'setup') return entireSetup(out, err);
-  const { writeEntire } = await import('./entire.js');
-  writeEntire(getPaths().home, (now) => ({ ...now, mode: 'off' }));
-  out('off. The picked repositories and the notes stay.\n');
-  return 0;
+  if (command === 'off') return entireOff(out, err);
+  const asked = asker();
+  try {
+    return command === 'setup' ? await entireSetup(asked.line, out, err) : await entireHeld(asked.line, out);
+  } finally {
+    asked.close();
+  }
 }
+
+async function entireOff(out: Sink, err: Sink): Promise<number> {
+  const { writeEntire } = await import('./entire.js');
+  const { takeBack } = await import('./entire-setup.js');
+  const { home } = getPaths();
+  // Off first: an event in between could copy the settings into a worktree again.
+  writeEntire(home, (now) => ({ ...now, mode: 'off' }));
+  const left = await takeBack(home, null);
+  out('off. The picked repositories and the notes stay.\n');
+  for (const item of left) err(notPutBack(item));
+  return left.length === 0 ? 0 : 1;
+}
+
+const notPutBack = (item: { file: string; why: string; lines?: string[] }): string =>
+  'not put back: ' + item.file + ': ' + item.why + (item.lines ?? []).map((line) => '\n  ' + line).join('') + '\n';
 
 // Down, or never set up: then no session is known either.
 const noBroker = (e: unknown): boolean => isBrokerDown(e) || !existsSync(getPaths().tokenPath);
 
 // Why this is not the owner at a terminal, or null. The broker knows which processes are sessions.
-async function notTheOwner(): Promise<string | null> {
+async function notTheOwner(needsBroker: boolean): Promise<string | null> {
   const agent = 'this is the owner\'s decision, not one for an agent\'s session';
   if (process.stdin.isTTY !== true) return 'run it yourself, in a terminal';
   if (process.env.CLAUDECODE) return agent;
@@ -583,8 +603,8 @@ async function notTheOwner(): Promise<string | null> {
       client.close();
     }
   } catch (e) {
-    if (noBroker(e)) return null;
-    throw e;
+    if (!noBroker(e)) throw e;
+    return needsBroker ? 'the broker is not running, and only it can tell that this is not an agent\'s session; start it with: murmur serve --daemon' : null;
   }
 }
 
@@ -606,12 +626,17 @@ const versionLine = (found: Found): string =>
 
 async function entireShow(json: boolean, out: Sink): Promise<number> {
   const { inspect, readEntire } = await import('./entire.js');
-  const file = readEntire(getPaths().home);
+  const { readState } = await import('./entire-record.js');
+  const { home } = getPaths();
+  const file = readEntire(home);
+  const state = readState(home);
+  // With the mode off, what is still in the journal could not be put back.
+  const notBack = file.mode === 'off' ? [...new Set(file.changes.map((c) => c.file))] : [];
   const found = await inspect(file.repos.length > 0 ? file.repos.map((r) => r.dir) : [process.cwd()]);
   const picked = new Map(file.repos.map((r) => [r.shared, r]));
   if (json) {
     const repos = found.repos.map((r) => ({ ...r, ...(picked.has(r.shared) ? { since: picked.get(r.shared)!.since } : {}) }));
-    out(JSON.stringify({ mode: file.mode, ...found, repos }) + '\n');
+    out(JSON.stringify({ mode: file.mode, ...found, repos, state, notBack }) + '\n');
     return 0;
   }
   out('mode: ' + file.mode + '\n' + versionLine(found) + '\n');
@@ -620,9 +645,21 @@ async function entireShow(json: boolean, out: Sink): Promise<number> {
   const seen = new Set(found.repos.map((r) => r.shared));
   for (const repo of file.repos) {
     if (!seen.has(repo.shared)) out(repo.name + ' (' + repo.dir + '): picked, but not found there\n');
+    const last = state.uploads[repo.shared];
+    if (last) out(repo.name + ': last upload ' + iso(last.at) + ', ' + String(last.waiting) + ' waited, ' + String(last.uploaded) + ' uploaded, ' +
+      String(last.changed) + ' changed, ' + String(last.failed) + ' failed, ' + String(last.held) + ' held' +
+      (last.kinds.length === 0 ? '' : ' (' + last.kinds.join(', ') + ')') + (last.why === undefined ? '' : ': ' + last.why) + '\n');
+    const lost = state.lost[repo.shared];
+    if (lost) out(repo.name + ': the last event that did not reach Entire: ' + lost.event + ', ' + iso(lost.at) + ': ' + lost.why + '\n');
   }
+  for (const [session, { mb }] of Object.entries(state.sessions)) {
+    out('session ' + session + ' is over the size limit (' + String(mb) + ' MB): nothing more of it is passed on\n');
+  }
+  for (const left of notBack) out('not put back: ' + left + '\n');
   return 0;
 }
+
+const iso = (at: number): string => new Date(at).toISOString();
 
 // Where the sessions the broker knows on this computer were started, else the current folder.
 async function sessionFolders(): Promise<string[]> {
@@ -641,22 +678,89 @@ async function sessionFolders(): Promise<string[]> {
   return [process.cwd()];
 }
 
-function readLine(): Promise<string> {
-  return new Promise((resolve) => {
-    const lines = createInterface({ input: process.stdin });
-    lines.once('line', (line) => {
-      resolve(line);
-      lines.close();
-    });
-    lines.once('close', () => resolve(''));
-  });
+// One reader for all questions: a second one would not see the lines the first has read ahead. Null at the end of the input.
+function asker(): { line: () => Promise<string | null>; close: () => void } {
+  const lines = createInterface({ input: process.stdin });
+  const each = lines[Symbol.asyncIterator]();
+  return {
+    line: async () => {
+      const next = await each.next();
+      return next.done === true ? null : next.value.trim();
+    },
+    close: () => lines.close(),
+  };
 }
 
-async function entireSetup(out: Sink, err: Sink): Promise<number> {
+type Line = () => Promise<string | null>;
+interface Choice { repo: FoundRepo; place: Picked['place']; remote?: string; whole: boolean; same: boolean; ours: boolean }
+
+const REMOTE = /^(github|gitlab):[^/\s]+\/[^/\s]+$/;
+
+// Where the checkpoints of one repository go. Null for an answer that is none. Enter keeps what there is.
+async function askPlace(line: Line, repo: FoundRepo, before: Picked | undefined, ours: boolean, out: Sink): Promise<Choice | null> {
+  if (repo.settings !== null && !ours) {
+    out(repo.name + ': Entire is set up there already, so "as-is": murmur changes and uploads nothing there.\n');
+    return { repo, place: 'as-is', whole: false, same: false, ours };
+  }
+  const kept = ours && before !== undefined && before.place !== 'as-is' ? before : undefined;
+  const wasWhole = ours && repo.settings === 'project';
+  out(repo.name + ': where do its checkpoints go? "here" (this computer only), "private" (a repository that is not public)\n' +
+    'or "code" (with the code, to origin). Enter: ' + (kept?.place ?? 'here') + '\n');
+  const answer = await line();
+  if (answer === null) return null;
+  const place = answer === '' ? (kept?.place ?? 'here') : answer;
+  if (place !== 'here' && place !== 'private' && place !== 'code') return null;
+  let remote: string | undefined;
+  if (place === 'private') {
+    out('Which repository? As github:owner/name or gitlab:owner/name.' + (kept?.remote === undefined ? '' : ' Enter: ' + kept.remote) + '\n');
+    const given = await line();
+    remote = given === '' ? kept?.remote : (given ?? undefined);
+    if (remote === undefined || !REMOTE.test(remote)) return null;
+  }
+  out('Only for you ("me"), or for the whole project ("project", which writes files that are committed)? Enter: ' + (wasWhole ? 'project' : 'me') + '\n');
+  const who = await line();
+  if (who === null || !['', 'me', 'project'].includes(who)) return null;
+  const whole = who === '' ? wasWhole : who === 'project';
+  const same = kept !== undefined && repo.hooked && kept.place === place && kept.remote === remote && wasWhole === whole;
+  return { repo, place, ...(remote === undefined ? {} : { remote }), whole, same, ours };
+}
+
+function willWrite({ repo, place, whole, same, ours }: Choice): string {
+  if (place === 'as-is') return repo.name + ': nothing is written there';
+  if (same) return repo.name + ': stays as it is';
+  return repo.name + ': ' + (ours ? 'murmur takes its setup back first, then writes ' : '') +
+    (whole ? '.claude/settings.json, .entire/settings.json, .entire/.gitignore and .entire/settings.local.json' : '.entire/settings.local.json, .entire/ in .git/info/exclude') +
+    ', the manual upload policy and Entire\'s Git hooks';
+}
+
+// The words to set, undefined to keep what there is. Null when the input ends first.
+async function askWords(line: Line, out: Sink): Promise<{ words?: string[] } | null> {
+  const { wordsOf } = await import('./entire-setup.js');
+  let now: string[] | null = null;
+  try {
+    now = wordsOf();
+  } catch {
+    // Said below; setting them says why.
+  }
+  out('Keys and emails are always filtered. Your own words that must never be in a checkpoint: ' +
+    (now === null ? 'what is there cannot be read' : String(now.length) + ' now') + '.\n' +
+    'One on a line, an empty line ends. An empty first line keeps them, "none" takes them out.\n');
+  const words: string[] = [];
+  for (;;) {
+    const word = await line();
+    if (word === null) return null;
+    if (word === '') return words.length === 0 ? {} : { words };
+    if (word === 'none' && words.length === 0) return { words: [] };
+    words.push(word);
+  }
+}
+
+async function entireSetup(line: Line, out: Sink, err: Sink): Promise<number> {
   const { inspect, readEntire, writeEntire } = await import('./entire.js');
   const { findRepos, repoAt } = await import('./work.js');
-  const before = readEntire(getPaths().home);
-  const since = new Map(before.repos.map((r) => [r.shared, r.since]));
+  const { home } = getPaths();
+  const before = readEntire(home);
+  const earlier = new Map(before.repos.map((r) => [r.shared, r]));
   // What is picked is listed also when no session runs there now: the answer replaces it.
   const folders = [...new Set([...await sessionFolders(), ...before.folders])];
   const found = await inspect([...new Set([...folders, ...before.repos.map((r) => r.dir)])]);
@@ -668,28 +772,130 @@ async function entireSetup(out: Sink, err: Sink): Promise<number> {
     const repos = found.repos.filter((r) => inside.has(r.shared) && dirname(r.dir) === folder);
     if (repos.length > 0) above.push({ folder, repos });
   }
+  const none = (why: string): number => {
+    err('murmur entire setup: ' + why + '\nnothing was changed\n');
+    return 1;
+  };
   out(versionLine(found) + '\n');
-  out('Only compare can be turned on: murmur notes what it would pass on to Entire, and records and uploads nothing.\n');
-  found.repos.forEach((repo, i) => out(String(i + 1) + '. ' + inWords(repo, since.get(repo.shared)) + '\n'));
-  above.forEach(({ folder, repos }, i) => out(String(found.repos.length + i + 1) + '. the folder ' + folder + ' (' + repos.map((r) => r.name).join(', ') +
+  out('compare: murmur notes what it would pass on to Entire, and records and uploads nothing.\n' +
+    'record: murmur sets the repositories up for Entire, passes the session events on and uploads what is clean.\n');
+  if (found.user || found.repos.some((r) => r.recorder !== null)) {
+    out('Something records here already, so compare comes first: murmur passes nothing on where Entire\'s own hooks do.\n');
+  }
+  out('compare or record?\n');
+  const mode = await line();
+  if (mode !== 'compare' && mode !== 'record') return none('not a choice: ' + String(mode));
+
+  above.forEach(({ folder, repos }, i) => out(String(i + 1) + '. the folder ' + folder + ' (' + repos.map((r) => r.name).join(', ') +
     '). The whole conversation goes into each of these repositories.' + (before.folders.includes(folder) ? ' Picked.' : '') + '\n'));
+  found.repos.forEach((repo, i) => out(String(above.length + i + 1) + '. ' + inWords(repo, earlier.get(repo.shared)?.since) + '\n'));
   out('Which ones? The answer is the whole list, also of those picked before.\n');
-  out('Numbers, "all" (every repository, no folder) or "none" (change nothing):\n');
-  const answer = (await readLine()).trim();
+  out('Numbers (for example 1 3), "all" (every repository, no folder) or "none" (change nothing):\n');
+  const answer = (await line()) ?? '';
   if (answer === 'none') {
     out('nothing was changed\n');
     return 0;
   }
-  const numbers = answer === 'all' ? found.repos.map((_, i) => i + 1) : answer.split(/[\s,]+/).map(Number);
-  if (numbers.some((n) => !Number.isInteger(n) || n < 1 || n > found.repos.length + above.length)) {
-    err('murmur entire setup: not a choice: ' + answer + '\nnothing was changed\n');
-    return 1;
+  const count = above.length + found.repos.length;
+  const numbers = answer === 'all' ? found.repos.map((_, i) => above.length + i + 1) : answer.split(/[\s,]+/).map(Number);
+  if (numbers.some((n) => !Number.isInteger(n) || n < 1 || n > count)) return none('not a choice: ' + answer);
+  if (answer === 'all' && above.length > 0) {
+    out('Left out: ' + above.map((f) => 'the folder ' + f.folder).join(', ') + '. A session started above a repository is only covered through its folder.\n');
   }
-  const folderPicks = above.filter((_, i) => numbers.includes(found.repos.length + i + 1));
-  const chosen = new Set([...found.repos.filter((_, i) => numbers.includes(i + 1)), ...folderPicks.flatMap((f) => f.repos)]);
-  const repos = [...chosen].map(({ dir, shared, name }): Picked => ({ dir, shared, name, place: 'as-is', since: 0 }));
-  writeEntire(getPaths().home, (now) => ({ ...now, mode: 'compare', repos, folders: folderPicks.map((f) => f.folder) }));
-  out('compare is on for ' + String(repos.length) + ' repositories. See what it finds with: murmur entire compare\n');
+  const folderPicks = above.filter((_, i) => numbers.includes(i + 1));
+  const chosen = [...new Set([...found.repos.filter((_, i) => numbers.includes(above.length + i + 1)), ...folderPicks.flatMap((f) => f.repos)])];
+
+  // Set up by murmur: what the journal holds.
+  const journal = new Set(before.changes.flatMap((c) => (c.repo === null ? [] : [c.repo])));
+  const unpicked = [...journal].filter((shared) => !chosen.some((r) => r.shared === shared));
+  const choices: Choice[] = [];
+  let words: string[] | undefined;
+  if (mode === 'record') {
+    for (const repo of chosen) {
+      const choice = await askPlace(line, repo, earlier.get(repo.shared), journal.has(repo.shared), out);
+      if (choice === null) return none('not an answer to that question');
+      choices.push(choice);
+    }
+    const asked = await askWords(line, out);
+    if (asked === null) return none('the words did not end with an empty line');
+    words = asked.words;
+  }
+  // What writes outside murmur's home is listed and asked about once.
+  if (mode === 'record' || unpicked.length > 0) {
+    out('This will be written:\n');
+    for (const shared of unpicked) out('  ' + (earlier.get(shared)?.name ?? shared) + ': murmur takes its setup back\n');
+    for (const choice of choices) out('  ' + willWrite(choice) + '\n');
+    if (words !== undefined) out('  ' + String(words.length) + ' words of yours into Entire\'s settings of your user\n');
+    if (mode === 'record') out('A checkpoint holds the whole conversation, file contents included.\n');
+    out('Go on? yes or no\n');
+    if ((await line()) !== 'yes') {
+      out('nothing was changed\n');
+      return 0;
+    }
+  }
+
+  const { setUp, setWords, takeBack } = await import('./entire-setup.js');
+  // Before anything else: a word must be in place when the first event is recorded.
+  if (words !== undefined) {
+    const refused = await setWords(home, words);
+    if (refused !== null) return none(refused.reason);
+  }
+  // Not picked while it is changed, or an event could write into what is being taken back.
+  const changing = new Set([...unpicked, ...choices.filter((c) => c.place !== 'as-is' && !c.same).map((c) => c.repo.shared)]);
+  writeEntire(home, (now) => ({ ...now, repos: now.repos.filter((r) => !changing.has(r.shared)) }));
+  let failed = 0;
+  const fail = (name: string, why: string): void => {
+    failed += 1;
+    err('murmur entire setup: ' + name + ': ' + why + '\n');
+  };
+  const back = async (name: string, shared: string): Promise<boolean> => {
+    const left = await takeBack(home, shared);
+    for (const item of left) err(notPutBack(item));
+    if (left.length > 0) fail(name, 'its earlier setup could not be taken back');
+    return left.length === 0;
+  };
+  for (const shared of unpicked) await back(earlier.get(shared)?.name ?? shared, shared);
+  const repos: Picked[] = [];
+  const picked = ({ dir, shared, name }: FoundRepo, place: Picked['place'], remote?: string): void => {
+    repos.push({ dir, shared, name, place, since: 0, ...(remote === undefined ? {} : { remote }) });
+  };
+  // compare changes nothing, so what murmur set up keeps its place for the next record.
+  if (mode === 'compare') for (const repo of chosen) picked(repo, journal.has(repo.shared) ? (earlier.get(repo.shared)?.place ?? 'as-is') : 'as-is', earlier.get(repo.shared)?.remote);
+  for (const { repo, place, remote, whole, same, ours } of choices) {
+    if (place !== 'as-is' && !same) {
+      if (ours && !(await back(repo.name, repo.shared))) continue;
+      const refused = await setUp(home, repo, { place, whole, ...(remote === undefined ? {} : { remote }) });
+      if (refused !== null) {
+        fail(repo.name, refused.reason);
+        continue;
+      }
+    }
+    picked(repo, place, remote);
+  }
+  const covered = folderPicks.filter((f) => f.repos.some((r) => repos.some((p) => p.shared === r.shared))).map((f) => f.folder);
+  writeEntire(home, (now) => ({ ...now, mode, repos, folders: covered }));
+  out(mode + ' is on for ' + String(repos.length) + ' repositories. ' +
+    (mode === 'compare' ? 'See what it finds with: murmur entire compare' : 'See how it goes with: murmur entire') + '\n');
+  return failed === 0 ? 0 : 1;
+}
+
+// The owner's terminal is the one place where the first characters of a value are shown.
+async function entireHeld(line: Line, out: Sink): Promise<number> {
+  const { held, pass } = await import('./entire-upload.js');
+  const { plain } = await import('./work.js');
+  const { home } = getPaths();
+  const all = await held(home);
+  if (all.length === 0) out('nothing is held back\n');
+  for (const item of all) {
+    out(item.kind + ', ' + item.repo + (item.checkpoint === '' ? '' : ', checkpoint ' + item.checkpoint) +
+      (item.hash === '' ? '' : ', starts with "' + plain(item.start) + '", ' + String(item.length) + ' characters') + '\n');
+    // A word of the owner's list, and what cannot be looked through, can never be passed.
+    if (item.hash === '') continue;
+    out('pass it? yes / no\n');
+    const answer = await line();
+    if (answer === null) break;
+    if (answer === 'yes') pass(home, item.hash);
+  }
   return 0;
 }
 

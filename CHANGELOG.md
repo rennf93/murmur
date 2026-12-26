@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- `murmur entire setup` can let murmur record repositories with Entire: it sets them up, passes the session events on and uploads only checkpoints that hold no key and none of your words, to a place that is not public. `murmur entire held` shows what holds a checkpoint back, and `murmur entire off` takes the setup back.
+
 ## [0.16.1] - 2026-12-26
 
 To update: restart the broker.
