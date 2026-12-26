@@ -250,7 +250,7 @@ The page of a session, in this order:
 | --- | --- |
 | Head | Name, role, groups, folder, computer and period |
 | How to go on | How to take the name over (only when the session is offline), read a message and search |
-| Pages it wrote last | Up to 5 Markdown files it wrote or edited in the period that still exist, newest first; a path over 120 characters is only counted |
+| Pages it wrote last | Up to 5 Markdown files it wrote or edited in the period, also with a shell command, that still exist, newest first; a path over 120 characters is only counted |
 | Last asked of it | The first line, up to 150 characters, of the 3 newest messages of the kind `action` that others sent it, answered or not. The newest one that is no reply always stands there: it began the work |
 | Its last messages | The first line, up to 150 characters, of its 7 newest messages on murmur that are no question. Left out when Last said shows its messages |
 | Last said | What its last turns ended with, newest first, 900 characters each. Without a transcript here: its newest messages on murmur |
@@ -279,7 +279,7 @@ Known limits:
 - Git and transcripts are read only on the computer of the session. On another computer the page says where to run the command.
 - The folder and Git come from the session's newest run. Make the page before a session in another folder takes the name.
 - Older runs on another computer are not read.
-- A page written by a shell command is not listed.
+- A page written by a shell command counts when the file was last changed while a command that names it ran, 1 second either way. Commands are looked for in the newest 256 MB of the transcripts. A page that something else changed later, that a program wrote without its name in the command, or that lies in a temporary folder is not listed.
 
 ## dashboard
 

@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { handoffLocal } from '../src/handoff-local.js';
 import type { LocalOptions } from '../src/handoff-local.js';
@@ -160,8 +160,9 @@ describe('what the session wrote', () => {
     writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n'));
     return file;
   }
-  const read = (...files: object[][]): Promise<HandoffLocal> =>
-    handoffLocal(result({ since: SINCE, session: session({ transcripts: files.map(transcript) }) }), { home });
+  const readWith = (opts: LocalOptions, ...files: object[][]): Promise<HandoffLocal> =>
+    handoffLocal(result({ since: SINCE, session: session({ transcripts: files.map(transcript) }) }), { home, temporary: [join(root, 'tmp')], ...opts });
+  const read = (...files: object[][]): Promise<HandoffLocal> => readWith({}, ...files);
 
   it.each<[string, object, string[]]>([
     ['the end of a turn', closing('done'), ['done']],
@@ -232,6 +233,88 @@ describe('what the session wrote', () => {
     for (const file of files) writeFileSync(file, '');
     const { pages } = await read(files.map((f, i) => wrote(f, at(i))));
     expect([pages.total, pages.items.length, pages.items[0]!.path]).toEqual([101, 100, files[100]]);
+  });
+
+  describe('with a shell command', () => {
+    const call = (command: unknown, name = 'Bash'): object => ({ type: 'tool_use', id: 'c1', name, input: { command } });
+    const ran = (content: unknown, over: object = {}): object => ({ type: 'assistant', message: { content }, ...at(0), cwd: join(root, 'work'), ...over });
+    const came = (ms = 5000, id = 'c1'): object => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id }] }, ...at(ms), toolUseResult: { stdout: 'x' } });
+    // The file that a command wrote, ms after the command started.
+    function file(path: string, ms = 2000): string {
+      const full = join(root, path);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, '');
+      utimesSync(full, new Date(AT + ms), new Date(AT + ms));
+      return full;
+    }
+    const pathsOf = async (...files: object[][]): Promise<string[]> => (await read(...files)).pages.items.map((p) => p.path);
+
+    it.each<[string, string, (dir: string) => string]>([
+      ['a full path', 'a/full.md', (d) => 'echo x > ' + d + '/a/full.md'],
+      ['a path from its folder', 'work/docs/near.md', () => 'sed -i s/a/b/ docs/near.md'],
+      ['a path in a script', 'work/script.md', () => "python3 - <<'EOF'\nopen('script.md', 'w').write('x')\nEOF"],
+      ['a path in brackets', 'work/brackets.md', () => 'a=$(tee brackets.md)'],
+      ['~', 'home/tilde.md', () => 'cat > ~/tilde.md'],
+      ['$HOME', 'home/env.md', () => 'cat > "$HOME/env.md"'],
+      ['a variable of its own', 'b/own.md', (d) => 'cd x; D=' + d + '/b && cat > $D/own.md'],
+      ['a variable in quotes and braces', 'b/braces.md', (d) => 'D="' + d + '/b"\ncat > "${D}/braces.md"'],
+      ['a variable from home', 'home/c/home.md', () => 'D=~/c; cat > $D/home.md'],
+      ['a space in the path', 'work/my page.md', () => 'cat > my\\ page.md'],
+      ['letters of other languages', 'work/\u00fcber.md', () => 'cat > \u00fcber.md'],
+      ['a folder it goes to', 'd/there.md', (d) => 'cd ' + d + '/d && cat > there.md'],
+      ['a folder of a variable, seen from its own', 'e/f/two.md', (d) => 'D=' + d + '; cd "$D/e"; (cd ../e/f; cat > two.md)'],
+    ])('gives a page written with %s', async (_, path, command) => {
+      const full = file(path);
+      expect((await read([ran([call(command(root))]), came()])).pages.items).toEqual([{ at: AT + 2000, path: full }]);
+    });
+
+    const page = 'cat > page.md';
+    // Made in the test: the folder is not there before.
+    it.each<[string, number, () => object[]]>([
+      ['that is older than the command', -1100, () => [ran([call(page)]), came()]],
+      ['that was changed after it', 6100, () => [ran([call(page)]), came()]],
+      ['when the command has no result', 2000, () => [ran([call(page)]), came(5000, 'c2')]],
+      ['when a subagent wrote it', 2000, () => [ran([call(page)], { isSidechain: true }), came()]],
+      ['when another tool names it', 2000, () => [ran([call(page, 'Other'), { name: 'Bash', input: {} }]), came()]],
+      ['when another record names it', 2000, () => [ran([call(page)], { type: 'user' }), came()]],
+      ['when the mark stands beside a text', 2000, () => [ran('page.md', { quoted: call(page) }), came()]],
+      ['when no time is known', 2000, () => [ran([call(page)], { timestamp: undefined }), came()]],
+      ['with a variable that the command does not set', 2000, () => [ran([call('cat > $X/page.md')]), came()]],
+    ])('gives none %s', async (_, ms, records) => {
+      const full = file('work/page.md', ms);
+      expect(await pathsOf(records())).toEqual([]);
+      utimesSync(full, new Date(AT + 2000), new Date(AT + 2000));
+      expect(await pathsOf([ran([call(page)]), came()])).toEqual([full]);
+    });
+
+    it('allows a second between the clocks, before and after', async () => {
+      const [before, after] = [file('work/before.md', -900), file('work/after.md', 5900)];
+      expect(await pathsOf([ran([call('cat > before.md; cat > after.md')]), came()])).toEqual([after, before]);
+    });
+
+    it('gives none from before the period and none in a temporary folder', async () => {
+      const old = SINCE - AT - 500;
+      file('work/old.md', old + 200);
+      file('tmp/scratch.md');
+      const records = [ran([call('cat > old.md')], at(old)), came(old + 1000), ran([call('cat > ../tmp/scratch.md')]), came()];
+      expect(await pathsOf(records)).toEqual([]);
+    });
+
+    const second = (command: string): object[] => [ran([{ ...call(command), id: 'c2' }], at(8000)), came(9500, 'c2')];
+    it.each([['first', 2000], ['second', 9000]])('gives a page once that a tool and two commands name, with the time of the %s command', async (_, ms) => {
+      const both = file('work/both.md', ms);
+      const records = [wrote(both, at(1)), ran([call('cat >> both.md')]), came(), ...second('cat both.md')];
+      expect((await read(records, records)).pages).toEqual({ total: 1, items: [{ at: AT + ms, path: both }] });
+    });
+
+    it('looks for commands in the newest bytes only, of all transcripts together', async () => {
+      const [older, newer] = [file('work/older.md'), file('work/newer.md', 9000)];
+      const [first, last] = [[ran([call('cat > older.md')]), came()], second('cat > newer.md')];
+      const size = last.map((r) => JSON.stringify(r)).join('\n').length;
+      expect((await readWith({ shellBytes: size + 40 }, [...first, ...last])).pages.items.map((p) => p.path)).toEqual([newer]);
+      expect((await readWith({ shellBytes: size + 40 }, last, first)).pages.items.map((p) => p.path)).toEqual([newer]);
+      expect(await pathsOf([...first, ...last])).toEqual([newer, older]);
+    });
   });
 
   it('takes the answers of a question window as typed words, also two alike, and a copy once', async () => {

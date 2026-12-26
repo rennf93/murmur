@@ -1,6 +1,6 @@
 // What only the computer of a session knows: what its owner typed into it, and how its repositories stand. Read only.
-import { access, open, opendir, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { access, open, opendir, realpath, stat } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
 import { questionOf } from './handoff.js';
@@ -12,10 +12,23 @@ import type { GitOptions, Repo } from './work.js';
 
 // Of all transcripts together.
 const TYPED_BYTES = 1024 ** 3;
+// shortcut: commands are looked at in the newest of these bytes only, each one is parsed. More when the search gets faster.
+const SHELL_BYTES = 256 * 1024 ** 2;
 const MARK = '"origin":{"kind":"human"';
 const CLOSING = '"stop_reason":"end_turn"';
 const SUMMARY = '"isCompactSummary":true';
 const RESULT = '"toolUseResult":{';
+const SHELL = '"name":"Bash"';
+const TIME = '"timestamp":"';
+// How far below a command its result is looked for: one that was broken off has none.
+const NEAR = 16 * 1024 ** 2;
+// A file's time and a record's are not taken at the same moment.
+const APART_MS = 1000;
+// What stands between two words of a command. \0 is a space in a path.
+const BETWEEN = /[^\p{L}\p{N}_.~$/{}@+%\0-]+/u;
+const SET = /(?:^|[\s;&(])([A-Za-z_]\w*)=["']?([/~][^\s;&"'$]*)/g;
+const GONE_TO = /(?:^|[\s;&(])cd\s+["']?([^\s;&|"')]+)/g;
+const TEMPORARY = [tmpdir(), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders'];
 // What follows RESULT when a file was written or edited, or a question window answered. Most results are something else.
 const WROTE = ['"type":"create"', '"type":"update"', '"filePath"'];
 const ASKED = '"questions"';
@@ -38,6 +51,9 @@ export interface LocalOptions {
   repoMs?: number;
   runMs?: number;
   typedBytes?: number;
+  shellBytes?: number;
+  // Folders whose pages a command wrote are not worth a word.
+  temporary?: string[];
 }
 
 type Fields = Record<string, unknown>;
@@ -171,11 +187,61 @@ interface Reading {
   // By time and text: a resumed session copies its records.
   said: Map<string, Timed>;
   pages: Map<string, number>;
+  // The pages that shell commands name, with the times of each command and its result.
+  named: Map<string, Array<{ from: number; to: number }>>;
+  // How many bytes are still looked at for commands.
+  room: number;
   summary?: Timed;
 }
 
+// Where the Markdown files that a command names can be: below its folder and each one it goes to. A variable that it does
+// not set itself to a plain path stays as it is, and no such file exists.
+function pagesNamed(command: string, cwd: string, home: string): Set<string> {
+  const text = command.replaceAll('\\ ', '\0');
+  const values = new Map([['HOME', home], ...[...text.matchAll(SET)].map((m) => [m[1]!, m[2]!] as const)]);
+  const plain = (word: string): string => word.replace(/\$(?:(\w+)|\{(\w+)\})/g, (all, bare?: string, braced?: string) => values.get((bare ?? braced)!) ?? all)
+    .replace(/^~(?=\/)/, home).replaceAll('\0', ' ');
+  const folders = [cwd, ...[...text.matchAll(GONE_TO)].map((m) => resolve(cwd, plain(m[1]!)))];
+  const words = text.split(BETWEEN).filter((word) => word.endsWith('.md')).map(plain);
+  return new Set(words.flatMap((path) => folders.map((folder) => resolve(folder, path))));
+}
+
+// The time of a record without parsing it: there are thousands, and a result can be long.
+function timeIn(line: Buffer): number {
+  const at = line.lastIndexOf(TIME) + TIME.length;
+  return Date.parse(line.toString('latin1', at, line.indexOf('"', at)));
+}
+
+// When the result of a call came, NaN without one.
+function resultAt(bytes: Buffer, from: number, id: string): number {
+  const at = bytes.subarray(from, from + NEAR).indexOf('"tool_use_id":"' + id + '"');
+  if (at < 0) return NaN;
+  const end = bytes.indexOf(10, from + at);
+  return timeIn(bytes.subarray(from + at, end < 0 ? bytes.length : end));
+}
+
+// Whether a command wrote what it names only the file's own time tells: see writtenBy.
+function commandsIn(all: Buffer, since: number, home: string, into: Reading): void {
+  const bytes = all.subarray(Math.max(0, all.length - into.room));
+  into.room -= bytes.length;
+  for (const { start, stop } of marked(bytes, SHELL)) {
+    const line = bytes.subarray(start, stop);
+    const from = timeIn(line);
+    if (from < since || !line.includes('.md')) continue;
+    const record = recordOf(bytes, start, stop);
+    const { content } = fieldsOf(record.message);
+    if (record.type !== 'assistant' || record.isSidechain || !Array.isArray(content)) continue;
+    for (const call of content.map(fieldsOf)) {
+      const { command } = fieldsOf(call.input);
+      if (call.name !== 'Bash' || typeof command !== 'string') continue;
+      const run = { from: from - APART_MS, to: resultAt(bytes, stop, String(call.id)) + APART_MS };
+      for (const path of pagesNamed(command, String(record.cwd), home)) into.named.set(path, [...(into.named.get(path) ?? []), run]);
+    }
+  }
+}
+
 // One search for each mark, and a turn for the event loop after it: else git's limits end what has answered.
-async function readOne(bytes: Buffer, since: number, into: Reading): Promise<void> {
+async function readOne(bytes: Buffer, since: number, home: string, into: Reading): Promise<void> {
   // The closing texts that a short reply has taken: the next one gets none.
   const taken = new Set<number>();
   for (const { start, stop } of marked(bytes, MARK)) {
@@ -219,6 +285,16 @@ async function readOne(bytes: Buffer, since: number, into: Reading): Promise<voi
     if (typeof path === 'string' && path.endsWith('.md')) into.pages.set(path, Math.max(at, into.pages.get(path) ?? 0));
   }
   await turn();
+  commandsIn(bytes, since, home, into);
+  await turn();
+}
+
+// A page counts as written by a command when its own time lies between that command and its result.
+async function writtenBy(found: Reading, temporary: string[]): Promise<void> {
+  await pooled([...found.named].filter(([path]) => !temporary.some((folder) => path.startsWith(folder + sep))), async ([path, runs]) => {
+    const at = await stat(path).then((s) => Math.floor(s.mtimeMs), () => NaN);
+    if (runs.some((run) => at >= run.from && at <= run.to)) found.pages.set(path, at);
+  });
 }
 
 // A resumed session can copy its history, and a queued message is noted again when it is taken up.
@@ -238,7 +314,7 @@ const first100 = <T, U>(all: T[], shown: (entry: T) => U): HandoffList<U> => ({ 
 
 // The newest file first, and of each its last bytes, as many as are left.
 async function fromTranscripts(files: string[], since: number, opts: LocalOptions): Promise<Pick<HandoffLocal, 'typed' | 'pages' | 'said' | 'notes'>> {
-  const found: Reading = { typed: [], said: new Map(), pages: new Map() };
+  const found: Reading = { typed: [], said: new Map(), pages: new Map(), named: new Map(), room: opts.shellBytes ?? SHELL_BYTES };
   let left = opts.typedBytes ?? TYPED_BYTES;
   let read = false;
   for (const file of files) {
@@ -246,8 +322,9 @@ async function fromTranscripts(files: string[], since: number, opts: LocalOption
     if (bytes === undefined) continue;
     read = true;
     left -= bytes.length;
-    await readOne(bytes, since, found);
+    await readOne(bytes, since, opts.home ?? homedir(), found);
   }
+  await writtenBy(found, opts.temporary ?? TEMPORARY);
   const written: Array<[string, number]> = [];
   for (const page of [...found.pages].sort((a, b) => b[1] - a[1])) {
     if (await access(page[0]).then(() => true, () => false)) written.push(page);
