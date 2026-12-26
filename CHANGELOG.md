@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- `murmur_wait` and `collect` passed over a question asked in a reply (kind `question`, `action` or `blocker`) and judged an older ask, so the wait could end at once. Such a reply now counts as your latest ask.
+
 ## [0.17.2] - 2026-12-26
 
 To update: restart the dashboard.
