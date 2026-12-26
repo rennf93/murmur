@@ -4,6 +4,14 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-26
+
+To update: restart the broker.
+
+### Changed
+
+- A question a session asks you again while the first one still waits is no longer copied a second time, also when another thread started the turn or the words differ a little. The first copy takes the new words, and an earlier line the new one does not hold stays below it.
+
 ## [0.16.0] - 2026-12-26
 
 To update: restart the broker and the dashboard.
@@ -579,7 +587,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/rennf93/murmur/releases/tag/v0.16.1
 [0.16.0]: https://github.com/rennf93/murmur/releases/tag/v0.16.0
 [0.15.1]: https://github.com/rennf93/murmur/releases/tag/v0.15.1
 [0.15.0]: https://github.com/rennf93/murmur/releases/tag/v0.15.0

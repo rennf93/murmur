@@ -113,6 +113,9 @@ const VERDICTS: readonly string[] = ['agree', 'disagree', 'info', 'choice'];
 const UNREAD_STATES: string[] = ['queued', 'sent', 'delivered'];
 // Longest thread name, in characters.
 const THREAD_NAME_MAX = 120;
+// The share of words two questions have in common. In 117 real ones every pair from here up was a repeat.
+const SAME_QUESTION = 0.55;
+const ASKED_BEFORE = 'Asked before: ';
 const OFFLINE_AFTER_MS = 5 * 60 * 1000;
 // A session of another machine counts as alive this long after its last event
 // (its hooks only fire on a prompt or a stop, so an idle session is quiet).
@@ -318,6 +321,17 @@ function topicName(topic: string, threadId: number | null): string {
 function asName(line: string): string {
   // The last replace drops the half of a pair the cut left.
   return line.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, THREAD_NAME_MAX).replace(/[\ud800-\udbff]$/, '');
+}
+
+const wordsIn = (line: string): Set<string> => new Set(line.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+const numbersIn = (words: Set<string>): string => [...words].filter((w) => /\d/.test(w)).sort().join(' ');
+const holds = (line: string, earlier: string): boolean => [...wordsIn(earlier)].every((w) => wordsIn(line).has(w));
+
+// Two questions of one session. Another number is another matter: a pull request, a version, a round.
+function sameQuestion(a: string, b: string): boolean {
+  const [x, y] = [wordsIn(a), wordsIn(b)];
+  const both = [...x].filter((w) => y.has(w)).length;
+  return a === b || (both / (x.size + y.size - both) >= SAME_QUESTION && numbersIn(x) === numbersIn(y));
 }
 
 function sameTopic(a: string, b: string): boolean {
@@ -1264,15 +1278,16 @@ export class MurmurCore {
     const start = row.start === null ? null : this.store.messageById(row.start);
     const under = start !== null && !this.store.leftThread(start.threadId).has(row.handle) ? start : null;
     const last = under !== null ? null : this.store.askThread(row.handle);
+    const again = this.askedAgain(row, owner, body, window);
+    if (again !== undefined) {
+      return again;
+    }
     // Once the owner answered, only the same question stays there.
     const kept = last === null || (last.answered && firstLine(last.asked) !== line) ? null : last;
     // Where it goes on in a new part of a full thread, the one left there is done too.
     const held = this.store.openQuestions(sessionId).find((q) => q.threadId === (under?.threadId ?? kept?.threadId));
     const open = held === undefined ? null : this.store.messageById(held.messageId);
     if (open !== null && this.continuable(open.threadId) && this.waitsOn(open.id, owner)) {
-      if (open.body === body) {
-        return null;
-      }
       // Asked again in the same turn and the same way, with nothing after it: the copy takes the new words.
       if (held!.fresh && held!.window === window && this.store.threadLatestSeq(open.threadId) === open.seq) {
         this.rewrite(row.handle, owner, open, body);
@@ -1296,6 +1311,27 @@ export class MurmurCore {
     }
     this.store.putOpenQuestion(sessionId, result.threadId, result.messageId, window);
     return { threadId: result.threadId, pushes };
+  }
+
+  // The same question in any thread of this session, still waiting: its copy takes the new words, and no second one is made.
+  // Words cannot tell a repeat from a similar question for certain, so an earlier line that the new one does not hold is kept.
+  private askedAgain(row: SessionRow, owner: string, body: string, window: boolean): { threadId: number; pushes: PushTarget[] } | null | undefined {
+    const line = firstLine(body);
+    const held = this.store.openQuestions(row.id).find((q) => q.window === window && this.continuable(q.threadId) && this.waitsOn(q.messageId, owner) &&
+      sameQuestion(firstLine(this.store.messageById(q.messageId)!.body), line));
+    if (held === undefined) {
+      return undefined;
+    }
+    const open = this.store.messageById(held.messageId)!;
+    const [first, ...rest] = open.body.split('\n');
+    const earlier = [...rest.filter((l) => l.startsWith(ASKED_BEFORE)), ASKED_BEFORE + first!].filter((l) => !holds(line, l.slice(ASKED_BEFORE.length)));
+    const next = [body, ...new Set(earlier)].join('\n\n');
+    if (next === open.body) {
+      return null;
+    }
+    this.rewrite(row.handle, owner, open, next);
+    this.store.putOpenQuestion(row.id, open.threadId, open.id, window);
+    return { threadId: open.threadId, pushes: [] };
   }
 
   private rewrite(sender: string, owner: string, open: MessageRow, body: string): void {
