@@ -556,6 +556,8 @@
       
         
       
+        
+      
     
     
     
@@ -914,6 +916,34 @@
     
   
     Get a notification on your phone
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../entire/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record sessions with Entire
   
 
     
@@ -1453,6 +1483,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#recording-with-entire" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recording with Entire
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-assistant" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1678,6 +1719,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#recording-with-entire" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recording with Entire
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-assistant" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1781,7 +1833,7 @@
 <h2 id="exports">Exports<a class="headerlink" href="#exports" title="Permanent link">&para;</a></h2>
 <p><code>murmur export</code> (<a href="../reference/cli/#export">CLI</a>) writes what you ask for to plain files: message texts, names, handles, and unless you pass <code>--no-paths</code>, folders, session ids and machine names. Whoever gets such a file can read all of it. <code>--no-paths</code> does not change text inside messages, so look for paths and secrets there before you pass a file on. The files are written 0600 and folders 0700, and nothing is sent anywhere. An export reads through the broker, so inside an agent's session it gets only what that session may read. The dashboard's export buttons make the file in the browser and send it nowhere; their switch leaves out folders, session ids and machine names, never text inside messages.</p>
 <h2 id="what-can-leave-this-computer">What can leave this computer<a class="headerlink" href="#what-can-leave-this-computer" title="Permanent link">&para;</a></h2>
-<p>murmur sends none of your text anywhere until you turn something on. The assistant, the commits and the two Entire searches are all off. You turn them on in the dashboard, under <strong>Settings</strong>, on the computer that runs murmur.</p>
+<p>murmur sends none of your text anywhere until you turn something on. The assistant, the commits, the two Entire searches and recording with Entire are all off. You turn them on in the dashboard, under <strong>Settings</strong>, on the computer that runs murmur.</p>
 <table>
 <thead>
 <tr>
@@ -1826,9 +1878,19 @@
 <td>Entire</td>
 <td>The words of a search, yours or a session's, and the names of repositories</td>
 </tr>
+<tr>
+<td><strong>Entire</strong>, record, with a <code>private</code> or <code>code</code> repository</td>
+<td>The Git repository you picked for its checkpoints</td>
+<td><a href="#recording-with-entire">Checkpoints</a>: whole conversations, file contents included</td>
+</tr>
 </tbody>
 </table>
 <p>With <strong>Search Entire online</strong> on, a session's own <code>murmur_search</code> can send its words to Entire: when no message has every word, or when it asks with <code>deep</code>.</p>
+<h3 id="recording-with-entire">Recording with Entire<a class="headerlink" href="#recording-with-entire" title="Permanent link">&para;</a></h3>
+<p>A checkpoint holds the whole conversation, file contents included. Entire filters keys and, in a repository murmur set up, emails. Your own words are replaced by Entire too, but file names are not.</p>
+<p>To tell whether a place is public, murmur asks its Git host with <code>git ls-remote</code>, first as a stranger. That tells the host the repository's name.</p>
+<p>Before an upload murmur reads every file of every version of the checkpoint, the file names and the commit messages, and looks for private key blocks, tokens of known shapes (also web tokens), a password inside an address and your words. A file that is not text, or over 256 MB, holds its checkpoint. It does not look for a password in plain words, <code>key=value</code> wordings or <code>Bearer</code> values, a secret written in a new way, or the author line of a commit, and your words are not looked for in the data of pictures and other files, in Claude's signatures or in its ids. A value that already stands in a text file of the origin's default branch, or that you passed with <code>murmur entire held</code>, is not held. A pattern cannot know every key: with secrets that matter, pick <strong>This computer only</strong>.</p>
+<p>See <a href="../entire/">Record sessions with Entire</a>.</p>
 <h3 id="the-assistant">The assistant<a class="headerlink" href="#the-assistant" title="Permanent link">&para;</a></h3>
 <p>For a thread it is asked to title, the assistant sends: up to 8 names of its sessions, its topic, up to 4 reference labels, its first message cut at 1,000 characters, and the opening line, cut at 160 characters, of up to 10 other messages. With them go the names of your groups that own threads and of their members, so that it can choose a team. Archived messages are not sent.</p>
 <p><strong>What stayed open?</strong> sends what was said in the sessions of the commit, from their Entire checkpoint on this computer: at most the last 25,000 characters, without their tool calls. It is sent only when you press the button.</p>

@@ -560,6 +560,8 @@
       
         
       
+        
+      
     
     
     
@@ -944,6 +946,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../entire/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record sessions with Entire
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../consult/" class="md-nav__link">
         
   
@@ -1009,6 +1039,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -1025,6 +1073,36 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#entire" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Entire
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -1505,6 +1583,25 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#entire" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Entire
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -1590,6 +1687,41 @@
 :   This home belongs to a broker on another computer. Open the dashboard there.</p>
 <p><strong><code>Entire: ...</code> or <code>Brain: ...</code> under a search</strong>
 :   That place gave nothing: it was slow (the Brain has 2 s, Entire online 6 s), gave an answer that cannot be read, or said why itself. <code>Brain: no repository of these commits is on this computer</code> means there is no local repository to ask in.</p>
+<h2 id="entire">Entire<a class="headerlink" href="#entire" title="Permanent link">&para;</a></h2>
+<p>The reasons below follow <strong>Reason:</strong> in the last upload of a repository, under <strong>Settings</strong>, <strong>Entire</strong>, or in <code>murmur entire</code>. Nothing that was held back is lost: murmur looks again after a later stop or session end.</p>
+<p><strong><code>the time was over, it goes on next time</code></strong>
+:   An upload has 2 minutes. What was looked through is remembered, and the next one goes on.</p>
+<p><strong><code>your words in Entire's settings cannot be read</code></strong>
+:   A <code>murmur-</code> entry under <code>custom_redactions</code> in <code>~/.config/entire/settings.json</code> is not in the form murmur writes. Set your words again with <code>murmur entire setup</code>.</p>
+<p><strong><code>Entire was not found</code>, <code>Entire did not answer</code>, <code>Entire could not list what waits</code>, <code>Entire gave an answer that cannot be read</code>, <code>the upload gave an answer that cannot be read</code></strong>
+:   Check that <code>entire version</code> runs in a terminal and says 0.14.1 or newer, and that <code>entire</code> is on the PATH of your Claude Code sessions.</p>
+<p><strong><code>Entire says the upload is off here</code></strong>
+:   Entire's settings of this repository turn the upload off.</p>
+<p><strong><code>Entire would send to another place than the one picked</code></strong>
+:   The settings of the repository, for example committed ones, name another place for checkpoints. murmur sends nothing until they match what you picked. Change the settings, or set the repository up again.</p>
+<p><strong><code>the setup or your words changed meanwhile, it looks again later</code></strong>
+:   You changed the setup or your words while murmur looked through the checkpoints. Nothing was sent.</p>
+<p><strong><code>there is no origin to push to</code></strong>
+:   The repository is set to <code>code</code> and has no <code>origin</code>.</p>
+<p><strong><code>the place is not known to be private (public)</code> or <code>(unknown)</code></strong>
+:   A stranger can read the place, or murmur could not tell: the host did not answer, or your Git login cannot open it. Nothing is sent.</p>
+<p><strong><code>git remote failed</code></strong>
+:   <code>git remote get-url --push --all origin</code> failed in the repository.</p>
+<p><strong><code>it could not be read</code></strong>
+:   Something else went wrong while the repository was read. It is tried again.</p>
+<p>A held checkpoint also says what was found: <code>a private key</code>, <code>a key of OpenAI, Anthropic, Stripe or similar</code>, <code>a key of GitHub, AWS, Slack or Google</code>, <code>a token of GitLab, npm or similar</code>, <code>a token of a Telegram bot</code>, <code>a web token</code>, <code>a password in an address</code>, <code>one of your words</code>, <code>a file that is not text</code>, <code>an object that is too large</code>, <code>something that is not a file</code> or <code>something that cannot be read</code>. <code>murmur entire held</code> shows the values.</p>
+<p><strong><code>The last event that did not reach Entire</code></strong>
+:   Entire was missing, took too long or ended with an error at that event. A later stop makes up for it.</p>
+<p><strong><code>the setup file is damaged; fix or delete entire.json in the murmur home</code></strong>
+:   Do that, then set Entire up again.</p>
+<p><strong><code>what would be written has changed since you saw it; press Continue to see the new list</code></strong>
+:   Something else changed the repository or the setup in between. Nothing was written.</p>
+<p><strong><code>murmur is still changing the setup</code></strong>
+:   One change at a time, in the dashboard or a terminal. Wait for it to end.</p>
+<p><strong><code>the setup changed in the meantime; start again</code></strong>
+:   Another terminal or the dashboard changed it while you answered the questions. Nothing was written.</p>
+<p><strong><code>Not put back: ...</code></strong>
+:   <code>off</code> found a file that changed since murmur wrote it, or could not write it. <code>murmur entire off</code> names why, and the lines to take out of a Git hook.</p>
 
 
 

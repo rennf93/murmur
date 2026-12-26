@@ -556,6 +556,8 @@
       
         
       
+        
+      
     
     
     
@@ -934,6 +936,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../entire/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record sessions with Entire
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../consult/" class="md-nav__link">
         
   
@@ -1218,6 +1248,78 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="entire">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        setup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-record-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What record does
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#held" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        held
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#off" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        off
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#compare" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        compare
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1795,6 +1897,78 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="entire">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        setup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-record-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What record does
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#held" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        held
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#off" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        off
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#compare" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        compare
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2113,11 +2287,66 @@
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>murmur entire [--json]
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>murmur entire setup
 <a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>murmur entire off
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>murmur entire compare [--days N] [--json]
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>murmur entire held
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>murmur entire compare [--days N] [--json]
 </code></pre></div>
-<p>Shows how this computer records its Claude Code sessions with Entire, and compares that with what murmur would pass on. murmur records and uploads nothing. Claude Code sessions only.</p>
-<p><code>murmur entire</code> prints the mode, the version of Entire and one line for each repository: whether Entire is on and with which settings, with Entire on where checkpoints go and automatic, manual or no upload, whether Entire's Git hooks are there, who records the project, and since when a picked repository is counted. It shows the picked repositories, else those of the current folder.</p>
-<p><code>setup</code> lists the repositories of the folders in which sessions of this computer run (without a broker: the current folder) and takes numbers, <code>all</code> or <code>none</code>. The answer replaces what was picked before, and <code>none</code> changes nothing. <code>all</code> takes every repository and no folder. A folder above repositories is a choice of its own: the whole conversation goes into each of these repositories. <code>setup</code> then turns the mode <code>compare</code> on. <code>off</code> turns it off and keeps the picked repositories and the notes. Both want a terminal and refuse inside an agent's session.</p>
+<p>Shows how this computer records its Claude Code sessions with Entire, lets murmur record them, and compares Entire's checkpoints with what murmur would pass on. Claude Code sessions only.</p>
+<p><code>murmur entire</code> prints the mode, the version of Entire and one line for each repository: whether Entire is on and with which settings, with Entire on where checkpoints go and automatic, manual or no upload, whether Entire's Git hooks are there, who records the project, and since when a picked repository is counted. It shows the picked repositories, else those of the current folder. For a picked repository it also shows the last upload (how many checkpoints waited, were uploaded, changed, failed and are held, with the kinds and the reason when something stopped it) and the last event that did not reach Entire. It names the sessions over the size limit (<code>limitMb</code> in <code>entire.json</code>, 100 MB unless set) and, in the mode <code>off</code>, the files that could not be put back.</p>
+<p><code>setup</code>, <code>off</code> and <code>held</code> want a terminal and refuse inside an agent's session. <code>setup</code> and <code>held</code> also want a running broker (<code>murmur serve --daemon</code>), which is what tells an agent's session from you. <code>off</code> works without one.</p>
+<h3 id="setup">setup<a class="headerlink" href="#setup" title="Permanent link">&para;</a></h3>
+<p><code>setup</code> asks first: <code>compare</code> or <code>record</code>. Then it lists the folders above repositories in which sessions of this computer run, then the repositories, numbered through. It takes numbers (for example <code>1 3</code>), <code>all</code> or <code>none</code>. The answer replaces what was picked before, and <code>none</code> changes nothing. A folder stands for every repository directly in it, and the whole conversation goes into each of them. <code>all</code> takes every repository and no folder, and names the folders it left out: a session started above a repository is only covered through its folder.</p>
+<p>With <code>record</code> it then asks for each repository where its checkpoints go. Enter keeps what there is, else <code>here</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Place</th>
+<th>Where the checkpoints go</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>here</code></td>
+<td>They stay on this computer.</td>
+</tr>
+<tr>
+<td><code>private</code></td>
+<td>To the repository you name, as <code>github:owner/name</code> or <code>gitlab:owner/name</code>, which must not be public.</td>
+</tr>
+<tr>
+<td><code>code</code></td>
+<td>To <code>origin</code>, when no push address of it is public.</td>
+</tr>
+<tr>
+<td><code>as-is</code></td>
+<td>Entire is set up there by somebody else: murmur changes and uploads nothing. No other place is offered.</td>
+</tr>
+</tbody>
+</table>
+<p>Whether a place is public is asked of the Git host: first as a stranger, then with your own Git login. A place that cannot be told is refused.</p>
+<p>It also asks whether the setup is only for you or for the whole project. For you it writes <code>.entire/settings.local.json</code>, the line <code>.entire/</code> in <code>.git/info/exclude</code>, Entire's manual upload policy and Entire's Git hooks. For the whole project it writes <code>.claude/settings.json</code>, <code>.entire/settings.json</code>, <code>.entire/.gitignore</code> and <code>.entire/settings.local.json</code>, and turns Entire's automatic upload off for everybody else. A repository whose Git hooks lie elsewhere than in its own hooks folder is refused unless Entire is in them already (for the whole project always).</p>
+<p>Last come your own words that must never be in a checkpoint, one on a line, at least 3 characters each (spaces around it not counted). Only their number is shown. An empty first line keeps them, <code>none</code> takes them out. They go into <code>custom_redactions</code> of <code>~/.config/entire/settings.json</code>. Then <code>setup</code> lists what it will write and asks once.</p>
+<p>A repository that is no longer picked is taken back, and one whose place changes is taken back and set up anew. When one repository fails, the others stay set up, the reason is shown, that one is not picked and the command ends with 1. Choosing <code>compare</code> leaves what is set up standing.</p>
+<h3 id="what-record-does">What record does<a class="headerlink" href="#what-record-does" title="Permanent link">&para;</a></h3>
+<p>The hook of a Claude Code session passes session start, prompt, stop and session end on to Entire for the picked repositories, unless a hook of Entire's own records the project already. <strong>A turn waits for Entire</strong>: up to 10 s at a session start and a prompt, 30 s at a stop. Entire's output is thrown away, so recording adds nothing to the session's context. A session end is passed on in a process of its own.</p>
+<p>After a stop (with a <code>private</code> or <code>code</code> repository) and after a session end, murmur uploads in the background: one upload at a time, at most every 10 minutes for a repository (not counted after a session end), 2 minutes in total. It uploads a checkpoint only when all of this holds:</p>
+<ul>
+<li>Entire would send it to the place that was picked, and that place is not public now. Both are asked again right before the upload, and so are your setup and your words. When something changed, nothing is uploaded.</li>
+<li>Every file of every version of it, the names of these files, and the messages of these commits hold no private key, no token of a known shape, no password in an address and none of your words.</li>
+<li>Every file is text and no larger than 256 MB.</li>
+</ul>
+<p>A key, token or password counts as harmless when it already stands in a text file of the origin's default branch, or when you passed it with <code>held</code>. Your Git name in the author line of a commit is not looked at, only the message. Your words are not looked for in the data of pictures and other files a session read, in Claude's signatures and in its ids: these are random letters, where a short word stands by chance. A checkpoint that cannot be read is held alone, and the others still go. Whatever cannot be read or told holds back.</p>
+<h3 id="held">held<a class="headerlink" href="#held" title="Permanent link">&para;</a></h3>
+<p><code>held</code> shows each value that holds a checkpoint back: its repository, checkpoint, kind, first four characters and length, and asks <code>pass it? yes / no</code>. A passed value is kept only as a salted hash. A word of your own list is shown as <code>one of your words</code>, without its characters, and can never be passed.</p>
+<h3 id="off">off<a class="headerlink" href="#off" title="Permanent link">&para;</a></h3>
+<p><code>off</code> first sets the mode <code>off</code>, then takes back what murmur wrote: files that are as murmur left them get their old content back, in changed JSON files only murmur's keys go back, and a Git hook that changed since is named with the lines to remove. What cannot be put back is named and the command ends with 1. Checkpoints already made stay.</p>
+<h3 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h3>
+<ul>
+<li>File names are not filtered by Entire. Only murmur's look before an upload reads them.</li>
+<li>Entire's own filter looks for one of your words only as you typed it. A text that stores an accent as a sign of its own keeps the word in the checkpoint on this computer; murmur finds it before an upload and does not upload that checkpoint. It can never be passed, as any of your words.</li>
+<li>After a setup that was killed half way, an edit made before taking back is overwritten in a file that carries Entire's marker.</li>
+<li>Where <code>.entire/</code> was there before, Entire's own <code>.gitignore</code> can show up in it after <code>off</code>.</li>
+</ul>
+<h3 id="compare">compare<a class="headerlink" href="#compare" title="Permanent link">&para;</a></h3>
 <p>In the mode <code>compare</code>, the hook of a Claude Code session notes each session start, prompt, stop and session end for the picked repositories in a file for each day in the murmur home. Files older than 30 days are removed at a session start. The hook's answer does not change, no Entire process is started and no other file is written.</p>
 <p><code>compare</code> reads the commits of the picked repositories of the last <code>N</code> days (default 7, at most 30), counted no earlier than the day the repository was picked or the mode last changed, and the checkpoints of Entire 0.13 and 0.14 they name. For each commit and Claude Code session it says whether murmur noted a prompt or stop of that session before the commit. It lists those murmur would have missed, and the sessions murmur noted during a commit that no checkpoint names. Work from before compare went on (a turn that was under way, or a commit renewed since by a rebase or an amend), and sessions of projects with Entire's own hooks, are counted apart, as are commits of another computer: their checkpoint, or the transcript of a session murmur noted nothing of, is not on this one.</p>
 <h2 id="work">work<a class="headerlink" href="#work" title="Permanent link">&para;</a></h2>
