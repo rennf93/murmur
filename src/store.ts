@@ -1,5 +1,6 @@
 import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
+import { isLocal } from './models.js';
 import type { Provider } from './models.js';
 import { CARD_KINDS, WORK_HASHES_MAX } from './protocol.js';
 import type { AssistantChange, OpenPoints, WorkCommit } from './protocol.js';
@@ -2084,8 +2085,10 @@ export class Store {
 
   // Since then, over the calls that are not local: what they took, and the largest one.
   assistantUsed(sinceMs: number): { used: number; largest: number } {
-    return this.stmt("SELECT coalesce(SUM(tokens), 0) AS used, coalesce(MAX(tokens), 0) AS largest FROM assistant_calls WHERE at >= ? AND provider != 'local'")
-      .get(sinceMs) as { used: number; largest: number };
+    const models = this.stmt('SELECT provider, model, SUM(tokens) AS used, MAX(tokens) AS largest FROM assistant_calls WHERE at >= ? GROUP BY provider, model')
+      .all(sinceMs) as Array<{ provider: string; model: string; used: number; largest: number }>;
+    const paid = models.filter((m) => !isLocal(m.provider, m.model));
+    return { used: paid.reduce((sum, m) => sum + m.used, 0), largest: Math.max(0, ...paid.map((m) => m.largest)) };
   }
 
   assistantError(): { at: number; provider: Provider; model: string; message: string } | null {

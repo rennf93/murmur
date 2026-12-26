@@ -230,13 +230,14 @@ const PROVIDERS = ['claude', 'codex', 'hummin', 'local'];
 const MODEL_LISTS = {
   claude: ['haiku', 'sonnet', 'opus', 'fable'],
   codex: ['gpt-5-mini', 'gpt-5'],
-  hummin: ['glm/glm-4.6-flash', 'glm/glm-4.6'],
+  hummin: ['glm/glm-4.6-flash', 'glm/glm-4.6', 'llamacpp-studio-9980/qwen3-30b'],
   local: ['qwen3-30b', 'llama-3.3-8b'],
 };
 const NO_ADDRESS = { reason: 'give the address of the server first' };
+const ownModel = () => assistant.provider === 'local' || assistant.model.startsWith('llamacpp-');
 const assistantView = () => {
   const { titles, named, filed, changes, ...set } = assistant;
-  return { ...set, here: true, changes: changes.map((c) => ({ ...c, label: shown(c.threadId).label })) };
+  return { ...set, here: true, local: ownModel(), changes: changes.map((c) => ({ ...c, label: shown(c.threadId).label })) };
 };
 
 function assistantWrite(b) {
@@ -260,9 +261,9 @@ const TRIES = [
 ];
 function assistantTry() {
   if (assistant.provider === 'local' && !assistant.address) return { ok: false, ...NO_ADDRESS };
-  if (assistant.provider !== 'local' && assistant.used >= assistant.limit) return { ok: false, reason: 'the daily limit is used up' };
+  if (!ownModel() && assistant.used >= assistant.limit) return { ok: false, reason: 'the daily limit is used up' };
   const tokens = 2100;
-  if (assistant.provider !== 'local') assistant.used += tokens;
+  if (!ownModel()) assistant.used += tokens;
   return { ok: true, tokens, ms: 1800, threads: TRIES.map(([opening, title, team, theme]) => ({ threadId: threadStarting(opening), title, team, theme })) };
 }
 

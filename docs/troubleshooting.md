@@ -64,7 +64,7 @@
 :   Wait until the time shown under **Settings**, **Assistant**, or save a setting there.
 
 **`the daily limit is used up`**
-:   Raise **Daily limit**, or wait for the next day. Local calls are not counted.
+:   Raise **Daily limit**, or wait for the next day. A local model has no limit.
 
 **`there is no thread to try it with`**
 :   **Try it** needs a recent thread without anything that looks like a key.

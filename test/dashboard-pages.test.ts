@@ -1637,12 +1637,34 @@ describe('the Assistant section in Settings', () => {
     ['claude', 'haiku', 'Parts of your messages go to Anthropic.'],
     ['codex', 'gpt-5-mini', 'Parts of your messages go to OpenAI.'],
     ['hummin', 'glm/glm-4.6', 'the company behind the Hummin model: glm.'],
-    ['local', 'qwen', 'Local: nothing leaves your network.'],
-  ])('says before it is on where %s sends messages, and asks no model', async (provider, model, said) => {
-    const got = await assistant(view({ provider, model }));
+    ['hummin', 'llamacpp-studio-9980/qwen', 'Parts of your messages go to your own server, through Hummin.', true],
+    ['local', 'qwen', 'Local: nothing leaves your network.', true],
+  ])('says before it is on where %s with %s sends messages, and asks no model', async (provider, model, said, local = false) => {
+    const got = await assistant(view({ provider, model, local }));
     expect(got.sec.textContent).toContain(said);
     expect(got.posted).toEqual([]);
     expect(got.sec.find((n) => n.attrs['data-k'] === 'save-address')).toHaveLength(provider === 'local' ? 1 : 0);
+  });
+
+  it.each([true, false])('has no daily limit for a local model, on this computer: %s', async (here) => {
+    const none = 'None. A local model costs no tokens at a provider.';
+    const local = await assistant(view({ here, local: true }));
+    expect(local.sec.textContent).toContain('Daily limit' + none);
+    expect(local.sec.textContent).not.toContain('50,000');
+    expect(local.k('limit')).toBeUndefined();
+    const paid = await assistant(view({ here, local: false }));
+    expect(paid.sec.textContent).toContain('1,200 of 50,000 tokens used today.');
+    expect(paid.sec.textContent).not.toContain(none);
+    expect(paid.k('limit') !== undefined).toBe(here);
+  });
+
+  it('keeps the limit of the model in use until another is saved', async () => {
+    const got = await assistant(view({ provider: 'hummin', model: 'llamacpp-studio-9980/qwen', local: true }), { models: { models: ['haiku'] }, assistant: view({ local: false }) });
+    got.press('provider:claude');
+    await vi.waitFor(() => expect(got.k('model:haiku')).toBeDefined());
+    expect(got.k('limit')).toBeUndefined();
+    got.press('model:haiku');
+    await vi.waitFor(() => expect(got.k('limit').value).toBe('50000'));
   });
 
   it.each<[string, string, Record<string, unknown>]>([

@@ -966,7 +966,7 @@ export interface AssistantSettings {
   model: string;
   // Only the local provider has one.
   address: string | null;
-  // Tokens a day, over all calls that are not local.
+  // Tokens a day, over all calls to models that are not local.
   limit: number;
 }
 
@@ -1000,10 +1000,11 @@ export interface AssistantState {
 }
 
 // GET and POST /api/assistant. {remote}: this home belongs to a broker elsewhere. Without here (another device), no
-// address, error or reason. old: the broker is too old, and used and changes are missing, as when it is down.
+// address, error or reason. local: the model costs no tokens at a provider, so it has no limit. old: the broker is too
+// old, and used and changes are missing, as when it is down.
 export type AssistantView =
   | { remote: true }
-  | (Partial<AssistantState> & Omit<AssistantSettings, 'address'> & { here: boolean; address?: string | null; old?: true });
+  | (Partial<AssistantState> & Omit<AssistantSettings, 'address'> & { here: boolean; local: boolean; address?: string | null; old?: true });
 
 // POST /api/assistant/models takes { provider, address? } and /try takes {}.
 export type AssistantModelsResult = { models: string[] } | { reason: string };

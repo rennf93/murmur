@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ModelError, findTool, oneLine, openModels, runTool } from '../src/models.js';
+import { ModelError, findTool, isLocal, oneLine, openModels, runTool } from '../src/models.js';
 import type { Models, Provider, Question } from '../src/models.js';
 import { fakeTool, runOut, textOf } from './fixtures/tools.js';
 
@@ -296,9 +296,25 @@ describe('hummin', () => {
 
   it.each([
     ['provider/model', `say('provider  model      context', 'acme      big-one    200K', '')`, { models: ['acme/big-one'] }],
+    ['a provider with a space in its name', `say('provider  model  context', 'llamacpp-studio 1-9980  qwen3-30b  32K')`, { models: ['llamacpp-studio 1-9980/qwen3-30b'] }],
     ['a reason', `say('No models available.')`, { reason: 'No models available.' }],
   ])('lists %s', async (_, body, expected) => {
     expect(await setup({ hummin: body }).models.list('hummin', null)).toEqual(expected);
+  });
+});
+
+describe('a local model', () => {
+  it.each<[Provider, string, boolean]>([
+    ['local', 'qwen3-30b', true],
+    ['hummin', 'llamacpp-studio-9980/qwen3-30b', true],
+    ['hummin', 'colibri-studio-8080/qwen/qwen3-30b', true],
+    ['hummin', 'llamacpp-studio 1-9980/qwen3-30b', true],
+    ['hummin', 'openrouter/llamacpp-studio-9980', false],
+    ['hummin', 'local-cloud-1/qwen3-30b', false],
+    ['hummin', 'llamacpp/qwen3-30b', false],
+    ['claude', 'llamacpp-studio-9980/qwen3-30b', false],
+  ])('%s with %s: %s', (provider, model, local) => {
+    expect(isLocal(provider, model)).toBe(local);
   });
 });
 

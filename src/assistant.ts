@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { damaged, block, readObject, replaceFile } from './jsonfile.js';
-import { ModelError, PROVIDERS, openModels } from './models.js';
+import { ModelError, PROVIDERS, isLocal, openModels } from './models.js';
 import type { Answer, Models, Provider, Question } from './models.js';
 import { validServer } from './ntfy.js';
 import type { AssistantChange, AssistantModelsResult, AssistantSettings, AssistantState, AssistantTryResult } from './protocol.js';
@@ -383,7 +383,7 @@ export class Assistant {
   }
 
   private overLimit(): boolean {
-    if (this.setup.provider === 'local') {
+    if (isLocal(this.setup.provider, this.setup.model)) {
       return false;
     }
     const { used, largest } = this.store.assistantUsed(midnight(0));

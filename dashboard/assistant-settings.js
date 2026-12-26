@@ -159,12 +159,17 @@ function addressRow(as) {
   return kit.row('Address', 'The server that speaks for the model, on this computer or your network.', h('div', { class: 'set-ctl' },
     field(as, 'address', 'Address', chosen(as).address || '', { placeholder: 'Starts with http, then a host and a port' }, save)), true);
 }
-const usedSays = (v) => (v.provider === 'local' ? 'Local calls are not counted.' : fmtN(v.used) + ' of ' + fmtN(v.limit) + ' tokens used today.');
+/* A local model has no limit. The stored one is kept for the next that costs tokens. */
+function limitRow({ v, kit }, says, control, wide) {
+  if (v.local) return kit.row('Daily limit', 'None. A local model costs no tokens at a provider.', null);
+  return kit.row('Daily limit', v.used === undefined ? says : fmtN(v.used) + ' of ' + fmtN(v.limit) + ' tokens used today.', control, wide);
+}
 /* On another device: what is set, and nothing to press. */
-function readOnly({ v, kit }) {
+function readOnly(as) {
+  const { v, kit } = as;
   return [kit.row('Assistant', ELSEWHERE, h('span', { class: 'muted', text: v.on ? 'On' : 'Off' })),
     kit.row('Model', goes(v), h('span', { class: 'muted', text: v.model })),
-    kit.row('Daily limit', v.used === undefined ? null : usedSays(v), h('span', { class: 'muted', text: fmtN(v.limit) + ' tokens' }))];
+    limitRow(as, null, h('span', { class: 'muted', text: fmtN(v.limit) + ' tokens' }))];
 }
 function setUp(as) {
   const { v, kit } = as;
@@ -184,7 +189,7 @@ function setUp(as) {
     pending(as),
     addressRow(as),
     modelRow(as),
-    kit.row('Daily limit', v.used === undefined ? 'Tokens a day.' : usedSays(v), h('div', { class: 'set-ctl' },
+    limitRow(as, 'Tokens a day.', h('div', { class: 'set-ctl' },
       field(as, 'limit', 'Daily limit', String(v.limit), { inputmode: 'numeric' }, (text) => change(as, { limit: Number(text) }, 'limit'))), true),
     kit.row('Try it', 'Shows what it would do.', trial),
     ...triedRows(as),

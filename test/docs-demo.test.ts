@@ -273,6 +273,10 @@ describe('the demo in the docs', () => {
     const before = (await demo('/api/assistant')).used;
     const tried = await demo('/api/assistant/try', {});
     expect([tried.threads.length, (await demo('/api/assistant')).used]).toEqual([3, before + tried.tokens]);
+    const own = (await demo('/api/assistant/models', { provider: 'hummin' })).models.at(-1);
+    expect(await demo('/api/assistant', { provider: 'hummin', model: own, limit: 1 })).toMatchObject({ local: true });
+    expect((await demo('/api/assistant/try', {})).ok).toBe(true);
+    expect((await demo('/api/assistant')).used).toBe(before + tried.tokens);
   });
 
   it('answers for commits in the demo: of a thread, a session or a hash, and what stayed open', async () => {

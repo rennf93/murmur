@@ -27,6 +27,7 @@ murmur sends none of your text anywhere until you turn something on. The assista
 | You turn on | Goes where | What goes |
 |---|---|---|
 | **Assistant** with Claude, Codex or Hummin | Anthropic, OpenAI, or the company behind the Hummin model, through that program on your computer and your login there | Parts of your threads, see below |
+| **Assistant** with a Hummin model on a server of your own | That server, through Hummin | The same parts |
 | **Assistant** with Local | The server at the address you set, on your computer or your network | The same parts |
 | **What stayed open?** (a button, needs the assistant) | The same provider | Text of the sessions that made one commit |
 | **Commits** | Nowhere | Git is only read, and never fetches |

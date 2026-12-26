@@ -505,11 +505,18 @@ describe('the daily limit and failures', () => {
     expect((await assistant.try()).ok).toBe(false);
   });
 
-  it('leaves local calls out of the limit', async () => {
+  it.each<[string, Partial<AssistantSetup>, string | null]>([
+    ['at an address', { provider: 'local', address: 'http://pc.lan:1' }, 'http://pc.lan:1'],
+    ['through Hummin', { provider: 'hummin', model: 'llamacpp-studio 1-9980/qwen3-30b' }, null],
+  ])('does not hold for a local model %s, whose calls use up nothing of a paid one', async (_, local, address) => {
     fill(12);
     tokens = 400;
-    await run({ provider: 'local', address: 'http://pc.lan:1', limit: 1 });
-    expect([asked.length, asked[0]!.address, assistant.state().used]).toEqual([3, 'http://pc.lan:1', 0]);
+    await run({ ...local, limit: 1 });
+    expect([asked.length, asked[0]!.address, assistant.state().used]).toEqual([3, address, 0]);
+    setUp({ provider: 'claude', model: 'haiku', limit: 400 });
+    expect((await assistant.try()).ok).toBe(true);
+    expect(assistant.state().used).toBe(400);
+    expect(await assistant.try()).toEqual({ ok: false, reason: 'the daily limit is used up' });
   });
 
   it('asks nothing without an address for a local model', async () => {

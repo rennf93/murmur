@@ -203,6 +203,11 @@ describe('what stayed open', () => {
     }
   });
 
+  it('goes to a server of your own through Hummin, where the model is one', async () => {
+    const got = await commits(detail({ cost: 5200 }, { ...ON, provider: 'hummin', model: 'llamacpp-studio-9980/qwen', local: true }));
+    expect((await got.opened()).textContent).toContain('goes to your own server, through Hummin.');
+  });
+
   it('asks once while an answer is on its way, and then shows it', async () => {
     let done: (v: unknown) => void = () => undefined;
     const got = await commits((url) => (url.includes('commit/open') ? new Promise((r) => { done = r; }) : detail({ cost: 5200 })(url)));

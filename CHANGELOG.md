@@ -4,6 +4,15 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- A local model has no **Daily limit**, and **Settings** says so in place of the field. This holds for Local, and now also for Hummin models on a server of your own, whose calls no longer use up the limit of a paid model.
+- For such a Hummin model, **Settings** and **What stayed open?** say that the text goes to your own server.
+
+### Fixed
+
+- **Show models** gave Hummin models a wrong name when their provider's name holds a space, and picking one could not work.
+
 ## [0.15.0] - 2026-12-26
 
 To update: restart the broker and the dashboard; sessions get `deep` in `murmur_search` when they start again. Going back to an older version afterwards is not supported: titles, themes and commits are not shown there, and a thread named or moved there is not recorded as yours, so the assistant may title or file it after you update again.

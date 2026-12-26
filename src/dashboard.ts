@@ -15,7 +15,7 @@ import type { Lookup } from './address.js';
 import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
 import { isRemoteHome } from './config.js';
-import { PROVIDERS } from './models.js';
+import { PROVIDERS, isLocal } from './models.js';
 import { NO_GROUP, NtfyFile, TOKEN_RE, TOPIC_RE, newTopic, topicOf, validServer } from './ntfy.js';
 import type { NtfySetup } from './ntfy.js';
 import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS, USAGE_PERIODS } from './protocol.js';
@@ -903,7 +903,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         throw e;
       }
     }
-    const view = { ...state, ...setup, here, ...(damaged ? { reason: 'the setup file is damaged' } : {}) };
+    const view = { ...state, ...setup, here, local: isLocal(setup.provider, setup.model), ...(damaged ? { reason: 'the setup file is damaged' } : {}) };
     if (here) {
       return view;
     }

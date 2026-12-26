@@ -1367,15 +1367,15 @@ describe('the assistant routes', () => {
   const settings = { on: false, provider: 'claude', model: 'haiku', limit: 50_000 };
 
   it('shows the settings with the state, and another device no address or words of a provider', async () => {
-    expect(await view()).toEqual({ here: true, ...STATE, ...settings, address: null });
+    expect(await view()).toEqual({ here: true, local: false, ...STATE, ...settings, address: null });
     access.set({ sharing: true });
-    expect(await view(true)).toEqual({ here: false, ...settings, used: 9, changes: [], pausedUntil: 7 });
+    expect(await view(true)).toEqual({ here: false, local: false, ...settings, used: 9, changes: [], pausedUntil: 7 });
     access.set({ sharing: false });
   });
 
   it('checks each field, writes it and has the broker read the file', async () => {
     const body = { on: true, provider: 'local', model: 'qwen', address: 'http://pc.lan:80/', limit: 9 };
-    expect((await post(body)).body).toMatchObject({ here: true, address: 'http://pc.lan', limit: 9 });
+    expect((await post(body)).body).toMatchObject({ here: true, local: true, address: 'http://pc.lan', limit: 9 });
     expect(fake.request).toHaveBeenCalledWith({ type: 'assistant', action: 'reload' });
     await post({ on: true, address: null });
     expect(file.read()).toMatchObject({ on: true, address: null });
@@ -1437,7 +1437,7 @@ describe('the assistant routes', () => {
     expect(await view()).toMatchObject({ here: true, old: true });
     expect((await post({}, '/api/assistant/try')).status).toBe(409);
     responder = () => { throw new MurmurError('broker_down', 'the broker is not running'); };
-    expect(await view()).toEqual({ here: true, ...settings, address: null });
+    expect(await view()).toEqual({ here: true, local: false, ...settings, address: null });
     responder = () => { throw new MurmurError('bad_request', 'only the dashboard sets up the assistant'); };
     expect((await call(dash, 'GET', '/api/assistant')).status).toBe(400);
     expect((await post({ on: true })).status).toBe(400);

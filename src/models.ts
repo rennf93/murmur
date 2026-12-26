@@ -9,6 +9,11 @@ import { KEYS } from './secrets.js';
 
 export type Provider = 'claude' | 'codex' | 'hummin' | 'local';
 export const PROVIDERS: readonly Provider[] = ['claude', 'codex', 'hummin', 'local'];
+// What Hummin calls a server of the owner's own: engine, host, port. The host may hold spaces.
+const OWN_SERVER = /^(?:colibri|llamacpp)-.+-\d+$/;
+// Whether a model costs no tokens at a provider.
+export const isLocal = (provider: string, model: string): boolean =>
+  provider === 'local' || (provider === 'hummin' && OWN_SERVER.test(model.split('/')[0]!));
 
 export interface Question {
   rules: string;
@@ -305,7 +310,8 @@ export function openModels(home: string, opts: ToolOptions & { limitMs?: number 
     const header = lines.findIndex((line) => /^provider\s+model\b/.test(line));
     if (header < 0) throw new ModelError(failed(run), 0);
     return lines.slice(header + 1).flatMap((line) => {
-      const [from, model] = line.trim().split(/\s+/);
+      // A provider's name may hold a space: the columns stand at least two apart.
+      const [from, model] = line.trim().split(/\s{2,}/);
       return model === undefined ? [] : [from + '/' + model];
     });
   }
