@@ -36,7 +36,7 @@ function summary({ first, cost, view, signal, show, extra, foot }) {
     ask.textContent = words();
   });
   foot.append(ask);
-  extra.replaceChildren(muted(company ? 'The page goes to ' + company + '.' : 'Read on your network: nothing leaves it.'), said);
+  extra.replaceChildren(muted(company ? 'A summary sends this page to ' + company + '.' : 'A summary is read on your network: nothing leaves it.'), said);
 }
 
 /** of: { session }, { thread } or { group }. */
@@ -81,8 +81,8 @@ export function openHandoff(of) {
   win('Handoff of ' + title, [
     status, retry,
     h('p', { class: 'muted', text: 'What looks like a key is hidden, a password in a sentence is not. Read it before you pass it on.' }),
-    h('div', { class: 'ho-command' }, h('code', { text: 'murmur handoff ' + command }), copyBtn('the command', 'murmur handoff ' + command),
-      h('span', { class: 'muted', text: 'Or type this in the new session' })),
+    muted('In a new session you can type this instead:'),
+    h('div', { class: 'ho-command' }, h('code', { text: 'murmur handoff ' + command }), copyBtn('the command', 'murmur handoff ' + command)),
     page, extra, foot,
   ], null, () => stop.abort());
   get();

@@ -60,7 +60,7 @@ For a thread it is asked to title, the assistant sends: up to 8 names of its ses
 
 **Add a summary** sends the [handoff](#handoff) page as the window shows it. It is sent only when you press the button, only from the computer that runs murmur, and the answer is not stored.
 
-The programs run with no tools, in an empty folder, and, for Codex, in a read-only sandbox. Codex's answer is thrown away if it used a tool. A redirect from a local server is refused. The text of your threads is data for the model, and the request says so. A thread that tries to instruct the model can at most get a wrong title, team or theme, which **Undo** takes back, or wrong lines in **What stayed open?**. It cannot make murmur send, delete or run anything.
+The programs run with no tools, in an empty folder, and, for Codex, in a read-only sandbox. Codex's answer is thrown away if it used a tool. A redirect from a local server is refused. The text of your threads is data for the model, and the request says so. A thread that tries to instruct the model can at most get a wrong title, team or theme, which **Undo** takes back, or wrong lines in **What stayed open?**, or a wrong summary of a handoff, which is marked as written by a model and which nothing stores. It cannot make murmur send, delete or run anything.
 
 ### What is held back
 

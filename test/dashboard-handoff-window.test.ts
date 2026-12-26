@@ -69,7 +69,7 @@ describe('the handoff window', () => {
   it('adds a summary of the page as it first came, also when asked again', async () => {
     const got = await opened(server({ cost: 5200 }));
     await got.text('Add a summary (about 5,200 tokens)');
-    expect(got.body.textContent).toContain('The page goes to Anthropic.');
+    expect(got.body.textContent).toContain('A summary sends this page to Anthropic.');
     got.button('Add a summary').click();
     got.button('Asking...').click();
     await got.text('Ask again (about 5,200 tokens)');
@@ -90,6 +90,11 @@ describe('the handoff window', () => {
     got.button('Add a summary').click();
     await got.text(said);
     expect([got.pre.textContent, got.button('Add a summary').textContent]).toEqual([PAGE, 'Add a summary (about 5,200 tokens)']);
+  });
+
+  it('says of a model on the own network that nothing leaves it', async () => {
+    const got = await opened((url) => (url.includes('api/assistant') ? { ...VIEW, provider: 'local' } : { page: PAGE, cost: 1 }));
+    await got.text('A summary is read on your network: nothing leaves it.');
   });
 
   it('offers no summary where it cannot say who would read it', async () => {
