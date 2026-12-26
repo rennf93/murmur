@@ -1,14 +1,14 @@
 // The broker's side of the commits: the two switches, what a session is asked and reports, and what the owner reads.
 
 import { join } from 'node:path';
-import { CONTROL } from './assistant.js';
+import { CONTROL, likelyTokens } from './assistant.js';
 import type { Assistant } from './assistant.js';
 import type { MurmurCore } from './core.js';
 import { goDeeper } from './deeper.js';
 import { damaged, block, readObject, replaceFile } from './jsonfile.js';
-import { hideKeys, plainLine } from './models.js';
+import { clean, plainLine } from './models.js';
 import { withoutKeys } from './secrets.js';
-import type { Provider, ToolOptions } from './models.js';
+import type { ToolOptions } from './models.js';
 import { CLI_NAMES, MurmurError, WORK_COMMITS_MAX, WORK_FILES_MAX, WORK_HASHES_MAX, WORK_TEXT_MAX } from './protocol.js';
 import type {
   CommitDetail, CommitInfo, CommitOpenResult, CommitsResult, CommitVerdict, Deeper, DeeperResult, OpenPoints, WorkAsk, WorkCommit, WorkResult, WorkSwitches,
@@ -28,8 +28,6 @@ const LISTED = 100;
 const ASK_AGAIN_MS = 10_000;
 const HASH_TRIES = 6;
 const TRIES_KEPT = 20_000;
-// What a provider's own prompt adds to a question, in tokens.
-const PROMPT_TOKENS: Partial<Record<Provider, number>> = { claude: 3600, codex: 10_000 };
 const REPOS_SEARCHED = 12;
 const LINES_MAX = 6;
 const LINE_MAX = 160;
@@ -80,8 +78,6 @@ export class WorkFile {
 
 const refuse = (message: string): MurmurError => new MurmurError('bad_request', message);
 
-// One line of another machine's text: no invisible or direction-changing character, and nothing that looks like a key.
-const clean = (text: string): string => hideKeys(text.replace(/\p{Cf}/gu, ''));
 // A repository's name is compared and shown, never hidden: sk-learn-fork is one.
 const named = (repo: string): string => plainLine(repo.replace(/\p{Cf}/gu, ''), WORK_TEXT_MAX);
 
@@ -325,12 +321,10 @@ export class Commits {
     const newest = versions[0]!;
     const points = this.store.openPoints(newest.repo, newest.sha);
     const said = !read ? undefined : this.assistant.state().on ? await this.said(versions) : { why: ASSISTANT_OFF };
-    const tokens = (text: string): number => Math.ceil((RULES.length + text.length) / 2.1) + (PROMPT_TOKENS[this.assistant.provider()] ?? 0);
     return {
       ...this.info(versions),
       ...(points === null ? {} : { points }),
-      // The likely tokens: 2.1 characters each and the provider's own prompt, measured 2026-12-26.
-      ...(said === undefined ? {} : 'why' in said ? said : { cost: tokens(said.text) }),
+      ...(said === undefined ? {} : 'why' in said ? said : { cost: likelyTokens(this.assistant.provider(), RULES.length + said.text.length) }),
     };
   }
 

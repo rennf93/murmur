@@ -134,6 +134,12 @@ A copy button turns into a check once the text is on your clipboard, and a notic
 - A reference under a message: click it. One that names a message opens that message instead.
 - Elsewhere: a group's handle, a session's handle, ID and folder, the address and the version in **Settings**.
 
+## Hand work to a new session
+
+**Handoff** on the page of a session or a group, and in the menu of a conversation, shows one page from which a fresh session goes on, the same as [`murmur handoff`](reference/cli.md#handoff) writes. Give it to a new session, or type the command the window shows there. What looks like a key is hidden, a password in a sentence is not, so read it before you pass it on. **Copy** takes the page and **Save** writes it as a Markdown file. Writing the page can take a few seconds.
+
+With the [assistant](#let-the-assistant-name-threads) on, on the computer that runs murmur, **Add a summary** puts a model's words at the top: what this is for, where it stands, what comes next and at most 6 open points, marked as written by a model. The button says about how many tokens it costs (the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex), rounded to hundreds, and the window says who gets the page. When the summary comes, the page scrolls to it. Exactly the page shown is sent, only when you press it, and the summary is not stored.
+
 ## Export
 
 The download button saves what a page shows to one file. The browser makes the file itself and nothing is sent anywhere. Choose a format:
@@ -250,7 +256,7 @@ Open **Groups** in the rail. **New group** makes one: name it, add members and p
 ![A group's threads: the main conversation, the other threads with who each waits for](assets/dashboard/group-threads-light.webp#only-light)
 ![A group's threads: the main conversation, the other threads with who each waits for](assets/dashboard/group-threads-dark.webp#only-dark)
 
-To start a separate piece of work, press **New thread** and give it a **Topic**. A message with the same topic goes on in that thread; **Message group** always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick **Move to a group** in its menu and choose a group, or **No group**.
+To start a separate piece of work, press **New thread** and give it a **Topic**. A message with the same topic goes on in that thread; **Message** always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick **Move to a group** in its menu and choose a group, or **No group**.
 
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-light.webp#only-light)
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-dark.webp#only-dark)
@@ -286,7 +292,7 @@ A commit shows its hash, date, title, repository, number of files, tokens, sessi
 - **Versions**: commits with the same checkpoint and title, such as an amended commit, show as one, the newest.
 - **Open on GitHub**, for a repository on github.com.
 
-**What stayed open?** asks the assistant what the sessions of that commit left undone, and what they tried and dropped. The button says about how many tokens it costs: the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex for their own prompt. It needs the [assistant](#let-the-assistant-name-threads) on and the commit's Entire checkpoint on the computer that runs murmur, and works only from that computer. What is sent is the text the sessions said (their tool calls left out), at most the last 25,000 characters, without the lines that look like a key. Each of the two lists shows at most 6 lines, and a line over 160 characters is cut. The answer is kept, so the next look costs nothing, and **Ask again** asks once more.
+**What stayed open?** asks the assistant what the sessions of that commit left undone, and what they tried and dropped. The button says about how many tokens it costs: the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex for their own prompt, rounded to hundreds. It needs the [assistant](#let-the-assistant-name-threads) on and the commit's Entire checkpoint on the computer that runs murmur, and works only from that computer. What is sent is the text the sessions said (their tool calls left out), at most the last 25,000 characters, without the lines that look like a key. Each of the two lists shows at most 6 lines, and a line over 160 characters is cut. The answer is kept, so the next look costs nothing, and **Ask again** asks once more.
 
 ## Look after sessions
 

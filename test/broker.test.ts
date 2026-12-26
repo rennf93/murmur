@@ -1,4 +1,5 @@
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import Database from 'better-sqlite3';
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import type { Server, Socket } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
@@ -34,6 +35,7 @@ import type {
   ClientMessage,
   CollectResult,
   FetchPushResult,
+  HandoffResult,
   SearchResult,
   TailResult,
   GroupsResult,
@@ -1205,6 +1207,39 @@ describe('wait', () => {
     await vi.advanceTimersByTimeAsync(NOTIFY_BATCH_MS * 2);
     await yieldTurn();
     expect(notificationsOf(bob)).toHaveLength(0);
+  });
+
+  it.each<[string, 'all_replied' | 'any_replied', string[], boolean]>([
+    ['everyone answered', 'all_replied', [], false],
+    ['one of two answered', 'any_replied', ['carol'], false],
+    ['the wait ran out', 'all_replied', ['carol'], true],
+  ])('waits on a question asked in a reply, not on the answered ask before it: %s', async (_name, until, to, timedOut) => {
+    fakeWaitWindow();
+    const stack = await buildStack();
+    const alice = await connectAdapter(stack, 'alice', 5093);
+    const bob = await connectAdapter(stack, 'bob', 5094);
+    await connectPeer(stack, { handle: 'carol' });
+    const ask = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'first' });
+    const answer = await req<ReplyResult>(bob.client, { type: 'reply', messageId: ask.messageId, body: 'done' });
+    const question = await req<ReplyResult>(alice.client, { type: 'reply', messageId: answer.messageId, body: 'and now?', kind: 'question', to });
+    const wait = { type: 'wait', threadId: ask.threadId, until, timeoutMs: 20000 };
+    const pending = req<WaitResult>(alice.client, wait);
+    await yieldTurn();
+    await yieldTurn();
+    expect(stack.broker['waiters'].get(ask.threadId)?.size).toBe(1);
+    const second = await req<ReplyResult>(bob.client, { type: 'reply', messageId: question.messageId, body: 'this' });
+    if (timedOut) {
+      await vi.advanceTimersByTimeAsync(wait.timeoutMs);
+    }
+    const result = await pending;
+    expect(result).toMatchObject({ conditionMet: !timedOut, timedOut });
+    expect(result.matrix.map((m) => m.recipient)).toEqual(['bob', ...to]);
+    expect(result.replies.map((r) => [r.id, r.body])).toEqual([[second.messageId, 'this']]);
+    expect(pushesOf(alice).some((p) => p.payload.message.id === second.messageId)).toBe(false);
+    expect((await req<WaitResult>(alice.client, { ...wait, until: 'any_replied' })).replies).toEqual([]);
+    await vi.advanceTimersByTimeAsync(NOTIFY_BATCH_MS * 2);
+    await yieldTurn();
+    expect(notificationsOf(bob).flatMap((ev) => ev.payload).filter((p) => p.kind === 'queued_delivered')).toEqual([]);
   });
 
   it('still sends queued_delivered for a reply that waited on a closed session and a later wait hands over', async () => {
@@ -5496,6 +5531,41 @@ describe('the assistant over the wire', () => {
     expect(JSON.stringify(agent)).not.toContain(TITLE);
   });
 
+  const SUMMED = { about: 'Quokka ledger.', stands: 'Half done.', next: 'Test it.', open: [] };
+  const summing = models(async () => ({ answer: SUMMED, tokens: 9, ms: 1 }));
+  const summarize = (peer: Peer, page: unknown): Promise<unknown> => req(peer.client, { type: 'handoff_summary', page });
+
+  it('sums up a page for the dashboard of the owner, records the call and stores nothing', async () => {
+    let asked = '';
+    const { stack, page } = await setUp(models(async (_provider, _model, question) => { asked = question.body; return { answer: SUMMED, tokens: 9, ms: 1 }; }));
+    expect(await summarize(page, '# Handoff: ada')).toEqual({ ok: true, summary: { ...SUMMED, model: 'haiku', tokens: 9 } });
+    expect(asked).toBe('# Handoff: ada');
+    expect(stack.store.assistantUsed(0).used).toBe(9);
+    for (const name of readdirSync(stack.home, { recursive: true, encoding: 'utf8' })) {
+      const file = join(stack.home, name);
+      if (statSync(file).isFile()) expect(readFileSync(file).includes('Quokka')).toBe(false);
+    }
+  });
+
+  it('gives no summary to an agent, to a command of the owner, or of a page that is too long', async () => {
+    const { page, command, alpha } = await setUp(summing);
+    await expect(summarize(alpha, 'p')).rejects.toMatchObject({ message: 'only the owner asks for a summary' });
+    await expect(summarize(command, 'p')).rejects.toMatchObject({ message: 'only the dashboard asks for a summary' });
+    await expect(summarize(page, 'p'.repeat(12_001))).rejects.toMatchObject({ code: 'bad_request', message: 'page must be at most 12000 characters' });
+  });
+
+  it('says why where there is no summary: the daily limit and the assistant off', async () => {
+    const { stack, page } = await setUp(summing);
+    const file = new AssistantFile(stack.home);
+    file.update((s) => { s.limit = 1; });
+    await ask(page, { action: 'reload' });
+    await summarize(page, 'p');
+    expect(await summarize(page, 'p')).toEqual({ ok: false, reason: 'the daily limit is used up' });
+    file.update((s) => { s.on = false; });
+    await ask(page, { action: 'reload' });
+    expect(await summarize(page, 'p')).toEqual({ ok: false, reason: 'the assistant is off' });
+  });
+
   it('stops within a second while a call hangs', async () => {
     let asked = 0;
     const { stack, page } = await setUp(models(() => new Promise((_resolve, reject) => { asked += 1; hang.push(reject); })));
@@ -5591,5 +5661,69 @@ describe('commits over the wire', () => {
       expect(await search(agent, narrowed)).not.toHaveProperty('deeper');
     }
     expect(await search(page)).not.toHaveProperty('deeper');
+  });
+});
+
+describe('handoff over the wire', () => {
+  // Everything that would say something was read, seen or served.
+  const marks = (dbPath: string): unknown[] => {
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      return ['deliveries', 'told', 'usage_served'].map((t) => db.prepare('SELECT * FROM ' + t + ' ORDER BY 1, 2, 3').all());
+    } finally {
+      db.close();
+    }
+  };
+
+  async function room() {
+    const stack = await buildStack();
+    stack.store.upsertPeer('renn', null, null, true, Date.now());
+    const owner = await connectPeer(stack);
+    await req(owner.client, { type: 'register', clientKind: 'cli', owner: true });
+    const anna = await connectPeer(stack, { handle: 'anna' });
+    const ben = await connectPeer(stack, { handle: 'ben' });
+    await req(owner.client, { type: 'groups', action: 'create', name: 'crew', members: ['anna', 'ben'] });
+    const sent = await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['crew'], body: 'Keep it blue', kind: 'question' });
+    return { stack, owner, anna, ben, sent };
+  }
+
+  it('answers any session and marks nothing as read, seen or served', async () => {
+    const { stack, anna, ben, sent } = await room();
+    const before = marks(stack.paths.dbPath);
+    const mine = await req<HandoffResult>(anna.client, { type: 'handoff' });
+    expect(mine).toMatchObject({ what: 'session', name: 'anna', owner: { total: 1, items: [{ text: 'Keep it blue' }] }, waits: { total: 1 } });
+    const other = await req<HandoffResult>(ben.client, { type: 'handoff', session: 'anna', days: 30 });
+    expect(other.session).toMatchObject({ groups: ['crew'], here: false });
+    expect(await req<HandoffResult>(ben.client, { type: 'handoff', group: '@crew' })).toMatchObject({ what: 'group', name: 'crew' });
+    expect(await req<HandoffResult>(ben.client, { type: 'handoff', thread: sent.threadId })).toMatchObject({ what: 'thread', waits: { total: 1 } });
+    expect(marks(stack.paths.dbPath)).toEqual(before);
+  });
+
+  const BOOT = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+  it.each([
+    ['from a computer that cannot read its boot id', null, ''],
+    ['with its boot id in upper case', BOOT, BOOT.toUpperCase()],
+  ])('knows a session on its own computer %s', async (_case, hostMachine, machine) => {
+    const { stack, anna } = await room();
+    stack.store.insertSession({
+      client: 'claude', cliSessionId: 'x', handle: 'anna', hostPid: 1, hostStart: HOST_START, hostMachine,
+      hostLabel: null, hostFingerprint: null, transcriptPath: null, cwd: null, now: Date.now(),
+    });
+    expect((await req<HandoffResult>(anna.client, { type: 'handoff', machine })).session?.here).toBe(true);
+  });
+
+  it.each([
+    ['owner', {}, 'bad_request'],
+    ['unbound', {}, 'bad_request'],
+    ['anna', { session: 'nobody' }, 'unknown_handle'],
+    ['anna', { thread: 99 }, 'unknown_thread'],
+    ['anna', { group: 'nobody' }, 'unknown_group'],
+    ['anna', { days: '2' }, 'bad_request'],
+    ['anna', { session: 7 }, 'bad_request'],
+  ])('refuses %s asking %j', async (who, request, code) => {
+    const { stack, owner, anna } = await room();
+    const client = who === 'unbound' ? (await connectPeer(stack)).client : (who === 'owner' ? owner : anna).client;
+    await expect(req(client, { type: 'handoff', ...request })).rejects.toMatchObject({ code });
   });
 });

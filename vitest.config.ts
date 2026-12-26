@@ -13,7 +13,7 @@ export default defineConfig({
     },
     coverage: {
       provider: "v8",
-      include: ["src/**/*.ts", "dashboard/export-*.js", "dashboard/prose.js", "dashboard/usage-ways.js"],
+      include: ["src/**/*.ts", "dashboard/export-*.js", "dashboard/prose.js", "dashboard/usage-ways.js", "dashboard/handoff-text.js"],
       thresholds: {
         lines: 100,
         branches: 100,

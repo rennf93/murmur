@@ -41,10 +41,18 @@ const flat = (text: string): string => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '
 // One line without control characters. It keeps ids and long names, which the next function would hide.
 export const plainLine = (text: string, max: number): string => flat(text).slice(0, max);
 
-const hidden = (secrets: RegExp[], text: string): string => secrets.reduce((out, secret) => out.replace(secret, (_all, lead: unknown) => (typeof lead === 'string' ? lead : '') + '[hidden]'), flat(text));
+const mask = (secrets: RegExp[], text: string): string => secrets.reduce((out, secret) => out.replace(secret, (_all, lead: unknown) => (typeof lead === 'string' ? lead : '') + '[hidden]'), text);
+const hidden = (secrets: RegExp[], text: string): string => mask(secrets, flat(text));
 
 // For a title: hashes and long names stay.
 export const hideKeys = (text: string): string => hidden(KEYS, text);
+
+// One line of another's text: no invisible or direction-changing character (one must not split a key from its pattern), and nothing that looks like a key.
+export const clean = (text: string): string => hideKeys(text.replace(/\p{Cf}/gu, ''));
+
+// As clean, but the line breaks stay. Over the whole text, so that a key of several lines goes too.
+export const cleanLines = (text: string): string => mask(KEYS, text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\p{Cf}/gu, '')
+  .replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/(?:(?!\n)[\s\x00-\x1f\x7f-\x9f])+/g, ' ').trim());
 
 // The same for an error or a note, where any long run is hidden too.
 export const oneLine = (text: string, max = ERROR_MAX): string => hidden(SECRETS, text).slice(0, max);

@@ -4,6 +4,23 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-26
+
+To update: restart the broker and the dashboard.
+
+### Added
+
+- `murmur handoff` writes one Markdown page from which a fresh session goes on: the owner's words, current decisions, what is open, who does what, and where the work stands in Git. Where things stand comes from the session's own last words: the Markdown pages it wrote, what others last asked of it, what its last turns ended with and its own notes. The dashboard shows the same page: **Handoff** on a session, on a group and in a conversation's menu, with **Copy**, **Save** and, with the assistant on, **Add a summary**.
+
+### Changed
+
+- The tokens a button says a question costs (**What stayed open?** on a commit, **Add a summary** of a handoff) are rounded to hundreds, and at least 100.
+- On a phone, the buttons at the top of a session's or a group's page lose their icons and wrap where they must, so none lies over the edge of the screen. **Message group** on a group's page is called **Message** now.
+
+### Fixed
+
+- `murmur_wait` and `collect` passed over a question asked in a reply (kind `question`, `action` or `blocker`) and judged an older ask, so the wait could end at once. Such a reply now counts as your latest ask.
+
 ## [0.17.2] - 2026-12-26
 
 To update: restart the dashboard.
@@ -621,7 +638,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.17.2...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/rennf93/murmur/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/rennf93/murmur/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/rennf93/murmur/releases/tag/v0.17.1
 [0.17.0]: https://github.com/rennf93/murmur/releases/tag/v0.17.0

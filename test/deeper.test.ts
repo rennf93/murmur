@@ -20,12 +20,12 @@ beforeAll(() => {
 afterEach(() => vi.useRealTimers());
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-// A fake entire that answers the two commands with these scripts.
+// A fake entire that answers the two commands with these scripts. Its limits are long: on a busy computer the real ones would end it.
 function entire(brain: string, online = `say({ results: [] })`) {
   const bin = join(root, 'bin' + String((count += 1)));
   mkdirSync(bin);
   const fake = fakeTool(bin, 'entire', `if (args[0] === 'brain') { ${brain} } else { ${online} }`);
-  return { bin, calls: () => fake.calls(), set: { env: { PATH: bin + ':' + process.env.PATH! }, dirs: [] } };
+  return { bin, calls: () => fake.calls(), set: { env: { PATH: bin + ':' + process.env.PATH! }, dirs: [], brainMs: 30_000, onlineMs: 30_000 } };
 }
 
 const json = (v: unknown): string => `say(${JSON.stringify(v)})`;
@@ -161,7 +161,8 @@ describe('the deeper search', () => {
   it('gives up on a hanging entire and ends its children', async () => {
     const tool = entire(`const c = require('child_process').spawn('/bin/sleep', ['30'], { stdio: 'inherit' }); fs.writeFileSync(__dirname + '/pid', String(c.pid)); setInterval(() => {}, 1000);`, "fs.writeFileSync(__dirname + '/up', 'x'); setInterval(() => {}, 1000);");
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const asked = goDeeper('q', BOTH, { both: true, cwd: repo }, tool.set);
+    // Without limits of its own: the real ones end it.
+    const asked = goDeeper('q', BOTH, { both: true, cwd: repo }, { env: tool.set.env, dirs: [] });
     await runOut(() => textOf(join(tool.bin, 'pid')) !== '' && textOf(join(tool.bin, 'up')) !== '', 6000);
     expect((await asked).notes).toEqual(['Brain: did not answer in 2 s', 'Entire: did not answer in 6 s']);
     const pid = Number(textOf(join(tool.bin, 'pid')));
@@ -176,7 +177,7 @@ describe('the deeper search', () => {
   it('works with the settings of the process', async () => {
     const tool = entire('', json({ results: [] }));
     vi.stubEnv('PATH', tool.bin + ':' + process.env.PATH!);
-    const got = await goDeeper('q', { brain: false, online: true }, { both: true, cwd: repo });
+    const got = await goDeeper('q', { brain: false, online: true }, { both: true, cwd: repo }, { onlineMs: 30_000 });
     vi.unstubAllEnvs();
     expect(got).toEqual({ lines: [], notes: [] });
   });

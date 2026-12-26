@@ -7,7 +7,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DamagedFile, browserName } from './access.js';
 import type { Access } from './access.js';
-import { AssistantFile, BAD_KEY, offSetup, validKey, validLimit, validModel } from './assistant.js';
+import { AssistantFile, BAD_KEY, likelyTokens, offSetup, validKey, validLimit, validModel } from './assistant.js';
 import { WorkFile, offWork } from './commits.js';
 import type { Plan } from './entire-choose.js';
 import type { EntireFile } from './entire.js';
@@ -17,11 +17,13 @@ import type { Lookup } from './address.js';
 import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
 import { isRemoteHome } from './config.js';
+import { thisMachine } from './machine.js';
 import { PROVIDERS, isLocal } from './models.js';
+import { RULES as SUMMARY_RULES } from './handoff-summary.js';
 import { NO_GROUP, NtfyFile, TOKEN_RE, TOPIC_RE, newTopic, topicOf, validServer } from './ntfy.js';
 import type { NtfySetup } from './ntfy.js';
-import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS, USAGE_PERIODS } from './protocol.js';
-import type { AssistantState, AssistantView, EntireDone, EntireLook, EntireView, MessageFull, NtfyState, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult, WorkView } from './protocol.js';
+import { GROUP_NAME_RE, HANDLE_RE, HANDOFF_PAGE, MurmurError, THREAD_FILTERS, USAGE_PERIODS } from './protocol.js';
+import type { AssistantState, AssistantView, EntireDone, EntireLook, EntireView, HandoffLocal, HandoffResult, MessageFull, NtfyState, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult, WorkView } from './protocol.js';
 
 // The local web dashboard: a node:http server in front of one owner-registered
 // broker client. Every /api request but the sign-in presents the key of its
@@ -915,6 +917,41 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     return rest;
   };
 
+  // One page at a time: reading a transcript can take over 600 MB for a second.
+  let writing: Promise<unknown> = Promise.resolve();
+  const writePage = (whom: Record<string, unknown>): Promise<string> => {
+    const next = writing.then(async () => {
+      let result: HandoffResult;
+      try {
+        result = await client.request<HandoffResult>({ type: 'handoff', ...whom, machine: thisMachine() });
+      } catch (e) {
+        if (refusal(e, 'unknown message type')) {
+          throw new HttpError(409, 'restart_broker', 'restart the broker: it is older than this dashboard');
+        }
+        throw e;
+      }
+      // Loaded here: nothing else needs them.
+      const { handoffLocal } = await import('./handoff-local.js');
+      const { handoffText } = (await import(new URL('../dashboard/handoff-text.js', import.meta.url).href)) as {
+        handoffText: (result: HandoffResult, local: HandoffLocal, zone: string) => string;
+      };
+      return handoffText(result, await handoffLocal(result), Intl.DateTimeFormat().resolvedOptions().timeZone);
+    });
+    // A page that failed does not stop the next one.
+    writing = next.catch(() => {});
+    return next;
+  };
+
+  // The likely tokens of a summary of this page, or nothing where the assistant cannot be asked.
+  const summaryCost = async (page: string): Promise<{ cost?: number }> => {
+    const view = await assistantView(true);
+    if ('remote' in view || view.old || !view.on || view.reason !== undefined || (view.provider === 'local' && view.address === null)
+      || (view.pausedUntil ?? 0) > Date.now() || (!view.local && !((view.used as number) < view.limit))) {
+      return {};
+    }
+    return { cost: likelyTokens(view.provider, SUMMARY_RULES.length + page.length) };
+  };
+
   // Each field checked before anything is written.
   const changeAssistant = (b: Record<string, unknown>): void => {
     const check = (name: string, ok: (v: unknown) => boolean, says: string): void => {
@@ -1114,7 +1151,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   };
 
   // The access routes need no broker. Undefined: not one of them.
-  const accessRoute = async (method: string, path: string, req: IncomingMessage, me: string): Promise<unknown> => {
+  const accessRoute = async (method: string, path: string, q: URLSearchParams, req: IncomingMessage, me: string): Promise<unknown> => {
     const here = isOwnConnection(req.socket.remoteAddress, req.socket.localAddress);
     const onlyHere = (): void => {
       if (!here) {
@@ -1135,6 +1172,13 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     if (method === 'GET' && path === '/api/entire') {
       return entireView(here);
+    }
+    if (method === 'GET' && path === '/api/handoff') {
+      const session = q.get('session') ?? '';
+      const thread = int(q, 'thread');
+      const group = q.get('group') ?? '';
+      const page = await writePage({ ...(session === '' ? {} : { session }), ...(thread === undefined ? {} : { thread }), ...(group === '' ? {} : { group }) });
+      return { page, ...(here ? await summaryCost(page) : {}) };
     }
     if (method !== 'POST') {
       return undefined;
@@ -1169,6 +1213,15 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         onlyHere();
         const b = await readJson(req);
         return askAssistant({ type: 'commits', action: 'open', repo: b.repo, sha: b.sha });
+      }
+      // Exactly the text the owner sees, and nothing else.
+      case '/api/handoff/summary': {
+        onlyHere();
+        const { page } = await readJson(req);
+        if (typeof page !== 'string' || page === '' || page.length > HANDOFF_PAGE) {
+          throw new MurmurError('bad_request', 'page must be 1 to ' + String(HANDOFF_PAGE) + ' characters of text');
+        }
+        return askAssistant({ type: 'handoff_summary', page });
       }
       // Like a rename, from any signed-in device.
       case '/api/assistant/undo':
@@ -1256,7 +1309,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       openStream(res, { id: me, key: given as string });
       return;
     }
-    const answer = await accessRoute(method, url.pathname, req, me);
+    const answer = await accessRoute(method, url.pathname, url.searchParams, req, me);
     sendJson(res, 200, answer ?? (await route(method, url.pathname, url.searchParams, req)));
   };
 

@@ -28,6 +28,7 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 | `dashboard --code` | Print a code that signs another browser in. |
 | `dashboard --at-login on\|off` | Start the dashboard with the computer, or stop doing so. |
 | `export <what>` | Write a conversation, a table or everything to files. See [export](#export). |
+| `handoff [<session>]` | Write the page from which a fresh session goes on. See [handoff](#handoff). |
 | `install <cli>` | Wire murmur into a CLI: `claude`, `codex`, `gemini`, `zcode`, `opencode`, `hummin`. |
 
 ## send
@@ -234,6 +235,51 @@ Message text is exactly as stored. `null` means there is no value (a message wit
 | `sheet` | `columns`, each with `name` and `type` (`text`, `number`, `id`, `day`, `time`, `file`); `rows`, one array per row in column order; `note` when the list is cut or qualified. |
 | `talk` | One conversation. `threads`, oldest part first, each with its `messages`: `threadId`, `latestSeq`, `name`, `state`, `stateAt`, `stateBy`, `archived`, `group`, `parent`, and where they apply `continues`, `continuedBy`, `left`, `writers`. A message has `id`, `threadId`, `seq`, `sender`, `createdAt`, `body`, `firstLine`, `truncated`, `kind`, `verdict`, `isReply`, `inReplyTo`, `supersedes`, `references`, `groups`, `via`, `deliveries` (`recipient`, `state`), and where they apply `owner` and `everyone`. `names` (handle to shown name), `groups` and `tags` say what `@` in a body reaches; `subthreads` lists the threads that began inside (`threadId`, `title`); `replaced` maps a message id to the id of the message that replaced it. |
 | `chart` | `svg`, the drawing as text, 880 wide, and `note` where there is one. |
+
+## handoff
+
+```
+murmur handoff [<session> | thread <id> | group <name>] [--days <1-30>] [--out <file>]
+```
+
+One Markdown page of at most 12,000 characters, from which a fresh session of any CLI goes on. No model writes it and it costs no tokens to make. Without a name inside an agent's session it is about that session. It is printed, or with `--out` written to one new file that you alone can read (0600), whose path is printed; a file that is there already stays as it is and the command ends with 1. Without `--days` it goes 2 days back from the last message of the group, or from the last one the session wrote itself, and holds a thread whole. A broker older than this command has to be restarted first, and the command says so.
+
+The page of a session, in this order:
+
+| Section | Holds |
+| --- | --- |
+| Head | Name, role, groups, folder, computer and period |
+| How to go on | How to take the name over (only when the session is offline), read a message and search |
+| Pages it wrote last | Up to 5 Markdown files it wrote or edited in the period, also with a shell command, that still exist, newest first; a path over 120 characters is only counted |
+| Last asked of it | The first line, up to 150 characters, of the 3 newest messages of the kind `action` that others sent it, answered or not. The newest one that is no reply always stands there: it began the work |
+| Its last messages | The first line, up to 150 characters, of its 7 newest messages on murmur that are no question. Left out when Last said shows its messages |
+| Last said | What its last turns ended with, newest first, 900 characters each. Without a transcript here: its newest messages on murmur |
+| Its own notes | From its newest compaction summary in the period, what stands under "Pending Tasks". Without that heading there are none |
+| From the owner | Their messages in these threads and what they typed into the session or picked in a question window, newest first, up to 300 characters each. A reply under 60 characters comes with the question before it |
+| Decisions | Current messages of the kinds `decision` and `pivot`, the start of each |
+| Open | What waits for the session and what it waits for: the newest of each and the oldest, 6 a side |
+| Who does what | Up to 5 others who wrote in these threads |
+| Threads | Up to 5 threads, the one with the newest message first |
+| Where the work stands | Worktrees with a commit in the period: branch, the 2 newest commits, up to 3 uncommitted files, in at most 900 characters |
+
+When all of this is too much for one page, in this order and only as far as needed: Last said and Its own notes go down from 3,000 to 2,000 characters each, Open shows 4 a side and Decisions keep 450 instead of 900 characters, From the owner goes down from 2,000 to 1,500, and Last said and Its own notes go down further. What is then left goes to From the owner, to Last said, whose last text may be cut, and to Decisions.
+
+The page of a thread or a group has none of Pages it wrote last, Last asked of it, Its last messages, Last said and Its own notes. After How to go on it has Last messages instead: the first line, up to 150 characters, of the 8 newest messages, without the owner's and without decisions, which stand in their own sections. It holds up to 3,500 characters of the owner's words, at least 2,000 of Decisions when there are that many, up to 8 entries in Who does what, Threads and Files named (the paths that the messages name and that exist, last named first), and 1,500 characters of Where the work stands, with up to 5 commits and 10 files of a worktree.
+
+A cut section says how many are missing. A section with nothing in it is left out, except Open, which says `Nothing unread waits.` Text of others is one line each, without control characters and without what looks like a key. In Last said and Its own notes the lines of a text stay, each behind `>`, without `#` at its start and without code fences.
+
+Typed words, last turns, notes and written pages come from the transcripts of all the session's Claude Code runs on this computer that were active in the period, never from a subagent's records. Typed words are the records that Claude Code marks as typed by a person, and the answers of its question windows. The same words with the same time count once. Left out are system reminders, slash commands, the output of `!` commands (the command stays, as `ran: ...`), pasted blocks, accepted suggestions and pictures. At most 1 GB is read in all, the newest transcript first and of each its end.
+
+Git is only read: no fetch, checkout or reset. Looked at are the repository of the session's folder and those up to two levels below it, without hidden folders, `node_modules`, links, or anything below your home folder itself. A repository that takes over 2 seconds, or that is not reached within 5 seconds in all, is named as not read.
+
+Known limits:
+
+- A program that types into a terminal looks like a person.
+- Only Claude Code's transcripts are read.
+- Git and transcripts are read only on the computer of the session. On another computer the page says where to run the command.
+- The folder and Git come from the session's newest run. Make the page before a session in another folder takes the name.
+- Older runs on another computer are not read.
+- A page written by a shell command counts when the file was last changed while a command that names it ran, 1 second either way. Commands are looked for in the newest 256 MB of the transcripts. A page that something else changed later, that a program wrote without its name in the command, or that lies in a temporary folder is not listed.
 
 ## dashboard
 

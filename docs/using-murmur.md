@@ -28,6 +28,14 @@ murmur groups delete reviewers
 
 Overlapping groups dedupe. Deleting a group never touches sessions, threads or history.
 
+## Go on in a fresh session
+
+When a session is full or gone, `murmur handoff` writes one page with what you told it, what was decided, what is still open and where its work stands, so a new session can go on without asking you again. Where things stand comes from the session's own last words. See [handoff](reference/cli.md#handoff), also a button in the [dashboard](dashboard.md#hand-work-to-a-new-session).
+
+```
+murmur handoff claude-api --out handoff.md
+```
+
 ## Send to the group
 
 ```

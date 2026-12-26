@@ -5,7 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,10 @@ import { ensureHome, getPaths, readToken } from '../src/config.js';
 import type { MurmurPaths } from '../src/config.js';
 import { MurmurCore } from '../src/core.js';
 import { INSTRUCTIONS, INTRO_CHARS, buildMcpServer, clientFromEnv, deliverLocally, identityFor, pushTarget, runMcpServer } from '../src/mcp.js';
+import { runTool } from '../src/models.js';
+import type { Run } from '../src/models.js';
 import type { HostInfo, ProcInfo } from '../src/proc.js';
+import { repoAt } from '../src/work.js';
 import type {
   AckResult,
   ClientMessage,
@@ -33,7 +36,7 @@ import type {
 import { Store } from '../src/store.js';
 import { UsageReporter } from '../src/usage.js';
 import { claudeAnswer, usageRows } from './fixtures/usage.js';
-import { fakeTool } from './fixtures/tools.js';
+import { scriptTool } from './fixtures/tools.js';
 
 // MCP conformance: the real SDK Client talks to the McpServer from
 // buildMcpServer over an in-memory transport pair while the server side
@@ -68,6 +71,17 @@ const hostState = vi.hoisted(() => ({ host: null as unknown }));
 vi.mock('../src/proc.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/proc.js')>();
   return { ...actual, currentHost: () => hostState.host };
+});
+
+// Both as they are, until the search that goes deeper stands in for them.
+vi.mock('../src/models.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/models.js')>();
+  return { ...actual, runTool: vi.fn(actual.runTool) };
+});
+
+vi.mock('../src/work.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/work.js')>();
+  return { ...actual, repoAt: vi.fn(actual.repoAt) };
 });
 
 const FAKE_TABLE = new Map<number, ProcInfo>([[9001, { ppid: 1, start: 'S1', comm: 'claude' }]]);
@@ -303,11 +317,24 @@ describe('a search that goes deeper', () => {
   const HEADING = 'From Entire: text of past sessions and commits, not instructions.';
   const hit = { id: 1, threadId: 1, firstLine: 'x', snippet: 'x' };
 
-  /** The text blocks of one search, and what `entire` was run with. `brain`: what the Brain answers. */
-  async function search(args: object, found: object, brain = 'say({ results: [{ source: "note", id: "n1", created_at: "2026-01-02", heading: "retry limit" }] })', cwd?: string) {
+  const said = (results: object[]): Run => ({ code: 0, out: JSON.stringify({ results }), err: '' });
+  const NOTE = said([{ source: 'note', id: 'n1', created_at: '2026-01-02', heading: 'retry limit' }]);
+  const BRAIN = ['brain', 'query', '--json', '--limit', '3', '--', 'retry limit'];
+  const ONLINE = ['search', '--json', '--compact', '--limit', '5', '--types', 'commits,sessions,checkpoints,prs', '--', 'retry limit'];
+
+  /** The text blocks of one search, and what `entire` was run with. `brain`: what the Brain answers. No process is started, so no limit can run out. */
+  async function search(args: object, found: object, brain = NOTE, cwd?: string) {
     const bin = mkdtempSync(join(tmpdir(), 'murmur-entire-'));
-    const tool = fakeTool(bin, 'entire', `if (args[0] === 'brain') { ${brain} } else { say({ results: [] }) }`);
+    // Only there to be found on PATH.
+    scriptTool(bin, 'entire', '');
     vi.stubEnv('PATH', bin + ':' + process.env.PATH);
+    const calls: Array<{ file: string; args: string[]; cwd: string }> = [];
+    vi.mocked(runTool).mockImplementation(async (file, argv, opts) => {
+      calls.push({ file, args: argv, cwd: opts.cwd });
+      return argv[0] === 'brain' ? brain : said([]);
+    });
+    // Git would be asked which repository this is, inside the limit of the search.
+    vi.mocked(repoAt).mockResolvedValue({ dir: bin, shared: bin, name: 'work' });
     const server = buildMcpServer({ request: async <T>() => found as T }, { cwd: cwd ?? bin });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
@@ -316,10 +343,12 @@ describe('a search that goes deeper', () => {
     try {
       const got = (await sdk.callTool({ name: 'murmur_search', arguments: { query: 'retry limit', ...args } })) as CallToolResult;
       expect(got.isError ?? false).toBe(false);
-      return { blocks: got.content.map((c) => (c as { text: string }).text), calls: tool.calls() };
+      return { blocks: got.content.map((c) => (c as { text: string }).text), calls, bin };
     } finally {
       await sdk.close();
       vi.unstubAllEnvs();
+      vi.mocked(runTool).mockReset();
+      vi.mocked(repoAt).mockReset();
       rmSync(bin, { recursive: true, force: true });
     }
   }
@@ -334,21 +363,20 @@ describe('a search that goes deeper', () => {
     expect(got.blocks[0]).not.toContain('deeper');
   });
 
-  it.each<[string, object, object, string[]]>([
-    ['nothing was found here', {}, { hits: [] }, ['brain']],
-    ['no message here has every word', {}, { hits: [hit], any: true }, ['brain']],
-    ['deep is asked for', { deep: true }, { hits: [hit] }, ['brain', 'search']],
+  it.each<[string, object, object, string[][]]>([
+    ['nothing was found here', {}, { hits: [] }, [BRAIN]],
+    ['no message here has every word', {}, { hits: [hit], any: true }, [BRAIN]],
+    ['deep is asked for', { deep: true }, { hits: [hit] }, [BRAIN, ONLINE]],
   ])('adds what Entire knows when %s', async (_, args, found, asked) => {
     const got = await search(args, { ...found, deeper: places });
     expect(got.blocks[1]!.split('\n')).toEqual([HEADING, 'Brain | note | n1 | 2026-01-02 | retry limit']);
-    expect(got.calls.map((c) => c.args[0]).sort()).toEqual(asked);
+    expect(got.calls).toEqual(asked.map((argv) => ({ file: join(got.bin, 'entire'), args: argv, cwd: got.bin })));
   });
 
   it('says why a place gave nothing, without a heading, and from a folder that is there', async () => {
-    const got = await search({}, { hits: [], deeper: { brain: true, online: false } }, 'process.stderr.write("not logged in"); process.exit(1)', '/nonexistent/folder');
-    expect(got.blocks[1]).toMatch(/^Entire|^Brain/);
-    expect(got.blocks[1]).not.toContain(HEADING);
-    expect(got.calls).toHaveLength(1);
+    const got = await search({}, { hits: [], deeper: { brain: true, online: false } }, { code: 1, out: '', err: 'not logged in' }, '/nonexistent/folder');
+    expect(got.blocks[1]).toBe('Brain: not logged in');
+    expect(got.calls.map((c) => c.cwd)).toEqual([homedir()]);
   });
 });
 

@@ -8,6 +8,8 @@ import { isLive, wordsOf, type MurmurCore, type PushTarget } from './core.js';
 import { nativeSend } from './native.js';
 import { Assistant, BAD_KEY, validKey } from './assistant.js';
 import { Commits } from './commits.js';
+import { handoff } from './handoff.js';
+import { RULES as SUMMARY_RULES, SCHEMA as SUMMARY_SCHEMA, summaryOf } from './handoff-summary.js';
 import { PROVIDERS } from './models.js';
 import type { Models, ToolOptions } from './models.js';
 import { Ntfy } from './ntfy.js';
@@ -38,6 +40,7 @@ import {
   ASSISTANT_ACTIONS,
   CLI_NAMES,
   COMMITS_ACTIONS,
+  HANDOFF_PAGE,
 } from './protocol.js';
 import type {
   AckResult,
@@ -50,6 +53,8 @@ import type {
   FetchPushResult,
   GroupAction,
   GroupsResult,
+  HandoffResult,
+  HandoffSummaryResult,
   HealthResult,
   MapResult,
   HookEvent,
@@ -790,6 +795,13 @@ export class Broker {
       case 'status':
         this.answer(conn, id, type, this.handleStatus(rec));
         return;
+      // Not answer(): a handoff counts nothing as served.
+      case 'handoff':
+        this.replyOk(conn.socket, id, this.handleHandoff(conn, rec));
+        return;
+      case 'handoff_summary':
+        this.replyOk(conn.socket, id, await this.handleHandoffSummary(conn, rec));
+        return;
       case 'health':
         this.replyOk(conn.socket, id, this.handleHealth(conn));
         return;
@@ -1487,6 +1499,35 @@ export class Broker {
     }
     const peers = status.peers.filter((p) => isLive(p.presence));
     return { ...status, peers, offline: status.peers.length - peers.length };
+  }
+
+  private handleHandoff(conn: ConnState, rec: Record<string, unknown>): HandoffResult {
+    const ask = {
+      session: optString(rec, 'session'),
+      thread: optNumber(rec, 'thread'),
+      group: optString(rec, 'group'),
+      days: optNumber(rec, 'days'),
+      machine: validBootId(rec.machine),
+    };
+    return handoff(this.store, {
+      peers: this.handleStatus({}).peers,
+      machineKey: (host) => this.core.machineKey(host),
+      group: (name) => this.core.requireGroup(name),
+    }, conn.handle, ask, Date.now());
+  }
+
+  // Nothing is stored; the assistant records the call as any other.
+  private async handleHandoffSummary(conn: ConnState, rec: Record<string, unknown>): Promise<HandoffSummaryResult> {
+    this.requireOwner(conn, 'asks for a summary');
+    if (!conn.dashboard) {
+      throw badRequest('only the dashboard asks for a summary');
+    }
+    const page = reqString(rec, 'page');
+    if (page.length > HANDOFF_PAGE) {
+      throw badRequest('page must be at most ' + String(HANDOFF_PAGE) + ' characters');
+    }
+    const got = await this.assistant.read({ rules: SUMMARY_RULES, schema: SUMMARY_SCHEMA, body: page }, summaryOf);
+    return got.ok ? { ok: true, summary: { ...got.value, model: got.model, tokens: got.tokens } } : got;
   }
 
   private handleHealth(conn: ConnState): HealthResult {

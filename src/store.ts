@@ -523,14 +523,22 @@ END;
 
 // A question, action or blocker (m) still unread by a recipient (d) that has
 // written nothing in the thread (t), or the one that goes on from it, since. A
-// resolved or archived thread asks nothing, and nobody waits for an archived session.
-const WAITING_SQL =
+// resolved or archived thread asks nothing.
+const OWED_SQL =
   "m.to_all = 0 AND m.kind IN ('question', 'action', 'blocker') AND d.state IN ('queued','sent','delivered') " +
   'AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.thread_id AND a.seq > m.seq AND a.sender = d.recipient AND (a.is_reply = 1 OR a.in_reply_to IS NULL)) ' +
   'AND NOT EXISTS (SELECT 1 FROM threads c JOIN messages a ON a.thread_id = c.id WHERE c.continues = m.thread_id AND a.id > m.id AND a.sender = d.recipient ' +
   'AND (a.is_reply = 1 OR a.in_reply_to IS NULL)) ' +
-  'AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.handle = d.recipient AND p.archived_at IS NOT NULL) ' +
   'AND m.sender != d.recipient AND t.state IS NULL AND t.archived_at IS NULL';
+
+// The same, and nobody waits for an archived session.
+const WAITING_SQL = OWED_SQL + ' AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.handle = d.recipient AND p.archived_at IS NOT NULL)';
+
+// What a session sent or was sent, for a handoff. Parameters: the handle twice.
+// shortcut: the first half reads every message, there is no index by sender; add one when a handoff gets slow.
+const SEEN_SQL =
+  'SELECT id, thread_id AS threadId, created_at AS at, 1 AS sent FROM messages WHERE sender = ? ' +
+  'UNION ALL SELECT m.id, m.thread_id, m.created_at, 0 FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.recipient = ?';
 
 // The first part of the thread bound here.
 const FIRST_PART_SQL =
@@ -677,6 +685,21 @@ const CURRENT_SQL = 'NOT EXISTS (SELECT 1 FROM messages s WHERE s.supersedes = m
 // How far a delivery has come, the least first.
 const DELIVERY_RANK_SQL = (column: string): string =>
   'CASE ' + column + " WHEN 'queued' THEN 0 WHEN 'sent' THEN 1 WHEN 'delivered' THEN 2 WHEN 'acknowledged' THEN 3 ELSE 4 END";
+
+// The messages of some threads in a period, newest first, without their words. Parameters: the thread ids as JSON, from, to.
+const PERIOD_SQL =
+  'SELECT m.id, m.thread_id AS threadId, m.sender, m.kind, m.created_at AS at, m.is_reply AS reply, m.refs_json AS refs, ' + CURRENT_SQL + ' AS current ' +
+  'FROM messages m WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND m.created_at BETWEEN ? AND ? ORDER BY m.created_at DESC, m.id DESC';
+
+// Whose waits: what waits for a session, what it waits for, or all in some threads (their ids as JSON).
+const WAITS_OF = {
+  recipient: 'd.recipient = ?',
+  sender: 'm.sender = ?',
+  threads: 'm.thread_id IN (SELECT value FROM json_each(?))',
+};
+
+export interface SeenRow { id: number; threadId: number; at: number; sent: 0 | 1 }
+export interface PeriodRow { id: number; threadId: number; sender: string; kind: string | null; at: number; reply: 0 | 1; refs: string; current: number }
 
 // Delivery states that still count as unread for inbox purposes.
 const UNREAD_STATES_SQL = "('queued','sent','delivered')";
@@ -1823,11 +1846,15 @@ export class Store {
 
   // With by, that handle's own latest ask (sent by it or typed through it):
   // a group thread holds several askers, and each waits on its own question.
-  // A handle that asked nothing there falls back to the thread's latest ask.
+  // A reply of a kind that wants an answer is such a question too.
+  // A handle that asked nothing there falls back to the thread's latest ask,
+  // where only what opens something counts.
   latestAsk(threadId: number, by: string | null = null): MessageRow | null {
     const own = by === null
       ? undefined
-      : (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND in_reply_to IS NULL AND (sender = ? OR via = ?) ORDER BY seq DESC LIMIT 1')
+      : (this.stmt(
+        'SELECT * FROM messages WHERE thread_id = ? AND ((is_reply = 0 AND in_reply_to IS NULL) ' +
+        "OR (is_reply = 1 AND kind IN ('question', 'action', 'blocker'))) AND (sender = ? OR via = ?) ORDER BY seq DESC LIMIT 1")
         .get(threadId, by, by) as MessageRecord | undefined);
     const rec = own ?? (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND is_reply = 0 AND in_reply_to IS NULL ORDER BY seq DESC LIMIT 1')
       .get(threadId) as MessageRecord | undefined);
@@ -2613,6 +2640,35 @@ export class Store {
       'SELECT m.sender AS "from", d.recipient AS "on", m.id AS messageId, m.thread_id AS threadId, m.created_at AS since ' +
       WAITING_FROM_SQL + ' WHERE m.created_at >= ? AND m.created_at < ? AND ' + WAITING_SQL + ' ORDER BY m.created_at, m.id, d.recipient',
     ).all(sinceMs, beforeMs) as Array<{ from: string; on: string; messageId: number; threadId: number; since: number }>;
+  }
+
+  seenBy(handle: string): SeenRow[] {
+    return this.stmt(SEEN_SQL).all(handle, handle) as SeenRow[];
+  }
+
+  // Every part of a thread's conversation.
+  threadParts(threadId: number): number[] {
+    return (this.stmt('SELECT id FROM threads WHERE id IN ' + PARTS_SQL).all(threadId) as Array<{ id: number }>).map((t) => t.id);
+  }
+
+  groupThreads(group: string): number[] {
+    return (this.stmt(GROUP_THREADS_SQL).all(group) as Array<{ id: number }>).map((t) => t.id);
+  }
+
+  // From the first to the last message of these threads, nulls without one.
+  threadsSpan(threadIds: number[]): { first: number | null; last: number | null } {
+    return this.stmt('SELECT MIN(created_at) AS first, MAX(created_at) AS last FROM messages WHERE thread_id IN (SELECT value FROM json_each(?))')
+      .get(JSON.stringify(threadIds)) as { first: number | null; last: number | null };
+  }
+
+  periodMessages(threadIds: number[], from: number, to: number): PeriodRow[] {
+    return this.stmt(PERIOD_SQL).all(JSON.stringify(threadIds), from, to) as PeriodRow[];
+  }
+
+  // Each delivery that is still waited for, the newest message first.
+  openWaits(of: keyof typeof WAITS_OF, value: string): Array<{ id: number; on: string }> {
+    return this.stmt('SELECT m.id, d.recipient AS "on" ' + WAITING_FROM_SQL + ' WHERE ' + (of === 'recipient' ? OWED_SQL : WAITING_SQL) + ' AND ' + WAITS_OF[of] + ' ORDER BY m.created_at DESC, m.id DESC, d.recipient')
+      .all(value) as Array<{ id: number; on: string }>;
   }
 
   // The thread's name and the opening message's first line, without the rest of its body.

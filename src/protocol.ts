@@ -1169,6 +1169,110 @@ export interface CommitsMessage {
   query?: string;
 }
 
+// What a session leaves for the one that goes on: `murmur handoff` writes one page of it.
+export const HANDOFF_DAYS = 2;
+export const HANDOFF_DAYS_MAX = 30;
+// The most entries of one list in an answer, and of one text in them; the page shows fewer.
+export const HANDOFF_ITEMS = 100;
+export const HANDOFF_TEXT = 300;
+// One closing text or one own message.
+export const HANDOFF_SAID = 900;
+// The newest notes of a session about its own work.
+export const HANDOFF_NOTES = 3000;
+// A shorter reply gets the question it answers.
+export const HANDOFF_SHORT = 60;
+// So many headlines of a session's own messages stand on its page, without its questions.
+export const HANDOFF_TOLD = 7;
+// And so many of what it was asked to do.
+export const HANDOFF_ASKED = 3;
+// And so many of the newest messages on the page of a thread or a group.
+export const HANDOFF_LAST = 8;
+
+// The longest page of a handoff.
+export const HANDOFF_PAGE = 12_000;
+
+// A model's few sentences over a finished page. The dashboard's own connection only; nothing is stored.
+export interface HandoffSummaryMessage { v: number; id: number; type: 'handoff_summary'; page: string }
+export interface HandoffSummary { about: string; stands: string; next: string; open: string[]; model: string; tokens: number }
+export type HandoffSummaryResult = { ok: true; summary: HandoffSummary } | { ok: false; reason: string };
+
+// Of a session, a thread with all its parts, or a group's own threads. None of the three: the caller's own session.
+export interface HandoffMessage {
+  v: number;
+  id: number;
+  type: 'handoff';
+  session?: string;
+  thread?: number;
+  group?: string;
+  // Back from the last message, for a session the last one it wrote. Without it: HANDOFF_DAYS, and a thread whole.
+  days?: number;
+  // The computer that asks, as in a register: only there can the session's folder and transcript be read.
+  machine?: string;
+}
+
+// total counts all of them, also those that are not in items.
+export interface HandoffList<T> { total: number; items: T[] }
+// text: one line (in own with its line breaks), without what looks like a key. cut: the message says more.
+// re: only on a short reply of the owner, the question of the message it answers.
+export interface HandoffLine { id: number; threadId: number; from: string; kind: MessageKind | null; at: number; text: string; cut?: true; re?: string }
+// on: who has not answered.
+export interface HandoffWait extends HandoffLine { on: string[] }
+
+export interface HandoffResult {
+  what: 'session' | 'thread' | 'group';
+  // The handle, the group, or the thread's name, else its first line.
+  name: string;
+  threadId?: number;
+  madeAt: number;
+  since: number;
+  until: number;
+  // Only of a session. here: its newest run was on the computer that asks. transcripts: of its Claude Code runs on that
+  // computer, active since `since`, newest first.
+  session?: {
+    role: string | null; groups: string[]; client: CliName | null; cwd: string | null; machine: string | null; here: boolean;
+    presence: PresenceKind; transcripts: string[];
+  };
+  // Only of a session: its own newest messages in the period, 10 of them and, past those, what makes HANDOFF_TOLD that are no question.
+  own?: HandoffList<HandoffLine>;
+  // Only of a session: the newest HANDOFF_ASKED that others, not the owner, sent it as an action, answered or not, with line breaks. The last one is
+  // the newest that is no reply when none of them is: it began the work.
+  asked?: HandoffList<HandoffLine>;
+  // Only of a thread or a group: the newest HANDOFF_LAST, with line breaks, without the owner's and without decisions and pivots.
+  last?: HandoffList<HandoffLine>;
+  // Newest first. In waits and waitsFor the oldest is always the last one.
+  owner: HandoffList<HandoffLine>;
+  decisions: HandoffList<HandoffLine>;
+  // What waits for the session, else all that waits in these threads.
+  waits: HandoffList<HandoffWait>;
+  // Only of a session: what it waits for.
+  waitsFor?: HandoffList<HandoffWait>;
+  // The others who wrote there, most messages first, without the owner.
+  people: HandoffList<{ handle: string; role: string | null; presence: PresenceKind; messages: number }>;
+  // The one with the newest message first.
+  threads: HandoffList<{ threadId: number; title: string; at: number; messages: number }>;
+  // References that look like paths, last named first; whether they exist only the asking computer knows.
+  files: string[];
+}
+
+// One worktree. commits: newest first. files: what is not committed, missing where it was not looked at.
+export interface HandoffTree { repo: string; dir: string; branch: string | null; commits: Array<{ sha: string; title: string }>; files?: HandoffList<string> }
+// What the computer of the session adds. typed: missing when none of its transcripts can be read there.
+export interface HandoffLocal {
+  // re: the question before a short one. picked: an answer in a question window.
+  typed?: HandoffList<{ at: number; text: string; cut?: true; re?: string; picked?: true }>;
+  // Newest first, from the transcripts: the Markdown pages it wrote that are still there, and how its turns ended.
+  pages: HandoffList<{ at: number; path: string }>;
+  said: HandoffList<{ at: number; text: string; cut?: true }>;
+  // What it wrote for itself when its context was shortened last.
+  notes?: { at: number; text: string; cut?: true };
+  // Those with a commit in the period, newest first.
+  trees: HandoffTree[];
+  // How many repositories have none, and the names of those git took too long for.
+  quiet: number;
+  unread: string[];
+  files: HandoffList<string>;
+}
+
 export type ClientMessage =
   | AuthMessage
   | RegisterMessage
@@ -1199,7 +1303,9 @@ export type ClientMessage =
   | NtfyMessage
   | WorkMessage
   | AssistantMessage
-  | CommitsMessage;
+  | CommitsMessage
+  | HandoffMessage
+  | HandoffSummaryMessage;
 
 export interface OkReply {
   v: number;

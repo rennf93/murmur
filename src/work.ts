@@ -11,7 +11,7 @@ import type { WorkAsk, WorkCommit, WorkMessage } from './protocol.js';
 const GIT_MS = 5000;
 const RUN_MS = 10_000;
 const FOLDERS_MAX = 12;
-const ENTRIES_MAX = 2000;
+export const ENTRIES_MAX = 2000;
 const LOG_BYTES = 16 * 1024 * 1024;
 // A compact transcript is often over 10 MB.
 const TRANSCRIPT_BYTES = 256 * 1024 * 1024;

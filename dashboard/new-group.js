@@ -8,13 +8,13 @@ import { makePicker } from './picker.js';
 import { groupCall } from './store.js';
 import { WHO_SAYS, clean, groupOf, href, twin, whoStarts } from './rows.js';
 
-export function win(title, body, focus) {
+export function win(title, body, focus, onClose) {
   const layer = document.getElementById('group-layer');
   layer.onclick = (e) => { if (e.target.closest('[data-close]')) closeLayer(layer); };
   layer.querySelector('h2').textContent = title;
   layer.querySelector('.win-body').replaceChildren(...body.filter(Boolean));
   // The focus goes into the window also where nothing in it asks for it.
-  openLayer(layer, focus || layer.querySelector('.icon-btn'));
+  openLayer(layer, focus || layer.querySelector('.icon-btn'), onClose);
 }
 export const closeWin = () => closeLayer(document.getElementById('group-layer'));
 /** True once for the group just made: its page takes the focus to its name. */

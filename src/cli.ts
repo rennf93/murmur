@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { Access } from './access.js';
@@ -18,12 +18,16 @@ import type { InstallClient } from './install.js';
 import { openUrl } from './open.js';
 import { identityMessage, nameMessage, newOwnerHandle } from './cli-identity.js';
 import { currentHost } from './proc.js';
-import { HANDLE_RE, MurmurError, RESERVED_NAMES, recipientsOf } from './protocol.js';
+import { thisMachine } from './machine.js';
+import { HANDLE_RE, HANDOFF_DAYS_MAX, MurmurError, RESERVED_NAMES, recipientsOf } from './protocol.js';
 import type {
   DeliveryMode,
   GroupAction,
   GroupsMessage,
   GroupsResult,
+  HandoffLocal,
+  HandoffMessage,
+  HandoffResult,
   HookEvent,
   PruneResult,
   RegisterMessage,
@@ -65,6 +69,7 @@ const EXPORT_USAGE =
   'usage: murmur export thread <id> | group <name> | session <handle> | search <words> | usage | health | sessions | groups | map | all\n' +
   '              [--as html|json|csv|svg] [--out <file or folder>] [--no-paths]\n' +
   '--no-paths leaves out folders, session ids and machine names. Handles stay, and text inside messages is not changed.';
+const HANDOFF_USAGE = 'usage: murmur handoff [<session> | thread <id> | group <name>] [--days <1-30>] [--out <file>]';
 const SLASH_USAGE =
   '/murmur <group | handle[,more]> <message>   (sent as you, via the session you type it in; run bare like this for peers and groups)';
 
@@ -135,6 +140,8 @@ async function dispatch(argv: string[], out: Sink, err: Sink, open: (url: string
       return cmdThread(argv.slice(1), out, err);
     case 'export':
       return cmdExport(argv.slice(1), out, err);
+    case 'handoff':
+      return cmdHandoff(argv.slice(1), out, err);
     case 'groups':
       return cmdGroups(argv.slice(1), out, err);
     case 'install':
@@ -166,6 +173,8 @@ function printUsage(err: Sink): void {
     '  prune                    remove peers with no session, message, group or connection',
     '  status                   list peers with presence and unread counts',
     '  thread [<id> [--since <n>] [--full] [--message <id>]]  no id lists recent threads',
+    '  handoff [<session> | thread <id> | group <name>] [--days <1-30>] [--out <file>]',
+    '         one page from which a fresh session goes on; without a name, for the session it runs in',
     '  groups [list] | groups create <name> | groups add <name> <members...>',
     '         | groups remove <name> <members...> | groups delete <name> | groups starters <name> owner|all',
     '  export <what> [--as html|json|csv|svg] [--out <file or folder>] [--no-paths]  write thread <id>, group <name>,',
@@ -1179,12 +1188,12 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
 const EXPORT_VALUED = ['--as', '--out'];
 
 // A mistyped --no-paths must not become a search word, nor --no-paths the name given to --out.
-function wrongFlag(args: string[]): string | null {
+function wrongFlag(args: string[], valued = EXPORT_VALUED, bare = ['--no-paths']): string | null {
   for (const [i, arg] of args.entries()) {
     if (!arg.startsWith('--')) continue;
     const before = args[i - 1] as string;
-    if (EXPORT_VALUED.includes(before)) return 'flag ' + before + ' needs a value, not ' + arg;
-    if (arg !== '--no-paths' && !EXPORT_VALUED.includes(arg)) return 'unknown flag ' + arg;
+    if (valued.includes(before)) return 'flag ' + before + ' needs a value, not ' + arg;
+    if (!bare.includes(arg) && !valued.includes(arg)) return 'unknown flag ' + arg;
   }
   return null;
 }
@@ -1231,6 +1240,73 @@ async function cmdExport(args: string[], out: Sink, err: Sink): Promise<number> 
   } finally {
     client.close();
   }
+}
+
+// Whom the positionals name, or nothing when they are not what the usage says.
+function handoffOf(words: string[]): Pick<HandoffMessage, 'session' | 'thread' | 'group'> | null {
+  const [first, second, ...rest] = words;
+  if (first === undefined) return {};
+  if (first === 'thread' || first === 'group') {
+    if (second === undefined || rest.length > 0 || (first === 'thread' && !/^[1-9]\d*$/.test(second))) return null;
+    return first === 'thread' ? { thread: Number(second) } : { group: second };
+  }
+  return second === undefined ? { session: first } : null;
+}
+
+async function cmdHandoff(args: string[], out: Sink, err: Sink): Promise<number> {
+  const refuse = (why: string): number => {
+    err('murmur handoff: ' + why + '\n' + HANDOFF_USAGE + '\n');
+    return 1;
+  };
+  const wrong = wrongFlag(args, ['--days', '--out'], []);
+  if (wrong !== null) return refuse(wrong);
+  const parsed = parseFlags(args, ['--days', '--out'], HANDOFF_USAGE, 'handoff', err);
+  if (parsed === null) return 1;
+  const whom = handoffOf(parsed.positionals);
+  if (whom === null) return refuse('name one session, thread <id> or group <name>');
+  const days = parsed.values.get('--days');
+  if (days !== undefined && !(/^\d+$/.test(days) && Number(days) >= 1 && Number(days) <= HANDOFF_DAYS_MAX)) {
+    return refuse('--days takes a whole number from 1 to ' + String(HANDOFF_DAYS_MAX));
+  }
+  const client = await connectCli();
+  let result: HandoffResult;
+  try {
+    // export: asking marks nothing as read and counts nothing as served.
+    const identity = { ...identityMessage(null, 'session'), export: true };
+    await client.request<RegisterResult>(identity);
+    const msg: Omit<HandoffMessage, 'v' | 'id'> = { type: 'handoff', ...whom, ...(days === undefined ? {} : { days: Number(days) }), machine: thisMachine() };
+    result = await client.request<HandoffResult>(msg);
+  } catch (e) {
+    if (e instanceof MurmurError && e.message.startsWith('unknown message type')) {
+      err('murmur handoff: the broker is older than this command; restart it\n');
+      return 1;
+    }
+    throw e;
+  } finally {
+    client.close();
+  }
+  return writeHandoff(result, parsed.values.get('--out'), out, err);
+}
+
+async function writeHandoff(result: HandoffResult, file: string | undefined, out: Sink, err: Sink): Promise<number> {
+  // Loaded here: no other command needs them.
+  const { handoffLocal } = await import('./handoff-local.js');
+  const { handoffText } = (await import(new URL('../dashboard/handoff-text.js', import.meta.url).href)) as {
+    handoffText: (result: HandoffResult, local: HandoffLocal, zone: string) => string;
+  };
+  const page = handoffText(result, await handoffLocal(result), Intl.DateTimeFormat().resolvedOptions().timeZone);
+  if (file === undefined) {
+    out(page);
+    return 0;
+  }
+  try {
+    writeFileSync(file, page, { flag: 'wx', mode: 0o600 });
+  } catch (e) {
+    err('murmur handoff: nothing written: ' + (e as Error).message + '\n');
+    return 1;
+  }
+  out(resolve(file) + '\n');
+  return 0;
 }
 
 // Runs one groups action and returns one formatted line per group, exactly as

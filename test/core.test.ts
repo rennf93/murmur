@@ -3689,6 +3689,17 @@ describe('what is stuck, close to a limit or heard from', () => {
     ]);
   });
 
+  it.each<[MessageKind | undefined, string]>([['question', 'beta'], [undefined, 'gamma']])(
+    'names the same ask in collect and in a paused row after a reply of kind %s', (kind, owes) => {
+      register('alpha', 'beta', 'gamma');
+      const q = ask('alpha', ['beta', 'gamma']);
+      const answer = core.reply('beta', { messageId: q.messageId, body: '80' }).result;
+      const back = core.reply('alpha', { messageId: answer.messageId, body: 'and the host', ...(kind === undefined ? {} : { kind }) }).result;
+      expect(core.collect(q.threadId, 'alpha').recipients.map((r) => r.recipient)).toEqual(kind === undefined ? ['beta', 'gamma'] : ['beta']);
+      expect(health([{ handle: 'alpha', threadId: q.threadId }]).waiting.map((w) => [w.on, w.messageId, w.paused]))
+        .toEqual([[[owes], kind === undefined ? q.messageId : back.messageId, true]]);
+    });
+
   it('keeps one row for a question the owner typed into a waiting session', () => {
     register('alpha', 'beta');
     store.upsertPeer('boss', null, null, true, now);

@@ -9,7 +9,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const start = Date.now();
 const ago = (minutes) => start - minutes * MIN;
-const VERSION = '0.17.2';
+const VERSION = '0.18.0';
 let OWNER = 'sam';
 
 /* ---------- people and groups ---------- */
@@ -357,6 +357,51 @@ function commitOpen(b) {
     open: ['No test runs the change against a full copy of the data'], dropped: [],
   };
   return { ok: true, points: points[c.repo + c.sha] };
+}
+
+/* ---------- handoff ---------- */
+
+// What the broker and this computer would know, invented, written by the dashboard's own page writer.
+function handoffView(q) {
+  const [session, thread, group] = [q.get('session'), Number(q.get('thread')), q.get('group')?.replace(/^@/, '')];
+  const who = session ? peer(session) : null;
+  need(!session || who, 'unknown session: ' + session);
+  need(!thread || threads.has(thread), 'no such thread');
+  need(!group || groups.some((g) => g.name === group), 'unknown group: ' + group);
+  const list = (items) => ({ total: items.length, items });
+  const line = (m) => ({ id: m.id, threadId: m.threadId, from: m.sender, kind: m.kind, at: m.createdAt, text: firstLine(m.body) });
+  const of = messages.filter((m) => (session ? m.sender === session || m.deliveries.some((d) => d.recipient === session)
+    : thread ? m.threadId === thread : threads.get(m.threadId).group === group)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 40);
+  const result = {
+    what: session ? 'session' : thread ? 'thread' : 'group', name: session || (thread ? 't' + thread : group), ...(thread ? { threadId: thread } : {}),
+    madeAt: Date.now(), since: ago(2 * 1440), until: Date.now(),
+    ...(who ? { session: { role: who.role, groups: groups.filter((g) => g.members.includes(session)).map((g) => g.name), client: who.client,
+      cwd: '/home/sam/' + who.folder, machine: who.machine, here: true, presence: who.presence, transcripts: [] } } : {}),
+    ...(session ? {} : { last: list(of.filter((m) => m.sender !== OWNER && m.kind !== 'decision').map(line)) }),
+    owner: list(of.filter((m) => m.sender === OWNER).map(line)),
+    decisions: list(of.filter((m) => m.kind === 'decision' && !m.supersededBy).map(line)),
+    waits: list(of.filter((m) => m.kind === 'question' && m.deliveries.some((d) => d.state !== 'replied')).slice(0, 4)
+      .map((m) => ({ ...line(m), on: m.deliveries.filter((d) => d.state !== 'replied').map((d) => d.recipient) }))),
+    people: list([...new Set(of.map((m) => m.sender))].map((handle) => ({ handle, role: peer(handle).role, presence: peer(handle).presence,
+      messages: of.filter((m) => m.sender === handle).length }))),
+    threads: list([...new Set(of.map((m) => m.threadId))].map((id) => ({ threadId: id, title: subject(id), at: ago(60), messages: inThread(id).length }))),
+    files: [...new Set(of.flatMap((m) => m.references || []).filter((r) => r.includes('/') || r.includes('.')))],
+  };
+  const local = {
+    trees: [{ repo: 'studio/shop-api', dir: '/home/sam/api', branch: 'rate-limit', commits: [{ sha: commits[0].sha, title: commits[0].title }], files: list(['docs/api.md']) }],
+    quiet: 0, unread: [], files: list(result.files), pages: list(session ? [{ at: ago(50), path: 'docs/limits.md' }] : []),
+    said: list(session ? [{ at: ago(20), text: 'The limit and its tests are in. The guide still needs the headers.' }] : []),
+  };
+  const page = window.murmurHandoff.handoffText(result, local, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  return { page, ...(assistant.on ? { cost: 5600 } : {}) };
+}
+
+function handoffSummary(b) {
+  need(typeof b.page === 'string' && b.page !== '' && b.page.length <= 12000, 'page must be 1 to 12000 characters of text');
+  if (!assistant.on) return { ok: false, reason: 'the assistant is off' };
+  assistant.used += 5600;
+  return { ok: true, summary: { about: 'The request limit of the shop API.', stands: 'The limit and its tests are in.', next: 'Name the headers in the guide.',
+    open: ['Two instances count the limit apart'], model: assistant.model, tokens: 5600 } };
 }
 
 const workView = () => ({ ...work, here: true, known: commits.length });
@@ -1292,6 +1337,8 @@ const ROUTES = {
   'GET /api/commit': commitDetail,
   'POST /api/commit/open': (_q, b) => commitOpen(b),
   'GET /api/work': workView,
+  'GET /api/handoff': handoffView,
+  'POST /api/handoff/summary': (_q, b) => handoffSummary(b),
   'POST /api/work': (_q, b) => workWrite(b),
   'GET /api/entire': entireView,
   'POST /api/entire/look': entireLook,
@@ -1348,6 +1395,7 @@ window.fetch = async (path, o = {}) => {
     // Like a broker that is older than the page, which then says so.
     need(route, 'unknown message type: ' + url.pathname.slice(5));
     if (o.method === 'POST') window.murmurTags ??= await import('./tags.js');
+    if (url.pathname === '/api/handoff') window.murmurHandoff ??= await import('./handoff-text.js');
     const out = route(url.searchParams, o.body ? JSON.parse(o.body) : {});
     if (o.method === 'POST') save();
     return answer(200, out);

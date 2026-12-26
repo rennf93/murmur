@@ -16,6 +16,12 @@ export interface AssistantSetup extends AssistantSettings {
 }
 
 export const LIMIT_MAX = 1_000_000_000;
+// What a provider's own prompt adds to a question, in tokens.
+const PROMPT_TOKENS: Partial<Record<Provider, number>> = { claude: 3600, codex: 10_000 };
+// The likely tokens of a question: 2.1 characters each and the provider's own prompt, measured 2026-12-26.
+// In hundreds, since it is no more exact than that, and never 0.
+export const likelyTokens = (provider: Provider, chars: number): number =>
+  Math.max(1, Math.round((Math.ceil(chars / 2.1) + (PROMPT_TOKENS[provider] ?? 0)) / 100)) * 100;
 // Read by the model as they are: from the trials, word for word.
 export const RULES = `You give chat threads between coding agents a title. Their owner reads it weeks later in a long list and must recognise the thread at once. The date, the team and the people already stand beside the title.
 You get the first message and, in order, the opening line of messages from the whole thread. Threads often move on: the first message is only the start. Decide which matter most of the lines are about and title that one. If two matters share the thread, name both, joined by "and". If a long thread runs through many small matters, name the larger work they belong to and its main result or problem, not one of the small ones.

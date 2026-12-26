@@ -2203,7 +2203,7 @@ export class MurmurCore {
     }
   }
 
-  private requireGroup(name: string | undefined): string {
+  requireGroup(name: string | undefined): string {
     if (name === undefined) {
       throw new MurmurError('bad_request', 'group name required');
     }
