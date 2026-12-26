@@ -2424,6 +2424,24 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
       expect(done.filter((d) => (d as string[])[0] !== 'words')).toEqual([]);
     });
 
+    it('changes nothing when Entire does not take the words', async () => {
+      vi.spyOn(fake, 'setWords').mockResolvedValueOnce({ reason: 'Entire does not take these words' });
+      expect(await setup('record', '1', '', '', 'Zebra', '', 'yes')).toMatchObject({ code: 1, err: 'murmur entire setup: Entire does not take these words\nnothing was changed\n' });
+      expect(existsSync(join(busHome, 'entire.json'))).toBe(false);
+    });
+
+    it('keeps a repository out of the pick while it changes, so no event writes into it', async () => {
+      prepared('here');
+      let during: unknown;
+      vi.spyOn(fake, 'setUp').mockImplementationOnce(async () => {
+        during = picks();
+        return null;
+      });
+      await setup('record', '1', 'code', '', '', 'yes');
+      expect(during).toEqual([]);
+      expect(picks()).toMatchObject([{ place: 'code' }]);
+    });
+
     it('says when the words there cannot be read', async () => {
       known = () => { throw new Error('damaged'); };
       expect((await setup('record', '1', '', '', '', 'no')).out).toContain('what is there cannot be read');
