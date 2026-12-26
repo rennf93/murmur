@@ -182,6 +182,22 @@ describe('the lists', () => {
     expect(result.owner.items[1]).toEqual({ id: word, threadId: t, from: 'renn', kind: null, at: NOW - 3000, text: 'keep it blue' });
   });
 
+  it('gives the newest eight messages of a thread or a group, without the owner and without what was decided', () => {
+    store.createGroup('crew', NOW);
+    const t = thread('crew');
+    say(t, 'ben', { at: NOW - 9 * DAY });
+    const said = Array.from({ length: 9 }, (_, i) => say(t, i % 2 ? 'anna' : 'ben', { at: NOW - 100 + i, kind: i % 2 ? 'question' : 'status', body: 'turn it\nwith sk-abc123DEF456ghi' }));
+    const old = say(t, 'anna', { kind: 'decision' });
+    say(t, 'anna', { kind: 'decision', supersedes: old });
+    say(t, 'ben', { kind: 'pivot' });
+    say(t, 'renn');
+    const { last } = ask({ group: 'crew' });
+    expect([last!.total, ids(last)]).toEqual([9, said.slice(1).reverse()]);
+    expect(last!.items[0]).toEqual({ id: said[8], threadId: t, from: 'ben', kind: 'status', at: NOW - 92, text: 'turn it\nwith [hidden]' });
+    expect(ask({ thread: t }).last!.total).toBe(10);
+    expect(ask({}).last).toBeUndefined();
+  });
+
   it('gives what waits for a session and what it waits for, however old, without what a later part answered', () => {
     const first = thread();
     const old = say(first, 'ben', { kind: 'question', to: ['anna', 'cleo'], at: NOW - 20 * DAY });

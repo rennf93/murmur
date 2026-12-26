@@ -3,7 +3,7 @@
 import { hostname } from 'node:os';
 import { askOf } from './hooks.js';
 import { clean, cleanLines } from './models.js';
-import { HANDOFF_ASKED, HANDOFF_DAYS, HANDOFF_DAYS_MAX, HANDOFF_ITEMS, HANDOFF_SAID, HANDOFF_SHORT, HANDOFF_TEXT, HANDOFF_TOLD, MurmurError } from './protocol.js';
+import { HANDOFF_ASKED, HANDOFF_DAYS, HANDOFF_DAYS_MAX, HANDOFF_ITEMS, HANDOFF_LAST, HANDOFF_SAID, HANDOFF_SHORT, HANDOFF_TEXT, HANDOFF_TOLD, MurmurError } from './protocol.js';
 import type { CliName, HandoffLine, HandoffList, HandoffMessage, HandoffResult, HandoffWait, MessageKind, PeerStatus } from './protocol.js';
 import type { PeriodRow, Store } from './store.js';
 
@@ -196,12 +196,15 @@ function orders(store: Store, all: PeriodRow[]): HandoffList<HandoffLine> {
   return { total: all.length, items: shown.map((m) => line(store, m.id, HANDOFF_TEXT, cleanLines)) };
 }
 
+const decides = (m: PeriodRow): boolean => m.kind === 'decision' || m.kind === 'pivot';
+
 export function handoff(store: Store, broker: HandoffBroker, caller: string | null, ask: HandoffAsk, now: number): HandoffResult {
   const { what, name, threadId, handle, got, threads, since, until } = scope(store, broker, caller, ask, now);
   const rows = store.periodMessages(threads, since, until);
   const owners = new Set(store.listPeers().filter((p) => p.isOwner).map((p) => p.handle));
   const lines = (kept: PeriodRow[]): HandoffList<HandoffLine> => capped(kept, (m) => line(store, m.id));
   const own = rows.filter((m) => m.sender === handle);
+  const others = rows.filter((m) => !owners.has(m.sender) && !decides(m));
   const told = new Set(own.filter((m) => m.kind !== 'question').slice(0, HANDOFF_TOLD));
   return {
     what,
@@ -213,8 +216,9 @@ export function handoff(store: Store, broker: HandoffBroker, caller: string | nu
     ...(handle === undefined ? {} : { session: about(store, broker, handle, ask.machine, since) }),
     ...(handle === undefined ? {} : { own: { total: own.length, items: own.filter((m, i) => i < OWN || told.has(m)).map((m) => line(store, m.id, HANDOFF_SAID, cleanLines)) } }),
     ...(got === undefined ? {} : { asked: orders(store, rows.filter((m) => m.kind === 'action' && got.has(m.id) && !owners.has(m.sender))) }),
+    ...(handle === undefined ? { last: { total: others.length, items: others.slice(0, HANDOFF_LAST).map((m) => line(store, m.id, HANDOFF_TEXT, cleanLines)) } } : {}),
     owner: capped(rows.filter((m) => owners.has(m.sender)), (m) => ownerLine(store, m.id)),
-    decisions: lines(rows.filter((m) => (m.kind === 'decision' || m.kind === 'pivot') && m.current === 1)),
+    decisions: lines(rows.filter((m) => decides(m) && m.current === 1)),
     ...(handle === undefined
       ? { waits: waits(store, 'threads', JSON.stringify(threads)) }
       : { waits: waits(store, 'recipient', handle), waitsFor: waits(store, 'sender', handle) }),

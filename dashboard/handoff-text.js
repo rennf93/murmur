@@ -11,6 +11,8 @@ const OTHERS = { owner: 3500, decisions: 2000, work: 1500, commits: 5, changed: 
 const PAGES = 5;
 const ASKED = 3;
 const TOLD = 7;
+// Only of a thread or a group.
+const LAST = 8;
 const SAID = 3000;
 const SAID_LESS = 2000;
 const OPEN_LESS = 4;
@@ -95,7 +97,8 @@ function ownerEntries(result, local, zone) {
   return [...messages, ...typed].sort((a, b) => b.at - a.at);
 }
 
-const decisionLine = (m, zone) => line(m, zone, m.kind ? ' (' + short(m.kind, 10) + ')' : '') + ': ' + short(m.text, 300, m.cut);
+const kindOf = (m) => (m.kind ? ' (' + short(m.kind, 10) + ')' : '');
+const decisionLine = (m, zone) => line(m, zone, kindOf(m)) + ': ' + short(m.text, 300, m.cut);
 
 const moreOwner = (n) => n + ' more: `murmur_thread` with a `threadId` of Threads reads the messages; typed words are in the transcript of the session.';
 const moreDecisions = (n) => n + ' more: `murmur_search` with a word as `query`, `kinds` ["decision","pivot"] and `current` true; ' +
@@ -214,10 +217,13 @@ function told(result, local, zone) {
   const own = result.own ?? { items: [], total: 0 };
   const items = local.said.items.length ? own.items.filter((m) => m.kind !== 'question') : [];
   if (!items.length) return '';
-  const kind = (m) => (m.kind ? ' (' + short(m.kind, 10) + ')' : '');
-  return listed('## Its last messages', { total: own.total, items }, TOLD, (m) => '- ' + when(m.at, zone) + ', m' + Number(m.id) + kind(m) + headline(m),
+  return listed('## Its last messages', { total: own.total, items }, TOLD, (m) => '- ' + when(m.at, zone) + ', m' + Number(m.id) + kindOf(m) + headline(m),
     (n) => n + ' more, with its questions: `murmur_search` with a word as `query` and `sender` ' + short(result.name, 48) + '.');
 }
+
+// The headlines of what was said last in a thread or a group; the owner's words and the decisions have sections of their own.
+const lastMessages = (result, zone) => listed('## Last messages', result.last ?? { items: [], total: 0 }, LAST, (m) => line(m, zone, kindOf(m)) + headline(m),
+  (n) => n + ' more: `murmur_thread` with a `threadId` of Threads reads them.');
 
 // A path is shown whole or not at all, and one that would start a heading or a fence gets ./ before it.
 function files(local, shown) {
@@ -297,10 +303,10 @@ function sessionParts(result, local, zone, before, after) {
 
 // The owner's words leave Decisions their room.
 function otherParts(result, local, zone, before, after) {
-  const fixed = [...before, open(result, zone), ...after];
-  const room = roomFor(fixed, 2);
+  const top = [...before, lastMessages(result, zone)];
+  const room = roomFor([...top, open(result, zone), ...after], 2);
   const mine = ownerPart(result, local, zone)(Math.min(OTHERS.owner, room - Math.min(OTHERS.decisions, needed(result, zone))));
-  return [...before, mine.text, decisions(result, zone, mine.ids, room - mine.text.length), open(result, zone), ...after];
+  return [...top, mine.text, decisions(result, zone, mine.ids, room - mine.text.length), open(result, zone), ...after];
 }
 
 /** The Markdown page of a handoff, at most 12,000 characters whatever comes in. */

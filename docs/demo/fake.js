@@ -377,6 +377,7 @@ function handoffView(q) {
     madeAt: Date.now(), since: ago(2 * 1440), until: Date.now(),
     ...(who ? { session: { role: who.role, groups: groups.filter((g) => g.members.includes(session)).map((g) => g.name), client: who.client,
       cwd: '/home/sam/' + who.folder, machine: who.machine, here: true, presence: who.presence, transcripts: [] } } : {}),
+    ...(session ? {} : { last: list(of.filter((m) => m.sender !== OWNER && m.kind !== 'decision').map(line)) }),
     owner: list(of.filter((m) => m.sender === OWNER).map(line)),
     decisions: list(of.filter((m) => m.kind === 'decision' && !m.supersededBy).map(line)),
     waits: list(of.filter((m) => m.kind === 'question' && m.deliveries.some((d) => d.state !== 'replied')).slice(0, 4)

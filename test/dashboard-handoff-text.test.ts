@@ -182,7 +182,7 @@ describe('limits', () => {
   // Every section but the two that share the rest, at its limit.
   const full: Partial<HandoffResult> = {
     what: 'thread', name: long(500), session: session({ role: long(5000), groups: Array(50).fill(long(48)), cwd: long(5000), machine: long(500), presence: 'busy' }),
-    owner: list(many, 1000), waits: list(many.slice(0, 6), 1000), waitsFor: list(many.slice(0, 6), 1000),
+    last: list(many.slice(0, 8), 1000), owner: list(many, 1000), waits: list(many.slice(0, 6), 1000), waitsFor: list(many.slice(0, 6), 1000),
     people: list(Array(100).fill({ handle: long(48), role: long(500), presence: 'offline', messages: 99999 }), 1000),
     threads: list(Array(100).fill({ threadId: 999999, title: long(500), at: AT, messages: 1 }), 1000),
   };
@@ -196,7 +196,7 @@ describe('limits', () => {
     expect(part(text, 'Decisions').length).toBeGreaterThan(1500);
     expect(part(text, 'Where the work stands').length).toBeLessThanOrEqual(1500);
     expect(part(text, 'Files named')).toContain('991 more');
-    for (const title of ['From the owner', 'Open', 'Who does what', 'Threads', 'Files named']) expect(part(text, title)).not.toBe('');
+    for (const title of ['Last messages', 'From the owner', 'Open', 'Who does what', 'Threads', 'Files named']) expect(part(text, title)).not.toBe('');
   });
 
   it('gives Decisions only what they need when that is little', () => {
@@ -229,6 +229,16 @@ describe('a thread and a group', () => {
     typed: list([{ at: AT, text: 'typed', re: 'asked?', picked: true }]), files: list(nine.map((i) => 'f' + String(i))),
     trees: nine.map(() => ({ repo: 'r', dir: '/w', branch: 'main', commits: Array(5).fill({ sha: 'a'.repeat(40), title: long(80) }) })),
   };
+
+  it.each(['thread', 'group'] as const)('says first what was said last in a %s, one line each', (what) => {
+    const last = [message(1, { kind: null, text: long(151) + '\nnot this' }), ...messages(8, { kind: 'status', text: '# up\nnot this' }, 2)];
+    const text = page({ ...full, what, last: list(last, 30) });
+    expect(part(text, 'Last messages').split('\n').slice(1)).toEqual([
+      '- 2026-12-26 10:59, m1, ben: ' + long(150) + ' [...]', ...nine.slice(2).map((i) => '- 2026-12-26 10:5' + String(10 - i) + ', m' + String(i) + ', ben (status): # up'),
+      '22 more: `murmur_thread` with a `threadId` of Threads reads them.',
+    ]);
+    expect(text.split('\n').filter((l) => l.startsWith('## ')).slice(0, 4)).toEqual(['## How to go on', '## Last messages', '## From the owner', '## Decisions']);
+  });
 
   it.each(['thread', 'group'] as const)('has the page of a %s as it was', (what) => {
     expect(page({ ...full, what, name: 'rocket' }, there)).toMatchSnapshot();

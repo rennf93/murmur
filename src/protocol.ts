@@ -1185,6 +1185,8 @@ export const HANDOFF_SHORT = 60;
 export const HANDOFF_TOLD = 7;
 // And so many of what it was asked to do.
 export const HANDOFF_ASKED = 3;
+// And so many of the newest messages on the page of a thread or a group.
+export const HANDOFF_LAST = 8;
 
 // The longest page of a handoff.
 export const HANDOFF_PAGE = 12_000;
@@ -1235,6 +1237,8 @@ export interface HandoffResult {
   // Only of a session: the newest HANDOFF_ASKED that others, not the owner, sent it as an action, answered or not, with line breaks. The last one is
   // the newest that is no reply when none of them is: it began the work.
   asked?: HandoffList<HandoffLine>;
+  // Only of a thread or a group: the newest HANDOFF_LAST, with line breaks, without the owner's and without decisions and pivots.
+  last?: HandoffList<HandoffLine>;
   // Newest first. In waits and waitsFor the oldest is always the last one.
   owner: HandoffList<HandoffLine>;
   decisions: HandoffList<HandoffLine>;
