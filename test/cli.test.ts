@@ -2142,6 +2142,19 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
     expect(await run(argv)).toMatchObject({ code: 1, err: expect.stringContaining('usage: murmur entire') });
   });
 
+  // The command a hook leaves behind: silent, and nothing but the session-end it is given.
+  it.each<[string, string, boolean, number]>([
+    ['the payload of a session-end', JSON.stringify({ session_id: 'u1', cwd: one }), false, 1],
+    ['nothing on stdin', '', false, 0],
+    ['a terminal', 'ignored', true, 0],
+  ])('upload says nothing and ends with 0 for %s', async (_name, text, terminal, count) => {
+    const sessionEnd = vi.fn(async () => {});
+    vi.doMock('../src/entire-record.js', () => ({ sessionEnd }));
+    expect(await run(['upload'], text, terminal)).toEqual({ code: 0, out: '', err: '' });
+    expect(sessionEnd.mock.calls).toHaveLength(count);
+    vi.doUnmock('../src/entire-record.js');
+  });
+
   // The hook answers the same, whatever becomes of the note.
   describe('beside a hook', () => {
     const hook = async (event: string, client = 'claude'): Promise<{ code: number; out: string }> => {

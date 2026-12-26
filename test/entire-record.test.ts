@@ -1,16 +1,23 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Picked } from '../src/entire.js';
-import { record } from '../src/entire-record.js';
-import { commit, fakeTool, git, newRepo } from './fixtures/tools.js';
+import type { Picked, Place } from '../src/entire.js';
+import { readState, record, sessionEnd } from '../src/entire-record.js';
+import { takeBack } from '../src/entire-setup.js';
+import type { ToolOptions } from '../src/models.js';
+import type { HookEvent } from '../src/protocol.js';
+import { commit, fakeTool, git, newRepo, runOut } from './fixtures/tools.js';
 
 // Every process and every file the module reaches for.
-const seen = vi.hoisted(() => ({ processes: [] as string[], files: [] as string[] }));
+const seen = vi.hoisted(() => ({ processes: [] as string[], files: [] as string[], spawned: [] as string[][] }));
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
-  return { ...actual, execFile: (...args: unknown[]) => {
+  return { ...actual, spawn: (...args: unknown[]) => {
+    seen.spawned.push(args[1] as string[]);
+    return (actual.spawn as (...a: unknown[]) => unknown)(...args);
+  }, execFile: (...args: unknown[]) => {
     seen.processes.push(String(args[0]));
     return (actual.execFile as (...a: unknown[]) => unknown)(...args);
   } };
@@ -24,6 +31,12 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...actual, readFileSync: noted(actual.readFileSync), statSync: noted(actual.statSync), realpathSync: noted(actual.realpathSync) };
 });
 
+// No real entire may be reached, also in a test without one on its PATH.
+vi.mock('../src/models.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/models.js')>();
+  return { ...actual, findTool: (name: string, opts: ToolOptions = {}) => actual.findTool(name, { ...opts, dirs: [] }) };
+});
+
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'mr-')));
 const user = join(root, 'user');
 const bin = join(root, 'bin');
@@ -32,7 +45,10 @@ const one = join(work, 'one');
 const two = join(work, 'two');
 const tree = join(root, 'tree');
 const elsewhere = join(root, 'elsewhere');
+const MB = 1024 * 1024;
 const NOON = Date.parse('2026-03-10T12:00:00Z');
+const cli = join(root, 'cli.js');
+const left = join(root, 'left');
 let entire: ReturnType<typeof fakeTool>;
 let home = '';
 
@@ -54,7 +70,13 @@ beforeAll(() => {
   vi.stubEnv('MURMUR_HOME', join(root, 'none'));
   mkdirSync(user);
   mkdirSync(bin);
-  entire = fakeTool(bin, 'entire', '');
+  // Says whether the folder had local settings when it was asked.
+  entire = fakeTool(bin, 'entire', `fs.appendFileSync(${JSON.stringify(join(root, 'settings-seen'))}, fs.existsSync('.entire/settings.local.json') + '\\n');
+if (process.env.FAIL) process.exit(2);
+if (process.env.HANG) { fs.writeFileSync(process.env.HANG, ''); setInterval(() => {}, 1000); }`);
+  // murmur, as the process a hook leaves behind finds it.
+  writeFileSync(cli, `const fs = require('fs');
+fs.appendFileSync(${JSON.stringify(left)}, JSON.stringify({ args: process.argv.slice(2), input: fs.readFileSync(0, 'utf8'), cwd: process.cwd(), home: process.env.MURMUR_HOME }) + '\\n');`);
   newRepo(one);
   commit(one, 'Start', ['a']);
   git(one, ['worktree', 'add', '-q', tree, '-b', 'side']);
@@ -87,7 +109,7 @@ describe('a hook beside compare', () => {
   it.each([
     ['no entire.json', undefined],
     ['mode off', { mode: 'off', repos: [] }],
-    ['mode record, which is not built yet', { mode: 'record', repos: [] }],
+    ['mode record with nothing picked', { mode: 'record', repos: [] }],
   ])('reads one file and starts nothing with %s', async (_name, content) => {
     if (content !== undefined) set(content);
     seen.files.length = 0;
@@ -195,5 +217,167 @@ describe('a hook beside compare', () => {
     expect(readdirSync(home)).toHaveLength(6);
     await record('session-start', payload(elsewhere), { env: env(), cwd: elsewhere, now: NOON });
     expect(readdirSync(home).sort()).toEqual(['entire.json', ...names.slice(1)].sort());
+  });
+});
+
+describe('a hook beside record', () => {
+  beforeEach(() => {
+    for (const file of [left, join(bin, 'entire.calls'), join(root, 'settings-seen'), join(root, 'hanging'), join(tree, '.entire'), join(one, '.entire')]) {
+      rmSync(file, { recursive: true, force: true });
+    }
+    seen.spawned.length = 0;
+    pickAs();
+  });
+
+  const pickAs = (place: Place = 'here', extra: object = {}): void => set({ mode: 'record', repos: [{ ...picked(one), place }, { ...picked(two), place }], ...extra });
+  const hook = (event: HookEvent, text = payload(one), more: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<void> =>
+    record(event, text, { env: env(), cwd: one, now: NOON, cli, ...more });
+  const behind = (): Array<{ args: string[]; input: string; cwd: string; home: string }> =>
+    (existsSync(left) ? readFileSync(left, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as never) : []);
+  const uploads = (): number => seen.spawned.filter((args) => args.includes('upload')).length;
+  const events = (): Array<[string, string]> => entire.calls().map((c) => [c.args.join(' '), c.cwd]);
+
+  it.each<[HookEvent, string]>([['session-start', 'session-start'], ['prompt', 'user-prompt-submit'], ['stop', 'stop']])('passes %s on with the same text, in the process folder', async (event, name) => {
+    const text = payload(one, { prompt: 'add a limit' });
+    await hook(event, text, { cwd: tree });
+    expect(events()).toEqual([['hooks claude-code ' + name, tree]]);
+    expect(entire.calls()[0]).toMatchObject({ input: text, env: { ENTIRE_NO_AUTO_UPDATE: '1' } });
+    expect(uploads()).toBe(0);
+    expect(readdirSync(home)).not.toContain('entire-state.json');
+    expect(notes()).toEqual([]);
+  });
+
+  it('leaves a session-end to a process of its own, which passes it on', async () => {
+    const text = payload(one);
+    await hook('session-end', text);
+    expect(events()).toEqual([]);
+    await vi.waitFor(() => expect(behind()).toEqual([{ args: ['entire', 'upload'], input: text, cwd: one, home }]));
+    await sessionEnd(behind()[0]!.input, { env: env(), cwd: one });
+    expect(events()).toEqual([['hooks claude-code session-end', one]]);
+    expect(uploads()).toBe(1);
+  });
+
+  it.each<[Place, number]>([['as-is', 0], ['here', 0], ['private', 1], ['code', 1]])('after stop with a %s repository starts %d uploads', async (place, count) => {
+    pickAs(place);
+    await hook('stop');
+    expect(uploads()).toBe(count);
+    if (count > 0) await vi.waitFor(() => expect(behind()).toMatchObject([{ args: ['entire', 'upload'], input: '' }]));
+    await hook('prompt');
+    expect(uploads()).toBe(count);
+  });
+
+  const RECORDS = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'entire hooks claude-code stop' }] }] } });
+  it.each<[string, (project: string) => [string, string]]>([
+    ['a project hook', (project) => [join(project, '.claude', 'settings.json'), RECORDS]],
+    ['a user hook', () => [join(user, '.claude', 'settings.json'), RECORDS]],
+    ['a script that calls Entire', (project) => {
+      writeFileSync(join(root, 'record.sh'), 'entire hooks claude-code stop');
+      return [join(project, '.claude', 'settings.local.json'), RECORDS.replace('entire hooks claude-code stop', join(root, 'record.sh'))];
+    }],
+    ['the global mode', () => [join(user, '.config', 'entire', 'settings.json'), '{"global_enable":true}']],
+  ])('steps aside for %s', async (_name, given) => {
+    const [file, content] = given(one);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+    for (const event of ['prompt', 'stop', 'session-end'] as const) await hook(event);
+    await sessionEnd(payload(one), { env: env(), cwd: one });
+    rmSync(dirname(file), { recursive: true });
+    expect(events()).toEqual([]);
+    expect(uploads()).toBe(0);
+  });
+
+  it('runs in each picked repository of a picked folder', async () => {
+    pickAs('here', { folders: [work] });
+    await hook('prompt', payload(work), { cwd: elsewhere });
+    expect(events().map(([, cwd]) => cwd).sort()).toEqual([one, two]);
+  });
+
+  it('copies the local settings into a worktree before Entire runs, through the journal', async () => {
+    const from = join(one, '.entire', 'settings.local.json');
+    const to = join(tree, '.entire', 'settings.local.json');
+    await hook('prompt', payload(tree), { cwd: tree });
+    expect(existsSync(to)).toBe(false);
+    mkdirSync(dirname(from));
+    writeFileSync(from, '{"enabled":true}');
+    await hook('prompt', payload(tree), { cwd: tree });
+    expect(readFileSync(to, 'utf8')).toBe('{"enabled":true}');
+    expect(readFileSync(join(root, 'settings-seen'), 'utf8')).toBe('false\ntrue\n');
+    writeFileSync(to, '{"mine":1}');
+    await hook('stop', payload(tree), { cwd: tree });
+    expect(readFileSync(to, 'utf8')).toBe('{"mine":1}');
+    writeFileSync(to, '{"enabled":true}');
+    expect(await takeBack(home, join(one, '.git'))).toEqual([]);
+    expect(existsSync(dirname(to))).toBe(false);
+    expect(existsSync(from)).toBe(true);
+  });
+
+  const lost = (why: string, event = 'prompt'): object => ({ lost: { [join(one, '.git')]: { at: NOON, event, why } }, sessions: {} });
+  it.each<[string, () => NodeJS.ProcessEnv, string]>([
+    ['fails', () => ({ ...env(), FAIL: '1' }), 'Entire ended with 2'],
+    ['is missing', () => ({ ...env(), PATH: join(root, 'git-only') }), 'Entire was not found'],
+  ])('notes the event as lost when Entire %s, and no word of the conversation', async (_name, given, why) => {
+    mkdirSync(join(root, 'git-only'), { recursive: true });
+    if (!existsSync(join(root, 'git-only', 'git'))) symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(root, 'git-only', 'git'));
+    writeFileSync(join(home, 'entire-state.json'), '[');
+    await expect(hook('prompt', payload(one, { prompt: 'a secret plan' }), { env: given() })).resolves.toBeUndefined();
+    expect(readState(home)).toEqual(lost(why));
+    expect(readFileSync(join(home, 'entire-state.json'), 'utf8')).not.toContain('secret');
+  });
+
+  it.each<[HookEvent, number]>([['session-start', 10_000], ['prompt', 10_000], ['stop', 30_000]])('ends a hanging %s after %d ms and says so', async (event, ms) => {
+    const flag = join(root, 'hanging');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const run = hook(event, payload(one), { env: { ...env(), HANG: flag } });
+    await runOut(() => existsSync(flag), ms);
+    await run;
+    expect(readState(home)).toEqual(lost('did not answer in ' + String(ms / 1000) + ' s', event));
+  });
+
+  it('ends a transcript over the limit with one last session-end, and passes nothing more', async () => {
+    const transcript = join(root, 'long.jsonl');
+    writeFileSync(transcript, 'x'.repeat(2 * 1024 * 1024));
+    pickAs('private', { limitMb: 1 });
+    const text = payload(one, { transcript_path: transcript });
+    for (const event of ['prompt', 'stop', 'session-end', 'session-start'] as const) await hook(event, text);
+    expect(events()).toEqual([]);
+    expect(uploads()).toBe(1);
+    await vi.waitFor(() => expect(behind()).toMatchObject([{ input: text }]));
+    expect(readState(home).sessions).toEqual({ s1: { mb: 2, at: NOON } });
+    // Another session goes on, also one whose transcript is not there.
+    await hook('prompt', JSON.stringify({ session_id: 's2', cwd: one, transcript_path: join(root, 'gone') }));
+    expect(events()).toHaveLength(1);
+  });
+
+  it('takes two sessions at once', async () => {
+    await Promise.all(['a', 'b'].map((session) => hook('prompt', JSON.stringify({ session_id: session, cwd: one }), { env: { ...env(), FAIL: '1' } })));
+    expect(events()).toHaveLength(2);
+    expect(readState(home).lost[join(one, '.git')]).toMatchObject({ event: 'prompt' });
+  });
+
+  it('starts the murmur of the process when not told which', async () => {
+    const was = process.argv[1]!;
+    process.argv[1] = cli;
+    await record('session-end', payload(one), { env: env(), cwd: one });
+    process.argv[1] = was;
+    await vi.waitFor(() => expect(behind()).toHaveLength(1));
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ['cannot be started', () => { pickAs('here', { folders: [work] }); return hook('session-end', payload(work), { cwd: join(root, 'gone') }); }],
+    ['ends without reading', () => record('session-end', payload(one, { last: 'x'.repeat(4 * MB) }), { env: env(), cwd: one, cli: join(root, 'no-such.js') })],
+  ])('lets the hook go on when the process left behind %s', async (_name, run) => {
+    await expect(run()).resolves.toBeUndefined();
+    expect(uploads()).toBe(1);
+    expect(behind()).toEqual([]);
+  });
+
+  it.each([
+    ['another mode', (): void => set({ mode: 'compare', repos: [picked(one)] })],
+    ['no repository of this session', (): void => set({ mode: 'record', repos: [picked(two)] })],
+    ['a damaged entire.json', (): void => set('{')],
+  ])('passes nothing on in the process left behind with %s', async (_name, given) => {
+    given();
+    await expect(sessionEnd(payload(one), { env: env(), cwd: one })).resolves.toBeUndefined();
+    expect(events()).toEqual([]);
   });
 });

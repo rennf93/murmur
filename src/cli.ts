@@ -542,6 +542,12 @@ async function cmdEntire(args: string[], out: Sink, err: Sink): Promise<number> 
   const words = args.filter((a) => a !== '--json');
   if (words.length === 0) return entireShow(json, out);
   if (words[0] === 'compare') return entireCompare(words.slice(1), json, out, err);
+  // Not in the usage: the hook starts it by itself and nobody reads what it says.
+  if (args.length === 1 && args[0] === 'upload') {
+    const text = process.stdin.isTTY === true ? '' : await readAllStdin();
+    if (text !== '') await (await import('./entire-record.js')).sessionEnd(text);
+    return 0;
+  }
   if (args.length !== 1 || (args[0] !== 'setup' && args[0] !== 'off')) {
     err(ENTIRE_USAGE + '\n');
     return 1;

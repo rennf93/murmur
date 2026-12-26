@@ -84,6 +84,13 @@ function world(from: string): Record<string, string> {
   return all;
 }
 
+// Real git, but for the folder it takes hooks from.
+function hooksAt(folder: string): string {
+  const own = join(at, 'git');
+  write(join(own, 'git'), `#!/bin/sh\ncase "$*" in *--git-path*) echo '${folder}';; *) exec '${realGit}' "$@";; esac\n`, 0o755);
+  return own;
+}
+
 async function found(): Promise<FoundRepo> {
   return (await inspect([dir], opts())).repos[0]!;
 }
@@ -172,17 +179,16 @@ describe('setting up', () => {
     expect(json(join(dir, '.entire', 'settings.local.json')).strategy_options).toEqual(strategy);
   });
 
-  it('adds no exclude line for a folder that is ignored, and ends one without a line break', async () => {
-    write(join(shared(), 'info', 'exclude'), '.entire/\n');
+  it.each([
+    ['adds no exclude line for a folder that is ignored', '.entire/\n', '.entire/\n'],
+    ['ends a line without a break before its own', '*.log', '*.log\n.entire/\n'],
+    ['makes the exclude file where there is none', null, '.entire/\n'],
+  ])('%s', async (_name, before, after) => {
+    const exclude = join(shared(), 'info', 'exclude');
+    rmSync(dirname(exclude), { recursive: true });
+    if (before !== null) write(exclude, before);
     expect(await here()).toBeNull();
-    expect(readFileSync(join(shared(), 'info', 'exclude'), 'utf8')).toBe('.entire/\n');
-    await takeBack(home, null, opts());
-    write(join(shared(), 'info', 'exclude'), '*.log');
-    expect(await here()).toBeNull();
-    expect(readFileSync(join(shared(), 'info', 'exclude'), 'utf8')).toBe('*.log\n.entire/\n');
-    rmSync(join(shared(), 'info'), { recursive: true });
-    await takeBack(home, null, opts());
-    expect(await here()).toBeNull();
+    expect(readFileSync(exclude, 'utf8')).toBe(after);
   });
 
   it('records for the whole project, the upload off for everybody but the owner', async () => {
@@ -196,12 +202,8 @@ describe('setting up', () => {
 
   it('writes nothing into a hooks folder elsewhere that has Entire already', async () => {
     git(dir, ['init', '-q', '--separate-git-dir', join(at, 'store')]);
-    const own = opts({ PATH: [join(at, 'git'), bin, gitOnly].join(':') });
-    mkdirSync(join(at, 'git'));
     write(join(at, 'shared-hooks', 'post-commit'), 'entire hooks git post-commit\n');
-    scriptTool(join(at, 'git'), 'git', `const a = process.argv.slice(2);
-if (a.includes('--git-path')) { console.log(${JSON.stringify(join(at, 'shared-hooks'))}); process.exit(0); }
-process.exit(require('child_process').spawnSync(${JSON.stringify(realGit)}, a, { stdio: 'inherit' }).status);`);
+    const own = opts({}, [hooksAt(join(at, 'shared-hooks')), bin, gitOnly]);
     const repo = (await inspect([dir], own)).repos[0]!;
     expect(await setUp(home, repo, { place: 'here', whole: true }, own)).toMatchObject({ reason: expect.stringContaining(join(at, 'shared-hooks')) });
     expect(await setUp(home, repo, { place: 'here' }, own)).toBeNull();
@@ -213,9 +215,7 @@ process.exit(require('child_process').spawnSync(${JSON.stringify(realGit)}, a, {
     ['no Entire', () => here(opts({}, [gitOnly])), 'found: none'],
     ['a repository that is gone', async () => { const repo = await found(); rmSync(dir, { recursive: true }); return setUp(home, repo, { place: 'here' }, opts()); }, 'there is no repository'],
     ['Entire set up already', async () => { write(join(dir, '.entire', 'settings.json'), '{}'); return here(); }, 'only "as-is"'],
-    ['a hooks folder of another tool', async () => { git(dir, ['init', '-q', '--separate-git-dir', join(at, 'store')]); const repo = await found(); mkdirSync(join(at, 'git')); scriptTool(join(at, 'git'), 'git', `const a = process.argv.slice(2);
-if (a.includes('--git-path')) { console.log(${JSON.stringify(join(dir, '.husky'))}); process.exit(0); }
-process.exit(require('child_process').spawnSync(${JSON.stringify(realGit)}, a, { stdio: 'inherit' }).status);`); return setUp(home, repo, { place: 'here' }, opts({}, [join(at, 'git'), bin, gitOnly])); }, 'entire configure --force'],
+    ['a hooks folder of another tool', async () => setUp(home, await found(), { place: 'here' }, opts({}, [hooksAt(join(dir, '.husky')), bin, gitOnly])), 'entire configure --force'],
     ['a private place without a name', async () => setUp(home, await found(), { place: 'private' }, withHosts()), '(unknown)'],
     ['a public private place', async () => setUp(home, await found(), { place: 'private', remote: 'github:acme/open' }, withHosts()), '(public)'],
     ['a public push address beside a private origin', async () => { git(dir, ['remote', 'set-url', '--push', 'origin', 'https://example.com/acme/open.git']); return setUp(home, await found(), { place: 'code' }, withHosts()); }, 'push address of origin is not known to be private'],
