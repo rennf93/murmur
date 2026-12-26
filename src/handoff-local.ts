@@ -2,8 +2,10 @@
 import { access, open, opendir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
-import { clean } from './models.js';
-import { HANDOFF_ITEMS, HANDOFF_TEXT } from './protocol.js';
+import { setImmediate as turn } from 'node:timers/promises';
+import { questionOf } from './handoff.js';
+import { clean, cleanLines } from './models.js';
+import { HANDOFF_ITEMS, HANDOFF_NOTES, HANDOFF_SAID, HANDOFF_SHORT, HANDOFF_TEXT } from './protocol.js';
 import type { HandoffList, HandoffLocal, HandoffResult, HandoffTree } from './protocol.js';
 import { ENTRIES_MAX, git, repoAt } from './work.js';
 import type { GitOptions, Repo } from './work.js';
@@ -11,6 +13,15 @@ import type { GitOptions, Repo } from './work.js';
 // Of all transcripts together.
 const TYPED_BYTES = 1024 ** 3;
 const MARK = '"origin":{"kind":"human"';
+const CLOSING = '"stop_reason":"end_turn"';
+const SUMMARY = '"isCompactSummary":true';
+const RESULT = '"toolUseResult":{';
+// What follows RESULT when a file was written or edited, or a question window answered. Most results are something else.
+const WROTE = ['"type":"create"', '"type":"update"', '"filePath"'];
+const ASKED = '"questions"';
+// The heading of the open work in a summary, and the lines Claude Code puts after it.
+const HEADING = /^[ \t]*(?:#+[ \t]*)?(?:\d+\.[ \t]*)?\**Pending Tasks.*$/m;
+const ADDED = /^(?:If you need specific details from before compaction|The messages after this summary|Of the tools listed above|Continue the conversation from where it left off)/m;
 const SAME_MS = 60_000;
 const REPO_MS = 2000;
 const RUN_MS = 5000;
@@ -36,14 +47,22 @@ interface Typed {
   at: number;
   queued: boolean;
   text: string;
+  re?: string;
+  picked?: true;
 }
+
+interface Timed { at: number; text: string }
 
 // A tag that is never closed takes the rest with it.
 const TAGS = /<(system-reminder|bash-stdout|bash-stderr|bash-input|pasted_content)(?=[\s>])[^>]*>([\s\S]*?)(<\/\1(?=[\s>])[^>]*>|$)/g;
 
-function said(content: unknown): string {
+function textOf(content: unknown): string {
   const parts = Array.isArray(content) ? content.map(fieldsOf).filter((p) => p.type === 'text').map((p) => p.text) : [content];
-  const text = parts.filter((t): t is string => typeof t === 'string').join('\n');
+  return parts.filter((t): t is string => typeof t === 'string').join('\n');
+}
+
+function said(content: unknown): string {
+  const text = textOf(content);
   if (/^\s*<command-(name|message)>/.test(text)) return '';
   const own = text.replace(TAGS, (_all, tag: string, inner: string, closed: string) => {
     if (tag === 'pasted_content') return '[pasted text left out]';
@@ -54,13 +73,7 @@ function said(content: unknown): string {
 }
 
 // The record itself says who typed it: the same words inside a text of others do not count.
-function typedIn(line: string): Typed | null {
-  let record: Fields;
-  try {
-    record = fieldsOf(JSON.parse(line));
-  } catch {
-    return null;
-  }
+function typedIn(record: Fields): Typed | null {
   const attachment = fieldsOf(record.attachment);
   const queued = record.type === 'attachment' && attachment.type === 'queued_command';
   if (!queued && record.type !== 'user') return null;
@@ -70,6 +83,51 @@ function typedIn(line: string): Typed | null {
   const at = Date.parse(String(record.timestamp));
   const text = said(queued ? attachment.prompt : fieldsOf(record.message).content);
   return text === '' || Number.isNaN(at) ? null : { at, queued, text };
+}
+
+const timeOf = (record: Fields): number => Date.parse(String(record.timestamp));
+
+function recordOf(bytes: Buffer, start: number, stop: number): Fields {
+  try {
+    return fieldsOf(JSON.parse(bytes.toString('utf8', start, stop)));
+  } catch {
+    return {};
+  }
+}
+
+// The lines that hold a mark, each once. after: where the mark ends.
+function* marked(bytes: Buffer, mark: string): Generator<{ start: number; stop: number; after: number }> {
+  for (let at = bytes.indexOf(mark); at >= 0;) {
+    const end = bytes.indexOf(10, at);
+    const stop = end < 0 ? bytes.length : end;
+    yield { start: bytes.lastIndexOf(10, at) + 1, stop, after: at + mark.length };
+    at = bytes.indexOf(mark, stop);
+  }
+}
+
+// What a turn ended with, or nothing: a subagent's turn and one of thinking alone do not count.
+function closingOf(record: Fields): string {
+  const message = fieldsOf(record.message);
+  return record.type === 'assistant' && message.stop_reason === 'end_turn' && !record.isSidechain ? textOf(message.content) : '';
+}
+
+// The newest closing text above a line, also one from before the period.
+function closingBefore(bytes: Buffer, line: number): { start: number; text: string } | undefined {
+  for (let end = line, at = 0; (at = bytes.subarray(0, end).lastIndexOf(CLOSING)) >= 0; end = bytes.subarray(0, at).lastIndexOf(10) + 1) {
+    const start = bytes.subarray(0, at).lastIndexOf(10) + 1;
+    const text = closingOf(recordOf(bytes, start, bytes.indexOf(10, at)));
+    if (text !== '') return { start, text };
+  }
+  return undefined;
+}
+
+// The answers of a question window, one typed entry each.
+function pickedIn(record: Fields): Typed[] {
+  const at = timeOf(record);
+  return Object.entries(fieldsOf(fieldsOf(record.toolUseResult).answers)).flatMap(([question, answer]) => {
+    const text = typeof answer === 'string' ? clean(answer) : '';
+    return text === '' ? [] : [{ at, queued: false, text, re: clean(question), picked: true as const }];
+  });
 }
 
 // As bytes: a transcript can be hundreds of megabytes, and only the marked lines are parsed.
@@ -90,14 +148,97 @@ async function bytesOf(file: string, max: number): Promise<Buffer> {
   }
 }
 
-function cutText(at: number, text: string): { at: number; text: string; cut?: true } {
-  if (text.length <= HANDOFF_TEXT) return { at, text };
-  return { at, text: text.slice(0, HANDOFF_TEXT).replace(/[\uD800-\uDBFF]$/, ''), cut: true };
+function cutText(at: number, text: string, max = HANDOFF_TEXT): { at: number; text: string; cut?: true } {
+  if (text.length <= max) return { at, text };
+  return { at, text: text.slice(0, max).replace(/[\uD800-\uDBFF]$/, ''), cut: true };
 }
 
+// From the newest summary, what stands under its open work. Cut at a line end.
+function notesOf(summary: Timed): HandoffLocal['notes'] {
+  const text = cleanLines(summary.text);
+  const heading = HEADING.exec(text);
+  if (heading === null) return undefined;
+  const rest = text.slice(heading.index + heading[0].length);
+  const end = rest.search(ADDED);
+  const notes = (end < 0 ? rest : rest.slice(0, end)).trim();
+  if (notes === '') return undefined;
+  const cut = cutText(summary.at, notes, HANDOFF_NOTES);
+  return cut.cut ? { ...cut, text: cut.text.replace(/\n[^\n]*$/, '') } : cut;
+}
+
+interface Reading {
+  typed: Typed[];
+  // By time and text: a resumed session copies its records.
+  said: Map<string, Timed>;
+  pages: Map<string, number>;
+  summary?: Timed;
+}
+
+// One search for each mark, and a turn for the event loop after it: else git's limits end what has answered.
+async function readOne(bytes: Buffer, since: number, into: Reading): Promise<void> {
+  // The closing texts that a short reply has taken: the next one gets none.
+  const taken = new Set<number>();
+  for (const { start, stop } of marked(bytes, MARK)) {
+    const typed = typedIn(recordOf(bytes, start, stop));
+    if (typed === null) continue;
+    const closing = typed.text.length < HANDOFF_SHORT ? closingBefore(bytes, start) : undefined;
+    if (closing !== undefined && !taken.has(closing.start)) {
+      taken.add(closing.start);
+      Object.assign(typed, questionOf(closing.text));
+    }
+    if (typed.at >= since) into.typed.push(typed);
+  }
+  await turn();
+  for (const { start, stop } of marked(bytes, CLOSING)) {
+    const record = recordOf(bytes, start, stop);
+    const at = timeOf(record);
+    const text = at >= since ? cleanLines(closingOf(record)) : '';
+    if (text !== '') into.said.set(at + ' ' + text, { at, text });
+  }
+  await turn();
+  for (const { start, stop } of marked(bytes, SUMMARY)) {
+    const record = recordOf(bytes, start, stop);
+    const at = timeOf(record);
+    if (record.type !== 'user' || record.isCompactSummary !== true || record.isSidechain || !(at >= since)) continue;
+    const text = textOf(fieldsOf(record.message).content);
+    if (into.summary === undefined || at > into.summary.at) into.summary = { at, text };
+  }
+  await turn();
+  for (const { start, stop, after } of marked(bytes, RESULT)) {
+    const next = bytes.toString('latin1', after, after + 16);
+    const asked = next.startsWith(ASKED);
+    if (!asked && !WROTE.some((w) => next.startsWith(w))) continue;
+    const record = recordOf(bytes, start, stop);
+    const at = timeOf(record);
+    if (record.type !== 'user' || record.isSidechain || !(at >= since)) continue;
+    if (asked) {
+      into.typed.push(...pickedIn(record));
+      continue;
+    }
+    const path = fieldsOf(record.toolUseResult).filePath;
+    if (typeof path === 'string' && path.endsWith('.md')) into.pages.set(path, Math.max(at, into.pages.get(path) ?? 0));
+  }
+  await turn();
+}
+
+// A resumed session can copy its history, and a queued message is noted again when it is taken up.
+function onceEach(typed: Typed[]): Typed[] {
+  const once: Typed[] = [];
+  for (const t of typed.sort((a, b) => b.at - a.at)) {
+    const twin = once.find((o) => o.text === t.text && (t.picked
+      ? o.picked === true && o.at === t.at && o.re === t.re
+      : !o.picked && (o.at === t.at || (o.queued !== t.queued && o.at - t.at <= SAME_MS))));
+    if (twin === undefined) once.push(t);
+    else if (t.re !== undefined) twin.re ??= t.re;
+  }
+  return once;
+}
+
+const first100 = <T, U>(all: T[], shown: (entry: T) => U): HandoffList<U> => ({ total: all.length, items: all.slice(0, HANDOFF_ITEMS).map(shown) });
+
 // The newest file first, and of each its last bytes, as many as are left.
-async function typedWords(files: string[], since: number, opts: LocalOptions): Promise<HandoffLocal['typed']> {
-  const found: Typed[] = [];
+async function fromTranscripts(files: string[], since: number, opts: LocalOptions): Promise<Pick<HandoffLocal, 'typed' | 'pages' | 'said' | 'notes'>> {
+  const found: Reading = { typed: [], said: new Map(), pages: new Map() };
   let left = opts.typedBytes ?? TYPED_BYTES;
   let read = false;
   for (const file of files) {
@@ -105,19 +246,22 @@ async function typedWords(files: string[], since: number, opts: LocalOptions): P
     if (bytes === undefined) continue;
     read = true;
     left -= bytes.length;
-    for (let at = bytes.indexOf(MARK); at >= 0;) {
-      const end = bytes.indexOf(10, at);
-      const stop = end < 0 ? bytes.length : end;
-      const typed = typedIn(bytes.toString('utf8', bytes.lastIndexOf(10, at) + 1, stop));
-      if (typed !== null && typed.at >= since) found.push(typed);
-      at = bytes.indexOf(MARK, stop);
-    }
+    await readOne(bytes, since, found);
   }
-  if (!read) return undefined;
-  found.sort((a, b) => b.at - a.at);
-  // A resumed session can copy its history, and a queued message is noted again when it is taken up.
-  const once = found.filter((t, i) => !found.slice(0, i).some((o) => o.text === t.text && (o.at === t.at || (o.queued !== t.queued && o.at - t.at <= SAME_MS))));
-  return { total: once.length, items: once.slice(0, HANDOFF_ITEMS).map((t) => cutText(t.at, t.text)) };
+  const written: Array<[string, number]> = [];
+  for (const page of [...found.pages].sort((a, b) => b[1] - a[1])) {
+    if (await access(page[0]).then(() => true, () => false)) written.push(page);
+  }
+  const notes = found.summary === undefined ? undefined : notesOf(found.summary);
+  const typed = first100(onceEach(found.typed), (t) => ({
+    ...cutText(t.at, t.text), ...(t.re === undefined ? {} : { re: t.re }), ...(t.picked ? { picked: t.picked } : {}),
+  }));
+  return {
+    ...(read ? { typed } : {}),
+    pages: first100(written, ([path, at]) => ({ at, path: clean(path) })),
+    said: first100([...found.said.values()].sort((a, b) => b.at - a.at), (s) => cutText(s.at, s.text, HANDOFF_SAID)),
+    ...(notes === undefined ? {} : { notes }),
+  };
 }
 
 // Folders with a .git up to two levels below, without hidden ones, node_modules and links.
@@ -308,21 +452,17 @@ async function existing(names: string[], folder: string | null, dirs: string[], 
 export async function handoffLocal(result: HandoffResult, opts: LocalOptions = {}): Promise<HandoffLocal> {
   const session = result.session;
   const folder = session?.here === true ? session.cwd : null;
-  const local: HandoffLocal = { trees: [], quiet: 0, unread: [], files: { total: 0, items: [] } };
+  const none = { total: 0, items: [] };
+  const local: HandoffLocal = { trees: [], quiet: 0, unread: [], files: none, pages: none, said: none };
   // The files of a session of another computer are there, not here.
   if (session && !session.here) return local;
-  let dirs: string[] = [];
-  // Also when the newest run has no folder.
-  const typed = await typedWords(session?.transcripts ?? [], result.since, opts);
-  if (typed) local.typed = typed;
-  if (folder !== null) {
-    // A folder that is gone has no repositories.
-    const stand = await standing(folder, result, opts).catch(() => undefined);
-    if (stand) {
-      ({ dirs } = stand);
-      Object.assign(local, { trees: stand.trees, quiet: stand.quiet, unread: stand.unread });
-    }
-  }
-  local.files = await existing(result.files, folder, dirs, opts);
+  // Both at once: each takes most of a second. A folder that is gone has no repositories.
+  const [read, stand] = await Promise.all([
+    // Also when the newest run has no folder.
+    fromTranscripts(session?.transcripts ?? [], result.since, opts),
+    folder === null ? undefined : standing(folder, result, opts).catch(() => undefined),
+  ]);
+  Object.assign(local, read, stand && { trees: stand.trees, quiet: stand.quiet, unread: stand.unread });
+  local.files = await existing(result.files, folder, stand?.dirs ?? [], opts);
   return local;
 }

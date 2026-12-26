@@ -20,4 +20,4 @@ export const result = (over: Partial<HandoffResult> = {}): HandoffResult => ({
   owner: list([]), decisions: list([]), waits: list([]), waitsFor: list([]), people: list([]), threads: list([]), files: [], ...over,
 });
 
-export const local = (over: Partial<HandoffLocal> = {}): HandoffLocal => ({ trees: [], quiet: 0, unread: [], files: list([]), ...over });
+export const local = (over: Partial<HandoffLocal> = {}): HandoffLocal => ({ trees: [], quiet: 0, unread: [], files: list([]), pages: list([]), said: list([]), ...over });

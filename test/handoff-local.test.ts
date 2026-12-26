@@ -139,7 +139,124 @@ describe('typed words', () => {
     const r = result({ since: SINCE, session: session({ cwd: root, transcripts: [file], ...over }), files: [file] });
     const got = await handoffLocal(r, { home });
     expect(got.typed).toBeUndefined();
-    if ('here' in over) expect(got).toEqual({ trees: [], quiet: 0, unread: [], files: { total: 0, items: [] } });
+    if ('here' in over) expect(got).toEqual({ trees: [], quiet: 0, unread: [], files: { total: 0, items: [] }, pages: { total: 0, items: [] }, said: { total: 0, items: [] } });
+  });
+});
+
+describe('what the session wrote', () => {
+  const at = (ms: number): { timestamp: string } => ({ timestamp: iso(AT + ms) });
+  const closing = (text: string, over: object = {}, reason = 'end_turn'): object =>
+    ({ type: 'assistant', ...at(0), message: { stop_reason: reason, content: [{ type: 'thinking', thinking: 'no' }, { type: 'text', text }] }, ...over });
+  const summary = (content: unknown, over: object = {}): object => ({ type: 'user', isCompactSummary: true, ...at(0), message: { content }, ...over });
+  const result_ = (toolUseResult: object, over: object = {}): object => ({ type: 'user', toolUseResult, ...at(0), ...over });
+  const wrote = (filePath: string, over: object = {}, type = 'create'): object => result_({ type, filePath }, over);
+  const window = (answers: object, over: object = {}): object => result_({ questions: [], answers }, over);
+  const typedAt = (text: string, ms = 0): object => ({ type: 'user', origin: { kind: 'human' }, ...at(ms), message: { content: text } });
+  const early = { timestamp: iso(SINCE - 1) };
+
+  let n = 0;
+  function transcript(records: object[]): string {
+    const file = join(root, 'w' + String((n += 1)) + '.jsonl');
+    writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n'));
+    return file;
+  }
+  const read = (...files: object[][]): Promise<HandoffLocal> =>
+    handoffLocal(result({ since: SINCE, session: session({ transcripts: files.map(transcript) }) }), { home });
+
+  it.each<[string, object, string[]]>([
+    ['the end of a turn', closing('done'), ['done']],
+    ['its line breaks, without keys, escapes and format characters', closing('a\n\x1b[31mb\u200b sk-abc123DEF456ghi'), ['a\nb [hidden]']],
+    ['a turn that goes on', closing('x', {}, 'tool_use'), []],
+    ['thinking alone', closing('x', { message: { stop_reason: 'end_turn', content: [{ type: 'thinking' }] } }), []],
+    ['a subagent', closing('x', { isSidechain: true }), []],
+    ['another kind of record', closing('x', { type: 'user' }), []],
+    ['before the period', closing('x', early), []],
+  ])('takes as last said: %s', async (_, record, expected) => {
+    expect((await read([record])).said.items.map((s) => s.text)).toEqual(expected);
+  });
+
+  it('keeps the newest 100 closing texts, 900 characters each, and counts a copied one once', async () => {
+    const many = Array.from({ length: 100 }, (_, i) => closing('t' + String(i), at(i)));
+    const long = closing('y'.repeat(901), at(200));
+    const { said } = await read([...many, long], [long]);
+    expect([said.total, said.items.length]).toEqual([101, 100]);
+    expect(said.items[0]).toEqual({ at: AT + 200, text: 'y'.repeat(900), cut: true });
+    expect(said.items[1]!.text).toBe('t99');
+  });
+
+  const body = 'the pump\n- paint it';
+  it.each(['## 7. Pending Tasks:', '7. Pending Tasks:', '7. **Pending Tasks**', '## 8. Pending Tasks', '8. **Pending Tasks:**'])('takes the notes from under %s', async (heading) => {
+    const text = 'Summary of Pending Tasks above:\n1. Intent: x\n' + heading + '\n' + body;
+    expect((await read([summary(text)])).notes).toEqual({ at: AT, text: body });
+  });
+
+  it.each([
+    'If you need specific details from before compaction', 'The messages after this summary', 'Of the tools listed above', 'Continue the conversation from where it left off',
+  ])('ends the notes before the line "%s"', async (added) => {
+    const text = '7. Pending Tasks:\n' + body + '\n' + added + ', read it.\nmore';
+    expect((await read([summary([{ type: 'text', text }])])).notes!.text).toBe(body);
+  });
+
+  const open = '7. Pending Tasks:\nx';
+  it.each([
+    ['no such heading', summary('6. All user messages:\n- Pending Tasks')],
+    ['nothing under it', summary('7. Pending Tasks:\n')],
+    ['a summary of a subagent', summary(open, { isSidechain: true })],
+    ['a summary from before the period', summary(open, early)],
+    ['another kind of record', summary(open, { type: 'assistant' })],
+    ['the mark deeper in a record', result_({ a: { isCompactSummary: true } })],
+  ])('has no notes with %s', async (_, record) => {
+    expect((await read([record])).notes).toBeUndefined();
+  });
+
+  it('takes the notes of the newest summary only, and cuts them at a line end', async () => {
+    const long = '7. Pending Tasks:\n' + ('z'.repeat(999) + '\n').repeat(4);
+    expect((await read([summary(long, at(5))], [summary(open)])).notes).toEqual({ at: AT + 5, text: ['z', 'z', 'z'].map((z) => z.repeat(999)).join('\n'), cut: true });
+    expect((await read([summary(open), summary('no heading', at(5))])).notes).toBeUndefined();
+  });
+
+  it('gives each page it wrote once, newest first, with its newest time, if it is still there', async () => {
+    const [a, b, c] = ['a.md', 'b.md', 'c.txt'].map((f) => join(root, f)) as [string, string, string];
+    for (const file of [a, b, c]) writeFileSync(file, '');
+    const { pages } = await read([
+      wrote(a, at(1)), wrote(b, at(2), 'update'), result_({ filePath: a, oldString: 'x' }, at(3)), wrote(a, at(0)),
+      wrote(c), wrote(join(root, 'gone.md')), wrote(b, { ...at(9), isSidechain: true }), wrote(b, early), wrote(b, { ...at(9), type: 'assistant' }),
+      result_({ type: 'text', filePath: b }, at(9)), result_({ type: 'create' }),
+    ]);
+    expect(pages).toEqual({ total: 2, items: [{ at: AT + 3, path: a }, { at: AT + 2, path: b }] });
+  });
+
+  it('counts all pages and lists 100', async () => {
+    const files = Array.from({ length: 101 }, (_, i) => join(root, 'p' + String(i) + '.md'));
+    for (const file of files) writeFileSync(file, '');
+    const { pages } = await read(files.map((f, i) => wrote(f, at(i))));
+    expect([pages.total, pages.items.length, pages.items[0]!.path]).toEqual([101, 100, files[100]]);
+  });
+
+  it('takes the answers of a question window as typed words, also two alike, and a copy once', async () => {
+    const asked = window({ 'Which\ncolour?': 'blue', 'Which size?': 'blue', 'None?': '', 'Odd?': 3 });
+    const { typed } = await read([asked, window({ 'Late?': 'no' }, early), window({ 'Sub?': 'no' }, { isSidechain: true }), typedAt('blue')], [asked]);
+    expect(typed!.items.map((t) => [t.text, t.re, t.picked])).toEqual([['blue', undefined, undefined], ['blue', 'Which colour?', true], ['blue', 'Which size?', true]]);
+  });
+
+  it.each<[string, object[], Array<string | undefined>]>([
+    ['the question before it', [closing('Done. Paint it blue?'), typedAt('yes', 1)], ['Paint it blue?']],
+    ['one from before the period', [closing('Paint it?', early), typedAt('yes', 1)], ['Paint it?']],
+    ['the newest text with a question', [closing('Old?'), closing('Done.'), typedAt('yes', 1)], [undefined]],
+    ['past what does not count', [closing('Mine?'), closing('Sub?', { isSidechain: true }), closing('x', {}, 'tool_use'), result_({ a: { stop_reason: 'end_turn' } }), typedAt('yes', 1)], ['Mine?']],
+    ['no closing text above', [typedAt('yes'), closing('Later?', at(1))], [undefined]],
+    ['a long reply', [closing('Paint it?'), typedAt('y'.repeat(60), 1)], [undefined]],
+    ['a reply of 59 characters', [closing('Paint it?'), typedAt('y'.repeat(59), 1)], ['Paint it?']],
+    ['a second reply to one text', [closing('Paint it?'), typedAt('yes', 1), typedAt('and red', 2)], [undefined, 'Paint it?']],
+    ['a first reply from before the period', [closing('Paint it?', early), { ...typedAt('yes'), ...early }, typedAt('and red', 2)], [undefined]],
+  ])('gives a short reply %s', async (_, records, res) => {
+    expect((await read(records)).typed!.items.map((t) => t.re)).toEqual(res);
+  });
+
+  it('keeps the question of a queued reply that is noted again', async () => {
+    const queued = { type: 'attachment', ...at(1), attachment: { type: 'queued_command', prompt: 'yes', origin: { kind: 'human' } } };
+    const { typed } = await read([closing('Paint it?'), queued, typedAt('yes', 30_000)]);
+    expect([typed!.total, typed!.items[0]!.re]).toEqual([1, 'Paint it?']);
   });
 });
 

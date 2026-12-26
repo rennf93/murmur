@@ -1177,6 +1177,8 @@ export const HANDOFF_ITEMS = 100;
 export const HANDOFF_TEXT = 300;
 // One closing text or one own message.
 export const HANDOFF_SAID = 900;
+// The newest notes of a session about its own work.
+export const HANDOFF_NOTES = 3000;
 // A shorter reply gets the question it answers.
 export const HANDOFF_SHORT = 60;
 
@@ -1237,7 +1239,13 @@ export interface HandoffResult {
 export interface HandoffTree { repo: string; dir: string; branch: string | null; commits: Array<{ sha: string; title: string }>; files?: HandoffList<string> }
 // What the computer of the session adds. typed: missing when none of its transcripts can be read there.
 export interface HandoffLocal {
-  typed?: HandoffList<{ at: number; text: string; cut?: true }>;
+  // re: the question before a short one. picked: an answer in a question window.
+  typed?: HandoffList<{ at: number; text: string; cut?: true; re?: string; picked?: true }>;
+  // Newest first, from the transcripts: the Markdown pages it wrote that are still there, and how its turns ended.
+  pages: HandoffList<{ at: number; path: string }>;
+  said: HandoffList<{ at: number; text: string; cut?: true }>;
+  // What it wrote for itself when its context was shortened last.
+  notes?: { at: number; text: string; cut?: true };
   // Those with a commit in the period, newest first.
   trees: HandoffTree[];
   // How many repositories have none, and the names of those git took too long for.
