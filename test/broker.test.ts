@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3';
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import type { Server, Socket } from 'node:net';
@@ -34,6 +35,7 @@ import type {
   ClientMessage,
   CollectResult,
   FetchPushResult,
+  HandoffResult,
   SearchResult,
   TailResult,
   GroupsResult,
@@ -5591,5 +5593,69 @@ describe('commits over the wire', () => {
       expect(await search(agent, narrowed)).not.toHaveProperty('deeper');
     }
     expect(await search(page)).not.toHaveProperty('deeper');
+  });
+});
+
+describe('handoff over the wire', () => {
+  // Everything that would say something was read, seen or served.
+  const marks = (dbPath: string): unknown[] => {
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      return ['deliveries', 'told', 'usage_served'].map((t) => db.prepare('SELECT * FROM ' + t + ' ORDER BY 1, 2, 3').all());
+    } finally {
+      db.close();
+    }
+  };
+
+  async function room() {
+    const stack = await buildStack();
+    stack.store.upsertPeer('renn', null, null, true, Date.now());
+    const owner = await connectPeer(stack);
+    await req(owner.client, { type: 'register', clientKind: 'cli', owner: true });
+    const anna = await connectPeer(stack, { handle: 'anna' });
+    const ben = await connectPeer(stack, { handle: 'ben' });
+    await req(owner.client, { type: 'groups', action: 'create', name: 'crew', members: ['anna', 'ben'] });
+    const sent = await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['crew'], body: 'Keep it blue', kind: 'question' });
+    return { stack, owner, anna, ben, sent };
+  }
+
+  it('answers any session and marks nothing as read, seen or served', async () => {
+    const { stack, anna, ben, sent } = await room();
+    const before = marks(stack.paths.dbPath);
+    const mine = await req<HandoffResult>(anna.client, { type: 'handoff' });
+    expect(mine).toMatchObject({ what: 'session', name: 'anna', owner: { total: 1, items: [{ text: 'Keep it blue' }] }, waits: { total: 1 } });
+    const other = await req<HandoffResult>(ben.client, { type: 'handoff', session: 'anna', days: 30 });
+    expect(other.session).toMatchObject({ groups: ['crew'], here: false });
+    expect(await req<HandoffResult>(ben.client, { type: 'handoff', group: '@crew' })).toMatchObject({ what: 'group', name: 'crew' });
+    expect(await req<HandoffResult>(ben.client, { type: 'handoff', thread: sent.threadId })).toMatchObject({ what: 'thread', waits: { total: 1 } });
+    expect(marks(stack.paths.dbPath)).toEqual(before);
+  });
+
+  const BOOT = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+  it.each([
+    ['from a computer that cannot read its boot id', null, ''],
+    ['with its boot id in upper case', BOOT, BOOT.toUpperCase()],
+  ])('knows a session on its own computer %s', async (_case, hostMachine, machine) => {
+    const { stack, anna } = await room();
+    stack.store.insertSession({
+      client: 'claude', cliSessionId: 'x', handle: 'anna', hostPid: 1, hostStart: HOST_START, hostMachine,
+      hostLabel: null, hostFingerprint: null, transcriptPath: null, cwd: null, now: Date.now(),
+    });
+    expect((await req<HandoffResult>(anna.client, { type: 'handoff', machine })).session?.here).toBe(true);
+  });
+
+  it.each([
+    ['owner', {}, 'bad_request'],
+    ['unbound', {}, 'bad_request'],
+    ['anna', { session: 'nobody' }, 'unknown_handle'],
+    ['anna', { thread: 99 }, 'unknown_thread'],
+    ['anna', { group: 'nobody' }, 'unknown_group'],
+    ['anna', { days: '2' }, 'bad_request'],
+    ['anna', { session: 7 }, 'bad_request'],
+  ])('refuses %s asking %j', async (who, request, code) => {
+    const { stack, owner, anna } = await room();
+    const client = who === 'unbound' ? (await connectPeer(stack)).client : (who === 'owner' ? owner : anna).client;
+    await expect(req(client, { type: 'handoff', ...request })).rejects.toMatchObject({ code });
   });
 });

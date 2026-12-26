@@ -8,6 +8,7 @@ import { isLive, wordsOf, type MurmurCore, type PushTarget } from './core.js';
 import { nativeSend } from './native.js';
 import { Assistant, BAD_KEY, validKey } from './assistant.js';
 import { Commits } from './commits.js';
+import { handoff } from './handoff.js';
 import { PROVIDERS } from './models.js';
 import type { Models, ToolOptions } from './models.js';
 import { Ntfy } from './ntfy.js';
@@ -50,6 +51,7 @@ import type {
   FetchPushResult,
   GroupAction,
   GroupsResult,
+  HandoffResult,
   HealthResult,
   MapResult,
   HookEvent,
@@ -790,6 +792,10 @@ export class Broker {
       case 'status':
         this.answer(conn, id, type, this.handleStatus(rec));
         return;
+      // Not answer(): a handoff counts nothing as served.
+      case 'handoff':
+        this.replyOk(conn.socket, id, this.handleHandoff(conn, rec));
+        return;
       case 'health':
         this.replyOk(conn.socket, id, this.handleHealth(conn));
         return;
@@ -1487,6 +1493,21 @@ export class Broker {
     }
     const peers = status.peers.filter((p) => isLive(p.presence));
     return { ...status, peers, offline: status.peers.length - peers.length };
+  }
+
+  private handleHandoff(conn: ConnState, rec: Record<string, unknown>): HandoffResult {
+    const ask = {
+      session: optString(rec, 'session'),
+      thread: optNumber(rec, 'thread'),
+      group: optString(rec, 'group'),
+      days: optNumber(rec, 'days'),
+      machine: validBootId(rec.machine),
+    };
+    return handoff(this.store, {
+      peers: this.handleStatus({}).peers,
+      machineKey: (host) => this.core.machineKey(host),
+      group: (name) => this.core.requireGroup(name),
+    }, conn.handle, ask, Date.now());
   }
 
   private handleHealth(conn: ConnState): HealthResult {

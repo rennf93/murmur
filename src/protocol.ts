@@ -1208,7 +1208,7 @@ export interface HandoffResult {
   // Only of a session. here: its newest run was on the computer that asks; transcript only then.
   session?: {
     role: string | null; groups: string[]; client: CliName | null; cwd: string | null; machine: string | null; here: boolean;
-    presence: PresenceKind; archived: boolean; transcript?: string;
+    presence: PresenceKind; transcript?: string;
   };
   // Newest first. In waits and waitsFor the oldest is always the last one.
   owner: HandoffList<HandoffLine>;
