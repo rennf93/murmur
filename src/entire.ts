@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import type { Change } from './entire-setup.js';
 import { block, readObject, replaceFile } from './jsonfile.js';
 import { findRepos, git, repoName } from './work.js';
 import type { GitOptions, Repo } from './work.js';
@@ -10,7 +11,7 @@ import type { GitOptions, Repo } from './work.js';
 export type Mode = 'off' | 'compare' | 'record';
 export type Place = 'as-is' | 'private' | 'here' | 'code';
 export interface Picked { dir: string; shared: string; name: string; place: Place; since: number; remote?: string }
-export interface EntireFile { mode: Mode; repos: Picked[]; folders: string[]; limitMb: number; changes: unknown[] }
+export interface EntireFile { mode: Mode; repos: Picked[]; folders: string[]; limitMb: number; changes: Change[] }
 
 const MODES: readonly unknown[] = ['off', 'compare', 'record'];
 const PLACES: readonly unknown[] = ['as-is', 'private', 'here', 'code'];
@@ -38,7 +39,7 @@ export function readEntire(home: string): EntireFile {
     repos: listOf(read.repos).flatMap(picked),
     folders: listOf(read.folders).filter(isText),
     limitMb: Number.isFinite(read.limitMb) && (read.limitMb as number) > 0 ? (read.limitMb as number) : LIMIT_MB,
-    changes: listOf(read.changes),
+    changes: listOf(read.changes).filter((c): c is Change => isText(fieldsOf(c).file)),
   };
 }
 

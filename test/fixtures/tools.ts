@@ -78,3 +78,49 @@ export async function runOut(ready: () => boolean, ms: number): Promise<void> {
   vi.advanceTimersByTime(ms);
   vi.useRealTimers();
 }
+
+// Entire 0.14.1 as far as murmur meets it. FAIL or HANG name a command ('configure --force') that does its work and then fails or
+// never ends, SKIP leaves the Git hooks out, DROP has enable lose push_sessions,
+// LEAVE puts a file of another's into .entire/.
+export function fakeEntire(bin: string): { calls: () => Call[] } {
+  return fakeTool(bin, 'entire', `const path = require('path');
+const cmd = args.join(' ');
+const is = (name) => cmd.startsWith(name);
+const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
+const write = (f, text, mode) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); if (mode) fs.chmodSync(f, mode); };
+const local = '.entire/settings.local.json';
+const gitDir = () => fs.statSync('.git').isFile() ? fs.readFileSync('.git', 'utf8').slice(8).trim() : '.git';
+const hooks = () => {
+  if (process.env.SKIP) return;
+  for (const name of ['commit-msg', 'post-commit', 'post-rewrite', 'pre-push', 'prepare-commit-msg']) {
+    const file = gitDir() + '/hooks/' + name;
+    if (fs.existsSync(file) && !fs.readFileSync(file, 'utf8').includes('entire hooks git')) fs.renameSync(file, file + '.pre-entire');
+    write(file, '#!/bin/sh\\nentire hooks git ' + name + '\\nif [ -x "$0.pre-entire" ]; then "$0.pre-entire"; fi\\n', 0o755);
+  }
+};
+if (is('version')) say('Entire CLI 0.14.1');
+if (is('configure --checkpoint-push-policy manual')) {
+  write(gitDir() + '/entire/checkpoint-push-policy', 'manual\\n');
+  write(gitDir() + '/entire/checkpoint-push-policy.lock', '');
+}
+if (is('configure --force')) { write(local, JSON.stringify(read(local), null, 4)); hooks(); }
+if (is('enable --project')) {
+  const was = read(local);
+  if (process.env.DROP) delete was.strategy_options;
+  write(local, JSON.stringify(was, null, 4));
+  write('.entire/settings.json', JSON.stringify({ enabled: true }));
+  write('.entire/.gitignore', 'logs/\\ntmp/\\n');
+  const claude = read('.claude/settings.json');
+  claude.hooks = { ...claude.hooks, Stop: [...(claude.hooks?.Stop ?? []), { hooks: [{ type: 'command', command: 'entire hooks claude-code stop' }] }] };
+  claude.permissions = { ...claude.permissions, deny: [...(claude.permissions?.deny ?? []), 'Read(./.entire/metadata/**)'] };
+  write('.claude/settings.json', JSON.stringify(claude));
+  hooks();
+}
+if (is('redaction-config') && process.env.HOME) {
+  if (fs.readFileSync(process.env.HOME + '/.config/entire/settings.json', 'utf8').includes('refused')) process.exit(1);
+}
+if (process.env.LEAVE && is('configure')) write('.entire/notes.txt', 'x');
+if (process.env.FAIL && is(process.env.FAIL)) { process.stderr.write('it broke\\n'); process.exit(1); }
+if (process.env.MUTE && is(process.env.MUTE)) process.exit(3);
+if (process.env.HANG && is(process.env.HANG)) { write(process.env.HOME + '/hanging', ''); setInterval(() => {}, 1000); }`);
+}
