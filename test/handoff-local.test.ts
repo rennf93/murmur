@@ -345,7 +345,8 @@ describe('what the session wrote', () => {
   it('finds in pieces of any size what it finds in the whole', async () => {
     // Its own time stands far behind its closing text and an older time.
     const late = { type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Later?' }] }, snapshot: early, pad: 'x'.repeat(200), ...at(3) };
-    const records = [closing('Paint it?', early), result_({}, early), typedAt('yes', 1), closing('Done.', { ...at(1), snapshot: early }), typedAt('go on', 2), late];
+    const silent = closing('', { ...early, message: { stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: 'no' }] } });
+    const records = [closing('Paint it?', early), result_({}, early), silent, result_({}, early), typedAt('yes', 1), closing('Done.', { ...at(1), snapshot: early }), typedAt('go on', 2), late];
     const whole = await read(records);
     expect(whole.typed!.items.map((t) => t.re)).toEqual([undefined, 'Paint it?']);
     for (let pieceBytes = 1; pieceBytes < JSON.stringify(records).length; pieceBytes += 9) expect(await readWith({ pieceBytes }, records)).toEqual(whole);

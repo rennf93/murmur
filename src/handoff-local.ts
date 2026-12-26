@@ -149,14 +149,13 @@ function pickedIn(record: Fields): Typed[] {
   });
 }
 
-// Whether nothing above these bytes is needed: their whole records hold a closing text, which the first reply of the period may
-// answer, and no time of the period. A record can hold older times beside its own.
+// Whether nothing above these bytes is needed: they hold no time of the period, and a closing text, which the first reply of the
+// period may answer. A record can hold older times beside its own.
 function isLast(bytes: Buffer, since: string): boolean {
-  const whole = bytes.subarray(bytes.indexOf(10) + 1, bytes.lastIndexOf(10) + 1);
-  for (let at = whole.length; (at = whole.subarray(0, at).lastIndexOf(TIME)) >= 0;) {
-    if (whole.toString('latin1', at + TIME.length, at + TIME.length + since.length) >= since) return false;
+  for (let at = bytes.length; (at = bytes.subarray(0, at).lastIndexOf(TIME)) >= 0;) {
+    if (bytes.toString('latin1', at + TIME.length, at + TIME.length + since.length) >= since) return false;
   }
-  return whole.includes(CLOSING);
+  return closingBefore(bytes, bytes.length) !== undefined;
 }
 
 // As bytes: a transcript can be hundreds of megabytes, and only the marked lines are parsed.
