@@ -57,6 +57,14 @@ export function openHandoff(of) {
   });
   const foot = h('div', { class: 'win-foot' }, copy, save);
   const show = (text) => { shown = text; page.textContent = text; };
+  // The heading stands in an element of its own, so that the page and the window can scroll to it. The focus stays.
+  const showSummary = (text) => {
+    shown = text;
+    const at = text.indexOf('\n## Summary\n') + 1;
+    const heading = h('span', { text: '## Summary' });
+    page.replaceChildren(text.slice(0, at), heading, text.slice(at + heading.textContent.length));
+    heading.scrollIntoView({ block: 'start' });
+  };
 
   async function get() {
     retry.hidden = true;
@@ -71,7 +79,7 @@ export function openHandoff(of) {
       page.hidden = false;
       copy.disabled = save.disabled = false;
       show(got.page);
-      if (view) summary({ first: got.page, cost: got.cost, view, signal: stop.signal, show, extra, foot });
+      if (view) summary({ first: got.page, cost: got.cost, view, signal: stop.signal, show: showSummary, extra, foot });
     } catch (e) {
       status.textContent = e.message;
       retry.hidden = false;
@@ -80,10 +88,12 @@ export function openHandoff(of) {
 
   win('Handoff of ' + title, [
     status, retry,
-    h('p', { class: 'muted', text: 'What looks like a key is hidden, a password in a sentence is not. Read it before you pass it on.' }),
-    muted('In a new session you can type this instead:'),
+    muted('Give this page to a new session, and it goes on from here.'),
+    muted('Or type this there:'),
     h('div', { class: 'ho-command' }, h('code', { text: 'murmur handoff ' + command }), copyBtn('the command', 'murmur handoff ' + command)),
-    page, extra, foot,
+    page, extra,
+    muted('What looks like a key is hidden, a password in a sentence is not. Read it before you pass it on.'),
+    foot,
   ], null, () => stop.abort());
   get();
 }

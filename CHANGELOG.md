@@ -8,6 +8,11 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 - `murmur handoff` writes one Markdown page from which a fresh session goes on: the owner's words, current decisions, what is open, who does what, and where the work stands in Git. Where things stand comes from the session's own last words: the Markdown pages it wrote, what others last asked of it, what its last turns ended with and its own notes. The dashboard shows the same page: **Handoff** on a session, on a group and in a conversation's menu, with **Copy**, **Save** and, with the assistant on, **Add a summary** (restart the broker and the dashboard).
 
+### Changed
+
+- The tokens a button says a question costs (**What stayed open?** on a commit, **Add a summary** of a handoff) are rounded to hundreds, and at least 100.
+- On a phone, the buttons at the top of a session's or a group's page lose their icons and wrap, so none lies over the edge of the screen.
+
 ## [0.17.2] - 2026-12-26
 
 To update: restart the dashboard.

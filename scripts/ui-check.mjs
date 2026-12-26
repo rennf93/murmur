@@ -9,6 +9,12 @@ import { quiet, root, withChrome } from './chrome.mjs';
 
 const SHOTS = process.env.SHOTS;
 const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }, ...(SHOTS ? [{ width: 1024, height: 768 }] : [])];
+// The narrowest phones: every page once, to see that nothing lies over an edge.
+const NARROW = { width: 360, height: 780 };
+// What can be pressed, or is read out by a name of its own; text is found by its words.
+const READ = 'a[href], button, input, select, textarea, summary, [tabindex="0"], [aria-label], [role=img]';
+// These scroll up and down: that they can be pushed sideways too is the fault, not an excuse.
+const DOWN = '.page, .win-body, .dialog, .menu, .tv-pop';
 // Wider than a phone, and the details of a thread still open over it.
 const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
@@ -77,8 +83,18 @@ const ENTIRE = ['press:[data-k="entire-setup"]', '.en .seg2', 'press:.en .seg2 .
 const HANDOFF = ['press:.ph-btns [data-tip="One page a new session goes on from"]', '.ho-page:not([hidden])'];
 const STATES = [
   ['handoff-session', 'session/api-builder', '.att, .panel', HANDOFF],
+  // The summary comes into sight: its heading is at the top of the page and inside the window.
   ['handoff-summary', 'session/api-builder', '.att, .panel', [...HANDOFF, 'press:.ho-summary ~ .win-foot button:last-child',
-    'run:new Promise((done) => setTimeout(done, 300))', 'run:(() => { if (!document.querySelector(".ho-page").textContent.includes("## Summary")) throw new Error("no summary"); })()']],
+    'run:new Promise((done) => setTimeout(done, 300))', `run:(() => {
+      const head = document.querySelector('.ho-page span');
+      if (head?.textContent !== '## Summary') throw new Error('no summary');
+      const at = head.getBoundingClientRect();
+      const below = at.top - document.querySelector('.ho-page').getBoundingClientRect().top;
+      if (below > 30) throw new Error('the heading of the summary is ' + below + ' px below the top of the page');
+      for (const box of ['.ho-page', '.win-body:has(> .ho-page)'].map((s) => document.querySelector(s).getBoundingClientRect())) {
+        if (at.top < box.top - 1 || at.bottom > box.bottom + 1) throw new Error('the heading of the summary is out of sight: ' + at.top + ' in ' + box.top + ' to ' + box.bottom);
+      }
+    })()`]],
   ['long-title-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', [`init:${longTitle}`, ofTitle, '.tv-head']],
   ['long-title-list', 'chat?list=threads&show=all', '#threadlist [role=option]',
     [`init:${longTitle}`, 'go:Promise.resolve("chat?list=threads&show=all")', '#threadlist [role=option]']],
@@ -187,6 +203,38 @@ const HELPERS = `window.__c = {
       if (x < own.left || x > own.right || y < own.top || y > own.bottom) found.push(this.name(n) + ' under ' + this.name(hit));
     }
     return found;
+  },
+  // What lies over the left or right edge of the screen and is not in something that scrolls sideways.
+  outside(scope) {
+    const sideways = (n) => {
+      for (let p = n.parentElement; p; p = p.parentElement) {
+        if (/auto|scroll/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth + 1 && !p.matches(${JSON.stringify(DOWN)})) return true;
+      }
+      return false;
+    };
+    // Words cut with a mark end where their box does.
+    const shownOf = (n, { left, right }) => {
+      for (let p = n; p; p = p.parentElement) {
+        if (getComputedStyle(p).textOverflow !== 'ellipsis') continue;
+        const box = p.getBoundingClientRect();
+        left = Math.max(left, box.left);
+        right = Math.min(right, box.right);
+      }
+      return { left, right };
+    };
+    const over = ({ left, right }) => right - left > 1 && (left < -0.5 || right > innerWidth + 0.5);
+    const root = document.querySelector(scope) || document.body;
+    return [root, ...root.querySelectorAll('*')].filter((n) => {
+      if (!this.seen(n) || n.getBoundingClientRect().width <= 1) return false;
+      const boxes = n.matches(${JSON.stringify(READ)}) ? [n.getBoundingClientRect()] : [];
+      for (const text of n.childNodes) {
+        if (text.nodeType !== 3 || !text.textContent.trim()) continue;
+        const words = document.createRange();
+        words.selectNodeContents(text);
+        boxes.push(...[...words.getClientRects()].map((r) => shownOf(n, r)));
+      }
+      return boxes.some(over) && !sideways(n);
+    }).map((n) => this.name(n));
   },
   tip() {
     const t = document.getElementById('tip');
@@ -325,7 +373,11 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
     const at = Date.now();
     try { return await fn(); } finally { spent[part] = (spent[part] ?? 0) + Date.now() - at; }
   };
+  const edges = (scope, what) => timed('edges', async () => {
+    for (const n of new Set(await run(`window.__c.outside(${JSON.stringify(scope)})`))) fail(`${what}over the edge of the screen: ${n}`);
+  });
   const audit = (scope, what) => timed('words', async () => {
+    await edges(scope, what);
     const { bare, again, titles, excused } = await run(`window.__c.audit(${JSON.stringify(scope)})`);
     for (const [i, names] of excused.entries()) for (const n of names) covered[i].add(`${link} ${n}`);
     for (const n of new Set(bare)) fail(`${what}no tooltip: ${n}`);
@@ -672,6 +724,12 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
       return `${wrong.length ? 'FAIL' : 'ok  '} ${where}${wrong.map((w) => `\n       ${w}`).join('')}`;
     }
     await timed('load', load);
+    if (size === NARROW) {
+      await settled();
+      await edges('body', '');
+      failed.push(...wrong.map((w) => `${where}: ${w}`));
+      return `${wrong.length ? 'FAIL' : 'ok  '} ${where}${wrong.map((w) => `\n       ${w}`).join('')}`;
+    }
     await audit('body', '');
     await axe('html', '');
     await hover('body', '', 10);
@@ -729,7 +787,9 @@ let opened = 0;
 const jobs = SIZES.flatMap((size) => [...(size.width === 1024 ? [] : PAGES.map((p) => [size, p])),
   ...STATES.map((s) => [size, [s[1], s[1].split(/[/?]/)[0], s[2]], s])]);
 const over = STATES.find(([name]) => name === 'thread-commits-all');
-jobs.push([BETWEEN, [over[1], 'chat', over[2]], over]);
+jobs.push([BETWEEN, [over[1], 'chat', over[2]], over], ...PAGES.map((p) => [NARROW, p]));
+// The window of a handoff is pictured on the narrowest phones too.
+if (SHOTS) jobs.push(...STATES.filter(([name]) => name.startsWith('handoff')).map((s) => [NARROW, [s[1], 'session', s[2]], s]));
 await withChrome('murmur-ui-check-', async (bus) => {
   const done = [];
   let next = 0;

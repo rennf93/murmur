@@ -1,6 +1,6 @@
 // The window of a handoff: what it asks for, what Copy and Save give, and what closing it gives up.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type Fake, fakeBrowser } from './fixtures/dom.js';
+import { Fake, fakeBrowser } from './fixtures/dom.js';
 
 const load = async <T>(name: string): Promise<T> => await import(new URL('../dashboard/' + name, import.meta.url).href) as T;
 const { withSummary } = await load<{ withSummary: (page: string, summary: object) => string }>('handoff-text.js');
@@ -64,6 +64,26 @@ describe('the handoff window', () => {
     expect(got.used.saved.mock.calls[0]![0]).toBe(FILE);
     expect(await (got.used.saved.mock.calls[0]![1] as Blob).text()).toBe(PAGE);
     expect(got.used.said).toHaveBeenCalledWith(FILE + ', ' + String(PAGE.length) + ' B');
+  });
+
+  it('says first what to do, and what is hidden directly above Copy and Save', async () => {
+    const got = await opened(() => new Promise(() => {}));
+    const said = got.body.children.map((c) => c.textContent);
+    const at = (words: string): number => said.findIndex((text) => text.startsWith(words));
+    expect(at('Give this page to a new session, and it goes on from here.')).toBe(at('Or type this there:') - 1);
+    expect(at('Or type this there:')).toBe(at('murmur handoff ada') - 1);
+    expect(at('What looks like a key is hidden')).toBe(at('CopySave') - 1);
+  });
+
+  it('scrolls to the summary when it comes, and leaves the focus', async () => {
+    const got = await opened(server({ cost: 5200 }));
+    await got.text('Add a summary');
+    const seen: string[] = [];
+    vi.spyOn(Fake.prototype, 'scrollIntoView').mockImplementation(function (this: Fake) { seen.push(this.textContent); });
+    const focus = document.activeElement;
+    got.button('Add a summary').click();
+    await got.text('Ask again');
+    expect([seen, document.activeElement === focus]).toEqual([['## Summary'], true]);
   });
 
   it('adds a summary of the page as it first came, also when asked again', async () => {
