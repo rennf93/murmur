@@ -3,13 +3,16 @@
 import { iso } from './export-files.js';
 
 const MAX = 12_000;
-const OWNER = 3500;
-const DECISIONS = 2000;
-const WORK = 1500;
 const OPEN = 6;
-const PEOPLE = 8;
-const THREADS = 8;
-const FILES = 8;
+// The page of a session says where it stands; that of a thread or a group holds more of what was said.
+const SESSION = { owner: 2000, decisions: 900, work: 900, people: 5, threads: 5, files: 5 };
+const OTHERS = { owner: 3500, decisions: 2000, work: 1500, people: 8, threads: 8, files: 8 };
+// Only of a session: its own words in the room that the rest leaves, and what gives way when that is not enough.
+const PAGES = 5;
+const SAID = 3000;
+const SAID_LESS = 2000;
+const OPEN_LESS = 4;
+const OWNER_LESS = 1000;
 
 const cut = (text, max) => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
 // Every string goes through here, so no text of others can start a line or move a terminal.
@@ -20,6 +23,13 @@ function short(value, max, more = false) {
   return text.length > max || more ? cut(text, max) + ' [...]' : text;
 }
 
+// A line of a quoted text: it can start no heading and no code block, not even below a list or a quote of its own.
+const plain = (text) => {
+  const line = flat(text).replace(/[`~]{3,}/g, '').replace(/^((?:(?:[>*+-]|\d+[.)])\s*)*)(?:#\s*)+/, '$1').trim();
+  // A line of = or - makes a heading of the line above it.
+  return /^(?:=+|-+)$/.test(line) ? '' : line;
+};
+const quoted = (text) => String(text).split(/\r\n|[\n\r\u2028\u2029]/).map(plain).filter(Boolean).map((l) => '> ' + l);
 const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const when = (at, zone) => iso(at, zone).slice(0, 16).replace('T', ' ');
 const some = (names, shown) => names.slice(0, shown).map((n) => short(n, 48)).join(', ') +
@@ -71,8 +81,12 @@ const howTo = (result) => [
 const line = (m, zone, extra = '') => '- ' + when(m.at, zone) + ', m' + Number(m.id) + ', ' + short(m.from, 48) + extra;
 
 function ownerEntries(result, local, zone) {
-  const messages = result.owner.items.map((m) => ({ at: m.at, id: m.id, text: line(m, zone) + ': ' + short(m.text, 300, m.cut) }));
-  const typed = (local.typed?.items ?? []).map((t) => ({ at: t.at, text: '- ' + when(t.at, zone) + ', typed in the session: ' + short(t.text, 300, t.cut) }));
+  const session = result.what === 'session';
+  const asked = (m) => (session && m.re ? ', asked "' + short(m.re, 120) + '"' : '');
+  const way = (t) => (session && t.picked ? 'picked in a question window' : 'typed in the session');
+  const messages = result.owner.items.map((m) => ({ at: m.at, id: m.id, text: line(m, zone) + asked(m) + ': ' + short(m.text, 300, m.cut) }));
+  const own = (t) => '- ' + when(t.at, zone) + ', ' + way(t) + asked(t) + ': ' + short(t.text, 300, t.cut);
+  const typed = (local.typed?.items ?? []).map((t) => ({ at: t.at, text: own(t) }));
   return [...messages, ...typed].sort((a, b) => b.at - a.at);
 }
 
@@ -82,36 +96,69 @@ const moreOwner = (n) => n + ' more: `murmur_thread` with a `threadId` of Thread
 const moreDecisions = (n) => n + ' more: `murmur_search` with a word as `query`, `kinds` ["decision","pivot"] and `current` true; ' +
   '`murmur_thread` with a `threadId` reads a thread whole.';
 
-// The owner's words leave Decisions their room; what the owner's part shows is not said twice.
-function words(result, local, zone, room) {
-  const owner = ownerEntries(result, local, zone);
-  const all = result.decisions;
-  const need = fit('## Decisions', all.items.map((m) => decisionLine(m, zone)), all.total, moreDecisions, Infinity).text.length;
+// The owner's words, at most as long as asked, and the ids of the messages that they show.
+function ownerPart(result, local, zone) {
+  const entries = ownerEntries(result, local, zone);
   const total = result.owner.total + (local.typed?.total ?? 0);
-  const mine = fit('## From the owner', owner.map((e) => e.text), total, moreOwner, Math.min(OWNER, room - Math.min(DECISIONS, need)));
-  const said = new Set(owner.slice(0, mine.shown).map((e) => e.id));
+  return (budget) => {
+    const { text, shown } = fit('## From the owner', entries.map((e) => e.text), total, moreOwner, budget);
+    return { text, ids: new Set(entries.slice(0, shown).map((e) => e.id)) };
+  };
+}
+
+// What Decisions need when all of them are on the page.
+const needed = (result, zone) =>
+  fit('## Decisions', result.decisions.items.map((m) => decisionLine(m, zone)), result.decisions.total, moreDecisions, Infinity).text.length;
+
+// What the owner's part shows is not said twice.
+function decisions(result, zone, said, budget) {
+  const all = result.decisions;
   const left = all.items.filter((m) => !said.has(m.id));
-  const count = all.total - (all.items.length - left.length);
-  const rest = fit('## Decisions', left.map((m) => decisionLine(m, zone)), count, moreDecisions, room - mine.text.length);
-  return [mine.text, rest.text];
+  const total = all.total - (all.items.length - left.length);
+  return fit('## Decisions', left.map((m) => decisionLine(m, zone)), total, moreDecisions, budget).text;
+}
+
+// From the transcript of the session, else its own messages.
+function lastSaid(result, local, zone) {
+  const told = local.said.items.length > 0;
+  const { items, total } = told ? local.said : (result.own ?? { items: [], total: 0 });
+  const named = (s) => '- ' + when(s.at, zone) + (told ? '' : ', m' + Number(s.id)) + ':';
+  const entries = items.map((s) => [named(s), ...quoted(s.text), ...(s.cut ? ['> [...]'] : [])].join('\n'));
+  const where = told ? 'the transcript of the session holds them.' : '`murmur_search` with a word as `query` finds them.';
+  return (budget) => fit('## Last said', entries, total, (n) => n + ' more: ' + where, budget).text;
+}
+
+function notes(local, zone) {
+  const own = local.notes;
+  if (!own) return () => '';
+  const heading = '## Its own notes\nWritten ' + when(own.at, zone) + ', when its context was shortened.';
+  const lines = quoted(own.text);
+  return (budget) => fit(heading, lines, lines.length + (own.cut ? 1 : 0), () => '> [...]', budget).text;
+}
+
+// The largest length up to SAID that two texts can both be cut to and fit together into room.
+function share(a, b, room) {
+  if (Math.min(a, SAID) + Math.min(b, SAID) <= room) return SAID;
+  const half = Math.floor(room / 2);
+  return Math.min(a, b) <= half ? room - Math.min(a, b) : half;
 }
 
 // The newest ones, and always the oldest, which is the last one the broker sends.
-function waiting(title, list, entry) {
+function waiting(title, list, entry, shown) {
   if (!list || list.total === 0) return [];
-  if (list.total <= OPEN) return [title, ...list.items.map(entry)];
-  const more = list.total - OPEN + ' more (`murmur_thread` with a `threadId` of Threads shows them), the oldest:';
-  return [title, ...list.items.slice(0, OPEN - 1).map(entry), more, entry(list.items.at(-1))];
+  if (list.total <= shown) return [title, ...list.items.map(entry)];
+  const more = list.total - shown + ' more (`murmur_thread` with a `threadId` of Threads shows them), the oldest:';
+  return [title, ...list.items.slice(0, shown - 1).map(entry), more, entry(list.items.at(-1))];
 }
 
-function open(result, zone) {
+function open(result, zone, shown = OPEN) {
   const name = short(result.name, 80);
   const asked = (m) => line(m, zone) + ': ' + short(m.text, 140, m.cut);
   const onWhom = (m) => asked(m) + ' (on ' + some(m.on, 2) + ')';
   const lines = result.what === 'session'
-    ? [...waiting('Waits for ' + name + ':', result.waits, asked),
-      ...waiting(name.charAt(0).toUpperCase() + name.slice(1) + ' waits for:', result.waitsFor, onWhom)]
-    : waiting('Waiting for an answer:', result.waits, onWhom);
+    ? [...waiting('Waits for ' + name + ':', result.waits, asked, shown),
+      ...waiting(name.charAt(0).toUpperCase() + name.slice(1) + ' waits for:', result.waitsFor, onWhom, shown)]
+    : waiting('Waiting for an answer:', result.waits, onWhom, shown);
   return ['## Open', ...(lines.length ? lines : ['Nothing waits.'])].join('\n');
 }
 
@@ -124,17 +171,24 @@ const PRESENCE = { 'presumed-offline': 'offline' };
 const person = (p) => '- ' + short(p.handle, 48) + (p.role ? ', ' + short(p.role, 50) : '') + ', ' + short(PRESENCE[p.presence] ?? p.presence, 10) +
   ', ' + count(Number(p.messages), 'message', 'messages');
 
-const people = (result) => listed('## Who does what', result.people, PEOPLE, person,
+const people = (result, shown) => listed('## Who does what', result.people, shown, person,
   (n) => n + ' more: `murmur_status` with `all` true lists every session.');
 
-const threads = (result, zone) => listed('## Threads', result.threads, THREADS,
+const threads = (result, zone, shown) => listed('## Threads', result.threads, shown,
   (t) => '- thread ' + Number(t.threadId) + ', last ' + when(t.at, zone) + ': ' + short(t.title, 80),
   (n) => n + ' more: `murmur_thread` without a `threadId` and with `limit` 50 lists the newest threads.');
 
+// The pages it wrote, a path whole or not at all.
+function pages(local, zone) {
+  const written = local.pages.items.map((p) => ({ at: p.at, path: flat(p.path) })).filter((p) => p.path.length <= 120);
+  return listed('## Pages it wrote last\nRead the first one before you start.', { total: local.pages.total, items: written }, PAGES,
+    (p) => '- ' + when(p.at, zone) + ': ' + p.path, (n) => count(n, 'more was', 'more were') + ' written.');
+}
+
 // A path is shown whole or not at all, and one that would start a heading or a fence gets ./ before it.
-function files(local) {
+function files(local, shown) {
   const paths = local.files.items.map(flat).filter((p) => p.length <= 120).map((p) => '- ' + (/^[\w./~]/.test(p) ? '' : './') + p);
-  return listed('## Files named', { total: local.files.total, items: paths }, FILES, (p) => p,
+  return listed('## Files named', { total: local.files.total, items: paths }, shown, (p) => p,
     (n) => count(n, 'more is', 'more are') + ' named in these threads.');
 }
 
@@ -149,7 +203,7 @@ function tree(t) {
   return rows.join('\n');
 }
 
-function work(local) {
+function work(local, max) {
   const { trees, quiet, unread } = local;
   if (!trees.length && !quiet && !unread.length) return '';
   const left = (worktrees) => {
@@ -166,16 +220,51 @@ function work(local) {
   let best = '';
   for (let k = 0; k <= entries.length; k += 1) {
     const text = ['## Where the work stands', ...entries.slice(0, k), ...left(entries.length - k)].join('\n');
-    if (text.length <= WORK) best = text;
+    if (text.length <= max) best = text;
   }
   return best;
 }
 
+const filled = (parts) => parts.filter(Boolean);
+
+// The room that the fixed sections leave for so many others, each with its break, and the break at the end.
+const roomFor = (fixed, others) => MAX - filled(fixed).join('\n\n').length - others * '\n\n'.length - 1;
+
+// Too much at once: first its own words are cut to SAID_LESS each, then fewer of what waits, then less of the owner, then its own words as far as needed.
+function sessionParts(result, local, zone, before, after) {
+  const [said, ownNotes, owner] = [lastSaid(result, local, zone), notes(local, zone), ownerPart(result, local, zone)];
+  const keep = Math.min(SESSION.decisions, needed(result, zone));
+  const wanted = [said(SAID).length, ownNotes(SAID).length];
+  const taken = (cap) => said(cap).length + ownNotes(cap).length;
+  const fixed = (shown) => [...before, pages(local, zone), open(result, zone, shown), ...after];
+  let room = roomFor(fixed(OPEN), 4);
+  let mine = owner(SESSION.owner);
+  let cap = Math.max(SAID_LESS, share(...wanted, room - keep - mine.text.length));
+  let shown = OPEN;
+  if (taken(cap) + mine.text.length + keep > room) {
+    shown = OPEN_LESS;
+    room = roomFor(fixed(shown), 4);
+    mine = owner(Math.max(OWNER_LESS, Math.min(SESSION.owner, room - keep - taken(cap))));
+    cap = Math.min(cap, share(...wanted, room - keep - mine.text.length));
+  }
+  const words = [said(cap), ownNotes(cap), mine.text];
+  const rest = decisions(result, zone, mine.ids, room - words.join('').length);
+  return [...before, pages(local, zone), ...words, rest, open(result, zone, shown), ...after];
+}
+
+// The owner's words leave Decisions their room.
+function otherParts(result, local, zone, before, after) {
+  const fixed = [...before, open(result, zone), ...after];
+  const room = roomFor(fixed, 2);
+  const mine = ownerPart(result, local, zone)(Math.min(OTHERS.owner, room - Math.min(OTHERS.decisions, needed(result, zone))));
+  return [...before, mine.text, decisions(result, zone, mine.ids, room - mine.text.length), open(result, zone), ...after];
+}
+
 /** The Markdown page of a handoff, at most 12,000 characters whatever comes in. */
 export function handoffText(result, local, zone) {
-  const before = [head(result, zone), elsewhere(result), howTo(result)].filter(Boolean);
-  const after = [open(result, zone), people(result), threads(result, zone), work(local), files(local)].filter(Boolean);
-  // Three breaks: around the two parts that share what is left.
-  const room = MAX - [...before, ...after].join('\n\n').length - '\n\n'.length * 2 - 1;
-  return [...before, ...words(result, local, zone, room), ...after].filter(Boolean).join('\n\n') + '\n';
+  const session = result.what === 'session';
+  const limit = session ? SESSION : OTHERS;
+  const before = filled([head(result, zone), elsewhere(result), howTo(result)]);
+  const after = filled([people(result, limit.people), threads(result, zone, limit.threads), work(local, limit.work), files(local, limit.files)]);
+  return filled((session ? sessionParts : otherParts)(result, local, zone, before, after)).join('\n\n') + '\n';
 }
