@@ -399,14 +399,14 @@ describe('reading', () => {
   });
 
   it.each<[string, number]>([['claude', 3600], ['codex', 10_000], ['hummin', 0], ['local', 0]])(
-    'estimates a question for %s as its characters / 2.1 and %i for the provider\'s own prompt', async (provider, own) => {
+    'estimates a question for %s as its characters / 2.1 and %i for the provider\'s own prompt, in hundreds', async (provider, own) => {
       await reported(made({ sha: real }));
       new AssistantFile(home).update((s) => { Object.assign(s, { on: true, provider, address: 'http://127.0.0.1:1' }); });
       assistant.reload();
       const { cost } = await commits.one('acme/rocket', real);
       answers = [{ open: [], dropped: [] }];
       expect((await commits.open('acme/rocket', real)).ok).toBe(true);
-      expect(cost).toBe(Math.ceil((asked[0]!.rules.length + asked[0]!.body.length) / 2.1) + own);
+      expect(cost).toBe(Math.max(1, Math.round((Math.ceil((asked[0]!.rules.length + asked[0]!.body.length) / 2.1) + own) / 100)) * 100);
     });
 
   it('gives one commit with the likely tokens only where it can be asked, else why not', async () => {
@@ -414,7 +414,7 @@ describe('reading', () => {
     expect(await commits.one('acme/rocket', real)).toMatchObject({ why: 'the assistant is off' });
     new AssistantFile(home).update((s) => { s.on = true; });
     assistant.reload();
-    expect((await commits.one('acme/rocket', real)).cost).toBeGreaterThan(100);
+    expect((await commits.one('acme/rocket', real)).cost).toBeGreaterThanOrEqual(100);
     expect(await commits.one('acme/rocket', sha('b1'))).toMatchObject({ why: 'no checkpoint of this commit can be read on this computer' });
     // An export asks nothing: no transcript is read, so neither of the two.
     for (const field of ['cost', 'why']) expect(await commits.one('acme/rocket', real, false)).not.toHaveProperty(field);

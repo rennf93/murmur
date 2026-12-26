@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Assistant, AssistantFile, offSetup, RULES, line, secret, spread } from '../src/assistant.js';
+import { likelyTokens, Assistant, AssistantFile, offSetup, RULES, line, secret, spread } from '../src/assistant.js';
 import type { AssistantSetup } from '../src/assistant.js';
 import { MurmurCore } from '../src/core.js';
 import { ModelError } from '../src/models.js';
@@ -781,5 +781,18 @@ describe('the key of a local server', () => {
     const read = () => new AssistantFile(home).read();
     if (fine) expect(read().key).toBeNull();
     else expect(read).toThrow('fix or delete it');
+  });
+});
+
+describe('the likely tokens of a question', () => {
+  it.each<[Parameters<typeof likelyTokens>[0], number, number]>([
+    ['claude', 12_365, 9500],
+    ['claude', 0, 3600],
+    ['codex', 210, 10_100],
+    ['local', 0, 100],
+    ['local', 210, 100],
+    ['local', 315, 200],
+  ])('are told in hundreds and never as none: %s with %i characters', (provider, chars, tokens) => {
+    expect(likelyTokens(provider, chars)).toBe(tokens);
   });
 });
