@@ -154,7 +154,8 @@ describe('a date out of order', () => {
     const dir = join(root, 'order');
     newRepo(dir);
     commit(dir, 'Kept' + trailer('A'), [], iso(MADE));
-    for (const hours of [2, 3, 4, 5, 6, 7]) commit(dir, 'Older than since', [], iso(MADE - hours * 3_600_000));
+    // One git for each, not the three of commit().
+    for (const hours of [2, 3, 4, 5, 6, 7]) git(dir, ['commit', '-q', '--allow-empty', '-m', 'Older than since'], '', { GIT_COMMITTER_DATE: iso(MADE - hours * 3_600_000) });
     checkpoint(dir, 'A', [['s1']]);
     expect((await run(home([], [picked(dir, MADE - 1000)]))).missed.map((m) => m.title)).toEqual(['Kept']);
   });

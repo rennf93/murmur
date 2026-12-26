@@ -7,7 +7,7 @@ import { inspect, readEntire, writeEntire } from '../src/entire.js';
 import type { FoundRepo } from '../src/entire.js';
 import { journaled, placeOf, setUp, setWords, takeBack } from '../src/entire-setup.js';
 import type { ToolOptions } from '../src/models.js';
-import { commit, fakeEntire, fakeHosts, git, newRepo, runOut, scriptTool } from './fixtures/tools.js';
+import { askedOf, commit, fakeEntire, fakeHosts, git, newRepo, runOut, scriptTool } from './fixtures/tools.js';
 
 // No real entire may be reached, also in a test without one on its PATH.
 vi.mock('../src/models.js', async (importOriginal) => {
@@ -42,8 +42,7 @@ let user = '';
 let home = '';
 
 const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
-const asked = (): Array<{ args: string[]; cwd: string; env: Record<string, string> }> =>
-  readFileSync(join(root, 'asked'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; cwd: string; env: Record<string, string> });
+const asked = () => askedOf(join(root, 'asked'));
 
 const opts = (extra: NodeJS.ProcessEnv = {}, path = [bin, gitOnly]): ToolOptions =>
   ({ env: { PATH: path.join(':'), HOME: user, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...extra } });
@@ -134,8 +133,8 @@ describe('who can read a place', () => {
     await placeOf('https://ada:s3cret@example.com/acme/hidden.git', caller);
     const [first, second] = asked();
     expect(first!.args).toEqual(['-c', 'credential.helper=', 'ls-remote', '--', 'https://example.com/acme/hidden.git', 'HEAD']);
-    // The stand-in's shell adds PWD and SHLVL, macOS the encoding.
-    expect(Object.keys(first!.env).filter((k) => !['__CF_USER_TEXT_ENCODING', 'PWD', 'SHLVL'].includes(k)).sort()).toEqual(
+    // The stand-in's shell adds PWD, SHLVL and _, macOS the encoding.
+    expect(Object.keys(first!.env).filter((k) => !['__CF_USER_TEXT_ENCODING', 'PWD', 'SHLVL', 'OLDPWD', '_'].includes(k)).sort()).toEqual(
       ['GIT_ALLOW_PROTOCOL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LC_ALL', 'PATH']);
     expect(first!.env.HOME).not.toBe(user);
     expect(existsSync(first!.env.HOME!)).toBe(false);

@@ -19,7 +19,7 @@ export function scriptTool(dir: string, name: string, body: string): void {
 
 // A stand-in for a command line tool: a small script that notes each call and then runs `body`, which has args, input and say().
 export function fakeTool(dir: string, name: string, body: string): { calls: () => Call[] } {
-  const log = join(dir, name + '.calls');
+  const log = join(dir, name.replace(/-node$/, '') + '.calls');
   scriptTool(dir, name, `const fs = require('fs');
 const args = process.argv.slice(2);
 const input = fs.readFileSync(0, 'utf8');
@@ -83,7 +83,7 @@ export async function runOut(ready: () => boolean, ms: number): Promise<void> {
 // never ends, SKIP leaves the Git hooks out, DROP has enable lose push_sessions,
 // LOSE names a repository whose committed settings lose it at the next version call, LEAVE puts a file of another's into .entire/.
 export function fakeEntire(bin: string): { calls: () => Call[] } {
-  return fakeTool(bin, 'entire', `const path = require('path');
+  const stand = fakeTool(bin, 'entire-node', `const path = require('path');
 const cmd = args.join(' ');
 const is = (name) => cmd.startsWith(name);
 const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
@@ -134,21 +134,39 @@ if (process.env.LEAVE && is('configure')) write('.entire/notes.txt', 'x');
 if (process.env.FAIL && is(process.env.FAIL)) { process.stderr.write('it broke\\n'); process.exit(1); }
 if (process.env.MUTE && is(process.env.MUTE)) process.exit(3);
 if (process.env.HANG && is(process.env.HANG)) { write(process.env.HOME + '/hanging', ''); setInterval(() => {}, 1000); }`);
+  // The version alone is answered in shell, and not noted: it is asked often and starting node is slow.
+  writeFileSync(join(bin, 'entire'), `#!/bin/sh
+[ "$*" = version ] && [ -z "$LOSE$FAIL$MUTE$HANG" ] && { echo 'Entire CLI 0.14.1'; exit 0; }
+exec '${process.execPath}' '${join(bin, 'entire-node')}' "$@"
+`);
+  chmodSync(join(bin, 'entire'), 0o755);
+  return stand;
 }
 
 // A git that answers ls-remote as hosts do, by the name of the repository; all else is real git. Each question goes into `log`.
-// A shell script hands the rest on: starting node for every call of git makes tests slow.
+// All in shell: starting node for every call of git makes tests slow.
 export function fakeHosts(dir: string, realGit: string, log: string): void {
-  scriptTool(dir, 'ls-remote', `const fs = require('fs');
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), env: process.env }) + '\\n');
-const url = args.at(-2);
-const stranger = process.env.GIT_ALLOW_PROTOCOL === 'https';
-const no = (text) => { process.stderr.write(text + '\\n'); process.exit(128); };
-if (url.includes('open')) process.exit(0);
-if (url.includes('nohost')) no('fatal: Could not resolve host');
-if (stranger) no(url.includes('denied') ? 'fatal: Authentication failed' : "fatal: could not read Username for 'https://x'");
-if (url.includes('gone') || (url.includes('sshonly') && url.startsWith('https'))) no('fatal: not found');`);
-  writeFileSync(join(dir, 'git'), `#!/bin/sh\ncase " $* " in *" ls-remote "*) exec '${join(dir, 'ls-remote')}' "$@";; *) exec '${realGit}' "$@";; esac\n`);
+  writeFileSync(join(dir, 'git'), `#!/bin/sh
+case " $* " in *" ls-remote "*) ;; *) exec '${realGit}' "$@";; esac
+{ for a; do printf 'arg %s\\n' "$a"; done; /usr/bin/env; echo end; } >> '${log}'
+while [ $# -gt 2 ]; do shift; done
+url=$1
+no() { echo "$1" >&2; exit 128; }
+case $url in *open*) exit 0;; *nohost*) no 'fatal: Could not resolve host';; esac
+if [ "$GIT_ALLOW_PROTOCOL" = https ]; then
+  case $url in *denied*) no 'fatal: Authentication failed';; *) no "fatal: could not read Username for 'https://x'";; esac
+fi
+case $url in *gone*|https*sshonly*) no 'fatal: not found';; esac
+`);
   chmodSync(join(dir, 'git'), 0o755);
 }
+
+// What that git was asked: the arguments and the environment of each question.
+export const askedOf = (log: string): Array<{ args: string[]; env: Record<string, string> }> =>
+  textOf(log).split('\nend\n').filter(Boolean).map((call) => {
+    const all = call.split('\n');
+    return {
+      args: all.filter((l) => l.startsWith('arg ')).map((l) => l.slice(4)),
+      env: Object.fromEntries(all.filter((l) => !l.startsWith('arg ')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])),
+    };
+  });

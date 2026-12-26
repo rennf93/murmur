@@ -8,7 +8,7 @@ import { readState } from '../src/entire-record.js';
 import { held, look, pass, upload } from '../src/entire-upload.js';
 import type { UploadOptions } from '../src/entire-upload.js';
 import type { ToolOptions } from '../src/models.js';
-import { checkpointRef, commit, fakeEntire, fakeHosts, git, newRepo, runOut, scriptTool, textOf } from './fixtures/tools.js';
+import { checkpointRef, commit, fakeEntire, fakeHosts, git, newRepo, runOut, textOf } from './fixtures/tools.js';
 
 // No real entire may be reached, also in a test without one on its PATH.
 vi.mock('../src/models.js', async (importOriginal) => {
@@ -65,18 +65,21 @@ function newer(message: string, id = ID): void {
   const after = git(dir, ['commit-tree', before + '^{tree}', '-p', before, '-F', '-'], message);
   git(dir, ['update-ref', 'refs/entire/checkpoints/' + id.slice(-2).toLowerCase() + '/' + id, after]);
 }
-const PASS = `process.exit(require('child_process').spawnSync(${JSON.stringify(join(hosts, 'git'))}, a, { stdio: 'inherit' }).status)`;
-// A git that does this instead once its arguments hold the mark.
+// A git that does this instead once its arguments hold the mark. In shell, where $here is its folder.
+const PASS = (): string => `exec '${join(hosts, 'git')}' "$@"`;
 function gitThat(mark: string, then: string, first = ''): { path: string[]; up: () => boolean } {
   const odd = join(dirname(dir), 'odd');
   mkdirSync(odd, { recursive: true });
-  scriptTool(odd, 'git', `const a = process.argv.slice(2);
+  writeFileSync(join(odd, 'git'), `#!/bin/sh
+here='${odd}'
 ${first}
-if (a.join(' ').includes('${mark}')) { require('fs').writeFileSync(__dirname + '/up', 'x'); ${then}; }
-else { ${PASS}; }`);
+case " $* " in *'${mark}'*) echo x > "$here/up"; ${then};; esac
+${PASS()}
+`, { mode: 0o755 });
   return { path: [odd, bin, gitOnly], up: () => textOf(join(odd, 'up')) !== '' };
 }
-const NEVER_ENDS = 'setInterval(() => {}, 1000)';
+// Ends only when it is killed.
+const NEVER_ENDS = 'exec /usr/bin/tail -f /dev/null';
 const pushes = (): string[][] => entire.calls().filter((c) => c.args[1] === 'push').map((c) => c.args.slice(2, -1));
 const said = () => readState(home).uploads[join(dir, '.git')]!;
 
@@ -256,7 +259,7 @@ describe('the upload', () => {
     strategy({});
     made({ 'a.txt': 'clean' });
     waiting([ID], { checkpoint_sync_remote: 'origin', checkpoint_sync_remote_source: 'origin' });
-    await upload(home, opts({}, {}, gitThat('get-url', 'process.exit(0)').path));
+    await upload(home, opts({}, {}, gitThat('get-url', 'exit 0').path));
     expect(pushes()).toEqual([]);
     expect(said().why).toContain('no origin');
   });
@@ -268,8 +271,8 @@ describe('the upload', () => {
   it.each<[string, () => void, () => string[] | undefined]>([
     ['whose commit is not there', () => waiting([ID], { checkpoints: [{ checkpoint_id: ID, commit: at(ID) }, { checkpoint_id: SECOND, commit: 'a'.repeat(40) }] }), () => undefined],
     ['with a missing object', () => { waiting([ID, SECOND]); gone(); }, () => undefined],
-    ['of which git lists no version', () => waiting([ID, SECOND]), () => gitThat('rev-list ' + at(SECOND), 'process.exit(0)').path],
-    ['of which git does not give every object', () => waiting([ID, SECOND]), () => gitThat('rev-list ' + at(SECOND), 'process.exit(1)').path],
+    ['of which git lists no version', () => waiting([ID, SECOND]), () => gitThat('rev-list ' + at(SECOND), 'exit 0').path],
+    ['of which git does not give every object', () => waiting([ID, SECOND]), () => gitThat('rev-list ' + at(SECOND), 'exit 1').path],
   ])('holds only the checkpoint %s', async (_name, set, path) => {
     made({ 'a.txt': 'clean' });
     made({ 'a.txt': 'other' }, SECOND);
@@ -285,7 +288,7 @@ describe('the upload', () => {
   it('holds a checkpoint when git ends before it has given every object', async () => {
     made({ 'a.txt': 'clean' });
     waiting();
-    await upload(home, opts({}, {}, gitThat('cat-file', 'process.exit(0)').path));
+    await upload(home, opts({}, {}, gitThat('cat-file', 'exit 0').path));
     expect(pushes()).toEqual([]);
     expect(said()).toMatchObject({ held: 1, kinds: ['something that cannot be read'] });
   });
@@ -298,11 +301,11 @@ describe('the upload', () => {
   };
   it.each<[string, () => void, () => string[], string]>([
     ['the settings change', () => waiting(),
-      () => gitThat('cat-file', `require('fs').writeFileSync(${JSON.stringify(join(dir, '.entire', 'settings.local.json'))}, '{}'); ${PASS}`).path, 'another place'],
+      () => gitThat('cat-file', `echo '{}' > '${join(dir, '.entire', 'settings.local.json')}'`).path, 'another place'],
     ['the place becomes public', () => waiting(),
-      () => gitThat('cat-file', PASS, `if (a.includes('ls-remote') && require('fs').existsSync(__dirname + '/up')) process.exit(0);`).path, '(public)'],
+      () => gitThat('cat-file', ':', `case " $* " in *' ls-remote '*) [ -f "$here/up" ] && exit 0;; esac`).path, '(public)'],
     ['a push address of the code changes', code,
-      () => gitThat('cat-file', `require('child_process').execFileSync(${JSON.stringify(realGit)}, ['-C', ${JSON.stringify(dir)}, 'remote', 'set-url', '--push', 'origin', 'https://example.com/acme/else.git']); ${PASS}`).path, 'another place'],
+      () => gitThat('cat-file', `'${realGit}' -C '${dir}' remote set-url --push origin https://example.com/acme/else.git`).path, 'another place'],
   ])('sends nothing when %s while the look reads', async (_name, set, path, why) => {
     made({ 'a.txt': 'clean' });
     set();
@@ -322,9 +325,9 @@ describe('the upload', () => {
   });
 
   it.each([
-    ['list its objects', '--objects', 'process.exit(1)'],
+    ['list its objects', '--objects', 'exit 1'],
     // The first cat-file is the look, the second the search.
-    ['read them', 'cat-file', `require('fs').appendFileSync(__dirname + '/n', 'x'); if (require('fs').statSync(__dirname + '/n').size > 1) process.exit(1); process.exit(require('child_process').spawnSync('git', a, { stdio: 'inherit', env: { ...process.env, PATH: process.env.PATH.split(':').slice(1).join(':') } }).status)`],
+    ['read them', 'cat-file', '[ -e "$here/n" ] && exit 1; : > "$here/n"'],
   ])('holds a value when the search of what is published cannot %s', async (_name, mark, then) => {
     publish('here ' + KEY);
     made({ 'a.txt': KEY });
