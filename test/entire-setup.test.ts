@@ -50,7 +50,7 @@ if (!args.includes('ls-remote')) {
   process.exit(run.status);
 }
 fs.appendFileSync(${JSON.stringify(join(root, 'asked'))}, JSON.stringify({ args, cwd: process.cwd(), env: process.env }) + '\\n');
-const url = args.at(-1);
+const url = args.at(-2);
 const stranger = process.env.GIT_ALLOW_PROTOCOL === 'https';
 const no = (text) => { process.stderr.write(text + '\\n'); process.exit(128); };
 if (url.includes('open')) process.exit(0);
@@ -138,12 +138,12 @@ describe('who can read a place', () => {
     const caller = opts({ GIT_ASKPASS: '/x/askpass', GIT_DIR: '/x/dir', SSH_AUTH_SOCK: '/x/sock' }, [hosts, bin, gitOnly]);
     await placeOf('https://ada:s3cret@example.com/acme/hidden.git', caller);
     const [first, second] = asked();
-    expect(first!.args).toEqual(['-c', 'credential.helper=', 'ls-remote', '--', 'https://example.com/acme/hidden.git']);
+    expect(first!.args).toEqual(['-c', 'credential.helper=', 'ls-remote', '--', 'https://example.com/acme/hidden.git', 'HEAD']);
     expect(Object.keys(first!.env).filter((k) => k !== '__CF_USER_TEXT_ENCODING').sort()).toEqual(
       ['GIT_ALLOW_PROTOCOL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LC_ALL', 'PATH']);
     expect(first!.env.HOME).not.toBe(user);
     expect(existsSync(first!.env.HOME!)).toBe(false);
-    expect(second!.args).toEqual(['ls-remote', '--', 'https://example.com/acme/hidden.git']);
+    expect(second!.args).toEqual(['ls-remote', '--', 'https://example.com/acme/hidden.git', 'HEAD']);
     expect(second!.env).toMatchObject({ HOME: user, GIT_ASKPASS: '/x/askpass', GIT_TERMINAL_PROMPT: '0' });
     expect(second!.env.GIT_DIR).toBeUndefined();
   });
@@ -235,11 +235,12 @@ describe('setting up', () => {
     ['enable', true, { FAIL: 'enable' }, () => {}, 'enable --project --agent claude-code --telemetry=false failed'],
     ['the read back', false, { SKIP: '1' }, () => {}, 'did not take the setup'],
     ['push_sessions dropped from the local settings', true, { DROP: '1' }, () => {}, 'did not take the setup'],
+    ['push_sessions lost from the committed settings', true, { LOSE: '1' }, () => {}, 'did not take the setup'],
   ])('leaves the repository as it was when %s fails', async (_name, project, env, broken, reason) => {
     ownHook();
     broken();
     const before = world(dir);
-    const result = await (project ? whole : here)(opts(env));
+    const result = await (project ? whole : here)(opts(env.LOSE ? { LOSE: dir } : env));
     expect(result?.reason).toContain(reason);
     expect(world(dir)).toEqual(before);
     expect(readEntire(home).changes).toEqual([]);
@@ -273,7 +274,7 @@ describe('setting up', () => {
     expect(murmur.dead).toBe(true);
     murmur.dead = false;
     expect(readEntire(home).changes.some((c) => c.left === null)).toBe(true);
-    expect(await takeBack(home, null, opts())).toEqual([]);
+    expect(await takeBack(home, null)).toEqual([]);
     expect(world(dir)).toEqual(before);
   });
 });
@@ -287,15 +288,16 @@ describe('taking back', () => {
     // What a session leaves behind.
     write(join(dir, '.entire', 'logs', 'entire.log'), 'x');
     mkdirSync(join(dir, '.entire', 'tmp'), { recursive: true });
+    mkdirSync(join(dir, '.entire', 'metadata', 'a-session'), { recursive: true });
     write(join(dir, '.entire', '.gitignore'), 'logs/\ntmp/\nmore\n');
-    expect(await takeBack(home, shared(), opts({}, [gitOnly]))).toEqual([]);
+    expect(await takeBack(home, shared())).toEqual([]);
     expect(world(dir)).toEqual(before);
     expect(readEntire(home).changes).toEqual([]);
   });
 
   it('leaves other repositories alone, and drops one that is gone', async () => {
     expect(await here()).toBeNull();
-    expect(await takeBack(home, '/another/.git', opts())).toEqual([]);
+    expect(await takeBack(home, '/another/.git')).toEqual([]);
     expect(readEntire(home).changes.length).toBeGreaterThan(0);
     rmSync(dir, { recursive: true });
     expect(await takeBack(home, null)).toEqual([]);
@@ -307,7 +309,7 @@ describe('taking back', () => {
     expect(await here()).toBeNull();
     const hook = hookFile('pre-push');
     writeFileSync(hook, readFileSync(hook, 'utf8') + 'echo more\n');
-    const left = await takeBack(home, null, opts());
+    const left = await takeBack(home, null);
     expect(left).toEqual([
       { file: hook, why: 'changed since murmur set it up: take these lines out', lines: ['entire hooks git pre-push'] },
       { file: hook + '.pre-entire', why: 'the hook beside it still calls it' },
@@ -315,10 +317,10 @@ describe('taking back', () => {
     expect(readFileSync(hook + '.pre-entire', 'utf8')).toBe('#!/bin/sh\necho mine\n');
     expect(existsSync(hookFile('post-commit'))).toBe(false);
     // Said again until it is done, and done once the owner took the lines out and the hook is theirs again.
-    expect(await takeBack(home, null, opts())).toEqual(left);
+    expect(await takeBack(home, null)).toEqual(left);
     write(hook, '#!/bin/sh\necho mine\n', 0o700);
     rmSync(hook + '.pre-entire');
-    expect(await takeBack(home, null, opts())).toEqual([]);
+    expect(await takeBack(home, null)).toEqual([]);
   });
 
   it('gives the own hook back where Entire\'s was deleted', async () => {
@@ -326,20 +328,20 @@ describe('taking back', () => {
     const before = world(dir);
     expect(await here()).toBeNull();
     rmSync(hookFile('pre-push'));
-    expect(await takeBack(home, null, opts())).toEqual([]);
+    expect(await takeBack(home, null)).toEqual([]);
     expect(world(dir)).toEqual(before);
   });
 
-  it('keeps .entire/ with a file of the owner, and the exclude line with it', async () => {
+  it.each(['mine.txt', 'metadata/a-session/full.jsonl'])('keeps .entire/ with %s in it, and the exclude line with it', async (name) => {
     expect(await here()).toBeNull();
-    write(join(dir, '.entire', 'mine.txt'), 'x');
-    expect(await takeBack(home, null, opts())).toEqual([
+    write(join(dir, '.entire', ...name.split('/')), 'x');
+    expect(await takeBack(home, null)).toEqual([
       { file: join(dir, '.entire'), why: 'it holds files that are not murmur\'s' },
       { file: join(shared(), 'info', 'exclude'), why: '.entire/ is still there, and would show up in git status' },
     ]);
     expect(git(dir, ['status', '--short'])).toBe('');
-    rmSync(join(dir, '.entire', 'mine.txt'));
-    expect(await takeBack(home, null, opts())).toEqual([]);
+    rmSync(join(dir, '.entire', ...name.split('/')));
+    expect(await takeBack(home, null)).toEqual([]);
     expect(existsSync(join(dir, '.entire'))).toBe(false);
   });
 
@@ -357,7 +359,7 @@ describe('taking back', () => {
     now.permissions.deny.push('Read(secret)');
     write(claude, now);
     // The files stay, so the folder does.
-    expect((await takeBack(home, null, opts())).map((l) => l.file)).toEqual([join(dir, '.entire')]);
+    expect((await takeBack(home, null)).map((l) => l.file)).toEqual([join(dir, '.entire')]);
     expect(json(local)).toEqual({ log_level: 'debug' });
     expect(json(committed)).toEqual({ owner: 1 });
     expect(json(claude)).toEqual({ model: 'x', permissions: { allow: ['a'], deny: ['Read(secret)'] },
@@ -369,26 +371,26 @@ describe('taking back', () => {
     const claude = join(dir, '.claude', 'settings.json');
     const { hooks, permissions } = json(claude);
     writeFileSync(claude, JSON.stringify({ hooks, ...(rule ? { permissions } : {}) }) + '\n');
-    expect(await takeBack(home, null, opts())).toEqual([]);
+    expect(await takeBack(home, null)).toEqual([]);
     expect(existsSync(join(dir, '.claude'))).toBe(false);
   });
 
   it('puts back what it can of the rest', async () => {
     write(join(shared(), 'info', 'exclude'), '*.log\n');
     expect(await whole()).toBeNull();
-    await takeBack(home, null, opts());
+    await takeBack(home, null);
     expect(await here()).toBeNull();
     const exclude = join(shared(), 'info', 'exclude');
     const policy = join(shared(), 'entire', 'checkpoint-push-policy');
     write(exclude, '*.log\n.entire/\nbuild/\n');
     write(policy, 'automatic\n');
     write(join(dir, '.entire', 'settings.local.json'), 'not json');
-    const left = await takeBack(home, null, opts());
+    const left = await takeBack(home, null);
     expect(left.map((l) => l.file)).toEqual([join(dir, '.entire', 'settings.local.json'), policy, join(dir, '.entire'), exclude]);
     expect(left[1]!.why).toBe('changed since murmur wrote it');
     rmSync(join(dir, '.entire'), { recursive: true });
     rmSync(policy);
-    expect(await takeBack(home, null, opts())).toEqual([]);
+    expect(await takeBack(home, null)).toEqual([]);
     // The owner's line stays, murmur's goes.
     expect(readFileSync(exclude, 'utf8')).toBe('*.log\nbuild/\n');
   });
@@ -413,16 +415,28 @@ describe('the words that must never be in a checkpoint', () => {
     const murmurs = everywhere(home) + readEntire(home).changes.map((c) => Buffer.from(c.had ?? '', 'base64').toString()).join();
     expect(murmurs).not.toMatch(/Zebra|crane|other/);
     expect(readdirSync(home)).toEqual(['entire.json']);
-    expect(await takeBack(home, null, opts())).toEqual([]);
+    expect(await takeBack(home, null)).toEqual([]);
     expect(readFileSync(file(), 'utf8')).toBe(before);
     expect(lstatSync(file()).mode & 0o777).toBe(0o640);
+  });
+
+  it('leaves the file readable, with its mode, and a link to it a link', async () => {
+    const kept = join(user, 'dotfiles.json');
+    write(kept, { keep: 1 }, 0o640);
+    mkdirSync(dirname(file()), { recursive: true });
+    symlinkSync(kept, file());
+    expect(await setWords(home, words, opts())).toBeNull();
+    expect(lstatSync(file()).isSymbolicLink()).toBe(true);
+    expect(readFileSync(kept, 'utf8')).toBe(JSON.stringify(json(kept), null, 2) + '\n');
+    expect(lstatSync(kept).mode & 0o777).toBe(0o640);
+    expect(readdirSync(dirname(file()))).toEqual(['settings.json']);
   });
 
   it('takes out only its own words where the owner changed the file since, also between two lists', async () => {
     expect(await setWords(home, words, opts())).toBeNull();
     write(file(), { ...json(file()), mine: 1 });
     expect(await setWords(home, ['third'], opts())).toBeNull();
-    expect(await takeBack(home, null, opts())).toEqual([]);
+    expect(await takeBack(home, null)).toEqual([]);
     expect(json(file())).toEqual({ mine: 1 });
   });
 
@@ -432,7 +446,7 @@ describe('the words that must never be in a checkpoint', () => {
     expect(await setWords(home, words, opts())).toBeNull();
     expect(await setWords(home, [], opts())).toBeNull();
     expect(json(file())).toEqual({ user_redaction: { all: { custom_redactions: {} } } });
-    expect(await takeBack(home, null, opts())).toEqual([]);
+    expect(await takeBack(home, null)).toEqual([]);
     expect(existsSync(file())).toBe(false);
   });
 
@@ -440,7 +454,7 @@ describe('the words that must never be in a checkpoint', () => {
     murmur.dieAt = 2;
     await expect(setWords(home, words, opts())).rejects.toThrow('killed');
     murmur.dead = false;
-    expect(await takeBack(home, null, opts())).toEqual([]);
+    expect(await takeBack(home, null)).toEqual([]);
     expect(existsSync(file())).toBe(false);
   });
 
@@ -488,6 +502,6 @@ it('notes nothing for a step that changes nothing, also of a journal with a hand
   write(exclude, '.entire/\n');
   await journaled(home, shared(), [exclude], () => write(exclude, '.entire/\nbuild/\n'));
   write(exclude, '.entire/\nbuild/\nmore/\n');
-  await takeBack(home, null, opts());
+  await takeBack(home, null);
   expect(readFileSync(exclude, 'utf8')).toBe('.entire/\nbuild/\nmore/\n');
 });

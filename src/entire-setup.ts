@@ -1,11 +1,11 @@
 // Sets a repository up for Entire and takes it back. Every write is noted in the journal (`changes` in entire.json) before it is made.
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { inspect, readEntire, writeEntire } from './entire.js';
 import type { FoundRepo } from './entire.js';
-import { block, readObject, replaceFile } from './jsonfile.js';
+import { readObject } from './jsonfile.js';
 import { findTool, runTool } from './models.js';
 import type { ToolOptions } from './models.js';
 import { git } from './work.js';
@@ -107,8 +107,8 @@ export async function placeOf(url: string, opts: ToolOptions = {}): Promise<'pub
   const env = opts.env ?? process.env;
   const empty = mkdtempSync(join(tmpdir(), 'murmur-stranger-'));
   const look = async (from: string, own: NodeJS.ProcessEnv, args: string[] = []): Promise<{ code: number | null; err: string }> =>
-    runTool('git', [...args, 'ls-remote', '--', from], { cwd: empty, env: { ...own, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }, limitMs: LIMIT_MS })
-      // Its output is of no use here, and a large repository's list is over the limit of runTool.
+    // HEAD alone: each checkpoint is a ref, and the list of all is soon over the limit of runTool.
+    runTool('git', [...args, 'ls-remote', '--', from, 'HEAD'], { cwd: empty, env: { ...own, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }, limitMs: LIMIT_MS })
       .catch(() => ({ code: null, err: '' }));
   try {
     // Nothing of the caller's: an inherited askpass or a netrc could log in.
@@ -199,7 +199,7 @@ export async function setUp(home: string, repo: FoundRepo, choice: Choice, opts:
     }
     return null;
   } catch (e) {
-    const left = await takeBack(home, shared, opts);
+    const left = await takeBack(home, shared);
     return { reason: whyOf(e) + (left.length === 0 ? '' : '; not put back: ' + left.map((l) => l.file).join(', ')) };
   }
 }
@@ -242,7 +242,11 @@ export async function setWords(home: string, words: string[], opts: ToolOptions 
   const first = !readEntire(home).changes.some((c) => c.file === file);
   if (first) changes(home, (all) => [...all, entryOf(null, file, before)]);
   try {
-    replaceFile(dirname(file), file, block, () => [withWords(data, words), null]);
+    // In one move, since Entire can read it at any time, and through a link to the file it stands for.
+    const target = before.had === null ? file : realpathSync(file);
+    writeJson(target + '.murmur', withWords(data, words));
+    chmodSync(target + '.murmur', before.mode ?? 0o600);
+    renameSync(target + '.murmur', target);
     await checked(home, opts);
   } catch {
     put(file, before);
@@ -322,8 +326,10 @@ function undoKeys(c: Change, now: State): void {
   chmodSync(c.file, now.mode!);
 }
 
+// Entire leaves its rules, its log and empty folders behind (tmp/, and one in metadata/ for each session).
 const onlyLeftovers = (dir: string): boolean => readdirSync(dir, { withFileTypes: true }).every((e) =>
-  e.name === '.gitignore' || (e.isDirectory() && (e.name === 'logs' || (e.name === 'tmp' && readdirSync(join(dir, e.name)).length === 0))));
+  e.name === '.gitignore' || (e.isDirectory() && (e.name === 'logs' ||
+    readdirSync(join(dir, e.name), { recursive: true, withFileTypes: true }).every((inside) => inside.isDirectory()))));
 
 // Null when the entry is done with.
 function undo(c: Change, mine: Change[], kept: Change[]): Kept | null {
@@ -365,7 +371,7 @@ function undo(c: Change, mine: Change[], kept: Change[]): Kept | null {
   return { why: 'changed since murmur set it up: take these lines out', lines: text.split('\n').filter((l) => l.includes('entire hooks git')).map((l) => l.trim()) };
 }
 
-export async function takeBack(home: string, shared: string | null, _opts: ToolOptions = {}): Promise<Array<{ file: string; why: string; lines?: string[] }>> {
+export async function takeBack(home: string, shared: string | null): Promise<Array<{ file: string; why: string; lines?: string[] }>> {
   const mine = readEntire(home).changes.filter((c) => shared === null || c.repo === shared);
   const kept: Change[] = [];
   const told = new Map<string, Kept & { file: string }>();

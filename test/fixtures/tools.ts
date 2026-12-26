@@ -81,7 +81,7 @@ export async function runOut(ready: () => boolean, ms: number): Promise<void> {
 
 // Entire 0.14.1 as far as murmur meets it. FAIL or HANG name a command ('configure --force') that does its work and then fails or
 // never ends, SKIP leaves the Git hooks out, DROP has enable lose push_sessions,
-// LEAVE puts a file of another's into .entire/.
+// LOSE names a repository whose committed settings lose it at the next version call, LEAVE puts a file of another's into .entire/.
 export function fakeEntire(bin: string): { calls: () => Call[] } {
   return fakeTool(bin, 'entire', `const path = require('path');
 const cmd = args.join(' ');
@@ -98,7 +98,11 @@ const hooks = () => {
     write(file, '#!/bin/sh\\nentire hooks git ' + name + '\\nif [ -x "$0.pre-entire" ]; then "$0.pre-entire"; fi\\n', 0o755);
   }
 };
-if (is('version')) say('Entire CLI 0.14.1');
+if (is('version')) {
+  say('Entire CLI 0.14.1');
+  const committed = process.env.LOSE + '/.entire/settings.json';
+  if (process.env.LOSE && fs.existsSync(committed)) write(committed, '{"enabled":true}');
+}
 if (is('configure --checkpoint-push-policy manual')) {
   write(gitDir() + '/entire/checkpoint-push-policy', 'manual\\n');
   write(gitDir() + '/entire/checkpoint-push-policy.lock', '');

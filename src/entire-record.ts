@@ -119,8 +119,9 @@ function changeState(home: string, change: (state: State) => void): void {
   });
 }
 
-// A worktree without Entire's local settings links no commit, so the main checkout's go there first.
+// A worktree without Entire's local settings links no commit, so the main checkout's go there first. Nothing is written for an as-is repository.
 async function copySettings(home: string, repo: Picked & { run: string }, env: NodeJS.ProcessEnv): Promise<void> {
+  if (repo.place === 'as-is') return;
   const top = (await git(repo.run, ['rev-parse', '--path-format=absolute', '--show-toplevel'], { env })).trim();
   const from = join(repo.dir, '.entire', 'settings.local.json');
   const to = join(top, '.entire', 'settings.local.json');

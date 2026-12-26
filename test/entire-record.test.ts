@@ -299,9 +299,13 @@ describe('a hook beside record', () => {
     expect(existsSync(to)).toBe(false);
     mkdirSync(dirname(from));
     writeFileSync(from, '{"enabled":true}');
+    pickAs('as-is');
+    await hook('prompt', payload(tree), { cwd: tree });
+    expect(existsSync(to)).toBe(false);
+    pickAs('here');
     await hook('prompt', payload(tree), { cwd: tree });
     expect(readFileSync(to, 'utf8')).toBe('{"enabled":true}');
-    expect(readFileSync(join(root, 'settings-seen'), 'utf8')).toBe('false\ntrue\n');
+    expect(readFileSync(join(root, 'settings-seen'), 'utf8')).toBe('false\nfalse\ntrue\n');
     writeFileSync(to, '{"mine":1}');
     await hook('stop', payload(tree), { cwd: tree });
     expect(readFileSync(to, 'utf8')).toBe('{"mine":1}');
