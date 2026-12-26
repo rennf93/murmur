@@ -10,6 +10,7 @@ import { Readable } from 'node:stream';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fillInbox, fillThread } from './fixtures/full.js';
+import { list, message, result } from './fixtures/handoff-page.js';
 import { loopbackPort } from './fixtures/port.js';
 import { usageRows } from './fixtures/usage.js';
 import { THREAD_CAP } from '../src/protocol.js';
@@ -18,7 +19,7 @@ import { checkpointRef, commit, fakeEntire, fakeHosts, fakeTool, git, newRepo, s
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
 import { identityMessage, nameMessage, newOwnerHandle } from '../src/cli-identity.js';
-import { thisMachineRef } from '../src/machine.js';
+import { thisMachine, thisMachineRef } from '../src/machine.js';
 import { Ntfy } from '../src/ntfy.js';
 import { runCli } from '../src/cli.js';
 import { Access } from '../src/access.js';
@@ -804,6 +805,85 @@ describe('groups', () => {
     expect(await runCli(['groups', 'delete', 'nope'], unknownGroup.io)).toBe(1);
     expect(unknownGroup.err.join('')).toBe('unknown group: nope\n');
   });
+});
+
+describe('handoff', () => {
+  const answer = result({ session: undefined as never, what: 'thread', name: 'the importer', threadId: 12, decisions: list([message(3, { text: 'use one file' })]) });
+
+  // Until the broker answers handoff: all else goes to the real one.
+  function standIn(reply: () => unknown = () => answer): Array<Record<string, unknown>> {
+    const asked: Array<Record<string, unknown>> = [];
+    const real = MurmurClient.prototype.request;
+    vi.spyOn(MurmurClient.prototype, 'request').mockImplementation(async function (this: MurmurClient, msg: Parameters<typeof real>[0]) {
+      asked.push(msg as unknown as Record<string, unknown>);
+      return (msg.type === 'handoff' ? reply() : real.call(this, msg)) as never;
+    });
+    return asked;
+  }
+
+  it.each([
+    [[], {}],
+    [['ada', '--days', '30'], { session: 'ada', days: 30 }],
+    [['thread', '12'], { thread: 12 }],
+    [['group', 'rocket'], { group: 'rocket' }],
+  ])('asks as an export does for %j and prints the page', async (args, sent) => {
+    const asked = standIn();
+    const cap = capture();
+    expect(await runCli(['handoff', ...args], cap.io), cap.err.join('')).toBe(0);
+    expect(cap.out.join('')).toContain('# Handoff: the importer\n');
+    expect(cap.out.join('')).toContain('m3, ben (decision): use one file');
+    expect(asked[0]).toMatchObject({ type: 'register', export: true });
+    expect(asked[1]).toEqual({ type: 'handoff', ...sent, machine: thisMachine() });
+  });
+
+  it('writes one new file for its owner alone and never replaces one', async () => {
+    standIn();
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-cli-handoff-'));
+    extraHomes.push(dir);
+    const file = join(dir, 'page.md');
+    const cap = capture();
+    expect(await runCli(['handoff', '--out', file], cap.io)).toBe(0);
+    expect(cap.out.join('')).toBe(file + '\n');
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    writeFileSync(file, 'mine');
+    const again = capture();
+    expect(await runCli(['handoff', '--out', file], again.io)).toBe(1);
+    expect(again.err.join('')).toContain('nothing written: EEXIST');
+    expect(readFileSync(file, 'utf8')).toBe('mine');
+  });
+
+  it.each([
+    [['--day', '2'], 'unknown flag --day'],
+    [['--days'], 'flag --days needs a value'],
+    [['--out', '--days'], 'flag --out needs a value, not --days'],
+    [['--days', '0'], '--days takes a whole number from 1 to 30'],
+    [['--days', '31'], '--days takes'],
+    [['--days', '1.5'], '--days takes'],
+    [['ada', 'ben'], 'name one session'],
+    [['thread'], 'name one session'],
+    [['thread', 'x'], 'name one session'],
+    [['group', 'a', 'b'], 'name one session'],
+  ])('refuses %j with the usage', async (args, said) => {
+    const cap = capture();
+    expect(await runCli(['handoff', ...args], cap.io)).toBe(1);
+    expect(cap.err.join('')).toContain(said);
+    expect(cap.err.join('')).toContain('usage: murmur handoff');
+    expect(cap.out).toEqual([]);
+  });
+
+  it.each([
+    ['unknown message type: handoff', 'murmur handoff: the broker is older than this command; restart it\n'],
+    ['no session of that name', 'no session of that name\n'],
+  ])('ends with 1 when the broker says %s', async (refusal, said) => {
+    standIn(() => {
+      throw new MurmurError('bad_request', refusal);
+    });
+    const cap = capture();
+    expect(await runCli(['handoff', 'ada'], cap.io)).toBe(1);
+    expect(cap.err.join('')).toBe(said);
+  });
+
+  it.todo('writes the page of a session from a real broker');
 });
 
 describe('export', () => {

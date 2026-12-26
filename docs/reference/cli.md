@@ -28,6 +28,7 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 | `dashboard --code` | Print a code that signs another browser in. |
 | `dashboard --at-login on\|off` | Start the dashboard with the computer, or stop doing so. |
 | `export <what>` | Write a conversation, a table or everything to files. See [export](#export). |
+| `handoff [<session>]` | Write the page from which a fresh session goes on. See [handoff](#handoff). |
 | `install <cli>` | Wire murmur into a CLI: `claude`, `codex`, `gemini`, `zcode`, `opencode`, `hummin`. |
 
 ## send
@@ -234,6 +235,38 @@ Message text is exactly as stored. `null` means there is no value (a message wit
 | `sheet` | `columns`, each with `name` and `type` (`text`, `number`, `id`, `day`, `time`, `file`); `rows`, one array per row in column order; `note` when the list is cut or qualified. |
 | `talk` | One conversation. `threads`, oldest part first, each with its `messages`: `threadId`, `latestSeq`, `name`, `state`, `stateAt`, `stateBy`, `archived`, `group`, `parent`, and where they apply `continues`, `continuedBy`, `left`, `writers`. A message has `id`, `threadId`, `seq`, `sender`, `createdAt`, `body`, `firstLine`, `truncated`, `kind`, `verdict`, `isReply`, `inReplyTo`, `supersedes`, `references`, `groups`, `via`, `deliveries` (`recipient`, `state`), and where they apply `owner` and `everyone`. `names` (handle to shown name), `groups` and `tags` say what `@` in a body reaches; `subthreads` lists the threads that began inside (`threadId`, `title`); `replaced` maps a message id to the id of the message that replaced it. |
 | `chart` | `svg`, the drawing as text, 880 wide, and `note` where there is one. |
+
+## handoff
+
+```
+murmur handoff [<session> | thread <id> | group <name>] [--days <1-30>] [--out <file>]
+```
+
+One Markdown page of at most 12,000 characters, from which a fresh session of any CLI goes on. No model writes it and it costs no tokens to make. Without a name inside an agent's session it is about that session. It is printed, or with `--out` written to one new file that you alone can read (0600), whose path is printed; a file that is there already stays as it is and the command ends with 1. Without `--days` it goes 2 days back from the last message of the session or group, and holds a thread whole. A broker older than this command has to be restarted first, and the command says so.
+
+| Section | Holds |
+| --- | --- |
+| Head | Name, role, groups, folder, computer and period |
+| How to go on | How to take the name over (only when the session is offline), read a message and search |
+| From the owner | Their messages in these threads and what they typed into the session, newest first, word for word up to 300 characters each |
+| Decisions | Current messages of the kinds `decision` and `pivot`, the start of each |
+| Open | What waits for the session and what it waits for: the newest of each and the oldest |
+| Who does what | Up to 8 others who wrote in these threads |
+| Threads | Up to 8 threads |
+| Where the work stands | Worktrees with a commit in the period: branch, newest commits, uncommitted files |
+| Files named | Up to 8 paths that the messages name and that exist |
+
+A cut section says how many are missing. A section with nothing in it is left out, except Open, which says `Nothing waits.` Text of others is one line each, without control characters and without what looks like a key.
+
+Typed words come from the transcript of the session's newest run, for Claude Code only: the records that Claude Code marks as typed by a person. Left out are system reminders, slash commands, the output of `!` commands (the command stays, as `ran: ...`), pasted blocks, accepted suggestions and pictures. Of a file over 2 GB the last 1 GB is read.
+
+Git is only read: no fetch, checkout or reset. Looked at are the repository of the session's folder and those up to two levels below it, without hidden folders, `node_modules`, links, or anything below your home folder itself. A repository that takes over 2 seconds, or that is not reached within 5 seconds in all, is named as not read.
+
+Known limits:
+
+- A program that types into a terminal looks like a person.
+- Only Claude Code's transcripts are read.
+- Git and typed words are read only on the computer of the session. On another computer the page says where to run the command.
 
 ## dashboard
 
