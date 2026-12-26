@@ -247,7 +247,7 @@ describe('the demo in the docs', () => {
     writeFileSync(join(home, '.config', 'entire', 'settings.json'), JSON.stringify({ user_redaction: { all: { custom_redactions: { 'murmur-1': '(?i)falcon' } } } }));
     const repo = { shared: '/r/.git', name: 'r', dir: '/r', place: 'private', remote: 'github:acme/points', since: 1 };
     writeFileSync(join(home, 'entire.json'), JSON.stringify({ mode: 'record', repos: [repo] }));
-    const last = { at: 1, waiting: 1, held: 1, kinds: ['your word'], uploaded: 0, changed: 0, failed: 0 };
+    const last = { at: 1, waiting: 1, held: 1, kinds: ['one of your words'], uploaded: 0, changed: 0, failed: 0 };
     writeFileSync(join(home, 'entire-state.json'), JSON.stringify({ uploads: { [repo.shared]: last } }));
     try {
       expect(names(await demo('/api/entire'))).toEqual(names(await served('/api/entire')));

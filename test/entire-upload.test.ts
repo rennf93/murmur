@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,7 @@ let home = '';
 const KEY = 'sk-' + 'ant-Invented0000111';
 const OTHER = 'sk-' + 'ant-Invented0000222';
 const pem = (body: string): string => '-----BEGIN ' + 'PRIVATE KEY-----\n' + body + '\n-----END ' + 'PRIVATE KEY-----';
+const A_KEY = 'a key of OpenAI, Anthropic, Stripe or similar';
 const WORD = 'Zebra.Lamp';
 const BY_CHANCE = 'Ab3/'.repeat(10) + '48213377' + 'Ab3/'.repeat(10);
 const ID = '01M5' + 'A'.repeat(22);
@@ -119,35 +120,35 @@ function publish(content: string, ref = 'refs/remotes/origin/main'): void {
 describe('the look at a checkpoint', () => {
   it.each<[string, Record<string, string>, string[]]>([
     ['nothing in plain text', { 'a.txt': 'hello', 'b.jsonl': '\n' + line({ text: 'hello', n: 3, x: null }) }, []],
-    ['a key in a file', { 'a.txt': 'x ' + KEY }, ['sk- and the like']],
+    ['a key in a file', { 'a.txt': 'x ' + KEY }, [A_KEY]],
     ['every shape', { 'a.txt': [pem('abc'), 'gh' + 'p_Invented000011', 'glp' + 'at-Invented0000111', '123456789' + ':' + 'a'.repeat(30), 'ey' + 'Jabcd.efgh.ij', 'https://ada:' + 'pw1@example.com'].join(' ') },
-      ['gh, aws, slack, google', 'gitlab, npm and others', 'password in an address', 'private key', 'telegram', 'web token']],
-    ['a key that only shows decoded', { 's.jsonl': '{"text":"sk\\u002dant-Invented0000111"}\n' }, ['sk- and the like']],
-    ['a key as a field name', { 's.jsonl': line({ [KEY]: 1 }) }, ['sk- and the like']],
-    ['a key behind a line that is no JSON', { 's.jsonl.2': 'not json ' + KEY }, ['sk- and the like']],
+      ['a key of GitHub, AWS, Slack or Google', 'a password in an address', 'a private key', 'a token of GitLab, npm or similar', 'a token of a Telegram bot', 'a web token']],
+    ['a key that only shows decoded', { 's.jsonl': '{"text":"sk\\u002dant-Invented0000111"}\n' }, [A_KEY]],
+    ['a key as a field name', { 's.jsonl': line({ [KEY]: 1 }) }, [A_KEY]],
+    ['a key behind a line that is no JSON', { 's.jsonl.2': 'not json ' + KEY }, [A_KEY]],
     ['asterisks for a password', { 'a.txt': 'https://ada:****@example.com' }, []],
     ['an id of Claude\'s', { 's.jsonl': line({ id: 'msg_' + 'A1'.repeat(10), deep: [{ toolUseId: 'toolu_' + 'A1'.repeat(10) }] }) }, []],
     ['the signature of Claude\'s own message', { 's.jsonl': line({ message: { content: [{ signature: KEY }] } }) }, []],
-    ['a signature anywhere else', { 's.jsonl': line({ content: [{ signature: KEY }] }) }, ['sk- and the like']],
-    ['a word, whatever its case', { 'a.txt': 'the zebra.LAMP is on' }, ['your word']],
-    ['a line that is one string', { 's.jsonl': JSON.stringify(KEY) + '\n' + JSON.stringify('msg_' + 'A1'.repeat(10)) + '\n' }, ['sk- and the like']],
+    ['a signature anywhere else', { 's.jsonl': line({ content: [{ signature: KEY }] }) }, [A_KEY]],
+    ['a word, whatever its case', { 'a.txt': 'the zebra.LAMP is on' }, ['one of your words']],
+    ['a line that is one string', { 's.jsonl': JSON.stringify(KEY) + '\n' + JSON.stringify('msg_' + 'A1'.repeat(10)) + '\n' }, [A_KEY]],
     ['the word with other letters between', { 'a.txt': 'zebraXlamp' }, []],
     ['a file that is not text', { 'a.bin': 'a\0b' }, ['a file that is not text']],
-    ['a word written as a number', { 's.jsonl': line({ customer: 48213377 }) }, ['your word']],
-    ['a word in a value the decoding leaves out', { 's.jsonl': line({ message: { content: [{ signature: WORD }] } }) }, ['your word']],
+    ['a word written as a number', { 's.jsonl': line({ customer: 48213377 }) }, ['one of your words']],
+    ['a word in a value the decoding leaves out', { 's.jsonl': line({ message: { content: [{ signature: WORD }] } }) }, ['one of your words']],
     ['a word by chance in a picture', { 's.jsonl': line({ content: [{ source: { data: BY_CHANCE + '==' } }], file: { base64: BY_CHANCE } }) }, []],
     ['a word by chance in a signature and an id', { 's.jsonl': line({ message: { content: [{ signature: BY_CHANCE }] }, id: 'toolu_' + '48213377'.repeat(3) }) }, []],
     ['a word by chance in an id that is a field name', { 's.jsonl': line({ ['toolu_' + '48213377'.repeat(3)]: { text: 'x' } }) }, []],
-    ['a word in a long value of another field', { 's.jsonl': line({ path: BY_CHANCE }) }, ['your word']],
-    ['a word in a field called data', { 's.jsonl': line({ data: 'about 48213377 and more, long enough for forty characters' }) }, ['your word']],
-    ['a word escaped in a .json file', { '0/metadata.json': '{"title":"Zebra\\u002eLamp"}' }, ['your word']],
-    ['a key escaped in a .json file', { '0/metadata.json': '{"title":"sk\\u002dant-' + 'Invented0000111"}' }, ['sk- and the like']],
-    ['a word in a .json file that is no JSON', { 'm.json': 'not json ' + WORD }, ['your word']],
-    ['a word whose accent is a sign of its own', { 's.jsonl': line({ text: 'vamos ' + 'Pe\u00f1arol'.normalize('NFD') }) }, ['your word']],
-    ['a word given with its accent as a sign of its own', { 'a.txt': 'the ni\u00f1o Lima' }, ['your word']],
-    ['a word in a file name', { '0/tasks/zebra.lamp.txt': 'x' }, ['your word']],
+    ['a word in a long value of another field', { 's.jsonl': line({ path: BY_CHANCE }) }, ['one of your words']],
+    ['a word in a field called data', { 's.jsonl': line({ data: 'about 48213377 and more, long enough for forty characters' }) }, ['one of your words']],
+    ['a word escaped in a .json file', { '0/metadata.json': '{"title":"Zebra\\u002eLamp"}' }, ['one of your words']],
+    ['a key escaped in a .json file', { '0/metadata.json': '{"title":"sk\\u002dant-' + 'Invented0000111"}' }, [A_KEY]],
+    ['a word in a .json file that is no JSON', { 'm.json': 'not json ' + WORD }, ['one of your words']],
+    ['a word whose accent is a sign of its own', { 's.jsonl': line({ text: 'vamos ' + 'Pe\u00f1arol'.normalize('NFD') }) }, ['one of your words']],
+    ['a word given with its accent as a sign of its own', { 'a.txt': 'the ni\u00f1o Lima' }, ['one of your words']],
+    ['a word in a file name', { '0/tasks/zebra.lamp.txt': 'x' }, ['one of your words']],
     ['a word by chance in the id a folder is named after', { ['0/tasks/toolu_' + '48213377'.repeat(3) + '/task.json']: '{}' }, []],
-    ['a key in a file name', { ['0/' + KEY]: 'x' }, ['sk- and the like']],
+    ['a key in a file name', { ['0/' + KEY]: 'x' }, [A_KEY]],
   ])('finds %s', async (_name, files, kinds) => {
     words({ 'murmur-1': '(?i)Zebra\\.Lamp', 'murmur-2': '(?i)48213377', 'murmur-3': '(?i)Pe\u00f1arol', 'murmur-4': '(?i)' + 'ni\u00f1o lima'.normalize('NFD'), other: '(' });
     expect(await kindsOf(files)).toEqual(kinds);
@@ -176,7 +177,7 @@ describe('the look at a checkpoint', () => {
     ['only in the message of a version', () => { made({ 'a.txt': 'clean' }); newer('said ' + KEY); newer('clean again'); }],
   ])('finds a key %s', async (_name, make) => {
     make();
-    expect(await look(dir, at(ID), opts())).toEqual([{ kind: 'sk- and the like', value: KEY }]);
+    expect(await look(dir, at(ID), opts())).toEqual([{ kind: A_KEY, value: KEY }]);
   });
 
   it('does not look once the time is over, or without a git', async () => {
@@ -191,11 +192,11 @@ describe('the look at a checkpoint', () => {
     waiting();
     vi.stubEnv('PATH', [hosts, bin, gitOnly].join(':'));
     vi.stubEnv('HOME', user);
-    expect(await look(dir, at(ID))).toEqual([{ kind: 'your word' }]);
+    expect(await look(dir, at(ID))).toEqual([{ kind: 'one of your words' }]);
     expect(await held(home)).toHaveLength(1);
     await upload(home);
     expect(said().held).toBe(1);
-    expect(await look(dir, at(ID), { env: { PATH: process.env.PATH } })).toEqual([{ kind: 'your word' }]);
+    expect(await look(dir, at(ID), { env: { PATH: process.env.PATH } })).toEqual([{ kind: 'one of your words' }]);
     vi.unstubAllEnvs();
   });
 
@@ -223,7 +224,7 @@ describe('the upload', () => {
     waiting([ID, SECOND]);
     await upload(home, opts());
     expect(pushes()).toEqual([[ID + '@' + at(ID)]]);
-    expect(said()).toEqual({ at: NOON, waiting: 2, held: 1, kinds: ['sk- and the like'], uploaded: 1, changed: 0, failed: 0 });
+    expect(said()).toEqual({ at: NOON, waiting: 2, held: 1, kinds: [A_KEY], uploaded: 1, changed: 0, failed: 0 });
     expect(entire.calls().every((c) => c.env.ENTIRE_NO_AUTO_UPDATE === '1' && c.cwd === dir)).toBe(true);
     expect(existsSync(join(home, 'entire-upload.lock'))).toBe(false);
   });
@@ -304,6 +305,19 @@ describe('the upload', () => {
   });
 
   // What changes while the look reads is seen by the last question before the push.
+  // What the owner writes meanwhile: made now, put in its place by the first read.
+  function whileLooking(change: () => void, file = 'murmur/entire.json'): string[] {
+    const real = join(dirname(dir), file);
+    const before = textOf(real);
+    change();
+    renameSync(real, real + '.next');
+    if (before !== '') writeFileSync(real, before);
+    return gitThat('cat-file', `[ -f '${real}.next' ] && /bin/mv '${real}.next' '${real}'`).path;
+  }
+  const rewrite = (change: (file: object) => object): void => {
+    const file = join(home, 'entire.json');
+    writeFileSync(file, JSON.stringify(change(JSON.parse(readFileSync(file, 'utf8')) as object)));
+  };
   const code = (): void => {
     picked('code');
     strategy({});
@@ -316,6 +330,11 @@ describe('the upload', () => {
       () => gitThat('cat-file', ':', `case " $* " in *' ls-remote '*) [ -f "$here/up" ] && exit 0;; esac`).path, '(public)'],
     ['a push address of the code changes', code,
       () => gitThat('cat-file', `'${realGit}' -C '${dir}' remote set-url --push origin https://example.com/acme/else.git`).path, 'another place'],
+    ['the owner turns off', () => waiting(), () => whileLooking(() => { rewrite((f) => ({ ...f, mode: 'off' })); }), 'changed meanwhile'],
+    ['the owner keeps the code on this computer', code, () => whileLooking(() => picked('here')), 'changed meanwhile'],
+    ['the owner picks another repository for them', () => waiting(), () => whileLooking(() => picked('private', 'github:acme/other')), 'changed meanwhile'],
+    ['the owner picks it no more', () => waiting(), () => whileLooking(() => { rewrite((f) => ({ ...f, repos: [] })); }), 'changed meanwhile'],
+    ['the owner adds a word', () => waiting(), () => whileLooking(() => words({ 'murmur-1': '(?i)Zebra' }), 'user/.config/entire/settings.json'), 'changed meanwhile'],
   ])('sends nothing when %s while the look reads', async (_name, set, path, why) => {
     made({ 'a.txt': 'clean' });
     set();
@@ -436,7 +455,7 @@ describe('the upload', () => {
     expect(kept()).toEqual(first);
     words({ 'murmur-1': '(?i)clean' });
     await upload(home, opts({}, { ended: true }));
-    expect(said().kinds.sort()).toEqual(['sk- and the like', 'your word']);
+    expect(said().kinds.sort()).toEqual([A_KEY, 'one of your words']);
     expect(kept()).not.toContain(git(dir, ['rev-parse', at(ID) + ':a.txt']));
   });
 
@@ -518,8 +537,8 @@ describe('what does not hold a checkpoint', () => {
     waiting();
     const first = await held(home, opts());
     expect(first).toEqual([
-      { repo: 'repo', checkpoint: ID, kind: 'private key', start: '----', length: pem('one').length, hash: expect.any(String) },
-      { repo: 'repo', checkpoint: ID, kind: 'private key', start: '----', length: pem('two').length, hash: expect.any(String) },
+      { repo: 'repo', checkpoint: ID, kind: 'a private key', start: '----', length: pem('one').length, hash: expect.any(String) },
+      { repo: 'repo', checkpoint: ID, kind: 'a private key', start: '----', length: pem('two').length, hash: expect.any(String) },
     ]);
     pass(home, first[0]!.hash);
     await upload(home, opts());
@@ -538,8 +557,8 @@ describe('what does not hold a checkpoint', () => {
     made({ 'a.txt': KEY + ' ' + OTHER + ' ' + WORD }, SECOND);
     waiting([ID, SECOND]);
     expect((await held(home, opts())).map((h) => [h.checkpoint, h.kind, h.start, h.length])).toEqual([
-      [ID, 'sk- and the like', KEY.slice(0, 4), KEY.length], [ID, 'your word', '', 0],
-      [SECOND, 'sk- and the like', KEY.slice(0, 4), OTHER.length], [SECOND, 'your word', '', 0],
+      [ID, A_KEY, KEY.slice(0, 4), KEY.length], [ID, 'one of your words', '', 0],
+      [SECOND, A_KEY, KEY.slice(0, 4), OTHER.length], [SECOND, 'one of your words', '', 0],
     ]);
     expect(await held(home, opts({ FAIL: 'checkpoint list' }))).toEqual([expect.objectContaining({ kind: 'not looked at: Entire could not list what waits', hash: '' })]);
     writeFileSync(join(home, 'entire-passed.json'), '{');

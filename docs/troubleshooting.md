@@ -118,6 +118,9 @@ The reasons below follow **Reason:** in the last upload of a repository, under *
 **`Entire would send to another place than the one picked`**
 :   The settings of the repository, for example committed ones, name another place for checkpoints. murmur sends nothing until they match what you picked. Change the settings, or set the repository up again.
 
+**`the setup or your words changed meanwhile, it looks again later`**
+:   You changed the setup or your words while murmur looked through the checkpoints. Nothing was sent.
+
 **`there is no origin to push to`**
 :   The repository is set to `code` and has no `origin`.
 
@@ -130,7 +133,7 @@ The reasons below follow **Reason:** in the last upload of a repository, under *
 **`it could not be read`**
 :   Something else went wrong while the repository was read. It is tried again.
 
-A held checkpoint also says what was found: `private key`, `sk- and the like`, `gh, aws, slack, google`, `gitlab, npm and others`, `telegram`, `web token`, `password in an address`, `your word`, `a file that is not text`, `an object that is too large`, `something that is not a file` or `something that cannot be read`. `murmur entire held` shows the values.
+A held checkpoint also says what was found: `a private key`, `a key of OpenAI, Anthropic, Stripe or similar`, `a key of GitHub, AWS, Slack or Google`, `a token of GitLab, npm or similar`, `a token of a Telegram bot`, `a web token`, `a password in an address`, `one of your words`, `a file that is not text`, `an object that is too large`, `something that is not a file` or `something that cannot be read`. `murmur entire held` shows the values.
 
 **`The last event that did not reach Entire`**
 :   Entire was missing, took too long or ended with an error at that event. A later stop makes up for it.

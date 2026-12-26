@@ -52,7 +52,7 @@ The **Entire** section and `murmur entire` show how many are held and why. To se
 murmur entire held
 ```
 
-It shows the kind, the repository, the first four characters and the length, and asks one by one. A word of your own list can never be passed.
+It shows the repository, the kind, the first four characters and the length, and asks one by one. A word of your own list can never be passed.
 
 ## Turn it off
 

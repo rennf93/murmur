@@ -105,7 +105,7 @@ The hook of a Claude Code session passes session start, prompt, stop and session
 
 After a stop (with a `private` or `code` repository) and after a session end, murmur uploads in the background: one upload at a time, at most every 10 minutes for a repository (not counted after a session end), 2 minutes in total. It uploads a checkpoint only when all of this holds:
 
-- Entire would send it to the place that was picked, and that place is not public now. Both are asked again right before the upload, and when something changed nothing is uploaded.
+- Entire would send it to the place that was picked, and that place is not public now. Both are asked again right before the upload, and so are your setup and your words. When something changed, nothing is uploaded.
 - Every file of every version of it, the names of these files, and the messages of these commits hold no private key, no token of a known shape, no password in an address and none of your words.
 - Every file is text and no larger than 256 MB.
 
@@ -113,7 +113,7 @@ A key, token or password counts as harmless when it already stands in a text fil
 
 ### held
 
-`held` shows each value that holds a checkpoint back: its kind, repository, checkpoint, first four characters and length, and asks `pass it? yes / no`. A passed value is kept only as a salted hash. A word of your own list is shown as `your word`, without its characters, and can never be passed.
+`held` shows each value that holds a checkpoint back: its repository, checkpoint, kind, first four characters and length, and asks `pass it? yes / no`. A passed value is kept only as a salted hash. A word of your own list is shown as `one of your words`, without its characters, and can never be passed.
 
 ### off
 

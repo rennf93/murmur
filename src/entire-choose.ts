@@ -143,7 +143,7 @@ export function planOf(list: Listed, answer: unknown): Plan | { reason: string }
   plan.writes = [
     ...plan.unpicked.map((shared) => nameOf(shared) + ': murmur takes its setup back'),
     ...plan.choices.map(willWrite),
-    ...(plan.words === undefined ? [] : [String(plan.words.length) + ' words of yours into Entire\'s settings of your user']),
+    ...(plan.words === undefined ? [] : [String(plan.words.length) + (plan.words.length === 1 ? ' word' : ' words') + ' of yours into Entire\'s settings of your user']),
   ];
   return plan;
 }

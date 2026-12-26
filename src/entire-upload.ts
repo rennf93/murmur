@@ -43,14 +43,16 @@ class TimeOver extends Hold {
 }
 
 const ELSEWHERE = 'Entire would send to another place than the one picked';
-const YOUR_WORD = 'your word';
+const CHANGED = 'the setup or your words changed meanwhile, it looks again later';
+const YOUR_WORD = 'one of your words';
 const UNREADABLE = 'something that cannot be read';
 // Every block is a value of its own: the pattern of secrets.ts runs to the end and would hide a second key behind the first.
 const BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
-const ADDRESS = 'password in an address';
+const ADDRESS = 'a password in an address';
 const SHAPES: Array<[string, RegExp]> = [
-  ['private key', BLOCK], ['sk- and the like', KEYS[1]!], ['gh, aws, slack, google', KEYS[2]!], ['gitlab, npm and others', KEYS[3]!],
-  ['telegram', KEYS[4]!], ['web token', KEYS[5]!], [ADDRESS, KEYS[11]!],
+  ['a private key', BLOCK], ['a key of OpenAI, Anthropic, Stripe or similar', KEYS[1]!], ['a key of GitHub, AWS, Slack or Google', KEYS[2]!],
+  ['a token of GitLab, npm or similar', KEYS[3]!],
+  ['a token of a Telegram bot', KEYS[4]!], ['a web token', KEYS[5]!], [ADDRESS, KEYS[11]!],
 ];
 // An id of Claude's opens nothing.
 const ID = /^(toolu|srvtoolu|msg|req)_[A-Za-z0-9]{16,}$/;
@@ -474,6 +476,9 @@ async function uploadOne(home: string, repo: Picked, said: Upload, until: number
     await checkPrivate(addresses, until, opts);
     const { answer: last } = await outgoing(repo.dir, until, opts);
     if (JSON.stringify(await target(repo, last, until, opts)) !== JSON.stringify(addresses)) throw new Hold(ELSEWHERE);
+    // Nothing that takes time may come between this and the push: it is what the owner wants now.
+    const pick = uploading(home).find((r) => r.shared === repo.shared);
+    if (pick?.place !== repo.place || pick.remote !== repo.remote || String(wordPatterns(env)) !== String(words)) throw new Hold(CHANGED);
   }
   said.held = held.length;
   if (named.length === 0) return;

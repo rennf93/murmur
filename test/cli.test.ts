@@ -2308,7 +2308,7 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
       const got = await setup('record', '1', '', '', WORD, '', 'yes');
       expect(got).toMatchObject({ code: 0, err: '' });
       expect(got.out).toContain(AA + ': .entire/settings.local.json, .entire/ in .git/info/exclude, the manual upload policy and Entire\'s Git hooks\n');
-      expect(got.out).toContain('1 words of yours into');
+      expect(got.out).toContain('1 word of yours into');
       expect(got.out).toContain('record is on for 1 repositories');
       expect(got.out).not.toContain('Zebra');
       expect(existsSync(join(dir, '.entire', 'settings.local.json'))).toBe(true);
@@ -2462,10 +2462,10 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
       writeFileSync(join(busHome, 'entire-state.json'), JSON.stringify({
         lost: { [shared]: { at: 0, event: 'stop', why: 'Entire ended with 1' } },
         sessions: { s9: { mb: 120, at: 0 } },
-        uploads: { [shared]: { at: 0, waiting: 3, held: 1, kinds: ['your word'], uploaded: 2, changed: 0, failed: 0, why: 'the time was over' } },
+        uploads: { [shared]: { at: 0, waiting: 3, held: 1, kinds: ['a web token', 'one of your words'], uploaded: 2, changed: 0, failed: 0, why: 'the time was over' } },
       }));
       const got = (await run([])).out;
-      expect(got).toContain(AA + ': last upload 1970-01-01T00:00:00.000Z, 3 waited, 2 uploaded, 0 changed, 0 failed, 1 held (your word): the time was over\n');
+      expect(got).toContain(AA + ': last upload 1970-01-01T00:00:00.000Z, 3 waited, 2 uploaded, 0 changed, 0 failed, 1 held (a web token; one of your words): the time was over\n');
       expect(got).toContain(AA + ': the last event that did not reach Entire: stop, 1970-01-01T00:00:00.000Z: Entire ended with 1\n');
       expect(got).toContain('session s9 is over the size limit (120 MB): nothing more of it is passed on\n');
       writeFileSync(join(busHome, 'entire-state.json'), JSON.stringify({ uploads: { [shared]: { at: 0, waiting: 0, held: 0, kinds: [], uploaded: 0, changed: 0, failed: 0 } } }));
@@ -2473,7 +2473,7 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
       expect(JSON.parse((await run(['--json'])).out)).toMatchObject({ notBack: [], state: { uploads: { [shared]: { waiting: 0 } } } });
     });
 
-    const item = { repo: 'aa', checkpoint: '01ABC', kind: 'sk- and the like', start: 'sk-a', length: 30, hash: 'h1' };
+    const item = { repo: 'aa', checkpoint: '01ABC', kind: 'a key of OpenAI, Anthropic, Stripe or similar', start: 'sk-a', length: 30, hash: 'h1' };
     const withHeld = async (found: object[], answers: string): Promise<{ out: string; passed: unknown[] }> => {
       const pass = vi.fn();
       vi.doMock('../src/entire-upload.js', () => ({ held: async () => found, pass }));
@@ -2485,13 +2485,13 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
 
     it('asks about each held value, and never about a word or what it could not look through', async () => {
       const got = await withHeld([
-        item, { ...item, hash: 'h2', start: 'a\nb' }, { repo: 'aa', checkpoint: '01ABC', kind: 'your word', start: '', length: 0, hash: '' },
+        item, { ...item, hash: 'h2', start: 'a\nb' }, { repo: 'aa', checkpoint: '01ABC', kind: 'one of your words', start: '', length: 0, hash: '' },
         { repo: 'aa', checkpoint: '', kind: 'not looked at: Entire was not found', start: '', length: 0, hash: '' },
       ], 'yes\nno\n');
       expect(got.passed).toEqual(['h1']);
-      expect(got.out).toBe('sk- and the like, aa, checkpoint 01ABC, starts with "sk-a", 30 characters\npass it? yes / no\n' +
-        'sk- and the like, aa, checkpoint 01ABC, starts with "a b", 30 characters\npass it? yes / no\n' +
-        'your word, aa, checkpoint 01ABC\nnot looked at: Entire was not found, aa\n');
+      const key = 'aa, checkpoint 01ABC: a key of OpenAI, Anthropic, Stripe or similar; starts with ';
+      expect(got.out).toBe(key + '"sk-a", 30 characters\npass it? yes / no\n' + key + '"a b", 30 characters\npass it? yes / no\n' +
+        'aa, checkpoint 01ABC: one of your words\naa: not looked at: Entire was not found\n');
     });
 
     it('passes nothing when the input ends, and says when nothing is held', async () => {

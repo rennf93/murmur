@@ -634,7 +634,7 @@ async function entireShow(json: boolean, out: Sink): Promise<number> {
     const last = state.uploads[repo.shared];
     if (last) out(repo.name + ': last upload ' + iso(last.at) + ', ' + String(last.waiting) + ' waited, ' + String(last.uploaded) + ' uploaded, ' +
       String(last.changed) + ' changed, ' + String(last.failed) + ' failed, ' + String(last.held) + ' held' +
-      (last.kinds.length === 0 ? '' : ' (' + last.kinds.join(', ') + ')') + (last.why === undefined ? '' : ': ' + last.why) + '\n');
+      (last.kinds.length === 0 ? '' : ' (' + last.kinds.join('; ') + ')') + (last.why === undefined ? '' : ': ' + last.why) + '\n');
     const lost = state.lost[repo.shared];
     if (lost) out(repo.name + ': the last event that did not reach Entire: ' + lost.event + ', ' + iso(lost.at) + ': ' + lost.why + '\n');
   }
@@ -817,8 +817,8 @@ async function entireHeld(line: Line, out: Sink): Promise<number> {
   const all = await held(home);
   if (all.length === 0) out('nothing is held back\n');
   for (const item of all) {
-    out(item.kind + ', ' + item.repo + (item.checkpoint === '' ? '' : ', checkpoint ' + item.checkpoint) +
-      (item.hash === '' ? '' : ', starts with "' + plain(item.start) + '", ' + String(item.length) + ' characters') + '\n');
+    out(item.repo + (item.checkpoint === '' ? '' : ', checkpoint ' + item.checkpoint) + ': ' + item.kind +
+      (item.hash === '' ? '' : '; starts with "' + plain(item.start) + '", ' + String(item.length) + ' characters') + '\n');
     // A word of the owner's list, and what cannot be looked through, can never be passed.
     if (item.hash === '') continue;
     out('pass it? yes / no\n');

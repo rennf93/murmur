@@ -1575,7 +1575,7 @@ describe('the Entire routes', () => {
   // As the page does it: what the plan says goes back with the answer.
   const goOn = async (answer: object): Promise<Answer> => post('', { ...answer, seen: (await post('/plan', answer)).body.writes });
   const LINE = AA + ": .entire/settings.local.json, .entire/ in .git/info/exclude, the manual upload policy and Entire's Git hooks";
-  const WORD = "1 words of yours into Entire's settings of your user";
+  const WORD = "1 word of yours into Entire's settings of your user";
   const written = (over: object): void => writeFileSync(setupFile, JSON.stringify({ mode: 'record', ...over }));
   const picked = (place = 'here'): object => ({ dir: aa, shared: shared(aa), name: AA, place, since: 1, ...(place === 'private' ? { remote: 'github:acme/notes' } : {}) });
   // A journal as a setup leaves it, whose hook somebody changed since and whose folder holds a file of another's.
@@ -1628,7 +1628,7 @@ describe('the Entire routes', () => {
     const tools = [fakeTool(none, 'entire', ''), fakeTool(none, 'git', '')];
     vi.stubEnv('PATH', none);
     expect((await get()).body).toEqual({ here: true, mode: 'off', limitMb: 100, repos: [], folders: [], words: [], long: [], notBack: [] });
-    const last = { at: 2, waiting: 1, held: 1, kinds: ['your word'], uploaded: 0, changed: 0, failed: 0 };
+    const last = { at: 2, waiting: 1, held: 1, kinds: ['one of your words'], uploaded: 0, changed: 0, failed: 0 };
     const lost = { at: 3, event: 'stop', why: 'Entire ended with 1' };
     written({ repos: [picked('private'), { ...picked(), shared: 'x', name: 'x' }], folders: [work], changes: [{ file: 'f' }] });
     writeFileSync(join(home, 'entire-state.json'), JSON.stringify({ uploads: { [shared(aa)]: last }, lost: { [shared(aa)]: lost }, sessions: { s9: { mb: 120, at: 0 } } }));

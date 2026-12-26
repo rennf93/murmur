@@ -74,6 +74,7 @@ describe('planOf', () => {
     ['names the files for the whole project', one({ whole: true }, { words: ['Zebra', 'Lamp'] }), ['kept: murmur takes its setup back', ...TOOK, 'new: ' + WHOLE, '2' + WORDS]],
     ['writes nothing where another set it up', answer({ repos: [{ shared: 'kept' }, { shared: 'other' }], words: [] }), [...TOOK, 'kept: stays as it is', 'other: nothing is written there', '0' + WORDS]],
     ['takes the repositories of a folder with it, each once', answer({ folders: ['/w'] }), [...TOOK, 'kept: stays as it is', 'new: ' + LOCAL]],
+    ['counts one word as one', answer({ words: ['Zebra'] }), [...TOOK, 'kept: stays as it is', "1 word of yours into Entire's settings of your user"]],
     ['writes nothing for compare, whatever else is said', answer({ mode: 'compare', repos: [{ shared: 'kept', place: 'x' }], words: ['a'] }), TOOK],
   ])('%s', (_name, given, writes) => {
     expect((planOf(list, given) as Plan).writes).toEqual(writes);
