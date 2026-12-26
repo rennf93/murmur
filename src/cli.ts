@@ -706,7 +706,7 @@ async function entireCompare(args: string[], json: boolean, out: Sink, err: Sink
     ...result.unrecorded.map((u) => '  ' + u.repo + ' (session ' + u.session + ')'),
     'from before compare went on: ' + String(result.early),
     'left to Entire\'s own hooks in the project: ' + String(result.entireOwn),
-    'checkpoint not on this computer: ' + String(result.elsewhere),
+    'session or checkpoint not on this computer: ' + String(result.elsewhere),
     ...(result.reason === undefined ? [] : ['not all could be read: ' + result.reason]),
   ];
   out(lines.join('\n') + '\n');

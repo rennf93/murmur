@@ -1990,6 +1990,7 @@ describe('entire', () => {
     vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
     vi.stubEnv('CLAUDECODE', '');
     vi.stubEnv('CLAUDE_PROJECT_DIR', '');
+    vi.stubEnv('CLAUDE_CONFIG_DIR', '');
     vi.spyOn(process, 'cwd').mockReturnValue(one);
     rmSync(join(busHome, 'entire.json'), { force: true });
   });
@@ -2130,7 +2131,7 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
       JSON.stringify({ at: Date.now() - 60_000 + i * 120_000, event, session: 's2', shared: join(one, '.git') })).join('\n'));
     const got = await run(['compare', '--days', '1']);
     expect(got.out).toContain('missed by murmur: 1\n  ' + sha.slice(0, 10) + ' one Add the limit (session s1)\n');
-    expect(got.out).toContain('checkpoint not on this computer: 0\n');
+    expect(got.out).toContain('session or checkpoint not on this computer: 0\n');
     expect(got.out).toContain('noted by murmur, without a checkpoint: 1\n  one (session s2)\n');
     expect(JSON.parse((await run(['compare', '--json'])).out)).toMatchObject({ missed: [{ sha }] });
     checkpointRef(one, id, { 'metadata.json': '{"cli_version":"0.12.0"}' });

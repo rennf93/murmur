@@ -1,5 +1,6 @@
 // Which recorded commits murmur would have missed: the checkpoints of the picked repositories held against the notes. Read only.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readEntire } from './entire.js';
 import { NOTES } from './entire-record.js';
@@ -16,13 +17,13 @@ export interface Compared {
   // From before compare went on: a turn that was under way, or work renewed since by a rebase or an amend.
   early: number;
   entireOwn: number;
-  // Commits that name a checkpoint of which nothing is on this computer.
+  // Commits of another computer: nothing of a checkpoint they name is here, or a session of theirs ran there.
   elsewhere: number;
   reason?: string;
 }
 
 const DAY_MS = 86_400_000;
-// Git keeps whole seconds, a note milliseconds: a commit's time ends with its second.
+// Git keeps whole seconds, a note milliseconds: a prompt may stand in the commit's own second. A stop there without an earlier prompt means a lost note.
 const SECOND = 999;
 const CHECKPOINT = /^[0-9A-Za-z]{26}$/;
 
@@ -45,6 +46,17 @@ function notesOf(home: string): Note[] {
   return notes.sort((a, b) => a.at - b.at);
 }
 
+// The sessions whose transcript is on this computer, by the names of the files alone. Null when that cannot be told: then none ran elsewhere.
+function sessionsHere(env: NodeJS.ProcessEnv): Set<string> | null {
+  const projects = join(env.CLAUDE_CONFIG_DIR || join(env.HOME ?? homedir(), '.claude'), 'projects');
+  try {
+    const folders = readdirSync(projects).map((name) => join(projects, name)).filter((path) => statSync(path).isDirectory());
+    return new Set(folders.flatMap((path) => readdirSync(path)).filter((name) => name.endsWith('.jsonl')).map((name) => name.slice(0, -'.jsonl'.length)));
+  } catch {
+    return null;
+  }
+}
+
 const own = (notes: Note[]): boolean => notes.length > 0 && notes.every((n) => n.by === 'project');
 
 // Whether a commit of these times lies between a prompt and the next stop.
@@ -64,6 +76,7 @@ export async function compare(home: string, opts: { days?: number; now?: number 
   const now = opts.now ?? Date.now();
   const earliest = now - Math.min(opts.days ?? 7, 30) * DAY_MS;
   const all = notesOf(home);
+  const here = sessionsHere(opts.env ?? process.env);
   const result: Compared = { from: [], both: 0, missed: [], unrecorded: [], early: 0, entireOwn: 0, elsewhere: 0 };
   for (const repo of readEntire(home).repos) {
     const from = Math.max(repo.since, earliest);
@@ -85,7 +98,7 @@ export async function compare(home: string, opts: { days?: number; now?: number 
         const counted = new Set<string>();
         // The earlier time: after a rebase or an amend the note must still be older than the work.
         const made = Math.min(commit.at, commit.authored);
-        if (commit.checkpoints.some((id) => !read.has(id))) result.elsewhere += 1;
+        let elsewhere = commit.checkpoints.some((id) => !read.has(id));
         for (const id of commit.checkpoints) {
           const checkpoint = read.get(id);
           if (typeof checkpoint === 'string') result.reason ??= checkpoint;
@@ -96,11 +109,13 @@ export async function compare(home: string, opts: { days?: number; now?: number 
             counted.add(session);
             const notes = sessions.get(session) ?? [];
             if (own(notes)) result.entireOwn += 1;
-            else if (notes.some((n) => (n.event === 'prompt' || n.event === 'stop') && n.at <= made + SECOND)) result.both += 1;
+            else if (notes.some((n) => (n.event === 'prompt' && n.at <= made + SECOND) || (n.event === 'stop' && n.at <= made))) result.both += 1;
             else if (made < repo.since || notes.some((n) => n.at > made && typeof n.began === 'number' && n.began < repo.since)) result.early += 1;
+            else if (notes.length === 0 && here !== null && !here.has(session)) elsewhere = true;
             else result.missed.push({ repo: repo.name, sha: commit.sha, title: commit.title, at: commit.at, session });
           });
         }
+        if (elsewhere) result.elsewhere += 1;
       }
       const times = commits.map((c) => c.at);
       for (const [session, notes] of sessions) {

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -28,6 +28,7 @@ const trailer = (...names: string[]): string => names.map((n) => '\n\nEntire-Che
 
 beforeAll(() => {
   vi.stubEnv('HOME', env.HOME);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', '');
   vi.stubEnv('MURMUR_HOME', join(root, 'none'));
   newRepo(one);
   sha = commit(one, 'Add the limit' + trailer('A'), ['a'], iso(MADE));
@@ -64,6 +65,7 @@ describe('a commit and the session its checkpoint names', () => {
     ['no note at all', 'missed', []],
     ['a session-start alone', 'missed', [['session-start', BEFORE]]],
     ["a prompt in the commit's own second", 'both', [['prompt', MADE + 999]]],
+    ["a stop in the commit's own second", 'missed', [['stop', MADE + 999]]],
     ['a prompt after the commit', 'missed', [['prompt', AFTER, { began: SINCE + 1 }]]],
     ['a session that began after since and lost its first notes', 'missed', [['stop', AFTER, { began: SINCE }]]],
     ['a later note without began', 'missed', [['stop', AFTER]]],
@@ -98,6 +100,35 @@ describe('a commit and the session its checkpoint names', () => {
     checkpoint(dir, 'A', [['s1']]);
     const got = await run(home(notes.map((at): Line => ['prompt', at, { shared: join(dir, '.git') }]), [picked(dir)]));
     expect({ both: got.both, missed: got.missed.length, early: got.early }).toEqual({ both: 0, missed: 0, early: 0, [row]: 1 });
+  });
+});
+
+describe('a session of another computer', () => {
+  // Claude's folder with these transcripts, beside a file that is none of its folders. Null: no such folder.
+  function claude(sessions: string[] | null): string {
+    const dir = mkdtempSync(join(root, 'claude-'));
+    if (sessions === null) return dir;
+    mkdirSync(join(dir, 'projects', '-one'), { recursive: true });
+    for (const name of ['.DS_Store', ...sessions.map((s) => '-one/' + s + '.jsonl')]) writeFileSync(join(dir, 'projects', name), '');
+    return dir;
+  }
+
+  // The squashed commit names an old checkpoint: it is counted without any session.
+  it.each<[string, { missed: number; elsewhere: number }, string[] | null, Line[]]>([
+    ['no note and no transcript', { missed: 0, elsewhere: 2 }, ['s2'], []],
+    ['no note, but its transcript', { missed: 2, elsewhere: 1 }, ['s1'], []],
+    ['a note after the commit and no transcript', { missed: 2, elsewhere: 1 }, ['s2'], [['stop', AFTER]]],
+    ['no folder of transcripts', { missed: 2, elsewhere: 1 }, null, []],
+  ])('%s', async (_name, counts, sessions, lines) => {
+    const dir = claude(sessions);
+    const got = await compare(home(lines), { now: NOW, env: { ...env, CLAUDE_CONFIG_DIR: dir } });
+    expect({ missed: got.missed.length, elsewhere: got.elsewhere }).toEqual(counts);
+  });
+
+  it("looks in the user's own folder unless Claude is told another", async () => {
+    const user = mkdtempSync(join(root, 'user-'));
+    renameSync(claude(['s2']), join(user, '.claude'));
+    expect((await compare(home([]), { now: NOW, env: { ...env, HOME: user } })).elsewhere).toBe(2);
   });
 });
 
@@ -171,6 +202,6 @@ describe('what cannot be read', () => {
     writeFileSync(join(dir, 'entire.json'), JSON.stringify({ repos: [picked(join(root, 'gone'))] }));
     mkdirSync(join(dir, 'x'));
     expect((await run(dir)).reason).toBe('a repository on this computer cannot be read');
-    expect(await compare(join(root, 'no-home'))).toEqual({ from: [], both: 0, missed: [], unrecorded: [], early: 0, entireOwn: 0, elsewhere: 0 });
+    expect(await compare(join(root, 'no-home'), { env: {} })).toEqual({ from: [], both: 0, missed: [], unrecorded: [], early: 0, entireOwn: 0, elsewhere: 0 });
   });
 });
