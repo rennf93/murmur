@@ -1,4 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import type { AssistantSetup } from '../src/assistant.js';
+import { RULES } from '../src/handoff-summary.js';
+import { thisMachine } from '../src/machine.js';
+import { result } from './fixtures/handoff-page.js';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
@@ -10,7 +14,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { Access } from '../src/access.js';
 import { proof } from '../src/address.js';
 import { NtfyFile } from '../src/ntfy.js';
-import { AssistantFile } from '../src/assistant.js';
+import { AssistantFile, likelyTokens } from '../src/assistant.js';
 import { WorkFile } from '../src/commits.js';
 import type { LoginService } from '../src/at-login.js';
 import { runCli } from '../src/cli.js';
@@ -1551,6 +1555,108 @@ describe('the commit routes', () => {
     expect((await get('/api/work')).body).toEqual({ here: true, ...off });
     responder = () => { throw new MurmurError('bad_request', 'only the dashboard reads the commits'); };
     expect((await get('/api/work')).status).toBe(400);
+  });
+});
+
+describe('the handoff routes', () => {
+  const file = new AssistantFile(home);
+  const STATE = { on: true, used: 9, changes: [] };
+  const RESULT = result({ what: 'thread', name: 't7', session: undefined });
+  let state: object = STATE;
+  const broker = (msg: Record<string, unknown>): unknown => (msg.type === 'handoff' ? RESULT : msg.type === 'assistant' ? state : { asked: msg.type });
+  const get = (query = 'thread=7', remote = false): Promise<Answer> => call(dash, 'GET', '/api/handoff?' + query, { remote });
+  const post = (body: unknown, remote = false): Promise<Answer> => call(dash, 'POST', '/api/handoff/summary', { body, remote });
+  beforeEach(() => {
+    rmSync(join(home, 'assistant.json'), { force: true });
+    state = STATE;
+    responder = broker;
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['session=ada', { session: 'ada' }],
+    ['thread=7', { thread: 7 }],
+    ['group=rocket', { group: 'rocket' }],
+  ])('writes the page of %s from what the broker knows', async (query, whom) => {
+    const res = await get(query);
+    expect(res.body).toEqual({ page: expect.stringContaining('# Handoff: t7\n') });
+    expect(fake.request).toHaveBeenNthCalledWith(1, { type: 'handoff', ...whom, machine: thisMachine() });
+  });
+
+  it('writes one page at a time, also after one that failed', async () => {
+    const waiting: Array<(fail?: boolean) => void> = [];
+    responder = (msg) => (msg.type === 'handoff'
+      ? new Promise((resolve, reject) => waiting.push((fail) => (fail ? reject(new MurmurError('bad_request', 'no such thread')) : resolve(RESULT))))
+      : STATE);
+    const first = get();
+    await vi.waitFor(() => expect(waiting).toHaveLength(1), { interval: 1 });
+    const second = get();
+    await call(dash, 'GET', '/api/access');
+    await call(dash, 'GET', '/api/access');
+    expect(waiting).toHaveLength(1);
+    waiting[0]!(true);
+    expect((await first).status).toBe(400);
+    await vi.waitFor(() => expect(waiting).toHaveLength(2), { interval: 1 });
+    waiting[1]!();
+    expect((await second).status).toBe(200);
+  });
+
+  it('tells the cost of a summary with the assistant on, to this computer alone', async () => {
+    file.update((s) => { s.on = true; });
+    const here = await get();
+    expect(here.body.cost).toBe(likelyTokens('claude', RULES.length + (here.body.page as string).length));
+    access.set({ sharing: true });
+    const away = await get('thread=7', true);
+    access.set({ sharing: false });
+    expect([away.status, Object.keys(away.body)]).toEqual([200, ['page']]);
+  });
+
+  it.each<[string, Partial<AssistantSetup>, object]>([
+    ['off', { on: false }, {}],
+    ['without the address of a local server', { provider: 'local' }, {}],
+    ['paused', {}, { pausedUntil: Date.now() + 3_600_000 }],
+    ['at the daily limit', { limit: 9 }, {}],
+    ['not readable by the broker', {}, { reason: 'r' }],
+  ])('tells no cost with the assistant %s', async (_what, setup, more) => {
+    file.update((s) => Object.assign(s, { on: true }, setup));
+    state = { ...STATE, ...more };
+    expect(Object.keys((await get()).body)).toEqual(['page']);
+  });
+
+  it('tells no cost where the broker knows no assistant or the home is remote', async () => {
+    file.update((s) => { s.on = true; });
+    responder = (msg) => { if (msg.type === 'assistant') throw new MurmurError('bad_request', 'unknown message type: assistant'); return RESULT; };
+    expect(Object.keys((await get()).body)).toEqual(['page']);
+    responder = broker;
+    writeFileSync(join(home, 'remote'), '');
+    try {
+      expect(Object.keys((await get()).body)).toEqual(['page']);
+    } finally {
+      rmSync(join(home, 'remote'));
+    }
+  });
+
+  it('passes on a refusal, and says to restart an older broker', async () => {
+    responder = () => { throw new MurmurError('bad_request', 'unknown session: ada'); };
+    expect((await get('session=ada')).body.error).toMatchObject({ message: 'unknown session: ada' });
+    responder = () => { throw new MurmurError('bad_request', 'unknown message type: handoff'); };
+    const old = await get();
+    expect([old.status, code(old)]).toEqual([409, 'restart_broker']);
+  });
+
+  it('asks for a summary of exactly the page sent, from this computer alone', async () => {
+    expect((await post({ page: '# Handoff', more: 1 })).body).toEqual({ asked: 'handoff_summary' });
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'handoff_summary', page: '# Handoff' });
+    fake.request.mockClear();
+    access.set({ sharing: true });
+    const away = await post({ page: '# Handoff' }, true);
+    access.set({ sharing: false });
+    expect([away.status, code(away)]).toEqual([403, 'only_here']);
+    expect(fake.request).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, unknown]>([['no text', 7], ['empty', ''], ['too long', 'p'.repeat(12_001)]])('refuses a page that is %s', async (_what, page) => {
+    expect((await post({ page })).status).toBe(400);
+    expect(fake.request).not.toHaveBeenCalled();
   });
 });
 

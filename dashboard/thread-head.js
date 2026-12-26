@@ -23,6 +23,7 @@ import { bulkApply, markDoneUi } from './bulk.js';
 import { OLD, none } from './rows.js';
 import { givenName, titleFacts } from './thread-name.js';
 import { commitsFold } from './commits.js';
+import { openHandoff } from './handoff-window.js';
 
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
@@ -113,6 +114,7 @@ function actions(t) {
     { label: 'People', icon: 'userplus', run: () => showPeople(t) },
     t.group === undefined ? null : { label: 'Move to a group', icon: 'users', run: () => chooseGroup(t) },
     { sep: true },
+    { label: 'Handoff', icon: 'arrow', tip: 'One page a new session goes on from', run: () => openHandoff({ thread: t.id }) },
     exportItem('thread t' + t.id, () => $('#tv-more', el.view), PAGE, (read, ctx) => read.thread(ctx, String(t.id))),
     { label: 'Search this thread', icon: 'search', href: withAsked(search(), { thread: t.id }) },
     { label: 'Copy link', icon: 'link', run: () => copyText(location.origin + thread(t.id), 'link') },

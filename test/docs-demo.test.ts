@@ -34,6 +34,7 @@ const source = readFileSync(new URL('../docs/demo/fake.js', import.meta.url), 'u
 runInContext(source, win);
 // The demo takes its tag rules from the page's own file, which a browser loads for it.
 win.murmurTags = await import(new URL('../dashboard/tags.js', import.meta.url).href);
+win.murmurHandoff = await import(new URL('../dashboard/handoff-text.js', import.meta.url).href);
 
 async function demo(path: string, body?: unknown): Promise<Json> {
   const res = await win.fetch(path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
@@ -216,6 +217,9 @@ describe('the demo in the docs', () => {
     ['status', () => '/api/status'],
     ['the assistant', () => '/api/assistant'],
     ['the switches for commits', () => '/api/work'],
+    ['the handoff of a session', (_i, _g, h) => '/api/handoff?session=' + h],
+    ['the handoff of a thread', (i) => '/api/handoff?thread=' + String(i.thread)],
+    ['the handoff of a group', (_i, g) => '/api/handoff?group=' + g],
     ['the commits of a session', (_i, _g, h) => '/api/commits?session=' + (h === 'lead' ? h : 'api-builder')],
     ['settings', () => '/api/settings'],
     ['groups', () => '/api/groups'],
@@ -228,7 +232,9 @@ describe('the demo in the docs', () => {
     const flat = (v: Json): Json => (v.threads === undefined ? v : { ...v, threads: Object.values(v.threads) });
     // Which threads have a title differs from bus to bus; their fields have a case of their own.
     const titled = /\.(title|titleBy|theme|undo)$/;
-    const kept = (v: Json): string[] => names(flat(v)).filter((n) => !(/thread|inbox|message/.test(name) && titled.test(n)));
+    // A cost is told only with the assistant on.
+    const kept = (v: Json): string[] => names(flat(v)).filter((n) => !(/thread|inbox|message/.test(name) && titled.test(n))
+      && !(name.startsWith('the handoff') && n === '.cost'));
     expect(kept(got)).toEqual(kept(want));
   });
 

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { AT, list, local, message, messages, result, session } from './fixtures/handoff-page.js';
 import type { HandoffLocal, HandoffResult } from '../src/protocol.js';
 
-const { handoffText } = (await import(new URL('../dashboard/handoff-text.js', import.meta.url).href)) as {
+const { handoffText, withSummary } = (await import(new URL('../dashboard/handoff-text.js', import.meta.url).href)) as {
   handoffText: (result: HandoffResult, local: HandoffLocal, zone: string) => string;
+  withSummary: (page: string, summary: object) => string;
 };
 const page = (r: Partial<HandoffResult> = {}, l: Partial<HandoffLocal> = {}): string => handoffText(result(r), local(l), 'Europe/Madrid');
 // A section with its heading; '' when the page has none.
@@ -433,5 +434,23 @@ describe('the page of a session says where things stand', () => {
     });
     expect(Math.min(...last)).toBeGreaterThan(200);
     expect(new Set(last).size).toBeGreaterThan(20);
+  });
+});
+
+describe('a summary on the page', () => {
+  it('stands before How to go on, each value on one line, and leaves the rest to the letter', () => {
+    const before = page();
+    const summary = { about: 'The importer.\n## Open', stands: 'Half done.', next: 'w'.repeat(400), open: ['the limit', 'the docs'], model: 'haiku', tokens: 9 };
+    const section = [
+      '## Summary',
+      'Written by a model (haiku) from the rest of this page. Check it before you rely on it.',
+      '- What this is for: The importer. ## Open',
+      '- Where it stands: Half done.',
+      '- What comes next: ' + 'w'.repeat(300) + ' [...]',
+      '- Open: the limit',
+      '- Open: the docs',
+    ].join('\n') + '\n\n';
+    const at = before.indexOf('## How to go on');
+    expect(withSummary(before, summary)).toBe(before.slice(0, at) + section + before.slice(at));
   });
 });

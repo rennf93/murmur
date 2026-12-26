@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import type { Server, Socket } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
@@ -5496,6 +5496,41 @@ describe('the assistant over the wire', () => {
     vi.useRealTimers();
     agent.push(await req(alpha.client, { type: 'wait', threadId, until: 'all_replied', timeoutMs: 1 }));
     expect(JSON.stringify(agent)).not.toContain(TITLE);
+  });
+
+  const SUMMED = { about: 'Quokka ledger.', stands: 'Half done.', next: 'Test it.', open: [] };
+  const summing = models(async () => ({ answer: SUMMED, tokens: 9, ms: 1 }));
+  const summarize = (peer: Peer, page: unknown): Promise<unknown> => req(peer.client, { type: 'handoff_summary', page });
+
+  it('sums up a page for the dashboard of the owner, records the call and stores nothing', async () => {
+    let asked = '';
+    const { stack, page } = await setUp(models(async (_provider, _model, question) => { asked = question.body; return { answer: SUMMED, tokens: 9, ms: 1 }; }));
+    expect(await summarize(page, '# Handoff: ada')).toEqual({ ok: true, summary: { ...SUMMED, model: 'haiku', tokens: 9 } });
+    expect(asked).toBe('# Handoff: ada');
+    expect(stack.store.assistantUsed(0).used).toBe(9);
+    for (const name of readdirSync(stack.home, { recursive: true, encoding: 'utf8' })) {
+      const file = join(stack.home, name);
+      if (statSync(file).isFile()) expect(readFileSync(file).includes('Quokka')).toBe(false);
+    }
+  });
+
+  it('gives no summary to an agent, to a command of the owner, or of a page that is too long', async () => {
+    const { page, command, alpha } = await setUp(summing);
+    await expect(summarize(alpha, 'p')).rejects.toMatchObject({ message: 'only the owner asks for a summary' });
+    await expect(summarize(command, 'p')).rejects.toMatchObject({ message: 'only the dashboard asks for a summary' });
+    await expect(summarize(page, 'p'.repeat(12_001))).rejects.toMatchObject({ code: 'bad_request', message: 'page must be at most 12000 characters' });
+  });
+
+  it('says why where there is no summary: the daily limit and the assistant off', async () => {
+    const { stack, page } = await setUp(summing);
+    const file = new AssistantFile(stack.home);
+    file.update((s) => { s.limit = 1; });
+    await ask(page, { action: 'reload' });
+    await summarize(page, 'p');
+    expect(await summarize(page, 'p')).toEqual({ ok: false, reason: 'the daily limit is used up' });
+    file.update((s) => { s.on = false; });
+    await ask(page, { action: 'reload' });
+    expect(await summarize(page, 'p')).toEqual({ ok: false, reason: 'the assistant is off' });
   });
 
   it('stops within a second while a call hangs', async () => {

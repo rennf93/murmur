@@ -134,6 +134,12 @@ A copy button turns into a check once the text is on your clipboard, and a notic
 - A reference under a message: click it. One that names a message opens that message instead.
 - Elsewhere: a group's handle, a session's handle, ID and folder, the address and the version in **Settings**.
 
+## Hand work to a new session
+
+**Handoff** on the page of a session or a group, and in the menu of a conversation, shows one page from which a fresh session goes on, the same as [`murmur handoff`](reference/cli.md#handoff) writes. What looks like a key is hidden, a password in a sentence is not, so read it before you pass it on. **Copy** takes the page, **Save** writes it as a Markdown file, and the window shows the command to type in the new session instead. Writing the page can take a few seconds.
+
+With the [assistant](#let-the-assistant-name-threads) on, on the computer that runs murmur, **Add a summary** puts a model's words at the top: what this is for, where it stands, what comes next and at most 6 open points, marked as written by a model. The button says about how many tokens it costs (the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex) and the window says who gets the page. Exactly the page shown is sent, only when you press it, and the summary is not stored.
+
 ## Export
 
 The download button saves what a page shows to one file. The browser makes the file itself and nothing is sent anywhere. Choose a format:
