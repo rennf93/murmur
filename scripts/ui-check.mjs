@@ -219,6 +219,8 @@ const HELPERS = `window.__c = {
   },
 };`;
 
+// A text as a literal in code for the page: JSON alone leaves <, > and two line separators as they are.
+const quoted = (text) => JSON.stringify(text).replace(/[<>\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 const runIn = (page) => async (expression) => {
   const { result, exceptionDetails } = await page('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
@@ -590,7 +592,7 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
     }
   };
   const press = async (selector) => {
-    const found = await until(`() => { const n = [...document.querySelectorAll(${JSON.stringify(selector)})].find((x) => window.__c.seen(x));
+    const found = await until(`() => { const n = [...document.querySelectorAll(${quoted(selector)})].find((x) => window.__c.seen(x));
       n?.click(); return !!n; }`, 3000);
     if (!found) fail(`nothing to press: ${selector}`);
   };
@@ -602,11 +604,11 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
       else if (step.startsWith('init:')) await page('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
       else if (step.startsWith('press:')) await press(step.slice(6));
       else if (step.startsWith('no:')) {
-        if (await run(`[...document.querySelectorAll(${JSON.stringify(step.slice(3))})].some((n) => window.__c.seen(n))`)) fail(`shows ${step.slice(3)}`);
+        if (await run(`[...document.querySelectorAll(${quoted(step.slice(3))})].some((n) => window.__c.seen(n))`)) fail(`shows ${step.slice(3)}`);
       }
       // Beside a wide thread the details stand open already.
       else if (step === '#tv-info-btn') { if (!await run('!!document.querySelector("#tv-info:not([inert])") && innerWidth >= 1280')) await press(step); }
-      else if (!await until(`() => document.querySelector(${JSON.stringify(step)})`, 3000)) fail(`is not drawn: no ${step}`);
+      else if (!await until(`() => document.querySelector(${quoted(step)})`, 3000)) fail(`is not drawn: no ${step}`);
     }
     await wait(400);
     // A list opened over a thread uses the height it may have, and shows where it is cut off all the same.

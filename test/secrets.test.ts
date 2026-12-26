@@ -105,7 +105,7 @@ describe('a key as a person would read it', () => {
   });
 
   it('takes a private key whose BEGIN line is missing with everything above it', () => {
-    const pem = generateKeyPairSync('rsa', { modulusLength: 1024, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
+    const pem = generateKeyPairSync('ec', { namedCurve: 'P-256', privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
     expect(withoutKeys('above\n' + pem.trim().split('\n').slice(1).join('\n') + '\nbelow')).toBe('below');
   });
 
