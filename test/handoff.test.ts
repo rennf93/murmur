@@ -40,13 +40,13 @@ function peer(handle: string, opts: { owner?: boolean; role?: string } = {}): vo
 const thread = (group: string | null = null, from?: number, name = ''): number =>
   store.createThread('anna', NOW, from === undefined ? undefined : { threadId: from, name }, group);
 
-interface Said { to?: string[]; body?: string; kind?: string; at?: number; refs?: string[]; supersedes?: number; reply?: boolean }
+interface Said { to?: string[]; body?: string; kind?: string; at?: number; refs?: string[]; supersedes?: number; reply?: boolean; answers?: number }
 
 function say(threadId: number, sender: string, opts: Said = {}): number {
   const body = opts.body ?? 'the pump turns';
   const { id } = store.appendMessage({
     threadId, sender, body, deliveredBody: body, truncated: false, refs: opts.refs ?? [], mode: 'push',
-    isReply: opts.reply === true, inReplyTo: null, verdict: null, via: null, kind: opts.kind ?? null,
+    isReply: opts.reply === true, inReplyTo: opts.answers ?? null, verdict: null, via: null, kind: opts.kind ?? null,
     supersedes: opts.supersedes ?? null, createdAt: opts.at ?? NOW - DAY,
   });
   store.addDeliveries(id, opts.to ?? [], NOW);
@@ -366,5 +366,42 @@ describe('text and limits', () => {
     expect([waited.waits.total, waited.waits.items.length]).toEqual([1000, 100]);
     expect(waited.waits.items[99]!.id).toBe(oldest + 2);
     expect(waited.waits.items[0]!.id).toBeGreaterThan(waited.waits.items[98]!.id);
+  });
+});
+
+describe('what the session itself wrote, and what a short reply answers', () => {
+  it('gives its own newest ten in the period, with their line breaks, keys hidden before the cut', () => {
+    const t = thread();
+    say(t, 'anna', { body: 'too old', at: NOW - 9 * DAY });
+    atOnce(() => {
+      for (let i = 0; i < 9; i += 1) say(t, 'anna', { body: 'turn ' + String(i), at: NOW - 100 + i });
+    });
+    say(t, 'ben', { at: NOW - 50 });
+    say(t, 'anna', { body: 'x'.repeat(889) + '\n' + KEY + ' tail', kind: 'decision', at: NOW - 10 });
+    say(t, 'anna', { body: 'a  \x1b[31mred\x1b[0m\r\nb\u2028c\u00ad\n-----BEGIN PRIVATE KEY-----\nMIIabc\n', at: NOW - 5 });
+    const { own } = ask({});
+    expect([own!.total, own!.items.length]).toEqual([11, 10]);
+    expect(own!.items[0]!.text).toBe('a red\nb\nc\n[hidden]');
+    expect(own!.items[1]).toMatchObject({ kind: 'decision', text: 'x'.repeat(889) + '\n[hidden] t', cut: true });
+    expect(ask({ thread: t }).own).toBeUndefined();
+  });
+
+  const question = 'I built the pump.\n\nShall I paint it ' + KEY + ' blue?';
+
+  it.each([
+    ['a short reply', 'yes', question, 'Shall I paint it [hidden] blue?'],
+    ['a reply of 59 characters', 'y'.repeat(59), question, 'Shall I paint it [hidden] blue?'],
+    ['a reply of 60 characters', 'y'.repeat(60), question, undefined],
+    ['a short reply to no question', 'yes', 'I built the pump.', undefined],
+  ])('gives the owner\'s line of %s the question before it', (_, body, before, re) => {
+    const t = thread();
+    const asked = say(t, 'anna', { body: before });
+    say(t, 'renn', { body, answers: asked, to: ['anna'], at: NOW - 10 });
+    expect(ask({}).owner.items[0]!.re).toBe(re);
+  });
+
+  it('gives no question to a short message that answers none', () => {
+    say(thread(), 'renn', { body: 'yes?', to: ['anna'] });
+    expect(ask({}).owner.items[0]).not.toHaveProperty('re');
   });
 });

@@ -1,12 +1,14 @@
 // The broker's side of a handoff: what a fresh session needs to go on where another stopped. Read only, and nothing only the owner may read.
 
 import { hostname } from 'node:os';
-import { clean } from './models.js';
-import { HANDOFF_DAYS, HANDOFF_DAYS_MAX, HANDOFF_ITEMS, HANDOFF_TEXT, MurmurError } from './protocol.js';
+import { askOf } from './hooks.js';
+import { clean, cleanLines } from './models.js';
+import { HANDOFF_DAYS, HANDOFF_DAYS_MAX, HANDOFF_ITEMS, HANDOFF_SAID, HANDOFF_SHORT, HANDOFF_TEXT, MurmurError } from './protocol.js';
 import type { CliName, HandoffLine, HandoffList, HandoffMessage, HandoffResult, HandoffWait, MessageKind, PeerStatus } from './protocol.js';
 import type { PeriodRow, Store } from './store.js';
 
 const DAY_MS = 86_400_000;
+const OWN = 10;
 
 type Field = 'session' | 'thread' | 'group' | 'days' | 'machine';
 export type HandoffAsk = { [K in Field]?: HandoffMessage[K] | undefined };
@@ -32,15 +34,21 @@ interface Scope {
 
 const bad = (message: string): MurmurError => new MurmurError('bad_request', message);
 
-// One line without keys, cut after hiding them: a key cut in half is not recognized any more.
-function short(text: string): { text: string; cut?: true } {
-  const line = clean(text);
-  if (line.length <= HANDOFF_TEXT) {
+// Without keys, cut after hiding them: a key cut in half is not recognized any more.
+function short(text: string, max = HANDOFF_TEXT, tidy = clean): { text: string; cut?: true } {
+  const line = tidy(text);
+  if (line.length <= max) {
     return { text: line };
   }
   // Never half of a surrogate pair.
-  const end = /[\ud800-\udbff]/.test(line.charAt(HANDOFF_TEXT - 1)) ? HANDOFF_TEXT - 1 : HANDOFF_TEXT;
+  const end = /[\ud800-\udbff]/.test(line.charAt(max - 1)) ? max - 1 : max;
   return { text: line.slice(0, end), cut: true };
+}
+
+// What a reply asks, as the question a short answer to it gets.
+export function questionOf(text: string): { re?: string } {
+  const asked = askOf(cleanLines(text))?.split('\n')[0];
+  return asked === undefined ? {} : { re: clean(asked) };
 }
 
 function title(store: Store, threadId: number): string {
@@ -52,9 +60,15 @@ const capped = <T, U>(all: T[], shown: (entry: T) => U): HandoffList<U> => ({ to
 // As capped, but the oldest stays when the list is cut.
 const keepOldest = <T>(all: T[]): T[] => (all.length > HANDOFF_ITEMS ? [...all.slice(0, HANDOFF_ITEMS - 1), all.at(-1) as T] : all);
 
-function line(store: Store, id: number): HandoffLine {
+function line(store: Store, id: number, max?: number, tidy?: typeof clean): HandoffLine {
   const m = store.messageById(id)!;
-  return { id, threadId: m.threadId, from: m.sender, kind: m.kind as MessageKind | null, at: m.createdAt, ...short(m.body) };
+  return { id, threadId: m.threadId, from: m.sender, kind: m.kind as MessageKind | null, at: m.createdAt, ...short(m.body, max, tidy) };
+}
+
+function ownerLine(store: Store, id: number): HandoffLine {
+  const m = store.messageById(id)!;
+  const answers = m.body.length < HANDOFF_SHORT ? m.inReplyTo : null;
+  return { ...line(store, id), ...(answers === null ? {} : questionOf(store.messageById(answers)!.body)) };
 }
 
 function waits(store: Store, of: 'recipient' | 'sender' | 'threads', value: string): HandoffList<HandoffWait> {
@@ -179,6 +193,7 @@ export function handoff(store: Store, broker: HandoffBroker, caller: string | nu
   const rows = store.periodMessages(threads, since, until);
   const owners = new Set(store.listPeers().filter((p) => p.isOwner).map((p) => p.handle));
   const lines = (kept: PeriodRow[]): HandoffList<HandoffLine> => capped(kept, (m) => line(store, m.id));
+  const own = rows.filter((m) => m.sender === handle);
   return {
     what,
     name,
@@ -187,7 +202,8 @@ export function handoff(store: Store, broker: HandoffBroker, caller: string | nu
     since,
     until,
     ...(handle === undefined ? {} : { session: about(store, broker, handle, ask.machine, since) }),
-    owner: lines(rows.filter((m) => owners.has(m.sender))),
+    ...(handle === undefined ? {} : { own: { total: own.length, items: own.slice(0, OWN).map((m) => line(store, m.id, HANDOFF_SAID, cleanLines)) } }),
+    owner: capped(rows.filter((m) => owners.has(m.sender)), (m) => ownerLine(store, m.id)),
     decisions: lines(rows.filter((m) => (m.kind === 'decision' || m.kind === 'pivot') && m.current === 1)),
     ...(handle === undefined
       ? { waits: waits(store, 'threads', JSON.stringify(threads)) }

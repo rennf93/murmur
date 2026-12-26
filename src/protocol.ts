@@ -1175,6 +1175,10 @@ export const HANDOFF_DAYS_MAX = 30;
 // The most entries of one list in an answer, and of one text in them; the page shows fewer.
 export const HANDOFF_ITEMS = 100;
 export const HANDOFF_TEXT = 300;
+// One closing text or one own message.
+export const HANDOFF_SAID = 900;
+// A shorter reply gets the question it answers.
+export const HANDOFF_SHORT = 60;
 
 // Of a session, a thread with all its parts, or a group's own threads. None of the three: the caller's own session.
 export interface HandoffMessage {
@@ -1192,8 +1196,9 @@ export interface HandoffMessage {
 
 // total counts all of them, also those that are not in items.
 export interface HandoffList<T> { total: number; items: T[] }
-// text: one line, without what looks like a key. cut: the message says more.
-export interface HandoffLine { id: number; threadId: number; from: string; kind: MessageKind | null; at: number; text: string; cut?: true }
+// text: one line (in own with its line breaks), without what looks like a key. cut: the message says more.
+// re: only on a short reply of the owner, the question of the message it answers.
+export interface HandoffLine { id: number; threadId: number; from: string; kind: MessageKind | null; at: number; text: string; cut?: true; re?: string }
 // on: who has not answered.
 export interface HandoffWait extends HandoffLine { on: string[] }
 
@@ -1211,6 +1216,8 @@ export interface HandoffResult {
     role: string | null; groups: string[]; client: CliName | null; cwd: string | null; machine: string | null; here: boolean;
     presence: PresenceKind; transcripts: string[];
   };
+  // Only of a session: its own newest messages in the period.
+  own?: HandoffList<HandoffLine>;
   // Newest first. In waits and waitsFor the oldest is always the last one.
   owner: HandoffList<HandoffLine>;
   decisions: HandoffList<HandoffLine>;
