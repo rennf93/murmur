@@ -62,6 +62,7 @@ Press **Turn off** under **Settings**, **Entire**, or run `murmur entire off`. m
 
 - Claude Code sessions only.
 - File names are not filtered by Entire. Only murmur's look before an upload reads them.
+- Entire's own filter looks for one of your words only as you typed it. A text that stores an accent as a sign of its own keeps the word in the checkpoint on this computer; murmur finds it before an upload and does not upload that checkpoint. It can never be passed, as any of your words.
 - After a setup that was killed half way, an edit made before taking back is overwritten in a file that carries Entire's marker.
 - Where `.entire/` was there before, Entire's own `.gitignore` can show up in it after `off`.
 
