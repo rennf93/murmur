@@ -905,7 +905,6 @@ function entireSays(r, now) {
       : ['Entire is off']),
     'Entire\'s Git hooks ' + (set ? 'are' : 'are not') + ' in its hooks folder',
     set?.recorder ? 'recorded by the ' + set.recorder + '\'s own hooks' : 'no hook of Claude Code records it',
-    ...(now ? ['picked, counted since ' + new Date(now.since).toISOString()] : []),
   ].join(', ');
 }
 const entireLook = () => ({

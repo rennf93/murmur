@@ -36,7 +36,6 @@ export function saysOf(repo: FoundRepo, before: Picked | undefined): string {
       : ['Entire is off']),
     'Entire\'s Git hooks ' + (repo.hooked ? 'are' : 'are not') + ' in ' + (repo.hooksOutside ? 'a folder outside the repository' : 'its hooks folder'),
     repo.recorder === null ? 'no hook of Claude Code records it' : 'recorded by the ' + repo.recorder + '\'s own hooks',
-    ...(before === undefined ? [] : ['picked, counted since ' + new Date(before.since).toISOString()]),
   ].join(', ');
 }
 

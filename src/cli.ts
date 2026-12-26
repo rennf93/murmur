@@ -10,7 +10,7 @@ import { LastingClient, MurmurClient, connectBroker, isBrokerDown, noteDroppedTo
 import { ensureHome, getPaths, isRemoteHome, readToken } from './config.js';
 import type { CoreEvents } from './core.js';
 import type { Offer } from './entire-choose.js';
-import type { Found, FoundRepo, Place } from './entire.js';
+import type { Found, FoundRepo, Picked, Place } from './entire.js';
 import { HOOK_CLIENTS, runHook, startWork } from './hooks.js';
 import type { HookClient } from './hooks.js';
 import { INSTALL_CLIENTS, installClient } from './install.js';
@@ -604,7 +604,8 @@ async function notTheOwner(needsBroker: boolean): Promise<string | null> {
   }
 }
 
-const inWords = (repo: FoundRepo, says: string): string => repo.name + ' (' + repo.dir + '): ' + says + '\n';
+const inWords = (repo: FoundRepo, says: string, before: Picked | undefined): string => repo.name + ' (' + repo.dir + '): ' + says +
+  (before === undefined ? '' : ', picked, counted since ' + new Date(before.since).toISOString()) + '\n';
 
 const versionLine = (found: Found): string =>
   'Entire: ' + (found.version ?? 'not found') + (found.version !== null && !found.recentEnough ? ' (older than 0.14.1)' : '');
@@ -626,7 +627,7 @@ async function entireShow(json: boolean, out: Sink): Promise<number> {
     return 0;
   }
   out('mode: ' + file.mode + '\n' + versionLine(found) + '\n');
-  for (const repo of found.repos) out(inWords(repo, saysOf(repo, picked.get(repo.shared))));
+  for (const repo of found.repos) out(inWords(repo, saysOf(repo, picked.get(repo.shared)), picked.get(repo.shared)));
   // One that is picked but no longer there is not left out without a word.
   const seen = new Set(found.repos.map((r) => r.shared));
   for (const repo of file.repos) {
@@ -750,7 +751,7 @@ async function entireSetup(line: Line, out: Sink, err: Sink): Promise<number> {
 
   above.forEach((a, i) => out(String(i + 1) + '. the folder ' + a.folder + ' (' + a.repos.map((r) => r.name).join(', ') +
     '). The whole conversation goes into each of these repositories.' + (a.picked ? ' Picked.' : '') + '\n'));
-  repos.forEach(({ repo, before }, i) => out(String(above.length + i + 1) + '. ' + inWords(repo, saysOf(repo, before))));
+  repos.forEach(({ repo, before }, i) => out(String(above.length + i + 1) + '. ' + inWords(repo, saysOf(repo, before), before)));
   out('Which ones? The answer is the whole list, also of those picked before.\n');
   out('Numbers (for example 1 3), "all" (every repository, no folder) or "none" (change nothing):\n');
   const answer = (await line()) ?? '';

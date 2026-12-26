@@ -1662,7 +1662,7 @@ describe('the Entire routes', () => {
       version: '0.14.1', recentEnough: true, records: false,
       folders: [{ folder: work, names: [AA, 'bb'], repos: [shared(aa), shared(bb)], picked: false }],
       repos: [[aa, AA], [bb, 'bb']].map(([dir, name]) => ({
-        shared: shared(dir!), name, dir, says: expect.stringContaining('Entire is off, ') as string,
+        shared: shared(dir!), name, dir, says: expect.stringMatching(/^Entire is off, .*, no hook of Claude Code records it$/) as string,
         picked: name === AA, asIs: false, whole: false, ...(name === AA ? { place: 'private', remote: 'github:acme/notes' } : { place: 'here' }),
       })),
     });
