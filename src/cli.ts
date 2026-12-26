@@ -626,7 +626,7 @@ async function entireShow(json: boolean, out: Sink): Promise<number> {
     return 0;
   }
   out('mode: ' + file.mode + '\n' + versionLine(found) + '\n');
-  for (const repo of found.repos) out(inWords(repo, saysOf(repo, picked.get(repo.shared)?.since)));
+  for (const repo of found.repos) out(inWords(repo, saysOf(repo, picked.get(repo.shared))));
   // One that is picked but no longer there is not left out without a word.
   const seen = new Set(found.repos.map((r) => r.shared));
   for (const repo of file.repos) {
@@ -750,7 +750,7 @@ async function entireSetup(line: Line, out: Sink, err: Sink): Promise<number> {
 
   above.forEach((a, i) => out(String(i + 1) + '. the folder ' + a.folder + ' (' + a.repos.map((r) => r.name).join(', ') +
     '). The whole conversation goes into each of these repositories.' + (a.picked ? ' Picked.' : '') + '\n'));
-  repos.forEach(({ repo, before }, i) => out(String(above.length + i + 1) + '. ' + inWords(repo, saysOf(repo, before?.since))));
+  repos.forEach(({ repo, before }, i) => out(String(above.length + i + 1) + '. ' + inWords(repo, saysOf(repo, before))));
   out('Which ones? The answer is the whole list, also of those picked before.\n');
   out('Numbers (for example 1 3), "all" (every repository, no folder) or "none" (change nothing):\n');
   const answer = (await line()) ?? '';

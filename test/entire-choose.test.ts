@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { carryOut, planOf } from '../src/entire-choose.js';
+import { carryOut, planOf, saysOf } from '../src/entire-choose.js';
 import type { Listed, Offer, Plan } from '../src/entire-choose.js';
 
 const offer = (shared: string, over: Partial<Offer> = {}, settings: 'project' | 'local' | null = null): Offer => ({
@@ -32,6 +32,18 @@ const one = (entry: object, over: object = {}): object => answer({ repos: [{ sha
 const NO = 'not an answer to that question';
 const OTHER = 'other: Entire was set up there by somebody else; close this window and open it again';
 const NAME = 'new: name the repository as github:owner/name or gitlab:owner/name';
+
+describe('saysOf', () => {
+  it.each<[string, 'here' | 'code' | undefined, 'automatic' | 'manual', string]>([
+    ['stay where murmur uploads nothing', 'here', 'manual', 'checkpoints stay on this computer, upload manual'],
+    ['go where Entire itself still uploads', 'here', 'automatic', 'checkpoints go to acme/new, upload automatic'],
+    ['go to the picked place', 'code', 'manual', 'checkpoints go to acme/new, upload manual'],
+    ['go where Entire says when it is not picked', undefined, 'manual', 'checkpoints go to acme/new, upload manual'],
+  ])('says that checkpoints %s', (_, place, upload, said) => {
+    const { repo } = offer('new', {}, 'local');
+    expect(saysOf({ ...repo, enabled: true, goesTo: 'acme/new', upload }, place && { ...kept, place })).toContain(said);
+  });
+});
 
 describe('planOf', () => {
   it.each<[string, unknown, string]>([

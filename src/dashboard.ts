@@ -1097,7 +1097,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         records: list.records,
         folders: list.above.map(({ folder, repos, picked }) => ({ folder, names: repos.map((r) => r.name), repos: repos.map((r) => r.shared), picked })),
         repos: list.repos.map(({ repo, before, asIs, place, remote, whole }) => ({
-          shared: repo.shared, name: repo.name, dir: repo.dir, says: saysOf(repo, before?.since), picked: before !== undefined,
+          shared: repo.shared, name: repo.name, dir: repo.dir, says: saysOf(repo, before), picked: before !== undefined,
           asIs, place, ...(remote === undefined ? {} : { remote }), whole,
         })),
       };

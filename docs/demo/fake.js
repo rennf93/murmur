@@ -897,11 +897,11 @@ const oursNow = (now) => (entire.mode !== 'off' && now && now.place !== 'as-is' 
 // In the words of saysOf in src/entire-choose.ts.
 function entireSays(r, now) {
   const ours = oursNow(now);
-  const set = ours ? { committed: ours.whole, goesTo: ours.place === 'private' ? ours.remote : 'studio/' + r.name,
+  const set = ours ? { committed: ours.whole, goesTo: ours.place === 'here' ? null : ours.place === 'private' ? ours.remote : 'studio/' + r.name,
     upload: 'manual', recorder: ours.whole ? 'project' : null } : r.disk;
   return [
     ...(set ? ['Entire is on, with ' + (set.committed ? 'committed settings' : 'local settings only'),
-      'checkpoints go to ' + set.goesTo, 'upload ' + set.upload]
+      set.goesTo ? 'checkpoints go to ' + set.goesTo : 'checkpoints stay on this computer', 'upload ' + set.upload]
       : ['Entire is off']),
     'Entire\'s Git hooks ' + (set ? 'are' : 'are not') + ' in its hooks folder',
     set?.recorder ? 'recorded by the ' + set.recorder + '\'s own hooks' : 'no hook of Claude Code records it',

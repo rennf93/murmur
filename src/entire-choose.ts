@@ -25,16 +25,18 @@ export const isRemote = (v: unknown): v is string => typeof v === 'string' && RE
 export const foldersOf = (peers: StatusResult['peers']): string[] =>
   [...new Set(peers.flatMap((p) => (p.cwd !== null && p.machine === hostname() ? [p.cwd] : [])))];
 
-export function saysOf(repo: FoundRepo, since: number | undefined): string {
+export function saysOf(repo: FoundRepo, before: Picked | undefined): string {
+  // Entire names a place also where murmur uploads nothing. With an automatic upload Entire itself still sends there.
+  const stays = before?.place === 'here' && repo.upload !== 'automatic';
   return [
     // With Entire off nothing is made, so nothing goes anywhere.
     ...(repo.enabled
       ? ['Entire is on, with ' + (repo.settings === 'project' ? 'committed settings' : 'local settings only'),
-        'checkpoints go to ' + (repo.goesTo ?? 'no known place'), 'upload ' + repo.upload]
+        stays ? 'checkpoints stay on this computer' : 'checkpoints go to ' + (repo.goesTo ?? 'no known place'), 'upload ' + repo.upload]
       : ['Entire is off']),
     'Entire\'s Git hooks ' + (repo.hooked ? 'are' : 'are not') + ' in ' + (repo.hooksOutside ? 'a folder outside the repository' : 'its hooks folder'),
     repo.recorder === null ? 'no hook of Claude Code records it' : 'recorded by the ' + repo.recorder + '\'s own hooks',
-    ...(since === undefined ? [] : ['picked, counted since ' + new Date(since).toISOString()]),
+    ...(before === undefined ? [] : ['picked, counted since ' + new Date(before.since).toISOString()]),
   ].join(', ');
 }
 
