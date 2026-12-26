@@ -136,9 +136,9 @@ A copy button turns into a check once the text is on your clipboard, and a notic
 
 ## Hand work to a new session
 
-**Handoff** on the page of a session or a group, and in the menu of a conversation, shows one page from which a fresh session goes on, the same as [`murmur handoff`](reference/cli.md#handoff) writes. What looks like a key is hidden, a password in a sentence is not, so read it before you pass it on. **Copy** takes the page, **Save** writes it as a Markdown file, and the window shows the command to type in the new session instead. Writing the page can take a few seconds.
+**Handoff** on the page of a session or a group, and in the menu of a conversation, shows one page from which a fresh session goes on, the same as [`murmur handoff`](reference/cli.md#handoff) writes. Give it to a new session, or type the command the window shows there. What looks like a key is hidden, a password in a sentence is not, so read it before you pass it on. **Copy** takes the page and **Save** writes it as a Markdown file. Writing the page can take a few seconds.
 
-With the [assistant](#let-the-assistant-name-threads) on, on the computer that runs murmur, **Add a summary** puts a model's words at the top: what this is for, where it stands, what comes next and at most 6 open points, marked as written by a model. The button says about how many tokens it costs (the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex) and the window says who gets the page. Exactly the page shown is sent, only when you press it, and the summary is not stored.
+With the [assistant](#let-the-assistant-name-threads) on, on the computer that runs murmur, **Add a summary** puts a model's words at the top: what this is for, where it stands, what comes next and at most 6 open points, marked as written by a model. The button says about how many tokens it costs (the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex), rounded to hundreds, and the window says who gets the page. When the summary comes, the page scrolls to it. Exactly the page shown is sent, only when you press it, and the summary is not stored.
 
 ## Export
 
@@ -292,7 +292,7 @@ A commit shows its hash, date, title, repository, number of files, tokens, sessi
 - **Versions**: commits with the same checkpoint and title, such as an amended commit, show as one, the newest.
 - **Open on GitHub**, for a repository on github.com.
 
-**What stayed open?** asks the assistant what the sessions of that commit left undone, and what they tried and dropped. The button says about how many tokens it costs: the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex for their own prompt. It needs the [assistant](#let-the-assistant-name-threads) on and the commit's Entire checkpoint on the computer that runs murmur, and works only from that computer. What is sent is the text the sessions said (their tool calls left out), at most the last 25,000 characters, without the lines that look like a key. Each of the two lists shows at most 6 lines, and a line over 160 characters is cut. The answer is kept, so the next look costs nothing, and **Ask again** asks once more.
+**What stayed open?** asks the assistant what the sessions of that commit left undone, and what they tried and dropped. The button says about how many tokens it costs: the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex for their own prompt, rounded to hundreds. It needs the [assistant](#let-the-assistant-name-threads) on and the commit's Entire checkpoint on the computer that runs murmur, and works only from that computer. What is sent is the text the sessions said (their tool calls left out), at most the last 25,000 characters, without the lines that look like a key. Each of the two lists shows at most 6 lines, and a line over 160 characters is cut. The answer is kept, so the next look costs nothing, and **Ask again** asks once more.
 
 ## Look after sessions
 
