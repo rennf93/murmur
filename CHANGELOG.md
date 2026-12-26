@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- A timer of a Claude session (`CronCreate`, `ScheduleWakeup`) and the end of a usage limit no longer count as a prompt you typed. They marked the session's open questions done in your inbox although you had not answered, and the session then asked again.
+
 ## [0.16.1] - 2026-12-26
 
 To update: restart the broker.
