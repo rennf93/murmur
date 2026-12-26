@@ -324,7 +324,6 @@ function paintSession(error) {
     p.archived ? [' ', h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' })] : null]);
   nodes.old.hidden = !oldBroker();
   nodes.save.hidden = oldBroker();
-  nodes.handoff.hidden = !!p.isOwner;
   nodes.rename.disabled = oldBroker();
   paintWaiting(p);
   paintDetails(p);
@@ -383,7 +382,7 @@ function build() {
     h('div', { class: 'duo' }, h('div', { class: 'col' }, waiting.el, groups.el), h('div', { class: 'col' }, details.el)), threads.el, commits.el);
   const gone = h('div', { class: 'ph-body', hidden: true });
   host.append(h('div', { class: 'page-in' }, all, gone));
-  nodes = { all, gone, av, form, meta, rename: renameBtn, handoff, save, old, waiting, details, groups, threads, commits };
+  nodes = { all, gone, av, form, meta, rename: renameBtn, save, old, waiting, details, groups, threads, commits };
 }
 
 export const sessionPage = {
