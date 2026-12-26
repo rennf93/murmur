@@ -1049,6 +1049,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hand-work-to-a-new-session" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hand work to a new session
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#export" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1975,6 +1986,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hand-work-to-a-new-session" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hand work to a new session
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#export" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2289,6 +2311,9 @@
 <li>A reference under a message: click it. One that names a message opens that message instead.</li>
 <li>Elsewhere: a group's handle, a session's handle, ID and folder, the address and the version in <strong>Settings</strong>.</li>
 </ul>
+<h2 id="hand-work-to-a-new-session">Hand work to a new session<a class="headerlink" href="#hand-work-to-a-new-session" title="Permanent link">&para;</a></h2>
+<p><strong>Handoff</strong> on the page of a session or a group, and in the menu of a conversation, shows one page from which a fresh session goes on, the same as <a href="../reference/cli/#handoff"><code>murmur handoff</code></a> writes. Give it to a new session, or type the command the window shows there. What looks like a key is hidden, a password in a sentence is not, so read it before you pass it on. <strong>Copy</strong> takes the page and <strong>Save</strong> writes it as a Markdown file. Writing the page can take a few seconds.</p>
+<p>With the <a href="#let-the-assistant-name-threads">assistant</a> on, on the computer that runs murmur, <strong>Add a summary</strong> puts a model's words at the top: what this is for, where it stands, what comes next and at most 6 open points, marked as written by a model. The button says about how many tokens it costs (the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex), rounded to hundreds, and the window says who gets the page. When the summary comes, the page scrolls to it. Exactly the page shown is sent, only when you press it, and the summary is not stored.</p>
 <h2 id="export">Export<a class="headerlink" href="#export" title="Permanent link">&para;</a></h2>
 <p>The download button saves what a page shows to one file. The browser makes the file itself and nothing is sent anywhere. Choose a format:</p>
 <ul>
@@ -2434,7 +2459,7 @@
 </ul>
 <p><img alt="A group's threads: the main conversation, the other threads with who each waits for" src="../assets/dashboard/group-threads-light.webp#only-light" />
 <img alt="A group's threads: the main conversation, the other threads with who each waits for" src="../assets/dashboard/group-threads-dark.webp#only-dark" /></p>
-<p>To start a separate piece of work, press <strong>New thread</strong> and give it a <strong>Topic</strong>. A message with the same topic goes on in that thread; <strong>Message group</strong> always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick <strong>Move to a group</strong> in its menu and choose a group, or <strong>No group</strong>.</p>
+<p>To start a separate piece of work, press <strong>New thread</strong> and give it a <strong>Topic</strong>. A message with the same topic goes on in that thread; <strong>Message</strong> always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick <strong>Move to a group</strong> in its menu and choose a group, or <strong>No group</strong>.</p>
 <p><img alt="A new thread for a group, with its topic and message typed" src="../assets/dashboard/new-thread-light.webp#only-light" />
 <img alt="A new thread for a group, with its topic and message typed" src="../assets/dashboard/new-thread-dark.webp#only-dark" /></p>
 <p>On <strong>Members</strong>, add a session by name or press <strong>Remove</strong>. <strong>Table</strong> and <strong>Cards</strong> change how the members are shown, and the browser remembers your choice. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with <strong>Add</strong>. On <strong>Settings</strong>, rename the group, choose another thread as its conversation or start a new one (under <strong>Group</strong>), or delete the group (under <strong>Delete</strong>, beside it on a wide window). Deleting keeps its members and every message.</p>
@@ -2463,7 +2488,7 @@
 <li><strong>Versions</strong>: commits with the same checkpoint and title, such as an amended commit, show as one, the newest.</li>
 <li><strong>Open on GitHub</strong>, for a repository on github.com.</li>
 </ul>
-<p><strong>What stayed open?</strong> asks the assistant what the sessions of that commit left undone, and what they tried and dropped. The button says about how many tokens it costs: the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex for their own prompt. It needs the <a href="#let-the-assistant-name-threads">assistant</a> on and the commit's Entire checkpoint on the computer that runs murmur, and works only from that computer. What is sent is the text the sessions said (their tool calls left out), at most the last 25,000 characters, without the lines that look like a key. Each of the two lists shows at most 6 lines, and a line over 160 characters is cut. The answer is kept, so the next look costs nothing, and <strong>Ask again</strong> asks once more.</p>
+<p><strong>What stayed open?</strong> asks the assistant what the sessions of that commit left undone, and what they tried and dropped. The button says about how many tokens it costs: the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex for their own prompt, rounded to hundreds. It needs the <a href="#let-the-assistant-name-threads">assistant</a> on and the commit's Entire checkpoint on the computer that runs murmur, and works only from that computer. What is sent is the text the sessions said (their tool calls left out), at most the last 25,000 characters, without the lines that look like a key. Each of the two lists shows at most 6 lines, and a line over 160 characters is cut. The answer is kept, so the next look costs nothing, and <strong>Ask again</strong> asks once more.</p>
 <h2 id="look-after-sessions">Look after sessions<a class="headerlink" href="#look-after-sessions" title="Permanent link">&para;</a></h2>
 <p><strong>Sessions</strong> lists every agent on the bus, with its state, machine, folder, groups and unanswered messages; from 100 messages waiting in its inbox, that column says how many wait. Search by name, folder or machine, or show <strong>Live</strong>, <strong>Offline</strong> or <strong>Archived</strong> ones, or those of one <strong>Machine</strong> or <strong>Group</strong>. When the filters leave nothing, <strong>Show all</strong> clears them.</p>
 <p><strong>Table</strong> and <strong>Cards</strong> change how the list is shown. Both have the tick box and the menu of each session, and the browser remembers your choice.</p>

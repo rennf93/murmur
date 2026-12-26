@@ -1429,6 +1429,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#handoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        handoff
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#dashboard" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2077,6 +2088,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#handoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        handoff
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#dashboard" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2234,6 +2256,10 @@
 <tr>
 <td><code>export &lt;what&gt;</code></td>
 <td>Write a conversation, a table or everything to files. See <a href="#export">export</a>.</td>
+</tr>
+<tr>
+<td><code>handoff [&lt;session&gt;]</code></td>
+<td>Write the page from which a fresh session goes on. See <a href="#handoff">handoff</a>.</td>
 </tr>
 <tr>
 <td><code>install &lt;cli&gt;</code></td>
@@ -2475,10 +2501,91 @@
 </tr>
 </tbody>
 </table>
+<h2 id="handoff">handoff<a class="headerlink" href="#handoff" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>murmur handoff [&lt;session&gt; | thread &lt;id&gt; | group &lt;name&gt;] [--days &lt;1-30&gt;] [--out &lt;file&gt;]
+</code></pre></div>
+<p>One Markdown page of at most 12,000 characters, from which a fresh session of any CLI goes on. No model writes it and it costs no tokens to make. Without a name inside an agent's session it is about that session. It is printed, or with <code>--out</code> written to one new file that you alone can read (0600), whose path is printed; a file that is there already stays as it is and the command ends with 1. Without <code>--days</code> it goes 2 days back from the last message of the group, or from the last one the session wrote itself, and holds a thread whole. A broker older than this command has to be restarted first, and the command says so.</p>
+<p>The page of a session, in this order:</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Head</td>
+<td>Name, role, groups, folder, computer and period</td>
+</tr>
+<tr>
+<td>How to go on</td>
+<td>How to take the name over (only when the session is offline), read a message and search</td>
+</tr>
+<tr>
+<td>Pages it wrote last</td>
+<td>Up to 5 Markdown files it wrote or edited in the period, also with a shell command, that still exist, newest first; a path over 120 characters is only counted</td>
+</tr>
+<tr>
+<td>Last asked of it</td>
+<td>The first line, up to 150 characters, of the 3 newest messages of the kind <code>action</code> that others sent it, answered or not. The newest one that is no reply always stands there: it began the work</td>
+</tr>
+<tr>
+<td>Its last messages</td>
+<td>The first line, up to 150 characters, of its 7 newest messages on murmur that are no question. Left out when Last said shows its messages</td>
+</tr>
+<tr>
+<td>Last said</td>
+<td>What its last turns ended with, newest first, 900 characters each. Without a transcript here: its newest messages on murmur</td>
+</tr>
+<tr>
+<td>Its own notes</td>
+<td>From its newest compaction summary in the period, what stands under "Pending Tasks". Without that heading there are none</td>
+</tr>
+<tr>
+<td>From the owner</td>
+<td>Their messages in these threads and what they typed into the session or picked in a question window, newest first, up to 300 characters each. A reply under 60 characters comes with the question before it</td>
+</tr>
+<tr>
+<td>Decisions</td>
+<td>Current messages of the kinds <code>decision</code> and <code>pivot</code>, the start of each</td>
+</tr>
+<tr>
+<td>Open</td>
+<td>What waits for the session and what it waits for: the newest of each and the oldest, 6 a side</td>
+</tr>
+<tr>
+<td>Who does what</td>
+<td>Up to 5 others who wrote in these threads</td>
+</tr>
+<tr>
+<td>Threads</td>
+<td>Up to 5 threads, the one with the newest message first</td>
+</tr>
+<tr>
+<td>Where the work stands</td>
+<td>Worktrees with a commit in the period: branch, the 2 newest commits, up to 3 uncommitted files, in at most 900 characters</td>
+</tr>
+</tbody>
+</table>
+<p>When all of this is too much for one page, in this order and only as far as needed: Last said and Its own notes go down from 3,000 to 2,000 characters each, Open shows 4 a side and Decisions keep 450 instead of 900 characters, From the owner goes down from 2,000 to 1,500, and Last said and Its own notes go down further. What is then left goes to From the owner, to Last said, whose last text may be cut, and to Decisions.</p>
+<p>The page of a thread or a group has none of Pages it wrote last, Last asked of it, Its last messages, Last said and Its own notes. After How to go on it has Last messages instead: the first line, up to 150 characters, of the 8 newest messages, without the owner's and without decisions, which stand in their own sections. It holds up to 3,500 characters of the owner's words, at least 2,000 of Decisions when there are that many, up to 8 entries in Who does what, Threads and Files named (the paths that the messages name and that exist, last named first), and 1,500 characters of Where the work stands, with up to 5 commits and 10 files of a worktree.</p>
+<p>A cut section says how many are missing. A section with nothing in it is left out, except Open, which says <code>Nothing unread waits.</code> Text of others is one line each, without control characters and without what looks like a key. In Last said and Its own notes the lines of a text stay, each behind <code>&gt;</code>, without <code>#</code> at its start and without code fences.</p>
+<p>Typed words, last turns, notes and written pages come from the transcripts of all the session's Claude Code runs on this computer that were active in the period, never from a subagent's records. Typed words are the records that Claude Code marks as typed by a person, and the answers of its question windows. The same words with the same time count once. Left out are system reminders, slash commands, the output of <code>!</code> commands (the command stays, as <code>ran: ...</code>), pasted blocks, accepted suggestions and pictures. At most 1 GB is read in all, the newest transcript first and of each its end.</p>
+<p>Git is only read: no fetch, checkout or reset. Looked at are the repository of the session's folder and those up to two levels below it, without hidden folders, <code>node_modules</code>, links, or anything below your home folder itself. A repository that takes over 2 seconds, or that is not reached within 5 seconds in all, is named as not read.</p>
+<p>Known limits:</p>
+<ul>
+<li>A program that types into a terminal looks like a person.</li>
+<li>Only Claude Code's transcripts are read.</li>
+<li>Git and transcripts are read only on the computer of the session. On another computer the page says where to run the command.</li>
+<li>The folder and Git come from the session's newest run. Make the page before a session in another folder takes the name.</li>
+<li>Older runs on another computer are not read.</li>
+<li>A page written by a shell command counts when the file was last changed while a command that names it ran, 1 second either way. Commands are looked for in the newest 256 MB of the transcripts. A page that something else changed later, that a program wrote without its name in the command, or that lies in a temporary folder is not listed.</li>
+</ul>
 <h2 id="dashboard">dashboard<a class="headerlink" href="#dashboard" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>murmur dashboard [--port &lt;0-65535&gt;] [--no-open]
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>murmur dashboard --code
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>murmur dashboard --at-login on|off
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>murmur dashboard [--port &lt;0-65535&gt;] [--no-open]
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>murmur dashboard --code
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>murmur dashboard --at-login on|off
 </code></pre></div>
 <p>Serves the owner's web page at <code>http://&lt;computer name&gt;:&lt;port&gt;</code> (default port 7787). The address does not change between runs, so bookmark it once. The name is what the computer calls itself (or that name with <code>.local</code>) when it leads to the computer, else <code>localhost</code>; change it in the page under Settings, Access. <code>--port &lt;n&gt;</code> is remembered; <code>--port 0</code> takes a free port for this run only.</p>
 <p>The command prints <code>murmur dashboard: http://&lt;name&gt;:&lt;port&gt;/</code>, opens the browser signed in and prints a code to type in case no browser opened. <code>--no-open</code> prints the address alone, without a code. If this home's dashboard is already running, the command only opens the browser and exits 0. If another program holds the port, it says so and exits 1. Ctrl-C stops the dashboard.</p>
@@ -2488,8 +2595,8 @@
 <p>Other devices can open the address after you turn on Settings, Access, Share on the local network. See <a href="../../security/#the-dashboard">Security</a> first.</p>
 <h3 id="start-with-the-computer">Start with the computer<a class="headerlink" href="#start-with-the-computer" title="Permanent link">&para;</a></h3>
 <p><code>--at-login on</code> (or the switch in Settings, Access) writes a login service that runs <code>murmur dashboard --no-open</code>: <code>~/Library/LaunchAgents/com.murmur.dashboard.plist</code> on macOS, the systemd user unit <code>murmur-dashboard.service</code> on Linux. It starts at your next login, and <code>off</code> removes it. Other systems have none. After updating murmur, restart it:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>launchctl kickstart -k gui/$(id -u)/com.murmur.dashboard   # macOS
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>systemctl --user restart murmur-dashboard                  # Linux
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>launchctl kickstart -k gui/$(id -u)/com.murmur.dashboard   # macOS
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>systemctl --user restart murmur-dashboard                  # Linux
 </code></pre></div>
 <p>The service keeps the path of the Node that turned it on, and the PATH you had then; after removing that Node version or changing your PATH, turn it on again.</p>
 <h3 id="the-page">The page<a class="headerlink" href="#the-page" title="Permanent link">&para;</a></h3>

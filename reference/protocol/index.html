@@ -1834,6 +1834,16 @@
 <td><code>state</code> and <code>reload</code>: <code>{on, used, changes, pausedUntil?, error?, reason?}</code> (<code>changes</code>: the newest 50, <code>{id, threadId, at, model, titleWas, title, groupWas, groupNow, undoneAt, label}</code>); <code>models</code>: <code>{models}</code> or <code>{reason}</code>; <code>try</code>: <code>{ok, threads, tokens, ms}</code> or <code>{ok: false, reason}</code>; <code>undo</code>: <code>{undone}</code></td>
 </tr>
 <tr>
+<td><code>handoff</code></td>
+<td>at most one of <code>session</code> (a handle), <code>thread</code> (any part of it) and <code>group</code> (with or without <code>@</code>), none for the caller's own session; <code>days?</code> (whole number, 1 to 30: back from the last message, for a session the last one it wrote; default 2, and a whole thread), <code>machine?</code> (the asking computer, as in <code>register</code>). Any session may ask; nothing is marked as read and nothing counts as served</td>
+<td><code>{what, name, threadId?, madeAt, since, until, session?, own?, asked?, last?, owner, decisions, waits, waitsFor?, people, threads, files}</code>. <code>own</code> (only of a session) is <code>{total, items}</code> of its own messages in the period: the newest 10, and past those as many as make 7 that are no question; <code>text</code> with its line breaks and at most 900 characters. <code>asked</code> (only of a session) is <code>{total, items}</code> of the messages of the kind <code>action</code> in the period that others, not the owner, sent it: the newest 3, the last of them the newest that is no reply when none of them is; <code>text</code> with its line breaks. <code>last</code> (only of a thread or a group) is <code>{total, items}</code> of the messages in the period without the owner's and without decisions and pivots: the newest 8, <code>text</code> with its line breaks. An item of <code>owner</code> under 60 characters that answers a message has <code>re</code>, the question of that message. <code>session</code> (only of a session) is <code>{role, groups, client, cwd, machine, here, presence, transcripts}</code>, <code>client</code>, <code>cwd</code>, <code>machine</code> and <code>here</code> from its newest run, <code>transcripts</code> the transcript paths of its Claude Code runs on the computer that asks that were active since <code>since</code>, newest first, each once, at most 100. Each list but <code>files</code> is <code>{total, items}</code> with at most 100 items, newest first (<code>people</code>: most messages first). <code>owner</code>, <code>decisions</code> (current decisions and pivots), <code>waits</code> and <code>waitsFor</code> hold <code>{id, threadId, from, kind, at, text, cut?}</code>, the waits also <code>on</code> (who has not answered), and their last item is always the oldest. <code>people</code> is <code>{handle, role, presence, messages}</code>, <code>threads</code> <code>{threadId, title, at, messages}</code>, <code>files</code> the references that look like paths. <code>text</code> is one line of at most 300 characters without what looks like a key</td>
+</tr>
+<tr>
+<td><code>handoff_summary</code></td>
+<td><code>page</code> (at most 12,000 characters). The owner only, on the dashboard's own connection. The page goes to the assistant's model within its daily limit; the call is recorded as any other and nothing else is stored</td>
+<td><code>{ok: true, summary: {about, stands, next, open, model, tokens}}</code> (three sentences of at most 300 characters, <code>open</code> at most 6 points of 160) or <code>{ok: false, reason}</code></td>
+</tr>
+<tr>
 <td><code>commits</code></td>
 <td><code>action</code> (<code>list</code>, <code>one</code>, <code>open</code>, <code>work</code>, <code>reload</code>, <code>deeper</code>), with <code>list</code> one of <code>thread</code>, <code>session</code> or <code>hash</code>, with <code>one</code> and <code>open</code> <code>repo</code> and <code>sha</code>, with <code>deeper</code> <code>query</code>. The owner only: the dashboard's connection, and for <code>list</code> and <code>one</code> also an export's</td>
 <td><code>list</code>: <code>{on, commits, reason?}</code>, newest first, at most 100; for a <code>thread</code> the commits its messages name come first, each with <code>named: true</code>, then the ones its sessions made meanwhile; a commit is <code>{repo, sha, title, at, branch, files, filesTotal, checkpoint, fresh, cached, github?, sessions, threads, verdicts, earlier}</code>, <code>threads</code> being <code>{threadId, label, named}</code> (<code>named</code>: a message of that thread, or of one it continues or that continues it, names the commit) and <code>verdicts</code> <code>{sender, verdict, threadId, messageId, at, several?, earlier?}</code>. <code>one</code>: a commit plus <code>points?</code> (<code>{model, at, tokens, open, dropped}</code>) and <code>cost?</code> or <code>why?</code> (neither for an export). <code>open</code>: <code>{ok, points}</code> or <code>{ok: false, reason}</code>. <code>work</code> and <code>reload</code>: <code>{commits, brain, online, known, reason?}</code>. <code>deeper</code>: <code>{lines, notes}</code></td>
@@ -2048,6 +2058,14 @@
 <tr>
 <td>First line length</td>
 <td>120 characters</td>
+</tr>
+<tr>
+<td>Handoff period</td>
+<td>default 2 days, max 30</td>
+</tr>
+<tr>
+<td>Handoff answer</td>
+<td>100 items a list, 300 characters a text</td>
 </tr>
 <tr>
 <td>Proof poll</td>

@@ -1080,6 +1080,15 @@ a.btn { text-decoration: none; }
 .en-fold > summary { cursor: pointer; }
 .en-fold > .en-lines { margin-top: 6px; color: var(--fg-3); }
 @media (pointer: coarse) { .en-pick { min-height: 36px; } }
+.win .win-body:has(> .ho-page) { min-height: 0; overflow-y: auto; }
+.win .win-body:has(> .ho-page) > * { flex: none; }
+.ho-command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ho-command code { overflow-wrap: anywhere; }
+.ho-page { scroll-padding-top: 12px; margin: 0; max-height: 38dvh; overflow: auto; padding: 12px 14px; border-radius: 10px; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); font-size: 12.5px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ho-summary:empty { display: none; }
+.ho-summary { display: flex; flex-direction: column; gap: 4px; }
+.win-body:has(> .ho-page) > .win-foot { flex-wrap: wrap; }
+.dialog:has(.ho-page) { width: min(720px, 100%); }
 .top .up { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 15px; line-height: 20px; color: var(--fg-3); white-space: nowrap; text-decoration: none; }
 .top .up:hover { color: var(--fg); text-decoration: underline; }
 /* Narrow, the way up is its mark alone, and a long name takes two lines. */
@@ -1191,6 +1200,8 @@ a.btn { text-decoration: none; }
 @media (max-width: 767.98px) { #page-group .ph-t { flex-basis: 100%; } }
 .ph-av { flex: none; }
 .ph-btns { display: flex; align-items: center; gap: 8px; }
+/* Phones: the icons beside words give way first, then what still does not fit goes on a new line. */
+@media (max-width: 767.98px) { .ph-btns { flex-wrap: wrap; gap: 6px; } .ph-btns > .btn > svg { display: none; } }
 /* The sentence of a head gives way before its controls go to a line of their own. */
 #page-sessions .ph-t { flex-basis: 120px; }
 /* An export that runs: a ring turns around the x. */

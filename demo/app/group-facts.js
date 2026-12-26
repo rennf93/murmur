@@ -14,7 +14,7 @@ export function addable(peers, groups, members) {
   return peers.filter((p) => !p.isOwner && !p.archived && !taken.has(p.handle) && RUNNING.includes(p.presence) && places.has(placeOf(p)));
 }
 
-/** What a button of the group's head puts over a kept draft: "Message group" must not send into a topic typed before. */
+/** What a button of the group's head puts over a kept draft: "Message" must not send into a topic typed before. */
 export function composerPreset(newThread) {
   if (newThread === undefined) return {};
   return newThread ? { newTopic: true } : { newTopic: false, topic: '' };

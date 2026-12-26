@@ -944,6 +944,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#go-on-in-a-fresh-session" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Go on in a fresh session
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#send-to-the-group" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1634,6 +1645,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#go-on-in-a-fresh-session" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Go on in a fresh session
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#send-to-the-group" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1685,8 +1707,12 @@
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>murmur groups delete reviewers
 </code></pre></div>
 <p>Overlapping groups dedupe. Deleting a group never touches sessions, threads or history.</p>
+<h2 id="go-on-in-a-fresh-session">Go on in a fresh session<a class="headerlink" href="#go-on-in-a-fresh-session" title="Permanent link">&para;</a></h2>
+<p>When a session is full or gone, <code>murmur handoff</code> writes one page with what you told it, what was decided, what is still open and where its work stands, so a new session can go on without asking you again. Where things stand comes from the session's own last words. See <a href="../reference/cli/#handoff">handoff</a>, also a button in the <a href="../dashboard/#hand-work-to-a-new-session">dashboard</a>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>murmur handoff claude-api --out handoff.md
+</code></pre></div>
 <h2 id="send-to-the-group">Send to the group<a class="headerlink" href="#send-to-the-group" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>murmur send reviewers "Review PR 12" --refs https://github.com/OWNER/REPO/pull/12
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>murmur send reviewers "Review PR 12" --refs https://github.com/OWNER/REPO/pull/12
 </code></pre></div>
 <p>From inside an agent session the same command speaks as that session; from a plain terminal it speaks as the owner. <code>--as &lt;handle&gt;</code> overrides. See the <a href="../reference/cli/">CLI reference</a> for every flag.</p>
 
