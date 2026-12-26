@@ -70,7 +70,7 @@ describe('one list of what looks like a key', () => {
 describe('the lines that are sent', () => {
   it.each<[string, string[], string[]]>([
     ['a line with a key', ['one', 'token=abcdef123456', 'two'], ['one', 'two']],
-    ['a value under its word', ['the deploy token', 'q8w7e6r5t4y3u2i1o0', 'two'], ['the deploy token', 'two']],
+    ['a value under its word', ['the deploy token', 'q8w7e6r5' + 't4y3u2i1o0', 'two'], ['the deploy token', 'two']],
     ['a private key block, whole', ['one', '-----BEGIN RSA PRIVATE ' + 'KEY-----', 'MIIabc', '-----END RSA PRIVATE ' + 'KEY-----', 'two'], ['one', 'two']],
     ['a block never closed, to the end', ['one', '-----BEGIN PRIVATE ' + 'KEY-----', 'MIIabc', 'two'], ['one']],
     ['a block on one line, alone', ['-----BEGIN PRIVATE ' + 'KEY----- MIIabc -----END PRIVATE ' + 'KEY-----', 'two'], ['two']],
