@@ -213,9 +213,9 @@ describe('the lists', () => {
     say(t, 'anna');
     say(t, 'renn');
     say(t, 'gone', { at: NOW - 2 * DAY });
+    say(t, 'ben');
+    say(t, 'ben');
     say(t, 'cleo');
-    say(t, 'ben');
-    say(t, 'ben');
     const status = core.status(() => ({ online: false })).peers;
     const of = (handle: string) => status.find((p) => p.handle === handle)!.presence;
     expect(ask({ session: 'anna' }).people).toEqual({
@@ -236,14 +236,15 @@ describe('the lists', () => {
     const plain = thread();
     say(named, 'anna', { body: 'start\nmore', at: NOW - 500 });
     say(later, 'anna', { at: NOW - 400 });
-    say(plain, 'anna', { body: 'Valve\nrest', at: NOW - 300 });
-    say(plain, 'anna', { at: NOW - 200 });
+    // The fullest thread is the oldest: the order is by number, not by time.
+    say(plain, 'anna', { body: 'Valve\nrest', at: NOW - 700 });
+    say(plain, 'anna', { at: NOW - 600 });
     const db = new Database(join(dir, 'murmur.db'));
     db.prepare("UPDATE threads SET title = 'only for the owner', theme = 'secret theme'").run();
     db.close();
     const result = ask({ session: 'anna' });
     expect(result.threads.items).toEqual([
-      { threadId: plain, title: 'Valve', at: NOW - 200, messages: 2 },
+      { threadId: plain, title: 'Valve', at: NOW - 600, messages: 2 },
       { threadId: later, title: 'Pump [hidden]', at: NOW - 400, messages: 1 },
       { threadId: named, title: 'start', at: NOW - 500, messages: 1 },
     ]);
@@ -281,9 +282,10 @@ describe('the session itself', () => {
     expect(ask({ ...(machine === undefined ? {} : { machine }) }).session).toMatchObject({ machine: 'laptop', here, cwd: null });
   });
 
-  it('needs no run, folder or thread', () => {
+  it('needs no run, folder or thread, and hides a key in its role', () => {
+    store.setRole('cleo', 'holds ' + KEY);
     expect(ask({ session: 'cleo' }).session).toEqual({
-      role: null, groups: [], client: null, cwd: null, machine: null, here: false, presence: expect.any(String),
+      role: 'holds [hidden]', groups: [], client: null, cwd: null, machine: null, here: false, presence: expect.any(String),
     });
   });
 });
