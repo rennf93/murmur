@@ -336,6 +336,15 @@ function midnight(day: string, after: number): number {
   return at.setDate(at.getDate() + after);
 }
 
+// What the owner's answers carry beside a thread's name.
+export interface Titled {
+  title?: string;
+  theme?: string;
+  titleBy?: 'assistant';
+  undo?: number;
+  label: string;
+}
+
 export class MurmurCore {
   private readonly store: Store;
   private readonly events: CoreEvents;
@@ -824,7 +833,7 @@ export class MurmurCore {
       const from = continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) };
       threadId = this.store.createThread(sender, ts, from, from === undefined ? owned : null);
       if (topic !== undefined && from === undefined) {
-        this.store.updateThread(threadId, { name: topic });
+        this.store.updateThread(threadId, { name: topic, namedBy: sender });
       }
     } else {
       if (this.store.messageCount(existing) === 0) {
@@ -1541,10 +1550,17 @@ export class MurmurCore {
     };
     if (arg.offset !== undefined) {
       const filtered = (kinds?.length ?? 0) > 0 || [arg.sender, arg.group, arg.threadId, arg.sinceMs].some((v) => v !== undefined);
-      const { total, any, match } = this.searchMatch(query, arg.query === '' && filtered);
-      const found = this.store.search({ ...query, ...(match === undefined ? {} : { match, marked: true }) });
+      // Only the owner pages through a search, so a title may be found here.
+      const titled = wordsOf(arg.query.replace(/[*"]/g, ' '));
+      const { total, any, match, named } = this.searchMatch(query, arg.query === '' && filtered, titled);
+      const plain = (rows: Array<{ message: MessageRow }>) => rows.map(({ message }) => ({ message, snippet: firstLine(message.body) }));
+      // Threads found by their title alone come first, the messages after them.
+      const head = named === 0 ? [] : plain(this.store.search({ ...query, titled, notMatch: match as string }));
+      const rest = limit - head.length;
+      const body = rest === 0 ? [] : this.store.search({ ...query, limit: rest, offset: Math.max(0, arg.offset - named), ...(match === undefined ? {} : { match, marked: true }) });
+      const found = [...head, ...(match === undefined ? plain(body) : body)];
       return {
-        hits: found.map((f) => hit(match === undefined ? { ...f, snippet: firstLine(f.message.body) } : f)),
+        hits: found.map(hit),
         total,
         ...(any ? { any: true as const } : {}),
         threads: Object.fromEntries(found.map(({ message: { threadId } }) => {
@@ -1558,27 +1574,31 @@ export class MurmurCore {
       return { hits: this.store.search(query).map(({ message }) => hit({ message, snippet: firstLine(message.body) })), ...counts };
     }
     const hits = this.store.search({ ...query, match: ftsMatch(arg.query) });
+    const exact = hits.length;
     // A question in plain words rarely has every word in the answer: top up with any-word matches.
     if (hits.length < limit) {
       const seen = new Set(hits.map((h) => h.message.id));
       hits.push(...this.store.search({ ...query, match: ftsMatch(arg.query, 'OR') }).filter((h) => !seen.has(h.message.id)).slice(0, limit - hits.length));
     }
-    return { hits: hits.map(hit) };
+    // Says that no message has every word, which the filled up list does not show.
+    return { hits: hits.map(hit), ...(exact === 0 && hits.length > 0 ? { any: true } : {}) };
   }
 
   // Only messages with every word; when none has them all, those with any.
-  private searchMatch(query: Omit<SearchFilters, 'match'> & { query: string }, listed: boolean): { total: number; any: boolean; match?: string } {
+  // named: the threads of the total that only their title finds.
+  private searchMatch(query: Omit<SearchFilters, 'match'> & { query: string }, listed: boolean, titled: string[]): { total: number; named: number; any: boolean; match?: string } {
     if (listed) {
-      return { total: this.store.searchCount(query), any: false };
+      return { total: this.store.searchCount(query), named: 0, any: false };
     }
     const match = ftsMatch(query.query);
-    const total = this.store.searchCount({ ...query, match });
+    const named = this.store.searchCount({ ...query, titled, notMatch: match });
+    const total = this.store.searchCount({ ...query, match }) + named;
     if (total > 0) {
-      return { total, any: false, match };
+      return { total, named, any: false, match };
     }
     const loose = ftsMatch(query.query, 'OR');
     const some = this.store.searchCount({ ...query, match: loose });
-    return { total: some, any: some > 0, match: loose };
+    return { total: some, named: 0, any: some > 0, match: loose };
   }
 
   map(arg: { sinceMs: number; handle?: string; group?: string }): MapResult {
@@ -1864,8 +1884,20 @@ export class MurmurCore {
 
   // A thread's name, else its first line cut as the thread list cuts it.
   private subject(threadId: number): string {
-    const { name, first } = this.store.threadHeading(threadId);
-    return name ?? firstLine(first).slice(0, 100);
+    return this.titled(threadId).label;
+  }
+
+  // For the owner's answers alone: agents never see a title. label is what people read: a name the owner
+  // gave, the assistant's title, the topic, the first line.
+  titled(threadId: number): Titled {
+    const { name, ownName, title, theme, undo } = this.store.titles(threadId);
+    const shown = ownName || title === null ? null : title;
+    return {
+      ...(shown === null ? {} : { title: shown, titleBy: 'assistant' as const }),
+      ...(theme === null ? {} : { theme }),
+      ...(undo === null ? {} : { undo }),
+      label: (ownName ? name : (title ?? name)) ?? firstLine(this.store.threadHeading(threadId).first).slice(0, 100),
+    };
   }
 
   // Names, resolves, reopens, moves or archives a thread, or takes someone out of it. Resolving
@@ -1890,6 +1922,10 @@ export class MurmurCore {
     if ((name !== undefined || arg.state !== undefined || arg.group !== undefined) && !owner && !this.store.threadParticipants(arg.threadId).includes(caller)) {
       throw new MurmurError('bad_request', 'only the thread\'s participants or the owner name, resolve, reopen or move it');
     }
+    // Sending the name a thread already has is no change.
+    if (name !== undefined && !owner && (name || null) !== meta.name && this.store.titles(arg.threadId).ownName) {
+      throw new MurmurError('bad_request', 'the name of this thread counts as the owner\'s, and only the owner changes it; leave name out');
+    }
     const group = arg.group === undefined || arg.group === null ? arg.group : this.requireGroup(arg.group);
     if (group !== meta.group) {
       this.checkStarts(caller, [group ?? null]);
@@ -1901,10 +1937,12 @@ export class MurmurCore {
     const ts = this.nowMs();
     let pushes: PushTarget[] = [];
     if (name !== undefined) {
-      this.store.updateThread(arg.threadId, { name: name === '' ? null : name });
+      const next = name === '' ? null : name;
+      // Sending the name a thread already has does not take it over from the owner.
+      this.store.updateThread(arg.threadId, { name: next, ...(owner || next !== meta.name ? { namedBy: caller } : {}) });
     }
     if (group !== undefined) {
-      this.store.setThreadGroup(arg.threadId, group);
+      this.store.setThreadGroup(arg.threadId, group, caller);
     }
     if (arg.state === 'resolved') {
       if (meta.state !== 'resolved') {
@@ -2832,8 +2870,13 @@ export class MurmurCore {
     const versus = since === null
       ? { messages: 0, copies: 0, tools: 0, quiet: 0, waited: 0, longestMs: 0, asked: 0, answered: 0 }
       : this.store.versus(midnight(from, 0), midnight(one ?? today, 1), members);
+    // The assistant is no session and in no group.
+    const assistant = group === undefined && only.handle === undefined
+      ? this.assistantDays(one === undefined && days === 0 ? 0 : midnight(one ?? start, 0), midnight(one ?? today, 1))
+      : [];
     return {
       ...only,
+      ...(assistant.length === 0 ? {} : { assistant }),
       since,
       days: [...byDay.values()],
       served,
@@ -2842,6 +2885,16 @@ export class MurmurCore {
       versus: { ...versus, found },
       sessions: [...sessions.values()].sort((a, b) => a.handle.localeCompare(b.handle)),
     };
+  }
+
+  private assistantDays(fromMs: number, toMs: number): NonNullable<UsageListResult['assistant']> {
+    const days = new Map<string, NonNullable<UsageListResult['assistant']>[number]>();
+    for (const { at, model, tokens } of this.store.assistantSpent(fromMs, toMs)) {
+      const day = dayOf(at);
+      const row = days.get(day + ' ' + model) ?? { day, model, tokens: 0 };
+      days.set(day + ' ' + model, { ...row, tokens: row.tokens + tokens });
+    }
+    return [...days.values()];
   }
 
   // The sender's part of a push is the delivered body; of a card, the first line as shown.

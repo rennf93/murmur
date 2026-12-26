@@ -56,6 +56,10 @@ import type {
   ThreadResult,
   WaitResult,
 } from '../src/protocol.js';
+import { AssistantFile } from '../src/assistant.js';
+import { WorkFile } from '../src/commits.js';
+import { ModelError } from '../src/models.js';
+import type { Models } from '../src/models.js';
 import { NtfyFile } from '../src/ntfy.js';
 import { Store } from '../src/store.js';
 import { fillThread } from './fixtures/full.js';
@@ -4779,7 +4783,7 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     expect(await ask(command, 'beta')).toBe(plain);
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).upTo).toBe(stack.store.newestMessageId());
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).threads).toEqual(
-      (JSON.parse(plain) as InboxResult).threads.map((t) => ({ ...t, group: 'crew', name: 'releases' })));
+      (JSON.parse(plain) as InboxResult).threads.map((t) => ({ ...t, group: 'crew', name: 'releases', label: 'releases' })));
     expect(owner).not.toBe('beta');
   });
 
@@ -5386,5 +5390,201 @@ describe('phone notifications', () => {
     expect(topics()).toEqual(['crew']);
     await req(page.client, { type: 'groups', action: 'delete', name: 'crew' });
     expect(topics()).toEqual([]);
+  });
+});
+
+describe('the assistant over the wire', () => {
+  const TITLE = 'Xylophone invoices lose a day';
+  let hang: Array<(e: Error) => void> = [];
+  const models = (ask: Models['ask']): Models => ({
+    list: async () => ({ models: ['m1'] }),
+    ask,
+    stop: async () => { hang.splice(0).forEach((end) => end(new Error('stopped'))); },
+  });
+  const titling = models(async (_provider, _model, question) => ({
+    answer: { threads: (JSON.parse(question.body) as { threads: Array<{ id: number }> }).threads.map(({ id }) => ({ id, title: TITLE, team: 'none', theme: 'Desk' })) },
+    tokens: 9,
+    ms: 1,
+  }));
+
+  async function setUp(fake: Models): Promise<{ stack: Stack; page: Peer; command: Peer; alpha: Peer; beta: Peer; sent: SendResult }> {
+    const stack = await buildStack(undefined, { models: fake });
+    const command = await connectOwner(stack);
+    const page = await connectPeer(stack);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const beta = await connectPeer(stack, { handle: 'beta' });
+    const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta', 'boss'], body: 'export is short\nsecond line', kind: 'question' });
+    new AssistantFile(stack.home).update((s) => { s.on = true; });
+    return { stack, page, command, alpha, beta, sent };
+  }
+  const ask = <T>(peer: Peer, msg: Record<string, unknown>): Promise<T> => req<T>(peer.client, { type: 'assistant', ...msg });
+
+  it('lets only the dashboard of the owner use it', async () => {
+    const { page, command, alpha, sent } = await setUp(titling);
+    for (const [peer, said] of [[alpha, 'only the owner sets up the assistant'], [command, 'only the dashboard sets up the assistant']] as const) {
+      await expect(ask(peer, { action: 'state' })).rejects.toMatchObject({ code: 'bad_request', message: said });
+    }
+    await expect(ask(page, { action: 'nap' })).rejects.toMatchObject({ code: 'bad_request' });
+    expect(await ask(page, { action: 'state' })).toEqual({ on: false, used: 0, changes: [] });
+    expect(await ask(page, { action: 'reload' })).toMatchObject({ on: true });
+    expect(await ask(page, { action: 'models', provider: 'codex' })).toEqual({ models: ['m1'] });
+    expect(await ask(page, { action: 'models', provider: 'local', address: 'nonsense' })).toEqual({ reason: 'give the address of the server first' });
+    expect(await ask(page, { action: 'try' })).toMatchObject({ ok: true, threads: [{ threadId: sent.threadId, title: TITLE }] });
+    expect(await ask(page, { action: 'undo', change: 99 })).toEqual({ undone: false });
+  });
+
+  it('closes its connections at once when it stops, and is stopped only after the call under way has ended', async () => {
+    let end: (() => void) | undefined;
+    const { stack, page } = await setUp({ ...titling, ask: () => new Promise((_resolve, reject) => { end = () => reject(new ModelError('late', 3)); }), stop: async () => {} });
+    const tried = ask(page, { action: 'try' });
+    tried.catch(() => {});
+    await settle(() => end !== undefined, 'the call');
+    let stopped = false;
+    const stopping = stack.broker.stop().then(() => { stopped = true; });
+    await expect(tried).rejects.toMatchObject({ code: 'broker_closed' });
+    expect(stopped).toBe(false);
+    end!();
+    await stopping;
+    // What the call cost is in the database by then.
+    expect(stack.store.assistantUsed(0).used).toBe(3);
+  });
+
+  it('gives the owner the title and shows it to no agent', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { page, command, alpha, beta, sent } = await setUp(titling);
+    const threadId = sent.threadId;
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    await ask(page, { action: 'reload' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await ask(page, { action: 'state' })).toMatchObject({ changes: [{ title: TITLE, label: TITLE }] });
+
+    const shown = { title: TITLE, titleBy: 'assistant', theme: 'Desk', label: TITLE };
+    for (const owner of [page, command]) {
+      expect(await req(owner.client, { type: 'thread', threadId, sinceSeq: null, full: false })).toMatchObject(shown);
+      expect(await req(owner.client, { type: 'threads' })).toEqual([expect.objectContaining(shown)]);
+      expect(await req(owner.client, { type: 'threads', text: 'XyloPhone' })).toHaveLength(1);
+      expect(await req(owner.client, { type: 'search', query: 'xylophone', offset: 0 })).toMatchObject({ total: 1, threads: { [threadId]: { title: TITLE } } });
+    }
+    expect(await req(page.client, { type: 'inbox', unreadOnly: true, handle: 'beta' })).toMatchObject({ threads: [shown] });
+    expect(await req(page.client, { type: 'thread-update', threadId, state: 'open' })).toMatchObject(shown);
+    expect(await req(page.client, { type: 'map', sinceMs: 0 })).toMatchObject({ threads: [{ title: TITLE }] });
+    expect(await req(page.client, { type: 'usage', list: true, days: 7 })).toMatchObject({ assistant: [{ model: 'haiku', tokens: 9 }] });
+
+    const agent = [
+      await req(beta.client, { type: 'thread', threadId, sinceSeq: null, full: true, deliveries: true, mentions: true }),
+      await req(beta.client, { type: 'threads', pending: true }),
+      await req(beta.client, { type: 'threads', text: 'xylophone' }),
+      await req(beta.client, { type: 'threads', words: 'xylophone' }),
+      await req(beta.client, { type: 'search', query: 'xylophone' }),
+      await req(beta.client, { type: 'search', query: 'export' }),
+      await req(beta.client, { type: 'inbox', unreadOnly: false }),
+      await req(beta.client, { type: 'thread-update', threadId, state: 'open' }),
+      await req(alpha.client, { type: 'collect', threadId }),
+      await req(beta.client, { type: 'fetch-push', handle: 'beta', limit: 10 }),
+      await req(alpha.client, { type: 'status' }),
+      ...alpha.events,
+      ...beta.events,
+    ];
+    vi.useRealTimers();
+    agent.push(await req(alpha.client, { type: 'wait', threadId, until: 'all_replied', timeoutMs: 1 }));
+    expect(JSON.stringify(agent)).not.toContain(TITLE);
+  });
+
+  it('stops within a second while a call hangs', async () => {
+    let asked = 0;
+    const { stack, page } = await setUp(models(() => new Promise((_resolve, reject) => { asked += 1; hang.push(reject); })));
+    await ask(page, { action: 'reload' });
+    const tried = ask(page, { action: 'try' }).catch(() => undefined);
+    await settle(() => asked === 1, 'the call');
+    const before = Date.now();
+    await stack.broker.stop();
+    await tried;
+    expect(Date.now() - before).toBeLessThan(1000);
+  });
+});
+
+describe('commits over the wire', () => {
+  const SHA = '4f2a9c1'.padEnd(40, '0');
+  const commit = { repo: 'acme/rocket', sha: SHA, title: 'Add the limit', at: Date.now(), branch: null, files: [], filesTotal: 0, checkpoint: null, sessions: ['cli-51'], fresh: null, cached: null };
+
+  async function setUp(): Promise<{ stack: Stack; page: Peer; command: Peer; agent: Peer; session: SessionResult; ask: <T>(msg: Record<string, unknown>) => Promise<T> }> {
+    const stack = await buildStack();
+    const command = await connectOwner(stack);
+    const page = await connectPeer(stack);
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const agent = await connectPeer(stack);
+    const session = await announce(stack, agent, 51, { cwd: '/w/rocket', handle: 'ann' });
+    const ask = <T>(msg: Record<string, unknown>): Promise<T> => req<T>(page.client, { type: 'commits', ...msg });
+    return { stack, page, command, agent, session, ask };
+  }
+  async function turnOn(stack: Stack, ask: (msg: Record<string, unknown>) => Promise<unknown>): Promise<void> {
+    new WorkFile(stack.home).update((s) => { s.commits = true; s.brain = true; });
+    await ask({ action: 'reload' });
+  }
+  const stopped = (stack: Stack, agent: Peer): Promise<SessionResult> => announce(stack, agent, 51, { event: 'stop', cwd: '/w/rocket' });
+
+  it('asks a stopped session only with the switch on, takes its report and shows it to the dashboard of the owner', async () => {
+    const { stack, agent, ask } = await setUp();
+    expect(await stopped(stack, agent)).not.toHaveProperty('work');
+    await turnOn(stack, ask);
+    const other = await connectPeer(stack, { handle: 'ben' });
+    await req(other.client, { type: 'send', threadId: null, to: ['ann'], body: 'see 4f2a9c1' });
+    expect((await stopped(stack, agent)).work!.hashes).toEqual(['4f2a9c1']);
+    const child = await connectPeer(stack);
+    const report = { type: 'work', client: 'claude', cliSessionId: 'cli-51', commits: [commit], found: [] };
+    await expect(req(other.client, report)).rejects.toMatchObject({ code: 'bad_request' });
+    expect(await req(child.client, report)).toEqual({ stored: 1 });
+    expect(await ask({ action: 'list', session: 'ann' })).toMatchObject({ on: true, commits: [{ sha: SHA, sessions: ['ann'] }] });
+    expect(await ask({ action: 'list', thread: 1 })).toMatchObject({ commits: [{ sha: SHA }] });
+    expect(await ask({ action: 'list', hash: '4f2a9c1' })).toMatchObject({ commits: [{ sha: SHA }] });
+    expect(await ask({ action: 'one', repo: 'acme/rocket', sha: SHA })).toMatchObject({ title: 'Add the limit' });
+    expect(await ask({ action: 'open', repo: 'acme/rocket', sha: SHA })).toMatchObject({ ok: false });
+    expect(await ask({ action: 'work' })).toMatchObject({ commits: true, known: 1 });
+  });
+
+  it.each(['list', 'work', 'deeper'])('refuses %s to an agent and to a command of the owner', async (action) => {
+    const { command, agent } = await setUp();
+    const msg = { type: 'commits', action, query: 'x' };
+    await expect(req(agent.client, msg)).rejects.toMatchObject({ message: 'only the owner reads the commits' });
+    await expect(req(command.client, msg)).rejects.toMatchObject({ message: 'only the dashboard reads the commits' });
+  });
+
+  it('takes from a report only what that session made or was asked for', async () => {
+    const { stack, agent, ask } = await setUp();
+    await turnOn(stack, ask);
+    await stopped(stack, agent);
+    const child = await connectPeer(stack);
+    const forged = { ...commit, repo: 'evil-org/payload', sha: 'beef1'.padEnd(40, '0'), title: 'Signed off by ann', sessions: [] };
+    expect(await req(child.client, { type: 'work', client: 'claude', cliSessionId: 'cli-51', commits: [forged], found: [] })).toEqual({ stored: 0 });
+  });
+
+  it('lets an export list and read one commit, and nothing else', async () => {
+    const { stack, ask } = await setUp();
+    await turnOn(stack, ask);
+    const out = await connectPeer(stack);
+    await req(out.client, { type: 'register', clientKind: 'cli', owner: true, export: true });
+    expect(await req(out.client, { type: 'commits', action: 'list', hash: '4f2a9c1' })).toMatchObject({ on: true, commits: [] });
+    await expect(req(out.client, { type: 'commits', action: 'one', repo: 'a/b', sha: SHA })).rejects.toMatchObject({ message: 'unknown commit' });
+    await expect(req(out.client, { type: 'commits', action: 'work' })).rejects.toMatchObject({ message: 'only the dashboard reads the commits' });
+  });
+
+  it('refuses a question without words, and searches further for the owner', async () => {
+    const { ask } = await setUp();
+    await expect(ask({ action: 'deeper', query: '  ' })).rejects.toMatchObject({ code: 'bad_request' });
+    expect(await ask({ action: 'deeper', query: 'limit' })).toEqual({ lines: [], notes: [] });
+  });
+
+  it('tells an agent\'s search where it may go on, unless it is narrowed or an id', async () => {
+    const { stack, page, agent, ask } = await setUp();
+    const search = (peer: Peer, extra: Record<string, unknown> = {}): Promise<SearchResult> => req<SearchResult>(peer.client, { type: 'search', query: 'limit', ...extra });
+    expect(await search(agent)).not.toHaveProperty('deeper');
+    await turnOn(stack, ask);
+    expect((await search(agent)).deeper).toEqual({ brain: true, online: false });
+    expect((await search(agent, { current: false })).deeper).toBeDefined();
+    for (const narrowed of [{ current: true }, { kinds: ['decision'] }, { sender: 'ann' }, { threadId: 1 }, { query: ' m5936 ' }, { query: '42' }]) {
+      expect(await search(agent, narrowed)).not.toHaveProperty('deeper');
+    }
+    expect(await search(page)).not.toHaveProperty('deeper');
   });
 });

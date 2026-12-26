@@ -1,5 +1,6 @@
 /* The tables and charts of an export, made from the broker's answers. No DOM: the dashboard and `murmur export` use it. */
 import { dayRows, daysSvg, partsSvg } from './export-charts.js';
+import { givenName } from './thread-name.js';
 import { headline, rowsOf, sum, tokens, usageSums, ways } from './usage-ways.js';
 
 /** What a broker too old for a question is answered with: the words of restartNote (rows.js), which needs a DOM. */
@@ -58,7 +59,9 @@ export function threadSheet(ctx, threads, group = false) {
     ['Waits for', 'text', (t) => t.waitsFor?.join(', ')], ['Asked', 'text', (t) => t.asks?.join(', ')], ['Began in', 'id', (t) => t.parent],
   ] : [];
   return sheet(ctx, 'Threads', threads, [
-    ['Thread', 'id', (t) => t.threadId], ['Title', 'text', (t) => t.name || t.first], ['Group', 'text', (t) => t.group],
+    ['Thread', 'id', (t) => t.threadId], ['Title', 'text', (t) => givenName(t) || t.first],
+    // Beside a title, the topic the agents use.
+    ...(threads.some((t) => t.title) ? [['Topic', 'text', (t) => (t.title ? t.name : null)]] : []), ['Group', 'text', (t) => t.group],
     ['State', 'text', (t) => t.state], ['Messages', 'number', (t) => t.messages], ['Last message', 'time', (t) => t.lastAt],
     ['Participants', 'text', (t) => t.participants.join(', ')], ...more,
   ]);
@@ -69,6 +72,28 @@ export function decisionSheet(ctx, hits) {
     ['Message', 'id', (m) => m.id], ['Thread', 'id', (m) => m.threadId], ['Time', 'time', (m) => m.createdAt],
     ['From', 'text', (m) => m.sender], ['Kind', 'text', (m) => m.kind], ['First line', 'text', (m) => m.firstLine],
     ['Replaced by', 'text', replacedBy],
+  ]);
+}
+
+/** Commits as their details say them. What a folder or a session id would tell stays out with noPaths: file names and checkpoint. */
+export function commitSheet(ctx, commits) {
+  const said = (c, verdict) => c.verdicts.filter((v) => v.verdict === verdict)
+    .map((v) => v.sender + (v.earlier ? ' (earlier version)' : '')).join(', ');
+  // A repository without an owner is named after its folder.
+  const repo = (c) => (ctx.noPaths && !c.repo.includes('/') ? null : c.repo);
+  const talks = (c, named) => c.threads.filter((t) => t.named === named).map((t) => 't' + String(t.threadId)).join(', ');
+  // What was asked about a commit, only where something was.
+  const asked = commits.some((c) => c.points) ? [
+    ['Stayed open', 'text', (c) => c.points?.open.join('\n')], ['Tried and dropped', 'text', (c) => c.points?.dropped.join('\n')],
+  ] : [];
+  return sheet(ctx, 'Commits', commits, [
+    ['Repository', 'text', repo], ['Commit', 'text', (c) => c.sha], ['Title', 'text', (c) => c.title], ['Time', 'time', (c) => c.at],
+    ['Branch', 'text', (c) => c.branch], ['Files', 'text', (c) => c.files.join('\n'), 'place'], ['Files changed', 'number', (c) => c.filesTotal],
+    ['Sessions', 'text', (c) => c.sessions.join(', ')], ['Threads', 'text', (c) => talks(c, true)],
+    ['Made during threads', 'text', (c) => talks(c, false)],
+    ['Agreed', 'text', (c) => said(c, 'agree')], ['Disagreed', 'text', (c) => said(c, 'disagree')],
+    ['New tokens', 'number', (c) => c.fresh], ['Tokens from cache', 'number', (c) => c.cached], ['Earlier versions', 'number', (c) => c.earlier],
+    ['Checkpoint', 'text', (c) => c.checkpoint, 'place'], ...asked,
   ]);
 }
 

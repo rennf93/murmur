@@ -12,6 +12,8 @@ import { fillInbox, fillThread } from './fixtures/full.js';
 import { loopbackPort } from './fixtures/port.js';
 import { usageRows } from './fixtures/usage.js';
 import { THREAD_CAP } from '../src/protocol.js';
+import { WorkFile } from '../src/commits.js';
+import { commit, newRepo } from './fixtures/tools.js';
 import { Broker } from '../src/broker.js';
 import * as cliModule from '../src/cli.js';
 import { identityMessage, nameMessage, newOwnerHandle } from '../src/cli-identity.js';
@@ -965,6 +967,51 @@ describe('slash', () => {
 
 const HOOK_USAGE = 'usage: murmur hook <session-start|prompt|stop|session-end|ask|answered> [--client claude|codex|gemini|zcode]\n';
 
+describe('work', () => {
+  it.each([['work'], ['work', 'not json']])('%s: prints nothing and always exits with 0', async (...argv) => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as never);
+    const cap = capture();
+    await runCli(argv, cap.io);
+    expect(exit).toHaveBeenCalledWith(0);
+    expect([cap.out, cap.err]).toEqual([[], []]);
+    exit.mockRestore();
+  });
+
+  // The whole way: the broker asks at a stop, the hook answers and leaves `murmur work` behind, and that finds the commit.
+  it('stores the commit a stop hook was asked for', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as never);
+    const dir = mkdtempSync(join(tmpdir(), 'murmur-cli-repo-'));
+    extraHomes.push(dir);
+    newRepo(dir, 'git@github.com:acme/rocket.git');
+    const sha = commit(dir, 'Add the limit', ['a.txt']);
+    new WorkFile(home).update((s) => { s.commits = true; });
+    broker.commits.reload();
+    hostState.host = hostOf(9002, 'S2');
+    const hook = async (event: string): Promise<Capture> => {
+      const cap = capture();
+      await withStdin(JSON.stringify({ session_id: 's-work', cwd: dir }), () => runCli(['hook', event, '--client', 'claude'], cap.io));
+      return cap;
+    };
+    await hook('session-start');
+    const { handle } = store.sessionByCliId('claude', 's-work')!;
+    const peer = await connectPeer('work-asker');
+    await req(peer.client, { type: 'send', threadId: null, to: [handle], body: 'Is ' + sha.slice(0, 10) + ' in?' });
+    spawnState.calls.length = 0;
+
+    expect((await hook('stop')).out.join('')).toContain(sha.slice(0, 10));
+    const [, command, work] = spawnState.calls[0]!.args;
+    expect(command).toBe('work');
+    await runCli([command!, work!], capture().io);
+
+    expect(broker.commits.list({ session: handle }).commits).toEqual([]);
+    expect(broker.commits.list({ hash: sha }).commits).toMatchObject([{ sha, repo: 'acme/rocket', title: 'Add the limit', github: true }]);
+    new WorkFile(home).update((s) => { s.commits = false; });
+    broker.commits.reload();
+    spawnState.calls.length = 0;
+    exit.mockRestore();
+  });
+});
+
 describe('hook', () => {
   it('rejects an unknown hook event', async () => {
     const cap = capture();
@@ -1883,5 +1930,24 @@ describe('dashboard command', () => {
       Object.defineProperty(process, 'platform', platform);
     }
     expect(cap.err.join('')).toBe('murmur dashboard: --at-login is not available on this system\n');
+  });
+});
+
+describe('the thread list in a terminal', () => {
+  it('shows the assistant title with the topic beside it, or alone, to the owner', async () => {
+    const alpha = await connectPeer('titled-alpha');
+    const send = (topic?: string): Promise<{ threadId: number }> =>
+      req(alpha.client, { type: 'send', threadId: null, newThread: true, to: ['titled-beta'], body: 'first words ' + String(topic), ...(topic === undefined ? {} : { topic }) });
+    await connectPeer('titled-beta');
+    const withTopic = await send('a-topic');
+    const bare = await send();
+    for (const [threadId, title] of [[withTopic.threadId, 'Titled with topic'], [bare.threadId, 'Titled alone']] as const) {
+      store.assistantChange(threadId, { at: 1, model: 'm', titleWas: null, title, theme: null, group: null });
+    }
+    const list = capture();
+    expect(await runCli(['thread'], list.io)).toBe(0);
+    const lines = list.out.join('');
+    expect(lines).toContain(' 1 Titled with topic | a-topic\n');
+    expect(lines).toContain(' 1 Titled alone\n');
   });
 });

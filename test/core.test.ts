@@ -21,6 +21,7 @@ import {
   THREAD_WINDOW_DEFAULT,
   UNREAD_CAP,
 } from '../src/protocol.js';
+import { dayOf } from '../src/protocol.js';
 import type { DeliveryMode, ErrorCode, HookEvent, MessageKind, ServedKind, ThreadListEntry, UsageListResult, UsagePart, Verdict } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import type { DeliveryRow, SessionRow } from '../src/store.js';
@@ -1347,6 +1348,16 @@ describe('search', () => {
     core.send('sender', { threadId: null, to: ['beta'], body: 'unrelated note' });
     expect(core.search({ query: 'why did the model server stop' }).hits.map((h) => h.id)).toEqual([exact.result.messageId, partial.result.messageId]);
     expect(core.search({ query: 'model server stop', limit: 1 }).hits).toHaveLength(1);
+  });
+
+  it.each<[string, string, true | undefined]>([
+    ['only some words are anywhere', 'server restart', true],
+    ['a message has every word', 'model server', undefined],
+    ['no word is anywhere', 'gateway', undefined],
+  ])('says any when %s', (_what, query, any) => {
+    register('sender', 'beta');
+    core.send('sender', { threadId: null, to: ['beta'], body: 'the model server stopped' });
+    expect(core.search({ query }).any).toBe(any);
   });
 
   it.each(['', '   ', '* **', '( )'])('rejects the empty query %j', (query) => {
@@ -3000,6 +3011,20 @@ describe('thread names, states and archiving', () => {
     }
     expect(core.updateThread('renn', { threadId: t, name: 'Owner named' }).info.name).toBe('Owner named');
     expect(core.updateThread('gamma', { threadId: t, state: 'resolved' }).info.state).toBe('resolved');
+  });
+
+  it.each<[string, string | null]>([['changes', 'Better'], ['clears', null]])('lets only the owner decide on a name they gave: no session %s it', (_, name) => {
+    const t = pair();
+    core.updateThread('renn', { threadId: t, name: 'Owner named' });
+    expectCoreError(() => core.updateThread('beta', { threadId: t, name, state: 'resolved' }), 'bad_request', 'leave name out');
+    expect(core.threadView(t, null)).toMatchObject({ name: 'Owner named', state: 'open' });
+    // The same name is no change, and the rest is still for everyone in the thread.
+    expect(core.updateThread('beta', { threadId: t, name: ' Owner named ', state: 'resolved' }).info).toMatchObject({ name: 'Owner named', state: 'resolved' });
+    expect(core.updateThread('renn', { threadId: t, name }).info.name).toBe(name);
+    // Once the owner cleared it, or where a session gave the name, sessions name it again.
+    core.updateThread('renn', { threadId: t, name: null });
+    core.updateThread('beta', { threadId: t, name: 'By beta' });
+    expect(core.updateThread('gamma', { threadId: t, name: 'By gamma' }).info.name).toBe('By gamma');
   });
 
   it('still resolves a thread without the notice when the caller is over a send limit', () => {
@@ -5047,5 +5072,80 @@ describe('replies to others in a thread of three or more', () => {
     reply('ben', messageId);
     news('cat');
     expect(news(move())).toBeUndefined();
+  });
+});
+
+describe('titles the owner reads', () => {
+  const found = (query: string, offset = 0, limit = 20) => core.search({ query, offset, limit });
+  const title = (threadId: number, text: string): void => {
+    store.assistantChange(threadId, { at: now, model: 'm', titleWas: null, title: text, theme: null, group: null });
+  };
+  beforeEach(() => {
+    register('builder', 'beta');
+    store.upsertPeer('boss', null, null, true, 1);
+  });
+
+  it('labels a thread by the name the owner gave, else the title, the topic or the first line', () => {
+    const id = store.createThread('builder', 1);
+    appendRaw(id, { body: 'first line\nmore' });
+    expect(core.titled(id)).toEqual({ label: 'first line' });
+    core.updateThread('boss', { threadId: id, name: '' });
+    store.updateThread(id, { name: 'a topic', namedBy: 'builder' });
+    expect(core.titled(id)).toEqual({ label: 'a topic' });
+    title(id, 'The title');
+    expect(core.titled(id)).toEqual({ title: 'The title', titleBy: 'assistant', undo: 1, label: 'The title' });
+    core.updateThread('boss', { threadId: id, name: 'Mine' });
+    expect(core.titled(id)).toEqual({ undo: 1, label: 'Mine' });
+    expect(found('title').total).toBe(0);
+  });
+
+  it('counts a topic the owner starts a thread with as their name', () => {
+    const sent = core.send('boss', { threadId: null, to: ['beta'], body: 'start here', topic: 'Release plan' }).result;
+    title(sent.threadId, 'The title');
+    expect(core.titled(sent.threadId)).toEqual({ undo: 1, label: 'Release plan' });
+  });
+
+  it('leaves the owner their name when an agent sends the same one, and shows the title once they clear it', () => {
+    const { threadId } = core.send('builder', { threadId: null, to: ['beta'], body: 'start here' }).result;
+    core.updateThread('boss', { threadId, name: 'Mine' });
+    title(threadId, 'The title');
+    core.updateThread('builder', { threadId, name: 'Mine' });
+    expect(core.titled(threadId).label).toBe('Mine');
+    core.updateThread('boss', { threadId, name: null });
+    core.updateThread('builder', { threadId, name: 'its topic' });
+    expect(core.titled(threadId).label).toBe('The title');
+  });
+
+  it('puts the threads only a title finds first, a page at a time', () => {
+    const said = store.createThread('builder', 1);
+    appendRaw(said, { body: 'the invoice is short', createdAt: 5 });
+    const named = store.createThread('builder', 1);
+    appendRaw(named, { body: 'something else', createdAt: 4 });
+    title(named, 'Invoice export');
+    title(said, 'Invoice total');
+    const other = store.createThread('builder', 1);
+    appendRaw(other, { body: 'and more', createdAt: 3 });
+    title(other, 'Invoice layout');
+    const ids = (offset: number, limit: number) => found('invoice', offset, limit).hits.map((h) => h.threadId);
+    expect(found('invoice').total).toBe(3);
+    expect([ids(0, 20), ids(0, 2), ids(2, 2), ids(1, 1)]).toEqual([[named, other, said], [named, other], [said], [other]]);
+    expect(found('invoice').hits[0]!.snippet).toBe('something else');
+    expect(found('invoice* "export"')).toMatchObject({ total: 1, hits: [{ threadId: named }] });
+    expect(found('invoice nothing').any).toBe(true);
+  });
+
+  it('counts what the assistant spent by day and model, for no group or session', () => {
+    const call = (at: number, model: string, tokens: number): void => store.assistantCall({ at, provider: 'claude', model, threads: 1, tokens, ms: 1, error: null });
+    setNow(Date.UTC(2026, 0, 20, 12));
+    call(now - 30 * 86_400_000, 'haiku', 1);
+    call(now, 'haiku', 2);
+    call(now, 'haiku', 3);
+    call(now, 'opus', 4);
+    const today = dayOf(now);
+    expect(core.usageList(7).assistant).toEqual([{ day: today, model: 'haiku', tokens: 5 }, { day: today, model: 'opus', tokens: 4 }]);
+    expect(core.usageList(0).assistant).toHaveLength(3);
+    expect(core.usageList(7, undefined, { day: today }).assistant).toHaveLength(2);
+    expect(core.usageList(7, 'none')).not.toHaveProperty('assistant');
+    expect(core.usageList(7, undefined, { handle: 'beta' })).not.toHaveProperty('assistant');
   });
 });

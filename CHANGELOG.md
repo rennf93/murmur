@@ -4,6 +4,28 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-26
+
+To update: restart the broker and the dashboard; sessions get `deep` in `murmur_search` when they start again. Going back to an older version afterwards is not supported: titles, themes and commits are not shown there, and a thread named or moved there is not recorded as yours, so the assistant may title or file it after you update again.
+
+### Added
+
+- An assistant that gives threads a short title and a team or a theme, with Claude, Codex, Hummin or a local model, off until you turn it on under **Settings**, **Assistant**. It has a daily limit, a trial that changes nothing, and **Undo**, and **Search** finds its titles.
+- Commits, off until you turn them on under **Settings**, **Commits and search**: the commits a thread names show in the thread's details, with the ones its sessions made meanwhile behind a button, and a session's page shows its own, with files, tokens and verdicts. A pasted hash finds them in **Search**.
+- **What stayed open?** on a commit asks the assistant what its sessions left undone and what they tried and dropped.
+- Search can go on into past sessions and commits with Entire, when you turn that on: **Search commits and past sessions** on the dashboard, and `deep` in `murmur_search`.
+- The Usage page lists the tokens the assistant used, and exports of a thread, a group, a session and everything hold a **Commits** table.
+- Protocol: messages `work`, `assistant` and `commits`; `session` answers `work` at `stop`; `search` answers `any` and `deeper`; the owner's thread answers carry `title`, `titleBy`, `theme`, `undo` and `label`; `usage` answers `assistant`.
+
+### Changed
+
+- Only you can change or clear a name you gave a thread. A session that tries is refused. A thread named before this version in which you take part counts as named by you.
+- The dashboard, exports and the list of `murmur thread` outside an agent's session show the assistant's title where you gave a thread no name.
+
+### Fixed
+
+- The details of a thread that open over it, below 1280 px, use the height of the window, and a shadow at the lower edge shows that there is more below.
+
 ## [0.14.0] - 2026-12-25
 
 To update: restart the broker and the dashboard.
@@ -530,7 +552,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/rennf93/murmur/releases/tag/v0.15.0
 [0.14.0]: https://github.com/rennf93/murmur/releases/tag/v0.14.0
 [0.13.0]: https://github.com/rennf93/murmur/releases/tag/v0.13.0
 [0.12.0]: https://github.com/rennf93/murmur/releases/tag/v0.12.0

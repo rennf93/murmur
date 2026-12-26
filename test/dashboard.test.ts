@@ -9,6 +9,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Access } from '../src/access.js';
 import { proof } from '../src/address.js';
 import { NtfyFile } from '../src/ntfy.js';
+import { AssistantFile } from '../src/assistant.js';
+import { WorkFile } from '../src/commits.js';
 import type { LoginService } from '../src/at-login.js';
 import { runCli } from '../src/cli.js';
 import { startDashboard } from '../src/dashboard.js';
@@ -1020,8 +1022,11 @@ describe('dashboard page', () => {
     expect(markup).not.toMatch(/<script>|<script(?![^>]*\bsrc=)[^>]*>|<style|\sstyle=|\son[a-z]+=/i);
     expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
     expect(js).toContain('createTextNode');
-    for (const text of files.values()) {
-      expect(text).not.toMatch(/https?:\/\/(?!www\.w3\.org\/)/);
+    // The one address the page may build: the link to a commit, in this file, once.
+    const link = "'https://github.com/' + d.repo";
+    expect((files.get('commits.js') as string).split(link)).toHaveLength(2);
+    for (const [name, text] of files) {
+      expect(name === 'commits.js' ? text.replace(link, '') : text).not.toMatch(/https?:\/\/(?!www\.w3\.org\/)/);
       expect(text).not.toMatch(/[\u2013\u2014]/);
       expect(text).not.toMatch(/store-?stack|gestionale/i);
       // the page works under a folder too: only the API is asked for from the root
@@ -1343,5 +1348,182 @@ describe('the phone notifications routes', () => {
     } finally {
       rmSync(join(home, 'ntfy.json'), { recursive: true });
     }
+  });
+});
+
+describe('the assistant routes', () => {
+  const file = new AssistantFile(home);
+  const STATE = { on: true, used: 9, changes: [], pausedUntil: 7, error: { at: 1, provider: 'local', model: 'm', message: 'refused by http://pc.lan' } };
+  const broker = (msg: Record<string, unknown>): unknown => {
+    const answers: Record<string, unknown> = { models: { models: ['m1'] }, try: { ok: false, reason: 'no' }, undo: { undone: true } };
+    return answers[msg.action as string] ?? STATE;
+  };
+  const post = (body: unknown, path = '/api/assistant', remote = false): Promise<Answer> => call(dash, 'POST', path, { body, remote });
+  const view = async (remote = false): Promise<Record<string, unknown>> => (await call(dash, 'GET', '/api/assistant', { remote })).body;
+  beforeEach(() => {
+    rmSync(join(home, 'assistant.json'), { force: true });
+    responder = broker;
+  });
+  const settings = { on: false, provider: 'claude', model: 'haiku', limit: 50_000 };
+
+  it('shows the settings with the state, and another device no address or words of a provider', async () => {
+    expect(await view()).toEqual({ here: true, ...STATE, ...settings, address: null });
+    access.set({ sharing: true });
+    expect(await view(true)).toEqual({ here: false, ...settings, used: 9, changes: [], pausedUntil: 7 });
+    access.set({ sharing: false });
+  });
+
+  it('checks each field, writes it and has the broker read the file', async () => {
+    const body = { on: true, provider: 'local', model: 'qwen', address: 'http://pc.lan:80/', limit: 9 };
+    expect((await post(body)).body).toMatchObject({ here: true, address: 'http://pc.lan', limit: 9 });
+    expect(fake.request).toHaveBeenCalledWith({ type: 'assistant', action: 'reload' });
+    await post({ on: true, address: null });
+    expect(file.read()).toMatchObject({ on: true, address: null });
+  });
+
+  it.each<[Record<string, unknown>]>([
+    [{ on: 'yes' }], [{ provider: 'gemini' }], [{ model: '-x' }], [{ address: 'http://a/b' }], [{ limit: 1.5 }],
+  ])('refuses %j and writes nothing', async (body) => {
+    expect((await post(body)).status).toBe(400);
+    expect(existsSync(join(home, 'assistant.json'))).toBe(false);
+  });
+
+  it('asks the broker for models, a try and an undo', async () => {
+    expect((await post({ provider: 'local', address: 'http://pc.lan' }, '/api/assistant/models')).body).toEqual({ models: ['m1'] });
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'assistant', action: 'models', provider: 'local', address: 'http://pc.lan' });
+    await post({ provider: 'claude' }, '/api/assistant/models');
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'assistant', action: 'models', provider: 'claude' });
+    expect((await post({}, '/api/assistant/try')).body).toEqual({ ok: false, reason: 'no' });
+    access.set({ sharing: true });
+    expect((await post({ change: 3 }, '/api/assistant/undo', true)).body).toEqual({ undone: true });
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'assistant', action: 'undo', change: 3 });
+    for (const path of ['/api/assistant', '/api/assistant/models', '/api/assistant/try']) {
+      const res = await post({}, path, true);
+      expect([res.status, code(res)]).toEqual([403, 'only_here']);
+    }
+    access.set({ sharing: false });
+  });
+
+  it('says a damaged file is damaged, and leaves it', async () => {
+    writeFileSync(join(home, 'assistant.json'), 'no');
+    expect(await view()).toMatchObject({ reason: 'the setup file is damaged', on: false });
+    const res = await post({ on: true });
+    expect([res.status, (res.body.error as { message: string }).message]).toEqual([400, 'the setup file is damaged; fix or delete assistant.json in the murmur home']);
+    expect(readFileSync(join(home, 'assistant.json'), 'utf8')).toBe('no');
+  });
+
+  it('passes on a file it cannot read at all', async () => {
+    mkdirSync(join(home, 'assistant.json'));
+    try {
+      expect((await call(dash, 'GET', '/api/assistant')).status).toBe(500);
+      expect((await post({ on: true })).status).toBe(500);
+    } finally {
+      rmSync(join(home, 'assistant.json'), { recursive: true });
+    }
+  });
+
+  it('knows a home whose broker is elsewhere', async () => {
+    writeFileSync(join(home, 'remote'), '');
+    try {
+      expect(await view()).toEqual({ remote: true });
+      expect((await post({ on: true })).status).toBe(400);
+    } finally {
+      rmSync(join(home, 'remote'));
+    }
+  });
+
+  it('says to restart a broker too old for it, and works without one', async () => {
+    responder = () => { throw new MurmurError('bad_request', 'unknown message type: assistant'); };
+    expect(await view()).toMatchObject({ here: true, old: true });
+    expect((await post({}, '/api/assistant/try')).status).toBe(409);
+    responder = () => { throw new MurmurError('broker_down', 'the broker is not running'); };
+    expect(await view()).toEqual({ here: true, ...settings, address: null });
+    responder = () => { throw new MurmurError('bad_request', 'only the dashboard sets up the assistant'); };
+    expect((await call(dash, 'GET', '/api/assistant')).status).toBe(400);
+    expect((await post({ on: true })).status).toBe(400);
+  });
+});
+
+describe('the commit routes', () => {
+  const file = new WorkFile(home);
+  const broker = (msg: Record<string, unknown>): unknown => (msg.action === 'work' || msg.action === 'reload' ? { commits: false, brain: false, online: false, known: 3, reason: 'r' } : { asked: msg.action });
+  const get = async (path: string, remote = false): Promise<Answer> => call(dash, 'GET', path, { remote });
+  const post = (path: string, body: unknown, remote = false): Promise<Answer> => call(dash, 'POST', path, { body, remote });
+  const off = { commits: false, brain: false, online: false };
+  beforeEach(() => {
+    rmSync(join(home, 'work.json'), { force: true });
+    responder = broker;
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['/api/commits?thread=7', { action: 'list', thread: 7 }],
+    ['/api/commits?session=ann', { action: 'list', session: 'ann' }],
+    ['/api/commits?hash=%204F2A9C1%20', { action: 'list', hash: '4f2a9c1' }],
+    ['/api/commit?repo=acme%2Frocket&sha=abc', { action: 'one', repo: 'acme/rocket', sha: 'abc' }],
+    ['/api/commit', { action: 'one', repo: '', sha: '' }],
+  ])('asks the broker for %s', async (path, asked) => {
+    expect((await get(path)).body).toEqual({ asked: asked.action });
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'commits', ...asked });
+  });
+
+  it('asks further and what stayed open, the second from this computer alone', async () => {
+    access.set({ sharing: true });
+    await post('/api/deeper', { query: 'limit' }, true);
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'commits', action: 'deeper', query: 'limit' });
+    await post('/api/commit/open', { repo: 'a/b', sha: 'c' });
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'commits', action: 'open', repo: 'a/b', sha: 'c' });
+    for (const path of ['/api/commit/open', '/api/work']) {
+      const res = await post(path, {}, true);
+      expect([res.status, code(res)]).toEqual([403, 'only_here']);
+    }
+    expect((await get('/api/work', true)).body).toMatchObject({ here: false, ...off, known: 3 });
+    access.set({ sharing: false });
+  });
+
+  it('checks each switch, writes it and has the broker read it', async () => {
+    expect((await post('/api/work', { commits: true, online: true })).body).toEqual({ here: true, commits: true, brain: false, online: true, known: 3, reason: 'r' });
+    expect(fake.request).toHaveBeenCalledWith({ type: 'commits', action: 'reload' });
+    await post('/api/work', { commits: true, brain: true });
+    expect(file.read()).toEqual({ commits: true, brain: true, online: true });
+    expect((await post('/api/work', { brain: 'yes' })).status).toBe(400);
+    expect(file.read().brain).toBe(true);
+  });
+
+  it('says a damaged file is damaged, and leaves it', async () => {
+    writeFileSync(join(home, 'work.json'), 'no');
+    expect((await get('/api/work')).body).toMatchObject({ ...off, reason: 'the setup file is damaged' });
+    const res = await post('/api/work', { commits: true });
+    expect([res.status, (res.body.error as { message: string }).message]).toEqual([400, 'the setup file is damaged; fix or delete work.json in the murmur home']);
+    expect(readFileSync(join(home, 'work.json'), 'utf8')).toBe('no');
+  });
+
+  it('passes on a file it cannot read at all', async () => {
+    mkdirSync(join(home, 'work.json'));
+    try {
+      expect((await get('/api/work')).status).toBe(500);
+      expect((await post('/api/work', { commits: true })).status).toBe(500);
+    } finally {
+      rmSync(join(home, 'work.json'), { recursive: true });
+    }
+  });
+
+  it('knows a home whose broker is elsewhere', async () => {
+    writeFileSync(join(home, 'remote'), '');
+    try {
+      expect((await get('/api/work')).body).toEqual({ remote: true });
+      expect((await post('/api/work', { commits: true })).status).toBe(400);
+    } finally {
+      rmSync(join(home, 'remote'));
+    }
+  });
+
+  it('says to restart a broker too old for it, and shows the switches without one', async () => {
+    responder = () => { throw new MurmurError('bad_request', 'unknown message type: commits'); };
+    expect((await get('/api/work')).body).toEqual({ here: true, old: true, ...off });
+    expect((await get('/api/commits?session=a')).status).toBe(409);
+    responder = () => { throw new MurmurError('broker_down', 'the broker is not running'); };
+    expect((await get('/api/work')).body).toEqual({ here: true, ...off });
+    responder = () => { throw new MurmurError('bad_request', 'only the dashboard reads the commits'); };
+    expect((await get('/api/work')).status).toBe(400);
   });
 });

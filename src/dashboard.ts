@@ -7,15 +7,19 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DamagedFile, browserName } from './access.js';
 import type { Access } from './access.js';
+import { AssistantFile, offSetup, validLimit, validModel } from './assistant.js';
+import { WorkFile, offWork } from './commits.js';
+import type { AssistantSetup } from './assistant.js';
 import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } from './address.js';
 import type { Lookup } from './address.js';
 import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
 import { isRemoteHome } from './config.js';
+import { PROVIDERS } from './models.js';
 import { NO_GROUP, NtfyFile, TOKEN_RE, TOPIC_RE, newTopic, topicOf, validServer } from './ntfy.js';
 import type { NtfySetup } from './ntfy.js';
 import { GROUP_NAME_RE, HANDLE_RE, MurmurError, THREAD_FILTERS, USAGE_PERIODS } from './protocol.js';
-import type { MessageFull, NtfyState, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult } from './protocol.js';
+import type { AssistantState, AssistantView, MessageFull, NtfyState, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult, WorkView } from './protocol.js';
 
 // The local web dashboard: a node:http server in front of one owner-registered
 // broker client. Every /api request but the sign-in presents the key of its
@@ -53,7 +57,7 @@ export interface Dashboard {
 }
 
 const BODY_LIMIT = 64 * 1024;
-const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/peer', '/api/prune', '/api/thread-update', '/api/settings']);
+const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/peer', '/api/prune', '/api/thread-update', '/api/settings', '/api/deeper']);
 const GROUP_WRITES = ['create', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters'];
 const BACKFILL = 200;
 const THREAD_PAGE = 30;
@@ -557,6 +561,16 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   const route = async (method: string, path: string, q: URLSearchParams, req: IncomingMessage): Promise<unknown> => {
     if (method === 'GET') {
       switch (path) {
+        case '/api/commits': {
+          const thread = int(q, 'thread');
+          const session = q.get('session') ?? '';
+          const hash = (q.get('hash') ?? '').trim().toLowerCase();
+          return askAssistant({
+            type: 'commits', action: 'list', ...(thread === undefined ? {} : { thread }), ...(session === '' ? {} : { session }), ...(hash === '' ? {} : { hash }),
+          });
+        }
+        case '/api/commit':
+          return askAssistant({ type: 'commits', action: 'one', repo: q.get('repo') ?? '', sha: q.get('sha') ?? '' });
         case '/api/threads': {
           const limit = int(q, 'limit') ?? THREAD_PAGE;
           const beforeAt = int(q, 'beforeAt');
@@ -655,6 +669,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           return client.request({ type: 'peer', ...optional('action', 'handle', 'handles', 'to', 'into', 'role') });
         case '/api/prune':
           return client.request({ type: 'prune' });
+        case '/api/deeper':
+          return askAssistant({ type: 'commits', action: 'deeper', query: b.query });
         case '/api/thread-update':
           return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived', 'group', 'left', 'handle') });
         case '/api/settings': {
@@ -844,6 +860,145 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     return test ? answer : ntfyView(here);
   };
 
+  const brokerAssistant = async <T>(msg: Record<string, unknown>): Promise<T | { old: true }> => {
+    try {
+      return await client.request<T>({ type: 'assistant', ...msg });
+    } catch (e) {
+      if (refusal(e, 'unknown message type')) {
+        return { old: true };
+      }
+      throw e;
+    }
+  };
+
+  // The answer of a broker that must be there and know the assistant, or the commits where msg has that type.
+  const askAssistant = async (msg: Record<string, unknown>): Promise<object> => {
+    const answer = await brokerAssistant<object>(msg);
+    if ('old' in answer) {
+      throw new HttpError(409, 'restart_broker', 'restart the broker: it is older than this dashboard');
+    }
+    return answer;
+  };
+
+  // A broker that is away leaves the page with the file alone.
+  const assistantView = async (here: boolean): Promise<AssistantView> => {
+    if (isRemoteHome(access.home)) {
+      return { remote: true };
+    }
+    let setup = offSetup();
+    let damaged = false;
+    try {
+      setup = new AssistantFile(access.home).read();
+    } catch (e) {
+      if (!(e instanceof DamagedFile)) {
+        throw e;
+      }
+      damaged = true;
+    }
+    let state: Partial<AssistantState> & { old?: true } = {};
+    try {
+      state = await brokerAssistant<AssistantState>({ action: 'state' });
+    } catch (e) {
+      if (!(e instanceof MurmurError && isBrokerDown(e))) {
+        throw e;
+      }
+    }
+    const view = { ...state, ...setup, here, ...(damaged ? { reason: 'the setup file is damaged' } : {}) };
+    if (here) {
+      return view;
+    }
+    // Another device is told no address and none of a provider's words.
+    const { address: _address, error: _error, reason: _reason, ...rest } = view;
+    return rest;
+  };
+
+  // Each field checked before anything is written.
+  const changeAssistant = (b: Record<string, unknown>): void => {
+    const check = (name: string, ok: (v: unknown) => boolean, says: string): void => {
+      if (b[name] !== undefined && !ok(b[name])) {
+        throw new MurmurError('bad_request', says);
+      }
+    };
+    check('on', (v) => typeof v === 'boolean', 'on must be true or false');
+    check('provider', (v) => (PROVIDERS as readonly unknown[]).includes(v), 'provider must be one of ' + PROVIDERS.join(', '));
+    check('model', validModel, 'a model is a name of at most 200 characters');
+    check('address', (v) => v === null || validServer(v) !== null, 'the address is http or https with nothing after the name and port');
+    check('limit', validLimit, 'the daily limit is a whole number of tokens, 1 or more');
+    const patch = Object.fromEntries(['on', 'provider', 'model', 'address', 'limit'].filter((n) => b[n] !== undefined).map((n) => [n, b[n]])) as Partial<AssistantSetup>;
+    if (typeof patch.address === 'string') {
+      patch.address = validServer(patch.address);
+    }
+    try {
+      new AssistantFile(access.home).update((s) => {
+        Object.assign(s, patch);
+      });
+    } catch (e) {
+      // Its message holds the path.
+      throw e instanceof DamagedFile ? new MurmurError('bad_request', 'the setup file is damaged; fix or delete assistant.json in the murmur home') : e;
+    }
+  };
+
+  const writeAssistant = async (path: string, b: Record<string, unknown>, here: boolean): Promise<unknown> => {
+    if (isRemoteHome(access.home)) {
+      throw new MurmurError('bad_request', 'set it on the computer that runs murmur');
+    }
+    if (path === '/api/assistant/models') {
+      return askAssistant({ action: 'models', provider: b.provider, ...(b.address === undefined ? {} : { address: b.address }) });
+    }
+    if (path === '/api/assistant/try') {
+      return askAssistant({ action: 'try' });
+    }
+    changeAssistant(b);
+    await askAssistant({ action: 'reload' });
+    return assistantView(here);
+  };
+
+  // As assistantView, for work.json and what the broker knows of commits.
+  const workView = async (here: boolean): Promise<WorkView> => {
+    if (isRemoteHome(access.home)) {
+      return { remote: true };
+    }
+    let setup = offWork();
+    let damaged = false;
+    try {
+      setup = new WorkFile(access.home).read();
+    } catch (e) {
+      if (!(e instanceof DamagedFile)) {
+        throw e;
+      }
+      damaged = true;
+    }
+    let state: { known?: number; reason?: string; old?: true } = {};
+    try {
+      state = await brokerAssistant<{ known: number; reason?: string }>({ type: 'commits', action: 'work' });
+    } catch (e) {
+      if (!(e instanceof MurmurError && isBrokerDown(e))) {
+        throw e;
+      }
+    }
+    return { ...state, ...setup, here, ...(damaged ? { reason: 'the setup file is damaged' } : {}) };
+  };
+
+  const writeWork = async (b: Record<string, unknown>, here: boolean): Promise<WorkView> => {
+    if (isRemoteHome(access.home)) {
+      throw new MurmurError('bad_request', 'set it on the computer that runs murmur');
+    }
+    const names = (['commits', 'brain', 'online'] as const).filter((n) => b[n] !== undefined);
+    const wrong = names.find((n) => typeof b[n] !== 'boolean');
+    if (wrong !== undefined) {
+      throw new MurmurError('bad_request', wrong + ' must be true or false');
+    }
+    try {
+      new WorkFile(access.home).update((s) => {
+        Object.assign(s, Object.fromEntries(names.map((n) => [n, b[n]])));
+      });
+    } catch (e) {
+      throw e instanceof DamagedFile ? new MurmurError('bad_request', 'the setup file is damaged; fix or delete work.json in the murmur home') : e;
+    }
+    await askAssistant({ type: 'commits', action: 'reload' });
+    return workView(here);
+  };
+
   // The access routes need no broker. Undefined: not one of them.
   const accessRoute = async (method: string, path: string, req: IncomingMessage, me: string): Promise<unknown> => {
     const here = isOwnConnection(req.socket.remoteAddress, req.socket.localAddress);
@@ -857,6 +1012,12 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     if (method === 'GET' && path === '/api/ntfy') {
       return ntfyView(here);
+    }
+    if (method === 'GET' && path === '/api/assistant') {
+      return assistantView(here);
+    }
+    if (method === 'GET' && path === '/api/work') {
+      return workView(here);
     }
     if (method !== 'POST') {
       return undefined;
@@ -873,6 +1034,22 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       case '/api/ntfy/test':
         onlyHere();
         return writeNtfy(path, await readJson(req), here);
+      case '/api/assistant':
+      case '/api/assistant/models':
+      case '/api/assistant/try':
+        onlyHere();
+        return writeAssistant(path, await readJson(req), here);
+      case '/api/work':
+        onlyHere();
+        return writeWork(await readJson(req), here);
+      case '/api/commit/open': {
+        onlyHere();
+        const b = await readJson(req);
+        return askAssistant({ type: 'commits', action: 'open', repo: b.repo, sha: b.sha });
+      }
+      // Like a rename, from any signed-in device.
+      case '/api/assistant/undo':
+        return askAssistant({ action: 'undo', change: (await readJson(req)).change });
       case '/api/access/code':
         onlyHere();
         return access.typedCode();

@@ -14,8 +14,10 @@ import { openComposer } from '../compose.js';
 import { toList } from '../jump.js';
 import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, none, skeleton, twin } from '../rows.js';
 import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, post, sessions, setRepaint } from '../session-actions.js';
-import { PAGE, downloadBtn } from '../download.js';
+import { PAGE, TABLE, downloadBtn } from '../download.js';
 import { start } from '../frame.js';
+import { givenName } from '../thread-name.js';
+import { commitsCard } from '../commits.js';
 
 const WARN = 150; // waiting messages from which the page says what happens at the cap
 
@@ -24,7 +26,7 @@ let one = null; // what the page shows: { name, born, waiting, threads, more, ed
 let host = null;
 let nodes = null;
 
-const COUNTS = { Unanswered: 'Messages it has not answered', Groups: 'Groups it is in', Threads: 'Threads listed below' };
+const COUNTS = { Unanswered: 'Messages it has not answered', Groups: 'Groups it is in', Threads: 'Threads listed below', Commits: 'Commits it took part in' };
 const panel = (title) => {
   const count = h('span', { class: 'muted num', tip: COUNTS[title] });
   const act = h('span', { class: 'panel-act' });
@@ -269,12 +271,12 @@ function paintThreads(p) {
     onclick: () => visit(toList({ list: 'threads', with: one.name })),
     text: 'Show in chat' }));
   const rows = one.threads;
-  const under = (t) => lineUnder(t.name || t.first, t.latest, t.participants);
-  draw(nodes.threads.body, JSON.stringify(rows && rows.map((t) => [t.threadId, t.name, t.first, under(t), t.lastAt])), () => {
+  const under = (t) => lineUnder(givenName(t) || t.first, t.latest, t.participants);
+  draw(nodes.threads.body, JSON.stringify(rows && rows.map((t) => [t.threadId, givenName(t), t.first, under(t), t.lastAt])), () => {
     if (!rows) return [skRow(), skRow()];
     if (!rows.length) return none('No threads yet.');
     return rows.map((t) => {
-      const sp = subjectParts(t.name, t.first);
+      const sp = subjectParts(givenName(t), t.first);
       return h('div', { class: 'att' }, h('span', { class: 'att-ic' }, icon('message', 's')),
         h('a', { class: 'att-t', href: thread(t.threadId), 'data-k': 't' + t.threadId, tip: 'Open this thread' },
           h('b', null, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null, sp.text || '(no subject)'),
@@ -285,6 +287,10 @@ function paintThreads(p) {
   });
 }
 
+function paintCommits(name) {
+  draw(nodes.commits.body, 'commits ' + name, () => commitsCard({ session: name }, nodes.commits.count));
+  draw(nodes.commits.act, 'commits ' + name, () => downloadBtn('the commits of this session', TABLE, (read, ctx) => read.commits(ctx, { session: name })));
+}
 function paintSession(error) {
   if (!one) return;
   const p = loaded ? sessions().find((x) => x.handle === one.name) || (one.renaming ? null : follow(sessions(), 'handle', one.name, one.born)) : null;
@@ -322,6 +328,7 @@ function paintSession(error) {
   paintDetails(p);
   paintGroups(p);
   paintThreads(p);
+  paintCommits(p.handle);
 }
 
 const usageLine = (s) => (s?.fresh == null ? 'Tokens not reported in the last 14 days.'
@@ -364,14 +371,15 @@ function build() {
   const details = panel('Details');
   const groups = panel('Groups');
   const threads = panel('Threads');
+  const commits = panel('Commits');
   waiting.body.className = 'panel-rows';
   const save = downloadBtn('this session', PAGE, (read, ctx) => read.session(ctx, one.name), { title: () => one.name });
   const all = h('div', { class: 'ph-body' },
     h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, save, more)), old,
-    h('div', { class: 'duo' }, h('div', { class: 'col' }, waiting.el, groups.el), h('div', { class: 'col' }, details.el)), threads.el);
+    h('div', { class: 'duo' }, h('div', { class: 'col' }, waiting.el, groups.el), h('div', { class: 'col' }, details.el)), threads.el, commits.el);
   const gone = h('div', { class: 'ph-body', hidden: true });
   host.append(h('div', { class: 'page-in' }, all, gone));
-  nodes = { all, gone, av, form, meta, rename: renameBtn, save, old, waiting, details, groups, threads };
+  nodes = { all, gone, av, form, meta, rename: renameBtn, save, old, waiting, details, groups, threads, commits };
 }
 
 export const sessionPage = {
@@ -388,7 +396,7 @@ export const sessionPage = {
       one = { name, born: 0, waiting: null, threads: null, more: 6, editing: null, renaming: false, field: null };
       nodes.form.hidden = true;
       nodes.form.replaceChildren();
-      for (const x of [nodes.waiting, nodes.details, nodes.groups, nodes.threads]) { delete x.body.dataset.sig; delete x.act.dataset.sig; }
+      for (const x of [nodes.waiting, nodes.details, nodes.groups, nodes.threads, nodes.commits]) { delete x.body.dataset.sig; delete x.act.dataset.sig; }
       host.scrollTop = 0;
     }
     hand({ opened: name });

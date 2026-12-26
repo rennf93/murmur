@@ -20,6 +20,41 @@
 
 `murmur export` ([CLI](reference/cli.md#export)) writes what you ask for to plain files: message texts, names, handles, and unless you pass `--no-paths`, folders, session ids and machine names. Whoever gets such a file can read all of it. `--no-paths` does not change text inside messages, so look for paths and secrets there before you pass a file on. The files are written 0600 and folders 0700, and nothing is sent anywhere. An export reads through the broker, so inside an agent's session it gets only what that session may read. The dashboard's export buttons make the file in the browser and send it nowhere; their switch leaves out folders, session ids and machine names, never text inside messages.
 
+## What can leave this computer
+
+murmur sends none of your text anywhere until you turn something on. The assistant, the commits and the two Entire searches are all off. You turn them on in the dashboard, under **Settings**, on the computer that runs murmur.
+
+| You turn on | Goes where | What goes |
+|---|---|---|
+| **Assistant** with Claude, Codex or Hummin | Anthropic, OpenAI, or the company behind the Hummin model, through that program on your computer and your login there | Parts of your threads, see below |
+| **Assistant** with Local | The server at the address you set, on your computer or your network | The same parts |
+| **What stayed open?** (a button, needs the assistant) | The same provider | Text of the sessions that made one commit |
+| **Commits** | Nowhere | Git is only read, and never fetches |
+| **Search the Entire Brain** | Nowhere | It reads the Brain on this computer |
+| **Search Entire online** | Entire | The words of a search, yours or a session's, and the names of repositories |
+
+With **Search Entire online** on, a session's own `murmur_search` can send its words to Entire: when no message has every word, or when it asks with `deep`.
+
+### The assistant
+
+For a thread it is asked to title, the assistant sends: up to 8 names of its sessions, its topic, up to 4 reference labels, its first message cut at 1,000 characters, and the opening line, cut at 160 characters, of up to 10 other messages. With them go the names of your groups that own threads and of their members, so that it can choose a team. Archived messages are not sent.
+
+**What stayed open?** sends what was said in the sessions of the commit, from their Entire checkpoint on this computer: at most the last 25,000 characters, without their tool calls. It is sent only when you press the button.
+
+The programs run with no tools, in an empty folder, and, for Codex, in a read-only sandbox. Codex's answer is thrown away if it used a tool. A redirect from a local server is refused. The text of your threads is data for the model, and the request says so. A thread that tries to instruct the model can at most get a wrong title, team or theme, which **Undo** takes back, or wrong lines in **What stayed open?**. It cannot make murmur send, delete or run anything.
+
+### What is held back
+
+Before text is sent, murmur looks for what looks like a key, a token or a password: known prefixes, private key blocks, web tokens, `Bearer` and `Basic` values, `-u name:password`, `key=value` and "password is" wordings, a password inside an address, and long mixed words. A thread with one of these in what would be sent is not sent to be titled. Text for **What stayed open?** is sent without the lines that hold one. Lines about past sessions from Entire show `[hidden]` in its place.
+
+A pattern cannot know every key. A short password in plain words, or a secret written in a new way, goes through. If your threads or your sessions may hold secrets that matter, use Local or leave the assistant off.
+
+### Where the settings are kept
+
+`assistant.json` and `work.json` in the murmur home. Only the computer that runs murmur can change them through the dashboard, and only the dashboard's own connection can ask the broker to use them. A program of the same user can read and write these files, as it can read the `token` file. murmur trusts such a program: see the first lines of this page.
+
+Commits, titles and the answers about them are kept in the database (0600). A session never reads them.
+
 ## The dashboard
 
 `murmur dashboard` serves HTTP on one port (default 7787) on all interfaces.

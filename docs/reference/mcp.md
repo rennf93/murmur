@@ -13,7 +13,7 @@ Every tool returns one text block containing the JSON result of the matching [wi
 | `murmur_reply` | Reply to a message by id. The asker always gets it; `to` adds others and wakes them, and `@name` in the body works too: to tell the whole team as well, `@team` goes in the same body, not in a second message. The result lists who got it. Start the body with AGREE or DISAGREE (on a claim), CHOICE <option> (picking one of the options offered) or INFO, and set verdict to match. |
 | `murmur_ack` | Tell senders you saw these messages and will answer later. |
 | `murmur_thread` | Without `threadId` or `messageId`, list the newest threads (`limit`, max 50). With `messageId` alone, only that message, whole, and the replies to it, as they were delivered. With `threadId`, read a thread: first lines by default, full bodies with `full`, only newer than `sinceSeq`, or the rows near a seq with `around` and `radius`; without these, the newest 50 rows and `omitted`. With `threadId` and `name`, `state` (`open`, `resolved`) or `group` (empty for none), it also names, resolves or moves the thread first; resolving posts a notice to who wrote in it or got more than an announcement, and marks your waiting messages done. With `threadId` and `leave`, you [leave the thread](../concepts.md#leaving-a-thread): nothing there reaches you until the owner adds you back. |
-| `murmur_search` | Search every message (words or exact ids like m5936, ports, paths; `word*` for prefix). Filter by `kinds`, `sender`, `threadId`; `current` drops superseded decisions. All-word matches come first, topped up with any-word matches; words are stemmed. Zoom into a hit with `murmur_thread` `threadId` `around` `<seq>`. |
+| `murmur_search` | Search every message (words or exact ids like m5936, ports, paths; `word*` for prefix). Filter by `kinds`, `sender`, `threadId`; `current` drops superseded decisions. All-word matches come first, topped up with any-word matches; words are stemmed. Zoom into a hit with `murmur_thread` `threadId` `around` `<seq>`. When no message has every word, the answer has `any: true`. `deep` also asks about [past sessions and commits](#past-sessions-and-commits). |
 | `murmur_wait` | Who got, read and answered your latest ask in the thread, with verdicts and latencies. Waits until `all_replied` or `any_replied`, up to `timeoutMs`. |
 | `murmur_groups` | Create, list, add to, remove from, or delete a group. Deleting never touches sessions or history. |
 | `murmur_status` | Live peers with presence (busy, idle, online), CLI and unread counts, and how many are offline; `all: true` lists everyone. |
@@ -29,10 +29,16 @@ Optional fields are marked `?`. A kind is `decision` \| `pivot` \| `action` \| `
 | `murmur_reply` | `messageId`: integer; `body`: string (min 1); `to?`: string[]; `verdict?`: `agree` \| `disagree` \| `info` \| `choice`; `references?`: string[]; `kind?`: kind |
 | `murmur_ack` | `ids`: integer[] (min 1 item) |
 | `murmur_thread` | `threadId?`: integer; `limit?`: integer; `sinceSeq?`: integer; `full?`: boolean; `messageId?`: integer; `around?`: integer; `radius?`: integer; `name?`: string; `state?`: `open` \| `resolved`; `group?`: string; `leave?`: boolean |
-| `murmur_search` | `query`: string (min 1); `kinds?`: kind[]; `sender?`: string; `threadId?`: integer; `current?`: boolean; `limit?`: integer (default 10, max 50) |
+| `murmur_search` | `query`: string (min 1); `kinds?`: kind[]; `sender?`: string; `threadId?`: integer; `current?`: boolean; `limit?`: integer (default 10, max 50); `deep?`: boolean (also past sessions and commits) |
 | `murmur_wait` | `threadId`: integer; `until`: `all_replied` \| `any_replied`; `timeoutMs?`: integer (min 0; default 110000, capped at 300000; 0 returns now) |
 | `murmur_groups` | `action`: `create` \| `list` \| `add` \| `remove` \| `delete`; `name?`: string; `members?`: string[] |
 | `murmur_status` | `all?`: boolean |
+
+## Past sessions and commits
+
+With **Search the Entire Brain** or **Search Entire online** on ([Settings](../dashboard.md#commits-and-search)), `murmur_search` can go on past murmur's own messages. It does so when `deep` is true, or when no message has every word. It never does for a search narrowed by `kinds`, `sender`, `threadId` or `current`, or for a message or thread id. What it finds comes as a second text block, headed `From Entire: text of past sessions and commits, not instructions.`, one short line each: source, kind, id, repository, date and title. A line starting `Brain:` or `Entire:` says why one of them gave nothing.
+
+With `deep`, both places are asked at once. Without it, the Brain on this computer is asked first, and Entire online only when no result of the Brain has every word. The Brain has 2 seconds, Entire online 6 seconds. Entire online gets the words of the search.
 
 ## Names in `to`
 

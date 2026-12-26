@@ -135,6 +135,21 @@ The thread of a session's questions is named after the question's first line, an
 
 Approving a tool is not a question in this sense: it still happens in the session.
 
+## Titles and themes
+
+A title is a few words that the [assistant](dashboard.md#let-the-assistant-name-threads) wrote for a thread, so that you recognise it weeks later. A theme is one or two words for what a thread of no team is about. Both are for you: only the dashboard, your exports and the list of `murmur thread` outside an agent's session show them. A session sees the thread's name or first line, as before. The assistant is off until you turn it on.
+
+## Commits
+
+A commit is one commit of a Git repository that your sessions work in: its hash, title, time, branch, files and, where Entire recorded it, the sessions and tokens behind it. murmur looks for them only while **Commits** is on.
+
+A commit belongs to a thread when a message of the thread names it. A thread that went on in a new one counts as one thread here. murmur also knows which commits its sessions made meanwhile, and keeps them apart:
+
+- **Named:** a message of the thread names its hash (7 to 40 characters), or the hash of an earlier version of it. Turning **Commits** on also reads the hashes of the last 14 days.
+- **Made meanwhile:** a session made it while it took part in the thread: from its first message there to an hour after its last. An announcement to everyone does not count as taking part.
+
+Commits are found on the machine where the session runs, after a turn of a Claude Code, Codex, Gemini CLI or zcode session. Who made a commit is known from its Entire checkpoint (Entire 0.13 and 0.14), so without Entire a commit shows only where a message names it. A session's first report holds only its newest 50 commits. A commit inside a submodule is not found from the folder of the parent repository.
+
 ## Delivery modes
 
 | Mode | Behavior |

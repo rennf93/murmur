@@ -1,6 +1,8 @@
 import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
-import { CARD_KINDS } from './protocol.js';
+import type { Provider } from './models.js';
+import { CARD_KINDS, WORK_HASHES_MAX } from './protocol.js';
+import type { AssistantChange, OpenPoints, WorkCommit } from './protocol.js';
 import {
   THREAD_WINDOW_DEFAULT, USAGE_PART_MAX, type ServedKind, type ThreadFilter, type UsageListResult, type UsagePart, type UsageReport,
 } from './protocol.js';
@@ -237,6 +239,10 @@ export interface SearchFilters {
   sinceMs?: number;
   group?: string;
   current: boolean;
+  // The opening messages of the threads with all these words in the title.
+  titled?: string[];
+  // Without the messages that match this.
+  notMatch?: string;
 }
 
 export interface ThreadFilters {
@@ -247,6 +253,8 @@ export interface ThreadFilters {
   text?: string;
   // Lower case in ASCII, at least one.
   words?: string[];
+  // Also by title: for the owner alone.
+  titles?: true;
 }
 
 const SCHEMA_SQL = `
@@ -378,6 +386,73 @@ CREATE TABLE IF NOT EXISTS usage_spent (
   intro INTEGER NOT NULL,
   PRIMARY KEY (record, day)
 );
+-- What the assistant changed, and what each of its calls cost.
+CREATE TABLE IF NOT EXISTS assistant_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  title_was TEXT,
+  title TEXT,
+  group_was TEXT,
+  group_now TEXT,
+  undone_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS assistant_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  threads INTEGER NOT NULL,
+  tokens INTEGER NOT NULL,
+  ms INTEGER NOT NULL,
+  error TEXT
+);
+CREATE TABLE IF NOT EXISTS commits (
+  repo TEXT NOT NULL,
+  sha TEXT NOT NULL,
+  title TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  branch TEXT,
+  files_json TEXT NOT NULL,
+  files_n INTEGER NOT NULL,
+  checkpoint TEXT,
+  fresh INTEGER,
+  cached INTEGER,
+  machine TEXT,
+  github INTEGER,
+  PRIMARY KEY (repo, sha)
+);
+CREATE TABLE IF NOT EXISTS commit_sessions (
+  repo TEXT NOT NULL,
+  sha TEXT NOT NULL,
+  cli_session_id TEXT NOT NULL,
+  PRIMARY KEY (repo, sha, cli_session_id)
+);
+-- Every hash-like word of a message; sha once a commit starting with it is known, '' when several different ones do.
+CREATE TABLE IF NOT EXISTS commit_refs (
+  hash TEXT NOT NULL,
+  message_id INTEGER NOT NULL,
+  repo TEXT,
+  sha TEXT,
+  PRIMARY KEY (hash, message_id)
+);
+CREATE TABLE IF NOT EXISTS commit_open (
+  repo TEXT NOT NULL,
+  sha TEXT NOT NULL,
+  model TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  text_json TEXT NOT NULL,
+  tokens INTEGER NOT NULL,
+  PRIMARY KEY (repo, sha)
+);
+CREATE INDEX IF NOT EXISTS idx_commits_sha ON commits (sha);
+CREATE INDEX IF NOT EXISTS idx_commit_refs_message ON commit_refs (message_id, sha);
+CREATE INDEX IF NOT EXISTS idx_commit_refs_sha ON commit_refs (sha) WHERE sha != '';
+CREATE INDEX IF NOT EXISTS idx_commits_newest ON commits (at DESC, sha);
+CREATE INDEX IF NOT EXISTS idx_commits_version ON commits (repo, checkpoint, title);
+CREATE INDEX IF NOT EXISTS idx_sessions_cli ON sessions (cli_session_id);
+CREATE INDEX IF NOT EXISTS idx_commit_sessions_session ON commit_sessions (cli_session_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_recipient_state ON deliveries (recipient, state);
 CREATE INDEX IF NOT EXISTS idx_sessions_handle ON sessions (handle, updated_at, id);
 CREATE INDEX IF NOT EXISTS idx_sessions_host ON sessions (host_pid, host_start, updated_at, id);
@@ -417,10 +492,19 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['sessions', 'ask_id', 'INTEGER'],
   // The message that started the session's turn.
   ['sessions', 'start', 'INTEGER'],
+  // The last time the session reported its commits.
+  ['sessions', 'worked_at', 'INTEGER'],
   // Rises with each rewrite of a message's words, so the dashboard can ask what changed.
   ['messages', 'changed', 'INTEGER'],
   // The last question a session asked its user that was copied into this thread.
   ['threads', 'ask_id', 'INTEGER'],
+  // The assistant's: titled_n is the message count when it last looked, -1 once undone.
+  ['threads', 'title', 'TEXT'],
+  ['threads', 'theme', 'TEXT'],
+  ['threads', 'titled_n', 'INTEGER'],
+  // Who named it or set its group through thread-update.
+  ['threads', 'named_by', 'TEXT'],
+  ['threads', 'filed_by', 'TEXT'],
 ];
 
 // External-content index over messages, kept whole by triggers: messages are
@@ -451,6 +535,50 @@ const WAITING_SQL =
 const FIRST_PART_SQL =
   '(WITH RECURSIVE up(id) AS (VALUES (?) UNION SELECT t.continues FROM threads t JOIN up ON t.id = up.id WHERE t.continues IS NOT NULL) SELECT MIN(id) FROM up)';
 
+// Every part of the conversation a thread belongs to.
+const PARTS_SQL = '(WITH RECURSIVE c(id) AS (SELECT ' + FIRST_PART_SQL + ' UNION SELECT t.id FROM threads t JOIN c ON t.continues = c.id) SELECT id FROM c)';
+
+// 7 to 40 of 0-9a-f with a digit and a letter, not part of a longer word, a path or a file name.
+const HASH_LIKE = /(?<![0-9a-zA-Z/_.-])(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![0-9a-zA-Z_-])/g;
+const HASHES_A_MESSAGE = 100;
+// A commit made this long after a session's last message in a thread still belongs to it.
+const MADE_AFTER_MS = 60 * 60_000;
+
+export type StoredCommit = Pick<WorkCommit, 'repo' | 'sha' | 'title' | 'at' | 'branch' | 'files' | 'filesTotal' | 'checkpoint' | 'fresh' | 'cached' | 'github'>;
+
+// What tells two commits apart before their details are read.
+// named: in the list of a thread, one its messages name.
+export type CommitKey = Pick<WorkCommit, 'repo' | 'sha' | 'title' | 'at' | 'checkpoint'> & { named?: true };
+export interface Span {
+  first: number;
+  last: number;
+}
+// A thread with the parts that go on from it, and from when to when anything was said there.
+interface Conversation extends Span {
+  parts: number[];
+}
+// What one list or detail works out once: every conversation by any of its threads, and who took part when.
+export interface ThreadMemo {
+  conversations?: Map<number, Conversation>;
+  spans: Map<string, Span | null>;
+}
+export const threadMemo = (): ThreadMemo => ({ spans: new Map() });
+const KEY_COLUMNS = 'c.repo, c.sha, c.title, c.at, c.checkpoint';
+
+interface CommitRecord {
+  repo: string;
+  sha: string;
+  title: string;
+  at: number;
+  branch: string | null;
+  files_json: string;
+  files_n: number;
+  checkpoint: string | null;
+  fresh: number | null;
+  cached: number | null;
+  github: number | null;
+}
+
 const WAITING_FROM_SQL = 'FROM messages m JOIN deliveries d ON d.message_id = m.id LEFT JOIN threads t ON t.id = m.thread_id';
 
 const THREAD_FILTER_SQL: Record<ThreadFilter, string> = {
@@ -460,6 +588,15 @@ const THREAD_FILTER_SQL: Record<ThreadFilter, string> = {
   archived: 't.archived_at IS NOT NULL',
   waiting: 'm.thread_id IN (SELECT m.thread_id ' + WAITING_FROM_SQL + ' WHERE ' + WAITING_SQL + ')',
 };
+
+// Threads whose title holds every one of the words (lower case) and shows: a name the owner gave hides it.
+const TITLED_SQL = (words: number): string =>
+  'SELECT id FROM threads WHERE ' + 'instr(lower(title), ?) > 0 AND '.repeat(words) +
+  '(name IS NULL OR named_by IS NULL OR named_by NOT IN (SELECT handle FROM peers WHERE is_owner = 1))';
+
+// The same with the threads that go on from them.
+const TITLED_CHAIN_SQL = (words: number): string =>
+  'WITH RECURSIVE c(id) AS (' + TITLED_SQL(words) + ' UNION SELECT t.id FROM threads t JOIN c ON t.continues = c.id) SELECT id FROM c';
 
 // The threads that belong to a group.
 const GROUP_THREADS_SQL = 'SELECT id FROM threads WHERE group_name = ?';
@@ -641,6 +778,17 @@ function placeholders(n: number): string {
   return Array.from({ length: n }, () => '?').join(', ');
 }
 
+export interface ConversationPart {
+  id: number;
+  name: string | null;
+  ownName: boolean;
+  group: string | null;
+  filedBy: string | null;
+  archived: boolean;
+  title: string | null;
+  titledN: number | null;
+}
+
 export interface Waiting {
   conversation: number;
   threadId: number;
@@ -765,6 +913,8 @@ function backfillGroups(db: Database.Database): void {
 
 export class Store {
   private readonly db: Database.Database;
+  // Set while the switch for commits is on: the hash-like words of a new message are kept.
+  namesCommits = false;
   // Serialized once in the constructor: appendMessage runs inside a
   // transaction that computes the per-thread seq.
   private readonly appendMessageTx: (arg: AppendMessageArgs) => { id: number; seq: number };
@@ -826,6 +976,7 @@ export class Store {
       );
       db.exec('CREATE INDEX IF NOT EXISTS idx_messages_replies ON messages (created_at) WHERE in_reply_to IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_messages_changed ON messages (changed) WHERE changed IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_messages_answers ON messages (in_reply_to) WHERE in_reply_to IS NOT NULL');
       if ((db.pragma('user_version', { simple: true }) as number) < 1) {
         backfillGroups(db);
         db.pragma('user_version = 1');
@@ -862,6 +1013,15 @@ export class Store {
           'WHERE p.handle NOT IN (SELECT handle FROM peers WHERE is_owner = 1)',
         );
         db.pragma('user_version = 4');
+      }
+      // Nobody recorded who named a thread: one the owner takes part in counts as named by them.
+      if ((db.pragma('user_version', { simple: true }) as number) < 5) {
+        db.exec(
+          'UPDATE threads SET named_by = (SELECT handle FROM peers WHERE is_owner = 1) WHERE name IS NOT NULL AND EXISTS (' +
+          'SELECT 1 FROM messages m WHERE m.thread_id = threads.id AND (m.sender IN (SELECT handle FROM peers WHERE is_owner = 1) ' +
+          'OR (m.to_all = 0 AND EXISTS (SELECT 1 FROM deliveries d JOIN peers p ON p.handle = d.recipient WHERE d.message_id = m.id AND p.is_owner = 1))))',
+        );
+        db.pragma('user_version = 5');
       }
       // Replies an older version left at delivered count as read. Idempotent.
       db.exec(
@@ -932,6 +1092,7 @@ export class Store {
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE threads SET state_by = ? WHERE state_by = ?').run(newHandle, oldHandle);
+      this.moveNamers(oldHandle, newHandle);
       this.moveUsage(oldHandle, newHandle);
     });
     move();
@@ -973,11 +1134,17 @@ export class Store {
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(into, from);
       this.stmt('UPDATE threads SET created_by = ? WHERE created_by = ?').run(into, from);
       this.stmt('UPDATE threads SET state_by = ? WHERE state_by = ?').run(into, from);
+      this.moveNamers(from, into);
       this.stmt("UPDATE peers SET role = (SELECT role FROM peers WHERE handle = ?) WHERE handle = ? AND coalesce(role, '') = ''").run(from, into);
       this.stmt('DELETE FROM peers WHERE handle = ?').run(from);
       this.moveUsage(from, into);
     });
     merge();
+  }
+
+  private moveNamers(from: string, to: string): void {
+    this.stmt('UPDATE threads SET named_by = ? WHERE named_by = ?').run(to, from);
+    this.stmt('UPDATE threads SET filed_by = ? WHERE filed_by = ?').run(to, from);
   }
 
   // The target can hold counts already (a removed session's), so served rows
@@ -1180,7 +1347,9 @@ export class Store {
   deleteGroup(name: string): void {
     const drop = this.db.transaction(() => {
       this.stmt('DELETE FROM group_members WHERE group_name = ?').run(name);
-      this.stmt('UPDATE threads SET group_name = NULL WHERE group_name = ?').run(name);
+      // Cleared by hand, so never filed again. The mark is the owner's: who asks for a delete is not passed this far.
+      this.stmt('UPDATE threads SET group_name = NULL, filed_by = coalesce(filed_by, (SELECT handle FROM peers WHERE is_owner = 1)) WHERE group_name = ?').run(name);
+      this.moveLoggedGroup(name, null);
       this.stmt('DELETE FROM groups WHERE name = ?').run(name);
     });
     drop();
@@ -1224,12 +1393,18 @@ export class Store {
       this.stmt('UPDATE groups SET name = ? WHERE name = ?').run(to, from);
       this.stmt('UPDATE group_members SET group_name = ? WHERE group_name = ?').run(to, from);
       this.stmt('UPDATE threads SET group_name = ? WHERE group_name = ?').run(to, from);
+      this.moveLoggedGroup(from, to);
       this.stmt(
         'UPDATE messages SET groups_json = (SELECT json_group_array(CASE value WHEN ? THEN ? ELSE value END) FROM json_each(messages.groups_json)) ' +
         'WHERE groups_json IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(messages.groups_json) WHERE value = ?)',
       ).run(from, to, from);
     });
     move();
+  }
+
+  private moveLoggedGroup(from: string, to: string | null): void {
+    this.stmt('UPDATE assistant_log SET group_was = ? WHERE group_was = ?').run(to, from);
+    this.stmt('UPDATE assistant_log SET group_now = ? WHERE group_now = ?').run(to, from);
   }
 
   threadHasGroup(threadId: number, group: string): boolean {
@@ -1290,8 +1465,10 @@ export class Store {
   // A thread that goes on from another takes over its group, and holds a session's questions where that one did.
   createThread(createdBy: string, now: number, from?: { threadId: number; name: string }, group: string | null = null): number {
     const info = this.stmt(
-      'INSERT INTO threads (created_at, created_by, continues, name, group_name, ask_id) ' +
-      'VALUES (@now, @createdBy, @from, @name, coalesce((SELECT group_name FROM threads WHERE id = @from), @group), (SELECT ask_id FROM threads WHERE id = @from))',
+      'INSERT INTO threads (created_at, created_by, continues, name, group_name, ask_id, named_by, filed_by) ' +
+      'VALUES (@now, @createdBy, @from, @name, coalesce((SELECT group_name FROM threads WHERE id = @from), @group), (SELECT ask_id FROM threads WHERE id = @from), ' +
+      // A cleared name is nobody's: the part's own first line would pass for it.
+      '(SELECT named_by FROM threads WHERE id = @from AND name IS NOT NULL), (SELECT filed_by FROM threads WHERE id = @from))',
     ).run({ now, createdBy, from: from?.threadId ?? null, name: from?.name || null, group });
     return Number(info.lastInsertRowid);
   }
@@ -1334,13 +1511,13 @@ export class Store {
 
   // The thread's group, or none, for every part of its chain; the group pointer
   // of another group no longer names one of them.
-  setThreadGroup(threadId: number, group: string | null): void {
+  setThreadGroup(threadId: number, group: string | null, filedBy?: string): void {
     const parts = (this.stmt(
       'WITH RECURSIVE chain(id) AS (VALUES (?) ' +
       'UNION SELECT t.continues FROM threads t JOIN chain c ON t.id = c.id WHERE t.continues IS NOT NULL ' +
       'UNION SELECT t.id FROM threads t JOIN chain c ON t.continues = c.id) SELECT json_group_array(id) AS ids FROM chain',
     ).get(threadId) as { ids: string }).ids;
-    this.stmt('UPDATE threads SET group_name = ? WHERE id IN (SELECT value FROM json_each(?))').run(group, parts);
+    this.stmt('UPDATE threads SET group_name = ?, filed_by = coalesce(?, filed_by) WHERE id IN (SELECT value FROM json_each(?))').run(group, filedBy ?? null, parts);
     this.stmt('UPDATE groups SET thread_id = NULL WHERE thread_id IN (SELECT value FROM json_each(?)) AND name IS NOT ?').run(parts, group);
   }
 
@@ -1414,6 +1591,9 @@ export class Store {
       arg.createdAt,
     );
     const id = Number(info.lastInsertRowid);
+    if (this.namesCommits) {
+      this.addRefs(id, arg.body);
+    }
     this.markFirst(arg.sender, id);
     return { id, seq };
   }
@@ -1571,6 +1751,14 @@ export class Store {
     if (arg.current) {
       where.push(CURRENT_SQL);
     }
+    if (arg.titled !== undefined) {
+      where.push('m.seq = 0 AND m.thread_id IN (' + TITLED_SQL(arg.titled.length) + ')');
+      params.push(...arg.titled);
+    }
+    if (arg.notMatch !== undefined) {
+      where.push('m.id NOT IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)');
+      params.push(arg.notMatch);
+    }
     const tables = arg.match === undefined ? ' FROM messages m' : ' FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid';
     return { from: tables + (where.length === 0 ? '' : ' WHERE ' + where.join(' AND ')), params };
   }
@@ -1700,10 +1888,18 @@ export class Store {
         (id === null ? '' : ' OR m.thread_id = ?'),
       );
       params.push(opts.text, opts.text, ...(id === null ? [] : [Number(id[1])]));
+      if (opts.titles === true) {
+        said.push('m.thread_id IN (' + TITLED_CHAIN_SQL(1) + ')');
+        params.push(opts.text.replace(/[A-Z]+/g, (s) => s.toLowerCase()));
+      }
     }
     if (opts.words !== undefined) {
       said.push('m.thread_id IN (SELECT w.thread_id FROM messages w WHERE ' + CONTAINS_SQL(opts.words) + ')');
       params.push(...opts.words);
+      if (opts.titles === true) {
+        said.push('m.thread_id IN (' + TITLED_CHAIN_SQL(opts.words.length) + ')');
+        params.push(...opts.words);
+      }
     }
     if (said.length > 0) {
       where.push('(' + said.join(' OR ') + ')');
@@ -1763,10 +1959,11 @@ export class Store {
   // Applies only the keys present in the patch; null clears a key.
   updateThread(
     threadId: number,
-    patch: { name?: string | null; state?: 'resolved' | null; stateAt?: number | null; stateBy?: string | null; archivedAt?: number | null; askId?: number },
+    patch: { name?: string | null; namedBy?: string; state?: 'resolved' | null; stateAt?: number | null; stateBy?: string | null; archivedAt?: number | null; askId?: number },
   ): void {
     const columns: Array<[keyof typeof patch, string]> = [
       ['name', 'name'],
+      ['namedBy', 'named_by'],
       ['state', 'state'],
       ['stateAt', 'state_at'],
       ['stateBy', 'state_by'],
@@ -1783,6 +1980,366 @@ export class Store {
       }
     }
     this.stmt('UPDATE threads SET ' + sets.join(', ') + ' WHERE id = ?').run(...params, threadId);
+  }
+
+  // What people see of a thread's name; the title and theme are its conversation's.
+  titles(threadId: number): { name: string | null; ownName: boolean; title: string | null; theme: string | null; undo: number | null } {
+    const rec = this.stmt(
+      'SELECT t.name, t.name IS NOT NULL AND t.named_by IN (SELECT handle FROM peers WHERE is_owner = 1) AS own, r.title, r.theme, ' +
+      '(SELECT MAX(id) FROM assistant_log l WHERE l.thread_id = r.id AND l.undone_at IS NULL) AS undo ' +
+      'FROM (SELECT ? AS id) x LEFT JOIN threads t ON t.id = x.id LEFT JOIN threads r ON r.id = ' + FIRST_PART_SQL.replace('?', 'x.id'),
+    ).get(threadId) as { name: string | null; own: number | null; title: string | null; theme: string | null; undo: number | null };
+    return { name: rec.name, ownName: rec.own === 1, title: rec.title, theme: rec.theme, undo: rec.undo };
+  }
+
+  // Every conversation with a message since then, named by its first part, the one written to last first. Archived parts are left out.
+  conversations(sinceMs: number): Array<{ id: number; n: number; lastAt: number; titledN: number | null }> {
+    return this.stmt(
+      'WITH RECURSIVE c(id, root) AS (SELECT id, id FROM threads WHERE continues IS NULL UNION SELECT t.id, c.root FROM threads t JOIN c ON t.continues = c.id) ' +
+      'SELECT c.root AS id, COUNT(*) AS n, MAX(m.created_at) AS lastAt, r.titled_n AS titledN ' +
+      'FROM c JOIN messages m ON m.thread_id = c.id JOIN threads t ON t.id = c.id JOIN threads r ON r.id = c.root ' +
+      'WHERE t.archived_at IS NULL GROUP BY c.root HAVING lastAt >= ? ORDER BY lastAt DESC, id DESC',
+    ).all(sinceMs) as Array<{ id: number; n: number; lastAt: number; titledN: number | null }>;
+  }
+
+  // The parts of the conversation that starts here, the first one first. ownName: the owner named it.
+  conversationParts(root: number): ConversationPart[] {
+    const recs = this.stmt(
+      'WITH RECURSIVE c(id) AS (VALUES (?) UNION SELECT t.id FROM threads t JOIN c ON t.continues = c.id) ' +
+      'SELECT t.id, t.name, t.group_name, t.filed_by, t.archived_at, t.title, t.titled_n, ' +
+      't.name IS NOT NULL AND t.named_by IN (SELECT handle FROM peers WHERE is_owner = 1) AS own FROM threads t JOIN c ON c.id = t.id ORDER BY t.id',
+    ).all(root) as Array<{ id: number; name: string | null; group_name: string | null; filed_by: string | null; archived_at: number | null; title: string | null; titled_n: number | null; own: number | null }>;
+    return recs.map((r) => ({
+      id: r.id, name: r.name, ownName: r.own === 1, group: r.group_name, filedBy: r.filed_by, archived: r.archived_at !== null, title: r.title, titledN: r.titled_n,
+    }));
+  }
+
+  // The messages of these threads, oldest first. to: nobody for an announcement, which makes nobody take part.
+  conversationMessages(threadIds: number[]): Array<{ sender: string; to: string[]; body: string; refs: string[] }> {
+    const recs = this.stmt(
+      'SELECT sender, body, refs_json, CASE WHEN to_all = 1 THEN \'[]\' ELSE (SELECT json_group_array(recipient) FROM deliveries d WHERE d.message_id = m.id) END AS to_json ' +
+      'FROM messages m WHERE thread_id IN (SELECT value FROM json_each(?)) ORDER BY id',
+    ).all(JSON.stringify(threadIds)) as Array<{ sender: string; body: string; refs_json: string; to_json: string }>;
+    return recs.map((r) => ({ sender: r.sender, body: r.body, to: JSON.parse(r.to_json) as string[], refs: JSON.parse(r.refs_json) as string[] }));
+  }
+
+  // The groups that own a thread: a group that only lists sessions is no team. The owner is no member of one:
+  // they are in every thread they wrote in, which would tell nothing about whose work it is.
+  teams(): Record<string, string[]> {
+    const owners = new Set(this.listPeers().filter((p) => p.isOwner).map((p) => p.handle));
+    const owning = new Set((this.stmt('SELECT DISTINCT group_name AS handle FROM threads WHERE group_name IS NOT NULL').all() as HandleRecord[]).map((r) => r.handle));
+    return Object.fromEntries(this.listGroups().filter((g) => owning.has(g.name)).map((g) => [g.name, g.members.filter((m) => !owners.has(m))]));
+  }
+
+  setTitled(threadId: number, n: number): void {
+    this.stmt('UPDATE threads SET titled_n = ? WHERE id = ?').run(n, threadId);
+  }
+
+  // One change of the assistant's to a conversation, with its log line. group: only where no part has one.
+  assistantChange(root: number, change: { at: number; model: string; titleWas: string | null; title: string | null; theme: string | null; group: string | null }): void {
+    this.db.transaction(() => {
+      this.stmt('UPDATE threads SET title = ?, theme = ? WHERE id = ?').run(change.title, change.theme, root);
+      if (change.group !== null) {
+        this.setThreadGroup(root, change.group);
+      }
+      if (change.group !== null || change.title !== change.titleWas) {
+        this.stmt('INSERT INTO assistant_log (thread_id, at, model, title_was, title, group_now) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(root, change.at, change.model, change.titleWas, change.title, change.group);
+      }
+    })();
+  }
+
+  // Takes back a change and every later one of that conversation, and keeps the assistant away from it for good.
+  // A group someone has set since stays. False when there is nothing to take back.
+  assistantUndo(id: number, now: number): boolean {
+    return this.db.transaction(() => {
+      const entry = this.stmt('SELECT thread_id, title_was FROM assistant_log WHERE id = ? AND undone_at IS NULL').get(id) as
+        { thread_id: number; title_was: string | null } | undefined;
+      if (entry === undefined) {
+        return false;
+      }
+      const root = entry.thread_id;
+      this.stmt('UPDATE threads SET title = ?, theme = NULL, titled_n = -1 WHERE id = ?').run(entry.title_was, root);
+      const filed = this.stmt('SELECT group_was, group_now FROM assistant_log WHERE thread_id = ? AND id >= ? AND undone_at IS NULL AND group_now IS NOT NULL')
+        .get(root, id) as { group_was: string | null; group_now: string } | undefined;
+      if (filed !== undefined && this.conversationParts(root).every((p) => p.group === filed.group_now && p.filedBy === null)) {
+        this.setThreadGroup(root, filed.group_was);
+      }
+      this.stmt('UPDATE assistant_log SET undone_at = ? WHERE thread_id = ? AND id >= ? AND undone_at IS NULL').run(now, root, id);
+      return true;
+    })();
+  }
+
+  // Newest first.
+  assistantChanges(limit: number): Array<Omit<AssistantChange, 'label'>> {
+    return this.stmt(
+      'SELECT id, thread_id AS threadId, at, model, title_was AS titleWas, title, group_was AS groupWas, group_now AS groupNow, undone_at AS undoneAt ' +
+      'FROM assistant_log ORDER BY id DESC LIMIT ?',
+    ).all(limit) as Array<Omit<AssistantChange, 'label'>>;
+  }
+
+  assistantCall(call: { at: number; provider: string; model: string; threads: number; tokens: number; ms: number; error: string | null }): void {
+    this.stmt('INSERT INTO assistant_calls (at, provider, model, threads, tokens, ms, error) VALUES (@at, @provider, @model, @threads, @tokens, @ms, @error)').run(call);
+  }
+
+  // Since then, over the calls that are not local: what they took, and the largest one.
+  assistantUsed(sinceMs: number): { used: number; largest: number } {
+    return this.stmt("SELECT coalesce(SUM(tokens), 0) AS used, coalesce(MAX(tokens), 0) AS largest FROM assistant_calls WHERE at >= ? AND provider != 'local'")
+      .get(sinceMs) as { used: number; largest: number };
+  }
+
+  assistantError(): { at: number; provider: Provider; model: string; message: string } | null {
+    const rec = this.stmt('SELECT at, provider, model, error AS message FROM assistant_calls WHERE error IS NOT NULL ORDER BY id DESC LIMIT 1').get();
+    return (rec as { at: number; provider: Provider; model: string; message: string } | undefined) ?? null;
+  }
+
+  assistantSpent(fromMs: number, toMs: number): Array<{ at: number; model: string; tokens: number }> {
+    return this.stmt('SELECT at, model, tokens FROM assistant_calls WHERE at >= ? AND at < ? ORDER BY id').all(fromMs, toMs) as Array<{ at: number; model: string; tokens: number }>;
+  }
+
+  private addRefs(messageId: number, body: string): void {
+    for (const hash of [...new Set(body.match(HASH_LIKE))].slice(0, HASHES_A_MESSAGE)) {
+      const found = this.stmt("SELECT DISTINCT sha FROM commits WHERE sha >= ? AND sha < ? || 'g' LIMIT 2").all(hash, hash) as Array<{ sha: string }>;
+      this.stmt('INSERT OR IGNORE INTO commit_refs (hash, message_id, sha) VALUES (?, ?, ?)').run(hash, messageId, found.length > 1 ? '' : (found[0]?.sha ?? null));
+    }
+  }
+
+  // The hashes of the next messages from since on, after this id. The last id looked at, null when there is no more.
+  fillRefs(sinceMs: number, afterId: number, limit: number): number | null {
+    const rows = this.stmt('SELECT id, body FROM messages WHERE id > ? AND created_at >= ? ORDER BY id LIMIT ?').all(afterId, sinceMs, limit) as Array<{ id: number; body: string }>;
+    this.db.transaction(() => rows.forEach((r) => this.addRefs(r.id, r.body)))();
+    return rows.length < limit ? null : rows.at(-1)!.id;
+  }
+
+  // Hashes of messages since then, in open threads the handle wrote or received in, that no known commit starts with.
+  // Newest messages first; wanted says which still count, and the first hundred end the search.
+  askHashes(handle: string, sinceMs: number, wanted: (hash: string) => boolean): string[] {
+    const rows = this.stmt(
+      // CROSS JOIN: the messages are walked from the newest, so nothing is sorted and the walk can stop.
+      'SELECT r.hash FROM messages m CROSS JOIN commit_refs r ON r.message_id = m.id LEFT JOIN threads t ON t.id = m.thread_id ' +
+      'WHERE m.created_at >= @sinceMs AND r.sha IS NULL AND t.state IS NULL AND t.archived_at IS NULL ' +
+      'AND +m.thread_id IN (SELECT thread_id FROM messages WHERE sender = @handle ' +
+      'UNION SELECT x.thread_id FROM deliveries d JOIN messages x ON x.id = d.message_id WHERE d.recipient = @handle AND x.to_all = 0) ' +
+      'ORDER BY m.id DESC',
+    ).iterate({ handle, sinceMs }) as IterableIterator<{ hash: string }>;
+    const seen = new Set<string>();
+    const found: string[] = [];
+    for (const { hash } of rows) {
+      if (seen.has(hash)) continue;
+      seen.add(hash);
+      if (wanted(hash) && found.push(hash) === WORK_HASHES_MAX) break;
+    }
+    return found;
+  }
+
+  workedAt(sessionId: number): number | null {
+    return (this.stmt('SELECT worked_at FROM sessions WHERE id = ?').get(sessionId) as { worked_at: number | null }).worked_at;
+  }
+
+  setWorkedAt(sessionId: number, at: number): void {
+    this.stmt('UPDATE sessions SET worked_at = ? WHERE id = ?').run(at, sessionId);
+  }
+
+  // What follows from the sha stays as it was first said; what a checkpoint says is added where it was empty.
+  saveCommits(commits: WorkCommit[], machine: string | null): void {
+    this.db.transaction(() => {
+      for (const c of commits) {
+        this.stmt(
+          'INSERT INTO commits (repo, sha, title, at, branch, files_json, files_n, checkpoint, fresh, cached, machine, github) ' +
+          'VALUES (@repo, @sha, @title, @at, @branch, @files, @filesTotal, @checkpoint, @fresh, @cached, @machine, @github) ' +
+          'ON CONFLICT (repo, sha) DO UPDATE SET branch = coalesce(branch, excluded.branch), checkpoint = coalesce(checkpoint, excluded.checkpoint), ' +
+          'fresh = coalesce(fresh, excluded.fresh), cached = coalesce(cached, excluded.cached)',
+        ).run({
+          repo: c.repo, sha: c.sha, title: c.title, at: c.at, branch: c.branch, files: JSON.stringify(c.files), filesTotal: c.filesTotal,
+          checkpoint: c.checkpoint, fresh: c.fresh, cached: c.cached, machine, github: c.github ? 1 : null,
+        });
+        for (const session of c.sessions) {
+          this.stmt('INSERT OR IGNORE INTO commit_sessions (repo, sha, cli_session_id) VALUES (?, ?, ?)').run(c.repo, c.sha, session);
+        }
+        // The hashes that are the start of this one. A second commit with the same start takes it from both.
+        const starts = JSON.stringify(Array.from({ length: c.sha.length - 6 }, (_, i) => c.sha.slice(0, i + 7)));
+        this.stmt("UPDATE commit_refs SET sha = CASE WHEN sha IS NULL THEN @sha ELSE '' END WHERE hash IN (SELECT value FROM json_each(@starts)) AND sha IS NOT @sha")
+          .run({ sha: c.sha, starts });
+      }
+    })();
+  }
+
+  private commitRows(where: string, ...args: unknown[]): StoredCommit[] {
+    const rows = this.stmt('SELECT * FROM commits c WHERE ' + where + ' ORDER BY c.at DESC, c.sha').all(...args) as CommitRecord[];
+    return rows.map((r) => ({
+      repo: r.repo, sha: r.sha, title: r.title, at: r.at, branch: r.branch, files: JSON.parse(r.files_json) as string[], filesTotal: r.files_n,
+      checkpoint: r.checkpoint, fresh: r.fresh, cached: r.cached, ...(r.github === 1 ? { github: true as const } : {}),
+    }));
+  }
+
+  commit(repo: string, sha: string): StoredCommit | null {
+    return this.commitRows('c.repo = ? AND c.sha = ?', repo, sha)[0] ?? null;
+  }
+
+  // Those a rebase or an amend made of one another: the same checkpoint and title. Newest first.
+  commitVersions(c: StoredCommit): StoredCommit[] {
+    return c.checkpoint === null ? [c] : this.commitRows('c.repo = ? AND c.checkpoint = ? AND c.title = ?', c.repo, c.checkpoint, c.title);
+  }
+
+  commitsByHash(hash: string): CommitKey[] {
+    return this.stmt('SELECT ' + KEY_COLUMNS + " FROM commits c WHERE c.sha >= ? AND c.sha < ? || 'g' ORDER BY c.at DESC, c.sha").all(hash, hash) as CommitKey[];
+  }
+
+  // The newest first, one at a time: the caller stops when it has enough.
+  commitsOfHandle(handle: string): IterableIterator<CommitKey> {
+    return this.stmt(
+      'SELECT ' + KEY_COLUMNS + ' FROM sessions s JOIN commit_sessions cs ON cs.cli_session_id = s.cli_session_id ' +
+      'JOIN commits c ON c.repo = cs.repo AND c.sha = cs.sha WHERE s.handle = ? ORDER BY c.at DESC, c.sha',
+    ).iterate(handle) as IterableIterator<CommitKey>;
+  }
+
+  // First those a message of the conversation names, then those a session made while it took part in it (which may
+  // repeat a named one). Both newest first.
+  *commitsOfThread(threadId: number): Iterable<CommitKey> {
+    const memo = threadMemo();
+    const conversation = this.talks(memo).get(threadId);
+    if (conversation === undefined) return;
+    const parts = JSON.stringify(conversation.parts);
+    const named = this.stmt(
+      'SELECT ' + KEY_COLUMNS + ' FROM commits c WHERE c.sha IN (SELECT r.sha FROM messages m CROSS JOIN commit_refs r ON r.message_id = m.id ' +
+      "WHERE r.sha != '' AND m.thread_id IN (SELECT value FROM json_each(?))) ORDER BY c.at DESC, c.sha",
+    ).iterate(parts) as IterableIterator<CommitKey>;
+    for (const row of named) yield { ...row, named: true as const };
+    // Only those who made a commit are asked for: a long thread has far more messages than sessions have commits.
+    const committers = this.stmt(
+      'SELECT DISTINCT s.handle FROM (SELECT DISTINCT cli_session_id FROM commit_sessions) cs JOIN sessions s ON s.cli_session_id = cs.cli_session_id',
+    ).all() as Array<{ handle: string }>;
+    const spans = committers.flatMap(({ handle }) => {
+      const span = this.spanIn(conversation, handle, memo);
+      return span === null ? [] : [[handle, span.first, span.last + MADE_AFTER_MS]];
+    });
+    // The commits are walked from the newest and the caller stops when it has enough.
+    yield* this.stmt(
+      'WITH p(handle, first, last) AS (SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?)) ' +
+      'SELECT ' + KEY_COLUMNS + ' FROM commits c WHERE EXISTS (SELECT 1 FROM commit_sessions cs JOIN sessions s ON s.cli_session_id = cs.cli_session_id ' +
+      'JOIN p ON p.handle = s.handle WHERE cs.repo = c.repo AND cs.sha = c.sha AND c.at BETWEEN p.first AND p.last) ' +
+      'ORDER BY c.at DESC, c.sha',
+    ).iterate(JSON.stringify(spans)) as IterableIterator<CommitKey>;
+  }
+
+  private talks(memo: ThreadMemo): Map<number, Conversation> {
+    if (memo.conversations === undefined) {
+      const rows = this.stmt(
+        'SELECT t.id, t.continues, MIN(m.created_at) AS first, MAX(m.created_at) AS last FROM threads t JOIN messages m ON m.thread_id = t.id GROUP BY t.id ORDER BY t.id',
+      ).all() as Array<{ id: number; continues: number | null; first: number; last: number }>;
+      memo.conversations = new Map();
+      // By id, so a part comes after the one it goes on from.
+      for (const row of rows) {
+        const whole = (row.continues === null ? undefined : memo.conversations.get(row.continues)) ?? { parts: [], first: row.first, last: row.last };
+        whole.parts.push(row.id);
+        whole.first = Math.min(whole.first, row.first);
+        whole.last = Math.max(whole.last, row.last);
+        memo.conversations.set(row.id, whole);
+      }
+    }
+    return memo.conversations;
+  }
+
+  // From when to when the handle wrote or received there; an announcement to all takes nobody in. Each part is
+  // walked from its ends, so someone who takes part is found at once.
+  private spanIn(conversation: Conversation, handle: string, memo: ThreadMemo): Span | null {
+    const key = String(conversation.parts[0]) + ' ' + handle;
+    let span = memo.spans.get(key);
+    if (span === undefined) {
+      const end = (part: number, order: string): number | undefined => (this.stmt(
+        'SELECT m.created_at AS at FROM messages m WHERE m.thread_id = @part AND (m.sender = @handle OR (m.to_all = 0 AND ' +
+        'EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id AND d.recipient = @handle))) ORDER BY m.seq ' + order + ' LIMIT 1',
+      ).get({ part, handle }) as { at: number } | undefined)?.at;
+      span = null;
+      for (const part of conversation.parts) {
+        const first = end(part, 'ASC');
+        if (first === undefined) continue;
+        const last = end(part, 'DESC')!;
+        span = span === null ? { first, last } : { first: Math.min(span.first, first), last: Math.max(span.last, last) };
+      }
+      memo.spans.set(key, span);
+    }
+    return span;
+  }
+
+  // The parts of the conversations a message of which names the commit (named), or a session of it was in when it was made.
+  commitThreads(c: { sha: string; at: number }, handles: string[], memo: ThreadMemo): Array<{ threadId: number; named: boolean }> {
+    const talks = this.talks(memo);
+    const naming = new Set(this.refsTo(c.sha).map((r) => talks.get(r.threadId)!));
+    const listing = new Set(naming);
+    // Only a conversation that was going on then can have had a session in it.
+    for (const conversation of new Set(talks.values())) {
+      if (c.at < conversation.first || c.at > conversation.last + MADE_AFTER_MS || listing.has(conversation)) continue;
+      if (handles.some((handle) => {
+        const span = this.spanIn(conversation, handle, memo);
+        return span !== null && c.at >= span.first && c.at <= span.last + MADE_AFTER_MS;
+      })) listing.add(conversation);
+    }
+    return [...listing].flatMap((conversation) => conversation.parts).sort((a, b) => a - b).map((threadId) => ({ threadId, named: naming.has(talks.get(threadId)!) }));
+  }
+
+  // The messages that name a commit.
+  refsTo(sha: string): Array<{ messageId: number; threadId: number }> {
+    return this.stmt(
+      'SELECT DISTINCT m.id AS messageId, m.thread_id AS threadId FROM commit_refs r JOIN messages m ON m.id = r.message_id ' +
+      "WHERE r.sha = ? AND r.sha != '' ORDER BY m.id",
+    ).all(sha) as Array<{ messageId: number; threadId: number }>;
+  }
+
+  // The AGREE and DISAGREE messages that are one of these or answer one, oldest first.
+  verdictsOn(messageIds: number[]): Array<{ sender: string; verdict: 'agree' | 'disagree'; threadId: number; messageId: number; at: number; inReplyTo: number | null }> {
+    return this.stmt(
+      'SELECT sender, verdict, thread_id AS threadId, id AS messageId, created_at AS at, in_reply_to AS inReplyTo FROM messages ' +
+      "WHERE verdict IN ('agree', 'disagree') AND id IN (SELECT value FROM json_each(@ids) UNION " +
+      'SELECT id FROM messages WHERE in_reply_to IN (SELECT value FROM json_each(@ids))) ORDER BY id',
+    ).all({ ids: JSON.stringify(messageIds) }) as ReturnType<Store['verdictsOn']>;
+  }
+
+  // How many different commits a message names; versions of one count once.
+  commitsNamed(messageId: number): number {
+    return (this.stmt(
+      'SELECT COUNT(DISTINCT c.repo || char(10) || coalesce(c.checkpoint || c.title, c.sha)) AS n FROM commit_refs r ' +
+      'JOIN commits c ON c.sha = r.sha WHERE r.message_id = ?',
+    ).get(messageId) as { n: number }).n;
+  }
+
+  // The handles of the sessions a commit's checkpoint names, and the folders of those on the broker's own machine.
+  commitSessions(shas: Array<{ repo: string; sha: string }>): { handles: string[]; folders: string[] } {
+    const rows = shas.flatMap((c) => this.stmt(
+      'SELECT s.handle, s.cwd, s.host_machine AS machine FROM commit_sessions cs JOIN sessions s ON s.cli_session_id = cs.cli_session_id ' +
+      'WHERE cs.repo = ? AND cs.sha = ? ORDER BY s.handle',
+    ).all(c.repo, c.sha) as Array<{ handle: string; cwd: string | null; machine: string | null }>);
+    return {
+      handles: [...new Set(rows.map((r) => r.handle))],
+      folders: [...new Set(rows.flatMap((r) => (r.machine === null && r.cwd !== null ? [r.cwd] : [])))],
+    };
+  }
+
+  commitCount(): number {
+    return (this.stmt('SELECT COUNT(*) AS n FROM commits').get() as { n: number }).n;
+  }
+
+  // Folders on the broker's own machine of sessions that reported commits, the latest first.
+  workedFolders(): string[] {
+    const rows = this.stmt('SELECT cwd FROM sessions WHERE worked_at IS NOT NULL AND host_machine IS NULL AND cwd IS NOT NULL GROUP BY cwd ORDER BY MAX(worked_at) DESC LIMIT 12').all() as Array<{ cwd: string }>;
+    return rows.map((r) => r.cwd);
+  }
+
+  // The newest first.
+  commitRepos(): string[] {
+    return (this.stmt('SELECT repo FROM commits GROUP BY repo ORDER BY MAX(at) DESC, repo').all() as Array<{ repo: string }>).map((r) => r.repo);
+  }
+
+  openPoints(repo: string, sha: string): OpenPoints | null {
+    const rec = this.stmt('SELECT model, at, text_json, tokens FROM commit_open WHERE repo = ? AND sha = ?')
+      .get(repo, sha) as { model: string; at: number; text_json: string; tokens: number } | undefined;
+    return rec === undefined ? null : { model: rec.model, at: rec.at, tokens: rec.tokens, ...(JSON.parse(rec.text_json) as Pick<OpenPoints, 'open' | 'dropped'>) };
+  }
+
+  saveOpenPoints(repo: string, sha: string, points: OpenPoints): void {
+    const { model, at, tokens, open, dropped } = points;
+    this.stmt('INSERT OR REPLACE INTO commit_open (repo, sha, model, at, text_json, tokens) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(repo, sha, model, at, JSON.stringify({ open, dropped }), tokens);
   }
 
   openQuestions(sessionId: number): Array<{ threadId: number; messageId: number; fresh: boolean; window: boolean }> {

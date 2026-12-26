@@ -8,7 +8,7 @@ import { loginService } from './at-login.js';
 import { LastingClient, MurmurClient, connectBroker, isBrokerDown, noteDroppedTopic } from './client.js';
 import { ensureHome, getPaths, isRemoteHome, readToken } from './config.js';
 import type { CoreEvents } from './core.js';
-import { HOOK_CLIENTS, runHook } from './hooks.js';
+import { HOOK_CLIENTS, runHook, startWork } from './hooks.js';
 import type { HookClient } from './hooks.js';
 import { INSTALL_CLIENTS, installClient } from './install.js';
 import type { InstallClient } from './install.js';
@@ -112,6 +112,10 @@ async function dispatch(argv: string[], out: Sink, err: Sink, open: (url: string
       return 0;
     case 'hook':
       return cmdHook(argv.slice(1), out, err);
+    case 'work':
+      // The child a hook leaves behind, not typed by anybody. It exits itself, so a git that hangs cannot keep it.
+      await (await import('./work.js')).runWork(argv[1] ?? '');
+      return process.exit(0);
     case 'send':
       return cmdSend(argv.slice(1), out, err, 'session');
     case 'reply':
@@ -222,7 +226,10 @@ async function cmdServe(args: string[], out: Sink): Promise<number> {
     store.upsertPeer(newOwnerHandle(), null, null, true, Date.now());
   }
   // Core says something only while the broker, made just below, handles a request.
-  const changed = (): void => broker.ntfy.poke();
+  const changed = (): void => {
+    broker.ntfy.poke();
+    broker.assistant.poke();
+  };
   const events: CoreEvents = { onAppend: changed, onStateChange: changed };
   const core = new MurmurCore(store, events);
   const broker = await Broker.start({ paths, store, core });
@@ -263,6 +270,7 @@ async function cmdHook(args: string[], out: Sink, err: Sink): Promise<number> {
   const stdinText = await readAllStdin();
   const outcome = await runHook(event, stdinText, process.env, { client: client as HookClient });
   out(withNewline(outcome.stdout));
+  if (outcome.work !== undefined) startWork(process.argv[1]!, outcome.work);
   return outcome.exitCode;
 }
 
@@ -779,10 +787,14 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
   if (idArg === undefined && !full && sinceSeq === null && messageId === undefined && change === undefined) {
     const client = await connectCli();
     try {
+      // As the owner outside a session, which alone is told the assistant's titles.
+      await client.request<RegisterResult>(identityMessage(null, 'session'));
       const list: Omit<ThreadsMessage, 'v' | 'id'> = { type: 'threads' };
       for (const t of await client.request<ThreadListEntry[]>(list)) {
         out('t' + String(t.threadId) + ' s' + String(t.latestSeq) + ' ' + new Date(t.lastAt).toISOString() + ' ' +
-          t.participants.join(',') + ' ' + String(t.messages) + ' ' + t.first + '\n');
+          t.participants.join(',') + ' ' + String(t.messages) + ' ' +
+          // A title has the topic beside it.
+          (t.title === undefined ? t.first : t.title + (t.name === null ? '' : ' | ' + t.name)) + '\n');
       }
       return 0;
     } finally {

@@ -25,6 +25,9 @@ describe('an export in the browser asks', () => {
     ['health', [], '/api/health'],
     ['map', [0], '/api/map?since=0'],
     ['inbox', ['ann'], '/api/inbox?handle=ann'],
+    ['commits', [{ thread: 3 }], '/api/commits?thread=3'],
+    ['commits', [{ session: 'ann' }], '/api/commits?session=ann'],
+    ['commit', [{ repo: 'studio/api', sha: 'abc', title: 'x' }], '/api/commit?repo=studio%2Fapi&sha=abc'],
   ])('for %s with %j', async (what, args, path) => {
     const { source, asked } = asking();
     await source[what]!(...args);

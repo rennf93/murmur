@@ -6,6 +6,10 @@ import { parseWireMachine, validBootId } from './machine.js';
 import type { MurmurPaths } from './config.js';
 import { isLive, wordsOf, type MurmurCore, type PushTarget } from './core.js';
 import { nativeSend } from './native.js';
+import { Assistant } from './assistant.js';
+import { Commits } from './commits.js';
+import { PROVIDERS } from './models.js';
+import type { Models, ToolOptions } from './models.js';
 import { Ntfy } from './ntfy.js';
 import type { NativeSendResult } from './native.js';
 import { ProofWatcher } from './proof.js';
@@ -31,6 +35,9 @@ import {
   encodeLine,
   noticeText,
   MAX_BODY_CHARS,
+  ASSISTANT_ACTIONS,
+  CLI_NAMES,
+  COMMITS_ACTIONS,
 } from './protocol.js';
 import type {
   AckResult,
@@ -82,6 +89,14 @@ import type {
   WaitReply,
   WaitResult,
   WaitUntil,
+  AssistantModelsResult,
+  AssistantState,
+  AssistantTryResult,
+  CommitDetail,
+  CommitOpenResult,
+  CommitsResult,
+  DeeperResult,
+  AssistantUndoResult,
   NtfyState,
   NtfyTestResult,
 } from './protocol.js';
@@ -98,6 +113,10 @@ export interface BrokerOptions {
   nativeSend?: (socketPath: string, token: string, text: string) => Promise<NativeSendResult>;
   wake?: WakeFn;
   proofPollMs?: number;
+  // What the assistant asks; default: openModels of the home.
+  models?: Models;
+  // Where git and entire are looked for; default: the broker's own environment.
+  tools?: ToolOptions;
 }
 
 interface ConnState {
@@ -161,7 +180,6 @@ const CLIENT_KINDS: readonly ClientKind[] = ['mcp', 'cli', 'hook', 'adapter'];
 const HOOK_EVENTS: readonly HookEvent[] = ['session-start', 'prompt', 'stop', 'session-end'];
 // A session message also reports the question window.
 const SESSION_EVENTS: readonly HookEvent[] = [...HOOK_EVENTS, 'ask', 'answered'];
-const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'opencode', 'hummin', 'other'];
 const DELIVERY_MODES: readonly DeliveryMode[] = ['push', 'notify', 'silent'];
 const THREAD_STATES: readonly ThreadState[] = ['open', 'resolved'];
 const VERDICTS: readonly Verdict[] = ['agree', 'disagree', 'info', 'choice'];
@@ -412,6 +430,8 @@ export class Broker {
   private stopped = false;
   // Told of changes by whoever builds core's events.
   readonly ntfy: Ntfy;
+  readonly assistant: Assistant;
+  readonly commits: Commits;
   private stopPromise: Promise<void> | null = null;
 
   private constructor(opts: BrokerOptions, server: Server) {
@@ -420,6 +440,8 @@ export class Broker {
     this.store = opts.store;
     this.core = opts.core;
     this.ntfy = new Ntfy(opts.paths.home, opts.store);
+    this.assistant = new Assistant(opts.paths.home, opts.store, opts.models);
+    this.commits = new Commits(opts.paths.home, opts.store, opts.core, this.assistant, opts.tools);
     this.nativeSendFn = opts.nativeSend ?? nativeSend;
     this.wakeFn = opts.wake ?? defaultWake;
     this.core.hasTools = (handle) => this.presence.has(handle);
@@ -469,6 +491,8 @@ export class Broker {
       // no-op
     });
     broker.ntfy.start();
+    broker.assistant.start();
+    broker.commits.reload();
     return broker;
   }
 
@@ -483,7 +507,8 @@ export class Broker {
   private async stopInner(): Promise<void> {
     this.stopped = true;
     this.proof.stop();
-    await this.ntfy.stop();
+    // Both take no new work from here on, but may wait long for a call under way: no session is served meanwhile.
+    const ended = Promise.all([this.ntfy.stop(), this.assistant.stop(), this.commits.stop()]);
     for (const set of this.waiters.values()) {
       for (const waiter of set) {
         clearTimeout(waiter.timer);
@@ -500,9 +525,11 @@ export class Broker {
     }
     this.conns.clear();
     this.presence.clear();
-    await new Promise<void>((resolve) => {
+    const closed = new Promise<void>((resolve) => {
       this.server.close(() => resolve());
     });
+    // Whoever closes the store waits for this: both write what their last call cost.
+    await Promise.all([ended, closed]);
   }
 
   // Connection lifecycle.
@@ -740,6 +767,7 @@ export class Broker {
       case 'thread-update': {
         const result = await this.handleThreadUpdate(conn, rec);
         this.ntfy.poke();
+        this.assistant.poke();
         this.replyOk(conn.socket, id, result);
         return;
       }
@@ -767,6 +795,15 @@ export class Broker {
         return;
       case 'ntfy':
         this.replyOk(conn.socket, id, await this.handleNtfy(conn, rec));
+        return;
+      case 'assistant':
+        this.replyOk(conn.socket, id, await this.handleAssistant(conn, rec));
+        return;
+      case 'commits':
+        this.replyOk(conn.socket, id, await this.handleCommits(conn, rec));
+        return;
+      case 'work':
+        this.replyOk(conn.socket, id, this.commits.report(conn.handle, rec));
         return;
       case 'peer':
         this.replyOk(conn.socket, id, this.handlePeer(conn, rec));
@@ -948,7 +985,8 @@ export class Broker {
       // A session that comes (back) up gets what waited for it.
       await this.pushQueued(session.handle);
     }
-    return { handle: session.handle, ...(event === 'session-start' ? this.groupsAtStart(session.handle) : {}) };
+    const work = event === 'stop' ? this.commits.askAt(session) : undefined;
+    return { handle: session.handle, ...(event === 'session-start' ? this.groupsAtStart(session.handle) : {}), ...(work === undefined ? {} : { work }) };
   }
 
   // The open question of a session in the owner's inbox. It must never fail a
@@ -1167,7 +1205,7 @@ export class Broker {
     }
     const threads = result.threads.map((t) => {
       const { group, name } = this.store.threadMeta(t.threadId)!;
-      return { ...t, group, name };
+      return { ...t, group, name, ...this.core.titled(t.threadId) };
     });
     const waits = result.handle === conn.handle ? { waits: this.store.waitingOwner(result.handle).map(({ conversation, id }) => ({ conversation, id })) } : {};
     return { ...result, threads, upTo: this.store.newestMessageId(), ...waits };
@@ -1198,7 +1236,8 @@ export class Broker {
     if (optBool(rec, 'mentions') === true) {
       view.mentions = this.core.mentions(threadId);
     }
-    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(view, threadId) : view;
+    const shown = this.isOwner(conn) ? { ...view, ...this.core.titled(threadId) } : view;
+    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(shown, threadId) : shown;
   }
 
   private async handleThreadUpdate(conn: ConnState, rec: Record<string, unknown>): Promise<ThreadInfo> {
@@ -1226,7 +1265,7 @@ export class Broker {
     });
     await this.executePushes(pushes);
     this.checkWaiters(threadId);
-    return info;
+    return this.isOwner(conn) ? { ...info, ...this.core.titled(threadId) } : info;
   }
 
   private handleMap(conn: ConnState, rec: Record<string, unknown>): MapResult {
@@ -1285,7 +1324,11 @@ export class Broker {
       }
       arg.offset = offset;
     }
-    return this.core.search(arg);
+    const found = this.core.search(arg);
+    // An agent may go on to Entire with words; a narrowed search and an id stay here.
+    const narrowed = [kinds, sender, threadId, current === true ? current : undefined].some((v) => v !== undefined);
+    const deeper = this.isOwner(conn) || narrowed || /^\s*[mt]?\d+\s*$/.test(arg.query) ? undefined : this.commits.places();
+    return deeper === undefined ? found : { ...found, deeper };
   }
 
   private handleTail(rec: Record<string, unknown>): TailResult {
@@ -1312,7 +1355,9 @@ export class Broker {
     const kinds = optKinds(rec);
     const text = optString(rec, 'text');
     const words = wordsOf(optString(rec, 'words') ?? '');
-    return this.core.threadList(Math.min(limit, THREADS_MAX), before, pendingFor, {
+    const owner = this.isOwner(conn);
+    const listed = this.core.threadList(Math.min(limit, THREADS_MAX), before, pendingFor, {
+      ...(owner ? { titles: true as const } : {}),
       ...(group === undefined ? {} : { group }),
       ...(filter === undefined ? {} : { filter }),
       ...(participant === undefined ? {} : { participant }),
@@ -1320,6 +1365,7 @@ export class Broker {
       ...(text === undefined ? {} : { text }),
       ...(words.length === 0 ? {} : { words }),
     });
+    return owner ? listed.map((t) => ({ ...t, ...this.core.titled(t.threadId) })) : listed;
   }
 
   private handleCollect(conn: ConnState, rec: Record<string, unknown>): CollectResult {
@@ -1375,6 +1421,62 @@ export class Broker {
     return this.ntfy.state();
   }
 
+  private async handleAssistant(conn: ConnState, rec: Record<string, unknown>): Promise<AssistantState | AssistantModelsResult | AssistantTryResult | AssistantUndoResult> {
+    this.requireOwner(conn, 'sets up the assistant');
+    if (!conn.dashboard) {
+      throw badRequest('only the dashboard sets up the assistant');
+    }
+    const action = reqEnum(rec, 'action', ASSISTANT_ACTIONS);
+    if (action === 'models') {
+      return this.assistant.models(reqEnum(rec, 'provider', PROVIDERS), optString(rec, 'address') ?? null);
+    }
+    if (action === 'try') {
+      return this.assistant.try();
+    }
+    if (action === 'undo') {
+      return { undone: this.assistant.undo(reqNumber(rec, 'change')) };
+    }
+    if (action === 'reload') {
+      this.assistant.reload();
+    }
+    const state = this.assistant.state();
+    return { ...state, changes: state.changes.map((c) => ({ ...c, label: this.core.titled(c.threadId).label })) };
+  }
+
+  private async handleCommits(conn: ConnState, rec: Record<string, unknown>): Promise<CommitsResult | CommitDetail | CommitOpenResult | DeeperResult | ReturnType<Commits['work']>> {
+    this.requireOwner(conn, 'reads the commits');
+    const action = reqEnum(rec, 'action', COMMITS_ACTIONS);
+    // An export reads what it writes to files, and asks nothing of anybody.
+    if (!conn.dashboard && !(conn.export && (action === 'list' || action === 'one'))) {
+      throw badRequest('only the dashboard reads the commits');
+    }
+    if (action === 'list') {
+      return this.commits.list({ thread: optNumber(rec, 'thread'), session: optString(rec, 'session'), hash: optString(rec, 'hash') });
+    }
+    if (action === 'one') {
+      return this.commits.one(reqString(rec, 'repo'), reqString(rec, 'sha'), !conn.export);
+    }
+    if (action === 'open') {
+      return this.commits.open(reqString(rec, 'repo'), reqString(rec, 'sha'));
+    }
+    if (action === 'deeper') {
+      const query = reqString(rec, 'query').trim();
+      if (query === '') {
+        throw badRequest('query must be a non-empty string');
+      }
+      return this.commits.deeper(query);
+    }
+    if (action === 'reload') {
+      this.commits.reload();
+    }
+    return this.commits.work();
+  }
+
+  // The owner's answers alone carry what people read in place of a thread's name.
+  private isOwner(conn: ConnState): boolean {
+    return conn.handle !== null && this.store.getPeer(conn.handle)?.isOwner === true;
+  }
+
   private handleStatus(rec: Record<string, unknown>): StatusResult {
     const status = this.core.status((handle) => ({ online: this.presence.has(handle) }), optBool(rec, 'detail') === true);
     if (optBool(rec, 'live') !== true) {
@@ -1405,7 +1507,7 @@ export class Broker {
   }
 
   private requireOwner(conn: ConnState, does: string): void {
-    if (conn.handle === null || this.store.getPeer(conn.handle)?.isOwner !== true) {
+    if (!this.isOwner(conn)) {
       throw badRequest('only the owner ' + does);
     }
   }

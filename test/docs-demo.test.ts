@@ -8,6 +8,7 @@ import { Broker } from '../src/broker.js';
 import { MurmurClient } from '../src/client.js';
 import { ensureHome, getPaths, readToken } from '../src/config.js';
 import { MurmurCore } from '../src/core.js';
+import { WorkFile } from '../src/commits.js';
 import { startDashboard } from '../src/dashboard.js';
 import type { Dashboard, DashboardClient } from '../src/dashboard.js';
 import type { ProcInfo } from '../src/proc.js';
@@ -123,6 +124,18 @@ beforeAll(async () => {
   core.countServed('lead', 'card', 60, 20, 100);
   await ask(owner, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
   real = { thread: first.threadId, message: first.messageId, long: long.threadId };
+  // As the assistant leaves a thread: a title, a theme and a line in its log, and what the call cost.
+  store.assistantChange(toMe.threadId, { at: clock, model: 'haiku', titleWas: null, title: 'Changelog approval', theme: 'Release', group: null });
+  store.assistantCall({ at: clock, provider: 'claude', model: 'haiku', threads: 1, tokens: 900, ms: 5, error: null });
+  // As a report of the lead's session leaves a commit, with a verdict and what was asked about it before.
+  new WorkFile(home).update((s) => { s.commits = true; });
+  broker.commits.reload();
+  await broker.commits.filled;
+  const named = await ask(lead, { type: 'send', threadId: null, to: ['checker'], body: 'Ship 4f2a9c1?', kind: 'question' });
+  await ask(checker, { type: 'reply', messageId: named.messageId, body: 'AGREE', verdict: 'agree' });
+  const sha = '4f2a9c1'.padEnd(40, '0');
+  store.saveCommits([{ repo: 'acme/rocket', sha, title: 'Add the limit', at: clock, branch: 'main', files: ['a.ts'], filesTotal: 1, checkpoint: 'c1', sessions: ['x-lead'], fresh: 1, cached: 2, github: true }], null);
+  store.saveOpenPoints('acme/rocket', sha, { model: 'haiku', at: clock, tokens: 5, open: ['a'], dropped: ['b'] });
 
   const access = new Access(home);
   key = (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
@@ -201,6 +214,9 @@ describe('the demo in the docs', () => {
     ['map of one session', (_i, _g, h) => '/api/map?since=0&session=' + h],
     ['map of one group', (_i, g) => '/api/map?since=0&group=' + g],
     ['status', () => '/api/status'],
+    ['the assistant', () => '/api/assistant'],
+    ['the switches for commits', () => '/api/work'],
+    ['the commits of a session', (_i, _g, h) => '/api/commits?session=' + (h === 'lead' ? h : 'api-builder')],
     ['settings', () => '/api/settings'],
     ['groups', () => '/api/groups'],
     ['access', () => '/api/access'],
@@ -210,7 +226,80 @@ describe('the demo in the docs', () => {
     const got = await demo(url(await demoIds(), 'team-api', 'load-tester'));
     // A paged search keys its threads by id, and the ids differ: compare what one holds.
     const flat = (v: Json): Json => (v.threads === undefined ? v : { ...v, threads: Object.values(v.threads) });
-    expect(names(flat(got))).toEqual(names(flat(want)));
+    // Which threads have a title differs from bus to bus; their fields have a case of their own.
+    const titled = /\.(title|titleBy|theme|undo)$/;
+    const kept = (v: Json): string[] => names(flat(v)).filter((n) => !(/thread|inbox|message/.test(name) && titled.test(n)));
+    expect(kept(got)).toEqual(kept(want));
+  });
+
+  it('gives a titled thread the fields the server gives it', async () => {
+    const titled = async (ask: (path: string) => Promise<Json>): Promise<string[]> => {
+      const list = await ask('/api/threads?limit=200');
+      return names(list.filter((t: Json) => t.title !== undefined && t.theme !== undefined).map(({ title, titleBy, theme, undo, label }: Json) => ({ title, titleBy, theme, undo, label })));
+    };
+    expect(await titled(demo)).toEqual(await titled(served));
+  });
+
+  it('gives one commit in the shape the server gives it', async () => {
+    const want = await served('/api/commit?repo=acme%2Frocket&sha=' + '4f2a9c1'.padEnd(40, '0'));
+    const first = (await demo('/api/commits?session=api-builder')).commits[0];
+    const got = await demo('/api/commit?repo=' + encodeURIComponent(first.repo) + '&sha=' + String(first.sha));
+    // The server asks what it costs only with the assistant on; a verdict on several commits says so.
+    const kept = (v: Json): string[] => names(v).filter((n) => !/\.(cost|why|several)$/.test(n));
+    expect(kept(got)).toEqual(kept(want));
+  });
+
+  it('titles threads in the demo, and takes a change back', async () => {
+    const view = await demo('/api/assistant');
+    expect([view.on, view.provider, view.model, view.limit]).toEqual([true, 'claude', 'haiku', 50_000]);
+    expect(view.changes.filter((c: Json) => c.undoneAt !== null)).toHaveLength(1);
+    const filed = view.changes.find((c: Json) => c.groupNow !== null);
+    const read = async (): Promise<Json> => demo('/api/thread?full=1&threadId=' + String(filed.threadId));
+    expect(await read()).toMatchObject({ title: filed.title, label: filed.title, titleBy: 'assistant', undo: filed.id, group: filed.groupNow });
+    expect(await demo('/api/assistant/undo', { change: filed.id })).toEqual({ undone: true });
+    const back = await read();
+    expect([back.title, back.label, back.group]).toEqual([undefined, back.name, null]);
+    expect(await demo('/api/assistant/undo', { change: filed.id })).toEqual({ undone: false });
+  });
+
+  it('changes the demo assistant as the server would', async () => {
+    expect(await demo('/api/assistant', { provider: 'local', model: 'qwen3-30b' })).toMatchObject({ provider: 'local', address: null });
+    expect(await demo('/api/assistant/models', { provider: 'local' })).toEqual({ reason: 'give the address of the server first' });
+    expect(await demo('/api/assistant/try', {})).toEqual({ ok: false, reason: 'give the address of the server first' });
+    expect((await demo('/api/assistant', { limit: 0 })).error.code).toBe('bad_request');
+    expect(await demo('/api/assistant', { address: 'http://pc.lan:8080/' })).toMatchObject({ address: 'http://pc.lan:8080' });
+    expect((await demo('/api/assistant/models', { provider: 'local' })).models.length).toBeGreaterThan(0);
+    await demo('/api/assistant', { provider: 'claude', model: 'haiku' });
+    const before = (await demo('/api/assistant')).used;
+    const tried = await demo('/api/assistant/try', {});
+    expect([tried.threads.length, (await demo('/api/assistant')).used]).toEqual([3, before + tried.tokens]);
+  });
+
+  it('answers for commits in the demo: of a thread, a session or a hash, and what stayed open', async () => {
+    const mine = await demo('/api/commits?session=api-builder');
+    expect(mine.commits.map((c: Json) => [c.earlier, c.sessions.length, c.fresh > 0])).toEqual([[0, 2, true], [2, 1, true]]);
+    const [first] = mine.commits;
+    expect((await demo('/api/commits?thread=' + String(first.threads[0].threadId))).commits).toContainEqual({ ...first, named: true });
+    // That thread has one more its sessions made meanwhile, listed after.
+    expect((await demo('/api/commits?thread=' + String(first.threads[0].threadId))).commits.map((c: Json) => c.named)).toEqual([true, undefined]);
+    const bare = (await demo('/api/commits?hash=9d17c4e')).commits[0];
+    const at = (c: Json): string => '/api/commit?repo=' + encodeURIComponent(c.repo) + '&sha=' + String(c.sha);
+    expect([bare.checkpoint, (await demo(at(bare))).cost]).toEqual([null, undefined]);
+    expect(await demo('/api/commit/open', { repo: bare.repo, sha: bare.sha })).toMatchObject({ ok: false });
+    expect((await demo(at(first))).points.open).toHaveLength(1);
+    const second = mine.commits[1];
+    const got = await demo('/api/commit/open', { repo: second.repo, sha: second.sha });
+    expect((await demo(at(second))).points).toEqual(got.points);
+  });
+
+  it('keeps the switches for commits in the demo, and searches further only where one is on', async () => {
+    const lines = async (): Promise<number> => (await demo('/api/deeper', { query: 'limit' })).lines.length;
+    expect(await lines()).toBe(1);
+    expect(await demo('/api/work', { online: true })).toMatchObject({ commits: true, brain: true, online: true, here: true, known: 4 });
+    expect(await lines()).toBe(2);
+    await demo('/api/work', { commits: false, brain: false, online: false });
+    expect([await lines(), (await demo('/api/commits?session=api-builder')).commits]).toEqual([0, []]);
+    await demo('/api/work', { commits: true, brain: true });
   });
 
   it('streams messages in the shape the server streams', async () => {

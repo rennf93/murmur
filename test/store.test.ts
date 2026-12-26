@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -1467,5 +1467,200 @@ describe('the old names of the threads a session asked its user in', () => {
     store.updateThread(threadId, { name: 'Questions from ann' });
     reopen();
     expect(store.threadMeta(threadId)!.name).toBe('Questions from ann');
+  });
+});
+
+describe('what the assistant needs of a database', () => {
+  const reopen = (sql: string): void => {
+    store.close();
+    const raw = new Database(dbPath);
+    raw.exec(sql);
+    raw.close();
+    store = Store.open(dbPath);
+  };
+  const row = (sql: string): unknown => {
+    const raw = new Database(dbPath);
+    const found = raw.prepare(sql).get();
+    raw.close();
+    return found;
+  };
+
+  it('brings an old database up, with the tables of the commits', () => {
+    const old = join(dir, 'old.db');
+    copyFileSync(join(import.meta.dirname, 'fixtures', 'murmur-master-schema.db'), old);
+    Store.open(old).close();
+    const raw = new Database(old);
+    expect(raw.pragma('user_version', { simple: true })).toBe(5);
+    expect(raw.prepare('SELECT title, theme, titled_n, named_by, filed_by FROM threads').all()).toBeDefined();
+    for (const table of ['assistant_log', 'assistant_calls', 'commits', 'commit_sessions', 'commit_refs', 'commit_open']) {
+      expect(raw.prepare('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
+    }
+    raw.close();
+  });
+
+  it('counts a named thread the owner takes part in as named by them, once', () => {
+    store.upsertPeer('boss', null, null, true, 1);
+    const thread = (sender: string, to: string[]): number => {
+      const id = store.createThread(sender, 1);
+      store.addDeliveries(appendMessage(id, { sender }).id, to, 1);
+      store.updateThread(id, { name: 'a topic' });
+      return id;
+    };
+    const threads = [thread('boss', ['ann']), thread('ann', ['boss']), thread('ann', ['ben'])];
+    const unnamed = store.createThread('boss', 1);
+    appendMessage(unnamed, { sender: 'boss' });
+    reopen('PRAGMA user_version = 4');
+    expect([...threads, unnamed].map((id) => store.titles(id).ownName)).toEqual([true, true, false, false]);
+    // A session may have given the second one its name: nobody recorded it, so only the owner changes it now.
+    const core = new MurmurCore(store, { onAppend: () => undefined, onStateChange: () => undefined }, () => 1);
+    expect(() => core.updateThread('ann', { threadId: threads[1]!, name: 'another' })).toThrow("counts as the owner's");
+    expect(core.updateThread('ann', { threadId: threads[2]!, name: 'another' }).info.name).toBe('another');
+    expect(core.updateThread('boss', { threadId: threads[1]!, name: 'another' }).info.name).toBe('another');
+    reopen('UPDATE threads SET named_by = NULL');
+    expect(store.titles(threads[0]!).ownName).toBe(false);
+  });
+
+  it('keeps who named and filed a thread through renames, merges and continuations', () => {
+    for (const handle of ['ann', 'ben']) store.upsertPeer(handle, null, null, false, 1);
+    store.createGroup('squad', 1);
+    const first = store.createThread('ann', 1);
+    store.updateThread(first, { name: 'n', namedBy: 'ann' });
+    store.setThreadGroup(first, 'squad', 'ann');
+    const next = store.createThread('ann', 2, { threadId: first, name: 'n' });
+    const who = (): unknown => row('SELECT named_by, filed_by FROM threads WHERE id = ' + String(next));
+    expect(who()).toEqual({ named_by: 'ann', filed_by: 'ann' });
+    store.renamePeer('ann', 'anna');
+    expect(who()).toEqual({ named_by: 'anna', filed_by: 'anna' });
+    store.mergePeer('anna', 'ben');
+    expect(who()).toEqual({ named_by: 'ben', filed_by: 'ben' });
+  });
+
+  it('finds a title for the owner alone, in the thread and in those that go on from it', () => {
+    const first = store.createThread('ann', 1);
+    appendMessage(first, { sender: 'ann' });
+    const next = store.createThread('ann', 2, { threadId: first, name: '' });
+    appendMessage(next, { sender: 'ann' });
+    store.assistantChange(first, { at: 1, model: 'm', titleWas: null, title: 'Invoice Export', theme: null, group: null });
+    const ids = (opts: Parameters<Store['threadList']>[2]): number[] => store.threadList(10, undefined, opts).map((t) => t.threadId).sort();
+    for (const opts of [{ text: 'invoice' }, { words: ['export', 'invoice'] }]) {
+      expect(ids(opts)).toEqual([]);
+      expect(ids({ ...opts, titles: true })).toEqual([first, next]);
+    }
+  });
+
+  it('marks the threads of a deleted group as filed by hand, and keeps who filed one before', () => {
+    store.upsertPeer('boss', null, null, true, 1);
+    store.createGroup('squad', 1);
+    const [plain, filed] = [store.createThread('ann', 1, undefined, 'squad'), store.createThread('ann', 1)];
+    store.setThreadGroup(filed, 'squad', 'ann');
+    store.deleteGroup('squad');
+    const by = (id: number): unknown => row('SELECT filed_by FROM threads WHERE id = ' + String(id));
+    expect([by(plain), by(filed)]).toEqual([{ filed_by: 'boss' }, { filed_by: 'ann' }]);
+  });
+
+  it('logs nothing when a change changes nothing', () => {
+    const id = store.createThread('ann', 1);
+    store.assistantChange(id, { at: 1, model: 'm', titleWas: null, title: null, theme: 'Desk', group: null });
+    expect([store.assistantChanges(5), store.titles(id).theme]).toEqual([[], 'Desk']);
+  });
+});
+
+describe('the hashes a message names', () => {
+  const refs = (body: string): string[] => {
+    store.namesCommits = true;
+    appendMessage(store.createThread('ann', 1), { sender: 'ann', body, createdAt: 1 });
+    const raw = new Database(dbPath, { readonly: true });
+    const found = raw.prepare('SELECT hash FROM commit_refs ORDER BY hash').all() as Array<{ hash: string }>;
+    raw.close();
+    return found.map((r) => r.hash);
+  };
+
+  it.each<[string, string, string[]]>([
+    ['one before a full stop, once each', 'fixed in 4f2a9c1. See 4f2a9c1', ['4f2a9c1']],
+    ['a whole one', 'a1'.repeat(20), ['a1'.repeat(20)]],
+    ['digits or letters alone', '12345678 deadbeef', []],
+    ['too short or too long', 'a1b2c3 ' + 'a1'.repeat(21), []],
+    ['part of a word, a path or a file name', 'x4f2a9c1 4f2a9c1x /4f2a9c1 a.4f2a9c1 a_4f2a9c1 4f2a9c1-2 4F2A9C1', []],
+  ])('keeps %s', (_what, body, want) => {
+    expect(refs(body)).toEqual(want);
+  });
+
+  it('keeps at most 100 of one message with thousands', () => {
+    expect(refs(Array.from({ length: 3000 }, (_, i) => 'abc' + String(10_000 + i)).join(' '))).toHaveLength(100);
+  });
+
+  const all = (): boolean => true;
+  const bare = (sha: string): Parameters<Store['saveCommits']>[0][number] =>
+    ({ repo: 'r', sha, title: 't', at: 1, branch: null, files: [], filesTotal: 0, checkpoint: null, sessions: [], fresh: null, cached: null });
+
+  it('asks a session for the unfound hashes of open threads it takes part in, the newest first', () => {
+    store.namesCommits = true;
+    const say = (sender: string, to: string, body: string, createdAt = 10): number => {
+      const id = store.createThread(sender, createdAt);
+      store.addDeliveries(appendMessage(id, { sender, body, createdAt }).id, [to], createdAt);
+      return id;
+    };
+    say('ann', 'ben', 'aaaaaa1');
+    say('ben', 'ann', 'bbbbbb2 and aaaaaa1');
+    say('ben', 'cid', 'cccccc3');
+    say('ann', 'ben', 'dddddd4', 1);
+    const [resolved, archived] = [say('ann', 'ben', 'eeeeee5'), say('ann', 'ben', 'ffffff6')];
+    store.updateThread(resolved, { state: 'resolved' });
+    store.updateThread(archived, { archivedAt: 2 });
+    say('ann', 'ben', '1234abc');
+    store.saveCommits([bare('1234abc'.padEnd(40, '0'))], null);
+    expect(store.askHashes('ann', 5, all)).toEqual(['bbbbbb2', 'aaaaaa1']);
+    expect(store.askHashes('ann', 5, (hash) => hash !== 'bbbbbb2')).toEqual(['aaaaaa1']);
+  });
+
+  it('counts a hash for no commit once two different ones start with it, and for one stored twice', () => {
+    store.namesCommits = true;
+    const named = (sha: string): number => store.refsTo(sha).length;
+    const say = (body: string): void => void appendMessage(store.createThread('ann', 1), { sender: 'ann', body });
+    const [one, fork, other] = ['4f2a9c1'.padEnd(40, '0'), '4f2a9c1'.padEnd(40, '0'), '4f2a9c1f'.padEnd(40, '0')];
+    say('before 4f2a9c1');
+    store.saveCommits([bare(one)], null);
+    store.saveCommits([{ ...bare(fork), repo: 'fork' }], null);
+    say('after 4f2a9c1');
+    expect(named(one)).toBe(2);
+    store.saveCommits([bare(other)], null);
+    say('last 4f2a9c1');
+    expect([named(one), named(other), store.askHashes('ann', 0, all), store.commitsByHash('4f2a9c1')]).toEqual([0, 0, [], expect.objectContaining({ length: 3 })]);
+  });
+
+  it('looks every commit, hash and verdict up through an index', () => {
+    store.close();
+    const raw = new Database(dbPath);
+    const scans = (sql: string): string[] => (raw.prepare('EXPLAIN QUERY PLAN ' + sql).all() as Array<{ detail: string }>).map((r) => r.detail).filter((d) => /^SCAN (?!.*(USING|json_each|CONSTANT))/.test(d));
+    expect([
+      "SELECT DISTINCT sha FROM commits WHERE sha >= '1' AND sha < '1g'",
+      'SELECT message_id FROM commit_refs WHERE sha = \'x\' AND sha != \'\'',
+      "SELECT * FROM commits WHERE repo = 'r' AND checkpoint = 'c' AND title = 't'",
+      "SELECT handle FROM sessions WHERE cli_session_id = 's'",
+      "SELECT id FROM messages WHERE in_reply_to IN (1)",
+    ].flatMap(scans)).toEqual([]);
+    raw.close();
+    store = Store.open(dbPath);
+  });
+
+  it('asks for the newest 100 hashes at most', () => {
+    store.namesCommits = true;
+    const id = store.createThread('ann', 1);
+    for (let i = 0; i < 2; i += 1) appendMessage(id, { sender: 'ann', body: Array.from({ length: 70 }, (_, n) => 'ab' + String(i) + String(100_000 + n)).join(' ') });
+    const got = store.askHashes('ann', 0, () => true);
+    expect([got.length, got.filter((h) => h.startsWith('ab1'))]).toEqual([100, expect.objectContaining({ length: 70 })]);
+  });
+
+  it('opens a database from before the commits twice and keeps what is in it', () => {
+    const id = store.createThread('ann', 1);
+    appendMessage(id, { sender: 'ann', body: 'see 4f2a9c1' });
+    store.close();
+    const raw = new Database(dbPath);
+    raw.exec('DROP TABLE commits; DROP TABLE commit_sessions; DROP TABLE commit_refs; DROP TABLE commit_open; ALTER TABLE sessions DROP COLUMN worked_at; PRAGMA user_version = 4');
+    raw.close();
+    store = Store.open(dbPath);
+    store.close();
+    store = Store.open(dbPath);
+    expect([store.commitCount(), store.messageCount(id), store.fillRefs(0, 0, 10)]).toEqual([0, 1, null]);
   });
 });

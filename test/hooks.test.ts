@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,8 +9,8 @@ import { MurmurClient } from '../src/client.js';
 import { ensureHome, getPaths, readToken } from '../src/config.js';
 import type { MurmurPaths } from '../src/config.js';
 import { MurmurCore } from '../src/core.js';
-import { askOf, HOOK_CLIENTS, runHook } from '../src/hooks.js';
-import type { HookClient } from '../src/hooks.js';
+import { askOf, HOOK_CLIENTS, runHook, startWork } from '../src/hooks.js';
+import type { HookClient, HookOutcome } from '../src/hooks.js';
 import { currentHost } from '../src/proc.js';
 import type { HostInfo } from '../src/proc.js';
 import { LineReader, MAX_BODY_CHARS, bellText } from '../src/protocol.js';
@@ -499,6 +499,55 @@ describe('failure tolerance', () => {
       expect(outcome).toEqual({ exitCode: 0, stdout: '' });
     } finally {
       await close();
+    }
+  });
+});
+
+describe('the commits to look for after a turn', () => {
+  const ask = { since: 5, hashes: ['abc1234'] };
+  const stop = async (session: object, event: HookEvent = 'stop', stdin = '{"session_id":"s1","cwd":"/srv/api"}', texts: string[] = []): Promise<HookOutcome> => {
+    const dir = freshHome();
+    ensureHome(getPaths(dir));
+    const close = await fakeBroker(dir, (msg, reply) => reply(msg.type === 'session' ? { handle: 'fake', ...session } : { texts }));
+    try {
+      return await runHook(event, stdin, { MURMUR_HOME: dir }, CLIENT_OPT('claude'));
+    } finally {
+      await close();
+    }
+  };
+
+  it.each([['nothing to say', [] as string[]], ['a message to hand over', ['hello']]])('are handed back beside the same output, with %s', async (_, texts) => {
+    const plain = await stop({}, 'stop', undefined, texts);
+    const asked = await stop({ work: ask }, 'stop', undefined, texts);
+    expect(plain).not.toHaveProperty('work');
+    expect(asked).toEqual({ ...plain, work: { client: 'claude', cwd: '/srv/api', cliSessionId: 's1', ask } });
+  });
+
+  it.each([['the folder', '{"session_id":"s1"}'], ['the session id', '{"cwd":"/srv/api"}']])('are left out without %s', async (_, stdin) => {
+    expect(await stop({ work: ask }, 'stop', stdin)).not.toHaveProperty('work');
+  });
+
+  it('are found by a process of their own, which gets them as one argument', async () => {
+    const dir = freshHome();
+    mkdirSync(dir, { recursive: true });
+    const seen = join(dir, 'seen');
+    const cli = join(dir, 'cli.cjs');
+    writeFileSync(cli, 'require("fs").writeFileSync(' + JSON.stringify(seen + '.part') + ', JSON.stringify(process.argv.slice(2))); require("fs").renameSync(' + JSON.stringify(seen + '.part') + ', ' + JSON.stringify(seen) + ');');
+    const work = { client: 'claude' as const, cwd: '/srv/api', cliSessionId: 's1', ask };
+    startWork(cli, work);
+    await vi.waitFor(() => expect(existsSync(seen)).toBe(true), { interval: 5, timeout: 900 });
+    expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual(['work', JSON.stringify(work)]);
+  });
+
+  it.each([['refuses the arguments', 'a\0b', process.execPath], ['cannot be started', 'cli.js', '/nonexistent/node']])('stay with the hook when the system %s', async (_, cli, node) => {
+    const real = process.execPath;
+    process.execPath = node;
+    try {
+      expect(() => startWork(cli, { client: 'claude', cwd: '/', cliSessionId: 's', ask })).not.toThrow();
+      // The failure to spawn arrives a tick later, and nobody may be left to throw it.
+      await new Promise((done) => setImmediate(done));
+    } finally {
+      process.execPath = real;
     }
   });
 });

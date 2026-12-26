@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { Provider } from './models.js';
 
 // Wire protocol constants. Newline-delimited JSON over a Unix domain socket.
 export const PROTOCOL_VERSION = 2;
@@ -27,6 +28,7 @@ export type DeliveryMode = 'push' | 'notify' | 'silent';
 export type PresenceKind = 'online' | 'busy' | 'idle' | 'offline' | 'presumed-offline';
 export type ClientKind = 'mcp' | 'cli' | 'hook' | 'adapter';
 export type CliName = 'claude' | 'codex' | 'gemini' | 'zcode' | 'opencode' | 'hummin' | 'other';
+export const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'opencode', 'hummin', 'other'];
 export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'session-end' | 'ask' | 'answered';
 export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation' | 'starters';
 export type WaitUntil = 'all_replied' | 'any_replied';
@@ -76,6 +78,8 @@ export interface UsageListResult {
   since: string | null;
   // Tokens, measured. Every day of the period, null on a day nobody reported.
   days: Array<{ day: string; fresh: number | null; cached: number | null }>;
+  // The assistant's tokens by day and model; absent without any, and for a group or a session.
+  assistant?: Array<{ day: string; model: string; tokens: number }>;
   // Everything else is in characters. served.chars: what reached the sessions.
   served: { chars: number };
   // lookup + card + shortened - own is what murmur left out; own is what it added.
@@ -204,6 +208,12 @@ export interface InboxThread {
   // Both only for the dashboard's own connection.
   group?: string | null;
   name?: string | null;
+  // And with them, as ThreadTitle.
+  title?: string;
+  theme?: string;
+  titleBy?: 'assistant';
+  undo?: number;
+  label?: string;
 }
 
 export interface InboxResult {
@@ -222,7 +232,18 @@ export type ThreadState = 'open' | 'resolved';
 export type ThreadFilter = 'unarchived' | 'open' | 'resolved' | 'archived' | 'waiting';
 export const THREAD_FILTERS: readonly ThreadFilter[] = ['unarchived', 'open', 'resolved', 'archived', 'waiting'];
 
-export interface ThreadInfo {
+// Only in answers to the owner. title and titleBy: the assistant's, absent when there is none or the owner named
+// the thread. theme: its word for a thread without a team. undo: the change to name in an undo. label: what people
+// read, a name the owner gave, else the title, the topic or the first line.
+export interface ThreadTitle {
+  title?: string;
+  theme?: string;
+  titleBy?: 'assistant';
+  undo?: number;
+  label?: string;
+}
+
+export interface ThreadInfo extends ThreadTitle {
   threadId: number;
   name: string | null;
   state: ThreadState;
@@ -268,8 +289,16 @@ export interface SearchResult {
   total?: number;
   // No message has every word: these have some of them.
   any?: true;
+  // For agents: which places a search may go on to when no message here has every word. Absent: none.
+  deeper?: Deeper;
   // The threads of the hits; title is the name, else the opening line.
   threads?: Record<string, { title: string; group: string | null; state: ThreadState; archived: boolean; messages: number }>;
+}
+
+// Brain is on the computer that searches; online sends the question to Entire.
+export interface Deeper {
+  brain: boolean;
+  online: boolean;
 }
 
 export const MAP_THREADS = 150;
@@ -291,7 +320,7 @@ export interface TailResult {
 }
 
 // One line per thread for murmur_thread without a threadId; lastAt is epoch ms.
-export interface ThreadListEntry {
+export interface ThreadListEntry extends ThreadTitle {
   threadId: number;
   latestSeq: number;
   lastAt: number;
@@ -458,6 +487,39 @@ export interface SessionResult {
   handle: string;
   // At session-start: its name and its groups in one line, for the model. Absent in no group.
   intro?: string;
+  // At a hook's stop, with the switch for commits on: what to look up where the session runs.
+  work?: WorkAsk;
+}
+
+export interface WorkAsk {
+  since: number;
+  // Hash-like words of messages in the session's threads that nobody found a commit for yet.
+  hashes: string[];
+}
+
+export const WORK_COMMITS_MAX = 50;
+export const WORK_FILES_MAX = 50;
+export const WORK_TEXT_MAX = 200;
+export const WORK_HASHES_MAX = 100;
+
+export interface WorkCommit {
+  // owner/name from the origin address, never its login data, else the folder's name.
+  repo: string;
+  sha: string;
+  title: string;
+  at: number;
+  branch: string | null;
+  // At most WORK_FILES_MAX; filesTotal counts them all.
+  files: string[];
+  filesTotal: number;
+  checkpoint: string | null;
+  // The CLI sessions its checkpoint names; empty without one.
+  sessions: string[];
+  // As UsageDay counts them; null without a checkpoint.
+  fresh: number | null;
+  cached: number | null;
+  // The origin is on github.com.
+  github?: true;
 }
 
 export interface DeliveredResult {
@@ -882,6 +944,193 @@ export interface NtfyMessage {
   group?: string | null;
 }
 
+export const ASSISTANT_ACTIONS = ['state', 'reload', 'models', 'try', 'undo'] as const;
+
+// The dashboard's own connection only.
+export interface AssistantMessage {
+  v: number;
+  id: number;
+  type: 'assistant';
+  action: (typeof ASSISTANT_ACTIONS)[number];
+  // With models: the provider, and for local the address.
+  provider?: Provider;
+  address?: string | null;
+  // With undo, as change: the change to take back.
+  change?: number;
+}
+
+// What assistant.json holds beside since, and the dashboard may change: POST /api/assistant takes any of these.
+export interface AssistantSettings {
+  on: boolean;
+  provider: Provider;
+  model: string;
+  // Only the local provider has one.
+  address: string | null;
+  // Tokens a day, over all calls that are not local.
+  limit: number;
+}
+
+export interface AssistantChange {
+  id: number;
+  threadId: number;
+  at: number;
+  model: string;
+  titleWas: string | null;
+  title: string | null;
+  groupWas: string | null;
+  // The team the thread was filed under, null when it was only titled.
+  groupNow: string | null;
+  undoneAt: number | null;
+  // What the thread is called now.
+  label: string;
+}
+
+export interface AssistantState {
+  on: boolean;
+  // Tokens today, local calls left out.
+  used: number;
+  // Newest first, at most 50.
+  changes: AssistantChange[];
+  // Until when nothing is asked after a failure.
+  pausedUntil?: number;
+  // The last failed call, in the provider's words.
+  error?: { at: number; provider: Provider; model: string; message: string };
+  // Why it is off, when the setup file cannot be used.
+  reason?: string;
+}
+
+// GET and POST /api/assistant. {remote}: this home belongs to a broker elsewhere. Without here (another device), no
+// address, error or reason. old: the broker is too old, and used and changes are missing, as when it is down.
+export type AssistantView =
+  | { remote: true }
+  | (Partial<AssistantState> & Omit<AssistantSettings, 'address'> & { here: boolean; address?: string | null; old?: true });
+
+// POST /api/assistant/models takes { provider, address? } and /try takes {}.
+export type AssistantModelsResult = { models: string[] } | { reason: string };
+export type AssistantTryResult =
+  | { ok: true; threads: Array<{ threadId: number; title: string; team: string | null; theme: string }>; tokens: number; ms: number }
+  | { ok: false; reason: string };
+// POST /api/assistant/undo takes { change: id of an AssistantChange or the undo of a thread }.
+export interface AssistantUndoResult {
+  undone: boolean;
+}
+
+// From the machine a session runs on, after a turn: the commits found there.
+export interface WorkMessage {
+  v: number;
+  id: number;
+  type: 'work';
+  client: CliName;
+  cliSessionId: string;
+  commits: WorkCommit[];
+  // The asked hashes that are commits, each with the commit it stands for, which is among commits.
+  found: Array<{ hash: string; repo: string; sha: string }>;
+  // Why there is no checkpoint data, when there is a checkpoint.
+  reason?: string;
+}
+
+// The dashboard's commits, all the owner's alone. A commit is its repo and sha.
+
+// An AGREE or DISAGREE whose own text, or the message it answers, names the commit; the newest of each sender.
+export interface CommitVerdict {
+  sender: string;
+  verdict: 'agree' | 'disagree';
+  threadId: number;
+  messageId: number;
+  at: number;
+  // The message names more than one commit, and counts for each.
+  several?: true;
+  // It was given to an earlier version of the commit.
+  earlier?: true;
+}
+
+export interface CommitThread {
+  threadId: number;
+  label: string;
+  // A message of it names the commit; else a session made the commit while it took part.
+  named: boolean;
+}
+
+export interface CommitInfo extends Pick<WorkCommit, 'repo' | 'sha' | 'title' | 'at' | 'branch' | 'files' | 'filesTotal' | 'checkpoint' | 'fresh' | 'cached' | 'github'> {
+  // Handles.
+  sessions: string[];
+  threads: CommitThread[];
+  verdicts: CommitVerdict[];
+  // Commits with the same checkpoint and title that this one, the newest, stands for.
+  earlier: number;
+  // Only in the list of a thread: a message of the thread names it, or an earlier version of it.
+  named?: true;
+}
+
+// GET /api/commits?thread=ID or ?session=HANDLE or ?hash=HEX, newest first. reason: why there is no checkpoint data.
+export interface CommitsResult {
+  on: boolean;
+  commits: CommitInfo[];
+  reason?: string;
+}
+
+// What stayed open and what was tried and dropped, as the assistant read the sessions of a commit.
+export interface OpenPoints {
+  model: string;
+  at: number;
+  tokens: number;
+  open: string[];
+  dropped: string[];
+}
+
+// GET /api/commit?repo=R&sha=S.
+export interface CommitDetail extends CommitInfo {
+  // Kept from the last time it was asked.
+  points?: OpenPoints;
+  // The likely tokens of asking; absent when it cannot be asked, and why says why. An export gets neither.
+  cost?: number;
+  why?: string;
+}
+
+// POST /api/commit/open takes { repo, sha }, from the computer that runs murmur.
+export type CommitOpenResult = { ok: true; points: OpenPoints } | { ok: false; reason: string };
+
+// What work.json holds; POST /api/work takes any of these.
+export interface WorkSwitches {
+  commits: boolean;
+  brain: boolean;
+  online: boolean;
+}
+
+// GET and POST /api/work, as AssistantView. known: commits murmur has, missing when the broker is down or too old.
+export type WorkView =
+  | { remote: true }
+  | (WorkSwitches & { here: boolean; known?: number; reason?: string; old?: true });
+
+// POST /api/deeper takes { query }.
+export interface DeeperResult {
+  lines: string[];
+  notes: string[];
+}
+
+export interface WorkResult {
+  stored: number;
+}
+
+export const COMMITS_ACTIONS = ['list', 'one', 'open', 'work', 'reload', 'deeper'] as const;
+
+// The dashboard's own connection only.
+export interface CommitsMessage {
+  v: number;
+  id: number;
+  type: 'commits';
+  action: (typeof COMMITS_ACTIONS)[number];
+  // With list, one of the three.
+  thread?: number;
+  session?: string;
+  hash?: string;
+  // With one and open.
+  repo?: string;
+  sha?: string;
+  // With deeper.
+  query?: string;
+}
+
 export type ClientMessage =
   | AuthMessage
   | RegisterMessage
@@ -909,7 +1158,10 @@ export type ClientMessage =
   | FetchPushMessage
   | UsageMessage
   | MapMessage
-  | NtfyMessage;
+  | NtfyMessage
+  | WorkMessage
+  | AssistantMessage
+  | CommitsMessage;
 
 export interface OkReply {
   v: number;

@@ -13,7 +13,8 @@ export function win(title, body, focus) {
   layer.onclick = (e) => { if (e.target.closest('[data-close]')) closeLayer(layer); };
   layer.querySelector('h2').textContent = title;
   layer.querySelector('.win-body').replaceChildren(...body.filter(Boolean));
-  openLayer(layer, focus);
+  // The focus goes into the window also where nothing in it asks for it.
+  openLayer(layer, focus || layer.querySelector('.icon-btn'));
 }
 export const closeWin = () => closeLayer(document.getElementById('group-layer'));
 /** True once for the group just made: its page takes the focus to its name. */
