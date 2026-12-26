@@ -1,0 +1,146 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Picked } from '../src/entire.js';
+import { compare } from '../src/entire-compare.js';
+import { checkpointRef, commit, git, newRepo } from './fixtures/tools.js';
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'mc-')));
+const env = { PATH: process.env.PATH, HOME: join(root, 'user'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+const DAY = 86_400_000;
+const NOW = Date.parse('2026-03-10T12:00:00Z');
+// The commit of the fixture was made an hour ago, the repository picked two days ago.
+const MADE = NOW - 3_600_000;
+const SINCE = NOW - 2 * DAY;
+const id = (letter: string): string => '01M5' + letter.repeat(22);
+const iso = (at: number): string => new Date(at).toISOString();
+const one = join(root, 'one');
+let sha = '';
+
+function checkpoint(dir: string, name: string, sessions: Array<[string, string?]>, version = '0.14.1'): void {
+  checkpointRef(dir, id(name), {
+    'metadata.json': JSON.stringify({ cli_version: version, sessions: sessions.map(() => ({})) }),
+    ...Object.fromEntries(sessions.map(([session, agent = 'Claude Code'], n) => [n + '/metadata.json', JSON.stringify({ session_id: session, agent })])),
+  });
+}
+const trailer = (...names: string[]): string => names.map((n) => '\n\nEntire-Checkpoint: ' + id(n)).join('');
+
+beforeAll(() => {
+  vi.stubEnv('HOME', env.HOME);
+  vi.stubEnv('MURMUR_HOME', join(root, 'none'));
+  newRepo(one);
+  sha = commit(one, 'Add the limit' + trailer('A'), ['a'], iso(MADE));
+  // Squashed: the same session twice, another tool, and one that names nobody.
+  commit(one, 'Squashed' + trailer('A', 'B') + '\n\nEntire-Checkpoint: 0123456789ab', [], iso(MADE));
+  checkpoint(one, 'A', [['s1']]);
+  checkpoint(one, 'B', [['s1'], ['other', 'Codex']]);
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const picked = (dir: string, since = SINCE, name = 'one'): Picked => ({ dir, shared: join(dir, '.git'), name, place: 'as-is', since });
+type Line = [event: string, at: number, extra?: object];
+function home(lines: Array<Line | string>, repos = [picked(one)]): string {
+  const dir = mkdtempSync(join(root, 'home-'));
+  writeFileSync(join(dir, 'entire.json'), JSON.stringify({ mode: 'compare', repos }));
+  writeFileSync(join(dir, 'entire-notes-2026-03-10.jsonl'), lines.map((line) => (typeof line === 'string' ? line
+    : JSON.stringify({ event: line[0], at: line[1], session: 's1', shared: join(one, '.git'), by: null, ...line[2] }))).join('\n') + '\n');
+  return dir;
+}
+const run = (dir: string, days?: number): ReturnType<typeof compare> => compare(dir, { now: NOW, env, ...(days === undefined ? {} : { days }) });
+
+type Row = 'both' | 'missed' | 'midTurn' | 'entireOwn';
+const BEFORE = MADE - 1000;
+const AFTER = MADE + 1000;
+const OLD = { began: SINCE - 1 };
+
+describe('a commit and the session its checkpoint names', () => {
+  it.each<[string, Row, Array<Line | string>]>([
+    ['a prompt before the commit', 'both', [['prompt', BEFORE]]],
+    ['a stop before the commit', 'both', [['stop', BEFORE]]],
+    ['no note at all', 'missed', []],
+    ['a session-start alone', 'missed', [['session-start', BEFORE]]],
+    ['a prompt after the commit', 'missed', [['prompt', AFTER, { began: SINCE + 1 }]]],
+    ['a session that began after since and lost its first notes', 'missed', [['stop', AFTER, { began: SINCE }]]],
+    ['a later note without began', 'missed', [['stop', AFTER]]],
+    ['an old session in the middle of a turn', 'midTurn', [['stop', AFTER, OLD]]],
+    ['a turn that was compacted', 'midTurn', [['session-start', BEFORE, OLD], ['stop', AFTER, OLD]]],
+    ["a project with Entire's own hooks", 'entireOwn', [['prompt', BEFORE, { by: 'project' }]]],
+    ['hooks in the project from the middle of the session on', 'both', [['prompt', BEFORE], ['stop', AFTER, { by: 'project' }]]],
+    ['a note of another session or repository', 'missed', [['prompt', BEFORE, { session: 's2' }], ['prompt', BEFORE, { shared: '/x/.git' }]]],
+    ['damaged lines', 'missed', ['{', '', 'null', '{"at":1,"event":"prompt","session":"s1"}']],
+  ])('%s: %s', async (_name, row, lines) => {
+    const got = await run(home(lines));
+    const found = { both: got.both, missed: got.missed.filter((m) => m.sha === sha).length, midTurn: got.midTurn, entireOwn: got.entireOwn };
+    // Two commits name the session, each is one pair.
+    expect(found).toEqual({ both: 0, missed: 0, midTurn: 0, entireOwn: 0, [row]: row === 'missed' ? 1 : 2 });
+    expect(got.from).toEqual([{ repo: 'one', at: SINCE }]);
+  });
+
+  it('shows a missed one with commit, title and session', async () => {
+    expect((await run(home([]))).missed).toContainEqual({ repo: 'one', sha, title: 'Add the limit', at: MADE, session: 's1' });
+  });
+
+  it('wants the note from before the work, also after a rebase', async () => {
+    const dir = join(root, 'rebased');
+    newRepo(dir);
+    commit(dir, 'Rebased' + trailer('A'), [], iso(MADE));
+    // As a rebase leaves it: the first date as the author's, a later one as the committer's.
+    git(dir, ['commit', '--amend', '-q', '--allow-empty', '--no-edit', '--date', iso(MADE - DAY)], '', { GIT_COMMITTER_DATE: iso(MADE) });
+    checkpoint(dir, 'A', [['s1']]);
+    const got = await run(home([['prompt', BEFORE, { shared: join(dir, '.git') }]], [picked(dir)]));
+    expect([got.both, got.missed.length]).toEqual([0, 1]);
+  });
+});
+
+describe('the period', () => {
+  it('starts for each repository when it was picked, at the earliest days ago', async () => {
+    const two = join(root, 'two');
+    newRepo(two);
+    commit(two, 'Before it was picked' + trailer('A'), [], iso(MADE - DAY));
+    commit(two, 'Older than the week' + trailer('A'), [], iso(NOW - 8 * DAY));
+    // Behind an older commit: a date out of order must not hide it.
+    commit(two, 'Kept' + trailer('A'), [], iso(MADE));
+    commit(two, 'A date out of order', [], iso(NOW - 60 * DAY));
+    checkpoint(two, 'A', [['s1']]);
+    const titles = async (since: number, days?: number): Promise<string[]> => (await run(home([], [picked(two, since, 'two')]), days)).missed.map((m) => m.title);
+    expect(await titles(MADE - 1000)).toEqual(['Kept']);
+    expect(await titles(0)).toEqual(['Kept', 'Before it was picked']);
+    expect(await titles(0, 90)).toEqual(['Kept', 'Older than the week', 'Before it was picked']);
+    const both = await run(home([], [picked(one), picked(two, MADE - 1000, 'two')]));
+    expect(both.from).toEqual([{ repo: 'one', at: SINCE }, { repo: 'two', at: MADE - 1000 }]);
+  });
+});
+
+describe('noted without a checkpoint', () => {
+  it.each<[string, Line[], string[]]>([
+    ['a commit in the turn', [['prompt', BEFORE, { session: 's9' }], ['stop', AFTER, { session: 's9' }]], ['s9']],
+    ['a commit between two turns', [['prompt', BEFORE - 2000, { session: 's9' }], ['stop', BEFORE, { session: 's9' }], ['stop', AFTER, { session: 's9' }]], []],
+    ['a turn without its stop', [['prompt', BEFORE, { session: 's9' }]], []],
+    ['a session a checkpoint names', [['prompt', BEFORE], ['stop', AFTER]], []],
+    ["a project with Entire's own hooks", [['prompt', BEFORE, { session: 's9', by: 'project' }], ['stop', AFTER, { session: 's9', by: 'project' }]], []],
+  ])('%s', async (_name, lines, sessions) => {
+    expect((await run(home(lines))).unrecorded).toEqual(sessions.map((session) => ({ repo: 'one', session })));
+  });
+});
+
+describe('what cannot be read', () => {
+  it('gives the reason of a checkpoint', async () => {
+    const dir = join(root, 'old');
+    newRepo(dir);
+    commit(dir, 'Old' + trailer('C'), [], iso(MADE));
+    checkpoint(dir, 'C', [['s1']], '0.12.0');
+    expect((await run(home([], [picked(dir)]))).reason).toContain('only 0.13 and 0.14');
+  });
+
+  it('gives a reason for a repository that is gone, and does without notes', async () => {
+    const dir = mkdtempSync(join(root, 'home-'));
+    writeFileSync(join(dir, 'entire.json'), JSON.stringify({ repos: [picked(join(root, 'gone'))] }));
+    mkdirSync(join(dir, 'x'));
+    expect((await run(dir)).reason).toBe('a repository on this computer cannot be read');
+    expect(await compare(join(root, 'no-home'))).toEqual({ from: [], both: 0, missed: [], unrecorded: [], midTurn: 0, entireOwn: 0 });
+  });
+});

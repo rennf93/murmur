@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- `murmur entire` shows how this computer records its Claude Code sessions with Entire. `murmur entire setup` turns on a mode that only takes notes, and `murmur entire compare` then lists the recorded commits murmur would have missed. Nothing is recorded or uploaded.
+
 ## [0.15.1] - 2026-12-26
 
 To update: restart the broker and the dashboard.
