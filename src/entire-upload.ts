@@ -40,7 +40,9 @@ class TimeOver extends Hold {
   }
 }
 
+const ELSEWHERE = 'Entire would send to another place than the one picked';
 const YOUR_WORD = 'your word';
+const UNREADABLE = 'something that cannot be read';
 // Every block is a value of its own: the pattern of secrets.ts runs to the end and would hide a second key behind the first.
 const BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
 const ADDRESS = 'password in an address';
@@ -173,22 +175,48 @@ function unsigned(line: unknown): unknown {
   return line;
 }
 
-function textsOf(text: string, jsonl: boolean): string[] {
-  if (!jsonl) return [text];
-  return text.split('\n').filter(Boolean).flatMap((line) => {
+type Form = 'jsonl' | 'json' | 'text';
+const formOf = (name: string): Form => (/\.jsonl(\.\d+)?$/.test(name) ? 'jsonl' : name.endsWith('.json') ? 'json' : 'text');
+
+// One after the other: a list of all strings of a large transcript takes most of the memory.
+function* textsOf(text: string, form: Form): Generator<string> {
+  if (form !== 'jsonl') {
+    yield text;
+    if (form === 'text') return;
+    let parsed: unknown;
     try {
-      return [...strings(unsigned(JSON.parse(line)))];
+      parsed = JSON.parse(text);
     } catch {
-      return [line];
+      return;
     }
-  });
+    yield* strings(parsed);
+    return;
+  }
+  for (let from = 0, end = 0; from < text.length; from = end + 1) {
+    end = text.indexOf('\n', from);
+    if (end < 0) end = text.length;
+    if (end === from) continue;
+    const line = text.slice(from, end);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      yield line;
+      continue;
+    }
+    yield* strings(unsigned(parsed));
+  }
 }
 
-function findingsIn(content: Buffer | null, jsonl: boolean, words: RegExp[]): Finding[] {
+function findingsIn(content: Buffer | null, form: Form, words: RegExp[]): Finding[] {
   if (content === null) return [{ kind: 'an object that is too large' }];
   if (content.includes(0) || !isUtf8(content)) return [{ kind: 'a file that is not text' }];
   const found: Finding[] = [];
-  for (const text of textsOf(content.toString(), jsonl)) {
+  const whole = content.toString();
+  const word = (text: string): void => {
+    if (words.some((w) => w.test(text))) found.push({ kind: YOUR_WORD });
+  };
+  for (const text of textsOf(whole, form)) {
     for (const [kind, shape] of SHAPES) {
       for (const match of text.matchAll(shape)) {
         if (kind !== ADDRESS) found.push({ kind, value: match[0] });
@@ -196,8 +224,10 @@ function findingsIn(content: Buffer | null, jsonl: boolean, words: RegExp[]): Fi
         else if (!/^\*+$/.test(match[0].slice(match[1]!.length))) found.push({ kind, value: match[0] + '@' });
       }
     }
-    if (words.some((word) => word.test(text))) found.push({ kind: YOUR_WORD });
+    word(text);
   }
+  // Also as it stands: a number, or a value the decoding leaves out, goes out too.
+  word(whole);
   return found;
 }
 
@@ -212,7 +242,7 @@ interface LookOptions extends ToolOptions {
   onClean?: (key: string) => void;
 }
 
-// What one checkpoint holds: every file of every version of it, and the messages of these commits.
+// What one checkpoint holds: every file of every version of it, their names, and the messages of these commits.
 export async function look(dir: string, commit: string, opts: LookOptions = {}): Promise<Finding[]> {
   const env = opts.env ?? process.env;
   const until = opts.until ?? Date.now() + HELD_MS;
@@ -220,28 +250,46 @@ export async function look(dir: string, commit: string, opts: LookOptions = {}):
   const versions = await lines(env, dir, ['rev-list', commit, '--'], until);
   if (versions.length === 0) throw new Hold('git did not give all it was asked for');
   const found: Finding[] = [];
-  const wanted = new Map<string, { id: string; jsonl: boolean }>();
-  const want = (id: string, jsonl: boolean): void => {
-    const key = jsonl ? id + 'j' : id;
-    if (!opts.clean?.has(key)) wanted.set(key, { id, jsonl });
+  const names = new Set<string>();
+  const wanted = new Map<string, { id: string; form: Form }>();
+  const want = (id: string, form: Form): void => {
+    const key = id + { jsonl: 'j', json: 'o', text: '' }[form];
+    if (!opts.clean?.has(key)) wanted.set(key, { id, form });
   };
   for (const version of versions) {
-    want(version, false);
+    want(version, 'text');
     for (const entry of await lines(env, dir, ['ls-tree', '-r', '-z', version], until, '\0')) {
       const [, type, id, name] = /^\d+ (\w+) ([0-9a-f]+)\t([\s\S]*)$/.exec(entry)!;
-      if (type === 'blob') want(id!, /\.jsonl(\.\d+)?$/.test(name!));
+      names.add(name!);
+      if (type === 'blob') want(id!, formOf(name!));
       else found.push({ kind: 'something that is not a file' });
     }
   }
+  const listed = [...names].join('\n');
+  // What is not UTF-8 was replaced on the way here, so nobody looked through it.
+  if (listed.includes('\uFFFD')) found.push({ kind: 'a file that is not text' });
+  found.push(...findingsIn(Buffer.from(listed), 'text', words));
   const asked = [...wanted];
   let at = 0;
-  for await (const { content } of objects(env, dir, asked.map(([, w]) => w.id), until, opts.maxBytes ?? MAX_BYTES)) {
-    const [key, { jsonl }] = asked[at++]!;
-    const here = findingsIn(content, jsonl, words);
+  for await (const { type, content } of objects(env, dir, asked.map(([, w]) => w.id), until, opts.maxBytes ?? MAX_BYTES)) {
+    const [key, { form }] = asked[at++]!;
+    // Of a commit only the message: the author's name is often one of the owner's words. No blank line leaves it whole.
+    const read = type === 'commit' && content !== null ? content.subarray(content.indexOf('\n\n') + 1) : content;
+    const here = findingsIn(read, form, words);
     if (here.length === 0) opts.onClean?.(key);
     else found.push(...here);
   }
   return unique(found);
+}
+
+// A checkpoint that cannot be read holds only itself. Without a value, so it can never be passed.
+async function findingsOf(dir: string, commit: string, opts: LookOptions): Promise<Finding[]> {
+  try {
+    return await look(dir, commit, opts);
+  } catch (e) {
+    if (e instanceof TimeOver) throw e;
+    return [{ kind: UNREADABLE }];
+  }
 }
 
 // --- what is out already, and what the owner passed ---
@@ -336,22 +384,25 @@ async function outgoing(dir: string, until: number, opts: ToolOptions): Promise<
   return { answer, waiting };
 }
 
-// Entire would send to the picked place, and nobody else can read it.
-async function checkPlace(repo: Picked, answer: Fields, until: number, opts: ToolOptions): Promise<void> {
+// Where Entire would send to at this moment. Local only, so it can be asked directly before the push.
+async function target(repo: Picked, until: number, opts: ToolOptions): Promise<{ waiting: Waiting[]; addresses: string[] }> {
   const env = opts.env ?? process.env;
+  const { answer, waiting } = await outgoing(repo.dir, until, opts);
   if (answer.checkpoint_push_disabled === true) throw new Hold('Entire says the upload is off here');
   const to = answer.checkpoint_sync_remote;
-  const elsewhere = new Hold('Entire would send to another place than the one picked');
-  let addresses: string[];
   if (repo.place === 'private') {
     // The list names no host, so the settings must name the picked one too.
-    if (repo.remote === undefined || to !== repo.remote.slice(repo.remote.indexOf(':') + 1) || checkpointRemoteOf(repo.dir) !== repo.remote) throw elsewhere;
-    addresses = [repo.remote];
-  } else {
-    if (to !== 'origin' || answer.checkpoint_sync_remote_source === 'dedicated' || checkpointRemoteOf(repo.dir) !== null) throw elsewhere;
-    addresses = await lines(env, repo.dir, ['remote', 'get-url', '--push', '--all', 'origin'], until);
-    if (addresses.length === 0) throw new Hold('there is no origin to push to');
+    if (repo.remote === undefined || to !== repo.remote.slice(repo.remote.indexOf(':') + 1) || checkpointRemoteOf(repo.dir) !== repo.remote) throw new Hold(ELSEWHERE);
+    return { waiting, addresses: [repo.remote] };
   }
+  if (to !== 'origin' || answer.checkpoint_sync_remote_source === 'dedicated' || checkpointRemoteOf(repo.dir) !== null) throw new Hold(ELSEWHERE);
+  const addresses = await lines(env, repo.dir, ['remote', 'get-url', '--push', '--all', 'origin'], until);
+  if (addresses.length === 0) throw new Hold('there is no origin to push to');
+  return { waiting, addresses };
+}
+
+// Nobody else can read any of them, asked now.
+async function checkPrivate(addresses: string[], until: number, opts: ToolOptions): Promise<void> {
   for (const address of addresses) {
     const place = await placeOf(address, { ...opts, until });
     if (place !== 'private') throw new Hold('the place is not known to be private (' + place + ')');
@@ -378,11 +429,11 @@ const writeClean = (home: string, rules: string, repos: Record<string, Record<st
 
 async function uploadOne(home: string, repo: Picked, said: Upload, until: number, reserve: number, opts: UploadOptions): Promise<void> {
   const env = opts.env ?? process.env;
-  const { answer, waiting } = await outgoing(repo.dir, until, opts);
+  const { waiting, addresses } = await target(repo, until, opts);
   said.waiting = said.held = waiting.length;
-  await checkPlace(repo, answer, until, opts);
+  await checkPrivate(addresses, until, opts);
   const words = wordPatterns(env);
-  const rules = sha(changePassed(home, []).salt + JSON.stringify([1, SHAPES.map(([, s]) => s.source), ID.source, words.map((w) => w.source)]));
+  const rules = sha(changePassed(home, []).salt + JSON.stringify([2, SHAPES.map(([, s]) => s.source), ID.source, words.map((w) => w.source)]));
   const cache = readClean(home, rules);
   // Checkpoints that no longer wait are forgotten.
   const mine = Object.fromEntries(waiting.flatMap(({ id }) => (cache[repo.shared]?.[id] ? [[id, cache[repo.shared]![id]!]] : [])));
@@ -393,7 +444,7 @@ async function uploadOne(home: string, repo: Picked, said: Upload, until: number
     for (const checkpoint of waiting) {
       const fresh: string[] = [];
       try {
-        const found = await look(repo.dir, checkpoint.commit, {
+        const found = await findingsOf(repo.dir, checkpoint.commit, {
           env, words, clean, until: until - reserve, onClean: (key) => fresh.push(key), ...(opts.maxBytes === undefined ? {} : { maxBytes: opts.maxBytes }),
         });
         looked.push({ ...checkpoint, found });
@@ -411,18 +462,24 @@ async function uploadOne(home: string, repo: Picked, said: Upload, until: number
   }
   const { open } = await judge(home, env, repo.dir, looked.flatMap((c) => c.found), until - reserve / 2);
   const held = looked.map((c) => c.found.filter(open)).filter((found) => found.length > 0);
-  said.held = held.length;
   said.kinds = [...new Set(held.flat().map((f) => f.kind))];
   // What was looked at, and nothing newer.
   const named = looked.filter((c) => !c.found.some(open)).map((c) => c.id + '@' + c.commit);
+  if (named.length > 0) {
+    // The look takes long, and the place can have changed since. The local question is the last thing before the push.
+    await checkPrivate(addresses, until, opts);
+    if (JSON.stringify((await target(repo, until, opts)).addresses) !== JSON.stringify(addresses)) throw new Hold(ELSEWHERE);
+  }
+  said.held = held.length;
   if (named.length === 0) return;
   const run = await entire(repo.dir, ['checkpoint', 'push', ...named, '--json'], until - Date.now(), opts);
   const { results } = answerOf(run.out);
   if (!Array.isArray(results)) throw new Hold('the upload gave an answer that cannot be read');
   for (const result of results) {
     const { status } = fieldsOf(result);
-    said[status === 'uploaded' || status === 'changed' ? status : 'failed'] += 1;
+    if (status === 'uploaded' || status === 'changed') said[status] += 1;
   }
+  said.failed = named.length - said.uploaded - said.changed;
 }
 
 // One upload at a time. A lock that is old was left by one that died.
@@ -484,7 +541,7 @@ export async function held(home: string, opts: UploadOptions = {}): Promise<Held
       const words = wordPatterns(env);
       const found: Array<Finding & { checkpoint: string }> = [];
       for (const { id, commit } of (await outgoing(repo.dir, until, opts)).waiting) {
-        found.push(...(await look(repo.dir, commit, { env, words, until, ...(opts.maxBytes === undefined ? {} : { maxBytes: opts.maxBytes }) })).map((f) => ({ ...f, checkpoint: id })));
+        found.push(...(await findingsOf(repo.dir, commit, { env, words, until, ...(opts.maxBytes === undefined ? {} : { maxBytes: opts.maxBytes }) })).map((f) => ({ ...f, checkpoint: id })));
       }
       const { open, hash } = await judge(home, env, repo.dir, found, until);
       const seen = new Set<string>();

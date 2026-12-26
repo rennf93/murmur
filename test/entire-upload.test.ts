@@ -65,13 +65,15 @@ function newer(message: string, id = ID): void {
   const after = git(dir, ['commit-tree', before + '^{tree}', '-p', before, '-F', '-'], message);
   git(dir, ['update-ref', 'refs/entire/checkpoints/' + id.slice(-2).toLowerCase() + '/' + id, after]);
 }
+const PASS = `process.exit(require('child_process').spawnSync(${JSON.stringify(join(hosts, 'git'))}, a, { stdio: 'inherit' }).status)`;
 // A git that does this instead once its arguments hold the mark.
-function gitThat(mark: string, then: string): { path: string[]; up: () => boolean } {
+function gitThat(mark: string, then: string, first = ''): { path: string[]; up: () => boolean } {
   const odd = join(dirname(dir), 'odd');
-  mkdirSync(odd);
+  mkdirSync(odd, { recursive: true });
   scriptTool(odd, 'git', `const a = process.argv.slice(2);
+${first}
 if (a.join(' ').includes('${mark}')) { require('fs').writeFileSync(__dirname + '/up', 'x'); ${then}; }
-else process.exit(require('child_process').spawnSync(${JSON.stringify(join(hosts, 'git'))}, a, { stdio: 'inherit' }).status);`);
+else { ${PASS}; }`);
   return { path: [odd, bin, gitOnly], up: () => textOf(join(odd, 'up')) !== '' };
 }
 const NEVER_ENDS = 'setInterval(() => {}, 1000)';
@@ -112,7 +114,7 @@ function publish(content: string, ref = 'refs/remotes/origin/main'): void {
 
 describe('the look at a checkpoint', () => {
   it.each<[string, Record<string, string>, string[]]>([
-    ['nothing in plain text', { 'a.txt': 'hello', 'b.jsonl': line({ text: 'hello', n: 3, x: null }) }, []],
+    ['nothing in plain text', { 'a.txt': 'hello', 'b.jsonl': '\n' + line({ text: 'hello', n: 3, x: null }) }, []],
     ['a key in a file', { 'a.txt': 'x ' + KEY }, ['sk- and the like']],
     ['every shape', { 'a.txt': [pem('abc'), 'gh' + 'p_Invented000011', 'glp' + 'at-Invented0000111', '123456789' + ':' + 'a'.repeat(30), 'ey' + 'Jabcd.efgh.ij', 'https://ada:' + 'pw1@example.com'].join(' ') },
       ['gh, aws, slack, google', 'gitlab, npm and others', 'password in an address', 'private key', 'telegram', 'web token']],
@@ -127,8 +129,15 @@ describe('the look at a checkpoint', () => {
     ['a line that is one string', { 's.jsonl': JSON.stringify(KEY) + '\n' + JSON.stringify('msg_' + 'A1'.repeat(10)) + '\n' }, ['sk- and the like']],
     ['the word with other letters between', { 'a.txt': 'zebraXlamp' }, []],
     ['a file that is not text', { 'a.bin': 'a\0b' }, ['a file that is not text']],
+    ['a word written as a number', { 's.jsonl': line({ customer: 48213377 }) }, ['your word']],
+    ['a word in a value the decoding leaves out', { 's.jsonl': line({ message: { content: [{ signature: WORD }] } }) }, ['your word']],
+    ['a word escaped in a .json file', { '0/metadata.json': '{"title":"Zebra\\u002eLamp"}' }, ['your word']],
+    ['a key escaped in a .json file', { '0/metadata.json': '{"title":"sk\\u002dant-' + 'Invented0000111"}' }, ['sk- and the like']],
+    ['a word in a .json file that is no JSON', { 'm.json': 'not json ' + WORD }, ['your word']],
+    ['a word in a file name', { '0/tasks/zebra.lamp.txt': 'x' }, ['your word']],
+    ['a key in a file name', { ['0/' + KEY]: 'x' }, ['sk- and the like']],
   ])('finds %s', async (_name, files, kinds) => {
-    words({ 'murmur-1': '(?i)Zebra\\.Lamp', other: '(' });
+    words({ 'murmur-1': '(?i)Zebra\\.Lamp', 'murmur-2': '(?i)48213377', other: '(' });
     expect(await kindsOf(files)).toEqual(kinds);
   });
 
@@ -140,6 +149,14 @@ describe('the look at a checkpoint', () => {
     expect((await look(dir, at(ID), opts())).map((f) => f.kind)).toEqual(['something that is not a file', 'a file that is not text']);
     made({ 'big.txt': 'y'.repeat(200_000), 'small.txt': 'z' });
     expect(await look(dir, at(ID), opts({}, { maxBytes: 1000 }))).toEqual([{ kind: 'an object that is too large' }]);
+  });
+
+  it('holds a file name that is not UTF-8', async () => {
+    made({ 'a.txt': 'x' });
+    const entry = Buffer.concat([Buffer.from('100644 blob ' + git(dir, ['rev-parse', at(ID) + ':a.txt']) + '\tl'), Buffer.from([0xfc, 0x0a])]);
+    const tree = execFileSync(realGit, ['-C', dir, 'mktree'], { input: entry, encoding: 'utf8' }).trim();
+    git(dir, ['update-ref', 'refs/entire/checkpoints/aa/' + ID, git(dir, ['commit-tree', tree, '-m', 'x'])]);
+    expect((await look(dir, at(ID), opts())).map((f) => f.kind)).toEqual(['a file that is not text']);
   });
 
   it.each<[string, () => void]>([
@@ -221,10 +238,9 @@ describe('the upload', () => {
     ['an answer that is no JSON', () => writeFileSync(join(dir, '.git', 'outgoing.json'), 'nope ' + KEY), {}, 'cannot be read'],
     ['an answer without a list', () => writeFileSync(join(dir, '.git', 'outgoing.json'), '{}'), {}, 'cannot be read'],
     ['an id that is none', () => waiting([ID], { checkpoints: [{ checkpoint_id: '--force', commit: 'a'.repeat(40) }] }), {}, 'cannot be read'],
-    ['a commit that is not there', () => waiting([ID], { checkpoints: [{ checkpoint_id: ID, commit: 'a'.repeat(40) }] }), {}, 'git rev-list failed'],
-    ['a missing object', () => { waiting(); const blob = git(dir, ['rev-parse', at(ID) + ':a.txt']); rmSync(join(dir, '.git', 'objects', blob.slice(0, 2), blob.slice(2))); }, {}, 'missing'],
     ['a list that fails', () => waiting(), { FAIL: 'checkpoint list' }, 'could not list'],
     ['words that cannot be read', () => { words({ 'murmur-1': '(' }); waiting(); }, {}, 'your words'],
+    ['a list of clean objects that cannot be written', () => { mkdirSync(join(home, 'entire-clean.json')); waiting(); }, {}, 'it could not be read'],
     ['a damaged list of passed values', () => { writeFileSync(join(home, 'entire-passed.json'), '{'); waiting(); }, {}, 'it could not be read'],
   ])('sends nothing for %s', async (_name, set, env, why) => {
     made({ 'a.txt': 'clean' });
@@ -235,18 +251,74 @@ describe('the upload', () => {
     expect(JSON.stringify(said())).not.toContain(KEY);
   });
 
-  it.each<[string, string, string]>([
-    ['lists no version', 'rev-list', 'did not give all'],
-    ['ends before it has given every object', 'cat-file', 'did not give all'],
-    ['gives no push address', 'get-url', 'no origin'],
-  ])('sends nothing when git %s', async (_name, command, why) => {
+  it('sends nothing when git gives no push address', async () => {
     picked('code');
     strategy({});
     made({ 'a.txt': 'clean' });
     waiting([ID], { checkpoint_sync_remote: 'origin', checkpoint_sync_remote_source: 'origin' });
-    await upload(home, opts({}, {}, gitThat(command, 'process.exit(0)').path));
+    await upload(home, opts({}, {}, gitThat('get-url', 'process.exit(0)').path));
     expect(pushes()).toEqual([]);
-    expect(said().why).toContain(why);
+    expect(said().why).toContain('no origin');
+  });
+
+  const gone = (): void => {
+    const blob = git(dir, ['rev-parse', at(SECOND) + ':a.txt']);
+    rmSync(join(dir, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+  };
+  it.each<[string, () => void, () => string[] | undefined]>([
+    ['whose commit is not there', () => waiting([ID], { checkpoints: [{ checkpoint_id: ID, commit: at(ID) }, { checkpoint_id: SECOND, commit: 'a'.repeat(40) }] }), () => undefined],
+    ['with a missing object', () => { waiting([ID, SECOND]); gone(); }, () => undefined],
+    ['of which git lists no version', () => waiting([ID, SECOND]), () => gitThat('rev-list ' + at(SECOND), 'process.exit(0)').path],
+    ['of which git does not give every object', () => waiting([ID, SECOND]), () => gitThat('rev-list ' + at(SECOND), 'process.exit(1)').path],
+  ])('holds only the checkpoint %s', async (_name, set, path) => {
+    made({ 'a.txt': 'clean' });
+    made({ 'a.txt': 'other' }, SECOND);
+    const first = at(ID);
+    set();
+    const use = path();
+    await upload(home, opts({}, {}, use));
+    expect(pushes()).toEqual([[ID + '@' + first]]);
+    expect(said()).toMatchObject({ held: 1, kinds: ['something that cannot be read'], uploaded: 1, failed: 0 });
+    expect(await held(home, opts({}, {}, use))).toEqual([{ repo: 'repo', checkpoint: SECOND, kind: 'something that cannot be read', start: '', length: 0, hash: '' }]);
+  });
+
+  it('holds a checkpoint when git ends before it has given every object', async () => {
+    made({ 'a.txt': 'clean' });
+    waiting();
+    await upload(home, opts({}, {}, gitThat('cat-file', 'process.exit(0)').path));
+    expect(pushes()).toEqual([]);
+    expect(said()).toMatchObject({ held: 1, kinds: ['something that cannot be read'] });
+  });
+
+  // What changes while the look reads is seen by the last question before the push.
+  const code = (): void => {
+    picked('code');
+    strategy({});
+    waiting([ID], { checkpoint_sync_remote: 'origin', checkpoint_sync_remote_source: 'origin' });
+  };
+  it.each<[string, () => void, () => string[], string]>([
+    ['the settings change', () => waiting(),
+      () => gitThat('cat-file', `require('fs').writeFileSync(${JSON.stringify(join(dir, '.entire', 'settings.local.json'))}, '{}'); ${PASS}`).path, 'another place'],
+    ['the place becomes public', () => waiting(),
+      () => gitThat('cat-file', PASS, `if (a.includes('ls-remote') && require('fs').existsSync(__dirname + '/up')) process.exit(0);`).path, '(public)'],
+    ['a push address of the code changes', code,
+      () => gitThat('cat-file', `require('child_process').execFileSync(${JSON.stringify(realGit)}, ['-C', ${JSON.stringify(dir)}, 'remote', 'set-url', '--push', 'origin', 'https://example.com/acme/else.git']); ${PASS}`).path, 'another place'],
+  ])('sends nothing when %s while the look reads', async (_name, set, path, why) => {
+    made({ 'a.txt': 'clean' });
+    set();
+    await upload(home, opts({}, {}, path()));
+    expect(pushes()).toEqual([]);
+    expect(said()).toMatchObject({ waiting: 1, held: 1, uploaded: 0, why: expect.stringContaining(why) });
+  });
+
+  it('does not take the author of a commit for one of your words, but its message', async () => {
+    words({ 'murmur-1': '(?i)Ada' });
+    made({ 'a.txt': 'clean' });
+    made({ 'a.txt': 'also clean' }, SECOND);
+    newer('by Ada', SECOND);
+    waiting([ID, SECOND]);
+    await upload(home, opts());
+    expect(pushes()).toEqual([[ID + '@' + at(ID)]]);
   });
 
   it.each([
@@ -297,6 +369,7 @@ describe('the upload', () => {
     ['failed', { failed: 1 }, undefined],
     ['junk', { uploaded: 0 }, 'Entire gave an answer that cannot be read'],
     ['{"results":1}', { uploaded: 0 }, 'the upload gave an answer that cannot be read'],
+    ['{"results":[]}', { uploaded: 0, failed: 1 }, undefined],
   ])('notes an upload that ends %s', async (push, counts, why) => {
     made({ 'a.txt': 'clean' });
     waiting();

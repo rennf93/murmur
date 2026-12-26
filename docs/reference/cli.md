@@ -105,11 +105,11 @@ The hook of a Claude Code session passes session start, prompt, stop and session
 
 After a stop (with a `private` or `code` repository) and after a session end, murmur uploads in the background: one upload at a time, at most every 10 minutes for a repository (not counted after a session end), 2 minutes in total. It uploads a checkpoint only when all of this holds:
 
-- Entire would send it to the place that was picked, and that place is not public now.
-- Every file of every version of it, and the messages of these commits, hold no private key, no token of a known shape, no password in an address and none of your words.
+- Entire would send it to the place that was picked, and that place is not public now. Both are asked again right before the upload, and when something changed nothing is uploaded.
+- Every file of every version of it, the names of these files, and the messages of these commits hold no private key, no token of a known shape, no password in an address and none of your words.
 - Every file is text and no larger than 256 MB.
 
-A key, token or password counts as harmless when it already stands in a text file of the origin's default branch, or when you passed it with `held`. Whatever cannot be read or told holds back.
+A key, token or password counts as harmless when it already stands in a text file of the origin's default branch, or when you passed it with `held`. Your Git name in the author line of a commit is not looked at, only the message. A checkpoint that cannot be read is held alone, and the others still go. Whatever cannot be read or told holds back.
 
 ### held
 
@@ -121,7 +121,7 @@ A key, token or password counts as harmless when it already stands in a text fil
 
 ### Limits
 
-- File names are not filtered by Entire, and murmur's look before an upload does not read them either.
+- File names are not filtered by Entire. Only murmur's look before an upload reads them.
 - After a setup that was killed half way, an edit made before taking back is overwritten in a file that carries Entire's marker.
 - Where `.entire/` was there before, Entire's own `.gitignore` can show up in it after `off`.
 
