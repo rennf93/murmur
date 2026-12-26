@@ -69,7 +69,14 @@ async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session',
   vi.stubGlobal('localStorage', stored);
   vi.stubGlobal('sessionStorage', stored);
   vi.stubGlobal('requestAnimationFrame', () => 0);
-  vi.stubGlobal('fetch', async (url: string, o?: { method?: string }) => { asked.push(url); const v = await got(url, o?.method); return { ok: true, status: 200, json: () => Promise.resolve(v) }; });
+  // Settings asks for Entire too; a test that answers everything alike gets the section switched off for it.
+  const off = { here: true, mode: 'off', limitMb: 100, repos: [], folders: [], words: [], long: [], notBack: [] };
+  vi.stubGlobal('fetch', async (url: string, o?: { method?: string }) => {
+    asked.push(url);
+    let v = await got(url, o?.method);
+    if (url.endsWith('api/entire') && (v as { mode?: string } | undefined)?.mode === undefined) v = off;
+    return { ok: true, status: 200, json: () => Promise.resolve(v) };
+  });
   vi.doMock('../dashboard/frame.js', () => ({ start: (it: Page) => { page = it; } }));
   const load = (file: string): Promise<unknown> => import(new URL('../dashboard/' + file, import.meta.url).href);
   const { state } = await load('state.js') as { state: State };
@@ -1870,3 +1877,284 @@ describe('the Commits and search section in Settings', () => {
   });
 });
 
+
+describe('the Entire section in Settings', () => {
+  const repo = (more: object = {}): object => ({ shared: '/w/api/.git', name: 'api', dir: '/w/api', place: 'private', remote: 'github:acme/points', since: 0, ...more });
+  const view = (more: object = {}): object => ({ here: true, mode: 'off', limitMb: 100, repos: [], folders: [], words: [], long: [], notBack: [], ...more });
+  const found = (shared: string, name: string, more: object = {}): object => ({ shared, name, dir: '/w/' + name, says: 'Entire is off', picked: false, asIs: false, place: 'here', whole: false, ...more });
+  const look = (more: object = {}): object => ({ version: '0.14.1', recentEnough: true, records: false,
+    folders: [{ folder: '/w', names: ['api', 'web'], repos: ['a', 'w'], picked: false }],
+    repos: [found('a', 'api'), found('w', 'web', { asIs: true, place: 'as-is' }), found('o', 'ops', { picked: true, place: 'private', remote: 'github:acme/points' })], ...more });
+  const no = (message: string): object => ({ status: 409, message });
+
+  type Reply = object | (() => unknown);
+  async function entire(shown: object, replies: Record<string, Reply> = {}, agree = true) {
+    const posted: Array<{ url: string; body: unknown }> = [];
+    const toasts: unknown[][] = [];
+    const agreed: unknown[] = [];
+    vi.resetModules();
+    vi.doMock('../dashboard/windows.js', async (actual) => ({ ...(await actual<object>()),
+      toast: (...said: unknown[]) => toasts.push(said), confirmDialog: async (o: unknown) => { agreed.push(o); return agree; } }));
+    const layer = new El('div');
+    const body = Object.assign(new El('div'), { className: 'win-body' });
+    layer.append(new El('h2'), Object.assign(new El('button'), { className: 'icon-btn' }), body);
+    const opened = await open('settings', ((url: string) => {
+      if (url.endsWith('api/settings')) return { handle: 'sam', display: '', role: '', version: '1' };
+      if (/api\/(ntfy|assistant|work)/.test(url)) return { remote: true };
+      if (url.includes('api/entire')) return typeof shown === 'function' ? (shown as () => object)() : shown;
+      return { now: 0, peers: [{ handle: 'sam', isOwner: true }], browsers: [], address: '', here: true };
+    }), () => {
+      vi.stubGlobal('navigator', { serviceWorker: { addEventListener: () => undefined } });
+      Object.assign(document, { getElementById: () => layer });
+    });
+    const real = fetch;
+    vi.stubGlobal('fetch', async (url: string, o?: { method?: string; body?: string; signal?: AbortSignal }) => {
+      if (o?.method !== 'POST') return real(url, o);
+      const path = url.slice(url.indexOf('api/') + 4);
+      posted.push({ url: path, body: JSON.parse(o.body as string) });
+      const reply = replies[path] ?? {};
+      const got = await (typeof reply === 'function' ? (reply as (signal?: AbortSignal) => unknown)(o.signal as never) : reply) as { status?: number; message?: string };
+      return { ok: !got.status, status: got.status ?? 200, json: () => Promise.resolve(got.status ? { error: { code: 'busy', message: got.message } } : got) };
+    });
+    const sec = opened.host.find((n) => n.attrs.id === 'set-entire')[0]!;
+    await vi.waitFor(() => expect(sec.textContent).toMatch(/Record with Entire|Not available/));
+    const buttons = (where: El): El[] => where.find((n) => n.tag === 'button');
+    const click = (where: El, text: string): void => { buttons(where).find((n) => n.textContent === text)!.listeners.click!(); };
+    const says = (text: string) => vi.waitFor(() => expect(layer.textContent).toContain(text), { interval: 1 });
+    const tick = (text: string, on = true): void => {
+      const label = body.find((n) => n.tag === 'label' && n.textContent.trim().startsWith(text))[0]!;
+      const box = label.children[0] as El & { checked: boolean };
+      box.checked = on;
+      box.listeners.change!();
+    };
+    const type = (input: El, value: string): void => { input.value = value; input.listeners.input!(); };
+    const close = (): void => { (layer as unknown as { onclick: (e: object) => void }).onclick({ target: { closest: () => true } }); };
+    return { sec, layer, body, posted, toasts, agreed, click, says, tick, type, close, buttons, page: opened.page };
+  }
+  async function form(shown: object, replies: Record<string, Reply> = {}) {
+    const got = await entire(shown, { 'entire/look': look(), ...replies });
+    got.click(got.sec, buttons(shown));
+    await got.says('Which ones?');
+    return got;
+  }
+  const buttons = (shown: object): string => ((shown as { mode: string }).mode === 'off' ? 'Set up' : 'Change');
+
+  it.each<[string, string, string]>([
+    ['off', 'Nothing is recorded or uploaded by murmur.', 'Picked. murmur is off.'],
+    ['compare', 'murmur only notes what it would record. Nothing is recorded or uploaded.', 'Picked. murmur only takes notes there.'],
+    ['record', 'murmur records the picked repositories with Entire and uploads what is clean.', 'Checkpoints: go to github:acme/points.'],
+  ])('says what the mode %s does, and offers to turn off what is on', async (mode, said, place) => {
+    const got = await entire(view({ mode, repos: [repo()] }));
+    for (const text of [said, place]) expect(got.sec.textContent).toContain(text);
+    expect(got.buttons(got.sec).map((n) => n.textContent).filter(Boolean)).toEqual(mode === 'off' ? ['Set up'] : ['Change', 'Turn off']);
+  });
+
+  it('gives each repository its place, last upload, what is held with its command, and what did not arrive', async () => {
+    const last = (more: object): object => ({ at: 0, waiting: 2, held: 0, kinds: [], uploaded: 0, changed: 0, failed: 0, ...more });
+    const got = await entire(view({ mode: 'record', folders: ['/w'], words: ['falcon'], long: [{ session: 's1', mb: 120 }], notBack: ['/w/api/x'], repos: [
+      repo({ place: 'here', lost: { event: 'stop', at: 0, why: 'Entire ended with 1' } }),
+      repo({ name: 'web', place: 'code', last: last({ held: 2, kinds: ['gitlab, npm and others'], uploaded: 1 }) }),
+      repo({ name: 'ops', place: 'as-is', last: last({ held: 1, why: 'the place is not known to be private (public)' }) }),
+      repo({ name: 'docs', last: last({}) })] }));
+    for (const said of ['stay on this computer', 'go to origin, with the code', 'set up by somebody else, murmur changes nothing there', '1 uploaded, 2 held.',
+      '2 checkpoints held back: gitlab, npm and others.', '1 checkpoint held back: the place is not known to be private (public).', 'murmur entire held',
+      'nothing sent.', 'did not reach Entire: stop', 'Entire ended with 1', 'Folders: /w.', 'Your words: falcon.', 'Session s1 is over the size limit of 100 MB (120 MB)',
+      'Not put back: /w/api/x']) expect(got.sec.textContent).toContain(said);
+    expect(got.sec.find((n) => n.attrs['aria-label'] === 'Copy command for web')).toHaveLength(1);
+  });
+
+  it.each<[string, object, string]>([
+    ['on another device', view({ here: false, words: 2 }), '2 words of yours. Shown on the computer that runs murmur. Change these on the computer that runs murmur.'],
+    ['when the setup file is damaged', view({ damaged: true, words: null }), 'The setup file is damaged; fix or delete entire.json in the murmur home. Your words in Entire\'s settings cannot be read.'],
+  ])('has no button %s', async (_, shown, said) => {
+    const got = await entire(shown);
+    expect(got.sec.find((n) => n.className === 'set-note').map((n) => n.textContent).join(' ')).toBe(said);
+    expect(got.buttons(got.sec)).toEqual([]);
+  });
+
+  it('turns off after asking, and keeps the lines to take out in a window', async () => {
+    const got = await entire(view({ mode: 'record' }), { 'entire/off': { view: view(), problems: [{ name: 'api', why: 'changed since murmur set it up', lines: ['entire hooks git post-commit'] }] } });
+    got.click(got.sec, 'Turn off');
+    await got.says('entire hooks git post-commit');
+    expect(got.agreed).toMatchObject([{ text: 'murmur takes back what it wrote. Checkpoints already made stay.' }]);
+    expect(got.sec.textContent).toContain('Nothing is recorded or uploaded by murmur.');
+  });
+
+  it.each<[string, Reply, string]>([
+    ['off', { view: view(), problems: [] }, 'Entire is off'],
+    ['a refusal', no('murmur is still changing the setup'), 'murmur is still changing the setup'],
+  ])('says in a notice how turning off went: %s', async (_, reply, said) => {
+    const got = await entire(view({ mode: 'compare' }), { 'entire/off': reply });
+    got.click(got.sec, 'Turn off');
+    await vi.waitFor(() => expect(got.toasts[0]?.[0]).toBe(said), { interval: 1 });
+  });
+
+  it('asks, lists what will be written and only then goes on', async () => {
+    const got = await form(view(), { 'entire/plan': { writes: ['api: .entire/settings.local.json'] },
+      'entire': { view: view({ mode: 'record', repos: [repo()] }), problems: [] } });
+    expect(got.body.find((n) => n.tag === 'textarea')).toHaveLength(1);
+    got.click(got.body, 'Record');
+    got.tick('the folder /w');
+    const inputs = got.body.find((n) => n.tag === 'input' && n.attrs.type === 'text');
+    got.click(got.body, 'A repository that is not public');
+    got.type(inputs[0]!, ' github:acme/api ');
+    got.click(got.body, 'For the whole project');
+    got.type(got.body.find((n) => n.tag === 'textarea')[0]!, 'falcon\n\n heron ');
+    got.click(got.body, 'Continue');
+    await got.says('This will be written:');
+    for (const said of ['.entire/settings.local.json', 'A checkpoint holds the whole conversation, file contents included.']) expect(got.body.textContent).toContain(said);
+    expect(got.posted.map((p) => p.url)).toEqual(['entire/look', 'entire/plan']);
+    got.click(got.body, 'Go on');
+    await vi.waitFor(() => expect(got.toasts).toEqual([['record is on for 1 repository']]), { interval: 1 });
+    expect(got.layer.classes.has('open')).toBe(false);
+    expect(got.posted[2]!.body).toEqual(got.posted[1]!.body);
+    expect(got.posted[1]!.body).toEqual({ mode: 'record', folders: ['/w'], words: ['falcon', 'heron'], repos: [
+      { shared: 'a', place: 'private', whole: true, remote: 'github:acme/api' }, { shared: 'w', place: 'as-is' },
+      { shared: 'o', place: 'private', whole: false, remote: 'github:acme/points' }] });
+  });
+
+  it('starts with compare where something records, keeps the words unsaid and takes every repository without a folder', async () => {
+    const got = await form(view({ mode: 'record', words: 1 }), { 'entire/look': look({ records: true, version: '0.13.3', recentEnough: false,
+      folders: [{ folder: '/w', names: ['api', 'web'], repos: ['a', 'w'], picked: true }] }), 'entire/plan': { writes: [] } });
+    for (const said of ['compare comes first', 'Entire: 0.13.3 (older than 0.14.1)', 'You have 1 word now.']) expect(got.body.textContent).toContain(said);
+    got.tick('the folder /w');
+    got.click(got.body, 'All repositories');
+    expect(got.body.textContent).toContain('Left out: the folder /w. A session started above a repository is only covered through its folder.');
+    got.tick('web', false);
+    got.click(got.body, 'Continue');
+    await got.says('Nothing outside murmur\'s own folder.');
+    expect(got.posted[1]!.body).toEqual({ mode: 'compare', folders: [], repos: [{ shared: 'a' }, { shared: 'o' }] });
+  });
+
+  it('keeps all that was typed after a refusal and after Back, and says when the words go', async () => {
+    let refuse = true;
+    const got = await form(view({ mode: 'record', words: null }), { 'entire/plan': () => (refuse ? no('a word needs at least 3 characters') : { writes: ['x'] }),
+      'entire': no('murmur is still changing the setup') });
+    const words = got.body.find((n) => n.tag === 'textarea')[0]!;
+    got.type(words, 'ab');
+    got.type(words, '');
+    expect(got.body.textContent).toContain('All your words will be taken out.');
+    got.type(words, 'ab');
+    got.click(got.body, 'Continue');
+    await got.says('a word needs at least 3 characters');
+    refuse = false;
+    got.click(got.body, 'Continue');
+    await got.says('This will be written:');
+    got.click(got.body, 'Back');
+    expect(got.body.find((n) => n.tag === 'textarea')[0]).toBe(words);
+    got.click(got.body, 'Continue');
+    await got.says('This will be written:');
+    got.click(got.body, 'Go on');
+    await got.says('murmur is still changing the setup');
+    expect(words.value).toBe('ab');
+  });
+
+  it('keeps a problem in the window with its lines', async () => {
+    const got = await form(view(), { 'entire/plan': { writes: ['x'] }, 'entire': { view: view({ mode: 'compare' }), problems: [{ name: 'api', why: 'it failed' }] } });
+    got.click(got.body, 'Continue');
+    await got.says('This will be written:');
+    got.click(got.body, 'Go on');
+    await got.says('api: it failed');
+    expect(got.layer.classes.has('open')).toBe(true);
+    expect(got.toasts).toEqual([]);
+  });
+
+  it('says so where the server cannot answer, and keeps what it showed before', async () => {
+    let gone = true;
+    const got = await entire((() => { if (gone) throw new Error('gone'); return view(); }) as unknown as object);
+    expect(got.sec.textContent).toContain('Not available');
+    gone = false;
+    got.page.refresh();
+    await vi.waitFor(() => expect(got.sec.textContent).toContain('Record with Entire'), { interval: 1 });
+    gone = true;
+    got.page.refresh();
+    await new Promise((r) => setImmediate(r));
+    expect(got.sec.textContent).toContain('Record with Entire');
+  });
+
+  it('says why it could not look', async () => {
+    const got = await entire(view(), { 'entire/look': no('the broker is away') });
+    got.click(got.sec, 'Set up');
+    await got.says('the broker is away');
+  });
+
+  it.each<[string, unknown]>([['answers', look()], ['fails', no('late')]])('stops looking when it is closed, also when the request then %s', async (_, late) => {
+    let signal: AbortSignal | undefined;
+    let done = (_v: unknown): void => undefined;
+    const got = await entire(view(), { 'entire/look': ((s: AbortSignal) => { signal = s; return new Promise((r) => { done = r; }); }) as () => unknown });
+    got.click(got.sec, 'Set up');
+    await got.says('Looking for repositories...');
+    got.close();
+    expect(signal!.aborted).toBe(true);
+    done(late);
+    await new Promise((r) => setImmediate(r));
+    expect(got.body.textContent).toBe('Looking for repositories...');
+  });
+
+  it.each<[string, unknown, unknown[]]>([
+    ['it worked', { view: view({ mode: 'compare' }), problems: [] }, ['compare is on for 0 repositories']],
+    ['one did not', { view: view({ mode: 'compare' }), problems: [{ name: 'api', why: 'it failed' }] }, ['Entire: api: it failed', 'err', expect.objectContaining({ label: 'Show' })]],
+    ['it was refused', no('murmur is still changing the setup'), ['Could not set up Entire: murmur is still changing the setup', 'err']],
+  ])('goes on when closed while it works, and a notice says how it ended: %s', async (_, reply, notice) => {
+    let done = (_v: unknown): void => undefined;
+    const got = await form(view(), { 'entire/plan': { writes: ['x'] }, 'entire': () => new Promise((r) => { done = r; }) });
+    got.click(got.body, 'Continue');
+    await got.says('This will be written:');
+    got.click(got.body, 'Go on');
+    await got.says('Setting up...');
+    got.close();
+    done(reply);
+    await vi.waitFor(() => expect(got.toasts).toEqual([notice]), { interval: 1 });
+    const action = got.toasts[0]![2] as { run: () => void } | undefined;
+    if (action) {
+      action.run();
+      expect(got.layer.textContent).toContain('api: it failed');
+    }
+  });
+
+  it('writes nothing when turning off is not agreed to', async () => {
+    const got = await entire(view({ mode: 'record', words: 0 }), {}, false);
+    got.click(got.sec, 'Turn off');
+    await new Promise((r) => setImmediate(r));
+    expect(got.posted).toEqual([]);
+    expect(got.sec.find((n) => n.className === 'set-note')).toEqual([]);
+  });
+
+  it('paints a changed answer only, with the focus kept', async () => {
+    let now = view();
+    const got = await entire((() => now) as unknown as object);
+    const card = got.sec.lastChild as El;
+    const first = card.children[0];
+    got.page.refresh();
+    await new Promise((r) => setImmediate(r));
+    expect(card.children[0]).toBe(first);
+    card.contains = () => true;
+    Object.assign(document, { activeElement: { dataset: { k: 'entire-setup' } } });
+    now = view({ mode: 'compare' });
+    got.page.refresh();
+    await vi.waitFor(() => expect(El.focused?.attrs['data-k']).toBe('entire-setup'), { interval: 1 });
+  });
+
+  it('takes a repository on this computer without a name, and with no folder names none left out', async () => {
+    const got = await form(view(), { 'entire/look': look({ folders: [], version: null }), 'entire/plan': { writes: ['x'] } });
+    expect(got.body.textContent).toContain('Entire: not found');
+    got.click(got.body, 'Record');
+    got.click(got.body, 'All repositories');
+    got.click(got.body, 'Continue');
+    await got.says('This will be written:');
+    expect((got.posted[1]!.body as { repos: object[] }).repos[0]).toEqual({ shared: 'a', place: 'here', whole: false });
+    expect(got.body.textContent).not.toContain('Left out');
+  });
+
+  it.each<[string, unknown, unknown[]]>([['refused', no('not now'), [['not now', 'err']]], ['answered', { writes: ['x'] }, []]])(
+    'shows nothing more of a plan %s after closing but the notice', async (_, late, notices) => {
+    let done = (_v: unknown): void => undefined;
+    const got = await form(view(), { 'entire/plan': () => new Promise((r) => { done = r; }) });
+    got.click(got.body, 'Continue');
+    got.close();
+    done(late);
+    await new Promise((r) => setImmediate(r));
+    expect(got.toasts).toEqual(notices);
+    expect(got.body.textContent).not.toContain('This will be written');
+  });
+});
