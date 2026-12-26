@@ -1,13 +1,14 @@
 // On a list made by hand. The rest of listed, carryOut and turnOff is covered through the terminal and the dashboard.
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { carryOut, planOf, saysOf } from '../src/entire-choose.js';
+import { carryOut, foldersOf, planOf, saysOf } from '../src/entire-choose.js';
 import type { Listed, Offer, Plan } from '../src/entire-choose.js';
+import type { PeerStatus } from '../src/protocol.js';
 
 const offer = (shared: string, over: Partial<Offer> = {}, settings: 'project' | 'local' | null = null): Offer => ({
-  repo: { dir: '/w/' + shared, shared, name: shared, enabled: false, settings, goesTo: null, upload: 'automatic', hooksDir: '', hooksOutside: false, hooked: true, recorder: null },
+  repo: { dir: '/w/' + shared, shared, name: shared, enabled: false, settings, goesTo: null, upload: 'automatic', hooksDir: '', hooksOutside: false, hooked: true, recorder: null, empty: false },
   before: undefined, ours: false, asIs: false, place: 'here', whole: false, ...over,
 });
 const kept = { dir: '/w/kept', shared: 'kept', name: 'kept', place: 'private' as const, since: 1, remote: 'github:acme/notes' };
@@ -42,6 +43,18 @@ describe('saysOf', () => {
   ])('says that checkpoints %s', (_, place, upload, said) => {
     const { repo } = offer('new', {}, 'local');
     expect(saysOf({ ...repo, enabled: true, goesTo: 'acme/new', upload }, place && { ...kept, place })).toContain(said);
+  });
+});
+
+describe('foldersOf', () => {
+  const peer = (cwd: string | null, lastActivityAgeMs: number | null, machine = hostname()): PeerStatus => ({ cwd, lastActivityAgeMs, machine }) as PeerStatus;
+  const peers = [peer('/once', 5), peer('/most', 50), peer('/most', 5), peer('/never', null), peer(null, 5), peer('/elsewhere', 5, 'other')];
+
+  it.each<[string, number | undefined, string[]]>([
+    ['of all sessions here', undefined, ['/most', '/once', '/never']],
+    ['of the ones active since', 10, ['/once', '/most']],
+  ])('gives the folders %s, the one with the most of them first', (_, within, folders) => {
+    expect(foldersOf(peers, within)).toEqual(folders);
   });
 });
 

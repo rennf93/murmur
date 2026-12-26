@@ -3,7 +3,7 @@ import { h } from './dom.js';
 import { api } from './api.js';
 import { ago, plural } from './format.js';
 import { confirmDialog, copyBtn, once, toast } from './windows.js';
-import { goes, openEntire, showProblems } from './entire-window.js';
+import { openEntire, own, showProblems, where } from './entire-window.js';
 
 const HELD = 'murmur entire held';
 const MODES = {
@@ -11,20 +11,6 @@ const MODES = {
   compare: ['Compare', 'murmur only notes what it would record. It records and uploads nothing itself; each repository says what Entire does there on its own.'],
   record: ['Record', 'murmur records the picked repositories with Entire. It uploads only what is clean, and only to the places you picked.'],
 };
-const UPLOADS = {
-  automatic: (to) => 'uploaded automatically to ' + (to || 'origin, with the code'),
-  manual: () => 'uploaded only when you do it',
-  off: () => 'not uploaded',
-};
-function own({ enabled, everywhere, recorder, upload, remote }) {
-  if (!enabled) return everywhere ? 'Entire is on for all repositories, so it can record this one too.' : 'Entire is off there and records nothing.';
-  return recorder ? 'Recorded by Entire\'s own hooks, ' + UPLOADS[upload](remote) + '.' : 'Entire is on there, but no hook of Claude Code records it.';
-}
-// A place says where checkpoints go only while murmur records: compare stores "as-is" for every repository it never set up.
-function where(r, mode) {
-  if (mode !== 'record') return own(r.own);
-  return r.place === 'as-is' ? 'Set up by somebody else, murmur changes nothing there. ' + own(r.own) : 'Its ' + goes(r) + '.';
-}
 function lastUpload(u) {
   const sent = ['uploaded', 'changed'].filter((k) => u[k]).map((k) => u[k] + ' ' + k);
   // With nothing named to hold back, the line about what is held says the reason.
@@ -47,10 +33,13 @@ function wordsNote(words) {
   if (Array.isArray(words)) return words.length ? 'Your words: ' + words.join(', ') + '.' : null;
   return words ? plural(words, 'word', 'words') + ' of yours. Shown on the computer that runs murmur.' : null;
 }
+// Nothing to say about these: no commit is there, and murmur did not set them up.
+const isBare = (v) => (r) => r.own.empty && (v.mode !== 'record' || r.place === 'as-is');
 function notes(v) {
+  const bare = v.repos.filter(isBare(v));
   return [
     v.damaged ? 'The setup file is damaged; fix or delete entire.json in the murmur home.' : null,
-    v.here && v.mode !== 'off' && v.repos.length ? 'Only these are picked. Change lists the other repositories of your sessions.' : null,
+    bare.length ? 'Picked too, but without a commit on this computer, so there is nothing to record: ' + bare.map((r) => r.name).join(', ') + '.' : null,
     v.folders.length ? 'Folders: ' + v.folders.join(', ') + '.' : null,
     wordsNote(v.words),
     v.mode === 'record' ? 'Size limit: a session over ' + v.limitMb + ' MB is not passed on any more.' : null,
@@ -81,8 +70,11 @@ function paint(es) {
   const { v, card, kit } = es;
   es.drawn = JSON.stringify(v);
   const had = card.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  const two = (rows) => (rows.length ? h('div', { class: 'set-two' }, rows) : null);
   card.replaceChildren(...[kit.row('Record with Entire', MODES[v.mode][1], buttons(es)),
-    v.repos.length ? h('div', { class: 'set-two' }, v.repos.map((r) => repoRow(es, r))) : null, ...notes(v)].filter(Boolean));
+    two(v.repos.filter((r) => !isBare(v)(r)).map((r) => repoRow(es, r))),
+    v.others.length ? h('p', { class: 'set-note', text: 'Your sessions of the last 7 days ran here too. Not picked, so murmur leaves these alone:' }) : null,
+    two(v.others.map((r) => kit.row(r.name, own(r.own), null))), ...notes(v)].filter(Boolean));
   if (had) card.querySelector('[data-k="' + had + '"]')?.focus({ preventScroll: true });
 }
 async function refresh(es) {

@@ -1,7 +1,7 @@
 // The rules of `murmur entire setup` and `off`, one set for the terminal and the dashboard. Asking and printing stay with them.
 import { rmSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { inspect, readEntire, writeEntire } from './entire.js';
 import type { EntireFile, Found, FoundRepo, Picked, Place } from './entire.js';
 import { block, readObject, replaceFile } from './jsonfile.js';
@@ -21,9 +21,14 @@ export interface Problem { name: string; why: string; left?: Array<{ file: strin
 const REMOTE = /^(github|gitlab):[^/\s]+\/[^/\s]+$/;
 export const isRemote = (v: unknown): v is string => typeof v === 'string' && REMOTE.test(v);
 
-// Where the sessions of this computer were started.
-export const foldersOf = (peers: StatusResult['peers']): string[] =>
-  [...new Set(peers.flatMap((p) => (p.cwd !== null && p.machine === hostname() ? [p.cwd] : [])))];
+// Where the sessions of this computer were started, the folder with the most of them first. withinMs: only those active since.
+export function foldersOf(peers: StatusResult['peers'], withinMs = Infinity): string[] {
+  const times = new Map<string, number>();
+  for (const { cwd, machine, lastActivityAgeMs } of peers) {
+    if (cwd !== null && machine === hostname() && (withinMs === Infinity || (lastActivityAgeMs ?? Infinity) <= withinMs)) times.set(cwd, (times.get(cwd) ?? 0) + 1);
+  }
+  return [...times].sort((a, b) => b[1] - a[1]).map(([cwd]) => cwd);
+}
 
 export function saysOf(repo: FoundRepo, before: Picked | undefined): string {
   // Entire names a place also where murmur uploads nothing. With an automatic upload Entire itself still sends there.
@@ -58,18 +63,26 @@ export async function listed(home: string, sessions: string[], opts: ToolOptions
   // What is picked is listed also when no session runs there now: the answer replaces it.
   const folders = [...new Set([...sessions, ...before.folders])];
   const found = await inspect([...new Set([...folders, ...before.repos.map((r) => r.dir)])], opts);
+  const named = new Set([...journal, ...before.repos.filter((r) => !before.folders.includes(dirname(r.dir))).map((r) => r.shared)]);
   // The folders that are no repository themselves but hold some.
-  const above: Above[] = [];
+  const holding: string[] = [];
   for (const folder of folders) {
-    if ((await repoAt(folder, opts)) !== null) continue;
+    const repo = await repoAt(folder, opts);
+    if (repo === null) holding.push(folder);
+    else named.add(repo.shared);
+  }
+  // Only lying in such a folder, one without a commit or in a hidden folder (a tool's own) has nothing to record.
+  const offered = found.repos.filter((r) => named.has(r.shared) || !(r.empty || basename(r.dir).startsWith('.')));
+  const above: Above[] = [];
+  for (const folder of holding) {
     const inside = new Set((await findRepos(folder, opts)).map((r) => r.shared));
-    const repos = found.repos.filter((r) => inside.has(r.shared) && dirname(r.dir) === folder);
+    const repos = offered.filter((r) => inside.has(r.shared) && dirname(r.dir) === folder);
     if (repos.length > 0) above.push({ folder, repos, picked: before.folders.includes(folder) });
   }
   return {
     before, found, above,
     records: found.user || found.repos.some((r) => r.recorder !== null),
-    repos: found.repos.map((r) => offerOf(r, earlier.get(r.shared), journal.has(r.shared))),
+    repos: offered.map((r) => offerOf(r, earlier.get(r.shared), journal.has(r.shared))),
   };
 }
 

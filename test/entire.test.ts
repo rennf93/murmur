@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { inspect, readEntire, recorderOf, writeEntire } from '../src/entire.js';
+import { checkouts, inspect, readEntire, recorderOf, writeEntire } from '../src/entire.js';
 import type { EntireFile, Picked } from '../src/entire.js';
 import { DamagedFile } from '../src/jsonfile.js';
 import { commit, fakeTool, git, newRepo, scriptTool } from './fixtures/tools.js';
@@ -156,14 +156,25 @@ describe('the look at this computer', () => {
     put(join(one, '.git', 'hooks', 'post-commit'), '#!/bin/sh\nentire hooks git post-commit\n');
   });
 
+  it.each<[string, (shared: string) => void, boolean]>([
+    ['with a branch', (shared) => put(join(shared, 'refs', 'heads', 'main'), 'a'), false],
+    ['with packed branches', (shared) => { put(join(shared, 'packed-refs'), 'a'); mkdirSync(join(shared, 'refs', 'heads'), { recursive: true }); }, false],
+    ['without a commit', (shared) => mkdirSync(join(shared, 'refs', 'heads'), { recursive: true }), true],
+    ['that keeps its branches in another way', (shared) => put(join(shared, 'refs', 'heads'), 'x'), false],
+  ])('tells a checkout %s', (name, make, empty) => {
+    const dir = join(work, name);
+    make(join(dir, '.git'));
+    expect(checkouts([dir, join(work, 'not there'), tree], { env })).toEqual([{ name, dir, own: expect.objectContaining({ enabled: false, empty }) as object }]);
+  });
+
   it('calls entire once, for its version, and writes nothing', async () => {
     const before = readFileSync(join(one, '.entire', 'settings.json'), 'utf8');
     const found = await inspect([work, one], { env });
     expect(found).toEqual({ version: '0.14.1', recentEnough: true, user: false, repos: [
       { dir: one, shared: join(one, '.git'), name: 'acme/rocket', enabled: true, settings: 'project', goesTo: 'github:acme/kept', upload: 'automatic',
-        hooksDir: join(one, '.git', 'hooks'), hooksOutside: false, hooked: true, recorder: 'project' },
+        hooksDir: join(one, '.git', 'hooks'), hooksOutside: false, hooked: true, recorder: 'project', empty: false },
       { dir: two, shared: join(two, '.git'), name: 'two', enabled: false, settings: null, goesTo: null, upload: 'automatic',
-        hooksDir: join(two, '.git', 'hooks'), hooksOutside: false, hooked: false, recorder: null },
+        hooksDir: join(two, '.git', 'hooks'), hooksOutside: false, hooked: false, recorder: null, empty: true },
     ] });
     expect(entire.calls().map((c) => [c.args, c.env.ENTIRE_NO_AUTO_UPDATE])).toEqual([[['version'], '1']]);
     expect(readFileSync(join(one, '.entire', 'settings.json'), 'utf8')).toBe(before);

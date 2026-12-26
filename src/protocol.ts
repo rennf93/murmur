@@ -1117,6 +1117,8 @@ export interface EntireView {
   limitMb: number;
   repos: EntireRow[];
   folders: string[];
+  // Not picked, but sessions of the last 7 days were started there: the one with the most of them first.
+  others: Array<{ name: string; dir: string; own: Own }>;
   words: string[] | number | null;
   // Sessions over the size limit.
   long: Array<{ session: string; mb: number }>;
@@ -1132,7 +1134,7 @@ export interface EntireLook {
   records: boolean;
   folders: Array<{ folder: string; names: string[]; repos: string[]; picked: boolean }>;
   // place, remote and whole are what Enter keeps in the terminal; with asIs, "as-is" is the only choice.
-  repos: Array<{ shared: string; name: string; dir: string; says: string; picked: boolean; asIs: boolean; place: Place; remote?: string; whole: boolean }>;
+  repos: Array<{ shared: string; name: string; dir: string; own: Own; picked: boolean; asIs: boolean; place: Place; remote?: string; whole: boolean }>;
 }
 // POST /api/entire/plan and POST /api/entire take it. seen: for the second, the lines the first gave.
 export interface EntireAnswer { mode: 'compare' | 'record'; folders: string[]; repos: Array<{ shared: string; place?: Place; remote?: string; whole?: boolean }>; words?: string[]; seen?: string[] }

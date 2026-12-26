@@ -14,12 +14,12 @@ Set it up in the dashboard under **Settings**, **Entire**, or in a terminal with
 
 A computer has one mode, and it changes only when you change it. Where something records already, for example Entire's own hooks, compare comes first, and murmur passes nothing on for a project that those hooks record. `murmur entire compare` lists the commits murmur would have missed.
 
-Entire's own hooks go on recording and uploading in every mode, as Entire is set up there. The **Entire** section says so for each picked repository that murmur does not record itself.
+Entire's own hooks go on recording and uploading in every mode, as Entire is set up there. The **Entire** section says so for each picked repository that murmur does not record itself, and for the other repositories in which sessions of this computer were started in the last 7 days.
 
 ## The four questions
 
 1. **Compare or record?**
-2. **Which ones?** First the folders above repositories in which sessions of this computer run, then the repositories. The answer is the whole list, also of those picked before. A folder stands for every repository directly in it, and the whole conversation goes into each of them. A session started above a repository is only covered through its folder, so **All repositories** (in a terminal `all`), which takes no folder, names the folders it leaves out.
+2. **Which ones?** First the folders above repositories in which sessions of this computer run, then the repositories, those with the most sessions first. The answer is the whole list, also of those picked before. A repository that only lies in such a folder is left out when it has no commit on this computer (a clone that only holds checkpoints, for example) or its name starts with a dot. The window folds away the repositories whose own project hooks record them already: murmur does nothing there in either mode. A folder stands for every repository directly in it, and the whole conversation goes into each of them. A session started above a repository is only covered through its folder, so **All repositories** (in a terminal `all`), which takes no folder, names the folders it leaves out.
 3. **Where do the checkpoints go?** Only with record, for each repository, and whether the setup is only for you or for the whole project.
 4. **What must never be in them?** Only with record. Keys and emails are always filtered. Add your own words, one on a line, at least 3 characters each. In the dashboard, an empty field you did not touch keeps the words you have; a field you emptied takes all of them out.
 

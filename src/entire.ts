@@ -1,6 +1,6 @@
 // What this computer is set to do with Entire (entire.json), and a look at how its repositories record. The look writes nothing.
 import { execFile } from 'node:child_process';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import type { Change } from './entire-setup.js';
@@ -67,9 +67,11 @@ export interface FoundRepo {
   hooksOutside: boolean;
   hooked: boolean;
   recorder: 'project' | 'user' | null;
+  // No commit on this computer: one just made, or a clone that only holds checkpoints.
+  empty: boolean;
 }
 // What Entire does in a checkout on its own. everywhere: no settings there, but its switch for all repositories is on. remote: null is the origin.
-export interface Own extends Pick<FoundRepo, 'settings' | 'enabled' | 'upload' | 'recorder'> { everywhere: boolean; remote: string | null }
+export interface Own extends Pick<FoundRepo, 'settings' | 'enabled' | 'upload' | 'recorder' | 'empty'> { everywhere: boolean; remote: string | null }
 export interface Found { version: string | null; recentEnough: boolean; user: boolean; repos: FoundRepo[] }
 
 // Empty for a file that is missing or damaged.
@@ -182,6 +184,15 @@ export function checkpointRemoteOf(dir: string): string | null {
 }
 
 // From files alone: the dashboard asks every 10 s.
+function emptyAt(shared: string): boolean {
+  if (statSync(join(shared, 'packed-refs'), { throwIfNoEntry: false })) return false;
+  try {
+    return readdirSync(join(shared, 'refs', 'heads')).length === 0;
+  } catch {
+    return false;
+  }
+}
+
 export function ownOf(dir: string, shared: string, opts: { env?: NodeJS.ProcessEnv } = {}): Own {
   const { project, local, merged, strategy } = settingsOf(dir);
   const settings = statSync(project, { throwIfNoEntry: false }) ? 'project' : statSync(local, { throwIfNoEntry: false }) ? 'local' : null;
@@ -193,13 +204,26 @@ export function ownOf(dir: string, shared: string, opts: { env?: NodeJS.ProcessE
     upload: strategy.push_sessions === false || merged.push_sessions === false ? 'off' : manual ? 'manual' : 'automatic',
     remote: checkpointRemoteOf(dir),
     recorder: recorderOf(dir, opts),
+    empty: emptyAt(shared),
   };
+}
+
+// The main checkouts among these folders, by their files alone.
+export function checkouts(dirs: string[], opts: { env?: NodeJS.ProcessEnv } = {}): Array<{ name: string; dir: string; own: Own }> {
+  return dirs.flatMap((dir) => {
+    const shared = join(dir, '.git');
+    try {
+      return statSync(shared).isDirectory() ? [{ name: basename(dir), dir, own: ownOf(dir, shared, opts) }] : [];
+    } catch {
+      return [];
+    }
+  });
 }
 
 async function look(repo: Repo, opts: GitOptions): Promise<FoundRepo> {
   // A worktree stands for its main checkout.
   const dir = basename(repo.shared) === '.git' ? dirname(repo.shared) : repo.dir;
-  const { settings, enabled, upload, remote, recorder } = ownOf(dir, repo.shared, opts);
+  const { settings, enabled, upload, remote, recorder, empty } = ownOf(dir, repo.shared, opts);
   const ask = (args: string[]): Promise<string> => git(dir, args, opts).then((out) => out.trim(), () => '');
   const hooksDir = await ask(['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
   return {
@@ -214,6 +238,7 @@ async function look(repo: Repo, opts: GitOptions): Promise<FoundRepo> {
     hooksOutside: hooksDir !== '' && !within(dir, hooksDir) && !within(repo.shared, hooksDir),
     hooked: hooksDir !== '' && ['prepare-commit-msg', 'post-commit'].some((name) => textOf(join(hooksDir, name))?.includes('entire hooks git') === true),
     recorder,
+    empty,
   };
 }
 

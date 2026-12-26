@@ -70,7 +70,7 @@ async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session',
   vi.stubGlobal('sessionStorage', stored);
   vi.stubGlobal('requestAnimationFrame', () => 0);
   // Settings asks for Entire too; a test that answers everything alike gets the section switched off for it.
-  const off = { here: true, mode: 'off', limitMb: 100, repos: [], folders: [], words: [], long: [], notBack: [] };
+  const off = { here: true, mode: 'off', limitMb: 100, repos: [], folders: [], others: [], words: [], long: [], notBack: [] };
   vi.stubGlobal('fetch', async (url: string, o?: { method?: string }) => {
     asked.push(url);
     let v = await got(url, o?.method);
@@ -1879,10 +1879,10 @@ describe('the Commits and search section in Settings', () => {
 
 
 describe('the Entire section in Settings', () => {
-  const own = (more: object = {}): object => ({ enabled: true, everywhere: false, upload: 'automatic', remote: 'github:acme/theirs', recorder: 'project', ...more });
+  const own = (more: object = {}): object => ({ enabled: true, everywhere: false, empty: false, upload: 'automatic', remote: 'github:acme/theirs', recorder: 'project', ...more });
   const repo = (more: object = {}): object => ({ shared: '/w/api/.git', name: 'api', dir: '/w/api', place: 'private', remote: 'github:acme/points', since: 0, own: own(), ...more });
-  const view = (more: object = {}): object => ({ here: true, mode: 'off', limitMb: 100, repos: [], folders: [], words: [], long: [], notBack: [], ...more });
-  const found = (shared: string, name: string, more: object = {}): object => ({ shared, name, dir: '/w/' + name, says: 'Entire is off', picked: false, asIs: false, place: 'here', whole: false, ...more });
+  const view = (more: object = {}): object => ({ here: true, mode: 'off', limitMb: 100, repos: [], folders: [], others: [], words: [], long: [], notBack: [], ...more });
+  const found = (shared: string, name: string, more: object = {}): object => ({ shared, name, dir: '/w/' + name, own: own({ enabled: false }), picked: false, asIs: false, place: 'here', whole: false, ...more });
   const look = (more: object = {}): object => ({ version: '0.14.1', recentEnough: true, records: false,
     folders: [{ folder: '/w', names: ['api', 'web'], repos: ['a', 'w'], picked: false }],
     repos: [found('a', 'api'), found('w', 'web', { asIs: true, place: 'as-is' }), found('o', 'ops', { picked: true, place: 'private', remote: 'github:acme/points' })], ...more });
@@ -1965,10 +1965,22 @@ describe('the Entire section in Settings', () => {
     }
   });
 
-  it('says that other repositories are not picked, where Change can pick them', async () => {
-    const said = 'Only these are picked. Change lists the other repositories of your sessions.';
-    expect((await entire(view({ mode: 'compare', repos: [repo()] }))).sec.textContent).toContain(said);
-    for (const more of [{}, { mode: 'compare', repos: [repo()], here: false }]) expect((await entire(view(more))).sec.textContent).not.toContain(said);
+  it('shows where else the sessions run, with what Entire does there', async () => {
+    const said = 'Not picked, so murmur leaves these alone:';
+    const { sec } = await entire(view({ mode: 'compare', repos: [repo()], others: [{ name: 'vault', dir: '/v', own: own({ enabled: false }) }] }));
+    expect(sec.textContent).toContain(said);
+    expect(sec.textContent).toMatch(/vault\s*Entire is off there and records nothing\./);
+    expect((await entire(view({ mode: 'compare', repos: [repo()] }))).sec.textContent).not.toContain(said);
+  });
+
+  it('gives a picked repository without a commit no row of its own, except where murmur set it up', async () => {
+    const said = 'without a commit on this computer, so there is nothing to record: store.';
+    const store = (more: object = {}): object => repo({ name: 'store', own: own({ empty: true }), ...more });
+    expect((await entire(view({ mode: 'compare', repos: [repo(), store()] }))).sec.textContent).toContain(said);
+    expect((await entire(view({ mode: 'record', repos: [store({ place: 'as-is' })] }))).sec.textContent).toContain(said);
+    const { sec } = await entire(view({ mode: 'record', repos: [store()] }));
+    expect(sec.textContent).not.toContain(said);
+    expect(sec.textContent).toContain('Its checkpoints go to github:acme/points.');
   });
 
   it('gives each repository its place, last upload, what is held with its command, and what did not arrive', async () => {
@@ -2003,7 +2015,7 @@ describe('the Entire section in Settings', () => {
       .map((n) => (n.children[1] as El).children.map((line) => [line.className, line.textContent]));
     expect(lines).toEqual([
       [['set-l', 'the folder /w'], ['set-d', 'api, web'], ['set-d', 'The whole conversation goes into each of these repositories.']],
-      [['set-l', 'api'], ['set-d', '/w/api'], ['set-d', 'Entire is off']],
+      [['set-l', 'api'], ['set-d', '/w/api'], ['set-d', 'Entire is off there and records nothing.']],
     ]);
   });
 
@@ -2077,6 +2089,49 @@ describe('the Entire section in Settings', () => {
       { shared: 'o', place: 'private', whole: false, remote: 'github:acme/points' }] });
   });
 
+  it('says what the picked mode does, and that a folder takes the whole conversation only where murmur records', async () => {
+    const got = await form(view());
+    const whole = got.body.find((n) => n.textContent === 'The whole conversation goes into each of these repositories.')[0]! as El & { hidden: boolean };
+    expect([got.body.textContent.includes('It records and uploads nothing.'), whole.hidden]).toEqual([true, true]);
+    got.click(got.body, 'Record');
+    expect([got.body.textContent.includes('murmur records what you tick, except where a hook of Entire does it already'), whole.hidden]).toEqual([true, false]);
+  });
+
+  it('asks for no tick where a project has its own hooks, unless it was picked', async () => {
+    const hooks = (shared: string, name: string, more: object = {}): object => found(shared, name, { asIs: true, place: 'as-is', own: own(), ...more });
+    const labels = (got: Awaited<ReturnType<typeof form>>): string[] => got.body.find((n) => n.className === 'en-pick' && !(n as El & { hidden?: boolean }).hidden)
+      .map((n) => (n.children[1] as El).children[0]!.textContent);
+    const shown = async (...repos: object[]): Promise<Awaited<ReturnType<typeof form>>> =>
+      form(view({ mode: 'compare' }), { 'entire/look': look({ folders: [], repos }), 'entire/plan': { writes: [] } });
+    let got = await shown(hooks('g', 'guard'), found('o', 'ops'), hooks('p', 'picked', { picked: true }));
+    expect(got.body.textContent).toContain('guard needs no tick: its own hooks record it.');
+    expect(got.body.textContent).toContain('Ticked is what you picked before.');
+    expect(labels(got)).toEqual(['ops', 'picked']);
+    got.click(got.body, 'All repositories');
+    got.click(got.body, 'Continue');
+    await got.says('Nothing outside murmur\'s own folder.');
+    expect(got.posted[1]!.body).toMatchObject({ repos: [{ shared: 'o' }, { shared: 'p' }] });
+    got = await shown(found('n', 'new', { own: own({ enabled: false, empty: true }) }));
+    expect(got.body.textContent).toContain('No commit there yet, so there is nothing to record.');
+    got = await shown(hooks('g', 'guard'), hooks('h', 'hall'), hooks('i', 'inn'));
+    expect(got.body.textContent).toContain('guard and 2 more need no tick: their own hooks record them.');
+    expect(got.body.textContent).toContain('hall: Recorded by Entire\'s own hooks, uploaded automatically to github:acme/theirs.');
+    expect(labels(got)).toEqual([]);
+    expect(got.body.textContent).not.toContain('No repository was found');
+  });
+
+  it('takes the repositories of a folder out with it, and lists them again unticked', async () => {
+    const got = await form(view({ mode: 'compare', folders: ['/w'] }), { 'entire/look': look({
+      folders: [{ folder: '/w', names: ['api'], repos: ['a'], picked: true }], repos: [found('a', 'api', { picked: true }), found('o', 'ops', { picked: true })] }), 'entire/plan': { writes: [] } });
+    const row = got.body.find((n) => n.className === 'en-pick')[1] as El & { hidden: boolean };
+    expect(row.hidden).toBe(true);
+    got.tick('the folder /w', false);
+    expect([row.hidden, (row.children[0] as El & { checked: boolean }).checked]).toEqual([false, false]);
+    got.click(got.body, 'Continue');
+    await got.says('Nothing outside murmur\'s own folder.');
+    expect(got.posted[1]!.body).toEqual({ mode: 'compare', folders: [], repos: [{ shared: 'o' }] });
+  });
+
   it('starts with the mode that is on, also where something else records', async () => {
     const got = await form(view({ mode: 'record' }), { 'entire/look': look({ records: true }), 'entire/plan': { writes: ['x'] } });
     got.click(got.body, 'Continue');
@@ -2093,7 +2148,7 @@ describe('the Entire section in Settings', () => {
   it('starts with compare from off, keeps the words unsaid and takes every repository without a folder', async () => {
     const got = await form(view({ words: 1 }), { 'entire/look': look({ records: true, version: '0.13.3', recentEnough: false,
       folders: [{ folder: '/w', names: ['api', 'web'], repos: ['a', 'w'], picked: true }] }), 'entire/plan': { writes: [] } });
-    for (const said of ['compare comes first', 'Entire: 0.13.3 (older than 0.14.1)', 'You have 1 word now.']) expect(got.body.textContent).toContain(said);
+    for (const said of ['To leave it that way, press Cancel.', 'Entire: 0.13.3 (older than 0.14.1)', 'You have 1 word now.']) expect(got.body.textContent).toContain(said);
     got.tick('the folder /w');
     got.click(got.body, 'All repositories');
     expect(got.body.textContent).toContain('Left out: the folder /w. A session started above a repository is only covered through its folder.');
