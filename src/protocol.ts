@@ -1186,6 +1186,14 @@ export const HANDOFF_TOLD = 7;
 // And so many of what it was asked to do.
 export const HANDOFF_ASKED = 3;
 
+// The longest page of a handoff.
+export const HANDOFF_PAGE = 12_000;
+
+// A model's few sentences over a finished page. The dashboard's own connection only; nothing is stored.
+export interface HandoffSummaryMessage { v: number; id: number; type: 'handoff_summary'; page: string }
+export interface HandoffSummary { about: string; stands: string; next: string; open: string[]; model: string; tokens: number }
+export type HandoffSummaryResult = { ok: true; summary: HandoffSummary } | { ok: false; reason: string };
+
 // Of a session, a thread with all its parts, or a group's own threads. None of the three: the caller's own session.
 export interface HandoffMessage {
   v: number;
@@ -1292,7 +1300,8 @@ export type ClientMessage =
   | WorkMessage
   | AssistantMessage
   | CommitsMessage
-  | HandoffMessage;
+  | HandoffMessage
+  | HandoffSummaryMessage;
 
 export interface OkReply {
   v: number;
