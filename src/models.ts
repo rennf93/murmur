@@ -76,7 +76,7 @@ export interface Run {
 export function runTool(
   file: string,
   args: string[],
-  opts: { cwd: string; env: NodeJS.ProcessEnv; limitMs: number; input?: string; signal?: AbortSignal },
+  opts: { cwd: string; env: NodeJS.ProcessEnv; limitMs: number; input?: string; signal?: AbortSignal; maxBytes?: number },
 ): Promise<Run> {
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) {
@@ -86,6 +86,7 @@ export function runTool(
     const child = spawn(file, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: 'pipe' });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
+    const max = opts.maxBytes ?? ANSWER_MAX;
     let size = 0;
     let done = false;
     const settle = (finish: () => void): void => {
@@ -111,7 +112,7 @@ export function runTool(
     opts.signal?.addEventListener('abort', stopped);
     const take = (into: Buffer[]) => (chunk: Buffer): void => {
       size += chunk.length;
-      if (size > ANSWER_MAX) end('answered more than 1 MB');
+      if (size > max) end('answered more than ' + String(max / ANSWER_MAX) + ' MB');
       else into.push(chunk);
     };
     child.stdout.on('data', take(out));

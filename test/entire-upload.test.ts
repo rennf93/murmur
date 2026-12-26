@@ -143,11 +143,13 @@ describe('the look at a checkpoint', () => {
     ['a word escaped in a .json file', { '0/metadata.json': '{"title":"Zebra\\u002eLamp"}' }, ['your word']],
     ['a key escaped in a .json file', { '0/metadata.json': '{"title":"sk\\u002dant-' + 'Invented0000111"}' }, ['sk- and the like']],
     ['a word in a .json file that is no JSON', { 'm.json': 'not json ' + WORD }, ['your word']],
+    ['a word whose accent is a sign of its own', { 's.jsonl': line({ text: 'vamos ' + 'Pe\u00f1arol'.normalize('NFD') }) }, ['your word']],
+    ['a word given with its accent as a sign of its own', { 'a.txt': 'the ni\u00f1o Lima' }, ['your word']],
     ['a word in a file name', { '0/tasks/zebra.lamp.txt': 'x' }, ['your word']],
     ['a word by chance in the id a folder is named after', { ['0/tasks/toolu_' + '48213377'.repeat(3) + '/task.json']: '{}' }, []],
     ['a key in a file name', { ['0/' + KEY]: 'x' }, ['sk- and the like']],
   ])('finds %s', async (_name, files, kinds) => {
-    words({ 'murmur-1': '(?i)Zebra\\.Lamp', 'murmur-2': '(?i)48213377', other: '(' });
+    words({ 'murmur-1': '(?i)Zebra\\.Lamp', 'murmur-2': '(?i)48213377', 'murmur-3': '(?i)Pe\u00f1arol', 'murmur-4': '(?i)' + 'ni\u00f1o lima'.normalize('NFD'), other: '(' });
     expect(await kindsOf(files)).toEqual(kinds);
   });
 
@@ -355,6 +357,13 @@ describe('the upload', () => {
     writeFileSync(join(home, 'entire.json'), JSON.stringify({ mode, repos: [{ dir, shared: join(dir, '.git'), name: 'repo', place: 'private', since: 1 }] }));
     await upload(home, opts());
     expect(entire.calls()).toEqual([]);
+  });
+
+  it('reads a list of more than 1 MB', async () => {
+    made({ 'a.txt': 'clean' });
+    waiting([ID], { more: 'x'.repeat(1.1 * 1024 * 1024) });
+    await upload(home, opts());
+    expect(pushes()).toEqual([[ID + '@' + at(ID)]]);
   });
 
   it('sends nothing without an Entire', async () => {

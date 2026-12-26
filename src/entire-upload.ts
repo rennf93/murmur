@@ -31,6 +31,8 @@ const HELD_MS = 600_000;
 const EVERY_MS = 600_000;
 const LOCK_MS = 180_000;
 const MAX_BYTES = 256 * 1024 * 1024;
+// Held checkpoints stay in the list, about 500 bytes each. Over the limit nothing of the repository would ever go out.
+const LIST_BYTES = 16 * 1024 * 1024;
 
 // Its message is one of murmur's own, fit for the state: never a word of what was read.
 class Hold extends Error {}
@@ -63,7 +65,7 @@ const sha = (text: string): string => createHash('sha256').update(text).digest('
 function wordPatterns(env: NodeJS.ProcessEnv): RegExp[] {
   const words = wordsOf({ env });
   if (words === null) throw new Hold('your words in Entire\'s settings cannot be read');
-  return words.map((word) => new RegExp(word.replace(/[\\.*+?^${}()|[\]]/g, '\\$&'), 'iu'));
+  return words.map((word) => new RegExp(word.normalize('NFC').replace(/[\\.*+?^${}()|[\]]/g, '\\$&'), 'iu'));
 }
 
 // --- Git, read only ---
@@ -185,8 +187,10 @@ function findingsIn(content: Buffer | null, form: Form, words: RegExp[]): Findin
   if (content === null) return [{ kind: 'an object that is too large' }];
   if (content.includes(0) || !isUtf8(content)) return [{ kind: 'a file that is not text' }];
   const found: Finding[] = [];
+  // An accent can be a sign of its own, as macOS writes file names.
   const word = (text: string): void => {
-    if (words.some((w) => w.test(text))) found.push({ kind: YOUR_WORD });
+    const joined = text.normalize('NFC');
+    if (words.some((w) => w.test(joined))) found.push({ kind: YOUR_WORD });
   };
   const shapes = (text: string): void => {
     for (const [kind, shape] of SHAPES) {
@@ -350,11 +354,11 @@ async function judge(home: string, env: NodeJS.ProcessEnv, dir: string, all: Fin
 
 // --- Entire ---
 
-async function entire(dir: string, args: string[], limitMs: number, opts: ToolOptions): Promise<{ out: string; code: number | null }> {
+async function entire(dir: string, args: string[], limitMs: number, opts: ToolOptions, maxBytes?: number): Promise<{ out: string; code: number | null }> {
   const tool = findTool('entire', opts);
   if (tool === null) throw new Hold('Entire was not found');
   const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_COMMON_DIR: _common, GIT_INDEX_FILE: _index, ...env } = tool.env;
-  return runTool(tool.file, args, { cwd: dir, env: { ...env, ENTIRE_NO_AUTO_UPDATE: '1' }, limitMs })
+  return runTool(tool.file, args, { cwd: dir, env: { ...env, ENTIRE_NO_AUTO_UPDATE: '1' }, limitMs, ...(maxBytes === undefined ? {} : { maxBytes }) })
     .catch(() => { throw new Hold('Entire did not answer'); });
 }
 
@@ -369,7 +373,7 @@ function answerOf(out: string): Fields {
 interface Waiting { id: string; commit: string }
 
 async function outgoing(dir: string, until: number, opts: ToolOptions): Promise<{ answer: Fields; waiting: Waiting[] }> {
-  const run = await entire(dir, ['checkpoint', 'list', '--outgoing', '--json'], Math.min(CALL_MS, until - Date.now()), opts);
+  const run = await entire(dir, ['checkpoint', 'list', '--outgoing', '--json'], Math.min(CALL_MS, until - Date.now()), opts, LIST_BYTES);
   if (run.code !== 0) throw new Hold('Entire could not list what waits');
   const answer = answerOf(run.out);
   if (!Array.isArray(answer.checkpoints)) throw new Hold('Entire gave an answer that cannot be read');
