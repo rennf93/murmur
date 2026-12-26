@@ -32,6 +32,7 @@ const KEY = 'sk-' + 'ant-Invented0000111';
 const OTHER = 'sk-' + 'ant-Invented0000222';
 const pem = (body: string): string => '-----BEGIN ' + 'PRIVATE KEY-----\n' + body + '\n-----END ' + 'PRIVATE KEY-----';
 const WORD = 'Zebra.Lamp';
+const BY_CHANCE = 'Ab3/'.repeat(10) + '48213377' + 'Ab3/'.repeat(10);
 const ID = '01M5' + 'A'.repeat(22);
 const SECOND = '01M5' + 'B'.repeat(22);
 
@@ -134,6 +135,10 @@ describe('the look at a checkpoint', () => {
     ['a file that is not text', { 'a.bin': 'a\0b' }, ['a file that is not text']],
     ['a word written as a number', { 's.jsonl': line({ customer: 48213377 }) }, ['your word']],
     ['a word in a value the decoding leaves out', { 's.jsonl': line({ message: { content: [{ signature: WORD }] } }) }, ['your word']],
+    ['a word by chance in a picture', { 's.jsonl': line({ content: [{ source: { data: BY_CHANCE + '==' } }], file: { base64: BY_CHANCE } }) }, []],
+    ['a word by chance in a signature and an id', { 's.jsonl': line({ message: { content: [{ signature: BY_CHANCE }] }, id: 'toolu_' + '48213377'.repeat(3) }) }, []],
+    ['a word in a long value of another field', { 's.jsonl': line({ path: BY_CHANCE }) }, ['your word']],
+    ['a word in a field called data', { 's.jsonl': line({ data: 'about 48213377 and more, long enough for forty characters' }) }, ['your word']],
     ['a word escaped in a .json file', { '0/metadata.json': '{"title":"Zebra\\u002eLamp"}' }, ['your word']],
     ['a key escaped in a .json file', { '0/metadata.json': '{"title":"sk\\u002dant-' + 'Invented0000111"}' }, ['sk- and the like']],
     ['a word in a .json file that is no JSON', { 'm.json': 'not json ' + WORD }, ['your word']],
@@ -251,6 +256,7 @@ describe('the upload', () => {
     await upload(home, opts(env));
     expect(pushes()).toEqual([]);
     expect(said().why).toContain(why);
+    if (why === 'another place') expect(said()).toMatchObject({ waiting: 1, held: 1 });
     expect(JSON.stringify(said())).not.toContain(KEY);
   });
 

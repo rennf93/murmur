@@ -52,6 +52,9 @@ const SHAPES: Array<[string, RegExp]> = [
 ];
 // An id of Claude's opens nothing.
 const ID = /^(toolu|srvtoolu|msg|req)_[A-Za-z0-9]{16,}$/;
+// Random letters: by chance a short word stands in nearly every picture, signature and id, and a word can never be passed.
+const RANDOM = /^(?:data|base64|signature): [A-Za-z0-9+/]{40,}={0,2}$/;
+const RANDOM_JSON = /"(?:data|base64|signature)":\s*"[A-Za-z0-9+/]{40,}={0,2}"|"(?:toolu|srvtoolu|msg|req)_[A-Za-z0-9]{16,}"/g;
 
 type Fields = Record<string, unknown>;
 const fieldsOf = (v: unknown): Fields => (typeof v === 'object' && v !== null ? (v as Fields) : {});
@@ -224,10 +227,10 @@ function findingsIn(content: Buffer | null, form: Form, words: RegExp[]): Findin
         else if (!/^\*+$/.test(match[0].slice(match[1]!.length))) found.push({ kind, value: match[0] + '@' });
       }
     }
-    word(text);
+    if (!RANDOM.test(text)) word(text);
   }
   // Also as it stands: a number, or a value the decoding leaves out, goes out too.
-  word(whole);
+  word(whole.replace(RANDOM_JSON, '""'));
   return found;
 }
 
@@ -385,20 +388,19 @@ async function outgoing(dir: string, until: number, opts: ToolOptions): Promise<
 }
 
 // Where Entire would send to at this moment. Local only, so it can be asked directly before the push.
-async function target(repo: Picked, until: number, opts: ToolOptions): Promise<{ waiting: Waiting[]; addresses: string[] }> {
+async function target(repo: Picked, answer: Fields, until: number, opts: ToolOptions): Promise<string[]> {
   const env = opts.env ?? process.env;
-  const { answer, waiting } = await outgoing(repo.dir, until, opts);
   if (answer.checkpoint_push_disabled === true) throw new Hold('Entire says the upload is off here');
   const to = answer.checkpoint_sync_remote;
   if (repo.place === 'private') {
     // The list names no host, so the settings must name the picked one too.
     if (repo.remote === undefined || to !== repo.remote.slice(repo.remote.indexOf(':') + 1) || checkpointRemoteOf(repo.dir) !== repo.remote) throw new Hold(ELSEWHERE);
-    return { waiting, addresses: [repo.remote] };
+    return [repo.remote];
   }
   if (to !== 'origin' || answer.checkpoint_sync_remote_source === 'dedicated' || checkpointRemoteOf(repo.dir) !== null) throw new Hold(ELSEWHERE);
   const addresses = await lines(env, repo.dir, ['remote', 'get-url', '--push', '--all', 'origin'], until);
   if (addresses.length === 0) throw new Hold('there is no origin to push to');
-  return { waiting, addresses };
+  return addresses;
 }
 
 // Nobody else can read any of them, asked now.
@@ -429,8 +431,9 @@ const writeClean = (home: string, rules: string, repos: Record<string, Record<st
 
 async function uploadOne(home: string, repo: Picked, said: Upload, until: number, reserve: number, opts: UploadOptions): Promise<void> {
   const env = opts.env ?? process.env;
-  const { waiting, addresses } = await target(repo, until, opts);
+  const { answer, waiting } = await outgoing(repo.dir, until, opts);
   said.waiting = said.held = waiting.length;
+  const addresses = await target(repo, answer, until, opts);
   await checkPrivate(addresses, until, opts);
   const words = wordPatterns(env);
   const rules = sha(changePassed(home, []).salt + JSON.stringify([2, SHAPES.map(([, s]) => s.source), ID.source, words.map((w) => w.source)]));
@@ -468,7 +471,8 @@ async function uploadOne(home: string, repo: Picked, said: Upload, until: number
   if (named.length > 0) {
     // The look takes long, and the place can have changed since. The local question is the last thing before the push.
     await checkPrivate(addresses, until, opts);
-    if (JSON.stringify((await target(repo, until, opts)).addresses) !== JSON.stringify(addresses)) throw new Hold(ELSEWHERE);
+    const { answer: last } = await outgoing(repo.dir, until, opts);
+    if (JSON.stringify(await target(repo, last, until, opts)) !== JSON.stringify(addresses)) throw new Hold(ELSEWHERE);
   }
   said.held = held.length;
   if (named.length === 0) return;

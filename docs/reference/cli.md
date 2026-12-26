@@ -109,7 +109,7 @@ After a stop (with a `private` or `code` repository) and after a session end, mu
 - Every file of every version of it, the names of these files, and the messages of these commits hold no private key, no token of a known shape, no password in an address and none of your words.
 - Every file is text and no larger than 256 MB.
 
-A key, token or password counts as harmless when it already stands in a text file of the origin's default branch, or when you passed it with `held`. Your Git name in the author line of a commit is not looked at, only the message. A checkpoint that cannot be read is held alone, and the others still go. Whatever cannot be read or told holds back.
+A key, token or password counts as harmless when it already stands in a text file of the origin's default branch, or when you passed it with `held`. Your Git name in the author line of a commit is not looked at, only the message. Your words are not looked for in the data of pictures and other files a session read, in Claude's signatures and in its ids: these are random letters, where a short word stands by chance. A checkpoint that cannot be read is held alone, and the others still go. Whatever cannot be read or told holds back.
 
 ### held
 
