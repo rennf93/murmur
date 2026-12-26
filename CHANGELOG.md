@@ -4,6 +4,12 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+To update: restart the broker.
+
+### Changed
+
+- A question a session asks you again while the first one still waits is no longer copied a second time, also when another thread started the turn or the words differ a little. The first copy takes the new words, and an earlier line the new one does not hold stays below it.
+
 ## [0.16.0] - 2026-12-26
 
 To update: restart the broker and the dashboard.

@@ -4646,6 +4646,68 @@ describe('a session asking its user', () => {
     expect(['acknowledged', 'replied']).toContain(state(one));
   });
 
+  describe('asked again in another thread while it still waits', () => {
+    const SETUP = 'Have you run the setup on the Mac?';
+
+    it.each<[string, string, string]>([
+      ['other words, and keeps the line they do not hold', 'Have you run the setup on both machines?\n\nStep 6.', 'Have you run the setup on both machines?\n\nStep 6.\n\nAsked before: ' + SETUP],
+      ['more words around the same ones', 'Still open: have you run the setup on the Mac?', 'Still open: have you run the setup on the Mac?'],
+      ['the same line over another report', SETUP + '\n\nStep 6.', SETUP + '\n\nStep 6.'],
+    ])('takes %s', (_what, again, body) => {
+      const { threadId } = startedBy('a');
+      core.askOwner(id, SETUP + '\n\nStep 5.');
+      const one = open()!;
+      core.send('beta', { threadId, to: [asker()], body: 'also' });
+      const other = startedBy('b').threadId;
+      const seq = store.threadLatestSeq(other);
+      expect(core.askOwner(id, again)).toEqual({ threadId, pushes: [] });
+      expect(store.openQuestions(id).map((q) => q.messageId)).toEqual([one]);
+      expect(store.messageById(one)!.body).toBe(body);
+      expect(state(one)).toBe('queued');
+      expect(store.threadLatestSeq(other)).toBe(seq);
+    });
+
+    it('stays as it is when nothing changed, and carries every earlier line along', () => {
+      startedBy('a');
+      core.askOwner(id, SETUP);
+      startedBy('b');
+      expect(core.askOwner(id, SETUP)).toBeNull();
+      core.askOwner(id, 'Have you run the setup on both machines?');
+      startedBy('c');
+      expect(core.askOwner(id, 'Have you run the setup on both machines?')).toBeNull();
+      core.askOwner(id, 'Have you run the setup on the laptop?');
+      expect(store.messageById(open()!)!.body.split('\n\n')).toEqual(['Have you run the setup on the laptop?',
+        'Asked before: ' + SETUP, 'Asked before: Have you run the setup on both machines?']);
+    });
+
+    it.each<[string, string, string, (messageId: number, threadId: number) => void]>([
+      ['names another number', 'Shall I merge pull request 100 now?', 'Shall I merge pull request 101 now?', () => {}],
+      ['shares few words', 'Do you approve the plan?', 'Shall I restart the broker?', () => {}],
+      ['has no words', '???', '?!?', () => {}],
+      ['comes after the owner marked the first done', SETUP, SETUP, (m) => { core.read('boss', [m]); core.ack('boss', [m]); }],
+      ['comes after its thread was closed', SETUP, SETUP, (_m, t) => close(t, { state: 'resolved' })],
+      ['comes after its thread was archived', SETUP, SETUP, (_m, t) => close(t, { archived: true })],
+    ])('is a question of its own when it %s', (_what, first, second, between) => {
+      const { threadId } = startedBy('a');
+      core.askOwner(id, first);
+      const one = open()!;
+      between(one, threadId);
+      const other = startedBy('b').threadId;
+      expect(core.askOwner(id, second)!.threadId).toBe(other);
+      expect(store.messageById(one)!.body).toBe(first);
+    });
+
+    it('is not mixed up with the question window', () => {
+      startedBy('a');
+      core.askOwner(id, SETUP);
+      const stopped = open()!;
+      startedBy('b');
+      core.askOwner(id, SETUP, true);
+      expect(open()).not.toBe(stopped);
+      expect(store.openQuestions(id)).toHaveLength(2);
+    });
+  });
+
   it('asks in the thread of the message that started the turn, without answering it', () => {
     const { threadId, messageId } = startedBy();
     const name = meta(threadId).name;
