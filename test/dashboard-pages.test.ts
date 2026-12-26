@@ -1649,7 +1649,7 @@ describe('the Assistant section in Settings', () => {
   it.each([true, false])('has no daily limit for a local model, on this computer: %s', async (here) => {
     const none = 'None. A local model costs no tokens at a provider.';
     const local = await assistant(view({ here, local: true }));
-    expect(local.sec.textContent).toContain('Daily limit' + none);
+    expect(local.sec.textContent).toContain('Daily limit ' + none);
     expect(local.sec.textContent).not.toContain('50,000');
     expect(local.k('limit')).toBeUndefined();
     const paid = await assistant(view({ here, local: false }));
@@ -1778,7 +1778,7 @@ describe('the Assistant section in Settings', () => {
     expect(got.sec.textContent).not.toContain('asks for a key');
   });
 
-  it.each([[true, 'KeySet'], [false, 'KeyNone']])('says on another device only whether there is a key: %s', async (hasKey, said) => {
+  it.each([[true, 'Key Set'], [false, 'Key None']])('says on another device only whether there is a key: %s', async (hasKey, said) => {
     const got = await assistant(view({ here: false, provider: 'local', local: true, hasKey }));
     expect(got.sec.textContent).toContain(said);
   });
