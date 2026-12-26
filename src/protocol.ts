@@ -1169,6 +1169,75 @@ export interface CommitsMessage {
   query?: string;
 }
 
+// What a session leaves for the one that goes on: `murmur handoff` writes one page of it.
+export const HANDOFF_DAYS = 2;
+export const HANDOFF_DAYS_MAX = 30;
+// The most entries of one list in an answer, and of one text in them; the page shows fewer.
+export const HANDOFF_ITEMS = 100;
+export const HANDOFF_TEXT = 300;
+
+// Of a session, a thread with all its parts, or a group's own threads. None of the three: the caller's own session.
+export interface HandoffMessage {
+  v: number;
+  id: number;
+  type: 'handoff';
+  session?: string;
+  thread?: number;
+  group?: string;
+  // Back from the last message. Without it: HANDOFF_DAYS, and a thread whole.
+  days?: number;
+  // The computer that asks, as in a register: only there can the session's folder and transcript be read.
+  machine?: string;
+}
+
+// total counts all of them, also those that are not in items.
+export interface HandoffList<T> { total: number; items: T[] }
+// text: one line, without what looks like a key. cut: the message says more.
+export interface HandoffLine { id: number; threadId: number; from: string; kind: MessageKind | null; at: number; text: string; cut?: true }
+// on: who has not answered.
+export interface HandoffWait extends HandoffLine { on: string[] }
+
+export interface HandoffResult {
+  what: 'session' | 'thread' | 'group';
+  // The handle, the group, or the thread's name, else its first line.
+  name: string;
+  threadId?: number;
+  madeAt: number;
+  since: number;
+  until: number;
+  // Only of a session. here: its newest run was on the computer that asks; transcript only then.
+  session?: {
+    role: string | null; groups: string[]; client: CliName | null; cwd: string | null; machine: string | null; here: boolean;
+    presence: PresenceKind; archived: boolean; transcript?: string;
+  };
+  // Newest first. In waits and waitsFor the oldest is always the last one.
+  owner: HandoffList<HandoffLine>;
+  decisions: HandoffList<HandoffLine>;
+  // What waits for the session, else all that waits in these threads.
+  waits: HandoffList<HandoffWait>;
+  // Only of a session: what it waits for.
+  waitsFor?: HandoffList<HandoffWait>;
+  // The others who wrote there, most messages first, without the owner.
+  people: HandoffList<{ handle: string; role: string | null; presence: PresenceKind; messages: number }>;
+  // Most messages first.
+  threads: HandoffList<{ threadId: number; title: string; at: number; messages: number }>;
+  // References that look like paths, most named first; whether they exist only the asking computer knows.
+  files: string[];
+}
+
+// One worktree. commits: newest first. files: what is not committed, missing where it was not looked at.
+export interface HandoffTree { repo: string; dir: string; branch: string | null; commits: Array<{ sha: string; title: string }>; files?: HandoffList<string> }
+// What the computer of the session adds. typed: missing without a transcript that can be read there.
+export interface HandoffLocal {
+  typed?: HandoffList<{ at: number; text: string; cut?: true }>;
+  // Those with a commit in the period, newest first.
+  trees: HandoffTree[];
+  // How many repositories have none, and the names of those git took too long for.
+  quiet: number;
+  unread: string[];
+  files: HandoffList<string>;
+}
+
 export type ClientMessage =
   | AuthMessage
   | RegisterMessage
@@ -1199,7 +1268,8 @@ export type ClientMessage =
   | NtfyMessage
   | WorkMessage
   | AssistantMessage
-  | CommitsMessage;
+  | CommitsMessage
+  | HandoffMessage;
 
 export interface OkReply {
   v: number;
