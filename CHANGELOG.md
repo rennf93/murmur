@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-26
+
+To update: restart the broker and the dashboard.
+
 ### Added
 
 - `murmur entire` shows how this computer records its Claude Code sessions with Entire. `murmur entire setup` turns on a mode that only takes notes, and `murmur entire compare` then lists the recorded commits murmur would have missed. Nothing is recorded or uploaded.
@@ -575,7 +579,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/rennf93/murmur/releases/tag/v0.16.0
 [0.15.1]: https://github.com/rennf93/murmur/releases/tag/v0.15.1
 [0.15.0]: https://github.com/rennf93/murmur/releases/tag/v0.15.0
 [0.14.0]: https://github.com/rennf93/murmur/releases/tag/v0.14.0
