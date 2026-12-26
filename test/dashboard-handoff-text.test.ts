@@ -206,6 +206,6 @@ describe('limits', () => {
   });
 
   it('leaves out a path that is too long to show whole, and counts it', () => {
-    expect(part(page({}, { files: list([long(121), 'a']) }), 'Files named')).toBe('## Files named\n- a\n1 more are named in these threads.');
+    expect(part(page({}, { files: list([long(121), 'a']) }), 'Files named')).toBe('## Files named\n- a\n1 more is named in these threads.');
   });
 });

@@ -134,7 +134,8 @@ const threads = (result, zone) => listed('## Threads', result.threads, THREADS,
 // A path is shown whole or not at all, and one that would start a heading or a fence gets ./ before it.
 function files(local) {
   const paths = local.files.items.map(flat).filter((p) => p.length <= 120).map((p) => '- ' + (/^[\w./~]/.test(p) ? '' : './') + p);
-  return listed('## Files named', { total: local.files.total, items: paths }, FILES, (p) => p, (n) => n + ' more are named in these threads.');
+  return listed('## Files named', { total: local.files.total, items: paths }, FILES, (p) => p,
+    (n) => count(n, 'more is', 'more are') + ' named in these threads.');
 }
 
 function tree(t) {
