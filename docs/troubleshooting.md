@@ -98,3 +98,48 @@
 
 **`Entire: ...` or `Brain: ...` under a search**
 :   That place gave nothing: it was slow (the Brain has 2 s, Entire online 6 s), gave an answer that cannot be read, or said why itself. `Brain: no repository of these commits is on this computer` means there is no local repository to ask in.
+
+## Entire
+
+The reasons below follow **Reason:** in the last upload of a repository, under **Settings**, **Entire**, or in `murmur entire`. Nothing that was held back is lost: murmur looks again after a later stop or session end.
+
+**`the time was over, it goes on next time`**
+:   An upload has 2 minutes. What was looked through is remembered, and the next one goes on.
+
+**`your words in Entire's settings cannot be read`**
+:   A `murmur-` entry under `custom_redactions` in `~/.config/entire/settings.json` is not in the form murmur writes. Set your words again with `murmur entire setup`.
+
+**`Entire was not found`, `Entire did not answer`, `Entire could not list what waits`, `Entire gave an answer that cannot be read`, `the upload gave an answer that cannot be read`**
+:   Check that `entire version` runs in a terminal and says 0.14.1 or newer, and that `entire` is on the PATH of your Claude Code sessions.
+
+**`Entire says the upload is off here`**
+:   Entire's settings of this repository turn the upload off.
+
+**`Entire would send to another place than the one picked`**
+:   The settings of the repository, for example committed ones, name another place for checkpoints. murmur sends nothing until they match what you picked. Change the settings, or set the repository up again.
+
+**`there is no origin to push to`**
+:   The repository is set to `code` and has no `origin`.
+
+**`the place is not known to be private (public)` or `(unknown)`**
+:   A stranger can read the place, or murmur could not tell: the host did not answer, or your Git login cannot open it. Nothing is sent.
+
+**`git remote failed`**
+:   `git remote get-url --push --all origin` failed in the repository.
+
+**`it could not be read`**
+:   Something else went wrong while the repository was read. It is tried again.
+
+A held checkpoint also says what was found: `private key`, `sk- and the like`, `gh, aws, slack, google`, `gitlab, npm and others`, `telegram`, `web token`, `password in an address`, `your word`, `a file that is not text`, `an object that is too large`, `something that is not a file` or `something that cannot be read`. `murmur entire held` shows the values.
+
+**`The last event that did not reach Entire`**
+:   Entire was missing, took too long or ended with an error at that event. A later stop makes up for it.
+
+**`the setup file is damaged; fix or delete entire.json in the murmur home`**
+:   Do that, then set Entire up again.
+
+**`murmur is still changing the setup`**
+:   One change at a time. Wait for it to end.
+
+**`Not put back: ...`**
+:   `off` found a file that changed since murmur wrote it, or could not write it. `murmur entire off` names why, and the lines to take out of a Git hook.
