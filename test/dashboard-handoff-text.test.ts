@@ -163,14 +163,18 @@ describe('limits', () => {
     expect(decisions).toContain(String(1000 - decisions.split('\n').filter((l) => l.startsWith('- ')).length) + ' more: `murmur_search` with a word');
   });
 
+  // Every section but the two that share the rest, at its limit.
+  const full: Partial<HandoffResult> = {
+    name: long(500), session: session({ role: long(5000), groups: Array(50).fill(long(48)), cwd: long(5000), machine: long(500), presence: 'busy' }),
+    owner: list(many, 1000), waits: list(many.slice(0, 6), 1000), waitsFor: list(many.slice(0, 6), 1000),
+    people: list(Array(100).fill({ handle: long(48), role: long(500), presence: 'offline', messages: 99999 }), 1000),
+    threads: list(Array(100).fill({ threadId: 999999, title: long(500), at: AT, messages: 1 }), 1000),
+  };
+  const fixed: Partial<HandoffLocal> = { typed, trees: Array(30).fill(tree), quiet: 999, unread: Array(100).fill(long(60)), files: list(Array(8).fill('f'.repeat(120)), 999) };
+  const decisions = list(many.map((m) => ({ ...m, id: m.id + 500 })), 1000);
+
   it('never passes 12,000 with everything at its limit at once, and Decisions keep their room', () => {
-    const text = page({
-      name: long(500), session: session({ role: long(5000), groups: Array(50).fill(long(48)), cwd: long(5000), machine: long(500), presence: 'busy' }),
-      owner: list(many, 1000), decisions: list(many.map((m) => ({ ...m, id: m.id + 500 })), 1000),
-      waits: list(many.slice(0, 6), 1000), waitsFor: list(many.slice(0, 6), 1000),
-      people: list(Array(100).fill({ handle: long(48), role: long(500), presence: 'offline', messages: 99999 }), 1000),
-      threads: list(Array(100).fill({ threadId: 999999, title: long(500), at: AT, messages: 1 }), 1000),
-    }, { typed, trees: Array(30).fill(tree), quiet: 999, unread: Array(100).fill(long(60)), files: list(Array(8).fill('f'.repeat(120)), 999) });
+    const text = page({ ...full, decisions }, fixed);
     expect(text.length).toBeLessThanOrEqual(12_000);
     // Whole entries: at most one short of the 2,000.
     expect(part(text, 'Decisions').length).toBeGreaterThan(1500);
@@ -180,9 +184,10 @@ describe('limits', () => {
   });
 
   it('gives Decisions only what they need when that is little', () => {
-    const text = page({ owner: list(many), decisions: list([message(500)]) });
-    expect(part(text, 'From the owner').length).toBeGreaterThan(3000);
-    expect(part(text, 'Decisions')).toContain('m500');
+    const little = page({ ...full, decisions: list([message(500)]) }, fixed);
+    const much = page({ ...full, decisions }, fixed);
+    expect(part(little, 'From the owner').length).toBeGreaterThan(part(much, 'From the owner').length + 1000);
+    expect(part(little, 'Decisions')).toContain('m500');
   });
 
   it('leaves out a path that is too long to show whole, and counts it', () => {

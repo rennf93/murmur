@@ -118,7 +118,7 @@ describe('typed words', () => {
     ['no folder', { cwd: null }],
     ['another computer', { here: false }],
   ])('is missing with %s', async (_, over) => {
-    const file = join(root, 'one.jsonl');
+    const file = join(home, 'one.jsonl');
     writeFileSync(file, JSON.stringify(user('x')));
     const r = result({ since: SINCE, session: session({ cwd: root, transcript: file, ...over }), files: [file] });
     const got = await handoffLocal(r, { home });
@@ -139,7 +139,8 @@ describe('git', () => {
     work = join(home, 'rocket');
     newRepo(work, 'git@github.com:ada/rocket.git');
     writeFileSync(join(work, '.gitignore'), 'libs\n.hidden\nnode_modules\nempty\nold\nlink\nside\n');
-    for (let i = 1; i <= 6; i += 1) commit(work, 'main ' + String(i), [], when(20 - i));
+    for (let i = 1; i <= 5; i += 1) commit(work, 'main ' + String(i), [], when(20 - i));
+    commit(work, 'main 6 sk-abc123DEF456ghi', [], when(14));
     git(work, ['worktree', 'add', '-q', '-b', 'side', join(work, 'side')]);
     commit(join(work, 'side'), '# ```\u200b\x1b[31m sk-abc123DEF456ghi', [], when(2));
     commit(join(work, 'side'), 'side 2', [], when(1));
@@ -167,9 +168,9 @@ describe('git', () => {
 
   it('shows the worktrees newest first, five commits of the first of a repository and one of a further one', () => {
     expect(got.trees.map((t) => [t.repo, t.branch, t.commits.map((c) => c.title)])).toEqual([
-      ['ada/rocket', 'side', ['side 2', '# ``` [hidden]', 'main 6', 'main 5', 'main 4']],
+      ['ada/rocket', 'side', ['side 2', '# ``` [hidden]', 'main 6 [hidden]', 'main 5', 'main 4']],
       ['deep', 'main', ['deep file', 'libs/deep']],
-      ['ada/rocket', 'main', ['main 6']],
+      ['ada/rocket', 'main', ['main 6 [hidden]']],
     ]);
     expect(got.trees[0]!.commits[0]!.sha).toMatch(/^[0-9a-f]{40}$/);
   });
@@ -259,7 +260,13 @@ exec '${real}' "$@"
     const asked = stand(folder, { env: { ...env, HANG: at, FLAGS: flags } });
     await runOut(() => readdirSync(flags).length >= processes, ms);
     expect(readdirSync(flags)).toHaveLength(processes);
-    return asked;
+    const ended = performance.now();
+    const got = await asked;
+    // At once: not by the 5 s every git call has of its own, which the fake clock does not move.
+    expect(performance.now() - ended).toBeLessThan(3000);
+    // What was not reached in time is not started later.
+    expect(readdirSync(flags)).toHaveLength(processes);
+    return got;
   }
 
   it('gives a repository 2 s and names it, and keeps what it has', async () => {
