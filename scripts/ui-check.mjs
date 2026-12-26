@@ -12,7 +12,7 @@ const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }, ...(SH
 // Wider than a phone, and the details of a thread still open over it.
 const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
-const DARK = ['thread-named', 'commit-not-asked', 'entire-form', 'entire-plan'];
+const DARK = ['thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'handoff-session', 'handoff-summary'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -74,7 +74,11 @@ const entireFits = `run:(() => {
   body.scrollTop = 0;
 })()`;
 const ENTIRE = ['press:[data-k="entire-setup"]', '.en .seg2', 'press:.en .seg2 .pill:last-child', entireFits];
+const HANDOFF = ['press:.ph-btns [data-tip="One page a new session goes on from"]', '.ho-page:not([hidden])'];
 const STATES = [
+  ['handoff-session', 'session/api-builder', '.att, .panel', HANDOFF],
+  ['handoff-summary', 'session/api-builder', '.att, .panel', [...HANDOFF, 'press:.ho-summary ~ .win-foot button:last-child',
+    'run:new Promise((done) => setTimeout(done, 300))', 'run:(() => { if (!document.querySelector(".ho-page").textContent.includes("## Summary")) throw new Error("no summary"); })()']],
   ['long-title-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', [`init:${longTitle}`, ofTitle, '.tv-head']],
   ['long-title-list', 'chat?list=threads&show=all', '#threadlist [role=option]',
     [`init:${longTitle}`, 'go:Promise.resolve("chat?list=threads&show=all")', '#threadlist [role=option]']],
