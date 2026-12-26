@@ -52,7 +52,7 @@ function home(lines: Array<Line | string>, repos = [picked(one)]): string {
 }
 const run = (dir: string, days?: number): ReturnType<typeof compare> => compare(dir, { now: NOW, env, ...(days === undefined ? {} : { days }) });
 
-type Row = 'both' | 'missed' | 'midTurn' | 'entireOwn';
+type Row = 'both' | 'missed' | 'early' | 'entireOwn';
 const BEFORE = MADE - 1000;
 const AFTER = MADE + 1000;
 const OLD = { began: SINCE - 1 };
@@ -63,20 +63,21 @@ describe('a commit and the session its checkpoint names', () => {
     ['a stop before the commit', 'both', [['stop', BEFORE]]],
     ['no note at all', 'missed', []],
     ['a session-start alone', 'missed', [['session-start', BEFORE]]],
+    ["a prompt in the commit's own second", 'both', [['prompt', MADE + 999]]],
     ['a prompt after the commit', 'missed', [['prompt', AFTER, { began: SINCE + 1 }]]],
     ['a session that began after since and lost its first notes', 'missed', [['stop', AFTER, { began: SINCE }]]],
     ['a later note without began', 'missed', [['stop', AFTER]]],
-    ['an old session in the middle of a turn', 'midTurn', [['stop', AFTER, OLD]]],
-    ['a turn that was compacted', 'midTurn', [['session-start', BEFORE, OLD], ['stop', AFTER, OLD]]],
+    ['an old session in the middle of a turn', 'early', [['stop', AFTER, OLD]]],
+    ['a turn that was compacted', 'early', [['session-start', BEFORE, OLD], ['stop', AFTER, OLD]]],
     ["a project with Entire's own hooks", 'entireOwn', [['prompt', BEFORE, { by: 'project' }]]],
     ['hooks in the project from the middle of the session on', 'both', [['prompt', BEFORE], ['stop', AFTER, { by: 'project' }]]],
     ['a note of another session or repository', 'missed', [['prompt', BEFORE, { session: 's2' }], ['prompt', BEFORE, { shared: '/x/.git' }]]],
     ['damaged lines', 'missed', ['{', '', 'null', '{"at":1,"event":"prompt","session":"s1"}']],
   ])('%s: %s', async (_name, row, lines) => {
     const got = await run(home(lines));
-    const found = { both: got.both, missed: got.missed.filter((m) => m.sha === sha).length, midTurn: got.midTurn, entireOwn: got.entireOwn };
+    const found = { both: got.both, missed: got.missed.filter((m) => m.sha === sha).length, early: got.early, entireOwn: got.entireOwn };
     // Two commits name the session, each is one pair.
-    expect(found).toEqual({ both: 0, missed: 0, midTurn: 0, entireOwn: 0, [row]: row === 'missed' ? 1 : 2 });
+    expect(found).toEqual({ both: 0, missed: 0, early: 0, entireOwn: 0, [row]: row === 'missed' ? 1 : 2 });
     expect(got.from).toEqual([{ repo: 'one', at: SINCE }]);
   });
 
@@ -84,15 +85,19 @@ describe('a commit and the session its checkpoint names', () => {
     expect((await run(home([]))).missed).toContainEqual({ repo: 'one', sha, title: 'Add the limit', at: MADE, session: 's1' });
   });
 
-  it('wants the note from before the work, also after a rebase', async () => {
-    const dir = join(root, 'rebased');
+  it.each<[string, Row, number, number[]]>([
+    ['made after since, noted only between', 'missed', MADE - DAY, [BEFORE]],
+    ['made before since', 'early', SINCE - 1000, [BEFORE]],
+    ['made before since, noted before that', 'both', SINCE - 1000, [SINCE - 2000]],
+  ])('wants the note from before the work, also after a rebase: %s', async (_name, row, made, notes) => {
+    const dir = mkdtempSync(join(root, 'rebased-'));
     newRepo(dir);
     commit(dir, 'Rebased' + trailer('A'), [], iso(MADE));
     // As a rebase leaves it: the first date as the author's, a later one as the committer's.
-    git(dir, ['commit', '--amend', '-q', '--allow-empty', '--no-edit', '--date', iso(MADE - DAY)], '', { GIT_COMMITTER_DATE: iso(MADE) });
+    git(dir, ['commit', '--amend', '-q', '--allow-empty', '--no-edit', '--date', iso(made)], '', { GIT_COMMITTER_DATE: iso(MADE) });
     checkpoint(dir, 'A', [['s1']]);
-    const got = await run(home([['prompt', BEFORE, { shared: join(dir, '.git') }]], [picked(dir)]));
-    expect([got.both, got.missed.length]).toEqual([0, 1]);
+    const got = await run(home(notes.map((at): Line => ['prompt', at, { shared: join(dir, '.git') }]), [picked(dir)]));
+    expect({ both: got.both, missed: got.missed.length, early: got.early }).toEqual({ both: 0, missed: 0, early: 0, [row]: 1 });
   });
 });
 
@@ -142,6 +147,7 @@ describe('a checkpoint that is not on this computer', () => {
 describe('noted without a checkpoint', () => {
   it.each<[string, Line[], string[]]>([
     ['a commit in the turn', [['prompt', BEFORE, { session: 's9' }], ['stop', AFTER, { session: 's9' }]], ['s9']],
+    ["a prompt in the commit's own second", [['prompt', MADE + 999, { session: 's9' }], ['stop', AFTER, { session: 's9' }]], ['s9']],
     ['a commit between two turns', [['prompt', BEFORE - 2000, { session: 's9' }], ['stop', BEFORE, { session: 's9' }], ['stop', AFTER, { session: 's9' }]], []],
     ['a turn without its stop', [['prompt', BEFORE, { session: 's9' }]], []],
     ['a session a checkpoint names', [['prompt', BEFORE], ['stop', AFTER]], []],
@@ -165,6 +171,6 @@ describe('what cannot be read', () => {
     writeFileSync(join(dir, 'entire.json'), JSON.stringify({ repos: [picked(join(root, 'gone'))] }));
     mkdirSync(join(dir, 'x'));
     expect((await run(dir)).reason).toBe('a repository on this computer cannot be read');
-    expect(await compare(join(root, 'no-home'))).toEqual({ from: [], both: 0, missed: [], unrecorded: [], midTurn: 0, entireOwn: 0, elsewhere: 0 });
+    expect(await compare(join(root, 'no-home'))).toEqual({ from: [], both: 0, missed: [], unrecorded: [], early: 0, entireOwn: 0, elsewhere: 0 });
   });
 });

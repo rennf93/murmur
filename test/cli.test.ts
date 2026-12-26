@@ -2164,11 +2164,13 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
       process.env.MURMUR_HANDLE = 'noted';
       hostState.host = hostOf(9001, 'S1');
       rmSync(noteFile(), { recursive: true, force: true });
+      vi.doUnmock('../src/entire-record.js');
     });
 
     it.each([
       ['compare on', (): void => writeFileSync(join(busHome, 'entire.json'), on), true],
       ['a damaged entire.json', (): void => writeFileSync(join(busHome, 'entire.json'), '{'), false],
+      ['a file that an update is replacing', (): void => { writeFileSync(join(busHome, 'entire.json'), on); vi.doMock('../src/entire-record.js', () => { throw new Error('gone'); }); }, false],
       ['notes that cannot be written', (): void => { writeFileSync(join(busHome, 'entire.json'), on); mkdirSync(noteFile()); }, false],
     ])('answers as without it with %s', async (_name, set, noted) => {
       expect(plain.out).toContain('@crew');

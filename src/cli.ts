@@ -275,9 +275,9 @@ async function cmdHook(args: string[], out: Sink, err: Sink): Promise<number> {
     return 1;
   }
   const stdinText = await readAllStdin();
-  // Beside the hook, not before it: it changes neither what is printed nor the exit code.
+  // Beside the hook, not before it: it changes neither what is printed nor the exit code. An update may be replacing the file.
   const noted = client === 'claude' && ['session-start', 'prompt', 'stop', 'session-end'].includes(event)
-    ? import('./entire-record.js').then((m) => m.record(event, stdinText))
+    ? import('./entire-record.js').then((m) => m.record(event, stdinText)).catch(() => {})
     : undefined;
   const outcome = await runHook(event, stdinText, process.env, { client: client as HookClient });
   out(withNewline(outcome.stdout));
@@ -704,7 +704,7 @@ async function entireCompare(args: string[], json: boolean, out: Sink, err: Sink
     ...result.missed.map((m) => '  ' + m.sha.slice(0, 10) + ' ' + m.repo + ' ' + m.title + ' (session ' + m.session + ')'),
     'noted by murmur, without a checkpoint: ' + String(result.unrecorded.length),
     ...result.unrecorded.map((u) => '  ' + u.repo + ' (session ' + u.session + ')'),
-    'in the middle of a turn when compare went on: ' + String(result.midTurn),
+    'from before compare went on: ' + String(result.early),
     'left to Entire\'s own hooks in the project: ' + String(result.entireOwn),
     'checkpoint not on this computer: ' + String(result.elsewhere),
     ...(result.reason === undefined ? [] : ['not all could be read: ' + result.reason]),

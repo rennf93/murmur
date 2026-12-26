@@ -13,7 +13,8 @@ export interface Compared {
   both: number;
   missed: Pair[];
   unrecorded: Array<{ repo: string; session: string }>;
-  midTurn: number;
+  // From before compare went on: a turn that was under way, or work renewed since by a rebase or an amend.
+  early: number;
   entireOwn: number;
   // Commits that name a checkpoint of which nothing is on this computer.
   elsewhere: number;
@@ -21,6 +22,8 @@ export interface Compared {
 }
 
 const DAY_MS = 86_400_000;
+// Git keeps whole seconds, a note milliseconds: a commit's time ends with its second.
+const SECOND = 999;
 const CHECKPOINT = /^[0-9A-Za-z]{26}$/;
 
 // In the order they were noted. A damaged line is passed over: what it would have shown counts as missed.
@@ -51,7 +54,7 @@ function duringTurn(notes: Note[], commits: number[]): boolean {
     if (note.event === 'prompt') prompt = note.at;
     if (note.event !== 'stop' || prompt === undefined) continue;
     const from = prompt;
-    if (commits.some((at) => at >= from && at <= note.at)) return true;
+    if (commits.some((at) => at + SECOND >= from && at <= note.at)) return true;
     prompt = undefined;
   }
   return false;
@@ -61,7 +64,7 @@ export async function compare(home: string, opts: { days?: number; now?: number 
   const now = opts.now ?? Date.now();
   const earliest = now - Math.min(opts.days ?? 7, 30) * DAY_MS;
   const all = notesOf(home);
-  const result: Compared = { from: [], both: 0, missed: [], unrecorded: [], midTurn: 0, entireOwn: 0, elsewhere: 0 };
+  const result: Compared = { from: [], both: 0, missed: [], unrecorded: [], early: 0, entireOwn: 0, elsewhere: 0 };
   for (const repo of readEntire(home).repos) {
     const from = Math.max(repo.since, earliest);
     result.from.push({ repo: repo.name, at: from });
@@ -93,8 +96,8 @@ export async function compare(home: string, opts: { days?: number; now?: number 
             counted.add(session);
             const notes = sessions.get(session) ?? [];
             if (own(notes)) result.entireOwn += 1;
-            else if (notes.some((n) => (n.event === 'prompt' || n.event === 'stop') && n.at <= made)) result.both += 1;
-            else if (notes.some((n) => n.at > made && typeof n.began === 'number' && n.began < repo.since)) result.midTurn += 1;
+            else if (notes.some((n) => (n.event === 'prompt' || n.event === 'stop') && n.at <= made + SECOND)) result.both += 1;
+            else if (made < repo.since || notes.some((n) => n.at > made && typeof n.began === 'number' && n.began < repo.since)) result.early += 1;
             else result.missed.push({ repo: repo.name, sha: commit.sha, title: commit.title, at: commit.at, session });
           });
         }
