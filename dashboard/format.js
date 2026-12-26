@@ -77,6 +77,9 @@ export function lineUnder(title, latest, people) {
 }
 export const isArchived = (hd) => !!(peerOf(hd) && peerOf(hd).archived);
 export const plural = (n, one, many) => fmtN(n) + ' ' + (n === 1 ? one : many);
+export const urlOf = (address) => { try { return new URL(address); } catch (_) { return {}; } };
+/** Whether others on the way can read what goes there: http, and not to this computer. */
+export const openToAll = (address) => urlOf(address).protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(urlOf(address).hostname);
 /** Who reads what the assistant is asked, or null where it stays on the network. */
 export function companyOf({ provider, model, local }) {
   if (provider === 'local') return null;

@@ -5430,6 +5430,8 @@ describe('the assistant over the wire', () => {
     expect(await ask(page, { action: 'reload' })).toMatchObject({ on: true });
     expect(await ask(page, { action: 'models', provider: 'codex' })).toEqual({ models: ['m1'] });
     expect(await ask(page, { action: 'models', provider: 'local', address: 'nonsense' })).toEqual({ reason: 'give the address of the server first' });
+    expect(await ask(page, { action: 'models', provider: 'local', address: 'http://pc.lan', key: 'typed' })).toEqual({ models: ['m1'] });
+    await expect(ask(page, { action: 'models', provider: 'local', address: 'http://pc.lan', key: 'a b' })).rejects.toMatchObject({ code: 'bad_request', message: 'a key is at most 200 characters without spaces' });
     expect(await ask(page, { action: 'try' })).toMatchObject({ ok: true, threads: [{ threadId: sent.threadId, title: TITLE }] });
     expect(await ask(page, { action: 'undo', change: 99 })).toEqual({ undone: false });
   });

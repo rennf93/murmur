@@ -1701,6 +1701,88 @@ describe('the Assistant section in Settings', () => {
     expect(got.posted).toEqual([{ url: 'api/assistant/models', body: { provider: 'local', address: 'http://127.0.0.1:8080' } }]);
   });
 
+  const type = (got: { k: (name: string) => El; press: (name: string) => void }, name: string, value: string): void => {
+    const box = got.k(name);
+    box.value = value;
+    (box.listeners.input as () => void)();
+    got.press('save-' + name);
+  };
+
+  it.each<[string, object, string, string | null]>([
+    ['another provider', { hasKey: true }, '', null],
+    ['a server without a key', { provider: 'local', address: 'http://pc.lan', hasKey: false }, 'Only for a server that asks for one.', ''],
+    ['a key over http to another computer', { provider: 'local', address: 'http://pc.lan', hasKey: true }, 'The key travels unencrypted.', 'set'],
+    ['a key to this computer', { provider: 'local', address: 'http://127.0.0.1:8080', hasKey: true }, 'Save it empty to remove it.', 'set'],
+    ['a key over https', { provider: 'local', address: 'https://pc.lan', hasKey: true }, 'Save it empty to remove it.', 'set'],
+  ])('has a field for the key of a local server: %s', async (_, more, said, placeholder) => {
+    const got = await assistant(view(more));
+    const box = got.k('key') as El | undefined;
+    expect(box === undefined ? null : box.attrs.placeholder).toBe(placeholder);
+    if (box !== undefined) expect([box.attrs.type, box.value]).toEqual(['password', '']);
+    expect(got.sec.textContent).toContain(said);
+    expect(got.sec.textContent.includes('unencrypted')).toBe(said.includes('unencrypted'));
+  });
+
+  it('saves a key, and removes it with an empty field', async () => {
+    const local = { provider: 'local', address: 'http://pc.lan', local: true };
+    const got = await assistant(view({ ...local, hasKey: false }), { assistant: view({ ...local, hasKey: true }) });
+    type(got, 'key', 'typed');
+    await vi.waitFor(() => expect(got.k('key').attrs.placeholder).toBe('set'));
+    got.press('save-key');
+    await vi.waitFor(() => expect(got.posted.map((p) => p.body)).toEqual([{ key: 'typed' }, { key: null }]));
+  });
+
+  it('sends a key typed for a server being chosen with its list and its model, and to no other address', async () => {
+    const got = await assistant(view({ hasKey: false }), { models: { models: ['qwen'] }, assistant: view({ provider: 'local' }) });
+    const listed = (n: number) => vi.waitFor(() => expect(got.posted).toHaveLength(n));
+    got.press('provider:local');
+    expect(got.k('key')).toBeUndefined();
+    type(got, 'address', 'http://pc.lan');
+    await listed(1);
+    await vi.waitFor(() => expect(got.k('key')).toBeDefined());
+    type(got, 'key', 'typed');
+    await listed(2);
+    await vi.waitFor(() => expect(got.k('key').attrs.placeholder).toBe('set'));
+    type(got, 'address', 'http://nas.lan');
+    await listed(3);
+    await vi.waitFor(() => expect(got.k('key').attrs.placeholder).toBe(''));
+    type(got, 'key', 'other');
+    await listed(4);
+    await vi.waitFor(() => expect(got.k('model:qwen')).toBeDefined());
+    got.press('model:qwen');
+    await listed(5);
+    expect(got.posted.map((p) => p.body)).toEqual([
+      { provider: 'local', address: 'http://pc.lan' }, { provider: 'local', address: 'http://pc.lan', key: 'typed' },
+      { provider: 'local', address: 'http://nas.lan' }, { provider: 'local', address: 'http://nas.lan', key: 'other' },
+      { provider: 'local', model: 'qwen', address: 'http://nas.lan', key: 'other' }]);
+  });
+
+  it('drops a list that comes after the address or the key it was asked with has changed', async () => {
+    const lists: Array<(list: unknown) => void> = [];
+    const got = await assistant(view({ hasKey: false }), { get models() { return new Promise((done) => { lists.push(done); }); } });
+    const asked = (n: number) => vi.waitFor(() => expect(lists).toHaveLength(n));
+    got.press('provider:local');
+    type(got, 'address', 'http://pc.lan');
+    await asked(1);
+    type(got, 'address', 'http://nas.lan');
+    await asked(2);
+    type(got, 'key', 'typed');
+    await asked(3);
+    lists[2]!({ models: ['of-nas'] });
+    await vi.waitFor(() => expect(got.k('model:of-nas')).toBeDefined());
+    lists[0]!({ models: ['of-pc'] });
+    lists[1]!({ reason: 'the server asks for a key' });
+    await new Promise((done) => setImmediate(done));
+    expect(got.k('model:of-nas')).toBeDefined();
+    expect(got.k('model:of-pc')).toBeUndefined();
+    expect(got.sec.textContent).not.toContain('asks for a key');
+  });
+
+  it.each([[true, 'KeySet'], [false, 'KeyNone']])('says on another device only whether there is a key: %s', async (hasKey, said) => {
+    const got = await assistant(view({ here: false, provider: 'local', local: true, hasKey }));
+    expect(got.sec.textContent).toContain(said);
+  });
+
   it('shows the newest five changes, and the rest with their count on a press', async () => {
     const changes = [1, 2, 3, 4, 5, 6, 7].map((id) => change({ id, title: 'Change ' + String(id) }));
     const got = await assistant(view({ changes }));

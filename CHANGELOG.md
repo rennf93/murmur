@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- A **Key** for a local model server that asks for one, under **Settings**, **Assistant**. It goes only to the address it was saved with and is never shown again.
+
 ### Changed
 
 - A local model has no **Daily limit**, and **Settings** says so in place of the field. This holds for Local, and now also for Hummin models on a server of your own, whose calls no longer use up the limit of a paid model.

@@ -7,7 +7,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DamagedFile, browserName } from './access.js';
 import type { Access } from './access.js';
-import { AssistantFile, offSetup, validLimit, validModel } from './assistant.js';
+import { AssistantFile, BAD_KEY, offSetup, validKey, validLimit, validModel } from './assistant.js';
 import { WorkFile, offWork } from './commits.js';
 import type { AssistantSetup } from './assistant.js';
 import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } from './address.js';
@@ -903,7 +903,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         throw e;
       }
     }
-    const view = { ...state, ...setup, here, local: isLocal(setup.provider, setup.model), ...(damaged ? { reason: 'the setup file is damaged' } : {}) };
+    const { key, ...shown } = setup;
+    const view = { ...state, ...shown, hasKey: key !== null, here, local: isLocal(setup.provider, setup.model), ...(damaged ? { reason: 'the setup file is damaged' } : {}) };
     if (here) {
       return view;
     }
@@ -923,14 +924,17 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     check('provider', (v) => (PROVIDERS as readonly unknown[]).includes(v), 'provider must be one of ' + PROVIDERS.join(', '));
     check('model', validModel, 'a model is a name of at most 200 characters');
     check('address', (v) => v === null || validServer(v) !== null, 'the address is http or https with nothing after the name and port');
+    check('key', validKey, BAD_KEY);
     check('limit', validLimit, 'the daily limit is a whole number of tokens, 1 or more');
-    const patch = Object.fromEntries(['on', 'provider', 'model', 'address', 'limit'].filter((n) => b[n] !== undefined).map((n) => [n, b[n]])) as Partial<AssistantSetup>;
+    const patch = Object.fromEntries(['on', 'provider', 'model', 'address', 'key', 'limit'].filter((n) => b[n] !== undefined).map((n) => [n, b[n]])) as Partial<AssistantSetup>;
     if (typeof patch.address === 'string') {
       patch.address = validServer(patch.address);
     }
     try {
       new AssistantFile(access.home).update((s) => {
-        Object.assign(s, patch);
+        // The key belongs to one address: another gets one only with the request that names it.
+        const moved = patch.address !== undefined && patch.address !== validServer(s.address);
+        Object.assign(s, moved ? { key: null } : {}, patch);
       });
     } catch (e) {
       // Its message holds the path.
@@ -943,7 +947,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       throw new MurmurError('bad_request', 'set it on the computer that runs murmur');
     }
     if (path === '/api/assistant/models') {
-      return askAssistant({ action: 'models', provider: b.provider, ...(b.address === undefined ? {} : { address: b.address }) });
+      return askAssistant({ action: 'models', provider: b.provider, ...(b.address === undefined ? {} : { address: b.address }), ...(b.key === undefined ? {} : { key: b.key }) });
     }
     if (path === '/api/assistant/try') {
       return askAssistant({ action: 'try' });

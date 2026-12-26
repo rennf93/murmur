@@ -269,6 +269,9 @@ describe('the demo in the docs', () => {
     expect((await demo('/api/assistant', { limit: 0 })).error.code).toBe('bad_request');
     expect(await demo('/api/assistant', { address: 'http://pc.lan:8080/' })).toMatchObject({ address: 'http://pc.lan:8080' });
     expect((await demo('/api/assistant/models', { provider: 'local' })).models.length).toBeGreaterThan(0);
+    expect((await demo('/api/assistant', { key: 'a b' })).error.code).toBe('bad_request');
+    expect((await demo('/api/assistant', { key: 'typed' })).hasKey).toBe(true);
+    expect((await demo('/api/assistant', { address: 'http://nas.lan' })).hasKey).toBe(false);
     await demo('/api/assistant', { provider: 'claude', model: 'haiku' });
     const before = (await demo('/api/assistant')).used;
     const tried = await demo('/api/assistant/try', {});

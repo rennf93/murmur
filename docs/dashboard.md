@@ -382,7 +382,7 @@ Moving between pages keeps, in that tab, the list's tab, filter, kinds, person a
 
 Open **Settings**, **Assistant**. It is off until you turn it on. It gives new threads a short title, and a team or a theme. Set it on the computer that runs murmur; other devices only see what is set.
 
-- **Provider**: **Claude**, **Codex**, **Hummin** or **Local**. The switch says who gets the text: Anthropic, OpenAI, the company behind the Hummin model, or your own server when that model runs there. With Local, nothing leaves your network. Local needs the **Address** of a server you run.
+- **Provider**: **Claude**, **Codex**, **Hummin** or **Local**. The switch says who gets the text: Anthropic, OpenAI, the company behind the Hummin model, or your own server when that model runs there. With Local, nothing leaves your network. Local needs the **Address** of a server you run, and its **Key** if it asks for one. The key goes to that address only and is never shown again: a new address drops it, and an empty field saved removes it. With `http` to another computer it travels unencrypted.
 - **Model**: type a name and press **Save**, or press **Show models** to ask the provider for its list. A new provider takes effect when you choose its model.
 - **Daily limit**: tokens a day, 50,000 by default. At the limit the assistant waits for the next day. A local model has none, and its calls are not counted: any model with Local, and in Hummin those whose provider is a server of your own, named like `llamacpp-studio-9980`.
 - **Try it**: names up to three recent threads and changes nothing. It costs tokens.

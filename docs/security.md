@@ -52,7 +52,7 @@ A pattern cannot know every key. A short password in plain words, or a secret wr
 
 ### Where the settings are kept
 
-`assistant.json` and `work.json` in the murmur home. Only the computer that runs murmur can change them through the dashboard, and only the dashboard's own connection can ask the broker to use them. A program of the same user can read and write these files, as it can read the `token` file. murmur trusts such a program: see the first lines of this page.
+`assistant.json` and `work.json` in the murmur home (0600). The key of a local server is in `assistant.json` as it is. It goes to the address it was saved with and to no other, and no page, session, error or log shows it. Only the computer that runs murmur can change them through the dashboard, and only the dashboard's own connection can ask the broker to use them. A program of the same user can read and write these files, as it can read the `token` file. murmur trusts such a program: see the first lines of this page.
 
 Commits, titles and the answers about them are kept in the database (0600). A session never reads them.
 

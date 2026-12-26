@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { damaged, block, readObject, replaceFile } from './jsonfile.js';
 import { ModelError, PROVIDERS, isLocal, openModels } from './models.js';
 import type { Answer, Models, Provider, Question } from './models.js';
-import { validServer } from './ntfy.js';
+import { TOKEN_RE, validServer } from './ntfy.js';
 import type { AssistantChange, AssistantModelsResult, AssistantSettings, AssistantState, AssistantTryResult } from './protocol.js';
 import type { ConversationPart, Store } from './store.js';
 import { secret } from './secrets.js';
@@ -50,15 +50,17 @@ const PAUSED = 'the assistant pauses after a failed call';
 const UNREADABLE = 'the answer cannot be read';
 export const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
-export const offSetup = (): AssistantSetup => ({ on: false, provider: 'claude', model: 'haiku', address: null, limit: 50_000 });
+export const offSetup = (): AssistantSetup => ({ on: false, provider: 'claude', model: 'haiku', address: null, key: null, limit: 50_000 });
 
 // Handed to a command as one argument, so it may not look like a flag.
 export const validModel = (v: unknown): v is string => typeof v === 'string' && v.length <= 200 && /^[^-\s]/.test(v) && !CONTROL.test(v);
 export const validLimit = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= LIMIT_MAX;
+export const validKey = (v: unknown): v is string | null => v === null || (typeof v === 'string' && TOKEN_RE.test(v));
+export const BAD_KEY = 'a key is at most 200 characters without spaces';
 
 function validSetup(s: AssistantSetup): boolean {
   const address = s.address === null || validServer(s.address) !== null;
-  return typeof s.on === 'boolean' && PROVIDERS.includes(s.provider) && validModel(s.model) && address && validLimit(s.limit);
+  return typeof s.on === 'boolean' && PROVIDERS.includes(s.provider) && validModel(s.model) && address && validKey(s.key) && validLimit(s.limit);
 }
 
 // assistant.json: the broker reads it, the dashboard server writes it.
@@ -258,9 +260,18 @@ export class Assistant {
     };
   }
 
-  async models(provider: Provider, address: string | null): Promise<AssistantModelsResult> {
-    const at = provider === 'local' ? validServer(address ?? this.setup.address) : null;
-    return provider === 'local' && at === null ? { reason: NO_ADDRESS } : this.asker.list(provider, at);
+  async models(provider: Provider, address: string | null, key?: string | null): Promise<AssistantModelsResult> {
+    if (provider !== 'local') {
+      return this.asker.list(provider, null);
+    }
+    const own = validServer(this.setup.address);
+    const at = address === null ? own : validServer(address);
+    if (at === null) {
+      return { reason: NO_ADDRESS };
+    }
+    // The stored key goes to its own address and no other.
+    const stored = at === own ? this.setup.key : null;
+    return this.asker.list(provider, at, key === undefined ? stored : key);
   }
 
   // Titles for up to three threads, changing nothing.
@@ -537,13 +548,14 @@ export class Assistant {
   }
 
   private async call(question: Question, threads: number): Promise<Answer | Failed> {
-    const { provider, model, address } = this.setup;
+    const { provider, model } = this.setup;
+    const { address, key } = provider === 'local' ? this.setup : { address: null, key: null };
     const at = Date.now();
     const record = (tokens: number, ms: number, error: string | null): void => {
       this.store.assistantCall({ at, provider, model, threads, tokens, ms, error });
     };
     try {
-      const got = await this.asker.ask(provider, model, question, provider === 'local' ? address : null);
+      const got = await this.asker.ask(provider, model, question, address, key);
       record(got.tokens, got.ms, null);
       return got;
     } catch (e) {

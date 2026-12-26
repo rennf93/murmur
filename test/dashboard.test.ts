@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
 import { Socket } from 'node:net';
@@ -1367,9 +1367,9 @@ describe('the assistant routes', () => {
   const settings = { on: false, provider: 'claude', model: 'haiku', limit: 50_000 };
 
   it('shows the settings with the state, and another device no address or words of a provider', async () => {
-    expect(await view()).toEqual({ here: true, local: false, ...STATE, ...settings, address: null });
+    expect(await view()).toEqual({ here: true, local: false, hasKey: false, ...STATE, ...settings, address: null });
     access.set({ sharing: true });
-    expect(await view(true)).toEqual({ here: false, local: false, ...settings, used: 9, changes: [], pausedUntil: 7 });
+    expect(await view(true)).toEqual({ here: false, local: false, hasKey: false, ...settings, used: 9, changes: [], pausedUntil: 7 });
     access.set({ sharing: false });
   });
 
@@ -1382,15 +1382,39 @@ describe('the assistant routes', () => {
   });
 
   it.each<[Record<string, unknown>]>([
-    [{ on: 'yes' }], [{ provider: 'gemini' }], [{ model: '-x' }], [{ address: 'http://a/b' }], [{ limit: 1.5 }],
+    [{ on: 'yes' }], [{ provider: 'gemini' }], [{ model: '-x' }], [{ address: 'http://a/b' }], [{ limit: 1.5 }], [{ key: 'a b' }], [{ key: '' }],
   ])('refuses %j and writes nothing', async (body) => {
     expect((await post(body)).status).toBe(400);
     expect(existsSync(join(home, 'assistant.json'))).toBe(false);
   });
 
+  it('keeps a key for one address, in a file only the owner can read, and shows it nowhere', async () => {
+    const KEY = 'pc-lan' + '-42';
+    const stored = async (body: object): Promise<string | null> => {
+      const res = await post(body);
+      expect(JSON.stringify(res.body)).not.toContain(KEY);
+      expect(res.body.hasKey).toBe(file.read().key !== null);
+      return file.read().key;
+    };
+    expect(await stored({ provider: 'local', address: 'http://pc.lan', key: KEY })).toBe(KEY);
+    expect(statSync(join(home, 'assistant.json')).mode & 0o777).toBe(0o600);
+    expect(await stored({ address: 'http://pc.lan:80/', model: 'qwen' })).toBe(KEY);
+    access.set({ sharing: true });
+    const away = await view(true);
+    access.set({ sharing: false });
+    expect([away.hasKey, JSON.stringify(away).includes(KEY)]).toEqual([true, false]);
+    expect(await stored({ address: 'http://nas.lan' })).toBeNull();
+    expect(await stored({ address: 'http://pc.lan', key: KEY })).toBe(KEY);
+    expect(await stored({ key: null })).toBeNull();
+    await stored({ key: KEY });
+    expect(await stored({ address: null })).toBeNull();
+  });
+
   it('asks the broker for models, a try and an undo', async () => {
     expect((await post({ provider: 'local', address: 'http://pc.lan' }, '/api/assistant/models')).body).toEqual({ models: ['m1'] });
     expect(fake.request).toHaveBeenLastCalledWith({ type: 'assistant', action: 'models', provider: 'local', address: 'http://pc.lan' });
+    await post({ provider: 'local', address: 'http://pc.lan', key: 'typed' }, '/api/assistant/models');
+    expect(fake.request).toHaveBeenLastCalledWith({ type: 'assistant', action: 'models', provider: 'local', address: 'http://pc.lan', key: 'typed' });
     await post({ provider: 'claude' }, '/api/assistant/models');
     expect(fake.request).toHaveBeenLastCalledWith({ type: 'assistant', action: 'models', provider: 'claude' });
     expect((await post({}, '/api/assistant/try')).body).toEqual({ ok: false, reason: 'no' });
@@ -1437,7 +1461,7 @@ describe('the assistant routes', () => {
     expect(await view()).toMatchObject({ here: true, old: true });
     expect((await post({}, '/api/assistant/try')).status).toBe(409);
     responder = () => { throw new MurmurError('broker_down', 'the broker is not running'); };
-    expect(await view()).toEqual({ here: true, local: false, ...settings, address: null });
+    expect(await view()).toEqual({ here: true, local: false, hasKey: false, ...settings, address: null });
     responder = () => { throw new MurmurError('bad_request', 'only the dashboard sets up the assistant'); };
     expect((await call(dash, 'GET', '/api/assistant')).status).toBe(400);
     expect((await post({ on: true })).status).toBe(400);

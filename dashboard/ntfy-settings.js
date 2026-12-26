@@ -2,13 +2,11 @@
    what is typed and not saved, by field, and the page's kit. */
 import { h } from './dom.js';
 import { api } from './api.js';
-import { DATE_SHORT, TIME, now } from './format.js';
+import { DATE_SHORT, TIME, now, openToAll, urlOf } from './format.js';
 import { copyBtn, toast } from './windows.js';
 
 const OFF = 'Tells your phone through ntfy when a session waits for your answer.';
 const nameOfGroup = (group) => (group === null ? 'Threads without a group' : '@' + group);
-const urlOf = (server) => { try { return new URL(server); } catch (_) { return {}; } };
-const openToAll = (v) => v.hasToken && urlOf(v.server).protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(urlOf(v.server).hostname);
 
 async function groupsFor(v) {
   if (!v.on || !v.here) return [];
@@ -49,7 +47,7 @@ function field(ph, k, label, value, more, save) {
 function serverRows(ph) {
   const { v, kit } = ph;
   const notes = [urlOf(v.server).hostname === 'ntfy.sh' ? 'On ntfy.sh, whoever knows a topic\'s name can read it.' : null,
-    openToAll(v) ? 'The token travels unencrypted.' : null].filter(Boolean).join(' ');
+    v.hasToken && openToAll(v.server) ? 'The token travels unencrypted.' : null].filter(Boolean).join(' ');
   return [
     kit.row('Server', notes || null, h('div', { class: 'set-ctl' }, field(ph, 'server', 'Server', v.server, {}, (server) => ({ server }))), true),
     kit.row('Token', 'Only for a server that asks for one.', h('div', { class: 'set-ctl' },

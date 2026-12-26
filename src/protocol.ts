@@ -955,6 +955,8 @@ export interface AssistantMessage {
   // With models: the provider, and for local the address.
   provider?: Provider;
   address?: string | null;
+  // With models: a key for that address. Left out, the stored one, if the address is the stored one too.
+  key?: string | null;
   // With undo, as change: the change to take back.
   change?: number;
 }
@@ -966,6 +968,8 @@ export interface AssistantSettings {
   model: string;
   // Only the local provider has one.
   address: string | null;
+  // For the server at that address and no other. It is written and never shown: a view says hasKey.
+  key: string | null;
   // Tokens a day, over all calls to models that are not local.
   limit: number;
 }
@@ -1004,9 +1008,9 @@ export interface AssistantState {
 // old, and used and changes are missing, as when it is down.
 export type AssistantView =
   | { remote: true }
-  | (Partial<AssistantState> & Omit<AssistantSettings, 'address'> & { here: boolean; local: boolean; address?: string | null; old?: true });
+  | (Partial<AssistantState> & Omit<AssistantSettings, 'address' | 'key'> & { here: boolean; local: boolean; hasKey: boolean; address?: string | null; old?: true });
 
-// POST /api/assistant/models takes { provider, address? } and /try takes {}.
+// POST /api/assistant/models takes { provider, address?, key? } and /try takes {}.
 export type AssistantModelsResult = { models: string[] } | { reason: string };
 export type AssistantTryResult =
   | { ok: true; threads: Array<{ threadId: number; title: string; team: string | null; theme: string }>; tokens: number; ms: number }
