@@ -75,13 +75,16 @@ const textsOf = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x
 const NO_ANSWER = { reason: 'not an answer to that question' };
 
 // What is left out of an entry is what Enter keeps.
-function choiceOf(offer: Offer, entry: Fields): Choice | null {
-  if (offer.asIs) return (entry.place ?? 'as-is') === 'as-is' && !entry.whole ? { offer, place: 'as-is', whole: false, same: false } : null;
+function choiceOf(offer: Offer, entry: Fields): Choice | { reason: string } {
+  if (offer.asIs) {
+    return (entry.place ?? 'as-is') === 'as-is' && !entry.whole ? { offer, place: 'as-is', whole: false, same: false }
+      : { reason: offer.repo.name + ': Entire was set up there by somebody else; close this window and open it again' };
+  }
   const place = entry.place ?? offer.place;
   const whole = entry.whole ?? offer.whole;
-  if ((place !== 'here' && place !== 'private' && place !== 'code') || typeof whole !== 'boolean') return null;
-  const remote = place === 'private' ? entry.remote || offer.remote : undefined;
-  if (place === 'private' && !isRemote(remote)) return null;
+  if ((place !== 'here' && place !== 'private' && place !== 'code') || typeof whole !== 'boolean') return NO_ANSWER;
+  const remote = place === 'private' ? entry.remote ?? offer.remote : undefined;
+  if (place === 'private' && !isRemote(remote)) return { reason: offer.repo.name + ': name the repository as github:owner/name or gitlab:owner/name' };
   const { ours, before, repo } = offer;
   const same = ours && before !== undefined && before.place !== 'as-is' && repo.hooked && before.place === place && before.remote === remote && offer.whole === whole;
   return { offer, place, ...(remote === undefined ? {} : { remote: remote as string }), whole, same };
@@ -115,14 +118,14 @@ export function planOf(list: Listed, answer: unknown): Plan | { reason: string }
     picks.push(above);
   }
   const chosen = [...new Set([...entries.keys(), ...picks.flatMap((a) => a.repos.map((r) => r.shared))])];
-  if (chosen.length === 0 && offers.size > 0) return { reason: 'not a choice: none' };
+  if (chosen.length === 0 && offers.size > 0) return { reason: 'pick at least one repository' };
 
   const plan: Plan = { mode, repos: chosen.map((shared) => offers.get(shared)!), choices: [], unpicked: [], folders: picks, writes: [] };
   plan.unpicked = [...journalOf(list.before)].filter((shared) => !chosen.includes(shared));
   if (mode === 'record') {
     for (const offer of plan.repos) {
       const choice = choiceOf(offer, entries.get(offer.repo.shared) ?? {});
-      if (choice === null) return NO_ANSWER;
+      if ('reason' in choice) return choice;
       plan.choices.push(choice);
     }
     if (words !== undefined) {

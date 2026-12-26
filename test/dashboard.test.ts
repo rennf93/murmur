@@ -1572,6 +1572,10 @@ describe('the Entire routes', () => {
   const said = (a: Answer): [number, unknown] => [a.status, (a.body.error as { message: string } | undefined)?.message];
   const sessions = (msg: Record<string, unknown>): unknown => (msg.type === 'status' ? { peers: [{ cwd: work, machine: hostname() }, { cwd: '/elsewhere', machine: 'other' }] } : {});
   const record = (...repos: object[]): object => ({ mode: 'record', folders: [], repos });
+  // As the page does it: what the plan says goes back with the answer.
+  const goOn = async (answer: object): Promise<Answer> => post('', { ...answer, seen: (await post('/plan', answer)).body.writes });
+  const LINE = AA + ": .entire/settings.local.json, .entire/ in .git/info/exclude, the manual upload policy and Entire's Git hooks";
+  const WORD = "1 words of yours into Entire's settings of your user";
   const written = (over: object): void => writeFileSync(setupFile, JSON.stringify({ mode: 'record', ...over }));
   const picked = (place = 'here'): object => ({ dir: aa, shared: shared(aa), name: AA, place, since: 1, ...(place === 'private' ? { remote: 'github:acme/notes' } : {}) });
   // A journal as a setup leaves it, whose hook somebody changed since and whose folder holds a file of another's.
@@ -1677,15 +1681,27 @@ describe('the Entire routes', () => {
   it('says what would be written, and writes nothing', async () => {
     const before = everything();
     const answer = { ...record({ shared: shared(aa), place: 'private', remote: 'github:acme/notes' }), words: ['Zebra'] };
-    expect((await post('/plan', answer)).body).toEqual({ writes: [
-      AA + ": .entire/settings.local.json, .entire/ in .git/info/exclude, the manual upload policy and Entire's Git hooks",
-      "1 words of yours into Entire's settings of your user",
-    ] });
+    expect((await post('/plan', answer)).body).toEqual({ writes: [LINE, WORD] });
+    expect(everything()).toEqual(before);
+  });
+
+  it('writes nothing when it is not what the owner saw', async () => {
+    const answer = record({ shared: shared(aa) });
+    const { writes } = (await post('/plan', answer)).body;
+    // Somebody else sets the repository up in between.
+    mkdirSync(join(aa, '.entire'));
+    writeFileSync(join(aa, '.entire', 'settings.json'), '{}');
+    const before = everything();
+    for (const seen of [writes, undefined]) {
+      const got = await post('', { ...answer, seen });
+      expect([got.status, code(got)]).toEqual([409, 'changed']);
+    }
+    expect(said(await post('', { ...record({ shared: shared(aa), place: 'here' }), seen: writes }))).toEqual([400, expect.stringContaining('set up there by somebody else')]);
     expect(everything()).toEqual(before);
   });
 
   it('records the one that works, and says why the other does not', async () => {
-    const got = await post('', { ...record({ shared: shared(aa) }, { shared: shared(bb), place: 'private', remote: 'github:acme/open' }), words: ['Zebra'] });
+    const got = await goOn({ ...record({ shared: shared(aa) }, { shared: shared(bb), place: 'private', remote: 'github:acme/open' }), words: ['Zebra'] });
     expect(got.body).toMatchObject({
       view: { mode: 'record', words: ['Zebra'], repos: [{ name: AA, place: 'here' }] },
       problems: [{ name: 'bb', why: 'the repository picked for the checkpoints is not known to be private (public)' }],
@@ -1697,7 +1713,7 @@ describe('the Entire routes', () => {
 
   it('turns compare on without writing outside the home', async () => {
     const before = git(aa, ['status', '--porcelain', '--ignored']);
-    expect((await post('', { mode: 'compare', folders: [work], repos: [] })).body).toMatchObject({
+    expect((await goOn({ mode: 'compare', folders: [work], repos: [] })).body).toMatchObject({
       view: { mode: 'compare', folders: [work], repos: [{ place: 'as-is' }, { place: 'as-is' }] }, problems: [],
     });
     expect(git(aa, ['status', '--porcelain', '--ignored'])).toBe(before);
@@ -1720,7 +1736,7 @@ describe('the Entire routes', () => {
   it('does not set up anew what it cannot take back', async () => {
     changedSince();
     appendFileSync(join(aa, '.entire', 'notes.txt'), 'y');
-    expect((await post('', record({ shared: shared(aa), place: 'code' }))).body).toMatchObject({
+    expect((await goOn(record({ shared: shared(aa), place: 'code' }))).body).toMatchObject({
       view: { repos: [] },
       problems: [{ name: AA, why: 'its earlier setup could not be taken back', lines: [
         HOOK + ': changed since murmur set it up: take these lines out', 'entire hooks git post-commit',
@@ -1732,7 +1748,7 @@ describe('the Entire routes', () => {
   it.each<[string, string, () => unknown, string]>([
     ['a repository that is not in the list', '/plan', () => record({ shared: '/etc' }), 'not a choice: /etc'],
     ['a folder that is not in the list', '', () => ({ mode: 'compare', folders: ['/etc'], repos: [] }), 'not a choice: /etc'],
-    ['words Entire does not take', '', () => ({ ...record({ shared: shared(aa) }), words: ['refused'] }), 'Entire does not take these words; its settings are as before'],
+    ['words Entire does not take', '', () => ({ ...record({ shared: shared(aa) }), words: ['refused'], seen: [LINE, WORD] }), 'Entire does not take these words; its settings are as before'],
   ])('refuses %s', async (_name, path, body, reason) => {
     expect(said(await post(path, body()))).toEqual([400, reason]);
     // Trying the words leaves an entire.json, with nothing picked and nothing noted.
@@ -1756,7 +1772,7 @@ describe('the Entire routes', () => {
       release = done;
       reached();
     });
-    const first = post('', { mode: 'compare', folders: [], repos: [] });
+    const first = post('', { mode: 'compare', folders: [], repos: [], seen: [] });
     await there;
     for (const path of ['', '/off']) {
       const busy = await post(path);

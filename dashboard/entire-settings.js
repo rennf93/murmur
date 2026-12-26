@@ -3,25 +3,19 @@ import { h } from './dom.js';
 import { api } from './api.js';
 import { ago, plural } from './format.js';
 import { confirmDialog, copyBtn, once, toast } from './windows.js';
-import { openEntire, showProblems } from './entire-window.js';
+import { goes, openEntire, showProblems } from './entire-window.js';
 
 const HELD = 'murmur entire held';
 const MODES = {
   off: ['Off', 'Nothing is recorded or uploaded by murmur.'],
   compare: ['Compare', 'murmur only notes what it would record. Nothing is recorded or uploaded.'],
-  record: ['Record', 'murmur records the picked repositories with Entire and uploads what is clean.'],
+  record: ['Record', 'murmur records the picked repositories with Entire. Only what is clean is uploaded, and only to the places you picked.'],
 };
 // A place says where checkpoints go only while murmur records: compare stores "as-is" for every repository it never set up.
-const PLACE = {
-  here: () => 'stay on this computer',
-  private: (r) => 'go to ' + r.remote,
-  code: () => 'go to origin, with the code',
-  'as-is': () => 'set up by somebody else, murmur changes nothing there',
-};
 function where(r, mode) {
   if (mode === 'off') return 'Picked. murmur is off.';
   if (mode === 'compare') return 'Picked. murmur only takes notes there.';
-  return 'Checkpoints: ' + PLACE[r.place](r) + '.';
+  return r.place === 'as-is' ? 'Set up by somebody else, murmur changes nothing there.' : 'Its ' + goes(r) + '.';
 }
 function lastUpload(u) {
   const counts = ['uploaded', 'changed', 'failed', 'held'].filter((k) => u[k]).map((k) => u[k] + ' ' + k);
@@ -48,6 +42,7 @@ function notes(v) {
     v.damaged ? 'The setup file is damaged; fix or delete entire.json in the murmur home.' : null,
     v.folders.length ? 'Folders: ' + v.folders.join(', ') + '.' : null,
     wordsNote(v.words),
+    v.mode === 'record' ? 'Size limit: a session over ' + v.limitMb + ' MB is not passed on any more.' : null,
     ...v.long.map((s) => 'Session ' + s.session + ' is over the size limit of ' + v.limitMb + ' MB (' + s.mb + ' MB): nothing more of it is passed on.'),
     ...v.notBack.map((file) => 'Not put back: ' + file),
     v.here ? null : 'Change these on the computer that runs murmur.',

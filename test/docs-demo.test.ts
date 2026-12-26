@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Access } from '../src/access.js';
 import { Broker } from '../src/broker.js';
 import { MurmurClient } from '../src/client.js';
@@ -238,6 +238,22 @@ describe('the demo in the docs', () => {
       return names(list.filter((t: Json) => t.title !== undefined && t.theme !== undefined).map(({ title, titleBy, theme, undo, label }: Json) => ({ title, titleBy, theme, undo, label })));
     };
     expect(await titled(demo)).toEqual(await titled(served));
+  });
+
+  it('gives the Entire setup in the shape the server gives it', async () => {
+    // The words are read from the user's folder.
+    vi.stubEnv('HOME', home);
+    mkdirSync(join(home, '.config', 'entire'), { recursive: true });
+    writeFileSync(join(home, '.config', 'entire', 'settings.json'), JSON.stringify({ user_redaction: { all: { custom_redactions: { 'murmur-1': '(?i)falcon' } } } }));
+    const repo = { shared: '/r/.git', name: 'r', dir: '/r', place: 'private', remote: 'github:acme/points', since: 1 };
+    writeFileSync(join(home, 'entire.json'), JSON.stringify({ mode: 'record', repos: [repo] }));
+    const last = { at: 1, waiting: 1, held: 1, kinds: ['your word'], uploaded: 0, changed: 0, failed: 0 };
+    writeFileSync(join(home, 'entire-state.json'), JSON.stringify({ uploads: { [repo.shared]: last } }));
+    try {
+      expect(names(await demo('/api/entire'))).toEqual(names(await served('/api/entire')));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('gives one commit in the shape the server gives it', async () => {

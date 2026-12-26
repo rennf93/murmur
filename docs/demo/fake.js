@@ -902,8 +902,9 @@ function entireChecked(b) {
   need(b.mode === 'compare' || b.mode === 'record', 'not a choice: ' + b.mode);
   for (const r of b.repos) {
     need(FOUND.some((f) => f.shared === r.shared), 'no such repository');
-    need(r.place !== 'private' || /^(github|gitlab):[^/\s]+\/[^/\s]+$/.test(r.remote), 'not an answer to that question');
+    need(r.place !== 'private' || /^(github|gitlab):[^/\s]+\/[^/\s]+$/.test(r.remote), entireName(r.shared) + ': name the repository as github:owner/name or gitlab:owner/name');
   }
+  need(b.repos.length > 0, 'pick at least one repository');
   need(!b.words?.some((w) => w.trim().length < 3), 'a word needs at least 3 characters');
   return b;
 }

@@ -1134,8 +1134,8 @@ export interface EntireLook {
   // place, remote and whole are what Enter keeps in the terminal; with asIs, "as-is" is the only choice.
   repos: Array<{ shared: string; name: string; dir: string; says: string; picked: boolean; asIs: boolean; place: Place; remote?: string; whole: boolean }>;
 }
-// POST /api/entire/plan and POST /api/entire take it.
-export interface EntireAnswer { mode: 'compare' | 'record'; folders: string[]; repos: Array<{ shared: string; place?: Place; remote?: string; whole?: boolean }>; words?: string[] }
+// POST /api/entire/plan and POST /api/entire take it. seen: for the second, the lines the first gave.
+export interface EntireAnswer { mode: 'compare' | 'record'; folders: string[]; repos: Array<{ shared: string; place?: Place; remote?: string; whole?: boolean }>; words?: string[]; seen?: string[] }
 export interface EntireDone { view: EntireView; problems: Array<{ name: string; why: string; lines?: string[] }> }
 
 // POST /api/deeper takes { query }.

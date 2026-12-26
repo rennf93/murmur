@@ -1091,7 +1091,12 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       }
       if (path === '/api/entire') {
         return await entireChange(async () => {
-          const done = await carryOut(access.home, await planned());
+          const plan = await planned();
+          // Only what the owner saw is written.
+          if (JSON.stringify(b.seen) !== JSON.stringify(plan.writes)) {
+            throw new HttpError(409, 'changed', 'what would be written has changed since you saw it; press Continue to see the new list');
+          }
+          const done = await carryOut(access.home, plan);
           if ('reason' in done) {
             return wrong(done.reason);
           }

@@ -138,6 +138,9 @@ A held checkpoint also says what was found: `private key`, `sk- and the like`, `
 **`the setup file is damaged; fix or delete entire.json in the murmur home`**
 :   Do that, then set Entire up again.
 
+**`what would be written has changed since you saw it; press Continue to see the new list`**
+:   Something else changed the repository or the setup in between. Nothing was written.
+
 **`murmur is still changing the setup`**
 :   One change at a time. Wait for it to end.
 

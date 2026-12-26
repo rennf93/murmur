@@ -27,6 +27,8 @@ const list: Listed = {
 const answer = (over: object = {}): object => ({ mode: 'record', folders: [], repos: [{ shared: 'kept' }], ...over });
 const one = (entry: object, over: object = {}): object => answer({ repos: [{ shared: 'new', ...entry }], ...over });
 const NO = 'not an answer to that question';
+const OTHER = 'other: Entire was set up there by somebody else; close this window and open it again';
+const NAME = 'new: name the repository as github:owner/name or gitlab:owner/name';
 
 describe('planOf', () => {
   it.each<[string, unknown, string]>([
@@ -39,14 +41,15 @@ describe('planOf', () => {
     ['an entry without a name', answer({ repos: [null] }), NO],
     ['a repository that is not in the list', answer({ repos: [{ shared: '/etc' }] }), 'not a choice: /etc'],
     ['a folder that is not in the list', answer({ folders: ['/etc'] }), 'not a choice: /etc'],
-    ['nothing picked', answer({ repos: [] }), 'not a choice: none'],
+    ['nothing picked', answer({ repos: [] }), 'pick at least one repository'],
     ['a place that is none', one({ place: 'public' }), NO],
     ['as-is where it is not set up', one({ place: 'as-is' }), NO],
-    ['another place where it is set up', answer({ repos: [{ shared: 'other', place: 'here' }] }), NO],
-    ['the whole project where it is set up', answer({ repos: [{ shared: 'other', whole: true }] }), NO],
-    ['private without a repository', one({ place: 'private' }), NO],
-    ['a repository that is no address', one({ place: 'private', remote: 'acme/hidden' }), NO],
-    ['a remote that is no text', one({ place: 'private', remote: ['github:acme/hidden'] }), NO],
+    ['another place where it is set up', answer({ repos: [{ shared: 'other', place: 'here' }] }), OTHER],
+    ['the whole project where it is set up', answer({ repos: [{ shared: 'other', whole: true }] }), OTHER],
+    ['private without a repository', one({ place: 'private' }), NAME],
+    ['a repository that is no address', one({ place: 'private', remote: 'acme/hidden' }), NAME],
+    ['a remote that is no text', one({ place: 'private', remote: ['github:acme/hidden'] }), NAME],
+    ['a remote that was emptied', answer({ repos: [{ shared: 'kept', place: 'private', remote: '' }] }), 'kept' + NAME.slice(3)],
     ['whole that is neither yes nor no', one({ whole: 'yes' }), NO],
     ['words that are no list', one({}, { words: 'Zebra' }), NO],
     ['a word that is too short', one({}, { words: ['ab'] }), 'a word needs at least 3 characters'],
@@ -63,7 +66,6 @@ describe('planOf', () => {
 
   it.each<[string, object, string[]]>([
     ['keeps what there is for Enter', answer(), [...TOOK, 'kept: stays as it is']],
-    ['keeps the remote for an empty one', answer({ repos: [{ shared: 'kept', place: 'private', remote: '' }] }), [...TOOK, 'kept: stays as it is']],
     ['takes back first for another place', answer({ repos: [{ shared: 'kept', place: 'code' }] }), [...TOOK, 'kept: murmur takes its setup back first, then writes ' + LOCAL]],
     ['writes into a new one', one({}), ['kept: murmur takes its setup back', ...TOOK, 'new: ' + LOCAL]],
     ['names the files for the whole project', one({ whole: true }, { words: ['Zebra', 'Lamp'] }), ['kept: murmur takes its setup back', ...TOOK, 'new: ' + WHOLE, '2' + WORDS]],

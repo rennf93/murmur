@@ -1942,7 +1942,7 @@ describe('the Entire section in Settings', () => {
   it.each<[string, string, string]>([
     ['off', 'Nothing is recorded or uploaded by murmur.', 'Picked. murmur is off.'],
     ['compare', 'murmur only notes what it would record. Nothing is recorded or uploaded.', 'Picked. murmur only takes notes there.'],
-    ['record', 'murmur records the picked repositories with Entire and uploads what is clean.', 'Checkpoints: go to github:acme/points.'],
+    ['record', 'murmur records the picked repositories with Entire. Only what is clean is uploaded, and only to the places you picked.', 'Its checkpoints go to github:acme/points.'],
   ])('says what the mode %s does, and offers to turn off what is on', async (mode, said, place) => {
     const got = await entire(view({ mode, repos: [repo()] }));
     for (const text of [said, place]) expect(got.sec.textContent).toContain(text);
@@ -1956,7 +1956,7 @@ describe('the Entire section in Settings', () => {
       repo({ name: 'web', place: 'code', last: last({ held: 2, kinds: ['gitlab, npm and others'], uploaded: 1 }) }),
       repo({ name: 'ops', place: 'as-is', last: last({ held: 1, why: 'the place is not known to be private (public)' }) }),
       repo({ name: 'docs', last: last({}) })] }));
-    for (const said of ['stay on this computer', 'go to origin, with the code', 'set up by somebody else, murmur changes nothing there', '1 uploaded, 2 held.',
+    for (const said of ['stay on this computer', 'go to origin, with the code', 'Set up by somebody else, murmur changes nothing there', '1 uploaded, 2 held.', 'Size limit: a session over 100 MB is not passed on any more.',
       '2 checkpoints held back: gitlab, npm and others.', '1 checkpoint held back: the place is not known to be private (public).', 'murmur entire held',
       'nothing sent.', 'did not reach Entire: stop', 'Entire ended with 1', 'Folders: /w.', 'Your words: falcon.', 'Session s1 is over the size limit of 100 MB (120 MB)',
       'Not put back: /w/api/x']) expect(got.sec.textContent).toContain(said);
@@ -2004,19 +2004,33 @@ describe('the Entire section in Settings', () => {
     got.type(got.body.find((n) => n.tag === 'textarea')[0]!, 'falcon\n\n heron ');
     got.click(got.body, 'Continue');
     await got.says('This will be written:');
-    for (const said of ['.entire/settings.local.json', 'A checkpoint holds the whole conversation, file contents included.']) expect(got.body.textContent).toContain(said);
+    for (const said of ['.entire/settings.local.json', 'api: checkpoints go to github:acme/api', 'A checkpoint holds the whole conversation, file contents included.']) expect(got.body.textContent).toContain(said);
+    expect(got.body.textContent).not.toContain('web: checkpoints');
     expect(got.posted.map((p) => p.url)).toEqual(['entire/look', 'entire/plan']);
     got.click(got.body, 'Go on');
     await vi.waitFor(() => expect(got.toasts).toEqual([['record is on for 1 repository']]), { interval: 1 });
     expect(got.layer.classes.has('open')).toBe(false);
-    expect(got.posted[2]!.body).toEqual(got.posted[1]!.body);
+    expect(got.posted[2]!.body).toEqual({ ...(got.posted[1]!.body as object), seen: ['api: .entire/settings.local.json'] });
     expect(got.posted[1]!.body).toEqual({ mode: 'record', folders: ['/w'], words: ['falcon', 'heron'], repos: [
       { shared: 'a', place: 'private', whole: true, remote: 'github:acme/api' }, { shared: 'w', place: 'as-is' },
       { shared: 'o', place: 'private', whole: false, remote: 'github:acme/points' }] });
   });
 
-  it('starts with compare where something records, keeps the words unsaid and takes every repository without a folder', async () => {
-    const got = await form(view({ mode: 'record', words: 1 }), { 'entire/look': look({ records: true, version: '0.13.3', recentEnough: false,
+  it('starts with the mode that is on, also where something else records', async () => {
+    const got = await form(view({ mode: 'record' }), { 'entire/look': look({ records: true }), 'entire/plan': { writes: ['x'] } });
+    got.click(got.body, 'Continue');
+    await got.says('ops: checkpoints go to github:acme/points');
+    expect(got.posted[1]!.body).toMatchObject({ mode: 'record' });
+  });
+
+  it('says so where no repository was found', async () => {
+    const got = await form(view(), { 'entire/look': look({ folders: [], repos: [] }) });
+    expect(got.body.textContent).toContain('No repository was found');
+    expect(got.buttons(got.body).map((n) => n.textContent)).not.toContain('All repositories');
+  });
+
+  it('starts with compare from off, keeps the words unsaid and takes every repository without a folder', async () => {
+    const got = await form(view({ words: 1 }), { 'entire/look': look({ records: true, version: '0.13.3', recentEnough: false,
       folders: [{ folder: '/w', names: ['api', 'web'], repos: ['a', 'w'], picked: true }] }), 'entire/plan': { writes: [] } });
     for (const said of ['compare comes first', 'Entire: 0.13.3 (older than 0.14.1)', 'You have 1 word now.']) expect(got.body.textContent).toContain(said);
     got.tick('the folder /w');
@@ -2115,7 +2129,7 @@ describe('the Entire section in Settings', () => {
   });
 
   it('writes nothing when turning off is not agreed to', async () => {
-    const got = await entire(view({ mode: 'record', words: 0 }), {}, false);
+    const got = await entire(view({ mode: 'compare', words: 0 }), {}, false);
     got.click(got.sec, 'Turn off');
     await new Promise((r) => setImmediate(r));
     expect(got.posted).toEqual([]);

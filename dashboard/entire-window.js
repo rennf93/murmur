@@ -16,6 +16,9 @@ const alert = (text) => h('p', { class: 'err', role: 'alert', text });
 const button = (text, tip, onclick, cls) => h('button', { type: 'button', class: 'btn ' + (cls || 'btn-primary'), tip, onclick, text });
 const cancel = (text) => h('button', { type: 'button', class: 'btn btn-ghost', 'data-close': true, tip: 'Close this window', text });
 const post = (path, body, signal) => api(path, { method: 'POST', body, signal });
+/** Where the checkpoints of a repository go, in words. */
+export const goes = (r) => (r.place === 'here' ? 'checkpoints stay on this computer'
+  : 'checkpoints go to ' + (r.place === 'code' ? 'origin, with the code' : r.remote));
 
 function problemList(problems) {
   return problems.map((p) => h('div', { class: 'field' }, h('p', { role: 'alert', text: p.name + ': ' + p.why }),
@@ -95,7 +98,8 @@ function picks(w) {
   }, 'btn-outline btn-s');
   return h('div', { class: 'field', role: 'group', 'aria-label': 'Which ones' },
     h('span', { class: 'set-l', text: 'Which ones? The answer is the whole list, also of those picked before.' }),
-    folders, repos, h('div', { class: 'set-ctl' }, all), left);
+    folders, repos,
+    repos.length ? h('div', { class: 'set-ctl' }, all) : h('p', { text: 'No repository was found where the sessions of this computer run.' }), left);
 }
 const typed = (w) => w.words.value.split('\n').map((s) => s.trim()).filter(Boolean);
 function wordsField(w, words) {
@@ -138,13 +142,15 @@ function modeField(w) {
     modes), paint];
 }
 function confirmStep(w, answer, writes) {
+  const nameOf = (shared) => w.look.repos.find((r) => r.shared === shared).name;
+  const places = answer.repos.filter((r) => r.place && r.place !== 'as-is').map((r) => h('li', { text: nameOf(r.shared) + ': ' + goes(r) }));
   const toForm = () => { show(w.form); w.next.focus(); };
   const back = button('Back', 'Change the answers', toForm, 'btn-ghost');
   const go = button('Go on', 'Write this now', once(async () => {
     go.disabled = back.disabled = true;
     go.textContent = 'Setting up...';
     let got;
-    try { got = await post('/api/entire', answer); } catch (e) {
+    try { got = await post('/api/entire', { ...answer, seen: writes }); } catch (e) {
       if (w.closed) toast('Could not set up Entire: ' + e.message, 'err');
       else { w.error.textContent = e.message; toForm(); }
       return;
@@ -154,6 +160,7 @@ function confirmStep(w, answer, writes) {
   show(h('p', { class: 'set-l', text: 'This will be written:' }),
     writes.length ? h('ul', { class: 'en-lines' }, writes.map((line) => h('li', { text: line })))
       : h('p', { text: 'Nothing outside murmur\'s own folder.' }),
+    places.length ? [h('p', { class: 'set-l', text: 'Where the checkpoints go:' }), h('ul', { class: 'en-lines' }, places)] : null,
     answer.mode === 'record' ? h('p', { text: 'A checkpoint holds the whole conversation, file contents included.' }) : null,
     h('div', { class: 'win-foot' }, back, go));
   back.focus();
@@ -192,7 +199,7 @@ function formStep(w, view) {
 }
 function start(w, look, mode) {
   w.look = look;
-  w.mode = mode === 'record' && !look.records ? 'record' : 'compare';
+  w.mode = mode === 'record' ? 'record' : 'compare';
   w.folders = new Set(look.folders.filter((f) => f.picked).map((f) => f.folder));
   w.repos = new Set(look.repos.filter((r) => r.picked).map((r) => r.shared));
   w.choice = new Map(look.repos.map((r) => [r.shared, { place: r.place === 'as-is' ? 'here' : r.place, remote: r.remote || '', whole: r.whole }]));
