@@ -1993,6 +1993,8 @@ describe('the Entire section in Settings', () => {
     const got = await form(view(), { 'entire/plan': { writes: ['api: .entire/settings.local.json'] },
       'entire': { view: view({ mode: 'record', repos: [repo()] }), problems: [] } });
     expect(got.body.find((n) => n.tag === 'textarea')).toHaveLength(1);
+    const boxes = got.body.find((n) => n.attrs.type === 'checkbox');
+    expect(boxes.map((n) => n.dataset.tip)).toEqual(['Covers sessions started in this folder', ...Array<string>(3).fill('Pick this repository')]);
     got.click(got.body, 'Record');
     got.tick('the folder /w');
     const inputs = got.body.find((n) => n.tag === 'input' && n.attrs.type === 'text');

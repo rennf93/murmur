@@ -28,7 +28,8 @@ export function showProblems(problems) {
 }
 
 function check(text, tip, on, change) {
-  const box = h('input', { type: 'checkbox', class: 'cb' });
+  // On the box for the keyboard, on the label for the pointer and a finger.
+  const box = h('input', { type: 'checkbox', class: 'cb', tip });
   box.checked = on;
   box.addEventListener('change', () => change(box.checked));
   return { box, el: h('label', { class: 'en-pick', tip }, box, h('span', { text })) };
