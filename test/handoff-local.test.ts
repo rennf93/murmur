@@ -170,6 +170,7 @@ describe('what the session wrote', () => {
     ['thinking alone', closing('x', { message: { stop_reason: 'end_turn', content: [{ type: 'thinking' }] } }), []],
     ['a subagent', closing('x', { isSidechain: true }), []],
     ['another kind of record', closing('x', { type: 'user' }), []],
+    ['the mark deeper in a turn that goes on', closing('x', { quoted: { stop_reason: 'end_turn' } }, 'tool_use'), []],
     ['before the period', closing('x', early), []],
   ])('takes as last said: %s', async (_, record, expected) => {
     expect((await read([record])).said.items.map((s) => s.text)).toEqual(expected);
@@ -204,7 +205,7 @@ describe('what the session wrote', () => {
     ['a summary of a subagent', summary(open, { isSidechain: true })],
     ['a summary from before the period', summary(open, early)],
     ['another kind of record', summary(open, { type: 'assistant' })],
-    ['the mark deeper in a record', result_({ a: { isCompactSummary: true } })],
+    ['the mark deeper in a record', summary(open, { isCompactSummary: false, quoted: { isCompactSummary: true } })],
   ])('has no notes with %s', async (_, record) => {
     expect((await read([record])).notes).toBeUndefined();
   });
@@ -216,11 +217,11 @@ describe('what the session wrote', () => {
   });
 
   it('gives each page it wrote once, newest first, with its newest time, if it is still there', async () => {
-    const [a, b, c] = ['a.md', 'b.md', 'c.txt'].map((f) => join(root, f)) as [string, string, string];
-    for (const file of [a, b, c]) writeFileSync(file, '');
+    const [a, b, c, d] = ['a.md', 'b.md', 'c.txt', 'd.md'].map((f) => join(root, f)) as [string, string, string, string];
+    for (const file of [a, b, c, d]) writeFileSync(file, '');
     const { pages } = await read([
       wrote(a, at(1)), wrote(b, at(2), 'update'), result_({ filePath: a, oldString: 'x' }, at(3)), wrote(a, at(0)),
-      wrote(c), wrote(join(root, 'gone.md')), wrote(b, { ...at(9), isSidechain: true }), wrote(b, early), wrote(b, { ...at(9), type: 'assistant' }),
+      wrote(c), wrote(join(root, 'gone.md')), wrote(b, { ...at(9), isSidechain: true }), wrote(d, early), wrote(b, { ...at(9), type: 'assistant' }),
       result_({ type: 'text', filePath: b }, at(9)), result_({ type: 'create' }),
     ]);
     expect(pages).toEqual({ total: 2, items: [{ at: AT + 3, path: a }, { at: AT + 2, path: b }] });
@@ -244,7 +245,7 @@ describe('what the session wrote', () => {
     ['one from before the period', [closing('Paint it?', early), typedAt('yes', 1)], ['Paint it?']],
     ['the newest text with a question', [closing('Old?'), closing('Done.'), typedAt('yes', 1)], [undefined]],
     ['past what does not count', [closing('Mine?'), closing('Sub?', { isSidechain: true }), closing('x', {}, 'tool_use'), result_({ a: { stop_reason: 'end_turn' } }), typedAt('yes', 1)], ['Mine?']],
-    ['no closing text above', [typedAt('yes'), closing('Later?', at(1))], [undefined]],
+    ['no closing text above', [typedAt('yes'), closing('Later?', at(1)), result_({})], [undefined]],
     ['a long reply', [closing('Paint it?'), typedAt('y'.repeat(60), 1)], [undefined]],
     ['a reply of 59 characters', [closing('Paint it?'), typedAt('y'.repeat(59), 1)], ['Paint it?']],
     ['a second reply to one text', [closing('Paint it?'), typedAt('yes', 1), typedAt('and red', 2)], [undefined, 'Paint it?']],
