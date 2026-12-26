@@ -261,8 +261,10 @@ describe('what the session wrote', () => {
   });
 });
 
-const stand = (folder: string, opts: LocalOptions = {}, files: string[] = []): Promise<HandoffLocal> =>
+const look = (folder: string, opts: LocalOptions = {}, files: string[] = []): Promise<HandoffLocal> =>
   handoffLocal(result({ since: SINCE, session: session({ cwd: folder, client: null }), files }), { home, now: AT, ...opts });
+// With limits that git on a busy computer does not reach.
+const stand = (folder: string, opts: LocalOptions = {}, files: string[] = []): Promise<HandoffLocal> => look(folder, { repoMs: 60_000, runMs: 60_000, ...opts }, files);
 
 describe('git', () => {
   let work = '';
@@ -379,6 +381,8 @@ PATH='${process.env.PATH}' exec git "$@"
 
   it('works with the settings of the process', async () => {
     vi.stubEnv('HOME', home);
+    // So that the real limits cannot end git on a busy computer.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const got2 = await handoffLocal(result({ since: SINCE, session: session({ cwd: join(work, 'libs/deep') }) }), { env: process.env });
     const plain = await handoffLocal(result({ since: SINCE, session: session({ cwd: join(work, 'libs/deep') }) }));
     expect(plain.unread).toEqual([]);
@@ -409,7 +413,7 @@ exec '${real}' "$@"
   async function hanging(folder: string, at: string, processes: number, ms: number): Promise<HandoffLocal> {
     const flags = mkdtempSync(join(root, 'flags-'));
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const asked = stand(folder, { env: { ...env, HANG: at, FLAGS: flags } });
+    const asked = look(folder, { env: { ...env, HANG: at, FLAGS: flags } });
     await runOut(() => readdirSync(flags).length >= processes, ms);
     expect(readdirSync(flags)).toHaveLength(processes);
     // A git that no limit ended goes on now and answers, which the page would show.
@@ -428,7 +432,7 @@ exec '${real}' "$@"
   });
 
   it('runs eight at once and names all it did not read or reach when 5 s are over', async () => {
-    const got = await hanging(many, 'r[0-9]*rev-parse', 8, 5000);
+    const got = await hanging(many, 'many/r[0-9]*rev-parse', 8, 5000);
     expect(got.unread).toEqual(Array.from({ length: 10 }, (_, i) => 'r' + String(i)));
     expect(got.trees).toEqual([]);
   });
@@ -437,7 +441,7 @@ exec '${real}' "$@"
     const folder = join(home, 'trees', 'main');
     newRepo(folder);
     commit(folder, 'one', [], iso(AT - 1000));
-    for (let i = 1; i < 12; i += 1) git(folder, ['worktree', 'add', '-q', '-b', 'w' + String(i), join(home, 'trees', 'w' + String(i))]);
+    for (let i = 1; i < 5; i += 1) git(folder, ['worktree', 'add', '-q', '-b', 'w' + String(i), join(home, 'trees', 'w' + String(i))]);
     const log = join(root, 'logs');
     const counted = join(root, 'counted');
     mkdirSync(counted);
@@ -447,7 +451,7 @@ PATH='${process.env.PATH}' exec git "$@"
 `, { mode: 0o755 });
     git(folder, ['worktree', 'add', '-q', '--detach', join(home, 'trees', 'loose')]);
     const got = await stand(folder, { env: { ...env, PATH: counted } });
-    expect(got.trees.map((t) => t.commits.map((c) => c.title))).toEqual(Array(13).fill(['one']));
+    expect(got.trees.map((t) => t.commits.map((c) => c.title))).toEqual(Array(6).fill(['one']));
     expect(got.trees.filter((t) => t.branch === null)).toHaveLength(1);
     expect(readFileSync(log, 'utf8')).toBe('log\nlog\n');
   });

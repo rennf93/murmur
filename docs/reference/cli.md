@@ -258,12 +258,12 @@ The page of a session, in this order:
 | Open | What waits for the session and what it waits for: the newest of each and the oldest, 6 a side |
 | Who does what | Up to 5 others who wrote in these threads |
 | Threads | Up to 5 threads |
-| Where the work stands | Worktrees with a commit in the period: branch, newest commits, uncommitted files, in at most 900 characters |
+| Where the work stands | Worktrees with a commit in the period: branch, the 2 newest commits, up to 3 uncommitted files, in at most 900 characters |
 | Files named | Up to 5 paths that the messages name and that exist |
 
 When all of this is too much for one page, in this order and only as far as needed: Last said and Its own notes go down from 3,000 to 2,000 characters each, Open shows 4 a side, From the owner goes down from 2,000 to 1,000, and Last said and Its own notes go down further. Decisions keep 900 characters, or what they need when that is less, and get all that is left.
 
-The page of a thread or a group has none of Pages it wrote last, Last said and Its own notes. It holds up to 3,500 characters of the owner's words, at least 2,000 of Decisions when there are that many, up to 8 entries in Who does what, Threads and Files named, and 1,500 characters of Where the work stands.
+The page of a thread or a group has none of Pages it wrote last, Last said and Its own notes. It holds up to 3,500 characters of the owner's words, at least 2,000 of Decisions when there are that many, up to 8 entries in Who does what, Threads and Files named, and 1,500 characters of Where the work stands, with up to 5 commits and 10 files of a worktree.
 
 A cut section says how many are missing. A section with nothing in it is left out, except Open, which says `Nothing waits.` Text of others is one line each, without control characters and without what looks like a key. In Last said and Its own notes the lines of a text stay, each behind `>`, without `#` at its start and without code fences.
 

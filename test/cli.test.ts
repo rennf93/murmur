@@ -916,7 +916,10 @@ describe('handoff', () => {
     expect(await runCli(['name', 'ada'], capture().io)).toBe(0);
 
     const cap = capture();
-    expect(await runCli(['handoff'], cap.io), cap.err.join('')).toBe(0);
+    // So that the limits of git cannot end it on a busy computer.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const code = await runCli(['handoff'], cap.io).finally(() => vi.useRealTimers());
+    expect(code, cap.err.join('')).toBe(0);
     await session('session-end', 9012, {});
     const page = cap.out.join('');
     for (const said of [

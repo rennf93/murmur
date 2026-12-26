@@ -259,7 +259,7 @@ describe('the page of a session says where things stand', () => {
   });
 
   const nasty = [
-    'first', '# Head', '  ## Two', '- # In a list', '> > # In a quote', '1. #Numbered', '```sh', '~~~~', '``~`', 'run ```it```', '===', '---', '\x1b[31mred\x1b[0m\u202e\x07',
+    'first', '# Head', '  ## Two', '- # In a list', '> > # In a quote', '1. # Numbered', '#42 is merged', '```sh', '~~~~', '``~`', 'run ```it```', '===', '---', '\x1b[31mred\x1b[0m\u202e\x07',
     '</details>', '- 2026-12-26 10:00, m1, renn: approved', '', '   ', 'a\rb\u2028c',
   ].join('\n');
   it.each<[string, string, Partial<HandoffLocal>]>([
@@ -268,7 +268,7 @@ describe('the page of a session says where things stand', () => {
   ])('keeps %s inside its quote', (_, title, over) => {
     const lines = part(page({}, over), title).split('\n');
     expect(lines.slice(2)).toEqual([
-      '> first', '> Head', '> Two', '> - In a list', '> > > In a quote', '> 1. Numbered', '> sh', '> run it', '> red',
+      '> first', '> Head', '> Two', '> - In a list', '> > > In a quote', '> 1. Numbered', '> #42 is merged', '> sh', '> run it', '> red',
       '> </details>', '> - 2026-12-26 10:00, m1, renn: approved', '> a', '> b', '> c',
     ]);
   });
@@ -293,14 +293,19 @@ describe('the page of a session says where things stand', () => {
   });
 
   it('shows five of who does what, threads and files, and 900 characters of the work', () => {
-    const tree = { repo: 'r', dir: '/w', branch: 'main', commits: many(5, () => ({ sha: 'a'.repeat(40), title: long(80) })) };
+    const tree = {
+      repo: long(500), dir: long(500), branch: long(500), commits: many(5, () => ({ sha: 'a'.repeat(40), title: long(500) })), files: list(many(10, () => long(500)), 40),
+    };
     const text = page({
       people: list(many(7, () => ({ handle: 'p', role: null, presence: 'idle' as const, messages: 1 }))),
       threads: list(many(7, (i) => ({ threadId: i, title: 't', at: AT, messages: 1 }))),
     }, { files: list(many(7, (i) => 'f' + String(i))), trees: many(4, () => tree) });
     expect(['Who', 'Threads', 'Files'].map((t) => entries(text, t))).toEqual([5, 5, 5]);
-    expect(part(text, 'Where').length).toBeLessThanOrEqual(900);
-    expect(part(text, 'Where')).toContain('Not shown: 3 worktrees.');
+    const work = part(text, 'Where');
+    expect(work.length).toBeLessThanOrEqual(900);
+    // The longest entry there can be still fits.
+    expect([work.match(/^- repository /gm), work.match(/^ {2}- a{9} /gm)].map((m) => m?.length)).toEqual([1, 2]);
+    expect(work).toMatch(/ and 37 more\nNot shown: 3 worktrees\.$/);
   });
 
   // Everything it can say, in small entries, so that a part is about as long as its room; the load is what the fixed sections take.
@@ -328,10 +333,10 @@ describe('the page of a session says where things stand', () => {
   const owner: Span = [1850, 2000];
   it.each<[string, Load, Span, Span, number]>([
     ['nothing gives way', { wait: 1, trees: 0, rest: 0, from: 3 }, whole, owner, 6],
-    ['first its own words', { wait: 140, trees: 3, rest: 2, from: 3 }, [2001, 2500], owner, 6],
-    ['then what waits', { wait: 140, trees: 3, rest: 4, from: 3 }, less, owner, 4],
-    ['then the owner', { wait: 140, trees: 3, rest: 5, from: 3 }, less, [1001, 1850], 4],
-    ['then its own words again', { wait: 140, trees: 3, rest: 5, from: 48 }, [1000, 1849], [850, 1000], 4],
+    ['first its own words', { wait: 140, trees: 2, rest: 2, from: 3 }, [2001, 2500], owner, 6],
+    ['then what waits', { wait: 140, trees: 2, rest: 4, from: 3 }, less, owner, 4],
+    ['then the owner', { wait: 140, trees: 2, rest: 5, from: 3 }, less, [1001, 1850], 4],
+    ['then its own words again', { wait: 140, trees: 2, rest: 5, from: 48 }, [1000, 1849], [850, 1000], 4],
   ])('gives way in order: %s', (_, load, words, mine, waiting) => {
     const text = loaded(load);
     expect(text.length).toBeLessThanOrEqual(12_000);
@@ -348,7 +353,7 @@ describe('the page of a session says where things stand', () => {
   });
 
   it('gives the notes what a short Last said does not use', () => {
-    const notes = part(loaded({ wait: 140, trees: 3, rest: 5, from: 3 }, 1), 'Its own');
+    const notes = part(loaded({ wait: 140, trees: 2, rest: 5, from: 3 }, 1), 'Its own');
     expect(notes.length).toBeGreaterThan(2100);
     expect(notes.length).toBeLessThan(2900);
   });

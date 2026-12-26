@@ -5,8 +5,8 @@ import { iso } from './export-files.js';
 const MAX = 12_000;
 const OPEN = 6;
 // The page of a session says where it stands; that of a thread or a group holds more of what was said.
-const SESSION = { owner: 2000, decisions: 900, work: 900, people: 5, threads: 5, files: 5 };
-const OTHERS = { owner: 3500, decisions: 2000, work: 1500, people: 8, threads: 8, files: 8 };
+const SESSION = { owner: 2000, decisions: 900, work: 900, commits: 2, changed: 3, people: 5, threads: 5, files: 5 };
+const OTHERS = { owner: 3500, decisions: 2000, work: 1500, commits: 5, changed: 10, people: 8, threads: 8, files: 8 };
 // Only of a session: its own words in the room that the rest leaves, and what gives way when that is not enough.
 const PAGES = 5;
 const SAID = 3000;
@@ -25,7 +25,7 @@ function short(value, max, more = false) {
 
 // A line of a quoted text: it can start no heading and no code block, not even below a list or a quote of its own.
 const plain = (text) => {
-  const line = flat(text).replace(/[`~]{3,}/g, '').replace(/^((?:(?:[>*+-]|\d+[.)])\s*)*)(?:#\s*)+/, '$1').trim();
+  const line = flat(text).replace(/[`~]{3,}/g, '').replace(/^((?:(?:[>*+-]|\d+[.)])\s*)*)(?:#{1,6}(?:\s+|$))+/, '$1').trim();
   // A line of = or - makes a heading of the line above it.
   return /^(?:=+|-+)$/.test(line) ? '' : line;
 };
@@ -192,18 +192,18 @@ function files(local, shown) {
     (n) => count(n, 'more is', 'more are') + ' named in these threads.');
 }
 
-function tree(t) {
+function tree(t, limit) {
   const rows = ['- repository ' + short(t.repo, 60) + ', folder ' + short(t.dir, 120) + ', ' + (t.branch ? 'branch ' + short(t.branch, 60) : 'no branch')];
-  for (const c of t.commits.slice(0, 5)) rows.push('  - ' + short(c.sha.slice(0, 9), 9) + ' ' + short(c.title, 80));
+  for (const c of t.commits.slice(0, limit.commits)) rows.push('  - ' + short(c.sha.slice(0, 9), 9) + ' ' + short(c.title, 80));
   if (t.files?.total) {
-    const names = t.files.items.slice(0, 10).map((f) => short(f, 50));
+    const names = t.files.items.slice(0, limit.changed).map((f) => short(f, 50));
     const more = t.files.total - names.length;
     rows.push('  Not committed: ' + names.join(', ') + (more > 0 ? ' and ' + more + ' more' : ''));
   }
   return rows.join('\n');
 }
 
-function work(local, max) {
+function work(local, limit) {
   const { trees, quiet, unread } = local;
   if (!trees.length && !quiet && !unread.length) return '';
   const left = (worktrees) => {
@@ -216,11 +216,11 @@ function work(local, max) {
       ...(unread.length ? ['Not read: ' + some(unread, 8) + '.'] : []),
     ];
   };
-  const entries = trees.map(tree);
+  const entries = trees.map((t) => tree(t, limit));
   let best = '';
   for (let k = 0; k <= entries.length; k += 1) {
     const text = ['## Where the work stands', ...entries.slice(0, k), ...left(entries.length - k)].join('\n');
-    if (text.length <= max) best = text;
+    if (text.length <= limit.work) best = text;
   }
   return best;
 }
@@ -265,6 +265,6 @@ export function handoffText(result, local, zone) {
   const session = result.what === 'session';
   const limit = session ? SESSION : OTHERS;
   const before = filled([head(result, zone), elsewhere(result), howTo(result)]);
-  const after = filled([people(result, limit.people), threads(result, zone, limit.threads), work(local, limit.work), files(local, limit.files)]);
+  const after = filled([people(result, limit.people), threads(result, zone, limit.threads), work(local, limit), files(local, limit.files)]);
   return filled((session ? sessionParts : otherParts)(result, local, zone, before, after)).join('\n\n') + '\n';
 }
