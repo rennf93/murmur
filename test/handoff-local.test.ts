@@ -1,0 +1,316 @@
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { handoffLocal } from '../src/handoff-local.js';
+import type { LocalOptions } from '../src/handoff-local.js';
+import { AT, result, session } from './fixtures/handoff-page.js';
+import { commit, git, newRepo, runOut } from './fixtures/tools.js';
+import type { HandoffLocal } from '../src/protocol.js';
+
+let root = '';
+let home = '';
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'murmur-handoff-')));
+  home = join(root, 'home');
+  mkdirSync(home);
+  vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(root, { recursive: true, force: true });
+});
+afterEach(() => { vi.useRealTimers(); });
+
+const SINCE = AT - 2 * 86_400_000;
+const iso = (at: number): string => new Date(at).toISOString();
+
+describe('typed words', () => {
+  const human = { kind: 'human' };
+  const user = (content: unknown, over: object = {}): object => ({ type: 'user', origin: human, timestamp: iso(AT), message: { role: 'user', content }, ...over });
+  const queued = (prompt: unknown, over: object = {}, record: object = {}): object =>
+    ({ type: 'attachment', timestamp: iso(AT), attachment: { type: 'queued_command', prompt, origin: human, ...over }, ...record });
+
+  let n = 0;
+  async function typed(records: Array<object | string>, opts: LocalOptions = {}): Promise<HandoffLocal['typed']> {
+    const file = join(root, 't' + String((n += 1)) + '.jsonl');
+    writeFileSync(file, records.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n'));
+    const r = result({ since: SINCE, session: session({ cwd: join(root, 'gone'), transcript: file }) });
+    return (await handoffLocal(r, { home, ...opts })).typed;
+  }
+  const texts = async (records: Array<object | string>): Promise<string[]> => (await typed(records))!.items.map((i) => i.text);
+
+  it.each<[string, object, string[]]>([
+    ['a message', user('go on'), ['go on']],
+    ['a list of parts, only its text', user([{ type: 'text', text: 'one' }, { type: 'image', text: 'no' }, { type: 'text', text: 'two' }]), ['one two']],
+    ['a queued message', queued('later'), ['later']],
+    ['a queued message marked on the record', queued('later', { origin: undefined }, { origin: human }), ['later']],
+    ['a hook', user('x', { origin: { kind: 'hook' } }), []],
+    ['a notification', user('x', { origin: { kind: 'task-notification' }, quoted: { origin: human } }), []],
+    ['a peer', user('x', { origin: { kind: 'peer' }, quoted: { origin: human } }), []],
+    ['a summary', user('x', { origin: undefined, isCompactSummary: true, quoted: { origin: human } }), []],
+    ['a tool result', user([{ type: 'tool_result', content: 'x' }], { origin: undefined, toolUseResult: { origin: human } }), []],
+    ['no origin at all', user('"origin":{"kind":"human"} x', { origin: undefined }), []],
+    ['an answer of the model', user('x', { type: 'assistant' }), []],
+    ['another attachment', queued('x', { type: 'file' }), []],
+    ['text that was not typed', user('x', { textNotTyped: true }), []],
+    ['an accepted suggestion', queued('x', { promptSource: 'suggestion_accepted' }), []],
+    ['a slash command', user('<command-message>go</command-message>\n<command-name>/go</command-name>'), []],
+    ['talk about a command', user('why <command-name> here'), ['why <command-name> here']],
+    ['a picture alone', user([{ type: 'image' }]), []],
+    ['a picture alone, as a mark', user('[Image #1] [Image: source: a.png]'), []],
+    ['a system reminder', user('a <system-reminder>\nrules\n</system-reminder> b'), ['a b']],
+    ['output of a command', user('<bash-stdout>out</bash-stdout><bash-stderr>err</bash-stderr>'), []],
+    ['a command', user('<bash-input>git push</bash-input>'), ['ran: git push']],
+    ['a pasted block', user('see <pasted_content id="1">secret stuff</pasted_content id="1"> ok'), ['see [pasted text left out] ok']],
+    ['a pasted block never closed', user('see <pasted_content id="1">stuff'), ['see [pasted text left out]']],
+    ['a reminder never closed', user('a <system-reminder>rules'), ['a']],
+    ['a command never closed', user('a <bash-input>rm'), ['a']],
+    ['a heading, a fence, a key and an escape', user('# H\n```\n\x1b[31mred\u200b sk-abc123DEF456ghi'), ['# H ``` red [hidden]']],
+    ['an old record', user('x', { timestamp: iso(SINCE - 1) }), []],
+    ['a record without a time', user('x', { timestamp: undefined }), []],
+  ])('of %s', async (_, record, expected) => {
+    expect(await texts([record])).toEqual(expected);
+  });
+
+  it('passes over a line that cannot be read', async () => {
+    expect(await texts(['{"origin":{"kind":"human"', user('after')])).toEqual(['after']);
+  });
+
+  it('counts the same words in both places within a minute once', async () => {
+    const at = (s: number): object => ({ timestamp: iso(AT + s * 1000) });
+    expect(await texts([queued('yes', {}, at(0)), user('yes', at(30))])).toEqual(['yes']);
+    expect(await texts([queued('yes', {}, at(0)), user('yes', at(61))])).toEqual(['yes', 'yes']);
+    expect(await texts([user('yes', at(0)), user('yes', at(1))])).toEqual(['yes', 'yes']);
+    expect(await texts([queued('yes', {}, at(0)), user('no', at(1))])).toEqual(['no', 'yes']);
+  });
+
+  it('keeps the newest 100 and counts all', async () => {
+    const got = await typed(Array.from({ length: 101 }, (_, i) => user('m' + String(i), { timestamp: iso(AT + i) })));
+    expect([got!.total, got!.items.length, got!.items[0]!.text]).toEqual([101, 100, 'm100']);
+  });
+
+  it('hides keys on the whole text before it cuts, and keeps a pair whole', async () => {
+    const [key, pair] = (await typed([
+      user('x'.repeat(288) + ' sk-abc123DEF456ghi', { timestamp: iso(AT + 1) }),
+      user('y'.repeat(299) + '\u{1f600}'),
+    ]))!.items;
+    expect(key!.text).not.toContain('sk-');
+    expect(key!.cut).toBeUndefined();
+    expect([pair!.text, pair!.cut]).toEqual(['y'.repeat(299), true]);
+  });
+
+  it('reads only the end of a very large file', async () => {
+    const last = JSON.stringify(user('last'));
+    expect(await typed([user('first'), user('last')], { wholeBytes: 10, tailBytes: last.length + 5 })).toMatchObject({ total: 1, items: [{ text: 'last' }] });
+  });
+
+  it('reads a small file whole when only the limit of the whole is passed', async () => {
+    expect((await typed([user('x')], { wholeBytes: 10 }))!.total).toBe(1);
+  });
+
+  it.each([
+    ['another client', { client: 'codex' as const }],
+    ['no transcript', { transcript: undefined as never }],
+    ['one that is not there', { transcript: '/nowhere/t.jsonl' }],
+    ['no folder', { cwd: null }],
+    ['another computer', { here: false }],
+  ])('is missing with %s', async (_, over) => {
+    const file = join(root, 'one.jsonl');
+    writeFileSync(file, JSON.stringify(user('x')));
+    const r = result({ since: SINCE, session: session({ cwd: root, transcript: file, ...over }), files: [file] });
+    const got = await handoffLocal(r, { home });
+    expect(got.typed).toBeUndefined();
+    if ('here' in over) expect(got).toEqual({ trees: [], quiet: 0, unread: [], files: { total: 0, items: [] } });
+  });
+});
+
+const stand = (folder: string, opts: LocalOptions = {}, files: string[] = []): Promise<HandoffLocal> =>
+  handoffLocal(result({ since: SINCE, session: session({ cwd: folder, client: null }), files }), { home, now: AT, ...opts });
+
+describe('git', () => {
+  let work = '';
+  let got: HandoffLocal;
+  const when = (hours: number): string => iso(AT - hours * 3_600_000);
+
+  beforeAll(async () => {
+    work = join(home, 'rocket');
+    newRepo(work, 'git@github.com:ada/rocket.git');
+    writeFileSync(join(work, '.gitignore'), 'libs\n.hidden\nnode_modules\nempty\nold\nlink\nside\n');
+    for (let i = 1; i <= 6; i += 1) commit(work, 'main ' + String(i), [], when(20 - i));
+    git(work, ['worktree', 'add', '-q', '-b', 'side', join(work, 'side')]);
+    commit(join(work, 'side'), '# ```\u200b\x1b[31m sk-abc123DEF456ghi', [], when(2));
+    commit(join(work, 'side'), 'side 2', [], when(1));
+    git(work, ['worktree', 'add', '-q', '-b', 'deleted', join(root, 'deleted')]);
+    rmSync(join(root, 'deleted'), { recursive: true });
+    const repo = (path: string, hours: number | null): void => {
+      newRepo(join(work, path));
+      if (hours !== null) commit(join(work, path), path, [], when(hours));
+    };
+    repo('libs/deep', 3);
+    repo('.hidden/c', 1);
+    repo('node_modules/d', 1);
+    repo('empty', null);
+    repo('old', 100);
+    newRepo(join(root, 'outside'));
+    commit(join(root, 'outside'), 'outside', [], when(1));
+    symlinkSync(join(root, 'outside'), join(work, 'link'));
+    writeFileSync(join(work, 'libs/deep/moved'), 'long enough to be found again');
+    git(join(work, 'libs/deep'), ['add', 'moved']);
+    git(join(work, 'libs/deep'), ['commit', '-q', '-m', 'deep file'], '', { GIT_COMMITTER_DATE: when(3) });
+    git(join(work, 'libs/deep'), ['mv', 'moved', 'renamed']);
+    for (let i = 10; i < 22; i += 1) writeFileSync(join(work, 'n' + String(i)), '');
+    got = await stand(work, {}, ['n10', 'renamed', 'libs/deep/renamed', '~/rocket/n11', join(work, 'n12'), 'n10', 'missing', '/etc/hosts', '../../outside']);
+  });
+
+  it('shows the worktrees newest first, five commits of the first of a repository and one of a further one', () => {
+    expect(got.trees.map((t) => [t.repo, t.branch, t.commits.map((c) => c.title)])).toEqual([
+      ['ada/rocket', 'side', ['side 2', '# ``` [hidden]', 'main 6', 'main 5', 'main 4']],
+      ['deep', 'main', ['deep file', 'libs/deep']],
+      ['ada/rocket', 'main', ['main 6']],
+    ]);
+    expect(got.trees[0]!.commits[0]!.sha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('names ten of the uncommitted files, the new name of a moved one', () => {
+    expect(got.trees[2]!.files).toMatchObject({ total: 12, items: expect.arrayContaining(['n10']) });
+    expect(got.trees[2]!.files!.items).toHaveLength(10);
+    expect(got.trees[1]!.files).toEqual({ total: 1, items: ['renamed'] });
+  });
+
+  it('counts the repositories without a commit, and none that are hidden, in node_modules or linked', () => {
+    expect([got.quiet, got.unread]).toEqual([2, []]);
+    expect(JSON.stringify(got.trees)).not.toMatch(/hidden\/c|node_modules|outside/);
+  });
+
+  it('counts the named files that are there, and looks nowhere else', () => {
+    expect(got.files).toEqual({ total: 5, items: ['n10', 'renamed', 'libs/deep/renamed', '~/rocket/n11', join(work, 'n12')] });
+  });
+
+  it('changes nothing', () => {
+    expect(git(join(work, 'libs/deep'), ['status', '--porcelain'])).toBe('R  moved -> renamed');
+    expect(existsSync(join(work, '.git', 'FETCH_HEAD'))).toBe(false);
+  });
+
+  it('runs no program a repository names for git status', async () => {
+    const marker = join(root, 'ran');
+    writeFileSync(join(root, 'monitor'), '#!/bin/sh\n: > ' + marker + '\n', { mode: 0o755 });
+    git(join(work, 'libs/deep'), ['config', 'core.fsmonitor', join(root, 'monitor')]);
+    expect((await stand(join(work, 'libs/deep'))).trees[0]!.files!.total).toBe(1);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('leaves out a commit after now', async () => {
+    expect((await stand(join(work, 'libs/deep'), { now: AT - 4 * 3_600_000 })).trees).toEqual([]);
+  });
+
+  it('finds the repository a folder is in, and shows eight files', async () => {
+    mkdirSync(join(work, 'sub'));
+    const inside = await stand(join(work, 'sub'), {}, Array.from({ length: 9 }, (_, i) => 'n1' + String(i)));
+    expect(inside.trees.map((t) => t.branch)).toEqual(['side', 'main']);
+    expect([inside.files.total, inside.files.items.length]).toEqual([9, 8]);
+  });
+
+  it.each([['the home folder', () => home], ['a folder that holds it', () => root], ['the root', () => '/']])('looks at nothing below %s', async (_, folder) => {
+    const got2 = await stand(folder());
+    expect([got2.trees, got2.quiet]).toEqual([[], 0]);
+  });
+
+  it('counts the files of a thread, which has no folder to be relative to', async () => {
+    const files = [join(work, 'n10'), '~/rocket/n11', 'n12'];
+    const thread = result({ what: 'thread', session: undefined as never, files });
+    expect((await handoffLocal(thread, { home })).files).toEqual({ total: 2, items: files.slice(0, 2) });
+  });
+
+  it('works with the settings of the process', async () => {
+    vi.stubEnv('HOME', home);
+    const got2 = await handoffLocal(result({ since: SINCE, session: session({ cwd: join(work, 'libs/deep') }) }), { env: process.env });
+    const plain = await handoffLocal(result({ since: SINCE, session: session({ cwd: join(work, 'libs/deep') }) }));
+    expect(plain.unread).toEqual([]);
+    expect(got2.quiet).toBe(plain.quiet);
+  });
+});
+
+describe('git limits', () => {
+  let bin = '';
+  let many = '';
+  let env: NodeJS.ProcessEnv;
+  // All in shell, so that it starts at once: hangs where HANG says, else it is real git.
+  beforeAll(() => {
+    bin = join(root, 'bin');
+    mkdirSync(bin);
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    writeFileSync(join(bin, 'git'), `#!/bin/sh
+case "$*" in *$HANG*) : > "$FLAGS/$$"; exec /bin/sleep 30;; esac
+exec '${real}' "$@"
+`, { mode: 0o755 });
+    many = join(home, 'many');
+    newRepo(join(many, 'r0'));
+    commit(join(many, 'r0'), 'one', [], iso(AT - 1000));
+    for (let i = 1; i < 10; i += 1) cpSync(join(many, 'r0'), join(many, 'r' + String(i)), { recursive: true });
+    env = { ...process.env, PATH: bin };
+  });
+
+  async function hanging(folder: string, at: string, processes: number, ms: number): Promise<HandoffLocal> {
+    const flags = mkdtempSync(join(root, 'flags-'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const asked = stand(folder, { env: { ...env, HANG: at, FLAGS: flags } });
+    await runOut(() => readdirSync(flags).length >= processes, ms);
+    expect(readdirSync(flags)).toHaveLength(processes);
+    return asked;
+  }
+
+  it('gives a repository 2 s and names it, and keeps what it has', async () => {
+    const got = await hanging(join(many, 'r0'), 'status', 1, 2000);
+    expect(got.unread).toEqual(['r0']);
+    expect(got.trees).toHaveLength(1);
+    expect(got.trees[0]!.files).toBeUndefined();
+  });
+
+  it('runs eight at once and names all it did not read or reach when 5 s are over', async () => {
+    const got = await hanging(many, 'r[0-9]*rev-parse', 8, 5000);
+    expect(got.unread).toEqual(Array.from({ length: 10 }, (_, i) => 'r' + String(i)));
+    expect(got.trees).toEqual([]);
+  });
+
+  it('asks git log twice for a repository, however many worktrees it has', async () => {
+    const folder = join(home, 'trees', 'main');
+    newRepo(folder);
+    commit(folder, 'one', [], iso(AT - 1000));
+    for (let i = 1; i < 12; i += 1) git(folder, ['worktree', 'add', '-q', '-b', 'w' + String(i), join(home, 'trees', 'w' + String(i))]);
+    const log = join(root, 'logs');
+    const counted = join(root, 'counted');
+    mkdirSync(counted);
+    writeFileSync(join(counted, 'git'), `#!/bin/sh
+case " $* " in *" log "*) echo log >> '${log}';; esac
+PATH='${process.env.PATH}' exec git "$@"
+`, { mode: 0o755 });
+    git(folder, ['worktree', 'add', '-q', '--detach', join(home, 'trees', 'loose')]);
+    const got = await stand(folder, { env: { ...env, PATH: counted } });
+    expect(got.trees.map((t) => t.commits.map((c) => c.title))).toEqual(Array(13).fill(['one']));
+    expect(got.trees.filter((t) => t.branch === null)).toHaveLength(1);
+    expect(readFileSync(log, 'utf8')).toBe('log\nlog\n');
+  });
+
+  it('shows files of the eight newest worktrees only', async () => {
+    const got = await stand(many);
+    expect(got.trees.filter((t) => t.files !== undefined)).toHaveLength(8);
+  });
+
+  it('looks at 2,000 entries at most', async () => {
+    const wide = join(home, 'wide');
+    for (let i = 0; i < 2000; i += 1) mkdirSync(join(wide, 'd' + String(i)), { recursive: true });
+    cpSync(join(many, 'r0'), join(wide, 'd0', 'late'), { recursive: true });
+    expect((await stand(wide)).trees).toEqual([]);
+  });
+
+  it('passes over a folder that cannot be listed', async () => {
+    const locked = join(home, 'locked');
+    mkdirSync(join(locked, 'no'), { recursive: true, mode: 0o700 });
+    execFileSync('/bin/chmod', ['000', join(locked, 'no')]);
+    expect((await stand(locked)).trees).toEqual([]);
+    execFileSync('/bin/chmod', ['700', join(locked, 'no')]);
+  });
+});
