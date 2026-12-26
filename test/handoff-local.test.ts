@@ -337,6 +337,20 @@ describe('what the session wrote', () => {
     expect((await read(records)).typed!.items.map((t) => t.re)).toEqual(res);
   });
 
+  it('reads a transcript in pieces, back to the first with a closing text and no time of the period', async () => {
+    const file = [typedAt('above'), ...Array.from({ length: 5 }, () => closing('Old?', early)), typedAt('new', 1)];
+    expect((await readWith({ pieceBytes: 400 }, file)).typed!.items.map((t) => t.text)).toEqual(['new']);
+  });
+
+  it('finds in pieces of any size what it finds in the whole', async () => {
+    // Its own time stands far behind its closing text and an older time.
+    const late = { type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Later?' }] }, snapshot: early, pad: 'x'.repeat(200), ...at(3) };
+    const records = [closing('Paint it?', early), result_({}, early), typedAt('yes', 1), closing('Done.', { ...at(1), snapshot: early }), typedAt('go on', 2), late];
+    const whole = await read(records);
+    expect(whole.typed!.items.map((t) => t.re)).toEqual([undefined, 'Paint it?']);
+    for (let pieceBytes = 1; pieceBytes < JSON.stringify(records).length; pieceBytes += 9) expect(await readWith({ pieceBytes }, records)).toEqual(whole);
+  });
+
   it('keeps the question of a queued reply that is noted again', async () => {
     const queued = { type: 'attachment', ...at(1), attachment: { type: 'queued_command', prompt: 'yes', origin: { kind: 'human' } } };
     const { typed } = await read([closing('Paint it?'), queued, typedAt('yes', 30_000)]);
@@ -348,6 +362,17 @@ const look = (folder: string, opts: LocalOptions = {}, files: string[] = []): Pr
   handoffLocal(result({ since: SINCE, session: session({ cwd: folder, client: null }), files }), { home, now: AT, ...opts });
 // With limits that git on a busy computer does not reach.
 const stand = (folder: string, opts: LocalOptions = {}, files: string[] = []): Promise<HandoffLocal> => look(folder, { repoMs: 60_000, runMs: 60_000, ...opts }, files);
+
+// A folder with a git that runs a line of shell first.
+function gitAfter(name: string, line: string): string {
+  const bin = join(root, name);
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh
+${line}
+PATH='${process.env.PATH}' exec git "$@"
+`, { mode: 0o755 });
+  return bin;
+}
 
 describe('git', () => {
   let work = '';
@@ -425,12 +450,7 @@ describe('git', () => {
   it('only reads: no other git command, and the index stays as it is', async () => {
     const repo = join(work, 'libs/deep');
     const asked = join(root, 'asked');
-    const noting = join(root, 'noting');
-    mkdirSync(noting);
-    writeFileSync(join(noting, 'git'), `#!/bin/sh
-echo "$*" >> '${asked}'
-PATH='${process.env.PATH}' exec git "$@"
-`, { mode: 0o755 });
+    const noting = gitAfter('noting', `echo "$*" >> '${asked}'`);
     // A file with a new time makes a plain git status write the index.
     utimesSync(join(repo, 'renamed'), new Date(AT), new Date(AT));
     const before = readFileSync(join(repo, '.git', 'index'));
@@ -438,6 +458,16 @@ PATH='${process.env.PATH}' exec git "$@"
     expect(readFileSync(join(repo, '.git', 'index'))).toEqual(before);
     const commands = readFileSync(asked, 'utf8').trim().split('\n').map((l) => / (rev-parse|config --get|worktree list|log|status) /.exec(l)?.[1] ?? l);
     expect([...new Set(commands)].sort()).toEqual(['config --get', 'log', 'rev-parse', 'status', 'worktree list']);
+  });
+
+  it('has answered before a transcript is read', async () => {
+    const file = join(root, 'late.jsonl');
+    writeFileSync(file, '');
+    const typed = { type: 'user', origin: { kind: 'human' }, timestamp: iso(AT), message: { content: 'written by the last command' } };
+    const late = gitAfter('late', `case "$*" in *' status '*) echo '${JSON.stringify(typed)}' >> '${file}';; esac`);
+    const r = result({ since: SINCE, session: session({ cwd: join(work, 'libs/deep'), transcripts: [file] }) });
+    const page = await handoffLocal(r, { home, now: AT, repoMs: 60_000, runMs: 60_000, env: { ...process.env, PATH: late } });
+    expect(page.typed!.items.map((i) => i.text)).toEqual(['written by the last command']);
   });
 
   it('leaves out a commit after now', async () => {
@@ -526,12 +556,7 @@ exec '${real}' "$@"
     commit(folder, 'one', [], iso(AT - 1000));
     for (let i = 1; i < 5; i += 1) git(folder, ['worktree', 'add', '-q', '-b', 'w' + String(i), join(home, 'trees', 'w' + String(i))]);
     const log = join(root, 'logs');
-    const counted = join(root, 'counted');
-    mkdirSync(counted);
-    writeFileSync(join(counted, 'git'), `#!/bin/sh
-case " $* " in *" log "*) echo log >> '${log}';; esac
-PATH='${process.env.PATH}' exec git "$@"
-`, { mode: 0o755 });
+    const counted = gitAfter('counted', `case " $* " in *" log "*) echo log >> '${log}';; esac`);
     git(folder, ['worktree', 'add', '-q', '--detach', join(home, 'trees', 'loose')]);
     const got = await stand(folder, { env: { ...env, PATH: counted } });
     expect(got.trees.map((t) => t.commits.map((c) => c.title))).toEqual(Array(6).fill(['one']));

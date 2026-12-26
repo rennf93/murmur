@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux, `murmur handoff` could name most repositories as not read, and take several seconds, when the session's transcripts were large. Git is asked first now, and a transcript is read only as far back as the period goes.
+
 ## [0.18.0] - 2026-12-26
 
 To update: restart the broker and the dashboard.
