@@ -408,7 +408,7 @@ Under the switches are the number of commits murmur knows and the last problem, 
 
 ## Entire
 
-**Settings**, **Entire** shows whether murmur records your sessions with [Entire](entire.md): the mode, each picked repository with where its checkpoints go and its last upload, and what is held, too long or could not be put back. **Set up** (or **Change**) asks the same questions as `murmur entire setup`, lists what will be written and writes only after **Go on**. **Turn off** takes back what murmur wrote. Only the computer that runs murmur can change it; other devices see it.
+**Settings**, **Entire** shows whether murmur records your sessions with [Entire](entire.md): the mode, each picked repository with where its checkpoints go and its last upload (where murmur does not record: what Entire does there on its own), and what is held, too long or could not be put back. **Set up** (or **Change**) asks the same questions as `murmur entire setup`, lists what will be written and writes only after **Go on**. **Turn off** takes back what murmur wrote. Only the computer that runs murmur can change it; other devices see it.
 
 ## Open it from another device
 

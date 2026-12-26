@@ -1630,13 +1630,21 @@ describe('the Entire routes', () => {
     expect((await get()).body).toEqual({ here: true, mode: 'off', limitMb: 100, repos: [], folders: [], words: [], long: [], notBack: [] });
     const last = { at: 2, waiting: 1, held: 1, kinds: ['one of your words'], uploaded: 0, changed: 0, failed: 0 };
     const lost = { at: 3, event: 'stop', why: 'Entire ended with 1' };
-    written({ repos: [picked('private'), { ...picked(), shared: 'x', name: 'x' }], folders: [work], changes: [{ file: 'f' }] });
+    written({ repos: [picked('private'), { ...picked(), dir: bb, shared: shared(bb), name: 'bb' }], folders: [work], changes: [{ file: 'f' }] });
+    // Entire's own setup, as `entire enable` leaves it, in one of the two.
+    mkdirSync(join(aa, '.entire'));
+    writeFileSync(join(aa, '.entire', 'settings.json'), JSON.stringify({ enabled: true, strategy_options: { checkpoint_remote: { provider: 'github', repo: 'acme/points' } } }));
+    mkdirSync(join(aa, '.claude'));
+    writeFileSync(join(aa, '.claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: 'entire hooks claude-code stop' }] }] } }));
     writeFileSync(join(home, 'entire-state.json'), JSON.stringify({ uploads: { [shared(aa)]: last }, lost: { [shared(aa)]: lost }, sessions: { s9: { mb: 120, at: 0 } } }));
     mkdirSync(join(user, '.config', 'entire'), { recursive: true });
+    writeFileSync(words, JSON.stringify({ global_enable: true }));
+    expect((await get()).body).toMatchObject({ repos: [{ own: { everywhere: false } }, { own: { enabled: false, everywhere: true, recorder: 'user' } }] });
     writeFileSync(words, JSON.stringify({ user_redaction: { all: { custom_redactions: { 'murmur-1': '(?i)Zebra' } } } }));
     expect((await get()).body).toMatchObject({
       mode: 'record', folders: [work], words: ['Zebra'], long: [{ session: 's9', mb: 120 }], notBack: [],
-      repos: [{ name: AA, place: 'private', remote: 'github:acme/notes', since: 1, last, lost }, { name: 'x' }],
+      repos: [{ name: AA, place: 'private', remote: 'github:acme/notes', since: 1, last, lost, own: { enabled: true, everywhere: false, upload: 'automatic', remote: 'github:acme/points', recorder: 'project' } },
+        { name: 'bb', own: { enabled: false, everywhere: false, upload: 'automatic', remote: null, recorder: null } }],
     });
     expect((await get(true)).body).toMatchObject({ here: false, words: 1 });
     written({ mode: 'off', changes: [{ file: 'f' }, { file: 'f' }] });

@@ -14,6 +14,8 @@ Set it up in the dashboard under **Settings**, **Entire**, or in a terminal with
 
 A computer has one mode, and it changes only when you change it. Where something records already, for example Entire's own hooks, compare comes first, and murmur passes nothing on for a project that those hooks record. `murmur entire compare` lists the commits murmur would have missed.
 
+Entire's own hooks go on recording and uploading in every mode, as Entire is set up there. The **Entire** section says so for each picked repository that murmur does not record itself.
+
 ## The four questions
 
 1. **Compare or record?**

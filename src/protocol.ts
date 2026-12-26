@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { Mode, Place } from './entire.js';
+import type { Mode, Own, Place } from './entire.js';
 import type { Upload } from './entire-record.js';
 import type { Provider } from './models.js';
 
@@ -1110,7 +1110,7 @@ export type WorkView =
   | (WorkSwitches & { here: boolean; known?: number; reason?: string; old?: true });
 
 // GET /api/entire. words: from this computer as they are, elsewhere how many; null when they cannot be read.
-export interface EntireRow { shared: string; name: string; dir: string; place: Place; remote?: string; since: number; last?: Upload; lost?: { event: string; at: number; why: string } }
+export interface EntireRow { shared: string; name: string; dir: string; place: Place; remote?: string; since: number; own: Own; last?: Upload; lost?: { event: string; at: number; why: string } }
 export interface EntireView {
   here: boolean;
   mode: Mode;

@@ -1007,7 +1007,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
 
   // Reads files and starts no process: the page asks every 10 s. The Entire modules load on first use.
   const entireView = async (here: boolean): Promise<EntireView> => {
-    const { readEntire } = await import('./entire.js');
+    const { ownOf, readEntire } = await import('./entire.js');
     const { readState } = await import('./entire-record.js');
     const { wordsOf } = await import('./entire-setup.js');
     let file: EntireFile = { mode: 'off', repos: [], folders: [], limitMb: 100, changes: [] };
@@ -1034,7 +1034,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       repos: file.repos.map(({ shared, name, dir, place, remote, since }) => {
         const last = state.uploads[shared];
         const lost = state.lost[shared];
-        return { shared, name, dir, place, since, ...(remote === undefined ? {} : { remote }), ...(last === undefined ? {} : { last }), ...(lost === undefined ? {} : { lost }) };
+        return { shared, name, dir, place, since, own: ownOf(dir, shared), ...(remote === undefined ? {} : { remote }), ...(last === undefined ? {} : { last }), ...(lost === undefined ? {} : { lost }) };
       }),
       folders: file.folders,
       words: here || words === null ? words : words.length,
