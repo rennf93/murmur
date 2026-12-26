@@ -39,9 +39,9 @@ describe('who could join a group', () => {
   });
 });
 
-describe('what "New thread" and "Message group" put over a kept draft', () => {
+describe('what "New thread" and "Message" put over a kept draft', () => {
   it.each<[string, boolean | undefined, object]>([
-    ['Message group forgets the new thread and the topic it was to have', false, { newTopic: false, topic: '' }],
+    ['Message forgets the new thread and the topic it was to have', false, { newTopic: false, topic: '' }],
     ['New thread keeps the topic already typed', true, { newTopic: true }],
     ['New message leaves the draft as it was', undefined, {}],
   ])('%s', (_, newThread, preset) => {

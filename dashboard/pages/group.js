@@ -38,9 +38,9 @@ let nodes = null;
 function build() {
   host.classList.add('grp');
   const meta = h('p', { class: 'num', tip: 'Who is in it and what was sent to it' });
-  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'Write in the group\u2019s conversation',
+  const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'Write to the group, in its conversation',
     onclick: () => openComposer({ to: ['@' + one.name], newThread: false }) },
-    icon('send', 's'), 'Message group');
+    icon('send', 's'), 'Message');
   const fresh = h('button', { type: 'button', class: 'btn btn-primary btn-s', tip: 'Start a thread of its own',
     onclick: () => openComposer({ to: ['@' + one.name], newThread: true }) },
     icon('plus', 's'), 'New thread');

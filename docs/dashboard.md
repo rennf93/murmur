@@ -256,7 +256,7 @@ Open **Groups** in the rail. **New group** makes one: name it, add members and p
 ![A group's threads: the main conversation, the other threads with who each waits for](assets/dashboard/group-threads-light.webp#only-light)
 ![A group's threads: the main conversation, the other threads with who each waits for](assets/dashboard/group-threads-dark.webp#only-dark)
 
-To start a separate piece of work, press **New thread** and give it a **Topic**. A message with the same topic goes on in that thread; **Message group** always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick **Move to a group** in its menu and choose a group, or **No group**.
+To start a separate piece of work, press **New thread** and give it a **Topic**. A message with the same topic goes on in that thread; **Message** always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick **Move to a group** in its menu and choose a group, or **No group**.
 
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-light.webp#only-light)
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-dark.webp#only-dark)

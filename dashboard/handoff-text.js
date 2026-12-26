@@ -180,7 +180,7 @@ function open(result, zone, shown = OPEN) {
     ? [...waiting('Waits for ' + name + ':', result.waits, asked, shown),
       ...waiting(name.charAt(0).toUpperCase() + name.slice(1) + ' waits for:', result.waitsFor, onWhom, shown)]
     : waiting('Waiting for an answer:', result.waits, onWhom, shown);
-  return ['## Open', ...(lines.length ? lines : ['Nothing waits.'])].join('\n');
+  return ['## Open', ...(lines.length ? lines : ['Nothing unread waits.'])].join('\n');
 }
 
 function listed(title, list, shown, entry, missing) {

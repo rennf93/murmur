@@ -11,7 +11,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 ### Changed
 
 - The tokens a button says a question costs (**What stayed open?** on a commit, **Add a summary** of a handoff) are rounded to hundreds, and at least 100.
-- On a phone, the buttons at the top of a session's or a group's page lose their icons and wrap, so none lies over the edge of the screen.
+- On a phone, the buttons at the top of a session's or a group's page lose their icons and wrap where they must, so none lies over the edge of the screen. **Message group** on a group's page is called **Message** now.
 
 ### Fixed
 

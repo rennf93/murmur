@@ -12,7 +12,7 @@ const part = (text: string, title: string): string => text.split('\n\n').find((p
 const long = (n: number): string => 'w'.repeat(n);
 
 describe('head and how to go on', () => {
-  it('writes the head, the three lines and Nothing waits, and leaves the empty sections out', () => {
+  it('writes the head, the three lines and that nothing waits, and leaves the empty sections out', () => {
     expect(page({ session: session({ role: 'builds the importer', groups: ['rocket'], cwd: '/home/ada/rocket' }) })).toBe([
       '# Handoff: ada',
       '',
@@ -29,7 +29,7 @@ describe('head and how to go on', () => {
       '3. Find more: `murmur_search` with a label or a word of this page.',
       '',
       '## Open',
-      'Nothing waits.',
+      'Nothing unread waits.',
       '',
     ].join('\n'));
   });
