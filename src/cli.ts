@@ -268,9 +268,14 @@ async function cmdHook(args: string[], out: Sink, err: Sink): Promise<number> {
     return 1;
   }
   const stdinText = await readAllStdin();
+  // Beside the hook, not before it: it changes neither what is printed nor the exit code.
+  const noted = client === 'claude' && ['session-start', 'prompt', 'stop', 'session-end'].includes(event)
+    ? import('./entire-record.js').then((m) => m.record(event, stdinText))
+    : undefined;
   const outcome = await runHook(event, stdinText, process.env, { client: client as HookClient });
   out(withNewline(outcome.stdout));
   if (outcome.work !== undefined) startWork(process.argv[1]!, outcome.work);
+  await noted;
   return outcome.exitCode;
 }
 
