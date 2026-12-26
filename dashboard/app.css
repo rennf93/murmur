@@ -848,7 +848,10 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 button.badge { cursor: pointer; }
 .plus.badge:hover, button.badge:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .pop.tv-pop:focus { outline: none; }
-.pop.tv-pop { gap: 0; width: 280px; max-height: min(70dvh, 420px); overflow-y: auto; padding: 6px; }
+.pop.tv-pop { gap: 0; width: 280px; max-height: 70dvh; overflow-y: auto; padding: 6px; }
+/* A shadow at its lower edge while there is more below: the first layer moves with the text and covers it at the end. */
+.pop.tv-pop { background: linear-gradient(var(--surface-2), var(--surface-2)) bottom / 100% 20px no-repeat local,
+  linear-gradient(transparent, color-mix(in oklch, var(--fg) 22%, transparent)) bottom / 100% 14px no-repeat, var(--surface-2); }
 .tv-pop > h2 { margin: 4px 8px 6px; font-size: 12px; font-weight: 500; color: var(--fg-3); }
 .pop.tv-pop:has(.sec) { width: 300px; padding: 0; }
 .sec { flex: none; border-bottom: 1px solid var(--line); }
@@ -1538,6 +1541,8 @@ button.sr-old { cursor: pointer; }
 .sr-side-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sr-side-a small { flex: none; color: var(--fg-3); }
 .sr-start .none { min-height: 0; }
+/* A commit of that hash was found. */
+.sr-main:has(.cm-row) > .sr-none { display: none; }
 .sr-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .sr-start .panel-b { padding-block: 40px; }
 @media (max-width: 1023.98px) { .sr-side { order: -1; gap: 8px; } }

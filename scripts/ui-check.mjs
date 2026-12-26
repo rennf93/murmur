@@ -9,6 +9,8 @@ import { quiet, root, withChrome } from './chrome.mjs';
 
 const SHOTS = process.env.SHOTS;
 const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }, ...(SHOTS ? [{ width: 1024, height: 768 }] : [])];
+// Wider than a phone, and the details of a thread still open over it.
+const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
 const DARK = ['thread-named', 'commit-not-asked'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
@@ -61,7 +63,7 @@ const STATES = [
   ['thread-commits-all', 'chat', '#threadlist [role=option]',
     [ofCommit('4f2a9c1'), '#tv-info-btn', 'press:[data-k^="commits:"]', '[data-k="all"]', 'press:[data-k="all"]', '.cm-list li:nth-child(2)'], '.cm-list'],
   ['session-commits', 'session/api-builder', '.cm-row', ['.cm-list'], '.cm-list'],
-  ['commit-asked', 'search?q=4f2a9c1', '.cm-row', ['press:.cm-row', '.cm-points'], '.cm-points'],
+  ['commit-asked', 'search?q=4f2a9c1', '.cm-row', ['press:.cm-row', '.cm-points', 'no:.sr-none'], '.cm-points'],
   ['commit-threads-all', 'search?q=4f2a9c1', '.cm-row',
     ['press:.cm-row', '[data-k="all"]', 'press:[data-k="all"]', '.cm-detail li:nth-child(2) a.cm-text'], '.cm-detail li:nth-child(2) a.cm-text'],
   ['commit-not-asked', 'search?q=b83e05a', '.cm-row', ['press:.cm-row', '[data-k="ask"]'], '[data-k="ask"]'],
@@ -599,11 +601,22 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
       else if (step.startsWith('run:')) await run(step.slice(4));
       else if (step.startsWith('init:')) await page('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
       else if (step.startsWith('press:')) await press(step.slice(6));
+      else if (step.startsWith('no:')) {
+        if (await run(`[...document.querySelectorAll(${JSON.stringify(step.slice(3))})].some((n) => window.__c.seen(n))`)) fail(`shows ${step.slice(3)}`);
+      }
       // Beside a wide thread the details stand open already.
       else if (step === '#tv-info-btn') { if (!await run('!!document.querySelector("#tv-info:not([inert])") && innerWidth >= 1280')) await press(step); }
       else if (!await until(`() => document.querySelector(${JSON.stringify(step)})`, 3000)) fail(`is not drawn: no ${step}`);
     }
     await wait(400);
+    // A list opened over a thread uses the height it may have, and shows where it is cut off all the same.
+    const cut = await run(`(() => {
+      const list = document.querySelector('.tv-pop');
+      if (!list || list.scrollHeight <= list.clientHeight + 1) return '';
+      if (list.clientHeight < innerHeight * 0.7 - 1) return 'is cut off with room below it';
+      return getComputedStyle(list).backgroundAttachment.startsWith('local') ? '' : 'does not show that it is cut off';
+    })()`);
+    if (cut) fail(`the list over the thread ${cut}`);
     if (into) await run(`document.querySelector(${JSON.stringify(into)})?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
     await settled();
     const scope = await run(`document.querySelector('.layer.open') ? '.layer.open' : 'body'`);
@@ -681,6 +694,8 @@ const started = Date.now();
 let opened = 0;
 const jobs = SIZES.flatMap((size) => [...(size.width === 1024 ? [] : PAGES.map((p) => [size, p])),
   ...STATES.map((s) => [size, [s[1], s[1].split(/[/?]/)[0], s[2]], s])]);
+const over = STATES.find(([name]) => name === 'thread-commits-all');
+jobs.push([BETWEEN, [over[1], 'chat', over[2]], over]);
 await withChrome('murmur-ui-check-', async (bus) => {
   const done = [];
   let next = 0;

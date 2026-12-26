@@ -147,7 +147,7 @@ function nothing() {
   const said = filtersSaid();
   const hint = said ? 'Filters on: ' + said + '.' : 'Try fewer or different words.';
   const action = said ? { label: 'Clear filters', tip: 'Search again without them', run: () => change(CLEAR) } : null;
-  return h('div', { class: 'panel' }, empty('search', 'Nothing found', hint, action));
+  return h('div', { class: 'panel sr-none' }, empty('search', 'Nothing found', hint, action));
 }
 function content() {
   if (failed && !found) return failure(failed, () => ask(0));
