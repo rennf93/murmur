@@ -3,7 +3,7 @@ import Database from 'better-sqlite3';
 import { isLocal } from './models.js';
 import type { Provider } from './models.js';
 import { CARD_KINDS, WORK_HASHES_MAX } from './protocol.js';
-import type { AssistantChange, OpenPoints, WorkCommit } from './protocol.js';
+import type { AssistantChange, OpenPoints, ThreadAbout, WorkCommit } from './protocol.js';
 import {
   THREAD_WINDOW_DEFAULT, USAGE_PART_MAX, type ServedKind, type ThreadFilter, type UsageListResult, type UsagePart, type UsageReport,
 } from './protocol.js';
@@ -90,10 +90,12 @@ export interface MessageRow {
   toAll: boolean;
   // 'dashboard' or 'command' on what the owner wrote, else null.
   ownerBy: string | null;
+  // The first message of its conversation: its own id when it answers nothing.
+  root: number;
   createdAt: number;
 }
 
-export interface ThreadMeta {
+export interface ThreadMeta extends ThreadAbout {
   name: string | null;
   state: 'open' | 'resolved';
   stateAt: number | null;
@@ -147,6 +149,7 @@ interface MessageRecord {
   groups_json: string | null;
   to_all: number;
   owner_by: string | null;
+  root: number;
   created_at: number;
 }
 
@@ -158,6 +161,10 @@ interface ThreadRecord {
   archived_at: number | null;
   group_name: string | null;
   parent: number | null;
+  direct: string | null;
+  general: number | null;
+  purpose: string | null;
+  note: string | null;
 }
 
 interface DeliveryRecord {
@@ -291,15 +298,23 @@ CREATE TABLE IF NOT EXISTS thread_left (
   removed INTEGER NOT NULL,
   PRIMARY KEY (thread_id, handle)
 );
--- The owner's copies that are still open, one for each session and thread. fresh: copied in the turn that is running;
--- window: the question window opened it.
+-- The owner's copies that are still open, one for each session and conversation (root: 0 where the whole thread is one).
+-- fresh: copied in the turn that is running; window: the question window opened it.
 CREATE TABLE IF NOT EXISTS open_questions (
   session_id INTEGER NOT NULL,
   thread_id INTEGER NOT NULL,
+  root INTEGER NOT NULL DEFAULT 0,
   message_id INTEGER NOT NULL,
   fresh INTEGER NOT NULL,
   window INTEGER NOT NULL,
-  PRIMARY KEY (session_id, thread_id)
+  PRIMARY KEY (session_id, thread_id, root)
+);
+-- What of a thread's purpose and note (kept under its first part) a session was shown in an answer to it, or read.
+CREATE TABLE IF NOT EXISTS about_seen (
+  handle TEXT NOT NULL,
+  thread_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (handle, thread_id)
 );
 -- The last notification the phone got for a conversation (a thread's first part). topic '': cleared since.
 CREATE TABLE IF NOT EXISTS ntfy_sent (
@@ -506,7 +521,27 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   // Who named it or set its group through thread-update.
   ['threads', 'named_by', 'TEXT'],
   ['threads', 'filed_by', 'TEXT'],
+  // The first message of its conversation.
+  ['messages', 'root', 'INTEGER'],
+  // The session whose one channel with the owner the thread is.
+  ['threads', 'direct', 'TEXT'],
+  // Opened without a topic.
+  ['threads', 'general', 'INTEGER'],
+  ['threads', 'purpose', 'TEXT'],
+  ['threads', 'note', 'TEXT'],
+  // When purpose or note last changed.
+  ['threads', 'about_at', 'INTEGER'],
 ];
+
+// Each rootless reply gets the root of what it answers, down every chain; the rest are their own.
+const FILL_ROOTS_SQL =
+  'WITH RECURSIVE r(id, root) AS (' +
+  'SELECT m.id, coalesce(p.root, m.id) FROM messages m LEFT JOIN messages p ON p.id = m.in_reply_to WHERE m.root IS NULL AND (p.id IS NULL OR p.root IS NOT NULL) ' +
+  'UNION ALL SELECT m.id, r.root FROM r JOIN messages m ON m.in_reply_to = r.id WHERE m.root IS NULL) ' +
+  'UPDATE messages SET root = r.root FROM r WHERE messages.id = r.id';
+
+// In a direct channel or a general thread t, each conversation counts as a thread of its own.
+const CONV_SQL = '(t.direct IS NOT NULL OR t.general IS NOT NULL)';
 
 // External-content index over messages, kept whole by triggers: messages are
 // inserted, deleted and, for a question asked again, given a new body. 'rebuild'
@@ -635,7 +670,8 @@ const OWN_OR_ASKED_SQL = (column: string, asked = ASKED_THREADS_SQL): string =>
   '(' + column + ' IN (' + GROUP_THREADS_SQL + ') OR ' + column + ' IN (' + asked + '))';
 
 // A thread's own columns as a view shows them; p is its parent.
-const THREAD_META_SQL = 't.name, t.state, t.state_at, t.state_by, t.archived_at, t.group_name, CASE WHEN p.group_name = t.group_name THEN t.parent END AS parent';
+const THREAD_META_SQL = 't.name, t.state, t.state_at, t.state_by, t.archived_at, t.group_name, t.direct, t.general, t.purpose, t.note, ' +
+  'CASE WHEN p.group_name = t.group_name THEN t.parent END AS parent';
 
 const PARENT_JOIN_SQL = 'LEFT JOIN threads p ON p.id = t.parent';
 
@@ -762,6 +798,7 @@ function toMessageRow(r: MessageRecord): MessageRow {
     groupsJson: r.groups_json,
     toAll: r.to_all === 1,
     ownerBy: r.owner_by,
+    root: r.root,
     createdAt: r.created_at,
   };
 }
@@ -770,6 +807,16 @@ function toMessageRow(r: MessageRecord): MessageRow {
 // shortcut: reads every message (25 ms for 7,500), add a trigram index when that gets slow.
 const CONTAINS_SQL = (words: string[]): string =>
   words.map(() => "instr(lower(w.body || ' ' || COALESCE((SELECT group_concat(value, ' ') FROM json_each(w.refs_json)), '')), ?) > 0").join(' AND ');
+
+// Each only when set.
+function about(r: ThreadRecord): ThreadAbout {
+  return {
+    ...(r.direct === null ? {} : { direct: r.direct }),
+    ...(r.general === null ? {} : { general: true as const }),
+    ...(r.purpose === null ? {} : { purpose: r.purpose }),
+    ...(r.note === null ? {} : { note: r.note }),
+  };
+}
 
 function toThreadMeta(r: ThreadRecord): ThreadMeta {
   return {
@@ -780,6 +827,7 @@ function toThreadMeta(r: ThreadRecord): ThreadMeta {
     archived: r.archived_at !== null,
     group: r.group_name,
     parent: r.parent,
+    ...about(r),
   };
 }
 
@@ -986,6 +1034,22 @@ export class Store {
         }
       }
       // Here, after the column exists: without it, leaving out replaced decisions reads every message once per decision.
+      // Every open: an older version may have written in between.
+      db.exec('CREATE INDEX IF NOT EXISTS idx_messages_root ON messages (root, thread_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_messages_rootless ON messages (id) WHERE root IS NULL');
+      db.exec(FILL_ROOTS_SQL);
+      db.exec('CREATE INDEX IF NOT EXISTS idx_threads_direct ON threads (direct) WHERE direct IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_threads_general ON threads (group_name) WHERE general IS NOT NULL');
+      // The key of an older one has no conversation in it.
+      if (!(db.prepare('PRAGMA table_info(open_questions)').all() as Array<{ name: string }>).some((c) => c.name === 'root')) {
+        db.exec('ALTER TABLE open_questions RENAME TO open_questions_old');
+        db.exec(
+          'CREATE TABLE open_questions (session_id INTEGER NOT NULL, thread_id INTEGER NOT NULL, root INTEGER NOT NULL DEFAULT 0, ' +
+          'message_id INTEGER NOT NULL, fresh INTEGER NOT NULL, window INTEGER NOT NULL, PRIMARY KEY (session_id, thread_id, root))',
+        );
+        db.exec('INSERT INTO open_questions (session_id, thread_id, message_id, fresh, window) SELECT session_id, thread_id, message_id, fresh, window FROM open_questions_old');
+        db.exec('DROP TABLE open_questions_old');
+      }
       db.exec('CREATE INDEX IF NOT EXISTS idx_messages_supersedes ON messages (supersedes) WHERE supersedes IS NOT NULL');
       const hasFts = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'").get() !== undefined;
       if (!hasFts) {
@@ -1046,6 +1110,10 @@ export class Store {
           'OR (m.to_all = 0 AND EXISTS (SELECT 1 FROM deliveries d JOIN peers p ON p.handle = d.recipient WHERE d.message_id = m.id AND p.is_owner = 1))))',
         );
         db.pragma('user_version = 5');
+      }
+      // Step 6 is the roots, the channels and the purposes above.
+      if ((db.pragma('user_version', { simple: true }) as number) < 6) {
+        db.pragma('user_version = 6');
       }
       // Replies an older version left at delivered count as read. Idempotent.
       db.exec(
@@ -1111,6 +1179,8 @@ export class Store {
       this.stmt('UPDATE thread_left SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       // Replaced: a pruned peer of that name may have left marks behind.
       this.stmt('UPDATE OR REPLACE told SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
+      this.stmt('UPDATE OR REPLACE about_seen SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
+      this.stmt('UPDATE threads SET direct = ? WHERE direct = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE deliveries SET recipient = ? WHERE recipient = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET via = ? WHERE via = ?').run(newHandle, oldHandle);
@@ -1144,6 +1214,14 @@ export class Store {
         'ON CONFLICT (handle, thread_id) DO UPDATE SET seq = MAX(seq, excluded.seq)',
       ).run(into, from);
       this.stmt('DELETE FROM told WHERE handle = ?').run(from);
+      this.stmt(
+        'INSERT INTO about_seen (handle, thread_id, at) SELECT ?, thread_id, at FROM about_seen WHERE handle = ? ' +
+        'ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at)',
+      ).run(into, from);
+      this.stmt('DELETE FROM about_seen WHERE handle = ?').run(from);
+      // Of two channels the target's stays. The other keeps counting by conversation, so nothing in it is answered by the change.
+      this.stmt('UPDATE threads SET general = 1, direct = NULL WHERE direct = ? AND EXISTS (SELECT 1 FROM threads WHERE direct = ?)').run(from, into);
+      this.stmt('UPDATE threads SET direct = ? WHERE direct = ?').run(into, from);
       this.stmt(
         'DELETE FROM deliveries WHERE (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?)) ' +
         'OR (recipient = ? AND message_id IN (SELECT id FROM messages WHERE sender = ?))',
@@ -1489,10 +1567,12 @@ export class Store {
   // A thread that goes on from another takes over its group, and holds a session's questions where that one did.
   createThread(createdBy: string, now: number, from?: { threadId: number; name: string }, group: string | null = null): number {
     const info = this.stmt(
-      'INSERT INTO threads (created_at, created_by, continues, name, group_name, ask_id, named_by, filed_by) ' +
+      'INSERT INTO threads (created_at, created_by, continues, name, group_name, ask_id, named_by, filed_by, direct, general, purpose, note, about_at) ' +
       'VALUES (@now, @createdBy, @from, @name, coalesce((SELECT group_name FROM threads WHERE id = @from), @group), (SELECT ask_id FROM threads WHERE id = @from), ' +
       // A cleared name is nobody's: the part's own first line would pass for it.
-      '(SELECT named_by FROM threads WHERE id = @from AND name IS NOT NULL), (SELECT filed_by FROM threads WHERE id = @from))',
+      '(SELECT named_by FROM threads WHERE id = @from AND name IS NOT NULL), (SELECT filed_by FROM threads WHERE id = @from), ' +
+      '(SELECT direct FROM threads WHERE id = @from), (SELECT general FROM threads WHERE id = @from), (SELECT purpose FROM threads WHERE id = @from), ' +
+      '(SELECT note FROM threads WHERE id = @from), (SELECT about_at FROM threads WHERE id = @from))',
     ).run({ now, createdBy, from: from?.threadId ?? null, name: from?.name || null, group });
     return Number(info.lastInsertRowid);
   }
@@ -1615,6 +1695,7 @@ export class Store {
       arg.createdAt,
     );
     const id = Number(info.lastInsertRowid);
+    this.stmt('UPDATE messages SET root = coalesce((SELECT root FROM messages WHERE id = ?), id) WHERE id = ?').run(arg.inReplyTo, id);
     if (this.namesCommits) {
       this.addRefs(id, arg.body);
     }

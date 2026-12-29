@@ -1502,7 +1502,7 @@ describe('what the assistant needs of a database', () => {
     copyFileSync(join(import.meta.dirname, 'fixtures', 'murmur-master-schema.db'), old);
     Store.open(old).close();
     const raw = new Database(old);
-    expect(raw.pragma('user_version', { simple: true })).toBe(5);
+    expect(raw.pragma('user_version', { simple: true })).toBe(6);
     expect(raw.prepare('SELECT title, theme, titled_n, named_by, filed_by FROM threads').all()).toBeDefined();
     for (const table of ['assistant_log', 'assistant_calls', 'commits', 'commit_sessions', 'commit_refs', 'commit_open']) {
       expect(raw.prepare('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
@@ -1674,5 +1674,133 @@ describe('the hashes a message names', () => {
     store.close();
     store = Store.open(dbPath);
     expect([store.commitCount(), store.messageCount(id), store.fillRefs(0, 0, 10)]).toEqual([0, 1, null]);
+  });
+});
+
+describe('the conversation of a message', () => {
+  const read = <T>(sql: string): T[] => {
+    const raw = new Database(dbPath);
+    const rows = raw.prepare(sql).all() as T[];
+    raw.close();
+    return rows;
+  };
+  const roots = (): Array<{ id: number; root: number }> => read('SELECT id, root FROM messages ORDER BY id');
+
+  it('is the message that answers nothing, down every chain and across the parts of a full thread', () => {
+    const first = store.createThread('ann', 1);
+    const onward = store.createThread('ann', 2, { threadId: first, name: 'x' });
+    const a = appendMessage(first).id;
+    const b = appendMessage(first).id;
+    const reply = appendMessage(first, { inReplyTo: a, isReply: true }).id;
+    const deeper = appendMessage(onward, { inReplyTo: reply, isReply: true }).id;
+    expect(roots()).toEqual([{ id: a, root: a }, { id: b, root: b }, { id: reply, root: a }, { id: deeper, root: a }]);
+  });
+
+  // A database as 0.18 left it: no roots, no channels, one open question a thread.
+  const asVersion5 = (): void => {
+    const raw = new Database(dbPath);
+    raw.exec('DROP INDEX idx_messages_root; DROP INDEX idx_messages_rootless; DROP INDEX idx_threads_direct; DROP INDEX idx_threads_general; DROP TABLE about_seen');
+    for (const [table, column] of [['messages', 'root'], ['threads', 'direct'], ['threads', 'general'], ['threads', 'purpose'], ['threads', 'note'], ['threads', 'about_at']]) {
+      raw.exec('ALTER TABLE ' + table + ' DROP COLUMN ' + column);
+    }
+    raw.exec('DROP TABLE open_questions; CREATE TABLE open_questions (session_id INTEGER NOT NULL, thread_id INTEGER NOT NULL, message_id INTEGER NOT NULL, ' +
+      'fresh INTEGER NOT NULL, window INTEGER NOT NULL, PRIMARY KEY (session_id, thread_id)); PRAGMA user_version = 5');
+    raw.close();
+  };
+
+  it('comes to a database of version 5 once, with its open questions, in under a second for 20,000 messages', () => {
+    store.upsertPeer('boss', null, null, true, 1);
+    const first = store.createThread('ann', 1);
+    const onward = store.createThread('ann', 2, { threadId: first, name: 'x' });
+    const own = store.createThread('ann', 3);
+    const question = appendMessage(first, { sender: 'ann', kind: 'question' }).id;
+    const other = appendMessage(own, { sender: 'ann', kind: 'question' }).id;
+    store.close();
+    const raw = new Database(dbPath);
+    const insert = raw.prepare("INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, created_at) VALUES (?, ?, 'ann', 'b', 'b', 0, '[]', 'push', ?, ?, 1)");
+    raw.transaction(() => {
+      let parent = question;
+      // Chains of replies, and every third one in the part that goes on.
+      for (let n = 1; n <= 20_000; n += 1) {
+        const asks = n % 10 === 0;
+        parent = Number(insert.run(n % 3 === 0 ? onward : first, n + 1, asks ? 0 : 1, asks ? null : parent).lastInsertRowid);
+      }
+    })();
+    // Two sessions of one name.
+    for (const session of ['one', 'two']) {
+      raw.prepare("INSERT INTO sessions (client, cli_session_id, handle, host_pid, host_start, started_at, updated_at) VALUES ('claude', ?, 'ann', 1, ?, 1, 1)").run(session, session);
+    }
+    raw.exec('DELETE FROM open_questions');
+    raw.exec('INSERT INTO open_questions (session_id, thread_id, message_id, fresh, window) VALUES (1, ' +
+      String(first) + ', ' + String(question) + ', 0, 0), (2, ' + String(own) + ', ' + String(other) + ', 1, 1)');
+    raw.close();
+    asVersion5();
+    const from = performance.now();
+    store = Store.open(dbPath);
+    expect(performance.now() - from).toBeLessThan(1000);
+    const after = [roots(), read('SELECT * FROM open_questions ORDER BY session_id')];
+    expect(read('SELECT COUNT(*) AS n FROM messages m JOIN messages p ON p.id = m.in_reply_to WHERE m.root <> p.root')).toEqual([{ n: 0 }]);
+    expect(read('SELECT COUNT(*) AS n FROM messages WHERE root IS NULL OR (in_reply_to IS NULL AND root <> id)')).toEqual([{ n: 0 }]);
+    expect(after[1]).toEqual([
+      { session_id: 1, thread_id: first, root: 0, message_id: question, fresh: 0, window: 0 },
+      { session_id: 2, thread_id: own, root: 0, message_id: other, fresh: 1, window: 1 },
+    ]);
+    store.close();
+    store = Store.open(dbPath);
+    expect([roots(), read('SELECT * FROM open_questions ORDER BY session_id')]).toEqual(after);
+    expect(read('PRAGMA user_version')).toEqual([{ user_version: 6 }]);
+  });
+
+  it('is filled in for what an older version wrote in between', () => {
+    const id = appendMessage(store.createThread('ann', 1)).id;
+    store.close();
+    const raw = new Database(dbPath);
+    raw.exec('UPDATE messages SET root = NULL');
+    raw.close();
+    store = Store.open(dbPath);
+    expect(roots()).toEqual([{ id, root: id }]);
+  });
+});
+
+describe('a session with a channel', () => {
+  const sql = (text: string): unknown[] => {
+    const raw = new Database(dbPath);
+    const statement = raw.prepare(text);
+    const rows = statement.reader ? statement.all() : [statement.run()];
+    raw.close();
+    return rows;
+  };
+  const channel = (handle: string): number => {
+    const id = store.createThread(handle, 1);
+    sql("UPDATE threads SET direct = '" + handle + "' WHERE id = " + String(id));
+    sql("INSERT INTO about_seen (handle, thread_id, at) VALUES ('" + handle + "', " + String(id) + ', ' + String(id) + ')');
+    return id;
+  };
+  const marks = (id: number): [string | undefined, true | undefined] => [store.threadMeta(id)!.direct, store.threadMeta(id)!.general];
+  const seen = (): unknown[] => sql('SELECT handle, at FROM about_seen ORDER BY handle, at');
+
+  beforeEach(() => {
+    for (const handle of ['ann', 'ben']) store.upsertPeer(handle, null, null, false, 1);
+  });
+
+  it('keeps it through a rename, and through a merge into a name that has none', () => {
+    const id = channel('ann');
+    store.renamePeer('ann', 'anna');
+    expect(marks(id)).toEqual(['anna', undefined]);
+    store.mergePeer('anna', 'ben');
+    expect([marks(id), seen()]).toEqual([['ben', undefined], [{ handle: 'ben', at: id }]]);
+  });
+
+  it('goes on in the target\'s when a merge finds two, and the other still counts by conversation', () => {
+    const [from, into] = [channel('ann'), channel('ben')];
+    store.mergePeer('ann', 'ben');
+    expect([marks(from), marks(into)]).toEqual([[undefined, true], ['ben', undefined]]);
+  });
+
+  it('hands the marks of a channel, a purpose and a note to the part that goes on', () => {
+    const id = channel('ann');
+    sql("UPDATE threads SET general = 1, purpose = 'p', note = 'n', about_at = 7 WHERE id = " + String(id));
+    const next = store.createThread('ann', 2, { threadId: id, name: '' });
+    expect(store.threadMeta(next)).toMatchObject({ direct: 'ann', general: true, purpose: 'p', note: 'n' });
   });
 });

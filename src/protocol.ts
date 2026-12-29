@@ -55,8 +55,10 @@ export const TAIL_MAX = 200;
 export type ServedKind = 'push' | 'card' | 'notice' | 'lookup' | 'read' | 'result';
 // fresh: tokens read or written for the first time; cached: read again from
 // cache; intro: characters of murmur's own instructions loaded.
-export interface UsageDay { day: string; fresh: number; cached: number; intro: number }
-export interface UsageReport { record: string; model: string | null; days: UsageDay[] }
+// compactions: how often the main record was compacted that day; absent where the CLI's record does not say.
+export interface UsageDay { day: string; fresh: number; cached: number; intro: number; compactions?: number }
+// context: the tokens in the newest answer of the main record.
+export interface UsageReport { record: string; model: string | null; days: UsageDay[]; context?: number }
 export interface UsageRecord { id: string; client: string; path: string }
 export interface UsageResult { record: UsageRecord | null }
 
@@ -225,7 +227,8 @@ export interface InboxResult {
   // Both only for the dashboard: the newest message of the bus when this was read, and in the owner's own inbox
   // the newest message that waits for an answer in each conversation, named by the first thread of it.
   upTo?: number;
-  waits?: Array<{ conversation: number; id: number }>;
+  // In a direct channel or a general thread each conversation waits by itself: root is its first message, conversation -root.
+  waits?: Array<{ conversation: number; id: number; root?: number }>;
 }
 
 // Digest by default: summaries only. full: true adds every body.
@@ -245,7 +248,18 @@ export interface ThreadTitle {
   label?: string;
 }
 
-export interface ThreadInfo extends ThreadTitle {
+// What a thread is for. Each only when set.
+export interface ThreadAbout {
+  // The session whose one channel with the owner this is.
+  direct?: string;
+  // Opened without a topic: the same people go on here.
+  general?: true;
+  purpose?: string;
+  // The owner's pinned note.
+  note?: string;
+}
+
+export interface ThreadInfo extends ThreadTitle, ThreadAbout {
   threadId: number;
   name: string | null;
   state: ThreadState;
@@ -257,6 +271,17 @@ export interface ThreadInfo extends ThreadTitle {
   parent: number | null;
   // Only when someone is: who is out of it, and whether the owner removed them or they left.
   left?: Array<{ handle: string; removed: boolean }>;
+}
+
+// A message that answers nothing, with what was written below it.
+export interface RootRow extends MessageFull {
+  deliveries: Array<{ recipient: string; state: DeliveryState }>;
+  replies: number;
+  lastReplyAt: number | null;
+  // Who replied, the last one first.
+  repliers: string[];
+  // Who still owes an answer somewhere in it.
+  waitsFor: string[];
 }
 
 export interface ThreadResult extends ThreadInfo {
@@ -273,6 +298,13 @@ export interface ThreadResult extends ThreadInfo {
   writers?: string[];
   // Only when asked for: every reference in the thread, newest first, each once, at most 50.
   mentions?: string[];
+  // Only when asked for, on the owner's connection: the starting messages, newest first, and how many are older.
+  roots?: RootRow[];
+  moreRoots?: number;
+  // With messageId: the first message of its conversation.
+  root?: number;
+  // On a direct channel, for the owner: the private threads from before it, newest first.
+  earlier?: Array<{ threadId: number; first: string; messages: number; lastAt: number }>;
 }
 
 export interface SearchHit extends MessageSummary {
@@ -322,7 +354,7 @@ export interface TailResult {
 }
 
 // One line per thread for murmur_thread without a threadId; lastAt is epoch ms.
-export interface ThreadListEntry extends ThreadTitle {
+export interface ThreadListEntry extends ThreadTitle, ThreadAbout {
   threadId: number;
   latestSeq: number;
   lastAt: number;
@@ -396,6 +428,9 @@ export interface PeerStatus {
   createdAt?: number;
   runs?: number;
   sessionId?: string | null;
+  // Only with detail, and only where its CLI's record says so: how often it was compacted, and the tokens in its newest answer.
+  compactions?: number;
+  context?: number;
 }
 
 export interface StatusResult {
@@ -680,6 +715,8 @@ export interface SendMessage {
   newThread?: boolean;
   // Goes on in the thread of this name of the sender's group, or starts it.
   topic?: string;
+  // With a topic that is not there yet: one line on what belongs in it.
+  purpose?: string;
 }
 
 export interface ReplyMessage {
@@ -736,6 +773,10 @@ export interface ThreadMessage {
   // With messageId: the result also says who a reply to it would reach.
   replyTo?: boolean;
   mentions?: boolean;
+  // The owner only: a page of starting messages, those older than the seq before; or one conversation by its first message.
+  roots?: boolean;
+  before?: number;
+  root?: number;
 }
 
 export interface SearchMessage {
@@ -802,6 +843,9 @@ export interface ThreadUpdateMessage {
   // true: handle (the caller without one) gets nothing more there. false: back in. Anything but one's own leaving is the owner's.
   left?: boolean;
   handle?: string;
+  // The owner only; null clears.
+  purpose?: string | null;
+  note?: string | null;
 }
 
 export interface CollectMessage {
