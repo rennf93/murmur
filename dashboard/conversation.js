@@ -199,7 +199,7 @@ function add(root, m) {
   const next = list[list.indexOf(m) + 1];
   $('#conv-col', el.view).insertBefore(node, next ? $('#c-' + next.id, el.view) : null);
   $('#conv-count', el.view).replaceWith(countLine(list.length - 1));
-  fit($('#conv-col', el.view));
+  fit(node);
   aim(t);
   if (stick) scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   else $('#convpill', el.view).hidden = false;

@@ -566,6 +566,8 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .conv-body { position: relative; flex: 1; min-height: 0; }
 .conv-scroll { position: absolute; inset: 0; overflow-y: auto; padding: 12px 8px 24px; overscroll-behavior: contain; }
 .conv-col { display: flex; flex-direction: column; }
+/* A conversation may hold hundreds: what is out of sight is not laid out. */
+.conv-col > .msg { content-visibility: auto; contain-intrinsic-size: auto 90px; }
 .tv-conv .dock { padding: 4px 12px 12px; }
 .tv-conv .dock-hint { display: none; }
 @media (max-width: 1279.98px) {

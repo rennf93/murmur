@@ -312,10 +312,7 @@ function takeRoots(t, data) {
       if (fresh.seq > (t.messages.at(-1)?.seq ?? -1)) addRow(t, fresh);
       continue;
     }
-    paintBody(known, fresh.body);
-    setDeliveries(known, fresh.deliveries || []);
-    patchMessage(known, { replies: fresh.replies, lastReplyAt: fresh.lastReplyAt, repliers: fresh.repliers, waitsFor: fresh.waitsFor });
-    paintFoot(known);
+    takeFresh(known, fresh, { replies: fresh.replies, lastReplyAt: fresh.lastReplyAt, repliers: fresh.repliers, waitsFor: fresh.waitsFor });
   }
   t.upTo = data.latestSeq;
 }
@@ -341,9 +338,13 @@ function refreshDeliveriesSoon() {
   delivTimer = setTimeout(refreshDeliveries, 1500);
 }
 /** Repaints a painted message of the conversation with what the broker says now. */
-export function takeFresh(known, fresh) {
+export function takeFresh(known, fresh, facts = {}) {
   paintBody(known, fresh.body);
-  setDeliveries(known, fresh.deliveries || []);
+  const next = { ...facts, deliveries: fresh.deliveries || [] };
+  // Most of what is read again is as it was: its nodes stay.
+  if (Object.keys(next).every((k) => JSON.stringify(known[k]) === JSON.stringify(next[k]))) return;
+  setDeliveries(known, next.deliveries);
+  patchMessage(known, facts);
   paintFoot(known);
 }
 /** The stream carries what agents were sent; a cut message is read whole before it is shown. */
