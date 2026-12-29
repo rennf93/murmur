@@ -1269,8 +1269,11 @@ export class Broker {
     if (optBool(rec, 'mentions') === true) {
       view.mentions = this.core.mentions(threadId);
     }
-    const shown = !this.isOwner(conn) ? view : {
+    const radius = optNumber(rec, 'radius') ?? 10;
+    const first = (sinceSeq !== null && sinceSeq < 0) || (around !== undefined && around <= radius);
+    const shown = !this.isOwner(conn) ? { ...view, ...this.core.handoffView(threadId, conn.handle, first && !conn.export) } : {
       ...view,
+      ...this.core.handoffView(threadId, null, true),
       ...this.core.titled(threadId),
       ...(messageId === undefined ? {} : { root: this.core.rootOf(messageId) }),
       ...(view.direct === undefined ? {} : { earlier: this.core.earlier(view.direct) }),

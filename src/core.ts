@@ -19,7 +19,7 @@ import {
   RATE_MAX_SENDS,
   RATE_WINDOW_MS,
   MAP_THREADS,
-  TREE_THREADS,
+  TREE_THREADS, HANDOFF_PART,
   SEARCH_DEFAULT,
   SEARCH_MAX,
   SEARCH_MAX_TERMS,
@@ -36,6 +36,7 @@ import {
   replyFooter,
   truncateForDelivery,
 } from './protocol.js';
+import { handoff } from './handoff.js';
 import { tagsIn } from './tags.js';
 import type {
   MapResult,
@@ -71,6 +72,7 @@ import type {
   ThreadListEntry,
   ThreadResult,
   RootRow,
+  HandoffResult,
   ThreadState,
   UsageListResult,
   UsagePart,
@@ -111,6 +113,10 @@ export interface SessionEventArg {
 }
 
 export { HANDLE_RE };
+// The page's own file, as the CLI and the dashboard server load it.
+const { partHandoff } = (await import(new URL('../dashboard/handoff-text.js', import.meta.url).href)) as {
+  partHandoff: (result: HandoffResult, zone: string, room: number) => string;
+};
 const VERDICTS: readonly string[] = ['agree', 'disagree', 'info', 'choice'];
 const UNREAD_STATES: string[] = ['queued', 'sent', 'delivered'];
 // Longest thread name, in characters.
@@ -887,8 +893,11 @@ export class MurmurCore {
     here.back.forEach((h) => this.store.setLeft(at as number, h, null));
     const ts = this.nowMs();
     let threadId: number;
+    let left: string | null = null;
     if (existing === null) {
       const from = continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) };
+      // Before the next part exists: the page is of the parts so far.
+      left = continues === undefined ? null : this.handoffFor(continues);
       threadId = this.store.createThread(sender, ts, from, from === undefined ? owned : null);
       if (topic !== undefined && from === undefined) {
         if (channel === null) {
@@ -898,6 +907,10 @@ export class MurmurCore {
       if (topic !== undefined && from === undefined && channel === null && arg.purpose !== undefined) {
         this.store.setAbout(threadId, { purpose: arg.purpose }, ts);
         this.store.sawAbout(sender, threadId, ts);
+      }
+      if (left !== null) {
+        this.store.setHandoff(threadId, left);
+        this.store.sawHandoff(sender, threadId);
       }
       // One that goes on from a full thread takes its marks over.
       if (from === undefined && (channel !== null || general)) {
@@ -954,7 +967,8 @@ export class MurmurCore {
       ? ['topic left out: what you write to ' + recipients[0]! + ' alone goes to your direct channel']
       : [];
     const lane = channel !== null ? this.channelNote(sender, channel, existing === null) : general ? this.generalNote(sender, threadId, existing === null, people) : null;
-    const notes = [...dropped, ...(lane ?? this.placeNote(sender, threadId, existing === null)), ...this.awayNotes(tags.everyone ? recipients.filter((h) => written.includes(h)) : recipients, ts), ...full.notes, ...here.notes, ...this.aboutNote(sender, threadId, appended.id)];
+    const notes = [...dropped, ...(lane ?? this.placeNote(sender, threadId, existing === null)), ...this.awayNotes(tags.everyone ? recipients.filter((h) => written.includes(h)) : recipients, ts), ...full.notes, ...here.notes, ...this.aboutNote(sender, threadId, appended.id),
+      ...(left === null ? [] : ['t' + String(continues) + ' was full, this goes on in t' + String(threadId) + ', which begins with a handoff'])];
     return {
       result: {
         messageId: appended.id,
@@ -1200,7 +1214,7 @@ export class MurmurCore {
     const shell = !this.hasTools(recipient);
     const added = this.wasAdded(row, recipient);
     const { to, group } = this.addressed(row, message.groups, recipients);
-    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1, this.aboutOn(row, recipient));
+    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1, this.aboutOn(row, recipient) + this.handoffOn(row, recipient));
     return { message, footer: replyFooter(message, shell, added), text };
   }
 
@@ -1211,6 +1225,43 @@ export class MurmurCore {
       return '';
     }
     return this.store.knowsAbout(recipient, row.threadId, at, row.id) ? '' : this.aboutLine(row.threadId);
+  }
+
+  // The handoff of the full thread before, under the head of the first message a session is delivered from the next part.
+  private handoffOn(row: MessageRow, recipient: string): string {
+    const text = this.store.handoffOf(row.threadId);
+    if (text === null || row.mode !== 'push' || this.store.getPeer(recipient)?.isOwner === true || this.store.knowsHandoff(recipient, row.threadId, row.id)) {
+      return '';
+    }
+    // The text holds no square bracket, so only this line can end it.
+    return '\n' + text + '\n[end of the handoff, the message follows]';
+  }
+
+  // Null when it cannot be made: a send never waits on a handoff.
+  private handoffFor(threadId: number): string | null {
+    try {
+      const found = handoff(this.store, {
+        // shortcut: a connected session without hooks reads as offline here; pass the broker's connections in if that misleads.
+        peers: this.status(() => ({ online: false })).peers,
+        machineKey: (host) => this.machineKey(host),
+        group: (name) => name,
+      }, null, { thread: threadId }, this.nowMs());
+      return partHandoff(found, Intl.DateTimeFormat().resolvedOptions().timeZone, HANDOFF_PART);
+    } catch {
+      return null;
+    }
+  }
+
+  // What the thread view says of it. A session is shown it when it asks for the first rows, and then has it.
+  handoffView(threadId: number, reader: string | null, first: boolean): Pick<ThreadResult, 'handoff'> {
+    const text = this.store.handoffOf(threadId);
+    if (text === null || !first) {
+      return {};
+    }
+    if (reader !== null) {
+      this.store.sawHandoff(reader, threadId);
+    }
+    return { handoff: text };
   }
 
   private aboutLine(threadId: number): string {

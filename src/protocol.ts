@@ -303,6 +303,8 @@ export interface ThreadResult extends ThreadInfo {
   moreRoots?: number;
   // With messageId: the first message of its conversation.
   root?: number;
+  // What murmur wrote at the start of a part that goes on from a full thread: always for the owner, a session with the first rows.
+  handoff?: string;
   // On a direct channel, for the owner: the private threads from before it, newest first.
   earlier?: Array<{ threadId: number; first: string; messages: number; lastAt: number }>;
 }
@@ -337,6 +339,8 @@ export interface Deeper {
 
 export const MAP_THREADS = 150;
 export const TREE_THREADS = 500;
+// The longest handoff a full thread leaves its next part.
+export const HANDOFF_PART = 3500;
 export interface MapResult {
   // Who wrote to whom, both ways together; threads: in how many threads.
   pairs: Array<{ a: string; b: string; count: number; threads: number; at: number }>;

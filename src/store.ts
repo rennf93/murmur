@@ -538,6 +538,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   // When purpose or note last changed.
   ['threads', 'about_at', 'INTEGER'],
   ['usage_spent', 'compactions', 'INTEGER NOT NULL DEFAULT 0'],
+  ['threads', 'handoff', 'TEXT'],
 ];
 
 // Each rootless reply gets the root of what it answers, down every chain; the rest are their own.
@@ -1640,6 +1641,26 @@ export class Store {
     this.stmt(
       'INSERT INTO about_seen (handle, thread_id, at) VALUES (?, ' + FIRST_PART_SQL + ', ?) ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at)',
     ).run(handle, threadId, at);
+  }
+
+  setHandoff(threadId: number, text: string): void {
+    this.stmt('UPDATE threads SET handoff = ? WHERE id = ?').run(text, threadId);
+  }
+
+  handoffOf(threadId: number): string | null {
+    return (this.stmt('SELECT handoff AS t FROM threads WHERE id = ?').get(threadId) as { t: string | null }).t;
+  }
+
+  // Shown once a session and part. The mark stands in about_seen under the negative thread id, so a rename and a merge keep it.
+  sawHandoff(handle: string, threadId: number): void {
+    this.stmt('INSERT OR IGNORE INTO about_seen (handle, thread_id, at) VALUES (?, ?, 0)').run(handle, -threadId);
+  }
+
+  // Also had with a message that was delivered to it from this part before beforeId.
+  knowsHandoff(handle: string, threadId: number, beforeId: number): boolean {
+    return this.stmt('SELECT 1 FROM about_seen WHERE handle = ? AND thread_id = ?').get(handle, -threadId) !== undefined || this.stmt(
+      "SELECT 1 FROM messages m JOIN deliveries d ON d.message_id = m.id AND d.recipient = ? WHERE m.thread_id = ? AND m.id < ? AND m.mode = 'push' LIMIT 1",
+    ).get(handle, threadId, beforeId) !== undefined;
   }
 
   // The newest part of a session's channel with the owner.

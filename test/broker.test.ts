@@ -5818,3 +5818,18 @@ describe('what the thread pages ask for, over the wire', () => {
     ]);
   });
 });
+
+describe('the handoff of a full thread, over the wire', () => {
+  it('gives it to a session that asks for the first rows, and to the owner with every read', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const ann = await connectPeer(stack, { handle: 'ann' });
+    const id = stack.store.createThread('ann', 1);
+    stack.store.appendMessage({ threadId: id, sender: 'ann', body: 'b', deliveredBody: 'b', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: 1 });
+    stack.store.setHandoff(id, 'Handoff of t1');
+    const read = async (who: Peer, sinceSeq: number | null): Promise<string | undefined> =>
+      (await req<ThreadResult>(who.client, { type: 'thread', threadId: id, sinceSeq, full: false })).handoff;
+    expect([await read(ann, null), await read(ann, -1), await read(owner, null)]).toEqual([undefined, 'Handoff of t1', 'Handoff of t1']);
+    expect(stack.store.knowsHandoff('ann', id, 0)).toBe(true);
+  });
+});
