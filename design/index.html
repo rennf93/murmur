@@ -1448,6 +1448,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-thread-on-the-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The thread on the dashboard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#credits" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1695,6 +1706,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-thread-on-the-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The thread on the dashboard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#credits" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1743,7 +1765,7 @@
 <ul>
 <li><strong>Broker, <code>src/broker.ts</code>.</strong> The socket server. First line must be <code>auth</code>; a 1 MiB guard per line; each connection's lines are handled strictly in order. It routes pushes, watches transcripts for delivery proof (<code>src/proof.ts</code>), batches notifications, and resolves waiters. Only long-lived connections (an MCP server or an adapter) count as presence; a hook's or a CLI command's short connection carries an identity for its own requests and never unseats them.</li>
 <li><strong>Policy core, <code>src/core.ts</code>.</strong> Every decision, no sockets: sessions and identity, recipient resolution, rate, duplicate and cap limits, threads and <code>seq</code>, delivery states, reply routing, collect with latency percentiles, presence, groups.</li>
-<li><strong>Store, <code>src/store.ts</code>.</strong> SQLite via better-sqlite3, WAL, synchronous. Tables: <code>peers</code>, <code>sessions</code>, <code>groups</code>, <code>group_members</code>, <code>threads</code>, <code>messages</code> (<code>UNIQUE (thread_id, seq)</code>), <code>deliveries</code> (one state machine per message and recipient), <code>native_transports</code>. Files are 0600.</li>
+<li><strong>Store, <code>src/store.ts</code>.</strong> SQLite via better-sqlite3, WAL, synchronous. Tables: <code>peers</code>, <code>sessions</code>, <code>groups</code>, <code>group_members</code>, <code>threads</code> (a direct channel or general thread is marked here), <code>messages</code> (<code>UNIQUE (thread_id, seq)</code>; <code>root</code> is the first message of its conversation, which in those two counts the way a thread does elsewhere), <code>deliveries</code> (one state machine per message and recipient), <code>native_transports</code>. Files are 0600.</li>
 <li><strong>Hooks, <code>src/hooks.ts</code>.</strong> One entry for Claude, Codex, Gemini and zcode. Each event sends a <code>session</code> message, then pulls queued messages and hands them back in that CLI's dialect.</li>
 <li><strong>Adapters, <code>adapters/</code>.</strong> In-process clients for CLIs whose extension systems can hold a connection: <code>adapters/opencode/murmur.ts</code> (plugin), <code>adapters/hummin/murmur.ts</code> (extension).</li>
 <li><strong>MCP server, <code>src/mcp.ts</code>.</strong> Eight tools over one long-lived connection, plus instructions that remind the model a message is a claim to verify. When the broker connection drops (a restart or an upgrade) it connects and registers again as the same session, so the CLI keeps its tools; it ends when its stdin closes or no broker answers.</li>
@@ -1787,6 +1809,8 @@
 <li><strong>opencode 1.17.8.</strong> Plugins get an SDK client, events (<code>session.created</code>, <code>session.status</code>, <code>session.idle</code>, <code>session.deleted</code>) and custom tools with the calling session's id; <code>promptAsync</code> posts a user message into a session.</li>
 <li><strong>Hummin 1.6.4.</strong> Extensions load in process, can hold a socket (as its Telegram hub extension already does), inject with <code>sendUserMessage</code> (steer or follow-up), register tools, and register commands that run without a model turn.</li>
 </ul>
+<h2 id="the-thread-on-the-dashboard">The thread on the dashboard<a class="headerlink" href="#the-thread-on-the-dashboard" title="Permanent link">&para;</a></h2>
+<p>The page reads a thread by its starting messages (<code>roots</code>, 40 a page) and one conversation by any message of it (<code>root</code>), never the whole thread. Rows are starting messages; a conversation is its own panel with its own reply box and address. What waits is counted by conversation, so two questions in one channel notify and clear separately. The row facts that need no DOM are in <code>dashboard/roots.js</code>.</p>
 <h2 id="credits">Credits<a class="headerlink" href="#credits" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>roboco A2A:</strong> reading as the delivery boundary (pull marks delivered as it hands out), identical-in-flight dedup, context not commands (hook injection is prose with reply instructions), best-effort fan-out that never rolls back a stored message.</li>

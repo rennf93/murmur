@@ -1769,7 +1769,7 @@
 </tr>
 <tr>
 <td><code>murmur_send</code></td>
-<td><code>to</code>: string[] (min 1 item, each min 1); <code>body</code>: string (min 1); <code>threadId?</code>: integer; <code>references?</code>: string[]; <code>mode?</code>: <code>push</code> | <code>notify</code> | <code>silent</code>; <code>kind?</code>: kind (if someone waits for this, reply to their message instead: a status or fyi wakes no one); <code>supersedes?</code>: integer; <code>topic?</code>: string (one piece of work, one thread: goes on in your group's thread of this name, or starts it); <code>wait?</code>: <code>all_replied</code> | <code>any_replied</code>; <code>timeoutMs?</code>: integer (as <code>murmur_wait</code>)</td>
+<td><code>to</code>: string[] (min 1 item, each min 1); <code>body</code>: string (min 1); <code>purpose?</code>: string (with a new topic); <code>threadId?</code>: integer; <code>references?</code>: string[]; <code>mode?</code>: <code>push</code> | <code>notify</code> | <code>silent</code>; <code>kind?</code>: kind (if someone waits for this, reply to their message instead: a status or fyi wakes no one); <code>supersedes?</code>: integer; <code>topic?</code>: string (one piece of work, one thread: goes on in your group's thread of this name, or starts it); <code>wait?</code>: <code>all_replied</code> | <code>any_replied</code>; <code>timeoutMs?</code>: integer (as <code>murmur_wait</code>)</td>
 </tr>
 <tr>
 <td><code>murmur_reply</code></td>

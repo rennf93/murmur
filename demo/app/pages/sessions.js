@@ -1,7 +1,9 @@
 /* Sessions: every agent on the bus, as a table or as cards. */
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
-import { GROUP_SAYS, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl } from '../format.js';
+import {
+  COMPACTED_SAYS, CONTEXT_SAYS, GROUP_SAYS, SHORT, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl
+} from '../format.js';
 import { once, openMenu } from '../windows.js';
 import { ALL, downloadBtn } from '../download.js';
 import { asked, group, session, sessions as listAt, withAsked } from '../links.js';
@@ -16,7 +18,7 @@ import { start } from '../frame.js';
 const baseName = (path) => (path ? path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() : '');
 
 /* ---------- the list ---------- */
-const view = { q: '', show: 'all', machine: null, group: null, picked: new Set(), last: null };
+const view = { q: '', show: 'all', machine: null, group: null, sort: null, picked: new Set(), last: null };
 let opened = handed.opened || null; // the session last opened from the table: its avatar travels
 let table = null;
 
@@ -29,20 +31,25 @@ function readView(args) {
   view.show = args[0] === 'archived' ? 'archived' : ['live', 'offline'].includes(a.show) ? a.show : 'all';
   view.machine = a.machine ? machineOf(a.machine) : null;
   view.group = a.group || null;
+  view.sort = a.sort === 'compacted' ? a.sort : null;
 }
 function sayView() {
   const show = view.show === 'live' || view.show === 'offline' ? view.show : null;
-  history.replaceState(history.state, '', withAsked(listAt(view.show === 'archived'), { q: view.q, show, machine: view.machine, group: view.group }));
+  history.replaceState(history.state, '', withAsked(listAt(view.show === 'archived'), { q: view.q, show, machine: view.machine, group: view.group,
+    sort: view.sort }));
 }
 const ORDER = { busy: 0, idle: 1, online: 2 };
 const rank = (p) => (p.archived ? 4 : ORDER[p.presence] ?? 3);
+/** Sorted by compactions, one without a known count comes last. */
+const order = (a, b) => (view.sort ? (b.compactions ?? -1) - (a.compactions ?? -1) : 0) || rank(a) - rank(b)
+  || (a.lastActivityAgeMs ?? Infinity) - (b.lastActivityAgeMs ?? Infinity) || a.handle.localeCompare(b.handle);
 function shown() {
   const q = view.q.trim().toLowerCase();
   const inShow = SHOWS.find((s) => s[0] === view.show)[2];
   const members = view.group ? (state.groups.find((g) => g.name === view.group) || { members: [] }).members : null;
   return sessions().filter((p) => inShow(p) && (!q || [p.handle, p.display, p.cwd, p.machine].join(' ').toLowerCase().includes(q))
     && (!view.machine || machineOf(p.machine || 'Unknown') === view.machine) && (!members || members.includes(p.handle)))
-    .sort((a, b) => rank(a) - rank(b) || (a.lastActivityAgeMs ?? Infinity) - (b.lastActivityAgeMs ?? Infinity) || a.handle.localeCompare(b.handle));
+    .sort(order);
 }
 const SHOW_SAYS = { all: 'Every session', live: 'Sessions running now', offline: 'Sessions that are away', archived: 'Hidden sessions' };
 const stateCell = (p) => {
@@ -134,6 +141,18 @@ function groupBadges(p) {
       text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', href: group(g) })),
         { label: 'Groups' }) }) : null];
 }
+/** The count over the context; nothing where neither is known. */
+function compactedBox(p) {
+  return h('span', { class: 'cmp' },
+    p.compactions ? h('span', { class: 'num', tip: COMPACTED_SAYS, text: plural(p.compactions, 'time', 'times') }) : null,
+    p.context ? h('small', { class: 'muted num', tip: CONTEXT_SAYS, text: SHORT.format(p.context) + ' context' }) : null);
+}
+const sortCompacted = () => {
+  view.sort = view.sort ? null : 'compacted';
+  paintTable();
+};
+const sortButton = (cls) => h('button', { type: 'button', class: cls, 'data-k': cls, 'aria-pressed': String(!!view.sort),
+  tip: view.sort ? 'Back to the usual order' : 'Most compacted first', onclick: sortCompacted }, 'Compacted', view.sort ? icon('down', 'xs') : null);
 const actButton = (p) => h('button', { type: 'button', class: 'icon-btn sm', 'data-k': 'm:' + p.handle, 'aria-haspopup': 'menu',
   'aria-expanded': 'false', 'aria-label': 'Actions for ' + nameOf(p.handle), onclick: (e) => rowMenu(e.currentTarget, p) }, icon('dots', 's'));
 
@@ -142,12 +161,13 @@ function sessionRow(p) {
   const who = whoBox(p);
   const row = h('tr', { class: view.picked.has(p.handle) ? 'on' : null },
     h('td', { class: 'pick-cell' }, pickBox(p)),
-    h('td', { class: 'who-cell' }, who.node),
+    h('td', { class: 'who-cell' }, who.node, h('div', { class: 'cmp-mid' }, compactedBox(p))),
     cell('State', 's-cell', stateCell(p)),
     cell('Machine', null, machineText(p)),
     cell('Folder', 'xl', folderText(p)),
     cell('Groups', null, groupBadges(p)),
     cell('Unanswered', 'r', meter(p)),
+    cell('Compacted', 'r cmp-cell', compactedBox(p)),
     h('td', { class: 'r act-cell' }, actButton(p)));
   return rowLink(row, link(p.handle), who.travel);
 }
@@ -160,7 +180,8 @@ function sessionCard(p) {
     h('dl', { class: 'card-facts' },
       p.display ? fact('Client', clientName(p.client) || muted('Unknown')) : null, // otherwise the line under the name says it
       fact('Machine', machineText(p)), fact('Folder', folderText(p)),
-      fact('Groups', groupBadges(p)), fact('Unanswered', meter(p))));
+      fact('Groups', groupBadges(p)), fact('Unanswered', meter(p)),
+      p.compactions || p.context ? fact('Compacted', compactedBox(p)) : null));
   return rowLink(card, link(p.handle), who.travel);
 }
 const selectAll = (list, cls) => {
@@ -177,6 +198,7 @@ function asTable(list) {
   const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
   return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th(selectAll(list, 'cb'), 'pick-cell'),
     th('Session'), th('State'), th('Machine'), th('Folder', 'xl'), th('Groups'), th('Unanswered', 'r'),
+    h('th', { class: 'r cmp-cell', scope: 'col', 'aria-sort': view.sort ? 'descending' : null }, sortButton('th-sort')),
     th(h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, list.map(sessionRow)));
 }
 /** Why the list is empty, and the way out where a filter is the reason. */
@@ -193,6 +215,11 @@ function nobody(all) {
     landOn(table.search);
   } }) : null);
 }
+/** The table's head is not shown on a narrow screen, nor do cards have one. */
+function paintSort() {
+  const cards = prefs.layout.sessions === 'cards';
+  draw(table.sort, JSON.stringify([view.sort, cards]), () => sortButton('chip sort-chip' + (cards ? ' on-cards' : '')));
+}
 function paintTable(error) {
   if (!table) return;
   if (!loaded) {
@@ -206,6 +233,7 @@ function paintTable(error) {
   const all = sessions();
   const list = shown();
   for (const x of view.picked) if (!all.some((p) => p.handle === x)) view.picked.delete(x);
+  paintSort();
   draw(table.chips, JSON.stringify([view.show, SHOWS.map((s) => all.filter(s[2]).length)]), () => SHOWS.map(([id, label, is]) => h('button', {
     type: 'button', class: 'chip', 'data-k': id, 'aria-pressed': String(view.show === id), tip: SHOW_SAYS[id], onclick: () => {
       view.show = id;
@@ -216,8 +244,8 @@ function paintTable(error) {
   table.group.firstChild.textContent = view.group || 'Group';
   table.old.hidden = !oldBroker();
   table.save.hidden = oldBroker();
-  const sig = JSON.stringify([prefs.layout.sessions, view.show, view.q, view.machine, view.group, all.length, list.map((p) => [p.handle, p.display,
-    p.presence, p.client, p.machine, p.cwd, p.unanswered ?? p.unread, p.unread, p.backlog, p.archived, view.picked.has(p.handle),
+  const sig = JSON.stringify([prefs.layout.sessions, view.sort, view.show, view.q, view.machine, view.group, all.length, list.map((p) => [p.handle, p.display,
+    p.presence, p.client, p.machine, p.cwd, p.unanswered ?? p.unread, p.unread, p.backlog, p.archived, p.compactions, p.context, view.picked.has(p.handle),
     groupsOf(p.handle).map((g) => g.name)])]);
   draw(table.body, sig, () => (!list.length ? nobody(all) : prefs.layout.sessions === 'cards' ? asCards(list) : asTable(list)));
   bulkBar(list);
@@ -241,6 +269,7 @@ function buildTable(host) {
   const machine = menuBtn('machine', 'machine', () => [...new Set(sessions().map((p) => machineOf(p.machine || 'Unknown')))].sort());
   const group = menuBtn('group', 'group', () => state.groups.map((g) => g.name));
   const body = h('div');
+  const sort = h('span');
   const bulk = h('div', { class: 'bulk', role: 'region', 'aria-label': 'Bulk actions', hidden: true });
   const old = h('p', { class: 'note-l', hidden: true, text: 'Archive, clear and rename: ' + OLD });
   host.append(h('div', { class: 'page-in' },
@@ -248,9 +277,9 @@ function buildTable(host) {
       h('div', { class: 'ph-btns' }, layoutSwitch('sessions', body, () => paintTable()), save)), old,
     h('section', { class: 'panel', 'aria-label': 'All sessions' },
       h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), search), chips,
-        h('span', { class: 'spacer' }), h('div', { class: 'chips' }, machine, group)), body),
+        h('span', { class: 'spacer' }), h('div', { class: 'chips' }, sort, machine, group)), body),
     bulk));
-  table = { host, search, chips, machine, group, body, bulk, old, save };
+  table = { host, search, chips, machine, group, sort, body, bulk, old, save };
 }
 
 export const sessionsPage = {

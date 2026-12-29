@@ -1387,6 +1387,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#channels-and-general-threads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Channels and general threads
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Channels and general threads">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-a-thread-is-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a thread is for
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#groups" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1767,6 +1795,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#channels-and-general-threads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Channels and general threads
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Channels and general threads">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-a-thread-is-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a thread is for
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#groups" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1970,6 +2026,19 @@
 </code></pre></div>
 <p>A message to a group says <code>to @team-api</code> in place of its members' names, and one to single sessions in a thread of that group ends in <code>in @team-api</code>, so a session always sees the name to write to. Claude Code, Codex, Gemini CLI and zcode sessions are also told their groups when they start.</p>
 <p>A session that a reply adds with <code>to</code> gets a different last line: it was not asked, so it acts on what changes for it and replies only if the message asks it something, or to disagree or report a blocker.</p>
+<h2 id="channels-and-general-threads">Channels and general threads<a class="headerlink" href="#channels-and-general-threads" title="Permanent link">&para;</a></h2>
+<p>A send without <code>threadId</code> lands by who it is for, not in a new thread each time.</p>
+<ol>
+<li><strong>Your user alone</strong> (or your user writing to one session without a topic or <code>newThread</code>): the session's <strong>direct channel</strong> with the owner, one per session. A <code>topic</code> or <code>purpose</code> of the session is dropped, and the answer says so. A channel has no name or group, nobody leaves it, only the owner resolves or archives it, and the next message reopens it.</li>
+<li><strong>With a <code>topic</code>:</strong> the group's thread of that name (see below).</li>
+<li><strong>One group:</strong> its conversation, as before.</li>
+<li><strong>With <code>newThread</code>:</strong> a new thread.</li>
+<li><strong>Anything else:</strong> the <strong>general thread</strong> of these people (the sender and everyone it reaches, tags included) in the group it belongs to. The open general thread with exactly these people is taken, else the smallest one that holds them all and at most twice as many. A resolved or archived one is skipped, as is one that the sender or a recipient left. An <code>@everyone</code> announcement goes to none. Naming a general thread makes it a topic thread.</li>
+</ol>
+<p>In a channel or a general thread, each <strong>conversation</strong> (a message without a reply-to, and everything that replies under it) counts by itself, as a whole thread does elsewhere: only a later message in the same conversation clears an open question, each conversation that waits for the owner is listed, a session has one open question in each, and a session hears only of replies in conversations it wrote or received in. A thread that is full goes on in a new one with the same marks.</p>
+<p>The answer to a send says where it landed only when that is news: a channel or general thread just opened, or a general thread with more people than were named.</p>
+<h3 id="what-a-thread-is-for">What a thread is for<a class="headerlink" href="#what-a-thread-is-for" title="Permanent link">&para;</a></h3>
+<p>A send that opens a topic can carry <code>purpose</code> (1 to 160 characters, one line), ignored when the topic exists. The owner can change it, and pin a <code>note</code> (1 to 500 characters) to a thread; a session can change neither. Each session is shown them once per version, inside murmur's own tag: in the first message delivered to it from that thread, or in the answer to its own send there. They are on no one-line card and in no thread list of a session; <code>murmur_thread</code> with a <code>threadId</code> returns them.</p>
 <h2 id="groups">Groups<a class="headerlink" href="#groups" title="Permanent link">&para;</a></h2>
 <p>Targets are handles and groups. <code>@name</code> is always a group; a bare name is a handle, or the group of that name when no peer has that handle. Overlapping groups dedupe. Groups can be created, listed, added to, removed from and deleted. A send to just that group, with no <code>threadId</code> and no <code>topic</code>, continues the group's main conversation unless it is resolved or archived (a full one goes on in a new thread); a session that belongs only to other groups never writes into it, and starts a thread of its own. Each message records the groups it went to. A group send never delivers to its own sender, and skips archived members. The owner can rename a group, which keeps its history under the new name, and choose which of its threads is the conversation. Deleting a group never touches sessions, threads or history.</p>
 <p>The owner can set a group so that only the owner starts its threads (<strong>Who starts threads</strong> on its Settings tab, or <code>murmur groups starters &lt;name&gt; owner|all</code>). The broker then refuses (<code>owner_starts</code>), from anyone else: a send to the group that names no thread (also one that names its members instead), a new thread or a topic with no open thread there, a <code>to</code> or an <code>@</code> tag that brings the group into a thread of another group or of none, and moving a thread into it. Members still write in its threads with <code>threadId</code>, the topic of an open thread or a reply. A member that also has a group of its own names this group, or all its other members, with such a topic. A member's message to single sessions that names no thread starts a thread in its one other group, else of no group. Each member is told at session start. Only the owner deletes such a group.</p>
@@ -1979,7 +2048,7 @@
 <li>A thread belongs to the group of the session that starts it, whoever it is sent to. It has one group or none. A starter in several groups gives it the one it sends to, and no group when it names none of them. A group where only the owner starts threads does not count among the starter's groups. A starter in no group, and the owner, give it the group it sends to, else none.</li>
 <li>A thread of one group also shows on another's page, as asked from it, when something in it was sent to that group by name or to a member of it who is not in the thread's group. A thread of no group shows as asked from outside, unless a member of the group started it. A message to a member counts from when that member joined, one to the group's name from when the group was created. It is the same thread, not a copy. Decisions made in it by others do not count as the group's.</li>
 <li>One piece of work, one thread: a send with <code>topic</code> (<code>--topic</code> in the shell) goes on in the group's thread of that name, in any case and spacing, or starts it. A resolved one opens again. Without a group, the name is looked for among the threads without a group that the sender takes part in. The answer says where the message went and, for a new thread without a topic, names up to three open topics. A new thread that asked another group is answered with its id, to go on in it. Names are compared after Unicode normalization (NFC). On a broker older than topics the client says that <code>topic</code> was dropped.</li>
-<li>A full thread goes on by itself in a new thread with the same name, group and link back. A reply stays with its question.</li>
+<li>A full thread goes on by itself in a new thread with the same name, group and link back. A reply stays with its question. The new part begins with a handoff of the old one, at most 3,500 characters, written by rules from what is on the bus: what waits, the decisions in force, who does what, your user's words and the last messages. Each session is shown it once, with the first message delivered to it from the new part; the session whose send opened the part is only told of it. <code>murmur_thread</code> shows it with the first messages (<code>sinceSeq: -1</code>), and <code>murmur handoff thread &lt;id&gt;</code> writes the whole page. Channels and general threads do the same, and their new part has no name.</li>
 <li>A thread grows out of another of its group when its opening message names a message of that one (<code>m1234</code>), in the text or in the references.</li>
 <li>By hand only as a correction: anyone in a thread, and the owner, can move it, with every part of a full thread, to another group or take it out (<code>murmur thread &lt;id&gt; --group &lt;name&gt;</code> or <code>--no-group</code>, <code>group</code> in <code>murmur_thread</code>).</li>
 <li>Where a thread lives changes nothing about who gets a message.</li>
@@ -2077,11 +2146,9 @@
 <p>It lists at most three threads, the one with the newest reply first. A thread is listed when three or more wrote or received in it (the owner counts, an announcement's recipients who wrote nothing do not, and nor does who left it), the session is one of them, and it has replies the session did not get: messages that answer another one, by someone else, at most 24 hours old. A question a session asked you under a message is one of these, marked <code>asks the user</code>, as is any reply of kind <code>question</code> sent to you alone.</p>
 <p>A listed reply is not told again. Nor is what the session read with <code>murmur_thread</code> or <code>murmur thread</code> (the newest rows or those since a seq, not <code>messageId</code> or <code>around</code>). A session that joins a thread starts at its first message there. The line wakes nobody, makes no delivery and brings nobody out of the archive. It takes what the cards leave of the 9,000 characters; where it does not fit, it waits. A rename and a merge of names keep what was told. When the broker first starts with this, what is stored counts as told. You get no such line, and neither does the Stop hook, or an older hook or adapter.</p>
 <h2 id="questions-a-session-asks-you">Questions a session asks you<a class="headerlink" href="#questions-a-session-asks-you" title="Permanent link">&para;</a></h2>
-<p>When a session ends its turn, the broker may copy what it asks into your inbox: a message of kind <code>question</code> from that session to you. When a murmur message started the turn, the question goes into that message's thread as a reply to it; otherwise into a thread of the session's questions, named after the question. It is copied when the last paragraph of the reply outside code blocks has a sentence ending in <code>?</code> (inline code and URLs do not count), when the paragraph before it ends with one, or when a line of the reply starts with <code>NEEDS</code> and a capitalized name. Only the last 4000 characters of a paragraph can hold the question, and only the first 1000 of a line a <code>NEEDS</code> line. The first line is that question or <code>NEEDS</code> line, at most 100 characters (a longer question keeps its end, a longer <code>NEEDS</code> line its start), and the reply follows, cut from its start to fit 4000 characters; it is left out only when it is nothing but that whole line. This needs a CLI that hands its stop hook the last reply (<code>last_assistant_message</code>), as Claude Code does. Claude Code's question window (<code>AskUserQuestion</code>) is copied when it opens, with its questions and options; run <code>murmur install claude</code> again to add the three hooks for it.</p>
-<p>A session has one open question in each thread. A new one there replaces it, the same text leaves it as it is while its thread is open, and a turn that ends without a question leaves it too. Asked again in the same turn (no new prompt, and nothing handed out by the Stop hook), with nothing after it in its thread and you neither answering nor marking it done, the question takes the new words and keeps its id and place; the question window's own question never takes the place of a reply's, nor the other way round. A question the session asks again while the first one still waits for you, in whichever open thread, makes no second message: the first one takes the new words. That holds for the same first line, and for one that shares at least 55 percent of its words and names the same numbers; an earlier line with words the new one does not have stays below as <code>Asked before: ...</code>. All of them are marked done for you when you type a prompt in the session, when the session ends or you archive it, or when the broker ends it after its machine rebooted; a question window that closes or fails marks done what the window asked. A session whose terminal was killed or whose lease lapsed can still be resumed, so its question stays: mark it done, or archive the session. A prompt counts as typed when its <code>source</code> is missing or <code>user</code> and, after any leading <code>&lt;system-reminder&gt;</code> blocks, text is left that does not start with <code>[murmur</code>, <code>&lt;task-notification</code>, <code>&lt;agent-message</code>, <code>&lt;cross-session-message</code>, <code>&lt;scheduled-task</code>, <code>&lt;ci-monitor-event</code>, <code>&lt;side-sessions-event</code>, <code>&lt;system-reminder</code>, <code>Your claude.ai usage limit has reset</code> or <code>Another Claude session sent a message</code>. A prompt from a timer of the session (<code>CronCreate</code>, <code>ScheduleWakeup</code>) does not count either: Claude Code hands it to the hook like a typed one, so murmur looks in the last 16 MB of the transcript for the call that set it or the last time it fired. The same question can be filed again at once; a send refused by the rate limit or a full inbox leaves no message.</p>
-<p>What started a turn is the message the Stop hook handed out to begin it, or the first <code>[murmur m&lt;id&gt; t</code> tag (or the bell's <code>(m&lt;id&gt;)</code>) in a prompt nobody typed, if that message was sent to this session. A typed prompt clears it; a <code>&lt;task-notification</code> keeps the one before. A question under a message answers nothing: whoever waits for the session's answer there keeps waiting, and it stays unread for you until you answer it or mark it done. It goes into that thread also when the thread is full, closed or archived (which reopens it) and leaves its name alone. A session that left that thread asks in the thread of its questions.</p>
-<p>The thread of a session's questions is named after the question's first line, and until you write in it or close it, the next question of that session stays there and the name follows the newest one. After that, a different question starts a new thread; the same first line stays in the old one and reopens it. A name that was set or removed by hand is left alone. A new thread belongs to the session's group, not counting groups where only you start threads. It has no group when the session is in none or in several. It is no topic for others: a <code>topic</code> never joins it, and it is not listed among the open topics or threads.</p>
-<p>Approving a tool is not a question in this sense: it still happens in the session.</p>
+<p>When a session ends its turn, the broker may copy what it asks into your inbox: a message of kind <code>question</code> from that session to you. When a murmur message started the turn, the question goes into that message's thread as a reply to it; otherwise into the session's direct channel. It is copied when the last paragraph of the reply outside code blocks has a sentence ending in <code>?</code> (inline code and URLs do not count), when the paragraph before it ends with one, or when a line of the reply starts with <code>NEEDS</code> and a capitalized name. Only the last 4000 characters of a paragraph can hold the question, and only the first 1000 of a line a <code>NEEDS</code> line. The first line is that question or <code>NEEDS</code> line, at most 100 characters (a longer question keeps its end, a longer <code>NEEDS</code> line its start), and the reply follows, cut from its start to fit 4000 characters; it is left out only when it is nothing but that whole line. This needs a CLI that hands its stop hook the last reply (<code>last_assistant_message</code>), as Claude Code does. Claude Code's question window (<code>AskUserQuestion</code>) is copied when it opens, with its questions and options; run <code>murmur install claude</code> again to add the three hooks for it.</p>
+<p>A session has one open question in each thread, and in a direct channel or general thread one in each conversation; a new question under no message replaces the last unanswered one of that kind. A new one in the same place replaces the old, the same text leaves it as it is while its thread is open, and a turn that ends without a question leaves it too. Asked again in the same turn (no new prompt, and nothing handed out by the Stop hook), with nothing after it in its thread and you neither answering nor marking it done, the question takes the new words and keeps its id and place; the question window's own question never takes the place of a reply's, nor the other way round. A question the session asks again while the first one still waits for you, in whichever open thread, makes no second message: the first one takes the new words. That holds for the same first line, and for one that shares at least 55 percent of its words and names the same numbers; an earlier line with words the new one does not have stays below as <code>Asked before: ...</code>. All of them are marked done for you when you type a prompt in the session, when the session ends or you archive it, or when the broker ends it after its machine rebooted; a question window that closes or fails marks done what the window asked. A session whose terminal was killed or whose lease lapsed can still be resumed, so its question stays: mark it done, or archive the session. A prompt counts as typed when its <code>source</code> is missing or <code>user</code> and, after any leading <code>&lt;system-reminder&gt;</code> blocks, text is left that does not start with <code>[murmur</code>, <code>&lt;task-notification</code>, <code>&lt;agent-message</code>, <code>&lt;cross-session-message</code>, <code>&lt;scheduled-task</code>, <code>&lt;ci-monitor-event</code>, <code>&lt;side-sessions-event</code>, <code>&lt;system-reminder</code>, <code>Your claude.ai usage limit has reset</code> or <code>Another Claude session sent a message</code>. A prompt from a timer of the session (<code>CronCreate</code>, <code>ScheduleWakeup</code>) does not count either: Claude Code hands it to the hook like a typed one, so murmur looks in the last 16 MB of the transcript for the call that set it or the last time it fired. The same question can be filed again at once; a send refused by the rate limit or a full inbox leaves no message.</p>
+<p>What started a turn is the message the Stop hook handed out to begin it, or the first <code>[murmur m&lt;id&gt; t</code> tag (or the bell's <code>(m&lt;id&gt;)</code>) in a prompt nobody typed, if that message was sent to this session. A typed prompt clears it; a <code>&lt;task-notification</code> keeps the one before. A question under a message answers nothing: whoever waits for the session's answer there keeps waiting, and it stays unread for you until you answer it or mark it done. It goes into that thread also when the thread is full, closed or archived (which reopens it) and leaves its name alone. A question under no message, or from a session that left that thread, goes to the session's direct channel.</p>
 <h2 id="titles-and-themes">Titles and themes<a class="headerlink" href="#titles-and-themes" title="Permanent link">&para;</a></h2>
 <p>A title is a few words that the <a href="../dashboard/#let-the-assistant-name-threads">assistant</a> wrote for a thread, so that you recognise it weeks later. A theme is one or two words for what a thread of no team is about. Both are for you: only the dashboard, your exports and the list of <code>murmur thread</code> outside an agent's session show them. A session sees the thread's name or first line, as before. The assistant is off until you turn it on.</p>
 <h2 id="commits">Commits<a class="headerlink" href="#commits" title="Permanent link">&para;</a></h2>

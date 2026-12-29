@@ -1977,6 +1977,7 @@
 <li>A tab is a real link: it opens in a new browser tab, adds a step to the history, and Back returns to the one before. A filter, a sort and typed words replace the entry (<code>askFor</code> in <code>links.js</code>).</li>
 <li>The page reads the address when it opens and on <code>popstate</code>, so a reload, Back, Forward and a copied link show the same. The address wins over anything kept.</li>
 <li>A value nobody knows is the default, without an error.</li>
+<li>A conversation beside a thread is a place: in Chat <code>/chat/t12/c33</code>, on a page that borrows the thread view <code>?c=33</code>. A message in one is <code>m34</code> in the same two forms. Back closes it (<code>conversation.js</code>).</li>
 <li>A taste, not a place (table or cards, density, theme) is a preference of the browser (<code>prefs.js</code>), not part of the address.</li>
 </ol>
 <h2 id="tables-and-cards">Tables and cards<a class="headerlink" href="#tables-and-cards" title="Permanent link">&para;</a></h2>
@@ -2013,6 +2014,14 @@
 <td>The drawing on screen as an SVG of its own, its computed styles written into it, for an export</td>
 </tr>
 <tr>
+<td><code>map-tree.js</code>, <code>tree-rows.js</code>, <code>tree-talks.js</code></td>
+<td>The tree: what hangs under what and which group is open; its rows; the conversations of an open thread</td>
+</tr>
+<tr>
+<td><code>strands.js</code>, <code>tree-roots.js</code></td>
+<td>The strands of the tree: their curves, sides and heights, without the DOM; measuring and drawing them in one SVG under the rows. From 1024 px wide the first level hangs on two sides, placed by measured heights; a new strand draws itself in 350 ms, at once with reduced motion</td>
+</tr>
+<tr>
 <td><code>map-panel.js</code></td>
 <td>The same things as a list. The SVG is hidden from screen readers, so this list is how the keyboard and a screen reader use the map</td>
 </tr>
@@ -2021,7 +2030,7 @@
 <p>Points keep their place while the page is open: new data only adds the newcomers, and a dragged point stays under the pointer.</p>
 <p>The search page and the search window share <code>search-query.js</code> (filter words, address, request, marks); <code>search-results.js</code> draws the page's hits.</p>
 <h2 id="the-message-box">The message box<a class="headerlink" href="#the-message-box" title="Permanent link">&para;</a></h2>
-<p>The box under a thread and the New message window are one composer. A thread's box is addressed to what you chose in it, else to the group whose conversation it is, else to the participants. What you chose is part of the draft, and drafts survive a change of page and a reload. Send takes the message out of the box at once, so one press never sends it twice. A message that fails comes back with the reason: to the thread box or the open window it was written in, or under New message if that window is gone. It never replaces newer text, so a thread that has some offers the failed text to copy, and it never joins text meant for someone else.</p>
+<p>The box under a thread, the one under a conversation and the New message window are one composer. A thread's box starts a new conversation and is addressed to what you chose in it, else to the group whose conversation it is, else to the participants. What you chose is part of the draft, and drafts survive a change of page and a reload. Send takes the message out of the box at once, so one press never sends it twice. A message that fails comes back with the reason: to the thread box or the open window it was written in, or under New message if that window is gone. It never replaces newer text, so a thread that has some offers the failed text to copy, and it never joins text meant for someone else.</p>
 
 
 
