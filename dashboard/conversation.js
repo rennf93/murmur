@@ -1,7 +1,7 @@
 /* One conversation of the thread, beside the column or over it: its messages, its reply box, its address. Every way in is an
    address, so reload, Back, a copied link and a search hit land in the same place. */
 import { $, el, elsewhere, h, icon, nearBottom, reduced, skCard } from './dom.js';
-import { asked, where } from './links.js';
+import { asked, thread, where } from './links.js';
 import { onRedraw, state } from './state.js';
 import { plural } from './format.js';
 import { api } from './api.js';
@@ -160,9 +160,12 @@ export async function route() {
   }
   if (state.thread !== t || wanted().m !== m) return;
   const root = data.messages[0].id;
+  const part = data.messages[0].threadId;
+  // A starting message of an earlier part of a full thread has its row there.
+  if (root === m && part !== t.id && where().page === 'chat') { chatTo(thread(part, m), { replace: true }); return; }
   if ($('#m-' + root, el.view)) scrollToMsg(root, false, 'instant');
   // A starting message older than the loaded rows: the thread is read around it.
-  if (root === m) { shut(); await reload(t); return; }
+  if (root === m && part === t.id) { shut(); await reload(t); return; }
   await show(t, root, m);
 }
 let reload;
