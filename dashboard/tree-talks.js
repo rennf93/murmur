@@ -1,8 +1,10 @@
 /* The conversations of the threads that were opened in the tree: loaded then, and again when the thread has moved on. */
 import { api } from './api.js';
 import { OLD } from './rows.js';
+import { state } from './state.js';
 
-const stampOf = (t) => [t.at, t.messages, t.state, ...t.waitsFor].join(' ');
+// Of two that wait for the owner in one thread, only the inbox says that one is done.
+const stampOf = (t) => [t.at, t.messages, t.state, ...t.waitsFor, ...(state.inbox?.waits ?? []).map((w) => w.id)].join(' ');
 
 /** done(): something arrived, draw again. */
 export function talkStore(done) {

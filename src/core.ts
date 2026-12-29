@@ -395,6 +395,7 @@ export interface Titled {
   titleBy?: 'assistant';
   undo?: number;
   label: string;
+  part?: number;
 }
 
 export class MurmurCore {
@@ -1892,7 +1893,7 @@ export class MurmurCore {
     return {
       pairs: this.store.mapPairs(arg.sinceMs).filter((p) => !away.has(p.a) && !away.has(p.b)),
       sessions: this.store.mapSessions(arg.sinceMs).filter((s) => !away.has(s.handle)),
-      threads: threads.map((t) => ({ ...t, title: labelOf(names.get(t.threadId)!), participants: t.participants.filter((h) => !away.has(h)) })),
+      threads: threads.map((t) => ({ ...t, ...this.partOf(t.threadId), title: labelOf(names.get(t.threadId)!), participants: t.participants.filter((h) => !away.has(h)) })),
       threadsTotal: total,
     };
   }
@@ -2172,16 +2173,23 @@ export class MurmurCore {
     return this.titled(threadId).label;
   }
 
+  private partOf(threadId: number): { part?: number } {
+    const part = this.store.partOf(threadId);
+    return part === null ? {} : { part };
+  }
+
   // For the owner's answers alone: agents never see a title. label is what people read: a name the owner
   // gave, the assistant's title, the topic, the first line.
   titled(threadId: number): Titled {
     const meta = this.store.threadMeta(threadId) as ThreadMeta;
+    const part = this.partOf(threadId);
     if (meta.direct !== undefined || meta.general !== undefined) {
-      return { label: labelOf({ direct: meta.direct ?? null, general: meta.general === undefined ? null : this.store.threadPeople(threadId), name: null, ownName: false, title: null, first: '' }) };
+      return { ...part, label: labelOf({ direct: meta.direct ?? null, general: meta.general === undefined ? null : this.store.threadPeople(threadId), name: null, ownName: false, title: null, first: '' }) };
     }
     const { name, ownName, title, theme, undo } = this.store.titles(threadId);
     const shown = ownName || title === null ? null : title;
     return {
+      ...part,
       ...(shown === null ? {} : { title: shown, titleBy: 'assistant' as const }),
       ...(theme === null ? {} : { theme }),
       ...(undo === null ? {} : { undo }),

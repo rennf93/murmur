@@ -1754,6 +1754,15 @@ export class Store {
     return rec?.n ?? null;
   }
 
+  // Which part of a conversation that went on in new threads this one is; null for a thread alone.
+  partOf(threadId: number): number | null {
+    const { n, more } = this.stmt(
+      'WITH RECURSIVE up(id) AS (VALUES (?) UNION SELECT t.continues FROM threads t JOIN up ON t.id = up.id WHERE t.continues IS NOT NULL) ' +
+      'SELECT COUNT(*) AS n, EXISTS (SELECT 1 FROM threads WHERE continues = ?) AS more FROM up',
+    ).get(threadId, threadId) as { n: number; more: number };
+    return n === 1 && more === 0 ? null : n;
+  }
+
   newestMessageId(): number {
     return (this.stmt('SELECT COALESCE(MAX(id), 0) AS n FROM messages').get() as CountRecord).n;
   }

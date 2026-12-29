@@ -95,6 +95,7 @@ beforeAll(async () => {
   const lead = await session('lead', 11);
   const checker = await session('checker', 12);
   await session('loader', 13);
+  await session('runner', 14);
   owner = await connect();
   const me = (await ask(owner, { type: 'register', clientKind: 'cli', owner: true, dashboard: true, display: 'Sam', role: 'Owner' })).handle as string;
   await ask(owner, { type: 'groups', action: 'create', name: 'crew', members: ['lead', 'checker'] });
@@ -114,6 +115,10 @@ beforeAll(async () => {
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' });
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' }).catch(() => {});
   const long = await ask(lead, { type: 'send', threadId: null, to: ['checker'], body: 'Load run' });
+  // A thread that was full, and the one it goes on in.
+  const full = await ask(checker, { type: 'send', threadId: null, to: ['runner'], topic: 'Old limits', body: 'The old limits' });
+  const next = store.createThread('checker', clock, { threadId: full.threadId, name: 'Old limits' });
+  store.appendMessage({ threadId: next, sender: 'checker', body: 'More limits', deliveredBody: 'More limits', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: clock });
   // Past the send limits on purpose: one long thread and one full inbox.
   for (let i = 0; i < 400; i += 1) {
     const m = store.appendMessage({ threadId: long.threadId, sender: 'lead', body: 'step', deliveredBody: 'step', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: clock });

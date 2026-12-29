@@ -129,6 +129,7 @@ export const VERDICT_SAYS = { agree: 'The sender agrees', disagree: 'The sender 
 export const STATE_SAYS = { resolved: 'Marked finished; a new message reopens it', archived: 'Hidden from the default list' };
 export const WAITING_SAYS = 'Messages here that wait for your answer';
 export const COUNT_SAYS = 'All messages of this thread';
+export const PART_SAYS = 'A full thread goes on in a new one: which part this is';
 export const MEASURED_SAYS = 'Counted from what each CLI reports';
 export const ESTIMATE_SAYS = 'Worked out from characters, four to a token';
 export const GROUP_SAYS = 'Open this group\u2019s page';

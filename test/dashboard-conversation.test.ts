@@ -66,7 +66,7 @@ async function at(path: string, state: object | null = null, search = '') {
     return '/chat/t' + id + (tail && '/' + tail + (o.c ?? o.m));
   }, card: (m: { id: number }) => new Node({ id: 'c-' + m.id }), fit: () => undefined, linkTalk: () => undefined, sinceLine: () => undefined, takeFresh: () => undefined }));
   vi.doMock('../dashboard/dock.js', () => ({ buildDock: () => ({ node: new Node({ class: 'dock' }), handle: { aim: () => undefined, reply: () => undefined } }) }));
-  vi.doMock('../dashboard/jump.js', () => ({ chatTo: (to: string, o: { replace?: boolean; conv?: boolean }) => { calls.chatTo.push([to, o]); go(o.conv ? { conv: true } : {}, to); if (to.startsWith('/chat/t1')) queueMicrotask(() => void asChat()); },
+  vi.doMock('../dashboard/jump.js', () => ({ chatTo: (to: string, o: { replace?: boolean; conv?: boolean }) => { calls.chatTo.push([to, o]); go(o.replace ? history.state ?? {} : o.conv ? { conv: true } : {}, to); if (to.startsWith('/chat/t1')) queueMicrotask(() => void asChat()); },
     scrollToMsg: (id: number) => calls.scrolled.push(id) }));
   vi.doMock('../dashboard/nav.js', () => ({ paintFolds: () => undefined }));
   vi.doMock('../dashboard/windows.js', () => ({ layers: [], openedPop: null, toast: (text: string) => calls.toasts.push(text) }));
@@ -91,6 +91,7 @@ describe('where an address of a thread lands', () => {
     ['a starting message: in the column', '/chat/t1/m20', '', null, [20]],
     ['a reply: its conversation, its row in view', '/chat/t1/m21', '', 20, [20]],
     ['a conversation', '/chat/t1/c20', '', 20, []],
+    ['a conversation by one of its replies', '/chat/t1/c21', '', 20, []],
     ['a reply in an earlier part of a full thread', '/chat/t1/m4', '', 3, []],
     ['a conversation where the view is lent', '/group/api/conversation', '?c=20', 20, []],
     ['a reply where the view is lent', '/group/api/conversation', '?m=21', 20, [20]],
@@ -143,6 +144,18 @@ describe('opening and leaving a conversation', () => {
     'leaves an address that was opened cold %s for the thread without it', async (_n, path, search, bare) => {
       const page = await at(path, null, search);
       await page.talk.route();
+      page.escape();
+      await page.settle();
+      expect([page.location.pathname, page.location.search, page.history.back.mock.calls.length]).toEqual([bare, '', 0]);
+    });
+
+  it.each<[string, string, string, string]>([['in Chat', '/chat/t1/c20', '', '/chat/t1'], ['where the view is lent', '/group/api/conversation', '?c=20', '/group/api/conversation']])(
+    'puts another conversation in the place of one that was opened cold %s, and leaves both at once', async (_n, path, search, bare) => {
+      const page = await at(path, null, search);
+      await page.talk.route();
+      page.talk.open(10);
+      await page.settle();
+      expect([page.shown(), page.history.pushState.mock.calls.length]).toEqual([10, 0]);
       page.escape();
       await page.settle();
       expect([page.location.pathname, page.location.search, page.history.back.mock.calls.length]).toEqual([bare, '', 0]);

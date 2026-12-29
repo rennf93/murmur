@@ -3,9 +3,9 @@ import { thread } from './links.js';
 import { h, icon } from './dom.js';
 import { redraw } from './state.js';
 import { plural } from './format.js';
-import { api } from './api.js';
 import { threadUpdate } from './store.js';
 import { closeWin, win } from './new-group.js';
+import { renderBody } from './body.js';
 
 const PURPOSE = 160;
 const NOTE = 500;
@@ -38,7 +38,7 @@ export function editAbout(t) {
 export function aboutLines(t) {
   return [
     t.purpose ? h('p', { class: 'tv-sub tv-purpose', tip: 'What this thread is for: ' + t.purpose, tabindex: '0', text: t.purpose }) : null,
-    t.note ? h('div', { class: 'slip' }, h('p', { tabindex: '0', text: t.note }),
+    t.note ? h('div', { class: 'slip' }, h('b', { text: 'Note' }), h('p', { tabindex: '0', text: t.note }),
       h('button', { type: 'button', class: 'btn btn-ghost btn-s', id: 'tv-note-edit', 'aria-label': 'Edit the purpose and note',
         tip: 'Change what the thread is for, or your note',
         onclick: () => editAbout(t) }, icon('pencil', 's'), 'Edit')) : null,
@@ -52,18 +52,11 @@ function earlier(t) {
     h('ul', null, t.earlier.map((e) => h('li', null, h('a', { href: thread(e.threadId) }, h('span', { text: e.first || 'Thread t' + e.threadId }),
       h('small', { text: plural(e.messages, 'message', 'messages') }))))));
 }
-/** Which part the thread goes on from, counted back along the chain. */
-async function partOf(id) {
-  let n = 1;
-  for (let at = id; at; n += 1) at = (await api('/api/thread?threadId=' + at + '&around=0&radius=0')).continues;
-  return n - 1;
-}
 /** murmur's own words for a part that goes on from a full thread: a block, not a message. */
 function carried(t) {
   if (!t.handoff) return null;
-  const title = h('b', { text: 'Carried over from the part before' });
-  if (t.continues) partOf(t.continues).then((n) => { title.textContent = 'Carried over from part ' + n; }, () => {});
-  const text = h('p', { class: 'carried-text', id: 'carried-text', text: t.handoff });
+  const title = h('b', { text: 'Carried over from ' + (t.part > 1 ? 'part ' + (t.part - 1) : 'the part before') });
+  const text = h('div', { class: 'carried-text', id: 'carried-text' }, renderBody(t.handoff));
   const all = h('button', { type: 'button', class: 'toggle-more', tip: 'Show or hide the rest of it', 'aria-expanded': 'false',
     'aria-controls': 'carried-text', text: 'Show all', onclick: () => {
     const open = text.classList.toggle('open');

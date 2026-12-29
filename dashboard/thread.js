@@ -123,7 +123,7 @@ function renderThread() {
   const t = state.thread;
   const col = h('div', { class: 'tv-col', id: 'tv-col' });
   const scroll = h('div', { class: 'tv-scroll' }, col);
-  const pill = h('button', { type: 'button', class: 'newpill', id: 'newpill', hidden: true, onclick: () => {
+  const pill = h('button', { type: 'button', class: 'newpill', id: 'newpill', hidden: true, tip: 'Go to the newest message', onclick: () => {
     // To what is new: a row that got a reply stays where it is.
     const row = document.getElementById(pill.dataset.to);
     row?.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });

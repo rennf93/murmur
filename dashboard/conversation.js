@@ -22,9 +22,11 @@ let seq = 0;
 
 /** To an address of this thread. A second conversation takes the place of the first, so one Back leaves them all. */
 function go(address) {
-  const replace = !!history.state?.conv;
+  const conv = !!history.state?.conv;
+  // One that a link opened cold has no thread behind it to go back to: the next one takes its place and stays cold.
+  const replace = conv || !!state.thread.conv;
   if (where().page === 'chat') { chatTo(address, { conv: true, replace }); return; }
-  history[replace ? 'replaceState' : 'pushState']({ ...history.state, conv: true }, '', address);
+  history[replace ? 'replaceState' : 'pushState']({ ...history.state, conv: conv || !replace }, '', address);
   route();
 }
 export function open(root, o = {}) {
@@ -63,7 +65,7 @@ function shut() {
 function frame(t) {
   const col = h('div', { class: 'conv-col', id: 'conv-col' }, skCard());
   const scroll = h('div', { class: 'conv-scroll' }, col);
-  const pill = h('button', { type: 'button', class: 'newpill', id: 'convpill', hidden: true, onclick: () => {
+  const pill = h('button', { type: 'button', class: 'newpill', id: 'convpill', hidden: true, tip: 'Go to the newest message', onclick: () => {
     scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
     pill.hidden = true;
   } }, icon('down2', 's'), 'New messages');
@@ -122,6 +124,8 @@ async function show(t, root, at) {
   try {
     const data = await api('/api/thread?threadId=' + t.id + '&root=' + root);
     if (mine !== seq || state.thread !== t) return;
+    // An address may name a reply.
+    root = data.messages[0].id;
     for (const m of data.messages) t.roots.set(m.id, root);
     setConversation(t, { root, messages: data.messages, dock: null });
     const dock = buildDock(t, { root });

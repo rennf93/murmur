@@ -73,7 +73,7 @@ function repliesLine(r) {
     r.repliers.length ? h('span', { class: 'stack mini' }, r.repliers.slice(0, 3).map((x) => avatar(x, 's'))) : null,
     h('b', { text: plural(r.replies, 'reply', 'replies') }),
     r.lastReplyAt ? h('span', { class: 'last', 'data-at': r.lastReplyAt, text: 'last one ' + lastAt(r.lastReplyAt) }) : null,
-    waits ? h('span', { class: 'badge waiting', text: 'Waits for you' }) : null);
+    waits ? h('span', { class: 'badge waiting', tip: 'A reply in it waits for your answer', text: 'Waits for you' }) : null);
 }
 const lastAt = (ts) => (new Date(ts).toDateString() === new Date().toDateString() ? TIME.format(ts) : momentOf(ts));
 /** Changes one line of one row, and nothing else moves. */
@@ -321,8 +321,9 @@ function takeRoots(t, data) {
 }
 async function reread() {
   const t = state.thread;
-  if (!t || t.mode !== 'latest') return;
+  if (!t) return;
   try {
+    if (t.mode !== 'latest') { await talk?.sync(); return; }
     const data = await api('/api/thread?threadId=' + t.id + '&roots=1');
     if (state.thread !== t) return;
     const scroll = $('.tv-scroll', el.view);

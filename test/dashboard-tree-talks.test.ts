@@ -48,6 +48,21 @@ describe('the conversations of the tree', () => {
     expect([ids(talks.get(4)), talks.get(4)!.more, talks.get(4)!.purpose]).toEqual([[110, 109, 108, 107, 106], 5, 'Ports']);
   });
 
+  it('reads a thread again when one of two messages that waited for the owner is done', async () => {
+    const { state } = await import(new URL('../dashboard/state.js', import.meta.url).href) as { state: { inbox: object | null } };
+    const { talks, settled } = store();
+    answer = page([9], 0);
+    asked.length = 0;
+    for (const waits of [[{ id: 1 }, { id: 2 }], [{ id: 2 }], [{ id: 2 }]]) {
+      state.inbox = { waits };
+      const arrived = asked.length < 2 ? settled() : null;
+      talks.ensure(thread({ waitsFor: ['sam'] }));
+      await arrived;
+    }
+    state.inbox = null;
+    expect(asked).toHaveLength(2);
+  });
+
   it.each<[string, object | Error, string]>([
     ['the request failed', new Error('gone'), 'gone'],
     ['an older broker answers without them', { messages: [] }, 'old broker'],

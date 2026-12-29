@@ -1,7 +1,7 @@
 /* The thread list. */
 import { $, cutName, el, empty, h, icon, reduced, rolls, skRow } from './dom.js';
 import { onRedraw, redraw, state } from './state.js';
-import { COUNT_SAYS, KINDS, KIND_SAYS, STATE_SAYS, WAITING_SAYS, fmtN, nameOf, plural, subjectParts, timeEl } from './format.js';
+import { COUNT_SAYS, KINDS, KIND_SAYS, PART_SAYS, STATE_SAYS, WAITING_SAYS, fmtN, nameOf, plural, subjectParts, timeEl } from './format.js';
 import { GO, withGo } from './keymap.js';
 import { api } from './api.js';
 import { announce, openMenu, openedPop, toast } from './windows.js';
@@ -67,6 +67,7 @@ function rowEl(r, tabbable, idx) {
     h('div', { class: 'row-top' },
       sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
       h('span', { class: 'row-subject', text: sp.text || '(no subject)' }),
+      r.part ? h('span', { class: 'row-part', tip: PART_SAYS, text: 'Part ' + r.part }) : null,
       timeEl(r.lastAt, 'row-time')),
     h('div', { class: 'row-mid' },
       r.hit ? h('div', { class: 'row-prev hit' }, h('span', { text: nameOf(r.hit.sender) }), h('span', null, marked(r.hit.snippet)))

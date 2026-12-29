@@ -169,7 +169,7 @@ post(quota.threadId, 'api-lead', 'Quota headers on every response\n\n- `RateLimi
   Object.fromEntries(['api-builder', 'reviewer', 'schema-check', 'test-runner'].map((h) => [h, 'delivered']).concat([['load-tester', 'queued']])),
   { kind: 'decision', supersedes: quota.id, groups: ['team-api'], references: ['m' + quota.id, 'docs/limits.md', 'openapi.yaml'], at: ago(4) });
 
-Object.assign(threads.get(quota.threadId), { purpose: 'How the API limits and reports them', note: 'Nothing changes here without a review.' });
+Object.assign(threads.get(quota.threadId), { purpose: 'How the API limits requests and reports errors', note: 'Nothing changes here without a review.' });
 
 // One long thread, close to the limit of 500, and one inbox close to the limit of 200.
 const load = seed(['test-runner', 'api-builder', 700, 'status', 'Nightly load run']);
@@ -182,11 +182,11 @@ for (let i = 1; i <= 411; i += 1) {
 }
 
 // A full thread and the one that goes on from it.
-const soak = seed(['test-runner', 'api-builder', 4000, 'status', 'Soak test of the rate limiter', [], { name: 'Soak test' }]);
+const soak = seed(['test-runner', 'api-builder', 1000, 'status', 'Soak test of the rate limiter', [], { name: 'Soak test' }]);
 for (let i = 1; i < 500; i += 1) {
-  post(soak.threadId, i % 2 ? 'api-builder' : 'test-runner', 'Round ' + String(i) + ': ' + String(58 + (i % 5)) + ' requests a minute held', { [i % 2 ? 'test-runner' : 'api-builder']: 'acknowledged' }, { at: ago(4000 - i) });
+  post(soak.threadId, i % 2 ? 'api-builder' : 'test-runner', 'Round ' + String(i) + ': ' + String(58 + (i % 5)) + ' requests a minute held', { [i % 2 ? 'test-runner' : 'api-builder']: 'acknowledged' }, { at: ago(1000 - i) });
 }
-const more = seed(['test-runner', 'api-builder', 3400, 'status', 'Round 500: still holding', [], { name: 'Soak test' }]);
+const more = seed(['test-runner', 'api-builder', 400, 'status', 'Round 500: still holding', [], { name: 'Soak test' }]);
 threads.get(soak.threadId).continuedBy = more.threadId;
 threads.get(more.threadId).continues = soak.threadId;
 
@@ -258,6 +258,10 @@ const assistant = { on: true, provider: 'claude', model: 'haiku', address: null,
 
 const ownName = (threadId) => !!threads.get(threadId).name && (assistant.named.includes(threadId) || assistant.named.includes(firstPart(threadId)));
 // As the broker: what the owner's answers carry beside the name. label: the owner's name, the title, the topic, the first line.
+const partOf = (id) => {
+  const { continues, continuedBy } = threads.get(id);
+  return continues || continuedBy ? { part: continues ? partOf(continues).part + 1 : 1 } : {};
+};
 function shown(threadId) {
   const { title, theme } = assistant.titles[firstPart(threadId)] || {};
   const own = ownName(threadId);
@@ -266,6 +270,7 @@ function shown(threadId) {
     ...(title && !own ? { title, titleBy: 'assistant' } : {}),
     ...(theme ? { theme } : {}),
     ...(change ? { undo: change.id } : {}),
+    ...partOf(threadId),
     label: threads.get(threadId).direct ? 'Direct: ' + threads.get(threadId).direct
       : threads.get(threadId).general ? 'General: ' + participants(inThread(threadId)).join(', ')
         : (own ? null : title) || threads.get(threadId).name || firstLine(inThread(threadId)[0].body).slice(0, 100),
@@ -629,9 +634,8 @@ function threadView(q) {
   } else if (messageId !== null) {
     const asked = byId(messageId);
     out.root = rootOf(asked);
-    const waiting = asked.deliveries.filter((d) => d.state !== 'replied' && d.recipient !== OWNER).map((d) => d.recipient);
     out.messages = list.filter((m) => m.id === messageId || m.inReplyTo === messageId).map(view);
-    out.replyTo = [...new Set([asked.sender, ...waiting])].filter((h) => h !== OWNER && (h === asked.sender || !leftOf(threadId).includes(h)));
+    out.replyTo = askedIn(asked).filter((h) => h === asked.sender || !leftOf(threadId).includes(h));
   } else if (q.get('around')) {
     const around = Number(q.get('around'));
     const radius = Math.min(Number(q.get('radius') || 10), 50);
@@ -990,7 +994,7 @@ function map(q) {
       return {
         threadId, title: subject(threadId), group: meta.group, state: meta.state, archived: meta.archived,
         messages: list.length, at: Math.max(...list.map((m) => m.createdAt)), participants: audienceOf(inThread(threadId)).filter((h) => !away(h)),
-        parent: meta.parent, ...lane(threadId), ...(meta.purpose ? { purpose: meta.purpose } : {}), conversations: inThread(threadId).filter((m) => !m.inReplyTo).length, waitsFor: waitingIn(inThread(threadId)),
+        parent: meta.parent, ...partOf(threadId), ...lane(threadId), ...(meta.purpose ? { purpose: meta.purpose } : {}), conversations: inThread(threadId).filter((m) => !m.inReplyTo).length, waitsFor: waitingIn(inThread(threadId)),
       };
     })
     .sort((a, b) => b.at - a.at || b.threadId - a.threadId);
@@ -1214,13 +1218,15 @@ function send(b) {
   };
 }
 
+/** Whom the owner's reply reaches by itself: the asker, or those the owner asked. */
+const askedIn = (m) => (m.sender === OWNER ? m.deliveries.map((d) => d.recipient) : [m.sender]);
 function reply(b) {
   const parent = byId(b.messageId);
   need(parent, 'unknown message: ' + b.messageId, 'unknown_message');
   need(typeof b.body === 'string' && b.body.trim(), 'body must be a non-empty string');
   const mine = parent.deliveries.find((d) => d.recipient === OWNER);
   if (mine) mine.state = 'replied';
-  const asked = parent.sender === OWNER ? parent.deliveries.map((d) => d.recipient) : [parent.sender];
+  const asked = askedIn(parent);
   const tags = tagged(b.body, threads.get(parent.threadId).group, asked, leftOf(parent.threadId));
   const to = within(parent.threadId, [...asked, ...tags.added], [parent.sender, ...window.murmurTags.tagsIn(b.body)]);
   const m = post(parent.threadId, OWNER, b.body, states(to), { inReplyTo: parent.id, verdict: b.verdict, kind: b.kind, references: b.references, everyone: tags.everyone });

@@ -1,7 +1,7 @@
 /* The tree of the map on the page: one list, a real link for every node, the arrow keys of a tree. What was drawn is kept:
    a refresh changes only what changed, and focus and open nodes stay. */
 import { elsewhere, h, icon } from './dom.js';
-import { nameOf, now, plural, timeEl } from './format.js';
+import { PART_SAYS, nameOf, now, plural, timeEl } from './format.js';
 import { chat, group, thread, withAsked } from './links.js';
 import { buildTree, childrenOf, hitOf, light, shownOf, step } from './map-tree.js';
 import { state } from './state.js';
@@ -15,7 +15,7 @@ const href = (n) => {
   if (n.thread) return thread(n.thread.threadId);
   return n.kind === 'direct' ? chat() : listed();
 };
-const named = (handles) => handles.map(nameOf).join(', ');
+const named = (handles) => handles.map((x) => (x === state.owner ? 'you' : nameOf(x))).join(', ');
 const waits = (handles) => ({ waits: handles.length ? 'Waits for ' + named(handles) : '', yours: handles.includes(state.owner) });
 const count = (n) => (n.waiting ? n.waiting + (n.waiting === 1 ? ' waits' : ' wait') + (n.yours ? ', ' + n.yours + ' for you' : '') : '');
 const badge = (text, tip) => h('span', { class: 'badge', tip, text });
@@ -38,7 +38,8 @@ function saysOf(n, talks) {
     const t = n.thread;
     // What the heading above it or its own title says already is not said twice.
     return { title: t.direct === undefined ? t.title : t.title.replace(/^Direct: /, ''),
-      badges: [t.general && !t.title.startsWith('General: ') && 'General', t.state === 'resolved' && 'Resolved', t.archived && 'Archived'].filter(Boolean),
+      badges: [t.part && 'Part ' + t.part, t.general && !t.title.startsWith('General: ') && 'General',
+        t.state === 'resolved' && 'Resolved', t.archived && 'Archived'].filter(Boolean),
       purpose: t.purpose ?? talks(t.threadId)?.purpose, meta: [plural(t.messages, 'message', 'messages')], at: t.at,
       ...waits(t.waitsFor) };
   }
@@ -51,7 +52,7 @@ function saysOf(n, talks) {
 }
 function content(said) {
   return [
-    h('span', { class: 'tr-t' }, h('b', { text: said.title }), said.badges.map((b) => badge(b, KIND_SAYS[b]))),
+    h('span', { class: 'tr-t' }, h('b', { text: said.title }), said.badges.map((b) => badge(b, b.startsWith('Part ') ? PART_SAYS : KIND_SAYS[b]))),
     said.purpose ? h('span', { class: 'tr-p', text: said.purpose }) : null,
     said.meta.length || said.waits ? h('span', { class: 'tr-m' }, said.meta.map((text) => h('span', { text })),
       said.at ? timeEl(said.at, 'num') : null, said.waits ? h('span', { class: 'tr-w', text: said.waits }) : null) : null,

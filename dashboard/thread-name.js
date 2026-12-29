@@ -5,4 +5,4 @@
  *  a general thread hold many conversations: the server's label says whose they are. */
 export const givenName = (t) => (t && (t.title || t.name || ((t.direct || t.general) && t.label))) || null;
 /** What an answer says beside the name. Each is set, so what is gone is gone here too. */
-export const titleFacts = (r) => ({ title: r.title, titleBy: r.titleBy, theme: r.theme, undo: r.undo, general: r.general, label: r.label });
+export const titleFacts = (r) => ({ title: r.title, titleBy: r.titleBy, theme: r.theme, undo: r.undo, general: r.general, label: r.label, part: r.part });

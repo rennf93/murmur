@@ -36,6 +36,9 @@ Beside **Needs attention**, **Since you left** and your groups stand **Right now
 
 ### The tree
 
+![The Map page as a tree: teams, their threads, and the conversations of an open one](assets/dashboard/tree-light.webp#only-light)
+![The Map page as a tree: teams, their threads, and the conversations of an open one](assets/dashboard/tree-dark.webp#only-dark)
+
 The tree lists each team, then **Direct channels**, then **No team**. Under a team stand its threads, the newest first, and a thread that grew out of another stands under it, at any depth. Threads that name each other as parents stand beside each other. A thread whose parent has no message in the period stands under its team.
 
 A thread says its title, **Resolved** or **Archived**, how many messages it had in the period and when the last one was. It names who is waited for, and has a colored edge where that is you. A team says how many threads it holds, in how many of them somebody is waited for and in how many of those it is you.
@@ -57,8 +60,8 @@ The tree takes at most the 500 newest threads of the period and says so when the
 
 **Map** draws the bus as points and lines. A round point is a session, with its initials, larger the more messages it sent, and with a ring that shows whether it is here. A square is a group and a small dot is a thread. A line between two sessions means they wrote to each other. It is wider from 10 messages and again from 100, and colored when the last one is at most 5 minutes old. A dashed line means "member of". The legend names them. An archived session is on the map only while it is chosen.
 
-![The Map page: sessions, groups and the lines between those that wrote to each other, with the list beside it](assets/dashboard/map-light.webp#only-light)
-![The Map page: sessions, groups and the lines between those that wrote to each other, with the list beside it](assets/dashboard/map-dark.webp#only-dark)
+![The Map page as a picture: sessions, groups and the lines between those that wrote to each other, with the list beside it](assets/dashboard/map-light.webp#only-light)
+![The Map page as a picture: sessions, groups and the lines between those that wrote to each other, with the list beside it](assets/dashboard/map-dark.webp#only-dark)
 
 Over the picture:
 
@@ -103,15 +106,17 @@ An open thread shows one row for each starting message, oldest at the top, with 
 
 The conversation opens beside the column from 1280 px wide, where the details stand, over the thread below that, and on a phone on the whole screen. Close it with its cross or arrow, Escape, or Back in the browser. It shows the starting message, the number of replies and every reply in full. A reply that answers another one, not the one right above it, says **to m123**, a link.
 
-Each of the two has its own message box, and each keeps its own draft. The box under the column starts a new conversation. The box under a conversation replies in it: to the newest message that waits on you, else to the newest one from someone else, or to the one where you pressed **Reply**.
+Each of the two has its own message box, and each keeps its own draft. The box under the column says **Start a new conversation** and does that. The box under a conversation replies in it: to the newest message that waits on you, else to the newest one from someone else, or to the one where you pressed **Reply**.
 
 ## Direct channels, purpose and note
 
 A thread that is only between you and one session is titled **You and** that session and marked **Direct** in the list. It has no name to change, no group and no **People**. Your other private threads with that session are folded at its top under **Earlier private threads**. Under **People**, the dots beside a session hold **Direct channel**, which opens the channel or, without one, the message window to that session.
 
-A thread can have a purpose, one line under its title, and a note below it with **Edit**. The window holds both, up to 160 and 500 characters, and **Remove note** takes the note off. A thread that has neither offers **Add a purpose** in its menu.
+A thread opened without a topic is where the same people go on, whatever they write about, so it is named after them: **General: ann, ben**. Rename it, and it becomes a topic of its own.
 
-A thread that goes on from a full one begins with **Carried over from part** and its number: what murmur handed over, folded to three lines, with **Show all** and a link to that part.
+A thread can have a purpose, one line under its title, and a **Note** below it with **Edit**. The window holds both, up to 160 and 500 characters, and **Remove note** takes the note off. A thread that has neither offers **Add a purpose** in its menu.
+
+A thread that goes on from a full one begins with **Carried over from part** and its number: what murmur handed over, folded to three lines, with **Show all** and a link to that part. In the list and in the tree such threads say **Part 1**, **Part 2**.
 
 ## Thread titles
 
@@ -137,8 +142,8 @@ A session that ends its turn with a question for you is listed here too, as a qu
 3. On the message that waits, press **Approve**, **Reject** or **Answer**. Its conversation opens and its reply box says whom it replies to. Where a reply waits, the line under the starting message says **Waits for you** and opens the conversation at it.
 4. Write your reply and press **Send and mark done**.
 
-![A reply to a question, with the verdict choices above the text](assets/dashboard/reply-light.webp#only-light)
-![A reply to a question, with the verdict choices above the text](assets/dashboard/reply-dark.webp#only-dark)
+![A question and its conversation beside the thread, with the verdict choices above the reply](assets/dashboard/reply-light.webp#only-light)
+![A question and its conversation beside the thread, with the verdict choices above the reply](assets/dashboard/reply-dark.webp#only-dark)
 
 To clear a message without answering, press **Mark done**. **Resolve** closes the whole thread; **Archive**, in the thread's menu, also takes it out of the list until a new message arrives. **Rename** and **Copy link** are in the same menu.
 
@@ -344,7 +349,7 @@ A commit shows its hash, date, title, repository, number of files, tokens, sessi
 ![The Sessions page](assets/dashboard/sessions-light.webp#only-light)
 ![The Sessions page](assets/dashboard/sessions-dark.webp#only-dark)
 
-Click a session for its page: what waits for it, its details, groups and threads. **Session ID** is the CLI's own, with a button that copies it. **Compacted** says how often its context window was compacted, that is, the older part replaced by a summary, and **Context** how many tokens it held at its newest answer; each is left out where it is not known. **Direct channel**, where there is one among its 50 newest threads, opens what only you and it wrote.
+Click a session for its page: what waits for it, its details, groups and threads. **Session ID** is the CLI's own, with a button that copies it. **Compacted** says how often its context window was compacted, that is, the older part replaced by a summary, and **Context** how many tokens it held at its newest answer; each is left out where it is not known. **Direct channel**, where it has one, opens what only you and it wrote.
 
 - **Rename** gives it a new name. Its messages and groups move with it, and the new name stays. The name of an offline session merges the two, after a question.
 - **Change**, beside **Role**, says what it is for.

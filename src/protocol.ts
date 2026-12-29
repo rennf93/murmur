@@ -249,6 +249,8 @@ export interface ThreadTitle {
   titleBy?: 'assistant';
   undo?: number;
   label?: string;
+  // Which part it is of a conversation that went on in new threads.
+  part?: number;
 }
 
 // What a thread is for. Each only when set.
@@ -353,7 +355,7 @@ export interface MapResult {
   // conversations: starting messages in the period. With tree, at most TREE_THREADS.
   threads: Array<{
     threadId: number; title: string; group: string | null; state: ThreadState; archived: boolean; messages: number; at: number; participants: string[];
-    parent: number | null; direct?: string; general?: true; purpose?: string; conversations: number; waitsFor: string[];
+    parent: number | null; direct?: string; general?: true; purpose?: string; part?: number; conversations: number; waitsFor: string[];
   }>;
   threadsTotal: number;
 }

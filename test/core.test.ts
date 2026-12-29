@@ -2876,6 +2876,9 @@ describe('full threads go on', () => {
     const third = send(first, 'three');
     expect(third.continues).toBe(second);
     expect(send(first, 'four')).toMatchObject({ threadId: third.threadId, continues: second, seq: 1 });
+    expect([first, second, third.threadId].map((id) => core.titled(id).part)).toEqual([1, 2, 3]);
+    expect(core.map({ sinceMs: 0 }).threads.map((t) => t.part)).toEqual([3, 2, 1]);
+    expect(core.titled(send(null, 'alone', ['beta']).threadId)).not.toHaveProperty('part');
   });
 
   it.each([['a plain group send', false], ['a send by thread id', true]])("a group's conversation moves with it, started by %s", (_how, byId) => {

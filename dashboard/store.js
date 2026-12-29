@@ -231,6 +231,8 @@ export async function markDone(ids, opts = {}) {
     }
   }
   await loadInbox().catch(() => {});
+  // Its row may still say that a reply waits.
+  redraw('thread');
   refreshSoon();
   return n;
 }

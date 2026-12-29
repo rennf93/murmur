@@ -31,14 +31,14 @@ const keyOf = (dk) => (dk.root ? 'c:' + dk.root : dk.t.id);
 const waiting = (dk) => { const msg = msgOf(dk); return msg ? isWaiting(msg) : dk.reply.waiting; };
 const save = (dk) => {
   const d = dk.m.save();
-  // Whom it answers by itself is not the owner's work.
-  if (d.reply && !d.reply.chosen) d.reply = null;
+  // Whom it answers by itself is not the owner's work, until there are words meant for that one.
+  if (d.reply && !d.reply.chosen && (!d.body || d.body === d.reply.prefill)) d.reply = null;
   keepDraft(keyOf(dk), occupied(d) ? d : null);
 };
 // A continued thread's box stays addressed to the group that went on.
 const boxGroup = (t) => groupOfThread(t.chainEnd || t.id);
 /** What its box is for; whom it writes to stands above it. */
-const labelOf = (dk) => (dk.root ? 'Reply in this conversation' : 'New message in this thread');
+const labelOf = (dk) => (dk.root ? 'Reply in this conversation' : 'Start a new conversation');
 /** Whom a thread's box is about: its participants, but only who wrote where it began with an announcement to everyone. */
 const peopleOf = (t) => (t.writers ? [...new Set([...t.writers, ...t.messages.map((m) => m.sender)])] : threadParticipants(t));
 function paint(dk) {
@@ -81,14 +81,16 @@ function composer(dk) {
     dock: true, button: dk.send, threadId: t.id, rows: 1, bodyLabel: labelOf(dk),
     to: () => recipientsOf(t),
     // A thread may be a group's conversation: nothing goes to single participants before the groups are known.
-    pending: () => !state.groupsSeen || !!(t.continuedBy && !t.chainEnd),
+    // A conversation's box never writes to the whole thread.
+    pending: () => (dk.root && !dk.reply) || !state.groupsSeen || !!(t.continuedBy && !t.chainEnd),
     replying: () => dk.reply,
     team: () => t.group || (boxGroup(t) || {}).name || null,
     people: () => threadParticipants(t),
     out: () => outOf(t),
     onChange: () => { if (dk.tools) { paint(dk); save(dk); } },
     take: (d) => {
-      restore(dk, {});
+      // The next words go to the same one, until the page aims the box again.
+      restore(dk, dk.root ? { reply: { ...d.reply, chosen: false, waiting: false, verdict: null, prefill: '' } } : {});
       const at = scrollerOf(dk).scrollTop;
       return { done: (res, payload, r) => done(dk, res, payload, r, at), fail: (why) => giveBack(dk, d, why) };
     },
@@ -106,7 +108,8 @@ function restore(dk, d) {
 /** A failed send goes back to this thread's box, wherever the owner is, unless something newer is there. */
 function giveBack(dk, d, why) {
   const { t } = dk;
-  const talk = state.thread === t && t.conv?.root === dk.root ? t.conv.dock : null;
+  // The same thread, read anew when the owner came back to it.
+  const talk = state.thread?.id === t.id && state.thread.conv?.root === dk.root ? state.thread.conv.dock : null;
   const onScreen = dk.root ? talk : state.dock;
   const box = onScreen && onScreen.id === t.id ? onScreen : null;
   if (box ? box.own() : occupied(drafts[keyOf(dk)])) {

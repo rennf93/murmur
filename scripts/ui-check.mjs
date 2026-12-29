@@ -83,6 +83,51 @@ const entireFits = `run:(() => {
 })()`;
 const ENTIRE = ['press:[data-k="entire-setup"]', '.en .seg2', 'press:.en .seg2 .pill:last-child', entireFits];
 const HANDOFF = ['press:.ph-btns [data-tip="One page a new session goes on from"]', '.ho-page:not([hidden])'];
+// What is written in a conversation stays there, for the one it was meant for, and a row says that a reply waits only while one does.
+const ANSWERS = `(async () => {
+  const $ = (s) => document.querySelector(s);
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const sent = [];
+  let busy = 0;
+  const real = window.fetch;
+  window.fetch = async (p, o) => {
+    if (o?.method !== 'POST' || !/api.(send|reply)$/.test(p)) return real(p, o);
+    sent.push(p.split('/').pop()); busy++;
+    await new Promise((done) => setTimeout(done, 200));
+    try { return await real(p, o); } finally { busy--; }
+  };
+  const whom = () => $('#tv-conv .quote:not([hidden]) .q-label')?.textContent;
+  const write = (text) => { const box = $('#tv-conv .dock-ta'); box.value = text; box.dispatchEvent(new Event('input', { bubbles: true })); };
+  const send = () => [...document.querySelectorAll('#tv-conv .dock button')].at(-1).click();
+  const [one, two] = [...document.querySelectorAll('.tv-col .msg:has(.replies)')].slice(-2).map((n) => n.id);
+  const open = async (row) => { $('#' + row + ' .replies').click(); await until('the conversation', whom); };
+  const shut = async () => { $('.conv-back').click(); await until('the thread alone', () => !$('#tv-conv')); };
+  const ask = (row) => murmurDemo.post(Number(location.pathname.match(/t([0-9]+)/)[1]), 'reviewer', 'May I?', { sam: 'delivered' },
+    { inReplyTo: Number(row.slice(2)), kind: 'question' });
+  const waits = (row) => !!$('#' + row + ' .replies .waiting');
+  await open(one);
+  const first = whom();
+  write('One.'); send(); write('Two.');
+  if (whom() !== first) throw new Error('the second reply lost whom it answers: ' + whom());
+  send();
+  await until('both answers', () => sent.length === 2 && !busy);
+  if (sent.includes('send')) throw new Error('a reply went to the whole thread');
+  write('Yes.');
+  const meant = whom();
+  await shut(); ask(one); ask(two);
+  await until('the mark on both rows', () => waits(one) && waits(two));
+  await open(one);
+  if (whom() !== meant) throw new Error('words meant for "' + meant + '" now answer "' + whom() + '"');
+  // What a live message has read again by itself is over by then.
+  await new Promise((done) => setTimeout(done, 1800));
+  (await until('Mark done', () => $('#tv-conv [aria-label^="Mark done"]'))).click();
+  await new Promise((done) => setTimeout(done, 800));
+  if (waits(one)) throw new Error('a row still says that a reply waits after Mark done');
+  if (!waits(two)) throw new Error('the other question lost its mark');
+})()`;
 const STATES = [
   ['handoff-session', 'session/api-builder', '.att, .panel', HANDOFF],
   // The summary comes into sight: its heading is at the top of the page and inside the window.
@@ -110,6 +155,11 @@ const STATES = [
         if (s.scrollWidth > s.clientWidth) throw new Error(s.className + ' can be pushed ' + (s.scrollWidth - s.clientWidth) + ' px sideways');
       }
     })()`], '#tv-conv'],
+  ['conversation-answers', 'chat?list=threads&show=all', '#threadlist [role=option]', [
+    `go:fetch('/api/threads?limit=200').then((r) => r.json()).then((r) => 'chat/t' + r.find((t) => t.name === 'Release checklist').threadId)`,
+    '.replies', 'run:' + ANSWERS], '#tv-conv'],
+  ['thread-gone-on', 'chat?list=threads&show=all', '#threadlist [role=option]',
+    [`go:fetch('/api/threads?limit=200').then((r) => r.json()).then((r) => 'chat/t' + r.find((t) => t.part === 1).threadId)`, '.tv-link']],
   ['long-title-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', [`init:${longTitle}`, ofTitle, '.tv-head']],
   ['long-title-list', 'chat?list=threads&show=all', '#threadlist [role=option]',
     [`init:${longTitle}`, 'go:Promise.resolve("chat?list=threads&show=all")', '#threadlist [role=option]']],
@@ -409,7 +459,7 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
   const axe = (scope, what) => timed('axe-core', async () => {
     if (!await run('!!window.axe')) await run(`${AXE};0`);
     await settled();
-    const found = await run(`window.axe.run(document.querySelectorAll(${JSON.stringify(scope)}), { resultTypes: ['violations'] })
+    const found = await run(`window.axe.run(document.querySelectorAll(${JSON.stringify(scope)}), { resultTypes: ['violations'], rules: { 'target-size': { enabled: true } } })
       .then((r) => r.violations.flatMap((v) => v.nodes.map((n) => v.id + ' ' + n.target.join(' '))))`);
     for (const f of found) {
       if (!findings.has(f)) findings.set(f, `${where} ${what}`);
