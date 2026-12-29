@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- Side panels can be pulled wider: the thread list, a thread's details, the open conversation and the list beside the map. Drag the edge, or click it to switch between the usual width and the widest; the arrow keys, Home, End and Enter do the same. The browser keeps each width.
+
 ### Changed
 
 - The dashboard fits every screen. From 1760 px on, text, spacing and controls grow with the window, and pages use its width. No text is under 12 px, except counts in a round badge and the bar at the bottom of a phone.

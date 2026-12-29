@@ -104,6 +104,8 @@ The cross beside a name under **People** takes that session out of this thread: 
 
 The button left of the title, or `[`, hides the list. The button at the right, or `]`, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.
 
+From 1024 px wide you can pull the side panels wider: the list, the details, the open conversation and the list beside the map. Drag the panel's edge. A click on the edge goes to the widest and a second one back to the usual width, and Escape during a drag takes it back. The edge also takes the keyboard: the arrow keys move it, more with Shift, Home and End go to the narrowest and the widest, and Enter is the click. The browser keeps each width; in a smaller window a panel shows narrower and keeps what you chose.
+
 ## Messages and conversations
 
 An open thread shows one row for each starting message, oldest at the top, with a line between days. What answers a message is its conversation, and it is not in the column. A row that has replies says how many under its text, with up to three of the people who wrote them and when the last one came. Press that line to open the conversation. The column shows the newest 40 starting messages, and **Show earlier** loads the ones before. A long message shows its first eight lines and **Show all**; one that waits on you is shown whole.

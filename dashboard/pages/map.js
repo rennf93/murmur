@@ -5,6 +5,7 @@ import { state, onRedraw } from '../state.js';
 import { nameOf, peerOf, plural } from '../format.js';
 import { api } from '../api.js';
 import { ALL, MAP_SAYS, PICTURE, downloadBtn } from '../download.js';
+import { edge } from '../edge.js';
 import { askFor, asked, map, where, withAsked } from '../links.js';
 import { draw, failure, load, none, restartNote, skeleton } from '../rows.js';
 import { DURING, PERIODS, around, buildGraph, chosenFrom, namedAround, threadId } from '../map-graph.js';
@@ -274,8 +275,9 @@ function build(main) {
   const note = h('div', { class: 'mp-note' });
   const frame = h('div', { class: 'panel mp-frame' }, about, box, note, tools, legend());
   const root = h('div', { class: 'page-in mp' });
-  ui = { root, about, note, side: h('div', { class: 'mp-side' }), camera: null };
-  ui.grid = h('div', { class: 'mp-grid' }, h('div', { class: 'mp-stage' }, frame), ui.side);
+  ui = { root, about, note, side: h('div', { class: 'mp-side', id: 'mp-side' }), camera: null };
+  // The handle is beside the list, which is drawn anew.
+  ui.grid = h('div', { class: 'mp-grid' }, h('div', { class: 'mp-stage' }, frame), h('div', { class: 'mp-aside' }, ui.side, edge('map', ui.side)));
   const tree = { note: h('div'), cut: h('p', { class: 'muted', hidden: true }), view: treeView({ choose }),
     go: h('a', { class: 'btn btn-outline btn-s tr-go', hidden: true }),
     lit: h('button', { type: 'button', class: 'chip on tr-clear', hidden: true, tip: 'Show all the threads again', onclick: () => choose(null) }) };

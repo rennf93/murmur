@@ -50,6 +50,15 @@ These are for a browser whose own text size is 16 px; another one scales them al
 
 From 1024 the list and the details fold away with their buttons or `[` and `]`. On a touch screen every control has at least 36 px to hit.
 
+From 1024 each side panel has a handle (`edge.js`): a `separator` over its edge line, 9 px to hit and 24 for a finger. The chosen width is kept in rem as `--w-<panel>` on the root, set before the first paint by `theme.js`; the CSS `clamp()` holds the limits, so a narrower window shows less and keeps the choice.
+
+| Panel | Usual | Least | Most |
+|---|---|---|---|
+| List (`murmur-w-list`) | 22rem, 19.5rem under 1280 px | 15rem | 40rem, 36vw |
+| Details (`murmur-w-info`) | 18.75rem | 15rem | 40rem, the view less 24rem |
+| Conversation (`murmur-w-conv`) | 26vw from 26.25 to 40rem | 22rem | 60rem, the view less 24rem; where it lies over the thread, the thread's width |
+| Map list (`murmur-w-map`) | 22.5rem | 18rem | 40rem, 45vw |
+
 ## States
 
 Every page handles these:

@@ -214,7 +214,61 @@ const ANSWERS = `(async () => {
   const kept = $('#tv-conv .dock-ta').value;
   if (kept !== 'Later.') throw new Error('a reply that failed lost its text, the box holds "' + kept + '"');
 })()`;
+// Panels pulled wider. Under 1024 px there is no handle, and each look ends there.
+const panels = (body) => `run:(async () => {
+  const $ = (s) => document.querySelector(s);
+  const wide = (s) => $(s).getBoundingClientRect().width;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const is = async (what, got, want) => {
+    for (let i = 0; i < 100 && Math.abs(got() - want) > 1; i++) await new Promise((done) => setTimeout(done, 25));
+    if (Math.abs(got() - want) > 1) throw new Error(what + ' is ' + got() + ' px, not ' + want);
+  };
+  const key = (s, name, shiftKey) => $(s).dispatchEvent(new KeyboardEvent('keydown', { key: name, shiftKey, bubbles: true, cancelable: true }));
+  if (innerWidth < 1024) {
+    const seen = [...document.querySelectorAll('.edge')].filter((n) => n.checkVisibility());
+    if (seen.length) throw new Error('a handle on a narrow screen');
+    return;
+  }
+  ${body}
+})()`;
+const KEYED = panels(`const list = () => wide('#fold-list');
+  const usual = list();
+  key('.edge-list', 'ArrowRight');
+  await is('the list after one arrow', list, usual + rem);
+  key('.edge-list', 'ArrowLeft', true);
+  await is('the list after Shift and an arrow back', list, usual - 3 * rem);
+  key('.edge-list', 'Home');
+  await is('the narrowest list', list, 15 * rem);
+  key('.edge-list', 'Enter');
+  await is('the usual list again', list, usual);
+  key('.edge-list', 'Enter');
+  await is('the widest list', list, Math.min(40 * rem, innerWidth * 0.36));
+  const said = $('.edge-list').getAttribute('aria-valuenow');
+  if (Math.abs(said - list() / rem) > 1) throw new Error('the handle says ' + said);`);
+const usualIs = (s, name) => panels(`await is('${name}', () => wide('${s}'), Number(sessionStorage.getItem('${name}') ?? wide('${s}')));
+  sessionStorage.setItem('${name}', wide('${s}'));`);
 const STATES = [
+  ['width-dragged', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 64',
+    panels(`await is('the dragged list', () => wide('#fold-list'), Number(sessionStorage.getItem('list')) + 64);
+      sessionStorage.setItem('list', wide('#fold-list'));`), 'go:Promise.resolve("chat/t180")', usualIs('#fold-list', 'list')]],
+  ['width-clicked', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 0',
+    panels(`await is('the clicked list', () => wide('#fold-list'), Math.min(40 * rem, innerWidth * 0.36));`), 'drag:.edge-list 0',
+    usualIs('#fold-list', 'list')]],
+  ['width-keyed', 'chat/t180', '.msg', [KEYED]],
+  ['width-of-a-big-screen', 'chat/t180', '.msg', ['size:2560', 'go:Promise.resolve("chat/t180")', panels(`key('.edge-list', 'End');
+    if ($('#tv-info').checkVisibility()) key('.edge-info', 'End');`), 'size:1280', 'go:Promise.resolve("chat/t180")',
+    panels(`await is('the list kept wide', () => wide('#fold-list'), Math.min(40 * rem, innerWidth * 0.36));
+      if (localStorage.getItem('murmur-w-list') !== '40') throw new Error('the width was lost: ' + localStorage.getItem('murmur-w-list'));
+      if ($('.tv-host').scrollWidth > $('.tv-host').clientWidth) throw new Error('the thread can be pushed sideways');
+      if (wide('.tv-host > .tv') < 24 * rem - 1) throw new Error('the messages have only ' + wide('.tv-host > .tv') + ' px');`)]],
+  ['width-conversation', 'chat?list=threads&show=all', '#threadlist [role=option]', [
+    `go:fetch('/api/map?tree=1').then((r) => r.json()).then((r) => 'chat/t' + r.threads.sort((a, b) => b.messages - b.conversations - a.messages + a.conversations)[0].threadId)`,
+    '.replies', 'press:.replies', '#conv-col .msg', panels(`const before = wide('#tv-conv');
+      key('.edge-conv', 'ArrowLeft');
+      await is('the wider conversation', () => wide('#tv-conv'), before + rem);`)], '#tv-conv'],
+  ['width-map', 'map?view=map', '.mp-svg .mp-name', [panels(`const before = wide('.mp-side');
+    key('.edge-map', 'ArrowLeft', true);
+    await is('the wider list beside the map', () => wide('.mp-side'), before + 4 * rem);`)]],
   ['handoff-session', 'session/api-builder', '.att, .panel', HANDOFF],
   // The summary comes into sight: its heading is at the top of the page and inside the window.
   ['handoff-summary', 'session/api-builder', '.att, .panel', [...HANDOFF, 'press:.ho-summary ~ .win-foot button:last-child',
@@ -492,11 +546,13 @@ async function notices({ newPage, send }) {
   await new Promise((done) => setTimeout(done, 1000));
   await shown('api-lead in @team-api | And then? | murmur-thread-180');
 }
-async function check({ newPage, listeners }, size, [link, file, ready], state) {
+async function check({ newPage, listeners, send }, size, [link, file, ready], state) {
   const where = `${state?.[0] ?? link} at ${String(size.width)}${size.text ? ` with ${String(size.text)} px text` : ''}`;
   const wrong = [];
   const errors = [];
-  const { sessionId, page, goto, close } = await newPage({ newWindow: true });
+  // What a browser keeps is shared by its pages: a state that keeps widths has a browser of its own.
+  const own = state?.[0].startsWith('width-') ? await send('Target.createBrowserContext') : {};
+  const { sessionId, page, goto, close } = await newPage({ ...own, newWindow: true });
   const listen = (m) => {
     if (m.sessionId !== sessionId) return;
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
@@ -836,6 +892,17 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
       n?.click(); return !!n; }`, 3000);
     if (!found) fail(`nothing to press: ${selector}`);
   };
+  // A handle out of sight, as on a phone, is left alone.
+  const drag = async (selector, by) => {
+    const at = await run(`(() => { const n = document.querySelector(${quoted(selector)}); if (!n?.checkVisibility()) return null;
+      const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    if (!at) return;
+    const held = { button: 'left', buttons: 1, clickCount: 1 };
+    await mouse(at.x, at.y);
+    await mouse(at.x, at.y, 'mousePressed', held);
+    for (let i = 1; i <= 4; i++) await mouse(at.x + Number(by) * i / 4, at.y, 'mouseMoved', held);
+    await mouse(at.x + Number(by), at.y, 'mouseReleased', held);
+  };
   const reachState = async ([name, , , steps, into]) => {
     await load();
     for (const step of steps) {
@@ -843,6 +910,8 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
       else if (step.startsWith('run:')) await run(step.slice(4));
       else if (step.startsWith('init:')) await page('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
       else if (step.startsWith('press:')) await press(step.slice(6));
+      else if (step.startsWith('size:')) await page('Emulation.setDeviceMetricsOverride', { ...size, width: Number(step.slice(5)), deviceScaleFactor: 1, mobile: false });
+      else if (step.startsWith('drag:')) await drag(...step.slice(5).split(' '));
       else if (step.startsWith('no:')) {
         if (await run(`[...document.querySelectorAll(${quoted(step.slice(3))})].some((n) => window.__c.seen(n))`)) fail(`shows ${step.slice(3)}`);
       }

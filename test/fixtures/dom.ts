@@ -2,7 +2,7 @@
 // no layout, and a selector is one tag or class.
 import { vi } from 'vitest';
 
-export interface FakeEvent { type?: string; key?: string; metaKey?: boolean; relatedTarget?: Fake | null; preventDefault?: () => void; stopPropagation?: () => void }
+export interface FakeEvent { type?: string; key?: string; metaKey?: boolean; relatedTarget?: Fake | null; button?: number; clientX?: number; pointerId?: number; shiftKey?: boolean; preventDefault?: () => void; stopPropagation?: () => void }
 type Listener = (e: FakeEvent) => unknown;
 
 export class Fake {
@@ -18,6 +18,8 @@ export class Fake {
   disabled = false;
   inert = false;
   offsetHeight = 0;
+  /** How wide a test says it is drawn, in px. */
+  width = 0;
   scrollHeight = 0;
   private own = '';
 
@@ -102,6 +104,8 @@ export class Fake {
     this.dispatch('focus');
   }
   scrollIntoView(): void {}
+  getBoundingClientRect(): { width: number } { return { width: this.width }; }
+  setPointerCapture(): void {}
   getClientRects(): number[] { return this.isConnected ? [1] : []; }
 }
 

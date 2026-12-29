@@ -244,7 +244,7 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 
 /* Panes ------------------------------------------------------------------ */
 /* The list and the conversation. The list folds away; what is in it keeps its width, so nothing wraps anew while it moves. */
-.panes { --list-w: 22rem; --list: var(--list-w); flex: 1; min-height: 0; display: grid; grid-template-columns: var(--list) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); transition: grid-template-columns var(--base) var(--ease-brand); }
+.panes { --list-w: clamp(15rem, var(--w-list, 22rem), min(40rem, 36vw)); --list: var(--list-w); flex: 1; min-height: 0; display: grid; grid-template-columns: var(--list) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); transition: grid-template-columns var(--base) var(--ease-brand); }
 :root[data-list="shut"] .panes { --list: 0px; }
 .fold { min-width: 0; min-height: 0; overflow: hidden; }
 .list-pane { display: flex; flex-direction: column; width: var(--list-w); height: 100%; min-height: 0; border-right: 1px solid var(--line); }
@@ -568,6 +568,17 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
   .tv-purpose { display: block; margin: 0; }
 }
 
+/* The handle of a side panel: 9 px to hit, 24 for a finger, over its edge line. */
+.edge { position: absolute; top: 0; bottom: 0; left: 0; z-index: 9; width: 0.5625rem; cursor: col-resize; touch-action: none; }
+.edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 3px; transition: background var(--fast); }
+.edge:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
+/* The list's stands on the far side of its line, which it takes in. */
+.edge-list { left: -1px; }
+:root[data-list="shut"] .edge-list { display: none; }
+:root[data-edging], :root[data-edging] * { cursor: col-resize !important; user-select: none !important; -webkit-user-select: none !important; transition: none !important; }
+@media (pointer: coarse) { .edge { width: 1.5rem; } }
+@media (max-width: 1023.98px) { .edge { display: none; } }
+
 /* The conversation: beside the column from 1280 px, over it below, the whole screen on a phone */
 .tv-conv { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-0); }
 .conv-head { flex: none; display: flex; align-items: center; gap: 0.5rem; min-height: 3.5625rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); }
@@ -581,7 +592,7 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 .tv-conv .dock { padding: 0.25rem 0.75rem 0.75rem; }
 .tv-conv .dock-hint { display: none; }
 @media (max-width: 1279.98px) {
-  .tv-conv { position: absolute; top: 0; right: 0; bottom: 0; z-index: 8; width: min(26.25rem, 100%); border-left: 1px solid var(--line); box-shadow: var(--shadow-2); }
+  .tv-conv { position: absolute; top: 0; right: 0; bottom: 0; z-index: 8; width: min(var(--w-conv, 26.25rem), 60rem, 100%); min-width: min(22rem, 100%); border-left: 1px solid var(--line); box-shadow: var(--shadow-2); }
 }
 @media (max-width: 767.98px) {
   .tv-conv { position: fixed; inset: 0; z-index: 30; width: auto; border: 0; }
@@ -767,7 +778,7 @@ textarea.sm { min-height: 3.5rem; }
 }
 
 /* The list gives a little where the conversation is short of room. */
-@media (min-width: 1024px) and (max-width: 1279.98px) { .panes { --list-w: 19.5rem; } }
+@media (min-width: 1024px) and (max-width: 1279.98px) { .panes { --list-w: clamp(15rem, var(--w-list, 19.5rem), min(40rem, 36vw)); } }
 
 /* Narrow ----------------------------------------------------------------- */
 @media (max-width: 1023.98px) {
@@ -971,14 +982,15 @@ button.badge { cursor: pointer; }
 .tv-info { display: none; }
 @media (min-width: 1280px) {
   .tv-host:has(> .tv-info) { display: grid; grid-template-columns: minmax(0, 1fr) 0px; grid-template-rows: minmax(0, 1fr); transition: grid-template-columns var(--base) var(--ease-brand); }
-  :root[data-info="open"] .tv-host:has(> .tv-info) { grid-template-columns: minmax(0, 1fr) 18.75rem; }
+  :root[data-info="open"] .tv-host:has(> .tv-info) { grid-template-columns: minmax(0, 1fr) clamp(15rem, var(--w-info, 18.75rem), min(40rem, 100% - 24rem)); }
   .tv-host > .tv { min-width: 0; }
-  .tv-info { display: block; min-width: 0; min-height: 0; overflow: hidden; }
-  .tv-info > div { width: 18.75rem; height: 100%; overflow-y: auto; padding-bottom: 1.25rem; border-left: 1px solid var(--line); }
-  .tv-host { --conv-w: clamp(26.25rem, 26vw, 40rem); }
+  .tv-info { display: block; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  .tv-info > div { width: clamp(15rem, var(--w-info, 18.75rem), min(40rem, 100cqw - 24rem)); height: 100%; overflow-y: auto; padding-bottom: 1.25rem; border-left: 1px solid var(--line); }
+  .tv-host { container-type: inline-size; --conv-usual: var(--w-conv, clamp(26.25rem, 26vw, 40rem)); --conv-w: clamp(22rem, var(--conv-usual), min(60rem, 100cqw - 24rem)); }
+  .tv-conv { position: relative; }
   /* The conversation stands where the details stand: one of the two at a time. It is as wide from the start, while its place opens:
      its box and its place in the text are measured then. */
-  .tv-host:has(> .tv-conv), :root[data-info="open"] .tv-host:has(> .tv-conv) { display: grid; grid-template-columns: minmax(0, 1fr) var(--conv-w); grid-template-rows: minmax(0, 1fr); overflow: clip; }
+  .tv-host:has(> .tv-conv), :root[data-info="open"] .tv-host:has(> .tv-conv) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(22rem, var(--conv-usual), min(60rem, 100% - 24rem)); grid-template-rows: minmax(0, 1fr); overflow: clip; }
   .tv-host:has(> .tv-conv) > .tv-info { display: none; }
   .tv-host:has(> .tv-conv) > .tv-conv { width: var(--conv-w); border-left: 1px solid var(--line); }
 }
@@ -1671,7 +1683,7 @@ button.sr-old { cursor: pointer; }
 /* ---- Map ---- */
 .mp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .mp-find { flex: 1 1 13.75rem; max-width: 22.5rem; height: 2rem; margin-left: auto; padding: 0 0.75rem; border-radius: 0.625rem; border: 1px solid var(--line-strong); background: var(--surface-1); color: var(--fg); }
-.mp-grid { display: grid; grid-template-columns: minmax(0, 1fr) 22.5rem; gap: var(--gap); align-items: start; }
+.mp-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(18rem, var(--w-map, 22.5rem), min(40rem, 45vw)); gap: var(--gap); align-items: start; }
 .mp-stage { position: sticky; top: 0; display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
 .mp-frame { position: relative; display: flex; flex-direction: column; height: calc(100dvh - 12.5rem); min-height: 26.25rem; overflow: hidden; }
 .mp-note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; pointer-events: none; }
@@ -1711,6 +1723,7 @@ button.sr-old { cursor: pointer; }
 .mp-k-talk { height: 0.25rem; width: 1.125rem; background: var(--fg-3); opacity: 0.6; }
 .mp-k-now { height: 0.25rem; width: 1.125rem; background: var(--accent); }
 .mp-k-member { width: 1.125rem; height: 0; border-top: 0.125rem dashed var(--fg-3); }
+.mp-aside { position: relative; min-width: 0; }
 .mp-side { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
 .mp-total { color: var(--fg-3); }
 .mp-list { margin: 0; padding: 0.375rem; list-style: none; }

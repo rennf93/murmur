@@ -13,6 +13,7 @@ import { fitRows, listKeys, markOpenRow, renderList, sayList, setView, showAsked
 import { readList } from '../list-rows.js';
 import { closeThread, loadThread, viewEmpty } from '../thread.js';
 import { route } from '../conversation.js';
+import { edge } from '../edge.js';
 import { renderPeers } from '../sidebar.js';
 import { followGroup } from '../thread-head.js';
 import { start } from '../frame.js';
@@ -98,6 +99,7 @@ function restoreList() {
 function wire() {
   wireList();
   wireRowActions();
+  el.viewPane.append(edge('list', el.foldList));
   document.addEventListener('click', followChatLink);
   window.addEventListener('popstate', () => { keepAt(); setReturning(true); moved(); showAsked(asked()); openChat(where().args); });
   onRedraw('address', () => openChat(where().args));

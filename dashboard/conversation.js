@@ -11,6 +11,7 @@ import { paintFolds } from './nav.js';
 import { setConversation, isWaiting } from './store.js';
 import { addressOf, card, fit, linkTalk, sinceLine, takeFresh } from './cards.js';
 import { buildDock } from './dock.js';
+import { edge } from './edge.js';
 import { replyTarget, saysTo, wantedOf } from './roots.js';
 
 const wanted = () => wantedOf(where().page, where().args, asked());
@@ -72,9 +73,11 @@ function frame(t) {
   scroll.addEventListener('scroll', () => { if (nearBottom(scroll)) pill.hidden = true; }, { passive: true });
   const away = h('a', { href: addressOf(t.id), class: 'icon-btn sm conv-back', 'aria-label': 'Close the conversation', tip: 'Close ( Esc )',
     onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); back(); } }, icon('left', 's conv-left'), icon('x', 's conv-x'));
-  return h('aside', { class: 'tv-conv', id: 'tv-conv', 'aria-labelledby': 'conv-title' },
+  const panel = h('aside', { class: 'tv-conv', id: 'tv-conv', 'aria-labelledby': 'conv-title' },
     h('div', { class: 'conv-head' }, away, h('h2', { id: 'conv-title', tabindex: '-1', text: 'Conversation' })),
     h('div', { class: 'conv-body' }, scroll, pill));
+  panel.append(edge('conv', panel));
+  return panel;
 }
 const countLine = (n) => h('div', { class: 'day', id: 'conv-count', role: 'separator' }, h('span', { text: plural(n, 'reply', 'replies') }));
 const talkCard = (list, i) => card(list[i], { inTalk: true, to: saysTo(list, i) });
