@@ -1,0 +1,148 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// Where each address of a thread lands beside its column, and how Back and Escape leave it. Drawing is the other modules'.
+class Node {
+  kids: Node[] = [];
+  parent: Node | null = null;
+  inert = false;
+  classList = { add: () => undefined };
+  constructor(readonly attrs: Record<string, unknown> = {}) {}
+  append(...kids: unknown[]): void { for (const k of kids.filter((x) => x instanceof Node) as Node[]) { k.parent = this; this.kids.push(k); } }
+  replaceChildren(...kids: unknown[]): void { this.kids = []; this.append(...kids); }
+  replaceWith(): void {}
+  insertBefore(k: Node): void { this.append(k); }
+  remove(): void { this.parent!.kids = this.parent!.kids.filter((k) => k !== this); }
+  contains(): boolean { return false; }
+  addEventListener(): void {}
+  scrollIntoView(): void {}
+  scrollTo(): void {}
+  focus(): void {}
+  getClientRects(): object[] { return [{}]; }
+  find(sel: string): Node | null {
+    if (sel.startsWith('#') ? this.attrs.id === sel.slice(1) : String(this.attrs.class ?? '').split(' ').includes(sel.slice(1))) return this;
+    for (const k of this.kids) { const found = k.find(sel); if (found) return found; }
+    return null;
+  }
+}
+
+afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+
+const M = (id: number, threadId = 1, inReplyTo: number | null = null) => ({ id, threadId, inReplyTo, sender: 'ann', seq: id, createdAt: id });
+// Thread 1 has the rows 10 and 20; 21 answers 20; 5 is an older row; 3 and its reply 4 are in the part before, thread 9.
+const CONVERSATIONS = [[M(10)], [M(20), M(21, 1, 20)], [M(5)], [M(3, 9), M(4, 9, 3)]];
+
+interface Keys { key: string; defaultPrevented: boolean; preventDefault: () => void }
+async function at(path: string, state: object | null = null, search = '') {
+  const page = path.startsWith('/group') ? 'group' : 'chat';
+  const location = { pathname: path, search, href: 'http://localhost' + path, hash: '' };
+  const history = { state, back: vi.fn(), pushState: vi.fn((s: object, _t: string, to: string) => go(s, to)), replaceState: vi.fn((s: object, _t: string, to: string) => go(s, to)) };
+  function go(s: object, to: string): void { history.state = s; [location.pathname, location.search = ''] = to.split('?') as [string, string?]; if (location.search) location.search = '?' + location.search; }
+  const keys: Array<(e: Keys) => void> = [];
+  vi.stubGlobal('location', location);
+  vi.stubGlobal('history', history);
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
+  vi.stubGlobal('document', { activeElement: null, body: null, documentElement: { dataset: { root: '/' } }, querySelector: () => null, addEventListener: (_t: string, fn: (e: Keys) => void) => keys.push(fn) });
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => fn());
+  const view = new Node();
+  const tv = new Node({ class: 'tv' });
+  view.append(tv);
+  for (const id of [10, 20]) tv.append(new Node({ id: 'm-' + id }));
+  const calls = { scrolled: [] as number[], chatTo: [] as unknown[], reread: 0, toasts: [] as string[] };
+  vi.doMock('../dashboard/dom.js', () => ({ el: { view }, $: (sel: string, root: Node) => root.find(sel), elsewhere: () => false, icon: () => null,
+    h: (_tag: string, attrs: Record<string, unknown>, ...kids: unknown[]) => { const n = new Node(attrs ?? {}); n.append(...kids.flat()); return n; },
+    nearBottom: () => true, reduced: true, skCard: () => null }));
+  vi.doMock('../dashboard/api.js', () => ({ api: async (url: string) => {
+    const root = Number(/root=(\d+)/.exec(url)![1]);
+    const found = CONVERSATIONS.find((list) => list.some((m) => m.id === root));
+    if (!found) throw Object.assign(new Error('no'), { code: 'bad_request' });
+    return { messages: found };
+  } }));
+  // Chat shows what a new address asks for.
+  let asChat = async (): Promise<void> => undefined;
+  vi.doMock('../dashboard/cards.js', () => ({ addressOf: (id: number, o: { c?: number; m?: number } = {}) => {
+    const tail = o.c ? 'c' : o.m ? 'm' : '';
+    if (page !== 'chat') return location.pathname + (tail && '?' + tail + '=' + (o.c ?? o.m));
+    return '/chat/t' + id + (tail && '/' + tail + (o.c ?? o.m));
+  }, card: (m: { id: number }) => new Node({ id: 'c-' + m.id }), fit: () => undefined, linkTalk: () => undefined, sinceLine: () => undefined, takeFresh: () => undefined }));
+  vi.doMock('../dashboard/dock.js', () => ({ buildDock: () => ({ node: new Node({ class: 'dock' }), handle: { aim: () => undefined, reply: () => undefined } }) }));
+  vi.doMock('../dashboard/jump.js', () => ({ chatTo: (to: string, o: { replace?: boolean; conv?: boolean }) => { calls.chatTo.push([to, o]); go(o.conv ? { conv: true } : {}, to); queueMicrotask(() => void asChat()); },
+    scrollToMsg: (id: number) => calls.scrolled.push(id) }));
+  vi.doMock('../dashboard/nav.js', () => ({ paintFolds: () => undefined }));
+  vi.doMock('../dashboard/windows.js', () => ({ layers: [], openedPop: null, toast: (text: string) => calls.toasts.push(text) }));
+  vi.doMock('../dashboard/store.js', () => ({ isWaiting: () => false, setConversation: (t: { conv: unknown }, conv: unknown) => { t.conv = conv; } }));
+  const load = <T>(file: string): Promise<T> => import(new URL('../dashboard/' + file, import.meta.url).href) as Promise<T>;
+  const { state: app } = await load<{ state: { thread: unknown; owner: string } }>('state.js');
+  app.owner = 'sam';
+  const thread = { id: 1, conv: null as null | { root: number }, roots: new Map(), messages: [M(10), M(20)] };
+  app.thread = thread;
+  const talk = await load<{ route: () => Promise<void>; open: (root: number, o?: object) => void; back: () => void; linkReload: (fn: () => Promise<void>) => void }>('conversation.js');
+  asChat = talk.route;
+  talk.linkReload(async () => { calls.reread++; });
+  const shown = () => (view.find('#tv-conv') ? thread.conv!.root : null);
+  const settle = () => new Promise((done) => { setTimeout(done, 0); });
+  const escape = () => { for (const fn of keys) fn({ key: 'Escape', defaultPrevented: false, preventDefault: () => undefined }); };
+  return { talk, calls, shown, settle, escape, history, location, view };
+}
+
+describe('where an address of a thread lands', () => {
+  it.each<[string, string, string, number | null, number[]]>([
+    ['the thread alone', '/chat/t1', '', null, []],
+    ['a starting message: in the column', '/chat/t1/m20', '', null, [20]],
+    ['a reply: its conversation, its row in view', '/chat/t1/m21', '', 20, [20]],
+    ['a conversation', '/chat/t1/c20', '', 20, []],
+    ['a reply in an earlier part of a full thread', '/chat/t1/m4', '', 3, []],
+    ['a conversation where the view is lent', '/group/api/conversation', '?c=20', 20, []],
+    ['a reply where the view is lent', '/group/api/conversation', '?m=21', 20, [20]],
+  ])('shows %s', async (_n, path, search, conversation, scrolled) => {
+    const page = await at(path, null, search);
+    await page.talk.route();
+    await page.settle();
+    expect([page.shown(), page.calls.scrolled]).toEqual([conversation, scrolled]);
+  });
+
+  it('reads the column again around a starting message older than its rows', async () => {
+    const page = await at('/chat/t1/m5');
+    await page.talk.route();
+    expect([page.calls.reread, page.shown()]).toEqual([1, null]);
+  });
+
+  it('goes to the earlier part for a starting message of it, and reads nothing again', async () => {
+    const page = await at('/chat/t1/m3');
+    await page.talk.route();
+    expect(page.calls.chatTo).toEqual([['/chat/t9/m3', { replace: true }]]);
+    expect(page.calls.reread).toBe(0);
+  });
+
+  it('says that a message is not in the thread', async () => {
+    const page = await at('/chat/t1/m999');
+    await page.talk.route();
+    expect([page.calls.toasts, page.shown()]).toEqual([['m999 is not in t1.'], null]);
+  });
+});
+
+describe('opening and leaving a conversation', () => {
+  it.each<[string, string, string]>([['in Chat', '/chat/t1', '/chat/t1/c20'], ['where the view is lent', '/group/api/conversation', '/group/api/conversation?c=20']])(
+    'adds one step to the history %s, and Back takes it', async (_n, path, address) => {
+      const page = await at(path);
+      page.talk.open(20);
+      await page.settle();
+      expect([page.location.pathname + page.location.search, page.shown()]).toEqual([address, 20]);
+      page.escape();
+      expect(page.history.back).toHaveBeenCalledTimes(1);
+    });
+
+  it.each<[string, string, string, string]>([['in Chat', '/chat/t1/c20', '', '/chat/t1'], ['where the view is lent', '/group/api/conversation', '?c=20', '/group/api/conversation']])(
+    'leaves an address that was opened cold %s for the thread without it', async (_n, path, search, bare) => {
+      const page = await at(path, null, search);
+      await page.talk.route();
+      page.escape();
+      await page.settle();
+      expect([page.location.pathname, page.location.search, page.history.back.mock.calls.length]).toEqual([bare, '', 0]);
+    });
+
+  it('takes no Escape while none is open', async () => {
+    const page = await at('/chat/t1');
+    page.escape();
+    expect(page.history.back).not.toHaveBeenCalled();
+  });
+});
