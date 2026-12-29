@@ -231,6 +231,8 @@ describe('dashboard map page', () => {
   async function opened(address: string) {
     vi.resetModules();
     const body = fakeBrowser();
+    // These are about the picture: this browser last chose it.
+    localStorage.setItem('murmur-map-view', 'map');
     const at = { pathname: '', search: '', href: 'http://x/' };
     const go = (to: string): void => { const url = new URL(to, 'http://x/'); Object.assign(at, { pathname: url.pathname, search: url.search }); };
     go(address);

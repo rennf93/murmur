@@ -1644,3 +1644,8 @@ button.sr-old { cursor: pointer; }
 .sr-body-all { flex: 1; }
 .sr-body-all > .panel { flex: 1; display: flex; flex-direction: column; justify-content: center; }
 @media (min-width: 1024px) { .sr-side { position: sticky; top: 0; } }
+/* Tree */
+.tr-page { min-width: 0; }
+.mp [hidden] { display: none; }
+.mp-as { grid-template-columns: 1fr 1fr; }
+@media (max-width: 767.98px) { .mp-as { flex: 1 0 100%; } }

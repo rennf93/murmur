@@ -931,7 +931,7 @@ function map(q) {
       .sort((x, y) => y.count - x.count || x.a.localeCompare(y.a) || x.b.localeCompare(y.b)),
     sessions: [...people].filter(([h]) => !away(h)).sort(([a], [b]) => a.localeCompare(b))
       .map(([h, p]) => ({ handle: h, sent: p.sent, threads: p.threads.size, at: p.at })),
-    threads: found.slice(0, 150),
+    threads: found.slice(0, q.get('tree') === '1' ? 500 : 150),
     threadsTotal: found.length,
   };
 }
