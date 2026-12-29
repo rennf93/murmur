@@ -428,6 +428,19 @@ export async function findWaits() {
   if (state.thread !== t) return;
   t.waits = found;
   for (const r of t.messages) paintReplies(r);
+  paintAbove(e?.messages || []);
+}
+/** What waits under a message older than the rows shown has no line to say so: one link at the top does. */
+function paintAbove(waiting) {
+  const t = state.thread;
+  const col = $('#tv-col', el.view);
+  if (!col) return;
+  const m = waiting.find((x) => !t.messages.some((r) => r.id === (t.roots.get(x.id) ?? x.id)) && x.seq < t.topSeq);
+  const old = $('#tv-above', col);
+  if (old && old.dataset.m === String(m?.id)) return;
+  old?.remove();
+  if (m) col.prepend(h('div', { class: 'banner', id: 'tv-above', 'data-m': String(m.id) }, 'A message further up waits for you.',
+    h('a', { class: 'btn btn-outline btn-s', href: addressOf(t.id, { m: m.id }), text: 'Show it' })));
 }
 onRedraw('renamed', (from, to) => {
   const t = state.thread;

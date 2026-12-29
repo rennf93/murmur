@@ -44,9 +44,10 @@ function notices() {
   last = state.inbox;
   const { upTo, waits } = last;
   const waiting = [];
-  for (const t of last.threads) {
-    const w = waits.find((x) => t.messages.some((m) => m.id === x.id));
-    if (!w) continue;
+  // By what waits, not by thread: a channel holds several conversations, and each asks for itself.
+  for (const w of waits) {
+    const t = last.threads.find((x) => x.messages.some((m) => m.id === w.id));
+    if (!t) continue;
     const m = t.messages.find((x) => x.id === w.id);
     waiting.push({ conversation: w.conversation, threadId: t.threadId, id: m.id,
       title: nameOf(m.sender) + (t.group ? ' in @' + t.group : ''), body: m.firstLine,
