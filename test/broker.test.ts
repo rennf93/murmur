@@ -5789,6 +5789,20 @@ describe('what the thread pages ask for, over the wire', () => {
     await req(ann.client, { type: 'send', threadId: null, to: ['boss'], body: 'x', topic: 't', purpose: 'p' });
   });
 
+  it('keeps a second question of the channel waiting in the inbox when the owner answers the first', async () => {
+    const stack = await buildStack();
+    addOwner(stack);
+    const page = await connectPeer(stack);
+    const ann = await connectPeer(stack, { handle: 'ann' });
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const ask = (body: string): Promise<SendResult> => req<SendResult>(ann.client, { type: 'send', threadId: null, to: ['boss'], body, kind: 'question' });
+    const one = await ask('which port?');
+    const two = await ask('which host?');
+    await req(page.client, { type: 'reply', messageId: one.messageId, body: '8080' });
+    expect((await req<InboxResult>(page.client, { type: 'inbox', unreadOnly: true })).waits)
+      .toEqual([{ conversation: -two.messageId, id: two.messageId, root: two.messageId }]);
+  });
+
   it('puts the tree\'s facts on each thread of the map, in the longer list too', async () => {
     const stack = await buildStack();
     const owner = await connectOwner(stack);

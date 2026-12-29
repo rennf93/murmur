@@ -71,7 +71,7 @@ export const INSTRUCTIONS =
   'status are one-line cards that wake no one and lapse after 24 hours).';
 
 // Characters of INSTRUCTIONS plus the tool list as JSON, which every context holds; a test gives the new number.
-export const INTRO_CHARS = 9039;
+export const INTRO_CHARS = 9018;
 
 export const REPLY_TO =
   'Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message';
