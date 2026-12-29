@@ -61,8 +61,8 @@ export function bodyBlock(text) {
   const id = 'body-' + (++bodySeq);
   prose.id = id;
   const wrap = h('div', { class: 'body-wrap collapsed' }, prose);
-  const btn = h('button', { type: 'button', class: 'toggle-more', 'aria-expanded': 'false', 'aria-controls': id }, h('span', { text: 'Show more' }),
-    icon('down', 'xs'));
+  const btn = h('button', { type: 'button', class: 'toggle-more', tip: 'Show or hide the rest of it', 'aria-expanded': 'false', 'aria-controls': id },
+    h('span', { text: 'Show more' }), icon('down', 'xs'));
   btn.addEventListener('click', () => {
     const open = wrap.classList.toggle('collapsed') === false;
     btn.setAttribute('aria-expanded', String(open));

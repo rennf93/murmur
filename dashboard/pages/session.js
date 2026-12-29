@@ -1,8 +1,10 @@
 /* The page of one session. */
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
-import { DATE_SHORT, GROUP_SAYS, SHORT, STATE_SAYS, clientName, lineUnder, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts,
-  timeEl } from '../format.js';
+import {
+  COMPACTED_SAYS, CONTEXT_SAYS, DATE_SHORT, GROUP_SAYS, SHORT, STATE_SAYS, clientName, lineUnder, machineOf, nameOf, peerOf, peerSince, plural, presenceLine,
+  subjectParts, timeEl
+} from '../format.js';
 import { api } from '../api.js';
 import { confirmFresh, copyBtn, here, once, openMenu, toast } from '../windows.js';
 import { group, sessions as listAt, settings, thread, usage, visit, withAsked } from '../links.js';
@@ -184,8 +186,6 @@ function paintWaiting(p) {
   });
 }
 
-const COMPACTED_SAYS = 'How often its context window was compacted, the older part replaced by a summary. From its CLI\u2019s own record, as of its last report';
-const CONTEXT_SAYS = 'Tokens in its context window at its newest answer, as of its last report';
 const usageLink = (p) => h('a', { class: 'lk', href: withAsked(usage(), { session: p.handle }), 'data-k': 'usage', tip: 'Its tokens by day',
   text: 'Usage details' });
 function paintDetails(p) {

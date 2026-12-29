@@ -1,7 +1,9 @@
 /* Sessions: every agent on the bus, as a table or as cards. */
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
-import { GROUP_SAYS, SHORT, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl } from '../format.js';
+import {
+  COMPACTED_SAYS, CONTEXT_SAYS, GROUP_SAYS, SHORT, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl
+} from '../format.js';
 import { once, openMenu } from '../windows.js';
 import { ALL, downloadBtn } from '../download.js';
 import { asked, group, session, sessions as listAt, withAsked } from '../links.js';
@@ -142,8 +144,8 @@ function groupBadges(p) {
 /** The count over the context; nothing where neither is known. */
 function compactedBox(p) {
   return h('span', { class: 'cmp' },
-    p.compactions ? h('span', { class: 'num', text: plural(p.compactions, 'time', 'times') }) : null,
-    p.context ? h('small', { class: 'muted num', text: SHORT.format(p.context) + ' context' }) : null);
+    p.compactions ? h('span', { class: 'num', tip: COMPACTED_SAYS, text: plural(p.compactions, 'time', 'times') }) : null,
+    p.context ? h('small', { class: 'muted num', tip: CONTEXT_SAYS, text: SHORT.format(p.context) + ' context' }) : null);
 }
 const sortCompacted = () => {
   view.sort = view.sort ? null : 'compacted';

@@ -1023,7 +1023,7 @@ describe('copying', () => {
     const cards = await load<{ renderCards: () => void }>('cards.js');
     const message = { id: 7, seq: 1, sender: 'a', body: '**Look**\n> `x`', createdAt: 0, references: ['token expiry', 'm3'] };
     Object.assign(state, { thread: { id: 1, mode: 'latest', messages: [message] } });
-    const col = new El('div');
+    const col = Object.assign(new El('div'), { querySelectorAll: () => [] });
     Object.assign(el, { view: { querySelector: (s: string) => (s === '#tv-col' ? col : null) } });
     cards.renderCards();
     message.body += '\nmore';
@@ -1041,7 +1041,7 @@ describe('copying', () => {
     const cards = await load<{ renderCards: () => void; refreshDeliveries: () => Promise<void> }>('cards.js');
     const message = { id: 7, seq: 1, threadId: 1, sender: 'a', body: 'Go?', firstLine: 'Go?', createdAt: 9 };
     Object.assign(state, { thread: { id: 1, mode: 'latest', messages: [message] } });
-    const col = new El('div');
+    const col = Object.assign(new El('div'), { querySelectorAll: () => [] });
     const card = (): El => col.find((n) => n.attrs.id === 'm-7')[0]!;
     Object.assign(el, { conn: new El('i'), connText: new El('i'), view: { querySelector: (s: string) => (s === '#tv-col' ? col : s === '#m-7' ? card() : s === '#m-7 .msg-body' ? card().find((n) => n.className.split(' ').includes('msg-body'))[0]! : null) } });
     cards.renderCards();

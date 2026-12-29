@@ -37,9 +37,10 @@ export function editAbout(t) {
 /** Under the title; a thread with neither shows nothing. */
 export function aboutLines(t) {
   return [
-    t.purpose ? h('p', { class: 'tv-sub tv-purpose', tip: t.purpose, tabindex: '0', text: t.purpose }) : null,
+    t.purpose ? h('p', { class: 'tv-sub tv-purpose', tip: 'What this thread is for: ' + t.purpose, tabindex: '0', text: t.purpose }) : null,
     t.note ? h('div', { class: 'slip' }, h('p', { tabindex: '0', text: t.note }),
       h('button', { type: 'button', class: 'btn btn-ghost btn-s', id: 'tv-note-edit', 'aria-label': 'Edit the purpose and note',
+        tip: 'Change what the thread is for, or your note',
         onclick: () => editAbout(t) }, icon('pencil', 's'), 'Edit')) : null,
   ];
 }
@@ -63,7 +64,8 @@ function carried(t) {
   const title = h('b', { text: 'Carried over from the part before' });
   if (t.continues) partOf(t.continues).then((n) => { title.textContent = 'Carried over from part ' + n; }, () => {});
   const text = h('p', { class: 'carried-text', id: 'carried-text', text: t.handoff });
-  const all = h('button', { type: 'button', class: 'toggle-more', 'aria-expanded': 'false', 'aria-controls': 'carried-text', text: 'Show all', onclick: () => {
+  const all = h('button', { type: 'button', class: 'toggle-more', tip: 'Show or hide the rest of it', 'aria-expanded': 'false',
+    'aria-controls': 'carried-text', text: 'Show all', onclick: () => {
     const open = text.classList.toggle('open');
     all.setAttribute('aria-expanded', String(open));
     all.textContent = open ? 'Show less' : 'Show all';

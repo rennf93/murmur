@@ -118,6 +118,9 @@ export const fullName = (handle) => (nameOf(handle) === handle ? handle : nameOf
 /** The tooltip of a name: nothing where it would only say the name again. */
 export const nameTip = (handle) => (nameOf(handle) === handle ? null : fullName(handle));
 /* What a badge means where it stands, one wording on every page. */
+export const COMPACTED_SAYS = 'How often its context window was compacted, the older part replaced by a summary. '
+  + 'From its CLI\u2019s own record, as of its last report';
+export const CONTEXT_SAYS = 'Tokens in its context window at its newest answer, as of its last report';
 export const KIND_SAYS = { decision: 'A choice that was made', pivot: 'A change of plan', action: 'Something to do',
   question: 'It asks for an answer', answer: 'It answers a question', status: 'A progress note', blocker: 'Something is stuck',
   fyi: 'For information' };

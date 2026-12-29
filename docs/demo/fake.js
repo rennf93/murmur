@@ -205,6 +205,8 @@ const rootOf = (m) => (m.inReplyTo ? rootOf(byId(m.inReplyTo)) : m.id);
 
 // Two questions wait in schema-check's channel, each in a conversation of its own, and it had private threads before it.
 const channel = threadStarting('I need a decision');
+const migration = threadStarting('Does the new limit table');
+post(migration, 'schema-check', 'The migration ran on a copy in four seconds.', { 'api-lead': 'acknowledged', [OWNER]: 'delivered' }, { inReplyTo: inThread(migration)[0].id, kind: 'answer', at: ago(26) });
 post(channel, 'schema-check', 'May I archive the 2025 rows of the orders table tonight? They are 40 percent of it.', { [OWNER]: 'delivered' }, { kind: 'question', at: ago(9) });
 for (const [at, body, answer] of [[5200, 'May I drop the unused index on orders.region?', 'Yes, drop it.'], [2400, 'The schema check takes 3 minutes now. Fine for CI?', 'Fine up to 5.']]) {
   const asked = seed(['schema-check', OWNER, at, 'question', body]);
@@ -713,7 +715,7 @@ function inbox(q) {
     threads: ids.map((threadId) => {
       const list = mine.filter((m) => m.threadId === threadId);
       const { group, name } = threads.get(threadId);
-      return { threadId, group, name, ...shown(threadId), latestSeq: list[list.length - 1].seq, unread: list.length, messages: list.map(summary) };
+      return { threadId, group, name, ...lane(threadId), ...shown(threadId), latestSeq: list[list.length - 1].seq, unread: list.length, messages: list.map(summary) };
     }).sort((a, b) => b.latestSeq - a.latestSeq),
   };
 }

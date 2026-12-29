@@ -89,14 +89,21 @@ function aim(t) {
   if (m) t.conv.dock.aim(m);
 }
 const covered = () => { const tv = $('.tv', el.view); if (tv) tv.inert = COVERS.matches && !!$('#tv-conv', el.view); };
+/** What is out of sight has a guessed height until it is drawn: goes there again while the rows around it get theirs. */
+function settle(go, frames = 4) {
+  go();
+  if (frames) requestAnimationFrame(() => settle(go, frames - 1));
+}
 /** The message asked for, else what waits, else the newest. */
 function land(t, at) {
   const scroll = $('.conv-scroll', el.view);
   const list = t.conv.messages;
   const id = at || list.find((m) => isWaiting(m))?.id;
   const node = id && $('#c-' + id, el.view);
-  if (!node) { scroll.scrollTop = scroll.scrollHeight; return; }
-  node.scrollIntoView({ block: id === list[0].id ? 'start' : 'center' });
+  settle(() => {
+    if (!node) scroll.scrollTop = scroll.scrollHeight;
+    else node.scrollIntoView({ block: id === list[0].id ? 'start' : 'center' });
+  });
   if (at) node.classList.add('hit', 'flash');
 }
 async function show(t, root, at) {

@@ -37,10 +37,8 @@ const save = (dk) => {
 };
 // A continued thread's box stays addressed to the group that went on.
 const boxGroup = (t) => groupOfThread(t.chainEnd || t.id);
-const newMessage = (t, g) => {
-  const to = g ? '@' + g.name : t.direct ? nameOf(t.direct) : t.group ? '@' + t.group : null;
-  return to ? 'New message to ' + to : 'New message in this thread';
-};
+/** What its box is for; whom it writes to stands above it. */
+const labelOf = (dk) => (dk.root ? 'Reply in this conversation' : 'New message in this thread');
 /** Whom a thread's box is about: its participants, but only who wrote where it began with an announcement to everyone. */
 const peopleOf = (t) => (t.writers ? [...new Set([...t.writers, ...t.messages.map((m) => m.sender)])] : threadParticipants(t));
 function paint(dk) {
@@ -49,7 +47,7 @@ function paint(dk) {
   m.follow();
   dk.waitLine.hidden = !dk.late || !!(reply || m.c.chosen || state.groupsSeen);
   const g = boxGroup(t);
-  m.body.placeholder = dk.root ? 'Reply in this conversation' : newMessage(t, g);
+  m.body.placeholder = labelOf(dk);
   dk.tools.paint();
   dk.tools.modeBtn.hidden = !!reply;
   const label = reply ? (waiting(dk) ? 'Send and mark done' : 'Send reply') : 'Send';
@@ -80,7 +78,7 @@ function recipientsOf(t) {
 function composer(dk) {
   const { t } = dk;
   return makeComposer({
-    dock: true, button: dk.send, threadId: t.id, rows: 1, bodyLabel: dk.root ? 'Reply in this conversation' : 'New message in this thread',
+    dock: true, button: dk.send, threadId: t.id, rows: 1, bodyLabel: labelOf(dk),
     to: () => recipientsOf(t),
     // A thread may be a group's conversation: nothing goes to single participants before the groups are known.
     pending: () => !state.groupsSeen || !!(t.continuedBy && !t.chainEnd),

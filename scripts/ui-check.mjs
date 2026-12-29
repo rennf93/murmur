@@ -35,8 +35,10 @@ const PAGES = [
   ['health', 'health', '.mach'],
   ['settings', 'settings', '.set-row'],
   ['search?q=limit', 'search', '.sr-hit'],
-  ['map', 'map', '.mp-svg .mp-name'],
-  ['map/@team-api', 'map', '.mp-svg .mp-name'],
+  ['map', 'map', '.tr-thread'],
+  ['map/@team-api', 'map', '.tr-thread'],
+  ['map?view=map', 'map', '.mp-svg .mp-name'],
+  ['map/@team-api?view=map', 'map', '.mp-svg .mp-name'],
   ['no-such-page', 'missing', '#rail a'],
 ];
 // States that only a few presses reach: name, where to start, what shows it is drawn, then in order what is pressed or run and
@@ -95,6 +97,19 @@ const STATES = [
         if (at.top < box.top - 1 || at.bottom > box.bottom + 1) throw new Error('the heading of the summary is out of sight: ' + at.top + ' in ' + box.top + ' to ' + box.bottom);
       }
     })()`]],
+  // Its place slides open: what is measured meanwhile, the height of its box and the end of its texts, has to be right after.
+  ['conversation', 'chat?list=threads&show=all', '#threadlist [role=option]', [
+    `go:fetch('/api/map?tree=1').then((r) => r.json()).then((r) => 'chat/t' + r.threads.sort((a, b) => b.messages - b.conversations - a.messages + a.conversations)[0].threadId)`,
+    '.replies', 'press:.replies', '#conv-col .msg', 'run:new Promise((done) => setTimeout(done, 600))', `run:(() => {
+      const list = document.querySelector('.conv-scroll');
+      const left = list.scrollHeight - list.scrollTop - list.clientHeight;
+      if (left > 1) throw new Error('it opens ' + left + ' px above its newest message');
+      const box = document.querySelector('#tv-conv textarea').offsetHeight;
+      if (box > 60) throw new Error('its empty box is ' + box + ' px high');
+      for (const s of [list, document.querySelector('.tv-scroll')]) {
+        if (s.scrollWidth > s.clientWidth) throw new Error(s.className + ' can be pushed ' + (s.scrollWidth - s.clientWidth) + ' px sideways');
+      }
+    })()`], '#tv-conv'],
   ['long-title-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', [`init:${longTitle}`, ofTitle, '.tv-head']],
   ['long-title-list', 'chat?list=threads&show=all', '#threadlist [role=option]',
     [`init:${longTitle}`, 'go:Promise.resolve("chat?list=threads&show=all")', '#threadlist [role=option]']],
@@ -141,6 +156,7 @@ const NO_TIP = [
   ['.pal-item', 'a search result or command: its row shows what it is, where it leads and its key'],
   ['.menu .mi, .menu .mi .mdot', 'a menu choice: its words and second line say what it does'],
   ['#threadlist [role=option]', 'a thread row: it shows subject, last line, people and time, and a press opens it'],
+  ['.tr-a', 'a row of the tree, as a thread row: title, purpose, count, time and who is waited for, and a press opens it'],
   ['.who-name', 'a name leads to its page; cut, or under a display name, it shows the whole name and the handle'],
   ['#confirm-cancel, #confirm-ok, .win-foot [data-close]', 'the two answers of a question and Cancel: the words say it all'],
 ];

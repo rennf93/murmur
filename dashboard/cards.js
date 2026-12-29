@@ -64,7 +64,8 @@ function repliesLine(r) {
   if (!r.replies) return null;
   const at = waits || { c: r.id };
   const fresh = leftOffAt && r.lastReplyAt > leftOffAt && r.repliers[0] !== state.owner;
-  return h('a', { class: 'replies' + (fresh ? ' fresh' : ''), href: addressOf(t.id, at), 'data-k': 'conv:' + r.id, onclick: (e) => {
+  return h('a', { class: 'replies' + (fresh ? ' fresh' : ''), tip: 'Open this conversation', href: addressOf(t.id, at),
+    'data-k': 'conv:' + r.id, onclick: (e) => {
     if (elsewhere(e)) return;
     e.preventDefault();
     talk.open(r.id, { m: at.m });
@@ -183,7 +184,7 @@ function fitBodies(host) {
   for (const [n, cut] of long) {
     n.classList.add('fitted');
     if (!cut) { n.classList.remove('clamp'); continue; }
-    n.append(h('button', { type: 'button', class: 'toggle-more', 'aria-expanded': 'false', onclick: (e) => {
+    n.append(h('button', { type: 'button', class: 'toggle-more', tip: 'Show or hide the rest of this message', 'aria-expanded': 'false', onclick: (e) => {
       const open = n.classList.toggle('clamp') === false;
       e.currentTarget.setAttribute('aria-expanded', String(open));
       e.currentTarget.firstChild.textContent = open ? 'Show less' : 'Show all';
@@ -192,6 +193,8 @@ function fitBodies(host) {
 }
 /** A code block that scrolls sideways takes focus so the keyboard can scroll it; one that fits stays out of the tab order. */
 export function fit(host) {
+  // Before anything scrolls to a place in it; again for what is not shown yet.
+  fitBodies(host);
   requestAnimationFrame(() => {
     fitBodies(host);
     host.querySelectorAll('pre').forEach((pre) => {

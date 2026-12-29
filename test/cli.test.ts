@@ -955,7 +955,8 @@ describe('export', () => {
     }
     const all = capture();
     expect(await runCli(['export', 'all', '--out', join(dir, 'all'), '--no-paths'], all.io)).toBe(0);
-    expect(readFileSync(join(dir, 'all', 'index.html'), 'utf8')).toContain('exported words');
+    // Opened without a topic: it is called after its people, as in Chat.
+    expect(readFileSync(join(dir, 'all', 'index.html'), 'utf8')).toContain('General: export-peer, export-writer');
   });
 
   it('refuses an agent session what only the owner may read, in the broker\'s words, and leaves no file', async () => {

@@ -496,12 +496,15 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .prose blockquote { margin: 0; padding: 4px 40px 4px 14px; min-height: 28px; border-left: 3px solid var(--line-strong); border-radius: 2px; color: var(--fg-2); }
 .quote-box .prose { max-width: none; }
 .body-wrap.collapsed > .prose { max-height: 264px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.toggle-more { margin-top: 6px; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font-size: 13px; font-weight: 500; color: var(--accent); border-radius: 6px; }
+.toggle-more:hover { text-decoration: underline; }
+.toggle-more .i { color: var(--fg-3); }
 .msg-refs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0 42px; }
 .msg-refs .badge { display: block; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
 .note { margin: 8px 0 0 42px; font-size: 12px; color: var(--fg-3); }
 .msg-foot { display: flex; align-items: center; gap: 8px; margin: 10px 0 0 42px; padding-top: 10px; border-top: 1px solid var(--line); min-height: 40px; }
 .deliv { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.foot-to { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.foot-to { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 0 auto; max-width: 100%; }
 .foot-lbl { font-size: 12px; font-weight: 500; color: var(--fg-3); }
 .dchip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px 0 2px; border-radius: 999px; background: var(--surface-sunken); color: var(--fg-3); font-size: 11.5px; }
 .dchip .av { width: 18px; height: 18px; background: var(--surface-1); }
@@ -524,7 +527,7 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .msg-body.clamp.fitted > .prose { -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
 .msg-foot { margin: 4px 0 0; padding: 0; border: 0; min-height: 28px; row-gap: 2px; font-size: 12px; }
 .msg-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 4px; margin-left: auto; }
-.msg-foot > .msg-refs { margin: 0; }
+.msg-foot > .msg-refs { margin: 0; min-width: 0; max-width: 100%; }
 .day { display: flex; align-items: center; gap: 12px; margin: 8px 0 2px; color: var(--fg-3); font-size: 12px; font-weight: 600; }
 .day::before, .day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .replies { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: fit-content; max-width: 100%; min-height: 28px; margin-top: 4px; padding: 2px 10px 2px 6px; border-radius: 8px; color: var(--accent); font-size: 12.5px; box-shadow: inset 0 0 0 1px var(--line); background: var(--surface-1); text-decoration: none; }
@@ -962,10 +965,12 @@ button.badge { cursor: pointer; }
   .tv-host > .tv { min-width: 0; }
   .tv-info { display: block; min-width: 0; min-height: 0; overflow: hidden; }
   .tv-info > div { width: 300px; height: 100%; overflow-y: auto; padding-bottom: 20px; border-left: 1px solid var(--line); }
-  /* The conversation stands where the details stand: one of the two at a time. */
-  .tv-host:has(> .tv-conv), :root[data-info="open"] .tv-host:has(> .tv-conv) { display: grid; grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: minmax(0, 1fr); }
+  .tv-host { --conv-w: clamp(420px, 26vw, 640px); }
+  /* The conversation stands where the details stand: one of the two at a time. It is as wide from the start, while its place opens:
+     its box and its place in the text are measured then. */
+  .tv-host:has(> .tv-conv), :root[data-info="open"] .tv-host:has(> .tv-conv) { display: grid; grid-template-columns: minmax(0, 1fr) var(--conv-w); grid-template-rows: minmax(0, 1fr); overflow: clip; }
   .tv-host:has(> .tv-conv) > .tv-info { display: none; }
-  .tv-host:has(> .tv-conv) > .tv-conv { border-left: 1px solid var(--line); }
+  .tv-host:has(> .tv-conv) > .tv-conv { width: var(--conv-w); border-left: 1px solid var(--line); }
 }
 .since { display: flex; align-items: center; gap: 12px; color: var(--accent); font-size: 12px; font-weight: 500; }
 .since::before, .since::after { content: ""; flex: 1; height: 1px; background: color-mix(in oklab, var(--accent) 35%, transparent); }

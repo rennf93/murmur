@@ -4838,7 +4838,9 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const beta = await connectPeer(stack, { handle: 'beta' });
     await req(command.client, { type: 'groups', action: 'create', name: 'crew', members: ['alpha', 'beta'] });
     await req(alpha.client, { type: 'send', threadId: null, to: ['@crew'], body: 'ship it?', topic: 'releases' });
+    await req(alpha.client, { type: 'send', threadId: null, to: ['beta'], body: 'got a minute?' });
     const owner = stack.store.listPeers().find((p) => p.isOwner)!.handle;
+    await req(alpha.client, { type: 'send', threadId: null, to: [owner], body: 'which port?' });
     await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
     const ask = async (from: Peer, handle: string): Promise<string> => JSON.stringify(await req(from.client, { type: 'inbox', unreadOnly: true, handle }));
     const plain = JSON.stringify(stack.core.inbox('beta', true, true));
@@ -4847,7 +4849,10 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     expect(await ask(command, 'beta')).toBe(plain);
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).upTo).toBe(stack.store.newestMessageId());
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).threads).toEqual(
-      (JSON.parse(plain) as InboxResult).threads.map((t) => ({ ...t, group: 'crew', name: 'releases', label: 'releases' })));
+      (JSON.parse(plain) as InboxResult).threads.map((t) => (t.messages[0]!.firstLine === 'ship it?'
+        ? { ...t, group: 'crew', name: 'releases', label: 'releases' }
+        : { ...t, group: 'crew', name: null, general: true, label: 'General: alpha, beta' })));
+    expect((JSON.parse(await ask(page, owner)) as InboxResult).threads).toMatchObject([{ direct: 'alpha', label: 'Direct: alpha' }]);
     expect(owner).not.toBe('beta');
   });
 

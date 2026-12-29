@@ -212,6 +212,9 @@ export interface InboxThread {
   // Both only for the dashboard's own connection.
   group?: string | null;
   name?: string | null;
+  // As ThreadAbout, and only there too.
+  direct?: string;
+  general?: true;
   // And with them, as ThreadTitle.
   title?: string;
   theme?: string;
