@@ -43,7 +43,7 @@ The tree starts from points: one for each team, then **Direct channels** and **N
 
 One group is open at a time: another point changes to it, and the same point or Esc shuts it. The address names the open one (`/map/@team`, `/map/:direct`, `/map/:none`), so Back, a reload and a copied link show the same. **Open the group page** above the points (**Open Chat** for direct channels, **Open the thread list** for no team) leads to its own page.
 
-A strand is wider the more messages its thread has and thinner in a crowd, orange where the thread waits for you, and dashed to a fold. Point at a row and its strand lights up to the group. The round knot opens and shuts what hangs below: plus or minus, or a dot where nothing does.
+A strand is wider from 10 messages and again from 100, orange where the thread waits for you, and dashed to a fold. Point at a row and its strand lights up to the group. The round knot opens and shuts what hangs below: plus or minus, or a dot where nothing does.
 
 A thread says its title, **Resolved** or **Archived**, how many messages it had in the period and when the last one was. It names who is waited for, and has a colored ground where that is you.
 
@@ -56,7 +56,7 @@ Threads with nothing new for 48 hours in which nobody is waited for fold into on
 - A session or thread chosen on the picture stays chosen: only its threads are shown. **Only threads of ...** at the top, or Esc, clears it. A group chosen there is the open one.
 - The download button saves the list of threads as HTML, CSV or JSON.
 
-With the keyboard, Up and Down go from line to line, Right opens a line or goes into it, Left closes it or goes to the line it stands under, Home and End go to the first and last, and Enter follows the link. From 1024 px wide the points stand in a row and the strands hang to both sides; and where they need more than one line the open one stands on the last; narrower the points stand below each other and the strands hang to one side.
+With the keyboard, Up and Down go from line to line, Right opens a line or goes into it, Left closes it or goes to the line it stands under, Home and End go to the first and last, and Enter follows the link. From 1024 px wide the points stand in a row and the strands hang to both sides. Where the points need more than one line, the open one stands on the last. On a narrower screen the points stand below each other and the strands hang to one side.
 
 The tree takes at most the 500 newest threads of the period and says so when there are more.
 

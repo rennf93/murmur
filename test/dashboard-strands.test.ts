@@ -24,9 +24,9 @@ describe('the strands of the tree', () => {
     expect([[...placed.tops], placed.height]).toEqual([[['a', 60], ['b', 80], ['c', 105]], 170]);
   });
 
-  it.each<[number, number[]]>([[0, []], [3, [15, 10, 5]], [24, Array.from({ length: 24 }, (_, i) => (24 - i) * 2)]])(
-    'run %i in lanes of one bundle, the first to leave outermost', (count, offsets) => {
-      expect(s.lanes(count)).toEqual(offsets);
+  it.each<[number, number, number[]]>([[0, 48, []], [3, 48, [12, 8, 4]], [7, 12, [12, 12, 12, 8, 8, 4, 4]]])(
+    'run %i in lanes of a bundle %i px wide, the first to leave outermost', (count, width, offsets) => {
+      expect(s.lanes(count, width)).toEqual(offsets);
     });
 
   it.each<[string, number, string]>([

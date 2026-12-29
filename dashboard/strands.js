@@ -1,7 +1,7 @@
 /* The geometry of the tree as roots: which side a thread hangs on, how high, and the curve of its strand. No DOM. */
 
-/** Lanes of a bundle: at most this far apart, at most this wide on each side. */
-const STEP = 5;
+/** Lanes of a bundle: this far apart, at most this wide on each side. */
+const STEP = 4;
 const WIDTH = 48;
 const at = (n) => Math.round(n * 10) / 10;
 
@@ -31,8 +31,12 @@ export function place(items, { start, stagger, gap }) {
   return { tops, height };
 }
 
-/** How far from the middle of its bundle each of `count` strands runs. The first to leave is the outermost, so none cross. */
-export const lanes = (count, width = WIDTH, step = STEP) => Array.from({ length: count }, (_, i) => (count - i) * Math.min(step, width / count));
+/** How far from the middle of its bundle each of `count` strands runs. The first to leave is the outermost, so none cross.
+    In a crowd neighbours share a lane until they leave: closer together they would read as one grey bar. */
+export function lanes(count, width = WIDTH, step = STEP) {
+  const apart = Math.min(count, Math.floor(width / step));
+  return Array.from({ length: count }, (_, i) => Math.ceil(((count - i) * apart) / count) * step);
+}
 
 /** A strand: out of `from`, gathered into its lane within `neck`, straight down, and round into `to` within `turn`. */
 export function strand(from, lane, to, { neck, turn }) {

@@ -6,6 +6,8 @@ import { lanes, place, sidesOf, strand, tassel } from './strands.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const WIDE = '(min-width: 1024px)';
+/** The three widths of the picture's lines, narrow enough to stay apart in their lanes. */
+const thick = (messages) => 0.7 + 0.45 * lineWidth(messages);
 
 /** Where the knot of each row is, from the top left of `wrap`. */
 function knots(wrap, rows) {
@@ -63,16 +65,14 @@ function strandsOf(wrap, rows, sides, wide) {
   for (const b of bundles(rows, at, sides, wide)) {
     const from = at.get(b.up);
     // Out of the point they gather in the middle of the page; out of a knot they run just beside it.
-    const offsets = b.first ? lanes(b.kids.length) : lanes(b.kids.length, 10, 3);
-    // A crowded bundle gets thinner strands, so that it stays threads and does not become one slab.
-    const thin = Math.max(0.4, Math.min(1, offsets.at(-1) / 6));
+    const offsets = b.first ? lanes(b.kids.length) : lanes(b.kids.length, 12);
     b.kids.forEach((key, i) => {
       const row = rows.get(key);
       const lane = (b.first ? middle : from.x) + b.side * offsets[i];
       const bend = b.first ? { neck: 118, turn: 60 } : { neck: 14, turn: 18 };
       const n = row.node;
       const cls = (row.warn ? ' tr-s-warn' : '') + (n.kind === 'fold' ? ' tr-s-fold' : '');
-      out.push([key, strand(from, lane, at.get(key), bend), cls, (n.kind === 'thread' ? lineWidth(n.thread.messages) : 1.2) * thin]);
+      out.push([key, strand(from, lane, at.get(key), bend), cls, n.kind === 'thread' ? thick(n.thread.messages) : 1.2]);
     });
   }
   if (open || !wide) return out;
