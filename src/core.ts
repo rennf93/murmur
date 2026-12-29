@@ -19,6 +19,7 @@ import {
   RATE_MAX_SENDS,
   RATE_WINDOW_MS,
   MAP_THREADS,
+  TREE_THREADS,
   SEARCH_DEFAULT,
   SEARCH_MAX,
   SEARCH_MAX_TERMS,
@@ -69,6 +70,7 @@ import type {
   ThreadInfo,
   ThreadListEntry,
   ThreadResult,
+  RootRow,
   ThreadState,
   UsageListResult,
   UsagePart,
@@ -129,6 +131,8 @@ const ADAPTER_CLIENTS: readonly string[] = ['hummin', 'opencode'];
 const STARTUP_GRACE_MS = 60 * 1000;
 
 const MENTIONS_MAX = 50;
+const ROOTS_PAGE = 40;
+const EARLIER_MAX = 50;
 const GROUPS_NAMED_MAX = 10;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 // What the health answer warns of and lists.
@@ -331,6 +335,18 @@ function topicName(topic: string, threadId: number | null): string {
 // At most three names, then how many more.
 function namesOf(people: string[]): string {
   return people.slice(0, 3).join(', ') + (people.length > 3 ? ' and ' + String(people.length - 3) + ' more' : '');
+}
+
+// What people read for a thread: the channel or the people of a general one, else a name the owner gave, the
+// assistant's title, the topic, the first line.
+function labelOf(t: { direct: string | null; general: string[] | null; name: string | null; ownName: boolean; title: string | null; first: string }): string {
+  if (t.direct !== null) {
+    return 'Direct: ' + t.direct;
+  }
+  if (t.general !== null) {
+    return 'General: ' + namesOf(t.general);
+  }
+  return (t.ownName ? t.name : (t.title ?? t.name)) ?? firstLine(t.first).slice(0, 100);
 }
 
 // A line of a message as a thread name.
@@ -1638,7 +1654,7 @@ export class MurmurCore {
     return {
       ...view,
       ...(writers.length === 0 ? {} : { writers }),
-      messages: view.messages.map((m) => ({ ...m, deliveries: this.store.getDeliveries(m.id).map((d) => ({ recipient: d.recipient, state: d.state as DeliveryState })) })),
+      messages: view.messages.map((m) => ({ ...m, deliveries: this.deliveryStates(m.id) })),
     };
   }
 
@@ -1675,6 +1691,51 @@ export class MurmurCore {
     const rows = this.store.threadTail(threadId, THREAD_WINDOW_DEFAULT);
     const omitted = this.store.messageCount(threadId) - rows.length;
     return { ...this.viewHead(threadId), latestSeq, messages: rows.map(render), ...(omitted > 0 ? { omitted } : {}) };
+  }
+
+  // A page of the starting messages of a thread, those before the seq.
+  roots(threadId: number, before = Number.MAX_SAFE_INTEGER): Pick<ThreadResult, 'roots' | 'moreRoots'> {
+    const rows = this.store.rootsOf(threadId, before, ROOTS_PAGE);
+    const roots = rows.map((row): RootRow => {
+      const replies = this.store.conversation(row.id).filter((m) => m.id !== row.id);
+      return {
+        ...fullOf(row),
+        deliveries: this.deliveryStates(row.id),
+        replies: replies.length,
+        lastReplyAt: replies.at(-1)?.createdAt ?? null,
+        repliers: [...new Set(replies.map((m) => m.sender).reverse())],
+        waitsFor: this.store.conversationWaits(row.id),
+      };
+    });
+    return { roots, moreRoots: this.store.rootCount(threadId, rows.at(-1)?.seq ?? before) };
+  }
+
+  // One conversation of the thread, named by any message of it, oldest first and whole.
+  conversationView(threadId: number, messageId: number): ThreadResult {
+    const asked = this.store.messageById(messageId);
+    const parts = new Set(this.store.threadParts(threadId));
+    if (asked === null || !parts.has(asked.threadId)) {
+      throw new MurmurError('bad_request', 'message ' + String(messageId) + ' is not in thread ' + String(threadId));
+    }
+    return {
+      ...this.viewHead(threadId),
+      latestSeq: this.store.threadLatestSeq(threadId)!,
+      messages: this.store.conversation(asked.root).map((row) => ({ ...fullOf(row), deliveries: this.deliveryStates(row.id) })),
+    };
+  }
+
+  rootOf(messageId: number): number {
+    return this.store.messageById(messageId)!.root;
+  }
+
+  // What a session's channel was preceded by.
+  earlier(session: string): NonNullable<ThreadResult['earlier']> {
+    const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
+    return this.store.privateThreads(session, owner, EARLIER_MAX).map((t) => ({ ...t, first: firstLine(t.first).slice(0, 100) }));
+  }
+
+  private deliveryStates(messageId: number): Array<{ recipient: string; state: DeliveryState }> {
+    return this.store.getDeliveries(messageId).map((d) => ({ recipient: d.recipient, state: d.state as DeliveryState }));
   }
 
   mentions(threadId: number): string[] {
@@ -1759,16 +1820,17 @@ export class MurmurCore {
     return { total: some, named: 0, any: some > 0, match: loose };
   }
 
-  map(arg: { sinceMs: number; handle?: string; group?: string }): MapResult {
+  map(arg: { sinceMs: number; handle?: string; group?: string; tree?: boolean }): MapResult {
     const away = this.archivedAmong(this.store.listPeers().map((p) => p.handle));
-    const { total, threads } = this.store.mapThreads(arg.sinceMs, MAP_THREADS, {
+    const { total, threads } = this.store.mapThreads(arg.sinceMs, arg.tree === true ? TREE_THREADS : MAP_THREADS, {
       ...(arg.handle === undefined ? {} : { handle: arg.handle }),
       ...(arg.group === undefined ? {} : { group: stripGroupPrefix(arg.group) }),
     });
+    const names = this.store.headings(threads.map((t) => t.threadId));
     return {
       pairs: this.store.mapPairs(arg.sinceMs).filter((p) => !away.has(p.a) && !away.has(p.b)),
       sessions: this.store.mapSessions(arg.sinceMs).filter((s) => !away.has(s.handle)),
-      threads: threads.map((t) => ({ ...t, title: this.subject(t.threadId), participants: t.participants.filter((h) => !away.has(h)) })),
+      threads: threads.map((t) => ({ ...t, title: labelOf(names.get(t.threadId)!), participants: t.participants.filter((h) => !away.has(h)) })),
       threadsTotal: total,
     };
   }
@@ -2048,12 +2110,9 @@ export class MurmurCore {
   // For the owner's answers alone: agents never see a title. label is what people read: a name the owner
   // gave, the assistant's title, the topic, the first line.
   titled(threadId: number): Titled {
-    const { direct, general } = this.store.threadMeta(threadId) as ThreadMeta;
-    if (direct !== undefined) {
-      return { label: 'Direct: ' + direct };
-    }
-    if (general !== undefined) {
-      return { label: 'General: ' + namesOf(this.store.threadPeople(threadId)) };
+    const meta = this.store.threadMeta(threadId) as ThreadMeta;
+    if (meta.direct !== undefined || meta.general !== undefined) {
+      return { label: labelOf({ direct: meta.direct ?? null, general: meta.general === undefined ? null : this.store.threadPeople(threadId), name: null, ownName: false, title: null, first: '' }) };
     }
     const { name, ownName, title, theme, undo } = this.store.titles(threadId);
     const shown = ownName || title === null ? null : title;
@@ -2061,7 +2120,7 @@ export class MurmurCore {
       ...(shown === null ? {} : { title: shown, titleBy: 'assistant' as const }),
       ...(theme === null ? {} : { theme }),
       ...(undo === null ? {} : { undo }),
-      label: (ownName ? name : (title ?? name)) ?? firstLine(this.store.threadHeading(threadId).first).slice(0, 100),
+      label: labelOf({ direct: null, general: null, name, ownName, title, first: ownName || title !== null || name !== null ? '' : this.store.threadHeading(threadId).first }),
     };
   }
 

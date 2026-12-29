@@ -336,13 +336,18 @@ export interface Deeper {
 }
 
 export const MAP_THREADS = 150;
+export const TREE_THREADS = 500;
 export interface MapResult {
   // Who wrote to whom, both ways together; threads: in how many threads.
   pairs: Array<{ a: string; b: string; count: number; threads: number; at: number }>;
   // What each session (and the owner) sent, and in how many threads it wrote or was written to.
   sessions: Array<{ handle: string; sent: number; threads: number; at: number }>;
   // Newest first, at most MAP_THREADS with a message in the period; handle or group narrows this list only.
-  threads: Array<{ threadId: number; title: string; group: string | null; state: ThreadState; archived: boolean; messages: number; at: number; participants: string[] }>;
+  // conversations: starting messages in the period. With tree, at most TREE_THREADS.
+  threads: Array<{
+    threadId: number; title: string; group: string | null; state: ThreadState; archived: boolean; messages: number; at: number; participants: string[];
+    parent: number | null; direct?: string; general?: true; conversations: number; waitsFor: string[];
+  }>;
   threadsTotal: number;
 }
 
@@ -978,6 +983,8 @@ export interface MapMessage {
   sinceMs: number;
   handle?: string;
   group?: string;
+  // The longer list of threads, for the tree.
+  tree?: boolean;
 }
 
 // The dashboard's own connection only.

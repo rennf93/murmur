@@ -567,6 +567,10 @@ const OWED_SQL =
   'AND (a.is_reply = 1 OR a.in_reply_to IS NULL) AND (NOT ' + CONV_SQL + ' OR a.root = m.root)) ' +
   'AND m.sender != d.recipient AND t.state IS NULL AND t.archived_at IS NULL';
 
+// Each of the thread ids bound here (as JSON) with every part of its chain before it, itself included.
+const UP_SQL =
+  'WITH RECURSIVE up(t, id) AS (SELECT value, value FROM json_each(?) UNION SELECT up.t, x.continues FROM up JOIN threads x ON x.id = up.id WHERE x.continues IS NOT NULL) ';
+
 // The same, and nobody waits for an archived session.
 const WAITING_SQL = OWED_SQL + ' AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.handle = d.recipient AND p.archived_at IS NOT NULL)';
 
@@ -1865,6 +1869,39 @@ export class Store {
     return rec.s;
   }
 
+  // The starting messages of a thread older than the seq, newest first.
+  rootsOf(threadId: number, before: number, limit: number): MessageRow[] {
+    return (this.stmt('SELECT * FROM messages WHERE thread_id = ? AND seq < ? AND root = id ORDER BY seq DESC LIMIT ?').all(threadId, before, limit) as MessageRecord[])
+      .map(toMessageRow);
+  }
+
+  rootCount(threadId: number, before: number): number {
+    return (this.stmt('SELECT COUNT(*) AS n FROM messages WHERE thread_id = ? AND seq < ? AND root = id').get(threadId, before) as CountRecord).n;
+  }
+
+  // A conversation whole, across the parts of a full thread, oldest first.
+  conversation(root: number): MessageRow[] {
+    return (this.stmt('SELECT * FROM messages WHERE root = ? ORDER BY id').all(root) as MessageRecord[]).map(toMessageRow);
+  }
+
+  // Who still owes an answer somewhere in it.
+  conversationWaits(root: number): string[] {
+    return (this.stmt('SELECT DISTINCT d.recipient AS handle ' + WAITING_FROM_SQL + ' WHERE m.root = ? AND ' + WAITING_SQL + ' ORDER BY 1').all(root) as HandleRecord[])
+      .map((r) => r.handle);
+  }
+
+  // The threads only this session and the owner ever wrote or received in, the channel's own aside, newest first.
+  privateThreads(handle: string, owner: string, limit: number): Array<{ threadId: number; first: string; messages: number; lastAt: number }> {
+    return this.stmt(
+      'SELECT m.thread_id AS threadId, (SELECT o.body FROM messages o WHERE o.thread_id = m.thread_id AND o.seq = 0) AS first, COUNT(*) AS messages, MAX(m.created_at) AS lastAt ' +
+      'FROM messages m JOIN threads t ON t.id = m.thread_id WHERE t.direct IS NULL AND m.thread_id IN (SELECT thread_id FROM messages WHERE sender = ? UNION ' +
+      'SELECT r.thread_id FROM deliveries d JOIN messages r ON r.id = d.message_id WHERE d.recipient = ?) ' +
+      'AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.thread_id = m.thread_id AND (x.sender NOT IN (?, ?) OR ' +
+      'EXISTS (SELECT 1 FROM deliveries y WHERE y.message_id = x.id AND y.recipient NOT IN (?, ?)))) ' +
+      'GROUP BY m.thread_id ORDER BY lastAt DESC, threadId DESC LIMIT ?',
+    ).all(handle, handle, handle, owner, handle, owner, limit) as Array<{ threadId: number; first: string; messages: number; lastAt: number }>;
+  }
+
   // Whether the message sits in the thread, and the rows that are it or reply to it.
   messageAndReplies(threadId: number, messageId: number): MessageRow[] {
     const recs = this.stmt('SELECT * FROM messages WHERE thread_id = ? AND (id = ? OR in_reply_to = ?) ORDER BY seq ASC')
@@ -2883,7 +2920,10 @@ export class Store {
   // that time. handle wrote or received in it since then.
   mapThreads(sinceMs: number, limit: number, only: { handle?: string; group?: string }): {
     total: number;
-    threads: Array<{ threadId: number; group: string | null; state: 'open' | 'resolved'; archived: boolean; messages: number; at: number; participants: string[] }>;
+    threads: Array<{
+      threadId: number; group: string | null; state: 'open' | 'resolved'; archived: boolean; messages: number; at: number; participants: string[];
+      parent: number | null; direct?: string; general?: true; conversations: number; waitsFor: string[];
+    }>;
   } {
     const where = ['m.created_at >= ?'];
     const params: Array<string | number> = [sinceMs];
@@ -2899,25 +2939,78 @@ export class Store {
       params.push(only.group, only.group);
     }
     const recs = this.stmt(
-      'SELECT m.thread_id, COUNT(*) AS n, MAX(m.created_at) AS at, COUNT(*) OVER () AS total, t.group_name, t.state, t.archived_at ' +
-      'FROM messages m LEFT JOIN threads t ON t.id = m.thread_id WHERE ' + where.join(' AND ') +
+      'SELECT m.thread_id, COUNT(*) AS n, MAX(m.created_at) AS at, COUNT(*) OVER () AS total, SUM(m.in_reply_to IS NULL) AS starts, ' +
+      't.group_name, t.state, t.archived_at, t.direct, t.general, CASE WHEN p.group_name = t.group_name THEN t.parent END AS parent ' +
+      'FROM messages m LEFT JOIN threads t ON t.id = m.thread_id ' + PARENT_JOIN_SQL + ' WHERE ' + where.join(' AND ') +
       ' GROUP BY m.thread_id ORDER BY at DESC, m.thread_id DESC LIMIT ?',
-    ).all(...params, limit) as Array<{ thread_id: number; n: number; at: number; total: number; group_name: string | null; state: string | null; archived_at: number | null }>;
+    ).all(...params, limit) as Array<{
+      thread_id: number; n: number; at: number; total: number; starts: number; group_name: string | null; state: string | null; archived_at: number | null;
+      direct: string | null; general: number | null; parent: number | null;
+    }>;
+    const ids = JSON.stringify(recs.map((r) => r.thread_id));
+    const people = this.peopleOf(ids);
+    const waits = this.byThread(this.stmt(
+      'SELECT DISTINCT m.thread_id AS t, d.recipient AS h ' + WAITING_FROM_SQL + ' WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND ' + WAITING_SQL + ' ORDER BY 1, 2',
+    ).all(ids) as Array<{ t: number; h: string }>);
     return {
       total: recs[0]?.total ?? 0,
-      threads: recs.map((r) => {
-        const { to_all } = this.stmt('SELECT to_all FROM messages WHERE thread_id = ? AND seq = 0').get(r.thread_id) as { to_all: number };
-        return {
-          threadId: r.thread_id,
-          group: r.group_name,
-          state: r.state === 'resolved' ? 'resolved' as const : 'open' as const,
-          archived: r.archived_at !== null,
-          messages: r.n,
-          at: r.at,
-          participants: to_all ? this.threadParticipants(r.thread_id) : this.threadAudience(r.thread_id),
-        };
-      }),
+      threads: recs.map((r) => ({
+        threadId: r.thread_id,
+        group: r.group_name,
+        state: r.state === 'resolved' ? 'resolved' as const : 'open' as const,
+        archived: r.archived_at !== null,
+        messages: r.n,
+        at: r.at,
+        participants: people.get(r.thread_id) ?? [],
+        parent: r.parent,
+        ...(r.direct === null ? {} : { direct: r.direct }),
+        ...(r.general === null ? {} : { general: true as const }),
+        conversations: r.starts,
+        waitsFor: waits.get(r.thread_id) ?? [],
+      })),
     };
+  }
+
+  private byThread(rows: Array<{ t: number; h: string }>): Map<number, string[]> {
+    const found = new Map<number, string[]>();
+    for (const { t, h } of rows) {
+      const list = found.get(t);
+      if (list === undefined) found.set(t, [h]);
+      else list.push(h);
+    }
+    return found;
+  }
+
+  // What threadAudience says of each of these threads (ids as JSON), and threadParticipants of one that began with an announcement.
+  private peopleOf(ids: string): Map<number, string[]> {
+    const rows = this.stmt(
+      'WITH picked(t) AS (SELECT value FROM json_each(?)), ' +
+      'all_of(t, h, meant) AS (SELECT m.thread_id, m.sender, 1 FROM picked JOIN messages m ON m.thread_id = picked.t ' +
+      'UNION ALL SELECT m.thread_id, d.recipient, m.to_all = 0 FROM picked JOIN messages m ON m.thread_id = picked.t JOIN deliveries d ON d.message_id = m.id) ' +
+      'SELECT a.t, a.h FROM all_of a LEFT JOIN messages o ON o.thread_id = a.t AND o.seq = 0 GROUP BY a.t, a.h HAVING MAX(a.meant) = 1 OR MAX(o.to_all) = 1 ORDER BY a.t, a.h',
+    ).all(ids) as Array<{ t: number; h: string }>;
+    const gone = new Set((this.stmt(UP_SQL + 'SELECT up.t, l.handle AS h FROM up JOIN thread_left l ON l.thread_id = up.id').all(ids) as Array<{ t: number; h: string }>)
+      .map((r) => String(r.t) + ' ' + r.h));
+    return this.byThread(rows.filter((r) => !gone.has(String(r.t) + ' ' + r.h)));
+  }
+
+  // What names each of these threads (ids as JSON): as titles and threadHeading say, and the people of a general one.
+  headings(ids: number[]): Map<number, { direct: string | null; general: string[] | null; name: string | null; ownName: boolean; title: string | null; first: string }> {
+    const json = JSON.stringify(ids);
+    const recs = this.stmt(
+      UP_SQL + 'SELECT t.id, t.name, t.direct, t.general, t.name IS NOT NULL AND t.named_by IN (SELECT handle FROM peers WHERE is_owner = 1) AS own, ' +
+      'r.title, o.body AS first, s.first_id FROM (SELECT t, MIN(id) AS first_id FROM up GROUP BY t) s JOIN threads t ON t.id = s.t ' +
+      'LEFT JOIN threads r ON r.id = s.first_id LEFT JOIN messages o ON o.thread_id = t.id AND o.seq = 0',
+    ).all(json) as Array<{ id: number; name: string | null; direct: string | null; general: number | null; own: number | null; title: string | null; first: string | null; first_id: number }>;
+    const generals = recs.filter((r) => r.general !== null);
+    const people = this.byThread(this.stmt(
+      'SELECT m.thread_id AS t, m.sender AS h FROM messages m WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND m.seq = 0 UNION ' +
+      'SELECT m.thread_id, d.recipient FROM messages m JOIN deliveries d ON d.message_id = m.id WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND m.seq = 0 ORDER BY 1, 2',
+    ).all(...Array<string>(2).fill(JSON.stringify(generals.map((r) => r.first_id)))) as Array<{ t: number; h: string }>);
+    return new Map(recs.map((r) => [r.id, {
+      direct: r.direct, general: r.general === null ? null : people.get(r.first_id) ?? [],
+      name: r.name, ownName: r.own === 1, title: r.title, first: r.first ?? '',
+    }]));
   }
 
   // Every recipient that has a delivery row for any message in the thread.

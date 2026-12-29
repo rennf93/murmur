@@ -1244,7 +1244,17 @@ export class Broker {
       threadId = reqNumber(rec, 'threadId');
     }
     const around = optNumber(rec, 'around');
-    const view = this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, around, optNumber(rec, 'radius'));
+    const roots = optBool(rec, 'roots') === true;
+    const before = optNumber(rec, 'before');
+    const root = optNumber(rec, 'root');
+    if (roots || root !== undefined) {
+      this.requireOwner(conn, 'reads conversations');
+    }
+    const view = root !== undefined ? this.core.conversationView(threadId, root)
+      : this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, around, optNumber(rec, 'radius'));
+    if (roots) {
+      Object.assign(view, { messages: [] }, this.core.roots(threadId, before));
+    }
     // Its newest rows, or all since a seq.
     if (messageId === undefined && around === undefined && conn.handle !== null && !conn.export) {
       this.core.sawThread(conn.handle, threadId, view.latestSeq);
@@ -1255,7 +1265,12 @@ export class Broker {
     if (optBool(rec, 'mentions') === true) {
       view.mentions = this.core.mentions(threadId);
     }
-    const shown = this.isOwner(conn) ? { ...view, ...this.core.titled(threadId) } : view;
+    const shown = !this.isOwner(conn) ? view : {
+      ...view,
+      ...this.core.titled(threadId),
+      ...(messageId === undefined ? {} : { root: this.core.rootOf(messageId) }),
+      ...(view.direct === undefined ? {} : { earlier: this.core.earlier(view.direct) }),
+    };
     return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(shown, threadId) : shown;
   }
 
@@ -1299,7 +1314,8 @@ export class Broker {
     }
     const handle = optString(rec, 'handle');
     const group = optString(rec, 'group');
-    return this.core.map({ sinceMs, ...(handle === undefined ? {} : { handle }), ...(group === undefined ? {} : { group }) });
+    const tree = optBool(rec, 'tree') === true;
+    return this.core.map({ sinceMs, tree, ...(handle === undefined ? {} : { handle }), ...(group === undefined ? {} : { group }) });
   }
 
   private handleSearch(conn: ConnState, rec: Record<string, unknown>): SearchResult {

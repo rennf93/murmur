@@ -552,6 +552,10 @@ describe('dashboard routes', () => {
       undefined,
       { type: 'thread', threadId: 4, sinceSeq: null, full: true, deliveries: true, around: 30, radius: 10 },
     ],
+    ['GET', '/api/thread?threadId=4&roots=1&before=30', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false, deliveries: true, roots: true, before: 30 }],
+    ['GET', '/api/thread?threadId=4&root=9', undefined, { type: 'thread', threadId: 4, sinceSeq: null, full: false, deliveries: true, root: 9 }],
+    ['POST', '/api/thread-update', { threadId: 4, purpose: 'p', note: null }, { type: 'thread-update', threadId: 4, purpose: 'p', note: null }],
+    ['GET', '/api/map?tree=1', undefined, { type: 'map', sinceMs: 0, tree: true }],
     ['GET', '/api/thread?messageId=9', undefined, { type: 'thread', threadId: null, sinceSeq: null, full: false, deliveries: true, messageId: 9, replyTo: true }],
     ['GET', '/api/status', undefined, { type: 'status', detail: true }],
     [

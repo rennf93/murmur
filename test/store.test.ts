@@ -1885,3 +1885,54 @@ describe('what has happened since in a channel or a general thread', () => {
     expect(store.unheardReplies('ann', 0).map((m) => m.id)).toEqual(both ? [inTheirs, inMine] : [inMine]);
   });
 });
+
+describe('what the thread pages and the tree read', () => {
+  const plan = (call: () => void): string[] => {
+    const cache = (store as unknown as { statements: Map<string, unknown> }).statements;
+    cache.clear();
+    call();
+    const raw = new Database(dbPath);
+    try {
+      return [...cache.keys()].flatMap((sql) => (raw.prepare('EXPLAIN QUERY PLAN ' + sql).all(...Array.from({ length: sql.split('?').length - 1 }, () => 1)) as Array<{ detail: string }>).map((r) => r.detail));
+    } finally {
+      raw.close();
+    }
+  };
+
+  it('never reads all messages for the waiting list, the starting messages or the search of a general thread', () => {
+    store.upsertPeer('boss', null, null, true, 1);
+    const id = store.createThread('ann', 1);
+    store.setLane(id, null);
+    store.addDeliveries(appendMessage(id, { sender: 'ann', kind: 'question' }).id, ['boss'], 1);
+    for (const call of [
+      () => store.waitingOwner('boss'),
+      () => { store.rootsOf(id, 100, 40); store.rootCount(id, 100); store.conversation(1); store.conversationWaits(1); },
+      () => store.generalThread(null, ['ann', 'boss']),
+    ]) {
+      expect(plan(call).filter((d) => /^SCAN (m|messages)\b(?!.*USING)/.test(d))).toEqual([]);
+    }
+  });
+
+  it('reads the tree of 1,200 threads and 10,000 messages in under 100 ms', () => {
+    store.close();
+    const raw = new Database(dbPath);
+    const thread = raw.prepare('INSERT INTO threads (created_at, created_by, general) VALUES (1, ?, ?)');
+    const message = raw.prepare("INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, kind, created_at, root) VALUES (?, ?, 'ann', 'hello', 'hello', 0, '[]', 'push', 0, ?, ?, ?)");
+    const delivery = raw.prepare("INSERT INTO deliveries (message_id, recipient, state) VALUES (?, 'ben', ?)");
+    raw.transaction(() => {
+      for (let t = 1; t <= 1200; t += 1) thread.run('ann', t % 2 === 0 ? 1 : null);
+      for (let n = 1; n <= 10_000; n += 1) {
+        message.run((n % 1200) + 1, Math.floor(n / 1200), n % 50 === 0 ? 'question' : null, n, n);
+        delivery.run(n, n % 50 === 0 ? 'queued' : 'acknowledged');
+      }
+    })();
+    raw.close();
+    store = Store.open(dbPath);
+    const core = new MurmurCore(store, { onAppend: () => undefined, onStateChange: () => undefined }, () => 20_000);
+    core.map({ sinceMs: 0, tree: true });
+    const from = performance.now();
+    const found = core.map({ sinceMs: 0, tree: true });
+    expect(performance.now() - from).toBeLessThan(100);
+    expect([found.threads.length, found.threadsTotal]).toEqual([500, 1200]);
+  });
+});

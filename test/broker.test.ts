@@ -5727,3 +5727,56 @@ describe('handoff over the wire', () => {
     await expect(req(client, { type: 'handoff', ...request })).rejects.toMatchObject({ code });
   });
 });
+
+describe('what the thread pages ask for, over the wire', () => {
+  it('gives the owner alone the starting messages, one conversation and what came before a channel', async () => {
+    const stack = await buildStack();
+    addOwner(stack);
+    const page = await connectPeer(stack);
+    const ann = await connectPeer(stack, { handle: 'ann' });
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const send = (body: string, extra: object = {}): Promise<SendResult> =>
+      req<SendResult>(ann.client, { type: 'send', threadId: null, to: ['boss'], body, ...extra });
+    const old = stack.store.createThread('ann', 1);
+    const { id } = stack.store.appendMessage({ threadId: old, sender: 'ann', body: 'before channels', deliveredBody: 'before channels', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: 1 });
+    stack.store.addDeliveries(id, ['boss'], 1);
+    const one = await send('which port?', { kind: 'question' });
+    const two = await send('which host?', { kind: 'question' });
+    await req(page.client, { type: 'reply', messageId: one.messageId, body: '8080' });
+    await req(page.client, { type: 'thread-update', threadId: one.threadId, note: 'ports are fixed' });
+    const view = (extra: object): Promise<ThreadResult> => req<ThreadResult>(page.client, { type: 'thread', threadId: one.threadId, sinceSeq: null, full: false, ...extra });
+    const roots = await view({ roots: true });
+    expect(roots).toMatchObject({ messages: [], moreRoots: 0, direct: 'ann', note: 'ports are fixed', label: 'Direct: ann' });
+    expect(roots.earlier).toEqual([{ threadId: old, first: 'before channels', messages: 1, lastAt: 1 }]);
+    expect(roots.roots!.map((r) => [r.id, r.replies, r.repliers, r.waitsFor, r.lastReplyAt !== null])).toEqual([
+      [two.messageId, 0, [], ['boss'], false],
+      [one.messageId, 1, ['boss'], [], true],
+    ]);
+    const whole = await view({ root: one.messageId });
+    expect(whole.messages.map((m) => [m.body, m.deliveries!.length])).toEqual([['which port?', 1], ['8080', 1]]);
+    expect((await view({ messageId: whole.messages[1]!.id })).root).toBe(one.messageId);
+    const older = await view({ roots: true, before: roots.roots![0]!.seq });
+    expect(older.roots!.map((r) => r.id)).toEqual([one.messageId]);
+    await expect(view({ root: id })).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(req(ann.client, { type: 'thread', threadId: one.threadId, sinceSeq: null, full: false, roots: true })).rejects.toMatchObject({ code: 'bad_request' });
+    expect((await req<ThreadListEntry[]>(page.client, { type: 'threads' }))[0]).toMatchObject({ direct: 'ann', note: 'ports are fixed' });
+    expect((await req<ThreadListEntry[]>(ann.client, { type: 'threads' }))[0]).not.toHaveProperty('note');
+    await expect(req(page.client, { type: 'thread-update', threadId: one.threadId, purpose: 5 })).rejects.toMatchObject({ code: 'bad_request' });
+    await req(ann.client, { type: 'send', threadId: null, to: ['boss'], body: 'x', topic: 't', purpose: 'p' });
+  });
+
+  it('puts the tree\'s facts on each thread of the map, in the longer list too', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const ann = await connectPeer(stack, { handle: 'ann' });
+    await connectPeer(stack, { handle: 'ben' });
+    const sent = await req<SendResult>(ann.client, { type: 'send', threadId: null, to: ['ben'], body: 'ready?', kind: 'question' });
+    await req(ann.client, { type: 'send', threadId: null, to: ['ben'], body: 'and now?' });
+    const mine = await req<SendResult>(ann.client, { type: 'send', threadId: null, to: ['boss'], body: 'fyi', kind: 'fyi' });
+    const { threads } = await req<MapResult>(owner.client, { type: 'map', sinceMs: 0, tree: true });
+    expect(threads).toEqual([
+      expect.objectContaining({ threadId: mine.threadId, direct: 'ann', title: 'Direct: ann', conversations: 1, parent: null, waitsFor: [], participants: ['ann', 'boss'] }),
+      expect.objectContaining({ threadId: sent.threadId, general: true, title: 'General: ann, ben', conversations: 2, waitsFor: ['ben'], participants: ['ann', 'ben'] }),
+    ]);
+  });
+});
