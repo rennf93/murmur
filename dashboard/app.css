@@ -534,6 +534,30 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in
 .replies .stack .av { width: 20px; height: 20px; }
 .replies .stack .av + .av { margin-left: -6px; }
 
+/* Above the messages and under the title */
+.tv-purpose { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.slip { display: flex; align-items: flex-start; gap: 8px; width: fit-content; max-width: 100%; margin-top: 6px; padding: 4px 4px 4px 10px; border-radius: 8px; background: var(--warning-soft); font-size: 13px; }
+.slip p { min-width: 0; padding: 3px 0; max-height: 66px; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.slip .btn { flex: none; }
+.about-form { display: flex; flex-direction: column; gap: 14px; }
+.about-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.earlier-threads { margin-bottom: 6px; font-size: 13px; color: var(--fg-2); }
+.earlier-threads summary { min-height: 28px; line-height: 28px; cursor: pointer; }
+.earlier-threads ul { list-style: none; margin: 0; padding: 0; }
+.earlier-threads a { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-height: 28px; padding: 2px 12px; border-radius: 8px; }
+.earlier-threads a span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.earlier-threads small { color: var(--fg-3); }
+.carried { margin-bottom: 6px; padding: 10px 14px; border-radius: 10px; border: 1px dashed var(--line-strong); font-size: 13px; color: var(--fg-2); }
+.carried-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 24px; }
+.carried-head a { display: inline-flex; align-items: center; min-height: 24px; color: var(--accent); }
+.carried-text { margin-top: 4px; white-space: pre-line; overflow-wrap: anywhere; line-height: 20px; max-height: 60px; overflow: hidden; }
+.carried-text.open { max-height: none; }
+@media (max-width: 767.98px) {
+  /* On a phone the header is a grid: these take a whole line, above the people. */
+  .slip { order: -1; grid-column: 1 / -1; margin: 0; }
+  .tv-purpose { display: block; margin: 0; }
+}
+
 /* The conversation: beside the column from 1280 px, over it below, the whole screen on a phone */
 .tv-conv { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-0); }
 .conv-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 57px; padding: 8px 12px; border-bottom: 1px solid var(--line); }

@@ -184,7 +184,7 @@ export function threadCount(t) {
 export const groupOfThread = (id) => state.groups.find((g) => g.threadId === id) || null;
 function applyMeta(id, r) {
   const m = { name: r.name == null ? null : r.name, state: r.state === 'resolved' ? 'resolved' : 'open', stateAt: r.stateAt || null, stateBy: r.stateBy || null,
-    archived: !!r.archived };
+    archived: !!r.archived, purpose: r.purpose || null, note: r.note || null };
   Object.assign(m, titleFacts(r));
   if (r.group !== undefined) Object.assign(m, { group: r.group, parent: r.parent });
   const e = state.index.get(id);

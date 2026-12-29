@@ -95,7 +95,8 @@ async function readThread(id) {
     if (seq !== loadSeq) return;
     const known = state.index.get(id);
     setThread(Object.assign({ id, conv: null, seen: new Set(), roots: new Map(), waits: new Map() }, rootsState(data, mode),
-      { writers: data.writers, direct: data.direct || null, group: data.group, parent: data.parent, left: data.left,
+      { writers: data.writers, direct: data.direct || null, purpose: data.purpose || null, note: data.note || null,
+        earlier: data.earlier, handoff: data.handoff, group: data.group, parent: data.parent, left: data.left,
         continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null,
         state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null,
         stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) },

@@ -83,6 +83,13 @@ export async function openMessage(id) {
     toast(e.code === 'unknown_message' ? 'm' + id + ' does not exist.' : e.message, e.code === 'unknown_message' ? 'info' : 'err');
   }
 }
+/** The session's channel where it has one, else a message to it, which starts the channel. */
+export async function openDirect(handle, compose) {
+  // shortcut: looks in the 200 newest threads of the session; an older channel gets the message window, which writes into it all the same.
+  const found = await api('/api/threads?limit=200&participant=' + encodeURIComponent(handle)).catch(() => null);
+  const channel = found?.find((x) => x.direct === handle);
+  if (channel) openThread(channel.threadId); else compose({ to: [handle] });
+}
 /** Its place in the open conversation, else its row. */
 const nodeOf = (id) => $('#c-' + id, el.view) || $('#m-' + id, el.view);
 export function scrollToMsg(id, flash, at) {

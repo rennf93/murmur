@@ -13,6 +13,7 @@ import {
 } from './store.js';
 import { followGroup, loadInfoSoon, paintHead, repaintHeadFull } from './thread-head.js';
 import { newDay, newRoot, saysTo, withReply } from './roots.js';
+import { topBlocks } from './channel.js';
 
 /** The conversation beside the column, handed in by its module: it draws with the messages of this one. */
 let talk = null;
@@ -225,6 +226,8 @@ export function renderCards() {
     kids.push(h('div', { class: 'banner' }, 'Showing messages around your search result.',
       h('a', { class: 'btn btn-outline btn-s', href: thread(t.id), text: 'Show latest' })));
   }
+  // They belong to the top of the thread: not above a page that has earlier rows.
+  if (!t.moreRoots) kids.push(...topBlocks(t));
   if (t.moreRoots) kids.push(h('button', { type: 'button', class: 'btn btn-outline btn-s earlier', onclick: showEarlier }, icon('down', 's'), 'Show earlier'));
   t.messages.forEach((m, i) => {
     if (newDay(t.messages[i - 1], m)) kids.push(dayLine(m));

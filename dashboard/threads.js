@@ -14,7 +14,7 @@ import {
   toggleKind,
   unpickThread
 } from './store.js';
-import { baseRows, currentRows, listAddress, listAsk, readList, rowGroups } from './list-rows.js';
+import { baseRows, currentRows, listAddress, listAsk, readList, rowGroups, channelName } from './list-rows.js';
 import { marked } from './search-query.js';
 import { clearPicks, hideRowAct, renderBulk, showRowAct, togglePick } from './picks.js';
 
@@ -49,7 +49,7 @@ function setPerson(handle) {
 }
 function rowEl(r, tabbable, idx) {
   const picked = state.picked.has(r.id);
-  const sp = subjectParts(r.name, r.subject);
+  const sp = r.direct ? { text: channelName(r.direct) } : subjectParts(r.name, r.subject);
   const { team, more, listed } = rowGroups(r.group, r.groups);
   const shown = r.kinds.slice(0, r.tstate === 'resolved' || r.archived ? 1 : 2);
   const hidden = more + r.kinds.length - shown.length;
@@ -71,7 +71,8 @@ function rowEl(r, tabbable, idx) {
     h('div', { class: 'row-mid' },
       r.hit ? h('div', { class: 'row-prev hit' }, h('span', { text: nameOf(r.hit.sender) }), h('span', null, marked(r.hit.snippet)))
         : h('div', { class: 'row-prev', text: r.preview }),
-      team ? h('span', { class: 'badge grp', tip: listed[0].says, text: '@' + team }) : null),
+      r.direct ? h('span', { class: 'badge', tip: 'Only you and this session' }, icon('message', 'xs'), 'Direct')
+        : team ? h('span', { class: 'badge grp', tip: listed[0].says, text: '@' + team }) : null),
     h('div', { class: 'row-bot' }, stack(r.participants, 3, true),
       h('span', { class: 'num count-l', tip: COUNT_SAYS }, icon('message', 'xs'), fmtN(r.count),
         h('span', { class: 'count-w', text: r.count === 1 ? ' message' : ' messages' })),
