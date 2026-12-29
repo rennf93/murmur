@@ -11,6 +11,9 @@ const SHOTS = process.env.SHOTS;
 const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }, ...(SHOTS ? [{ width: 1024, height: 768 }] : [])];
 // The narrowest phones: every page once, to see that nothing lies over an edge. A touch screen, where buttons are bigger.
 const NARROW = { width: 360, height: 780 };
+// A phone whose own text is set to 20 px instead of 16: every length grows with it, and nothing may lie over an edge.
+const BIG = { width: 390, height: 844, text: 20 };
+const onlyEdges = (size) => size === NARROW || size === BIG;
 // What can be pressed, or is read out by a name of its own; text is found by its words.
 const READ = 'a[href], button, input, select, textarea, summary, [tabindex="0"], [aria-label], [role=img]';
 // These scroll up and down: that they can be pushed sideways too is the fault, not an excuse.
@@ -490,7 +493,7 @@ async function notices({ newPage, send }) {
   await shown('api-lead in @team-api | And then? | murmur-thread-180');
 }
 async function check({ newPage, listeners }, size, [link, file, ready], state) {
-  const where = `${state?.[0] ?? link} at ${String(size.width)}`;
+  const where = `${state?.[0] ?? link} at ${String(size.width)}${size.text ? ` with ${String(size.text)} px text` : ''}`;
   const wrong = [];
   const errors = [];
   const { sessionId, page, goto, close } = await newPage({ newWindow: true });
@@ -867,8 +870,9 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
 
   try {
     await page('Log.enable');
-    await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: size === NARROW });
-    await page('Emulation.setTouchEmulationEnabled', { enabled: size === NARROW });
+    await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: onlyEdges(size) });
+    await page('Emulation.setTouchEmulationEnabled', { enabled: onlyEdges(size) });
+    if (size.text) await page('Page.setFontSizes', { fontSizes: { standard: size.text } });
     await page('Emulation.setFocusEmulationEnabled', { enabled: true });
     await page('Page.addScriptToEvaluateOnNewDocument', { source: quiet });
     if (state) {
@@ -878,7 +882,9 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
       return `${wrong.length ? 'FAIL' : 'ok  '} ${where}${wrong.map((w) => `\n       ${w}`).join('')}`;
     }
     await timed('load', load);
-    if (size === NARROW) {
+    if (onlyEdges(size)) {
+      const text = await run('parseFloat(getComputedStyle(document.documentElement).fontSize)');
+      if (text !== (size.text ?? 16)) fail(`the text is ${String(text)} px`);
       await settled();
       await edges('body', '');
       failed.push(...wrong.map((w) => `${where}: ${w}`));
@@ -941,7 +947,7 @@ let opened = 0;
 const jobs = SIZES.flatMap((size) => [...(size.width === 1024 ? [] : PAGES.map((p) => [size, p])),
   ...STATES.map((s) => [size, [s[1], s[1].split(/[/?]/)[0], s[2]], s])]);
 const over = STATES.find(([name]) => name === 'thread-commits-all');
-jobs.push([BETWEEN, [over[1], 'chat', over[2]], over], ...PAGES.map((p) => [NARROW, p]));
+jobs.push([BETWEEN, [over[1], 'chat', over[2]], over], ...PAGES.flatMap((p) => [[NARROW, p], [BIG, p]]));
 // The window of a handoff is pictured on the narrowest phones too.
 if (SHOTS) jobs.push(...STATES.filter(([name]) => name.startsWith('handoff')).map((s) => [NARROW, [s[1], 'session', s[2]], s]));
 await withChrome('murmur-ui-check-', async (bus) => {

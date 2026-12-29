@@ -13,7 +13,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ### Fixed
 
-- Between 1024 and 1279 px the names on the Sessions page were cut to one letter. The folder stands under the name there now.
+- Between 1024 and 1279 px the names on the Sessions page were cut to one letter. The folder stands under the name there now, before the client or the handle.
 - The details of a thread cut long lines at the edge without a sign.
 - The line under **Who starts threads** follows the choice.
 

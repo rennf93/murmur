@@ -119,6 +119,7 @@ function filterMenu(anchor, label, key, values) {
 const pickBox = (p) => h('input', { type: 'checkbox', class: 'cb', 'data-k': 'c:' + p.handle, 'aria-label': 'Select ' + nameOf(p.handle),
   tip: 'Pick it for an action on several; Shift+Click takes a range',
   checked: view.picked.has(p.handle), onclick: (e) => pick(p.handle, e.shiftKey) });
+const underName = (p) => (p.display ? p.handle : clientName(p.client) || 'Unknown client');
 /** The face and the name. Following the link takes the face along to the session's page. */
 function whoBox(p, folder) {
   const av = avatar(p.handle, '', p.presence);
@@ -127,7 +128,7 @@ function whoBox(p, folder) {
   const node = h('div', { class: 'who' }, av, h('div', null,
     h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, tip: nameTip(p.handle) },
       h('span', { class: 'clip', text: nameOf(p.handle) })),
-    h('small', { class: 'clip', text: p.display ? p.handle : clientName(p.client) || 'Unknown client' }), folder));
+    h('small', { class: 'clip', text: underName(p) }), folder));
   return { node, travel };
 }
 const machineText = (p) => (p.machine ? cut(machineOf(p.machine)) : muted('Unknown'));
@@ -158,8 +159,9 @@ const actButton = (p) => h('button', { type: 'button', class: 'icon-btn sm', 'da
 
 const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
 function sessionRow(p) {
-  // Where the table has no room for the folder's column, it takes the line under the name.
-  const who = whoBox(p, h('small', { class: 'clip fold-mid', text: p.cwd ? baseName(p.cwd) : 'Unknown folder' }));
+  // Where the table has no room for the folder's column, it goes before what the line under the name says.
+  const who = whoBox(p, h('small', { class: 'clip fold-mid', tip: p.cwd ? p.cwd + ' \u00b7 ' + underName(p) : null,
+    text: (p.cwd ? baseName(p.cwd) : 'Unknown folder') + ' \u00b7 ' + underName(p) }));
   const row = h('tr', { class: view.picked.has(p.handle) ? 'on' : null },
     h('td', { class: 'pick-cell' }, pickBox(p)),
     h('td', { class: 'who-cell' }, who.node, h('div', { class: 'cmp-mid' }, compactedBox(p))),

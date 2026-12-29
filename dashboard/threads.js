@@ -92,9 +92,10 @@ function fitRow(row) {
   if (!row.clientWidth) return;
   const tags = $('.tags', row);
   const plus = $('.plus.badge', row);
-  // Hover, focus and picking indent the row to 34 px: fit for that, so the line never changes under the pointer.
-  const room = () => tags.clientWidth - (px(34) - parseFloat(getComputedStyle(row).paddingLeft));
-  const over = () => [...tags.children].filter((n) => !n.hidden).reduce((w, n) => w + n.offsetWidth + px(4), -px(4)) > room();
+  const [indent, gap] = [px(34), px(4)];
+  // Hover, focus and picking indent the row: fit for that, so the line never changes under the pointer.
+  const room = () => tags.clientWidth - (indent - parseFloat(getComputedStyle(row).paddingLeft));
+  const over = () => [...tags.children].filter((n) => !n.hidden).reduce((w, n) => w + n.offsetWidth + gap, -gap) > room();
   const count = (n) => {
     const say = n + ' more, show all groups and kinds';
     plus.hidden = !n;
