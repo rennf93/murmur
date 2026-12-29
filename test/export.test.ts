@@ -52,7 +52,7 @@ function world(o: Partial<World> = {}): World {
       thread(3, [msg(4, 'later', { kind: 'decision' })], { continues: 1, group: 'api' }),
     ],
     peers: [peer('ann', { display: 'Ann', role: 'lead' }), peer('bob', { lastActivityAgeMs: null, archived: true }), peer('sam', { isOwner: true })],
-    groups: [{ name: 'api', members: ['ann', 'gone'], createdAt: 2, threadId: 3 }, { name: 'idle', members: [], createdAt: 3, threadId: null, starters: 'owner' }],
+    groups: [{ name: 'api', members: ['ann', 'gone'], createdAt: 2, threadId: 3, description: 'ship', note: 'soon' }, { name: 'idle', members: [], createdAt: 3, threadId: null, starters: 'owner' }],
     usage: {
       since: '2026-12-02', days: [{ day: '2026-12-01', fresh: null, cached: null }, { day: '2026-12-03', fresh: 5, cached: 1 }],
       sessions: [{ handle: 'ann', client: null, model: null, fresh: null, cached: null, chars: 40, left: 8 }],
@@ -212,7 +212,7 @@ describe('a group', () => {
   it('has its members, decisions, threads and every conversation once, the ones that began inside too', async () => {
     const out = await json('group', { args: ['@api'] });
     expect(out.parts.map((p: any) => p.title)).toEqual(['Details', 'Members', 'Decisions', 'Threads', 'Plan the API', 'Side']);
-    expect(out.parts[0].rows.map((r: unknown[]) => [r[0], r[1]])).toEqual([['api', 2]]);
+    expect(out.parts[0].rows.map((r: unknown[]) => [r[0], r[1], r.at(-2), r.at(-1)])).toEqual([['api', 2, 'ship', 'soon']]);
     expect(out.parts[1].rows).toEqual([['api', 'ann', 'Ann', 'idle', 'no'], ['api', 'gone', null, null, 'no']]);
     expect(out.parts[2].rows.map((r: unknown[]) => [r[0], r[6]])).toEqual([[4, ''], [1, 'm3']]);
     expect(out.parts[3].rows.map((r: unknown[]) => r[0])).toEqual([3, 1]);

@@ -39,6 +39,7 @@ export function groupSheet(ctx, at, title = 'Groups') {
     ['Conversation', 'id', (g) => g.threadId], ['Threads', 'number', (g) => g.threads], ['Decisions', 'number', (g) => g.decisions],
     ['Threads waiting', 'number', (g) => g.waiting], ['Messages in 7 days', 'number', (g) => g.week], ['Last message', 'time', (g) => g.lastAt],
     ['Who starts threads', 'text', (g) => g.starters ?? 'all'],
+    ['Description', 'text', (g) => g.description], ['Note', 'text', (g) => g.note],
   ]);
 }
 

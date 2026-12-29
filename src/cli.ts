@@ -63,7 +63,7 @@ const REPLY_USAGE = 'usage: murmur reply <message id> <body...> [--as <handle>] 
 const NAME_USAGE = 'usage: murmur name <handle>   (renames the agent session this runs in)';
 const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads) | thread <id> --group <name> | thread <id> --no-group | thread <id> --remove <handle> | thread <id> --add <handle>';
 const GROUPS_USAGE =
-  'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name> | groups starters <name> owner|all';
+  'usage: murmur groups [list] | groups create <name> | groups add <name> <members...> | groups remove <name> <members...> | groups delete <name> | groups starters <name> owner|all | groups about <name> [--description <text>] [--note <text>]';
 const DASHBOARD_USAGE = 'usage: murmur dashboard [--port <0-65535>] [--no-open] | dashboard --code | dashboard --at-login on|off';
 const EXPORT_USAGE =
   'usage: murmur export thread <id> | group <name> | session <handle> | search <words> | usage | health | sessions | groups | map | all\n' +
@@ -177,6 +177,7 @@ function printUsage(err: Sink): void {
     '         one page from which a fresh session goes on; without a name, for the session it runs in',
     '  groups [list] | groups create <name> | groups add <name> <members...>',
     '         | groups remove <name> <members...> | groups delete <name> | groups starters <name> owner|all',
+  '         | groups about <name> [--description <text>] [--note <text>]',
     '  export <what> [--as html|json|csv|svg] [--out <file or folder>] [--no-paths]  write thread <id>, group <name>,',
     '         session <handle>, search <words>, usage, health, sessions, groups, map or all to files;',
     '         --no-paths leaves out folders, session ids and machine names; handles stay (also one made from a',
@@ -1311,35 +1312,60 @@ async function writeHandoff(result: HandoffResult, file: string | undefined, out
 
 // Runs one groups action and returns one formatted line per group, exactly as
 // the groups view prints them; the slash discovery view reuses the list form.
-async function groupsLines(action: GroupAction, name?: string, members?: string[], starters?: GroupsMessage['starters']): Promise<string[]> {
+async function groupsRequest(action: GroupAction, name?: string, members?: string[], extra: Partial<Pick<GroupsMessage, 'starters' | 'description' | 'note'>> = {}): Promise<GroupsResult[]> {
   const client = await connectCli();
   try {
     // The owner's to set: run inside an agent's session, this speaks as that session and is refused.
-    if (starters !== undefined) {
+    if (Object.keys(extra).length > 0) {
       await client.request<RegisterResult>(identityMessage(null, 'session'));
     }
-    const msg: Omit<GroupsMessage, 'v' | 'id'> = { type: 'groups', action };
+    const msg: Omit<GroupsMessage, 'v' | 'id'> = { type: 'groups', action, ...extra };
     if (name !== undefined) {
       msg.name = name;
     }
     if (members !== undefined) {
       msg.members = members;
     }
-    if (starters !== undefined) {
-      msg.starters = starters;
-    }
-    const groups = await client.request<GroupsResult[]>(msg);
-    return groups.map((group) => {
-      const memberText = group.members.length > 0 ? ' ' + group.members.join(', ') : '';
-      return group.name + ':' + memberText;
-    });
+    return await client.request<GroupsResult[]>(msg);
   } finally {
     client.close();
   }
 }
 
+const groupLine = (group: GroupsResult): string =>
+  group.name + ':' + (group.members.length > 0 ? ' ' + group.members.join(', ') : '') + (group.description === undefined ? '' : ' (' + group.description + ')');
+
+async function cmdGroupsAbout(args: string[], out: Sink, err: Sink): Promise<number> {
+  const [name, ...flags] = args;
+  const patch: { description?: string | null; note?: string | null } = {};
+  for (let i = 0; i < flags.length; i += 2) {
+    const [flag, value] = [flags[i], flags[i + 1]];
+    if ((flag !== '--description' && flag !== '--note') || value === undefined) {
+      err('murmur groups about: expected --description <text> or --note <text>\n' + GROUPS_USAGE + '\n');
+      return 1;
+    }
+    patch[flag === '--note' ? 'note' : 'description'] = value === '' ? null : value;
+  }
+  if (name === undefined) {
+    err('murmur groups about: missing group name\n' + GROUPS_USAGE + '\n');
+    return 1;
+  }
+  const changes = flags.length > 0;
+  const groups = await groupsRequest(changes ? 'about' : 'list', changes ? name : undefined, undefined, patch);
+  const found = groups.find((g) => g.name === name.replace(/^@/, ''));
+  if (found === undefined) {
+    err('murmur groups about: unknown group: ' + name + '\n');
+    return 1;
+  }
+  out('description: ' + (found.description ?? '') + '\nnote: ' + (found.note ?? '') + '\n');
+  return 0;
+}
+
 async function cmdGroups(args: string[], out: Sink, err: Sink): Promise<number> {
   const sub = args[0];
+  if (sub === 'about') {
+    return cmdGroupsAbout(args.slice(1), out, err);
+  }
   let action: GroupAction = 'list';
   let name: string | undefined;
   let members: string[] | undefined;
@@ -1377,9 +1403,8 @@ async function cmdGroups(args: string[], out: Sink, err: Sink): Promise<number> 
     err('murmur groups: unknown action: ' + sub + '\n' + GROUPS_USAGE + '\n');
     return 1;
   }
-  const lines = await groupsLines(action, name, members, starters);
-  for (const line of lines) {
-    out(line + '\n');
+  for (const group of await groupsRequest(action, name, members, starters === undefined ? {} : { starters })) {
+    out(groupLine(group) + '\n');
   }
   return 0;
 }
@@ -1418,7 +1443,7 @@ async function cmdSlash(args: string[], out: Sink, err: Sink): Promise<number> {
     return cmdSend(words, out, err, 'owner');
   }
   const peers = await statusLines();
-  const groups = await groupsLines('list');
+  const groups = (await groupsRequest('list')).map(groupLine);
   out(SLASH_USAGE + '\n');
   out('\npeers:\n');
   for (const line of peers) {

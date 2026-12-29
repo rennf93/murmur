@@ -124,6 +124,9 @@ interface GroupRecord {
   created_at: number;
   thread_id: number | null;
   starters: 'owner' | null;
+  description: string | null;
+  note: string | null;
+  about_at: number | null;
 }
 
 interface HandleRecord {
@@ -254,6 +257,8 @@ export interface SearchFilters {
 }
 
 export interface ThreadFilters {
+  // Only these threads.
+  ids?: number[];
   group?: string;
   filter?: ThreadFilter;
   participant?: string;
@@ -315,6 +320,20 @@ CREATE TABLE IF NOT EXISTS about_seen (
   thread_id INTEGER NOT NULL,
   at INTEGER NOT NULL,
   PRIMARY KEY (handle, thread_id)
+);
+-- Which version of a group's description and note a session was told at its start.
+CREATE TABLE IF NOT EXISTS group_seen (
+  group_name TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (group_name, handle)
+);
+-- What the owner pinned, under the first part of a chain. message_id 0: the thread itself.
+CREATE TABLE IF NOT EXISTS pins (
+  thread_id INTEGER NOT NULL,
+  message_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (thread_id, message_id)
 );
 -- The last notification the phone got for a conversation (a thread's first part). topic '': cleared since.
 CREATE TABLE IF NOT EXISTS ntfy_sent (
@@ -539,6 +558,11 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['threads', 'about_at', 'INTEGER'],
   ['usage_spent', 'compactions', 'INTEGER NOT NULL DEFAULT 0'],
   ['threads', 'handoff', 'TEXT'],
+  // What the group is for and the owner's note to its members.
+  ['groups', 'description', 'TEXT'],
+  ['groups', 'note', 'TEXT'],
+  // When either last changed.
+  ['groups', 'about_at', 'INTEGER'],
 ];
 
 // Each rootless reply gets the root of what it answers, down every chain; the rest are their own.
@@ -1128,9 +1152,9 @@ export class Store {
         );
         db.pragma('user_version = 5');
       }
-      // Step 6 is the roots, the channels and the purposes above.
-      if ((db.pragma('user_version', { simple: true }) as number) < 6) {
-        db.pragma('user_version = 6');
+      // Step 6 is the roots, the channels and the purposes above; 7 the pins and what groups are for.
+      if ((db.pragma('user_version', { simple: true }) as number) < 7) {
+        db.pragma('user_version = 7');
       }
       // Replies an older version left at delivered count as read. Idempotent.
       db.exec(
@@ -1197,6 +1221,7 @@ export class Store {
       // Replaced: a pruned peer of that name may have left marks behind.
       this.stmt('UPDATE OR REPLACE told SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE OR REPLACE about_seen SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
+      this.stmt('UPDATE OR REPLACE group_seen SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE threads SET direct = ? WHERE direct = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE deliveries SET recipient = ? WHERE recipient = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(newHandle, oldHandle);
@@ -1236,6 +1261,11 @@ export class Store {
         'ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at)',
       ).run(into, from);
       this.stmt('DELETE FROM about_seen WHERE handle = ?').run(from);
+      this.stmt(
+        'INSERT INTO group_seen (group_name, handle, at) SELECT group_name, ?, at FROM group_seen WHERE handle = ? ' +
+        'ON CONFLICT (group_name, handle) DO UPDATE SET at = MAX(at, excluded.at)',
+      ).run(into, from);
+      this.stmt('DELETE FROM group_seen WHERE handle = ?').run(from);
       // Of two channels the target's stays. The other keeps counting by conversation, so nothing in it is answered by the change.
       this.stmt('UPDATE threads SET general = 1, direct = NULL WHERE direct = ? AND EXISTS (SELECT 1 FROM threads WHERE direct = ?)').run(from, into);
       this.stmt('UPDATE threads SET direct = ? WHERE direct = ?').run(into, from);
@@ -1483,6 +1513,7 @@ export class Store {
   deleteGroup(name: string): void {
     const drop = this.db.transaction(() => {
       this.stmt('DELETE FROM group_members WHERE group_name = ?').run(name);
+      this.stmt('DELETE FROM group_seen WHERE group_name = ?').run(name);
       // Cleared by hand, so never filed again. The mark is the owner's: who asks for a delete is not passed this far.
       this.stmt('UPDATE threads SET group_name = NULL, filed_by = coalesce(filed_by, (SELECT handle FROM peers WHERE is_owner = 1)) WHERE group_name = ?').run(name);
       this.moveLoggedGroup(name, null);
@@ -1499,15 +1530,38 @@ export class Store {
     this.stmt('DELETE FROM group_members WHERE group_name = ? AND handle = ?').run(group, handle);
   }
 
-  listGroups(): { name: string; createdAt: number; threadId: number | null; starters?: 'owner'; members: string[] }[] {
-    const groups = this.stmt('SELECT name, created_at, thread_id, starters FROM groups ORDER BY name ASC').all() as GroupRecord[];
+  listGroups(): { name: string; createdAt: number; threadId: number | null; starters?: 'owner'; description?: string; note?: string; aboutAt?: number; members: string[] }[] {
+    const groups = this.stmt('SELECT name, created_at, thread_id, starters, description, note, about_at FROM groups ORDER BY name ASC').all() as GroupRecord[];
     const membersStmt = this.stmt(
       'SELECT handle FROM group_members WHERE group_name = ? ORDER BY added_at ASC, handle ASC',
     );
     return groups.map((g) => {
       const members = membersStmt.all(g.name) as HandleRecord[];
-      return { name: g.name, createdAt: g.created_at, threadId: g.thread_id, ...(g.starters === null ? {} : { starters: g.starters }), members: members.map((m) => m.handle) };
+      return { name: g.name, createdAt: g.created_at, threadId: g.thread_id, ...(g.starters === null ? {} : { starters: g.starters }), ...(g.description === null ? {} : { description: g.description }), ...(g.note === null ? {} : { note: g.note }), ...(g.about_at === null ? {} : { aboutAt: g.about_at }), members: members.map((m) => m.handle) };
     });
+  }
+
+  // null clears; a field left out stays. at: kept unless a value really changes.
+  setGroupAbout(name: string, patch: { description?: string | null; note?: string | null }, at: number): void {
+    for (const [field, value] of Object.entries(patch)) {
+      const column = field === 'note' ? 'note' : 'description';
+      this.stmt('UPDATE groups SET ' + column + ' = ?, about_at = ? WHERE name = ? AND ' + column + ' IS NOT ?').run(value, at, name, value);
+    }
+  }
+
+  // As knowsAbout: the start told it, or a message of the group delivered to the session as a member since, before beforeId.
+  knowsGroup(handle: string, group: string, at: number, beforeId: number): boolean {
+    const seen = this.stmt('SELECT at FROM group_seen WHERE group_name = ? AND handle = ?').get(group, handle) as { at: number } | undefined;
+    return (seen !== undefined && seen.at >= at) || this.stmt(
+      'SELECT 1 FROM messages m JOIN deliveries d ON d.message_id = m.id AND d.recipient = ? ' +
+      'JOIN group_members g ON g.group_name = ? AND g.handle = d.recipient ' +
+      "WHERE m.id < ? AND m.mode = 'push' AND m.created_at >= MAX(?, g.added_at) " +
+      'AND (m.thread_id IN (SELECT id FROM threads WHERE group_name = g.group_name) OR EXISTS (SELECT 1 FROM json_each(m.groups_json) WHERE value = g.group_name)) LIMIT 1',
+    ).get(handle, group, beforeId, at) !== undefined;
+  }
+
+  sawGroup(handle: string, group: string, at: number): void {
+    this.stmt('INSERT OR REPLACE INTO group_seen (group_name, handle, at) VALUES (?, ?, ?)').run(group, handle, at);
   }
 
   setStarters(group: string, starters: 'owner' | null): void {
@@ -1528,6 +1582,7 @@ export class Store {
     const move = this.db.transaction(() => {
       this.stmt('UPDATE groups SET name = ? WHERE name = ?').run(to, from);
       this.stmt('UPDATE group_members SET group_name = ? WHERE group_name = ?').run(to, from);
+      this.stmt('UPDATE OR REPLACE group_seen SET group_name = ? WHERE group_name = ?').run(to, from);
       this.stmt('UPDATE threads SET group_name = ? WHERE group_name = ?').run(to, from);
       this.moveLoggedGroup(from, to);
       this.stmt(
@@ -1642,6 +1697,27 @@ export class Store {
     this.stmt(
       'INSERT INTO about_seen (handle, thread_id, at) VALUES (?, ' + FIRST_PART_SQL + ', ?) ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at)',
     ).run(handle, threadId, at);
+  }
+
+  setPin(threadId: number, messageId: number, on: boolean, at: number): void {
+    if (on) {
+      this.stmt('INSERT OR IGNORE INTO pins (thread_id, message_id, at) VALUES (' + FIRST_PART_SQL + ', ?, ?)').run(threadId, messageId, at);
+    } else {
+      this.stmt('DELETE FROM pins WHERE thread_id = ' + FIRST_PART_SQL + ' AND message_id = ?').run(threadId, messageId);
+    }
+  }
+
+  // Newest pin first; threadId is the newest part of the chain.
+  listPins(): Array<{ threadId: number; messageId: number; at: number }> {
+    return this.stmt(
+      'SELECT (WITH RECURSIVE c(id) AS (SELECT p.thread_id UNION SELECT t.id FROM threads t JOIN c ON t.continues = c.id) SELECT MAX(id) FROM c) AS threadId, ' +
+      'p.message_id AS messageId, p.at FROM pins p ORDER BY p.at DESC, p.rowid DESC',
+    ).all() as Array<{ threadId: number; messageId: number; at: number }>;
+  }
+
+  pinnedMessages(threadId: number): Set<number> {
+    const rows = this.stmt('SELECT message_id AS n FROM pins WHERE thread_id = ' + FIRST_PART_SQL).all(threadId) as CountRecord[];
+    return new Set(rows.map((r) => r.n));
   }
 
   setHandoff(threadId: number, text: string): void {
@@ -2136,6 +2212,10 @@ export class Store {
     if (opts.group !== undefined) {
       where.push(OWN_OR_ASKED_SQL('m.thread_id'));
       params.push(opts.group, opts.group);
+    }
+    if (opts.ids !== undefined) {
+      where.push('m.thread_id IN (SELECT value FROM json_each(?))');
+      params.push(JSON.stringify(opts.ids));
     }
     if (opts.filter !== undefined) {
       where.push(THREAD_FILTER_SQL[opts.filter]);

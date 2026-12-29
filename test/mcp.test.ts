@@ -568,6 +568,9 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: sent.threadId, name: '' })).toMatchObject({ name: null });
     await call<GroupsResult[]>(sdk, 'murmur_groups', { action: 'create', name: 'mcpcrew' });
     await call<GroupsResult[]>(sdk, 'murmur_groups', { action: 'add', name: 'mcpcrew', members: ['peerone', 'mcpagent'] });
+    stack.store.setGroupAbout('mcpcrew', { description: 'ship', note: 'soon' }, 1);
+    const crews = await call<GroupsResult[]>(sdk, 'murmur_groups', { action: 'list' });
+    expect(crews.map((g) => Object.keys(g))).toEqual([['name', 'members', 'createdAt', 'threadId']]);
     const first = await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'one' });
     expect((await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'two' })).threadId).toBe(first.threadId);
     const aside = await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'three', topic: 'limits page', purpose: 'what the page says' });

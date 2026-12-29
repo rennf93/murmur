@@ -15,7 +15,7 @@ import type { Models, ToolOptions } from './models.js';
 import { Ntfy } from './ntfy.js';
 import type { NativeSendResult } from './native.js';
 import { ProofWatcher } from './proof.js';
-import type { MessageRow, SessionRow, Store } from './store.js';
+import type { MessageRow, SessionRow, Store, ThreadFilters } from './store.js';
 import { defaultWake } from './wake.js';
 import type { WakeFn } from './wake.js';
 import {
@@ -65,6 +65,7 @@ import type {
   NotificationEvent,
   NotificationPayload,
   PeerResult,
+  PinsResult,
   PushEvent,
   PruneResult,
   PushPayload,
@@ -188,7 +189,7 @@ const SESSION_EVENTS: readonly HookEvent[] = [...HOOK_EVENTS, 'ask', 'answered']
 const DELIVERY_MODES: readonly DeliveryMode[] = ['push', 'notify', 'silent'];
 const THREAD_STATES: readonly ThreadState[] = ['open', 'resolved'];
 const VERDICTS: readonly Verdict[] = ['agree', 'disagree', 'info', 'choice'];
-const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters'];
+const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters', 'about'];
 const WAIT_UNTILS: readonly WaitUntil[] = ['all_replied', 'any_replied'];
 
 // What each answer counts as; a request not listed counts nothing.
@@ -773,6 +774,9 @@ export class Broker {
       case 'thread':
         this.answer(conn, id, type, this.handleThread(conn, rec));
         return;
+      case 'pin':
+        this.answer(conn, id, type, this.handlePin(conn, rec));
+        return;
       case 'thread-update': {
         const result = await this.handleThreadUpdate(conn, rec);
         this.ntfy.poke();
@@ -1278,7 +1282,8 @@ export class Broker {
       ...(messageId === undefined ? {} : { root: this.core.rootOf(messageId) }),
       ...(view.direct === undefined ? {} : { earlier: this.core.earlier(view.direct) }),
     };
-    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(shown, threadId) : shown;
+    const marked = this.isOwner(conn) ? this.core.withPins(shown, threadId) : shown;
+    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(marked, threadId) : marked;
   }
 
   private async handleThreadUpdate(conn: ConnState, rec: Record<string, unknown>): Promise<ThreadInfo> {
@@ -1401,9 +1406,7 @@ export class Broker {
     const kinds = optKinds(rec);
     const text = optString(rec, 'text');
     const words = wordsOf(optString(rec, 'words') ?? '');
-    const owner = this.isOwner(conn);
-    const listed = this.core.threadList(Math.min(limit, THREADS_MAX), before, pendingFor, {
-      ...(owner ? { titles: true as const } : {}),
+    return this.threadRows(conn, Math.min(limit, THREADS_MAX), before, pendingFor, {
       ...(group === undefined ? {} : { group }),
       ...(filter === undefined ? {} : { filter }),
       ...(participant === undefined ? {} : { participant }),
@@ -1411,7 +1414,28 @@ export class Broker {
       ...(text === undefined ? {} : { text }),
       ...(words.length === 0 ? {} : { words }),
     });
+  }
+
+  // The rows of a thread list; the owner's carry titles.
+  private threadRows(conn: ConnState, limit: number, before: { lastAt: number; threadId: number } | undefined, pendingFor: string | undefined, filters: ThreadFilters): ThreadListEntry[] {
+    const owner = this.isOwner(conn);
+    const listed = this.core.threadList(limit, before, pendingFor, { ...(owner ? { titles: true as const } : {}), ...filters });
     return owner ? listed.map((t) => ({ ...t, ...this.core.titled(t.threadId) })) : listed;
+  }
+
+  private handlePin(conn: ConnState, rec: Record<string, unknown>): PinsResult {
+    this.requireOwner(conn, 'pins');
+    const threadId = optNumber(rec, 'threadId');
+    const messageId = optNumber(rec, 'messageId');
+    const on = optBool(rec, 'on');
+    if (threadId !== undefined || messageId !== undefined) {
+      if (on === undefined || (threadId !== undefined && messageId !== undefined)) {
+        throw badRequest('a pin takes threadId or messageId, not both, and on');
+      }
+      this.core.pin(threadId, messageId, on);
+    }
+    // The rows carry pending and kinds, as the dashboard's thread list asks for them.
+    return { pins: this.core.pins((ids) => this.threadRows(conn, ids.length, undefined, conn.handle!, { ids })) };
   }
 
   private handleCollect(conn: ConnState, rec: Record<string, unknown>): CollectResult {
@@ -1427,6 +1451,19 @@ export class Broker {
     if (action === 'starters') {
       this.requireOwner(conn, 'sets who starts threads in a group');
     }
+    const about: { description?: string | null; note?: string | null } = {};
+    if (action === 'about') {
+      this.requireOwner(conn, 'changes what a group is for');
+      for (const field of ['description', 'note'] as const) {
+        const value = rec[field];
+        if (value !== undefined && value !== null && typeof value !== 'string') {
+          throw badRequest(field + ' must be a string or null');
+        }
+        if (value !== undefined) {
+          about[field] = value;
+        }
+      }
+    }
     const starters = action === 'starters' ? reqEnum(rec, 'starters', ['all', 'owner'] as const) : undefined;
     const name = optString(rec, 'name');
     // Deleted and made again, the group would have lost its setting.
@@ -1441,6 +1478,7 @@ export class Broker {
       ...(rec.threadId === undefined ? {} : { threadId: reqNumberOrNull(rec, 'threadId') }),
       ...(detail === undefined ? {} : { detail }),
       ...(starters === undefined ? {} : { starters }),
+      ...about,
     });
     // The group's topic goes with its name, or with the group.
     const bare = (v: string): string => v.replace(/^@/, '');
@@ -1575,13 +1613,11 @@ export class Broker {
   }
 
   private groupsAtStart(handle: string): Pick<SessionResult, 'intro'> {
-    const groups = this.core.groupsOf(handle);
-    if (groups.length === 0) {
+    const { named, notes } = this.core.groupsAtStart(handle);
+    if (named.length === 0) {
       return {};
     }
-    const answerOnly = this.core.answerOnly(handle);
-    const named = groups.map((g) => '@' + g + (answerOnly.includes(g) ? ' (only ' + this.ownerHandle() + ' starts threads there)' : ''));
-    return { intro: 'murmur: you are ' + handle + ', in ' + named.join(', ') + '. Write to a group by that name.' };
+    return { intro: 'murmur: you are ' + handle + ', in ' + named.join(', ') + '. Write to a group by that name.' + notes };
   }
 
   private requireOwner(conn: ConnState, does: string): void {

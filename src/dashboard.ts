@@ -61,8 +61,8 @@ export interface Dashboard {
 }
 
 const BODY_LIMIT = 64 * 1024;
-const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/peer', '/api/prune', '/api/thread-update', '/api/settings', '/api/deeper']);
-const GROUP_WRITES = ['create', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters'];
+const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/peer', '/api/prune', '/api/thread-update', '/api/pin', '/api/settings', '/api/deeper']);
+const GROUP_WRITES = ['create', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters', 'about'];
 const BACKFILL = 200;
 const THREAD_PAGE = 30;
 const SETTING_MAX = 60;
@@ -604,6 +604,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             ...(beforeAt === undefined ? {} : { before: { lastAt: beforeAt, threadId: beforeId } }),
           });
         }
+        case '/api/pins':
+          return client.request({ type: 'pin' });
         case '/api/inbox': {
           const handle = q.get('handle') ?? '';
           return client.request({ type: 'inbox', unreadOnly: true, ...(handle === '' ? {} : { handle }) });
@@ -673,7 +675,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           if (!GROUP_WRITES.includes(b.action as string)) {
             throw new MurmurError('bad_request', 'action must be one of ' + GROUP_WRITES.join(', '));
           }
-          return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members', 'to', 'threadId', 'starters') });
+          return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members', 'to', 'threadId', 'starters', 'description', 'note') });
         case '/api/peer':
           return client.request({ type: 'peer', ...optional('action', 'handle', 'handles', 'to', 'into', 'role') });
         case '/api/prune':
@@ -682,6 +684,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           return askAssistant({ type: 'commits', action: 'deeper', query: b.query });
         case '/api/thread-update':
           return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived', 'group', 'left', 'handle', 'purpose', 'note') });
+        case '/api/pin':
+          return client.request({ type: 'pin', ...optional('threadId', 'messageId', 'on') });
         case '/api/settings': {
           // The owner register path sets both; an empty role is stored as '' and reads as none.
           const display = b.display === undefined ? undefined : setting(b.display, 'display', 1);

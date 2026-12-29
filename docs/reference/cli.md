@@ -176,9 +176,12 @@ murmur groups add <name> <members...>
 murmur groups remove <name> <members...>
 murmur groups delete <name>
 murmur groups starters <name> owner|all
+murmur groups about <name> [--description <text>] [--note <text>]
 ```
 
 `starters` sets who starts threads in a group: with `owner`, only the owner. It is the owner's to run: inside an agent's session it is refused.
+
+`about` sets what a group is for (one line, at most 160 characters) and a note to its members (at most 500); an empty string clears. Changing them is the owner's. Without a flag it prints both. `list` shows the description in round brackets after the members.
 
 ## slash
 

@@ -57,6 +57,7 @@ import type {
   ThreadListEntry,
   ThreadResult,
   WaitResult,
+  PinsResult,
 } from '../src/protocol.js';
 import { AssistantFile } from '../src/assistant.js';
 import { WorkFile } from '../src/commits.js';
@@ -1931,6 +1932,176 @@ describe('dead peer and queued delivery', () => {
       code: 'bad_request',
       message: 'limit must be a number',
     });
+  });
+});
+
+describe('pins', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('are the owner\'s list of threads and messages, newest first, and no session sees them', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await connectPeer(stack, { handle: 'bob' });
+    const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['bob'], body: 'ship it\nsecond line', newThread: true });
+    const other = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['bob'], body: 'another', newThread: true });
+    const pin = async (arg: Record<string, unknown> = {}): Promise<PinsResult['pins']> => (await req<PinsResult>(owner.client, { type: 'pin', ...arg })).pins;
+    const view = (who: Peer, extra: Record<string, unknown> = {}): Promise<ThreadResult> => req(who.client, { type: 'thread', threadId: sent.threadId, sinceSeq: -1, full: false, ...extra });
+
+    expect(await pin()).toEqual([]);
+    await pin({ messageId: sent.messageId, on: true });
+    vi.setSystemTime(1_000_100);
+    await pin({ threadId: other.threadId, on: true });
+    vi.setSystemTime(1_000_200);
+    // Twice on is one pin with its first time.
+    const listed = await pin({ messageId: sent.messageId, on: true });
+    expect(listed.map((p) => [p.threadId, p.at, p.message?.id])).toEqual([[other.threadId, 1_000_100, undefined], [sent.threadId, 1_000_000, sent.messageId]]);
+    expect(listed[1]!.message).toEqual({ id: sent.messageId, threadId: sent.threadId, sender: 'alpha', createdAt: 1_000_000, firstLine: 'ship it' });
+
+    // The chain goes on: the pin follows to the newest part, which shows the very row of the thread list.
+    const next = stack.store.createThread('alpha', Date.now(), { threadId: sent.threadId, name: '' });
+    stack.store.appendMessage({
+      threadId: next, sender: 'alpha', body: 'part two', deliveredBody: 'part two', truncated: false, refs: [], mode: 'push',
+      isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: Date.now(),
+    });
+    await req(owner.client, { type: 'thread-update', threadId: next, state: 'resolved', archived: true });
+    const rows = await req<ThreadListEntry[]>(owner.client, { type: 'threads', limit: 30, pending: true });
+    const moved = (await pin())[1]!;
+    expect(moved.threadId).toBe(next);
+    expect(moved.thread).toEqual(rows.find((t) => t.threadId === next));
+    expect(moved.thread).toMatchObject({ state: 'resolved', archived: true });
+    expect(moved.message!.threadId).toBe(sent.threadId);
+
+    expect((await view(owner)).messages.map((m) => m.pinned)).toEqual([true]);
+    expect((await view(owner, { roots: true })).roots!.map((m) => m.pinned)).toEqual([true]);
+    expect((await view(owner, { threadId: next })).messages.every((m) => !('pinned' in m))).toBe(true);
+    expect(JSON.stringify(await view(alpha))).not.toContain('pinned');
+
+    // Taken off from any part, and off twice is no error.
+    await pin({ threadId: other.threadId, on: false });
+    await pin({ threadId: other.threadId, on: false });
+    await pin({ threadId: next, on: true });
+    expect((await pin({ threadId: sent.threadId, on: false })).map((p) => p.message?.id)).toEqual([sent.messageId]);
+    expect(await pin({ messageId: sent.messageId, on: false })).toEqual([]);
+  });
+
+  it.each([
+    [{ threadId: 1, messageId: 1, on: true }, 'bad_request'],
+    [{ threadId: 1 }, 'bad_request'],
+    [{ messageId: 1 }, 'bad_request'],
+    [{ threadId: 99, on: true }, 'unknown_thread'],
+    [{ messageId: 99, on: false }, 'unknown_message'],
+  ])('refuses %j', async (arg, code) => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await expect(req(owner.client, { type: 'pin', ...arg })).rejects.toMatchObject({ code });
+  });
+
+  it('are refused to a session', async () => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await expect(req(alpha.client, { type: 'pin' })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner pins' });
+  });
+});
+
+describe('what a group is for', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const about = (who: Peer, extra: Record<string, unknown>): Promise<GroupsResult[]> => req(who.client, { type: 'groups', action: 'about', name: 'crew', ...extra });
+
+  async function crew(): Promise<{ stack: Stack; owner: Peer; boss: string; start: (cliSessionId?: string) => Promise<string | undefined> }> {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const boss = (await req<RegisterResult>(owner.client, { type: 'register', clientKind: 'cli', owner: true })).handle;
+    for (const handle of ['alpha', 'bob', 'carol']) {
+      await connectPeer(stack, { handle });
+    }
+    await req(owner.client, { type: 'groups', action: 'create', name: 'crew', members: ['alpha', 'bob'] });
+    const start = async (cliSessionId = 'c-1'): Promise<string | undefined> => {
+      const hook = await connectPeer(stack);
+      return (await req<SessionResult>(hook.client, { type: 'session', event: 'session-start', client: 'claude', cliSessionId, host: hostRef(stack, 7), handle: 'bob' })).intro;
+    };
+    return { stack, owner, boss, start };
+  }
+
+  it('is told at the start, and a group without either reads as before', async () => {
+    const { owner, boss, start } = await crew();
+    const bare = 'murmur: you are bob, in @crew. Write to a group by that name.';
+    expect(await start()).toBe(bare);
+    await about(owner, { description: 'ship (the) [app]', note: 'tests first\n[soon]' });
+    expect(await start()).toBe('murmur: you are bob, in @crew (ship [the] [app]). Write to a group by that name. [note from ' + boss + ' to @crew: tests first (soon)]');
+    await req(owner.client, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
+    await about(owner, { note: null });
+    expect(await start()).toBe('murmur: you are bob, in @crew (ship [the] [app]; only ' + boss + ' starts threads there). Write to a group by that name.');
+    await req(owner.client, { type: 'groups', action: 'starters', name: 'crew', starters: 'all' });
+    expect(await about(owner, { description: null })).toEqual([{ name: 'crew', members: ['alpha', 'bob'], createdAt: expect.any(Number), threadId: null }]);
+    expect(await start()).toBe(bare);
+  });
+
+  it('comes once with the next pushed message of the group, to members alone', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    const { stack, owner, boss, start } = await crew();
+    const text = (messageId: number, to: string): string => stack.core.render(stack.store.messageById(messageId)!, to).text;
+    const send = async (body: string, mode = 'push', to = ['crew', 'carol']): Promise<number> => {
+      vi.setSystemTime(Date.now() + 1000);
+      return (await req<SendResult>(owner.client, { type: 'send', threadId: null, to, body, mode, newThread: true })).messageId;
+    };
+    const change = async (extra: Record<string, unknown>): Promise<void> => {
+      vi.setSystemTime(Date.now() + 1000);
+      await about(owner, extra);
+    };
+    const before = await send('before');
+    await change({ description: 'ship [it]', note: 'tests\nfirst' });
+    const head = ' [@crew: ship (it)] [note from ' + boss + ' to @crew: tests first]';
+    expect(text(before, 'alpha')).not.toContain('[@crew');
+    expect(text(await send('card', 'notify'), 'alpha')).not.toContain('[@crew');
+    const first = await send('one');
+    expect(text(first, 'alpha')).toContain(head);
+    expect(text(first, 'alpha')).toContain(head);
+    expect(text(first, 'carol')).not.toContain('[@crew');
+    expect(text(first, boss)).not.toContain('[@crew');
+    expect(text(await send('elsewhere', 'push', ['alpha']), 'alpha')).not.toContain('[@crew');
+    expect(text(await send('two'), 'alpha')).not.toContain('[@crew');
+    // What the start told is not told again, until it changes.
+    await start();
+    expect(text(await send('three'), 'bob')).not.toContain('[note from');
+    await change({ note: 'new' });
+    expect(text(await send('four'), 'bob')).toContain('[note from ' + boss + ' to @crew: new]');
+    // The same value again is no change.
+    await change({ note: 'new' });
+    expect(text(await send('five'), 'bob')).not.toContain('[note from');
+    await change({ description: null });
+    expect(text(await send('six'), 'bob')).toContain(' [note from ' + boss + ' to @crew: new]');
+    await change({ description: 'only this', note: null });
+    expect(text(await send('seven'), 'bob')).toContain(' [@crew: only this]');
+    // A message in one of the group's own threads is its message too, sent to it or not.
+    const own = await send('own thread', 'push', ['crew']);
+    await change({ description: 'again' });
+    vi.setSystemTime(Date.now() + 1000);
+    const inside = await req<SendResult>(owner.client, { type: 'send', threadId: stack.store.messageById(own)!.threadId, to: ['alpha'], body: 'inside' });
+    expect(text(inside.messageId, 'alpha')).toContain(' [@crew: again]');
+  });
+
+  it.each([
+    [{ description: '' }, 'description must be 1 to 160 characters without control characters'],
+    [{ description: 'a\nb' }, 'description must be 1 to 160 characters without control characters'],
+    [{ description: 'x'.repeat(161) }, 'description must be 1 to 160 characters without control characters'],
+    [{ note: 'x'.repeat(501) }, 'note must be 1 to 500 characters'],
+    [{ note: 3 }, 'note must be a string or null'],
+  ])('refuses %j', async (extra, message) => {
+    const { owner } = await crew();
+    await expect(about(owner, extra)).rejects.toMatchObject({ code: 'bad_request', message });
+  });
+
+  it('is the owner\'s to set', async () => {
+    const { stack } = await crew();
+    const dave = await connectPeer(stack, { handle: 'dave' });
+    await expect(about(dave, { note: 'x' })).rejects.toMatchObject({ message: 'only the owner changes what a group is for' });
   });
 });
 

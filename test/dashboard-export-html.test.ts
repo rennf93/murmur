@@ -63,11 +63,11 @@ describe('the HTML of an export', () => {
 
   it('says who wrote, when, what it answers and replaces, who got it and what it points to', () => {
     const html = page([talk([
-      message(1, 'a', { kind: 'decision' }),
+      message(1, 'a', { kind: 'decision', pinned: true }),
       message(2, 'b', { sender: 'bob', verdict: 'agree', inReplyTo: 1, supersedes: 99, references: ['r1', 'r2'],
         deliveries: [{ recipient: 'ann', state: 'replied' }] }),
     ], { replaced: { 1: 2, 2: 50 } })]);
-    expect(html).toContain('<b>Ann</b> <span>ann</span> <time>2026-12-25 10:30:00 +01:00</time> <span>m1</span><span class="badge">decision</span>');
+    expect(html).toContain('<b>Ann</b> <span>ann</span> <time>2026-12-25 10:30:00 +01:00</time> <span>m1</span><span class="badge">decision</span><span class="badge">pinned</span>');
     expect(html).toContain('<b>bob</b> <time>');
     expect(html).toContain('<div class="facts"><strong>Replaced by <a href="#m2">m2</a></strong></div>');
     expect(html).toContain('<div class="facts">Answers <a href="#m1">m1</a> \u00b7 Replaces m99 \u00b7 <strong>Replaced by m50</strong> \u00b7 '

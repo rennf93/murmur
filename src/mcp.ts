@@ -24,6 +24,7 @@ import type {
   DeliveredMessage,
   DeliveredResult,
   GroupsMessage,
+  GroupsResult,
   MessageKind,
   RegisterMessage,
   RegisterResult,
@@ -338,7 +339,8 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
     if (args.members !== undefined) {
       msg.members = args.members;
     }
-    return textResult(await client.request<unknown>(msg));
+    // What a group is for is left out: it would cost every session tokens.
+    return textResult((await client.request<GroupsResult[]>(msg)).map(({ description, note, ...group }) => group));
   });
 
   server.registerTool('murmur_status', {

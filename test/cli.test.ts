@@ -790,6 +790,32 @@ describe('groups', () => {
     expect(await runCli(['groups', 'delete', 'news'], capture().io)).toBe(0);
   });
 
+  it('says what a group is for', async () => {
+    const run = async (...args: string[]): Promise<string> => {
+      const c = capture();
+      expect(await runCli(['groups', ...args], c.io)).toBe(0);
+      return c.out.join('');
+    };
+    await run('create', 'news');
+    expect(await run('about', 'news', '--description', 'what ships', '--note', 'be brief')).toBe('description: what ships\nnote: be brief\n');
+    expect(await run('list')).toBe('news: (what ships)\n');
+    expect(await run('about', '@news', '--note', '')).toBe('description: what ships\nnote: \n');
+    expect(await run('about', 'news', '--description', '')).toBe('description: \nnote: \n');
+    expect(await run('about', 'news')).toBe('description: \nnote: \n');
+    await run('delete', 'news');
+  });
+
+  it.each([
+    [['news', '--note'], 'expected --description <text> or --note <text>'],
+    [['news', '--colour', 'red'], 'expected --description <text> or --note <text>'],
+    [[], 'missing group name'],
+    [['nope'], 'unknown group: nope'],
+  ])('refuses about %j', async (args, message) => {
+    const bad = capture();
+    expect(await runCli(['groups', 'about', ...args], bad.io)).toBe(1);
+    expect(bad.err.join('')).toContain(message);
+  });
+
   it.each([[['news']], [['news', 'nobody']], [[]]])('refuses starters %j', async (args) => {
     const bad = capture();
     expect(await runCli(['groups', 'starters', ...args], bad.io)).toBe(1);

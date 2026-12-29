@@ -32,7 +32,7 @@ export type ClientKind = 'mcp' | 'cli' | 'hook' | 'adapter';
 export type CliName = 'claude' | 'codex' | 'gemini' | 'zcode' | 'opencode' | 'hummin' | 'other';
 export const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'opencode', 'hummin', 'other'];
 export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'session-end' | 'ask' | 'answered';
-export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation' | 'starters';
+export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation' | 'starters' | 'about';
 export type WaitUntil = 'all_replied' | 'any_replied';
 export type MessageKind = 'decision' | 'pivot' | 'action' | 'question' | 'answer' | 'status' | 'blocker' | 'fyi';
 export const MESSAGE_KINDS: readonly MessageKind[] = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
@@ -134,6 +134,8 @@ export type ErrorCode =
 export type OwnerBy = 'dashboard' | 'command';
 
 export interface MessageSummary {
+  // Only in the owner's thread answer.
+  pinned?: true;
   id: number;
   threadId: number;
   seq: number;
@@ -494,6 +496,9 @@ export interface GroupsResult {
   threadId: number | null;
   // Set when only the owner starts threads in the group.
   starters?: 'owner';
+  // What the group is for, and the owner's note to its members.
+  description?: string;
+  note?: string;
   // The rest only with detail. The latest message and how many in the last 7
   // days are of the group's own threads; unanswered counts the deliveries there
   // and in threads that asked it that a member has not answered, without fyi and status.
@@ -864,6 +869,29 @@ export interface ThreadUpdateMessage {
   note?: string | null;
 }
 
+// Owner only. With neither id: the pins. With one id and on: sets or takes off, then the pins.
+export interface PinMessage {
+  v: number;
+  id: number;
+  type: 'pin';
+  threadId?: number;
+  messageId?: number;
+  on?: boolean;
+}
+
+export interface Pin {
+  at: number;
+  // The newest part of the pinned chain, and its row as threads lists it.
+  threadId: number;
+  thread: ThreadListEntry;
+  // Set for a pinned message; threadId is the part it stands in.
+  message?: { id: number; threadId: number; sender: string; createdAt: number; firstLine: string };
+}
+
+export interface PinsResult {
+  pins: Pin[];
+}
+
 export interface CollectMessage {
   v: number;
   id: number;
@@ -892,6 +920,9 @@ export interface GroupsMessage {
   threadId?: number | null;
   // starters: who starts threads in the group.
   starters?: 'all' | 'owner';
+  // about, the owner only: null clears, a field left out stays.
+  description?: string | null;
+  note?: string | null;
   // Each group also has lastAt, last, week, unanswered and archived.
   detail?: boolean;
 }
@@ -1343,6 +1374,7 @@ export type ClientMessage =
   | SendMessage
   | ReplyMessage
   | AckMessage
+  | PinMessage
   | ReadMessage
   | InboxMessage
   | ThreadMessage

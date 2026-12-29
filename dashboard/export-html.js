@@ -89,7 +89,7 @@ function facts(m, talk, seen) {
 }
 function message(m, talk, seen, zone) {
   const badge = (v) => (v ? tag('span', esc(v), cls('badge')) : '');
-  const head = who(talk, m.sender) + ' ' + tag('time', when(m.createdAt, zone)) + ' ' + tag('span', 'm' + esc(m.id)) + badge(m.kind) + badge(m.verdict);
+  const head = who(talk, m.sender) + ' ' + tag('time', when(m.createdAt, zone)) + ' ' + tag('span', 'm' + esc(m.id)) + badge(m.kind) + badge(m.verdict) + badge(m.pinned && 'pinned');
   const names = talk.tags ? new Set([...Object.keys(talk.names), ...talk.groups]) : null;
   return tag('article', tag('div', head, cls('head')) + tag('div', facts(m, talk, seen), cls('facts'))
     + tag('div', blocks(read(m.body, names), seen), cls('prose')), cls('msg') + ' id="m' + esc(m.id) + '"');

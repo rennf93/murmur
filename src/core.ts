@@ -35,6 +35,7 @@ import {
   renderDelivery,
   replyFooter,
   truncateForDelivery,
+  type Pin,
 } from './protocol.js';
 import { handoff } from './handoff.js';
 import { tagsIn } from './tags.js';
@@ -319,12 +320,15 @@ const PURPOSE_MAX = 160;
 const NOTE_MAX = 500;
 
 // A purpose is one line; a note may have line breaks.
-function checkAbout(what: 'purpose' | 'note', text: string, max: number): void {
+function checkAbout(what: 'purpose' | 'note' | 'description', text: string, max: number): void {
   const bad = what === 'note' ? /[\u0000-\u0009\u000b-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
   if (text.trim() === '' || text.length > max || bad.test(text)) {
     throw new MurmurError('bad_request', what + ' must be 1 to ' + String(max) + ' characters' + (what === 'note' ? '' : ' without control characters'));
   }
 }
+
+// A note on one line that can neither close its mark nor open another.
+const noteLine = (note: string): string => note.normalize('NFKC').replaceAll('[', '(').replaceAll(']', ')').replace(/\s*\n\s*/g, ' ');
 
 // A topic is the name of a thread: the same rules, with its spacing tidied.
 function topicName(topic: string, threadId: number | null): string {
@@ -1225,8 +1229,47 @@ export class MurmurCore {
     const shell = !this.hasTools(recipient);
     const added = this.wasAdded(row, recipient);
     const { to, group } = this.addressed(row, message.groups, recipients);
-    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1, this.aboutOn(row, recipient) + this.handoffOn(row, recipient));
+    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1, this.groupsOn(row, recipient) + this.aboutOn(row, recipient) + this.handoffOn(row, recipient));
     return { message, footer: replyFooter(message, shell, added), text };
+  }
+
+  // A group's description and note on the first of its messages that reaches a member after either changed. Cards carry none.
+  private groupsOn(row: MessageRow, recipient: string): string {
+    if (row.mode !== 'push' || this.store.getPeer(recipient)?.isOwner === true) {
+      return '';
+    }
+    const sentTo = row.groupsJson === null ? [] : JSON.parse(row.groupsJson) as string[];
+    return this.store.listGroups()
+      .filter((g) => g.aboutAt !== undefined && row.createdAt >= g.aboutAt && g.members.includes(recipient) &&
+        (sentTo.includes(g.name) || this.store.threadHasGroup(row.threadId, g.name)) && !this.store.knowsGroup(recipient, g.name, g.aboutAt, row.id))
+      .map(({ name, description, note }) => (description === undefined ? '' : ' [@' + name + ': ' + description.normalize('NFKC').replaceAll('[', '(').replaceAll(']', ')') + ']') +
+        (note === undefined ? '' : this.groupNote(name, note)))
+      .join('');
+  }
+
+  private groupNote(group: string, note: string): string {
+    return ' [note from ' + String(this.store.listPeers().find((p) => p.isOwner)?.handle) + ' to @' + group + ': ' + noteLine(note) + ']';
+  }
+
+  // What a session hears of its groups at its start: each name with what it is for, then the notes. Counts as seen.
+  groupsAtStart(handle: string): { named: string[]; notes: string } {
+    const owner = this.store.listPeers().find((p) => p.isOwner)?.handle;
+    const answerOnly = this.answerOnly(handle);
+    const mine = this.groupsOf(handle);
+    const named: string[] = [];
+    let notes = '';
+    for (const { name, description, note, aboutAt } of this.store.listGroups().filter((g) => mine.includes(g.name))) {
+      const why = [
+        ...(description === undefined ? [] : [description.normalize('NFKC').replaceAll('(', '[').replaceAll(')', ']')]),
+        ...(answerOnly.includes(name) ? ['only ' + String(owner) + ' starts threads there'] : []),
+      ];
+      named.push('@' + name + (why.length === 0 ? '' : ' (' + why.join('; ') + ')'));
+      notes += note === undefined ? '' : this.groupNote(name, note);
+      if (aboutAt !== undefined) {
+        this.store.sawGroup(handle, name, aboutAt);
+      }
+    }
+    return { named, notes };
   }
 
   // The thread's purpose and note on the first message that reaches a session after either changed. Cards carry none.
@@ -1709,6 +1752,45 @@ export class MurmurCore {
     const continues = this.store.continuesOf(threadId);
     const continuedBy = this.store.continuationOf(threadId);
     return { ...this.threadInfo(threadId), ...(continues === null ? {} : { continues }), ...(continuedBy === null ? {} : { continuedBy }) };
+  }
+
+  // Exactly one of the two ids is given.
+  pin(threadId: number | undefined, messageId: number | undefined, on: boolean): void {
+    let thread = threadId;
+    if (messageId !== undefined) {
+      const message = this.store.messageById(messageId);
+      if (message === null) {
+        throw new MurmurError('unknown_message', 'unknown message: ' + String(messageId));
+      }
+      thread = message.threadId;
+    } else if (this.store.threadMeta(thread!) === null) {
+      throw new MurmurError('unknown_thread', 'unknown thread: ' + String(thread));
+    }
+    this.store.setPin(thread!, messageId ?? 0, on, this.nowMs());
+  }
+
+  pins(rowsOf: (ids: number[]) => ThreadListEntry[]): Pin[] {
+    const found = this.store.listPins();
+    if (found.length === 0) {
+      return [];
+    }
+    const rows = new Map(rowsOf([...new Set(found.map((p) => p.threadId))]).map((t) => [t.threadId, t]));
+    return found.map(({ threadId, messageId, at }) => {
+      const m = messageId === 0 ? null : this.store.messageById(messageId)!;
+      return {
+        at,
+        threadId,
+        thread: rows.get(threadId)!,
+        ...(m === null ? {} : { message: { id: m.id, threadId: m.threadId, sender: m.sender, createdAt: m.createdAt, firstLine: firstLine(m.body).slice(0, 100) } }),
+      };
+    });
+  }
+
+  // For the owner's answers alone.
+  withPins(view: ThreadResult, threadId: number): ThreadResult {
+    const pinned = this.store.pinnedMessages(threadId);
+    const mark = <T extends { id: number }>(m: T): T => (pinned.has(m.id) ? { ...m, pinned: true as const } : m);
+    return { ...view, messages: view.messages.map(mark), ...(view.roots === undefined ? {} : { roots: view.roots.map(mark) }) };
   }
 
   // What the dashboard asks of a thread view: who got each message, and who wrote where it began with an announcement.
@@ -2366,7 +2448,7 @@ export class MurmurCore {
 
   // Group membership and each group's conversation pointer; deleting one
   // touches neither threads nor message history.
-  groups(action: GroupAction, name?: string, members?: string[], opts: { to?: string; threadId?: number | null; detail?: boolean; starters?: 'all' | 'owner' } = {}): GroupsResult[] {
+  groups(action: GroupAction, name?: string, members?: string[], opts: { to?: string; threadId?: number | null; detail?: boolean; starters?: 'all' | 'owner'; description?: string | null; note?: string | null } = {}): GroupsResult[] {
     const ts = this.nowMs();
     switch (action) {
       case 'create': {
@@ -2431,6 +2513,18 @@ export class MurmurCore {
       case 'starters':
         this.store.setStarters(this.requireGroup(name), opts.starters === 'owner' ? 'owner' : null);
         break;
+      case 'about': {
+        const group = this.requireGroup(name);
+        const { description, note } = opts;
+        if (typeof description === 'string') {
+          checkAbout('description', description, PURPOSE_MAX);
+        }
+        if (typeof note === 'string') {
+          checkAbout('note', note, NOTE_MAX);
+        }
+        this.store.setGroupAbout(group, { ...(description === undefined ? {} : { description }), ...(note === undefined ? {} : { note }) }, ts);
+        break;
+      }
       case 'list':
         break;
     }
@@ -2444,6 +2538,8 @@ export class MurmurCore {
       createdAt: g.createdAt,
       threadId: g.threadId,
       ...(g.starters === undefined ? {} : { starters: g.starters }),
+      ...(g.description === undefined ? {} : { description: g.description }),
+      ...(g.note === undefined ? {} : { note: g.note }),
       ...(away === null ? {} : this.groupDetail(g.name, g.members, away, ts, asked!.get(g.name) ?? '[]', waiting)),
     }));
   }

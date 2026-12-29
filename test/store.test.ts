@@ -1313,6 +1313,50 @@ describe('the group of a new thread', () => {
   });
 });
 
+describe('what a group is for', () => {
+  const seen = (): unknown[] => {
+    const raw = new Database(dbPath);
+    const rows = raw.prepare('SELECT group_name, handle, at FROM group_seen ORDER BY handle').all();
+    raw.close();
+    return rows;
+  };
+  const setUp = (): void => {
+    store.createGroup('crew', 1);
+    store.setGroupAbout('crew', { description: 'ship', note: 'soon' }, 5);
+    store.upsertPeer('bob', null, null, false, 1);
+    store.sawGroup('bob', 'crew', 5);
+  };
+
+  it('opens an older database without the columns and tables', () => {
+    store.close();
+    const old = new Database(dbPath);
+    old.exec('DROP TABLE pins; DROP TABLE group_seen; ALTER TABLE groups DROP COLUMN description; ALTER TABLE groups DROP COLUMN note; ALTER TABLE groups DROP COLUMN about_at; PRAGMA user_version = 6');
+    old.close();
+    store = Store.open(dbPath);
+    setUp();
+    expect(store.listGroups()).toEqual([{ name: 'crew', createdAt: 1, threadId: null, description: 'ship', note: 'soon', aboutAt: 5, members: [] }]);
+  });
+
+  it('keeps all of it over a rename of the group and drops all of it with the group', () => {
+    setUp();
+    store.renameGroup('crew', 'team');
+    expect(store.listGroups()[0]).toMatchObject({ name: 'team', description: 'ship', note: 'soon' });
+    expect(seen()).toEqual([{ group_name: 'team', handle: 'bob', at: 5 }]);
+    store.deleteGroup('team');
+    expect(seen()).toEqual([]);
+  });
+
+  it.each(['renamePeer', 'mergePeer'] as const)('%s carries what a session was told', (method) => {
+    setUp();
+    if (method === 'mergePeer') {
+      store.upsertPeer('kim', null, null, false, 1);
+      store.sawGroup('kim', 'crew', 3);
+    }
+    store[method]('bob', 'kim');
+    expect(seen()).toEqual([{ group_name: 'crew', handle: 'kim', at: 5 }]);
+  });
+});
+
 describe('who starts threads in a group', () => {
   it('opens an older database without the column, keeps the setting over a rename, and lists the open threads newest first', () => {
     store.close();
@@ -1503,7 +1547,7 @@ describe('what the assistant needs of a database', () => {
     copyFileSync(join(import.meta.dirname, 'fixtures', 'murmur-master-schema.db'), old);
     Store.open(old).close();
     const raw = new Database(old);
-    expect(raw.pragma('user_version', { simple: true })).toBe(6);
+    expect(raw.pragma('user_version', { simple: true })).toBe(7);
     expect(raw.prepare('SELECT title, theme, titled_n, named_by, filed_by FROM threads').all()).toBeDefined();
     for (const table of ['assistant_log', 'assistant_calls', 'commits', 'commit_sessions', 'commit_refs', 'commit_open']) {
       expect(raw.prepare('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
@@ -1750,7 +1794,7 @@ describe('the conversation of a message', () => {
     store.close();
     store = Store.open(dbPath);
     expect([roots(), read('SELECT * FROM open_questions ORDER BY session_id')]).toEqual(after);
-    expect(read('PRAGMA user_version')).toEqual([{ user_version: 6 }]);
+    expect(read('PRAGMA user_version')).toEqual([{ user_version: 7 }]);
   });
 
   it('is filled in for what an older version wrote in between', () => {
