@@ -10,6 +10,7 @@ To update: restart the broker and the dashboard, and run `murmur install hummin`
 
 - Each session has one **direct channel** with you: what it writes to you alone, and what you write to it without a topic, goes there instead of into a new thread.
 - The same people keep one **general thread**. In a channel or a general thread each question and its replies count by themselves, so one answer never clears another.
+- A full thread hands itself over: its next part begins with what waits, what was decided and who does what, so you no longer paste the handoff page.
 - A topic can say what it is for (`purpose`), and you can pin a note to any thread. Each session is shown them once per version.
 - The detailed status says how full a session is and how often it was compacted (Claude Code, Codex and hummin; zcode records neither).
 - The broker answers what the next dashboard asks: a thread by its starting messages, one conversation, what came before a channel, and the facts for a tree on the map.
