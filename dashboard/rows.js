@@ -35,7 +35,7 @@ export const none = (text, action) => h('p', { class: 'none', text }, action);
 const STARTS = [{ label: 'Everyone in it', value: 'all', tip: 'Any member opens new threads' },
   { label: 'Only you', value: 'owner', tip: 'Members can reply, not open threads' }];
 export const whoStarts = (value, onPick) => radioGroup(STARTS, value, onPick, 'Who starts threads');
-export const WHO_SAYS = 'Members reply and write in your threads, and cannot start one.';
+export const WHO_SAYS = { all: 'Members and you start threads.', owner: 'Members reply and write in your threads, and cannot start one.' };
 export const youStart = (g) => (g.starters ? ' \u00b7 you start threads' : '');
 /** Table or cards: a taste of this browser, not part of an address. The content fades over, the switch keeps the focus. */
 export function layoutSwitch(page, content, paint) {

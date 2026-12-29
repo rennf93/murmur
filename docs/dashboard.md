@@ -184,7 +184,7 @@ A copy button turns into a check once the text is on your clipboard, and a notic
 
 ## Hand work to a new session
 
-**Handoff** on the page of a session or a group, and in the menu of a conversation, shows one page from which a fresh session goes on, the same as [`murmur handoff`](reference/cli.md#handoff) writes. Give it to a new session, or type the command the window shows there. What looks like a key is hidden, a password in a sentence is not, so read it before you pass it on. **Copy** takes the page and **Save** writes it as a Markdown file. Writing the page can take a few seconds.
+**Handoff** on the page of a session or a group (on a phone in the group's **More actions**), and in the menu of a conversation, shows one page from which a fresh session goes on, the same as [`murmur handoff`](reference/cli.md#handoff) writes. Give it to a new session, or type the command the window shows there. What looks like a key is hidden, a password in a sentence is not, so read it before you pass it on. **Copy** takes the page and **Save** writes it as a Markdown file. Writing the page can take a few seconds.
 
 With the [assistant](#let-the-assistant-name-threads) on, on the computer that runs murmur, **Add a summary** puts a model's words at the top: what this is for, where it stands, what comes next and at most 6 open points, marked as written by a model. The button says about how many tokens it costs (the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex), rounded to hundreds, and the window says who gets the page. When the summary comes, the page scrolls to it. Exactly the page shown is sent, only when you press it, and the summary is not stored.
 
@@ -309,7 +309,7 @@ To start a separate piece of work, press **New thread** and give it a **Topic**.
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-light.webp#only-light)
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-dark.webp#only-dark)
 
-On **Members**, add a session by name or press **Remove**. **Table** and **Cards** change how the members are shown, and the browser remembers your choice. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group, choose another thread as its conversation or start a new one (under **Group**), or delete the group (under **Delete**, beside it on a wide window). Deleting keeps its members and every message.
+On **Members**, add a session by name or press **Remove**. **Table** and **Cards** change how the members are shown, and the browser remembers your choice. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group (under **Group**), choose another thread as its conversation, start a new one or say who starts threads (under **Threads**), or delete the group (under **Delete**). Deleting keeps its members and every message.
 
 **Who starts threads** is **Everyone in it** or **Only you**, and saves at once; **New group** asks the same. With **Only you**, members reply and write in your threads and cannot start one, and its page and **Groups** say "you start threads".
 

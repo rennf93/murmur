@@ -65,23 +65,26 @@ function conversationButtons(tb) {
   Object.assign(tb, { current, choose, fresh });
 }
 const startsOf = (name) => (groupOf(name) || {}).starters || 'all';
+const showStarters = ({ pick, says }, starters) => { pick.set(starters); says.textContent = WHO_SAYS[starters]; };
 function startersRow(tb) {
   const { at, stale } = tb;
+  tb.says = h('span', { class: 'set-d', text: WHO_SAYS[startsOf(at.name)] });
   const pick = whoStarts(startsOf(at.name), async (starters) => {
     const name = at.name;
+    showStarters(tb, starters);
     try {
       await groupCall('starters', name, null, { starters });
       toast(starters === 'owner' ? 'Only you start threads in @' + name : 'Everyone in @' + name + ' starts threads');
     } catch (e) {
       // A broker that does not know the action says which ones it does.
       toast('Could not change who starts threads in @' + name + ': ' + (e.message.startsWith('action must be') ? OLD : e.message), 'err');
-      pick.set(startsOf(name));
+      showStarters(tb, startsOf(name));
     }
   });
   for (const b of pick.children) b.disabled = stale;
   tb.pick = pick;
   return h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Who starts threads' }),
-    h('span', { class: 'set-d', text: WHO_SAYS })), h('div', { class: 'set-ctl' }, pick));
+    tb.says), h('div', { class: 'set-ctl' }, pick));
 }
 function deleteButton(at, drop) {
   return h('button', { type: 'button', class: 'btn btn-ghost btn-s btn-danger-t', tip: 'Delete it after you confirm', onclick: once(async () => {
@@ -118,7 +121,7 @@ async function paintSettings(tb) {
     save.disabled = !clean(nameIn.value) || clean(nameIn.value) === name;
     sayUses(tb);
   }
-  tb.pick.set(g.starters || 'all');
+  showStarters(tb, g.starters || 'all');
   fresh.disabled = stale || !g.threadId;
   if (!g.threadId) { current.textContent = 'None. The next message to @' + name + ' starts one.'; return; }
   const t = await threadOf(g.threadId).catch(() => null);
@@ -133,14 +136,16 @@ export function settingsTab(at, drop) {
   const { stale, nameIn, hint, uses, err, save, current, choose, fresh } = tb;
   const section = (title, ...rows) => h('section', { class: 'set-sec', 'aria-label': title }, h('h2', { text: title }), h('div', { class: 'set-card' }, rows));
   const col = (sec) => h('div', { class: 'col' }, sec);
-  const el = h('div', { class: 'gset' }, stale ? note('Renaming, the conversation and who starts threads: ' + OLD) : null, h('div', { class: 'duo' },
-    col(section('Group',
-      h('div', { class: 'set-row full' }, h('div', { class: 'set-t' }, h('label', { class: 'set-l', for: 'gs-name', text: 'Name' }), uses),
-        h('div', { class: 'field' }, h('div', { class: 'inline-new' }, nameIn, save), err, hint)),
-      h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Current conversation' }), current),
-        h('div', { class: 'set-ctl' }, choose, fresh)),
-      startersRow(tb))),
-    col(section('Delete', h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Delete this group' }),
-      h('span', { class: 'set-d', text: 'Its members and every message stay.' })), del)))));
+  const el = h('div', { class: 'gset' }, stale ? note('Renaming, the conversation and who starts threads: ' + OLD) : null,
+    h('div', { class: 'duo' },
+      col(section('Group',
+        h('div', { class: 'set-row full' }, h('div', { class: 'set-t' }, h('label', { class: 'set-l', for: 'gs-name', text: 'Name' }), uses),
+          h('div', { class: 'field' }, h('div', { class: 'inline-new' }, nameIn, save), err, hint)))),
+      col(section('Threads',
+        h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Current conversation' }), current),
+          h('div', { class: 'set-ctl' }, choose, fresh)),
+        startersRow(tb)))),
+    section('Delete', h('div', { class: 'set-row slim' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Delete this group' }),
+      h('span', { class: 'set-d', text: 'Its members and every message stay.' })), del)));
   return { el, refresh: () => paintSettings(tb), leave() {} };
 }

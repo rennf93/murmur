@@ -6,6 +6,8 @@ const load = async <T>(name: string): Promise<T> => await import(new URL('../das
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
 const settle = async (): Promise<void> => { await vi.advanceTimersByTimeAsync(10); };
 const WHO = 'Who starts threads';
+const EVERYONE = 'Members and you start threads.';
+const ONLY_YOU = 'Members reply and write in your threads, and cannot start one.';
 
 interface Group { name: string; members: string[]; createdAt: number; threadId: null; starters?: 'owner'; lastAt?: null }
 const group = (more: Partial<Group> = {}): Group => ({ name: 'news', members: [], createdAt: 1, threadId: null, lastAt: null, ...more });
@@ -51,12 +53,13 @@ describe('the Settings tab of a group', () => {
 
   it('shows who starts threads and saves a choice at once', async () => {
     const s = await settings(group());
-    expect(s.host.textContent).toContain(WHO + 'Members reply and write in your threads, and cannot start one.');
+    expect(s.host.textContent).toContain(WHO + EVERYONE);
     expect(checked(s.host)).toEqual(['Everyone in it']);
     press(s.host, 'Only you');
     await settle();
     expect(s.posts).toEqual([{ action: 'starters', name: 'news', starters: 'owner' }]);
     expect(s.toasts()).toContain('Only you start threads in @news');
+    expect(s.host.textContent).toContain(WHO + ONLY_YOU);
   });
 
   it.each([
@@ -68,6 +71,7 @@ describe('the Settings tab of a group', () => {
     press(s.host, 'Everyone in it');
     await settle();
     expect(checked(s.host)).toEqual(['Only you']);
+    expect(s.host.textContent).toContain(WHO + ONLY_YOU);
     expect(s.toasts()).toContain('Could not change who starts threads in @news: ' + said);
   });
 
@@ -97,6 +101,7 @@ describe('the New group window', () => {
     newGroup();
     expect(checked(inside)).toEqual(['Everyone in it']);
     if (choice) press(inside, choice);
+    expect(inside.textContent).toContain(choice ? ONLY_YOU : EVERYONE);
     inside.querySelector('input')!.type('news');
     inside.querySelectorAll('button').find((x) => x.textContent === 'Create group')!.click();
     await settle();

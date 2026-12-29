@@ -855,6 +855,8 @@ textarea.sm { min-height: 3.5rem; }
 .set-row + .set-row, .set-note + .set-row { border-top: 1px solid var(--line); }
 .set-row.full { flex-flow: column nowrap; align-items: stretch; gap: 0.5rem; }
 .set-row.full .set-t { flex: none; }
+/* One line for what is said and what it does. */
+.set-row.slim .set-t { flex-flow: row wrap; align-items: baseline; gap: 0 0.625rem; }
 .set-t { display: flex; flex-direction: column; flex: 1 1 9.375rem; min-width: 0; overflow-wrap: anywhere; }
 .set-l { font-weight: 500; }
 .set-copy { display: flex; align-items: center; gap: 0.125rem; }
@@ -947,8 +949,9 @@ button.badge { cursor: pointer; }
 .ti { display: flex; flex: none; align-items: center; gap: 0.625rem; width: 100%; min-height: 2.25rem; padding: 0.375rem 0.5rem; border-radius: 0.5rem; text-align: left; transition: background var(--fast); }
 :is(button, a).ti:hover { background: var(--surface-sunken); }
 .ti b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.ti small { color: var(--fg-3); font-size: 0.75rem; white-space: nowrap; }
+.ti small { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-3); font-size: 0.75rem; white-space: nowrap; }
 .ti.two-l { flex-direction: column; align-items: flex-start; gap: 0; }
+.ti.two-l > * { max-width: 100%; }
 .ti.two-l b { white-space: normal; overflow-wrap: anywhere; }
 .tv-info .none { min-height: 0; padding: 0.5rem; font-size: 0.8125rem; }
 .ti-row { display: flex; align-items: center; gap: 0.25rem; }
@@ -1284,7 +1287,8 @@ a.btn { text-decoration: none; }
 .ph-av { flex: none; }
 .ph-btns { display: flex; align-items: center; gap: 0.5rem; }
 /* Phones: the icons beside words give way first, then what still does not fit goes on a new line. */
-@media (max-width: 767.98px) { .ph-btns { flex-wrap: wrap; gap: 0.375rem; } .ph-btns > .btn > svg { display: none; } }
+@media (max-width: 767.98px) { .ph-btns { flex-wrap: wrap; gap: 0.375rem; } .ph-btns > .btn > svg, .ph-btns > .off-phone { display: none; } }
+@media (min-width: 768px) { .ph-btns > .on-phone { display: none; } }
 /* The sentence of a head gives way before its controls go to a line of their own. */
 #page-sessions .ph-t { flex-basis: 7.5rem; }
 /* An export that runs: a ring turns around the x. */
@@ -1300,8 +1304,10 @@ a.btn { text-decoration: none; }
 .duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 .duo > .col { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
 @media (min-width: 1024px) {
-  /* Both columns end on one line: every panel takes a share of the slack, and what it holds shares that or sits centred. */
-  .duo > .col > :is(.panel, .set-sec):not([hidden]) { display: flex; flex-direction: column; flex: 1 0 auto; }
+  /* Both columns end on one line: a panel of three rows or more, or with a chart, takes a share of the slack, and what it holds
+     shares that. A smaller one would be a frame around nothing: it keeps its height, and its column ends where it ends. */
+  .duo > .col > :is(.panel, .set-sec):not([hidden]) { display: flex; flex-direction: column; flex: none; }
+  .duo > .col > :is(.panel, .set-sec):has(:is(.panel-rows, .set-card, .talk-l, .mp-list) > :nth-child(3), .kv > :nth-child(5), .ucard) { flex: 1 0 auto; }
   .duo :is(.panel-rows, .set-card, .panel-b) { flex: 1; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
   .duo .panel-rows > .full-b { flex: none; }
   /* A row that holds more than its line (a field, a code, an open answer) keeps its own height: a cap would spill it. */
@@ -1822,7 +1828,14 @@ button.sr-old { cursor: pointer; }
 .cmp { display: inline-flex; flex-direction: column; gap: 0; }
 .th-sort { display: inline-flex; align-items: center; gap: 0.125rem; min-height: 1.5rem; color: inherit; font: inherit; }
 @media (min-width: 1024px) { .sort-chip:not(.on-cards) { display: none; } }
-.cmp-mid { display: none; }
+.cmp-mid, .fold-mid { display: none; }
+/* Between a phone and a laptop the folder has no column: it stands under the name, which keeps a width it can be read in. */
+@media (min-width: 768px) and (max-width: 1279.98px) {
+  .ses .tbl .xl, .ses .tbl .who small:not(.fold-mid) { display: none; }
+  .ses .tbl .who .fold-mid { display: block; }
+  .ses .tbl td.who-cell { min-width: 12rem; }
+  .ses .tbl :is(th, td) { padding-inline: 0.5rem; }
+}
 @media (min-width: 768px) and (max-width: 1023.98px) { .tbl .cmp-cell { display: none; } .cmp-mid { display: block; font-size: 0.75rem; white-space: nowrap; } }
 @media (min-width: 768px) and (max-width: 1023.98px) { .cmp-mid .cmp { flex-direction: row; gap: 0.375rem; } }
 @media (max-width: 767.98px) { .cmp { flex-direction: row; gap: 0.375rem; } .tbl td.cmp-cell:has(.cmp:empty) { display: none; } }

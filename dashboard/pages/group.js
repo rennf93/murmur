@@ -1,9 +1,9 @@
 /* The page of one group: its head, its tabs and the shown one. */
 import { el, h, icon } from '../dom.js';
-import { PAGE, downloadBtn } from '../download.js';
+import { PAGE, downloadBtn, exportItem } from '../download.js';
 import { state } from '../state.js';
 import { DATE_SHORT, peerOf, plural } from '../format.js';
-import { copyBtn, toast } from '../windows.js';
+import { copyBtn, openMenu, toast } from '../windows.js';
 import { groups, visit } from '../links.js';
 import { hand, handed } from '../handover.js';
 import { setPageName } from '../rail.js';
@@ -44,8 +44,9 @@ function build() {
   const fresh = h('button', { type: 'button', class: 'btn btn-primary btn-s', tip: 'Start a thread of its own',
     onclick: () => openComposer({ to: ['@' + one.name], newThread: true }) },
     icon('plus', 's'), 'New thread');
-  const handoff = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'One page a new session goes on from',
-    onclick: () => openHandoff({ group: one.name }) }, icon('arrow', 's'), 'Handoff');
+  const handOver = () => openHandoff({ group: one.name });
+  const handoff = h('button', { type: 'button', class: 'btn btn-outline btn-s off-phone', tip: 'One page a new session goes on from',
+    onclick: handOver }, icon('arrow', 's'), 'Handoff');
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
   const edges = () => {
     tabs.classList.toggle('more-l', tabs.scrollLeft > 1);
@@ -65,10 +66,15 @@ function build() {
     visit(to.getAttribute('href'), { replace: true });
   });
   tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
-  const save = downloadBtn('this group', PAGE, (read, ctx) => read.group(ctx, one.name), { title: () => '@' + one.name });
+  const saved = ['this group', PAGE, (read, ctx) => read.group(ctx, one.name), { title: () => '@' + one.name }];
+  const save = downloadBtn(...saved);
+  save.classList.add('off-phone');
+  const more = h('button', { type: 'button', class: 'icon-btn sm on-phone', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More actions',
+    onclick: () => openMenu(more, [{ label: 'Handoff', icon: 'arrow', run: handOver },
+      ...(save.hidden ? [] : [exportItem(saved[0], () => more, ...saved.slice(1))])], { align: 'end', label: 'More actions' }) }, icon('dots', 's'));
   const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta),
     h('div', { class: 'ph-btns' }, fresh, msg, copyBtn('group handle', () => '@' + one.name),
-      handoff, save));
+      handoff, save, more));
   const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
   const body = h('div', { class: 'ph-body' });
   host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));

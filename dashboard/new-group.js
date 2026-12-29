@@ -48,7 +48,8 @@ export function newGroup(preset = []) {
   const picker = makePicker({ chips, placeholder: 'Add people', exclude: () => members, onError: (m) => { memberErr.textContent = m; },
     onPick: (hd) => { members.push(hd); memberErr.textContent = ''; paint(); }, onBackspace: () => { members.pop(); paint(); } });
   let starters = 'all';
-  const who = whoStarts(starters, (v) => { starters = v; });
+  const says = h('p', { class: 'muted', text: WHO_SAYS[starters] });
+  const who = whoStarts(starters, (v) => { starters = v; says.textContent = WHO_SAYS[v]; });
   const submit = once(async () => {
     if (create.disabled) return;
     create.disabled = true;
@@ -74,7 +75,7 @@ export function newGroup(preset = []) {
   win('New group', [
     h('div', { class: 'field' }, h('label', { for: 'ng-name', text: 'Name' }), nameIn, nameErr, hint),
     h('div', { class: 'field' }, h('label', { for: picker.input.id, text: 'Members' }), picker.el, memberErr),
-    h('div', { class: 'field' }, h('span', { class: 'set-l', text: 'Who starts threads' }), who, h('p', { class: 'muted', text: WHO_SAYS })),
+    h('div', { class: 'field' }, h('span', { class: 'set-l', text: 'Who starts threads' }), who, says),
     h('div', { class: 'win-foot' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-close': true, text: 'Cancel' }), create),
   ], nameIn);
 }

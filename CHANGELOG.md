@@ -8,6 +8,14 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 - The dashboard fits every screen. From 1760 px on, text, spacing and controls grow with the window, and pages use its width. No text is under 12 px, except counts in a round badge and the bar at the bottom of a phone.
 - The tree and the names in the map grow with the space they have.
+- A group's settings show **Group** and **Threads** side by side and **Delete** as one line below. On every page a panel with one or two rows keeps its height instead of being stretched.
+- On a phone a group's **Handoff** and export are in its **More actions** menu.
+
+### Fixed
+
+- Between 1024 and 1279 px the names on the Sessions page were cut to one letter. The folder stands under the name there now.
+- The details of a thread cut long lines at the edge without a sign.
+- The line under **Who starts threads** follows the choice.
 
 ## [0.19.0] - 2026-12-29
 
