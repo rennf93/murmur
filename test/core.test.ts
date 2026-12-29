@@ -2425,6 +2425,14 @@ describe('prune', () => {
     expect(core.prune(new Set())).toEqual(['connected']);
     expect(core.prune(new Set())).toEqual([]);
   });
+
+  it('keeps a session that has a channel, and its channel', () => {
+    store.upsertPeer('boss', null, null, true, 1);
+    register('ann');
+    const { threadId } = core.send('ann', { threadId: null, to: ['boss'], body: 'hi' }).result;
+    expect(core.prune(new Set())).toEqual([]);
+    expect(store.threadMeta(threadId)!.direct).toBe('ann');
+  });
 });
 
 describe('threadList', () => {
