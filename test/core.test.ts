@@ -5222,3 +5222,195 @@ describe('titles the owner reads', () => {
     expect(core.usageList(7, undefined, { handle: 'beta' })).not.toHaveProperty('assistant');
   });
 });
+
+// The owner and three sessions, with send as one of them: what placement and the channels are told by.
+function crew(): (from: string, to: string[], more?: Partial<Parameters<MurmurCore['send']>[1]>) => ReturnType<MurmurCore['send']>['result'] {
+  store.upsertPeer('boss', null, null, true, now);
+  register('ann', 'ben', 'cleo', 'dora', 'eve', 'finn', 'gus', 'hal');
+  let n = 0;
+  return (from, to, more = {}) => {
+    advance(10_000);
+    return core.send(from, { threadId: null, to, body: 'message ' + String(n++), ...more }).result;
+  };
+}
+const directOf = (threadId: number): string | undefined => store.threadMeta(threadId)!.direct;
+const isGeneral = (threadId: number): boolean => store.threadMeta(threadId)!.general === true;
+
+describe('where a message without a thread goes', () => {
+  let send: ReturnType<typeof crew>;
+  beforeEach(() => { send = crew(); });
+
+  it('keeps one channel a session for what it writes to the owner alone, and what the owner writes to it', () => {
+    const first = send('ann', ['boss']);
+    expect([directOf(first.threadId), first.notes]).toEqual(['ann', ['opened your direct channel with boss']]);
+    const again = send('ann', ['boss'], { kind: 'question' });
+    expect([again.threadId, again.notes]).toEqual([first.threadId, undefined]);
+    expect(send('boss', ['ann']).threadId).toBe(first.threadId);
+    const bens = send('boss', ['ben']);
+    expect([directOf(bens.threadId), bens.notes]).toEqual(['ben', ['opened the direct channel of ben']]);
+    expect(store.threadMeta(first.threadId)).toMatchObject({ name: null, group: null });
+    expect(core.titled(first.threadId)).toEqual({ label: 'Direct: ann' });
+  });
+
+  it.each([{ topic: 'lunch' }, { newThread: true }, { topic: 'lunch', purpose: 'p' }])('drops %j from what a session writes to the owner alone, and says so', (more) => {
+    const sent = send('ann', ['boss'], more);
+    expect(store.threadMeta(sent.threadId)).toMatchObject({ direct: 'ann', name: null });
+    expect(sent.notes).toContain('topic left out: what you write to boss alone goes to your direct channel');
+  });
+
+  it.each([{ topic: 'lunch' }, { newThread: true }])('leaves %j of the owner as it is', (more) => {
+    expect(directOf(send('boss', ['ann'], more).threadId)).toBeUndefined();
+  });
+
+  it('keeps the channel a tag-only send of the owner alone', () => {
+    expect(directOf(send('ann', [], { body: 'hello @boss' }).threadId)).toBe('ann');
+    expect(directOf(send('ann', ['boss'], { body: '@ben look' }).threadId)).toBeUndefined();
+  });
+
+  it('brings a channel back when it was resolved or archived', () => {
+    const { threadId } = send('ann', ['boss']);
+    core.updateThread('boss', { threadId, state: 'resolved', archived: true });
+    expect(send('ann', ['boss']).threadId).toBe(threadId);
+    expect(store.threadMeta(threadId)).toMatchObject({ state: 'open', archived: false });
+  });
+
+  it('goes on in the next part of a full channel, which is the channel then', () => {
+    const { threadId } = send('ann', ['boss']);
+    fillThread(store, threadId);
+    const next = send('ann', ['boss']);
+    expect([next.continues, directOf(next.threadId), send('ann', ['boss']).threadId]).toEqual([threadId, 'ann', next.threadId]);
+  });
+
+  it('goes on with the same people without a topic, and says nothing of it', () => {
+    const first = send('ann', ['ben', 'cleo']);
+    expect([isGeneral(first.threadId), first.notes]).toEqual([true, ['opened a general thread of ann, ben, cleo']]);
+    const back = send('cleo', ['ann', 'ben']);
+    expect([back.threadId, back.notes]).toEqual([first.threadId, undefined]);
+    expect(core.titled(first.threadId).label).toBe('General: ann, ben, cleo');
+  });
+
+  it.each<[string, string[], boolean, string[] | undefined]>([
+    ['half of its people or more', ['ben'], true, ['went on in the general thread of ann, ben, cleo and 1 more']],
+    ['less than half of them', [], false, undefined],
+  ])('takes a larger general thread for %s only', (_what, to, same, note) => {
+    const big = send('ann', ['ben', 'cleo', 'dora']).threadId;
+    const small = send('ann', to.length === 0 ? ['eve'] : to);
+    expect(small.threadId === big).toBe(same);
+    if (same) expect(small.notes).toEqual(note);
+  });
+
+  it('takes the exact one, then the smallest that holds them all, the newest of equals', () => {
+    const five = send('ann', ['ben', 'cleo', 'dora', 'eve'], { newThread: true }).threadId;
+    const exact = (to: string[]): number => send('ann', to).threadId;
+    const four = exact(['ben', 'cleo', 'finn']);
+    const other = exact(['ben', 'cleo', 'gus']);
+    expect(new Set([five, four, other]).size).toBe(3);
+    expect(exact(['ben', 'cleo'])).toBe(other);
+    expect(exact(['ben', 'cleo', 'finn'])).toBe(four);
+  });
+
+  it.each<[string, (threadId: number) => void]>([
+    ['resolved', (threadId) => { core.updateThread('boss', { threadId, state: 'resolved' }); }],
+    ['archived', (threadId) => { core.updateThread('boss', { threadId, archived: true }); }],
+    ['left by the sender', (threadId) => { core.updateThread('ann', { threadId, left: true }); }],
+    ['left by a recipient', (threadId) => { core.updateThread('ben', { threadId, left: true }); }],
+    ['named, so a topic thread', (threadId) => { core.updateThread('ann', { threadId, name: 'deploys' }); }],
+  ])('opens a new general thread when the one there was is %s', (_what, close) => {
+    const first = send('ann', ['ben', 'cleo']).threadId;
+    close(first);
+    const next = send('ann', ['ben', 'cleo']).threadId;
+    expect([next === first, isGeneral(next)]).toEqual([false, true]);
+  });
+
+  it.each<[string, Partial<Parameters<MurmurCore['send']>[1]>]>([['a new thread', { newThread: true }], ['a topic', { topic: 'x' }]])('leaves %s as it was', (_what, more) => {
+    const first = send('ann', ['ben', 'cleo']).threadId;
+    const other = send('ann', ['ben', 'cleo'], more).threadId;
+    expect([other === first, isGeneral(other)]).toEqual([false, false]);
+  });
+
+  it('keeps the general threads of each group apart, and leaves a group its conversation', () => {
+    core.groups('create', 'crew', ['ann', 'ben', 'cleo', 'dora']);
+    const conversation = send('ann', ['@crew']);
+    const mine = send('ann', ['ben']);
+    const none = send('eve', ['finn', 'gus']);
+    expect([isGeneral(conversation.threadId), isGeneral(mine.threadId)]).toEqual([false, true]);
+    expect([store.threadMeta(mine.threadId)!.group, store.threadMeta(none.threadId)!.group]).toEqual(['crew', null]);
+    expect(send('ann', ['@crew']).threadId).toBe(conversation.threadId);
+  });
+
+  it('goes on in the next part of a full general thread', () => {
+    const { threadId } = send('ann', ['ben', 'cleo']);
+    fillThread(store, threadId);
+    const next = send('ben', ['ann', 'cleo']);
+    expect([next.continues, isGeneral(next.threadId), send('cleo', ['ann', 'ben']).threadId]).toEqual([threadId, true, next.threadId]);
+  });
+
+  it.each<[string, Parameters<MurmurCore['updateThread']>[1] extends infer A ? Omit<A & object, 'threadId'> : never, string, string]>([
+    ['a name', { name: 'x' }, 'boss', 'a direct channel has no name'],
+    ['a group', { group: 'crew' }, 'boss', 'a direct channel belongs to no group'],
+    ['leaving', { left: true }, 'ann', 'nobody leaves a direct channel'],
+    ['resolving by the session', { state: 'resolved' }, 'ann', 'only the owner resolves or reopens a direct channel'],
+    ['archiving by the session', { archived: true }, 'ann', 'only the owner archives threads'],
+  ])('refuses %s on a channel', (_what, change, caller, text) => {
+    core.groups('create', 'crew', ['ann', 'ben']);
+    const { threadId } = send('ann', ['boss']);
+    expectCoreError(() => core.updateThread(caller, { threadId, ...change }), 'bad_request', text);
+  });
+
+  it('keeps a general thread and a channel open for every question of its own', () => {
+    const ask = (to: string): number => send('ann', [to], { kind: 'question' }).messageId;
+    const [one, two] = [ask('boss'), ask('boss')];
+    const waits = (): number[] => store.waitingOwner('boss').map((w) => w.id).sort((a, b) => a - b);
+    core.reply('boss', { messageId: one, body: 'yes' });
+    expect(waits()).toEqual([two]);
+    advance(6 * 60_000);
+    const health = core.health(() => ({ online: false }), [], []);
+    expect(health.waiting.map((w) => [w.from, w.on, w.messageId])).toEqual([['ann', ['boss'], two]]);
+    expect(store.threadList(5)[0]!.waitsFor).toEqual(['boss']);
+  });
+});
+
+describe('a session asking its user in its channel', () => {
+  let send: ReturnType<typeof crew>;
+  let id: number;
+  beforeEach(() => {
+    send = crew();
+    id = core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'c', host: alive(9) }).id;
+  });
+  const handle = (): string => store.sessionById(id)!.handle;
+  const waits = (): string[] => store.waitingOwner('boss').map((w) => store.messageById(w.id)!.body).sort();
+
+  it('keeps a question under the message that started the turn there, and the channel\'s own open one', () => {
+    core.askOwner(id, 'Which branch should the release come from?');
+    const start = send('boss', [handle()]);
+    core.startTurn(id, start.messageId);
+    const asked = core.askOwner(id, 'Shall I delete the old logs?')!;
+    expect(asked.threadId).toBe(start.threadId);
+    expect(waits()).toEqual(['Shall I delete the old logs?', 'Which branch should the release come from?']);
+  });
+
+  it('replaces the last open question that was under nothing with the next one', () => {
+    core.askOwner(id, 'Which branch should the release come from?');
+    core.startTurn(id, null);
+    core.askOwner(id, 'Shall I delete the old logs?');
+    expect(waits()).toEqual(['Shall I delete the old logs?']);
+    expect(store.openQuestions(id)).toHaveLength(1);
+  });
+
+  it('keeps one open question a conversation under its messages', () => {
+    for (const [n, body] of ['Which branch?', 'Delete the logs?'].entries()) {
+      const start = send('boss', [handle()]);
+      core.startTurn(id, start.messageId);
+      core.askOwner(id, body + ' ' + String(n));
+    }
+    expect([waits().length, store.openQuestions(id).length]).toEqual([2, 2]);
+  });
+
+  it('rewrites a question asked again in the same turn, though another conversation went on', () => {
+    core.askOwner(id, 'Which branch should the release come from?');
+    send(handle(), ['boss'], { kind: 'fyi' });
+    core.askOwner(id, 'Which branch should the release be cut from?');
+    expect(waits()).toEqual(['Which branch should the release be cut from?']);
+    expect(store.openQuestions(id)).toHaveLength(1);
+  });
+});

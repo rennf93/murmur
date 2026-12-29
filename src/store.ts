@@ -1584,6 +1584,58 @@ export class Store {
     linkParent(this.db, threadId, body, refs);
   }
 
+  // The newest part of a session's channel with the owner.
+  channelOf(handle: string): number | null {
+    return (this.stmt('SELECT MAX(id) AS n FROM threads WHERE direct = ?').get(handle) as { n: number | null }).n;
+  }
+
+  // A new thread is the channel of a session, or, without one, a general thread.
+  setLane(threadId: number, direct: string | null): void {
+    this.stmt('UPDATE threads SET direct = ?, general = ? WHERE id = ?').run(direct, direct === null ? 1 : null, threadId);
+  }
+
+  // A general thread that got a name is a topic thread, in every part.
+  endGeneral(threadId: number): void {
+    this.stmt('UPDATE threads SET general = NULL WHERE id IN ' + PARTS_SQL).run(threadId);
+  }
+
+  // Who a general thread was opened by and sent to: its people.
+  threadPeople(threadId: number): string[] {
+    const recs = this.stmt(
+      'SELECT m.sender AS handle FROM messages m WHERE m.thread_id = ' + FIRST_PART_SQL + ' AND m.seq = 0 UNION ' +
+      'SELECT d.recipient FROM messages m JOIN deliveries d ON d.message_id = m.id WHERE m.thread_id = ' + FIRST_PART_SQL + ' AND m.seq = 0 ORDER BY 1',
+    ).all(threadId, threadId) as HandleRecord[];
+    return recs.map((r) => r.handle);
+  }
+
+  // The open general thread of a group for these people: the one of exactly them, else the smallest one that holds
+  // them all and has at most twice as many, the newest among equals. Not one any of them left.
+  generalThread(group: string | null, people: string[]): number | null {
+    const open = this.stmt(
+      'SELECT t.id FROM threads t WHERE t.general IS NOT NULL AND t.group_name IS ? AND t.state IS NULL AND t.archived_at IS NULL ' +
+      'AND NOT EXISTS (SELECT 1 FROM threads c WHERE c.continues = t.id) ORDER BY t.id DESC',
+    ).all(group) as Array<{ id: number }>;
+    let best: { id: number; size: number } | null = null;
+    for (const { id } of open) {
+      const of = new Set(this.threadPeople(id));
+      if (of.size > 2 * people.length || (best !== null && of.size >= best.size) || !people.every((h) => of.has(h))) continue;
+      const left = this.leftThread(id);
+      if (people.some((h) => left.has(h))) continue;
+      best = { id, size: of.size };
+      if (of.size === people.length) break;
+    }
+    return best?.id ?? null;
+  }
+
+  // Whether anything was said since in what a message belongs to: its conversation in a channel or a general thread.
+  latestSeqOf(message: { threadId: number; root: number }): number {
+    const meta = this.threadMeta(message.threadId)!;
+    if (meta.direct === undefined && meta.general === undefined) {
+      return this.threadLatestSeq(message.threadId)!;
+    }
+    return (this.stmt('SELECT MAX(seq) AS s FROM messages WHERE root = ? AND thread_id = ?').get(message.root, message.threadId) as { s: number }).s;
+  }
+
   // The named threads of a group, the one with the newest message first; without
   // a group, those of none that the participant wrote or received in.
   namedThreads(group: string | null, participant: string): Array<{ id: number; name: string; open: boolean }> {
@@ -1594,18 +1646,6 @@ export class Store {
       ' ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.thread_id = t.id) DESC',
     ).all(group, ...(group !== null ? [] : [participant, participant])) as Array<{ id: number; name: string; state: string | null; archived_at: number | null }>;
     return rows.map((r) => ({ id: r.id, name: r.name, open: r.state === null && r.archived_at === null }));
-  }
-
-  // Where the session's last question to its user stands, whoever began that thread: a full one is gone on from by anybody.
-  // Answered once it was closed or the owner wrote there, or in the full threads before it.
-  askThread(handle: string): { threadId: number; asked: string; answered: boolean } | null {
-    const rec = this.stmt(
-      'WITH RECURSIVE last AS (SELECT t.id, t.continues, m.body, (t.state IS NOT NULL OR t.archived_at IS NOT NULL) AS closed ' +
-      'FROM threads t JOIN messages m ON m.id = t.ask_id WHERE m.sender = ? ORDER BY t.ask_id DESC, t.id DESC LIMIT 1), ' +
-      'chain(id, continues) AS (SELECT id, continues FROM last UNION SELECT t.id, t.continues FROM threads t JOIN chain c ON t.id = c.continues) ' +
-      'SELECT id, body, (closed OR EXISTS (SELECT 1 FROM messages WHERE owner_by IS NOT NULL AND thread_id IN (SELECT id FROM chain))) AS answered FROM last',
-    ).get(handle) as { id: number; body: string; answered: number } | undefined;
-    return rec === undefined ? null : { threadId: rec.id, asked: rec.body, answered: rec.answered === 1 };
   }
 
   // Both names are in the groups of from: the new one gets them too, and the old one leaves unless it stays in use.
@@ -2071,7 +2111,7 @@ export class Store {
   // Applies only the keys present in the patch; null clears a key.
   updateThread(
     threadId: number,
-    patch: { name?: string | null; namedBy?: string; state?: 'resolved' | null; stateAt?: number | null; stateBy?: string | null; archivedAt?: number | null; askId?: number },
+    patch: { name?: string | null; namedBy?: string; state?: 'resolved' | null; stateAt?: number | null; stateBy?: string | null; archivedAt?: number | null },
   ): void {
     const columns: Array<[keyof typeof patch, string]> = [
       ['name', 'name'],
@@ -2080,7 +2120,6 @@ export class Store {
       ['stateAt', 'state_at'],
       ['stateBy', 'state_by'],
       ['archivedAt', 'archived_at'],
-      ['askId', 'ask_id'],
     ];
     const sets: string[] = [];
     const params: Array<string | number | null> = [];
@@ -2110,7 +2149,7 @@ export class Store {
       'WITH RECURSIVE c(id, root) AS (SELECT id, id FROM threads WHERE continues IS NULL UNION SELECT t.id, c.root FROM threads t JOIN c ON t.continues = c.id) ' +
       'SELECT c.root AS id, COUNT(*) AS n, MAX(m.created_at) AS lastAt, r.titled_n AS titledN ' +
       'FROM c JOIN messages m ON m.thread_id = c.id JOIN threads t ON t.id = c.id JOIN threads r ON r.id = c.root ' +
-      'WHERE t.archived_at IS NULL GROUP BY c.root HAVING lastAt >= ? ORDER BY lastAt DESC, id DESC',
+      'WHERE t.archived_at IS NULL AND r.direct IS NULL AND r.general IS NULL GROUP BY c.root HAVING lastAt >= ? ORDER BY lastAt DESC, id DESC',
     ).all(sinceMs) as Array<{ id: number; n: number; lastAt: number; titledN: number | null }>;
   }
 
