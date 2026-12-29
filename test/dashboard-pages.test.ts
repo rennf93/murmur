@@ -1023,7 +1023,7 @@ describe('copying', () => {
     const cards = await load<{ renderCards: () => void }>('cards.js');
     const message = { id: 7, seq: 1, sender: 'a', body: '**Look**\n> `x`', createdAt: 0, references: ['token expiry', 'm3'] };
     Object.assign(state, { thread: { id: 1, mode: 'latest', messages: [message] } });
-    const col = new El('div');
+    const col = Object.assign(new El('div'), { querySelectorAll: () => [] });
     Object.assign(el, { view: { querySelector: (s: string) => (s === '#tv-col' ? col : null) } });
     cards.renderCards();
     message.body += '\nmore';
@@ -1035,15 +1035,15 @@ describe('copying', () => {
 
   it.each(['change', 'reconnect'])('puts the new words of a question into its card on a %s', async (how) => {
     let body = 'Go now?';
-    await open('usage', (url: string) => (url.includes('api/thread') ? { messages: [{ id: 7, body, deliveries: [] }] } : usage('2026-12-16', '2026-12-17')));
+    await open('usage', (url: string) => (url.includes('api/thread') ? { roots: [{ id: 7, seq: 1, body, deliveries: [] }] } : usage('2026-12-16', '2026-12-17')));
     const { state } = await load<{ state: { latest: Map<number, { text: string }> } }>('state.js');
     const { el } = await load<{ el: object }>('dom.js');
     const cards = await load<{ renderCards: () => void; refreshDeliveries: () => Promise<void> }>('cards.js');
     const message = { id: 7, seq: 1, threadId: 1, sender: 'a', body: 'Go?', firstLine: 'Go?', createdAt: 9 };
     Object.assign(state, { thread: { id: 1, mode: 'latest', messages: [message] } });
-    const col = new El('div');
+    const col = Object.assign(new El('div'), { querySelectorAll: () => [] });
     const card = (): El => col.find((n) => n.attrs.id === 'm-7')[0]!;
-    Object.assign(el, { conn: new El('i'), connText: new El('i'), view: { querySelector: (s: string) => (s === '#tv-col' ? col : s === '#m-7' ? card() : s === '#m-7 .msg-body' ? card().find((n) => n.className === 'msg-body')[0]! : null) } });
+    Object.assign(el, { conn: new El('i'), connText: new El('i'), view: { querySelector: (s: string) => (s === '#tv-col' ? col : s === '#m-7' ? card() : s === '#m-7 .msg-body' ? card().find((n) => n.className.split(' ').includes('msg-body'))[0]! : null) } });
     cards.renderCards();
     if (how === 'change') {
       const heard: Record<string, (ev: { data: string }) => void> = {};
@@ -1055,7 +1055,7 @@ describe('copying', () => {
     } else {
       await cards.refreshDeliveries();
     }
-    expect(card().find((n) => n.className === 'msg-body')[0]!.textContent).toBe(body);
+    expect(card().find((n) => n.className.split(' ').includes('msg-body'))[0]!.textContent).toBe(body);
     const copied = await clipboard();
     hit(by(col, 'copy-message m7')!);
     expect(copied).toEqual([body]);

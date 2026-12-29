@@ -29,7 +29,8 @@ export function chatTo(address, o = {}) {
     if (!o.replace) moved();
     keepAt();
     setReturning(false);
-    history[o.replace ? 'replaceState' : 'pushState'](o.replace ? history.state : { list: !where().args.length }, '', listAddress(path));
+    const step = { list: !where().args.length, ...(o.conv ? { conv: true } : {}) };
+    history[o.replace ? 'replaceState' : 'pushState'](o.replace ? history.state : step, '', listAddress(path));
   }
   redraw('address');
 }
@@ -77,13 +78,15 @@ export const refTip = (r) => (isMsgRef(r) ? 'Open message ' : 'Copy ') + r;
 export function openRef(r) { closePop(false); if (isMsgRef(r)) openMessage(Number(r.slice(1))); else copyText(r, r); }
 /** A message wherever it is: here, or in the thread the broker names. */
 export async function openMessage(id) {
-  if ($('#m-' + id, el.view) && viewShown()) { scrollToMsg(id, true); return; }
+  if (nodeOf(id) && viewShown()) { scrollToMsg(id, true); return; }
   try { const r = await api('/api/thread?messageId=' + id); openThread(r.threadId, { msg: id }); } catch (e) {
     toast(e.code === 'unknown_message' ? 'm' + id + ' does not exist.' : e.message, e.code === 'unknown_message' ? 'info' : 'err');
   }
 }
+/** Its place in the open conversation, else its row. */
+const nodeOf = (id) => $('#c-' + id, el.view) || $('#m-' + id, el.view);
 export function scrollToMsg(id, flash, at) {
-  const c = $('#m-' + id, el.view);
+  const c = nodeOf(id);
   if (!c) { toast('m' + id + ' is not in this window of the thread.', 'info'); return; }
   c.scrollIntoView({ block: 'center', behavior: at || (reduced ? 'auto' : 'smooth') });
   if (flash) { c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1300); }

@@ -1743,6 +1743,7 @@ describe('notifications', () => {
       to: ['bob'],
       body: 'consumed',
       mode: 'silent',
+      newThread: true,
     });
     await req<ReadResult>(bob.client, { type: 'read', ids: [consumed.messageId] });
     // Thread C: a message bob sent himself never notifies on his own departure.
@@ -3424,7 +3425,7 @@ describe('via, titles and prune', () => {
     const agent = await connectAdapter(stack, 'agent', 6011);
     const page = await connectPeer(stack);
     await req<RegisterResult>(page.client, { type: 'register', clientKind: 'cli', owner: true, ...extra });
-    const sent = await req<SendResult>(page.client, { type: 'send', threadId: null, to: ['agent'], body: 'go ahead' });
+    const sent = await req<SendResult>(page.client, { type: 'send', threadId: null, to: ['agent'], body: 'go ahead', newThread: true });
     const push = pushesOf(agent)[0]!.payload;
     expect(push.message).toMatchObject({ sender: 'renn', owner });
     // Over the socket a Claude session gets a bell for the dashboard's words; the words come by its hook.
@@ -3837,7 +3838,7 @@ describe('threads over the wire', () => {
     const stack = await buildStack();
     const alice = await connectPeer(stack, { handle: 'alice' });
     for (let i = 0; i < 12; i += 1) {
-      await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'm' + String(i) });
+      await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'm' + String(i), newThread: true });
     }
     const defaults = await req<ThreadListEntry[]>(alice.client, { type: 'threads' });
     expect(defaults).toHaveLength(10);
@@ -3854,7 +3855,7 @@ describe('threads over the wire', () => {
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectPeer(stack, { handle: 'bob' });
     const first = await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'one', kind: 'question' });
-    await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'two' });
+    await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'two', newThread: true });
     const top = (await req<ThreadListEntry[]>(alice.client, { type: 'threads', limit: 1, pending: true }))[0] as ThreadListEntry;
     expect(top).toMatchObject({ first: 'two', pending: 1, kinds: [] });
     const older = await req<ThreadListEntry[]>(alice.client, { type: 'threads', pending: true, before: { lastAt: top.lastAt, threadId: top.threadId } });
@@ -3887,7 +3888,7 @@ describe('what the chat page asks for, over the wire', () => {
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectPeer(stack, { handle: 'bob' });
     const sent = await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'retry', kind: 'decision', references: ['a.ts'] });
-    const own = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'own note', kind: 'fyi' });
+    const own = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'own note', kind: 'fyi', newThread: true });
     const threads = await req<ThreadListEntry[]>(alice.client, { type: 'threads', participant: 'bob', kinds: ['decision'], text: 'RETRY' });
     expect(threads.map((t) => t.threadId)).toEqual([sent.threadId]);
     const later = await req<SendResult>(alice.client, { type: 'send', threadId: sent.threadId, to: ['bob'], body: 'Shorter:\nretrying twice' });
@@ -3898,7 +3899,7 @@ describe('what the chat page asks for, over the wire', () => {
       [sent.threadId, { id: later.messageId, sender: 'alice', snippet: 'Shorter: \u0002retr\u0003ying \u0002twice\u0003' }], [own.threadId, undefined],
     ]));
     // Capitals of other alphabets as typed, a reference by its text, and none of the signs a list of references is stored with.
-    const other = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'first line\n\u00c4rger im Build', kind: 'fyi' });
+    const other = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['bob'], body: 'first line\n\u00c4rger im Build', kind: 'fyi', newThread: true });
     for (const [words, ids] of [['\u00c4rger BUILD', [other.threadId]], ['A.ts', [sent.threadId]], ['["', []], ['[]', []]] as const) {
       expect((await req<ThreadListEntry[]>(alice.client, { type: 'threads', words })).map((t) => t.threadId), words).toEqual(ids);
     }
@@ -4393,6 +4394,26 @@ describe('usage reports', () => {
     expect(spent(stack)).toEqual([{ ...DAY, record: 'cli-7', handle, model: 'opus' }]);
   });
 
+  it('says in the detailed status how full a session is and how often it was compacted, only where its record says', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const shown = async (): Promise<unknown> => {
+      const { peers } = await req<StatusResult>(alice.client, { type: 'status', live: true, detail: true });
+      const { context, compactions } = peers.find((p) => p.handle === 'alice')!;
+      return [context, compactions];
+    };
+    await req(alice.client, { type: 'usage', report: REPORT });
+    expect(await shown()).toEqual([undefined, undefined]);
+    await req(alice.client, { type: 'usage', report: { ...REPORT, days: [{ ...DAY, compactions: 2 }], context: 5000 } });
+    await req(alice.client, { type: 'usage', report: { ...REPORT, days: [{ ...DAY, day: '2026-12-23', compactions: 1 }], context: 900 } });
+    expect(await shown()).toEqual([900, 3]);
+    stack.store.renamePeer('alice', 'alex');
+    expect(stack.store.contextOf('alex')).toEqual({ context: 900, compactions: 3 });
+    stack.store.upsertPeer('bo', null, null, false, 1);
+    stack.store.mergePeer('alex', 'bo');
+    expect([stack.store.contextOf('bo'), stack.store.contextOf('alex')]).toEqual([{ context: 900, compactions: 3 }, null]);
+  });
+
   it('stores a report that arrives after the session ended', async () => {
     const { stack, mcp, hook } = await setup();
     const { handle } = await announce(stack, hook, 7);
@@ -4428,6 +4449,10 @@ describe('usage reports', () => {
     ['a negative count', { days: [{ ...DAY, fresh: -1 }] }, 'fresh must be a non-negative integer'],
     ['a fraction', { days: [{ ...DAY, cached: 0.5 }] }, 'cached must be a non-negative integer'],
     ['an unsafe integer', { days: [{ ...DAY, intro: 2 ** 53 }] }, 'intro must be a non-negative integer'],
+    ['a negative compaction count', { days: [{ ...DAY, compactions: -1 }] }, 'compactions must be a non-negative integer'],
+    ['a context that is not whole', { context: 1.5 }, 'context must be a non-negative integer of at most 1000000000000'],
+    ['a context below zero', { context: -1 }, 'context must be a non-negative integer of at most 1000000000000'],
+    ['a context over a trillion', { context: 1_000_000_000_001 }, 'context must be a non-negative integer of at most 1000000000000'],
     ['a wrong second day', { days: [DAY, { ...DAY, day: '2026-12-23', fresh: '1' }] }, 'fresh must be a number'],
   ])('refuses a report with %s and stores nothing', async (_n, patch, message) => {
     const stack = await buildStack();
@@ -4485,7 +4510,7 @@ describe('what the owner does to sessions', () => {
     const named = { type: 'register', clientKind: 'mcp', host, client: 'claude' };
     await req(mcp.client, named);
     const asked = await req<SendResult>(mcp.client, { type: 'send', threadId: null, to: ['alpha'], body: 'before the rename' });
-    const ask = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta'], body: 'ask beta' });
+    const ask = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta'], body: 'ask beta', newThread: true });
     const waiting = req<WaitResult>(alpha.client, { type: 'wait', threadId: ask.threadId, until: 'all_replied', timeoutMs: 20000 });
     await yieldTurn();
     await expect(peerReq(owner, { action: 'rename', handle: 'beta', to: 'gamma' })).resolves.toEqual({ handle: 'gamma' });
@@ -4789,8 +4814,9 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const page = await connectPeer(stack);
     const alpha = await connectPeer(stack, { handle: 'alpha' });
     await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    await connectPeer(stack, { handle: 'beta' });
     const ask = (threadId: number | null, kind = 'question'): Promise<SendResult> =>
-      req<SendResult>(alpha.client, { type: 'send', threadId, to: ['boss'], body: 'which port? ' + kind, kind, newThread: threadId === null });
+      req<SendResult>(alpha.client, { type: 'send', threadId, to: ['boss', 'beta'], body: 'which port? ' + kind, kind, newThread: threadId === null });
     const first = await ask(null);
     const newer = await ask(first.threadId, 'blocker');
     await ask(first.threadId, 'fyi');
@@ -4812,7 +4838,9 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const beta = await connectPeer(stack, { handle: 'beta' });
     await req(command.client, { type: 'groups', action: 'create', name: 'crew', members: ['alpha', 'beta'] });
     await req(alpha.client, { type: 'send', threadId: null, to: ['@crew'], body: 'ship it?', topic: 'releases' });
+    await req(alpha.client, { type: 'send', threadId: null, to: ['beta'], body: 'got a minute?' });
     const owner = stack.store.listPeers().find((p) => p.isOwner)!.handle;
+    await req(alpha.client, { type: 'send', threadId: null, to: [owner], body: 'which port?' });
     await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
     const ask = async (from: Peer, handle: string): Promise<string> => JSON.stringify(await req(from.client, { type: 'inbox', unreadOnly: true, handle }));
     const plain = JSON.stringify(stack.core.inbox('beta', true, true));
@@ -4821,7 +4849,10 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     expect(await ask(command, 'beta')).toBe(plain);
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).upTo).toBe(stack.store.newestMessageId());
     expect((JSON.parse(await ask(page, 'beta')) as InboxResult).threads).toEqual(
-      (JSON.parse(plain) as InboxResult).threads.map((t) => ({ ...t, group: 'crew', name: 'releases', label: 'releases' })));
+      (JSON.parse(plain) as InboxResult).threads.map((t) => (t.messages[0]!.firstLine === 'ship it?'
+        ? { ...t, group: 'crew', name: 'releases', label: 'releases' }
+        : { ...t, group: 'crew', name: null, general: true, label: 'General: alpha, beta' })));
+    expect((JSON.parse(await ask(page, owner)) as InboxResult).threads).toMatchObject([{ direct: 'alpha', label: 'Direct: alpha' }]);
     expect(owner).not.toBe('beta');
   });
 
@@ -4902,7 +4933,7 @@ describe('what the health page asks for, over the wire', () => {
   const healthOf = (owner: Peer): Promise<HealthResult> => req<HealthResult>(owner.client, { type: 'health' });
   const BODY = 'sesame';
   const say = (from: Peer, msg: Record<string, unknown> = {}): Promise<SendResult> =>
-    req<SendResult>(from.client, { type: 'send', threadId: null, to: ['beta'], body: BODY, ...msg });
+    req<SendResult>(from.client, { type: 'send', threadId: null, to: ['beta'], body: BODY, newThread: true, ...msg });
   const fill = (stack: Stack, threadId: number, count: number, recipients: string[] = []): void => {
     for (let i = 0; i < count; i += 1) {
       const { id } = stack.store.appendMessage({
@@ -5405,7 +5436,8 @@ describe('phone notifications', () => {
     });
     fakeWaitWindow();
     const asked = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
-    const sent = await req<SendResult>(agent.client, { type: 'send', threadId: null, to: ['boss'], body: 'May I?', kind: 'question' });
+    await connectPeer(stack, { handle: 'beta' });
+    const sent = await req<SendResult>(agent.client, { type: 'send', threadId: null, to: ['boss', 'beta'], body: 'May I?', kind: 'question', topic: 'ports' });
     stack.store.ntfyNote(sent.threadId, sent.messageId, 't-loose', Date.now());
     await req(page.client, { type: 'ntfy', action: 'reload' });
     await vi.advanceTimersByTimeAsync(1000);
@@ -5452,7 +5484,7 @@ describe('the assistant over the wire', () => {
     await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
     const alpha = await connectPeer(stack, { handle: 'alpha' });
     const beta = await connectPeer(stack, { handle: 'beta' });
-    const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta', 'boss'], body: 'export is short\nsecond line', kind: 'question' });
+    const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta', 'boss'], body: 'export is short\nsecond line', kind: 'question', newThread: true });
     new AssistantFile(stack.home).update((s) => { s.on = true; });
     return { stack, page, command, alpha, beta, sent };
   }
@@ -5725,5 +5757,89 @@ describe('handoff over the wire', () => {
     const { stack, owner, anna } = await room();
     const client = who === 'unbound' ? (await connectPeer(stack)).client : (who === 'owner' ? owner : anna).client;
     await expect(req(client, { type: 'handoff', ...request })).rejects.toMatchObject({ code });
+  });
+});
+
+describe('what the thread pages ask for, over the wire', () => {
+  it('gives the owner alone the starting messages, one conversation and what came before a channel', async () => {
+    const stack = await buildStack();
+    addOwner(stack);
+    const page = await connectPeer(stack);
+    const ann = await connectPeer(stack, { handle: 'ann' });
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const send = (body: string, extra: object = {}): Promise<SendResult> =>
+      req<SendResult>(ann.client, { type: 'send', threadId: null, to: ['boss'], body, ...extra });
+    const old = stack.store.createThread('ann', 1);
+    const { id } = stack.store.appendMessage({ threadId: old, sender: 'ann', body: 'before channels', deliveredBody: 'before channels', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: 1 });
+    stack.store.addDeliveries(id, ['boss'], 1);
+    const one = await send('which port?', { kind: 'question' });
+    const two = await send('which host?', { kind: 'question' });
+    await req(page.client, { type: 'reply', messageId: one.messageId, body: '8080' });
+    await req(page.client, { type: 'thread-update', threadId: one.threadId, note: 'ports are fixed' });
+    const view = (extra: object): Promise<ThreadResult> => req<ThreadResult>(page.client, { type: 'thread', threadId: one.threadId, sinceSeq: null, full: false, ...extra });
+    const roots = await view({ roots: true });
+    expect(roots).toMatchObject({ messages: [], moreRoots: 0, direct: 'ann', note: 'ports are fixed', label: 'Direct: ann' });
+    expect(roots.earlier).toEqual([{ threadId: old, first: 'before channels', messages: 1, lastAt: 1 }]);
+    expect(roots.roots!.map((r) => [r.id, r.replies, r.repliers, r.waitsFor, r.lastReplyAt !== null])).toEqual([
+      [two.messageId, 0, [], ['boss'], false],
+      [one.messageId, 1, ['boss'], [], true],
+    ]);
+    const whole = await view({ root: one.messageId });
+    expect(whole.messages.map((m) => [m.body, m.deliveries!.length])).toEqual([['which port?', 1], ['8080', 1]]);
+    expect((await view({ messageId: whole.messages[1]!.id })).root).toBe(one.messageId);
+    const older = await view({ roots: true, before: roots.roots![0]!.seq });
+    expect(older.roots!.map((r) => r.id)).toEqual([one.messageId]);
+    expect(await view({ roots: true, before: older.roots![0]!.seq })).toMatchObject({ roots: [], moreRoots: 0 });
+    await expect(view({ root: id })).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(req(ann.client, { type: 'thread', threadId: one.threadId, sinceSeq: null, full: false, roots: true })).rejects.toMatchObject({ code: 'bad_request' });
+    expect((await req<ThreadListEntry[]>(page.client, { type: 'threads' }))[0]).toMatchObject({ direct: 'ann', note: 'ports are fixed' });
+    expect((await req<ThreadListEntry[]>(ann.client, { type: 'threads' }))[0]).not.toHaveProperty('note');
+    await expect(req(page.client, { type: 'thread-update', threadId: one.threadId, purpose: 5 })).rejects.toMatchObject({ code: 'bad_request' });
+    expect(await req(page.client, { type: 'thread-update', threadId: one.threadId, purpose: 'ports' })).toMatchObject({ purpose: 'ports' });
+    await req(ann.client, { type: 'send', threadId: null, to: ['boss'], body: 'x', topic: 't', purpose: 'p' });
+  });
+
+  it('keeps a second question of the channel waiting in the inbox when the owner answers the first', async () => {
+    const stack = await buildStack();
+    addOwner(stack);
+    const page = await connectPeer(stack);
+    const ann = await connectPeer(stack, { handle: 'ann' });
+    await req(page.client, { type: 'register', clientKind: 'cli', owner: true, dashboard: true });
+    const ask = (body: string): Promise<SendResult> => req<SendResult>(ann.client, { type: 'send', threadId: null, to: ['boss'], body, kind: 'question' });
+    const one = await ask('which port?');
+    const two = await ask('which host?');
+    await req(page.client, { type: 'reply', messageId: one.messageId, body: '8080' });
+    expect((await req<InboxResult>(page.client, { type: 'inbox', unreadOnly: true })).waits)
+      .toEqual([{ conversation: -two.messageId, id: two.messageId, root: two.messageId }]);
+  });
+
+  it('puts the tree\'s facts on each thread of the map, in the longer list too', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const ann = await connectPeer(stack, { handle: 'ann' });
+    await connectPeer(stack, { handle: 'ben' });
+    const sent = await req<SendResult>(ann.client, { type: 'send', threadId: null, to: ['ben'], body: 'ready?', kind: 'question' });
+    await req(ann.client, { type: 'send', threadId: null, to: ['ben'], body: 'and now?' });
+    const mine = await req<SendResult>(ann.client, { type: 'send', threadId: null, to: ['boss'], body: 'fyi', kind: 'fyi' });
+    const { threads } = await req<MapResult>(owner.client, { type: 'map', sinceMs: 0, tree: true });
+    expect(threads).toEqual([
+      expect.objectContaining({ threadId: mine.threadId, direct: 'ann', title: 'Direct: ann', conversations: 1, parent: null, waitsFor: [], participants: ['ann', 'boss'] }),
+      expect.objectContaining({ threadId: sent.threadId, general: true, title: 'General: ann, ben', conversations: 2, waitsFor: ['ben'], participants: ['ann', 'ben'] }),
+    ]);
+  });
+});
+
+describe('the handoff of a full thread, over the wire', () => {
+  it('gives it to a session that asks for the first rows, and to the owner with every read', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const ann = await connectPeer(stack, { handle: 'ann' });
+    const id = stack.store.createThread('ann', 1);
+    stack.store.appendMessage({ threadId: id, sender: 'ann', body: 'b', deliveredBody: 'b', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: 1 });
+    stack.store.setHandoff(id, 'Handoff of t1');
+    const read = async (who: Peer, sinceSeq: number | null): Promise<string | undefined> =>
+      (await req<ThreadResult>(who.client, { type: 'thread', threadId: id, sinceSeq, full: false })).handoff;
+    expect([await read(ann, null), await read(ann, -1), await read(owner, null)]).toEqual([undefined, 'Handoff of t1', 'Handoff of t1']);
+    expect(stack.store.knowsHandoff('ann', id, 0)).toBe(true);
   });
 });

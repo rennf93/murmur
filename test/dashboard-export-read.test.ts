@@ -249,3 +249,26 @@ describe('everything', () => {
     expect(found.parts.length).toBeGreaterThan(5);
   });
 });
+
+describe('the export of the tree', () => {
+  it('lists its threads, asked for as the longer list', async () => {
+    const asked: unknown[] = [];
+    const listed = { threadId: 4, title: 'Ports', group: null, state: 'open', archived: false, messages: 2, at: 9, participants: ['ann'], parent: null, waitsFor: [] };
+    const map = async (...args: unknown[]): Promise<object> => {
+      asked.push(args);
+      return { threads: [listed, { ...listed, threadId: 5, direct: 'ann' }, { ...listed, threadId: 6, general: true, archived: true, parent: 4 }] };
+    };
+    const found = await read.tree({ source: { map }, noPaths: false }, 7, 'last week') as Found;
+    expect([asked, found.name, found.title]).toEqual([[[7, true]], 'tree', 'Tree, last week']);
+    expect(found.parts[0]!.rows.map((r) => [r[0], r[3], r[4], r[5]])).toEqual([[4, 'topic', null, 'open'], [5, 'direct', null, 'open'], [6, 'general', 4, 'archived']]);
+  });
+});
+
+describe('what an export says of compactions', () => {
+  it('carries the count and the context, and nothing where neither is known', () => {
+    const peers = [peer('ann', { compactions: 3, context: 184000 }), peer('bob', { compactions: 0, context: 9 }), peer('cat')];
+    const found = tables.sessionSheet({}, { now: 10, groups: [] }, 'Sessions', peers) as { columns: Array<{ name: string }>; rows: unknown[][] };
+    const at = found.columns.findIndex((c) => c.name === 'Compacted');
+    expect(found.rows.map((r) => r.slice(at, at + 2))).toEqual([[3, 184000], [null, 9], [null, null]]);
+  });
+});

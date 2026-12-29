@@ -92,7 +92,7 @@ function quietly(tidy: () => void): void {
 // shape of the bracketed part, which is never checked for existence.
 const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: RegExp }> = [
   { at: /^\/overview$/, page: 'overview', rail: 'overview' },
-  { at: /^\/chat(?:\/t\d+(?:\/m\d+)?)?$/, page: 'chat', rail: 'chat' },
+  { at: /^\/chat(?:\/t\d+(?:\/[mc]\d+)?)?$/, page: 'chat', rail: 'chat' },
   { at: /^\/groups$/, page: 'groups', rail: 'groups' },
   { at: /^\/group\/([^/]+)(?:\/(?:threads|conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
   { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },
@@ -515,7 +515,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     const handle = q.get('session') ?? '';
     const group = q.get('group') ?? '';
     try {
-      return await client.request({ type: 'map', sinceMs: int(q, 'since') ?? 0, ...(handle === '' ? {} : { handle }), ...(group === '' ? {} : { group }) });
+      return await client.request({ type: 'map', sinceMs: int(q, 'since') ?? 0, ...(handle === '' ? {} : { handle }), ...(group === '' ? {} : { group }), ...(flag(q, 'tree') ? { tree: true } : {}) });
     } catch (e) {
       if (refusal(e, 'unknown message type')) {
         return { pairs: null };
@@ -616,6 +616,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           }
           const around = int(q, 'around');
           const radius = int(q, 'radius');
+          const before = int(q, 'before');
+          const root = int(q, 'root');
           return client.request({
             type: 'thread',
             threadId: threadId ?? null,
@@ -627,6 +629,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             ...(flag(q, 'mentions') ? { mentions: true } : {}),
             ...(around === undefined ? {} : { around }),
             ...(radius === undefined ? {} : { radius }),
+            ...(flag(q, 'roots') ? { roots: true } : {}),
+            ...(before === undefined ? {} : { before }),
+            ...(root === undefined ? {} : { root }),
           });
         }
         case '/api/search':
@@ -676,7 +681,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         case '/api/deeper':
           return askAssistant({ type: 'commits', action: 'deeper', query: b.query });
         case '/api/thread-update':
-          return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived', 'group', 'left', 'handle') });
+          return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived', 'group', 'left', 'handle', 'purpose', 'note') });
         case '/api/settings': {
           // The owner register path sets both; an empty role is stored as '' and reads as none.
           const display = b.display === undefined ? undefined : setting(b.display, 'display', 1);

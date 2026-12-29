@@ -118,6 +118,9 @@ export const fullName = (handle) => (nameOf(handle) === handle ? handle : nameOf
 /** The tooltip of a name: nothing where it would only say the name again. */
 export const nameTip = (handle) => (nameOf(handle) === handle ? null : fullName(handle));
 /* What a badge means where it stands, one wording on every page. */
+export const COMPACTED_SAYS = 'How often its context window was compacted, the older part replaced by a summary. '
+  + 'From its CLI\u2019s own record, as of its last report';
+export const CONTEXT_SAYS = 'Tokens in its context window at its newest answer, as of its last report';
 export const KIND_SAYS = { decision: 'A choice that was made', pivot: 'A change of plan', action: 'Something to do',
   question: 'It asks for an answer', answer: 'It answers a question', status: 'A progress note', blocker: 'Something is stuck',
   fyi: 'For information' };
@@ -126,6 +129,7 @@ export const VERDICT_SAYS = { agree: 'The sender agrees', disagree: 'The sender 
 export const STATE_SAYS = { resolved: 'Marked finished; a new message reopens it', archived: 'Hidden from the default list' };
 export const WAITING_SAYS = 'Messages here that wait for your answer';
 export const COUNT_SAYS = 'All messages of this thread';
+export const PART_SAYS = 'A full thread goes on in a new one: which part this is';
 export const MEASURED_SAYS = 'Counted from what each CLI reports';
 export const ESTIMATE_SAYS = 'Worked out from characters, four to a token';
 export const GROUP_SAYS = 'Open this group\u2019s page';

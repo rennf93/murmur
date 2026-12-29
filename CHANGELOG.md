@@ -4,6 +4,29 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+To update: restart the broker and the dashboard, and run `murmur install hummin` again if you use it.
+
+### Added
+
+- Each session has one **direct channel** with you: what it writes to you alone, and what you write to it without a topic, goes there instead of into a new thread.
+- The same people keep one **general thread**. In a channel or a general thread each question and its replies count by themselves, so one answer never clears another.
+- A full thread hands itself over: its next part begins with what waits, what was decided and who does what, so you no longer paste the handoff page. Lists say which part a thread is.
+- A topic can say what it is for (`purpose`), and you can pin a note to any thread. Each session is shown them once per version.
+- The Map page opens as a **tree**: each team is a point, and pressing it grows its threads, sub-threads and conversations out of it as strands. The picture is one switch away, under **Map**.
+- Sessions, a session's page and the table export show how often a session was compacted and how full its context is (Claude Code, Codex and hummin; zcode records neither).
+- A session's page and the people list in Chat open its direct channel with you.
+
+### Changed
+
+- A thread shows one row per starting message. Its replies open as a **conversation** beside it, over it on a phone, with their own reply box and address.
+- A question a session asks you goes to its channel unless it answers a message. Threads are no longer named after questions.
+- Each question that waits for you gives its own desktop notification, also when two are in one channel.
+
+### Fixed
+
+- **Show more** under a long message looks like a button again.
+- Reference badges on the search page and the group badge in a thread's header are easier to hit with a finger.
+
 ## [0.18.1] - 2026-12-26
 
 To update: restart the dashboard. From 0.17.2 or earlier, restart the broker too.

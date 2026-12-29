@@ -55,8 +55,10 @@ export const TAIL_MAX = 200;
 export type ServedKind = 'push' | 'card' | 'notice' | 'lookup' | 'read' | 'result';
 // fresh: tokens read or written for the first time; cached: read again from
 // cache; intro: characters of murmur's own instructions loaded.
-export interface UsageDay { day: string; fresh: number; cached: number; intro: number }
-export interface UsageReport { record: string; model: string | null; days: UsageDay[] }
+// compactions: how often the main record was compacted that day; absent where the CLI's record does not say.
+export interface UsageDay { day: string; fresh: number; cached: number; intro: number; compactions?: number }
+// context: the tokens in the newest answer of the main record.
+export interface UsageReport { record: string; model: string | null; days: UsageDay[]; context?: number }
 export interface UsageRecord { id: string; client: string; path: string }
 export interface UsageResult { record: UsageRecord | null }
 
@@ -210,6 +212,9 @@ export interface InboxThread {
   // Both only for the dashboard's own connection.
   group?: string | null;
   name?: string | null;
+  // As ThreadAbout, and only there too.
+  direct?: string;
+  general?: true;
   // And with them, as ThreadTitle.
   title?: string;
   theme?: string;
@@ -225,7 +230,8 @@ export interface InboxResult {
   // Both only for the dashboard: the newest message of the bus when this was read, and in the owner's own inbox
   // the newest message that waits for an answer in each conversation, named by the first thread of it.
   upTo?: number;
-  waits?: Array<{ conversation: number; id: number }>;
+  // In a direct channel or a general thread each conversation waits by itself: root is its first message, conversation -root.
+  waits?: Array<{ conversation: number; id: number; root?: number }>;
 }
 
 // Digest by default: summaries only. full: true adds every body.
@@ -243,9 +249,22 @@ export interface ThreadTitle {
   titleBy?: 'assistant';
   undo?: number;
   label?: string;
+  // Which part it is of a conversation that went on in new threads.
+  part?: number;
 }
 
-export interface ThreadInfo extends ThreadTitle {
+// What a thread is for. Each only when set.
+export interface ThreadAbout {
+  // The session whose one channel with the owner this is.
+  direct?: string;
+  // Opened without a topic: the same people go on here.
+  general?: true;
+  purpose?: string;
+  // The owner's pinned note.
+  note?: string;
+}
+
+export interface ThreadInfo extends ThreadTitle, ThreadAbout {
   threadId: number;
   name: string | null;
   state: ThreadState;
@@ -257,6 +276,17 @@ export interface ThreadInfo extends ThreadTitle {
   parent: number | null;
   // Only when someone is: who is out of it, and whether the owner removed them or they left.
   left?: Array<{ handle: string; removed: boolean }>;
+}
+
+// A message that answers nothing, with what was written below it.
+export interface RootRow extends MessageFull {
+  deliveries: Array<{ recipient: string; state: DeliveryState }>;
+  replies: number;
+  lastReplyAt: number | null;
+  // Who replied, the last one first.
+  repliers: string[];
+  // Who still owes an answer somewhere in it.
+  waitsFor: string[];
 }
 
 export interface ThreadResult extends ThreadInfo {
@@ -273,6 +303,15 @@ export interface ThreadResult extends ThreadInfo {
   writers?: string[];
   // Only when asked for: every reference in the thread, newest first, each once, at most 50.
   mentions?: string[];
+  // Only when asked for, on the owner's connection: the starting messages, newest first, and how many are older.
+  roots?: RootRow[];
+  moreRoots?: number;
+  // With messageId: the first message of its conversation.
+  root?: number;
+  // What murmur wrote at the start of a part that goes on from a full thread: always for the owner, a session with the first rows.
+  handoff?: string;
+  // On a direct channel, for the owner: the private threads from before it, newest first.
+  earlier?: Array<{ threadId: number; first: string; messages: number; lastAt: number }>;
 }
 
 export interface SearchHit extends MessageSummary {
@@ -304,13 +343,20 @@ export interface Deeper {
 }
 
 export const MAP_THREADS = 150;
+export const TREE_THREADS = 500;
+// The longest handoff a full thread leaves its next part.
+export const HANDOFF_PART = 3500;
 export interface MapResult {
   // Who wrote to whom, both ways together; threads: in how many threads.
   pairs: Array<{ a: string; b: string; count: number; threads: number; at: number }>;
   // What each session (and the owner) sent, and in how many threads it wrote or was written to.
   sessions: Array<{ handle: string; sent: number; threads: number; at: number }>;
   // Newest first, at most MAP_THREADS with a message in the period; handle or group narrows this list only.
-  threads: Array<{ threadId: number; title: string; group: string | null; state: ThreadState; archived: boolean; messages: number; at: number; participants: string[] }>;
+  // conversations: starting messages in the period. With tree, at most TREE_THREADS.
+  threads: Array<{
+    threadId: number; title: string; group: string | null; state: ThreadState; archived: boolean; messages: number; at: number; participants: string[];
+    parent: number | null; direct?: string; general?: true; purpose?: string; part?: number; conversations: number; waitsFor: string[];
+  }>;
   threadsTotal: number;
 }
 
@@ -322,7 +368,7 @@ export interface TailResult {
 }
 
 // One line per thread for murmur_thread without a threadId; lastAt is epoch ms.
-export interface ThreadListEntry extends ThreadTitle {
+export interface ThreadListEntry extends ThreadTitle, ThreadAbout {
   threadId: number;
   latestSeq: number;
   lastAt: number;
@@ -396,6 +442,11 @@ export interface PeerStatus {
   createdAt?: number;
   runs?: number;
   sessionId?: string | null;
+  // Only with detail, and only where its CLI's record says so: how often it was compacted, and the tokens in its newest answer.
+  compactions?: number;
+  context?: number;
+  // Only with detail, and only once it is there: the thread that is its direct channel with the owner.
+  channel?: number;
 }
 
 export interface StatusResult {
@@ -680,6 +731,8 @@ export interface SendMessage {
   newThread?: boolean;
   // Goes on in the thread of this name of the sender's group, or starts it.
   topic?: string;
+  // With a topic that is not there yet: one line on what belongs in it.
+  purpose?: string;
 }
 
 export interface ReplyMessage {
@@ -736,6 +789,10 @@ export interface ThreadMessage {
   // With messageId: the result also says who a reply to it would reach.
   replyTo?: boolean;
   mentions?: boolean;
+  // The owner only: a page of starting messages, those older than the seq before; or one conversation by its first message.
+  roots?: boolean;
+  before?: number;
+  root?: number;
 }
 
 export interface SearchMessage {
@@ -802,6 +859,9 @@ export interface ThreadUpdateMessage {
   // true: handle (the caller without one) gets nothing more there. false: back in. Anything but one's own leaving is the owner's.
   left?: boolean;
   handle?: string;
+  // The owner only; null clears.
+  purpose?: string | null;
+  note?: string | null;
 }
 
 export interface CollectMessage {
@@ -934,6 +994,8 @@ export interface MapMessage {
   sinceMs: number;
   handle?: string;
   group?: string;
+  // The longer list of threads, for the tree.
+  tree?: boolean;
 }
 
 // The dashboard's own connection only.
@@ -1472,7 +1534,7 @@ export function renderCard(m: MessageSummary): string {
 // What a session sees for one message, on every transport: a tag line with
 // ids, sender and recipients, the (possibly truncated) body, references, and
 // how to reply. several is true when it went to more than one session.
-export function renderDelivery(m: MessageSummary, deliveredBody: string, to: string[], shell = true, added = false, group: string | null = null, several = false): string {
+export function renderDelivery(m: MessageSummary, deliveredBody: string, to: string[], shell = true, added = false, group: string | null = null, several = false, about = ''): string {
   let head = deliveryTag(m.id) + 't' + String(m.threadId) + ' s' + String(m.seq) + ' from ' + m.sender;
   if (m.via !== null) {
     head += ' via ' + m.via;
@@ -1486,7 +1548,7 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, to: str
   if (m.verdict !== null) {
     head += ' ' + m.verdict.toUpperCase();
   }
-  head += ' to ' + (m.everyone === true ? 'everyone' : to.join(', ') + (group === null ? '' : ' in @' + group)) + ']';
+  head += ' to ' + (m.everyone === true ? 'everyone' : to.join(', ') + (group === null ? '' : ' in @' + group)) + ']' + about;
   const refs = m.references.length > 0 ? '\nrefs: ' + m.references.join(', ') : '';
   const wrote = m.owner === undefined ? '' : '\n' + OWNER_WROTE[m.owner];
   const one = m.owner !== undefined && several ? '\n' + ONE_ANSWERS : '';

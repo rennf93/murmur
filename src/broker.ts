@@ -370,9 +370,13 @@ function reqUsageReport(value: unknown): UsageReport {
       }
       return n;
     };
-    return { day, fresh: count('fresh'), cached: count('cached'), intro: count('intro') };
+    return { day, fresh: count('fresh'), cached: count('cached'), intro: count('intro'), ...(d.compactions === undefined ? {} : { compactions: count('compactions') }) };
   });
-  return { record, model, days };
+  const context = rec.context === undefined ? undefined : reqNumber(rec, 'context');
+  if (context !== undefined && (!Number.isSafeInteger(context) || context < 0 || context > COUNT_MAX)) {
+    throw badRequest('context must be a non-negative integer of at most ' + String(COUNT_MAX));
+  }
+  return { record, model, days, ...(context === undefined ? {} : { context }) };
 }
 
 function reqHost(value: unknown): HostRef {
@@ -1052,7 +1056,7 @@ export class Broker {
       if (conn.handle === null || this.store.getPeer(conn.handle)?.isOwner === true) {
         throw badRequest('report needs a session connection');
       }
-      this.store.putSpent(conn.handle, report);
+      this.store.putSpent(conn.handle, report, Date.now());
     }
     const row = conn.host === null ? null : this.core.sessionForHost(conn.host);
     if (row === null || row.cliSessionId === null || row.transcriptPath === null) {
@@ -1089,6 +1093,7 @@ export class Broker {
       supersedes?: number;
       newThread?: boolean;
       topic?: string;
+      purpose?: string;
       via: string | null;
       dashboard: boolean;
     } = {
@@ -1116,6 +1121,10 @@ export class Broker {
     const topic = optString(rec, 'topic');
     if (topic !== undefined) {
       arg.topic = topic;
+    }
+    const purpose = optString(rec, 'purpose');
+    if (purpose !== undefined) {
+      arg.purpose = purpose;
     }
     const { result, pushes } = this.core.send(sender, arg);
     // Pushes run before the reply so the sender sees the states they left.
@@ -1216,10 +1225,12 @@ export class Broker {
       return result;
     }
     const threads = result.threads.map((t) => {
-      const { group, name } = this.store.threadMeta(t.threadId)!;
-      return { ...t, group, name, ...this.core.titled(t.threadId) };
+      const { group, name, direct, general } = this.store.threadMeta(t.threadId)!;
+      return { ...t, group, name, ...(direct === undefined ? {} : { direct }), ...(general === undefined ? {} : { general }), ...this.core.titled(t.threadId) };
     });
-    const waits = result.handle === conn.handle ? { waits: this.store.waitingOwner(result.handle).map(({ conversation, id }) => ({ conversation, id })) } : {};
+    const waits = result.handle === conn.handle
+      ? { waits: this.store.waitingOwner(result.handle).map(({ conversation, id, root }) => ({ conversation, id, ...(root === undefined ? {} : { root }) })) }
+      : {};
     return { ...result, threads, upTo: this.store.newestMessageId(), ...waits };
   }
 
@@ -1237,7 +1248,17 @@ export class Broker {
       threadId = reqNumber(rec, 'threadId');
     }
     const around = optNumber(rec, 'around');
-    const view = this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, around, optNumber(rec, 'radius'));
+    const roots = optBool(rec, 'roots') === true;
+    const before = optNumber(rec, 'before');
+    const root = optNumber(rec, 'root');
+    if (roots || root !== undefined) {
+      this.requireOwner(conn, 'reads conversations');
+    }
+    const view = root !== undefined ? this.core.conversationView(threadId, root)
+      : this.core.threadView(threadId, sinceSeq, reqBool(rec, 'full'), messageId, around, optNumber(rec, 'radius'));
+    if (roots) {
+      Object.assign(view, { messages: [] }, this.core.roots(threadId, before));
+    }
     // Its newest rows, or all since a seq.
     if (messageId === undefined && around === undefined && conn.handle !== null && !conn.export) {
       this.core.sawThread(conn.handle, threadId, view.latestSeq);
@@ -1248,7 +1269,15 @@ export class Broker {
     if (optBool(rec, 'mentions') === true) {
       view.mentions = this.core.mentions(threadId);
     }
-    const shown = this.isOwner(conn) ? { ...view, ...this.core.titled(threadId) } : view;
+    const radius = optNumber(rec, 'radius') ?? 10;
+    const first = (sinceSeq !== null && sinceSeq < 0) || (around !== undefined && around <= radius);
+    const shown = !this.isOwner(conn) ? { ...view, ...this.core.handoffView(threadId, conn.handle, first && !conn.export) } : {
+      ...view,
+      ...this.core.handoffView(threadId, null, true),
+      ...this.core.titled(threadId),
+      ...(messageId === undefined ? {} : { root: this.core.rootOf(messageId) }),
+      ...(view.direct === undefined ? {} : { earlier: this.core.earlier(view.direct) }),
+    };
     return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(shown, threadId) : shown;
   }
 
@@ -1262,8 +1291,10 @@ export class Broker {
     if (rec.name !== undefined && rec.name !== null && typeof rec.name !== 'string') {
       throw badRequest('name must be a string or null');
     }
-    if (rec.group !== undefined && rec.group !== null && typeof rec.group !== 'string') {
-      throw badRequest('group must be a string or null');
+    for (const field of ['group', 'purpose', 'note']) {
+      if (rec[field] !== undefined && rec[field] !== null && typeof rec[field] !== 'string') {
+        throw badRequest(field + ' must be a string or null');
+      }
     }
     const { info, pushes } = this.core.updateThread(caller, {
       threadId,
@@ -1272,6 +1303,8 @@ export class Broker {
       ...(state === undefined ? {} : { state }),
       ...(archived === undefined ? {} : { archived }),
       ...(rec.group === undefined ? {} : { group: rec.group as string | null }),
+      ...(rec.purpose === undefined ? {} : { purpose: rec.purpose as string | null }),
+      ...(rec.note === undefined ? {} : { note: rec.note as string | null }),
       ...(left === undefined ? {} : { left }),
       ...(handle === undefined ? {} : { handle }),
     });
@@ -1288,7 +1321,8 @@ export class Broker {
     }
     const handle = optString(rec, 'handle');
     const group = optString(rec, 'group');
-    return this.core.map({ sinceMs, ...(handle === undefined ? {} : { handle }), ...(group === undefined ? {} : { group }) });
+    const tree = optBool(rec, 'tree') === true;
+    return this.core.map({ sinceMs, tree, ...(handle === undefined ? {} : { handle }), ...(group === undefined ? {} : { group }) });
   }
 
   private handleSearch(conn: ConnState, rec: Record<string, unknown>): SearchResult {
@@ -2193,7 +2227,8 @@ export class Broker {
     } else if (kind === 'lookup') {
       plain = JSON.stringify(this.core.threadView((result as ThreadResult).threadId, null, true)).length;
     }
-    this.core.countServed(conn.handle, kind, chars, kind === 'result' ? chars : 0, plain);
+    // A thread read may carry the handoff murmur wrote.
+    this.core.countServed(conn.handle, kind, chars, kind === 'result' ? chars : (result as ThreadResult).handoff?.length ?? 0, plain);
   }
 
   private replyOk(socket: Socket, id: number, result: unknown): void {

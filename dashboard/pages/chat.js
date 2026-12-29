@@ -5,13 +5,14 @@ import { asked, chat, where } from '../links.js';
 import { handed } from '../handover.js';
 import { moved } from '../windows.js';
 import { keepAt, keptList, mqNarrow, returning, setReturning, showList, showPane } from '../nav.js';
-import { chatTo, keepChat, lastChat, scrollToMsg } from '../jump.js';
+import { chatTo, keepChat, lastChat } from '../jump.js';
 import { refilter, selectThread, setPeerQuery, setShown, setWords } from '../store.js';
 import { hideRowAct } from '../picks.js';
 import { markDoneUi } from '../bulk.js';
 import { fitRows, listKeys, markOpenRow, renderList, sayList, setView, showAsked, showPeople } from '../threads.js';
 import { readList } from '../list-rows.js';
 import { closeThread, loadThread, viewEmpty } from '../thread.js';
+import { route } from '../conversation.js';
 import { renderPeers } from '../sidebar.js';
 import { followGroup } from '../thread-head.js';
 import { start } from '../frame.js';
@@ -21,7 +22,6 @@ function openChat(args) {
   if (signedOut()) return;
   keepChat();
   const tm = /^t(\d+)$/.exec(args[0] || '');
-  const mm = /^m(\d+)$/.exec(args[1] || '');
   if (!tm) {
     if (!mqNarrow.matches) { if (state.sel != null) closeThread(); return; }
     const back = state.pane === 'view';
@@ -31,15 +31,14 @@ function openChat(args) {
     return;
   }
   const id = Number(tm[1]);
-  const msg = mm ? Number(mm[1]) : null;
   showPane('view');
   // Already there: coming back keeps the loaded messages, the scroll position and a half written reply.
   if (state.thread && state.thread.id === id && state.shown === location.pathname) return;
   selectThread(id);
   markOpenRow(id);
-  // a link lands at once: navigating cuts a smooth scroll short
-  if (msg && state.thread && state.thread.id === id && $('#m-' + msg, el.view)) { setShown(location.pathname); scrollToMsg(msg, true, 'instant'); return; }
-  loadThread(id, msg);
+  // The same thread keeps its column; a column read around a search hit is read again when the hit is left.
+  if (state.thread?.id === id && state.shown && (state.thread.mode === 'latest' || args[1])) { setShown(location.pathname); route(); return; }
+  loadThread(id);
 }
 
 function wireList() {

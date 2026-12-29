@@ -87,7 +87,8 @@ Chat alone changes what it shows without a new document: choosing a thread swaps
 2. A tab is a real link: it opens in a new browser tab, adds a step to the history, and Back returns to the one before. A filter, a sort and typed words replace the entry (`askFor` in `links.js`).
 3. The page reads the address when it opens and on `popstate`, so a reload, Back, Forward and a copied link show the same. The address wins over anything kept.
 4. A value nobody knows is the default, without an error.
-5. A taste, not a place (table or cards, density, theme) is a preference of the browser (`prefs.js`), not part of the address.
+5. A conversation beside a thread is a place: in Chat `/chat/t12/c33`, on a page that borrows the thread view `?c=33`. A message in one is `m34` in the same two forms. Back closes it (`conversation.js`).
+6. A taste, not a place (table or cards, density, theme) is a preference of the browser (`prefs.js`), not part of the address.
 
 ## Tables and cards
 
@@ -106,6 +107,8 @@ Groups and Sessions show the same data as a table or as cards (`layoutSwitch` in
 | `map-draw.js` | The SVG and the legend. Points keep their size; the distances stretch |
 | `map-view.js` | Camera, pointer, drag and zoom, and the settling frame by frame |
 | `map-picture.js` | The drawing on screen as an SVG of its own, its computed styles written into it, for an export |
+| `map-tree.js`, `tree-rows.js`, `tree-talks.js` | The tree: what hangs under what and which group is open; its rows; the conversations of an open thread |
+| `strands.js`, `tree-roots.js` | The strands of the tree: their curves, sides and heights, without the DOM; measuring and drawing them in one SVG under the rows. From 1024 px wide the first level hangs on two sides, placed by measured heights; a new strand draws itself in 350 ms, at once with reduced motion |
 | `map-panel.js` | The same things as a list. The SVG is hidden from screen readers, so this list is how the keyboard and a screen reader use the map |
 
 Points keep their place while the page is open: new data only adds the newcomers, and a dragged point stays under the pointer.
@@ -114,4 +117,4 @@ The search page and the search window share `search-query.js` (filter words, add
 
 ## The message box
 
-The box under a thread and the New message window are one composer. A thread's box is addressed to what you chose in it, else to the group whose conversation it is, else to the participants. What you chose is part of the draft, and drafts survive a change of page and a reload. Send takes the message out of the box at once, so one press never sends it twice. A message that fails comes back with the reason: to the thread box or the open window it was written in, or under New message if that window is gone. It never replaces newer text, so a thread that has some offers the failed text to copy, and it never joins text meant for someone else.
+The box under a thread, the one under a conversation and the New message window are one composer. A thread's box starts a new conversation and is addressed to what you chose in it, else to the group whose conversation it is, else to the participants. What you chose is part of the draft, and drafts survive a change of page and a reload. Send takes the message out of the box at once, so one press never sends it twice. A message that fails comes back with the reason: to the thread box or the open window it was written in, or under New message if that window is gone. It never replaces newer text, so a thread that has some offers the failed text to copy, and it never joins text meant for someone else.

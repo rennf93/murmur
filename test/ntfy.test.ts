@@ -180,6 +180,19 @@ describe('the rule', () => {
     expect(hits).toEqual([]);
   });
 
+  it('still sends for the second question of a channel when the first is answered', async () => {
+    setUp();
+    const ntfy = start();
+    const channel = store.createThread('ann', Date.now());
+    store.setLane(channel, 'ann');
+    const one = ask({ thread: channel });
+    const two = ask({ thread: channel, body: 'And the host?' });
+    answer(one.id);
+    await poke(ntfy);
+    await tick(ntfy, MINUTE);
+    expect(sends().map((h) => h.body.sequence_id)).toEqual(['murmur-' + String(-two.id)]);
+  });
+
   it('sends at most once in ten minutes for a conversation, across its parts, and only for a newer message', async () => {
     setUp();
     const ntfy = start();

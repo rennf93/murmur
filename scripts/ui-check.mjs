@@ -35,8 +35,10 @@ const PAGES = [
   ['health', 'health', '.mach'],
   ['settings', 'settings', '.set-row'],
   ['search?q=limit', 'search', '.sr-hit'],
-  ['map', 'map', '.mp-svg .mp-name'],
-  ['map/@team-api', 'map', '.mp-svg .mp-name'],
+  ['map', 'map', '.tr-team'],
+  ['map/@team-api', 'map', '.tr-thread'],
+  ['map?view=map', 'map', '.mp-svg .mp-name'],
+  ['map/@team-api?view=map', 'map', '.mp-svg .mp-name'],
   ['no-such-page', 'missing', '#rail a'],
 ];
 // States that only a few presses reach: name, where to start, what shows it is drawn, then in order what is pressed or run and
@@ -81,6 +83,134 @@ const entireFits = `run:(() => {
 })()`;
 const ENTIRE = ['press:[data-k="entire-setup"]', '.en .seg2', 'press:.en .seg2 .pill:last-child', entireFits];
 const HANDOFF = ['press:.ph-btns [data-tip="One page a new session goes on from"]', '.ho-page:not([hidden])'];
+// The strands of one point leave it together and cross nowhere, a thread that moved under another takes nothing of its old
+// place along, and below each other the group that was pressed stays in sight when a longer one above it shuts.
+const STRANDS = `(async () => {
+  const all = (s) => [...document.querySelectorAll(s)];
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const necks = new Map();
+  for (const path of all('.tr-roots path')) {
+    const n = path.getAttribute('d').match(/[-.0-9]+/g).map(Number);
+    const from = n[0] + ' ' + n[1];
+    if (Math.abs((necks.get(from) ?? n[7]) - n[7]) > 0.2) throw new Error('strands of one point have necks of their own: ' + necks.get(from) + ' and ' + n[7]);
+    necks.set(from, n[7]);
+  }
+  if (!necks.size) throw new Error('no strand is drawn');
+  const [one, two] = all('.tr > li > ul > li:has(> .tr-node > .tr-thread)').map((li) => Number(li.dataset.key.slice(1)));
+  const real = window.fetch;
+  window.fetch = async (...a) => {
+    const res = await real(...a);
+    if (!String(a[0]).includes('tree=1')) return res;
+    const body = structuredClone(await res.json());
+    body.threads.find((t) => t.threadId === one).parent = two;
+    // Two long groups below each other: only a long one has room to leave the window when the one above it shuts.
+    body.threads.filter((t) => t.group === 'team-api').slice(10).forEach((t) => { t.group = 'team-docs'; });
+    return { ok: true, status: 200, json: async () => body };
+  };
+  all('.mp-bar .seg2 .pill').find((b) => b.textContent === 'Week').click();
+  await until('the thread under the other', () => all('.tr li[data-key="t' + two + '"] li[data-key="t' + one + '"]').length);
+  const way = (li) => getComputedStyle(li.querySelector('.tr-node')).flexDirection;
+  for (const li of all('.tr > li > ul > li li')) {
+    if (way(li) !== way(li.closest('.tr > li > ul > li'))) throw new Error('a row is mirrored under one that is not: ' + li.dataset.key);
+  }
+  if (innerWidth >= 1024) return;
+  const low = all('.tr > li > .tr-node > .tr-a').find((a) => a.textContent.includes('team-docs'));
+  low.scrollIntoView({ block: 'center' });
+  low.click();
+  await until('the other group', () => low.getAttribute('aria-expanded') === 'true');
+  await new Promise((done) => setTimeout(done, 300));
+  const { top, bottom } = low.getBoundingClientRect();
+  if (top < 0 || bottom > innerHeight) throw new Error('the group that was pressed is out of sight, at ' + top);
+})()`;
+// A chosen group without a thread in the period is named, and a press on a point without a match opens nothing while looking.
+const SHUT = `(async () => {
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const said = document.querySelector('.tr-hint').textContent;
+  if (!said.startsWith('No thread of @no-such-team in this period.')) throw new Error('the empty group is not named: ' + said);
+  const find = document.querySelector('.mp-find');
+  find.value = 'Job queue retries';
+  find.dispatchEvent(new Event('input', { bubbles: true }));
+  const open = () => [...document.querySelectorAll('.tr > li > .tr-node > .tr-a[aria-expanded="true"]')].map((a) => a.textContent).join();
+  const faded = await until('a point without a match', () => document.querySelector('.tr > li > .tr-node > .tr-a.tr-off'));
+  const before = await until('the group with the match', open);
+  document.querySelector('.tr > li > .tr-node > .tr-a[aria-expanded="true"]').click();
+  await until('it shut', () => !open());
+  faded.click();
+  await new Promise((done) => setTimeout(done, 200));
+  if (open()) throw new Error('a press on a point without a match opened "' + open() + '", before it was "' + before + '"');
+})()`;
+// What is written in a conversation stays there, for the one it was meant for, and a row says that a reply waits only while one does.
+const ANSWERS = `(async () => {
+  const $ = (s) => document.querySelector(s);
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const sent = [];
+  let busy = 0;
+  let fail = null;
+  const real = window.fetch;
+  window.fetch = async (p, o) => {
+    if (o?.method !== 'POST' || !/api.(send|reply)$/.test(p)) return real(p, o);
+    sent.push(p.split('/').pop()); busy++;
+    await new Promise((done) => setTimeout(done, 200));
+    try { return await (fail ? new Promise((done) => {
+      fail = () => done({ ok: false, status: 400, json: async () => ({ error: { code: 'bad_request', message: 'refused' } }) });
+    }) : real(p, o)); } finally { busy--; }
+  };
+  const whom = () => $('#tv-conv .quote:not([hidden]) .q-label')?.textContent;
+  const write = (text) => { const box = $('#tv-conv .dock-ta'); box.value = text; box.dispatchEvent(new Event('input', { bubbles: true })); };
+  const send = () => [...document.querySelectorAll('#tv-conv .dock button')].at(-1).click();
+  const [one, two] = [...document.querySelectorAll('.tv-col .msg:has(.replies)')].slice(-2).map((n) => n.id);
+  const open = async (row) => { $('#' + row + ' .replies').click(); await until('the conversation', whom); };
+  const shut = async () => { $('.conv-back').click(); await until('the thread alone', () => !$('#tv-conv')); };
+  const ask = (row) => murmurDemo.post(Number(location.pathname.match(/t([0-9]+)/)[1]), 'reviewer', 'May I?', { sam: 'delivered' },
+    { inReplyTo: Number(row.slice(2)), kind: 'question' });
+  const waits = (row) => !!$('#' + row + ' .replies .waiting');
+  await open(one);
+  const first = whom();
+  write('One.'); send(); write('Two.');
+  if (whom() !== first) throw new Error('the second reply lost whom it answers: ' + whom());
+  send();
+  await until('both answers', () => sent.length === 2 && !busy);
+  if (sent.includes('send')) throw new Error('a reply went to the whole thread');
+  write('Yes.');
+  const meant = whom();
+  await shut(); ask(one); ask(two);
+  await until('the mark on both rows', () => waits(one) && waits(two));
+  await open(one);
+  if (whom() !== meant) throw new Error('words meant for "' + meant + '" now answer "' + whom() + '"');
+  // What a live message has read again by itself is over by then.
+  await new Promise((done) => setTimeout(done, 1800));
+  (await until('Mark done', () => $('#tv-conv [aria-label^="Mark done"]'))).click();
+  await new Promise((done) => setTimeout(done, 800));
+  if (waits(one)) throw new Error('a row still says that a reply waits after Mark done');
+  if (!waits(two)) throw new Error('the other question lost its mark');
+  // It is refused after the owner went to another thread and came back.
+  const { chatTo } = await import('/jump.js');
+  fail = () => {};
+  const none = fail;
+  write('Later.'); send();
+  await until('the reply on its way', () => fail !== none);
+  await shut();
+  const here = location.pathname;
+  chatTo((await (await real('/api/threads?limit=200')).json()).map((t) => '/chat/t' + t.threadId).find((to) => to !== here));
+  await until('the other thread', () => !$('#' + one));
+  chatTo(here);
+  await until('the thread again', () => $('#' + one + ' .replies'));
+  await open(one);
+  fail();
+  await until('its failure', () => !busy);
+  await new Promise((done) => setTimeout(done, 100));
+  const kept = $('#tv-conv .dock-ta').value;
+  if (kept !== 'Later.') throw new Error('a reply that failed lost its text, the box holds "' + kept + '"');
+})()`;
 const STATES = [
   ['handoff-session', 'session/api-builder', '.att, .panel', HANDOFF],
   // The summary comes into sight: its heading is at the top of the page and inside the window.
@@ -95,6 +225,24 @@ const STATES = [
         if (at.top < box.top - 1 || at.bottom > box.bottom + 1) throw new Error('the heading of the summary is out of sight: ' + at.top + ' in ' + box.top + ' to ' + box.bottom);
       }
     })()`]],
+  // Its place slides open: what is measured meanwhile, the height of its box and the end of its texts, has to be right after.
+  ['conversation', 'chat?list=threads&show=all', '#threadlist [role=option]', [
+    `go:fetch('/api/map?tree=1').then((r) => r.json()).then((r) => 'chat/t' + r.threads.sort((a, b) => b.messages - b.conversations - a.messages + a.conversations)[0].threadId)`,
+    '.replies', 'press:.replies', '#conv-col .msg', 'run:new Promise((done) => setTimeout(done, 600))', `run:(() => {
+      const list = document.querySelector('.conv-scroll');
+      const left = list.scrollHeight - list.scrollTop - list.clientHeight;
+      if (left > 1) throw new Error('it opens ' + left + ' px above its newest message');
+      const box = document.querySelector('#tv-conv textarea').offsetHeight;
+      if (box > 60) throw new Error('its empty box is ' + box + ' px high');
+      for (const s of [list, document.querySelector('.tv-scroll')]) {
+        if (s.scrollWidth > s.clientWidth) throw new Error(s.className + ' can be pushed ' + (s.scrollWidth - s.clientWidth) + ' px sideways');
+      }
+    })()`], '#tv-conv'],
+  ['conversation-answers', 'chat?list=threads&show=all', '#threadlist [role=option]', [
+    `go:fetch('/api/threads?limit=200').then((r) => r.json()).then((r) => 'chat/t' + r.find((t) => t.name === 'Release checklist').threadId)`,
+    '.replies', 'run:' + ANSWERS], '#tv-conv'],
+  ['thread-gone-on', 'chat?list=threads&show=all', '#threadlist [role=option]',
+    [`go:fetch('/api/threads?limit=200').then((r) => r.json()).then((r) => 'chat/t' + r.find((t) => t.part === 1).threadId)`, '.tv-link']],
   ['long-title-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', [`init:${longTitle}`, ofTitle, '.tv-head']],
   ['long-title-list', 'chat?list=threads&show=all', '#threadlist [role=option]',
     [`init:${longTitle}`, 'go:Promise.resolve("chat?list=threads&show=all")', '#threadlist [role=option]']],
@@ -126,6 +274,10 @@ const STATES = [
   ['search-hash', 'search?q=4f2a9c1', '.cm-row', ['[data-k="deeper"]'], '.cm-list'],
   ['search-deeper', 'search?q=limit', '[data-k="deeper"]', ['press:[data-k="deeper"]', '.cm-text'], '[data-k="deeper"]'],
   ['usage-assistant', 'usage', '.tbl tbody tr', ['.u-table[aria-label*="assistant"]'], '.u-table[aria-label*="assistant"]'],
+  ['map-direct', 'map/:direct', '.tr-thread', []],
+  ['map-shut', 'map/@no-such-team', '.tr-hint', ['run:' + SHUT]],
+  ['map-strands', 'map/@team-api', '.tr-thread', ['run:' + STRANDS]],
+  ['map-thread', 'map/@team-api', '.tr-thread', ['press:.tr > li > ul > li:first-child > .tr-node > .tr-tw', '.tr-conv']],
   ['entire-form', 'settings', '[data-k="entire-setup"]', ENTIRE],
   ['entire-plan', 'settings', '[data-k="entire-setup"]', [...ENTIRE, 'press:.en > .win-foot .btn-primary', '.en-lines', entireFits]],
 ];
@@ -141,6 +293,7 @@ const NO_TIP = [
   ['.pal-item', 'a search result or command: its row shows what it is, where it leads and its key'],
   ['.menu .mi, .menu .mi .mdot', 'a menu choice: its words and second line say what it does'],
   ['#threadlist [role=option]', 'a thread row: it shows subject, last line, people and time, and a press opens it'],
+  ['.tr-a', 'a row of the tree, as a thread row: title, purpose, count, time and who is waited for, and a press opens it'],
   ['.who-name', 'a name leads to its page; cut, or under a display name, it shows the whole name and the handle'],
   ['#confirm-cancel, #confirm-ok, .win-foot [data-close]', 'the two answers of a question and Cancel: the words say it all'],
 ];
@@ -393,7 +546,7 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
   const axe = (scope, what) => timed('axe-core', async () => {
     if (!await run('!!window.axe')) await run(`${AXE};0`);
     await settled();
-    const found = await run(`window.axe.run(document.querySelectorAll(${JSON.stringify(scope)}), { resultTypes: ['violations'] })
+    const found = await run(`window.axe.run(document.querySelectorAll(${JSON.stringify(scope)}), { resultTypes: ['violations'], rules: { 'target-size': { enabled: true } } })
       .then((r) => r.violations.flatMap((v) => v.nodes.map((n) => v.id + ' ' + n.target.join(' '))))`);
     for (const f of found) {
       if (!findings.has(f)) findings.set(f, `${where} ${what}`);

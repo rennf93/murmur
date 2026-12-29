@@ -26,6 +26,8 @@ export function readList(params) {
   setPeerQuery(params.q || '');
 }
 
+/** A direct channel is called after the two in it. */
+export const channelName = (handle) => 'You and ' + nameOf(handle);
 /** A row's badge is the thread's own team; the groups it was also sent to are listed behind it, each saying which it is. */
 export function rowGroups(group, sentTo) {
   const { own, sent } = headGroups(group, sentTo);
@@ -36,7 +38,7 @@ export function rowGroups(group, sentTo) {
   return { team: team || null, more: behind.length, listed };
 }
 
-const metaOf = (t) => ({ name: givenName(t), topic: (t && t.name) || null,
+const metaOf = (t) => ({ name: givenName(t), topic: (t && t.name) || null, direct: (t && t.direct) || null, part: (t && t.part) || null,
   tstate: t && t.state === 'resolved' ? 'resolved' : 'open', archived: !!(t && t.archived) });
 /** The last message of a thread as far as the page knows it; `newest` stands in for one it has not loaded. */
 function latestOf(id, newest) {

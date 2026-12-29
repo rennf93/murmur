@@ -57,7 +57,7 @@ describe('a Claude Code record', () => {
     write('s/subagents/deep/agent-2.jsonl', [a4]);
     write('s/subagents/deep/agent-3.jsonl', [a4]); // all repeats: no intro
     write('s/subagents/notes.txt', [claudeAnswer({ ...A1, id: 'other' })]);
-    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ day: '2026-12-22', fresh: 4 * 1011, cached: 400, intro: 3 * 50 }] });
+    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ day: '2026-12-22', fresh: 4 * 1011, cached: 400, intro: 3 * 50 }], context: 111 });
   });
 
   // Older versions finished output_tokens on a later line of the same answer.
@@ -134,13 +134,13 @@ describe('a Claude Code record', () => {
   it('counts an answer without the cache fields, and keeps the model when it names none', async () => {
     const bare = (id: string, usage: object): string => JSON.stringify({ type: 'assistant', timestamp: NOON, message: { id, usage } });
     write('s.jsonl', [a1, bare('a2', { input_tokens: 1, output_tokens: 1000 }), bare('a3', { cache_creation_input_tokens: null, cache_read_input_tokens: null })]);
-    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1001 }] });
+    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1001 }], context: 1 });
   });
 
   it('counts a field that is not a whole number as 0, and takes only a text for the model', async () => {
     const usage = { input_tokens: '5', cache_creation_input_tokens: { toString: 1 }, cache_read_input_tokens: 1e308, output_tokens: 1000 };
     write('s.jsonl', [a1, JSON.stringify({ type: 'assistant', timestamp: NOON, message: { id: 'a2', model: { toString: 1 }, usage } })]);
-    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1000 }] });
+    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1000 }], context: 111 });
   });
 
   const born = new Date(2026, 11, 22, 11).getTime();
@@ -156,7 +156,7 @@ describe('a Claude Code record', () => {
     fileTimes(born, changed);
     write('s.jsonl', [copied, own]);
     write('s/subagents/agent-1.jsonl', [inSubagent]);
-    expect(await reader.read()).toEqual({ record: 's', model: 'sonnet', days });
+    expect(await reader.read()).toEqual({ record: 's', model: 'sonnet', days, context: 111 });
   });
 
   it('asks for the creation time again once a missing record appears', async () => {
@@ -168,6 +168,35 @@ describe('a Claude Code record', () => {
 
   it('has no days while the record does not exist', async () => {
     expect(await reader.read()).toEqual({ record: 's', model: null, days: [] });
+  });
+});
+
+describe('compactions and context', () => {
+  const boundary = (timestamp: string): string => JSON.stringify({ type: 'system', subtype: 'compact_boundary', timestamp });
+
+  it('counts the compactions of a Claude Code main record and says what its newest answer holds', async () => {
+    write('s.jsonl', [a1, boundary(NOON), boundary(NOON), '{"compact_boundary"', JSON.stringify({ type: 'user', timestamp: NOON, text: '"compact_boundary"' }), boundary('no time'),
+      claudeAnswer({ ...A1, id: 'last', input: 2, write: 3, read: 4 })]);
+    write('s/subagents/agent-1.jsonl', [boundary(NOON), claudeAnswer({ ...A1, id: 'sub', read: 9999 })]);
+    const report = await readerFor('claude', 's.jsonl').read();
+    expect([report.context, report.days[0]!.compactions]).toEqual([9, 2]);
+  });
+
+  it('leaves out what a forked session copied', async () => {
+    write('s.jsonl', [boundary(NOON), a1]);
+    fileTimes(Date.parse(NOON) + 1000, Date.parse(NOON) + 2000);
+    expect(await readerFor('claude', 's.jsonl').read()).toEqual({ record: 's', model: 'opus', days: [] });
+  });
+
+  it('counts the compactions of a Codex main rollout and reads its context', async () => {
+    const main = 'sessions/2026/12/22/rollout-2026-12-22T10-00-00-main.jsonl';
+    const compacted = JSON.stringify({ timestamp: NOON, type: 'compacted', payload: {} });
+    const step = JSON.stringify({ timestamp: NOON, type: 'event_msg', payload: { type: 'token_count', info: {
+      total_token_usage: { total_tokens: 100 }, last_token_usage: { total_tokens: 100, cached_input_tokens: 40, input_tokens: 90 } } } });
+    write(main, [JSON.stringify({ type: 'session_meta', payload: { session_id: 'one' } }), step, compacted, JSON.stringify({ type: 'compacted', payload: {} })]);
+    write('sessions/2026/12/23/rollout-2026-12-23T09-00-00-sub.jsonl', [JSON.stringify({ type: 'session_meta', payload: { session_id: 'one' } }), compacted]);
+    const report = await readerFor('codex', main).read();
+    expect([report.context, report.days[0]!.compactions]).toEqual([90, 1]);
   });
 });
 

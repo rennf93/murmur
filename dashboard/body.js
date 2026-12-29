@@ -48,7 +48,7 @@ function copyCode(e) {
   if (!code || code.closest('pre') || e.detail > 1 || String(getSelection())) return;
   copyText(code.textContent, code.textContent.length > 60 ? 'code' : null);
 }
-function renderBody(text) {
+export function renderBody(text) {
   const names = state.tags ? new Set([...state.groups.map((g) => g.name), ...state.peerMap.keys()]) : null;
   const box = blocks(read(text, names));
   box.addEventListener('click', copyCode);
@@ -61,8 +61,8 @@ export function bodyBlock(text) {
   const id = 'body-' + (++bodySeq);
   prose.id = id;
   const wrap = h('div', { class: 'body-wrap collapsed' }, prose);
-  const btn = h('button', { type: 'button', class: 'toggle-more', 'aria-expanded': 'false', 'aria-controls': id }, h('span', { text: 'Show more' }),
-    icon('down', 'xs'));
+  const btn = h('button', { type: 'button', class: 'toggle-more', tip: 'Show or hide the rest of it', 'aria-expanded': 'false', 'aria-controls': id },
+    h('span', { text: 'Show more' }), icon('down', 'xs'));
   btn.addEventListener('click', () => {
     const open = wrap.classList.toggle('collapsed') === false;
     btn.setAttribute('aria-expanded', String(open));

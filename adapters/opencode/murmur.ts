@@ -18,7 +18,7 @@ const CARDS_PER_PULL = 20;
 const OLDER_THAN_TOPICS = 'This broker is older than topics: the message went to the main conversation. Restart the broker.';
 // Mirrors INSTRUCTIONS in murmur's src/mcp.ts: opencode does not load the MCP server.
 const INSTRUCTIONS =
-  'murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: all who got it get the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Long work has a group: write to @<group> (@team in its threads), not a list of its members, or one session alone; set topic for any other piece of work. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and status are one-line cards that wake no one and lapse after 24 hours).';
+  'murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied), not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets it. Name others in its to field only when it changes what they do next or you must coordinate with them, never post content twice. Do not check who is online: messages wait. A reply that includes you without asking anything: act on it, answer only to disagree or report a blocker. Reply to your own message to correct it for all who got it. Set references on every message: a short topic label first (reuse the one in use), then its ids (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Long work has a group: write to @<group> (@team in its threads), not a list of its members. No topic goes on with the same people; new work gets a topic and purpose; what goes to your user alone stays in one channel. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and status are one-line cards that wake no one, lapse after 24 hours).';
 
 let hostStart = '';
 try {
@@ -397,7 +397,7 @@ const plugin: Plugin = async ({ client, directory }) => {
     },
     tool: {
       murmur_send: tool({
-        description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group\'s conversation; set topic for anything else.',
+        description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also returns the replies, so asking is one call.',
         args: {
           to: s.array(s.string()),
           body: s.string(),
@@ -406,12 +406,13 @@ const plugin: Plugin = async ({ client, directory }) => {
           mode: s.enum(['push', 'notify', 'silent']).optional(),
           kind: kind.optional(),
           supersedes: s.number().optional(),
-          topic: s.string().optional().describe('One piece of work, one thread: goes on in your group\'s thread of this name, or starts it'),
+          topic: s.string().optional().describe('Goes on in your group\'s thread of this name, or starts it'),
+          purpose: s.string().optional().describe('With a new topic: one line on what belongs there'),
           wait: s.enum(['all_replied', 'any_replied']).optional(),
           timeoutMs: s.number().optional(),
         },
         execute: async (a, ctx) => {
-          const msg = { type: 'send', threadId: a.threadId ?? null, to: a.to, body: a.body, references: a.references, mode: a.mode, kind: a.kind, supersedes: a.supersedes, topic: a.topic };
+          const msg = { type: 'send', threadId: a.threadId ?? null, to: a.to, body: a.body, references: a.references, mode: a.mode, kind: a.kind, supersedes: a.supersedes, topic: a.topic, purpose: a.purpose };
           if (!a.wait && a.topic === undefined) return ctxCall(msg, ctx);
           const sentText = await ctxCall(msg, ctx);
           const sent = JSON.parse(sentText) as { threadId?: number; notes?: string[]; error?: string };

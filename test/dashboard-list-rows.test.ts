@@ -126,6 +126,19 @@ describe('the line under a thread', () => {
   });
 
   it.each([
+    ['a general thread by its people', { general: true, label: 'General: ann, bob' }, 'General: ann, bob'],
+    ['a channel, where the page has no name of its own for it', { direct: 'ann', label: 'Direct: ann' }, 'Direct: ann'],
+    ['a general thread the owner named', { name: 'Ports', label: 'Ports' }, 'Ports'],
+    ['any other by its opening line', { label: 'Which port?' }, null],
+  ])('of %s', (_, said, name) => {
+    const thread = { threadId: 7, first: 'Which port?', name: null, messages: 3, participants: ['me', 'ann'], kinds: [], latest: { sender: 'ann', firstLine: 'Port 80.' }, ...said };
+    rows.readList({ list: 'threads' });
+    state.threads = [thread];
+    state.index = new Map([[7, thread]]);
+    expect(rows.baseRows()).toMatchObject([{ name, preview: 'ann: Port 80.' }]);
+  });
+
+  it.each([
     ['the senders and the owner where the one message is the title', ['Ship it?'], 'me', 'ann, You'],
     ['the senders while the owner is not known yet', ['Ship it?'], null, 'ann'],
     ['the newest waiting message where it says more', ['Ship it?', 'Today?'], 'me', 'ann: Today?'],

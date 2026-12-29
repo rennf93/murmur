@@ -1,8 +1,10 @@
 /* The page of one session. */
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
-import { DATE_SHORT, GROUP_SAYS, SHORT, STATE_SAYS, clientName, lineUnder, machineOf, nameOf, peerOf, peerSince, plural, presenceLine, subjectParts,
-  timeEl } from '../format.js';
+import {
+  COMPACTED_SAYS, CONTEXT_SAYS, DATE_SHORT, GROUP_SAYS, SHORT, STATE_SAYS, clientName, lineUnder, machineOf, nameOf, peerOf, peerSince, plural, presenceLine,
+  subjectParts, timeEl
+} from '../format.js';
 import { api } from '../api.js';
 import { confirmFresh, copyBtn, here, once, openMenu, toast } from '../windows.js';
 import { group, sessions as listAt, settings, thread, usage, visit, withAsked } from '../links.js';
@@ -190,7 +192,7 @@ function paintDetails(p) {
   if (one.editing === 'role') return;
   const old = oldBroker();
   draw(nodes.details.body, JSON.stringify([p.handle, p.display, p.role, p.client, p.cwd, p.machine, p.presence, presenceLine(p), p.createdAt, p.runs,
-    p.sessionId, one.usage]), () => {
+    p.sessionId, one.usage, p.compactions, p.context]), () => {
     const kv = (k, ...v) => [h('dt', { text: k }), h('dd', null, v)];
     return h('div', { class: 'panel-b' }, h('dl', { class: 'kv' },
       kv('Handle', h('span', { class: 'pp-path' }, h('code', { text: p.handle }), copyBtn('handle', p.handle))),
@@ -204,6 +206,9 @@ function paintDetails(p) {
       kv('Machine', p.machine ? machineOf(p.machine) : muted('Unknown')),
       kv('Status', presenceLine(p)),
       one.usage ? kv('Usage', one.usage, ' ', usageLink(p)) : null,
+      // Unknown is no row, never 0.
+      p.compactions ? kv('Compacted', h('span', { tip: COMPACTED_SAYS, text: plural(p.compactions, 'time', 'times') })) : null,
+      p.context ? kv('Context', h('span', { tip: CONTEXT_SAYS, text: SHORT.format(p.context) + ' tokens' })) : null,
       p.createdAt ? kv('First seen', DATE_SHORT.format(p.createdAt)) : null,
       p.runs ? kv('Runs', plural(p.runs, 'session', 'sessions') + ' under this name') : null));
   });
@@ -330,6 +335,8 @@ function paintSession(error) {
   paintGroups(p);
   paintThreads(p);
   paintCommits(p.handle);
+  nodes.direct.hidden = !p.channel;
+  if (p.channel) nodes.direct.href = thread(p.channel);
 }
 
 const usageLine = (s) => (s?.fresh == null ? 'Tokens not reported in the last 14 days.'
@@ -369,6 +376,7 @@ function build() {
   } }, icon('dots', 's'));
   const handoff = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'One page a new session goes on from',
     onclick: () => openHandoff({ session: one.name }) }, icon('arrow', 's'), 'Handoff');
+  const direct = h('a', { class: 'btn btn-outline btn-s', hidden: true, tip: 'Everything only you and it wrote' }, icon('message', 's'), 'Direct channel');
   const old = h('p', { class: 'note-l', hidden: true, text: 'Rename, role, archive and clear: ' + OLD });
   const waiting = panel('Unanswered');
   const details = panel('Details');
@@ -378,11 +386,11 @@ function build() {
   waiting.body.className = 'panel-rows';
   const save = downloadBtn('this session', PAGE, (read, ctx) => read.session(ctx, one.name), { title: () => one.name });
   const all = h('div', { class: 'ph-body' },
-    h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, handoff, save, more)), old,
+    h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, direct, handoff, save, more)), old,
     h('div', { class: 'duo' }, h('div', { class: 'col' }, waiting.el, groups.el), h('div', { class: 'col' }, details.el)), threads.el, commits.el);
   const gone = h('div', { class: 'ph-body', hidden: true });
   host.append(h('div', { class: 'page-in' }, all, gone));
-  nodes = { all, gone, av, form, meta, rename: renameBtn, save, old, waiting, details, groups, threads, commits };
+  nodes = { all, gone, av, form, meta, rename: renameBtn, direct, save, old, waiting, details, groups, threads, commits };
 }
 
 export const sessionPage = {

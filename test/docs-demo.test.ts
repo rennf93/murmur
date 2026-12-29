@@ -95,6 +95,7 @@ beforeAll(async () => {
   const lead = await session('lead', 11);
   const checker = await session('checker', 12);
   await session('loader', 13);
+  await session('runner', 14);
   owner = await connect();
   const me = (await ask(owner, { type: 'register', clientKind: 'cli', owner: true, dashboard: true, display: 'Sam', role: 'Owner' })).handle as string;
   await ask(owner, { type: 'groups', action: 'create', name: 'crew', members: ['lead', 'checker'] });
@@ -114,6 +115,10 @@ beforeAll(async () => {
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' });
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' }).catch(() => {});
   const long = await ask(lead, { type: 'send', threadId: null, to: ['checker'], body: 'Load run' });
+  // A thread that was full, and the one it goes on in.
+  const full = await ask(checker, { type: 'send', threadId: null, to: ['runner'], topic: 'Old limits', body: 'The old limits' });
+  const next = store.createThread('checker', clock, { threadId: full.threadId, name: 'Old limits' });
+  store.appendMessage({ threadId: next, sender: 'checker', body: 'More limits', deliveredBody: 'More limits', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: clock });
   // Past the send limits on purpose: one long thread and one full inbox.
   for (let i = 0; i < 400; i += 1) {
     const m = store.appendMessage({ threadId: long.threadId, sender: 'lead', body: 'step', deliveredBody: 'step', truncated: false, refs: [], mode: 'push', isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: clock });
@@ -121,12 +126,13 @@ beforeAll(async () => {
   }
   clock += 600_000;
   // Now, not ten minutes ago: just after midnight that was another day.
-  await ask(lead, { type: 'usage', report: { record: 'r1', model: 'opus', days: [{ day: dayOf(clock), fresh: 10, cached: 20, intro: 5 }] } });
+  await ask(lead, { type: 'usage', report: { record: 'r1', model: 'opus', days: [{ day: dayOf(clock), fresh: 10, cached: 20, intro: 5, compactions: 1 }], context: 900 } });
   core.countServed('lead', 'card', 60, 20, 100);
   await ask(owner, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
+  await ask(owner, { type: 'thread-update', threadId: first.threadId, purpose: 'Limits for every key', note: 'Ask before a change' });
   real = { thread: first.threadId, message: first.messageId, long: long.threadId };
   // As the assistant leaves a thread: a title, a theme and a line in its log, and what the call cost.
-  store.assistantChange(toMe.threadId, { at: clock, model: 'haiku', titleWas: null, title: 'Changelog approval', theme: 'Release', group: null });
+  store.assistantChange(first.threadId, { at: clock, model: 'haiku', titleWas: null, title: 'Changelog approval', theme: 'Release', group: null });
   store.assistantCall({ at: clock, provider: 'claude', model: 'haiku', threads: 1, tokens: 900, ms: 5, error: null });
   // As a report of the lead's session leaves a commit, with a verdict and what was asked about it before.
   new WorkFile(home).update((s) => { s.commits = true; });
@@ -204,6 +210,8 @@ describe('the demo in the docs', () => {
     ['long thread', (i) => '/api/thread?full=1&threadId=' + String(i.long)],
     ['one message', (i) => '/api/thread?threadId=' + String(i.thread) + '&messageId=' + String(i.message)],
     ['thread mentions', (i) => '/api/thread?mentions=1&threadId=' + String(i.thread)],
+    ['thread by its starting messages', (i) => '/api/thread?roots=1&threadId=' + String(i.thread)],
+    ['thread from one conversation', (i) => '/api/thread?threadId=' + String(i.thread) + '&root=' + String(i.message)],
     ['search', (_i, g) => '/api/search?q=limit&group=' + g],
     ['health', () => '/api/health'],
     ['usage', () => '/api/usage?days=14'],
@@ -236,6 +244,41 @@ describe('the demo in the docs', () => {
     const kept = (v: Json): string[] => names(flat(v)).filter((n) => !(/thread|inbox|message/.test(name) && titled.test(n))
       && !(name.startsWith('the handoff') && n === '.cost'));
     expect(kept(got)).toEqual(kept(want));
+  });
+
+  it('holds what the chat page draws: a channel with two questions, a busy thread and a handoff', async () => {
+    const list = await demo('/api/threads?limit=200');
+    const channel = list.find((t: Json) => t.direct === 'schema-check');
+    const at = '/api/thread?roots=1&threadId=';
+    const rows = await demo(at + String(channel.threadId));
+    expect(rows.roots.filter((r: Json) => r.waitsFor.includes('sam'))).toHaveLength(2);
+    expect((await demo('/api/inbox')).waits.filter((w: Json) => w.conversation < 0 && rows.roots.some((r: Json) => r.id === w.root))).toHaveLength(2);
+    expect(rows.earlier.map((t: Json) => Object.keys(t).sort())).toEqual(Array(2).fill(['first', 'lastAt', 'messages', 'threadId']));
+
+    const busy = list.find((t: Json) => t.name === 'Release checklist');
+    expect(busy).toMatchObject({ purpose: expect.any(String), note: expect.any(String) });
+    const whole = await demo(at + String(busy.threadId));
+    expect(whole).toMatchObject({ messages: [], moreRoots: 0 });
+    expect(whole.roots).toHaveLength(30);
+    const long = whole.roots.find((r: Json) => r.replies === 12);
+    expect((await demo('/api/thread?threadId=' + String(busy.threadId) + '&root=' + String(long.id))).messages).toHaveLength(13);
+    const older = await demo(at + String(busy.threadId) + '&before=' + String(long.seq));
+    expect(older.roots.every((r: Json) => r.seq < long.seq)).toBe(true);
+    expect((await demo('/api/thread?threadId=' + String(channel.threadId) + '&root=' + String(long.id))).error.code).toBe('bad_request');
+
+    const part = list.find((t: Json) => t.name === 'Soak test' && t.messages < 500);
+    expect((await demo(at + String(part.threadId))).handoff).toMatch(/^Handoff of t\d+/);
+    const soak = list.find((t: Json) => t.name === 'Soak test' && t.messages === 500);
+    expect((await demo(at + String(soak.threadId)))).toMatchObject({ moreRoots: 460, continuedBy: part.threadId });
+  });
+
+  it('keeps a purpose and a note, and puts what the owner writes to one session in its channel', async () => {
+    const thread = (await demo('/api/threads?limit=200')).find((t: Json) => t.direct === 'load-tester').threadId;
+    expect(await demo('/api/thread-update', { threadId: thread, purpose: 'Load runs', note: 'At night' })).toMatchObject({ purpose: 'Load runs', note: 'At night' });
+    expect(await demo('/api/thread-update', { threadId: thread, purpose: null, note: null })).not.toHaveProperty('note');
+    expect((await demo('/api/thread-update', { threadId: thread, note: 'x'.repeat(501) })).error.code).toBe('bad_request');
+    expect((await demo('/api/send', { to: ['load-tester'], body: 'One more run' })).threadId).toBe(thread);
+    answerTimers();
   });
 
   it('gives a titled thread the fields the server gives it', async () => {
@@ -647,7 +690,9 @@ describe('the demo in the docs', () => {
     const mine = await demo('/api/send', { to: ['docs-writer'], body: 'Is it ready?' });
     answerTimers();
     const thread = await demo('/api/thread?full=1&threadId=' + String(mine.threadId));
-    expect(thread.messages.map((m: Json) => m.sender)).toEqual(['sam', 'docs-writer']);
+    // The same channel every time, and it goes with a rename.
+    expect(thread.direct).toBe('docs-writer');
+    expect(thread.messages.slice(-2).map((m: Json) => m.sender)).toEqual(['sam', 'docs-writer']);
     await demo('/api/peer', { action: 'rename', handle: 'docs-writer', to: 'scribe' });
     const after = JSON.stringify([await demo('/api/threads?limit=50'), await demo('/api/thread?full=1&threadId=' + String(mine.threadId)), await demo('/api/groups'), await demo('/api/usage?days=0'), await demo('/api/health')]);
     expect(after).not.toContain('"docs-writer"');

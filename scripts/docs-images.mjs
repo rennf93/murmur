@@ -21,12 +21,14 @@ const PICTURES = [
     type('.compose textarea', 'Freeze the API on Friday\\n\\nLast call for changes to the limits headers. Reply here if you still need one.');`],
   ['reply', 'chat', DESKTOP, `click(await find('#threadlist [role=option]', 'Which retry limit should we ship?'));
     click(await find('[aria-label^="Answer m"]'));
-    type('.dock-ta', 'Five. A slow restart of the database is the case that matters.');`],
+    await find('#tv-conv .dock-ta');
+    type('#tv-conv .dock-ta', 'Five. A slow restart of the database is the case that matters.');`],
   ['settings-access', 'settings', DESKTOP, `await find('.set-row', 'Add a device');`],
   ['group-members', 'group/team-api/members', DESKTOP, `await find('.tbl tbody tr', 'reviewer');`],
   ['group-decisions', 'group/team-api/decisions', DESKTOP, `await find('.att', 'Rate limit');`],
   ['sessions', 'sessions', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
-  ['map', 'map', DESKTOP, `await find('.mp-svg .mp-name', 'api-lead'); await find('.mp-side .mp-row');`],
+  ['tree', 'map/@team-api?period=week', DESKTOP, `click((await find('.tr-thread', 'Errors are problem+json')).closest('.tr-node').querySelector('.tr-tw')); await find('.tr-conv');`],
+  ['map', 'map?view=map', DESKTOP, `await find('.mp-svg .mp-name', 'api-lead'); await find('.mp-side .mp-row');`],
   ['search', 'search?q=limit', DESKTOP, `await find('.sr-hit mark', 'limit'); await find('.sr-side-a');`],
   ['session', 'session/load-tester', SESSION, `await find('h1', 'load-tester'); await find('.att');`],
   ['phone-chat', 'chat', PHONE, CONVERSATION],

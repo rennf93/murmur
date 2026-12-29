@@ -20,7 +20,7 @@ One broker process owns all state. Everything else is a thin client over one new
 
 - **Broker, `src/broker.ts`.** The socket server. First line must be `auth`; a 1 MiB guard per line; each connection's lines are handled strictly in order. It routes pushes, watches transcripts for delivery proof (`src/proof.ts`), batches notifications, and resolves waiters. Only long-lived connections (an MCP server or an adapter) count as presence; a hook's or a CLI command's short connection carries an identity for its own requests and never unseats them.
 - **Policy core, `src/core.ts`.** Every decision, no sockets: sessions and identity, recipient resolution, rate, duplicate and cap limits, threads and `seq`, delivery states, reply routing, collect with latency percentiles, presence, groups.
-- **Store, `src/store.ts`.** SQLite via better-sqlite3, WAL, synchronous. Tables: `peers`, `sessions`, `groups`, `group_members`, `threads`, `messages` (`UNIQUE (thread_id, seq)`), `deliveries` (one state machine per message and recipient), `native_transports`. Files are 0600.
+- **Store, `src/store.ts`.** SQLite via better-sqlite3, WAL, synchronous. Tables: `peers`, `sessions`, `groups`, `group_members`, `threads` (a direct channel or general thread is marked here), `messages` (`UNIQUE (thread_id, seq)`; `root` is the first message of its conversation, which in those two counts the way a thread does elsewhere), `deliveries` (one state machine per message and recipient), `native_transports`. Files are 0600.
 - **Hooks, `src/hooks.ts`.** One entry for Claude, Codex, Gemini and zcode. Each event sends a `session` message, then pulls queued messages and hands them back in that CLI's dialect.
 - **Adapters, `adapters/`.** In-process clients for CLIs whose extension systems can hold a connection: `adapters/opencode/murmur.ts` (plugin), `adapters/hummin/murmur.ts` (extension).
 - **MCP server, `src/mcp.ts`.** Eight tools over one long-lived connection, plus instructions that remind the model a message is a claim to verify. When the broker connection drops (a restart or an upgrade) it connects and registers again as the same session, so the CLI keeps its tools; it ends when its stdin closes or no broker answers.
@@ -69,6 +69,10 @@ Researched from each installed binary or package first, docs second.
 - **zcode 0.16.9 (Z.AI).** Claude-compatible hook output under `hooks.events` in `~/.zcode/cli/config.json` (off by default; the installer enables it); no SessionEnd; the hook's `transcript_path` is a temporary copy deleted after the hook, so it cannot serve as proof. Commands support the fenced pre-run block.
 - **opencode 1.17.8.** Plugins get an SDK client, events (`session.created`, `session.status`, `session.idle`, `session.deleted`) and custom tools with the calling session's id; `promptAsync` posts a user message into a session.
 - **Hummin 1.6.4.** Extensions load in process, can hold a socket (as its Telegram hub extension already does), inject with `sendUserMessage` (steer or follow-up), register tools, and register commands that run without a model turn.
+
+## The thread on the dashboard
+
+The page reads a thread by its starting messages (`roots`, 40 a page) and one conversation by any message of it (`root`), never the whole thread. Rows are starting messages; a conversation is its own panel with its own reply box and address. What waits is counted by conversation, so two questions in one channel notify and clear separately. The row facts that need no DOM are in `dashboard/roots.js`.
 
 ## Credits
 

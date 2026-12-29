@@ -48,12 +48,12 @@ const CARDS_PER_PULL = 20;
 const OLDER_THAN_TOPICS = "This broker is older than topics: the message went to the main conversation. Restart the broker.";
 // Mirrors INSTRUCTIONS in murmur's src/mcp.ts: hummin does not load the MCP server.
 const INSTRUCTIONS =
-	"murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: all who got it get the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Long work has a group: write to @<group> (@team in its threads), not a list of its members, or one session alone; set topic for any other piece of work. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and status are one-line cards that wake no one and lapse after 24 hours).";
+	"murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied), not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets it. Name others in its to field only when it changes what they do next or you must coordinate with them, never post content twice. Do not check who is online: messages wait. A reply that includes you without asking anything: act on it, answer only to disagree or report a blocker. Reply to your own message to correct it for all who got it. Set references on every message: a short topic label first (reuse the one in use), then its ids (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Long work has a group: write to @<group> (@team in its threads), not a list of its members. No topic goes on with the same people; new work gets a topic and purpose; what goes to your user alone stays in one channel. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and status are one-line cards that wake no one, lapse after 24 hours).";
 
 type Json = Record<string, unknown>;
 // A session entry as far as usage goes: answers carry it on message, compactions and the like on the entry.
 type TokenUsage = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
-interface UsageEntry { timestamp: string; usage?: TokenUsage; message?: { model?: string; usage?: TokenUsage } }
+interface UsageEntry { type?: string; timestamp: string; usage?: TokenUsage; message?: { model?: string; usage?: TokenUsage } }
 interface Host { hostPid: number; hostStart: string; machine?: string; machineName?: string; machineFingerprint?: string; readonly machineUptime?: number }
 
 // ---------------------------------------------------------------------------
@@ -324,7 +324,8 @@ export default function murmur(pi: ExtensionAPI): void {
 
 	// Running totals since the session began: the broker keeps the highest per record and day.
 	function usageReport(manager: ExtensionContext["sessionManager"] | undefined): Json | undefined {
-		const days = new Map<string, { day: string; fresh: number; cached: number; intro: number }>();
+		const days = new Map<string, { day: string; fresh: number; cached: number; intro: number; compactions?: number }>();
+		let context = 0;
 		let model: string | null = null;
 		// A fork keeps its parent's entries, already counted under the parent: they predate this header.
 		const began = Date.parse(manager?.getHeader()?.timestamp ?? "");
@@ -333,17 +334,21 @@ export default function murmur(pi: ExtensionAPI): void {
 			const u = e.message?.usage ?? e.usage;
 			const fresh = count(u?.input) + count(u?.output) + count(u?.cacheWrite);
 			const cached = count(u?.cacheRead);
-			if ((fresh === 0 && cached === 0) || Date.parse(e.timestamp) < began) continue;
+			const compacted = e.type === "compaction";
+			if ((fresh === 0 && cached === 0 && !compacted) || Date.parse(e.timestamp) < began) continue;
+			const held = count(e.message?.usage?.input) + count(e.message?.usage?.cacheRead) + count(e.message?.usage?.cacheWrite);
+			context = held || context;
 			const key = new Date(e.timestamp).toLocaleDateString("sv-SE");
 			const day = days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };
 			days.set(key, day);
 			day.fresh += fresh;
 			day.cached += cached;
+			if (compacted) day.compactions = (day.compactions ?? 0) + 1;
 		}
 		const sorted = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
 		if (!sorted[0]) return;
 		sorted[0].intro = intro;
-		return { record: sessionId, model, days: sorted };
+		return { record: sessionId, model, days: sorted, ...(context === 0 ? {} : { context }) };
 	}
 
 	function onEvent(f: Json): void {
@@ -508,7 +513,8 @@ export default function murmur(pi: ExtensionAPI): void {
 		mode: Type.Optional(Type.Union([Type.Literal("push"), Type.Literal("notify"), Type.Literal("silent")])),
 		kind: Type.Optional(Type.Union(KIND.anyOf, { description: "If someone waits for this, reply to their message instead: a status or fyi wakes no one" })),
 		supersedes: Type.Optional(Type.Number({ description: "The earlier decision or pivot this one replaces" })),
-		topic: Type.Optional(Type.String({ description: "One piece of work, one thread: goes on in your group's thread of this name, or starts it" })),
+		topic: Type.Optional(Type.String({ description: "Goes on in your group's thread of this name, or starts it" })),
+		purpose: Type.Optional(Type.String({ description: "With a new topic: one line on what belongs there" })),
 		wait: Type.Optional(UNTIL),
 		timeoutMs: Type.Optional(Type.Number({ minimum: 0, maximum: 300_000 })),
 	});
@@ -516,7 +522,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		name: "murmur_send",
 		label: "Murmur Send",
 		description:
-			"Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group's conversation; set topic for anything else.",
+			"Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also returns the replies, so asking is one call.",
 		promptSnippet: "murmur_send: message other agent sessions over the murmur bus",
 		promptGuidelines: [INSTRUCTIONS],
 		parameters: send,
@@ -531,6 +537,7 @@ export default function murmur(pi: ExtensionAPI): void {
 				...(p.kind ? { kind: p.kind } : {}),
 				...(p.supersedes !== undefined ? { supersedes: p.supersedes } : {}),
 				...(p.topic !== undefined ? { topic: p.topic } : {}),
+				...(p.purpose !== undefined ? { purpose: p.purpose } : {}),
 			};
 			if (!p.wait && p.topic === undefined) return call(msg);
 			if (!client) return text("murmur broker is not connected (retrying every 5s).", true);

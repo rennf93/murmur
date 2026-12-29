@@ -184,7 +184,7 @@ export function threadCount(t) {
 export const groupOfThread = (id) => state.groups.find((g) => g.threadId === id) || null;
 function applyMeta(id, r) {
   const m = { name: r.name == null ? null : r.name, state: r.state === 'resolved' ? 'resolved' : 'open', stateAt: r.stateAt || null, stateBy: r.stateBy || null,
-    archived: !!r.archived };
+    archived: !!r.archived, purpose: r.purpose || null, note: r.note || null };
   Object.assign(m, titleFacts(r));
   if (r.group !== undefined) Object.assign(m, { group: r.group, parent: r.parent });
   const e = state.index.get(id);
@@ -204,8 +204,10 @@ export async function threadUpdate(id, patch, o = {}) {
    whose states are still being read; the owner being a recipient means it is waiting. */
 const WAIT_STATES = new Set(['queued', 'sent', 'delivered', 'unknown']);
 export const isWaiting = (m) => !!state.owner && (m.deliveries || []).some((d) => d.recipient === state.owner && WAIT_STATES.has(d.state));
+/** What of a thread is on screen: the rows of its column and the open conversation. */
+const loadedOf = (t) => [...t.messages, ...(t.conv?.messages || [])];
 export function threadWaitingIds(t) {
-  const ids = new Set(t.messages.filter(isWaiting).map((m) => m.id));
+  const ids = new Set(loadedOf(t).filter(isWaiting).map((m) => m.id));
   const e = state.inbox && state.inbox.threads.find((x) => x.threadId === t.id);
   if (e) (e.messages || []).forEach((m) => ids.add(m.id));
   return [...ids];
@@ -222,13 +224,15 @@ export async function markDone(ids, opts = {}) {
   if (n && !opts.quiet) toast('Marked ' + fmtN(n) + ' done');
   const done = new Set(acked);
   if (state.thread) {
-    for (const m of state.thread.messages) {
+    for (const m of loadedOf(state.thread)) {
       if (!done.has(m.id)) continue;
       (m.deliveries || []).forEach((d) => { if (d.recipient === state.owner && WAIT_STATES.has(d.state)) d.state = 'acknowledged'; });
       redraw('foot', m);
     }
   }
   await loadInbox().catch(() => {});
+  // Its row may still say that a reply waits.
+  redraw('thread');
   refreshSoon();
   return n;
 }
@@ -304,30 +308,37 @@ export function setProfile(st) {
   if (me) { me.display = st.display || null; me.role = st.role || null; }
 }
 /* The open thread. It is passed in: after an await it may no longer be state.thread. */
-export function addEarlier(t, fresh) {
+export function addEarlier(t, fresh, more) {
   t.messages = fresh.concat(t.messages).sort((a, b) => a.seq - b.seq);
   t.topSeq = t.messages[0].seq;
-  t.omitted = Math.max(0, t.omitted - fresh.length);
-  t.hasEarlier = fresh.length > 0 && (t.mode === 'latest' ? t.omitted > 0 : t.topSeq > 0);
+  t.moreRoots = fresh.length ? more : 0;
 }
-export function showLatest(t, messages, data) {
-  Object.assign(t, { messages, latestSeq: data.latestSeq, omitted: data.omitted || 0, mode: 'latest', topSeq: messages.length ? messages[0].seq : 0,
-    hasEarlier: (data.omitted || 0) > 0 });
+/** The rows the broker sent, newest first, as the column holds them. */
+export function rootsState(data, mode) {
+  const messages = (data.roots || []).slice().reverse();
+  return { messages, latestSeq: data.latestSeq, upTo: data.latestSeq, moreRoots: data.moreRoots || 0, mode, topSeq: messages.length ? messages[0].seq : 0,
+    // Every message of this part that has no row of its own.
+    omitted: Math.max(0, data.latestSeq + 1 - messages.length) };
 }
+export function showLatest(t, data) { Object.assign(t, rootsState(data, 'latest')); }
 export function appendMessage(t, m) {
   t.messages.push(m);
   t.messages.sort((a, b) => a.seq - b.seq);
   t.latestSeq = Math.max(t.latestSeq, m.seq);
 }
+export function patchMessage(m, patch) { Object.assign(m, patch); }
+export function setConversation(t, conv) { t.conv = conv; }
 export function resolveThread(t, m) { t.state = 'resolved'; t.stateBy = m.sender; t.stateAt = m.createdAt; }
 export function reopenThread(t) { t.state = 'open'; t.archived = false; }
 export function setChainEnd(t, end) { t.chainEnd = end; }
 export function setContinuedBy(t, id) { t.continuedBy = id; }
 export function setThreadInfo(t, info) { t.info = info; }
 export function renameHandle(t, from, to) {
-  for (const m of t.messages) {
-    if (m.sender === from) m.sender = to;
-    for (const d of m.deliveries || []) if (d.recipient === from) d.recipient = to;
+  const swap = (h) => (h === from ? to : h);
+  for (const m of loadedOf(t)) {
+    m.sender = swap(m.sender);
+    for (const d of m.deliveries || []) d.recipient = swap(d.recipient);
+    if (m.repliers) Object.assign(m, { repliers: m.repliers.map(swap), waitsFor: m.waitsFor.map(swap) });
   }
 }
 export function setDeliveries(m, list) { m.deliveries = list; }

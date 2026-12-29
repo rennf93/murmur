@@ -19,6 +19,7 @@ import {
   RATE_MAX_SENDS,
   RATE_WINDOW_MS,
   MAP_THREADS,
+  TREE_THREADS, HANDOFF_PART,
   SEARCH_DEFAULT,
   SEARCH_MAX,
   SEARCH_MAX_TERMS,
@@ -35,6 +36,7 @@ import {
   replyFooter,
   truncateForDelivery,
 } from './protocol.js';
+import { handoff } from './handoff.js';
 import { tagsIn } from './tags.js';
 import type {
   MapResult,
@@ -69,6 +71,8 @@ import type {
   ThreadInfo,
   ThreadListEntry,
   ThreadResult,
+  RootRow,
+  HandoffResult,
   ThreadState,
   UsageListResult,
   UsagePart,
@@ -109,6 +113,10 @@ export interface SessionEventArg {
 }
 
 export { HANDLE_RE };
+// The page's own file, as the CLI and the dashboard server load it.
+const { partHandoff } = (await import(new URL('../dashboard/handoff-text.js', import.meta.url).href)) as {
+  partHandoff: (result: HandoffResult, zone: string, room: number) => string;
+};
 const VERDICTS: readonly string[] = ['agree', 'disagree', 'info', 'choice'];
 const UNREAD_STATES: string[] = ['queued', 'sent', 'delivered'];
 // Longest thread name, in characters.
@@ -129,6 +137,8 @@ const ADAPTER_CLIENTS: readonly string[] = ['hummin', 'opencode'];
 const STARTUP_GRACE_MS = 60 * 1000;
 
 const MENTIONS_MAX = 50;
+const ROOTS_PAGE = 40;
+const EARLIER_MAX = 50;
 const GROUPS_NAMED_MAX = 10;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 // What the health answer warns of and lists.
@@ -305,6 +315,17 @@ const NEWS_THREADS = 3;
 const NEWS_HEAD_CHARS = 60;
 const AWAY_AFTER_MS = 60 * 60 * 1000;
 
+const PURPOSE_MAX = 160;
+const NOTE_MAX = 500;
+
+// A purpose is one line; a note may have line breaks.
+function checkAbout(what: 'purpose' | 'note', text: string, max: number): void {
+  const bad = what === 'note' ? /[\u0000-\u0009\u000b-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
+  if (text.trim() === '' || text.length > max || bad.test(text)) {
+    throw new MurmurError('bad_request', what + ' must be 1 to ' + String(max) + ' characters' + (what === 'note' ? '' : ' without control characters'));
+  }
+}
+
 // A topic is the name of a thread: the same rules, with its spacing tidied.
 function topicName(topic: string, threadId: number | null): string {
   const name = topic.trim().replace(/ +/g, ' ');
@@ -315,6 +336,23 @@ function topicName(topic: string, threadId: number | null): string {
     throw new MurmurError('bad_request', 'topic must be 1 to ' + String(THREAD_NAME_MAX) + ' characters without control characters');
   }
   return name;
+}
+
+// At most three names, then how many more.
+function namesOf(people: string[]): string {
+  return people.slice(0, 3).join(', ') + (people.length > 3 ? ' and ' + String(people.length - 3) + ' more' : '');
+}
+
+// What people read for a thread: the channel or the people of a general one, else a name the owner gave, the
+// assistant's title, the topic, the first line.
+function labelOf(t: { direct: string | null; general: string[] | null; name: string | null; ownName: boolean; title: string | null; first: string }): string {
+  if (t.direct !== null) {
+    return 'Direct: ' + t.direct;
+  }
+  if (t.general !== null) {
+    return 'General: ' + namesOf(t.general);
+  }
+  return (t.ownName ? t.name : (t.title ?? t.name)) ?? firstLine(t.first).slice(0, 100);
 }
 
 // A line of a message as a thread name.
@@ -357,6 +395,7 @@ export interface Titled {
   titleBy?: 'assistant';
   undo?: number;
   label: string;
+  part?: number;
 }
 
 export class MurmurCore {
@@ -748,6 +787,7 @@ export class MurmurCore {
       supersedes?: number;
       newThread?: boolean;
       topic?: string;
+      purpose?: string;
       via?: string | null;
       // Sent from the dashboard's own connection: only there does @everyone count.
       dashboard?: boolean;
@@ -758,6 +798,9 @@ export class MurmurCore {
   ): { result: SendResult; pushes: PushTarget[] } {
     this.checkKind(arg.kind);
     const topic = arg.topic === undefined ? undefined : topicName(arg.topic, arg.threadId);
+    if (arg.purpose !== undefined) {
+      checkAbout('purpose', arg.purpose, PURPOSE_MAX);
+    }
     if (arg.supersedes !== undefined) {
       if (arg.kind !== 'decision' && arg.kind !== 'pivot') {
         throw new MurmurError('bad_request', 'supersedes needs kind decision or pivot');
@@ -793,12 +836,16 @@ export class MurmurCore {
       ? (aimed[0] as string)
       // One the sender is not in never becomes the thread's.
       : this.groupFor(sender, mine.length === 0 ? sentGroups : sentGroups.filter((g) => !this.onlyOwnerStarts(sender, g)));
+    // What goes to the owner alone, and what the owner writes to one session alone, goes to that session's channel.
+    const channel = arg.threadId !== null || tags.everyone || resolved.groups.length > 0 ? null : this.channelFor(sender, arg, written, tags.names, topic);
     // A send to one group, with no thread named, continues that group's conversation,
     // unless the sender belongs to other groups only.
-    const group = plain && groups.length === 1 && this.writesInto(sender, groups[0] as string) ? (groups[0] as string) : null;
-    let existing = arg.threadId;
+    const group = channel === null && plain && groups.length === 1 && this.writesInto(sender, groups[0] as string) ? (groups[0] as string) : null;
+    let existing = channel === null ? arg.threadId : this.store.channelOf(channel);
     let closedTopic = false;
-    if (topic !== undefined) {
+    if (channel !== null) {
+      // A channel is always found, closed or not: the message reopens it.
+    } else if (topic !== undefined) {
       const named = (of: string | null) => this.store.namedThreads(of, sender).find((t) => sameTopic(t.name, topic));
       // A session whose only group is such a one still finds its open topics.
       const theirs = mine.length === 1 && this.onlyOwnerStarts(sender, mine[0] as string) ? named(mine[0] as string) : undefined;
@@ -808,29 +855,34 @@ export class MurmurCore {
     } else if (group !== null) {
       existing = this.openGroupThread(group);
     }
-    const passed: number[] = [];
-    while (existing !== null && this.store.messageCount(existing) >= THREAD_CAP) {
-      passed.push(existing);
-      existing = this.store.continuationOf(existing);
-    }
-    const continues = passed.at(-1);
+    let passed: number[] = [];
+    let continues: number | undefined;
+    ({ existing, continues, passed } = this.pastFull(existing));
     // Going on from a full conversation must not bring a closed one back.
     if (group !== null && existing !== null && !this.continuable(existing)) {
       existing = null;
     }
     const team = existing ?? continues;
-    const target = team === undefined ? owned : this.store.threadMeta(team)?.group ?? null;
+    const target = channel !== null ? null : team === undefined ? owned : this.store.threadMeta(team)?.group ?? null;
     // What a session asks its user goes out from everywhere.
     if (team !== undefined && arg.quoted !== true) {
       this.checkIn(team, sender);
     }
     const full = this.withTags(sender, arg.to, tags, target, direct);
-    const begins = (existing === null && continues === undefined) || closedTopic;
-    const sentTo = [...groups, ...full.groups];
-    this.checkStarts(sender, [...(begins ? [target] : []), ...(plain ? sentTo : sentTo.filter((g) => g !== target))]);
     // Sessions the written list leaves asleep stay asleep unless the text names them.
     const wanted = [...new Set([...written, ...full.recipients.filter((h) => full.tagged.includes(h) || full.all.includes(h))])];
-    const here = this.within(team, sender, wanted, (h) => direct.has(h));
+    // Without a topic the same people go on in the thread they have. An announcement starts its own.
+    const general = channel === null && plain && group === null && !tags.everyone;
+    const people = [...new Set([sender, ...wanted])];
+    if (general) {
+      ({ existing, continues, passed } = this.pastFull(this.store.generalThread(owned, people)));
+    }
+    const at = existing ?? continues;
+    const begins = (existing === null && continues === undefined) || closedTopic;
+    // A channel belongs to no group, also where its session is all of one.
+    const sentTo = channel === null ? [...groups, ...full.groups] : [];
+    this.checkStarts(sender, [...(begins ? [target] : []), ...(plain ? sentTo : sentTo.filter((g) => g !== target))]);
+    const here = this.within(at, sender, wanted, (h) => direct.has(h));
     const recipients = here.names;
     if (recipients.length === 0) {
       throw new MurmurError('bad_request', here.notes.join('. ') || 'everyone you named is out of this thread');
@@ -840,14 +892,32 @@ export class MurmurCore {
     const reached = recipients.filter((h) => !fullInbox.includes(h));
     this.checkLimits(sender, arg.body, reached.filter((h) => !announced.has(h)), some ? arg.to : recipients, 't' + String(arg.threadId) + (topic ?? ''), arg.quoted);
     this.store.setArchived(reached, null);
-    here.back.forEach((h) => this.store.setLeft(team as number, h, null));
+    here.back.forEach((h) => this.store.setLeft(at as number, h, null));
     const ts = this.nowMs();
     let threadId: number;
+    let left: string | null = null;
     if (existing === null) {
-      const from = continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) };
-      threadId = this.store.createThread(sender, ts, from, from === undefined ? owned : null);
+      // A channel has no name, and a general thread with one would pass for a topic.
+      const from = continues === undefined ? undefined : { threadId: continues, name: this.isLane(continues) ? '' : this.titleOf(continues) };
+      // Before the next part exists: the page is of the parts so far.
+      left = continues === undefined ? null : this.handoffFor(continues);
+      threadId = this.store.createThread(sender, ts, from, from === undefined && channel === null ? owned : null);
       if (topic !== undefined && from === undefined) {
-        this.store.updateThread(threadId, { name: topic, namedBy: sender });
+        if (channel === null) {
+          this.store.updateThread(threadId, { name: topic, namedBy: sender });
+        }
+      }
+      if (topic !== undefined && from === undefined && channel === null && arg.purpose !== undefined) {
+        this.store.setAbout(threadId, { purpose: arg.purpose }, ts);
+        this.store.sawAbout(sender, threadId, ts);
+      }
+      if (left !== null) {
+        this.store.setHandoff(threadId, left);
+        this.store.sawHandoff(sender, threadId);
+      }
+      // One that goes on from a full thread takes its marks over.
+      if (from === undefined && (channel !== null || general)) {
+        this.store.setLane(threadId, channel);
       }
     } else {
       if (this.store.messageCount(existing) === 0) {
@@ -867,7 +937,7 @@ export class MurmurCore {
       via: arg.via ?? null,
       kind: arg.kind ?? null,
       supersedes: arg.supersedes ?? null,
-      groups: [...new Set([...groups, ...full.groups])],
+      groups: [...new Set(sentTo)],
       toAll: tags.everyone,
       ownerBy: this.ownerBy(sender, arg.dashboard),
       createdAt: ts,
@@ -875,7 +945,7 @@ export class MurmurCore {
     if (tags.everyone) {
       this.store.dropOlderAnnouncements(threadId, appended.id, reached, ts);
     }
-    if (existing === null && continues === undefined && arg.quoted !== true) {
+    if (existing === null && continues === undefined && arg.quoted !== true && channel === null) {
       this.store.linkParent(threadId, arg.body, arg.references ?? []);
     }
     if (existing !== null) {
@@ -896,7 +966,14 @@ export class MurmurCore {
     const deliveries = this.store.getDeliveries(appended.id).map(deliveryInfoOf);
     const tagged = full.tagged.filter((h) => reached.includes(h));
     // An announcement would list everyone who is gone.
-    const notes = [...this.placeNote(sender, threadId, existing === null), ...this.awayNotes(tags.everyone ? recipients.filter((h) => written.includes(h)) : recipients, ts), ...full.notes, ...here.notes];
+    const dropped = channel !== null && this.store.getPeer(sender)?.isOwner !== true && (arg.topic !== undefined || arg.purpose !== undefined || arg.newThread === true)
+      ? ['topic left out: what you write to ' + recipients[0]! + ' alone goes to your direct channel']
+      : [];
+    // The next part of a full one is no new channel or thread.
+    const opened = existing === null && continues === undefined;
+    const lane = channel !== null ? this.channelNote(sender, channel, opened) : general ? this.generalNote(sender, threadId, opened, people) : null;
+    const notes = [...dropped, ...(lane ?? this.placeNote(sender, threadId, existing === null)), ...this.awayNotes(tags.everyone ? recipients.filter((h) => written.includes(h)) : recipients, ts), ...full.notes, ...here.notes, ...this.aboutNote(sender, threadId, appended.id),
+      ...(left === null ? [] : ['t' + String(continues) + ' was full, this goes on in t' + String(threadId) + ', which begins with a handoff'])];
     return {
       result: {
         messageId: appended.id,
@@ -912,6 +989,57 @@ export class MurmurCore {
       },
       pushes: this.pushesFor(row, reached, mode),
     };
+  }
+
+  // The session whose channel a send without a thread goes to: it names the owner alone, or it is the owner's to one
+  // session alone without a topic or a new thread asked for.
+  private channelFor(sender: string, arg: { newThread?: boolean }, written: string[], tagged: string[], topic: string | undefined): string | null {
+    const named = [...new Set([...written, ...tagged.filter((n) => n !== 'team')])];
+    const peer = named.length === 1 && named[0] !== sender ? this.store.getPeer(named[0] as string) : null;
+    if (peer === null || this.store.listGroups().some((g) => g.name === peer.handle)) {
+      return null;
+    }
+    if (this.store.getPeer(sender)?.isOwner === true) {
+      return topic === undefined && arg.newThread !== true ? peer.handle : null;
+    }
+    return peer.isOwner ? sender : null;
+  }
+
+  // The part that still takes messages: past the full ones, null when the last of them is full too.
+  private pastFull(threadId: number | null): { existing: number | null; continues: number | undefined; passed: number[] } {
+    let existing = threadId;
+    const passed: number[] = [];
+    while (existing !== null && this.store.messageCount(existing) >= THREAD_CAP) {
+      passed.push(existing);
+      existing = this.store.continuationOf(existing);
+    }
+    return { existing, continues: passed.at(-1), passed };
+  }
+
+  // Where a message landed is news only when the channel was just opened.
+  private channelNote(sender: string, channel: string, created: boolean): string[] {
+    if (!created) {
+      return [];
+    }
+    const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
+    return [sender === channel ? 'opened your direct channel with ' + owner : 'opened the direct channel of ' + channel];
+  }
+
+  // For a general thread: that it was just opened, or that more people read it than were named.
+  private generalNote(sender: string, threadId: number, created: boolean, named: string[]): string[] {
+    const people = this.store.threadPeople(threadId);
+    if (!created) {
+      return people.length > named.length ? ['went on in the general thread of ' + namesOf(people)] : [];
+    }
+    const { group } = this.store.threadMeta(threadId) as ThreadMeta;
+    const opened = 'opened a general thread of ' + namesOf(people);
+    if (group === null) {
+      return [opened, ...this.placeNote(sender, threadId, true)];
+    }
+    const asked = this.store.askedGroups(threadId);
+    const open = this.store.namedThreads(group, sender).filter((t) => t.open).slice(0, 3).map((t) => t.name);
+    const across = asked.length === 0 ? '' : ', asked of ' + asked.join(', ') + ': reply here or send with threadId ' + String(threadId) + ' to go on, topic for another piece of work';
+    return [opened + ' in ' + group + across + (open.length === 0 ? '' : '. Open topics: ' + open.join(', '))];
   }
 
   // Who of these names is still in the thread. The others get nothing, and a sender who meant one of them is told;
@@ -1053,6 +1181,12 @@ export class MurmurCore {
     return full.length < recipients.length ? full : [];
   }
 
+  // Whether it is a direct channel or a general thread: neither has a name.
+  private isLane(threadId: number): boolean {
+    const { direct, general } = this.store.threadMeta(threadId) as ThreadMeta;
+    return direct !== undefined || general !== undefined;
+  }
+
   // What the thread that goes on from a full one is called: its name, else its first line.
   private titleOf(threadId: number): string {
     const name = this.store.threadMeta(threadId)!.name;
@@ -1091,8 +1225,78 @@ export class MurmurCore {
     const shell = !this.hasTools(recipient);
     const added = this.wasAdded(row, recipient);
     const { to, group } = this.addressed(row, message.groups, recipients);
-    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1);
+    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1, this.aboutOn(row, recipient) + this.handoffOn(row, recipient));
     return { message, footer: replyFooter(message, shell, added), text };
+  }
+
+  // The thread's purpose and note on the first message that reaches a session after either changed. Cards carry none.
+  private aboutOn(row: MessageRow, recipient: string): string {
+    const at = this.store.aboutAt(row.threadId);
+    if (at === null || row.mode !== 'push' || row.createdAt < at || this.store.getPeer(recipient)?.isOwner === true) {
+      return '';
+    }
+    return this.store.knowsAbout(recipient, row.threadId, at, row.id) ? '' : this.aboutLine(row.threadId);
+  }
+
+  // The handoff of the full thread before, under the head of the first message a session is delivered from the next part.
+  private handoffOn(row: MessageRow, recipient: string): string {
+    const text = this.store.handoffOf(row.threadId);
+    if (text === null || row.mode !== 'push' || this.store.getPeer(recipient)?.isOwner === true || this.store.knowsHandoff(recipient, row.threadId, row.id)) {
+      return '';
+    }
+    // The text holds no square bracket, so only this line can end it.
+    return '\n' + text + '\n[end of the handoff, the message follows]';
+  }
+
+  // Null when it cannot be made: a send never waits on a handoff.
+  private handoffFor(threadId: number): string | null {
+    try {
+      const found = handoff(this.store, {
+        // Who is online is left out of the page: it is kept, and would be old when read.
+        peers: this.status(() => ({ online: false })).peers,
+        machineKey: this.machineKey.bind(this),
+        group: String,
+      }, null, { thread: threadId }, this.nowMs());
+      return partHandoff(found, Intl.DateTimeFormat().resolvedOptions().timeZone, HANDOFF_PART);
+    } catch {
+      return null;
+    }
+  }
+
+  // What the thread view says of it. A session is shown it when it asks for the first rows, and then has it.
+  handoffView(threadId: number, reader: string | null, first: boolean): Pick<ThreadResult, 'handoff'> {
+    const text = this.store.handoffOf(threadId);
+    if (text === null || !first) {
+      return {};
+    }
+    if (reader !== null) {
+      this.store.sawHandoff(reader, threadId);
+    }
+    return { handoff: text };
+  }
+
+  private aboutLine(threadId: number): string {
+    const { purpose, note } = this.store.threadMeta(threadId) as ThreadMeta;
+    const owner = this.store.listPeers().find((p) => p.isOwner)?.handle;
+    return [
+      // A session wrote the purpose: it can neither close its mark nor open one that reads as the owner's, in wide brackets neither.
+      ...(purpose === undefined ? [] : ['[thread: ' + purpose.normalize('NFKC').replaceAll('[', '(').replaceAll(']', ')') + ']']),
+      ...(note === undefined ? [] : ['[note from ' + String(owner) + ': ' + note.replace(/\s*\n\s*/g, ' ') + ']']),
+    ].map((part) => ' ' + part).join('');
+  }
+
+  // The same as a note of the answer to the session's own send or reply there, messageId.
+  private aboutNote(sender: string, threadId: number, messageId: number): string[] {
+    const at = this.store.aboutAt(threadId);
+    if (at === null || this.store.getPeer(sender)?.isOwner === true || this.store.knowsAbout(sender, threadId, at, messageId)) {
+      return [];
+    }
+    const line = this.aboutLine(threadId).trim();
+    if (line === '') {
+      return [];
+    }
+    this.store.sawAbout(sender, threadId, at);
+    return [line];
   }
 
   // Groups by name, so that readers learn it, then the sessions in none of them; last the thread's own group unless named.
@@ -1228,6 +1432,7 @@ export class MurmurCore {
     this.events.onAppend({ threadId: parent.threadId, messageId: appended.id, isReply: true, sender });
     const row = this.store.messageById(appended.id) as MessageRow;
     const tagged = (full?.tagged ?? []).filter((h) => recipients.includes(h) && !asked.includes(h));
+    notes.push(...this.aboutNote(sender, parent.threadId, appended.id));
     return {
       result: {
         messageId: appended.id,
@@ -1274,37 +1479,35 @@ export class MurmurCore {
   askOwner(sessionId: number, body: string, window = false): { threadId: number; pushes: PushTarget[] } | null {
     const row = this.store.sessionById(sessionId)!;
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
-    const line = firstLine(body);
     const start = row.start === null ? null : this.store.messageById(row.start);
     const under = start !== null && !this.store.leftThread(start.threadId).has(row.handle) ? start : null;
-    const last = under !== null ? null : this.store.askThread(row.handle);
     const again = this.askedAgain(row, owner, body, window);
     if (again !== undefined) {
       return again;
     }
-    // Once the owner answered, only the same question stays there.
-    const kept = last === null || (last.answered && firstLine(last.asked) !== line) ? null : last;
-    // Where it goes on in a new part of a full thread, the one left there is done too.
-    const held = this.store.openQuestions(sessionId).find((q) => q.threadId === (under?.threadId ?? kept?.threadId));
-    const open = held === undefined ? null : this.store.messageById(held.messageId);
-    if (open !== null && this.continuable(open.threadId) && this.waitsOn(open.id, owner)) {
+    const open = this.store.openQuestions(sessionId);
+    // Under a message, the open one of its conversation; under nothing, the last open one that was under nothing.
+    let held: (typeof open)[number] | undefined;
+    if (under !== null) {
+      const { direct, general } = this.store.threadMeta(under.threadId)!;
+      const root = direct === undefined && general === undefined ? 0 : under.root;
+      held = open.find((q) => q.threadId === under.threadId && q.root === root);
+    } else {
+      held = open.filter((q) => this.store.messageById(q.messageId)!.inReplyTo === null).at(-1);
+    }
+    const before = held === undefined ? null : this.store.messageById(held.messageId);
+    if (before !== null && this.continuable(before.threadId) && this.waitsOn(before.id, owner)) {
       // Asked again in the same turn and the same way, with nothing after it: the copy takes the new words.
-      if (held!.fresh && held!.window === window && this.store.threadLatestSeq(open.threadId) === open.seq) {
-        this.rewrite(row.handle, owner, open, body);
-        this.store.putOpenQuestion(sessionId, open.threadId, open.id, window);
-        return { threadId: open.threadId, pushes: [] };
+      if (held!.fresh && held!.window === window && this.store.latestSeqOf(before) === before.seq) {
+        this.rewrite(row.handle, owner, before, body);
+        this.store.putOpenQuestion(sessionId, before.threadId, before.id, window);
+        return { threadId: before.threadId, pushes: [] };
       }
     }
-    let sent: { result: { messageId: number; threadId: number }; pushes: PushTarget[] };
-    if (under !== null) {
-      sent = this.askUnder(row.handle, owner, under, body);
-    } else {
-      sent = this.send(row.handle, { threadId: kept?.threadId ?? null, newThread: kept === null, to: [owner], body, kind: 'question', quoted: true });
-      // A name follows the question only while it is still the one the last question gave it.
-      const follows = kept === null || this.store.threadMeta(sent.result.threadId)!.name === asName(firstLine(kept.asked));
-      this.store.updateThread(sent.result.threadId, { askId: sent.result.messageId, ...(follows ? { name: asName(line) } : {}) });
-    }
-    const { result, pushes } = sent;
+    // Every question under nothing goes to the channel.
+    const { result, pushes } = under !== null
+      ? this.askUnder(row.handle, owner, under, body)
+      : this.send(row.handle, { threadId: null, to: [owner], body, kind: 'question', quoted: true });
     // Only now: a refused question leaves the open one.
     if (held !== undefined) {
       this.done(sessionId, held);
@@ -1338,10 +1541,6 @@ export class MurmurCore {
     this.checkLimits(sender, body, [], [owner], 't' + String(open.threadId), true);
     const truncation = truncateForDelivery(body, open.id);
     this.store.editMessage(open.id, body, truncation.delivered, truncation.truncated);
-    // As in askOwner, a name follows the question only while the question gave it.
-    if (open.inReplyTo === null && this.store.threadMeta(open.threadId)!.name === asName(firstLine(open.body))) {
-      this.store.updateThread(open.threadId, { name: asName(firstLine(body)) });
-    }
   }
 
   // Stores a message, then cuts what is delivered of it: the cut names the message's id.
@@ -1405,12 +1604,12 @@ export class MurmurCore {
   }
 
   // Marks the owner's copy done, as their ack would.
-  private done(sessionId: number, open: { threadId: number; messageId: number }): void {
+  private done(sessionId: number, open: { threadId: number; root: number; messageId: number }): void {
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
     // Nothing pulls the owner's mail, so it may still be queued, which ack passes over.
     this.read(owner, [open.messageId]);
     this.ack(owner, [open.messageId]);
-    this.store.dropOpenQuestion(sessionId, open.threadId);
+    this.store.dropOpenQuestion(sessionId, open.threadId, open.root);
   }
 
   // Full bodies for the requested messages the handle was addressed in,
@@ -1481,8 +1680,10 @@ export class MurmurCore {
     const hits = words.length === 0 ? null : this.store.newestWith(words, listed.map((t) => t.threadId));
     const hitOf = (hit?: { id: number; sender: string; body: string }): Pick<ThreadListEntry, 'hit'> =>
       (hit === undefined ? {} : { hit: { id: hit.id, sender: hit.sender, snippet: lineAround(hit.body, words) } });
-    return listed.map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
+    // Purpose and note are for the owner's lists; a session is shown them with the thread itself.
+    return listed.map(({ firstBody, firstGroups, latestSender, latestBody, purpose, note, ...t }) => ({
       ...t,
+      ...(opts.titles !== true ? {} : { ...(purpose === undefined ? {} : { purpose }), ...(note === undefined ? {} : { note }) }),
       ...askedBy(group, t.group),
       ...(group === undefined || t.group !== group ? {} : { asks: this.store.askedGroups(t.threadId) }),
       first: firstLine(firstBody).slice(0, 100),
@@ -1516,7 +1717,7 @@ export class MurmurCore {
     return {
       ...view,
       ...(writers.length === 0 ? {} : { writers }),
-      messages: view.messages.map((m) => ({ ...m, deliveries: this.store.getDeliveries(m.id).map((d) => ({ recipient: d.recipient, state: d.state as DeliveryState })) })),
+      messages: view.messages.map((m) => ({ ...m, deliveries: this.deliveryStates(m.id) })),
     };
   }
 
@@ -1553,6 +1754,51 @@ export class MurmurCore {
     const rows = this.store.threadTail(threadId, THREAD_WINDOW_DEFAULT);
     const omitted = this.store.messageCount(threadId) - rows.length;
     return { ...this.viewHead(threadId), latestSeq, messages: rows.map(render), ...(omitted > 0 ? { omitted } : {}) };
+  }
+
+  // A page of the starting messages of a thread, those before the seq.
+  roots(threadId: number, before = Number.MAX_SAFE_INTEGER): Pick<ThreadResult, 'roots' | 'moreRoots'> {
+    const rows = this.store.rootsOf(threadId, before, ROOTS_PAGE);
+    const roots = rows.map((row): RootRow => {
+      const replies = this.store.conversation(row.id).filter((m) => m.id !== row.id);
+      return {
+        ...fullOf(row),
+        deliveries: this.deliveryStates(row.id),
+        replies: replies.length,
+        lastReplyAt: replies.at(-1)?.createdAt ?? null,
+        repliers: [...new Set(replies.map((m) => m.sender).reverse())],
+        waitsFor: this.store.conversationWaits(row.id),
+      };
+    });
+    return { roots, moreRoots: this.store.rootCount(threadId, rows.at(-1)?.seq ?? before) };
+  }
+
+  // One conversation of the thread, named by any message of it, oldest first and whole.
+  conversationView(threadId: number, messageId: number): ThreadResult {
+    const asked = this.store.messageById(messageId);
+    const parts = new Set(this.store.threadParts(threadId));
+    if (asked === null || !parts.has(asked.threadId)) {
+      throw new MurmurError('bad_request', 'message ' + String(messageId) + ' is not in thread ' + String(threadId));
+    }
+    return {
+      ...this.viewHead(threadId),
+      latestSeq: this.store.threadLatestSeq(threadId)!,
+      messages: this.store.conversation(asked.root).map((row) => ({ ...fullOf(row), deliveries: this.deliveryStates(row.id) })),
+    };
+  }
+
+  rootOf(messageId: number): number {
+    return this.store.messageById(messageId)!.root;
+  }
+
+  // What a session's channel was preceded by.
+  earlier(session: string): NonNullable<ThreadResult['earlier']> {
+    const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
+    return this.store.privateThreads(session, owner, EARLIER_MAX).map((t) => ({ ...t, first: firstLine(t.first).slice(0, 100) }));
+  }
+
+  private deliveryStates(messageId: number): Array<{ recipient: string; state: DeliveryState }> {
+    return this.store.getDeliveries(messageId).map((d) => ({ recipient: d.recipient, state: d.state as DeliveryState }));
   }
 
   mentions(threadId: number): string[] {
@@ -1637,16 +1883,17 @@ export class MurmurCore {
     return { total: some, named: 0, any: some > 0, match: loose };
   }
 
-  map(arg: { sinceMs: number; handle?: string; group?: string }): MapResult {
+  map(arg: { sinceMs: number; handle?: string; group?: string; tree?: boolean }): MapResult {
     const away = this.archivedAmong(this.store.listPeers().map((p) => p.handle));
-    const { total, threads } = this.store.mapThreads(arg.sinceMs, MAP_THREADS, {
+    const { total, threads } = this.store.mapThreads(arg.sinceMs, arg.tree === true ? TREE_THREADS : MAP_THREADS, {
       ...(arg.handle === undefined ? {} : { handle: arg.handle }),
       ...(arg.group === undefined ? {} : { group: stripGroupPrefix(arg.group) }),
     });
+    const names = this.store.headings(threads.map((t) => t.threadId));
     return {
       pairs: this.store.mapPairs(arg.sinceMs).filter((p) => !away.has(p.a) && !away.has(p.b)),
       sessions: this.store.mapSessions(arg.sinceMs).filter((s) => !away.has(s.handle)),
-      threads: threads.map((t) => ({ ...t, title: this.subject(t.threadId), participants: t.participants.filter((h) => !away.has(h)) })),
+      threads: threads.map((t) => ({ ...t, ...this.partOf(t.threadId), title: labelOf(names.get(t.threadId)!), participants: t.participants.filter((h) => !away.has(h)) })),
       threadsTotal: total,
     };
   }
@@ -1769,6 +2016,7 @@ export class MurmurCore {
         presence = 'presumed-offline';
       }
       const lastActivity = freshestOf(freshestOf(peer.lastSeenAt, hookAt), sessions[0]?.updatedAt ?? null);
+      const channel = detail === true ? this.store.channelOf(peer.handle) : null;
       peers.push({
         handle: peer.handle,
         display: peer.display,
@@ -1788,6 +2036,8 @@ export class MurmurCore {
             createdAt: peer.createdAt,
             runs: sessions.length,
             sessionId: (session ?? sessions[0])?.cliSessionId ?? null,
+            ...(this.store.contextOf(peer.handle) ?? {}),
+            ...(channel === null ? {} : { channel }),
           }
           : {}),
         cwd: shown?.cwd ?? null,
@@ -1923,16 +2173,27 @@ export class MurmurCore {
     return this.titled(threadId).label;
   }
 
+  private partOf(threadId: number): { part?: number } {
+    const part = this.store.partOf(threadId);
+    return part === null ? {} : { part };
+  }
+
   // For the owner's answers alone: agents never see a title. label is what people read: a name the owner
   // gave, the assistant's title, the topic, the first line.
   titled(threadId: number): Titled {
+    const meta = this.store.threadMeta(threadId) as ThreadMeta;
+    const part = this.partOf(threadId);
+    if (meta.direct !== undefined || meta.general !== undefined) {
+      return { ...part, label: labelOf({ direct: meta.direct ?? null, general: meta.general === undefined ? null : this.store.threadPeople(threadId), name: null, ownName: false, title: null, first: '' }) };
+    }
     const { name, ownName, title, theme, undo } = this.store.titles(threadId);
     const shown = ownName || title === null ? null : title;
     return {
+      ...part,
       ...(shown === null ? {} : { title: shown, titleBy: 'assistant' as const }),
       ...(theme === null ? {} : { theme }),
       ...(undo === null ? {} : { undo }),
-      label: (ownName ? name : (title ?? name)) ?? firstLine(this.store.threadHeading(threadId).first).slice(0, 100),
+      label: labelOf({ direct: null, general: null, name, ownName, title, first: ownName || title !== null || name !== null ? '' : this.store.threadHeading(threadId).first }),
     };
   }
 
@@ -1941,7 +2202,7 @@ export class MurmurCore {
   // marks the caller's own waiting deliveries in it read and acknowledged.
   updateThread(
     caller: string,
-    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; group?: string | null; left?: boolean; handle?: string; via?: string | null },
+    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; group?: string | null; left?: boolean; handle?: string; purpose?: string | null; note?: string | null; via?: string | null },
   ): { info: ThreadInfo; pushes: PushTarget[] } {
     const meta = this.store.threadMeta(arg.threadId);
     if (meta === null) {
@@ -1952,6 +2213,16 @@ export class MurmurCore {
       throw new MurmurError('bad_request', 'name must be 1 to ' + String(THREAD_NAME_MAX) + ' characters without control characters');
     }
     const owner = this.store.getPeer(caller)?.isOwner === true;
+    const about = { ...(arg.purpose === undefined ? {} : { purpose: arg.purpose }), ...(arg.note === undefined ? {} : { note: arg.note }) };
+    if (Object.keys(about).length > 0 && !owner) {
+      throw new MurmurError('bad_request', 'only the owner changes the purpose or the note of a thread');
+    }
+    if (typeof arg.purpose === 'string') {
+      checkAbout('purpose', arg.purpose, PURPOSE_MAX);
+    }
+    if (typeof arg.note === 'string') {
+      checkAbout('note', arg.note, NOTE_MAX);
+    }
     if (arg.archived !== undefined && !owner) {
       throw new MurmurError('bad_request', 'only the owner archives threads');
     }
@@ -1961,6 +2232,9 @@ export class MurmurCore {
     // Sending the name a thread already has is no change.
     if (name !== undefined && !owner && (name || null) !== meta.name && this.store.titles(arg.threadId).ownName) {
       throw new MurmurError('bad_request', 'the name of this thread counts as the owner\'s, and only the owner changes it; leave name out');
+    }
+    if (meta.direct !== undefined) {
+      this.checkChannel(owner, name, arg);
     }
     const group = arg.group === undefined || arg.group === null ? arg.group : this.requireGroup(arg.group);
     if (group !== meta.group) {
@@ -1976,6 +2250,9 @@ export class MurmurCore {
       const next = name === '' ? null : name;
       // Sending the name a thread already has does not take it over from the owner.
       this.store.updateThread(arg.threadId, { name: next, ...(owner || next !== meta.name ? { namedBy: caller } : {}) });
+      if (next !== null && meta.general !== undefined) {
+        this.store.endGeneral(arg.threadId);
+      }
     }
     if (group !== undefined) {
       this.store.setThreadGroup(arg.threadId, group, caller);
@@ -1989,6 +2266,7 @@ export class MurmurCore {
     } else if (arg.state === 'open') {
       this.store.updateThread(arg.threadId, { state: null, stateAt: ts, stateBy: caller });
     }
+    this.store.setAbout(arg.threadId, about, ts);
     if (arg.archived !== undefined) {
       this.store.updateThread(arg.threadId, { archivedAt: arg.archived ? ts : null });
     }
@@ -1996,6 +2274,18 @@ export class MurmurCore {
       pushes.push(...this.takeOut(caller, arg.threadId, mover, arg.left, arg.via ?? null, ts));
     }
     return { info: this.threadInfo(arg.threadId), pushes };
+  }
+
+  // A channel is between one session and the owner, and stays that.
+  private checkChannel(owner: boolean, name: string | undefined, arg: { state?: ThreadState; group?: string | null; left?: boolean }): void {
+    const refused = name !== undefined && name !== '' ? 'a direct channel has no name'
+      : arg.group !== undefined && arg.group !== null ? 'a direct channel belongs to no group'
+      : arg.left !== undefined ? 'nobody leaves a direct channel'
+      : arg.state !== undefined && !owner ? 'only the owner resolves or reopens a direct channel'
+      : null;
+    if (refused !== null) {
+      throw new MurmurError('bad_request', refused);
+    }
   }
 
   private checkLeft(caller: string, owner: boolean, threadId: number, handle: string, left: boolean): void {
@@ -2782,6 +3072,10 @@ export class MurmurCore {
   sawThread(handle: string, threadId: number, seq: number): void {
     if (this.store.getPeer(handle)?.isOwner !== true) {
       this.store.sawThread(handle, threadId, seq);
+      const at = this.store.aboutAt(threadId);
+      if (at !== null) {
+        this.store.sawAbout(handle, threadId, at);
+      }
     }
   }
 
