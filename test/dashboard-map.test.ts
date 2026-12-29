@@ -264,6 +264,12 @@ describe('dashboard map page', () => {
       expect(p.main.textContent).toContain(note);
     });
 
+  it.each([[16, '0 0 600 400'], [20, '0 0 480 320']])('draws names and points as big as the text of the page: %i px a rem', async (rem, box) => {
+    const seen = opened('/map');
+    vi.stubGlobal('getComputedStyle', () => ({ fontSize: String(rem) + 'px' }));
+    expect((await seen).one('.mp-svg').attrs.viewBox).toBe(box);
+  });
+
   it('gives a session that exists and sent nothing a point while it is chosen', async () => {
     expect((await opened('/map/old')).points()).toContain('old');
     expect((await opened('/map')).points()).not.toContain('old');

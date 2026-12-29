@@ -1,6 +1,6 @@
 /* "Right now" of Overview: the live sessions as a list, machine by machine, and arcs beside it for who talked to whom in
    the last hour. */
-import { cutName, h, reduced } from './dom.js';
+import { cutName, h, px, reduced } from './dom.js';
 import { state } from './state.js';
 import { ago, folderOf, isLive, machineOf, nameOf, now, peerSince, plural, rel, timeEl } from './format.js';
 import { map, session, thread, withAsked } from './links.js';
@@ -134,7 +134,7 @@ function seatCounts(order) {
   const spots = order.map((c) => {
     let best = null;
     for (const at of c.points) {
-      const over = taken.reduce((sum, o) => sum + Math.max(0, c.half + o.half + 1 - Math.abs(o.x - at.x)) * Math.max(0, 19 - Math.abs(o.y - at.y)), 0);
+      const over = taken.reduce((sum, o) => sum + Math.max(0, c.half + o.half + 1 - Math.abs(o.x - at.x)) * Math.max(0, px(18) + 1 - Math.abs(o.y - at.y)), 0);
       if (!best || over < best.over) best = { x: at.x, y: at.y, half: c.half, over };
       if (!over) break;
     }

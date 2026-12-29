@@ -126,10 +126,12 @@ export function empty(ic, title, line, action) {
     line ? h('p', { class: 'empty-l', text: line }) : null,
     action ? h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: action.run, text: action.label, tip: action.tip }) : null);
 }
+/** What `n` px of a usual screen are on this one: sizes follow the root's font. */
+export const px = (n) => (n / 16) * parseFloat(getComputedStyle(document.documentElement).fontSize);
 export const sk = (w, hgt, extra) => h('div', { class: 'sk', style: Object.assign({ height: hgt, width: w }, extra || {}) });
-export const skRow = () => h('div', { class: 'sk-row' }, sk('70%', '14px'), sk('45%', '12px'));
-export const skPeer = () => h('div', { class: 'sk-peer' }, sk('28px', '28px', { borderRadius: '50%' }), sk('60%', '12px'));
-export const skCard = () => h('div', { class: 'sk-card' }, sk('30%', '14px'), sk('90%', '12px'), sk('75%', '12px'), sk('40%', '12px'));
+export const skRow = () => h('div', { class: 'sk-row' }, sk('70%', '0.875rem'), sk('45%', '0.75rem'));
+export const skPeer = () => h('div', { class: 'sk-peer' }, sk('1.75rem', '1.75rem', { borderRadius: '50%' }), sk('60%', '0.75rem'));
+export const skCard = () => h('div', { class: 'sk-card' }, sk('30%', '0.875rem'), sk('90%', '0.75rem'), sk('75%', '0.75rem'), sk('40%', '0.75rem'));
 export const nearBottom = (s) => s.scrollHeight - s.scrollTop - s.clientHeight < 140;
 export function radioGroup(options, value, onChange, label, cls) {
   const wrap = h('div', { class: 'pills' + (cls ? ' ' + cls : ''), role: 'radiogroup', 'aria-label': label });
@@ -155,7 +157,7 @@ export function radioGroup(options, value, onChange, label, cls) {
   return wrap;
 }
 /** Grow to fit, animating the height change (the CSS transition on .grow does the tween). */
-export function autogrow(ta, max = 320) {
+export function autogrow(ta, max = px(320)) {
   const prev = ta.offsetHeight;
   ta.style.transition = 'none';
   ta.style.height = 'auto';

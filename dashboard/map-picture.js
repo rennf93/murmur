@@ -41,7 +41,7 @@ function outline(text) {
 
 export function mapPicture(svg, title) {
   const plain = colors();
-  const { width, height } = svg.getBoundingClientRect();
+  const { width, height } = svg.viewBox.baseVal;
   const copy = svg.cloneNode(true);
   const shown = [...svg.querySelectorAll('*')];
   [...copy.querySelectorAll('*')].forEach((to, i) => {

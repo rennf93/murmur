@@ -6,7 +6,7 @@ const s = await import(new URL('../dashboard/strands.js', import.meta.url).href)
   place: (items: Array<{ key: string; h: number; side: number }>, o: { start: number; stagger: number; gap: number }) => { tops: Map<string, number>; height: number };
   lanes: (count: number, width?: number, step?: number) => number[];
   strand: (from: P, lane: number, to: P, o: { neck: number; turn: number }) => string;
-  tassel: (from: P, key: string, count: number) => string[];
+  tassel: (from: P, key: string, count: number, k?: number) => string[];
 };
 const items = (...hs: number[]): Array<{ key: string; h: number }> => hs.map((h, i) => ({ key: 't' + String(i), h }));
 
@@ -40,5 +40,10 @@ describe('the strands of the tree', () => {
     const made = s.tassel({ x: 5, y: 5 }, 'g:api', count);
     expect([made.length, made.every((d) => d.startsWith('M5 5C'))]).toEqual([ends, true]);
     expect(s.tassel({ x: 5, y: 5 }, 'g:api', count)).toEqual(made);
+  });
+
+  it('make a tassel twice as big where the text is', () => {
+    const ends = (k: number): number[] => s.tassel({ x: 0, y: 0 }, 'g:api', 3, k).flatMap((d) => d.slice(5).split(/[ C]/).slice(-2).map(Number));
+    expect(ends(2)).toEqual(ends(1).map((n) => n * 2));
   });
 });

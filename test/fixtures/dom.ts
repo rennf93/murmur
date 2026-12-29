@@ -138,5 +138,6 @@ export function fakeBrowser(): Fake {
   vi.stubGlobal('sessionStorage', storage);
   vi.stubGlobal('requestAnimationFrame', (fn: () => void) => { fn(); });
   vi.stubGlobal('innerHeight', 900);
+  vi.stubGlobal('getComputedStyle', () => ({ fontSize: '16px' }));
   return page.body;
 }

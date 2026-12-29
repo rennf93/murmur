@@ -52,16 +52,16 @@ export function strand(from, lane, to, { neck, turn }) {
 
 const hash = (text) => [...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
 
-/** The loose ends under a shut point: a strand for each thread, at most 14, the same every time for the same data. */
-export function tassel(from, key, count) {
+/** The loose ends under a shut point: a strand for each thread, at most 14, `k` times as big, the same every time for the same data. */
+export function tassel(from, key, count, k = 1) {
   const n = Math.min(count, 14);
   // Few ends hang further apart, so that two still read as two.
-  const apart = Math.min(9, 56 / n);
+  const apart = Math.min(9, 56 / n) * k;
   return Array.from({ length: n }, (_, i) => {
     const seed = hash(key + ':' + i);
     const x = from.x + (i - (n - 1) / 2) * apart;
-    const long = 40 + (seed % 46);
-    const sway = (seed >>> 8) % 13 - 6;
+    const long = (40 + (seed % 46)) * k;
+    const sway = ((seed >>> 8) % 13 - 6) * k;
     return 'M' + at(from.x) + ' ' + at(from.y)
       + 'C' + at(from.x) + ' ' + at(from.y + long * 0.45) + ' ' + at(x - sway) + ' ' + at(from.y + long * 0.55) + ' '
       + at(x + sway / 2) + ' ' + at(from.y + long);

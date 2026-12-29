@@ -280,7 +280,7 @@ start({
     parts = Object.assign(build(), { host });
     host.replaceChildren(h('div', { class: 'page-in' }, parts.away, parts.wait, parts.all));
     setTimeout(() => {
-      if (parts.all.hidden && !parts.wait.childElementCount) parts.wait.replaceChildren(h('div', { class: 'panel' }, sk('100%', '64px'), skRow(), skRow()));
+      if (parts.all.hidden && !parts.wait.childElementCount) parts.wait.replaceChildren(h('div', { class: 'panel' }, sk('100%', '4rem'), skRow(), skRow()));
     }, SKELETON_AFTER);
     inboxLoaded();
     return Promise.all([visited(), refresh()]);

@@ -1,5 +1,5 @@
 /* The chat list's selection and its floating "Mark done". */
-import { $, el, h, icon } from './dom.js';
+import { $, el, h, icon, px } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { fmtN } from './format.js';
 import { KEY, withKey } from './keymap.js';
@@ -78,7 +78,7 @@ export function showRowAct(id) {
   row.classList.add('has-act');
   el.rowAct.dataset.id = id;
   el.rowAct.setAttribute('aria-label', 'Mark done, thread t' + id);
-  el.rowAct.style.top = row.offsetTop + 8 + 'px';
+  el.rowAct.style.top = row.offsetTop + px(8) + 'px';
   el.rowAct.hidden = false;
 }
 let rowActTimer = 0;

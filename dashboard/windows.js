@@ -1,5 +1,5 @@
 /* What lies over the page: layers, confirm windows, once, menus, popovers, tooltips, notices. */
-import { $, MOD, el, h, icon, reduced, signedOut } from './dom.js';
+import { $, MOD, el, h, icon, px, reduced, signedOut } from './dom.js';
 import { GO, KEY } from './keymap.js';
 
 /** Onto the clipboard, with a notice; the button pressed, if there is one, turns into a check for a moment. */
@@ -217,7 +217,7 @@ function seen(n) {
   const { left, right, top, bottom } = n.getBoundingClientRect();
   if (n.classList.contains('bar')) {
     const bar = n.querySelector('i')?.getBoundingClientRect().top ?? bottom;
-    return { left, right, top: bar - (n.dataset.top ? 16 : 0), bottom };
+    return { left, right, top: bar - (n.dataset.top ? px(16) : 0), bottom };
   }
   if (!n.classList.contains('who-name')) return { left, right, top, bottom };
   const text = document.createRange();

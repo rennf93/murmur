@@ -1,5 +1,5 @@
 /* The thread list. */
-import { $, cutName, el, empty, h, icon, reduced, rolls, skRow } from './dom.js';
+import { $, cutName, el, empty, h, icon, px, reduced, rolls, skRow } from './dom.js';
 import { onRedraw, redraw, state } from './state.js';
 import { COUNT_SAYS, KINDS, KIND_SAYS, PART_SAYS, STATE_SAYS, WAITING_SAYS, fmtN, nameOf, plural, subjectParts, timeEl } from './format.js';
 import { GO, withGo } from './keymap.js';
@@ -92,9 +92,9 @@ function fitRow(row) {
   if (!row.clientWidth) return;
   const tags = $('.tags', row);
   const plus = $('.plus.badge', row);
-  // Hover, focus and picking indent the row to 34px: fit for that, so the line never changes under the pointer.
-  const room = () => tags.clientWidth - (34 - parseFloat(getComputedStyle(row).paddingLeft));
-  const over = () => [...tags.children].filter((n) => !n.hidden).reduce((w, n) => w + n.offsetWidth + 4, -4) > room();
+  // Hover, focus and picking indent the row to 34 px: fit for that, so the line never changes under the pointer.
+  const room = () => tags.clientWidth - (px(34) - parseFloat(getComputedStyle(row).paddingLeft));
+  const over = () => [...tags.children].filter((n) => !n.hidden).reduce((w, n) => w + n.offsetWidth + px(4), -px(4)) > room();
   const count = (n) => {
     const say = n + ' more, show all groups and kinds';
     plus.hidden = !n;

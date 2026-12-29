@@ -29,13 +29,24 @@ A browser without view transitions changes pages and themes at once. Nothing els
 
 ## Every screen
 
+Lengths are in `rem`, so text, spacing and controls grow together. A length of 1 or 1.5 px is a hairline and stays in px, and so do the conditions of `@media`. In code, `px(n)` in `dom.js` says what `n` px of a laptop are on this screen.
+
+| Window | 1rem | Body text |
+|---|---|---|
+| up to 1759 | 16 px | 14 px |
+| 1760 to 2199 | 17 px | 14.9 px |
+| 2200 to 2999 | 18 px | 15.8 px |
+| 3000 and up | 20 px | 17.5 px |
+
+These are for a browser whose own text size is 16 px; another one scales them all. No text is under 12 px on a laptop, except a count in a round badge and the bar at the bottom of a phone: 11 px. The tree grows with its card instead, from 14 to 24 px, with everything in it in `em`. The map's picture is drawn in units of a sixteenth of a rem, so its names and points grow with the text.
+
 | Width | Layout |
 |---|---|
-| 320 to 767 | The rail is a bar at the bottom. One column, one pane of Chat at a time. Text fields use 16 px, so a phone does not zoom in. Pages are one column, 12 px between blocks, numbers two to a line; Right now leaves out folder and legend. |
+| 320 to 767 | The rail is a bar at the bottom. One column, one pane of Chat at a time. Text fields use at least 16 px, so a phone does not zoom in. Pages are one column, 12 px between blocks, numbers two to a line; Right now leaves out folder and legend. |
 | 768 to 1023 | The rail is at the side. Chat still shows one pane at a time. Pages are one column, 16 px between blocks. |
-| 1024 to 1279 | Chat has two panes: the list, 312 px wide, and the thread. The details open over the thread. From here up, Overview, Health, Settings, a group's settings and a session are two equal columns that end on one line, the panels sharing what is left over (Health sets who is waiting over the full width, two rows to a line), and no panel moves as the width changes. The map's list and the matches by name of Search stand beside the picture and the results, 360 px wide; below 1024 the list is under the picture and the matches are over the results. Pages are at most 1744 px wide. |
+| 1024 to 1279 | Chat has two panes: the list, 312 px wide, and the thread. The details open over the thread. From here up, Overview, Health, Settings, a group's settings and a session are two equal columns that end on one line, the panels sharing what is left over (Health sets who is waiting over the full width, two rows to a line), and no panel moves as the width changes. The map's list and the matches by name of Search stand beside the picture and the results, 360 px wide; below 1024 the list is under the picture and the matches are over the results. Pages are at most 136rem wide, which is nearly all of a 27-inch window. |
 | 1280 to 1759 | Chat's list is 352 px wide and the details are a 300 px column in the thread view, open from the start at 1600 px. |
-| 1760 and up | Message text is at most 880 px wide. |
+| 1760 and up | Message text is at most 55rem wide. |
 
 From 1024 the list and the details fold away with their buttons or `[` and `]`. On a touch screen every control has at least 36 px to hit.
 

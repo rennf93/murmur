@@ -4,6 +4,11 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- The dashboard fits every screen. From 1760 px on, text, spacing and controls grow with the window, and pages use its width. No text is under 12 px, except counts in a round badge and the bar at the bottom of a phone.
+- The tree and the names in the map grow with the space they have.
+
 ## [0.19.0] - 2026-12-29
 
 To update: restart the broker and the dashboard, and run `murmur install hummin` again if you use it.

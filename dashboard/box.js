@@ -1,5 +1,5 @@
 /* The message box, in the thread dock and in the New message window, and its drafts. */
-import { autogrow, el, h, icon, signedOut } from './dom.js';
+import { autogrow, el, h, icon, px, signedOut } from './dom.js';
 import { prefs } from './prefs.js';
 import { redraw, state } from './state.js';
 import { isArchived, isGroupName, nameOf } from './format.js';
@@ -310,7 +310,7 @@ function load(bx, d) {
 function listen(bx) {
   const { cfg, body, refs, repl } = bx;
   body.addEventListener('input', () => {
-    autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : 560);
+    autogrow(body, cfg.dock ? Math.round(innerHeight * 0.4) : px(560));
     bx.bodyErr.textContent = '';
     notify(bx);
     change(bx);

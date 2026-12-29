@@ -245,7 +245,7 @@ start({
       parts.top, parts.wait, parts.all));
     setTimeout(() => {
       if (parts.all.hidden && !parts.wait.childElementCount && !state.healthError) {
-        parts.wait.replaceChildren(h('div', { class: 'panel' }, sk('100%', '64px'), skRow(), skRow()));
+        parts.wait.replaceChildren(h('div', { class: 'panel' }, sk('100%', '4rem'), skRow(), skRow()));
       }
     }, 150);
     paint();

@@ -41,7 +41,7 @@ export function returnThread() {
 function viewSkeleton() {
   setDock(null);
   el.view.replaceChildren(h('div', { class: 'tv' },
-    h('div', { class: 'tv-head' }, listButton(), h('div', { class: 'tv-head-main' }, sk('55%', '22px'), sk('35%', '14px', { marginTop: '12px' }))),
+    h('div', { class: 'tv-head' }, listButton(), h('div', { class: 'tv-head-main' }, sk('55%', '1.375rem'), sk('35%', '0.875rem', { marginTop: '0.75rem' }))),
     h('div', { class: 'tv-scroll' }, h('div', { class: 'tv-col' }, skCard(), skCard(), skCard()))));
   paintFolds();
 }

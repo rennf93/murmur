@@ -19,16 +19,16 @@ function knots(wrap, rows) {
 }
 
 /** The first level of the open group on two sides, by measured heights; narrower it stays where the page puts it. */
-function hang(open, wide, sides) {
+function hang(open, wide, sides, k) {
   const list = [...open.group.children];
   const items = wide ? list.map((li) => ({ key: li.dataset.key, h: li.offsetHeight })) : [];
   sidesOf(items, sides);
-  const placed = wide && place(items.map((it) => ({ ...it, side: sides.get(it.key) })), { start: 138, stagger: 36, gap: 12 });
+  const placed = wide && place(items.map((it) => ({ ...it, side: sides.get(it.key) })), { start: 138 * k, stagger: 36 * k, gap: 12 * k });
   for (const li of list) {
     li.classList.toggle('tr-l', wide && sides.get(li.dataset.key) < 0);
     li.style.top = placed ? placed.tops.get(li.dataset.key) + 'px' : '';
   }
-  open.group.style.height = placed ? placed.height + 8 + 'px' : '';
+  open.group.style.height = placed ? placed.height + 8 * k + 'px' : '';
 }
 
 /** Where the points wrap, the open one goes to the last line: its strands would run through the names below it. */
@@ -57,7 +57,7 @@ function bundles(rows, at, sides, wide) {
 }
 
 /** Every strand as [key, path, classes, width]. */
-function strandsOf(wrap, rows, sides, wide) {
+function strandsOf(wrap, rows, sides, wide, k) {
   const at = knots(wrap, rows);
   const middle = wrap.clientWidth / 2;
   const open = [...rows.values()].some((r) => r.up === null && r.open);
@@ -68,22 +68,22 @@ function strandsOf(wrap, rows, sides, wide) {
   for (const b of all) {
     const from = at.get(b.up);
     // One neck for all that hang from one point: with necks of their own they would cross.
-    const neck = Math.min(b.first ? 118 : 14, (highest.get(b.up) - from.y) / 2);
+    const neck = Math.min((b.first ? 118 : 14) * k, (highest.get(b.up) - from.y) / 2);
     // Out of the point they gather in the middle of the page; out of a knot they run just beside it.
     const offsets = b.first ? lanes(b.kids.length) : lanes(b.kids.length, 12);
     b.kids.forEach((key, i) => {
       const row = rows.get(key);
-      const lane = (b.first ? middle : from.x) + b.side * offsets[i];
-      const bend = { neck, turn: b.first ? 60 : 18 };
+      const lane = (b.first ? middle : from.x) + b.side * offsets[i] * k;
+      const bend = { neck, turn: (b.first ? 60 : 18) * k };
       const n = row.node;
       const cls = (row.warn ? ' tr-s-warn' : '') + (n.kind === 'fold' ? ' tr-s-fold' : '');
-      out.push([key, strand(from, lane, at.get(key), bend), cls, n.kind === 'thread' ? thick(n.thread.messages) : 1.2]);
+      out.push([key, strand(from, lane, at.get(key), bend), cls, (n.kind === 'thread' ? thick(n.thread.messages) : 1.2) * k]);
     });
   }
   if (open || !wide) return out;
   for (const [key, row] of rows) {
     const from = at.get(key);
-    tassel({ x: from.x, y: from.y + 10 }, key, row.node.count).forEach((d, i) => out.push(['tassel ' + key + ' ' + i, d, ' tr-s-loose', 1.2]));
+    tassel({ x: from.x, y: from.y + 10 * k }, key, row.node.count, k).forEach((d, i) => out.push(['tassel ' + key + ' ' + i, d, ' tr-s-loose', 1.2 * k]));
   }
   return out;
 }
@@ -138,6 +138,8 @@ export function roots(wrap, rows) {
     // Out of sight there is nothing to measure; the observer draws it when it shows.
     if (!wrap.offsetWidth) return;
     const wide = window.matchMedia(WIDE).matches;
+    // The tree grows with its card: every distance here is at 14 px of text.
+    const k = parseFloat(getComputedStyle(wrap).fontSize) / 14;
     lower(rows(), wide);
     const open = [...rows().values()].find((r) => r.up === null && r.open);
     // A thread that hung on the left may hang from another thread now, and takes nothing of its old place along.
@@ -146,8 +148,8 @@ export function roots(wrap, rows) {
       row.li.classList.remove('tr-l');
       row.li.style.top = '';
     }
-    if (open) hang(open, wide, sides);
-    patch(svg, paths, strandsOf(wrap, rows(), sides, wide));
+    if (open) hang(open, wide, sides, k);
+    patch(svg, paths, strandsOf(wrap, rows(), sides, wide, k));
     light();
   }
   if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(draw)).observe(wrap);

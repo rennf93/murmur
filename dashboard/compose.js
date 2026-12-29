@@ -1,5 +1,5 @@
 /* The New message window. */
-import { autogrow, el, h } from './dom.js';
+import { autogrow, el, h, px } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { fmtN, isGroupName, nameOf } from './format.js';
 import { closeLayer, closePop, openLayer, toast } from './windows.js';
@@ -113,5 +113,5 @@ export function openComposer(o = {}) {
   for (const n of el.sheetBody.children) n.inert = false;
   const named = o.newThread && !m.topicField.hidden && !m.topicIn.parentElement.hidden;
   openLayer(el.sheetLayer, named ? m.topicIn : m.c.to.length ? m.body : m.picker.input);
-  if (m.body.value) autogrow(m.body, 560);
+  if (m.body.value) autogrow(m.body, px(560));
 }
