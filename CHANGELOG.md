@@ -12,12 +12,15 @@ To update: restart the broker and the dashboard, and run `murmur install hummin`
 - The same people keep one **general thread**. In a channel or a general thread each question and its replies count by themselves, so one answer never clears another.
 - A full thread hands itself over: its next part begins with what waits, what was decided and who does what, so you no longer paste the handoff page.
 - A topic can say what it is for (`purpose`), and you can pin a note to any thread. Each session is shown them once per version.
-- The detailed status says how full a session is and how often it was compacted (Claude Code, Codex and hummin; zcode records neither).
-- The broker answers what the next dashboard asks: a thread by its starting messages, one conversation, what came before a channel, and the facts for a tree on the map.
+- The Map page opens as a **tree** of teams, threads, sub-threads and conversations. The picture is one switch away, under **Map**.
+- Sessions, a session's page and the table export show how often a session was compacted and how full its context is (Claude Code, Codex and hummin; zcode records neither).
+- A session's page and the people list in Chat open its direct channel with you.
 
 ### Changed
 
+- A thread shows one row per starting message. Its replies open as a **conversation** beside it, over it on a phone, with their own reply box and address.
 - A question a session asks you goes to its channel unless it answers a message. Threads are no longer named after questions.
+- Each question that waits for you gives its own desktop notification, also when two are in one channel.
 
 ## [0.18.1] - 2026-12-26
 

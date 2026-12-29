@@ -1,15 +1,28 @@
-/* One thread's messages: the cards, delivery marks, live arrivals, where the owner left off. */
-import { thread } from './links.js';
+/* One thread's messages: the rows of the column, their lines, delivery marks, live arrivals, where the owner left off. */
+import { conversation, thread, where, withAsked } from './links.js';
 import { $, el, elsewhere, h, icon, nearBottom, reduced } from './dom.js';
-import { onRedraw, state } from './state.js';
-import { KIND_SAYS, VERDICT_SAYS, momentOf, nameOf, nameTip, plural, timeEl } from './format.js';
+import { onRedraw, redraw, state } from './state.js';
+import { KIND_SAYS, TIME, VERDICT_SAYS, momentOf, nameOf, nameTip, plural, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, copyBtn, copyText, toast } from './windows.js';
 import { isMsgRef, openMessage, openRef, refTip, viewShown } from './jump.js';
-import { bodyBlock, inline } from './body.js';
+import { inline, renderBody } from './body.js';
 import { avatar, personItem, plusBtn } from './people.js';
-import { addEarlier, appendMessage, isWaiting, markDone, renameHandle, reopenThread, resolveThread, setBody, setDeliveries, threadCount } from './store.js';
+import {
+  addEarlier, appendMessage, isWaiting, markDone, patchMessage, renameHandle, reopenThread, resolveThread, setBody, setDeliveries, threadCount
+} from './store.js';
 import { followGroup, loadInfoSoon, paintHead, repaintHeadFull } from './thread-head.js';
+import { newDay, newRoot, saysTo, withReply } from './roots.js';
+import { topBlocks } from './channel.js';
+
+/** The conversation beside the column, handed in by its module: it draws with the messages of this one. */
+let talk = null;
+export function linkTalk(it) { talk = it; }
+/** The address of a conversation, or of a message in one, where the view stands. */
+export function addressOf(id, { c, m } = {}) {
+  if (where().page !== 'chat') return withAsked(location.pathname, { c, m });
+  return c ? conversation(id, c) : thread(id, m);
+}
 
 let leftOffAt = null;
 /* Where the owner left off: one line before the first message since then that is not theirs. */
@@ -19,53 +32,62 @@ export async function visit() {
     if (since !== leftOffAt) { leftOffAt = since; placeSince(); }
   } catch (_) { /* the next one tries again */ }
 }
-function sinceLabel(ts) {
-  return 'New since ' + momentOf(ts);
+/** Before the first of `list` that is new and not the owner's, unless the line stands there already. */
+export function sinceLine(host, list, prefix) {
+  if (!host || $('.since', host) || !leftOffAt) return;
+  const m = list.find((x) => x.createdAt > leftOffAt && x.sender !== state.owner);
+  const c = m && $('#' + prefix + m.id, host);
+  const says = 'New since ' + momentOf(leftOffAt);
+  if (c) c.before(h('div', { class: 'since', role: 'separator', 'aria-label': says }, h('span', { text: says })));
 }
 function placeSince() {
   const t = state.thread;
-  if (!t || $('#tv-col .since', el.view) || !leftOffAt) return;
-  const m = t.messages.find((x) => x.createdAt > leftOffAt && x.sender !== state.owner);
-  const c = m && $('#m-' + m.id, el.view);
-  if (c) c.before(h('div', { class: 'since', role: 'separator', 'aria-label': sinceLabel(leftOffAt) }, h('span', { text: sinceLabel(leftOffAt) })));
+  if (!t) return;
+  sinceLine($('#tv-col', el.view), t.messages, 'm-');
+  if (t.conv) sinceLine($('#conv-col', el.view), t.conv.messages.slice(1), 'c-');
+  for (const m of t.messages) paintReplies(m);
 }
-export function renderCards() {
+
+/* ---------- days ---------- */
+const DAY = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'short', day: 'numeric' });
+const dayLine = (m) => h('div', { class: 'day', role: 'separator', 'aria-label': DAY.format(m.createdAt) }, h('span', { text: DAY.format(m.createdAt) }));
+
+/* ---------- the line under a row ---------- */
+/** Where a reply under this row waits for the owner: at that message where it is known. A row that waits itself has its buttons. */
+function waitsOf(r) {
+  const known = state.thread?.waits?.get(r.id);
+  return known ? { m: known } : r.replies && !isWaiting(r) && r.waitsFor.includes(state.owner) ? { c: r.id } : null;
+}
+function repliesLine(r) {
   const t = state.thread;
-  const col = $('#tv-col', el.view);
-  const kids = [];
-  if (t.mode === 'around') {
-    kids.push(h('div', { class: 'banner' }, 'Showing messages around your search result.',
-      h('a', { class: 'btn btn-outline btn-s', href: thread(t.id), text: 'Show latest' })));
-  }
-  if (t.hasEarlier) {
-    const n = t.mode === 'latest' ? t.omitted : 0;
-    kids.push(h('button', { type: 'button', class: 'btn btn-outline btn-s earlier', onclick: showEarlier }, icon('down', 's'),
-      n ? 'Show ' + plural(n, 'earlier message', 'earlier messages') : 'Show earlier messages'));
-  }
-  for (const m of t.messages) kids.push(card(m));
-  col.replaceChildren(...kids);
-  placeSince();
-  // A code block that scrolls sideways takes focus so the keyboard can scroll it; one that fits stays out of the tab order.
-  requestAnimationFrame(() => col.querySelectorAll('pre').forEach((pre) => {
-    if (pre.scrollWidth > pre.clientWidth) pre.tabIndex = 0; else pre.removeAttribute('tabindex');
-  }));
+  const waits = waitsOf(r);
+  if (!r.replies) return null;
+  const at = waits || { c: r.id };
+  const fresh = leftOffAt && r.lastReplyAt > leftOffAt && r.repliers[0] !== state.owner;
+  return h('a', { class: 'replies' + (fresh ? ' fresh' : ''), href: addressOf(t.id, at), 'data-k': 'conv:' + r.id, onclick: (e) => {
+    if (elsewhere(e)) return;
+    e.preventDefault();
+    talk.open(r.id, { m: at.m });
+  } },
+    r.repliers.length ? h('span', { class: 'stack mini' }, r.repliers.slice(0, 3).map((x) => avatar(x, 's'))) : null,
+    h('b', { text: plural(r.replies, 'reply', 'replies') }),
+    r.lastReplyAt ? h('span', { class: 'last', 'data-at': r.lastReplyAt, text: 'last one ' + lastAt(r.lastReplyAt) }) : null,
+    waits ? h('span', { class: 'badge waiting', text: 'Waits for you' }) : null);
 }
-async function showEarlier(ev) {
-  const t = state.thread;
-  const btn = ev.currentTarget;
-  btn.disabled = true;
-  try {
-    const data = await api('/api/thread?threadId=' + t.id + '&full=1&around=' + t.topSeq + '&radius=50');
-    if (!state.thread || state.thread.id !== t.id) return;
-    const have = new Set(t.messages.map((m) => m.id));
-    const fresh = data.messages.filter((m) => !have.has(m.id));
-    addEarlier(t, fresh);
-    const scroll = $('.tv-scroll', el.view);
-    const before = scroll.scrollHeight - scroll.scrollTop;
-    renderCards();
-    scroll.scrollTop = scroll.scrollHeight - before;
-  } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
+const lastAt = (ts) => (new Date(ts).toDateString() === new Date().toDateString() ? TIME.format(ts) : momentOf(ts));
+/** Changes one line of one row, and nothing else moves. */
+function paintReplies(r) {
+  const c = $('#m-' + r.id, el.view);
+  if (!c) return;
+  const old = $('.replies', c);
+  const next = repliesLine(r);
+  if (old && next && old.isEqualNode?.(next)) return;
+  const held = old && old === document.activeElement;
+  if (old && next) old.replaceWith(next); else if (next) $('.msg-main', c).append(next); else old?.remove();
+  if (held && next) next.focus({ preventScroll: true });
 }
+
+/* ---------- one message ---------- */
 const DELIV = { queued: ['clock', 'Queued', 'waits to be sent'], sent: ['arrow', 'Sent', 'sent, not yet shown to have arrived'],
   delivered: ['check', 'Delivered', 'it reached the session'], acknowledged: ['check2', 'Acknowledged', 'seen, an answer comes later'],
   replied: ['reply', 'Replied', 'it answered'], unknown: ['clock', 'Updating', 'state not read yet'] };
@@ -79,142 +101,251 @@ function delivRow(dels) {
     dels.length > 8 ? plusBtn(dels.length - 8, 'Recipients', () =>
       dels.map((d) => Object.assign(personItem(d.recipient), { sub: (DELIV[d.state] || ['', d.state])[1] })), 'dchip more') : null);
 }
+function replyTo(m, o) { talk.reply(m, o); }
 function actButtons(m) {
   if (!isWaiting(m)) return [h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reply to m' + m.id,
-    tip: 'Write a reply to this message', onclick: () => openReply(m) },
+    tip: 'Write a reply to this message', onclick: () => replyTo(m) },
     icon('reply', 's'), 'Reply')];
   return [
     h('button', { type: 'button', class: 'btn btn-outline btn-s approve', 'aria-label': 'Approve m' + m.id, tip: 'Reply AGREE: the box opens with it filled in',
-      onclick: () => openReply(m, { verdict: 'agree', prefill: 'AGREE ' }) }, icon('check', 's'), 'Approve'),
+      onclick: () => replyTo(m, { verdict: 'agree', prefill: 'AGREE ' }) }, icon('check', 's'), 'Approve'),
     h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reject m' + m.id, tip: 'Reply DISAGREE: the box opens with it filled in',
-      onclick: () => openReply(m, { verdict: 'disagree', prefill: 'DISAGREE ' }) }, icon('x', 's'), 'Reject'),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Answer m' + m.id, tip: 'Write your answer', onclick: () => openReply(m) },
+      onclick: () => replyTo(m, { verdict: 'disagree', prefill: 'DISAGREE ' }) }, icon('x', 's'), 'Reject'),
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Answer m' + m.id, tip: 'Write your answer', onclick: () => replyTo(m) },
       icon('reply', 's'), 'Answer'),
     h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Mark done, m' + m.id, tip: 'Take it off your waiting list without an answer',
-      onclick: async () => {
-      try { await markDone([m.id]); const b = $('#m-' + m.id + ' .msg-acts button', el.view); if (b) b.focus(); } catch (e) { toast(e.message, 'err'); }
-    } }, icon('check2', 's'), 'Mark done'),
+      onclick: async (e) => {
+        const c = e.currentTarget.closest('.msg');
+        try { await markDone([m.id]); $('.msg-acts button', c)?.focus(); } catch (x) { toast(x.message, 'err'); }
+      } }, icon('check2', 's'), 'Mark done'),
   ];
 }
-/** Repaint one card's delivery chips and action row in place. */
+/** The nodes of one message: its row in the column, or its place in the conversation (`c-`). */
+const nodesOf = (id) => [$('#m-' + id, el.view), $('#c-' + id, el.view)].filter(Boolean);
+/** Repaint one message's delivery chips and action row in place. */
 function paintFoot(m) {
-  const c = $('#m-' + m.id, el.view);
-  if (!c) return;
-  c.classList.toggle('waiting', isWaiting(m));
-  const dv = $('.deliv', c);
-  if (dv) {
-    const next = delivRow(m.deliveries || []);
-    const was = new Map([...dv.querySelectorAll('[data-r]')].map((n) => [n.dataset.r, n.className]));
-    next.querySelectorAll('[data-r]').forEach((n) => { if (was.has(n.dataset.r) && was.get(n.dataset.r) !== n.className) n.classList.add('turn'); });
-    dv.replaceWith(next);
+  for (const c of nodesOf(m.id)) {
+    c.classList.toggle('waiting', isWaiting(m));
+    const dv = $('.deliv', c);
+    if (dv) {
+      const next = delivRow(m.deliveries || []);
+      const was = new Map([...dv.querySelectorAll('[data-r]')].map((n) => [n.dataset.r, n.className]));
+      next.querySelectorAll('[data-r]').forEach((n) => { if (was.has(n.dataset.r) && was.get(n.dataset.r) !== n.className) n.classList.add('turn'); });
+      dv.replaceWith(next);
+    }
+    const acts = $('.msg-acts', c);
+    const held = acts.contains(document.activeElement);
+    acts.replaceChildren(...actButtons(m));
+    if (held) acts.firstChild.focus({ preventScroll: true });
   }
-  const acts = $('.msg-acts', c);
-  if (!acts) return;
-  const held = acts.contains(document.activeElement);
-  acts.replaceChildren(...actButtons(m));
-  if (held) acts.firstChild.focus({ preventScroll: true });
+  if (m.replies !== undefined) paintReplies(m);
   paintHead();
 }
-function card(m) {
-  const you = m.sender === state.owner;
+const refChip = (r) => (isMsgRef(r) ? h('button', { type: 'button', class: 'badge mono', tip: 'Open message ' + r, onclick: () => openRef(r), text: r })
+  : h('button', { type: 'button', class: 'badge mono', tip: 'Copy ' + r, onclick: () => openRef(r) }, h('span', { class: 'clip', text: r })));
+const refs = (m) => (m.references && m.references.length ? h('div', { class: 'msg-refs' },
+  m.references.slice(0, 6).map(refChip),
+  m.references.length > 6 ? plusBtn(m.references.length - 6, 'References', () => m.references.map((r) => ({ label: r, mono: true, tip: refTip(r),
+    run: () => openRef(r) })), 'badge') : null) : null);
+/** The one quiet line under the text. */
+function footLine(m) {
   const dels = m.deliveries || [];
   const grps = m.groups || [];
-  const meta = [
-    m.kind ? h('span', { class: 'badge k-' + m.kind, tip: KIND_SAYS[m.kind], text: m.kind }) : null,
-    m.verdict ? h('span', { class: 'badge v-' + m.verdict, tip: VERDICT_SAYS[m.verdict], text: m.verdict }) : null,
-    m.owner === 'command' ? h('span', { class: 'badge',
-      tip: 'Sent in your name by /murmur or a terminal, not on the dashboard. An agent can run that command too.',
-      text: 'by command' + (m.via ? ' in ' + nameOf(m.via) : '') }) : null,
-    // A reply is stored in the thread of the message it answers, so the address is known.
-    m.inReplyTo ? h('a', { href: thread(m.threadId, m.inReplyTo), class: 'msg-reply', tip: 'Jump to the message this replies to',
-      onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openMessage(m.inReplyTo); } }, icon('reply', 'xs'), 'reply to m' + m.inReplyTo) : null,
-  ].filter(Boolean);
-  return h('article', { class: 'msg' + (isWaiting(m) ? ' waiting' : ''), id: 'm-' + m.id, 'data-id': m.id, 'data-seq': m.seq,
-    'aria-label': 'Message m' + m.id + ' from ' + nameOf(m.sender) },
-    h('div', { class: 'msg-head' },
-      avatar(m.sender, 'm'),
-      h('div', { class: 'msg-who' },
-        h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), tip: nameTip(m.sender), text: nameOf(m.sender) }),
-          timeEl(m.createdAt, 'msg-time')),
-        meta.length ? h('div', { class: 'msg-meta' }, meta) : null),
+  return h('div', { class: 'msg-foot' },
+    grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }),
+      grps.map((g) => h('span', { class: 'badge grp', tip: 'Sent to the whole group', text: '@' + g })),
+      // An announcement would be a row of everyone.
+      m.everyone ? h('span', { class: 'foot-all', text: 'everyone' }) : delivRow(dels)) : null,
+    refs(m),
+    h('div', { class: 'msg-end' },
+      h('div', { class: 'msg-acts' }, actButtons(m)),
       copyBtn('message m' + m.id, () => m.body),
       h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id, onclick: () => copyText('m' + m.id) },
-        'm' + m.id)),
-    h('div', { class: 'msg-body' }, bodyBlock(String(m.body == null ? '' : m.body))),
-    m.truncated ? h('p', { class: 'note', text: 'Agents were sent the first 4,000 characters.' }) : null,
-    m.supersedes ? h('p', { class: 'note' }, 'Supersedes ', inline('m' + m.supersedes)) : null,
-    m.references && m.references.length ? h('div', { class: 'msg-refs' },
-      m.references.slice(0, 6).map((r) => (isMsgRef(r) ? h('button', { type: 'button', class: 'badge mono', tip: 'Open message ' + r,
-        onclick: () => openRef(r), text: r })
-          : h('button', { type: 'button', class: 'badge mono', tip: 'Copy ' + r, onclick: () => openRef(r) },
-            h('span', { class: 'clip', text: r })))),
-      m.references.length > 6 ? plusBtn(m.references.length - 6, 'References', () => m.references.map((r) => ({ label: r, mono: true, tip: refTip(r),
-        run: () => openRef(r) })),
-        'badge') : null) : null,
-    h('div', { class: 'msg-foot' },
-      grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }),
-        grps.map((g) => h('span', { class: 'badge grp', tip: 'Sent to the whole group', text: '@' + g })),
-        // An announcement would be a row of everyone.
-        m.everyone ? h('span', { class: 'foot-all', text: 'everyone' }) : delivRow(dels)) : null,
-      h('div', { class: 'msg-acts' }, actButtons(m))));
+        'm' + m.id)));
 }
-function openReply(m, o) {
-  if (state.dock) state.dock.reply(m, o);
+const badges = (m) => [
+  m.kind ? h('span', { class: 'badge k-' + m.kind, tip: KIND_SAYS[m.kind], text: m.kind }) : null,
+  m.verdict ? h('span', { class: 'badge v-' + m.verdict, tip: VERDICT_SAYS[m.verdict], text: m.verdict }) : null,
+  m.owner === 'command' ? h('span', { class: 'badge',
+    tip: 'Sent in your name by /murmur or a terminal, not on the dashboard. An agent can run that command too.',
+    text: 'by command' + (m.via ? ' in ' + nameOf(m.via) : '') }) : null,
+];
+/** The words of a message. A long one in the column shows its first lines; what waits on the owner is whole. */
+function bodyOf(m, clamp) {
+  const text = String(m.body == null ? '' : m.body);
+  const prose = renderBody(text);
+  return h('div', { class: 'msg-body' + (clamp && !isWaiting(m) ? ' clamp' : '') }, prose);
+}
+/** `Show all` under each text that is longer than its eight lines: all are measured before any is changed. */
+function fitBodies(host) {
+  const long = [...host.querySelectorAll('.msg-body.clamp:not(.fitted)')].filter((n) => n.offsetParent)
+    .map((n) => [n, n.firstChild.scrollHeight > n.firstChild.clientHeight + 2]);
+  for (const [n, cut] of long) {
+    n.classList.add('fitted');
+    if (!cut) { n.classList.remove('clamp'); continue; }
+    n.append(h('button', { type: 'button', class: 'toggle-more', 'aria-expanded': 'false', onclick: (e) => {
+      const open = n.classList.toggle('clamp') === false;
+      e.currentTarget.setAttribute('aria-expanded', String(open));
+      e.currentTarget.firstChild.textContent = open ? 'Show less' : 'Show all';
+    } }, h('span', { text: 'Show all' }), icon('down', 'xs')));
+  }
+}
+/** A code block that scrolls sideways takes focus so the keyboard can scroll it; one that fits stays out of the tab order. */
+export function fit(host) {
+  requestAnimationFrame(() => {
+    fitBodies(host);
+    host.querySelectorAll('pre').forEach((pre) => {
+      if (pre.scrollWidth > pre.clientWidth) pre.tabIndex = 0; else pre.removeAttribute('tabindex');
+    });
+  });
+}
+/** One message. In the column (a row of roots) or in the conversation: `to` is the reply it answers, said when not right above. */
+export function card(m, { inTalk = false, to = null } = {}) {
+  const you = m.sender === state.owner;
+  return h('article', { class: 'msg' + (isWaiting(m) ? ' waiting' : ''), id: (inTalk ? 'c-' : 'm-') + m.id, 'data-id': m.id, 'data-seq': m.seq,
+    'aria-label': 'Message m' + m.id + ' from ' + nameOf(m.sender) },
+    avatar(m.sender, 'm'),
+    h('div', { class: 'msg-main' },
+      h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), tip: nameTip(m.sender), text: nameOf(m.sender) }),
+        timeEl(m.createdAt, 'msg-time'), badges(m),
+        to ? h('a', { href: addressOf(m.threadId, { m: to }), class: 'msg-reply', tip: 'Jump to the message this replies to',
+          onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openMessage(to); } }, icon('reply', 'xs'), 'to m' + to) : null),
+      bodyOf(m, !inTalk),
+      m.truncated ? h('p', { class: 'note', text: 'Agents were sent the first 4,000 characters.' }) : null,
+      m.supersedes ? h('p', { class: 'note' }, 'Supersedes ', inline('m' + m.supersedes)) : null,
+      footLine(m),
+      inTalk ? null : repliesLine(m)));
+}
+
+/* ---------- the column ---------- */
+export function renderCards() {
+  const t = state.thread;
+  const col = $('#tv-col', el.view);
+  const kids = [];
+  if (t.mode === 'around') {
+    kids.push(h('div', { class: 'banner' }, 'Showing messages around your search result.',
+      h('a', { class: 'btn btn-outline btn-s', href: thread(t.id), text: 'Show latest' })));
+  }
+  // They belong to the top of the thread: not above a page that has earlier rows.
+  if (!t.moreRoots) kids.push(...topBlocks(t));
+  if (t.moreRoots) kids.push(h('button', { type: 'button', class: 'btn btn-outline btn-s earlier', onclick: showEarlier }, icon('down', 's'), 'Show earlier'));
+  t.messages.forEach((m, i) => {
+    if (newDay(t.messages[i - 1], m)) kids.push(dayLine(m));
+    kids.push(card(m));
+  });
+  col.replaceChildren(...kids);
+  placeSince();
+  fit(col);
+}
+async function showEarlier(ev) {
+  const t = state.thread;
+  const btn = ev.currentTarget;
+  btn.disabled = true;
+  try {
+    const data = await api('/api/thread?threadId=' + t.id + '&roots=1&before=' + t.topSeq);
+    if (state.thread !== t) return;
+    const have = new Set(t.messages.map((m) => m.id));
+    addEarlier(t, data.roots.filter((m) => !have.has(m.id)), data.moreRoots);
+    const scroll = $('.tv-scroll', el.view);
+    const before = scroll.scrollHeight - scroll.scrollTop;
+    renderCards();
+    scroll.scrollTop = scroll.scrollHeight - before;
+  } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
 }
 export function replyToLast() {
-  const t = state.thread;
-  if (!t || !t.messages.length) return;
-  openReply(t.messages[t.messages.length - 1]);
+  const list = state.thread?.conv?.messages || state.thread?.messages;
+  if (list && list.length) replyTo(list[list.length - 1]);
 }
 export function approveNewest() {
   const t = state.thread;
-  const m = t && t.messages.slice().reverse().find(isWaiting);
-  if (!m) { toast('Nothing waiting on you in this thread.', 'info'); return; }
-  openReply(m, { verdict: 'agree', prefill: 'AGREE ' });
+  const m = t && [...t.messages, ...(t.conv?.messages || [])].sort((a, b) => b.id - a.id).find(isWaiting);
+  if (m) { replyTo(m, { verdict: 'agree', prefill: 'AGREE ' }); return; }
+  // Only a reply waits, in a conversation that is not open.
+  const below = t && [...(t.waits || [])].pop();
+  if (below) talk.open(below[0], { m: below[1] });
+  else toast('Nothing waiting on you in this thread.', 'info');
 }
-/** Puts a message's new words into its card. */
+/** Puts a message's new words into its nodes. */
 function paintBody(m, body) {
   if (m.body === body) return;
   setBody(m, body);
-  const at = $('#m-' + m.id + ' .msg-body', el.view);
-  if (at) at.replaceChildren(bodyBlock(String(body)));
+  for (const at of ['#m-', '#c-']) $(at + m.id + ' .msg-body', el.view)?.replaceChildren(renderBody(String(body)));
 }
 /** A question asked again changes its message. */
 export function showEdit(m) {
-  const known = state.thread.messages.find((x) => x.id === m.id);
-  if (known) paintBody(known, m.body);
+  const t = state.thread;
+  const known = [...t.messages, ...(t.conv?.messages || [])].filter((x) => x.id === m.id);
+  for (const x of known) paintBody(x, m.body);
 }
-/** Fetch the newest window and append anything not yet shown. */
-export async function syncThread() {
+
+/* ---------- what arrives ---------- */
+/** A new conversation at the foot of the column. */
+function addRow(t, m) {
+  const col = $('#tv-col', el.view);
+  if (!col) return;
+  const before = t.messages[t.messages.length - 1];
+  appendMessage(t, m);
+  if (newDay(before, m)) col.append(dayLine(m));
+  const c = card(m);
+  c.classList.add('flash');
+  col.append(c);
+  fit(col);
+  placeSince();
+}
+/** Says that something new is out of sight. */
+function pill(t, node) {
+  const scroll = $('.tv-scroll', el.view);
+  const p = $('#newpill', el.view);
+  if (!scroll || !p) return;
+  const r = node.getBoundingClientRect();
+  const view = scroll.getBoundingClientRect();
+  if (viewShown() && r.bottom <= view.bottom && r.top >= view.top) return;
+  p.dataset.to = node.id;
+  p.hidden = false;
+  announce('New messages in this thread');
+}
+/** The newest roots and the open conversation, read again: what changed is repainted where it stands. */
+function takeRoots(t, data) {
+  for (const fresh of (data.roots || []).slice().reverse()) {
+    const known = t.messages.find((x) => x.id === fresh.id);
+    if (!known) {
+      if (fresh.seq > (t.messages.at(-1)?.seq ?? -1)) addRow(t, fresh);
+      continue;
+    }
+    takeFresh(known, fresh, { replies: fresh.replies, lastReplyAt: fresh.lastReplyAt, repliers: fresh.repliers, waitsFor: fresh.waitsFor });
+  }
+  t.upTo = data.latestSeq;
+}
+async function reread() {
   const t = state.thread;
   if (!t || t.mode !== 'latest') return;
   try {
-    const data = await api('/api/thread?threadId=' + t.id + '&full=1');
-    if (!state.thread || state.thread.id !== t.id) return;
-    const have = new Set(state.thread.messages.map((m) => m.id));
-    data.messages.slice().sort((a, b) => a.seq - b.seq).filter((m) => !have.has(m.id)).forEach((m) => appendLive(m));
-  } catch (_) { /* SSE will catch up */ }
+    const data = await api('/api/thread?threadId=' + t.id + '&roots=1');
+    if (state.thread !== t) return;
+    const scroll = $('.tv-scroll', el.view);
+    const stick = viewShown() && scroll && nearBottom(scroll);
+    const rows = t.messages.length;
+    takeRoots(t, data);
+    if (stick && t.messages.length > rows) scroll.scrollTo({ top: scroll.scrollHeight });
+    await talk?.sync();
+  } catch (_) { /* the next live message tries again */ }
 }
+export const syncThread = reread;
+export const refreshDeliveries = reread;
 let delivTimer = 0;
 function refreshDeliveriesSoon() {
   clearTimeout(delivTimer);
   delivTimer = setTimeout(refreshDeliveries, 1500);
 }
-/** Re-read the open window and repaint each card's delivery chips in place. */
-export async function refreshDeliveries() {
-  const t = state.thread;
-  if (!t || t.mode !== 'latest') return;
-  try {
-    const data = await api('/api/thread?threadId=' + t.id + '&full=1');
-    if (!state.thread || state.thread.id !== t.id) return;
-    for (const fresh of data.messages) {
-      const known = t.messages.find((x) => x.id === fresh.id);
-      if (!known || !$('#m-' + fresh.id, el.view)) continue;
-      paintBody(known, fresh.body);
-      setDeliveries(known, fresh.deliveries || []);
-      paintFoot(known);
-    }
-  } catch (_) { /* the next live message tries again */ }
+/** Repaints a painted message of the conversation with what the broker says now. */
+export function takeFresh(known, fresh, facts = {}) {
+  paintBody(known, fresh.body);
+  const next = { ...facts, deliveries: fresh.deliveries || [] };
+  // Most of what is read again is as it was: its nodes stay.
+  if (Object.keys(next).every((k) => JSON.stringify(known[k]) === JSON.stringify(next[k]))) return;
+  setDeliveries(known, next.deliveries);
+  patchMessage(known, facts);
+  paintFoot(known);
 }
 /** The stream carries what agents were sent; a cut message is read whole before it is shown. */
 export async function showLive(m) {
@@ -225,14 +356,12 @@ export async function showLive(m) {
       if (whole) setBody(m, whole.body);
     } catch (_) { /* what was sent is better than nothing */ }
   }
-  appendLive(m);
+  await appendLive(m);
 }
 /** The broker's own words for who leaves a thread or is back in it: they reopen nothing. */
 const WHO_IS_IN = /^(Left this thread|Removed \S+ from this thread|Added \S+ back to this thread)\.$/;
-function appendLive(m) {
-  const t = state.thread;
-  // The stream replays old messages when the dashboard starts: what is above the window belongs to "Show earlier".
-  if (!t || t.mode !== 'latest' || m.threadId !== t.id || m.seq < t.topSeq || t.messages.some((x) => x.id === m.id)) return;
+/** What a message says about the thread itself. */
+function readNews(t, m) {
   // Any new message reopens and unarchives a thread; the server's own notices do not.
   // A notice older than the thread's last change of state says nothing new.
   const late = m.createdAt <= (t.stateAt || 0);
@@ -242,30 +371,89 @@ function appendLive(m) {
   else if (!late && (t.state === 'resolved' || t.archived)) { reopenThread(t); repaintHeadFull(); }
   // The thread of what a session asks its user is named after the newest question.
   if (m.kind === 'question') followGroup();
+}
+/** The first message of the conversation `m` is in: known from what is loaded, else asked for. */
+export async function rootFor(t, m) {
+  if (!m.inReplyTo) return m.id;
+  if (t.messages.some((x) => x.id === m.inReplyTo)) return m.inReplyTo;
+  const known = t.roots.get(m.id) ?? t.roots.get(m.inReplyTo);
+  if (known) return known;
+  const data = await api('/api/thread?threadId=' + t.id + '&root=' + m.id);
+  for (const x of data.messages) t.roots.set(x.id, data.messages[0].id);
+  return data.messages[0].id;
+}
+async function addReply(t, m) {
+  const root = await rootFor(t, m).catch(() => null);
+  if (state.thread !== t || root === null) return;
+  t.roots.set(m.id, root);
+  const row = t.messages.find((x) => x.id === root);
+  // A read in between has counted it already.
+  if (row && m.seq > t.upTo) {
+    patchMessage(row, withReply(row, m, state.owner));
+    paintReplies(row);
+    const node = $('#m-' + root, el.view);
+    if (node && m.sender !== state.owner) pill(t, node);
+  }
+  talk?.add(root, m);
+}
+async function appendLive(m) {
+  const t = state.thread;
+  // The stream replays old messages when the dashboard starts: what was there when the thread was read is in it.
+  if (!t || t.mode !== 'latest' || m.threadId !== t.id || m.seq <= t.upTo || t.seen.has(m.id)) return;
+  t.seen.add(m.id);
+  readNews(t, m);
   // The live feed carries recipients but not their states: show them as updating, then read the real ones.
   if (!m.deliveries) { setDeliveries(m, (m.recipients || []).map((r) => ({ recipient: r, state: 'unknown' }))); refreshDeliveriesSoon(); }
   const scroll = $('.tv-scroll', el.view);
-  const col = $('#tv-col', el.view);
-  if (!scroll || !col) return;
-  const stick = viewShown() && nearBottom(scroll);
-  appendMessage(t, m);
-  const c = card(m);
-  c.classList.add('flash');
-  col.insertBefore(c, [...col.querySelectorAll('.msg')].find((n) => Number(n.dataset.seq) > m.seq) || null);
-  placeSince();
+  if (!scroll) return;
+  t.latestSeq = Math.max(t.latestSeq, m.seq);
+  if (m.inReplyTo) await addReply(t, m);
+  else if (!t.messages.some((x) => x.id === m.id)) {
+    const stick = viewShown() && nearBottom(scroll);
+    addRow(t, newRoot(m, state.owner));
+    if (stick) scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
+    else pill(t, $('#m-' + m.id, el.view));
+  }
   loadInfoSoon();
   paintHead();
   const cnt = $('#tv-count', el.view);
   if (cnt) cnt.textContent = plural(threadCount(t), 'message', 'messages');
-  if (stick) scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
-  else { $('#newpill', el.view).hidden = false; announce('New messages in this thread'); }
+}
+/** Which rows have a reply that waits: the inbox names the messages, and each is asked once for its conversation. */
+export async function findWaits() {
+  const t = state.thread;
+  if (!t) return;
+  const e = state.inbox?.threads.find((x) => x.threadId === t.id);
+  const found = new Map();
+  for (const m of (e?.messages || []).filter((x) => x.inReplyTo)) {
+    const root = await rootFor(t, m).catch(() => null);
+    if (root !== null) found.set(root, m.id);
+  }
+  if (state.thread !== t) return;
+  t.waits = found;
+  for (const r of t.messages) paintReplies(r);
+  paintAbove(e?.messages || []);
+}
+/** What waits under a message older than the rows shown has no line to say so: one link at the top does. */
+function paintAbove(waiting) {
+  const t = state.thread;
+  const col = $('#tv-col', el.view);
+  if (!col) return;
+  const m = waiting.find((x) => !t.messages.some((r) => r.id === (t.roots.get(x.id) ?? x.id)) && x.seq < t.topSeq);
+  const old = $('#tv-above', col);
+  if (old && old.dataset.m === String(m?.id)) return;
+  old?.remove();
+  if (m) col.prepend(h('div', { class: 'banner', id: 'tv-above', 'data-m': String(m.id) }, 'A message further up waits for you.',
+    h('a', { class: 'btn btn-outline btn-s', href: addressOf(t.id, { m: m.id }), text: 'Show it' })));
 }
 onRedraw('renamed', (from, to) => {
   const t = state.thread;
   if (!t || !$('#tv-col', el.view)) return;
   renameHandle(t, from, to);
   renderCards();
+  redraw('talk');
 });
 onRedraw('foot', paintFoot);
 onRedraw('thread', syncThread);
 onRedraw('deliveries', refreshDeliveries);
+onRedraw('waits', findWaits);

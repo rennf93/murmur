@@ -24,6 +24,8 @@ import { OLD, none } from './rows.js';
 import { givenName, titleFacts } from './thread-name.js';
 import { commitsFold } from './commits.js';
 import { openHandoff } from './handoff-window.js';
+import { channelName } from './list-rows.js';
+import { aboutLines, editAbout } from './channel.js';
 
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
@@ -74,9 +76,11 @@ export const followGroup = atMostEvery(8000, async () => {
   if (!t || t.group === undefined || document.hidden) return;
   const now = await api('/api/thread?threadId=' + t.id + '&around=0&radius=0').catch(() => null);
   if (!now || state.thread !== t) return;
-  const same = ['name', 'title', 'undo', 'theme', 'group', 'parent'].every((k) => now[k] === t[k]);
+  const same = ['name', 'title', 'undo', 'theme', 'group', 'parent'].every((k) => now[k] === t[k])
+    && ['purpose', 'note'].every((k) => (now[k] || null) === (t[k] || null));
   if (same && String(outOf(now)) === String(outOf(t))) return;
-  Object.assign(t, { name: now.name, group: now.group, parent: now.parent, left: now.left }, titleFacts(now));
+  Object.assign(t, { name: now.name, group: now.group, parent: now.parent, left: now.left, purpose: now.purpose || null, note: now.note || null },
+    titleFacts(now));
   repaintHeadFull();
 });
 async function moveTo(t, name) {
@@ -107,12 +111,14 @@ async function undoTitle(t) {
 }
 function actions(t) {
   return [
-    { label: 'Rename', icon: 'pencil', run: startRename },
+    // A channel is named after the two in it, and holds no one else.
+    t.direct ? null : { label: 'Rename', icon: 'pencil', run: startRename },
+    t.purpose || t.note ? null : { label: 'Add a purpose', icon: 'pencil', run: () => editAbout(t) },
     t.undo ? { label: 'Undo the assistant', icon: 'undo', run: () => undoTitle(t) } : null,
     { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
     { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
-    { label: 'People', icon: 'userplus', run: () => showPeople(t) },
-    t.group === undefined ? null : { label: 'Move to a group', icon: 'users', run: () => chooseGroup(t) },
+    t.direct ? null : { label: 'People', icon: 'userplus', run: () => showPeople(t) },
+    t.direct || t.group === undefined ? null : { label: 'Move to a group', icon: 'users', run: () => chooseGroup(t) },
     { sep: true },
     { label: 'Handoff', icon: 'arrow', tip: 'One page a new session goes on from', run: () => openHandoff({ thread: t.id }) },
     exportItem('thread t' + t.id, () => $('#tv-more', el.view), PAGE, (read, ctx) => read.thread(ctx, String(t.id))),
@@ -127,7 +133,7 @@ const detailsButton = () => h('button', { type: 'button', class: 'icon-btn sm in
     else openPopover(e.currentTarget, infoNodes(state.thread, true), { label: 'Thread details', cls: 'tv-pop', align: 'end' });
   } }, icon('panelr', 's'));
 export function buildHead(t) {
-  const sp = subjectParts(givenName(t), threadSubject(t));
+  const sp = t.direct ? { text: channelName(t.direct) } : subjectParts(givenName(t), threadSubject(t));
   const resolved = t.state === 'resolved';
   const g = groupOfThread(t.id);
   const { own, sent } = headGroups(t.group, g ? [g.name] : (state.tgroups.get(t.id) || []));
@@ -141,10 +147,13 @@ export function buildHead(t) {
     h('div', { class: 'tv-head-main' },
       h('div', { class: 'tv-title', id: 'tv-titlebox' },
         h('h2', { id: 'tv-title' }, sp.prefix ? h('span', { class: 'pfx', text: sp.prefix }) : null,
-          h('span', { class: 'tv-t', tip: 'Click to rename', onclick: startRename, text: sp.text || 'Thread t' + t.id })),
+          t.direct ? h('span', { text: sp.text })
+            : h('span', { class: 'tv-t', tip: 'Click to rename', onclick: startRename, text: sp.text || 'Thread t' + t.id })),
         t.titleBy === 'assistant'
           ? h('span', { class: 'badge', tip: 'Named by the assistant', tabindex: '0', 'aria-label': 'Named by the assistant', text: 'AI' }) : null,
-        h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename }, icon('pencil', 's')),
+        t.direct ? null
+          : h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-edit', 'aria-label': 'Rename thread', onclick: startRename },
+            icon('pencil', 's')),
         t.undo ? h('button', { type: 'button', class: 'icon-btn sm tv-edit', id: 'tv-undo', 'aria-label': 'Undo what the assistant did',
           tip: UNDO_SAYS, onclick: () => undoTitle(t) }, icon('undo', 's')) : null),
       t.title && t.name ? h('p', { class: 'tv-sub tv-topic', tip: 'The topic the agents use', tabindex: '0', text: t.name }) : null,
@@ -152,10 +161,11 @@ export function buildHead(t) {
         // An announcement would be a row of everyone.
         t.writers ? h('span', { class: 'who', text: 'To everyone' }) : plusId(stack(threadParticipants(t), 6), 'tv-plus-people'),
         h('span', { class: 'num', id: 'tv-count', tip: COUNT_SAYS, text: plural(threadCount(t), 'message', 'messages') }),
-        groupBadges(own, sent, t.theme),
+        t.direct ? h('span', { class: 'badge', tip: 'Only you and this session', text: 'Direct channel' }) : groupBadges(own, sent, t.theme),
         resolved ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved }, icon('check', 'xs'), 'Resolved') : null,
         t.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null,
         h('span', { class: 'wait-slot', id: 'tv-wait' })),
+      aboutLines(t),
       // It says where to write: a line of its own.
       linkLine('Goes on in', t.continuedBy)),
     h('div', { class: 'tv-actions' },
@@ -188,7 +198,7 @@ export function repaintHeadFull() {
 function startRename() {
   const t = state.thread;
   const box = $('#tv-titlebox', el.view);
-  if (!t || !box || box.dataset.editing) return;
+  if (!t || t.direct || !box || box.dataset.editing) return;
   box.dataset.editing = '1';
   const input = h('input', { type: 'text', class: 'tv-rename', 'aria-label': 'Thread name', maxlength: '120',
     placeholder: subjectParts(null, threadSubject(t)).text || 'Name this thread', autocomplete: 'off', spellcheck: 'false' });
@@ -242,7 +252,7 @@ function about(t) {
   return h('dl', { class: 'kv' },
     row('Thread', h('button', { type: 'button', class: 'idchip', 'data-k': 'tid', tip: 'Copy thread id', 'aria-label': 'Copy thread id t' + t.id,
       onclick: () => copyText('t' + t.id) }, 't' + t.id)),
-    own ? row('Group', own) : null,
+    own && !t.direct ? row('Group', own) : null,
     of ? row('Conversation of', link(of.name)) : null,
     chain.map(([label, id]) => (id ? row(label, threadLink(id)) : null)),
     t.state === 'resolved' ? row(t.stateBy ? 'Resolved by' : 'Resolved', by || 'Yes') : null,
@@ -312,7 +322,7 @@ export function infoNodes(t, seen = detailsSeen()) {
   const info = t.info || {};
   return [
     section('about', 'About', null, about(t)),
-    peopleSection(t),
+    t.direct ? null : peopleSection(t),
     info.decided ? section('decided', 'Decided here', info.decided.length,
       info.decided.length ? info.decided.map(decidedRow(t)) : none('No decisions yet.')) : null,
     commitSection(t, seen),
@@ -370,6 +380,6 @@ export function paintHead() {
   if (had && !ids.length) { const d = $('.dock textarea', el.view); if (d) d.focus(); }
   if (state.dock) state.dock.paint();
 }
-onRedraw('head', paintHead);
+onRedraw('head', () => { paintHead(); redraw('waits'); });
 onRedraw('details', paintInfo);
 onRedraw('thread-head', repaintHeadFull);

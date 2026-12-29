@@ -48,7 +48,7 @@ function copyCode(e) {
   if (!code || code.closest('pre') || e.detail > 1 || String(getSelection())) return;
   copyText(code.textContent, code.textContent.length > 60 ? 'code' : null);
 }
-function renderBody(text) {
+export function renderBody(text) {
   const names = state.tags ? new Set([...state.groups.map((g) => g.name), ...state.peerMap.keys()]) : null;
   const box = blocks(read(text, names));
   box.addEventListener('click', copyCode);

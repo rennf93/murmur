@@ -6,10 +6,13 @@ import { toast } from './windows.js';
 import { listButton, paintFolds, restoreAt } from './nav.js';
 import { chat } from './links.js';
 import { chatTo } from './jump.js';
-import { dropThread, noteMessage, openingThread, setDock, setFocusBox, setShown, setThread } from './store.js';
+import { dropThread, noteMessage, openingThread, rootsState, setDock, setFocusBox, setShown, setThread } from './store.js';
 import { buildHead, followChain, infoNodes, loadInfo, paintHead } from './thread-head.js';
-import { renderCards } from './cards.js';
+import { findWaits, renderCards } from './cards.js';
 import { buildDock } from './dock.js';
+import { linkReload, route } from './conversation.js';
+import { asked, where } from './links.js';
+import { wantedOf } from './roots.js';
 import { titleFacts } from './thread-name.js';
 
 /** The one thread view, moved into a page while it shows a conversation; again: built anew. */
@@ -59,55 +62,61 @@ export function closeThread() {
   viewEmpty();
 }
 let loadSeq = 0;
-export function loadThread(id, msg) {
-  const loaded = readThread(id, msg);
+export function loadThread(id) {
+  const loaded = readThread(id);
   // A load that starts while keys are held takes the hold over.
   if (keysHeld) holdKeys(loaded);
   return loaded;
 }
-async function readThread(id, msg) {
+linkReload((t) => loadThread(t.id));
+/** The newest rows, or those around the starting message `near` where it is older than they reach. */
+async function readRows(id, near) {
+  const page = (more) => api('/api/thread?threadId=' + id + '&roots=1' + more);
+  const data = await page('');
+  const oldest = data.roots?.[data.roots.length - 1];
+  if (!near || near.threadId !== id || !oldest || near.seq >= oldest.seq) return { data, mode: 'latest' };
+  return { data: await page('&before=' + (near.seq + 21)), mode: 'around' };
+}
+/** The starting message the address asks for, itself or through one of its replies; null for none. */
+async function askedRoot(id) {
+  const { m, c } = wantedOf(where().page, where().args, asked());
+  if (!m && !c) return null;
+  try { return (await api('/api/thread?threadId=' + id + '&root=' + (m || c))).messages[0]; } catch (e) {
+    if (e.code !== 'bad_request') throw e;
+    return null; // route() says it
+  }
+}
+async function readThread(id) {
   openingThread(id, location.pathname);
   viewSkeleton();
   const seq = ++loadSeq;
   try {
-    let around = null; // a seq: the first message of a thread is 0
-    if (msg) {
-      try {
-        const asked = await api('/api/thread?threadId=' + id + '&messageId=' + msg);
-        around = asked.messages.find((x) => x.id === msg).seq;
-      } catch (e) {
-        if (e.code !== 'bad_request' && e.code !== 'unknown_message') throw e;
-        toast('m' + msg + ' is not in t' + id + '.', 'info');
-      }
-    }
-    const data = await api('/api/thread?threadId=' + id + '&full=1' + (around === null ? '' : '&around=' + around + '&radius=25'));
+    const { data, mode } = await readRows(id, await askedRoot(id));
     if (seq !== loadSeq) return;
-    const messages = data.messages.slice().sort((a, b) => a.seq - b.seq);
-    const omitted = around === null ? (data.omitted || 0) : 0;
     const known = state.index.get(id);
-    setThread(Object.assign({ id, messages, latestSeq: data.latestSeq, omitted, mode: around === null ? 'latest' : 'around',
-      topSeq: messages.length ? messages[0].seq : 0, hasEarlier: around === null ? omitted > 0 : (messages.length > 0 && messages[0].seq > 0) },
-      { writers: data.writers, group: data.group, parent: data.parent, left: data.left,
+    setThread(Object.assign({ id, conv: null, seen: new Set(), roots: new Map(), waits: new Map() }, rootsState(data, mode),
+      { writers: data.writers, direct: data.direct || null, purpose: data.purpose || null, note: data.note || null,
+        earlier: data.earlier, handoff: data.handoff, group: data.group, parent: data.parent, left: data.left,
         continues: data.continues, continuedBy: data.continuedBy, name: data.name !== undefined ? data.name : (known && known.name) || null,
         state: data.state || (known && known.state) || 'open', stateAt: data.stateAt || (known && known.stateAt) || null,
         stateBy: data.stateBy || (known && known.stateBy) || null, archived: data.archived !== undefined ? !!data.archived : !!(known && known.archived) },
       titleFacts(data)));
-    messages.forEach(noteMessage);
+    state.thread.messages.forEach(noteMessage);
     renderThread();
     const scroll = $('.tv-scroll', el.view);
-    const hit = around === null ? null : $('#m-' + msg, el.view);
-    if (hit) { hit.classList.add('hit', 'flash'); hit.scrollIntoView({ block: 'center' }); }
-    else scroll.scrollTop = scroll.scrollHeight;
+    scroll.scrollTop = scroll.scrollHeight;
     restoreAt(scroll);
     if (state.focusBox === id) $('.dock textarea', el.view)?.focus({ preventScroll: true });
     setFocusBox(null);
     if (state.thread.continuedBy) followChain(state.thread);
+    findWaits();
+    await route();
   } catch (e) {
     if (seq !== loadSeq) return;
     setShown(null);
     setFocusBox(null);
     if (e.code === 'unknown_thread') { closeThread(); toast('Thread t' + id + ' does not exist.', 'info'); chatTo(chat(), { replace: true }); return; }
-    viewAlone('alert', 'Could not open this thread', e.message, { label: 'Try again', run: () => loadThread(id, msg) });
+    viewAlone('alert', 'Could not open this thread', e.message, { label: 'Try again', run: () => loadThread(id) });
   }
 }
 function renderThread() {
@@ -115,11 +124,13 @@ function renderThread() {
   const col = h('div', { class: 'tv-col', id: 'tv-col' });
   const scroll = h('div', { class: 'tv-scroll' }, col);
   const pill = h('button', { type: 'button', class: 'newpill', id: 'newpill', hidden: true, onclick: () => {
-    scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
+    // To what is new: a row that got a reply stays where it is.
+    const row = document.getElementById(pill.dataset.to);
+    row?.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
     pill.hidden = true;
   } }, icon('down2', 's'), 'New messages');
   scroll.addEventListener('scroll', () => { if (nearBottom(scroll)) pill.hidden = true; }, { passive: true });
-  el.view.replaceChildren(h('div', { class: 'tv' }, buildHead(t), h('div', { class: 'tv-body' }, scroll, pill), buildDock(t)),
+  el.view.replaceChildren(h('div', { class: 'tv' }, buildHead(t), h('div', { class: 'tv-body' }, scroll, pill), buildDock(t).node),
     h('aside', { class: 'tv-info', id: 'tv-info', 'aria-label': 'Thread details' }, h('div', { tabindex: '0' }, infoNodes(t))));
   paintHead();
   paintFolds();

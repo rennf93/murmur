@@ -2,7 +2,9 @@
 import { $, el, h, icon, rolls, skPeer } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { PRES_WORD, clientName, fmtN, folderOf, isLive, machineOf, peerSince, plural, timeEl } from './format.js';
-import { openKeys } from './windows.js';
+import { openKeys, openMenu } from './windows.js';
+import { openThread } from './jump.js';
+import { openComposer } from './compose.js';
 import { KEY, withKey } from './keymap.js';
 import { group, groups, session, sessions, visit } from './links.js';
 import { hand } from './handover.js';
@@ -13,6 +15,17 @@ import { setOfflineOpen } from './store.js';
 import { none } from './rows.js';
 
 function peerRow(p) {
+  const row = peerLine(p);
+  if (p.isOwner) return row;
+  return h('div', { class: 'peer-wrap' }, row,
+    h('button', { type: 'button', class: 'icon-btn sm peer-more', 'aria-label': 'Actions for ' + (p.display || p.handle), 'aria-haspopup': 'menu',
+      'aria-expanded': 'false', onclick: (e) => openMenu(e.currentTarget, [
+        // The first message to it opens the channel.
+        { label: 'Direct channel', icon: 'message', run: () => (p.channel ? openThread(p.channel) : openComposer({ to: [p.handle] })) },
+        { label: 'Session page', icon: 'arrow', href: session(p.handle) },
+      ], { align: 'end', label: 'Actions for ' + p.handle }) }, icon('dots', 's')));
+}
+function peerLine(p) {
   const you = p.isOwner;
   const unread = you && state.inbox ? state.inbox.unreadTotal : (p.unanswered ?? p.unread);
   const since = peerSince(p);

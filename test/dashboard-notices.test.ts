@@ -106,6 +106,21 @@ describe('what a page tells the notifications worker', () => {
     expect(at.said[0]!.waiting.map((w) => [w.conversation, w.threadId, w.id, w.body])).toEqual([[1, 1, 3, 'Newer?'], [2, 4, 7, 'Which port?']]);
   });
 
+  it('gives two questions of one channel each their own notification and address, and keeps the other when one is answered', async () => {
+    const at = await page({ told: 1 });
+    const channel = waits(9, 2, { line: 'Keep the column?' });
+    channel.messages.push(...waits(9, 3, { line: 'Archive the rows?' }).messages);
+    const ask = async (threads: Waiting[], still: number[]): Promise<void> => {
+      at.state.inbox = { threads, upTo: 3, waits: still.map((id) => ({ conversation: -id, root: id, id })) };
+      at.redraw('list');
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await ask([channel], [2, 3]);
+    await ask([waits(9, 3, { line: 'Archive the rows?' })], [3]);
+    expect(at.said.map((s) => s.waiting.map((w) => [w.conversation, w.url])))
+      .toEqual([[[-2, 'http://localhost/chat/t9/m2'], [-3, 'http://localhost/chat/t9/m3']], [[-3, 'http://localhost/chat/t9/m3']]]);
+  });
+
   it.each<[string, Parameters<typeof page>[0]]>([
     ['the page is left before the worker has shown it', { told: 1, deaf: true }],
     ['the worker cannot start', { told: 1, broken: true }],
