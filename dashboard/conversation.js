@@ -150,6 +150,8 @@ export async function route() {
   if (t.messages.some((x) => x.id === m)) {
     shut();
     scrollToMsg(m, true, 'instant');
+    // A search result far up stays marked.
+    if (t.mode === 'around') $('#m-' + m, el.view).classList.add('hit');
     return;
   }
   let data;

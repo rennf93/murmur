@@ -5,7 +5,8 @@ class Node {
   kids: Node[] = [];
   parent: Node | null = null;
   inert = false;
-  classList = { add: () => undefined };
+  classList = { add: (...names: string[]) => { this.marks.push(...names); } };
+  marks: string[] = [];
   constructor(readonly attrs: Record<string, unknown> = {}) {}
   append(...kids: unknown[]): void { for (const k of kids.filter((x) => x instanceof Node) as Node[]) { k.parent = this; this.kids.push(k); } }
   replaceChildren(...kids: unknown[]): void { this.kids = []; this.append(...kids); }
@@ -73,7 +74,7 @@ async function at(path: string, state: object | null = null, search = '') {
   const load = <T>(file: string): Promise<T> => import(new URL('../dashboard/' + file, import.meta.url).href) as Promise<T>;
   const { state: app } = await load<{ state: { thread: unknown; owner: string } }>('state.js');
   app.owner = 'sam';
-  const thread = { id: 1, conv: null as null | { root: number }, roots: new Map(), messages: [M(10), M(20)] };
+  const thread = { id: 1, mode: 'latest', conv: null as null | { root: number }, roots: new Map(), messages: [M(10), M(20)] };
   app.thread = thread;
   const talk = await load<{ route: () => Promise<void>; open: (root: number, o?: object) => void; back: () => void; linkReload: (fn: () => Promise<void>) => void }>('conversation.js');
   asChat = talk.route;
@@ -81,7 +82,7 @@ async function at(path: string, state: object | null = null, search = '') {
   const shown = () => (view.find('#tv-conv') ? thread.conv!.root : null);
   const settle = () => new Promise((done) => { setTimeout(done, 0); });
   const escape = () => { for (const fn of keys) fn({ key: 'Escape', defaultPrevented: false, preventDefault: () => undefined }); };
-  return { talk, calls, shown, settle, escape, history, location, view };
+  return { thread, talk, calls, shown, settle, escape, history, location, view };
 }
 
 describe('where an address of a thread lands', () => {
@@ -104,6 +105,13 @@ describe('where an address of a thread lands', () => {
     const page = await at('/chat/t1/m5');
     await page.talk.route();
     expect([page.calls.reread, page.shown()]).toEqual([1, null]);
+  });
+
+  it('marks a starting message the column was read around', async () => {
+    const page = await at('/chat/t1/m20');
+    page.thread.mode = 'around';
+    await page.talk.route();
+    expect(page.view.find('#m-20')!.marks).toEqual(['hit']);
   });
 
   it('goes to the earlier part for a starting message of it, and reads nothing again', async () => {
