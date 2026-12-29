@@ -157,7 +157,7 @@ const HISTORY = [
   ['reviewer', OWNER, 34, 'question', 'Which retry limit should we ship?\n\nThree retries keep the queue short. Five survive a slow restart of the database. Tests pass with both. Answer 3 or 5.'],
   ['api-builder', OWNER, 41, 'action', 'Approve the 2.4 changelog\n\nEleven entries, one breaking change: the old token header is gone.', [], { references: ['CHANGELOG.md'] }],
   ['data-lead', OWNER, 25, 'question', 'May the nightly job run at 02:00 instead of 04:00?'],
-  ['schema-check', OWNER, 12, 'blocker', 'I need a decision: keep the region column or drop it?'],
+  ['schema-check', OWNER, 12, 'blocker', 'I need a decision: keep the region column or drop it? The old rate limit report still reads it.'],
   ['web-builder', 'reviewer', 8, 'question', 'Is a toast enough for a failed save, or do you want a banner?'],
 ];
 HISTORY.forEach(seed);
@@ -187,11 +187,21 @@ const more = seed(['test-runner', 'api-builder', 3400, 'status', 'Round 500: sti
 threads.get(soak.threadId).continuedBy = more.threadId;
 threads.get(more.threadId).continues = soak.threadId;
 
+// As the broker marks them: one session's channel with the owner, and threads opened without a topic.
+const threadStarting = (text) => [...threads.keys()].find((id) => firstLine(inThread(id)[0].body).startsWith(text));
+threads.get(threadStarting('I need a decision')).direct = 'schema-check';
+for (const text of ['Nightly load run', 'Does the new limit table']) threads.get(threadStarting(text)).general = true;
+const lane = (threadId) => {
+  const { direct, general } = threads.get(threadId);
+  return { ...(direct ? { direct } : {}), ...(general ? { general } : {}) };
+};
+// The conversation a message is in: the first message it answers, or itself.
+const rootOf = (m) => (m.inReplyTo ? rootOf(byId(m.inReplyTo)) : m.id);
+
 /* ---------- the assistant ---------- */
 
 // Its settings and what it did: invented. titles and themes are by thread; named holds the threads the owner named.
 const assistant = { on: true, provider: 'claude', model: 'haiku', address: null, key: null, limit: 50000, used: 18400, titles: {}, changes: [], named: [], filed: [] };
-const threadStarting = (text) => [...threads.keys()].find((id) => firstLine(inThread(id)[0].body).startsWith(text));
 
 // Oldest first: the opening line, the topic if it gets one, the title, then theme, team and whether it was taken back.
 [
@@ -222,7 +232,9 @@ function shown(threadId) {
     ...(title && !own ? { title, titleBy: 'assistant' } : {}),
     ...(theme ? { theme } : {}),
     ...(change ? { undo: change.id } : {}),
-    label: (own ? null : title) || threads.get(threadId).name || firstLine(inThread(threadId)[0].body).slice(0, 100),
+    label: threads.get(threadId).direct ? 'Direct: ' + threads.get(threadId).direct
+      : threads.get(threadId).general ? 'General: ' + participants(inThread(threadId)).join(', ')
+        : (own ? null : title) || threads.get(threadId).name || firstLine(inThread(threadId)[0].body).slice(0, 100),
   };
 }
 
@@ -489,7 +501,7 @@ function threadEntry(threadId) {
     threadId, latestSeq: last.seq, lastAt: last.createdAt, participants: audienceOf(list), messages: list.length,
     first: firstLine(list[0].body).slice(0, 100), latest: { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) },
     groups: list[0].groups, name: meta.name, state: meta.state, archived: meta.archived,
-    group: meta.group, parent: meta.parent, waitsFor: waitingIn(list), ...shown(threadId),
+    group: meta.group, parent: meta.parent, waitsFor: waitingIn(list), ...lane(threadId), ...shown(threadId),
     pending: list.filter((m) => m.deliveries.some((d) => d.recipient === OWNER && UNREAD.includes(d.state))).length,
     kinds: KINDS.filter((k) => list.some((m) => m.kind === k)),
   };
@@ -554,6 +566,7 @@ function threadView(q) {
   if (list[0].everyone) out.writers = [...new Set(list.map((m) => m.sender))].sort();
   if (messageId !== null) {
     const asked = byId(messageId);
+    out.root = rootOf(asked);
     const waiting = asked.deliveries.filter((d) => d.state !== 'replied' && d.recipient !== OWNER).map((d) => d.recipient);
     out.messages = list.filter((m) => m.id === messageId || m.inReplyTo === messageId).map(view);
     out.replyTo = [...new Set([asked.sender, ...waiting])].filter((h) => h !== OWNER && (h === asked.sender || !leftOf(threadId).includes(h)));
@@ -632,7 +645,10 @@ function inbox(q) {
   return {
     handle,
     upTo: nextMessage - 1,
-    ...(handle === OWNER ? { waits: [...new Map(mine.filter((m) => waitingOn(m).includes(OWNER)).map((m) => [firstPart(m.threadId), m.id]))].map(([conversation, id]) => ({ conversation, id })) } : {}),
+    // In a channel or a general thread each conversation waits by itself.
+    ...(handle === OWNER ? { waits: [...new Map(mine.filter((m) => waitingOn(m).includes(OWNER))
+      .map((m) => (Object.keys(lane(m.threadId)).length ? [-rootOf(m), { id: m.id, root: rootOf(m) }] : [firstPart(m.threadId), { id: m.id }])))]
+      .map(([conversation, wait]) => ({ conversation, ...wait })) } : {}),
     unreadTotal: mine.length,
     threads: ids.map((threadId) => {
       const list = mine.filter((m) => m.threadId === threadId);
@@ -905,6 +921,7 @@ function map(q) {
       return {
         threadId, title: subject(threadId), group: meta.group, state: meta.state, archived: meta.archived,
         messages: list.length, at: Math.max(...list.map((m) => m.createdAt)), participants: audienceOf(inThread(threadId)).filter((h) => !away(h)),
+        parent: meta.parent, ...lane(threadId), conversations: inThread(threadId).filter((m) => !m.inReplyTo).length, waitsFor: waitingIn(inThread(threadId)),
       };
     })
     .sort((a, b) => b.at - a.at || b.threadId - a.threadId);

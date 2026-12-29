@@ -365,6 +365,7 @@ describe('hummin usage report', () => {
         { day: '2026-12-22', fresh: 0, cached: 8, intro: expect.any(Number) },
         { day: '2026-12-23', fresh: 6, cached: 0, intro: 0 },
       ],
+      context: 2,
     });
   });
 

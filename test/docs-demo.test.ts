@@ -126,7 +126,7 @@ beforeAll(async () => {
   await ask(owner, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
   real = { thread: first.threadId, message: first.messageId, long: long.threadId };
   // As the assistant leaves a thread: a title, a theme and a line in its log, and what the call cost.
-  store.assistantChange(toMe.threadId, { at: clock, model: 'haiku', titleWas: null, title: 'Changelog approval', theme: 'Release', group: null });
+  store.assistantChange(first.threadId, { at: clock, model: 'haiku', titleWas: null, title: 'Changelog approval', theme: 'Release', group: null });
   store.assistantCall({ at: clock, provider: 'claude', model: 'haiku', threads: 1, tokens: 900, ms: 5, error: null });
   // As a report of the lead's session leaves a commit, with a verdict and what was asked about it before.
   new WorkFile(home).update((s) => { s.commits = true; });

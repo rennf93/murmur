@@ -256,6 +256,7 @@ describe('Store', () => {
       toAll: false,
       ownerBy: null,
       createdAt: 7,
+      root: id,
     });
     expect(store.messageById(99999)).toBeNull();
     expect(store.messageCount(tid)).toBe(1);
@@ -1433,7 +1434,7 @@ describe('a database from before questions stayed in their thread', () => {
     for (let opened = 0; opened < 2; opened += 1) {
       store = Store.open(dbPath);
       const [session] = store.sessionsForHandle('ann');
-      expect(store.openQuestions(session!.id)).toEqual([{ threadId, messageId: id, fresh: false, window: false }]);
+      expect(store.openQuestions(session!.id)).toEqual([{ threadId, root: 0, messageId: id, fresh: false, window: false }]);
       // What was stored counts as seen; the owner has no marks.
       expect([store.toldSeq('ann', threadId), store.toldSeq('boss', threadId)]).toEqual([0, null]);
       store.close();

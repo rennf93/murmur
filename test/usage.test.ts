@@ -57,7 +57,7 @@ describe('a Claude Code record', () => {
     write('s/subagents/deep/agent-2.jsonl', [a4]);
     write('s/subagents/deep/agent-3.jsonl', [a4]); // all repeats: no intro
     write('s/subagents/notes.txt', [claudeAnswer({ ...A1, id: 'other' })]);
-    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ day: '2026-12-22', fresh: 4 * 1011, cached: 400, intro: 3 * 50 }] });
+    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ day: '2026-12-22', fresh: 4 * 1011, cached: 400, intro: 3 * 50 }], context: 111 });
   });
 
   // Older versions finished output_tokens on a later line of the same answer.
@@ -134,13 +134,13 @@ describe('a Claude Code record', () => {
   it('counts an answer without the cache fields, and keeps the model when it names none', async () => {
     const bare = (id: string, usage: object): string => JSON.stringify({ type: 'assistant', timestamp: NOON, message: { id, usage } });
     write('s.jsonl', [a1, bare('a2', { input_tokens: 1, output_tokens: 1000 }), bare('a3', { cache_creation_input_tokens: null, cache_read_input_tokens: null })]);
-    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1001 }] });
+    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1001 }], context: 1 });
   });
 
   it('counts a field that is not a whole number as 0, and takes only a text for the model', async () => {
     const usage = { input_tokens: '5', cache_creation_input_tokens: { toString: 1 }, cache_read_input_tokens: 1e308, output_tokens: 1000 };
     write('s.jsonl', [a1, JSON.stringify({ type: 'assistant', timestamp: NOON, message: { id: 'a2', model: { toString: 1 }, usage } })]);
-    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1000 }] });
+    expect(await reader.read()).toEqual({ record: 's', model: 'opus', days: [{ ...ONE, fresh: 1011 + 1000 }], context: 111 });
   });
 
   const born = new Date(2026, 11, 22, 11).getTime();
@@ -156,7 +156,7 @@ describe('a Claude Code record', () => {
     fileTimes(born, changed);
     write('s.jsonl', [copied, own]);
     write('s/subagents/agent-1.jsonl', [inSubagent]);
-    expect(await reader.read()).toEqual({ record: 's', model: 'sonnet', days });
+    expect(await reader.read()).toEqual({ record: 's', model: 'sonnet', days, context: 111 });
   });
 
   it('asks for the creation time again once a missing record appears', async () => {

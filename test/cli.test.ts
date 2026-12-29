@@ -466,9 +466,10 @@ describe('send', () => {
     expect(code).toBe(0);
     expect(cap.err).toEqual([]);
     const lines = cap.out.join('').split('\n').filter((l) => l.length > 0);
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(4);
     expect(lines[0]).toBe('alice: queued');
     expect(lines[1]).toBe('bob: queued');
+    expect(lines[3]).toBe('opened a general thread of alice, bob, renn');
     expect(lines[2]).toMatch(/^message \d+ thread \d+ seq 0$/);
     const match = /^message (\d+) thread (\d+) seq 0$/.exec(lines[2] ?? '');
     const messageId = Number(match?.[1]);
@@ -601,7 +602,7 @@ describe('thread', () => {
   it('prints a long message whole when it is asked for by its id', async () => {
     const body = 'x'.repeat(MAX_BODY_CHARS + 1) + ' end';
     const cap = capture();
-    expect(await runCli(['send', 'alice', body], cap.io)).toBe(0);
+    expect(await runCli(['send', 'alice', body, '--topic', 'long'], cap.io)).toBe(0);
     const [, id, threadId] = /message (\d+) thread (\d+)/.exec(cap.out.join(''))!;
     const one = capture();
     expect(await runCli(['thread', threadId!, '--message', id!], one.io)).toBe(0);
@@ -610,7 +611,7 @@ describe('thread', () => {
 
   it('lists recent threads when no id is given', async () => {
     const cap = capture();
-    expect(await runCli(['send', 'alice', 'listed\nsecond', 'line'], cap.io)).toBe(0);
+    expect(await runCli(['send', 'alice', 'listed\nsecond', 'line', '--topic', 'listed'], cap.io)).toBe(0);
     const threadId = Number(/thread (\d+) seq/.exec(cap.out.join(''))?.[1]);
     const list = capture();
     expect(await runCli(['thread'], list.io)).toBe(0);
@@ -673,7 +674,7 @@ describe('thread', () => {
   it('takes a session out of a thread and adds it back', async () => {
     await connectPeer('ida');
     const sent = capture();
-    expect(await runCli(['send', 'ida', 'go'], sent.io)).toBe(0);
+    expect(await runCli(['send', 'ida', 'go', '--topic', 'out and back'], sent.io)).toBe(0);
     const threadId = /thread (\d+) seq/.exec(sent.out.join(''))?.[1] as string;
     const cap = capture();
     expect(await runCli(['thread', threadId, '--remove', 'ida'], cap.io)).toBe(0);
@@ -700,6 +701,7 @@ describe('thread', () => {
       'thread ' + String(full) + ' is full, this went to thread ' + String(next) + ', which goes on from it',
       'left out, inbox full: ben',
       'in studio, main conversation (1 message)',
+      't' + String(full) + ' was full, this goes on in t' + String(next) + ', which begins with a handoff',
       '',
     ]);
     const after = capture();
@@ -719,7 +721,7 @@ describe('thread', () => {
 
   it('reads one question and its replies with --message', async () => {
     const cap = capture();
-    expect(await runCli(['send', 'alice', 'q-one', 'body'], cap.io)).toBe(0);
+    expect(await runCli(['send', 'alice', 'q-one', 'body', '--topic', 'one question'], cap.io)).toBe(0);
     const [, messageId, threadId] = /message (\d+) thread (\d+) seq/.exec(cap.out.join('')) ?? [];
     const other = capture();
     expect(await runCli(['send', '--thread', String(threadId), 'alice', 'q-two', 'body'], other.io)).toBe(0);

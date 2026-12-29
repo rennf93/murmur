@@ -542,10 +542,11 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
 ];
 
 // Each rootless reply gets the root of what it answers, down every chain; the rest are their own.
+// The + keeps the recursive step off the index on root, which would read every unfilled row once a step.
 const FILL_ROOTS_SQL =
   'WITH RECURSIVE r(id, root) AS (' +
   'SELECT m.id, coalesce(p.root, m.id) FROM messages m LEFT JOIN messages p ON p.id = m.in_reply_to WHERE m.root IS NULL AND (p.id IS NULL OR p.root IS NOT NULL) ' +
-  'UNION ALL SELECT m.id, r.root FROM r JOIN messages m ON m.in_reply_to = r.id WHERE m.root IS NULL) ' +
+  'UNION ALL SELECT m.id, r.root FROM r JOIN messages m ON m.in_reply_to = r.id WHERE +m.root IS NULL) ' +
   'UPDATE messages SET root = r.root FROM r WHERE messages.id = r.id';
 
 // In a direct channel or a general thread t, each conversation counts as a thread of its own.

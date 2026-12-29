@@ -400,7 +400,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(instructions).toContain('plain text never reaches the sender');
     expect(instructions).toContain('To offer options, ask for a CHOICE reply.');
     expect(instructions).toContain('set kind');
-    expect(instructions).toContain('set topic for any other piece of work');
+    expect(instructions).toContain('new work gets a topic and purpose; what goes to your user alone stays in one channel');
     expect(instructions).toContain('write to @<group> (@team in its threads), not a list of its members');
     expect(instructions).toContain('@name in the text reaches that session or group; a bare name only talks about someone.');
     // Every session carries this text: raise the budget only for a rule that earns it.

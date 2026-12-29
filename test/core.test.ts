@@ -253,9 +253,9 @@ describe('checkLimits', () => {
     ["an agent's sends to two threads", 'beta', 't1', 't2', true],
     ["an agent's reply, then a send", 'beta', 'm1', 't2', true],
   ])('takes the same text as a duplicate or not: %s', (_case, who, first, second, refused) => {
-    register('alpha', 'beta', 'boss');
+    register('alpha', 'beta', 'boss', 'gamma');
     store.upsertPeer('boss', null, null, true, now);
-    const asked = ['q1', 'q2'].map((body) => core.send('alpha', { threadId: null, to: [who], body }).result);
+    const asked = ['q1', 'q2'].map((body) => core.send('alpha', { threadId: null, to: [who, 'gamma'], body, newThread: true }).result);
     const say = (at: string): void => {
       const to = asked[Number(at[1]) - 1];
       if (at.startsWith('m')) core.reply(who, { messageId: to?.messageId as number, body: 'yes' });
@@ -502,7 +502,7 @@ describe('inbox', () => {
   it('groups by thread, counts unread and sorts by latest activity', () => {
     register('sender', 'reader');
     const t1 = core.send('sender', { threadId: null, to: ['reader'], body: 'one' });
-    const t2 = core.send('sender', { threadId: null, to: ['reader'], body: 'two' });
+    const t2 = core.send('sender', { threadId: null, to: ['reader'], body: 'two', newThread: true });
     const t3 = core.send('sender', { threadId: t1.result.threadId, to: ['reader'], body: 'three' });
     const inbox = core.inbox('reader', false);
     expect(inbox.handle).toBe('reader');
@@ -1533,8 +1533,8 @@ describe('map', () => {
       { handle: 'gamma', sent: 0, threads: 1, at: since + 1 },
     ]);
     expect(found.threads).toEqual([
-      { threadId: two.threadId, title: 'note ' + String(now), group: null, state: 'open', archived: false, messages: 1, at: now, participants: ['alpha', 'beta'] },
-      { threadId: one.threadId, title: 'note ' + String(since + 1), group: null, state: 'open', archived: false, messages: 2, at: now - 1, participants: ['alpha', 'beta', 'gamma'] },
+      { threadId: two.threadId, title: 'note ' + String(now), group: null, state: 'open', archived: false, messages: 1, at: now, participants: ['alpha', 'beta'], parent: null, conversations: 1, waitsFor: [] },
+      { threadId: one.threadId, title: 'note ' + String(since + 1), group: null, state: 'open', archived: false, messages: 2, at: now - 1, participants: ['alpha', 'beta', 'gamma'], parent: null, conversations: 2, waitsFor: [] },
     ]);
     expect(found.threadsTotal).toBe(2);
     expect(core.map({ sinceMs: 0 }).pairs[0]).toMatchObject({ count: 4, threads: 3 });
@@ -1986,7 +1986,7 @@ describe('threadView with a messageId', () => {
     const view = core.threadView(one.result.threadId, null, false, one.result.messageId);
     expect(view.messages.map((m) => m.seq)).toEqual([0, 2]);
     expect(view.messages[1]?.body).toContain('[truncated');
-    const other = core.send('alpha', { threadId: null, to: ['beta'], body: 'elsewhere' });
+    const other = core.send('alpha', { threadId: null, to: ['beta'], body: 'elsewhere', newThread: true });
     expectCoreError(() => core.threadView(one.result.threadId, null, true, other.result.messageId), 'bad_request');
   });
 });
@@ -2438,9 +2438,9 @@ describe('prune', () => {
 describe('threadList', () => {
   it('lists threads newest activity first with participants, count and the opening first line', () => {
     register('alpha', 'beta', 'gamma');
-    const t1 = core.send('alpha', { threadId: null, to: ['beta', 'gamma'], body: 'x'.repeat(150) + '\nsecond line' }).result.threadId;
+    const t1 = core.send('alpha', { threadId: null, to: ['beta', 'gamma'], body: 'x'.repeat(150) + '\nsecond line', newThread: true }).result.threadId;
     advance(10);
-    const t2 = core.send('beta', { threadId: null, to: ['alpha'], body: 'other\nline two' }).result.threadId;
+    const t2 = core.send('beta', { threadId: null, to: ['alpha'], body: 'other\nline two', newThread: true }).result.threadId;
     advance(10);
     core.send('gamma', { threadId: t1, to: ['alpha'], body: 'late' });
     const list = core.threadList(10);
@@ -2478,10 +2478,10 @@ describe('threadList', () => {
 
   it('pages by (lastAt, threadId), ties included, and counts what waits on a handle with the kinds used', () => {
     register('alpha', 'beta');
-    const a = core.send('alpha', { threadId: null, to: ['beta'], body: 'a', kind: 'question' }).result.threadId;
-    const b = core.send('alpha', { threadId: null, to: ['beta'], body: 'b' }).result.threadId;
+    const a = core.send('alpha', { threadId: null, to: ['beta'], body: 'a', kind: 'question', newThread: true }).result.threadId;
+    const b = core.send('alpha', { threadId: null, to: ['beta'], body: 'b', newThread: true }).result.threadId;
     advance(10);
-    const c = core.send('beta', { threadId: null, to: ['alpha'], body: 'c', kind: 'blocker' }).result;
+    const c = core.send('beta', { threadId: null, to: ['alpha'], body: 'c', kind: 'blocker', newThread: true }).result;
     core.send('alpha', { threadId: c.threadId, to: ['beta'], body: 'c2', kind: 'decision' });
     const first = core.threadList(1);
     expect(first.map((t) => t.threadId)).toEqual([c.threadId]);
@@ -2800,16 +2800,16 @@ describe('groups on messages and group conversations', () => {
     expect(core.groups('list')[0]?.threadId).toBe(d);
   });
 
-  it('keeps plain sends and sends to two groups on new threads and leaves their pointers alone', () => {
+  it('lets plain sends and sends to two groups go on in their general thread and leaves the group pointers alone', () => {
     team();
     core.groups('create', 'other');
     core.groups('add', 'other', ['alpha', 'beta']);
     const plain = core.send('alpha', { threadId: null, to: ['beta'], body: 'p' }).result.threadId;
-    expect(core.send('alpha', { threadId: null, to: ['beta'], body: 'p2' }).result.threadId).not.toBe(plain);
+    expect(core.send('alpha', { threadId: null, to: ['beta'], body: 'p2' }).result.threadId).toBe(plain);
     const both = core.send('gamma', { threadId: null, to: ['@squad', '@other'], body: 'both' }).result.threadId;
-    expect(core.send('gamma', { threadId: null, to: ['@squad', '@other'], body: 'both2' }).result.threadId).not.toBe(both);
+    expect(core.send('gamma', { threadId: null, to: ['@squad', '@other'], body: 'both2' }).result.threadId).toBe(both);
     expect(core.groups('list').map((g) => g.threadId)).toEqual([null, null]);
-    expect(core.threadList(10, undefined, undefined, { group: 'other' }).map((t) => t.threadId)).toHaveLength(2);
+    expect(core.threadList(10, undefined, undefined, { group: 'other' }).map((t) => t.threadId)).toEqual([both]);
   });
 
   it('carries a group on a send that also names a plain handle', () => {
@@ -3008,7 +3008,7 @@ describe('thread names, states and archiving', () => {
   function pair(): number {
     register('alpha', 'beta', 'gamma');
     store.upsertPeer('renn', null, null, true, now);
-    return core.send('alpha', { threadId: null, to: ['beta', 'gamma'], body: 'question', kind: 'question' }).result.threadId;
+    return core.send('alpha', { threadId: null, to: ['beta', 'gamma'], body: 'question', kind: 'question', newThread: true }).result.threadId;
   }
 
   it('lets only the thread participants or the owner name, resolve or reopen it', () => {
@@ -3038,7 +3038,7 @@ describe('thread names, states and archiving', () => {
   it('still resolves a thread without the notice when the caller is over a send limit', () => {
     const t = pair();
     for (let i = 0; i < RATE_MAX_SENDS; i++) {
-      core.send('beta', { threadId: null, to: ['gamma'], body: 'filler ' + String(i) });
+      core.send('beta', { threadId: null, to: ['gamma'], body: 'filler ' + String(i), newThread: true });
     }
     const { info, pushes } = core.updateThread('beta', { threadId: t, state: 'resolved' });
     expect(info.state).toBe('resolved');
@@ -3159,7 +3159,7 @@ describe('thread names, states and archiving', () => {
     store.upsertPeer('renn', null, null, true, now);
     const make = (body: string): number => {
       advance(1);
-      return core.send('alpha', { threadId: null, to: ['beta'], body }).result.threadId;
+      return core.send('alpha', { threadId: null, to: ['beta'], body, newThread: true }).result.threadId;
     };
     const names: Record<number, string> = {};
     names[make('open one')] = 'open';
@@ -3276,7 +3276,7 @@ describe('who left a thread or was removed from it', () => {
     const { threadId } = without();
     fillThread(store, threadId);
     const next = core.send('ann', { threadId, to: ['bob', 'cy'], body: 'goes on' }).result;
-    expect(next).toMatchObject({ continues: threadId, notes: [LEFT] });
+    expect(next).toMatchObject({ continues: threadId, notes: [LEFT, 't' + String(threadId) + ' was full, this goes on in t' + String(next.threadId) + ', which begins with a handoff'] });
     expect(recipientsOf(next.messageId)).toEqual(['bob']);
     expectCoreError(() => core.send('cy', { threadId: next.threadId, to: ['ann'], body: 'hello' }), 'bad_request', 'you left thread ' + String(next.threadId));
   });
@@ -3624,7 +3624,7 @@ describe('what is stuck, close to a limit or heard from', () => {
   const nobody = (): { online: boolean } => ({ online: false });
   const health = (waits: Array<{ handle: string; threadId: number }> = []): ReturnType<MurmurCore['health']> => core.health(nobody, waits, []);
   const ask = (from: string, to: string[], body = 'which port?', kind: MessageKind = 'question'): { messageId: number; threadId: number } =>
-    core.send(from, { threadId: null, to, body, kind }).result;
+    core.send(from, { threadId: null, to, body, kind, newThread: true }).result;
   const stuck = (): Array<[string, string[]]> => health().waiting.map((w) => [w.from, w.on]);
 
   it.each<[string, () => void, Array<[string, string[]]>]>([
@@ -3652,7 +3652,7 @@ describe('what is stuck, close to a limit or heard from', () => {
       advance(6 * MIN);
     }, []],
     ['a message the recipient sent in the thread before the question', () => {
-      const first = core.send('beta', { threadId: null, to: ['alpha'], body: 'hello' }).result;
+      const first = core.send('beta', { threadId: null, to: ['alpha'], body: 'hello', newThread: true }).result;
       core.send('alpha', { threadId: first.threadId, to: ['beta'], body: 'which port?', kind: 'question' });
       advance(6 * MIN);
     }, [['alpha', ['beta']]]],
@@ -3814,7 +3814,10 @@ describe('a thread belongs to a group', () => {
   function post(sender: string, to: string[], body?: string, extra: { kind?: MessageKind; references?: string[]; threadId?: number; topic?: string; newThread?: boolean } = {}) {
     posted += 1;
     advance(1);
-    return core.send(sender, { threadId: null, to, body: body ?? 'note ' + String(posted), ...extra }).result;
+    // As before general threads: its own thread for each send, but to the sender's own group.
+    const own = to.length === 1 && to[0]!.startsWith('@') && core.groupsOf(sender).includes(to[0]!.slice(1));
+    const fresh = own || extra.threadId !== undefined || extra.topic !== undefined ? {} : { newThread: true };
+    return core.send(sender, { threadId: null, to, body: body ?? 'note ' + String(posted), ...fresh, ...extra }).result;
   }
   const groupOf = (threadId: number): string | null => core.threadInfo(threadId).group;
   const listed = (group: string): Array<[number, string | null | undefined]> =>
@@ -4086,7 +4089,7 @@ describe('a thread belongs to a group', () => {
     }, ['in team-api, asked of team-docs: reply here or send with threadId 2 to go on, topic for another piece of work. Open topics: limits page']],
     ['more of a thread that asked another group', () => post('ann', ['@team-docs'], undefined, { threadId: post('ann', ['@team-docs']).threadId }), ['in team-api, asked of team-docs']],
     ['no group for a sender in two', () => post('twin', ['zed']), ['in no group: you are in team-api and team-docs, send to one of them or set the group of the thread']],
-    ['nothing without a group', () => post('zed', ['boss']), undefined],
+    ['nothing without a group', () => post('zed', ['ann']), undefined],
     ['nothing for more of an unnamed thread', () => post('ben', ['ann'], undefined, { threadId: post('ann', ['ben']).threadId }), undefined],
   ])('the answer says where it went: %s', (_name, send, notes) => {
     expect(send().notes).toEqual(notes);
@@ -4501,7 +4504,7 @@ describe('a session asking its user', () => {
     const one = open()!;
     expect(store.messageById(one)).toMatchObject({ kind: 'question', body: 'Ask @beta first?' });
     expect(store.getDeliveries(one).map((d) => d.recipient)).toEqual(['boss']);
-    expect(store.threadMeta(first.threadId)!.name).toBe('Ask @beta first?');
+    expect(store.threadMeta(first.threadId)).toMatchObject({ name: null, direct: store.sessionById(id)!.handle });
     expect(core.askOwner(id, 'Ask @beta first?')).toBeNull();
     core.startTurn(id, null);
     core.askOwner(id, 'Or second?');
@@ -4527,30 +4530,11 @@ describe('a session asking its user', () => {
     expect(open()).toBeNull();
   });
 
-  it('still reaches the owner from a session that left the thread of its questions', () => {
-    const { threadId } = core.askOwner(id, 'Go?')!;
-    core.updateThread(store.sessionById(id)!.handle, { threadId, left: true });
-    expect(core.askOwner(id, 'Go now?')).toMatchObject({ threadId });
-    expect(state(open()!)).toBe('queued');
-  });
-
   it('asks the same again right after it was settled', () => {
     core.askOwner(id, 'Go?');
     core.settleAsk(id);
     core.askOwner(id, 'Go?');
     expect(state(open()!)).toBe('queued');
-  });
-
-  it.each<[string, string[], string | null]>([
-    ['one team and a group only the owner starts threads in', ['crew'], 'crew'],
-    ['two teams and such a group', ['crew', 'deck'], null],
-    ['such a group alone', [], null],
-  ])('gives the thread of a session in %s its group', (_, teams, group) => {
-    const handle = store.sessionById(id)!.handle;
-    core.groups('create', 'news', [handle, 'beta']);
-    core.groups('starters', 'news', undefined, { starters: 'owner' });
-    teams.forEach((name) => core.groups('create', name, [handle, 'beta']));
-    expect(store.threadMeta(core.askOwner(id, 'Go?')!.threadId)!.group).toBe(group);
   });
 
   it('keeps the open question when the next one is refused', () => {
@@ -4616,7 +4600,7 @@ describe('a session asking its user', () => {
   });
 
   it.each([
-    ['of its questions', false],
+    ['of its channel', false],
     ['of the message that started the turn', true],
   ])('puts a question asked again in the same turn in place of the first, in the thread %s', (_what, under) => {
     const at = under ? startedBy().threadId : null;
@@ -4630,7 +4614,7 @@ describe('a session asking its user', () => {
     expect(state(one)).toBe('queued');
     expect(core.search({ query: 'walrus' }).hits).toEqual([]);
     expect(core.search({ query: 'otter' }).hits.map((h) => h.id)).toContain(one);
-    expect(meta(before.threadId).name).toBe(under ? name : 'Ship otter?');
+    expect(meta(before.threadId).name).toBe(name);
     expect(core.tail(0).messages.at(-1)!.body).toBe('Ship otter?');
   });
 
@@ -4738,7 +4722,6 @@ describe('a session asking its user', () => {
     expect(store.getDeliveries(copy.id).map((d) => d.recipient)).toEqual(['boss']);
     expect(state(messageId)).toBe('queued');
     expect(meta(threadId).name).toBe(name);
-    expect(store.askThread(asker())).toBeNull();
     // Unlike a reply, it keeps waiting once it has arrived.
     core.read('boss', [copy.id]);
     expect(state(copy.id)).toBe('delivered');
@@ -4776,35 +4759,12 @@ describe('a session asking its user', () => {
     expect(meta(threadId)).toMatchObject({ state: 'open', archived: false });
   });
 
-  it('asks in the thread of its questions once it is out of the one that started the turn', () => {
+  it('asks in its channel once it is out of the thread that started the turn', () => {
     const { threadId } = startedBy();
     core.updateThread(asker(), { threadId, left: true });
     const sent = core.askOwner(id, 'Go?')!;
     expect(sent.threadId).not.toBe(threadId);
-    expect(meta(sent.threadId).name).toBe('Go?');
-  });
-
-  it('names the thread after the newest question while the owner has not written', () => {
-    const first = ask('Go?');
-    expect(ask('Now?\n\nmore')).toBe(first);
-    expect(meta(first).name).toBe('Now?');
-  });
-
-  it.each([
-    ['replied to it', (t: number) => core.reply('boss', { messageId: store.messageById(open()!)!.id, body: 'yes in ' + String(t) })],
-    ['written into it', (t: number) => core.send('boss', { threadId: t, to: [asker()], body: 'wait' })],
-    ['resolved it', (t: number) => close(t, { state: 'resolved' })],
-    ['archived it', (t: number) => close(t, { archived: true })],
-  ])('starts a new thread for the next question once the owner has %s', (_what, answer) => {
-    const first = ask('Go?');
-    answer(first);
-    core.settleAsk(id);
-    expect(ask('Go?')).toBe(first);
-    expect(meta(first)).toMatchObject({ state: 'open', archived: false });
-    answer(first);
-    const next = ask('Now?');
-    expect(next).not.toBe(first);
-    expect([meta(first).name, meta(next).name]).toEqual(['Go?', 'Now?']);
+    expect(meta(sent.threadId).direct).toBe(asker());
   });
 
   it.each([
@@ -4818,37 +4778,6 @@ describe('a session asking its user', () => {
     expect(state(open()!)).toBe('queued');
   });
 
-  it("does not count a notice in the owner's name as an answer", () => {
-    const first = ask('Go?');
-    core.updateThread('boss', { threadId: first, left: true, handle: asker() });
-    core.updateThread('boss', { threadId: first, left: false, handle: asker() });
-    expect(store.threadMessages(first, null).filter((m) => m.sender === 'boss')).toHaveLength(2);
-    expect(ask('Now?')).toBe(first);
-  });
-
-  it.each([
-    ['a name someone set', 'Release', 'Release'],
-    ['a name someone removed', null, null],
-  ])('keeps %s', (_what, name, after) => {
-    const first = ask('Go?');
-    core.updateThread('boss', { threadId: first, name });
-    expect(ask('Now?')).toBe(first);
-    expect(ask('Then?')).toBe(first);
-    expect(meta(first).name).toBe(after);
-  });
-
-  it.each([
-    ['set', 'other'],
-    ['removed', null],
-  ])('keeps a group someone %s', (_what, group) => {
-    crew(['asker', 'beta']);
-    crew(['beta'], 'all', 'other');
-    const first = ask('Go?');
-    core.updateThread('boss', { threadId: first, group });
-    expect(ask('Now?')).toBe(first);
-    expect(meta(first).group).toBe(group);
-  });
-
   it('never joins a named thread, and no topic joins it', () => {
     crew(['asker', 'beta']);
     const named = core.send('beta', { threadId: null, to: ['crew'], body: 'x', topic: 'Go?' }).result.threadId;
@@ -4859,18 +4788,17 @@ describe('a session asking its user', () => {
   });
 
   it.each([
-    ['its one team', [['crew', 'all', ['asker', 'beta']]], 'crew'],
-    ['no group without a team', [], null],
-    ['no group with two teams', [['crew', 'all', ['asker', 'beta']], ['other', 'all', ['asker']]], null],
-    ['no group where only the owner starts threads', [['crew', 'owner', ['asker', 'beta']]], null],
-    ['the group it shares with the owner', [['crew', 'all', ['asker', 'boss']]], 'crew'],
-    ['no group where only the owner starts threads and shares it', [['crew', 'owner', ['asker', 'boss']]], null],
-  ] as const)('gives the thread %s', (_what, groups, group) => {
+    ['one team', [['crew', 'all', ['asker', 'beta']]]],
+    ['no team', []],
+    ['two teams', [['crew', 'all', ['asker', 'beta']], ['other', 'all', ['asker']]]],
+    ['a group where only the owner starts threads', [['crew', 'owner', ['asker', 'beta']]]],
+    ['a group it shares with the owner', [['crew', 'all', ['asker', 'boss']]]],
+  ] as const)('gives the channel no group, whatever its session has: %s', (_what, groups) => {
     for (const [name, starters, members] of groups) {
       crew([...members], starters, name);
     }
     const first = ask('Go?');
-    expect(meta(first).group).toBe(group);
+    expect(meta(first).group).toBeNull();
     expect(ask('Now?')).toBe(first);
     expect(store.getDeliveries(open()!).map((d) => d.recipient)).toEqual(['boss']);
   });
@@ -4881,7 +4809,7 @@ describe('a session asking its user', () => {
     expect(meta(ask('Take m' + String(messageId) + '?')).parent).toBeNull();
   });
 
-  it('shows the rest of the team the same with and without question threads', () => {
+  it('shows the rest of the team the same with and without a channel', () => {
     crew(['asker', 'beta']);
     let n = 0;
     const sent = () => {
@@ -4902,36 +4830,8 @@ describe('a session asking its user', () => {
     core.send('beta', { threadId: null, to: ['crew'], body: 'x', topic: 'Plan' });
     const before = [sent(), refused().replace(/, t\d+ n0/, '')];
     ask('Go?');
-    expect(meta(ask('Now?')).group).toBe('crew');
+    expect(meta(ask('Now?')).group).toBeNull();
     expect([sent(), refused().replace(/, t\d+ n\d/g, '')]).toEqual(before);
-  });
-
-  it('goes on in the next thread when its own is full, under the newest name', () => {
-    const first = ask('Go?');
-    fillThread(store, first);
-    const next = ask('Now?');
-    expect(next).not.toBe(first);
-    expect(meta(next).name).toBe('Now?');
-    expect(ask('Then?')).toBe(next);
-  });
-
-  it.each([
-    ['only where a full thread goes on', false, 'boss'],
-    ['only in the full thread before', true, 'asker'],
-  ])('counts the owner as having answered who wrote %s, and no topic joins either', (_what, inside, by) => {
-    crew(['asker', 'beta']);
-    const first = ask('Go?');
-    if (inside) {
-      core.reply('boss', { messageId: open()!, body: 'yes' });
-    }
-    fillThread(store, first);
-    const [from, to] = by === 'boss' ? ['boss', asker()] : [asker(), 'boss'];
-    const onward = core.send(from, { threadId: first, to: [to], body: 'wait' }).result.threadId;
-    expect(onward).not.toBe(first);
-    expect(meta(onward).name).toBe('Go?');
-    expect(core.send('beta', { threadId: null, to: ['crew'], body: 'y', topic: 'Go?' }).result.threadId).not.toBe(onward);
-    const next = ask('Now?');
-    expect([first, onward]).not.toContain(next);
   });
 
   it("stays in its own thread, not in a full one's next that another session began", () => {
@@ -4943,35 +4843,7 @@ describe('a session asking its user', () => {
     const theirs = core.askOwner(other.id, 'Delete it?')!.threadId;
     expect([first, onward]).not.toContain(theirs);
     expect(ask('Now?')).toBe(onward);
-    expect([meta(onward).name, meta(theirs).name]).toEqual(['Now?', 'Delete it?']);
-  });
-
-  it.each([0, 1, 2])('counts what the owner wrote in thread %i of three that go on from each other', (at) => {
-    const chain = [ask('Go?')];
-    for (let i = 0; i < 3; i += 1) {
-      if (i === at) {
-        core.send('boss', { threadId: chain[i]!, to: [asker()], body: 'wait' });
-      }
-      if (i < 2) {
-        fillThread(store, chain[i]!);
-        advance(10 * 60 * 1000);
-        chain.push(core.send('beta', { threadId: chain[i]!, to: [asker()], body: 'more' }).result.threadId);
-      }
-    }
-    expect(new Set(chain).size).toBe(3);
-    expect(chain).not.toContain(ask('Now?'));
-  });
-
-  it('changes neither name nor thread for a refused question', () => {
-    const first = core.askOwner(id, 'Question?')!.threadId;
-    let n = 0;
-    expectCoreError(() => {
-      for (; n < 100; n += 1) {
-        core.askOwner(id, 'Question ' + String(n) + '?');
-      }
-    }, 'rate_limited');
-    expect(meta(first).name).toBe('Question ' + String(n - 1) + '?');
-    expect(store.askThread(asker())).toMatchObject({ threadId: first, asked: meta(first).name });
+    expect([meta(onward).direct, meta(theirs).direct]).toEqual([asker(), other.handle]);
   });
 
   it('finds the thread after a rename and after a merge of the session', () => {
@@ -4980,16 +4852,6 @@ describe('a session asking its user', () => {
     expect(ask('Now?')).toBe(first);
     core.mergeByOwner('renamed', 'beta');
     expect(ask('Then?')).toBe(first);
-  });
-
-  it.each([
-    ['a tab', 'Go\tnow?', 'Go now?'],
-    ['more characters than a name takes', 'x'.repeat(130) + '?', 'x'.repeat(120)],
-  ])('takes a first line with %s', (_what, body, name) => {
-    const first = ask(body);
-    expect(meta(first).name).toBe(name);
-    expect(ask('Now?')).toBe(first);
-    expect(meta(first).name).toBe('Now?');
   });
 
   it('settles the question of a session ended by a reboot', () => {
@@ -5417,8 +5279,9 @@ describe('a session asking its user in its channel', () => {
   it('rewrites a question asked again in the same turn, though another conversation went on', () => {
     core.askOwner(id, 'Which branch should the release come from?');
     send(handle(), ['boss'], { kind: 'fyi' });
-    core.askOwner(id, 'Which branch should the release be cut from?');
-    expect(waits()).toEqual(['Which branch should the release be cut from?']);
+    // Words unlike the first: else it is the same question asked again, which keeps the earlier line.
+    core.askOwner(id, 'Shall I delete the old logs?');
+    expect(waits()).toEqual(['Shall I delete the old logs?']);
     expect(store.openQuestions(id)).toHaveLength(1);
   });
 });
@@ -5556,6 +5419,6 @@ describe('what a channel and a general thread never take on', () => {
     core.groups('create', 'solo');
     core.groups('add', 'solo', ['ann']);
     const sent = send('boss', ['ann']);
-    expect([directOf(sent.threadId), store.messageById(sent.messageId)!.groups]).toEqual(['ann', []]);
+    expect([directOf(sent.threadId), fullOf(store.messageById(sent.messageId)!).groups]).toEqual(['ann', []]);
   });
 });

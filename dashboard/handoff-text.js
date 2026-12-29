@@ -343,7 +343,9 @@ export function partHandoff(result, zone, room) {
   add(fit('## Who does what', result.people.items.map((p) => person(p, '')), result.people.total, more, left()).text);
   add(ownerPart(result, {}, zone, more)(left()).text);
   const last = result.last ?? { items: [], total: 0 };
-  add(fit('## Last messages', last.items.map((m) => line(m, zone, kindOf(m)) + headline(m)), last.total, more, left()).text);
+  // A count alone says nothing of what was said last.
+  const said = fit('## Last messages', last.items.map((m) => line(m, zone, kindOf(m)) + headline(m)), last.total, more, left());
+  add(said.shown ? said.text : '');
   return parts.join('\n\n').replaceAll('[', '(').replaceAll(']', ')');
 }
 

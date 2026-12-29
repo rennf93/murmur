@@ -900,7 +900,7 @@ export class MurmurCore {
       const from = continues === undefined ? undefined : { threadId: continues, name: this.isLane(continues) ? '' : this.titleOf(continues) };
       // Before the next part exists: the page is of the parts so far.
       left = continues === undefined ? null : this.handoffFor(continues);
-      threadId = this.store.createThread(sender, ts, from, from === undefined ? owned : null);
+      threadId = this.store.createThread(sender, ts, from, from === undefined && channel === null ? owned : null);
       if (topic !== undefined && from === undefined) {
         if (channel === null) {
           this.store.updateThread(threadId, { name: topic, namedBy: sender });
@@ -968,7 +968,9 @@ export class MurmurCore {
     const dropped = channel !== null && this.store.getPeer(sender)?.isOwner !== true && (arg.topic !== undefined || arg.purpose !== undefined || arg.newThread === true)
       ? ['topic left out: what you write to ' + recipients[0]! + ' alone goes to your direct channel']
       : [];
-    const lane = channel !== null ? this.channelNote(sender, channel, existing === null) : general ? this.generalNote(sender, threadId, existing === null, people) : null;
+    // The next part of a full one is no new channel or thread.
+    const opened = existing === null && continues === undefined;
+    const lane = channel !== null ? this.channelNote(sender, channel, opened) : general ? this.generalNote(sender, threadId, opened, people) : null;
     const notes = [...dropped, ...(lane ?? this.placeNote(sender, threadId, existing === null)), ...this.awayNotes(tags.everyone ? recipients.filter((h) => written.includes(h)) : recipients, ts), ...full.notes, ...here.notes, ...this.aboutNote(sender, threadId, appended.id),
       ...(left === null ? [] : ['t' + String(continues) + ' was full, this goes on in t' + String(threadId) + ', which begins with a handoff'])];
     return {
