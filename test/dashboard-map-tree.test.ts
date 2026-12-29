@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 interface Thread { threadId: number; parent: number | null; group: string | null; direct?: string; state: string; archived: boolean; at: number; waitsFor: string[] }
-interface Node { key: string; kind: string; cls?: string; name?: string | null; count?: number; waiting?: number; thread?: Thread; kids: Node[] }
+interface Node { key: string; kind: string; cls?: string; name?: string | null; count?: number; waiting?: number; yours?: number; thread?: Thread; kids: Node[] }
 type Talks = (id: number) => { roots?: Array<{ id: number }>; more?: number; error?: string } | undefined;
 const tree = await import(new URL('../dashboard/map-tree.js', import.meta.url).href) as {
   QUIET_AFTER: number;
@@ -61,8 +61,8 @@ describe('the tree of the map', () => {
   });
 
   it('says on a team how many threads wait', () => {
-    const [team] = tree.buildTree([thread(1, { waitsFor: ['a'] }), thread(2, { parent: 1, waitsFor: ['b'] }), thread(3)], NOW);
-    expect([team!.name, team!.count, team!.waiting]).toEqual(['api', 3, 2]);
+    const [team] = tree.buildTree([thread(1, { waitsFor: ['a'] }), thread(2, { parent: 1, waitsFor: ['b'] }), thread(3)], NOW, 'b');
+    expect([team!.name, team!.count, team!.waiting, team!.yours]).toEqual(['api', 3, 2, 1]);
   });
 });
 

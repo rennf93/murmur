@@ -42,8 +42,9 @@ function folded(nodes, under) {
   return [...live, ...folds];
 }
 
-/** Level 1: each team by name, then the direct channels, then what has no team. Threads newest first. */
-export function buildTree(threads, now) {
+/** Level 1: each team by name, then the direct channels, then what has no team. Threads newest first.
+    yours: in how many of its threads the owner is waited for. */
+export function buildTree(threads, now, owner = null) {
   const up = parentsOf(threads);
   const below = new Map();
   const tops = new Map();
@@ -63,9 +64,9 @@ export function buildTree(threads, now) {
   return [...tops.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).map((key) => {
     const nodes = tops.get(key).map(node);
     const kind = key === 'direct' || key === 'none' ? key : 'team';
-    const waiting = (list) => list.reduce((n, x) => n + (x.thread.waitsFor.length ? 1 : 0) + waiting(x.kids), 0);
-    return { key, kind, name: kind === 'team' ? key.slice(2) : null, count: countThreads(nodes), waiting: waiting(nodes),
-      kids: folded(nodes, key) };
+    const waiting = (list, is) => list.reduce((n, x) => n + (is(x.thread.waitsFor) ? 1 : 0) + waiting(x.kids, is), 0);
+    return { key, kind, name: kind === 'team' ? key.slice(2) : null, count: countThreads(nodes),
+      waiting: waiting(nodes, (of) => of.length > 0), yours: waiting(nodes, (of) => of.includes(owner)), kids: folded(nodes, key) };
   });
 }
 

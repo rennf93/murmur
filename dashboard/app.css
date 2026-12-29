@@ -1663,7 +1663,7 @@ button.sr-old { cursor: pointer; }
 .tr-fold b, .tr-talks b { color: var(--fg-2); }
 .tr-p { color: var(--fg-2); font-size: 13px; overflow-wrap: anywhere; }
 .tr-m { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--fg-2); font-size: 12px; }
-.tr-w { color: var(--warning); font-weight: 600; }
+.tr-warn .tr-w { color: var(--warning); font-weight: 600; }
 /* The lines that join a parent and its children. */
 .tr ul:empty { display: none; }
 .tr ul > li { padding-left: 16px; }

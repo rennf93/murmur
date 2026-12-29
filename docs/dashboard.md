@@ -38,7 +38,7 @@ Beside **Needs attention**, **Since you left** and your groups stand **Right now
 
 The tree lists each team, then **Direct channels**, then **No team**. Under a team stand its threads, the newest first, and a thread that grew out of another stands under it, at any depth. Threads that name each other as parents stand beside each other. A thread whose parent has no message in the period stands under its team.
 
-A thread says its title, **Resolved** or **Archived**, how many messages it had in the period and when the last one was. Where somebody is waited for it has a colored edge and names them. A team says how many threads it holds and in how many of them somebody is waited for.
+A thread says its title, **Resolved** or **Archived**, how many messages it had in the period and when the last one was. It names who is waited for, and has a colored edge where that is you. A team says how many threads it holds, in how many of them somebody is waited for and in how many of those it is you.
 
 Open a thread for its conversations: each with its first line, who started it, the number of replies and who waits, and a link to it in Chat. With sub-threads beside them they are under **Conversations**. **Show earlier ones** loads older ones. A purpose shows as a second line once the thread was opened.
 

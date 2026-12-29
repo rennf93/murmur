@@ -4,6 +4,7 @@ import { elsewhere, h, icon } from './dom.js';
 import { nameOf, now, plural, timeEl } from './format.js';
 import { chat, group, thread, withAsked } from './links.js';
 import { buildTree, childrenOf, hitOf, light, shownOf, step } from './map-tree.js';
+import { state } from './state.js';
 import { talkStore } from './tree-talks.js';
 
 const TOPS = ['team', 'direct', 'none'];
@@ -15,7 +16,8 @@ const href = (n) => {
   return n.kind === 'direct' ? chat() : listed();
 };
 const named = (handles) => handles.map(nameOf).join(', ');
-const waits = (handles) => (handles.length ? 'Waits for ' + named(handles) : '');
+const waits = (handles) => ({ waits: handles.length ? 'Waits for ' + named(handles) : '', yours: handles.includes(state.owner) });
+const count = (n) => (n.waiting ? n.waiting + (n.waiting === 1 ? ' waits' : ' wait') + (n.yours ? ', ' + n.yours + ' for you' : '') : '');
 const badge = (text, tip) => h('span', { class: 'badge', tip, text });
 const KIND_SAYS = { General: 'Opened without a topic: these people go on in it' };
 
@@ -24,13 +26,13 @@ function talkSays(n) {
   if (n.kind === 'conv') {
     const r = n.root;
     return { title: r.firstLine || '(no text)', badges: [], meta: [nameOf(r.sender), plural(r.replies, 'reply', 'replies')],
-      at: r.lastReplyAt ?? r.createdAt, warn: waits(r.waitsFor) };
+      at: r.lastReplyAt ?? r.createdAt, ...waits(r.waitsFor) };
   }
   const title = n.kind === 'more' ? 'Show ' + plural(n.count, 'earlier one', 'earlier ones')
     : n.kind === 'fail' ? 'Could not load them, try again' : n.kind === 'wait' ? 'Loading\u2026' : 'Conversations';
   return { title, badges: [], meta: n.error ? [n.error] : [] };
 }
-/** What a node says: its title, badges, purpose and the line below; `warn` where somebody waits. */
+/** What a node says: its title, badges, purpose and the line below; `waits` where somebody is waited for, `yours` where it is the owner. */
 function saysOf(n, talks) {
   if (n.kind === 'thread') {
     const t = n.thread;
@@ -38,11 +40,11 @@ function saysOf(n, talks) {
     return { title: t.direct === undefined ? t.title : t.title.replace(/^Direct: /, ''),
       badges: [t.general && !t.title.startsWith('General: ') && 'General', t.state === 'resolved' && 'Resolved', t.archived && 'Archived'].filter(Boolean),
       purpose: t.purpose ?? talks(t.threadId)?.purpose, meta: [plural(t.messages, 'message', 'messages')], at: t.at,
-      warn: waits(t.waitsFor) };
+      ...waits(t.waitsFor) };
   }
   if (TOPS.includes(n.kind)) {
     return { title: n.kind === 'team' ? n.name : n.kind === 'direct' ? 'Direct channels' : 'No team', badges: [],
-      meta: [plural(n.count, 'thread', 'threads')], warn: n.waiting ? n.waiting + (n.waiting === 1 ? ' waits' : ' wait') : '' };
+      meta: [plural(n.count, 'thread', 'threads')], waits: count(n), yours: n.yours > 0 };
   }
   if (n.kind === 'fold') return { title: n.count + ' ' + n.cls + (n.count === 1 ? ' thread' : ' threads'), badges: [], meta: [] };
   return talkSays(n);
@@ -51,8 +53,8 @@ function content(said) {
   return [
     h('span', { class: 'tr-t' }, h('b', { text: said.title }), said.badges.map((b) => badge(b, KIND_SAYS[b]))),
     said.purpose ? h('span', { class: 'tr-p', text: said.purpose }) : null,
-    said.meta.length || said.warn ? h('span', { class: 'tr-m' }, said.meta.map((text) => h('span', { text })),
-      said.at ? timeEl(said.at, 'num') : null, said.warn ? h('span', { class: 'tr-w', text: said.warn }) : null) : null,
+    said.meta.length || said.waits ? h('span', { class: 'tr-m' }, said.meta.map((text) => h('span', { text })),
+      said.at ? timeEl(said.at, 'num') : null, said.waits ? h('span', { class: 'tr-w', text: said.waits }) : null) : null,
   ];
 }
 
@@ -117,7 +119,7 @@ function update(row, node, { level, pos, size, open, up, talks, mark }) {
   }
   const said = saysOf(node, talks);
   const sig = JSON.stringify([said, open]);
-  row.a.className = 'tr-a tr-' + node.kind + (said.warn ? ' tr-warn' : '') + mark;
+  row.a.className = 'tr-a tr-' + node.kind + (said.yours ? ' tr-warn' : '') + mark;
   if (row.sig === sig) return;
   row.sig = sig;
   row.tw.replaceChildren(...(open === null ? [] : [icon(open ? 'down' : 'right', 's')]));
@@ -174,7 +176,7 @@ export function treeView() {
     const had = el.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     tree.old = tree.rows;
     tree.rows = new Map();
-    const roots = buildTree(threads, now());
+    const roots = buildTree(threads, now(), state.owner);
     // What was chosen is all there is to see then; typed words may name one in a crowd.
     tree.typed = !!find.q.trim();
     const hit = hitOf(find.q, find.chosen, nameOf);
