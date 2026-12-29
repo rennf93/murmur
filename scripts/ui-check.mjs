@@ -83,6 +83,67 @@ const entireFits = `run:(() => {
 })()`;
 const ENTIRE = ['press:[data-k="entire-setup"]', '.en .seg2', 'press:.en .seg2 .pill:last-child', entireFits];
 const HANDOFF = ['press:.ph-btns [data-tip="One page a new session goes on from"]', '.ho-page:not([hidden])'];
+// The strands of one point leave it together and cross nowhere, a thread that moved under another takes nothing of its old
+// place along, and below each other the group that was pressed stays in sight when a longer one above it shuts.
+const STRANDS = `(async () => {
+  const all = (s) => [...document.querySelectorAll(s)];
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const necks = new Map();
+  for (const path of all('.tr-roots path')) {
+    const n = path.getAttribute('d').match(/[-.0-9]+/g).map(Number);
+    const from = n[0] + ' ' + n[1];
+    if (Math.abs((necks.get(from) ?? n[7]) - n[7]) > 0.2) throw new Error('strands of one point have necks of their own: ' + necks.get(from) + ' and ' + n[7]);
+    necks.set(from, n[7]);
+  }
+  const [one, two] = all('.tr > li > ul > li:has(> .tr-node > .tr-thread)').map((li) => Number(li.dataset.key.slice(1)));
+  const real = window.fetch;
+  window.fetch = async (...a) => {
+    const res = await real(...a);
+    if (!String(a[0]).includes('tree=1')) return res;
+    const body = structuredClone(await res.json());
+    body.threads.find((t) => t.threadId === one).parent = two;
+    // Two long groups below each other: only a long one has room to leave the window when the one above it shuts.
+    body.threads.filter((t) => t.group === 'team-api').slice(10).forEach((t) => { t.group = 'team-docs'; });
+    return { ok: true, status: 200, json: async () => body };
+  };
+  all('.mp-bar .seg2 .pill').find((b) => b.textContent === 'Week').click();
+  await until('the thread under the other', () => all('.tr li[data-key="t' + two + '"] li[data-key="t' + one + '"]').length);
+  const way = (li) => getComputedStyle(li.querySelector('.tr-node')).flexDirection;
+  for (const li of all('.tr > li > ul > li li')) {
+    if (way(li) !== way(li.closest('.tr > li > ul > li'))) throw new Error('a row is mirrored under one that is not: ' + li.dataset.key);
+  }
+  if (innerWidth >= 1024) return;
+  const low = all('.tr > li > .tr-node > .tr-a').find((a) => a.textContent.includes('team-docs'));
+  low.scrollIntoView({ block: 'center' });
+  low.click();
+  await until('the other group', () => low.getAttribute('aria-expanded') === 'true');
+  await new Promise((done) => setTimeout(done, 300));
+  const { top, bottom } = low.getBoundingClientRect();
+  if (top < 0 || bottom > innerHeight) throw new Error('the group that was pressed is out of sight, at ' + top);
+})()`;
+// A chosen group without a thread in the period is named, and a press on a point without a match opens nothing while looking.
+const SHUT = `(async () => {
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const said = document.querySelector('.tr-hint').textContent;
+  if (!said.startsWith('No thread of @no-such-team in this period.')) throw new Error('the empty group is not named: ' + said);
+  const find = document.querySelector('.mp-find');
+  find.value = 'Job queue retries';
+  find.dispatchEvent(new Event('input', { bubbles: true }));
+  const open = () => [...document.querySelectorAll('.tr > li > .tr-node > .tr-a[aria-expanded="true"]')].map((a) => a.textContent).join();
+  const faded = await until('a point without a match', () => document.querySelector('.tr > li > .tr-node > .tr-a.tr-off'));
+  const before = await until('the group with the match', open);
+  document.querySelector('.tr > li > .tr-node > .tr-a[aria-expanded="true"]').click();
+  await until('it shut', () => !open());
+  faded.click();
+  await new Promise((done) => setTimeout(done, 200));
+  if (open()) throw new Error('a press on a point without a match opened "' + open() + '", before it was "' + before + '"');
+})()`;
 // What is written in a conversation stays there, for the one it was meant for, and a row says that a reply waits only while one does.
 const ANSWERS = `(async () => {
   const $ = (s) => document.querySelector(s);
@@ -213,6 +274,8 @@ const STATES = [
   ['search-deeper', 'search?q=limit', '[data-k="deeper"]', ['press:[data-k="deeper"]', '.cm-text'], '[data-k="deeper"]'],
   ['usage-assistant', 'usage', '.tbl tbody tr', ['.u-table[aria-label*="assistant"]'], '.u-table[aria-label*="assistant"]'],
   ['map-direct', 'map/:direct', '.tr-thread', []],
+  ['map-shut', 'map/@no-such-team', '.tr-hint', ['run:' + SHUT]],
+  ['map-strands', 'map/@team-api', '.tr-thread', ['run:' + STRANDS]],
   ['map-thread', 'map/@team-api', '.tr-thread', ['press:.tr > li > ul > li:first-child > .tr-node > .tr-tw', '.tr-conv']],
   ['entire-form', 'settings', '[data-k="entire-setup"]', ENTIRE],
   ['entire-plan', 'settings', '[data-k="entire-setup"]', [...ENTIRE, 'press:.en > .win-foot .btn-primary', '.en-lines', entireFits]],

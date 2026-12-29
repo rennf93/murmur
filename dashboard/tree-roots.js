@@ -62,14 +62,19 @@ function strandsOf(wrap, rows, sides, wide) {
   const middle = wrap.clientWidth / 2;
   const open = [...rows.values()].some((r) => r.up === null && r.open);
   const out = [];
-  for (const b of bundles(rows, at, sides, wide)) {
+  const all = bundles(rows, at, sides, wide);
+  const highest = new Map();
+  for (const b of all) highest.set(b.up, Math.min(highest.get(b.up) ?? Infinity, at.get(b.kids[0]).y));
+  for (const b of all) {
     const from = at.get(b.up);
+    // One neck for all that hang from one point: with necks of their own they would cross.
+    const neck = Math.min(b.first ? 118 : 14, (highest.get(b.up) - from.y) / 2);
     // Out of the point they gather in the middle of the page; out of a knot they run just beside it.
     const offsets = b.first ? lanes(b.kids.length) : lanes(b.kids.length, 12);
     b.kids.forEach((key, i) => {
       const row = rows.get(key);
       const lane = (b.first ? middle : from.x) + b.side * offsets[i];
-      const bend = b.first ? { neck: 118, turn: 60 } : { neck: 14, turn: 18 };
+      const bend = { neck, turn: b.first ? 60 : 18 };
       const n = row.node;
       const cls = (row.warn ? ' tr-s-warn' : '') + (n.kind === 'fold' ? ' tr-s-fold' : '');
       out.push([key, strand(from, lane, at.get(key), bend), cls, n.kind === 'thread' ? thick(n.thread.messages) : 1.2]);
@@ -134,7 +139,14 @@ export function roots(wrap, rows) {
     if (!wrap.offsetWidth) return;
     const wide = window.matchMedia(WIDE).matches;
     lower(rows(), wide);
-    for (const row of rows().values()) if (row.up === null && row.open) hang(row, wide, sides);
+    const open = [...rows().values()].find((r) => r.up === null && r.open);
+    // A thread that hung on the left may hang from another thread now, and takes nothing of its old place along.
+    for (const row of rows().values()) {
+      if (open && row.up === open.node.key) continue;
+      row.li.classList.remove('tr-l');
+      row.li.style.top = '';
+    }
+    if (open) hang(open, wide, sides);
     patch(svg, paths, strandsOf(wrap, rows(), sides, wide));
     light();
   }

@@ -150,8 +150,8 @@ function patch(tree, list, all, { level, up, under }) {
     const row = tree.old.get(node.key) ?? make(node.key);
     tree.rows.set(node.key, row);
     const kids = childrenOf(node, tree.talks);
-    const open = kids.length ? tree.isOpen(node) : null;
     const off = level === 1 && tree.marks && !tree.marks.way.has(node.key);
+    const open = kids.length && !off ? tree.isOpen(node) : null;
     const mark = off ? ' tr-off' : lit && tree.typed ? ' tr-lit' : '';
     update(row, node, { level, pos: i + 1, size: nodes.length, open, up, talks: tree.talks, mark });
     if (list.children[i] !== row.li) list.insertBefore(row.li, list.children[i] ?? null);
@@ -190,14 +190,18 @@ function flip(tree, key, choose, paint) {
   const row = tree.rows.get(key);
   if (row.open === null) return;
   const top = TOPS.includes(row.node.kind);
-  if (top && !tree.marks) {
-    choose(row.open ? null : idOf(row.node));
-    return;
+  if (top && !tree.marks) choose(row.open ? null : idOf(row.node));
+  else {
+    if (top) tree.picked = row.open ? null : key;
+    else (tree.marks ? tree.during : tree.opened).set(key, !row.open);
+    paint();
   }
-  if (top) tree.picked = row.open ? null : key;
-  else (tree.marks ? tree.during : tree.opened).set(key, !row.open);
-  paint();
+  // Below each other, a group that shut above this one takes it up with it, maybe out of sight.
+  if (top) row.a.scrollIntoView({ block: 'nearest' });
 }
+
+/** What is said of a chosen group that has nothing in the period, or undefined. */
+const emptyOf = (c) => ({ group: 'No thread of @' + c?.name, direct: 'No direct channel', none: 'No thread without a team' })[c?.kind];
 
 /** choose(id): a group was opened or shut, and the address says so. */
 export function treeView({ choose }) {
@@ -210,7 +214,7 @@ export function treeView({ choose }) {
   let threads = [];
   let current = null;
   const el = h('ul', { class: 'tr', role: 'tree', 'aria-label': 'Teams, their threads and what grew out of them' });
-  const hint = h('p', { class: 'tr-hint', text: 'Choose a group to see its threads.' });
+  const hint = h('p', { class: 'tr-hint' });
   const wrap = h('div', { class: 'tr-wrap' }, el, hint);
   const drawing = rootsOf(wrap, () => tree.rows);
   const items = () => [...el.querySelectorAll('[role="treeitem"]')];
@@ -236,6 +240,8 @@ export function treeView({ choose }) {
     patch(tree, el, roots, { level: 1, up: null, under: false });
     wrap.classList.toggle('tr-shut', !openNode);
     hint.hidden = !!openNode;
+    const empty = !tree.marks && emptyOf(find.chosen);
+    hint.textContent = (empty ? empty + ' in this period. ' : '') + 'Choose a group to see its threads.';
     current = keep(tree, el, had, current);
     drawing.draw();
     return tree.marks ? tree.marks.lit.size > 0 : roots.length > 0;
