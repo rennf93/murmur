@@ -1571,6 +1571,12 @@ describe('map', () => {
     expect(core.map({ sinceMs: 0 }).threads[0]).toMatchObject({ state: 'resolved', participants: ['alpha', 'beta', 'boss', 'delta', 'gamma'] });
   });
 
+  it('shows nobody in a thread that all have left', () => {
+    const { threadId } = send('alpha', ['beta']);
+    for (const handle of ['alpha', 'beta']) core.updateThread(handle, { threadId, left: true });
+    expect(core.map({ sinceMs: 0 }).threads.find((t) => t.threadId === threadId)!.participants).toEqual([]);
+  });
+
   it('keeps the newest MAP_THREADS threads and counts them all', () => {
     for (let i = 0; i < MAP_THREADS + 1; i += 1) {
       appendRaw(store.createThread('alpha', i), { createdAt: i + 1 });
@@ -3814,8 +3820,9 @@ describe('a thread belongs to a group', () => {
   function post(sender: string, to: string[], body?: string, extra: { kind?: MessageKind; references?: string[]; threadId?: number; topic?: string; newThread?: boolean } = {}) {
     posted += 1;
     advance(1);
-    // As before general threads: its own thread for each send, but to the sender's own group.
-    const own = to.length === 1 && to[0]!.startsWith('@') && core.groupsOf(sender).includes(to[0]!.slice(1));
+    // As before general threads: its own thread for each send, but to a group whose conversation the sender writes into.
+    const mine = core.groupsOf(sender);
+    const own = to.length === 1 && to[0]!.startsWith('@') && (mine.length === 0 || mine.includes(to[0]!.slice(1)));
     const fresh = own || extra.threadId !== undefined || extra.topic !== undefined ? {} : { newThread: true };
     return core.send(sender, { threadId: null, to, body: body ?? 'note ' + String(posted), ...fresh, ...extra }).result;
   }
@@ -4087,6 +4094,10 @@ describe('a thread belongs to a group', () => {
       post('ann', ['ben'], undefined, { topic: 'limits page' });
       return post('ann', ['@team-docs']);
     }, ['in team-api, asked of team-docs: reply here or send with threadId 2 to go on, topic for another piece of work. Open topics: limits page']],
+    ['a general thread that asks another group', () => {
+      post('ann', ['ben'], undefined, { topic: 'limits page' });
+      return post('ann', ['@team-docs'], undefined, { newThread: false });
+    }, ['opened a general thread of ann, dee, eli and 1 more in team-api, asked of team-docs: reply here or send with threadId 2 to go on, topic for another piece of work. Open topics: limits page']],
     ['more of a thread that asked another group', () => post('ann', ['@team-docs'], undefined, { threadId: post('ann', ['@team-docs']).threadId }), ['in team-api, asked of team-docs']],
     ['no group for a sender in two', () => post('twin', ['zed']), ['in no group: you are in team-api and team-docs, send to one of them or set the group of the thread']],
     ['nothing without a group', () => post('zed', ['ann']), undefined],
@@ -5314,6 +5325,13 @@ describe('what a thread is for', () => {
     expect(text(sent.messageId, 'ann')).toContain('[note from boss: ship on Fridays]');
     note(threadId, null);
     expect(send('ben', ['ann'], { threadId }).notes).toEqual(['[thread: what ships next]']);
+  });
+
+  it('says nothing of a note that was taken off a thread without a purpose', () => {
+    const { threadId } = send('ann', ['ben'], { topic: 'ports' });
+    note(threadId, 'n');
+    note(threadId, null);
+    expect(send('ben', ['ann'], { threadId }).notes).toBeUndefined();
   });
 
   it('keeps them off cards, and off what a session has read with the thread', () => {

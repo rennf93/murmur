@@ -193,7 +193,7 @@ describe('compactions and context', () => {
     const compacted = JSON.stringify({ timestamp: NOON, type: 'compacted', payload: {} });
     const step = JSON.stringify({ timestamp: NOON, type: 'event_msg', payload: { type: 'token_count', info: {
       total_token_usage: { total_tokens: 100 }, last_token_usage: { total_tokens: 100, cached_input_tokens: 40, input_tokens: 90 } } } });
-    write(main, [JSON.stringify({ type: 'session_meta', payload: { session_id: 'one' } }), step, compacted]);
+    write(main, [JSON.stringify({ type: 'session_meta', payload: { session_id: 'one' } }), step, compacted, JSON.stringify({ type: 'compacted', payload: {} })]);
     write('sessions/2026/12/23/rollout-2026-12-23T09-00-00-sub.jsonl', [JSON.stringify({ type: 'session_meta', payload: { session_id: 'one' } }), compacted]);
     const report = await readerFor('codex', main).read();
     expect([report.context, report.days[0]!.compactions]).toEqual([90, 1]);

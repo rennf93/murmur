@@ -126,6 +126,7 @@ const HISTORY = [
   ['release-bot', '@release', 4400, 'status', 'Release branch cut for 2.4', [], { conversation: true }],
   ['api-lead', 'schema-check', 4000, 'question', 'Does the new limit table need a migration?', [['schema-check', 'Yes, one additive migration. No downtime.']]],
   ['mobile-shell', 'api-lead', 3600, 'question', 'Which time format does the feed use?', [['api-lead', 'RFC 3339 with the offset, everywhere.']], { resolved: true }],
+  ['load-tester', OWNER, 3500, 'question', 'May I load the staging server tonight?', [[OWNER, 'Yes, after 22:00.']], { resolved: true }],
   ['old-importer', 'data-lead', 14000, 'status', 'Import of the old catalogue is done', [], { archive: true }],
   ['spike-cache', 'api-lead', 17500, 'answer', 'The cache spike saved 8 ms per request. Not worth the moving parts.', [], { archive: true }],
   ['docs-writer', 'reviewer', 3100, 'pivot', 'Quick start moves before the reference', [['reviewer', 'Good. New users never found it.', 'agree']]],
@@ -189,7 +190,7 @@ threads.get(more.threadId).continues = soak.threadId;
 
 // As the broker marks them: one session's channel with the owner, and threads opened without a topic.
 const threadStarting = (text) => [...threads.keys()].find((id) => firstLine(inThread(id)[0].body).startsWith(text));
-threads.get(threadStarting('I need a decision')).direct = 'schema-check';
+for (const [text, direct] of [['I need a decision', 'schema-check'], ['May I load', 'load-tester']]) Object.assign(threads.get(threadStarting(text)), { direct, group: null });
 for (const text of ['Nightly load run', 'Does the new limit table']) threads.get(threadStarting(text)).general = true;
 const lane = (threadId) => {
   const { direct, general } = threads.get(threadId);

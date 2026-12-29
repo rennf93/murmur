@@ -5784,11 +5784,13 @@ describe('what the thread pages ask for, over the wire', () => {
     expect((await view({ messageId: whole.messages[1]!.id })).root).toBe(one.messageId);
     const older = await view({ roots: true, before: roots.roots![0]!.seq });
     expect(older.roots!.map((r) => r.id)).toEqual([one.messageId]);
+    expect(await view({ roots: true, before: older.roots![0]!.seq })).toMatchObject({ roots: [], moreRoots: 0 });
     await expect(view({ root: id })).rejects.toMatchObject({ code: 'bad_request' });
     await expect(req(ann.client, { type: 'thread', threadId: one.threadId, sinceSeq: null, full: false, roots: true })).rejects.toMatchObject({ code: 'bad_request' });
     expect((await req<ThreadListEntry[]>(page.client, { type: 'threads' }))[0]).toMatchObject({ direct: 'ann', note: 'ports are fixed' });
     expect((await req<ThreadListEntry[]>(ann.client, { type: 'threads' }))[0]).not.toHaveProperty('note');
     await expect(req(page.client, { type: 'thread-update', threadId: one.threadId, purpose: 5 })).rejects.toMatchObject({ code: 'bad_request' });
+    expect(await req(page.client, { type: 'thread-update', threadId: one.threadId, purpose: 'ports' })).toMatchObject({ purpose: 'ports' });
     await req(ann.client, { type: 'send', threadId: null, to: ['boss'], body: 'x', topic: 't', purpose: 'p' });
   });
 

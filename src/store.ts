@@ -3055,7 +3055,7 @@ export class Store {
       'SELECT m.thread_id, d.recipient FROM messages m JOIN deliveries d ON d.message_id = m.id WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND m.seq = 0 ORDER BY 1, 2',
     ).all(...Array<string>(2).fill(JSON.stringify(generals.map((r) => r.first_id)))) as Array<{ t: number; h: string }>);
     return new Map(recs.map((r) => [r.id, {
-      direct: r.direct, general: r.general === null ? null : people.get(r.first_id) ?? [],
+      direct: r.direct, general: r.general === null ? null : people.get(r.first_id)!,
       name: r.name, ownName: r.own === 1, title: r.title, first: r.first ?? '',
     }]));
   }

@@ -414,7 +414,8 @@ describe('SDK conformance over InMemoryTransport', () => {
     const sendTool = listed.tools.find((t) => t.name === 'murmur_send');
     expect((sendTool?.inputSchema.properties?.threadId as { description?: string } | undefined)?.description).toBe('A full thread goes on; the answer names it');
     const described = (name: string): string | undefined => (sendTool?.inputSchema.properties?.[name] as { description?: string } | undefined)?.description;
-    expect(described('topic')).toBe('One piece of work, one thread: goes on in your group\'s thread of this name, or starts it');
+    expect(described('topic')).toBe('Goes on in your group\'s thread of this name, or starts it');
+    expect(described('purpose')).toBe('With a new topic: one line on what belongs there');
     expect(described('kind')).toBe('If someone waits for this, reply to their message instead: a status or fyi wakes no one');
     expect(sendTool?.inputSchema.properties).not.toHaveProperty('newThread');
     const replyTool = listed.tools.find((t) => t.name === 'murmur_reply');
@@ -569,10 +570,10 @@ describe('SDK conformance over InMemoryTransport', () => {
     await call<GroupsResult[]>(sdk, 'murmur_groups', { action: 'add', name: 'mcpcrew', members: ['peerone', 'mcpagent'] });
     const first = await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'one' });
     expect((await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'two' })).threadId).toBe(first.threadId);
-    const aside = await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'three', topic: 'limits page' });
+    const aside = await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'three', topic: 'limits page', purpose: 'what the page says' });
     expect(aside.threadId).not.toBe(first.threadId);
     expect(aside.notes).toEqual(['in mcpcrew, topic limits page (1 message)']);
-    expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: aside.threadId, group: '' })).toMatchObject({ group: null });
+    expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: aside.threadId, group: '' })).toMatchObject({ group: null, purpose: 'what the page says' });
     expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: aside.threadId, group: 'mcpcrew' })).toMatchObject({ group: 'mcpcrew' });
     expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: aside.threadId, leave: true })).toMatchObject({ left: [{ handle: 'mcpagent', removed: false }] });
   });

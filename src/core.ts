@@ -1253,8 +1253,8 @@ export class MurmurCore {
       const found = handoff(this.store, {
         // Who is online is left out of the page: it is kept, and would be old when read.
         peers: this.status(() => ({ online: false })).peers,
-        machineKey: (host) => this.machineKey(host),
-        group: (name) => name,
+        machineKey: this.machineKey.bind(this),
+        group: String,
       }, null, { thread: threadId }, this.nowMs());
       return partHandoff(found, Intl.DateTimeFormat().resolvedOptions().timeZone, HANDOFF_PART);
     } catch {
