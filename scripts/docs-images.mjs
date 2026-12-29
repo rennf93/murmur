@@ -27,7 +27,7 @@ const PICTURES = [
   ['group-members', 'group/team-api/members', DESKTOP, `await find('.tbl tbody tr', 'reviewer');`],
   ['group-decisions', 'group/team-api/decisions', DESKTOP, `await find('.att', 'Rate limit');`],
   ['sessions', 'sessions', DESKTOP, `await find('.tbl tbody tr', 'api-lead');`],
-  ['tree', 'map?period=week', DESKTOP, `click((await find('.tr-thread', 'Errors are problem+json')).closest('.tr-node').querySelector('.tr-tw')); await find('.tr-conv');`],
+  ['tree', 'map/@team-api?period=week', DESKTOP, `click((await find('.tr-thread', 'Errors are problem+json')).closest('.tr-node').querySelector('.tr-tw')); await find('.tr-conv');`],
   ['map', 'map?view=map', DESKTOP, `await find('.mp-svg .mp-name', 'api-lead'); await find('.mp-side .mp-row');`],
   ['search', 'search?q=limit', DESKTOP, `await find('.sr-hit mark', 'limit'); await find('.sr-side-a');`],
   ['session', 'session/load-tester', SESSION, `await find('h1', 'load-tester'); await find('.att');`],

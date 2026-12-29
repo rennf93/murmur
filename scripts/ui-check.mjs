@@ -35,7 +35,7 @@ const PAGES = [
   ['health', 'health', '.mach'],
   ['settings', 'settings', '.set-row'],
   ['search?q=limit', 'search', '.sr-hit'],
-  ['map', 'map', '.tr-thread'],
+  ['map', 'map', '.tr-team'],
   ['map/@team-api', 'map', '.tr-thread'],
   ['map?view=map', 'map', '.mp-svg .mp-name'],
   ['map/@team-api?view=map', 'map', '.mp-svg .mp-name'],
@@ -212,6 +212,8 @@ const STATES = [
   ['search-hash', 'search?q=4f2a9c1', '.cm-row', ['[data-k="deeper"]'], '.cm-list'],
   ['search-deeper', 'search?q=limit', '[data-k="deeper"]', ['press:[data-k="deeper"]', '.cm-text'], '[data-k="deeper"]'],
   ['usage-assistant', 'usage', '.tbl tbody tr', ['.u-table[aria-label*="assistant"]'], '.u-table[aria-label*="assistant"]'],
+  ['map-direct', 'map/:direct', '.tr-thread', []],
+  ['map-thread', 'map/@team-api', '.tr-thread', ['press:.tr > li > ul > li:first-child > .tr-node > .tr-tw', '.tr-conv']],
   ['entire-form', 'settings', '[data-k="entire-setup"]', ENTIRE],
   ['entire-plan', 'settings', '[data-k="entire-setup"]', [...ENTIRE, 'press:.en > .win-foot .btn-primary', '.en-lines', entireFits]],
 ];

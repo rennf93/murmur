@@ -36,23 +36,27 @@ Beside **Needs attention**, **Since you left** and your groups stand **Right now
 
 ### The tree
 
-![The Map page as a tree: teams, their threads, and the conversations of an open one](assets/dashboard/tree-light.webp#only-light)
-![The Map page as a tree: teams, their threads, and the conversations of an open one](assets/dashboard/tree-dark.webp#only-dark)
+![The Map page as a tree: a point for each team, and the threads of the open one hanging from it as strands](assets/dashboard/tree-light.webp#only-light)
+![The Map page as a tree: a point for each team, and the threads of the open one hanging from it as strands](assets/dashboard/tree-dark.webp#only-dark)
 
-The tree lists each team, then **Direct channels**, then **No team**. Under a team stand its threads, the newest first, and a thread that grew out of another stands under it, at any depth. Threads that name each other as parents stand beside each other. A thread whose parent has no message in the period stands under its team.
+The tree starts from points: one for each team, then **Direct channels** and **No team**, each with its number of threads and of those somebody is waited for in. Under a shut point hang loose ends, one for each thread, at most 14. Press a point and its threads grow out of it as strands, to both sides of the page, the newest first. A thread that grew out of another hangs from that thread, further out, at any depth. Threads that name each other as parents stand beside each other. A thread whose parent has no message in the period hangs from its team.
 
-A thread says its title, **Resolved** or **Archived**, how many messages it had in the period and when the last one was. It names who is waited for, and has a colored edge where that is you. A team says how many threads it holds, in how many of them somebody is waited for and in how many of those it is you.
+One group is open at a time: another point changes to it, and the same point or Esc shuts it. The address names the open one (`/map/@team`, `/map/:direct`, `/map/:none`), so Back, a reload and a copied link show the same. **Open the group page** above the points (**Open Chat** for direct channels, **Open the thread list** for no team) leads to its own page.
+
+A strand is wider the more messages its thread has and thinner in a crowd, orange where the thread waits for you, and dashed to a fold. Point at a row and its strand lights up to the group. The round knot opens and shuts what hangs below: plus or minus, or a dot where nothing does.
+
+A thread says its title, **Resolved** or **Archived**, how many messages it had in the period and when the last one was. It names who is waited for, and has a colored ground where that is you.
 
 Open a thread for its conversations: each with its first line, who started it, the number of replies and who waits, and a link to it in Chat. With sub-threads beside them they are under **Conversations**. **Show earlier ones** loads older ones. A purpose shows as a second line once the thread was opened.
 
 Threads with nothing new for 48 hours in which nobody is waited for fold into one line, such as **12 quiet threads**; resolved and archived ones fold the same way.
 
 - **Hour**, **Day**, **Week** or **All** choose the period, as for the picture.
-- **Find a session, group or thread** leaves what matches, the way to it and what stands under it, and Enter goes to the first. It matches titles, thread numbers, groups, people and the first lines of loaded conversations.
-- A session, group or thread chosen on the picture stays chosen: only its threads are shown. **Only threads of ...** at the top, or Esc, clears it.
+- **Find a session, group or thread** opens the first group with a match, fades those without one, leaves what matches, the way to it and what stands under it, and Enter goes to the first. It matches titles, thread numbers, groups, people and the first lines of loaded conversations.
+- A session or thread chosen on the picture stays chosen: only its threads are shown. **Only threads of ...** at the top, or Esc, clears it. A group chosen there is the open one.
 - The download button saves the list of threads as HTML, CSV or JSON.
 
-With the keyboard, Up and Down go from line to line, Right opens a line or goes into it, Left closes it or goes to the line it stands under, Home and End go to the first and last, and Enter follows the link. From 1024 px wide each level is a column, narrower the levels are indented.
+With the keyboard, Up and Down go from line to line, Right opens a line or goes into it, Left closes it or goes to the line it stands under, Home and End go to the first and last, and Enter follows the link. From 1024 px wide the points stand in a row and the strands hang to both sides; narrower the points stand below each other and the strands hang to one side.
 
 The tree takes at most the 500 newest threads of the period and says so when there are more.
 
