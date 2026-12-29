@@ -4,33 +4,47 @@ import { elsewhere, h, icon } from './dom.js';
 import { nameOf, now, plural, timeEl } from './format.js';
 import { chat, group, thread, withAsked } from './links.js';
 import { buildTree, childrenOf, step } from './map-tree.js';
+import { talkStore } from './tree-talks.js';
 
 const TOPS = ['team', 'direct', 'none'];
 const listed = () => withAsked(chat(), { list: 'threads' });
 const href = (n) => {
   if (n.kind === 'team') return group(n.name);
-  if (n.kind === 'thread' || n.kind === 'talks') return thread(n.thread.threadId);
+  if (n.kind === 'conv') return thread(n.thread.threadId) + '/c' + n.root.id;
+  if (n.thread) return thread(n.thread.threadId);
   return n.kind === 'direct' ? chat() : listed();
 };
 const named = (handles) => handles.map(nameOf).join(', ');
+const waits = (handles) => (handles.length ? 'Waits for ' + named(handles) : '');
 const badge = (text, tip) => h('span', { class: 'badge', tip, text });
 const KIND_SAYS = { General: 'Opened without a topic: these people go on in it', Topic: 'A piece of work of its own' };
 
+/** A conversation, or the row that stands where the conversations of a thread are not all there. */
+function talkSays(n) {
+  if (n.kind === 'conv') {
+    const r = n.root;
+    return { title: r.firstLine || '(no text)', badges: [], meta: [nameOf(r.sender), plural(r.replies, 'reply', 'replies')],
+      at: r.lastReplyAt ?? r.createdAt, warn: waits(r.waitsFor) };
+  }
+  const title = n.kind === 'more' ? 'Show ' + plural(n.count, 'earlier one', 'earlier ones')
+    : n.kind === 'fail' ? 'Could not load them, try again' : n.kind === 'wait' ? 'Loading\u2026' : 'Conversations';
+  return { title, badges: [], meta: n.error ? [n.error] : [] };
+}
 /** What a node says: its title, badges, purpose and the line below; `warn` where somebody waits. */
-function saysOf(n) {
+function saysOf(n, talks) {
   if (n.kind === 'thread') {
     const t = n.thread;
     const kind = t.direct !== undefined ? null : t.general ? 'General' : 'Topic';
     return { title: t.title, badges: [kind, t.state === 'resolved' && 'Resolved', t.archived && 'Archived'].filter(Boolean),
-      purpose: t.purpose, meta: [plural(t.messages, 'message', 'messages')], at: t.at,
-      warn: t.waitsFor.length ? 'Waits for ' + named(t.waitsFor) : '' };
+      purpose: t.purpose ?? talks(t.threadId)?.purpose, meta: [plural(t.messages, 'message', 'messages')], at: t.at,
+      warn: waits(t.waitsFor) };
   }
   if (TOPS.includes(n.kind)) {
     return { title: n.kind === 'team' ? n.name : n.kind === 'direct' ? 'Direct channels' : 'No team', badges: [],
       meta: [plural(n.count, 'thread', 'threads')], warn: n.waiting ? n.waiting + (n.waiting === 1 ? ' waits' : ' wait') : '' };
   }
   if (n.kind === 'fold') return { title: n.count + ' ' + n.cls + (n.count === 1 ? ' thread' : ' threads'), badges: [], meta: [] };
-  return { title: 'Conversations', badges: [], meta: [] };
+  return talkSays(n);
 }
 function content(said) {
   return [
@@ -65,10 +79,7 @@ function wire(el, tree) {
     const key = a.dataset.key;
     tree.use(key);
     // A fold opens where it is; its link is for a new tab.
-    if (['fold', 'talks'].includes(tree.rows().get(key).node.kind) && !elsewhere(e)) {
-      e.preventDefault();
-      tree.toggle(key);
-    }
+    if (!elsewhere(e) && tree.act(key)) e.preventDefault();
   });
 }
 
@@ -81,7 +92,7 @@ function make(key) {
   return row;
 }
 /** Where it stands is set each time; what it says is drawn only when that changed. */
-function update(row, node, { level, pos, size, open, up }) {
+function update(row, node, { level, pos, size, open, up, talks }) {
   Object.assign(row, { node, open, up });
   row.a.setAttribute('href', href(node));
   for (const [k, v] of [['aria-level', level], ['aria-posinset', pos], ['aria-setsize', size]]) row.a.setAttribute(k, String(v));
@@ -92,7 +103,7 @@ function update(row, node, { level, pos, size, open, up }) {
     row.a.setAttribute('aria-expanded', String(open));
     row.a.setAttribute('aria-owns', row.group.id);
   }
-  const said = saysOf(node);
+  const said = saysOf(node, talks);
   const sig = JSON.stringify([said, open]);
   if (row.sig === sig) return;
   row.sig = sig;
@@ -107,8 +118,10 @@ function patch(tree, list, nodes, level, up) {
     tree.rows.set(node.key, row);
     const kids = childrenOf(node, tree.talks);
     const open = kids.length ? tree.isOpen(node) : null;
-    update(row, node, { level, pos: i + 1, size: nodes.length, open, up });
+    update(row, node, { level, pos: i + 1, size: nodes.length, open, up, talks: tree.talks });
     if (list.children[i] !== row.li) list.insertBefore(row.li, list.children[i] ?? null);
+    // Its conversations are on the page: read them, and again when it has moved on.
+    if (open && (node.kind === 'talks' || (node.kind === 'thread' && !node.kids.length))) tree.store.ensure(node.thread);
     patch(tree, row.group, open ? kids : [], level + 1, node.key);
   });
   while (list.children.length > nodes.length) list.lastElementChild.remove();
@@ -116,8 +129,10 @@ function patch(tree, list, nodes, level, up) {
 
 export function treeView() {
   const opened = new Map();
-  const tree = { rows: new Map(), old: new Map(), talks: () => ({ roots: [] }),
+  const tree = { rows: new Map(), old: new Map(),
     isOpen: (n) => opened.get(n.key) ?? (TOPS.includes(n.kind) || (n.kind === 'thread' && n.kids.length > 0)) };
+  tree.store = talkStore(() => paint());
+  tree.talks = tree.store.get;
   let threads = [];
   let current = null;
   const el = h('ul', { class: 'tr', role: 'tree', 'aria-label': 'Teams, their threads and what grew out of them' });
@@ -150,6 +165,15 @@ export function treeView() {
     opened.set(key, !row.open);
     paint();
   }
-  wire(el, { rows: () => tree.rows, items, toggle, focusAt, use: (key) => { current = key; } });
+  /** A click on a row that does something here; false for one whose link is followed. */
+  function act(key) {
+    const { node } = tree.rows.get(key);
+    if (node.kind === 'fold' || node.kind === 'talks') toggle(key);
+    else if (node.kind === 'more') tree.store.earlier(node.thread);
+    else if (node.kind === 'fail') tree.store.retry(node.thread);
+    else return false;
+    return true;
+  }
+  wire(el, { rows: () => tree.rows, items, toggle, focusAt, act, use: (key) => { current = key; } });
   return { el, paint };
 }
