@@ -1405,12 +1405,12 @@ export class MurmurCore {
   }
 
   // Marks the owner's copy done, as their ack would.
-  private done(sessionId: number, open: { threadId: number; messageId: number }): void {
+  private done(sessionId: number, open: { threadId: number; root: number; messageId: number }): void {
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
     // Nothing pulls the owner's mail, so it may still be queued, which ack passes over.
     this.read(owner, [open.messageId]);
     this.ack(owner, [open.messageId]);
-    this.store.dropOpenQuestion(sessionId, open.threadId);
+    this.store.dropOpenQuestion(sessionId, open.threadId, open.root);
   }
 
   // Full bodies for the requested messages the handle was addressed in,

@@ -1219,7 +1219,9 @@ export class Broker {
       const { group, name } = this.store.threadMeta(t.threadId)!;
       return { ...t, group, name, ...this.core.titled(t.threadId) };
     });
-    const waits = result.handle === conn.handle ? { waits: this.store.waitingOwner(result.handle).map(({ conversation, id }) => ({ conversation, id })) } : {};
+    const waits = result.handle === conn.handle
+      ? { waits: this.store.waitingOwner(result.handle).map(({ conversation, id, root }) => ({ conversation, id, ...(root === undefined ? {} : { root }) })) }
+      : {};
     return { ...result, threads, upTo: this.store.newestMessageId(), ...waits };
   }
 

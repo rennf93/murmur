@@ -557,13 +557,14 @@ END;
 `;
 
 // A question, action or blocker (m) still unread by a recipient (d) that has
-// written nothing in the thread (t), or the one that goes on from it, since. A
-// resolved or archived thread asks nothing.
+// written nothing in the thread (t), or the one that goes on from it, since. In a
+// channel or a general thread only what it wrote in the same conversation counts.
+// A resolved or archived thread asks nothing.
 const OWED_SQL =
   "m.to_all = 0 AND m.kind IN ('question', 'action', 'blocker') AND d.state IN ('queued','sent','delivered') " +
-  'AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.thread_id AND a.seq > m.seq AND a.sender = d.recipient AND (a.is_reply = 1 OR a.in_reply_to IS NULL)) ' +
+  'AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.thread_id AND a.seq > m.seq AND a.sender = d.recipient AND (a.is_reply = 1 OR a.in_reply_to IS NULL) AND (NOT ' + CONV_SQL + ' OR a.root = m.root)) ' +
   'AND NOT EXISTS (SELECT 1 FROM threads c JOIN messages a ON a.thread_id = c.id WHERE c.continues = m.thread_id AND a.id > m.id AND a.sender = d.recipient ' +
-  'AND (a.is_reply = 1 OR a.in_reply_to IS NULL)) ' +
+  'AND (a.is_reply = 1 OR a.in_reply_to IS NULL) AND (NOT ' + CONV_SQL + ' OR a.root = m.root)) ' +
   'AND m.sender != d.recipient AND t.state IS NULL AND t.archived_at IS NULL';
 
 // The same, and nobody waits for an archived session.
@@ -862,6 +863,8 @@ export interface ConversationPart {
 }
 
 export interface Waiting {
+  // Only in a channel or a general thread.
+  root?: number;
   conversation: number;
   threadId: number;
   id: number;
@@ -2453,19 +2456,22 @@ export class Store {
       .run(repo, sha, model, at, JSON.stringify({ open, dropped }), tokens);
   }
 
-  openQuestions(sessionId: number): Array<{ threadId: number; messageId: number; fresh: boolean; window: boolean }> {
-    const recs = this.stmt('SELECT thread_id, message_id, fresh, window FROM open_questions WHERE session_id = ? ORDER BY message_id')
-      .all(sessionId) as Array<{ thread_id: number; message_id: number; fresh: number; window: number }>;
-    return recs.map((r) => ({ threadId: r.thread_id, messageId: r.message_id, fresh: r.fresh === 1, window: r.window === 1 }));
+  // root: the conversation in a channel or a general thread, else 0.
+  openQuestions(sessionId: number): Array<{ threadId: number; root: number; messageId: number; fresh: boolean; window: boolean }> {
+    const recs = this.stmt('SELECT thread_id, root, message_id, fresh, window FROM open_questions WHERE session_id = ? ORDER BY message_id')
+      .all(sessionId) as Array<{ thread_id: number; root: number; message_id: number; fresh: number; window: number }>;
+    return recs.map((r) => ({ threadId: r.thread_id, root: r.root, messageId: r.message_id, fresh: r.fresh === 1, window: r.window === 1 }));
   }
 
   putOpenQuestion(sessionId: number, threadId: number, messageId: number, window: boolean): void {
-    this.stmt('INSERT OR REPLACE INTO open_questions (session_id, thread_id, message_id, fresh, window) VALUES (?, ?, ?, 1, ?)')
-      .run(sessionId, threadId, messageId, window ? 1 : 0);
+    this.stmt(
+      'INSERT OR REPLACE INTO open_questions (session_id, thread_id, root, message_id, fresh, window) VALUES (?, ?, ' +
+      'coalesce((SELECT m.root FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ? AND ' + CONV_SQL + '), 0), ?, 1, ?)',
+    ).run(sessionId, threadId, messageId, messageId, window ? 1 : 0);
   }
 
-  dropOpenQuestion(sessionId: number, threadId: number): void {
-    this.stmt('DELETE FROM open_questions WHERE session_id = ? AND thread_id = ?').run(sessionId, threadId);
+  dropOpenQuestion(sessionId: number, threadId: number, root = 0): void {
+    this.stmt('DELETE FROM open_questions WHERE session_id = ? AND thread_id = ? AND root = ?').run(sessionId, threadId, root);
   }
 
   // The next turn began: what is open was copied in an earlier one.
@@ -2493,13 +2499,17 @@ export class Store {
   }
 
   // Replies since sinceMs that the handle did not get and was not told of, newest first. CROSS JOIN and +:
-  // by the index on recent replies, never whole threads or the whole table.
+  // by the index on recent replies, never whole threads or the whole table. In a channel or a general thread, only
+  // those of conversations it wrote or received in.
   unheardReplies(handle: string, sinceMs: number): MessageRow[] {
     const recs = this.stmt(
-      'SELECT m.* FROM messages m CROSS JOIN told t ON t.handle = ? AND t.thread_id = m.thread_id AND m.seq > t.seq ' +
+      'SELECT m.* FROM messages m CROSS JOIN told s ON s.handle = ? AND s.thread_id = m.thread_id AND m.seq > s.seq ' +
       'WHERE m.in_reply_to IS NOT NULL AND m.created_at >= ? AND m.sender <> ? ' +
-      'AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id AND d.recipient = ?) ORDER BY +m.id DESC',
-    ).all(handle, sinceMs, handle, handle) as MessageRecord[];
+      'AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id AND d.recipient = ?) ' +
+      'AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = m.thread_id AND ' + CONV_SQL + ' AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.root = m.root ' +
+      'AND (x.sender = ? OR EXISTS (SELECT 1 FROM deliveries y WHERE y.message_id = x.id AND y.recipient = ?)))) ' +
+      'ORDER BY +m.id DESC',
+    ).all(handle, sinceMs, handle, handle, handle, handle) as MessageRecord[];
     return recs.map(toMessageRow);
   }
 
@@ -2625,14 +2635,17 @@ export class Store {
     return { messages: recs.map(toMessageRow), unreadTotal };
   }
 
-  // Per conversation, the newest message that waits for the owner.
+  // Per conversation, the newest message that waits for the owner. In a channel or a general thread a conversation is
+  // one root, keyed -root; elsewhere the thread, keyed by its first part.
   waitingOwner(owner: string): Waiting[] {
     // With MAX() the other columns are those of that row.
-    return this.stmt(
-      'SELECT ' + FIRST_PART_SQL.replace('?', 'm.thread_id') + ' AS conversation, m.thread_id AS threadId, MAX(m.id) AS id, m.sender, ' +
+    const rows = this.stmt(
+      'SELECT CASE WHEN ' + CONV_SQL + ' THEN -m.root ELSE ' + FIRST_PART_SQL.replace('?', 'm.thread_id') + ' END AS conversation, ' +
+      'CASE WHEN ' + CONV_SQL + ' THEN m.root END AS root, m.thread_id AS threadId, MAX(m.id) AS id, m.sender, ' +
       't.group_name AS "group", m.body, m.created_at AS createdAt ' +
       WAITING_FROM_SQL + ' WHERE d.recipient = ? AND ' + WAITING_SQL + ' GROUP BY 1 ORDER BY 1',
-    ).all(owner) as Waiting[];
+    ).all(owner) as Array<Omit<Waiting, 'root'> & { root: number | null }>;
+    return rows.map(({ root, ...w }) => (root === null ? w : { ...w, root }));
   }
 
   ntfySent(conversation: number): Sent | null {

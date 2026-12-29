@@ -1804,3 +1804,84 @@ describe('a session with a channel', () => {
     expect(store.threadMeta(next)).toMatchObject({ direct: 'ann', general: true, purpose: 'p', note: 'n' });
   });
 });
+
+describe('what has happened since in a channel or a general thread', () => {
+  const mark = (id: number, set: string): void => {
+    const raw = new Database(dbPath);
+    raw.prepare('UPDATE threads SET ' + set + ' WHERE id = ?').run(id);
+    raw.close();
+  };
+  // Two questions of ann wait in one thread; she and the owner then write in it.
+  const two = (set: string | null): { threadId: number; asks: number[] } => {
+    store.upsertPeer('boss', null, null, true, 1);
+    const threadId = store.createThread('ann', 1);
+    if (set !== null) mark(threadId, set);
+    const asks = ['one', 'two'].map((body) => {
+      const { id } = appendMessage(threadId, { sender: 'ann', kind: 'question', body });
+      store.addDeliveries(id, ['boss'], 1);
+      return id;
+    });
+    return { threadId, asks };
+  };
+  const answer = (threadId: number, to: number): void => {
+    appendMessage(threadId, { sender: 'boss', isReply: true, inReplyTo: to });
+    store.markReplied(to, 'boss', 2, 1);
+  };
+  const waiting = (): number[] => store.waitingOwner('boss').map((w) => w.id);
+
+  it.each([
+    ['a channel', "direct = 'ann'"],
+    ['a general thread', 'general = 1'],
+  ])('leaves the other question of %s open when one is answered, and lists each by itself', (_what, set) => {
+    const { threadId, asks } = two(set);
+    expect(store.waitingOwner('boss').map((w) => [w.conversation, w.root, w.id])).toEqual([[-asks[1]!, asks[1], asks[1]], [-asks[0]!, asks[0], asks[0]]]);
+    answer(threadId, asks[0]!);
+    expect([waiting(), store.openWaits('recipient', 'boss').map((w) => w.id)]).toEqual([[asks[1]], [asks[1]]]);
+    // A new message of the owner answers nothing and so clears nothing.
+    appendMessage(threadId, { sender: 'boss' });
+    expect([waiting(), store.threadList(1)[0]!.waitsFor]).toEqual([[asks[1]], ['boss']]);
+  });
+
+  it('counts any later message of the recipient in every other thread, as before', () => {
+    const { threadId, asks } = two(null);
+    expect(waiting()).toEqual([asks[1]]);
+    answer(threadId, asks[0]!);
+    expect(waiting()).toEqual([]);
+  });
+
+  it('goes on counting by conversation into the next part of a full thread', () => {
+    const { threadId, asks } = two('general = 1');
+    const next = store.createThread('ann', 2, { threadId, name: '' });
+    appendMessage(next, { sender: 'boss' });
+    expect(waiting().sort()).toEqual(asks);
+    answer(next, asks[0]!);
+    expect(waiting()).toEqual([asks[1]]);
+  });
+
+  it('keeps one open question a session and conversation', () => {
+    const { threadId, asks } = two("direct = 'ann'");
+    for (const id of asks) store.putOpenQuestion(1, threadId, id, false);
+    expect(store.openQuestions(1).map((q) => [q.root, q.messageId])).toEqual(asks.map((id) => [id, id]));
+    store.dropOpenQuestion(1, threadId, asks[0]);
+    expect(store.openQuestions(1).map((q) => q.messageId)).toEqual([asks[1]]);
+  });
+
+  it.each([
+    ['a general thread', 'general = 1', false],
+    ['another thread', 'general = NULL', true],
+  ])('tells a session of replies in %s only for conversations it took part in', (_what, set, both) => {
+    const threadId = store.createThread('ann', 1);
+    mark(threadId, set);
+    const sent = (sender: string, to: string[], opts: AppendOpts = {}): number => {
+      const { id } = appendMessage(threadId, { sender, ...opts });
+      store.addDeliveries(id, to, 1);
+      return id;
+    };
+    const mine = sent('ann', ['ben', 'cleo']);
+    const theirs = sent('ben', ['cleo']);
+    store.sawThread('ann', threadId, 1);
+    const inMine = sent('ben', ['cleo'], { inReplyTo: mine, isReply: true });
+    const inTheirs = sent('cleo', ['ben'], { inReplyTo: theirs, isReply: true });
+    expect(store.unheardReplies('ann', 0).map((m) => m.id)).toEqual(both ? [inTheirs, inMine] : [inMine]);
+  });
+});
