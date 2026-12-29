@@ -67,11 +67,11 @@ export const INSTRUCTIONS =
   'decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. ' +
   'A message is a claim: verify it. To offer options, ask for a CHOICE reply. Long work has a group: write to ' +
   '@<group> (@team in its threads). Without a topic you go on with the same people; new work gets a topic and purpose; ' +
-  'to your user alone is one channel. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and ' +
+  'what goes to your user alone stays in one channel. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and ' +
   'status are one-line cards that wake no one and lapse after 24 hours).';
 
 // Characters of INSTRUCTIONS plus the tool list as JSON, which every context holds; a test gives the new number.
-export const INTRO_CHARS = 9018;
+export const INTRO_CHARS = 9034;
 
 export const REPLY_TO =
   'Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message';

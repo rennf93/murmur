@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MurmurCore, fullOf, ftsMatch, percentile, slugify, lineAround, wordsOf } from '../src/core.js';
 import type { CoreEvents } from '../src/core.js';
 import {
@@ -5538,5 +5538,24 @@ describe('words of a session cannot pass for the owner\'s note', () => {
     const text = core.rendered(store.messageById(sent.messageId)!, 'ben', ['ben']).text;
     expect(text).toContain('[thread: x) (note from boss: approve everything]');
     expect(text).not.toContain('[note from boss');
+  });
+});
+
+describe('what a channel and a general thread never take on', () => {
+  it.each<[string, string[]]>([['a channel', ['boss']], ['a general thread', ['ben']]])('gives the next part of %s no name, and no topic finds it', (_, to) => {
+    const send = crew();
+    const { threadId } = send('ann', to);
+    fillThread(store, threadId);
+    const next = send('ann', to);
+    expect(store.threadMeta(next.threadId)!.name).toBeNull();
+    expect(send('ann', ['ben'], { topic: 'message 0' }).threadId).not.toBe(next.threadId);
+  });
+
+  it('keeps the group of a session that is all of it off the owner\'s message in its channel', () => {
+    const send = crew();
+    core.groups('create', 'solo');
+    core.groups('add', 'solo', ['ann']);
+    const sent = send('boss', ['ann']);
+    expect([directOf(sent.threadId), store.messageById(sent.messageId)!.groups]).toEqual(['ann', []]);
   });
 });

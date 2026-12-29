@@ -1721,7 +1721,7 @@ export class Store {
     const mine = group !== null ? '' :
       ' AND t.id IN (SELECT thread_id FROM messages WHERE sender = ? UNION SELECT r.thread_id FROM deliveries d JOIN messages r ON r.id = d.message_id WHERE d.recipient = ?)';
     const rows = this.stmt(
-      'SELECT t.id, t.name, t.state, t.archived_at FROM threads t WHERE t.group_name IS ? AND t.name IS NOT NULL AND t.ask_id IS NULL' + mine +
+      'SELECT t.id, t.name, t.state, t.archived_at FROM threads t WHERE t.group_name IS ? AND t.name IS NOT NULL AND t.ask_id IS NULL AND t.direct IS NULL AND t.general IS NULL' + mine +
       ' ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.thread_id = t.id) DESC',
     ).all(group, ...(group !== null ? [] : [participant, participant])) as Array<{ id: number; name: string; state: string | null; archived_at: number | null }>;
     return rows.map((r) => ({ id: r.id, name: r.name, open: r.state === null && r.archived_at === null }));

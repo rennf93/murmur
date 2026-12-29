@@ -835,11 +835,11 @@ export class MurmurCore {
       ? (aimed[0] as string)
       // One the sender is not in never becomes the thread's.
       : this.groupFor(sender, mine.length === 0 ? sentGroups : sentGroups.filter((g) => !this.onlyOwnerStarts(sender, g)));
-    // A send to one group, with no thread named, continues that group's conversation,
-    // unless the sender belongs to other groups only.
-    const group = plain && groups.length === 1 && this.writesInto(sender, groups[0] as string) ? (groups[0] as string) : null;
     // What goes to the owner alone, and what the owner writes to one session alone, goes to that session's channel.
     const channel = arg.threadId !== null || tags.everyone || resolved.groups.length > 0 ? null : this.channelFor(sender, arg, written, tags.names, topic);
+    // A send to one group, with no thread named, continues that group's conversation,
+    // unless the sender belongs to other groups only.
+    const group = channel === null && plain && groups.length === 1 && this.writesInto(sender, groups[0] as string) ? (groups[0] as string) : null;
     let existing = channel === null ? arg.threadId : this.store.channelOf(channel);
     let closedTopic = false;
     if (channel !== null) {
@@ -878,7 +878,8 @@ export class MurmurCore {
     }
     const at = existing ?? continues;
     const begins = (existing === null && continues === undefined) || closedTopic;
-    const sentTo = [...groups, ...full.groups];
+    // A channel belongs to no group, also where its session is all of one.
+    const sentTo = channel === null ? [...groups, ...full.groups] : [];
     this.checkStarts(sender, [...(begins ? [target] : []), ...(plain ? sentTo : sentTo.filter((g) => g !== target))]);
     const here = this.within(at, sender, wanted, (h) => direct.has(h));
     const recipients = here.names;
@@ -895,7 +896,8 @@ export class MurmurCore {
     let threadId: number;
     let left: string | null = null;
     if (existing === null) {
-      const from = continues === undefined ? undefined : { threadId: continues, name: this.titleOf(continues) };
+      // A channel has no name, and a general thread with one would pass for a topic.
+      const from = continues === undefined ? undefined : { threadId: continues, name: this.isLane(continues) ? '' : this.titleOf(continues) };
       // Before the next part exists: the page is of the parts so far.
       left = continues === undefined ? null : this.handoffFor(continues);
       threadId = this.store.createThread(sender, ts, from, from === undefined ? owned : null);
@@ -934,7 +936,7 @@ export class MurmurCore {
       via: arg.via ?? null,
       kind: arg.kind ?? null,
       supersedes: arg.supersedes ?? null,
-      groups: [...new Set([...groups, ...full.groups])],
+      groups: [...new Set(sentTo)],
       toAll: tags.everyone,
       ownerBy: this.ownerBy(sender, arg.dashboard),
       createdAt: ts,
@@ -1177,6 +1179,11 @@ export class MurmurCore {
   }
 
   // What the thread that goes on from a full one is called: its name, else its first line.
+  private isLane(threadId: number): boolean {
+    const { direct, general } = this.store.threadMeta(threadId) as ThreadMeta;
+    return direct !== undefined || general !== undefined;
+  }
+
   private titleOf(threadId: number): string {
     const name = this.store.threadMeta(threadId)!.name;
     if (name !== null) {
@@ -1268,7 +1275,8 @@ export class MurmurCore {
     const { purpose, note } = this.store.threadMeta(threadId) as ThreadMeta;
     const owner = this.store.listPeers().find((p) => p.isOwner)?.handle;
     return [
-      ...(purpose === undefined ? [] : ['[thread: ' + purpose + ']']),
+      // A session wrote the purpose: it can neither close its mark nor open one that reads as the owner's.
+      ...(purpose === undefined ? [] : ['[thread: ' + purpose.replaceAll('[', '(').replaceAll(']', ')') + ']']),
       ...(note === undefined ? [] : ['[note from ' + String(owner) + ': ' + note.replace(/\s*\n\s*/g, ' ') + ']']),
     ].map((part) => ' ' + part).join('');
   }
