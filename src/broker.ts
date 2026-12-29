@@ -2227,7 +2227,8 @@ export class Broker {
     } else if (kind === 'lookup') {
       plain = JSON.stringify(this.core.threadView((result as ThreadResult).threadId, null, true)).length;
     }
-    this.core.countServed(conn.handle, kind, chars, kind === 'result' ? chars : 0, plain);
+    // A thread read may carry the handoff murmur wrote.
+    this.core.countServed(conn.handle, kind, chars, kind === 'result' ? chars : (result as ThreadResult).handoff?.length ?? 0, plain);
   }
 
   private replyOk(socket: Socket, id: number, result: unknown): void {
