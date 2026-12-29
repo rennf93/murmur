@@ -1693,7 +1693,6 @@ button.sr-old { cursor: pointer; }
 @media (pointer: coarse) { .tr-tw { width: 36px; height: 36px; } .tr-a { min-height: 36px; } }
 .mp-as { grid-template-columns: 1fr 1fr; }
 @media (max-width: 767.98px) { .mp-as { flex: 1 0 100%; } }
-/* Compactions on the Sessions page. */
 .cmp { display: inline-flex; flex-direction: column; gap: 0; }
 .th-sort { display: inline-flex; align-items: center; gap: 2px; min-height: 24px; color: inherit; font: inherit; }
 @media (min-width: 1024px) { .sort-chip:not(.on-cards) { display: none; } }
