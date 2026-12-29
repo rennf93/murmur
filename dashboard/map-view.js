@@ -1,6 +1,6 @@
 /* The map as a thing to move about in: where the camera looks, what the pointer does, and the settling frame by
    frame. */
-import { px, reduced } from './dom.js';
+import { px, reduced, elsewhere } from './dom.js';
 import { fit, place, run, separate, stepsAFrame } from './map-layout.js';
 import { painter, svg } from './map-draw.js';
 
@@ -40,9 +40,13 @@ function pointing(root, on, view) {
   function up(e) {
     if (!pointers.delete(e.pointerId) || pointers.size) return;
     if (drag.point) drag.point.held = false;
-    if (!drag.far && e.type === 'pointerup') on.choose(drag.id);
+    // With a key held the point's own link opens a tab.
+    if (!drag.far && e.type === 'pointerup' && !elsewhere(e)) on.choose(drag.id);
     drag = null;
   }
+  root.addEventListener('click', (e) => { if (!elsewhere(e)) e.preventDefault(); });
+  // A browser would drag the link away from the pointer that moves the point.
+  root.addEventListener('dragstart', (e) => e.preventDefault());
   root.addEventListener('pointerdown', down);
   root.addEventListener('pointermove', move);
   root.addEventListener('pointerup', up);

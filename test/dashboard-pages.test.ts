@@ -163,7 +163,7 @@ describe('the Usage page', () => {
     const tile = host.find((n) => n.className === 'kpi')[0]!;
     vi.stubGlobal('MouseEvent', class { constructor(readonly type: string, readonly init: { metaKey: boolean }) {} });
     const got: unknown[] = [];
-    (tile.listeners.click as (e: object) => void)({ metaKey: true, target: { closest: () => (hit ? {} : null) },
+    (tile.listeners.click as (e: object) => void)({ metaKey: true, target: { closest: (sel: string) => (hit && sel !== 'a' ? {} : null) },
       currentTarget: { querySelector: () => ({ dispatchEvent: (e: { type: string; init: { metaKey: boolean } }) => got.push([e.type, e.init.metaKey]) }) } });
     expect(got).toEqual(sent);
   });

@@ -32,6 +32,8 @@ Beside **Needs attention**, **Since you left** and your groups stand **Right now
 
 The top bar of every page says **3 waiting** while messages wait for you; on a phone it shows the icon and the number. Press it, or `w`, to open the oldest one in its thread, with the conversation box answering it. The next press opens the next one, and after the last one the first again. Pointing at it says which message is next and where it stands, as in **1 of 3**. `g` then `w` still opens the list in Chat.
 
+Where a name, a group or a count stands on screen, it leads to its page and opens in a new tab like any link: a sender's name and picture to the session, `@group` under **To** to the group, a decision and the name under it to the message, **waiting** under a group's name to its threads, **messages wait** beside an offline member to the session, and the numbers on **Health** and **Usage** to their lists. A name inside the text of a message stays text.
+
 ## See who works with whom
 
 **Map** (`g` then `m`, or the rail) shows the bus in two ways, **Tree** and **Map**. It opens on the tree; the switch at the top changes it, the browser keeps your choice, and the address of the picture ends in `?view=map`.

@@ -8,6 +8,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 - Side panels can be pulled wider: the thread list, a thread's details, the open conversation and the list beside the map. Drag the edge, or click it to switch between the usual width and the widest; the arrow keys, Home, End and Enter do the same. The browser keeps each width.
 - **N waiting** in the top bar of every page shows how many messages wait for you. A press, or `w`, opens the oldest one in its thread with the box answering it; the next press goes to the next one.
+- Names, `@groups` and counts on screen are links: a sender's name or picture opens the session, `@group` in **To** opens the group, a decision or its row opens the message, a group's **waiting** count opens its threads, **N messages wait** opens the session, the numbers on Health and Usage lead to their lists, and a name in the map opens its point in a new tab.
 
 ### Changed
 

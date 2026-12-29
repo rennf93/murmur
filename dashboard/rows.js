@@ -54,6 +54,12 @@ export const tileLink = (label, href, go) => h('a', { class: 'kpi-go', href, 'da
   e.preventDefault();
   go();
 } });
+/** A tile's number leads where its name does; the keyboard and a screen reader have the name. */
+export const tileNum = (href, go, value) => h('a', { class: 'kpi-num', href, tabindex: '-1', tip: 'Go to the list this counts', onclick: (e) => {
+  if (elsewhere(e)) return;
+  e.preventDefault();
+  go();
+} }, value);
 /** Where a tile leads: the panel's heading takes the focus and the wash of a linked message. */
 export function landAt(heading) {
   heading.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });

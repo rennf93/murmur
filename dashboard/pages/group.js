@@ -99,6 +99,13 @@ function paintTabs(g) {
   }));
 }
 
+/** The threads that wait stand first on the Threads tab. */
+function waitingLink(g) {
+  const { n, word } = unsettled(g);
+  return n ? h('a', { class: 'who-link', 'data-k': 'waiting', href: href(g.name), tip: 'Its threads, those that wait first', text: n + ' ' + word })
+    : n + ' ' + word;
+}
+
 /** Header, tabs and the shown tab. Called when the address changes and on every refresh. */
 function paintGroup(error) {
   // Renamed elsewhere: the same group, told by when it was made, under its new name.
@@ -127,9 +134,11 @@ function paintGroup(error) {
   nodes.save.hidden = oldBroker(g);
   if (takeNamed(g.name)) { el.pageTitle.tabIndex = -1; el.pageTitle.focus({ preventScroll: true }); }
   const gone = g.members.filter((hd) => (peerOf(hd) || {}).presence === 'offline').length;
-  nodes.meta.textContent = [plural(g.members.length, 'member', 'members') + (gone ? ', ' + gone + ' gone' : ''),
-    ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', unsettled(g).n + ' ' + unsettled(g).word]),
-    'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ') + youStart(g);
+  const said = [plural(g.members.length, 'member', 'members') + (gone ? ', ' + gone + ' gone' : ''),
+    ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', waitingLink(g)]),
+    'created ' + DATE_SHORT.format(g.createdAt) + youStart(g)];
+  // Said again only when it changed, so that the link keeps the focus.
+  draw(nodes.meta, said.map((x) => x.textContent ?? x).join(), () => said.flatMap((x, i) => (i ? [' \u00b7 ', x] : [x])));
   paintTabs(g);
   const on = nodes.tabs.querySelector('[aria-selected="true"]');
   if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });

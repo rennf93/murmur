@@ -2,12 +2,12 @@
 import { conversation, thread, where, withAsked } from './links.js';
 import { $, el, elsewhere, h, icon, nearBottom, reduced } from './dom.js';
 import { onRedraw, redraw, state } from './state.js';
-import { KIND_SAYS, TIME, VERDICT_SAYS, momentOf, nameOf, nameTip, plural, timeEl } from './format.js';
+import { KIND_SAYS, TIME, VERDICT_SAYS, momentOf, nameOf, plural, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, copyBtn, copyText, toast } from './windows.js';
 import { isMsgRef, openMessage, openRef, refTip, viewShown } from './jump.js';
 import { inline, renderBody } from './body.js';
-import { avatar, personItem, plusBtn } from './people.js';
+import { avatar, faceLink, groupBadge, nameLink, personItem, plusBtn } from './people.js';
 import {
   addEarlier, appendMessage, isWaiting, markDone, patchMessage, renameHandle, reopenThread, resolveThread, setBody, setDeliveries, threadCount
 } from './store.js';
@@ -154,7 +154,7 @@ function footLine(m) {
   const grps = m.groups || [];
   return h('div', { class: 'msg-foot' },
     grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }),
-      grps.map((g) => h('span', { class: 'badge grp', tip: 'Sent to the whole group', text: '@' + g })),
+      grps.map((g) => groupBadge(g, 'Sent to the whole group')),
       // An announcement would be a row of everyone.
       m.everyone ? h('span', { class: 'foot-all', text: 'everyone' }) : delivRow(dels)) : null,
     refs(m),
@@ -207,9 +207,9 @@ export function card(m, { inTalk = false, to = null } = {}) {
   const you = m.sender === state.owner;
   return h('article', { class: 'msg' + (isWaiting(m) ? ' waiting' : ''), id: (inTalk ? 'c-' : 'm-') + m.id, 'data-id': m.id, 'data-seq': m.seq,
     'aria-label': 'Message m' + m.id + ' from ' + nameOf(m.sender) },
-    avatar(m.sender, 'm'),
+    faceLink(m.sender, 'm'),
     h('div', { class: 'msg-main' },
-      h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), tip: nameTip(m.sender), text: nameOf(m.sender) }),
+      h('div', { class: 'msg-l1' }, nameLink(m.sender, 'msg-name' + (you ? ' you' : '')),
         timeEl(m.createdAt, 'msg-time'), badges(m),
         to ? h('a', { href: addressOf(m.threadId, { m: to }), class: 'msg-reply', tip: 'Jump to the message this replies to',
           onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openMessage(to); } }, icon('reply', 'xs'), 'to m' + to) : null),

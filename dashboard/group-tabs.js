@@ -204,17 +204,19 @@ export function decisionsTab(at) {
   input.value = q;
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { q = input.value.trim(); askFor({ q }); load(); }, 200); });
   const when = (ts) => h('time', { datetime: new Date(ts).toISOString(), tip: DATE_FULL.format(ts), text: DATE_SHORT.format(ts) });
-  const row = (m) => h('div', { class: 'att' + (m.supersededBy ? ' old' : '') },
+  // The name, the line and the row all open the message.
+  const toMsg = (m, text) => h('a', { class: 'who-link', href: thread(m.threadId, m.id), tip: 'Read it in its thread', text });
+  const row = (m) => rowLink(h('div', { class: 'att' + (m.supersededBy ? ' old' : '') },
     avatar(m.sender),
     h('div', { class: 'att-t' },
-      h('b', { text: m.firstLine }),
-      h('small', null, nameOf(m.sender) + ', ', when(m.createdAt), m.kind === 'pivot' ? ', pivot' : '',
+      h('b', null, toMsg(m, m.firstLine)),
+      h('small', null, toMsg(m, nameOf(m.sender)), ', ', when(m.createdAt), m.kind === 'pivot' ? ', pivot' : '',
         m.asked === undefined ? '' : ', asked from ' + (m.asked || 'outside'),
         m.supersededBy ? [', ', h('button', { type: 'button', class: 'lk', 'data-k': 'r' + m.id, tip: 'Open the newer message',
           onclick: () => openMessage(m.supersededBy),
           text: 'replaced by m' + m.supersededBy })] : null)),
     h('a', { class: 'btn btn-outline btn-s', href: thread(m.threadId, m.id), 'data-k': 'm' + m.id, 'aria-label': 'Open m' + m.id,
-      tip: 'Read it in its thread', text: 'Open' }));
+      tip: 'Read it in its thread', text: 'Open' })), thread(m.threadId, m.id));
   const paint = () => {
     foot.hidden = hits.length < DECISIONS_MAX;
     foot.textContent = 'The ' + DECISIONS_MAX + (q ? ' best matches.' : ' newest. Search to find an older one.');
@@ -244,8 +246,9 @@ function stateOf(p) {
   if (p.presence !== 'offline' || since == null) {
     return h('span', { class: 'pres' }, dot, STATE_WORD[p.presence] || p.presence, since != null ? timeEl(since, 'muted num', true) : null);
   }
-  const waits = p.backlog ? ', ' + plural(p.backlog, 'message waits', 'messages wait') : '';
-  return h('span', { class: 'pres' }, dot, 'Offline since ' + DATE_SHORT.format(since) + waits);
+  const waits = p.backlog ? [', ', h('a', { class: 'who-link', href: session(p.handle), tip: 'See what waits for it',
+    text: plural(p.backlog, 'message waits', 'messages wait') })] : null;
+  return h('span', { class: 'pres' }, dot, 'Offline since ' + DATE_SHORT.format(since), waits);
 }
 /** Under the members: who works beside them and is in no group. */
 function joiners(found, name, add) {

@@ -8,7 +8,7 @@ import { CHART_SAYS, PAGE, PICTURE, TABLE, downloadBtn } from '../download.js';
 import { copyBtn, openMenu } from '../windows.js';
 import { asked, session, usage, withAsked } from '../links.js';
 import { avatar } from '../people.js';
-import { clip, draw, failure, groupOf, landAt, layoutSwitch, muted, none, restartNote, rowLink, skeleton, tileLink } from '../rows.js';
+import { clip, draw, failure, groupOf, landAt, layoutSwitch, muted, none, restartNote, rowLink, skeleton, tileLink, tileNum } from '../rows.js';
 import { prefs } from '../prefs.js';
 import { behind } from '../usage-behind.js';
 import { why } from '../explain.js';
@@ -120,8 +120,10 @@ function tile(label, value, kind, line, explain, to) {
   // A panel may carry the same title: this key keeps the focus on the tile's own button.
   about.setAttribute('data-k', 'why:kpi:' + label);
   // With the keys held, so that a Cmd-click still opens a tab.
-  const through = (e) => e.target.closest('.num, .badge') && e.currentTarget.querySelector('.kpi-go').dispatchEvent(new MouseEvent('click', e));
-  return h('div', { class: 'kpi', onclick: through }, h('small', null, tileLink(label, to.href, to.go), about), h('b', null, value),
+  // The number is a link of its own.
+  const through = (e) => !e.target.closest('a') && e.target.closest('.num, .badge')
+    && e.currentTarget.querySelector('.kpi-go').dispatchEvent(new MouseEvent('click', e));
+  return h('div', { class: 'kpi', onclick: through }, h('small', null, tileLink(label, to.href, to.go), about), h('b', null, tileNum(to.href, to.go, value)),
     h('span', null, h('em', { class: 'badge ' + (kind === 'Measured' ? 'ok' : ''), tip: kind === 'Measured' ? MEASURED_SAYS : ESTIMATE_SAYS, text: kind }),
       ' ', h('span', { class: 'kpi-say', text: line })));
 }

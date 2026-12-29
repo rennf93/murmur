@@ -10,7 +10,7 @@ import { confirmFresh, copyBtn, here, once, openMenu, toast } from '../windows.j
 import { group, sessions as listAt, settings, thread, usage, visit, withAsked } from '../links.js';
 import { hand, handed, tell } from '../handover.js';
 import { setPageName } from '../rail.js';
-import { avatar } from '../people.js';
+import { avatar, nameLink } from '../people.js';
 import { groupCall, loadGroups, loadStatus } from '../store.js';
 import { openComposer } from '../compose.js';
 import { toList } from '../jump.js';
@@ -172,7 +172,7 @@ function paintWaiting(p) {
       : 'Nothing is waiting for this session.')];
     return [full, ...rows.slice(0, one.more).map((m) => h('div', { class: 'att' }, avatar(m.sender),
       h('div', { class: 'att-t' }, h('b', { text: m.firstLine || '(no text)' }),
-        h('small', null, nameOf(m.sender) + ', ', timeEl(m.createdAt))),
+        h('small', null, nameLink(m.sender), ', ', timeEl(m.createdAt))),
       h('a', { class: 'btn btn-outline btn-s', href: thread(m.threadId, m.id), 'data-k': 'w' + m.id, 'aria-label': 'Open m' + m.id,
         tip: 'Read it in its thread',
         text: 'Open' }))),

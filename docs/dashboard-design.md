@@ -110,6 +110,10 @@ Chat alone changes what it shows without a new document: choosing a thread swaps
 5. A conversation beside a thread is a place: in Chat `/chat/t12/c33`, on a page that borrows the thread view `?c=33`. A message in one is `m34` in the same two forms. Back closes it (`conversation.js`).
 6. A taste, not a place (table or cards, density, theme) is a preference of the browser (`prefs.js`), not part of the address.
 
+## Links
+
+A name, a group or a count on screen is a real link, so a new tab works and Back returns to the same place. `people.js` has the one helper for each: `nameLink`, `faceLink` (out of the keyboard's way, the name beside it is the link) and `groupBadge`; a tile's number is `tileNum` in `rows.js`. The owner and a handle nobody has stay text. Inside message text, `prose.js` links ids and tags only.
+
 ## What waits
 
 The pill in the top bar (`waiting.js`) is a link to the next waiting message, hidden at none. The walk is `nextWaiting` in `store.js`: the first one after the message that is open, by time and then id, and after the last the first. `owed()` there is the list, oldest first. The message it opens is answered by the conversation box, which does not take the keys, so `w` goes on.

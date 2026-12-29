@@ -1,10 +1,25 @@
 /* Avatars, stacks of them and the list behind a "+N". */
 import { h, icon } from './dom.js';
 import { state } from './state.js';
-import { GROUP_SAYS, PRES_WORD, SESSION_SAYS, initials, nameOf, peerOf } from './format.js';
+import { GROUP_SAYS, PRES_WORD, SESSION_SAYS, initials, nameOf, nameTip, peerOf } from './format.js';
 import { closePop, openPopover } from './windows.js';
 import { group, session } from './links.js';
 
+/** The page of a session; null for the owner, and for a handle nobody has. */
+const pageOf = (handle) => { const p = peerOf(handle); return p && !p.isOwner ? session(handle) : null; };
+/** A name that leads to its session's page, where it has one. */
+export function nameLink(handle, cls, attrs) {
+  const href = pageOf(handle);
+  return h(href ? 'a' : 'span', { class: (cls || '') + (href ? ' who-link' : ''), href, tip: nameTip(handle) || (href && SESSION_SAYS),
+    text: nameOf(handle), ...attrs });
+}
+/** Its picture, leading there too: the name beside it is the one the keyboard and a screen reader get. */
+export function faceLink(handle, size) {
+  const href = pageOf(handle);
+  return href ? h('a', { class: 'face-link', href, tabindex: '-1', 'aria-hidden': 'true', tip: SESSION_SAYS }, avatar(handle, size))
+    : avatar(handle, size);
+}
+export const groupBadge = (name, tip = GROUP_SAYS) => h('a', { class: 'badge grp', href: group(name), tip, text: '@' + name });
 export function avatar(handle, size, presence) {
   const p = peerOf(handle);
   const you = p && p.isOwner;
