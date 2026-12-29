@@ -1178,12 +1178,13 @@ export class MurmurCore {
     return full.length < recipients.length ? full : [];
   }
 
-  // What the thread that goes on from a full one is called: its name, else its first line.
+  // Whether it is a direct channel or a general thread: neither has a name.
   private isLane(threadId: number): boolean {
     const { direct, general } = this.store.threadMeta(threadId) as ThreadMeta;
     return direct !== undefined || general !== undefined;
   }
 
+  // What the thread that goes on from a full one is called: its name, else its first line.
   private titleOf(threadId: number): string {
     const name = this.store.threadMeta(threadId)!.name;
     if (name !== null) {
@@ -1248,7 +1249,7 @@ export class MurmurCore {
   private handoffFor(threadId: number): string | null {
     try {
       const found = handoff(this.store, {
-        // shortcut: a connected session without hooks reads as offline here; pass the broker's connections in if that misleads.
+        // Who is online is left out of the page: it is kept, and would be old when read.
         peers: this.status(() => ({ online: false })).peers,
         machineKey: (host) => this.machineKey(host),
         group: (name) => name,

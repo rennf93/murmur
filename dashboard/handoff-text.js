@@ -189,10 +189,10 @@ function listed(title, list, shown, entry, missing) {
 }
 
 const PRESENCE = { 'presumed-offline': 'offline' };
-const person = (p) => '- ' + short(p.handle, 48) + (p.role ? ', ' + short(p.role, 50) : '') + ', ' + short(PRESENCE[p.presence] ?? p.presence, 10) +
-  ', ' + count(Number(p.messages), 'message', 'messages');
+const person = (p, presence = ', ' + short(PRESENCE[p.presence] ?? p.presence, 10)) =>
+  '- ' + short(p.handle, 48) + (p.role ? ', ' + short(p.role, 50) : '') + presence + ', ' + count(Number(p.messages), 'message', 'messages');
 
-const people = (result, shown) => listed('## Who does what', result.people, shown, person,
+const people = (result, shown) => listed('## Who does what', result.people, shown, (p) => person(p),
   (n) => n + ' more: `murmur_status` with `all` true lists every session.');
 
 const threads = (result, zone, shown) => listed('## Threads', result.threads, shown,
@@ -340,7 +340,7 @@ export function partHandoff(result, zone, room) {
     }
   }
   add(fit('## Decisions', result.decisions.items.map((m) => decisionLine(m, zone)), result.decisions.total, more, left()).text);
-  add(fit('## Who does what', result.people.items.map(person), result.people.total, more, left()).text);
+  add(fit('## Who does what', result.people.items.map((p) => person(p, '')), result.people.total, more, left()).text);
   add(ownerPart(result, {}, zone, more)(left()).text);
   const last = result.last ?? { items: [], total: 0 };
   add(fit('## Last messages', last.items.map((m) => line(m, zone, kindOf(m)) + headline(m)), last.total, more, left()).text);

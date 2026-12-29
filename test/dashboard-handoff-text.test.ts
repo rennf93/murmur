@@ -481,6 +481,8 @@ describe('what the next part of a full thread begins with', () => {
     const text = partHandoff(full, 'Europe/Madrid', 3500);
     expect(text.split('\n')[0]).toBe('Handoff of t12, which this thread goes on from. The whole page: `murmur handoff thread 12`.');
     expect(text.split('\n').filter((l) => l.startsWith('## '))).toEqual(['## Open', '## Decisions', '## Who does what', '## From the owner', '## Last messages']);
+    // It is kept with the thread, so it does not say who was online.
+    expect(text).toContain('\n- ben, 3 messages');
   });
 
   it('stays within its room, cutting from the end, and keeps the oldest that waits', () => {
