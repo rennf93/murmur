@@ -1972,6 +1972,7 @@ export class MurmurCore {
             createdAt: peer.createdAt,
             runs: sessions.length,
             sessionId: (session ?? sessions[0])?.cliSessionId ?? null,
+            ...(this.store.contextOf(peer.handle) ?? {}),
           }
           : {}),
         cwd: shown?.cwd ?? null,

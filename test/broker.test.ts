@@ -4393,6 +4393,26 @@ describe('usage reports', () => {
     expect(spent(stack)).toEqual([{ ...DAY, record: 'cli-7', handle, model: 'opus' }]);
   });
 
+  it('says in the detailed status how full a session is and how often it was compacted, only where its record says', async () => {
+    const stack = await buildStack();
+    const alice = await connectPeer(stack, { handle: 'alice' });
+    const shown = async (): Promise<unknown> => {
+      const { peers } = await req<StatusResult>(alice.client, { type: 'status', live: true, detail: true });
+      const { context, compactions } = peers.find((p) => p.handle === 'alice')!;
+      return [context, compactions];
+    };
+    await req(alice.client, { type: 'usage', report: REPORT });
+    expect(await shown()).toEqual([undefined, undefined]);
+    await req(alice.client, { type: 'usage', report: { ...REPORT, days: [{ ...DAY, compactions: 2 }], context: 5000 } });
+    await req(alice.client, { type: 'usage', report: { ...REPORT, days: [{ ...DAY, day: '2026-12-23', compactions: 1 }], context: 900 } });
+    expect(await shown()).toEqual([900, 3]);
+    stack.store.renamePeer('alice', 'alex');
+    expect(stack.store.contextOf('alex')).toEqual({ context: 900, compactions: 3 });
+    stack.store.upsertPeer('bo', null, null, false, 1);
+    stack.store.mergePeer('alex', 'bo');
+    expect([stack.store.contextOf('bo'), stack.store.contextOf('alex')]).toEqual([{ context: 900, compactions: 3 }, null]);
+  });
+
   it('stores a report that arrives after the session ended', async () => {
     const { stack, mcp, hook } = await setup();
     const { handle } = await announce(stack, hook, 7);
@@ -4428,6 +4448,10 @@ describe('usage reports', () => {
     ['a negative count', { days: [{ ...DAY, fresh: -1 }] }, 'fresh must be a non-negative integer'],
     ['a fraction', { days: [{ ...DAY, cached: 0.5 }] }, 'cached must be a non-negative integer'],
     ['an unsafe integer', { days: [{ ...DAY, intro: 2 ** 53 }] }, 'intro must be a non-negative integer'],
+    ['a negative compaction count', { days: [{ ...DAY, compactions: -1 }] }, 'compactions must be a non-negative integer'],
+    ['a context that is not whole', { context: 1.5 }, 'context must be a non-negative integer of at most 1000000000000'],
+    ['a context below zero', { context: -1 }, 'context must be a non-negative integer of at most 1000000000000'],
+    ['a context over a trillion', { context: 1_000_000_000_001 }, 'context must be a non-negative integer of at most 1000000000000'],
     ['a wrong second day', { days: [DAY, { ...DAY, day: '2026-12-23', fresh: '1' }] }, 'fresh must be a number'],
   ])('refuses a report with %s and stores nothing', async (_n, patch, message) => {
     const stack = await buildStack();

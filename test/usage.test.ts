@@ -171,6 +171,35 @@ describe('a Claude Code record', () => {
   });
 });
 
+describe('compactions and context', () => {
+  const boundary = (timestamp: string): string => JSON.stringify({ type: 'system', subtype: 'compact_boundary', timestamp });
+
+  it('counts the compactions of a Claude Code main record and says what its newest answer holds', async () => {
+    write('s.jsonl', [a1, boundary(NOON), boundary(NOON), '{"compact_boundary"', JSON.stringify({ type: 'user', timestamp: NOON, text: '"compact_boundary"' }), boundary('no time'),
+      claudeAnswer({ ...A1, id: 'last', input: 2, write: 3, read: 4 })]);
+    write('s/subagents/agent-1.jsonl', [boundary(NOON), claudeAnswer({ ...A1, id: 'sub', read: 9999 })]);
+    const report = await readerFor('claude', 's.jsonl').read();
+    expect([report.context, report.days[0]!.compactions]).toEqual([9, 2]);
+  });
+
+  it('leaves out what a forked session copied', async () => {
+    write('s.jsonl', [boundary(NOON), a1]);
+    fileTimes(Date.parse(NOON) + 1000, Date.parse(NOON) + 2000);
+    expect(await readerFor('claude', 's.jsonl').read()).toEqual({ record: 's', model: 'opus', days: [] });
+  });
+
+  it('counts the compactions of a Codex main rollout and reads its context', async () => {
+    const main = 'sessions/2026/12/22/rollout-2026-12-22T10-00-00-main.jsonl';
+    const compacted = JSON.stringify({ timestamp: NOON, type: 'compacted', payload: {} });
+    const step = JSON.stringify({ timestamp: NOON, type: 'event_msg', payload: { type: 'token_count', info: {
+      total_token_usage: { total_tokens: 100 }, last_token_usage: { total_tokens: 100, cached_input_tokens: 40, input_tokens: 90 } } } });
+    write(main, [JSON.stringify({ type: 'session_meta', payload: { session_id: 'one' } }), step, compacted]);
+    write('sessions/2026/12/23/rollout-2026-12-23T09-00-00-sub.jsonl', [JSON.stringify({ type: 'session_meta', payload: { session_id: 'one' } }), compacted]);
+    const report = await readerFor('codex', main).read();
+    expect([report.context, report.days[0]!.compactions]).toEqual([90, 1]);
+  });
+});
+
 describe('a Codex record', () => {
   const main = 'sessions/2026/12/22/rollout-2026-12-22T10-00-00-main.jsonl';
   const meta = (session_id?: string): string => JSON.stringify({ timestamp: NOON, type: 'session_meta', payload: { session_id } });

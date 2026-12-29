@@ -345,7 +345,7 @@ describe('hummin usage report', () => {
     const report = seen('usage');
     fire('agent_end');
     const sent = await report;
-    expect(sent.report).toEqual({ record: 'h1', model: 'glm', days: [{ day: '2026-12-22', fresh: 17, cached: 90, intro: expect.any(Number) }] });
+    expect(sent.report).toEqual({ record: 'h1', model: 'glm', context: 98, days: [{ day: '2026-12-22', fresh: 17, cached: 90, intro: expect.any(Number), compactions: 1 }] });
     expect(sent.report.days[0].intro).toBeGreaterThanOrEqual(INSTRUCTIONS.length);
   });
 

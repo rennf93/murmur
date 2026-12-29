@@ -53,7 +53,7 @@ const INSTRUCTIONS =
 type Json = Record<string, unknown>;
 // A session entry as far as usage goes: answers carry it on message, compactions and the like on the entry.
 type TokenUsage = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
-interface UsageEntry { timestamp: string; usage?: TokenUsage; message?: { model?: string; usage?: TokenUsage } }
+interface UsageEntry { type?: string; timestamp: string; usage?: TokenUsage; message?: { model?: string; usage?: TokenUsage } }
 interface Host { hostPid: number; hostStart: string; machine?: string; machineName?: string; machineFingerprint?: string; readonly machineUptime?: number }
 
 // ---------------------------------------------------------------------------
@@ -324,7 +324,8 @@ export default function murmur(pi: ExtensionAPI): void {
 
 	// Running totals since the session began: the broker keeps the highest per record and day.
 	function usageReport(manager: ExtensionContext["sessionManager"] | undefined): Json | undefined {
-		const days = new Map<string, { day: string; fresh: number; cached: number; intro: number }>();
+		const days = new Map<string, { day: string; fresh: number; cached: number; intro: number; compactions?: number }>();
+		let context = 0;
 		let model: string | null = null;
 		// A fork keeps its parent's entries, already counted under the parent: they predate this header.
 		const began = Date.parse(manager?.getHeader()?.timestamp ?? "");
@@ -333,17 +334,21 @@ export default function murmur(pi: ExtensionAPI): void {
 			const u = e.message?.usage ?? e.usage;
 			const fresh = count(u?.input) + count(u?.output) + count(u?.cacheWrite);
 			const cached = count(u?.cacheRead);
-			if ((fresh === 0 && cached === 0) || Date.parse(e.timestamp) < began) continue;
+			const compacted = e.type === "compaction";
+			if ((fresh === 0 && cached === 0 && !compacted) || Date.parse(e.timestamp) < began) continue;
+			const held = count(e.message?.usage?.input) + count(e.message?.usage?.cacheRead) + count(e.message?.usage?.cacheWrite);
+			context = held || context;
 			const key = new Date(e.timestamp).toLocaleDateString("sv-SE");
 			const day = days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };
 			days.set(key, day);
 			day.fresh += fresh;
 			day.cached += cached;
+			if (compacted) day.compactions = (day.compactions ?? 0) + 1;
 		}
 		const sorted = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
 		if (!sorted[0]) return;
 		sorted[0].intro = intro;
-		return { record: sessionId, model, days: sorted };
+		return { record: sessionId, model, days: sorted, ...(context === 0 ? {} : { context }) };
 	}
 
 	function onEvent(f: Json): void {

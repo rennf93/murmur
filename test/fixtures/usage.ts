@@ -6,7 +6,9 @@ export function usageRows(dbPath: string): { served: Record<string, unknown>[]; 
   try {
     return {
       served: db.prepare('SELECT * FROM usage_served ORDER BY day, handle, kind').all() as Record<string, unknown>[],
-      spent: db.prepare('SELECT * FROM usage_spent ORDER BY record, day').all() as Record<string, unknown>[],
+      // A day without a compaction reads as before.
+      spent: (db.prepare('SELECT * FROM usage_spent ORDER BY record, day').all() as Record<string, unknown>[])
+        .map(({ compactions, ...row }) => (compactions === 0 ? row : { ...row, compactions })),
     };
   } finally {
     db.close();

@@ -402,6 +402,12 @@ CREATE TABLE IF NOT EXISTS usage_spent (
   intro INTEGER NOT NULL,
   PRIMARY KEY (record, day)
 );
+-- The tokens in a session's newest answer. A row also says that its CLI's record tells how often it was compacted.
+CREATE TABLE IF NOT EXISTS usage_context (
+  handle TEXT PRIMARY KEY,
+  tokens INTEGER NOT NULL,
+  at INTEGER NOT NULL
+);
 -- What the assistant changed, and what each of its calls cost.
 CREATE TABLE IF NOT EXISTS assistant_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -531,6 +537,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['threads', 'note', 'TEXT'],
   // When purpose or note last changed.
   ['threads', 'about_at', 'INTEGER'],
+  ['usage_spent', 'compactions', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 // Each rootless reply gets the root of what it answers, down every chain; the rest are their own.
@@ -1057,6 +1064,7 @@ export class Store {
         db.exec('INSERT INTO open_questions (session_id, thread_id, message_id, fresh, window) SELECT session_id, thread_id, message_id, fresh, window FROM open_questions_old');
         db.exec('DROP TABLE open_questions_old');
       }
+      db.exec('CREATE INDEX IF NOT EXISTS idx_usage_spent_handle ON usage_spent (handle)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_messages_supersedes ON messages (supersedes) WHERE supersedes IS NOT NULL');
       const hasFts = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'").get() !== undefined;
       if (!hasFts) {
@@ -1272,6 +1280,12 @@ export class Store {
       ).run(into, from);
       this.stmt('DELETE FROM usage_served WHERE handle = ?').run(from);
       this.stmt('UPDATE usage_spent SET handle = ? WHERE handle = ?').run(into, from);
+      // The newer of two says how full the session is.
+      this.stmt(
+        'INSERT INTO usage_context (handle, tokens, at) SELECT ?, tokens, at FROM usage_context WHERE handle = ? ' +
+        'ON CONFLICT (handle) DO UPDATE SET tokens = excluded.tokens, at = excluded.at WHERE excluded.at > usage_context.at',
+      ).run(into, from);
+      this.stmt('DELETE FROM usage_context WHERE handle = ?').run(from);
     });
     move();
   }
@@ -1290,22 +1304,33 @@ export class Store {
 
   // A report carries running totals, so the larger number wins: a repeat adds
   // nothing, and a record the CLI trimmed cannot lower what was counted.
-  putSpent(handle: string, report: UsageReport): void {
+  putSpent(handle: string, report: UsageReport, now: number): void {
     const put = this.db.transaction(() => {
       for (const d of report.days) {
         this.stmt(
-          `INSERT INTO usage_spent (record, day, handle, model, fresh, cached, intro)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO usage_spent (record, day, handle, model, fresh, cached, intro, compactions)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(record, day) DO UPDATE SET
              handle = excluded.handle,
              model = excluded.model,
              fresh = MAX(fresh, excluded.fresh),
              cached = MAX(cached, excluded.cached),
-             intro = MAX(intro, excluded.intro)`,
-        ).run(report.record, d.day, handle, report.model, d.fresh, d.cached, d.intro);
+             intro = MAX(intro, excluded.intro),
+             compactions = MAX(compactions, excluded.compactions)`,
+        ).run(report.record, d.day, handle, report.model, d.fresh, d.cached, d.intro, d.compactions ?? 0);
+      }
+      if (report.context !== undefined) {
+        this.stmt('INSERT OR REPLACE INTO usage_context (handle, tokens, at) VALUES (?, ?, ?)').run(handle, report.context, now);
       }
     });
     put();
+  }
+
+  // Null where the session's CLI does not say.
+  contextOf(handle: string): { context: number; compactions: number } | null {
+    return (this.stmt(
+      'SELECT c.tokens AS context, (SELECT COALESCE(SUM(compactions), 0) FROM usage_spent WHERE handle = c.handle) AS compactions FROM usage_context c WHERE c.handle = ?',
+    ).get(handle) as { context: number; compactions: number } | undefined) ?? null;
   }
 
   // The day counting began: a report reaches further back and does not say so.

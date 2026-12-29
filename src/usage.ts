@@ -28,6 +28,7 @@ interface ZcodeRow {
 // The fields read from either CLI's lines. Another program writes them, so no value is certain.
 interface Entry {
   type?: string;
+  subtype?: string;
   timestamp?: unknown;
   message?: {
     id: string;
@@ -40,7 +41,7 @@ interface Entry {
     session_id?: string;
     info?: {
       total_token_usage?: { total_tokens?: unknown } | null;
-      last_token_usage?: { total_tokens?: unknown; cached_input_tokens?: unknown } | null;
+      last_token_usage?: { total_tokens?: unknown; cached_input_tokens?: unknown; input_tokens?: unknown } | null;
     } | null;
   };
 }
@@ -106,6 +107,7 @@ export class UsageReader {
   readonly id: string;
   private model: string | null = null;
   private born: number | undefined; // Claude: answers older than this are left out
+  private context = 0; // the tokens in the newest answer of the main record
   private reading: Promise<UsageReport> | null = null;
   private readonly files = new Map<string, FileState>();
   private readonly days = new Map<string, UsageDay>();
@@ -131,7 +133,7 @@ export class UsageReader {
     else await this.readFiles();
     const days = [...this.days.values()].sort((a, b) => a.day.localeCompare(b.day));
     // A child names the record of the session that started it, so the same tokens are stored once.
-    return { record: this.root ?? this.id, model: this.model, days: days.map((day) => ({ ...day })) };
+    return { record: this.root ?? this.id, model: this.model, days: days.map((day) => ({ ...day })), ...(this.context === 0 ? {} : { context: this.context }) };
   }
 
   private async readFiles(): Promise<void> {
@@ -226,13 +228,21 @@ export class UsageReader {
   }
 
   private claudeLine(line: string, file: FileState, main: boolean): void {
-    if (!line.includes('"usage"')) return;
+    const compacted = main && line.includes('"compact_boundary"');
+    if (!compacted && !line.includes('"usage"')) return;
     const entry = parse(line);
+    if (compacted && entry?.type === 'system' && entry.subtype === 'compact_boundary') {
+      // A forked session's copies are older than its file.
+      if (timeOf(entry.timestamp) >= this.born!) this.compacted(entry.timestamp);
+      return;
+    }
     const message = entry?.message;
     const usage = message?.usage;
     if (entry?.type !== 'assistant' || !message || !usage) return;
     if (main && typeof message.model === 'string' && message.model !== '<synthetic>') this.model = message.model;
     const fresh = count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.output_tokens);
+    const context = count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.cache_read_input_tokens);
+    if (main && context > 0 && !(timeOf(entry.timestamp) < this.born!)) this.context = context;
     // Older versions finished output_tokens on a later line: only the increase is added then.
     const counted = this.seen.get(message.id);
     if ((counted !== undefined && fresh <= counted) || (main && timeOf(entry.timestamp) < this.born!)) return;
@@ -243,8 +253,13 @@ export class UsageReader {
   }
 
   private codexLine(line: string, file: FileState, main: boolean): void {
-    if (!line.includes('"token_count"') && !line.includes('"turn_context"')) return;
+    const compacted = main && line.includes('"compacted"');
+    if (!compacted && !line.includes('"token_count"') && !line.includes('"turn_context"')) return;
     const entry = parse(line);
+    if (compacted && entry?.type === 'compacted') {
+      this.compacted(entry.timestamp);
+      return;
+    }
     const payload = entry?.payload;
     if (main && entry?.type === 'turn_context' && typeof payload?.model === 'string') this.model = payload.model;
     const info = payload?.info;
@@ -253,16 +268,30 @@ export class UsageReader {
     const last = info.last_token_usage;
     if (!Number.isSafeInteger(total) || !last || total === file.total) return;
     const cached = count(last.cached_input_tokens);
+    // Its input holds what came from the cache.
+    if (main && count(last.input_tokens) > 0) this.context = count(last.input_tokens);
     if (this.add(file, entry?.timestamp, Math.max(0, count(last.total_tokens) - cached), cached)) file.total = total as number;
+  }
+
+  private compacted(timestamp: unknown): void {
+    const day = this.dayAt(timestamp);
+    if (day !== null) day.compactions = (day.compactions ?? 0) + 1;
+  }
+
+  // Null for a line without a time.
+  private dayAt(timestamp: unknown): UsageDay | null {
+    const at = timeOf(timestamp);
+    if (Number.isNaN(at)) return null;
+    const key = dayOf(at);
+    const day = this.days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };
+    this.days.set(key, day);
+    return day;
   }
 
   // False, and nothing added, for a line without a time.
   private add(file: FileState, timestamp: unknown, fresh: number, cached: number, first = true): boolean {
-    const at = timeOf(timestamp);
-    if (Number.isNaN(at)) return false;
-    const key = dayOf(at);
-    const day = this.days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };
-    this.days.set(key, day);
+    const day = this.dayAt(timestamp);
+    if (day === null) return false;
     day.fresh += fresh;
     day.cached += cached;
     if (first) {

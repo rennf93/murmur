@@ -370,9 +370,13 @@ function reqUsageReport(value: unknown): UsageReport {
       }
       return n;
     };
-    return { day, fresh: count('fresh'), cached: count('cached'), intro: count('intro') };
+    return { day, fresh: count('fresh'), cached: count('cached'), intro: count('intro'), ...(d.compactions === undefined ? {} : { compactions: count('compactions') }) };
   });
-  return { record, model, days };
+  const context = rec.context === undefined ? undefined : reqNumber(rec, 'context');
+  if (context !== undefined && (!Number.isSafeInteger(context) || context < 0 || context > COUNT_MAX)) {
+    throw badRequest('context must be a non-negative integer of at most ' + String(COUNT_MAX));
+  }
+  return { record, model, days, ...(context === undefined ? {} : { context }) };
 }
 
 function reqHost(value: unknown): HostRef {
@@ -1052,7 +1056,7 @@ export class Broker {
       if (conn.handle === null || this.store.getPeer(conn.handle)?.isOwner === true) {
         throw badRequest('report needs a session connection');
       }
-      this.store.putSpent(conn.handle, report);
+      this.store.putSpent(conn.handle, report, Date.now());
     }
     const row = conn.host === null ? null : this.core.sessionForHost(conn.host);
     if (row === null || row.cliSessionId === null || row.transcriptPath === null) {
