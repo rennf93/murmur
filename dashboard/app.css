@@ -1644,3 +1644,59 @@ button.sr-old { cursor: pointer; }
 .sr-body-all { flex: 1; }
 .sr-body-all > .panel { flex: 1; display: flex; flex-direction: column; justify-content: center; }
 @media (min-width: 1024px) { .sr-side { position: sticky; top: 0; } }
+/* Tree */
+.tr-page { min-width: 0; }
+.mp [hidden] { display: none; }
+.tr-page { display: flex; flex-direction: column; gap: 8px; }
+.tr-box { overflow-x: auto; padding: 12px; }
+.tr, .tr ul { margin: 0; padding: 0; list-style: none; }
+.tr li { position: relative; display: flex; align-items: flex-start; }
+.tr-node { display: flex; align-items: flex-start; flex: none; width: 320px; padding: 2px 0; }
+.tr-tw { display: flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 32px; color: var(--fg-3); cursor: pointer; }
+.tr-tw:empty { cursor: default; }
+.tr-a { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; min-height: 32px; padding: 6px 10px; border-radius: 8px; border-left: 3px solid transparent; color: inherit; text-decoration: none; }
+.tr-a:hover { background: var(--surface-sunken); }
+.tr-warn { border-left-color: var(--warning); background: var(--warning-soft); }
+.tr-t { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.tr-t b { min-width: 0; font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tr-team b, .tr-direct b, .tr-none b { font-weight: 650; }
+.tr-fold b, .tr-talks b { color: var(--fg-2); }
+.tr-p { color: var(--fg-2); font-size: 13px; overflow-wrap: anywhere; }
+.tr-m { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--fg-2); font-size: 12px; }
+.tr-w { color: var(--warning); font-weight: 600; }
+/* The lines that join a parent and its children. */
+.tr ul:empty { display: none; }
+.tr ul > li { padding-left: 16px; }
+.tr ul > li::before { content: ''; position: absolute; top: 20px; left: 0; width: 16px; border-top: 1px solid var(--line-strong); }
+.tr ul > li::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; border-left: 1px solid var(--line-strong); }
+.tr ul > li:last-child::after { bottom: auto; height: 21px; }
+.tr ul > li:first-child::after { top: 20px; }
+.tr ul > li:only-child::after { display: none; }
+.tr ul { position: relative; }
+.tr-node:has(.tr-a[aria-expanded="true"]) { position: relative; }
+.tr-node:has(.tr-a[aria-expanded="true"])::after { content: ''; position: absolute; top: 20px; right: -16px; width: 16px; border-top: 1px solid var(--line-strong); }
+.tr ul { padding-left: 16px; }
+@media (max-width: 1023.98px) {
+  .tr li { display: block; }
+  .tr-node { width: auto; }
+  .tr ul { padding-left: 0; margin-left: 12px; }
+  .tr ul > li::after, .tr ul > li:first-child::after { top: 0; }
+  .tr ul > li:last-child::after { height: 21px; }
+  .tr ul > li:only-child::after { display: block; }
+  .tr-node:has(.tr-a[aria-expanded="true"])::after { display: none; }
+}
+.tr-lit { border-left-color: var(--accent); background: var(--accent-soft); }
+.tr-lit b { color: var(--accent); }
+.tr-faded b, .tr-faded .tr-p, .tr-faded .tr-m, .tr-faded .tr-w { color: var(--fg-3); font-weight: 400; }
+.tr-faded { background: none; }
+.tr-clear { align-self: flex-start; }
+@media (pointer: coarse) { .tr-tw { width: 36px; height: 36px; } .tr-a { min-height: 36px; } }
+.mp-as { grid-template-columns: 1fr 1fr; }
+@media (max-width: 767.98px) { .mp-as { flex: 1 0 100%; } }
+.cmp { display: inline-flex; flex-direction: column; gap: 0; }
+.th-sort { display: inline-flex; align-items: center; gap: 2px; min-height: 24px; color: inherit; font: inherit; }
+@media (min-width: 1024px) { .sort-chip:not(.on-cards) { display: none; } }
+.cmp-mid { display: none; }
+@media (min-width: 768px) and (max-width: 1023.98px) { .tbl .cmp-cell { display: none; } .cmp-mid { display: block; font-size: 12px; white-space: nowrap; } }
+@media (min-width: 768px) and (max-width: 1023.98px) { .cmp-mid .cmp { flex-direction: row; gap: 6px; } }
+@media (max-width: 767.98px) { .cmp { flex-direction: row; gap: 6px; } .tbl td.cmp-cell:has(.cmp:empty) { display: none; } }

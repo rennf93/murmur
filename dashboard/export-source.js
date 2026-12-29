@@ -39,7 +39,7 @@ export function apiSource(get) {
     usage: ({ days, group, session, day }) => get('/api/usage?' + query({ days, group, session, day })),
     health: () => get('/api/health'),
     inbox: (handle) => get('/api/inbox?' + query({ handle })),
-    map: (sinceMs) => get('/api/map?' + query({ since: sinceMs })),
+    map: (sinceMs, tree) => get('/api/map?' + query({ since: sinceMs, tree: tree ? 1 : undefined })),
     commits: (of) => get('/api/commits?' + query(of)),
     commit: ({ repo, sha }) => get('/api/commit?' + query({ repo, sha })),
   };

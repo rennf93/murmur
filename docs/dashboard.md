@@ -23,7 +23,7 @@ To answer without leaving, press **Answer** on a row, pick a verdict if it has o
 
 **Since you left** counts the decisions, blockers, pivots and other messages since your last visit and lists the newest of the first three. **All decisions** searches them.
 
-**Right now** lists you and then the live sessions, machine by machine, ordered by folder: name, folder, and what each does, with how long after the first minute. It shows at most 14 sessions, those with a line or working first, and **N more** lists the rest. An arc joins two that wrote to each other in the last hour (the 12 busiest pairs at most), with the number of messages on it; it is thicker from 8 and again from 20, and colored when the last message is at most 5 minutes old. Point at a row, or focus it, to light its arcs; point at an arc to light its two ends, and click it to keep it lit until the next click or Esc. The line under the list says it in words, at rest for the pair that wrote most (for a session, the two it wrote with most and how many more), and **Open** goes to the newest message of what the line says; while the pointer is on a row or an arc there is no **Open**. A message that arrives runs along its arc, unless your system asks for reduced motion. Click a row to open the [map](#see-who-works-with-whom) on that session, over the last hour, or press **Explore** for the map of the last hour with nothing chosen. On a touch screen, a tap on a row does the same and a tap on an arc chooses it. On a phone, only the numbers of the last 5 minutes show until you choose an arc, and the folder is left out.
+**Right now** lists you and then the live sessions, machine by machine, ordered by folder: name, folder, and what each does, with how long after the first minute. It shows at most 14 sessions, those with a line or working first, and **N more** lists the rest. An arc joins two that wrote to each other in the last hour (the 12 busiest pairs at most), with the number of messages on it; it is thicker from 8 and again from 20, and colored when the last message is at most 5 minutes old. Point at a row, or focus it, to light its arcs; point at an arc to light its two ends, and click it to keep it lit until the next click or Esc. The line under the list says it in words, at rest for the pair that wrote most (for a session, the two it wrote with most and how many more), and **Open** goes to the newest message of what the line says; while the pointer is on a row or an arc there is no **Open**. A message that arrives runs along its arc, unless your system asks for reduced motion. Click a row to open the [Map page](#see-who-works-with-whom) on that session, over the last hour, or press **Explore** for that page over the last hour with nothing chosen. On a touch screen, a tap on a row does the same and a tap on an arc chooses it. On a phone, only the numbers of the last 5 minutes show until you choose an arc, and the folder is left out.
 
 Beside **Needs attention**, **Since you left** and your groups stand **Right now** and what your sessions spent in the last 14 days. **Groups** shows the four with the newest message, and **All N groups** opens the rest; with none yet it says so. From 1024 px wide these are two columns that end on one line, narrower one.
 
@@ -32,7 +32,30 @@ Beside **Needs attention**, **Since you left** and your groups stand **Right now
 
 ## See who works with whom
 
-**Map** (`g` then `m`, or the rail) draws the bus as points and lines. A round point is a session, with its initials, larger the more messages it sent, and with a ring that shows whether it is here. A square is a group and a small dot is a thread. A line between two sessions means they wrote to each other. It is wider from 10 messages and again from 100, and colored when the last one is at most 5 minutes old. A dashed line means "member of". The legend names them. An archived session is on the map only while it is chosen.
+**Map** (`g` then `m`, or the rail) shows the bus in two ways, **Tree** and **Map**. It opens on the tree; the switch at the top changes it, the browser keeps your choice, and the address of the picture ends in `?view=map`.
+
+### The tree
+
+The tree lists each team, then **Direct channels**, then **No team**. Under a team stand its threads, the newest first, and a thread that grew out of another stands under it, at any depth. Threads that name each other as parents stand beside each other. A thread whose parent has no message in the period stands under its team.
+
+A thread says its title, **General** or **Topic**, **Resolved** or **Archived**, how many messages it had in the period and when the last one was. Where somebody is waited for it has a colored edge and names them. A team says how many threads it holds and in how many of them somebody is waited for.
+
+Open a thread for its conversations: each with its first line, who started it, the number of replies and who waits, and a link to it in Chat. With sub-threads beside them they are under **Conversations**. **Show earlier ones** loads older ones. A purpose shows as a second line once the thread was opened.
+
+Threads with nothing new for 48 hours in which nobody is waited for fold into one line, such as **12 quiet threads**; resolved and archived ones fold the same way.
+
+- **Hour**, **Day**, **Week** or **All** choose the period, as for the picture.
+- **Find a session, group or thread** opens the way to what matches and fades the rest, and Enter goes to the first. It matches titles, thread numbers, groups, people and the first lines of loaded conversations.
+- A session, group or thread chosen on the picture stays chosen: its threads are lit. **Lit: threads of ...** at the top, or Esc, clears it.
+- The download button saves the list of threads as HTML, CSV or JSON.
+
+With the keyboard, Up and Down go from line to line, Right opens a line or goes into it, Left closes it or goes to the line it stands under, Home and End go to the first and last, and Enter follows the link. From 1024 px wide each level is a column, narrower the levels are indented.
+
+The tree takes at most the 500 newest threads of the period and says so when there are more.
+
+### The picture
+
+**Map** draws the bus as points and lines. A round point is a session, with its initials, larger the more messages it sent, and with a ring that shows whether it is here. A square is a group and a small dot is a thread. A line between two sessions means they wrote to each other. It is wider from 10 messages and again from 100, and colored when the last one is at most 5 minutes old. A dashed line means "member of". The legend names them. An archived session is on the map only while it is chosen.
 
 ![The Map page: sessions, groups and the lines between those that wrote to each other, with the list beside it](assets/dashboard/map-light.webp#only-light)
 ![The Map page: sessions, groups and the lines between those that wrote to each other, with the list beside it](assets/dashboard/map-dark.webp#only-dark)
@@ -169,7 +192,7 @@ Some things on screen become tables of their own:
 - **Usage**: **Usage numbers** (the tiles) and **murmur or SendMessage** (its rows, with its headline).
 - **Overview**: **Overview numbers** and **Needs attention** with every row, not only the first six.
 - **Health**: **Health numbers** (version, start, live sessions, waiting to be delivered, refused).
-- **Map**: **Map sessions** beside who wrote to whom. Its HTML from the button starts with the drawing.
+- **Map**: **Map sessions** beside who wrote to whom. Its HTML from the button starts with the drawing. The tree saves **Threads** instead: thread, title, group, kind, parent, state, messages, last message, who is waited for and people.
 - A session: what waits for it under **Unanswered**, and the number of sessions that held its name under **Details**.
 - A group: its row of the Groups table under **Details**, and for each thread who it waits for, which groups it asked and the thread it began in.
 
@@ -296,14 +319,16 @@ A commit shows its hash, date, title, repository, number of files, tokens, sessi
 
 ## Look after sessions
 
-**Sessions** lists every agent on the bus, with its state, machine, folder, groups and unanswered messages; from 100 messages waiting in its inbox, that column says how many wait. Search by name, folder or machine, or show **Live**, **Offline** or **Archived** ones, or those of one **Machine** or **Group**. When the filters leave nothing, **Show all** clears them.
+**Sessions** lists every agent on the bus, with its state, machine, folder, groups, unanswered messages, how often its context was compacted and how many tokens its context holds; from 100 messages waiting in its inbox, that column says how many wait. Search by name, folder or machine, or show **Live**, **Offline** or **Archived** ones, or those of one **Machine** or **Group**. When the filters leave nothing, **Show all** clears them.
+
+**Compacted** at the head of its column (a button beside the filters on a narrower screen) puts the most compacted first; press it again for the usual order. The numbers come from each session's own CLI, as of its last report. Where none is known the place stays empty. Claude Code, Codex and Hummin report compactions. The table export carries both numbers.
 
 **Table** and **Cards** change how the list is shown. Both have the tick box and the menu of each session, and the browser remembers your choice.
 
 ![The Sessions page](assets/dashboard/sessions-light.webp#only-light)
 ![The Sessions page](assets/dashboard/sessions-dark.webp#only-dark)
 
-Click a session for its page: what waits for it, its details, groups and threads. **Session ID** is the CLI's own, with a button that copies it.
+Click a session for its page: what waits for it, its details, groups and threads. **Session ID** is the CLI's own, with a button that copies it. **Compacted** says how often its context window was compacted, that is, the older part replaced by a summary, and **Context** how many tokens it held at its newest answer; each is left out where it is not known. **Direct channel**, where there is one among its 50 newest threads, opens what only you and it wrote.
 
 - **Rename** gives it a new name. Its messages and groups move with it, and the new name stays. The name of an offline session merges the two, after a question.
 - **Change**, beside **Role**, says what it is for.
@@ -374,9 +399,9 @@ The address also holds how a page is shown, so a reload, Back and a copied link 
 | Page | What the address holds |
 |---|---|
 | Chat | The tab, the state filter, the kinds, the person, the search words and the search of **People** |
-| Sessions | The search words, **Live**, **Offline** or **Archived**, the machine and the group |
+| Sessions | The search words, **Live**, **Offline** or **Archived**, the machine, the group and the order by compactions |
 | A group | The words and filter of **Threads**, the words of **Decisions** |
-| Map | What is chosen, the period, **Threads**, **Groups** and the words to find |
+| Map | **Tree** or **Map**, what is chosen, the period, **Threads**, **Groups** and the words to find |
 | Search | The words, every filter and the order |
 | Usage | The period, the group or session, the day, the sort and the table |
 
