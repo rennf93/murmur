@@ -1700,4 +1700,4 @@ button.sr-old { cursor: pointer; }
 .cmp-mid { display: none; }
 @media (min-width: 768px) and (max-width: 1023.98px) { .tbl .cmp-cell { display: none; } .cmp-mid { display: block; font-size: 12px; white-space: nowrap; } }
 @media (min-width: 768px) and (max-width: 1023.98px) { .cmp-mid .cmp { flex-direction: row; gap: 6px; } }
-@media (max-width: 767.98px) { .cmp { flex-direction: row; gap: 6px; } .tbl td:has(.cmp:empty) { display: none; } }
+@media (max-width: 767.98px) { .cmp { flex-direction: row; gap: 6px; } .tbl td.cmp-cell:has(.cmp:empty) { display: none; } }
