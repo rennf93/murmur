@@ -29,6 +29,14 @@ function hang(open, wide, sides) {
   open.group.style.height = placed ? placed.height + 8 + 'px' : '';
 }
 
+/** Where the points wrap, the open one goes to the last line: its strands would run through the names below it. */
+function lower(rows, wide) {
+  const tops = [...rows.values()].filter((r) => r.up === null);
+  for (const r of tops) r.li.classList.remove('tr-low');
+  const open = wide && tops.find((r) => r.open);
+  if (open && tops.some((r) => r.tw.offsetTop > open.tw.offsetTop + 1)) open.li.classList.add('tr-low');
+}
+
 /** What each strand runs from and to: by parent and side, in the order they leave the bundle. */
 function bundles(rows, at, sides, wide) {
   const out = new Map();
@@ -125,6 +133,7 @@ export function roots(wrap, rows) {
     // Out of sight there is nothing to measure; the observer draws it when it shows.
     if (!wrap.offsetWidth) return;
     const wide = window.matchMedia(WIDE).matches;
+    lower(rows(), wide);
     for (const row of rows().values()) if (row.up === null && row.open) hang(row, wide, sides);
     patch(svg, paths, strandsOf(wrap, rows(), sides, wide));
     light();

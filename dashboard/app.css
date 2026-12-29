@@ -1786,7 +1786,8 @@ button.sr-old { cursor: pointer; }
   /* Shut, a tassel hangs under each point. */
   .tr-shut .tr > li > .tr-node { margin-bottom: 96px; }
   /* The open group takes the whole width under the row of points, and its threads hang on both sides of the middle. */
-  .tr > li > ul { position: relative; order: 1; flex: 0 0 100%; }
+  .tr > li.tr-low > .tr-node { order: 1; }
+  .tr > li > ul { position: relative; order: 2; flex: 0 0 100%; }
   .tr > li > ul > li { position: absolute; box-sizing: border-box; width: calc(50% - 68px); left: calc(50% + 68px); padding-top: 0; }
   .tr > li > ul > li.tr-l { right: calc(50% + 68px); left: auto; }
   .tr-l .tr-node { flex-direction: row-reverse; }
