@@ -9,6 +9,7 @@ const tree = await import(new URL('../dashboard/map-tree.js', import.meta.url).h
   buildTree: (threads: Thread[], now: number) => Node[];
   childrenOf: (node: object, talks: Talks) => Array<{ key: string; kind: string }>;
   light: (roots: Node[], hit: (n: Node) => boolean, talks: Talks) => { lit: Set<string>; way: Set<string> };
+  openTop: (roots: Node[], o: { chosen: object | null; picked?: string | null; marks: { lit: Set<string>; way: Set<string> } | null }) => string | null;
   step: (items: Array<{ level: number; open: boolean | null }>, at: number, key: string) => object | null;
 };
 
@@ -138,7 +139,6 @@ describe('what lights a node of the tree', () => {
     ['a name', 'ann lee', null, node, true], ['other words', 'zzz', null, node, false], ['no thread', 'port', null, { kind: 'fold' }, false],
     ['a conversation', 'hello', null, { kind: 'conv', root: { firstLine: 'Hello all' } }, true],
     ['the chosen session', '', { kind: 'session', name: 'ann' }, node, true],
-    ['the chosen group', '', { kind: 'group', name: 'web' }, node, false],
     ['the chosen thread', '', { kind: 'thread', thread: 12 }, node, true],
     ['only threads, for what is chosen', '', { kind: 'thread', thread: 12 }, { kind: 'conv', thread: t }, false],
     ['a thread with no group', '@api', null, { kind: 'thread', thread: { ...t, group: null } }, false],
@@ -146,7 +146,31 @@ describe('what lights a node of the tree', () => {
     expect(tree.hitOf(words, chosen, named)!(on)).toBe(expected);
   });
 
-  it('is nothing with no words and nothing chosen', () => {
-    expect(tree.hitOf('  ', null, named)).toBeNull();
+  it.each<[string, object | null]>([
+    ['nothing chosen', null], ['a group', { kind: 'group', name: 'api' }], ['the direct channels', { kind: 'direct' }], ['no team', { kind: 'none' }],
+  ])('is nothing with no words and %s', (_, chosen) => {
+    expect(tree.hitOf('  ', chosen, named)).toBeNull();
+  });
+});
+
+describe('which group of the tree is open', () => {
+  const tops = [{ key: 'g:api' }, { key: 'g:web' }, { key: 'direct' }] as Node[];
+  const web = { kind: 'group', name: 'web' };
+  const marks = (...way: string[]): { lit: Set<string>; way: Set<string> } => ({ lit: new Set(), way: new Set(way) });
+
+  it.each<[string, object | null, string | null | undefined, ReturnType<typeof marks> | null, string | null]>([
+    ['none with nothing chosen', null, undefined, null, null],
+    ['the chosen group', web, undefined, null, 'g:web'],
+    ['the direct channels', { kind: 'direct' }, undefined, null, 'direct'],
+    ['none for a group that is not there', { kind: 'group', name: 'gone' }, undefined, null, null],
+    ['none for a session', { kind: 'session', name: 'ann' }, undefined, null, null],
+    ['the first with a find', null, undefined, marks('g:web', 'direct'), 'g:web'],
+    ['the chosen one if something was found in it', web, undefined, marks('g:api', 'g:web'), 'g:web'],
+    ['another where nothing was found in the chosen one', web, undefined, marks('direct'), 'direct'],
+    ['the one clicked since', web, 'direct', marks('g:web', 'direct'), 'direct'],
+    ['none once shut', web, null, marks('g:web'), null],
+    ['none where nothing was found', web, undefined, marks(), null],
+  ])('%s', (_, chosen, picked, found, expected) => {
+    expect(tree.openTop(tops, { chosen, picked, marks: found })).toBe(expected);
   });
 });

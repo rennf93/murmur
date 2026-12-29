@@ -11,6 +11,8 @@ export const NAMED_THREADS = 8;
 /** What the address after /map/ names: a session, `@group`, `t12`, or nothing. */
 export function chosenFrom(at) {
   if (!at) return null;
+  // `:direct` and `:none` are the tree's own: a handle cannot hold a colon.
+  if (at.startsWith(':')) return { id: at, kind: at.slice(1) };
   if (at.startsWith('@')) return { id: at, kind: 'group', name: at.slice(1) };
   const t = /^t([1-9]\d*)$/.exec(at);
   return t ? { id: at, kind: 'thread', thread: Number(t[1]) } : { id: at, kind: 'session', name: at };

@@ -1726,47 +1726,89 @@ button.sr-old { cursor: pointer; }
 .tr-page { min-width: 0; }
 .mp [hidden] { display: none; }
 .tr-page { display: flex; flex-direction: column; gap: 8px; }
-.tr-box { overflow-x: auto; padding: 12px; }
+.tr-box { padding: 20px 12px 28px; }
+.tr-above { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.tr-go { margin-left: auto; }
+/* The strands lie under the rows, all in one drawing. */
+.tr-wrap { position: relative; }
+.tr, .tr-hint { position: relative; z-index: 1; }
+.tr-roots { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.tr-s { fill: none; stroke: color-mix(in oklab, var(--fg) 24%, var(--line-strong)); stroke-linecap: round; }
+.tr-s-loose { opacity: 0.75; }
+.tr-s-warn { stroke: var(--warning); }
+.tr-s-fold { stroke-dasharray: 2 4; }
+.tr-s.tr-hot { stroke: var(--accent); }
 .tr, .tr ul { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
-.tr li { position: relative; display: flex; align-items: flex-start; }
-.tr-node { display: flex; align-items: flex-start; flex: none; width: 320px; padding: 2px 0; }
-.tr-tw { display: flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 32px; color: var(--fg-3); cursor: pointer; }
-.tr-tw:empty { cursor: default; }
-.tr-a { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; min-height: 32px; padding: 6px 10px; border-radius: 8px; border-left: 3px solid transparent; color: inherit; text-decoration: none; }
+.tr ul:empty { display: none; }
+.tr-node { display: flex; align-items: flex-start; }
+.tr-tw { position: relative; display: flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 32px; cursor: pointer; }
+/* The knot: a plus or a minus where something hangs from it, a dot where nothing does. */
+.tr-tw::before { content: ''; box-sizing: border-box; width: 14px; height: 14px; border: 1.5px solid var(--fg-3); border-radius: 50%; background: var(--surface-1); }
+.tr-tw[data-o="shut"]::before { background: linear-gradient(var(--fg-2), var(--fg-2)) center / 8px 1.5px no-repeat, linear-gradient(var(--fg-2), var(--fg-2)) center / 1.5px 8px no-repeat var(--surface-1); }
+.tr-tw[data-o="open"]::before { background: linear-gradient(var(--fg-2), var(--fg-2)) center / 8px 1.5px no-repeat var(--surface-1); }
+.tr-tw[data-o="leaf"] { cursor: default; }
+.tr-tw[data-o="leaf"]::before { width: 7px; height: 7px; border: 0; background: var(--fg-3); }
+.tr-node:has(> .tr-warn) > .tr-tw::before { border-color: var(--warning); }
+.tr-node:has(> .tr-warn) > .tr-tw[data-o="leaf"]::before { background: var(--warning); }
+.tr-a { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; max-width: 380px; min-height: 32px; padding: 6px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
 .tr-a:hover { background: var(--surface-sunken); }
-.tr-warn { border-left-color: var(--warning); background: var(--warning-soft); }
+.tr-warn { background: var(--warning-soft); }
+.tr-warn:hover { background: var(--warning-soft); }
 .tr-t { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
 .tr-t b { min-width: 0; font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.tr-team b, .tr-direct b, .tr-none b { font-weight: 650; }
 .tr-fold b, .tr-talks b { color: var(--fg-2); }
 .tr-p { color: var(--fg-2); font-size: 13px; overflow-wrap: anywhere; }
 .tr-m { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--fg-2); font-size: 12px; }
 .tr-warn .tr-w { color: var(--warning); font-weight: 600; }
-/* The lines that join a parent and its children. */
-.tr ul:empty { display: none; }
-.tr ul > li { padding-left: 16px; }
-.tr ul > li::before { content: ''; position: absolute; top: 20px; left: 0; width: 16px; border-top: 1px solid var(--line-strong); }
-.tr ul > li::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; border-left: 1px solid var(--line-strong); }
-.tr ul > li:last-child::after { bottom: auto; height: 21px; }
-.tr ul > li:first-child::after { top: 20px; }
-.tr ul > li:only-child::after { display: none; }
-.tr ul { position: relative; }
-.tr-node:has(.tr-a[aria-expanded="true"]) { position: relative; }
-.tr-node:has(.tr-a[aria-expanded="true"])::after { content: ''; position: absolute; top: 20px; right: -16px; width: 16px; border-top: 1px solid var(--line-strong); }
-.tr ul { padding-left: 16px; }
-@media (max-width: 1023.98px) {
-  .tr li { display: block; }
-  .tr-node { width: auto; }
-  .tr ul { padding-left: 0; margin-left: 12px; }
-  .tr ul > li::after, .tr ul > li:first-child::after { top: 0; }
-  .tr ul > li:last-child::after { height: 21px; }
-  .tr ul > li:only-child::after { display: block; }
-  .tr-node:has(.tr-a[aria-expanded="true"])::after { display: none; }
+.tr-hint { margin: 0; color: var(--fg-2); text-align: center; }
+/* Each level hangs further out than the one above it: 28 px, the step its strand makes. */
+.tr ul ul { margin-left: 28px; }
+.tr li > ul > li { padding-top: 6px; }
+/* The groups are the points. */
+.tr > li > .tr-node > .tr-a b { display: block; font-size: 15px; font-weight: 650; }
+.tr > li > .tr-node .tr-w { color: var(--warning); font-weight: 600; }
+.tr > li > .tr-node > .tr-warn { background: none; }
+.tr > li > .tr-node > .tr-warn:hover { background: var(--surface-sunken); }
+.tr > li > .tr-node > .tr-tw::before { width: 20px; height: 20px; border: 3px solid var(--accent); background: var(--surface-1); }
+.tr > li > .tr-node > .tr-tw[data-o="open"]::before { background: var(--accent); }
+.tr > li > .tr-node > .tr-a[aria-expanded="true"] b { color: var(--accent); }
+.tr-off { opacity: 0.45; }
+.tr > li > .tr-node:has(> .tr-off) > .tr-tw { opacity: 0.45; }
+@media (min-width: 1024px) {
+  .tr { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; column-gap: 8px; row-gap: 20px; }
+  .tr > li { display: contents; }
+  /* One line for as long as each has 92 px: the strands of the open one must not run through a second line of names. */
+  .tr > li > .tr-node { flex: 1 1 92px; flex-direction: column-reverse; align-items: center; min-width: 92px; max-width: 170px; text-align: center; }
+  /* Names line up at the top, points at the bottom. Its ground hides the strands that pass under it. */
+  .tr > li > .tr-node > .tr-a { flex: 1; align-items: center; background: var(--surface-1); }
+  .tr > li > .tr-node .tr-t, .tr > li > .tr-node .tr-m { justify-content: center; }
+  .tr > li > .tr-node .tr-m { flex-direction: column; }
+  /* Shut, a tassel hangs under each point. */
+  .tr-shut .tr > li > .tr-node { margin-bottom: 96px; }
+  /* The open group takes the whole width under the row of points, and its threads hang on both sides of the middle. */
+  .tr > li > ul { position: relative; order: 1; flex: 0 0 100%; }
+  .tr > li > ul > li { position: absolute; box-sizing: border-box; width: calc(50% - 68px); left: calc(50% + 68px); padding-top: 0; }
+  .tr > li > ul > li.tr-l { right: calc(50% + 68px); left: auto; }
+  .tr-l .tr-node { flex-direction: row-reverse; }
+  .tr-l .tr-a { align-items: flex-end; text-align: right; }
+  .tr-l .tr-t, .tr-l .tr-m { justify-content: flex-end; }
+  .tr .tr-l ul { margin-right: 28px; margin-left: 0; }
 }
-.tr-lit { border-left-color: var(--accent); background: var(--accent-soft); }
+@media (max-width: 1023.98px) {
+  .tr > li { padding: 4px 0; }
+  .tr > li > ul { margin-left: 28px; }
+}
+.tr-lit { background: var(--accent-soft); }
+.tr-lit:hover { background: var(--accent-soft); }
 .tr-lit b { color: var(--accent); }
 .tr-clear { align-self: flex-start; }
-@media (pointer: coarse) { .tr-tw { width: 36px; height: 36px; } .tr-a { min-height: 36px; } }
+@media (pointer: coarse) { .tr-tw { width: 36px; height: 36px; } .tr-a { min-height: 36px; } .tr ul ul { margin-left: 34px; } .tr .tr-l ul { margin-right: 34px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .tr-s.tr-new { stroke-dasharray: 1; animation: tr-grow 350ms var(--ease-brand) both; }
+  .tr li.tr-new > .tr-node { animation: tr-in 350ms var(--ease-brand) both; }
+}
+@keyframes tr-grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes tr-in { from { opacity: 0; } }
 .mp-as { grid-template-columns: 1fr 1fr; }
 @media (max-width: 767.98px) { .mp-as { flex: 1 0 100%; } }
 .cmp { display: inline-flex; flex-direction: column; gap: 0; }

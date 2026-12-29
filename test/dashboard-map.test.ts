@@ -168,6 +168,8 @@ describe('dashboard map graph', () => {
     ['@team', { id: '@team', kind: 'group', name: 'team' }],
     ['t12', { id: 't12', kind: 'thread', thread: 12 }],
     ['t-rex', { id: 't-rex', kind: 'session', name: 't-rex' }],
+    [':direct', { id: ':direct', kind: 'direct' }],
+    [':none', { id: ':none', kind: 'none' }],
   ])('reads the address %j', (at, expected) => {
     expect(graph.chosenFrom(at)).toEqual(expected);
   });

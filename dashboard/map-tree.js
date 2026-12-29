@@ -98,13 +98,20 @@ export function hitOf(words, chosen, nameOf) {
         .join(' ').toLowerCase().includes(q);
     };
   }
-  if (!chosen) return null;
+  // A chosen group, the direct channels or no team is the one that opens, not a filter.
   const is = {
-    session: (t) => t.participants.includes(chosen.name),
-    group: (t) => t.group === chosen.name,
-    thread: (t) => t.threadId === chosen.thread,
-  }[chosen.kind];
-  return (n) => n.kind === 'thread' && is(n.thread);
+    session: (t) => t.participants.includes(chosen?.name),
+    thread: (t) => t.threadId === chosen?.thread,
+  }[chosen?.kind];
+  return is ? (n) => n.kind === 'thread' && is(n.thread) : null;
+}
+
+/** The key of the one group that is open, or null. picked: the one clicked while something is looked for, null once shut. */
+export function openTop(roots, { chosen, picked, marks }) {
+  const want = chosen?.kind === 'group' ? 'g:' + chosen.name : ['direct', 'none'].includes(chosen?.kind) ? chosen.kind : null;
+  if (picked === null) return null;
+  const found = roots.map((r) => r.key).filter((key) => !marks || marks.way.has(key));
+  return [picked, want].find((key) => found.includes(key)) ?? (marks ? found[0] ?? null : null);
 }
 /** hit(node): the typed words or the chosen one name it. lit: those; way: what has to open to show them. */
 export function light(roots, hit, talks) {

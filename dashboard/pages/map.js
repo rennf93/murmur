@@ -11,7 +11,7 @@ import { DURING, PERIODS, around, buildGraph, chosenFrom, namedAround, threadId 
 import { mapView } from '../map-view.js';
 import { legend } from '../map-draw.js';
 import { panelFor } from '../map-panel.js';
-import { treeView } from '../tree-rows.js';
+import { pageOf, treeView } from '../tree-rows.js';
 import { start } from '../frame.js';
 
 let ui = null;
@@ -61,6 +61,8 @@ async function count() {
   }
   paint();
 }
+/** What is chosen, as the picture knows it: the direct channels and no team are the tree's own. */
+const onMap = () => (chosen?.id.startsWith(':') ? null : chosen);
 /** The threads that are points: all when asked for, and always those of the chosen one. */
 function shownThreads() {
   const picked = chosen?.kind === 'thread' ? data.threads.filter((t) => t.threadId === chosen.thread) : [];
@@ -81,7 +83,7 @@ function choice(preview) {
   const id = preview ?? picked;
   const near = id ? around(graph.lines, id) : null;
   return {
-    id: chosen?.id ?? null,
+    id: onMap()?.id ?? null,
     hub: id,
     lit: near ?? found(),
     named: near ? namedAround(graph.points, near) : new Set(),
@@ -106,8 +108,8 @@ const nobody = () => !data.pairs.length && !data.sessions.length;
 function sideContent() {
   if (!data) return failed ? null : skeleton();
   if (data.pairs === null || nobody()) return null;
-  const panels = panelFor({ data, focus, chosen, threads: view.threads, on: chooseRow });
-  const title = chosen && panels[0].querySelector('h2');
+  const panels = panelFor({ data, focus, chosen: onMap(), threads: view.threads, on: chooseRow });
+  const title = onMap() && panels[0].querySelector('h2');
   title?.setAttribute('tabindex', '-1');
   title?.setAttribute('data-k', 'title');
   return panels;
@@ -126,8 +128,18 @@ function paintTree(note) {
   t.cut.hidden = !cut;
   if (cut) t.cut.textContent = 'The newest ' + data.threads.length + ' of ' + plural(data.threadsTotal, 'thread', 'threads') + '.';
   t.box.hidden = !any;
-  const name = chosen && (chosen.kind === 'session' ? nameOf(chosen.name) : chosen.id);
-  t.lit.hidden = !chosen || !!note;
+  const open = any && t.view.opened();
+  t.go.hidden = !open;
+  if (open) {
+    const page = pageOf(open);
+    t.go.setAttribute('href', page.href);
+    t.go.textContent = page.text;
+    t.go.dataset.tip = page.tip;
+  }
+  // A group that is chosen is the open one, and no filter.
+  const only = chosen?.kind === 'session' || chosen?.kind === 'thread';
+  const name = only && (chosen.kind === 'session' ? nameOf(chosen.name) : chosen.id);
+  t.lit.hidden = !only || !!note;
   t.lit.textContent = (chosen?.kind === 'thread' ? 'Only ' : 'Only threads of ') + name + ' \u00d7';
 }
 /** Tree or picture: what was read for one is not what the other shows. */
@@ -159,7 +171,7 @@ function paint() {
   if (note) ui.camera.set({ points: [], lines: [] }, choice());
   else if (data?.pairs) {
     // A name nobody has adds no point.
-    const known = chosen?.kind === 'session' && !peerOf(chosen.name) ? null : chosen;
+    const known = chosen?.kind === 'session' && !peerOf(chosen.name) ? null : onMap();
     graph = buildGraph(data, { groups: state.groups, showGroups: view.groups, threads: shownThreads(), chosen: known,
       during: DURING[view.period] });
     ui.about.textContent = graph.points.length + ' points and ' + graph.lines.length +
@@ -264,10 +276,12 @@ function build(main) {
   const root = h('div', { class: 'page-in mp' });
   ui = { root, about, note, side: h('div', { class: 'mp-side' }), camera: null };
   ui.grid = h('div', { class: 'mp-grid' }, h('div', { class: 'mp-stage' }, frame), ui.side);
-  const tree = { note: h('div'), cut: h('p', { class: 'muted', hidden: true }), view: treeView(),
-    lit: h('button', { type: 'button', class: 'chip on tr-clear', hidden: true, tip: 'Light no threads', onclick: () => choose(null) }) };
+  const tree = { note: h('div'), cut: h('p', { class: 'muted', hidden: true }), view: treeView({ choose }),
+    go: h('a', { class: 'btn btn-outline btn-s tr-go', hidden: true }),
+    lit: h('button', { type: 'button', class: 'chip on tr-clear', hidden: true, tip: 'Show all the threads again', onclick: () => choose(null) }) };
   tree.box = h('div', { class: 'panel tr-box' }, tree.view.el);
-  ui.trees = Object.assign(h('div', { class: 'tr-page' }, tree.lit, tree.note, tree.cut, tree.box), tree);
+  const above = h('div', { class: 'tr-above' }, tree.lit, tree.go);
+  ui.trees = Object.assign(h('div', { class: 'tr-page' }, above, tree.note, tree.cut, tree.box), tree);
   root.append(controls(), ui.grid, ui.trees);
   main.replaceChildren(root);
   ui.camera = mapView(box, { choose, hover });

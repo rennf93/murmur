@@ -1,19 +1,25 @@
 /* The tree of the map on the page: one list, a real link for every node, the arrow keys of a tree. What was drawn is kept:
    a refresh changes only what changed, and focus and open nodes stay. */
-import { elsewhere, h, icon } from './dom.js';
+import { elsewhere, h } from './dom.js';
 import { PART_SAYS, nameOf, now, plural, timeEl } from './format.js';
-import { chat, group, thread, withAsked } from './links.js';
-import { buildTree, childrenOf, hitOf, light, shownOf, step } from './map-tree.js';
+import { asked, chat, group, map, thread, withAsked } from './links.js';
+import { buildTree, childrenOf, hitOf, light, openTop, shownOf, step } from './map-tree.js';
 import { state } from './state.js';
+import { roots as rootsOf } from './tree-roots.js';
 import { talkStore } from './tree-talks.js';
 
 const TOPS = ['team', 'direct', 'none'];
 const listed = () => withAsked(chat(), { list: 'threads' });
+/** What the address calls a group of the tree. */
+const idOf = (n) => (n.kind === 'team' ? '@' + n.name : ':' + n.kind);
+/** The page a group has of its own, and what its link says. */
+export const pageOf = (n) => (n.kind === 'team' ? { href: group(n.name), text: 'Open the group page', tip: 'Its members, decisions and settings' }
+  : n.kind === 'direct' ? { href: chat(), text: 'Open Chat', tip: 'The direct channels are read there' }
+    : { href: listed(), text: 'Open the thread list', tip: 'These threads in Chat' });
 const href = (n) => {
-  if (n.kind === 'team') return group(n.name);
+  if (TOPS.includes(n.kind)) return withAsked(map(idOf(n)), asked());
   if (n.kind === 'conv') return thread(n.thread.threadId) + '/c' + n.root.id;
-  if (n.thread) return thread(n.thread.threadId);
-  return n.kind === 'direct' ? chat() : listed();
+  return n.thread ? thread(n.thread.threadId) : listed();
 };
 const named = (handles) => handles.map((x) => (x === state.owner ? 'you' : nameOf(x))).join(', ');
 const waits = (handles) => ({ waits: handles.length ? 'Waits for ' + named(handles) : '', yours: handles.includes(state.owner) });
@@ -62,7 +68,7 @@ function content(said) {
 /** A click on a row that does something here; false for one whose link is followed. */
 function act(tree, key, toggle) {
   const { node } = tree.rows.get(key);
-  if (node.kind === 'fold' || node.kind === 'talks') toggle(key);
+  if (['fold', 'talks', ...TOPS].includes(node.kind)) toggle(key);
   else if (node.kind === 'more') tree.store.earlier(node.thread);
   else if (node.kind === 'fail') tree.store.retry(node.thread);
   else return false;
@@ -93,9 +99,16 @@ function wire(el, tree) {
     if (!a) return;
     const key = a.dataset.key;
     tree.use(key);
-    // A fold opens where it is; its link is for a new tab.
+    // A fold or a group opens where it is; its link is for a new tab.
     if (!elsewhere(e) && tree.act(key)) e.preventDefault();
   });
+}
+
+/** Point at a row or stand on it: its strand lights. */
+function lit(el, hot) {
+  const point = (e) => hot(e.target.closest?.('li')?.dataset.key ?? null);
+  for (const type of ['pointerover', 'focusin']) el.addEventListener(type, point);
+  el.addEventListener('pointerleave', () => hot(el.contains(document.activeElement) ? document.activeElement.dataset.key : null));
 }
 
 let ids = 0;
@@ -103,7 +116,8 @@ function make(key) {
   const id = 'tr-g' + (ids += 1);
   const row = { sig: '', tw: h('span', { class: 'tr-tw', 'aria-hidden': 'true', 'data-tw': key }),
     a: h('a', { role: 'treeitem', tabindex: '-1', 'data-key': key }), group: h('ul', { role: 'group', id }) };
-  row.li = h('li', { role: 'none' }, h('div', { class: 'tr-node' }, row.tw, row.a), row.group);
+  row.li = h('li', { role: 'none', 'data-key': key, class: 'tr-new' }, h('div', { class: 'tr-node' }, row.tw, row.a), row.group);
+  row.li.addEventListener('animationend', () => row.li.classList.remove('tr-new'));
   return row;
 }
 /** Where it stands is set each time; what it says is drawn only when that changed. */
@@ -120,22 +134,26 @@ function update(row, node, { level, pos, size, open, up, talks, mark }) {
   }
   const said = saysOf(node, talks);
   const sig = JSON.stringify([said, open]);
+  row.warn = said.yours;
+  row.tw.setAttribute('data-o', open === null ? 'leaf' : open ? 'open' : 'shut');
   row.a.className = 'tr-a tr-' + node.kind + (said.yours ? ' tr-warn' : '') + mark;
   if (row.sig === sig) return;
   row.sig = sig;
-  row.tw.replaceChildren(...(open === null ? [] : [icon(open ? 'down' : 'right', 's')]));
   row.a.replaceChildren(...content(said).filter(Boolean));
 }
 /** The list made to hold these nodes, in place: a row that stays is moved, never built again. */
 function patch(tree, list, all, { level, up, under }) {
-  const nodes = shownOf(all, tree.marks, under);
+  // Every group keeps its point: one without a find fades.
+  const nodes = level === 1 ? all : shownOf(all, tree.marks, under);
   nodes.forEach((node, i) => {
     const lit = !!tree.marks?.lit.has(node.key);
     const row = tree.old.get(node.key) ?? make(node.key);
     tree.rows.set(node.key, row);
     const kids = childrenOf(node, tree.talks);
     const open = kids.length ? tree.isOpen(node) : null;
-    update(row, node, { level, pos: i + 1, size: nodes.length, open, up, talks: tree.talks, mark: lit && tree.typed ? ' tr-lit' : '' });
+    const off = level === 1 && tree.marks && !tree.marks.way.has(node.key);
+    const mark = off ? ' tr-off' : lit && tree.typed ? ' tr-lit' : '';
+    update(row, node, { level, pos: i + 1, size: nodes.length, open, up, talks: tree.talks, mark });
     if (list.children[i] !== row.li) list.insertBefore(row.li, list.children[i] ?? null);
     // Its conversations are on the page: read them, and again when it has moved on.
     if (open && (node.kind === 'talks' || (node.kind === 'thread' && !node.kids.length))) tree.store.ensure(node.thread);
@@ -144,13 +162,47 @@ function patch(tree, list, all, { level, up, under }) {
   while (list.children.length > nodes.length) list.lastElementChild.remove();
 }
 
-export function treeView() {
+/** The one tab stop, and focus where it was: a node that went away gives it to the one it stood under. */
+function keep(tree, el, had, current) {
+  let key = had ?? current;
+  while (key && !tree.rows.has(key)) key = tree.old.get(key)?.up;
+  const next = key ?? el.querySelector('[role="treeitem"]')?.dataset.key ?? null;
+  tabStop(tree.rows, next);
+  const a = tree.rows.get(next)?.a;
+  if (had && a && document.activeElement !== a) a.focus({ preventScroll: true });
+  return next;
+}
+
+/** What is kept from one drawing to the next: the rows, and what was opened or shut. */
+function memory() {
   const opened = new Map();
   // What is opened or shut while something is looked for holds only until something else is.
   const during = new Map();
-  const tree = { rows: new Map(), old: new Map(), marks: null, typed: false,
-    isOpen: (n) => during.get(n.key) ?? (tree.marks?.way.has(n.key)
-      || (opened.get(n.key) ?? (TOPS.includes(n.kind) || (n.kind === 'thread' && n.kids.length > 0)))) };
+  const tree = { opened, during, rows: new Map(), old: new Map(), marks: null, typed: false, top: null,
+    isOpen: (n) => (TOPS.includes(n.kind) ? n.key === tree.top
+      : during.get(n.key) ?? (tree.marks?.way.has(n.key)
+        || (opened.get(n.key) ?? (n.kind === 'thread' && n.kids.length > 0)))) };
+  return tree;
+}
+
+/** Open or shut a row. A group is opened by the address, or only here while something is looked for. */
+function flip(tree, key, choose, paint) {
+  const row = tree.rows.get(key);
+  if (row.open === null) return;
+  const top = TOPS.includes(row.node.kind);
+  if (top && !tree.marks) {
+    choose(row.open ? null : idOf(row.node));
+    return;
+  }
+  if (top) tree.picked = row.open ? null : key;
+  else (tree.marks ? tree.during : tree.opened).set(key, !row.open);
+  paint();
+}
+
+/** choose(id): a group was opened or shut, and the address says so. */
+export function treeView({ choose }) {
+  const tree = memory();
+  let openNode = null;
   let find = { q: '', chosen: null };
   let sought = '';
   tree.store = talkStore(() => paint());
@@ -158,21 +210,18 @@ export function treeView() {
   let threads = [];
   let current = null;
   const el = h('ul', { class: 'tr', role: 'tree', 'aria-label': 'Teams, their threads and what grew out of them' });
+  const hint = h('p', { class: 'tr-hint', text: 'Choose a group to see its threads.' });
+  const wrap = h('div', { class: 'tr-wrap' }, el, hint);
+  const drawing = rootsOf(wrap, () => tree.rows);
   const items = () => [...el.querySelectorAll('[role="treeitem"]')];
-  /** The one tab stop, and focus where it was: a node that went away gives it to the one it stood under. */
-  function keep(had) {
-    let key = had ?? current;
-    while (key && !tree.rows.has(key)) key = tree.old.get(key)?.up;
-    current = key ?? items()[0]?.dataset.key ?? null;
-    tabStop(tree.rows, current);
-    const a = tree.rows.get(current)?.a;
-    if (had && a && document.activeElement !== a) a.focus({ preventScroll: true });
-  }
   function paint(found = threads, asked = find) {
     threads = found;
     find = asked;
     const key = JSON.stringify([find.q.trim(), find.chosen?.id]);
-    if (key !== sought) during.clear();
+    if (key !== sought) {
+      tree.during.clear();
+      tree.picked = undefined;
+    }
     sought = key;
     const had = el.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     tree.old = tree.rows;
@@ -182,22 +231,23 @@ export function treeView() {
     tree.typed = !!find.q.trim();
     const hit = hitOf(find.q, find.chosen, nameOf);
     tree.marks = hit && light(roots, hit, tree.talks);
+    tree.top = openTop(roots, { chosen: find.chosen, picked: tree.picked, marks: tree.marks });
+    openNode = roots.find((n) => n.key === tree.top) ?? null;
     patch(tree, el, roots, { level: 1, up: null, under: false });
-    keep(had);
-    return tree.rows.size > 0;
+    wrap.classList.toggle('tr-shut', !openNode);
+    hint.hidden = !!openNode;
+    current = keep(tree, el, had, current);
+    drawing.draw();
+    return tree.marks ? tree.marks.lit.size > 0 : roots.length > 0;
   }
   function focusAt(a) {
     current = a.dataset.key;
     tabStop(tree.rows, current);
     a.focus();
   }
-  function toggle(key) {
-    const row = tree.rows.get(key);
-    if (row.open === null) return;
-    (tree.marks ? during : opened).set(key, !row.open);
-    paint();
-  }
+  const toggle = (key) => flip(tree, key, choose, paint);
   wire(el, { rows: () => tree.rows, items, toggle, focusAt, act: (key) => act(tree, key, toggle), use: (key) => { current = key; } });
   const first = () => items().find((a) => a.classList.contains('tr-lit'));
-  return { el, paint, goToFound: () => { const a = first(); if (a) focusAt(a); } };
+  lit(el, drawing.hot);
+  return { el: wrap, paint, opened: () => openNode, goToFound: () => { const a = first(); if (a) focusAt(a); } };
 }
