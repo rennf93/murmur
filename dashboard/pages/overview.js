@@ -256,7 +256,7 @@ function build() {
     since: panel('Since you left', [h('button', { type: 'button', class: 'text-btn lk', tip: 'Search every decision',
       onclick: () => openKinds(['decision']) }, 'All decisions'), saveSince]),
     map: panel('Right now', [h('span', { class: 'legend' }, h('span', null, h('i', { class: 'now' }), 'Last 5 min'), h('span', null, h('i'), 'Last hour')),
-      headLink('Explore', withAsked(map(), { period: 'hour' }), 'Open the map of the last hour'),
+      headLink('Explore', withAsked(map(), { view: 'map', period: 'hour' }), 'Open the map of the last hour'),
       headLink('All sessions', sessions(), 'Every agent on the bus'), saveNow]),
     spent: panel('Usage, last 14 days', [headLink('Details', usage(), 'Tokens by session and day'), saveChart]),
     groups: panel('Groups', [headLink('All groups', allGroups(), 'Open the Groups page'), saveGroups]),

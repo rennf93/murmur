@@ -335,8 +335,8 @@ function paintSession(error) {
   paintGroups(p);
   paintThreads(p);
   paintCommits(p.handle);
-  nodes.direct.hidden = !one.direct;
-  if (one.direct) nodes.direct.href = thread(one.direct);
+  nodes.direct.hidden = !p.channel;
+  if (p.channel) nodes.direct.href = thread(p.channel);
 }
 
 const usageLine = (s) => (s?.fresh == null ? 'Tokens not reported in the last 14 days.'
@@ -345,8 +345,7 @@ const usageLine = (s) => (s?.fresh == null ? 'Tokens not reported in the last 14
 async function fetchMore(mine) {
   const name = mine.name;
   // Usage is asked once per visit: the broker needs up to 100 ms for it, and this runs on every event.
-  // shortcut: the direct channel is looked for among the 50 newest threads, the broker's largest page; ask for it by name when it can.
-  const [inbox, threads, used] = await Promise.allSettled([api('/api/inbox?handle=' + name), api('/api/threads?limit=50&participant=' + name),
+  const [inbox, threads, used] = await Promise.allSettled([api('/api/inbox?handle=' + name), api('/api/threads?limit=5&participant=' + name),
     mine.usage === undefined ? api('/api/usage?days=14') : null]);
   if (mine !== one || mine.name !== name) return;
   if (used.value?.days) mine.usage = usageLine(used.value.sessions.find((s) => s.handle === name));
@@ -355,10 +354,7 @@ async function fetchMore(mine) {
     const r = inbox.value;
     mine.waiting = r.handle !== name ? { old: true } : { messages: r.threads.flatMap((t) => t.messages).sort((a, b) => b.id - a.id) };
   } else if (!mine.waiting) mine.waiting = { error: inbox.reason.message };
-  if (threads.status === 'fulfilled') {
-    mine.threads = threads.value.slice(0, 5);
-    mine.direct = threads.value.find((t) => t.direct === name)?.threadId;
-  }
+  if (threads.status === 'fulfilled') mine.threads = threads.value;
 }
 
 function build() {
