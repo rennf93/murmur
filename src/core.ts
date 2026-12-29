@@ -1278,8 +1278,8 @@ export class MurmurCore {
     const { purpose, note } = this.store.threadMeta(threadId) as ThreadMeta;
     const owner = this.store.listPeers().find((p) => p.isOwner)?.handle;
     return [
-      // A session wrote the purpose: it can neither close its mark nor open one that reads as the owner's.
-      ...(purpose === undefined ? [] : ['[thread: ' + purpose.replaceAll('[', '(').replaceAll(']', ')') + ']']),
+      // A session wrote the purpose: it can neither close its mark nor open one that reads as the owner's, in wide brackets neither.
+      ...(purpose === undefined ? [] : ['[thread: ' + purpose.normalize('NFKC').replaceAll('[', '(').replaceAll(']', ')') + ']']),
       ...(note === undefined ? [] : ['[note from ' + String(owner) + ': ' + note.replace(/\s*\n\s*/g, ' ') + ']']),
     ].map((part) => ' ' + part).join('');
   }

@@ -1931,10 +1931,14 @@ describe('what the thread pages and the tree read', () => {
     raw.close();
     store = Store.open(dbPath);
     const core = new MurmurCore(store, { onAppend: () => undefined, onStateChange: () => undefined }, () => 20_000);
-    core.map({ sinceMs: 0, tree: true });
-    const from = performance.now();
-    const found = core.map({ sinceMs: 0, tree: true });
-    expect(performance.now() - from).toBeLessThan(100);
+    let found = core.map({ sinceMs: 0, tree: true });
+    // The quickest of five: what else the computer does at that moment is not the query's time.
+    const spent = Array.from({ length: 5 }, () => {
+      const from = performance.now();
+      found = core.map({ sinceMs: 0, tree: true });
+      return performance.now() - from;
+    });
+    expect(Math.min(...spent)).toBeLessThan(100);
     expect([found.threads.length, found.threadsTotal]).toEqual([500, 1200]);
   });
 });
