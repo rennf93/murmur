@@ -1693,3 +1693,11 @@ button.sr-old { cursor: pointer; }
 @media (pointer: coarse) { .tr-tw { width: 36px; height: 36px; } .tr-a { min-height: 36px; } }
 .mp-as { grid-template-columns: 1fr 1fr; }
 @media (max-width: 767.98px) { .mp-as { flex: 1 0 100%; } }
+/* Compactions on the Sessions page. */
+.cmp { display: inline-flex; flex-direction: column; gap: 0; }
+.th-sort { display: inline-flex; align-items: center; gap: 2px; min-height: 24px; color: inherit; font: inherit; }
+@media (min-width: 1024px) { .sort-chip:not(.on-cards) { display: none; } }
+.cmp-mid { display: none; }
+@media (min-width: 768px) and (max-width: 1023.98px) { .tbl .cmp-cell { display: none; } .cmp-mid { display: block; font-size: 12px; white-space: nowrap; } }
+@media (min-width: 768px) and (max-width: 1023.98px) { .cmp-mid .cmp { flex-direction: row; gap: 6px; } }
+@media (max-width: 767.98px) { .cmp { flex-direction: row; gap: 6px; } .tbl td:has(.cmp:empty) { display: none; } }

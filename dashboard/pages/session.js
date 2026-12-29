@@ -184,13 +184,15 @@ function paintWaiting(p) {
   });
 }
 
+const COMPACTED_SAYS = 'How often its context window was compacted, the older part replaced by a summary. From its CLI\u2019s own record, as of its last report';
+const CONTEXT_SAYS = 'Tokens in its context window at its newest answer, as of its last report';
 const usageLink = (p) => h('a', { class: 'lk', href: withAsked(usage(), { session: p.handle }), 'data-k': 'usage', tip: 'Its tokens by day',
   text: 'Usage details' });
 function paintDetails(p) {
   if (one.editing === 'role') return;
   const old = oldBroker();
   draw(nodes.details.body, JSON.stringify([p.handle, p.display, p.role, p.client, p.cwd, p.machine, p.presence, presenceLine(p), p.createdAt, p.runs,
-    p.sessionId, one.usage]), () => {
+    p.sessionId, one.usage, p.compactions, p.context]), () => {
     const kv = (k, ...v) => [h('dt', { text: k }), h('dd', null, v)];
     return h('div', { class: 'panel-b' }, h('dl', { class: 'kv' },
       kv('Handle', h('span', { class: 'pp-path' }, h('code', { text: p.handle }), copyBtn('handle', p.handle))),
@@ -204,6 +206,9 @@ function paintDetails(p) {
       kv('Machine', p.machine ? machineOf(p.machine) : muted('Unknown')),
       kv('Status', presenceLine(p)),
       one.usage ? kv('Usage', one.usage, ' ', usageLink(p)) : null,
+      // Unknown is no row, never 0.
+      p.compactions ? kv('Compacted', h('span', { tip: COMPACTED_SAYS, text: plural(p.compactions, 'time', 'times') })) : null,
+      p.context ? kv('Context', h('span', { tip: CONTEXT_SAYS, text: SHORT.format(p.context) + ' tokens' })) : null,
       p.createdAt ? kv('First seen', DATE_SHORT.format(p.createdAt)) : null,
       p.runs ? kv('Runs', plural(p.runs, 'session', 'sessions') + ' under this name') : null));
   });
@@ -330,6 +335,8 @@ function paintSession(error) {
   paintGroups(p);
   paintThreads(p);
   paintCommits(p.handle);
+  nodes.direct.hidden = !one.direct;
+  if (one.direct) nodes.direct.href = thread(one.direct);
 }
 
 const usageLine = (s) => (s?.fresh == null ? 'Tokens not reported in the last 14 days.'
@@ -338,7 +345,8 @@ const usageLine = (s) => (s?.fresh == null ? 'Tokens not reported in the last 14
 async function fetchMore(mine) {
   const name = mine.name;
   // Usage is asked once per visit: the broker needs up to 100 ms for it, and this runs on every event.
-  const [inbox, threads, used] = await Promise.allSettled([api('/api/inbox?handle=' + name), api('/api/threads?limit=5&participant=' + name),
+  // shortcut: the direct channel is looked for among the 50 newest threads, the broker's largest page; ask for it by name when it can.
+  const [inbox, threads, used] = await Promise.allSettled([api('/api/inbox?handle=' + name), api('/api/threads?limit=50&participant=' + name),
     mine.usage === undefined ? api('/api/usage?days=14') : null]);
   if (mine !== one || mine.name !== name) return;
   if (used.value?.days) mine.usage = usageLine(used.value.sessions.find((s) => s.handle === name));
@@ -347,7 +355,10 @@ async function fetchMore(mine) {
     const r = inbox.value;
     mine.waiting = r.handle !== name ? { old: true } : { messages: r.threads.flatMap((t) => t.messages).sort((a, b) => b.id - a.id) };
   } else if (!mine.waiting) mine.waiting = { error: inbox.reason.message };
-  if (threads.status === 'fulfilled') mine.threads = threads.value;
+  if (threads.status === 'fulfilled') {
+    mine.threads = threads.value.slice(0, 5);
+    mine.direct = threads.value.find((t) => t.direct === name)?.threadId;
+  }
 }
 
 function build() {
@@ -369,6 +380,7 @@ function build() {
   } }, icon('dots', 's'));
   const handoff = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'One page a new session goes on from',
     onclick: () => openHandoff({ session: one.name }) }, icon('arrow', 's'), 'Handoff');
+  const direct = h('a', { class: 'btn btn-outline btn-s', hidden: true, tip: 'Everything only you and it wrote' }, icon('message', 's'), 'Direct channel');
   const old = h('p', { class: 'note-l', hidden: true, text: 'Rename, role, archive and clear: ' + OLD });
   const waiting = panel('Unanswered');
   const details = panel('Details');
@@ -378,11 +390,11 @@ function build() {
   waiting.body.className = 'panel-rows';
   const save = downloadBtn('this session', PAGE, (read, ctx) => read.session(ctx, one.name), { title: () => one.name });
   const all = h('div', { class: 'ph-body' },
-    h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, handoff, save, more)), old,
+    h('div', { class: 'ph' }, av, h('div', { class: 'ph-t' }, form, meta), h('div', { class: 'ph-btns' }, renameBtn, msg, direct, handoff, save, more)), old,
     h('div', { class: 'duo' }, h('div', { class: 'col' }, waiting.el, groups.el), h('div', { class: 'col' }, details.el)), threads.el, commits.el);
   const gone = h('div', { class: 'ph-body', hidden: true });
   host.append(h('div', { class: 'page-in' }, all, gone));
-  nodes = { all, gone, av, form, meta, rename: renameBtn, save, old, waiting, details, groups, threads, commits };
+  nodes = { all, gone, av, form, meta, rename: renameBtn, direct, save, old, waiting, details, groups, threads, commits };
 }
 
 export const sessionPage = {

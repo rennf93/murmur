@@ -26,7 +26,8 @@ export function sessionSheet(ctx, at, title, peers) {
     ['Handle', 'text', (p) => p.handle], ['Name', 'text', (p) => p.display], ['Role', 'text', (p) => p.role], ['Client', 'text', (p) => p.client],
     ['State', 'text', (p) => p.presence], ['Waiting messages', 'number', (p) => p.unread],
     ['Last active', 'time', (p) => (p.lastActivityAgeMs === null ? null : at.now - p.lastActivityAgeMs)],
-    ['First seen', 'time', (p) => p.createdAt], ['Archived', 'text', (p) => yes(p.archived)],
+    ['First seen', 'time', (p) => p.createdAt], ['Compacted', 'number', (p) => p.compactions || null], ['Context tokens', 'number', (p) => p.context],
+    ['Archived', 'text', (p) => yes(p.archived)],
     ['Groups', 'text', (p) => at.groups.filter((g) => g.members.includes(p.handle)).map((g) => g.name).join(', ')],
     ['Folder', 'text', (p) => p.cwd, 'place'], ['Machine', 'text', (p) => p.machine, 'place'], ['Session id', 'text', (p) => p.sessionId, 'place'], ...runs,
   ]);

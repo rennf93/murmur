@@ -263,3 +263,12 @@ describe('the export of the tree', () => {
     expect(found.parts[0]!.rows.map((r) => [r[0], r[3], r[4], r[5]])).toEqual([[4, 'topic', null, 'open'], [5, 'direct', null, 'open'], [6, 'general', 4, 'archived']]);
   });
 });
+
+describe('what an export says of compactions', () => {
+  it('carries the count and the context, and nothing where neither is known', () => {
+    const peers = [peer('ann', { compactions: 3, context: 184000 }), peer('bob', { compactions: 0, context: 9 }), peer('cat')];
+    const found = tables.sessionSheet({}, { now: 10, groups: [] }, 'Sessions', peers) as { columns: Array<{ name: string }>; rows: unknown[][] };
+    const at = found.columns.findIndex((c) => c.name === 'Compacted');
+    expect(found.rows.map((r) => r.slice(at, at + 2))).toEqual([[3, 184000], [null, 9], [null, null]]);
+  });
+});
