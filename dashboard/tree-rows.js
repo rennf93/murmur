@@ -1,0 +1,155 @@
+/* The tree of the map on the page: one list, a real link for every node, the arrow keys of a tree. What was drawn is kept:
+   a refresh changes only what changed, and focus and open nodes stay. */
+import { elsewhere, h, icon } from './dom.js';
+import { nameOf, now, plural, timeEl } from './format.js';
+import { chat, group, thread, withAsked } from './links.js';
+import { buildTree, childrenOf, step } from './map-tree.js';
+
+const TOPS = ['team', 'direct', 'none'];
+const listed = () => withAsked(chat(), { list: 'threads' });
+const href = (n) => {
+  if (n.kind === 'team') return group(n.name);
+  if (n.kind === 'thread' || n.kind === 'talks') return thread(n.thread.threadId);
+  return n.kind === 'direct' ? chat() : listed();
+};
+const named = (handles) => handles.map(nameOf).join(', ');
+const badge = (text, tip) => h('span', { class: 'badge', tip, text });
+const KIND_SAYS = { General: 'Opened without a topic: these people go on in it', Topic: 'A piece of work of its own' };
+
+/** What a node says: its title, badges, purpose and the line below; `warn` where somebody waits. */
+function saysOf(n) {
+  if (n.kind === 'thread') {
+    const t = n.thread;
+    const kind = t.direct !== undefined ? null : t.general ? 'General' : 'Topic';
+    return { title: t.title, badges: [kind, t.state === 'resolved' && 'Resolved', t.archived && 'Archived'].filter(Boolean),
+      purpose: t.purpose, meta: [plural(t.messages, 'message', 'messages')], at: t.at,
+      warn: t.waitsFor.length ? 'Waits for ' + named(t.waitsFor) : '' };
+  }
+  if (TOPS.includes(n.kind)) {
+    return { title: n.kind === 'team' ? n.name : n.kind === 'direct' ? 'Direct channels' : 'No team', badges: [],
+      meta: [plural(n.count, 'thread', 'threads')], warn: n.waiting ? n.waiting + (n.waiting === 1 ? ' waits' : ' wait') : '' };
+  }
+  if (n.kind === 'fold') return { title: n.count + ' ' + n.cls + (n.count === 1 ? ' thread' : ' threads'), badges: [], meta: [] };
+  return { title: 'Conversations', badges: [], meta: [] };
+}
+function content(said) {
+  return [
+    h('span', { class: 'tr-t' }, h('b', { text: said.title }), said.badges.map((b) => badge(b, KIND_SAYS[b]))),
+    said.purpose ? h('span', { class: 'tr-p', text: said.purpose }) : null,
+    said.meta.length || said.warn ? h('span', { class: 'tr-m' }, said.meta.map((text) => h('span', { text })),
+      said.at ? timeEl(said.at, 'num') : null, said.warn ? h('span', { class: 'tr-w', text: said.warn }) : null) : null,
+  ];
+}
+
+/** The keys of a tree, and the clicks that do not follow a link. */
+function wire(el, tree) {
+  el.addEventListener('keydown', (e) => {
+    const list = tree.items();
+    const at = list.indexOf(e.target);
+    if (at < 0 || e.metaKey || e.ctrlKey || e.altKey) return;
+    const shown = list.map((a) => ({ level: Number(a.getAttribute('aria-level')), open: tree.rows().get(a.dataset.key).open }));
+    const move = step(shown, at, e.key);
+    if (!move) return;
+    e.preventDefault();
+    if (move.toggle) tree.toggle(e.target.dataset.key);
+    else tree.focusAt(list[move.to]);
+  });
+  el.addEventListener('click', (e) => {
+    const tw = e.target.closest('[data-tw]');
+    if (tw) {
+      tree.toggle(tw.dataset.tw);
+      return;
+    }
+    const a = e.target.closest('[role="treeitem"]');
+    if (!a) return;
+    const key = a.dataset.key;
+    tree.use(key);
+    // A fold opens where it is; its link is for a new tab.
+    if (['fold', 'talks'].includes(tree.rows().get(key).node.kind) && !elsewhere(e)) {
+      e.preventDefault();
+      tree.toggle(key);
+    }
+  });
+}
+
+let ids = 0;
+function make(key) {
+  const id = 'tr-g' + (ids += 1);
+  const row = { sig: '', tw: h('span', { class: 'tr-tw', 'aria-hidden': 'true', 'data-tw': key }),
+    a: h('a', { role: 'treeitem', tabindex: '-1', 'data-key': key }), group: h('ul', { role: 'group', id }) };
+  row.li = h('li', { role: 'none' }, h('div', { class: 'tr-node' }, row.tw, row.a), row.group);
+  return row;
+}
+/** Where it stands is set each time; what it says is drawn only when that changed. */
+function update(row, node, { level, pos, size, open, up }) {
+  Object.assign(row, { node, open, up });
+  row.a.setAttribute('href', href(node));
+  for (const [k, v] of [['aria-level', level], ['aria-posinset', pos], ['aria-setsize', size]]) row.a.setAttribute(k, String(v));
+  if (open === null) {
+    row.a.removeAttribute('aria-expanded');
+    row.a.removeAttribute('aria-owns');
+  } else {
+    row.a.setAttribute('aria-expanded', String(open));
+    row.a.setAttribute('aria-owns', row.group.id);
+  }
+  const said = saysOf(node);
+  const sig = JSON.stringify([said, open]);
+  if (row.sig === sig) return;
+  row.sig = sig;
+  row.a.className = 'tr-a tr-' + node.kind + (said.warn ? ' tr-warn' : '');
+  row.tw.replaceChildren(...(open === null ? [] : [icon(open ? 'down' : 'right', 's')]));
+  row.a.replaceChildren(...content(said).filter(Boolean));
+}
+/** The list made to hold these nodes, in place: a row that stays is moved, never built again. */
+function patch(tree, list, nodes, level, up) {
+  nodes.forEach((node, i) => {
+    const row = tree.old.get(node.key) ?? make(node.key);
+    tree.rows.set(node.key, row);
+    const kids = childrenOf(node, tree.talks);
+    const open = kids.length ? tree.isOpen(node) : null;
+    update(row, node, { level, pos: i + 1, size: nodes.length, open, up });
+    if (list.children[i] !== row.li) list.insertBefore(row.li, list.children[i] ?? null);
+    patch(tree, row.group, open ? kids : [], level + 1, node.key);
+  });
+  while (list.children.length > nodes.length) list.lastElementChild.remove();
+}
+
+export function treeView() {
+  const opened = new Map();
+  const tree = { rows: new Map(), old: new Map(), talks: () => ({ roots: [] }),
+    isOpen: (n) => opened.get(n.key) ?? (TOPS.includes(n.kind) || (n.kind === 'thread' && n.kids.length > 0)) };
+  let threads = [];
+  let current = null;
+  const el = h('ul', { class: 'tr', role: 'tree', 'aria-label': 'Teams, their threads and what grew out of them' });
+  const items = () => [...el.querySelectorAll('[role="treeitem"]')];
+  /** The one tab stop, and focus where it was: a node that went away gives it to the one it stood under. */
+  function keep(had) {
+    let key = had ?? current;
+    while (key && !tree.rows.has(key)) key = tree.old.get(key)?.up;
+    current = key ?? items()[0]?.dataset.key ?? null;
+    for (const [k, row] of tree.rows) row.a.setAttribute('tabindex', k === current ? '0' : '-1');
+    const a = tree.rows.get(current)?.a;
+    if (had && a && document.activeElement !== a) a.focus({ preventScroll: true });
+  }
+  function paint(found = threads) {
+    threads = found;
+    const had = el.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+    tree.old = tree.rows;
+    tree.rows = new Map();
+    patch(tree, el, buildTree(threads, now()), 1, null);
+    keep(had);
+  }
+  function focusAt(a) {
+    current = a.dataset.key;
+    for (const [k, row] of tree.rows) row.a.setAttribute('tabindex', k === current ? '0' : '-1');
+    a.focus();
+  }
+  function toggle(key) {
+    const row = tree.rows.get(key);
+    if (row.open === null) return;
+    opened.set(key, !row.open);
+    paint();
+  }
+  wire(el, { rows: () => tree.rows, items, toggle, focusAt, use: (key) => { current = key; } });
+  return { el, paint };
+}

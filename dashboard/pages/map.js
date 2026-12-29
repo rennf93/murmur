@@ -11,6 +11,7 @@ import { DURING, PERIODS, around, buildGraph, chosenFrom, namedAround, threadId 
 import { mapView } from '../map-view.js';
 import { legend } from '../map-draw.js';
 import { panelFor } from '../map-panel.js';
+import { treeView } from '../tree-rows.js';
 import { start } from '../frame.js';
 
 let ui = null;
@@ -117,8 +118,13 @@ function stageNote() {
   return nobody() ? none('Nobody wrote in this period.') : null;
 }
 function paintTree(note) {
-  const said = data && h('p', { text: plural(data.threads.length, 'thread', 'threads') });
-  ui.trees.replaceChildren(note || said || skeleton());
+  const t = ui.trees;
+  draw(t.note, note ? note.textContent : data ? '' : 'wait', () => note || (data ? null : skeleton()));
+  const cut = !note && data && data.threadsTotal > data.threads.length;
+  t.cut.hidden = !cut;
+  if (cut) t.cut.textContent = 'The newest ' + data.threads.length + ' of ' + plural(data.threadsTotal, 'thread', 'threads') + '.';
+  t.box.hidden = !!note || !data;
+  if (!note && data) t.view.paint(data.threads);
 }
 /** Tree or picture: what was read for one is not what the other shows. */
 function show(as) {
@@ -244,7 +250,9 @@ function build(main) {
   const root = h('div', { class: 'page-in mp' });
   ui = { root, about, note, side: h('div', { class: 'mp-side' }), camera: null };
   ui.grid = h('div', { class: 'mp-grid' }, h('div', { class: 'mp-stage' }, frame), ui.side);
-  ui.trees = h('div', { class: 'tr-page' });
+  const tree = { note: h('div'), cut: h('p', { class: 'muted', hidden: true }), view: treeView() };
+  tree.box = h('div', { class: 'panel tr-box' }, tree.view.el);
+  ui.trees = Object.assign(h('div', { class: 'tr-page' }, tree.note, tree.cut, tree.box), tree);
   root.append(controls(), ui.grid, ui.trees);
   main.replaceChildren(root);
   ui.camera = mapView(box, { choose, hover });
