@@ -2,7 +2,7 @@
    then the page. theme.js runs first. Plain ES modules, no build step.
    Security: agent text only ever reaches the DOM through textContent / text nodes. */
 
-import { $, MOD, el, h, hydrateIcons, signedOut } from './dom.js';
+import { $, MOD, el, elsewhere, h, hydrateIcons, signedOut } from './dom.js';
 import { lsSet, prefs } from './prefs.js';
 import { onRedraw, state } from './state.js';
 import { refreshTimes } from './format.js';
@@ -21,6 +21,7 @@ import { KEY as BIND, withKey } from './keymap.js';
 import { setCount, setProblems, tipRail, wireMore } from './rail.js';
 import { visit } from './cards.js';
 import { openComposer } from './compose.js';
+import { openNext, paintWaiting } from './waiting.js';
 import { buildPalFilters, buildPalette, findThreads, openPalette, palFilterVis, palKeys } from './palette.js';
 import { onKey } from './keys.js';
 import { watchNotices } from './notices.js';
@@ -31,7 +32,7 @@ let page = null;
 
 function grabElements() {
   for (const id of ['rail', 'favicon', 'skip', 'app', 'fold-list', 'people', 'peer-search', 'peer-filter', 'thread-search', 'thread-filter',
-    'side-foot', 'conn', 'conn-text', 'page-title',
+    'side-foot', 'wait-pill', 'wait-n', 'conn', 'conn-text', 'page-title',
     'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn', 'seg-waiting', 'seg-waiting-n', 'seg-all', 'seg-people', 'chips', 'threadlist-wrap', 'threadlist',
     'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list', 'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters',
     'row-act', 'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok', 'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live',
@@ -58,6 +59,10 @@ function wireRail() {
 }
 function wireShell() {
   el.themeBtn.addEventListener('click', toggleTheme);
+  // A link to the next one, so a new tab works; a plain press takes the walk on.
+  el.waitPill.addEventListener('click', (e) => { if (!elsewhere(e)) { e.preventDefault(); openNext(); } });
+  // The address may have changed since it was painted: its tooltip says where the press goes now.
+  for (const type of ['pointerenter', 'focus']) el.waitPill.addEventListener(type, paintWaiting);
   document.addEventListener('click', clickThrough);
   mqDark.addEventListener('change', (e) => {
     let s = null;
@@ -126,7 +131,7 @@ export function start(it) {
   linkRefs(openMessage);
   onRedraw('route', open);
   onRedraw('page', refresh);
-  onRedraw('list', () => setCount(state.inbox ? state.inbox.unreadTotal : 0));
+  onRedraw('list', () => { setCount(state.inbox ? state.inbox.unreadTotal : 0); paintWaiting(); });
   onRedraw('health', () => setProblems(problems()));
   watchNotices();
   grabElements();

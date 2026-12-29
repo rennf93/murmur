@@ -7,6 +7,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 ### Added
 
 - Side panels can be pulled wider: the thread list, a thread's details, the open conversation and the list beside the map. Drag the edge, or click it to switch between the usual width and the widest; the arrow keys, Home, End and Enter do the same. The browser keeps each width.
+- **N waiting** in the top bar of every page shows how many messages wait for you. A press, or `w`, opens the oldest one in its thread with the box answering it; the next press goes to the next one.
 
 ### Changed
 

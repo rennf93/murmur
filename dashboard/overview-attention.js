@@ -3,6 +3,7 @@
 import { h, icon, empty, reduced } from './dom.js';
 import { brokerAway } from './api.js';
 import { state } from './state.js';
+import { owed } from './store.js';
 import { ago, isArchived, nameOf, plural, subjectParts } from './format.js';
 import { chat, health, session, thread } from './links.js';
 import { toList } from './jump.js';
@@ -14,9 +15,6 @@ const MOST = 6;
 const PAIR_AFTER = 30 * 60 * 1000;
 const FOLD_MS = 250;
 
-/** The owner's unanswered messages, oldest first: the number on the rail and in the title. */
-export const owed = () => (state.inbox ? state.inbox.threads : [])
-  .flatMap((t) => t.messages.map((m) => Object.assign({ threadId: t.threadId }, m))).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
 /** What the rail counts on Health, one row each. */
 export function problemRows() {
   const a = state.health;

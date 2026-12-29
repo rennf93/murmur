@@ -240,6 +240,7 @@ function setReply(dk, msg, o = {}) {
   const c = $('#c-' + msg.id, el.view);
   if (c) c.scrollIntoView({ block: 'nearest' });
   save(dk);
+  if (o.quiet) return;
   m.body.focus();
   m.body.setSelectionRange(m.body.value.length, m.body.value.length);
 }

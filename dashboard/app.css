@@ -579,6 +579,11 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 @media (pointer: coarse) { .edge { width: 1.5rem; } }
 @media (max-width: 1023.98px) { .edge { display: none; } }
 
+/* What waits for the owner, in the top bar: hidden at none. */
+.wait-pill { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; flex: none; height: 1.5rem; padding: 0 0.5625rem; border-radius: 999px; background: var(--warning-soft); color: var(--warning); font-size: 0.75rem; font-weight: 600; white-space: nowrap; text-decoration: none; }
+.wait-pill:hover { text-decoration: underline; }
+@media (pointer: coarse) { .wait-pill { height: 2.25rem; min-width: 2.25rem; } }
+
 /* The conversation: beside the column from 1280 px, over it below, the whole screen on a phone */
 .tv-conv { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-0); }
 .conv-head { flex: none; display: flex; align-items: center; gap: 0.5rem; min-height: 3.5625rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); }

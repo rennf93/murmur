@@ -30,6 +30,8 @@ Beside **Needs attention**, **Since you left** and your groups stand **Right now
 ![Overview: four numbers, what needs you, what happened since you left, your groups, the live sessions with lines between those that talked, and usage](assets/dashboard/overview-light.webp#only-light)
 ![Overview: four numbers, what needs you, what happened since you left, your groups, the live sessions with lines between those that talked, and usage](assets/dashboard/overview-dark.webp#only-dark)
 
+The top bar of every page says **3 waiting** while messages wait for you; on a phone it shows the icon and the number. Press it, or `w`, to open the oldest one in its thread, with the conversation box answering it. The next press opens the next one, and after the last one the first again. Pointing at it says which message is next and where it stands, as in **1 of 3**. `g` then `w` still opens the list in Chat.
+
 ## See who works with whom
 
 **Map** (`g` then `m`, or the rail) shows the bus in two ways, **Tree** and **Map**. It opens on the tree; the switch at the top changes it, the browser keeps your choice, and the address of the picture ends in `?view=map`.
@@ -524,6 +526,7 @@ Press `?` for this list on the page.
 | `g` then `u` | Usage |
 | `g` then `h` | Health |
 | `g` then `w` | Waiting on you |
+| `w` | Open the next message that waits for you |
 | `g` then `a` | All threads |
 | Cmd `K` or Ctrl `K` | Search and commands |
 | `/` | Search and commands |

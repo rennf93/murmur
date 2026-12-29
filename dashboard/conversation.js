@@ -9,6 +9,7 @@ import { layers, openedPop, toast } from './windows.js';
 import { chatTo, scrollToMsg } from './jump.js';
 import { paintFolds } from './nav.js';
 import { setConversation, isWaiting } from './store.js';
+import { handed } from './handover.js';
 import { addressOf, card, fit, linkTalk, sinceLine, takeFresh } from './cards.js';
 import { buildDock } from './dock.js';
 import { edge } from './edge.js';
@@ -19,6 +20,8 @@ const wanted = () => wantedOf(where().page, where().args, asked());
 const COVERS = window.matchMedia('(max-width: 767.98px)');
 /* What the click that opened it asked for, until the messages are there: the message to answer, and who focused what. */
 let pending = null;
+/** The message the walk through what waits sent the reader to: the box answers it, once. */
+let toAnswer = handed.answer ?? null;
 let seq = 0;
 
 /** To an address of this thread. A second conversation takes the place of the first, so one Back leaves them all. */
@@ -166,6 +169,7 @@ export async function route() {
     scrollToMsg(m, true, 'instant');
     // A search result far up stays marked.
     if (t.mode === 'around') $('#m-' + m, el.view).classList.add('hit');
+    if (answers(m, m)) await show(t, m, null);
     return;
   }
   let data;
@@ -182,8 +186,20 @@ export async function route() {
   if ($('#m-' + root, el.view)) scrollToMsg(root, false, 'instant');
   // A starting message older than the loaded rows: the thread is read around it.
   if (root === m && part === t.id) { shut(); await reload(t); return; }
+  answers(m, root);
   await show(t, root, m);
 }
+/** Asks the conversation of `root` to answer `m`, where the walk asked for it. The box does not take the keys: `w` goes on. */
+function answers(m, root) {
+  if (m !== toAnswer) return false;
+  toAnswer = null;
+  pending = { root, reply: m, o: { quiet: true } };
+  return true;
+}
+onRedraw('answer', (id) => {
+  toAnswer = id;
+  if (wanted().m === id) route();
+});
 let reload;
 /** How the column is read again around a message, handed in by the thread view. */
 export function linkReload(fn) { reload = fn; }

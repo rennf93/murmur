@@ -11,8 +11,9 @@ import { approveNewest, replyToLast } from './cards.js';
 import { keysHeld } from './thread.js';
 import { openComposer } from './compose.js';
 import { openPalette } from './palette.js';
+import { openNext } from './waiting.js';
 
-const ANYWHERE = [KEY.compose, KEY.go, KEY.help, KEY.search];
+const ANYWHERE = [KEY.compose, KEY.waiting, KEY.go, KEY.help, KEY.search];
 const ON_A_THREAD = [KEY.reply, KEY.approve, KEY.done, KEY.resolve, KEY.archive, KEY.info];
 let gPending = false;
 let gTimer = null;
@@ -62,6 +63,7 @@ export function onKey(e) {
     case KEY.next: redraw('step', 1); break;
     case KEY.prev: redraw('step', -1); break;
     case KEY.reply: e.preventDefault(); replyToLast(); break;
+    case KEY.waiting: e.preventDefault(); openNext(); break;
     case KEY.compose: e.preventDefault(); openComposer(); break;
     case KEY.done: markOpenDone(); break;
     case KEY.approve: e.preventDefault(); approveNewest(); break;

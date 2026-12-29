@@ -200,6 +200,11 @@ export async function threadUpdate(id, patch, o = {}) {
   if (!o.quiet) { redraw('list'); redraw('thread-head'); }
   return r;
 }
+/** The owner's unanswered messages, oldest first. */
+export const owed = () => (state.inbox ? state.inbox.threads : [])
+  .flatMap((t) => t.messages.map((m) => Object.assign({ threadId: t.threadId }, m))).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+/** The first of `list` that comes after `at`, and after the last the first again; `at`: the one that is open, or null. */
+export const nextWaiting = (list, at) => list.find((m) => at && (m.createdAt - at.createdAt || m.id - at.id) > 0) ?? list[0] ?? null;
 /* Waiting on the owner: delivered to them and not yet acknowledged or replied to. 'unknown' is a live message
    whose states are still being read; the owner being a recipient means it is waiting. */
 const WAIT_STATES = new Set(['queued', 'sent', 'delivered', 'unknown']);

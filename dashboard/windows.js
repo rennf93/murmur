@@ -483,7 +483,7 @@ const KEYS = [
   [['Shift', KEY.resolve], 'Resolve the selected or open thread'], [['Shift', KEY.archive], 'Archive the selected or open thread'],
   [[KEY.list], 'Hide or show the thread list'], [[KEY.info], 'Hide or show the thread details'],
   [[KEY.reply], 'Reply to the last message'], [[KEY.compose], 'New message'], [[KEY.done], 'Mark the open thread done'],
-  [[KEY.approve], 'Approve the newest waiting message'],
+  [[KEY.approve], 'Approve the newest waiting message'], [[KEY.waiting], 'Open the next message that waits for you'],
   [go(GO.overview), 'Overview'], [go(GO.map), 'Map'], [go(GO.search), 'Search'], [go(GO.chat), 'Chat'], [go(GO.groups), 'Groups'],
   [go(GO.sessions), 'Sessions'], [go(GO.usage), 'Usage'], [go(GO.health), 'Health'], [go(GO.waiting), 'Waiting on you'], [go(GO.all), 'All threads'],
   [[MOD, 'K'], 'Search and commands'], [[KEY.search], 'Search and commands'], [[KEY.help], 'This dialog'], [['Esc'], 'Close the top layer'],

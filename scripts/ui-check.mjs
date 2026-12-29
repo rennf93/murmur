@@ -247,7 +247,55 @@ const KEYED = panels(`const list = () => wide('#fold-list');
   if (Math.abs(said - list() / rem) > 1) throw new Error('the handle says ' + said);`);
 const usualIs = (s, name) => panels(`await is('${name}', () => wide('${s}'), Number(sessionStorage.getItem('${name}') ?? wide('${s}')));
   sessionStorage.setItem('${name}', wide('${s}'));`);
+// The pill of the top bar: hidden at none, one and three, the walk through them by press and by w, and an answer that counts down.
+const WALK = `(async () => {
+  const $ = (s) => document.querySelector(s);
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const { state } = await import('/state.js');
+  const { loadInbox, owed } = await import('/store.js');
+  const pill = $('#wait-pill');
+  await until('the waiting of the demo', () => state.inbox && owed().length);
+  await fetch('/api/ack', { method: 'POST', body: JSON.stringify({ ids: owed().map((m) => m.id) }) });
+  await loadInbox();
+  if (pill.checkVisibility()) throw new Error('the pill shows with nothing waiting');
+  const ask = async (thread, text) => {
+    const { id } = window.murmurDemo.post(thread, 'api-lead', text, { [state.owner]: 'delivered' }, { kind: 'question' });
+    await loadInbox();
+    return id;
+  };
+  const says = (n) => until(n + ' waiting', () => $('#wait-n').textContent === String(n) && pill.checkVisibility());
+  const first = await ask(180, 'Which region first?');
+  await says(1);
+  if (!pill.dataset.tip.endsWith('Which region first? \u00b7 1 of 1')) throw new Error('its tooltip says ' + pill.dataset.tip);
+  const other = (await (await fetch('/api/threads?limit=200')).json()).find((t) => t.threadId !== 180 && t.state === 'open' && !t.archived).threadId;
+  const ids = [first, await ask(other, 'And then?'), await ask(180, 'May I go on?')];
+  await says(3);
+  const at = (id) => until('the box answering m' + id, () => location.pathname.endsWith('/m' + id)
+    && $('#tv-conv .quote:not([hidden]) .q-label')?.textContent.endsWith(', m' + id) && $('#c-' + id + '.waiting'));
+  const press = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', bubbles: true, cancelable: true }));
+  pill.click();
+  await at(ids[0]);
+  press();
+  await at(ids[1]);
+  pill.click();
+  await at(ids[2]);
+  press();
+  await at(ids[0]);
+  const box = $('#tv-conv .dock-ta');
+  box.value = 'The north one.';
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  [...document.querySelectorAll('#tv-conv .dock button')].at(-1).click();
+  await says(2);
+  press();
+  await at(ids[1]);
+  if (innerWidth < 768 && $('#wait-pill .btn-text').getBoundingClientRect().width > 1) throw new Error('the word is not left out on a phone');
+})()`;
 const STATES = [
+  ['waiting-walk', 'chat', '#threadlist [role=option]', ['run:' + WALK], '#tv-conv'],
+  ['waiting-from-overview', 'overview', '.att', ['press:#wait-pill', '#tv-conv .quote:not([hidden])', '#tv-conv .msg.waiting'], '#tv-conv'],
   ['width-dragged', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 64',
     panels(`await is('the dragged list', () => wide('#fold-list'), Number(sessionStorage.getItem('list')) + 64);
       sessionStorage.setItem('list', wide('#fold-list'));`), 'go:Promise.resolve("chat/t180")', usualIs('#fold-list', 'list')]],
