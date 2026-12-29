@@ -98,6 +98,7 @@ const STRANDS = `(async () => {
     if (Math.abs((necks.get(from) ?? n[7]) - n[7]) > 0.2) throw new Error('strands of one point have necks of their own: ' + necks.get(from) + ' and ' + n[7]);
     necks.set(from, n[7]);
   }
+  if (!necks.size) throw new Error('no strand is drawn');
   const [one, two] = all('.tr > li > ul > li:has(> .tr-node > .tr-thread)').map((li) => Number(li.dataset.key.slice(1)));
   const real = window.fetch;
   window.fetch = async (...a) => {
