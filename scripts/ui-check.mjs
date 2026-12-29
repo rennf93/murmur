@@ -92,12 +92,15 @@ const ANSWERS = `(async () => {
   };
   const sent = [];
   let busy = 0;
+  let fail = null;
   const real = window.fetch;
   window.fetch = async (p, o) => {
     if (o?.method !== 'POST' || !/api.(send|reply)$/.test(p)) return real(p, o);
     sent.push(p.split('/').pop()); busy++;
     await new Promise((done) => setTimeout(done, 200));
-    try { return await real(p, o); } finally { busy--; }
+    try { return await (fail ? new Promise((done) => {
+      fail = () => done({ ok: false, status: 400, json: async () => ({ error: { code: 'bad_request', message: 'refused' } }) });
+    }) : real(p, o)); } finally { busy--; }
   };
   const whom = () => $('#tv-conv .quote:not([hidden]) .q-label')?.textContent;
   const write = (text) => { const box = $('#tv-conv .dock-ta'); box.value = text; box.dispatchEvent(new Event('input', { bubbles: true })); };
@@ -127,6 +130,24 @@ const ANSWERS = `(async () => {
   await new Promise((done) => setTimeout(done, 800));
   if (waits(one)) throw new Error('a row still says that a reply waits after Mark done');
   if (!waits(two)) throw new Error('the other question lost its mark');
+  // It is refused after the owner went to another thread and came back.
+  const { chatTo } = await import('/jump.js');
+  fail = () => {};
+  const none = fail;
+  write('Later.'); send();
+  await until('the reply on its way', () => fail !== none);
+  await shut();
+  const here = location.pathname;
+  chatTo((await (await real('/api/threads?limit=200')).json()).map((t) => '/chat/t' + t.threadId).find((to) => to !== here));
+  await until('the other thread', () => !$('#' + one));
+  chatTo(here);
+  await until('the thread again', () => $('#' + one + ' .replies'));
+  await open(one);
+  fail();
+  await until('its failure', () => !busy);
+  await new Promise((done) => setTimeout(done, 100));
+  const kept = $('#tv-conv .dock-ta').value;
+  if (kept !== 'Later.') throw new Error('a reply that failed lost its text, the box holds "' + kept + '"');
 })()`;
 const STATES = [
   ['handoff-session', 'session/api-builder', '.att, .panel', HANDOFF],
