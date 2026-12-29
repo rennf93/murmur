@@ -370,6 +370,6 @@ export function paintHead() {
   if (had && !ids.length) { const d = $('.dock textarea', el.view); if (d) d.focus(); }
   if (state.dock) state.dock.paint();
 }
-onRedraw('head', paintHead);
+onRedraw('head', () => { paintHead(); redraw('waits'); });
 onRedraw('details', paintInfo);
 onRedraw('thread-head', repaintHeadFull);

@@ -3,6 +3,8 @@
 export const ROOT = new URL(document.documentElement.dataset.root || './', location.href).pathname;
 
 export const thread = (id, msg) => ROOT + 'chat/t' + id + (msg ? '/m' + msg : '');
+/** A thread with one conversation open, by its first message. */
+export const conversation = (id, root) => thread(id) + '/c' + root;
 export const chat = () => ROOT + 'chat';
 export const groups = () => ROOT + 'groups';
 export const group = (name, tab) => ROOT + 'group/' + name + (tab ? '/' + tab : '');
