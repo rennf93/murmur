@@ -3,7 +3,7 @@
 import { elsewhere, h, icon } from './dom.js';
 import { nameOf, now, plural, timeEl } from './format.js';
 import { chat, group, thread, withAsked } from './links.js';
-import { buildTree, childrenOf, step } from './map-tree.js';
+import { buildTree, childrenOf, hitOf, light, step } from './map-tree.js';
 import { talkStore } from './tree-talks.js';
 
 const TOPS = ['team', 'direct', 'none'];
@@ -55,6 +55,17 @@ function content(said) {
   ];
 }
 
+/** A click on a row that does something here; false for one whose link is followed. */
+function act(tree, key, toggle) {
+  const { node } = tree.rows.get(key);
+  if (node.kind === 'fold' || node.kind === 'talks') toggle(key);
+  else if (node.kind === 'more') tree.store.earlier(node.thread);
+  else if (node.kind === 'fail') tree.store.retry(node.thread);
+  else return false;
+  return true;
+}
+/** The one tab stop. */
+const tabStop = (rows, key) => { for (const [k, row] of rows) row.a.setAttribute('tabindex', k === key ? '0' : '-1'); };
 /** The keys of a tree, and the clicks that do not follow a link. */
 function wire(el, tree) {
   el.addEventListener('keydown', (e) => {
@@ -92,7 +103,7 @@ function make(key) {
   return row;
 }
 /** Where it stands is set each time; what it says is drawn only when that changed. */
-function update(row, node, { level, pos, size, open, up, talks }) {
+function update(row, node, { level, pos, size, open, up, talks, mark }) {
   Object.assign(row, { node, open, up });
   row.a.setAttribute('href', href(node));
   for (const [k, v] of [['aria-level', level], ['aria-posinset', pos], ['aria-setsize', size]]) row.a.setAttribute(k, String(v));
@@ -105,11 +116,18 @@ function update(row, node, { level, pos, size, open, up, talks }) {
   }
   const said = saysOf(node, talks);
   const sig = JSON.stringify([said, open]);
+  row.a.className = 'tr-a tr-' + node.kind + (said.warn ? ' tr-warn' : '') + mark;
   if (row.sig === sig) return;
   row.sig = sig;
-  row.a.className = 'tr-a tr-' + node.kind + (said.warn ? ' tr-warn' : '');
   row.tw.replaceChildren(...(open === null ? [] : [icon(open ? 'down' : 'right', 's')]));
   row.a.replaceChildren(...content(said).filter(Boolean));
+}
+/** Lit, or faded: what is not on the way to a lit one, and no conversation of one. */
+function markOf(marks, n) {
+  if (!marks) return '';
+  if (marks.lit.has(n.key)) return ' tr-lit';
+  const ofLit = n.kind !== 'thread' && n.thread && marks.lit.has('t' + n.thread.threadId);
+  return marks.way.has(n.key) || ofLit ? '' : ' tr-faded';
 }
 /** The list made to hold these nodes, in place: a row that stays is moved, never built again. */
 function patch(tree, list, nodes, level, up) {
@@ -118,7 +136,7 @@ function patch(tree, list, nodes, level, up) {
     tree.rows.set(node.key, row);
     const kids = childrenOf(node, tree.talks);
     const open = kids.length ? tree.isOpen(node) : null;
-    update(row, node, { level, pos: i + 1, size: nodes.length, open, up, talks: tree.talks });
+    update(row, node, { level, pos: i + 1, size: nodes.length, open, up, talks: tree.talks, mark: markOf(tree.marks, node) });
     if (list.children[i] !== row.li) list.insertBefore(row.li, list.children[i] ?? null);
     // Its conversations are on the page: read them, and again when it has moved on.
     if (open && (node.kind === 'talks' || (node.kind === 'thread' && !node.kids.length))) tree.store.ensure(node.thread);
@@ -129,8 +147,13 @@ function patch(tree, list, nodes, level, up) {
 
 export function treeView() {
   const opened = new Map();
-  const tree = { rows: new Map(), old: new Map(),
-    isOpen: (n) => opened.get(n.key) ?? (TOPS.includes(n.kind) || (n.kind === 'thread' && n.kids.length > 0)) };
+  // What is opened or shut while something is looked for holds only until something else is.
+  const during = new Map();
+  const tree = { rows: new Map(), old: new Map(), marks: null,
+    isOpen: (n) => during.get(n.key) ?? (tree.marks?.way.has(n.key)
+      || (opened.get(n.key) ?? (TOPS.includes(n.kind) || (n.kind === 'thread' && n.kids.length > 0)))) };
+  let find = { q: '', chosen: null };
+  let sought = '';
   tree.store = talkStore(() => paint());
   tree.talks = tree.store.get;
   let threads = [];
@@ -142,38 +165,37 @@ export function treeView() {
     let key = had ?? current;
     while (key && !tree.rows.has(key)) key = tree.old.get(key)?.up;
     current = key ?? items()[0]?.dataset.key ?? null;
-    for (const [k, row] of tree.rows) row.a.setAttribute('tabindex', k === current ? '0' : '-1');
+    tabStop(tree.rows, current);
     const a = tree.rows.get(current)?.a;
     if (had && a && document.activeElement !== a) a.focus({ preventScroll: true });
   }
-  function paint(found = threads) {
+  function paint(found = threads, asked = find) {
     threads = found;
+    find = asked;
+    const key = JSON.stringify([find.q.trim(), find.chosen?.id]);
+    if (key !== sought) during.clear();
+    sought = key;
     const had = el.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     tree.old = tree.rows;
     tree.rows = new Map();
-    patch(tree, el, buildTree(threads, now()), 1, null);
+    const roots = buildTree(threads, now());
+    const hit = hitOf(find.q, find.chosen, nameOf);
+    tree.marks = hit && light(roots, hit, tree.talks);
+    patch(tree, el, roots, 1, null);
     keep(had);
   }
   function focusAt(a) {
     current = a.dataset.key;
-    for (const [k, row] of tree.rows) row.a.setAttribute('tabindex', k === current ? '0' : '-1');
+    tabStop(tree.rows, current);
     a.focus();
   }
   function toggle(key) {
     const row = tree.rows.get(key);
     if (row.open === null) return;
-    opened.set(key, !row.open);
+    (tree.marks ? during : opened).set(key, !row.open);
     paint();
   }
-  /** A click on a row that does something here; false for one whose link is followed. */
-  function act(key) {
-    const { node } = tree.rows.get(key);
-    if (node.kind === 'fold' || node.kind === 'talks') toggle(key);
-    else if (node.kind === 'more') tree.store.earlier(node.thread);
-    else if (node.kind === 'fail') tree.store.retry(node.thread);
-    else return false;
-    return true;
-  }
-  wire(el, { rows: () => tree.rows, items, toggle, focusAt, act, use: (key) => { current = key; } });
-  return { el, paint };
+  wire(el, { rows: () => tree.rows, items, toggle, focusAt, act: (key) => act(tree, key, toggle), use: (key) => { current = key; } });
+  const first = () => items().find((a) => a.classList.contains('tr-lit'));
+  return { el, paint, goToFound: () => { const a = first(); if (a) focusAt(a); } };
 }

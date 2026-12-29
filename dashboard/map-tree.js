@@ -86,6 +86,25 @@ export function childrenOf(node, talks) {
   ];
 }
 
+/** What lights a node: the typed words, else what was chosen on the map; null where there is neither. */
+export function hitOf(words, chosen, nameOf) {
+  const q = words.toLowerCase().trim();
+  if (q) {
+    return (n) => {
+      if (n.kind === 'conv') return n.root.firstLine.toLowerCase().includes(q);
+      const t = n.kind === 'thread' && n.thread;
+      return !!t && [t.title, 't' + t.threadId, t.group === null ? '' : '@' + t.group, ...t.participants, ...t.participants.map(nameOf)]
+        .join(' ').toLowerCase().includes(q);
+    };
+  }
+  if (!chosen) return null;
+  const is = {
+    session: (t) => t.participants.includes(chosen.name),
+    group: (t) => t.group === chosen.name,
+    thread: (t) => t.threadId === chosen.thread,
+  }[chosen.kind];
+  return (n) => n.kind === 'thread' && is(n.thread);
+}
 /** hit(node): the typed words or the chosen one name it. lit: those; way: what has to open to show them. */
 export function light(roots, hit, talks) {
   const lit = new Set();

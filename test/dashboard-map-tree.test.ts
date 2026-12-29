@@ -5,6 +5,7 @@ interface Node { key: string; kind: string; cls?: string; name?: string | null; 
 type Talks = (id: number) => { roots?: Array<{ id: number }>; more?: number; error?: string } | undefined;
 const tree = await import(new URL('../dashboard/map-tree.js', import.meta.url).href) as {
   QUIET_AFTER: number;
+  hitOf: (words: string, chosen: object | null, nameOf: (h: string) => string) => ((n: object) => boolean) | null;
   buildTree: (threads: Thread[], now: number) => Node[];
   childrenOf: (node: object, talks: Talks) => Array<{ key: string; kind: string }>;
   light: (roots: Node[], hit: (n: Node) => boolean, talks: Talks) => { lit: Set<string>; way: Set<string> };
@@ -115,5 +116,28 @@ describe('the keys of the tree', () => {
   it('goes nowhere to the right of an open node with nothing under it, or left of the top', () => {
     expect(tree.step([{ level: 1, open: true }], 0, 'ArrowRight')).toBeNull();
     expect(tree.step([{ level: 1, open: false }], 0, 'ArrowLeft')).toBeNull();
+  });
+});
+
+describe('what lights a node of the tree', () => {
+  const t = { threadId: 12, title: 'Port map', group: 'api', participants: ['ann'] };
+  const node = { kind: 'thread', thread: t };
+  const named = (h: string): string => h.toUpperCase() + ' Lee';
+
+  it.each<[string, string, object | null, object, boolean]>([
+    ['the title', 'port', null, node, true], ['the number', 't12', null, node, true], ['the group', '@api', null, node, true],
+    ['a name', 'ann lee', null, node, true], ['other words', 'zzz', null, node, false], ['no thread', 'port', null, { kind: 'fold' }, false],
+    ['a conversation', 'hello', null, { kind: 'conv', root: { firstLine: 'Hello all' } }, true],
+    ['the chosen session', '', { kind: 'session', name: 'ann' }, node, true],
+    ['the chosen group', '', { kind: 'group', name: 'web' }, node, false],
+    ['the chosen thread', '', { kind: 'thread', thread: 12 }, node, true],
+    ['only threads, for what is chosen', '', { kind: 'thread', thread: 12 }, { kind: 'conv', thread: t }, false],
+    ['a thread with no group', '@api', null, { kind: 'thread', thread: { ...t, group: null } }, false],
+  ])('%s', (_, words, chosen, on, expected) => {
+    expect(tree.hitOf(words, chosen, named)!(on)).toBe(expected);
+  });
+
+  it('is nothing with no words and nothing chosen', () => {
+    expect(tree.hitOf('  ', null, named)).toBeNull();
   });
 });

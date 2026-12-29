@@ -124,7 +124,10 @@ function paintTree(note) {
   t.cut.hidden = !cut;
   if (cut) t.cut.textContent = 'The newest ' + data.threads.length + ' of ' + plural(data.threadsTotal, 'thread', 'threads') + '.';
   t.box.hidden = !!note || !data;
-  if (!note && data) t.view.paint(data.threads);
+  const name = chosen && (chosen.kind === 'session' ? nameOf(chosen.name) : chosen.id);
+  t.lit.hidden = !chosen || !!note;
+  t.lit.textContent = 'Lit: threads of ' + name + ' \u00d7';
+  if (!note && data) t.view.paint(data.threads, { q: view.q, chosen });
 }
 /** Tree or picture: what was read for one is not what the other shows. */
 function show(as) {
@@ -139,7 +142,8 @@ function show(as) {
 }
 function paint() {
   // A broker that does not count pairs: nothing to save.
-  ui.save.hidden = data?.pairs === null;
+  ui.save.hidden = view.as === 'tree' || data?.pairs === null;
+  ui.saveTree.hidden = view.as !== 'tree' || data?.pairs === null;
   const note = stageNote();
   draw(ui.note, note ? note.textContent : '', () => note);
   ui.root.classList.toggle('away', !!(failed && data));
@@ -180,6 +184,11 @@ const later = debounce(() => change({ q: ui.field.value }), 200);
 function findOnEnter(e) {
   if (e.key !== 'Enter') return;
   view.q = ui.field.value;
+  if (view.as === 'tree') {
+    change({});
+    ui.trees.view.goToFound();
+    return;
+  }
   const [first] = found() || [];
   if (first) choose(first);
 }
@@ -203,9 +212,11 @@ const PERIOD_OPTIONS = [
   { label: 'Week', value: 'week', tip: 'Messages of the last week' },
   { label: 'All', value: 'all', tip: 'Every stored message' },
 ];
+const periodSaid = () => ({ hour: 'last hour', '': 'last day', week: 'last week' })[view.period];
+const readTree = (read, ctx) => read.tree(ctx, since(), periodSaid());
 /** An export holds the tables of the period shown, and a picture of it the drawing as it stands; the HTML has both. */
 async function readMap(read, ctx, as) {
-  const narrowed = { hour: 'last hour', '': 'last day', week: 'last week' }[view.period];
+  const narrowed = periodSaid();
   const picture = PICTURE.includes(as);
   const found = picture ? null : await read.map(ctx, since(), narrowed);
   if (!picture && as !== 'html') return found;
@@ -233,8 +244,10 @@ function controls() {
     toggle('groups', 'Groups', view.groups, () => ({ groups: !view.groups })),
   ];
   ui.save = downloadBtn('the map', [...ALL, ...PICTURE], readMap, { subs: MAP_SAYS });
+  // The tree is no drawing: its export is the list of its threads.
+  ui.saveTree = downloadBtn('the tree', ALL, readTree);
   ui.as = h('nav', { class: 'seg mp-as', 'aria-label': 'Tree or map' }, AS_OPTIONS.map(asLink));
-  return h('div', { class: 'mp-bar' }, ui.as, ui.period, ui.chips, ui.field, ui.save);
+  return h('div', { class: 'mp-bar' }, ui.as, ui.period, ui.chips, ui.field, ui.save, ui.saveTree);
 }
 const tool = (label, text, onclick) => h('button', { type: 'button', class: 'icon-btn', 'aria-label': label, text,
   onclick });
@@ -250,9 +263,10 @@ function build(main) {
   const root = h('div', { class: 'page-in mp' });
   ui = { root, about, note, side: h('div', { class: 'mp-side' }), camera: null };
   ui.grid = h('div', { class: 'mp-grid' }, h('div', { class: 'mp-stage' }, frame), ui.side);
-  const tree = { note: h('div'), cut: h('p', { class: 'muted', hidden: true }), view: treeView() };
+  const tree = { note: h('div'), cut: h('p', { class: 'muted', hidden: true }), view: treeView(),
+    lit: h('button', { type: 'button', class: 'chip on tr-clear', hidden: true, tip: 'Light no threads', onclick: () => choose(null) }) };
   tree.box = h('div', { class: 'panel tr-box' }, tree.view.el);
-  ui.trees = Object.assign(h('div', { class: 'tr-page' }, tree.note, tree.cut, tree.box), tree);
+  ui.trees = Object.assign(h('div', { class: 'tr-page' }, tree.lit, tree.note, tree.cut, tree.box), tree);
   root.append(controls(), ui.grid, ui.trees);
   main.replaceChildren(root);
   ui.camera = mapView(box, { choose, hover });

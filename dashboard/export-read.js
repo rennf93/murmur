@@ -5,7 +5,7 @@
    for the title (usage makes its own words from its query). */
 import {
   OLD, attentionSheet, commitSheet, decisionSheet, groupSheet, healthSheets, hitsSheet, joinedSheet, mapSessionsSheet, mapSheet, memberSheet, overviewSheet,
-  rightNowSheet, sessionSheet, sinceSheet, threadSheet, unansweredSheet, usageParts,
+  rightNowSheet, sessionSheet, sinceSheet, threadSheet, treeSheet, unansweredSheet, usageParts,
 } from './export-tables.js';
 import { tagsIn } from './tags.js';
 import { givenName } from './thread-name.js';
@@ -278,6 +278,12 @@ export async function groups(ctx, names) {
 export async function map(ctx, sinceMs = 0, narrowed = '') {
   const answer = await ctx.source.map(sinceMs);
   return { name: 'map', title: titled('Map', narrowed), parts: [mapSheet(ctx, answer), mapSessionsSheet(ctx, answer)] };
+}
+
+/** The threads the tree of the Map page holds, the longer list. */
+export async function tree(ctx, sinceMs = 0, narrowed = '') {
+  const answer = await ctx.source.map(sinceMs, true);
+  return { name: 'tree', title: titled('Tree', narrowed), parts: [treeSheet(ctx, answer)] };
 }
 
 /** shown: what only the page has. handles: the rows of "Right now". hits: what was decided since the last visit, where it has it.

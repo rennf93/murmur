@@ -249,6 +249,15 @@ export function mapSheet(ctx, map) {
   ]);
 }
 
+export function treeSheet(ctx, map) {
+  return sheet(ctx, 'Threads', map.threads, [
+    ['Thread', 'id', (t) => t.threadId], ['Title', 'text', (t) => t.title], ['Group', 'text', (t) => t.group],
+    ['Kind', 'text', (t) => (t.direct !== undefined ? 'direct' : t.general ? 'general' : 'topic')], ['Under', 'id', (t) => t.parent],
+    ['State', 'text', (t) => (t.archived ? 'archived' : t.state)], ['Messages', 'number', (t) => t.messages], ['Last message', 'time', (t) => t.at],
+    ['Waits for', 'text', (t) => t.waitsFor.join(', ')], ['People', 'text', (t) => t.participants.join(', ')],
+  ]);
+}
+
 /** What the list beside the map says of each session, in its order. */
 export function mapSessionsSheet(ctx, map) {
   return sheet(ctx, 'Map sessions', [...map.sessions].sort((a, b) => b.sent - a.sent || a.handle.localeCompare(b.handle)), [
