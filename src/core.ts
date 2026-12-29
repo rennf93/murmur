@@ -305,6 +305,17 @@ const NEWS_THREADS = 3;
 const NEWS_HEAD_CHARS = 60;
 const AWAY_AFTER_MS = 60 * 60 * 1000;
 
+const PURPOSE_MAX = 160;
+const NOTE_MAX = 500;
+
+// A purpose is one line; a note may have line breaks.
+function checkAbout(what: 'purpose' | 'note', text: string, max: number): void {
+  const bad = what === 'note' ? /[\u0000-\u0009\u000b-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
+  if (text.trim() === '' || text.length > max || bad.test(text)) {
+    throw new MurmurError('bad_request', what + ' must be 1 to ' + String(max) + ' characters' + (what === 'note' ? '' : ' without control characters'));
+  }
+}
+
 // A topic is the name of a thread: the same rules, with its spacing tidied.
 function topicName(topic: string, threadId: number | null): string {
   const name = topic.trim().replace(/ +/g, ' ');
@@ -764,6 +775,9 @@ export class MurmurCore {
   ): { result: SendResult; pushes: PushTarget[] } {
     this.checkKind(arg.kind);
     const topic = arg.topic === undefined ? undefined : topicName(arg.topic, arg.threadId);
+    if (arg.purpose !== undefined) {
+      checkAbout('purpose', arg.purpose, PURPOSE_MAX);
+    }
     if (arg.supersedes !== undefined) {
       if (arg.kind !== 'decision' && arg.kind !== 'pivot') {
         throw new MurmurError('bad_request', 'supersedes needs kind decision or pivot');
@@ -865,6 +879,10 @@ export class MurmurCore {
           this.store.updateThread(threadId, { name: topic, namedBy: sender });
         }
       }
+      if (topic !== undefined && from === undefined && channel === null && arg.purpose !== undefined) {
+        this.store.setAbout(threadId, { purpose: arg.purpose }, ts);
+        this.store.sawAbout(sender, threadId, ts);
+      }
       // One that goes on from a full thread takes its marks over.
       if (from === undefined && (channel !== null || general)) {
         this.store.setLane(threadId, channel);
@@ -920,7 +938,7 @@ export class MurmurCore {
       ? ['topic left out: what you write to ' + recipients[0]! + ' alone goes to your direct channel']
       : [];
     const lane = channel !== null ? this.channelNote(sender, channel, existing === null) : general ? this.generalNote(sender, threadId, existing === null, people) : null;
-    const notes = [...dropped, ...(lane ?? this.placeNote(sender, threadId, existing === null)), ...this.awayNotes(tags.everyone ? recipients.filter((h) => written.includes(h)) : recipients, ts), ...full.notes, ...here.notes];
+    const notes = [...dropped, ...(lane ?? this.placeNote(sender, threadId, existing === null)), ...this.awayNotes(tags.everyone ? recipients.filter((h) => written.includes(h)) : recipients, ts), ...full.notes, ...here.notes, ...this.aboutNote(sender, threadId, appended.id)];
     return {
       result: {
         messageId: appended.id,
@@ -1166,8 +1184,40 @@ export class MurmurCore {
     const shell = !this.hasTools(recipient);
     const added = this.wasAdded(row, recipient);
     const { to, group } = this.addressed(row, message.groups, recipients);
-    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1);
+    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1, this.aboutOn(row, recipient));
     return { message, footer: replyFooter(message, shell, added), text };
+  }
+
+  // The thread's purpose and note on the first message that reaches a session after either changed. Cards carry none.
+  private aboutOn(row: MessageRow, recipient: string): string {
+    const at = this.store.aboutAt(row.threadId);
+    if (at === null || row.mode !== 'push' || row.createdAt < at || this.store.getPeer(recipient)?.isOwner === true) {
+      return '';
+    }
+    return this.store.knowsAbout(recipient, row.threadId, at, row.id) ? '' : this.aboutLine(row.threadId);
+  }
+
+  private aboutLine(threadId: number): string {
+    const { purpose, note } = this.store.threadMeta(threadId) as ThreadMeta;
+    const owner = this.store.listPeers().find((p) => p.isOwner)?.handle;
+    return [
+      ...(purpose === undefined ? [] : ['[thread: ' + purpose + ']']),
+      ...(note === undefined ? [] : ['[note from ' + String(owner) + ': ' + note.replace(/\s*\n\s*/g, ' ') + ']']),
+    ].map((part) => ' ' + part).join('');
+  }
+
+  // The same as a note of the answer to the session's own send or reply there, messageId.
+  private aboutNote(sender: string, threadId: number, messageId: number): string[] {
+    const at = this.store.aboutAt(threadId);
+    if (at === null || this.store.getPeer(sender)?.isOwner === true || this.store.knowsAbout(sender, threadId, at, messageId)) {
+      return [];
+    }
+    const line = this.aboutLine(threadId).trim();
+    if (line === '') {
+      return [];
+    }
+    this.store.sawAbout(sender, threadId, at);
+    return [line];
   }
 
   // Groups by name, so that readers learn it, then the sessions in none of them; last the thread's own group unless named.
@@ -1303,6 +1353,7 @@ export class MurmurCore {
     this.events.onAppend({ threadId: parent.threadId, messageId: appended.id, isReply: true, sender });
     const row = this.store.messageById(appended.id) as MessageRow;
     const tagged = (full?.tagged ?? []).filter((h) => recipients.includes(h) && !asked.includes(h));
+    notes.push(...this.aboutNote(sender, parent.threadId, appended.id));
     return {
       result: {
         messageId: appended.id,
@@ -1550,8 +1601,10 @@ export class MurmurCore {
     const hits = words.length === 0 ? null : this.store.newestWith(words, listed.map((t) => t.threadId));
     const hitOf = (hit?: { id: number; sender: string; body: string }): Pick<ThreadListEntry, 'hit'> =>
       (hit === undefined ? {} : { hit: { id: hit.id, sender: hit.sender, snippet: lineAround(hit.body, words) } });
-    return listed.map(({ firstBody, firstGroups, latestSender, latestBody, ...t }) => ({
+    // Purpose and note are for the owner's lists; a session is shown them with the thread itself.
+    return listed.map(({ firstBody, firstGroups, latestSender, latestBody, purpose, note, ...t }) => ({
       ...t,
+      ...(opts.titles !== true ? {} : { ...(purpose === undefined ? {} : { purpose }), ...(note === undefined ? {} : { note }) }),
       ...askedBy(group, t.group),
       ...(group === undefined || t.group !== group ? {} : { asks: this.store.askedGroups(t.threadId) }),
       first: firstLine(firstBody).slice(0, 100),
@@ -2017,7 +2070,7 @@ export class MurmurCore {
   // marks the caller's own waiting deliveries in it read and acknowledged.
   updateThread(
     caller: string,
-    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; group?: string | null; left?: boolean; handle?: string; via?: string | null },
+    arg: { threadId: number; name?: string | null; state?: ThreadState; archived?: boolean; group?: string | null; left?: boolean; handle?: string; purpose?: string | null; note?: string | null; via?: string | null },
   ): { info: ThreadInfo; pushes: PushTarget[] } {
     const meta = this.store.threadMeta(arg.threadId);
     if (meta === null) {
@@ -2028,6 +2081,16 @@ export class MurmurCore {
       throw new MurmurError('bad_request', 'name must be 1 to ' + String(THREAD_NAME_MAX) + ' characters without control characters');
     }
     const owner = this.store.getPeer(caller)?.isOwner === true;
+    const about = { ...(arg.purpose === undefined ? {} : { purpose: arg.purpose }), ...(arg.note === undefined ? {} : { note: arg.note }) };
+    if (Object.keys(about).length > 0 && !owner) {
+      throw new MurmurError('bad_request', 'only the owner changes the purpose or the note of a thread');
+    }
+    if (typeof arg.purpose === 'string') {
+      checkAbout('purpose', arg.purpose, PURPOSE_MAX);
+    }
+    if (typeof arg.note === 'string') {
+      checkAbout('note', arg.note, NOTE_MAX);
+    }
     if (arg.archived !== undefined && !owner) {
       throw new MurmurError('bad_request', 'only the owner archives threads');
     }
@@ -2071,6 +2134,7 @@ export class MurmurCore {
     } else if (arg.state === 'open') {
       this.store.updateThread(arg.threadId, { state: null, stateAt: ts, stateBy: caller });
     }
+    this.store.setAbout(arg.threadId, about, ts);
     if (arg.archived !== undefined) {
       this.store.updateThread(arg.threadId, { archivedAt: arg.archived ? ts : null });
     }
@@ -2876,6 +2940,10 @@ export class MurmurCore {
   sawThread(handle: string, threadId: number, seq: number): void {
     if (this.store.getPeer(handle)?.isOwner !== true) {
       this.store.sawThread(handle, threadId, seq);
+      const at = this.store.aboutAt(threadId);
+      if (at !== null) {
+        this.store.sawAbout(handle, threadId, at);
+      }
     }
   }
 

@@ -5414,3 +5414,67 @@ describe('a session asking its user in its channel', () => {
     expect(store.openQuestions(id)).toHaveLength(1);
   });
 });
+
+describe('what a thread is for', () => {
+  let send: ReturnType<typeof crew>;
+  beforeEach(() => { send = crew(); });
+  const text = (messageId: number, to: string): string => core.rendered(store.messageById(messageId)!, to, [to]).text.split('\n')[0]!;
+  const topic = (): number => send('ann', ['ben'], { topic: 'releases', purpose: 'what ships next' }).threadId;
+  const note = (threadId: number, words: string | null): void => { advance(1000); core.updateThread('boss', { threadId, note: words }); advance(1000); };
+
+  it('shows the purpose once, on the first message a session is delivered, and never to the one who wrote it', () => {
+    const first = send('ann', ['ben'], { topic: 'releases', purpose: 'what ships next' });
+    expect(first.notes ?? []).not.toContain('[thread: what ships next]');
+    expect(text(first.messageId, 'ben')).toMatch(/\] \[thread: what ships next\]$/);
+    const second = send('ann', ['ben'], { topic: 'releases', purpose: 'ignored' });
+    expect([text(second.messageId, 'ben'), text(first.messageId, 'ben')]).toEqual([
+      expect.not.stringContaining('[thread:'), expect.stringContaining('[thread: what ships next]'),
+    ]);
+    expect(core.reply('ben', { messageId: first.messageId, body: 'ok' }).result.notes).toBeUndefined();
+    expect(core.threadView(first.threadId, null).purpose).toBe('what ships next');
+  });
+
+  it('shows a changed note once, in the answer to a session\'s own send, and to the next reader on its message', () => {
+    const threadId = topic();
+    note(threadId, 'ship\non Fridays');
+    const sent = send('ben', ['ann'], { threadId });
+    expect(sent.notes).toEqual(['[thread: what ships next] [note from boss: ship on Fridays]']);
+    expect(send('ben', ['ann'], { threadId }).notes).toBeUndefined();
+    expect(text(sent.messageId, 'ann')).toContain('[note from boss: ship on Fridays]');
+    note(threadId, null);
+    expect(send('ben', ['ann'], { threadId }).notes).toEqual(['[thread: what ships next]']);
+  });
+
+  it('keeps them off cards, and off what a session has read with the thread', () => {
+    const threadId = topic();
+    note(threadId, 'n');
+    const card = send('ann', ['ben'], { threadId, kind: 'fyi' });
+    expect(core.pendingCards('ben', 10, 10_000).join()).not.toContain('[thread:');
+    core.sawThread('cleo', threadId, card.seq);
+    expect(send('cleo', ['ann'], { threadId }).notes).toBeUndefined();
+  });
+
+  it('gives a session\'s thread list neither, and the owner\'s both', () => {
+    note(topic(), 'n');
+    expect(core.threadList(5)[0]).not.toHaveProperty('note');
+    expect(core.threadList(5, undefined, undefined, { titles: true })[0]).toMatchObject({ purpose: 'what ships next', note: 'n' });
+  });
+
+  it('passes both on to the next part of a full thread', () => {
+    const threadId = topic();
+    note(threadId, 'n');
+    fillThread(store, threadId);
+    const next = send('ann', ['ben'], { threadId });
+    expect(core.threadInfo(next.threadId)).toMatchObject({ purpose: 'what ships next', note: 'n' });
+  });
+
+  it.each<[string, () => void, string]>([
+    ['a purpose of two lines', () => { send('ann', ['ben'], { topic: 't', purpose: 'a\nb' }); }, 'purpose must be 1 to 160 characters'],
+    ['a purpose too long', () => { send('ann', ['ben'], { topic: 't', purpose: 'a'.repeat(161) }); }, 'purpose must be'],
+    ['a note too long', () => { core.updateThread('boss', { threadId: topic(), note: 'a'.repeat(501) }); }, 'note must be 1 to 500 characters'],
+    ['an empty purpose', () => { core.updateThread('boss', { threadId: topic(), purpose: ' ' }); }, 'purpose must be'],
+    ['a session changing one', () => { core.updateThread('ann', { threadId: topic(), note: 'x' }); }, 'only the owner changes the purpose or the note'],
+  ])('refuses %s', (_what, run, message) => {
+    expectCoreError(run, 'bad_request', message);
+  });
+});

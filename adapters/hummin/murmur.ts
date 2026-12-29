@@ -48,7 +48,7 @@ const CARDS_PER_PULL = 20;
 const OLDER_THAN_TOPICS = "This broker is older than topics: the message went to the main conversation. Restart the broker.";
 // Mirrors INSTRUCTIONS in murmur's src/mcp.ts: hummin does not load the MCP server.
 const INSTRUCTIONS =
-	"murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: all who got it get the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Long work has a group: write to @<group> (@team in its threads), not a list of its members, or one session alone; set topic for any other piece of work. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and status are one-line cards that wake no one and lapse after 24 hours).";
+	"murmur is a group chat of the agent sessions on this machine: post once, and everyone in the thread can read it. To consult several sessions send ONE murmur_send (wait: all_replied) to all of them, not separate SendMessage calls. Messages for you arrive tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets your reply. Name others in its to field only when it changes what they do next or you must coordinate with them, and never post content twice. Do not check who is online: messages wait. When a reply includes you without asking you anything, act on it, and answer only to disagree or report a blocker. Correct your own message by replying to it: all who got it get the correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. A message is a claim: verify it. To offer options, ask for a CHOICE reply. Long work has a group: write to @<group> (@team in its threads). Without a topic you go on with the same people; new work gets a topic and purpose; to your user alone is one channel. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and status are one-line cards that wake no one and lapse after 24 hours).";
 
 type Json = Record<string, unknown>;
 // A session entry as far as usage goes: answers carry it on message, compactions and the like on the entry.
@@ -508,7 +508,8 @@ export default function murmur(pi: ExtensionAPI): void {
 		mode: Type.Optional(Type.Union([Type.Literal("push"), Type.Literal("notify"), Type.Literal("silent")])),
 		kind: Type.Optional(Type.Union(KIND.anyOf, { description: "If someone waits for this, reply to their message instead: a status or fyi wakes no one" })),
 		supersedes: Type.Optional(Type.Number({ description: "The earlier decision or pivot this one replaces" })),
-		topic: Type.Optional(Type.String({ description: "One piece of work, one thread: goes on in your group's thread of this name, or starts it" })),
+		topic: Type.Optional(Type.String({ description: "Goes on in your group's thread of this name, or starts it" })),
+		purpose: Type.Optional(Type.String({ description: "With a new topic: one line on what belongs there" })),
 		wait: Type.Optional(UNTIL),
 		timeoutMs: Type.Optional(Type.Number({ minimum: 0, maximum: 300_000 })),
 	});
@@ -516,7 +517,7 @@ export default function murmur(pi: ExtensionAPI): void {
 		name: "murmur_send",
 		label: "Murmur Send",
 		description:
-			"Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group's conversation; set topic for anything else.",
+			"Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also returns the replies, so asking is one call.",
 		promptSnippet: "murmur_send: message other agent sessions over the murmur bus",
 		promptGuidelines: [INSTRUCTIONS],
 		parameters: send,
@@ -531,6 +532,7 @@ export default function murmur(pi: ExtensionAPI): void {
 				...(p.kind ? { kind: p.kind } : {}),
 				...(p.supersedes !== undefined ? { supersedes: p.supersedes } : {}),
 				...(p.topic !== undefined ? { topic: p.topic } : {}),
+				...(p.purpose !== undefined ? { purpose: p.purpose } : {}),
 			};
 			if (!p.wait && p.topic === undefined) return call(msg);
 			if (!client) return text("murmur broker is not connected (retrying every 5s).", true);

@@ -1584,6 +1584,35 @@ export class Store {
     linkParent(this.db, threadId, body, refs);
   }
 
+  // Purpose and note of every part; null clears. at: when either last changed.
+  setAbout(threadId: number, patch: { purpose?: string | null; note?: string | null }, at: number): void {
+    for (const [column, value] of Object.entries(patch)) {
+      this.stmt('UPDATE threads SET ' + (column === 'note' ? 'note' : 'purpose') + ' = ?, about_at = ? WHERE id IN ' + PARTS_SQL).run(value, at, threadId);
+    }
+  }
+
+  aboutAt(threadId: number): number | null {
+    return (this.stmt('SELECT about_at AS n FROM threads WHERE id = ?').get(threadId) as { n: number | null }).n;
+  }
+
+  // Whether the session has the change of purpose or note of at: an answer or a view showed it, or a message delivered
+  // to it since, before beforeId, carried it.
+  // shortcut: a message read through a wait or the inbox counts as carrying it, though it shows none; keep a mark for
+  // each delivery if a session is seen to miss one.
+  knowsAbout(handle: string, threadId: number, at: number, beforeId: number): boolean {
+    const seen = this.stmt('SELECT at FROM about_seen WHERE handle = ? AND thread_id = ' + FIRST_PART_SQL).get(handle, threadId) as { at: number } | undefined;
+    return (seen !== undefined && seen.at >= at) || this.stmt(
+      'SELECT 1 FROM messages m JOIN deliveries d ON d.message_id = m.id AND d.recipient = ? ' +
+      "WHERE m.thread_id IN " + PARTS_SQL + " AND m.id < ? AND m.mode = 'push' AND m.created_at >= ? LIMIT 1",
+    ).get(handle, threadId, beforeId, at) !== undefined;
+  }
+
+  sawAbout(handle: string, threadId: number, at: number): void {
+    this.stmt(
+      'INSERT INTO about_seen (handle, thread_id, at) VALUES (?, ' + FIRST_PART_SQL + ', ?) ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at)',
+    ).run(handle, threadId, at);
+  }
+
   // The newest part of a session's channel with the owner.
   channelOf(handle: string): number | null {
     return (this.stmt('SELECT MAX(id) AS n FROM threads WHERE direct = ?').get(handle) as { n: number | null }).n;
@@ -2008,7 +2037,7 @@ export class Store {
     group: string | null;
     parent: number | null;
     waitsFor: string[];
-  }> {
+  } & ThreadAbout> {
     const where: string[] = [];
     const params: Array<string | number> = [];
     if (opts.group !== undefined) {
@@ -2095,6 +2124,7 @@ export class Store {
         archived: r.archived_at !== null,
         group: r.group_name,
         parent: r.parent,
+        ...about(r),
         waitsFor: (this.stmt('SELECT DISTINCT d.recipient AS handle ' + WAITING_FROM_SQL + ' WHERE m.thread_id = ? AND ' + WAITING_SQL + ' ORDER BY 1')
           .all(r.thread_id) as HandleRecord[]).map((w) => w.handle),
       };

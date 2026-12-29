@@ -1089,6 +1089,7 @@ export class Broker {
       supersedes?: number;
       newThread?: boolean;
       topic?: string;
+      purpose?: string;
       via: string | null;
       dashboard: boolean;
     } = {
@@ -1116,6 +1117,10 @@ export class Broker {
     const topic = optString(rec, 'topic');
     if (topic !== undefined) {
       arg.topic = topic;
+    }
+    const purpose = optString(rec, 'purpose');
+    if (purpose !== undefined) {
+      arg.purpose = purpose;
     }
     const { result, pushes } = this.core.send(sender, arg);
     // Pushes run before the reply so the sender sees the states they left.
@@ -1264,8 +1269,10 @@ export class Broker {
     if (rec.name !== undefined && rec.name !== null && typeof rec.name !== 'string') {
       throw badRequest('name must be a string or null');
     }
-    if (rec.group !== undefined && rec.group !== null && typeof rec.group !== 'string') {
-      throw badRequest('group must be a string or null');
+    for (const field of ['group', 'purpose', 'note']) {
+      if (rec[field] !== undefined && rec[field] !== null && typeof rec[field] !== 'string') {
+        throw badRequest(field + ' must be a string or null');
+      }
     }
     const { info, pushes } = this.core.updateThread(caller, {
       threadId,
@@ -1274,6 +1281,8 @@ export class Broker {
       ...(state === undefined ? {} : { state }),
       ...(archived === undefined ? {} : { archived }),
       ...(rec.group === undefined ? {} : { group: rec.group as string | null }),
+      ...(rec.purpose === undefined ? {} : { purpose: rec.purpose as string | null }),
+      ...(rec.note === undefined ? {} : { note: rec.note as string | null }),
       ...(left === undefined ? {} : { left }),
       ...(handle === undefined ? {} : { handle }),
     });

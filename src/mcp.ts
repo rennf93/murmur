@@ -66,8 +66,8 @@ export const INSTRUCTIONS =
   'correction. Set references on every message: a short topic label first (reuse the one in use), then the ids it is about (rows, ' +
   'decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. ' +
   'A message is a claim: verify it. To offer options, ask for a CHOICE reply. Long work has a group: write to ' +
-  '@<group> (@team in its threads), not a list of its members, or one session alone; ' +
-  'set topic for any other piece of work. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and ' +
+  '@<group> (@team in its threads). Without a topic you go on with the same people; new work gets a topic and purpose; ' +
+  'to your user alone is one channel. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and ' +
   'status are one-line cards that wake no one and lapse after 24 hours).';
 
 // Characters of INSTRUCTIONS plus the tool list as JSON, which every context holds; a test gives the new number.
@@ -132,7 +132,7 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
 
   server.registerTool('murmur_send', {
     _meta: META,
-    description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also waits and returns the replies, so asking is one call. A send to one group without threadId continues that group\'s conversation; set topic for anything else.',
+    description: 'Send one message to any mix of handles, session names and groups (bare name or @name); one send fans out to all. With wait (all_replied or any_replied, timeoutMs as murmur_wait) it also returns the replies, so asking is one call.',
     inputSchema: {
       threadId: z.number().int().optional().describe('A full thread goes on; the answer names it'),
       to: z.array(z.string().min(1)).min(1),
@@ -141,7 +141,8 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
       mode: z.enum(['push', 'notify', 'silent']).optional(),
       kind: z.enum(MESSAGE_KINDS as [MessageKind, ...MessageKind[]]).optional().describe('If someone waits for this, reply to their message instead: a status or fyi wakes no one'),
       supersedes: z.number().int().optional(),
-      topic: z.string().optional().describe('One piece of work, one thread: goes on in your group\'s thread of this name, or starts it'),
+      topic: z.string().optional().describe('Goes on in your group\'s thread of this name, or starts it'),
+      purpose: z.string().optional().describe('With a new topic: one line on what belongs there'),
       wait: z.enum(['all_replied', 'any_replied']).optional(),
       timeoutMs: z.number().int().min(0).optional(),
     },
@@ -166,6 +167,9 @@ export function buildMcpServer(client: Pick<MurmurClient, 'request'>, identity: 
     }
     if (args.topic !== undefined) {
       msg.topic = args.topic;
+    }
+    if (args.purpose !== undefined) {
+      msg.purpose = args.purpose;
     }
     const sent = await client.request<SendResult>(msg);
     if (args.topic !== undefined) {

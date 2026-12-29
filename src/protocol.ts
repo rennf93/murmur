@@ -1516,7 +1516,7 @@ export function renderCard(m: MessageSummary): string {
 // What a session sees for one message, on every transport: a tag line with
 // ids, sender and recipients, the (possibly truncated) body, references, and
 // how to reply. several is true when it went to more than one session.
-export function renderDelivery(m: MessageSummary, deliveredBody: string, to: string[], shell = true, added = false, group: string | null = null, several = false): string {
+export function renderDelivery(m: MessageSummary, deliveredBody: string, to: string[], shell = true, added = false, group: string | null = null, several = false, about = ''): string {
   let head = deliveryTag(m.id) + 't' + String(m.threadId) + ' s' + String(m.seq) + ' from ' + m.sender;
   if (m.via !== null) {
     head += ' via ' + m.via;
@@ -1530,7 +1530,7 @@ export function renderDelivery(m: MessageSummary, deliveredBody: string, to: str
   if (m.verdict !== null) {
     head += ' ' + m.verdict.toUpperCase();
   }
-  head += ' to ' + (m.everyone === true ? 'everyone' : to.join(', ') + (group === null ? '' : ' in @' + group)) + ']';
+  head += ' to ' + (m.everyone === true ? 'everyone' : to.join(', ') + (group === null ? '' : ' in @' + group)) + ']' + about;
   const refs = m.references.length > 0 ? '\nrefs: ' + m.references.join(', ') : '';
   const wrote = m.owner === undefined ? '' : '\n' + OWNER_WROTE[m.owner];
   const one = m.owner !== undefined && several ? '\n' + ONE_ANSWERS : '';
