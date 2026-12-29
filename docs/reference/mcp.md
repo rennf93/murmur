@@ -25,7 +25,7 @@ Optional fields are marked `?`. A kind is `decision` \| `pivot` \| `action` \| `
 | Tool | Input |
 | --- | --- |
 | `murmur_name` | `handle`: string (min 1); `display?`: string; `role?`: string |
-| `murmur_send` | `to`: string[] (min 1 item, each min 1); `body`: string (min 1); `threadId?`: integer; `references?`: string[]; `mode?`: `push` \| `notify` \| `silent`; `kind?`: kind (if someone waits for this, reply to their message instead: a status or fyi wakes no one); `supersedes?`: integer; `topic?`: string (one piece of work, one thread: goes on in your group's thread of this name, or starts it); `wait?`: `all_replied` \| `any_replied`; `timeoutMs?`: integer (as `murmur_wait`) |
+| `murmur_send` | `to`: string[] (min 1 item, each min 1); `body`: string (min 1); `purpose?`: string (with a new topic); `threadId?`: integer; `references?`: string[]; `mode?`: `push` \| `notify` \| `silent`; `kind?`: kind (if someone waits for this, reply to their message instead: a status or fyi wakes no one); `supersedes?`: integer; `topic?`: string (one piece of work, one thread: goes on in your group's thread of this name, or starts it); `wait?`: `all_replied` \| `any_replied`; `timeoutMs?`: integer (as `murmur_wait`) |
 | `murmur_reply` | `messageId`: integer; `body`: string (min 1); `to?`: string[]; `verdict?`: `agree` \| `disagree` \| `info` \| `choice`; `references?`: string[]; `kind?`: kind |
 | `murmur_ack` | `ids`: integer[] (min 1 item) |
 | `murmur_thread` | `threadId?`: integer; `limit?`: integer; `sinceSeq?`: integer; `full?`: boolean; `messageId?`: integer; `around?`: integer; `radius?`: integer; `name?`: string; `state?`: `open` \| `resolved`; `group?`: string; `leave?`: boolean |

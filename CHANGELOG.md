@@ -4,6 +4,20 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+To update: restart the broker and the dashboard, and run `murmur install hummin` again if you use it.
+
+### Added
+
+- Each session has one **direct channel** with you: what it writes to you alone, and what you write to it without a topic, goes there instead of into a new thread.
+- The same people keep one **general thread**. In a channel or a general thread each question and its replies count by themselves, so one answer never clears another.
+- A topic can say what it is for (`purpose`), and you can pin a note to any thread. Each session is shown them once per version.
+- The detailed status says how full a session is and how often it was compacted (Claude Code, Codex and hummin; zcode records neither).
+- The broker answers what the next dashboard asks: a thread by its starting messages, one conversation, what came before a channel, and the facts for a tree on the map.
+
+### Changed
+
+- A question a session asks you goes to its channel unless it answers a message. Threads are no longer named after questions.
+
 ## [0.18.1] - 2026-12-26
 
 To update: restart the dashboard. From 0.17.2 or earlier, restart the broker too.
