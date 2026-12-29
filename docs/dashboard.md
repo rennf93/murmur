@@ -74,6 +74,22 @@ The cross beside a name under **People** takes that session out of this thread: 
 
 The button left of the title, or `[`, hides the list. The button at the right, or `]`, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.
 
+## Messages and conversations
+
+An open thread shows one row for each starting message, oldest at the top, with a line between days. What answers a message is its conversation, and it is not in the column. A row that has replies says how many under its text, with up to three of the people who wrote them and when the last one came. Press that line to open the conversation. The column shows the newest 40 starting messages, and **Show earlier** loads the ones before. A long message shows its first eight lines and **Show all**; one that waits on you is shown whole.
+
+The conversation opens beside the column from 1280 px wide, where the details stand, over the thread below that, and on a phone on the whole screen. Close it with its cross or arrow, Escape, or Back in the browser. It shows the starting message, the number of replies and every reply in full. A reply that answers another one, not the one right above it, says **to m123**, a link.
+
+Each of the two has its own message box, and each keeps its own draft. The box under the column starts a new conversation. The box under a conversation replies in it: to the newest message that waits on you, else to the newest one from someone else, or to the one where you pressed **Reply**.
+
+## Direct channels, purpose and note
+
+A thread that is only between you and one session is titled **You and** that session and marked **Direct** in the list. It has no name to change, no group and no **People**. Your other private threads with that session are folded at its top under **Earlier private threads**. Under **People**, the dots beside a session hold **Direct channel**, which opens the channel or, without one, the message window to that session.
+
+A thread can have a purpose, one line under its title, and a note below it with **Edit**. The window holds both, up to 160 and 500 characters, and **Remove note** takes the note off. A thread that has neither offers **Add a purpose** in its menu.
+
+A thread that goes on from a full one begins with **Carried over from part** and its number: what murmur handed over, folded to three lines, with **Show all** and a link to that part.
+
 ## Thread titles
 
 A list of threads shows one line for each. It is the first of these that the thread has:
@@ -95,7 +111,7 @@ A session that ends its turn with a question for you is listed here too, as a qu
 
 1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.
-3. On the message that waits, press **Approve**, **Reject** or **Answer**. The reply box under the thread says whom it replies to.
+3. On the message that waits, press **Approve**, **Reject** or **Answer**. Its conversation opens and its reply box says whom it replies to. Where a reply waits, the line under the starting message says **Waits for you** and opens the conversation at it.
 4. Write your reply and press **Send and mark done**.
 
 ![A reply to a question, with the verdict choices above the text](assets/dashboard/reply-light.webp#only-light)
@@ -367,6 +383,8 @@ When the broker is not running, the page says since when it noticed and shows th
 
 ## Addresses, tabs and Back
 
+A message has its own address, `/chat/t12/m34`, and an open conversation `/chat/t12/c33`, by its first message. Reload, Back, a copied link and a search result open the same place.
+
 Every page has an ordinary address: Overview, Map, Search, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
 
 The address also holds how a page is shown, so a reload, Back and a copied link show the same:
@@ -457,7 +475,7 @@ Press `?` for this list on the page.
 | Shift `E` | Archive the selected or open thread |
 | `[` | Hide or show the thread list |
 | `]` | Hide or show the thread details |
-| `r` | Reply to the last message |
+| `r` | Reply to the last message of the open conversation, else of the column |
 | `c` | New message |
 | `e` | Mark the open thread done |
 | `a` | Approve the newest waiting message |

@@ -70,6 +70,10 @@ Researched from each installed binary or package first, docs second.
 - **opencode 1.17.8.** Plugins get an SDK client, events (`session.created`, `session.status`, `session.idle`, `session.deleted`) and custom tools with the calling session's id; `promptAsync` posts a user message into a session.
 - **Hummin 1.6.4.** Extensions load in process, can hold a socket (as its Telegram hub extension already does), inject with `sendUserMessage` (steer or follow-up), register tools, and register commands that run without a model turn.
 
+## The thread on the dashboard
+
+The page reads a thread by its starting messages (`roots`, 40 a page) and one conversation by any message of it (`root`), never the whole thread. Rows are starting messages; a conversation is its own panel with its own reply box and address. What waits is counted by conversation, so two questions in one channel notify and clear separately. The row facts that need no DOM are in `dashboard/roots.js`.
+
 ## Credits
 
 - **roboco A2A:** reading as the delivery boundary (pull marks delivered as it hands out), identical-in-flight dedup, context not commands (hook injection is prose with reply instructions), best-effort fan-out that never rolls back a stored message.
