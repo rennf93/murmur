@@ -28,13 +28,14 @@ export function paintWaiting() {
   el.waitPill.dataset.tip = nameOf(m.sender) + ': ' + short(m.firstLine || '') + ' \u00b7 ' + (list.indexOf(m) + 1) + ' of ' + all;
   el.waitN.textContent = fmtN(all);
 }
-/** To the next one, in its thread, with the box answering it. */
-export function openNext() {
+/** To the next one, in its thread, with the box answering it. `typing`: the box takes the keys, as after a click with a mouse. */
+export function openNext(typing = false) {
   const m = nextWaiting(owed(), opened());
   if (!m) { toast('Nothing waiting on you.', 'info'); return; }
   try { sessionStorage.setItem(WALK, JSON.stringify({ id: m.id, createdAt: m.createdAt, threadId: m.threadId })); } catch (_) { /* private mode */ }
   // Who draws the conversation is told: this document, or the one that comes.
-  if (where().page === 'chat') redraw('answer', m.id); else hand({ answer: m.id });
+  const answer = { id: m.id, typing };
+  if (where().page === 'chat') redraw('answer', answer); else hand({ answer });
   chatTo(thread(m.threadId, m.id));
   paintWaiting();
 }

@@ -59,8 +59,9 @@ function wireRail() {
 }
 function wireShell() {
   el.themeBtn.addEventListener('click', toggleTheme);
-  // A link to the next one, so a new tab works; a plain press takes the walk on.
-  el.waitPill.addEventListener('click', (e) => { if (!elsewhere(e)) { e.preventDefault(); openNext(); } });
+  // A link to the next one, so a new tab works; a plain press takes the walk on. With a mouse the next press is a click too, so the
+  // letters are for the box; with a finger the keyboard would cover the message.
+  el.waitPill.addEventListener('click', (e) => { if (!elsewhere(e)) { e.preventDefault(); openNext(e.detail > 0 && !window.matchMedia('(pointer: coarse)').matches); } });
   // The address may have changed since it was painted: its tooltip says where the press goes now.
   for (const type of ['pointerenter', 'focus']) el.waitPill.addEventListener(type, paintWaiting);
   document.addEventListener('click', clickThrough);

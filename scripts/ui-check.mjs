@@ -293,7 +293,61 @@ const WALK = `(async () => {
   await at(ids[1]);
   if (innerWidth < 768 && $('#wait-pill .btn-text').getBoundingClientRect().width > 1) throw new Error('the word is not left out on a phone');
 })()`;
+// An answer that is pressed stays where it is, Undo sends nothing, a press on another message sends the first, and a page that is left
+// sends what counts down. The countdown runs 50 times as fast, but for the first.
+const PRESSED = `(async () => {
+  const $ = (s, n = document) => n.querySelector(s);
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  sessionStorage.removeItem('answers');
+  const sent = () => (sessionStorage.getItem('answers') || '').split('|').filter(Boolean).join();
+  const real = window.fetch;
+  window.fetch = (p, o) => {
+    if (/api.reply$/.test(p)) sessionStorage.setItem('answers', (sessionStorage.getItem('answers') || '') + '|' + JSON.parse(o.body).body);
+    return real(p, o);
+  };
+  const every = window.setInterval;
+  const asks = (word) => until('a row with ' + word, () => [...document.querySelectorAll('.ask')].find((n) => $('.ans-b', n)?.textContent === word));
+  const [one, two] = [await asks('3'), await asks('Yes')];
+  const pill = () => Number($('#wait-pill').textContent.match(/[0-9]+/)?.[0] ?? 0);
+  const before = pill();
+  const button = (row, n = 0) => row.querySelectorAll('.ans-b')[n];
+  const at = button(one).getBoundingClientRect();
+  button(one).focus();
+  button(one).click();
+  const now = button(one).getBoundingClientRect();
+  if (Math.abs(now.left - at.left) > 0.5 || Math.abs(now.top - at.top) > 0.5) throw new Error('the pressed answer moved by ' + (now.left - at.left) + ' and ' + (now.top - at.top) + ' px');
+  if (document.activeElement !== button(one)) throw new Error('the pressed answer lost the focus');
+  await until('the next second', () => $('.ans-left', one)?.textContent === '4');
+  if (document.activeElement !== button(one)) throw new Error('the countdown took the focus');
+  $('[data-k="undo"]', one).click();
+  if ($('.going', one)) throw new Error('it still counts down after Undo');
+  await new Promise((done) => setTimeout(done, 300));
+  if (sent()) throw new Error('Undo sent ' + sent());
+  window.setInterval = (f, ms) => every(f, ms / 50);
+  button(one).click();
+  button(two).click();
+  await until('both answers', () => sent().split(',').length === 2);
+  if (sent() !== 'CHOICE 3,AGREE yes') throw new Error('sent ' + sent());
+  await until('two less in the top bar', () => pill() === before - 2);
+  window.setInterval = every;
+})()`;
+const LEFT = `(() => {
+  sessionStorage.removeItem('answers');
+  const real = window.fetch;
+  window.fetch = (p, o) => { if (/api.reply$/.test(p)) sessionStorage.setItem('answers', JSON.parse(o.body).body); return real(p, o); };
+  document.querySelector('.ans-b').click();
+  if (sessionStorage.getItem('answers')) throw new Error('it was sent before the page was left');
+})()`;
 const STATES = [
+  ['answers-overview', 'overview', '.ans-b', ['run:' + PRESSED]],
+  ['answers-counting', 'overview', '.ans-b', ['press:.ans-b', '.ans-b.going'], '.ans-b.going'],
+  ['answers-page-left', 'overview', '.ans-b', ['run:' + LEFT, 'go:Promise.resolve("usage")', `run:(() => {
+    if (!sessionStorage.getItem('answers')) throw new Error('the answer was lost with the page');
+  })()`]],
+  ['answers-chat', 'chat', '#threadlist [role=option]', ['press:#wait-pill', '#tv-conv .ans-b', 'press:#tv-conv .ans-b', '#tv-conv .ans-b.going'], '#tv-conv'],
   ['waiting-walk', 'chat', '#threadlist [role=option]', ['run:' + WALK], '#tv-conv'],
   ['waiting-from-overview', 'overview', '.att', ['press:#wait-pill', '#tv-conv .quote:not([hidden])', '#tv-conv .msg.waiting'], '#tv-conv'],
   ['width-dragged', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 64',

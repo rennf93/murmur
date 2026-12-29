@@ -107,15 +107,19 @@ function keepUnsent(k, s, why) {
 const hadArrived = (e) => e.code === 'duplicate';
 // Neither of these says whether an earlier one did.
 const stillOpen = (e) => e.code === 'rate_limited' || e.code === 'broker_down';
-async function again(k, s) {
+async function again(k, s, first = false) {
   const epoch = signOuts;
   try { await post(k, s); } catch (e) {
-    if (!hadArrived(e)) { if (epoch === signOuts) keepUnsent(k, s, stillOpen(e) ? UNSURE : whyNot(e)); return; }
+    if (!hadArrived(e)) { if (epoch === signOuts) keepUnsent(k, s, !first && stillOpen(e) ? UNSURE : whyNot(e)); return false; }
   }
-  if (epoch !== signOuts) return;
+  if (epoch !== signOuts) return false;
   if (s.owed) await markDone([s.owed], { quiet: true, lenient: true }).catch((e) => toast('Replied, but could not mark done: ' + e.message, 'err'));
   refreshSoon();
+  return true;
 }
+/** A reply without a box, sent the same way. True once it has arrived; else what is known stays on screen. */
+export const sendReply = (payload) => again('s:' + Date.now() + '.' + nextUid(),
+  { path: '/api/reply', payload, at: Date.now(), where: 'reply to m' + payload.messageId, owed: payload.messageId }, true);
 /** What an earlier page of this tab was still sending. */
 export function resume() {
   for (const k of Object.keys(drafts).filter((x) => x.startsWith('s:') && !sending.has(x))) {

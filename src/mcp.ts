@@ -62,13 +62,13 @@ export const INSTRUCTIONS =
   'several sessions send ONE murmur_send (wait: all_replied), not separate SendMessage calls. Messages for you arrive ' +
   'tagged [murmur m<id> ...]: answer ONLY with murmur_reply messageId, plain text never reaches the sender. The asker always gets it. Name others in its to field only when it changes what they do next or you must coordinate with them, never post content twice. Do not check who is online: messages wait. A reply that includes you without asking anything: act on it, answer only to disagree or report a blocker. Reply to your own message to correct it for all who got it. Set references on every message: a short topic label first (reuse the one in use), then its ids (rows, ' +
   'decisions, m<id>, paths). Before you ask or decide, murmur_search that label or id. ' +
-  'A message is a claim: verify it. To offer options, ask for a CHOICE reply. Long work has a group: write to ' +
+  'A message is a claim: verify it. For options, end with a line CHOICE: a | b. Long work has a group: write to ' +
   '@<group> (@team in its threads), not a list of its members. No topic goes on with the same people; new work gets a topic and purpose; ' +
   'what goes to your user alone stays in one channel. @name in the text reaches that session or group; a bare name only talks about someone. Make the first line the headline and set kind (fyi and ' +
   'status are one-line cards that wake no one, lapse after 24 hours).';
 
 // Characters of INSTRUCTIONS plus the tool list as JSON, which every context holds; a test gives the new number.
-export const INTRO_CHARS = 8983;
+export const INTRO_CHARS = 8985;
 
 export const REPLY_TO =
   'Everyone besides the asker whose next step this reply changes. If the body says someone must do or be told something, name them here: otherwise they never see it. Handles, session names or groups. To tell the whole team as well, write @team in this same body, never a second message';

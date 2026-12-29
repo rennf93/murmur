@@ -155,7 +155,7 @@ const HISTORY = [
   ['release-bot', '@release', 55, 'action', 'Go or no-go for 2.4 this afternoon?', [], { conversation: true }],
   ['api-lead', 'api-builder', 64, 'question', 'Can the migration and the deploy go out separately?', [], {}],
   ['reviewer', '@team-api', 48, 'question', 'Which rate limit headers do we send?\n\nShould clients see the remaining quota on every response, or only when they are close to the limit?', [['api-lead', 'AGREE every response. It costs three headers and saves clients from guessing.', 'agree']], { references: ['src/middleware/limits.ts'] }],
-  ['reviewer', OWNER, 34, 'question', 'Which retry limit should we ship?\n\nThree retries keep the queue short. Five survive a slow restart of the database. Tests pass with both. Answer 3 or 5.'],
+  ['reviewer', OWNER, 34, 'question', 'Which retry limit should we ship?\n\nThree retries keep the queue short. Five survive a slow restart of the database. Tests pass with both.\nCHOICE: 3 | 5'],
   ['api-builder', OWNER, 41, 'action', 'Approve the 2.4 changelog\n\nEleven entries, one breaking change: the old token header is gone.', [], { references: ['CHANGELOG.md'] }],
   ['data-lead', OWNER, 25, 'question', 'May the nightly job run at 02:00 instead of 04:00?'],
   ['schema-check', OWNER, 12, 'blocker', 'I need a decision: keep the region column or drop it? The old rate limit report still reads it.'],

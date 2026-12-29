@@ -217,6 +217,14 @@ export function threadWaitingIds(t) {
   if (e) (e.messages || []).forEach((m) => ids.add(m.id));
   return [...ids];
 }
+/** What of the owner's was answered without a box waits no more, also before the next load says so. */
+export function answered(id) {
+  for (const m of state.thread ? loadedOf(state.thread) : []) {
+    if (m.id !== id) continue;
+    for (const d of m.deliveries || []) if (d.recipient === state.owner) d.state = 'replied';
+    redraw('foot', m);
+  }
+}
 /** Ack message ids for the owner, patch what is on screen, refresh the queue. Returns how many were marked. */
 export async function markDone(ids, opts = {}) {
   if (!ids.length) return 0;

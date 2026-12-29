@@ -14,6 +14,7 @@ import {
 import { followGroup, loadInfoSoon, paintHead, repaintHeadFull } from './thread-head.js';
 import { newDay, newRoot, saysTo, withReply } from './roots.js';
 import { topBlocks } from './channel.js';
+import { answerButtons, drawButtons, takeBack } from './answer-press.js';
 
 /** The conversation beside the column, handed in by its module: it draws with the messages of this one. */
 let talk = null;
@@ -102,24 +103,25 @@ function delivRow(dels) {
     dels.length > 8 ? plusBtn(dels.length - 8, 'Recipients', () =>
       dels.map((d) => Object.assign(personItem(d.recipient), { sub: (DELIV[d.state] || ['', d.state])[1] })), 'dchip more') : null);
 }
-function replyTo(m, o) { talk.reply(m, o); }
+/** An answer that counts down on `m` is taken back, and the box starts with it. */
+function replyTo(m, o) {
+  const pressed = takeBack(m.id);
+  talk.reply(m, o || pressed || undefined);
+}
 function actButtons(m) {
-  if (!isWaiting(m)) return [h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reply to m' + m.id,
+  if (!isWaiting(m)) return [h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'reply', 'aria-label': 'Reply to m' + m.id,
     tip: 'Write a reply to this message', onclick: () => replyTo(m) },
     icon('reply', 's'), 'Reply')];
-  return [
-    h('button', { type: 'button', class: 'btn btn-outline btn-s approve', 'aria-label': 'Approve m' + m.id, tip: 'Reply AGREE: the box opens with it filled in',
-      onclick: () => replyTo(m, { verdict: 'agree', prefill: 'AGREE ' }) }, icon('check', 's'), 'Approve'),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reject m' + m.id, tip: 'Reply DISAGREE: the box opens with it filled in',
-      onclick: () => replyTo(m, { verdict: 'disagree', prefill: 'DISAGREE ' }) }, icon('x', 's'), 'Reject'),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Answer m' + m.id, tip: 'Write your answer', onclick: () => replyTo(m) },
-      icon('reply', 's'), 'Answer'),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Mark done, m' + m.id, tip: 'Take it off your waiting list without an answer',
+  return answerButtons(m, () => replyTo(m), [
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'reply', 'aria-label': 'Answer m' + m.id, tip: 'Write your answer',
+      onclick: () => replyTo(m) }, icon('reply', 's'), 'Answer'),
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'done', 'aria-label': 'Mark done, m' + m.id,
+      tip: 'Take it off your waiting list without an answer',
       onclick: async (e) => {
         const c = e.currentTarget.closest('.msg');
         try { await markDone([m.id]); $('.msg-acts button', c)?.focus(); } catch (x) { toast(x.message, 'err'); }
       } }, icon('check2', 's'), 'Mark done'),
-  ];
+  ]);
 }
 /** The nodes of one message: its row in the column, or its place in the conversation (`c-`). */
 const nodesOf = (id) => [$('#m-' + id, el.view), $('#c-' + id, el.view)].filter(Boolean);
@@ -134,10 +136,7 @@ function paintFoot(m) {
       next.querySelectorAll('[data-r]').forEach((n) => { if (was.has(n.dataset.r) && was.get(n.dataset.r) !== n.className) n.classList.add('turn'); });
       dv.replaceWith(next);
     }
-    const acts = $('.msg-acts', c);
-    const held = acts.contains(document.activeElement);
-    acts.replaceChildren(...actButtons(m));
-    if (held) acts.firstChild.focus({ preventScroll: true });
+    drawButtons($('.msg-acts', c), actButtons(m));
   }
   if (m.replies !== undefined) paintReplies(m);
   paintHead();
@@ -458,6 +457,11 @@ onRedraw('renamed', (from, to) => {
   redraw('talk');
 });
 onRedraw('foot', paintFoot);
+onRedraw('pressed', (id) => {
+  const t = state.thread;
+  const m = t && [...t.messages, ...(t.conv?.messages || [])].find((x) => x.id === id);
+  if (m) paintFoot(m);
+});
 onRedraw('thread', syncThread);
 onRedraw('deliveries', refreshDeliveries);
 onRedraw('waits', findWaits);

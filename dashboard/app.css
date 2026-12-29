@@ -464,7 +464,16 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 .msg.flash { animation: wash 1.2s var(--ease-brand); }
 .msg.waiting::before { content: ""; position: absolute; left: 0; top: 0.875rem; bottom: 0.875rem; width: 0.1875rem; border-radius: 0 0.1875rem 0.1875rem 0; background: var(--warning); }
 .msg-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.125rem; }
-.msg-acts .approve { color: var(--success); }
+/* What waits is answered from a line of its own: a press that makes a button wider moves none before it. */
+.msg.waiting .msg-end { flex: 1 1 100%; }
+.msg.waiting .msg-acts { flex: 1; justify-content: flex-start; gap: 0.375rem; }
+.ans-b { position: relative; overflow: hidden; max-width: 100%; height: auto; min-height: 1.75rem; padding-block: 0.1875rem; white-space: normal; }
+.ans-b.approve { color: var(--success); }
+.ans-b[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+/* The pressed answer: a bar fills it until it goes out. */
+.ans-b.going::before { content: ""; position: absolute; inset: 0; background: currentcolor; opacity: 0.14; transform-origin: left; animation: ans-fill 5s linear var(--gone, 0s) both; }
+@keyframes ans-fill { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .ans-b.going::before { display: none; } }
 .msg-foot { flex-wrap: wrap; }
 .msg.hit { box-shadow: 0 0 0 1px var(--accent-line), 0 0 0 0.25rem color-mix(in oklch, var(--accent) 14%, transparent); }
 .msg-head { display: flex; align-items: center; gap: 0.625rem; }
@@ -1409,6 +1418,8 @@ a.att:hover { background: var(--surface-sunken); }
 .att.att-more { justify-content: center; min-height: 2.75rem; font-size: 0.8125rem; color: var(--accent); }
 button.att-more { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; cursor: pointer; font-family: inherit; }
 .ask .collapse-in { padding: 0; }
+.ask-acts { display: flex; flex-wrap: wrap; gap: 0.375rem; padding: 0 1.125rem 0.75rem 3.875rem; }
+.ask-acts:empty { display: none; }
 .ans { display: flex; flex-direction: column; gap: 0.625rem; padding: 0 1.125rem 0.875rem 3.875rem; min-width: 0; }
 .ans-q { color: var(--fg-2); overflow-wrap: anywhere; }
 .ans .quote { flex-wrap: wrap; }

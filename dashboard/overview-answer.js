@@ -37,6 +37,15 @@ function setVerdict(an, v) {
   keepAnswer(an);
   m.body.focus();
 }
+/** Begins with an answer that was pressed; what the owner had typed stays. */
+export function startWith(an, answer) {
+  const { m, reply } = an;
+  reply.verdict = answer.verdict;
+  reply.canChoice ||= answer.verdict === 'choice';
+  if (BARE.test(m.body.value)) m.body.value = reply.prefill = answer.prefill;
+  paintVerdicts(an);
+  m.notify();
+}
 /** The whole question, and who a reply to it reaches. */
 async function loadQuestion(an) {
   const { item } = an;

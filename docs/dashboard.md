@@ -149,11 +149,22 @@ A session that ends its turn with a question for you is listed here too, as a qu
 
 1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.
-3. On the message that waits, press **Approve**, **Reject** or **Answer**. Its conversation opens and its reply box says whom it replies to. Where a reply waits, the line under the starting message says **Waits for you** and opens the conversation at it.
+3. On the message that waits, press an answer, or **Answer** to write one: its conversation opens and its reply box says whom it replies to. Where a reply waits, the line under the starting message says **Waits for you** and opens the conversation at it.
 4. Write your reply and press **Send and mark done**.
 
 ![A question and its conversation beside the thread, with the verdict choices above the reply](assets/dashboard/reply-light.webp#only-light)
 ![A question and its conversation beside the thread, with the verdict choices above the reply](assets/dashboard/reply-dark.webp#only-dark)
+
+The answers to press depend on the message:
+
+| The message | Buttons | The session gets |
+|---|---|---|
+| Ends with a line such as `CHOICE: Merge \| Wait \| Drop`: 2 to 6 options of at most 40 characters | One for each option | `CHOICE Merge` |
+| Asks something that a yes answers | **Yes**, **No** | `AGREE yes`, `DISAGREE no` |
+| Is no question | **Approve**, **Reject** | `AGREE approved`, `DISAGREE rejected` |
+| Asks what, which, when, where, who, why, how, or one thing or another | None, only **Answer** | What you write |
+
+A press does not send at once: the button counts down from 5 seconds. **Undo** takes it back and nothing is sent, **Add words** opens the box with the answer filled in, and a second press sends it now. If you leave the page, it is sent. One answer counts down at a time: a press on another message sends the first. The same buttons stand under each message in **Needs attention** on Overview.
 
 To clear a message without answering, press **Mark done**. **Resolve** closes the whole thread; **Archive**, in the thread's menu, also takes it out of the list until a new message arrives. **Rename** and **Copy link** are in the same menu.
 
@@ -518,7 +529,7 @@ Press `?` for this list on the page.
 | `r` | Reply to the last message of the open conversation, else of the column |
 | `c` | New message |
 | `e` | Mark the open thread done |
-| `a` | Approve the newest waiting message |
+| `a` | Open the box to approve the newest waiting message |
 | `g` then `o` | Overview |
 | `g` then `m` | Map |
 | `g` then `f` | Search |

@@ -1,15 +1,16 @@
 /* "Needs attention": the owner's inbox oldest first, then problems, then questions nobody answered between sessions.
    Rows are kept by key and never rebuilt, so an open answer box keeps its text and the focus. */
 import { h, icon, empty, reduced } from './dom.js';
-import { brokerAway } from './api.js';
-import { state } from './state.js';
+import { api, brokerAway } from './api.js';
+import { onRedraw, state } from './state.js';
 import { owed } from './store.js';
 import { ago, isArchived, nameOf, plural, subjectParts } from './format.js';
 import { chat, health, session, thread } from './links.js';
 import { toList } from './jump.js';
 import { cut } from './overview-rules.js';
 import { announce } from './windows.js';
-import { answeredElsewhere, answerTouched, focusAnswer, keepAnswer, makeAnswer } from './overview-answer.js';
+import { answeredElsewhere, answerTouched, focusAnswer, keepAnswer, makeAnswer, startWith } from './overview-answer.js';
+import { answerButtons, drawButtons, takeBack } from './answer-press.js';
 
 const MOST = 6;
 const PAIR_AFTER = 30 * 60 * 1000;
@@ -60,6 +61,19 @@ function wanted(now) {
 const list = { host: null, rows: new Map(), open: null,
   mine: h('a', { class: 'att att-more', tip: 'See the rest in Chat', onclick: () => toList({}) }),
   other: h('a', { class: 'att att-more', tip: 'See them on Health' }) };
+/** The inbox has first lines only, and the text says which answers fit: read once for a row. */
+async function readText(row) {
+  const { id, threadId } = row.item.ask;
+  // Without it the row has its Answer button.
+  const read = await api('/api/thread?threadId=' + threadId + '&messageId=' + id + '&full=1').catch(() => null);
+  row.text = read?.messages.find((m) => m.id === id)?.body ?? null;
+  paintActs(row);
+}
+/** They stand in a line of their own, so that a press moves none of them. The open box has its own. */
+function paintActs(row) {
+  const { ask } = row.item;
+  drawButtons(row.acts, row.text === null || list.open === row ? [] : answerButtons({ id: ask.id, kind: ask.kind, body: row.text }, () => openBox(row), []));
+}
 function makeRow(item) {
   const title = h('b');
   const sub = h('small');
@@ -68,10 +82,14 @@ function makeRow(item) {
     'Answer')
     : h('a', { class: 'btn btn-outline btn-s', href: item.go, tip: 'Open where it happened' }, 'Open');
   const head = h('div', { class: 'att' }, h('span', { class: 'att-i ' + item.tone }, icon(item.icon, 's')), link, button);
-  const row = { item, title, sub, link, button, box: h('div', { class: 'collapse-in' }), fold: null, answer: null };
+  const row = { item, title, sub, link, button, acts: h('div', { class: 'ask-acts' }), text: null, box: h('div', { class: 'collapse-in' }),
+    fold: null, answer: null };
   row.fold = h('div', { class: 'collapse' }, row.box);
-  row.node = h('div', { class: 'ask' }, head, item.ask ? row.fold : null);
-  if (item.ask) button.addEventListener('click', () => (list.open === row ? closeBox() : openBox(row)));
+  row.node = h('div', { class: 'ask' }, head, item.ask ? [row.acts, row.fold] : null);
+  if (item.ask) {
+    button.addEventListener('click', () => (list.open === row ? closeBox() : openBox(row)));
+    readText(row);
+  }
   return row;
 }
 function fill(row, item) {
@@ -92,15 +110,19 @@ export function closeBox() {
   row.button.setAttribute('aria-expanded', 'false');
   row.box.inert = true;
   if (row.box.contains(document.activeElement)) row.button.focus();
+  paintActs(row);
   // What it asked was answered elsewhere: it stayed only for the text in the box.
   if (row.left) drop(row);
 }
 function openBox(row) {
   closeBox();
+  const pressed = takeBack(row.item.ask.id);
   row.answer = makeAnswer(row.item.ask, () => sent(row), () => { closeBox(); row.button.focus(); });
   row.box.replaceChildren(row.answer.node);
   row.box.inert = false;
   list.open = row;
+  if (pressed) startWith(row.answer, pressed);
+  paintActs(row);
   row.button.setAttribute('aria-expanded', 'true');
   requestAnimationFrame(() => { row.fold.classList.add('open'); focusAnswer(row.answer); });
 }
@@ -171,3 +193,4 @@ export function paintAttention(host) {
   if (!host.childElementCount) host.append(empty('check', 'Nothing needs you.'));
   return shown.length + mine + other;
 }
+onRedraw('pressed', (id) => { const row = list.rows.get('m:' + id); if (row) paintActs(row); });

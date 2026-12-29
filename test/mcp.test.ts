@@ -398,7 +398,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(instructions).toContain('ONE murmur_send');
     expect(instructions).toContain('SendMessage');
     expect(instructions).toContain('plain text never reaches the sender');
-    expect(instructions).toContain('To offer options, ask for a CHOICE reply.');
+    expect(instructions).toContain('For options, end with a line CHOICE: a | b.');
     expect(instructions).toContain('set kind');
     expect(instructions).toContain('new work gets a topic and purpose; what goes to your user alone stays in one channel');
     expect(instructions).toContain('write to @<group> (@team in its threads), not a list of its members');

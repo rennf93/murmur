@@ -20,7 +20,7 @@ const wanted = () => wantedOf(where().page, where().args, asked());
 const COVERS = window.matchMedia('(max-width: 767.98px)');
 /* What the click that opened it asked for, until the messages are there: the message to answer, and who focused what. */
 let pending = null;
-/** The message the walk through what waits sent the reader to: the box answers it, once. */
+/** The message the walk through what waits sent the reader to, and whether the box takes the keys: it answers it, once. */
 let toAnswer = handed.answer ?? null;
 let seq = 0;
 
@@ -189,16 +189,16 @@ export async function route() {
   answers(m, root);
   await show(t, root, m);
 }
-/** Asks the conversation of `root` to answer `m`, where the walk asked for it. The box does not take the keys: `w` goes on. */
+/** Asks the conversation of `root` to answer `m`, where the walk asked for it. After the key the box does not take the next ones: `w` goes on. */
 function answers(m, root) {
-  if (m !== toAnswer) return false;
+  if (m !== toAnswer?.id) return false;
+  pending = { root, reply: m, o: { quiet: !toAnswer.typing } };
   toAnswer = null;
-  pending = { root, reply: m, o: { quiet: true } };
   return true;
 }
-onRedraw('answer', (id) => {
-  toAnswer = id;
-  if (wanted().m === id) route();
+onRedraw('answer', (it) => {
+  toAnswer = it;
+  if (wanted().m === it.id) route();
 });
 let reload;
 /** How the column is read again around a message, handed in by the thread view. */

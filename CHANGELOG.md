@@ -8,6 +8,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 - Side panels can be pulled wider: the thread list, a thread's details, the open conversation and the list beside the map. Drag the edge, or click it to switch between the usual width and the widest; the arrow keys, Home, End and Enter do the same. The browser keeps each width.
 - **N waiting** in the top bar of every page shows how many messages wait for you. A press, or `w`, opens the oldest one in its thread with the box answering it; the next press goes to the next one.
+- One press answers a message that waits for you, in Chat and in **Needs attention**: **Yes** and **No** for a question that a yes answers, a button for each option of a last line such as `CHOICE: Merge | Wait`, and **Approve** and **Reject** as before for the rest. It goes out after 5 seconds: **Undo** takes it back, **Add words** opens the box with it, and a second press sends it now.
 - Names, `@groups` and counts on screen are links: a sender's name or picture opens the session, `@group` in **To** opens the group, a decision or its row opens the message, a group's **waiting** count opens its threads, **N messages wait** opens the session, the numbers on Health and Usage lead to their lists, and a name in the map opens its point in a new tab.
 
 ### Changed
@@ -16,6 +17,9 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - The tree and the names in the map grow with the space they have.
 - A group's settings show **Group** and **Threads** side by side and **Delete** as one line below. On every page a panel with one or two rows keeps its height instead of being stretched.
 - On a phone a group's **Handoff** and export are in its **More actions** menu.
+
+- **Approve** and **Reject** on a message send the answer after 5 seconds. Before, they only opened the box. `a` still opens it.
+- Sessions are told to offer options with a last line `CHOICE: a | b`.
 
 ### Fixed
 

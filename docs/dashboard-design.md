@@ -118,6 +118,10 @@ A name, a group or a count on screen is a real link, so a new tab works and Back
 
 The pill in the top bar (`waiting.js`) is a link to the next waiting message, hidden at none. The walk is `nextWaiting` in `store.js`: the first one after the message that is open, by time and then id, and after the last the first. `owed()` there is the list, oldest first. The message it opens is answered by the conversation box, which does not take the keys, so `w` goes on.
 
+## Answers with one press
+
+`answers.js` alone decides which buttons a message gets, from its kind and text, without DOM. `answer-press.js` draws them for Chat and Overview and holds the one answer that counts down. The pressed button stays where it was: the answers stand at the left of a line of their own, and only what comes after them moves. The countdown is said once; with reduced motion the number stands without the bar. An answer goes out the way every message does (`sendReply` in `box.js`), so a page that is left sends it and the next one makes sure.
+
 ## Tables and cards
 
 Groups and Sessions show the same data as a table or as cards (`layoutSwitch` in `rows.js`): same order, filters, actions and selection. One function draws each piece of data for both. Cards are a grid of `minmax(300px, 1fr)` columns, one height per row; a short last row leaves empty cells.

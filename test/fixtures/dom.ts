@@ -2,7 +2,7 @@
 // no layout, and a selector is one tag or class.
 import { vi } from 'vitest';
 
-export interface FakeEvent { type?: string; key?: string; metaKey?: boolean; relatedTarget?: Fake | null; button?: number; clientX?: number; pointerId?: number; shiftKey?: boolean; preventDefault?: () => void; stopPropagation?: () => void }
+export interface FakeEvent { type?: string; key?: string; metaKey?: boolean; relatedTarget?: Fake | null; button?: number; clientX?: number; detail?: number; pointerId?: number; shiftKey?: boolean; preventDefault?: () => void; stopPropagation?: () => void }
 type Listener = (e: FakeEvent) => unknown;
 
 export class Fake {
@@ -130,6 +130,7 @@ export function fakeBrowser(): Fake {
     createTextNode: text,
     documentElement: { dataset: {} },
     querySelector: () => null,
+    querySelectorAll: (selector: string) => page.body.querySelectorAll(selector),
     addEventListener: () => {},
     contains: (n: Fake) => n.isConnected,
     get activeElement() { return page.activeElement; },
