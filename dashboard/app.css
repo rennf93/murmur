@@ -1687,8 +1687,6 @@ button.sr-old { cursor: pointer; }
 }
 .tr-lit { border-left-color: var(--accent); background: var(--accent-soft); }
 .tr-lit b { color: var(--accent); }
-.tr-faded b, .tr-faded .tr-p, .tr-faded .tr-m, .tr-faded .tr-w { color: var(--fg-3); font-weight: 400; }
-.tr-faded { background: none; }
 .tr-clear { align-self: flex-start; }
 @media (pointer: coarse) { .tr-tw { width: 36px; height: 36px; } .tr-a { min-height: 36px; } }
 .mp-as { grid-template-columns: 1fr 1fr; }

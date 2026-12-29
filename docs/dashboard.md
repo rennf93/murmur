@@ -38,15 +38,15 @@ Beside **Needs attention**, **Since you left** and your groups stand **Right now
 
 The tree lists each team, then **Direct channels**, then **No team**. Under a team stand its threads, the newest first, and a thread that grew out of another stands under it, at any depth. Threads that name each other as parents stand beside each other. A thread whose parent has no message in the period stands under its team.
 
-A thread says its title, **General** or **Topic**, **Resolved** or **Archived**, how many messages it had in the period and when the last one was. Where somebody is waited for it has a colored edge and names them. A team says how many threads it holds and in how many of them somebody is waited for.
+A thread says its title, **Resolved** or **Archived**, how many messages it had in the period and when the last one was. Where somebody is waited for it has a colored edge and names them. A team says how many threads it holds and in how many of them somebody is waited for.
 
 Open a thread for its conversations: each with its first line, who started it, the number of replies and who waits, and a link to it in Chat. With sub-threads beside them they are under **Conversations**. **Show earlier ones** loads older ones. A purpose shows as a second line once the thread was opened.
 
 Threads with nothing new for 48 hours in which nobody is waited for fold into one line, such as **12 quiet threads**; resolved and archived ones fold the same way.
 
 - **Hour**, **Day**, **Week** or **All** choose the period, as for the picture.
-- **Find a session, group or thread** opens the way to what matches and fades the rest, and Enter goes to the first. It matches titles, thread numbers, groups, people and the first lines of loaded conversations.
-- A session, group or thread chosen on the picture stays chosen: its threads are lit. **Lit: threads of ...** at the top, or Esc, clears it.
+- **Find a session, group or thread** leaves what matches, the way to it and what stands under it, and Enter goes to the first. It matches titles, thread numbers, groups, people and the first lines of loaded conversations.
+- A session, group or thread chosen on the picture stays chosen: only its threads are shown. **Only threads of ...** at the top, or Esc, clears it.
 - The download button saves the list of threads as HTML, CSV or JSON.
 
 With the keyboard, Up and Down go from line to line, Right opens a line or goes into it, Left closes it or goes to the line it stands under, Home and End go to the first and last, and Enter follows the link. From 1024 px wide each level is a column, narrower the levels are indented.

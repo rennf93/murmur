@@ -119,15 +119,16 @@ function stageNote() {
 }
 function paintTree(note) {
   const t = ui.trees;
-  draw(t.note, note ? note.textContent : data ? '' : 'wait', () => note || (data ? null : skeleton()));
+  const any = !note && data && t.view.paint(data.threads, { q: view.q, chosen });
+  const said = note || (data && !any ? none('Nothing in this period matches.') : null);
+  draw(t.note, said ? said.textContent : data ? '' : 'wait', () => said || (data ? null : skeleton()));
   const cut = !note && data && data.threadsTotal > data.threads.length;
   t.cut.hidden = !cut;
   if (cut) t.cut.textContent = 'The newest ' + data.threads.length + ' of ' + plural(data.threadsTotal, 'thread', 'threads') + '.';
-  t.box.hidden = !!note || !data;
+  t.box.hidden = !any;
   const name = chosen && (chosen.kind === 'session' ? nameOf(chosen.name) : chosen.id);
   t.lit.hidden = !chosen || !!note;
-  t.lit.textContent = 'Lit: threads of ' + name + ' \u00d7';
-  if (!note && data) t.view.paint(data.threads, { q: view.q, chosen });
+  t.lit.textContent = (chosen?.kind === 'thread' ? 'Only ' : 'Only threads of ') + name + ' \u00d7';
 }
 /** Tree or picture: what was read for one is not what the other shows. */
 function show(as) {

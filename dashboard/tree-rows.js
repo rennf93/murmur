@@ -3,7 +3,7 @@
 import { elsewhere, h, icon } from './dom.js';
 import { nameOf, now, plural, timeEl } from './format.js';
 import { chat, group, thread, withAsked } from './links.js';
-import { buildTree, childrenOf, hitOf, light, step } from './map-tree.js';
+import { buildTree, childrenOf, hitOf, light, shownOf, step } from './map-tree.js';
 import { talkStore } from './tree-talks.js';
 
 const TOPS = ['team', 'direct', 'none'];
@@ -17,7 +17,7 @@ const href = (n) => {
 const named = (handles) => handles.map(nameOf).join(', ');
 const waits = (handles) => (handles.length ? 'Waits for ' + named(handles) : '');
 const badge = (text, tip) => h('span', { class: 'badge', tip, text });
-const KIND_SAYS = { General: 'Opened without a topic: these people go on in it', Topic: 'A piece of work of its own' };
+const KIND_SAYS = { General: 'Opened without a topic: these people go on in it' };
 
 /** A conversation, or the row that stands where the conversations of a thread are not all there. */
 function talkSays(n) {
@@ -34,8 +34,9 @@ function talkSays(n) {
 function saysOf(n, talks) {
   if (n.kind === 'thread') {
     const t = n.thread;
-    const kind = t.direct !== undefined ? null : t.general ? 'General' : 'Topic';
-    return { title: t.title, badges: [kind, t.state === 'resolved' && 'Resolved', t.archived && 'Archived'].filter(Boolean),
+    // What the heading above it or its own title says already is not said twice.
+    return { title: t.direct === undefined ? t.title : t.title.replace(/^Direct: /, ''),
+      badges: [t.general && !t.title.startsWith('General: ') && 'General', t.state === 'resolved' && 'Resolved', t.archived && 'Archived'].filter(Boolean),
       purpose: t.purpose ?? talks(t.threadId)?.purpose, meta: [plural(t.messages, 'message', 'messages')], at: t.at,
       warn: waits(t.waitsFor) };
   }
@@ -122,25 +123,20 @@ function update(row, node, { level, pos, size, open, up, talks, mark }) {
   row.tw.replaceChildren(...(open === null ? [] : [icon(open ? 'down' : 'right', 's')]));
   row.a.replaceChildren(...content(said).filter(Boolean));
 }
-/** Lit, or faded: what is not on the way to a lit one, and no conversation of one. */
-function markOf(marks, n) {
-  if (!marks) return '';
-  if (marks.lit.has(n.key)) return ' tr-lit';
-  const ofLit = n.kind !== 'thread' && n.thread && marks.lit.has('t' + n.thread.threadId);
-  return marks.way.has(n.key) || ofLit ? '' : ' tr-faded';
-}
 /** The list made to hold these nodes, in place: a row that stays is moved, never built again. */
-function patch(tree, list, nodes, level, up) {
+function patch(tree, list, all, { level, up, under }) {
+  const nodes = shownOf(all, tree.marks, under);
   nodes.forEach((node, i) => {
+    const lit = !!tree.marks?.lit.has(node.key);
     const row = tree.old.get(node.key) ?? make(node.key);
     tree.rows.set(node.key, row);
     const kids = childrenOf(node, tree.talks);
     const open = kids.length ? tree.isOpen(node) : null;
-    update(row, node, { level, pos: i + 1, size: nodes.length, open, up, talks: tree.talks, mark: markOf(tree.marks, node) });
+    update(row, node, { level, pos: i + 1, size: nodes.length, open, up, talks: tree.talks, mark: lit && tree.typed ? ' tr-lit' : '' });
     if (list.children[i] !== row.li) list.insertBefore(row.li, list.children[i] ?? null);
     // Its conversations are on the page: read them, and again when it has moved on.
     if (open && (node.kind === 'talks' || (node.kind === 'thread' && !node.kids.length))) tree.store.ensure(node.thread);
-    patch(tree, row.group, open ? kids : [], level + 1, node.key);
+    patch(tree, row.group, open ? kids : [], { level: level + 1, up: node.key, under: under || lit });
   });
   while (list.children.length > nodes.length) list.lastElementChild.remove();
 }
@@ -149,7 +145,7 @@ export function treeView() {
   const opened = new Map();
   // What is opened or shut while something is looked for holds only until something else is.
   const during = new Map();
-  const tree = { rows: new Map(), old: new Map(), marks: null,
+  const tree = { rows: new Map(), old: new Map(), marks: null, typed: false,
     isOpen: (n) => during.get(n.key) ?? (tree.marks?.way.has(n.key)
       || (opened.get(n.key) ?? (TOPS.includes(n.kind) || (n.kind === 'thread' && n.kids.length > 0)))) };
   let find = { q: '', chosen: null };
@@ -179,10 +175,13 @@ export function treeView() {
     tree.old = tree.rows;
     tree.rows = new Map();
     const roots = buildTree(threads, now());
+    // What was chosen is all there is to see then; typed words may name one in a crowd.
+    tree.typed = !!find.q.trim();
     const hit = hitOf(find.q, find.chosen, nameOf);
     tree.marks = hit && light(roots, hit, tree.talks);
-    patch(tree, el, roots, 1, null);
+    patch(tree, el, roots, { level: 1, up: null, under: false });
     keep(had);
+    return tree.rows.size > 0;
   }
   function focusAt(a) {
     current = a.dataset.key;

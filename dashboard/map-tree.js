@@ -121,6 +121,10 @@ export function light(roots, hit, talks) {
   return { lit, way };
 }
 
+/** What stands on the page of these: all where nothing is looked for or one above was found, else what was found and the way to it. */
+export const shownOf = (nodes, marks, under) => (!marks || under ? nodes
+  : nodes.filter((n) => marks.lit.has(n.key) || marks.way.has(n.key)));
+
 /** The arrow keys of a tree. items: what shows, in order, { level, open: true, false or null for a leaf }.
     Gives { to } an index, { toggle: true } for the one at `at`, or null. */
 export function step(items, at, key) {

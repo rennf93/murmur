@@ -98,6 +98,15 @@ describe('what stands under a node of the tree', () => {
     expect([...found.lit].sort()).toEqual(['t2:m7', 't3']);
     expect([...found.way].sort()).toEqual(['g:api', 'g:api:quiet', 't1', 't1:quiet', 't2']);
   });
+
+  it.each<[string, object | null, boolean, number[]]>([
+    ['all of it while nothing is looked for', null, false, [1, 2, 3]],
+    ['what was found and the way to it', { lit: new Set(['t1']), way: new Set(['t3']) }, false, [1, 3]],
+    ['all that stands under what was found', { lit: new Set(), way: new Set() }, true, [1, 2, 3]],
+    ['nothing where nothing was found', { lit: new Set(), way: new Set() }, false, []],
+  ])('shows %s', (_what, marks, under, expected) => {
+    expect(tree.shownOf([1, 2, 3].map((n) => ({ key: 't' + String(n), n })), marks, under).map((x: { n: number }) => x.n)).toEqual(expected);
+  });
 });
 
 /** A team, open: a shut thread, an open thread with one leaf. */
