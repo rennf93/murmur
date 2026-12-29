@@ -2015,6 +2015,7 @@ export class MurmurCore {
         presence = 'presumed-offline';
       }
       const lastActivity = freshestOf(freshestOf(peer.lastSeenAt, hookAt), sessions[0]?.updatedAt ?? null);
+      const channel = detail === true ? this.store.channelOf(peer.handle) : null;
       peers.push({
         handle: peer.handle,
         display: peer.display,
@@ -2035,6 +2036,7 @@ export class MurmurCore {
             runs: sessions.length,
             sessionId: (session ?? sessions[0])?.cliSessionId ?? null,
             ...(this.store.contextOf(peer.handle) ?? {}),
+            ...(channel === null ? {} : { channel }),
           }
           : {}),
         cwd: shown?.cwd ?? null,

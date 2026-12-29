@@ -1571,6 +1571,12 @@ describe('map', () => {
     expect(core.map({ sinceMs: 0 }).threads[0]).toMatchObject({ state: 'resolved', participants: ['alpha', 'beta', 'boss', 'delta', 'gamma'] });
   });
 
+  it('says what each thread is for, where somebody wrote it down', () => {
+    send('alpha', ['beta']);
+    send('alpha', ['gamma'], { topic: 'ports', purpose: 'Which port each service takes' });
+    expect(core.map({ sinceMs: 0, tree: true }).threads.map((t) => t.purpose)).toEqual(['Which port each service takes', undefined]);
+  });
+
   it('shows nobody in a thread that all have left', () => {
     const { threadId } = send('alpha', ['beta']);
     for (const handle of ['alpha', 'beta']) core.updateThread(handle, { threadId, left: true });
@@ -1608,6 +1614,15 @@ describe('unanswered', () => {
     const beta = (detail?: boolean) => core.status(() => ({ online: false }), detail).peers.find((p) => p.handle === 'beta');
     expect(beta(true)).toMatchObject({ unread: 4, unanswered: 2 });
     expect(beta()).not.toHaveProperty('unanswered');
+  });
+
+  it('names the newest part of the direct channel with the owner, once there is one', () => {
+    register('alpha', 'beta');
+    store.upsertPeer('boss', null, null, true, now);
+    const channels = (detail: boolean) => core.status(() => ({ online: false }), detail).peers.map((p) => [p.handle, p.channel]);
+    const { threadId } = core.send('alpha', { threadId: null, to: ['boss'], body: 'which port' }).result;
+    expect(channels(true)).toEqual([['alpha', threadId], ['beta', undefined], ['boss', undefined]]);
+    expect(channels(false).map(([, c]) => c)).toEqual([undefined, undefined, undefined]);
   });
 });
 

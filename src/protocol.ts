@@ -350,7 +350,7 @@ export interface MapResult {
   // conversations: starting messages in the period. With tree, at most TREE_THREADS.
   threads: Array<{
     threadId: number; title: string; group: string | null; state: ThreadState; archived: boolean; messages: number; at: number; participants: string[];
-    parent: number | null; direct?: string; general?: true; conversations: number; waitsFor: string[];
+    parent: number | null; direct?: string; general?: true; purpose?: string; conversations: number; waitsFor: string[];
   }>;
   threadsTotal: number;
 }
@@ -440,6 +440,8 @@ export interface PeerStatus {
   // Only with detail, and only where its CLI's record says so: how often it was compacted, and the tokens in its newest answer.
   compactions?: number;
   context?: number;
+  // Only with detail, and only once it is there: the thread that is its direct channel with the owner.
+  channel?: number;
 }
 
 export interface StatusResult {

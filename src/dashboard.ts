@@ -92,7 +92,7 @@ function quietly(tidy: () => void): void {
 // shape of the bracketed part, which is never checked for existence.
 const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: RegExp }> = [
   { at: /^\/overview$/, page: 'overview', rail: 'overview' },
-  { at: /^\/chat(?:\/t\d+(?:\/m\d+)?)?$/, page: 'chat', rail: 'chat' },
+  { at: /^\/chat(?:\/t\d+(?:\/[mc]\d+)?)?$/, page: 'chat', rail: 'chat' },
   { at: /^\/groups$/, page: 'groups', rail: 'groups' },
   { at: /^\/group\/([^/]+)(?:\/(?:threads|conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
   { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },

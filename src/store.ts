@@ -2969,7 +2969,7 @@ export class Store {
     total: number;
     threads: Array<{
       threadId: number; group: string | null; state: 'open' | 'resolved'; archived: boolean; messages: number; at: number; participants: string[];
-      parent: number | null; direct?: string; general?: true; conversations: number; waitsFor: string[];
+      parent: number | null; direct?: string; general?: true; purpose?: string; conversations: number; waitsFor: string[];
     }>;
   } {
     const where = ['m.created_at >= ?'];
@@ -2987,12 +2987,12 @@ export class Store {
     }
     const recs = this.stmt(
       'SELECT m.thread_id, COUNT(*) AS n, MAX(m.created_at) AS at, COUNT(*) OVER () AS total, SUM(m.in_reply_to IS NULL) AS starts, ' +
-      't.group_name, t.state, t.archived_at, t.direct, t.general, CASE WHEN p.group_name = t.group_name THEN t.parent END AS parent ' +
+      't.group_name, t.state, t.archived_at, t.direct, t.general, t.purpose, CASE WHEN p.group_name = t.group_name THEN t.parent END AS parent ' +
       'FROM messages m LEFT JOIN threads t ON t.id = m.thread_id ' + PARENT_JOIN_SQL + ' WHERE ' + where.join(' AND ') +
       ' GROUP BY m.thread_id ORDER BY at DESC, m.thread_id DESC LIMIT ?',
     ).all(...params, limit) as Array<{
       thread_id: number; n: number; at: number; total: number; starts: number; group_name: string | null; state: string | null; archived_at: number | null;
-      direct: string | null; general: number | null; parent: number | null;
+      direct: string | null; general: number | null; purpose: string | null; parent: number | null;
     }>;
     const ids = JSON.stringify(recs.map((r) => r.thread_id));
     const people = this.peopleOf(ids);
@@ -3012,6 +3012,7 @@ export class Store {
         parent: r.parent,
         ...(r.direct === null ? {} : { direct: r.direct }),
         ...(r.general === null ? {} : { general: true as const }),
+        ...(r.purpose === null ? {} : { purpose: r.purpose }),
         conversations: r.starts,
         waitsFor: waits.get(r.thread_id) ?? [],
       })),

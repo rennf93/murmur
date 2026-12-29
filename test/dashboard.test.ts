@@ -852,6 +852,7 @@ describe('dashboard page', () => {
     ['/chat', 'chat', 'chat'],
     ['/chat/t214', 'chat', 'chat'],
     ['/chat/t214/m6574', 'chat', 'chat'],
+    ['/chat/t214/c6574', 'chat', 'chat'],
     ['/groups', 'groups', 'groups'],
     ['/group/alpha', 'group', 'groups'],
     ['/group/%40alpha/members', 'group', 'groups'],
