@@ -1,0 +1,176 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Agents } from '../src/entire-agents.js';
+import type { Asked } from '../src/entire-view.js';
+import { DAY, ago, signedIn, signedOut, stand } from './fixtures/entire-service.js';
+import type { Reply, Stand } from './fixtures/entire-service.js';
+import { git, newRepo } from './fixtures/tools.js';
+
+const root = mkdtempSync(join(tmpdir(), 'mag-'));
+const SESSIONS = '/api/v1/me/sessions?limit=200';
+const STATUS = 'brain memories status --json';
+const OUTGOING = 'checkpoint list --outgoing --json';
+const dayAgo = (n: number): string => ago(n * DAY).slice(0, 10);
+let s: Stand;
+let home: string;
+
+// So many commits at once, the first `recorded` of them with a checkpoint.
+function commits(dir: string, total: number, recorded: number, { email = 'ada@example.com', daysAgo = 1, ref = 'refs/heads/main' } = {}): void {
+  const at = String(Math.floor((Date.now() - daysAgo * DAY) / 1000)) + ' +0000';
+  const stream = Array.from({ length: total }, (_, i) => {
+    const message = 'Work ' + String(i) + (i < recorded ? '\n\nEntire-Checkpoint: cp' + String(i) : '') + '\n';
+    return 'commit ' + ref + '\ncommitter Ada <' + email + '> ' + at + '\ndata ' + String(Buffer.byteLength(message)) + '\n' + message;
+  }).join('\n');
+  execFileSync('git', ['-C', dir, 'fast-import', '--quiet', '--force'], { input: stream });
+}
+
+function repo(name: string, total: number, recorded: number): void {
+  const dir = join(root, name);
+  newRepo(dir);
+  git(dir, ['config', 'user.email', 'ada@example.com']);
+  commits(dir, total, recorded);
+}
+
+beforeAll(() => {
+  repo('atline', 10, 9);
+  repo('below', 9, 8);
+  repo('idle', 0, 0);
+  commits(join(root, 'idle'), 2, 2, { daysAgo: 8 });
+  commits(join(root, 'idle'), 2, 2, { email: 'bob@example.com', ref: 'refs/heads/other' });
+  commits(join(root, 'idle'), 2, 2, { ref: 'refs/entire/checkpoints/aa/x' });
+  newRepo(join(root, 'noaddress'));
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const checkouts = (names: string[]): Array<{ dir: string; shared: string; name: string }> => names.map((n) => ({ dir: join(root, n), shared: join(root, n), name: 'ada/' + n }));
+const waiting = (n: number): Reply => ({ out: { checkpoints: Array.from({ length: n }, (_, i) => ({ checkpoint_id: 'c' + String(i) })) } });
+const facts = (n: number, served: string | null = '2026-12-30T01:00:00Z'): Reply => ({ out: { totals: { facts: n }, vitality: { last_served_at: served } } });
+const session = (id: string, repoName: string, more: object = {}): object => ({ sessionId: id, repo_full_name: repoName, displayName: 'Tides', agent: 'Claude Code', lastActivityAt: ago(DAY), ...more });
+
+function set(names = ['atline', 'below']): void {
+  home = mkdtempSync(join(root, 'home'));
+  s = stand(root, { home });
+  vi.spyOn(s.page, 'repos').mockResolvedValue(checkouts(names));
+  s.entire.answer({ 'auth status --json': signedIn, 'brain path': { out: '/x/repos/gh/a/b' }, [OUTGOING]: waiting(20), [STATUS]: facts(5), [SESSIONS]: { out: { sessions: [] } } });
+}
+beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: Date.now() }));
+afterEach(() => {
+  s.page.stop();
+  vi.useRealTimers();
+});
+// `again` is pressed once; after that the page only looks.
+const agents = (again = false): Promise<Asked<Agents>> => {
+  if (again) s.page.agents(true);
+  return s.settled(() => s.page.agents());
+};
+const kept = (days: object): void => writeFileSync(join(home, 'entire-memories.json'), JSON.stringify(days));
+
+describe('how the agents use the three', () => {
+  it('counts the owner\'s own commits of the last week, and marks what is below or above its limit', async () => {
+    set(['atline', 'below', 'idle', 'noaddress', 'Below']);
+    s.entire.answer({ ['below: ' + OUTGOING]: waiting(21) });
+    const { value } = await agents();
+    expect(value!.repos.map((r) => ({ ...r, repo: r.repo.toLowerCase() }))).toEqual([
+      { repo: 'ada/atline', commits: 10, recorded: 9, waiting: 20, memories: { added: 0, since: dayAgo(0) }, asked: Date.parse('2026-12-30T01:00:00Z'), marks: [] },
+      { repo: 'ada/below', commits: 9, recorded: 8, waiting: 21, memories: { added: 0, since: dayAgo(0) }, asked: Date.parse('2026-12-30T01:00:00Z'), marks: ['checkpoints', 'waiting'] },
+    ]);
+    expect(value).toMatchObject({ brain: true, sessions: [], failed: [] });
+    expect(statSync(join(home, 'entire-memories.json')).mode & 0o777).toBe(0o600);
+  });
+
+  it.each<[string, Record<string, number>, { added: number; since: string | null }, boolean]>([
+    ['none since a count of 7 days ago', { [dayAgo(7)]: 5 }, { added: 0, since: null }, true],
+    ['one since then', { [dayAgo(7)]: 4 }, { added: 1, since: null }, false],
+    ['the oldest count is 6 days old', { [dayAgo(6)]: 5 }, { added: 0, since: dayAgo(6) }, false],
+    ['the only older count is 8 days old', { [dayAgo(8)]: 1 }, { added: 0, since: dayAgo(0) }, false],
+    ['some were retired since', { [dayAgo(7)]: 9 }, { added: 0, since: null }, true],
+  ])('tells the new memories: %s', async (_, days, memories, marked) => {
+    set(['atline']);
+    kept({ 'ada/atline': days, 'ada/gone': { [dayAgo(9)]: 1 }, 'ada/quiet': { [dayAgo(2)]: 3, x: 'y' } });
+    const { value } = await agents();
+    expect(value!.repos[0]).toMatchObject({ memories, marks: marked ? ['memories'] : [] });
+    const file = JSON.parse(readFileSync(join(home, 'entire-memories.json'), 'utf8')) as Record<string, object>;
+    expect(Object.keys(file).sort()).toEqual(['ada/atline', 'ada/quiet']);
+    expect(file['ada/atline']).toMatchObject({ [dayAgo(0)]: 5 });
+  });
+
+  it('starts anew where the kept counts are damaged, and says when they cannot be kept', async () => {
+    set(['atline']);
+    writeFileSync(join(home, 'entire-memories.json'), '[');
+    expect((await agents()).value!.repos[0]!.memories).toEqual({ added: 0, since: dayAgo(0) });
+    rmSync(home, { recursive: true });
+    writeFileSync(home, 'a file where the folder should be');
+    const { value } = await agents(true);
+    expect(value!.failed).toEqual([{ repo: '', text: 'the counts of memories could not be kept' }]);
+    expect(value!.repos[0]!.memories).toBeNull();
+  });
+
+  it('has one row for a session in ten repositories, the newest first, those of the last month', async () => {
+    set([]);
+    s.entire.answer({ [SESSIONS]: { out: { sessions: [
+      ...Array.from({ length: 10 }, (_, i) => session('one', 'ada/r' + String(i), i === 3 ? { customName: 'By hand', lastActivityAt: ago(DAY / 2) } : {})),
+      session('one', 'ada/r0'), session('two', '', { lastActivityAt: null, startedAt: ago(0), displayName: undefined, agent: undefined }),
+      session('old', 'ada/r0', { lastActivityAt: ago(31 * DAY) }), session('', 'ada/r0'), session('never', 'x', { lastActivityAt: 'x', startedAt: null }),
+    ] } } });
+    s.broker = () => ({ handles: { one: 'tide-writer' } });
+    const { value } = await agents();
+    expect(value!.sessions).toEqual([
+      { id: 'two', handle: null, name: '', agent: '', repos: [], at: Date.now() },
+      { id: 'one', handle: 'tide-writer', name: 'Tides', agent: 'Claude Code', repos: Array.from({ length: 10 }, (_, i) => 'ada/r' + String(i)), at: Date.now() - DAY / 2 },
+    ]);
+  });
+
+  it('shows what is on this computer before Entire has answered', async () => {
+    set(['atline']);
+    const seen: Array<Agents['sessions']> = [];
+    const { value } = await s.settled(() => {
+      const got = s.page.agents();
+      if (got.value !== null) seen.push(got.value.sessions);
+      return got;
+    });
+    expect(seen[0]).toBeNull();
+    expect(value!.sessions).toEqual([]);
+  });
+
+  const refused = { code: 1, out: { status: 500, detail: 'broken' } };
+  it.each<[string, Record<string, Reply>, object]>([
+    ['nobody is signed in', { [SESSIONS]: { code: 1, err: 'x' }, 'auth status --json': signedOut }, { sessions: null, failed: [{ repo: '', text: 'nobody is signed in to Entire on this computer' }] }],
+    ['Entire refuses the sessions', { [SESSIONS]: refused }, { sessions: null, failed: [{ repo: '', text: 'broken' }] }],
+    ['the sessions are rubbish', { [SESSIONS]: { out: 'not json' } }, { sessions: null, failed: [{ repo: '', text: 'the answer is not JSON' }] }],
+    ['the sessions are no list', { [SESSIONS]: { out: {} } }, { sessions: null, failed: [{ repo: '', text: 'no list of sessions' }] }],
+    ['Brain refuses', { [STATUS]: refused }, { repos: [{ memories: null, asked: null }], failed: [{ repo: 'ada/atline', text: 'broken' }] }],
+    ['Brain answers rubbish', { [STATUS]: { out: 'x' } }, { repos: [{ memories: null }], failed: [{ repo: 'ada/atline', text: 'the answer is not JSON' }] }],
+    ['Brain has no count', { [STATUS]: { out: {} } }, { repos: [{ memories: null }], failed: [{ repo: 'ada/atline', text: 'Brain does not say how many memories there are' }] }],
+    ['what waits cannot be said', { [OUTGOING]: refused }, { repos: [{ waiting: null }], failed: [] }],
+    ['there is no Brain', { 'brain path': { code: 1, err: "the entire-brain plugin is not installed" } }, { brain: false, repos: [{ memories: null, asked: null, commits: 10, marks: [] }], failed: [] }],
+  ])('stands without the part when %s', async (_, replies, expected) => {
+    set(['atline']);
+    s.entire.answer(replies);
+    expect((await agents()).value).toMatchObject(expected);
+  });
+
+  it.each([['torn', '.git/refs/heads/gone', 'a'.repeat(40) + '\n'], ['muddled', '.git/config', '[']])('names a repository git cannot read: %s', async (name, file, content) => {
+    repo(name, 1, 1);
+    writeFileSync(join(root, name, file), content);
+    set([name]);
+    expect((await agents()).value).toMatchObject({ repos: [], failed: [{ repo: 'ada/' + name, text: 'git could not list its commits' }] });
+  });
+
+  it('sorts repositories with as many commits by name', async () => {
+    repo('twin', 9, 9);
+    set(['twin', 'below']);
+    expect((await agents()).value!.repos.map((r) => r.repo)).toEqual(['ada/below', 'ada/twin']);
+  });
+
+  it('keeps the counts under MURMUR_HOME when no home is given', async () => {
+    const folder = mkdtempSync(join(root, 'env'));
+    s = stand(root, { home: undefined } as object, { MURMUR_HOME: folder });
+    vi.spyOn(s.page, 'repos').mockResolvedValue(checkouts(['atline']));
+    s.entire.answer({ [STATUS]: facts(5), 'brain path': { out: '/x/repos/gh/a/b' } });
+    await agents();
+    expect(statSync(join(folder, 'entire-memories.json')).isFile()).toBe(true);
+  });
+});

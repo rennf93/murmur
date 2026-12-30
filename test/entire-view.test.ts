@@ -1,20 +1,18 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EntirePage, changeOf } from '../src/entire-view.js';
+import { changeOf } from '../src/entire-view.js';
 import type { Asked, Review, Reviews } from '../src/entire-view.js';
-import { ACCOUNT, DAY, FACT_ID, ID, SHA, ago, approvals, detail, fakeService, gate, listPath, onlineMemory, project, signedIn, signedOut, trail } from './fixtures/entire-service.js';
+import { ACCOUNT, DAY, FACT_ID, ID, SHA, ago, approvals, detail, gate, listPath, onlineMemory, project, signedIn, signedOut, stand, trail } from './fixtures/entire-service.js';
+import type { Stand } from './fixtures/entire-service.js';
 import { newRepo } from './fixtures/tools.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'mev-')));
 const checkout = join(root, 'harbor');
-let n = 0;
-let entire: ReturnType<typeof fakeService>;
-let page: EntirePage;
-let changed: string[] = [];
-let said: Array<() => void> = [];
-let broker: (msg: Record<string, unknown>) => unknown;
+let s: Stand;
+let entire: Stand['entire'];
+let page: Stand['page'];
 
 const NONE = { why: 'refused', text: 'not found' };
 const AT = '/api/v1/repos/' + ID(50);
@@ -29,21 +27,10 @@ const madeBy = (sha: number, sessions: string[], more: object = {}): object =>
 
 beforeAll(() => newRepo(checkout, 'https://github.com/Ada/Harbor.git'));
 beforeEach(() => {
-  const bin = join(root, 'bin' + String(n += 1));
-  mkdirSync(bin);
-  entire = fakeService(bin);
+  s = stand(root);
+  ({ entire, page } = s);
   entire.answer({ 'project list --json': { out: [project(1, 'ada')] }, 'auth status --json': signedIn, [listPath(1)]: { out: { items: [trail(7)] } }, [REVIEW]: { out: detail(7) } });
-  changed = [];
-  said = [];
-  broker = (msg) => (msg.type === 'status' ? { peers: [{ cwd: checkout, machine: hostname(), lastActivityAgeMs: 1 }] } : { commits: [], handles: {} });
-  page = new EntirePage({
-    env: { PATH: bin + ':' + process.env.PATH!, HOME: root, GIT_CONFIG_GLOBAL: '/dev/null' }, dirs: [], limitMs: 20_000,
-    request: async <T>(msg: object) => broker(msg as Record<string, unknown>) as T,
-    changed: (part) => {
-      changed.push(part);
-      said.splice(0).forEach((go) => go());
-    },
-  });
+  s.broker = (msg) => (msg.type === 'status' ? { peers: [{ cwd: checkout, machine: hostname(), lastActivityAgeMs: 1 }] } : { commits: [], handles: {} });
 });
 afterEach(() => {
   page.stop();
@@ -51,13 +38,7 @@ afterEach(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-// What a page has in the end: it looks again whenever it is told.
-async function settled<T>(look: () => Asked<T>): Promise<Asked<T>> {
-  for (let got = look(); ; got = look()) {
-    if (!got.asking) return got;
-    await new Promise<void>((go) => said.push(go));
-  }
-}
+const settled = <T>(look: () => Asked<T>): Promise<Asked<T>> => s.settled(look);
 const reviews = (): Promise<Asked<Reviews>> => settled(() => page.reviews());
 const review = (): Promise<Asked<Review>> => settled(() => page.review('ada', 'harbor', 7));
 
@@ -78,7 +59,7 @@ describe('the open reviews', () => {
     });
     expect(value!.rows[3]).toMatchObject({ pr: null, readiness: 'unknown', conflict: 'unknown', code: false });
     // Once with the list, once with what the reviews themselves add.
-    expect(changed).toEqual(['reviews', 'reviews']);
+    expect(s.changed).toEqual(['reviews', 'reviews']);
   });
 
   it('are read page by page, and end where a page repeats without end', async () => {
@@ -93,13 +74,13 @@ describe('the open reviews', () => {
 
   it('name the sessions that work on one, whatever the broker says', async () => {
     const asked: unknown[] = [];
-    broker = (msg) => {
+    s.broker = (msg) => {
       asked.push(msg);
       return { commits: [madeBy(1, ['tide-writer']), madeBy(2, ['tide-writer', 'reviewer'])] };
     };
     expect((await reviews()).value!.rows[0]!.sessions).toEqual(['tide-writer', 'reviewer']);
     expect(asked).toEqual([{ type: 'commits', action: 'list', repo: 'ada/harbor', branch: 'feat/tides' }]);
-    broker = () => { throw new Error('the broker is not running'); };
+    s.broker = () => { throw new Error('the broker is not running'); };
     page.reviews(true);
     expect((await reviews()).value!.rows[0]!.sessions).toEqual([]);
   });
@@ -184,9 +165,14 @@ describe('an answer', () => {
     expect(await lists(false)).toBe(3);
   });
 
+  it('has no account to tell the owner by when Entire does not say', async () => {
+    entire.answer({ 'auth status --json': { code: 1, out: { status: 500, detail: 'x' } } });
+    expect(await page.account()).toBe('');
+  });
+
   it('says so when something in murmur itself went wrong', async () => {
     await reviews();
-    broker = (msg) => (msg.type === 'status' ? { peers: [null] } : { commits: [] });
+    s.broker = (msg) => (msg.type === 'status' ? { peers: [null] } : { commits: [] });
     expect(await review()).toMatchObject({ value: null, trouble: { why: 'unknown' } });
   });
 
@@ -215,8 +201,8 @@ describe('one review', () => {
 
   it('shows the change with all that belongs to it', async () => {
     entire.answer(whole);
-    const status = broker;
-    broker = (msg) => (msg.action === 'list' ? { commits } : msg.action === 'sessions' ? { handles: { s1: 'tide-writer', s4: 'helper', s5: 'idler' } } : status(msg));
+    const status = s.broker;
+    s.broker = (msg) => (msg.action === 'list' ? { commits } : msg.action === 'sessions' ? { handles: { s1: 'tide-writer', s4: 'helper', s5: 'idler' } } : status(msg));
     await reviews();
     const { value } = await review();
     expect(value).toMatchObject({
@@ -245,7 +231,7 @@ describe('one review', () => {
     const { value } = await review();
     const trouble = { trouble: 'not found' };
     expect(value).toMatchObject({ findings: trouble, memories: trouble, made: trouble, beneath: null, commits: 0, threads: [], waiting: null });
-    broker = (msg) => (msg.action === 'list' ? { commits: [madeBy(1, ['tide-writer'])] } : { peers: [] });
+    s.broker = (msg) => (msg.action === 'list' ? { commits: [madeBy(1, ['tide-writer'])] } : { peers: [] });
     page.review('ada', 'harbor', 7, true);
     expect((await review()).value).toMatchObject({ made: { list: [{ handle: 'tide-writer', commits: 1 }] } });
     expect(entire.asked().filter((a) => a.startsWith('repo view'))).toHaveLength(1);
@@ -281,8 +267,8 @@ describe('one review', () => {
 
   it.each<[string, () => void]>([
     ['the checkout cannot say', () => entire.answer({ [OUTGOING]: { code: 1, err: 'needs the git-refs backend' } })],
-    ['there is no checkout here', () => { broker = () => ({ peers: [], commits: [], handles: {} }); }],
-    ['the broker is away', () => { broker = () => { throw new Error('the broker is not running'); }; }],
+    ['there is no checkout here', () => { s.broker = () => ({ peers: [], commits: [], handles: {} }); }],
+    ['the broker is away', () => { s.broker = () => { throw new Error('the broker is not running'); }; }],
   ])('has no number of waiting checkpoints when %s', async (_, set) => {
     entire.answer({ [SESSIONS]: { out: { sessions: [{ sessionId: 's1', displayName: 'Tides' }] } }, 'auth status --json': { out: 7 } });
     set();

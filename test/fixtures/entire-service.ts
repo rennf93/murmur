@@ -1,6 +1,8 @@
 // A stand-in for the entire command that answers by its words, and invented answers in the shapes Entire's service gives.
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { EntirePage } from '../../src/entire-view.js';
+import type { Asked, EntirePageOptions } from '../../src/entire-view.js';
 import { fakeTool } from './tools.js';
 import type { Call } from './tools.js';
 
@@ -20,6 +22,7 @@ export const DAY = 86_400_000;
 export const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
 
 // A question by its path, after its method where that is not GET; any other command by its words. What has no answer is not found.
+// An answer of one folder only goes under its name: 'harbor: brain path'.
 export function fakeService(bin: string): { answer: (replies: Record<string, Reply>) => void; calls: () => Call[]; asked: () => string[] } {
   const file = join(bin, 'entire.answers.json');
   let all: Record<string, Reply> = {};
@@ -29,7 +32,8 @@ export function fakeService(bin: string): { answer: (replies: Record<string, Rep
   };
   answer({});
   const { calls } = fakeTool(bin, 'entire', `const key = ${String(keyOf)}(args);
-const reply = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, 'utf8'))[key] ?? { code: 1, out: { title: 'Not Found', status: 404, detail: 'not found' } };
+const all = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, 'utf8'));
+const reply = all[require('path').basename(process.cwd()) + ': ' + key] ?? all[key] ?? { code: 1, out: { title: 'Not Found', status: 404, detail: 'not found' } };
 if (reply.err) process.stderr.write(reply.err);
 if (reply.out !== undefined) process.stdout.write(typeof reply.out === 'string' ? reply.out : JSON.stringify(reply.out));
 if (reply.hang) setInterval(() => {}, 1e6);
@@ -85,3 +89,52 @@ export const onlineMemory = (n: number, more: Record<string, unknown> = {}): obj
   factId: FACT_ID(n), text: 'The harbor opens at six', kind: 'gotcha', status: 'active', supersededBy: '', accepted: false, recordCreatedAt: '2026-12-01T10:00:00.000Z',
   provenance: [{ sessionId: '', commit: '' }, { sessionId: 'session-1', commit: SHA(1) }], ...more,
 });
+
+// Waits without a sleep; `tick` moves a fake clock meanwhile. It gives up, so that no loop outlives its test.
+export async function until(ok: () => boolean, tick: () => void = () => {}): Promise<void> {
+  for (const end = performance.now() + 5000; !ok(); tick()) {
+    if (performance.now() > end) throw new Error('nothing more happens');
+    await new Promise((go) => setImmediate(go));
+  }
+}
+
+export interface Stand {
+  entire: ReturnType<typeof fakeService>;
+  page: EntirePage;
+  // The parts the page said it has news of.
+  changed: string[];
+  broker: (msg: Record<string, unknown>) => unknown;
+  // What a page has in the end: it looks again whenever it is told. `tick` moves a fake clock meanwhile.
+  settled<T>(look: () => Asked<T>, tick?: () => void): Promise<Asked<T>>;
+}
+
+// A page of its own in front of a stand-in of its own; `vars` are added to its environment.
+export function stand(root: string, more: Partial<EntirePageOptions> = {}, vars: NodeJS.ProcessEnv = {}): Stand {
+  const bin = mkdtempSync(join(root, 'bin'));
+  let told: Array<() => void> = [];
+  const made: Stand = {
+    entire: fakeService(bin),
+    changed: [],
+    broker: () => ({ peers: [], commits: [], handles: {} }),
+    page: new EntirePage({
+      env: { PATH: bin + ':' + process.env.PATH!, HOME: root, GIT_CONFIG_GLOBAL: '/dev/null', ...vars }, dirs: [], limitMs: 20_000, brainMs: 20_000, batchMs: 0, home: join(bin, 'home'),
+      request: async <T>(msg: object) => made.broker(msg as Record<string, unknown>) as T,
+      changed: (part) => {
+        made.changed.push(part);
+        told.splice(0).forEach((go) => go());
+      },
+      ...more,
+    }),
+    async settled(look, tick) {
+      if (tick !== undefined) {
+        await until(() => !look().asking, tick);
+        return look();
+      }
+      for (let got = look(); ; got = look()) {
+        if (!got.asking) return got;
+        await new Promise<void>((go) => told.push(go));
+      }
+    },
+  };
+  return made;
+}
