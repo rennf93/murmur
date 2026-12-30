@@ -38,6 +38,7 @@ murmur sends none of your text anywhere until you turn something on. The assista
 | **Commits** | Nowhere | Git is only read, and never fetches |
 | **Search the Entire Brain** | Nowhere | It reads the Brain on this computer |
 | **Search Entire online** | Entire | The words of a search, yours or a session's, and the names of repositories |
+| The **Entire** page of the dashboard, when somebody opens or refreshes it | Entire | Ids and names of repositories, branch names and review numbers |
 | **Entire**, record, with a `private` or `code` repository | The Git repository you picked for its checkpoints | [Checkpoints](#recording-with-entire): whole conversations, file contents included |
 
 With **Search Entire online** on, a session's own `murmur_search` can send its words to Entire: when no message has every word, or when it asks with `deep`.

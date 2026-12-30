@@ -486,10 +486,12 @@ const KEYS = [
   [[KEY.pin], 'Pin the open thread, or take the pin off'], [[KEY.waiting], 'Open the next message that waits for you'],
   [[KEY.approve], 'Open the box to approve the newest waiting message'],
   [go(GO.overview), 'Overview'], [go(GO.map), 'Map'], [go(GO.search), 'Search'], [go(GO.chat), 'Chat'], [go(GO.groups), 'Groups'],
-  [go(GO.sessions), 'Sessions'], [go(GO.usage), 'Usage'], [go(GO.health), 'Health'], [go(GO.waiting), 'Waiting on you'], [go(GO.all), 'All threads'],
+  [go(GO.sessions), 'Sessions'], [go(GO.entire), 'Entire', '.r-entire'],
+  [go(GO.usage), 'Usage'], [go(GO.health), 'Health'], [go(GO.waiting), 'Waiting on you'], [go(GO.all), 'All threads'],
   [[MOD, 'K'], 'Search and commands'], [[KEY.search], 'Search and commands'], [[KEY.help], 'This dialog'], [['Esc'], 'Close the top layer'],
 ];
 export function openKeys() {
-  el.keysList.replaceChildren(...KEYS.flatMap(([ks, d]) => [h('dt', null, ks.map((k) => h('kbd', { text: k }))), h('dd', { text: d })]));
+  const shown = KEYS.filter(([, , only]) => !only || document.querySelector(only));
+  el.keysList.replaceChildren(...shown.flatMap(([ks, d]) => [h('dt', null, ks.map((k) => h('kbd', { text: k }))), h('dd', { text: d })]));
   openLayer(el.keysLayer, el.keysClose);
 }

@@ -91,7 +91,8 @@ function paletteItems(v) {
     { icon: 'plus', title: 'New message', right: KEY.compose, run: () => openComposer() },
     { icon: 'inbox', title: 'Waiting on you', right: KEY.go + ' ' + GO.waiting, run: () => goView('waiting') },
     { icon: 'message', title: 'All threads', right: KEY.go + ' ' + GO.all, run: () => goView('all') },
-    ...PLACES.map((x) => ({ icon: x.icon, title: 'Go to ' + x.label, right: x.key ? KEY.go + ' ' + x.key : '', href: x.at(), run: () => goPlace(x) })),
+    ...PLACES.filter((x) => x.here?.() !== false).map((x) => ({ icon: x.icon, title: 'Go to ' + x.label, right: x.key ? KEY.go + ' ' + x.key : '',
+      href: x.at(), run: () => goPlace(x) })),
     { icon: state.themeDark ? 'sun' : 'moon', title: 'Switch theme', run: toggleTheme },
     { icon: 'keyboard', title: 'Keyboard shortcuts', right: KEY.help, run: () => setTimeout(openKeys, 270) },
   ].filter((a) => !ql || a.title.toLowerCase().includes(ql));

@@ -21,7 +21,7 @@ import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
 import { isRemoteHome } from './config.js';
 import { thisMachine } from './machine.js';
-import { PROVIDERS, isLocal } from './models.js';
+import { PROVIDERS, findTool, isLocal } from './models.js';
 import { RULES as SUMMARY_RULES } from './handoff-summary.js';
 import { NO_GROUP, NtfyFile, TOKEN_RE, TOPIC_RE, newTopic, topicOf, validServer } from './ntfy.js';
 import type { NtfySetup } from './ntfy.js';
@@ -104,6 +104,7 @@ const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: Reg
   { at: /^\/group\/([^/]+)(?:\/(?:threads|conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
   { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },
   { at: /^\/session\/([^/]+)(?:\/rename)?$/, page: 'session', rail: 'sessions', name: HANDLE_RE },
+  { at: /^\/entire(?:\/reviews|\/review\/(?!\.)[\w.-]+\/(?!\.)[\w.-]+\/\d+)?$/, page: 'entire', rail: 'entire' },
   { at: /^\/usage$/, page: 'usage', rail: 'usage' },
   { at: /^\/health$/, page: 'health', rail: 'health' },
   { at: /^\/settings$/, page: 'settings', rail: 'settings' },
@@ -151,8 +152,8 @@ function asset(type: string, body: Buffer): Asset {
   return { type, body, etag: '"' + createHash('sha256').update(body).digest('base64url') + '"' };
 }
 
-// frame.html with each page's parts put in.
-function loadPages(dir: string): Map<string, Asset> {
+// frame.html with each page's parts put in; with or without the rail's entry for Entire.
+function loadPages(dir: string, entire: boolean): Map<string, Asset> {
   const read = (file: string): string => {
     try {
       return readFileSync(join(dir, file), 'utf8');
@@ -167,13 +168,14 @@ function loadPages(dir: string): Map<string, Asset> {
     }
     return html.replace(find, () => text);
   };
-  const frame = read('frame.html');
+  const whole = read('frame.html');
+  const frame = entire ? whole : whole.replace(/[ \t]*<a [^>]*class="r-entire"[\s\S]*?<\/a>\n?/, '');
   const pages = new Map<string, Asset>();
   for (const { page, rail } of [...ROUTES, MISSING]) {
     const file = 'pages/' + page + '.html';
     const piece = read(file);
     let html = frame;
-    if (rail !== '') {
+    if (rail !== '' && (entire || rail !== 'entire')) {
       const link = ' href="%ROOT%' + rail + '"';
       html = swap(html, link, link + ' aria-current="page"');
     }
@@ -318,7 +320,10 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   const login = opts.login ?? null;
   const dir = fileURLToPath(opts.assetsDir ?? new URL('../dashboard/', import.meta.url));
   // Pages first: their error names the file that is not there.
-  const pages = loadPages(dir);
+  const withEntire = loadPages(dir, true);
+  const without = loadPages(dir, false);
+  // Chosen for each request: installing Entire needs no restart.
+  const pagesNow = (): Map<string, Asset> => (findTool('entire', opts.entire) === null ? without : withEntire);
   const assets = loadAssets(dir);
   const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   const pollMs = opts.pollMs ?? 1000;
@@ -1350,13 +1355,13 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     const reads = method === 'GET' || method === 'HEAD';
     if (reads) {
       const page = pageAt(url.pathname);
-      const found = page === undefined ? assets.get(url.pathname) : pages.get(page);
+      const found = page === undefined ? assets.get(url.pathname) : pagesNow().get(page);
       if (found !== undefined) {
         sendAsset(req, res, 200, found);
         return;
       }
       if (!url.pathname.startsWith('/api/')) {
-        sendAsset(req, res, 404, pages.get(MISSING.page) as Asset);
+        sendAsset(req, res, 404, pagesNow().get(MISSING.page) as Asset);
         return;
       }
     }

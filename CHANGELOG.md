@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **Entire** in the dashboard (`g` then `e`; on a phone under **More**), there while the `entire` command is found. **Reviews** lists the open reviews of your Entire projects, on top those that need you, and shows one with its gates, findings, memories, sessions, threads and waiting checkpoints. It only reads, and asks Entire only while you look.
+
 ## [0.20.0] - 2026-12-30
 
 ### Added

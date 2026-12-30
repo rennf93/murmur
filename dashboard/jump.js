@@ -6,7 +6,7 @@ import { closePop, copyText, moved, toast } from './windows.js';
 import { redraw } from './state.js';
 import { hand } from './handover.js';
 import { keepAt, setReturning } from './nav.js';
-import { chat, groups, health, map, overview, search, sessions, settings, thread, usage, visit, where, withAsked } from './links.js';
+import { chat, entire, groups, health, map, overview, search, sessions, settings, thread, usage, visit, where, withAsked } from './links.js';
 import { listAddress } from './list-rows.js';
 import { GO } from './keymap.js';
 
@@ -56,6 +56,8 @@ export const PLACES = [
   { label: 'Chat', icon: 'message', key: GO.chat, at: lastChat },
   { label: 'Groups', icon: 'users', key: GO.groups, at: groups },
   { label: 'Sessions', icon: 'screen', key: GO.sessions, at: sessions },
+  // Only where the rail has it: the server leaves it out where the entire command is not found.
+  { label: 'Entire', icon: 'branch', key: GO.entire, at: entire, here: () => !!document.querySelector('.r-entire') },
   { label: 'Usage', icon: 'chart', key: GO.usage, at: usage },
   { label: 'Health', icon: 'pulse', key: GO.health, at: health },
   { label: 'Settings', icon: 'gear', key: null, at: settings },

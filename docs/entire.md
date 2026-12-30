@@ -60,6 +60,18 @@ It shows the repository, the kind, the first four characters and the length, and
 
 Press **Turn off** under **Settings**, **Entire**, or run `murmur entire off`. murmur takes back what it wrote. A file that is as murmur left it gets its old content back; in a JSON file that changed since, only murmur's keys go back; a Git hook that changed since is named with the lines to remove. What cannot be put back is listed. Checkpoints already made stay.
 
+## The Entire page
+
+The dashboard's **Entire** page ([Dashboard](dashboard.md#see-the-reviews-on-entire)) shows open reviews. It needs no mode to be turned on, only the `entire` command and `entire login`, and it only reads. It runs `entire` on the computer that runs murmur, with the login that is there.
+
+It asks only while somebody opens the page, opens a review, or presses **Refresh**, never by a timer. An answer is used again for a minute, and the list of projects for an hour. It asks for:
+
+- your projects, and which account is signed in;
+- the open reviews of each project, and up to 100 of them one by one, in the background: those in progress first, then quiet ones, then dependency updates;
+- for a review you open: where its repository is, the changes beneath it, its findings, its memories and the sessions of its branch.
+
+For **Waiting checkpoints** it runs `entire checkpoint list --outgoing` in the checkout on this computer. The answers are kept in memory only, until the dashboard stops.
+
 ## Limits
 
 - Claude Code sessions only.

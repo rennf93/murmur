@@ -4,6 +4,7 @@ const ROUTES = [
   ['overview', /^overview$/], ['chat', /^chat(\/t\d+(\/m\d+)?)?$/], ['groups', /^groups$/],
   ['group', /^group\/[^/]+(\/(threads|conversation|topics|decisions|members|settings))?$/, 'groups'],
   ['sessions', /^sessions(\/archived)?$/], ['session', /^session\/[^/]+(\/rename)?$/, 'sessions'],
+  ['entire', /^entire(\/reviews|\/review\/[^/]+\/[^/]+\/\d+)?$/],
   ['usage', /^usage$/], ['health', /^health$/], ['settings', /^settings$/], ['search', /^search$/, ''],
   ['map', /^map(\/(t\d+|@[^/]+|[^/]+))?$/],
 ];
