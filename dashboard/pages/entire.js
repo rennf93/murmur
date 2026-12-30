@@ -1,0 +1,316 @@
+/* Entire: the open reviews, and one of them beside the list. Entire is asked when the page opens, on Refresh and when the
+   server says there is more, never by a timer. */
+import { elsewhere, h, icon, sk, skRow } from '../dom.js';
+import { onRedraw, state } from '../state.js';
+import { ago, nameOf, peerOf, plural, rel, timeEl } from '../format.js';
+import { api } from '../api.js';
+import { entire, review as reviewAt, session, thread, where } from '../links.js';
+import { STATE_WORD, draw, failure, restartNote } from '../rows.js';
+import { owed } from '../store.js';
+import { start } from '../frame.js';
+import { ENTIRE, entireUrl, gateName, gatesOf, keyOf,
+  nameOfReview, askOf, needing, needsHead, pullUrl, sections, stopSays, troubleSays, waitingUpdates } from '../entire-reviews.js';
+
+/* Memories and Agents are added here. */
+const TABS = [{ id: 'reviews', label: 'Reviews', to: () => entire(), count: () => top().length }];
+const WIDE = window.matchMedia('(min-width: 1280px)');
+
+/** The last answers: the list's, and one for each review looked at. */
+let list = null;
+const reviews = new Map();
+let parts = null;
+// Why a request of this page failed, per question: '' is the list, else a review's key.
+const failed = new Map();
+let words = '';
+const opened = new Set();
+/** The review the address names, or null. */
+let current = null;
+/** How far the list was scrolled when a review covered it. */
+let left = 0;
+
+const reviewOf = (args) => (args[0] === 'review' && args.length === 4 ? { owner: args[1], repo: args[2], number: Number(args[3]) } : null);
+const rows = () => list?.value?.rows ?? [];
+const top = () => needing(rows(), owed());
+
+async function load(review, again) {
+  const query = new URLSearchParams({ ...(review ?? {}), ...(again ? { again: 1 } : {}) });
+  const asks = review ? keyOf(review) : '';
+  try {
+    const got = await api('/api/entire/' + (review ? 'review' : 'reviews') + (query.size ? '?' + query : ''));
+    if (review) reviews.set(keyOf(review), got); else list = got;
+    failed.delete(asks);
+  } catch (e) {
+    failed.set(asks, e);
+  }
+  paint();
+}
+const loadAll = (again) => Promise.all([load(null, again), current && load(current, again)]);
+
+/** A plain press stays in this document, so Back comes back to the list as it was. */
+function go(e, address) {
+  if (elsewhere(e)) return;
+  e.preventDefault();
+  if (!current) left = parts.host.scrollTop;
+  history.pushState(null, '', address);
+  show();
+}
+function show() {
+  const was = current;
+  current = reviewOf(where().args);
+  if (current) load(current);
+  paint();
+  if (WIDE.matches || (!was && !current)) return;
+  parts.host.scrollTop = current ? 0 : left;
+  (current ? parts.review.querySelector('h2') : parts.host)?.focus({ preventScroll: true });
+}
+
+const link = (to, text, tip, more) => h('a', { class: 'lk', href: to, tip, ...more }, text);
+const out = (to, text, tip) => link(to, text, tip, { target: '_blank', rel: 'noopener noreferrer' });
+const inner = (to, attrs, ...kids) => h('a', { href: to, onclick: (e) => go(e, to), ...attrs }, ...kids);
+const quiet = (text) => h('p', { class: 'muted', text });
+
+/** A session that murmur knows, with what it does now. */
+function who(handle, key) {
+  const p = peerOf(handle);
+  return h('a', { class: 'en-who', href: session(handle), 'data-k': key + handle, tip: 'Open the session' },
+    h('i', { class: 'en-dot ' + (p?.presence || ''), 'aria-hidden': 'true' }),
+    h('span', { class: 'clip', text: nameOf(handle) }),
+    h('span', { class: 'muted', text: p ? STATE_WORD[p.presence] || p.presence : 'Not on the bus' }));
+}
+
+const badge = (cls, text, tip) => h('span', { class: 'badge ' + cls, tip, text });
+const fact = (...kids) => kids.filter(Boolean).flatMap((k, i) => (i ? [' \u00b7 ', k] : [k]));
+
+/** The one thing to know about a review: what waits for the owner, else what is in its way. The normal case has no label. */
+function mark(r, approval, asks) {
+  if (approval) return badge('waiting', 'Waits for your approval', 'An approval is all that is missing');
+  if (asks) {
+    return h('a', { class: 'badge waiting', href: thread(asks.threadId, asks.id), 'data-k': 'ask:' + keyOf(r), tip: asks.firstLine,
+      text: nameOf(asks.sender) + ' asks you' });
+  }
+  if (r.conflict === 'conflicting') return badge('waiting', 'Conflict', 'It conflicts with its base branch');
+  return r.readiness === 'ready' ? badge('ok', 'Ready', 'Entire counts it as ready') : null;
+}
+
+function row({ row: r, approval, asks }, on) {
+  const address = reviewAt(r.owner, r.repo, r.number);
+  // Who asks stands first, so the label and the name below it are the same session.
+  const [first, ...more] = r.group === 'progress' || asks ? [...new Set([asks?.sender, ...r.sessions])].filter(Boolean) : [];
+  const node = h('div', { class: 'en-row', 'aria-current': on ? 'true' : null },
+    inner(address, { class: 'en-main', 'data-k': 'r:' + keyOf(r), tip: 'Open this review' }, h('b', { text: r.title || 'No title' })),
+    mark(r, approval, asks),
+    h('span', { class: 'en-facts' }, fact(h('span', { tip: r.owner + '/' + r.repo + ', Entire ' + r.number, text: nameOfReview(r) }),
+      r.conflict === 'unknown' && 'conflict not known yet', r.author && 'by ' + r.author, timeEl(r.at))),
+    first ? h('span', { class: 'en-made' }, who(first, 'made:' + keyOf(r) + ':'),
+      more.length ? h('span', { class: 'muted num', tip: more.map(nameOf).join(', '), text: '+' + more.length }) : null) : null);
+  node.addEventListener('click', (e) => { if (!e.target.closest('a, button')) node.querySelector('.en-main').click(); });
+  return node;
+}
+
+/** Why the last try brought nothing new, above what was there before. */
+function banner(asked) {
+  if (!asked?.trouble) return null;
+  const says = troubleSays(asked.trouble, asked.value ? ago(asked.at) : '');
+  if (says.command) return h('div', { class: 'en-trouble' }, restartNote(says.text, says.command));
+  return h('p', { class: 'en-trouble note-l', role: 'status' }, says.text + ' ', says.link ? out(ENTIRE, says.link, 'Opens entire.com in a new tab') : null);
+}
+
+function waiting(of) {
+  const n = waitingUpdates(of);
+  return n ? h('span', { class: 'muted num', tip: 'Dependency updates where an approval is all that is missing',
+    text: '\u00b7 ' + n + (n === 1 ? ' waits' : ' wait') + ' for your approval' }) : null;
+}
+
+function showUpdates() {
+  opened.add('updates');
+  paint();
+  const head = parts.body.querySelector('[data-k="g:updates"]');
+  head.focus({ preventScroll: true });
+  head.scrollIntoView({ block: 'start' });
+}
+
+function topHead({ title, updates }) {
+  if (!title) return null;
+  if (!updates) return h('h2', { class: 'en-h', text: title });
+  return h('h2', { class: 'en-h en-except' }, title + ' ',
+    h('button', { type: 'button', class: 'lk', tip: 'Show them', 'data-k': 'updates', onclick: showUpdates, text: updates }));
+}
+
+function group({ id, title, rows: of, open }, on) {
+  if (id === 'progress' && !of.length && !words.trim()) return null;
+  const toggle = () => {
+    if (opened.has(id)) opened.delete(id); else opened.add(id);
+    paint();
+  };
+  const count = h('span', { class: 'muted num', tip: 'Reviews in this group', text: String(of.length) });
+  const button = () => h('button', { type: 'button', tip: open ? 'Hide these' : 'Show these', 'data-k': 'g:' + id, 'aria-expanded': String(open),
+    onclick: toggle },
+    h('span', null, title + ' ', count, ' ', waiting(of)), h('span', { class: 'spacer' }), icon('down', 's'));
+  const head = h('h2', { class: 'en-h' }, id === 'progress' ? [title + ' ', count] : button());
+  return h('section', { class: 'en-group' }, head, open ? of.map((r) => row({ row: r, approval: r.approval }, on === keyOf(r))) : null,
+    open && !of.length ? h('p', { class: 'en-note muted', text: words.trim() ? 'Nothing matches here.' : 'None.' }) : null);
+}
+
+function listBody() {
+  const note = banner(list);
+  if (!list?.value) return [note, !list || list.asking ? h('div', null, skRow(), skRow(), skRow()) : null];
+  const need = top();
+  const on = current && keyOf(current);
+  const says = needsHead(rows(), need.length, list.asking);
+  return [note,
+    ...list.value.failed.map((f) => h('p', { class: 'en-trouble note-l', text: 'Could not ask about ' + f.project + ': ' + f.text })),
+    h('section', { class: 'en-group en-top', 'aria-label': 'Needs you' }, topHead(says),
+      need.map((n) => row(n, on === keyOf(n.row))), says.note ? h('p', { class: 'en-note muted', text: says.note }) : null),
+    sections(rows(), need, words, opened).map((s) => group(s, on))];
+}
+
+const GATE = { passed: ['check', 'ok'], failed: ['x', 'bad'], waiting: ['clock', 'wait'], skipped: ['arrow', ''] };
+const approvers = (g) => (g.by?.length ? ', by ' + g.by.map((r) => (r.you ? 'you' : r.login)).join(' and ') : '');
+const count = (g) => (g.of === undefined ? '' : ', ' + g.done + ' of ' + g.of + approvers(g));
+function gate(g) {
+  const [mark, cls] = GATE[g.state];
+  return h('li', { class: 'en-gate', tip: g.says }, h('span', { class: 'en-mark ' + cls }, icon(mark, 's')), h('b', { text: gateName(g.key) }),
+    h('span', { class: 'muted', text: g.state + count(g) + (g.blocking ? '' : ', not blocking') }),
+    g.says && !/^(passed|skipped)$/.test(g.state) ? h('small', { text: g.says }) : null);
+}
+
+/** Entire goes on reporting gates after a merge, so only an open review has them. */
+function gates(v) {
+  const list = gatesOf(v);
+  return list && section('Gates', null, list.length ? h('ul', null, list.map(gate)) : quiet('None.'));
+}
+
+const section = (title, count, ...body) => h('section', { class: 'en-part', 'aria-label': title },
+  h('h3', null, title + ' ', count === null ? null : h('span', { class: 'muted num', tip: 'Listed here', text: String(count) })), body);
+/** A part of a review: its rows, "None.", or why it could not be asked. */
+function piece(title, part, one) {
+  if (part.trouble !== undefined) return section(title, null, h('p', { class: 'note-l', text: 'Could not ask: ' + part.trouble }));
+  if (!part.list.length) {
+    return h('section', { class: 'en-part en-none', 'aria-label': title }, h('h3', { text: title }), h('span', { class: 'muted', text: 'None' }));
+  }
+  return section(title, part.list.length, h('ul', null, part.list.map(one)));
+}
+const small = (...facts) => h('small', { class: 'muted', text: facts.filter(Boolean).join(' \u00b7 ') });
+const severity = (s) => (s ? h('span', { class: 'badge', tip: 'How serious the reviewer found it', text: s }) : null);
+const finding = (f) => h('li', null, h('p', null, severity(f.severity), ' ', f.text),
+  small(f.file && f.file + (f.line ? ':' + f.line : ''), f.status, f.reason, f.by && 'by ' + f.by));
+const memory = (m) => h('li', null, h('p', { text: m.text }), small(m.kind, m.status !== 'active' && m.status, m.kept && 'kept'));
+const stranger = (name) => h('span', { class: 'clip', text: name || 'A session murmur does not know' });
+const maker = (m) => h('li', { class: 'en-maker' }, m.handle ? who(m.handle, 'by:') : stranger(m.name),
+  h('span', { class: 'muted num', tip: 'Its share of this review', text: plural(m.commits, 'commit', 'commits') }));
+const talk = (t) => h('li', null, link(thread(t.threadId), t.label, 'A thread that names one of its commits', { 'data-k': 't:' + t.threadId }));
+
+function waits(n) {
+  if (n) return h('p', { class: 'note-l', text: plural(n, 'checkpoint waits', 'checkpoints wait') + ' for upload. They go up with the next git push.' });
+  const text = n === null ? 'No checkout on this computer, so whether checkpoints wait for upload is not known.' : 'No checkpoint waits for upload.';
+  return h('p', { class: 'muted en-note', text });
+}
+
+function headLine(v) {
+  const pull = pullUrl(v);
+  return h('p', { class: 'en-line' }, h('span', { class: 'num', tip: v.owner + '/' + v.repo + ', Entire ' + v.number, text: nameOfReview(v) }),
+    h('span', { class: 'en-branch', text: v.branch + ' to ' + v.base }),
+    v.head ? h('code', { text: v.head.slice(0, 7) }) : null, h('span', { class: 'spacer' }),
+    pull ? out(pull, 'Pull request', 'On GitHub, in a new tab') : null, out(entireUrl(v), 'Open in Entire', 'On entire.com, in a new tab'));
+}
+/** The session's message that waits for the owner, as the list found it, with the sessions that made the commits. */
+function asked(v) {
+  const row = list?.value?.rows.find((r) => keyOf(r) === keyOf(v));
+  const ask = askOf([...(row?.sessions ?? []), ...(v.made.list ?? []).map((m) => m.handle)], owed());
+  return ask ? h('p', { class: 'en-ask' }, link(thread(ask.threadId, ask.id), nameOf(ask.sender) + ' asks you: ' + ask.firstLine,
+    'Open the message', { 'data-k': 'asked' })) : null;
+}
+function detail(v) {
+  const ready = !v.stop && v.status === 'open' && !!v.head;
+  return [h('h2', { tabindex: '-1', text: v.title || 'No title' }), headLine(v),
+    h('div', { class: 'en-stop' + (ready ? ' ok' : '') }, asked(v), h('p', { text: stopSays(v) }),
+      v.auto && v.status === 'open' ? h('p', { class: 'en-auto' }, 'Entire merges it by itself once its gates pass. Approve and merge it there.') : null
+      /* The buttons that decide go here. */),
+    gates(v),
+    piece('Findings', v.findings, finding), piece('Memories', v.memories, memory),
+    h('div', { class: 'en-by' }, piece('Made by', v.made, maker), waits(v.waiting)),
+    piece('Threads', { list: v.threads }, talk)];
+}
+
+function reviewBody() {
+  if (!current) return [];
+  const asked = reviews.get(keyOf(current));
+  const back = inner(entire(), { class: 'en-back lk', 'data-k': 'back', tip: 'Back to the list' }, icon('left', 's'), 'All reviews');
+  if (asked?.value) return [back, banner(asked), detail(asked.value)];
+  const title = h('h2', { tabindex: '-1', text: current.owner + '/' + current.repo });
+  const why = failed.get(keyOf(current));
+  if (!asked && why) return [back, title, failure(why, () => load(current))];
+  return [back, title, banner(asked),
+    !asked || asked.asking ? h('div', null, sk('60%', '1rem'), skRow(), skRow()) : null];
+}
+
+function headSays() {
+  const asked = current ? reviews.get(keyOf(current)) : list;
+  if (asked?.asking) return 'Asking Entire';
+  if (!asked?.at) return asked?.trouble || failed.has(current ? keyOf(current) : '') ? '' : 'Not asked yet';
+  const age = rel(asked.at, true);
+  return 'Asked ' + (age === '0s' ? 'just now' : age + ' ago');
+}
+
+function paint() {
+  if (!parts) return;
+  const count = TABS.map((t) => t.count());
+  draw(parts.tabs, JSON.stringify(count), () => TABS.map((t, i) => inner(t.to(), { role: 'tab', 'aria-selected': 'true', 'data-k': 'tab:' + t.id,
+    tip: 'The open reviews on Entire' }, t.label, count[i] ? h('span', { class: 'num', tip: 'Reviews that need you', text: ' ' + count[i] }) : null)));
+  parts.asked.textContent = headSays();
+  parts.host.classList.toggle('en-open', !!current);
+  parts.bar.hidden = !!list?.trouble && !list.value;
+  const peers = state.peers.map((p) => [p.handle, p.presence]);
+  const asks = owed().map((m) => [m.id, m.sender]);
+  const key = current && keyOf(current);
+  if (failed.has('') && !list) {
+    delete parts.body.dataset.sig;
+    parts.body.replaceChildren(failure(failed.get(''), () => loadAll()));
+    return;
+  }
+  draw(parts.body, JSON.stringify([list, words, [...opened], key, peers, asks]), listBody);
+  const shown = [key, key && reviews.get(key), key && failed.get(key)?.message, list, peers, asks];
+  draw(parts.review, JSON.stringify(shown), reviewBody);
+}
+
+function build(host) {
+  const search = h('input', { type: 'search', 'aria-label': 'Search reviews by title, repository or number', placeholder: 'Title, repository or number',
+    autocomplete: 'off', spellcheck: 'false' });
+  search.addEventListener('input', () => { words = search.value; paint(); });
+  const again = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'Ask Entire again', onclick: () => loadAll(true) }, 'Refresh');
+  const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Entire' });
+  const asked = h('span', { class: 'muted num', role: 'status', tip: 'When Entire last answered' });
+  const body = h('div', { class: 'en-body' });
+  const review = h('section', { class: 'panel en-review', 'aria-label': 'Review' });
+  const bar = h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), search));
+  host.replaceChildren(h('div', { class: 'page-in' }, h('div', { class: 'en-head' }, tabs, h('span', { class: 'spacer' }), h('div',
+    { class: 'en-when' }, asked, again)),
+    h('div', { class: 'en-cols' }, h('section', { class: 'panel en-list', 'aria-label': 'Reviews' }, bar, body), review)));
+  parts = { host, tabs, asked, bar, body, review };
+}
+
+window.addEventListener('popstate', () => { if (parts) show(); });
+onRedraw('entire', (part) => {
+  if (part === 'reviews') load(null);
+  else if (current && part === 'review/' + keyOf(current)) load(current);
+});
+onRedraw('inbox', paint);
+onRedraw('people', paint);
+
+start({
+  id: 'entire',
+  every: 4000,
+  asks: ['status', 'inbox'],
+  open(host) {
+    if (!parts) build(host);
+    current = reviewOf(where().args);
+    paint();
+    return loadAll();
+  },
+  /* The frame's ten seconds only repaint. An answer still awaited is read again, in case its event was missed. */
+  refresh() {
+    if (list?.asking) load(null);
+    if (current && reviews.get(keyOf(current))?.asking) load(current);
+    paint();
+  },
+});

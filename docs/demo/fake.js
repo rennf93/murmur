@@ -1472,6 +1472,90 @@ function phoneWrite(b) {
   return phone;
 }
 
+/* The reviews of the Entire page: invented. `?demo=` picks a state to look at: many, quiet, except, unlooked, held, signed-out,
+   slow, unknown, missing or failed. */
+const DEMO = new URL('http://demo.invalid/' + (window.location?.search ?? '')).searchParams.get('demo');
+// In minutes, as ago() counts.
+const IN_HOUR = 60;
+const IN_DAY = 24 * IN_HOUR;
+// [number, pull request, repository, branch, minutes ago, title, more]
+const OPEN = [
+  [83, 109, 'harbor', 'feat/tides', 9, 'Show the tides on the harbor page', { approval: true, readiness: 'ready', sessions: ['web-builder'] }],
+  [86, 114, 'shop-api', 'feat/retry-limit', 47, 'Retry a failed job three times before it is put aside', { sessions: ['reviewer', 'api-builder'] }],
+  [88, 117, 'shop-api', 'fix/quota-headers', 3 * IN_HOUR, 'Send the quota headers on every answer', { conflict: 'conflicting', sessions: ['test-runner'] }],
+  [84, 110, 'web-app', 'docs/readme', 2 * IN_DAY, 'Say how to start the app', { author: 'grace', readiness: 'none', conflict: 'unknown' }],
+  [61, 77, 'harbor', 'feat/berths', 19 * IN_DAY, 'Reserve a berth for more than one night', {}],
+  [52, 64, 'web-app', 'feat/dark-theme', 33 * IN_DAY, 'A dark theme that follows the system', { conflict: 'conflicting' }],
+  [40, 51, 'shop-api', 'refactor/orders', 61 * IN_DAY, 'Split the orders module by what it does', { readiness: 'none', conflict: 'unknown' }],
+  [90, 120, 'shop-api', 'dependabot/npm/vitest-4', 5 * IN_HOUR, 'Bump vitest from 3.2.4 to 4.0.1', { author: 'dependabot', approval: true }],
+  [71, 93, 'web-app', 'renovate/vite-8', 6 * IN_DAY, 'Update dependency vite to v8', { author: 'renovate', conflict: 'unknown', approval: true }],
+];
+// Merged, so in no list: only its own address shows it.
+const MERGED = [33, 42, 'harbor', 'feat/old-pier', 3 * IN_DAY, 'Show where the old pier was', { sessions: ['web-builder'] }];
+const reviewRow = ([number, pr, repo, branch, minutes, title, more]) => ({ owner: 'ada', repo, number, pr, title, branch, code: true, readiness: 'in_review',
+  conflict: 'clean', at: ago(minutes), author: null, group: /^(dependabot|renovate)\//.test(branch) ? 'updates' : minutes < 14 * IN_DAY ? 'progress' : 'quiet',
+  approval: false, sessions: [], ...more });
+// As many as a busy account has: one in progress, the rest quiet or updates.
+const manyRows = () => Array.from({ length: 63 }, (_, i) => reviewRow(i === 0 ? OPEN[0] : i <= 27
+  ? [200 + i, 300 + i, ['harbor', 'shop-api', 'web-app'][i % 3], 'feat/step-' + i, (15 + i) * IN_DAY, 'Step ' + i + ' of moving the booking screens to the new layout', {}]
+  : [300 + i, 400 + i, 'web-app', 'dependabot/npm/package-' + i, i * IN_HOUR, 'Bump package-' + i + ' from 1.0.' + i + ' to 1.1.0', { author: 'dependabot', approval: i <= 41 }]));
+function reviewRows() {
+  if (DEMO === 'many') return manyRows();
+  const rows = OPEN.map(reviewRow);
+  if (DEMO === 'quiet') return rows.map((r) => ({ ...r, approval: false, sessions: r.sessions.length ? ['web-builder'] : [] }));
+  if (DEMO === 'except') return rows.map((r) => ({ ...r, approval: r.group === 'updates', sessions: [] }));
+  if (DEMO === 'unlooked') return rows.map((r) => ({ ...r, approval: [86, 88, 71].includes(r.number) ? null : false, sessions: [] }));
+  return rows;
+}
+const TROUBLES = { 'signed-out': 'nobody is signed in to Entire on this computer', slow: 'Entire did not answer in 10 s', unknown: 'the answer is not JSON',
+  missing: 'entire was not found on this computer' };
+function asked(q, value) {
+  const at = q.get('again') ? Date.now() : ago(1);
+  if (DEMO === 'held') return { value: null, at: null, asking: true };
+  if (!TROUBLES[DEMO]) return { value, at, asking: false };
+  // What was answered before stays, except where nothing ever was.
+  const kept = DEMO === 'signed-out' || DEMO === 'slow';
+  return { value: kept ? value : null, at: kept ? ago(25) : null, asking: false, trouble: { why: DEMO, text: TROUBLES[DEMO] } };
+}
+const demoReviews = (q) => asked(q, { rows: reviewRows(), failed: DEMO === 'failed' ? [{ project: 'juno', text: 'Forbidden' }] : [] });
+const gate = (key, state, says, more) => ({ key, state, blocking: true, says, ...more });
+// Number 83 has something in every part, 84 nothing anywhere.
+function demoDetail(r) {
+  const full = r.number === 83;
+  const none = r.number === 84;
+  const gates = none ? [] : [
+    gate('approvals', full ? 'waiting' : 'passed', full ? 'One approval is still missing.' : 'Approved.',
+      { done: full ? 0 : 1, of: 1, by: full ? [] : [{ login: 'grace', you: false }] }),
+    gate('findings', 'passed', 'No open finding blocks the merge.'),
+    gate('checks', 'passed', 'Every required check passed.', { done: 14, of: 14 }),
+    gate('up_to_date', 'skipped', 'Not asked for on this branch.', { blocking: false }),
+  ];
+  const merged = r.number === MERGED[0];
+  const stop = r.conflict === 'conflicting' ? { why: 'conflict' } : full ? { why: 'gate', key: 'approvals' } : null;
+  const list = (items) => ({ list: full ? items : [] });
+  return {
+    owner: r.owner, repo: r.repo, repoId: '01HZ0000000000000000000050', region: 'us', number: r.number, pr: r.pr, title: r.title, branch: r.branch, base: 'main',
+    into: r.number === 61 ? 'release/2.4' : 'main', auto: r.number === 86, status: merged ? 'merged' : 'open', head: 'ed5bebe' + String(r.number).padStart(33, '0'), draft: false,
+    conflict: r.conflict, stop, github: null, gates,
+    may: { approve: full, withdraw: false, request: full, ready: false, merge: !stop, memories: true }, past: false,
+    url: 'https://entire.com/gh/ada/' + r.repo + '/trails/' + r.number,
+    beneath: r.number === 61 ? [{ number: 60, pr: 76, title: 'Berth sizes' }] : [],
+    findings: list([{ id: '01HZ0000000000000000000071', review: '01HZ0000000000000000000072', text: 'The table of tides is read again for every row.',
+      severity: 'medium', file: 'src/tides.ts', line: 42, status: 'resolved', reason: 'Read once now.', by: 'Code review' }]),
+    memories: list([{ id: 'fact:' + '1'.padStart(24, '0'), repo: r.owner + '/' + r.repo, text: 'Tide times are stored in UTC and shown in the harbor\'s own zone.',
+      kind: 'invariant', at: ago(IN_HOUR), status: 'active', next: null, kept: true, here: false, online: true, commit: null, session: null }]),
+    made: none ? { list: [] } : { list: r.sessions.map((handle) => ({ handle, name: handle, commits: 11 })) },
+    commits: none ? 0 : 11,
+    threads: full ? [{ threadId: threadStarting('Which retry limit'), label: 'Job queue retries: three or five' }] : [],
+    waiting: full ? 11 : 0,
+  };
+}
+function demoReview(q) {
+  const row = [...reviewRows(), ...[...OPEN, MERGED].map(reviewRow)].find((r) => r.repo === q.get('repo') && r.number === Number(q.get('number')));
+  if (!row && !TROUBLES[DEMO]) return { value: null, at: null, asking: false, trouble: { why: 'refused', text: 'not found' } };
+  return asked(q, row ? demoDetail(row) : null);
+}
+
 /* ---------- the routes ---------- */
 
 const ROUTES = {
@@ -1504,8 +1588,8 @@ const ROUTES = {
   'POST /api/handoff/summary': (_q, b) => handoffSummary(b),
   'POST /api/work': (_q, b) => workWrite(b),
   'GET /api/entire': entireView,
-  'GET /api/entire/reviews': () => ({ value: { rows: [], failed: [] }, at: ago(1), asking: false }),
-  'GET /api/entire/review': () => ({ value: null, at: null, asking: false, trouble: { why: 'refused', text: 'not found' } }),
+  'GET /api/entire/reviews': demoReviews,
+  'GET /api/entire/review': demoReview,
   'GET /api/entire/memories': () => ({ value: null, at: null, asking: false }),
   'GET /api/entire/memory': () => ({ value: null, at: null, asking: false, trouble: { why: 'unknown', text: 'search for this memory again' } }),
   'GET /api/entire/agents': () => ({ value: { repos: [], sessions: [], brain: true, failed: [] }, at: ago(1), asking: false }),

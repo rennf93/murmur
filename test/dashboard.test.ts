@@ -51,12 +51,12 @@ for (const [file, text] of [['index.html', '<!doctype html><p>page</p>'], ['app.
 mkdirSync(join(assetsPath, 'sub.js'));
 
 // An invented frame and its pages, in a folder.
-const PAGE_NAMES = ['overview', 'usage', 'health', 'chat', 'groups', 'group', 'sessions', 'session', 'settings', 'search', 'map', 'missing'];
+const PAGE_NAMES = ['overview', 'usage', 'health', 'chat', 'groups', 'group', 'sessions', 'session', 'settings', 'search', 'map', 'entire', 'missing'];
 function writeSite(dir: string): void {
   writeFileSync(
     join(dir, 'frame.html'),
     '<!doctype html><!--title--><a href="#threadlist">Skip to threads</a><a href="%ROOT%overview">Overview</a><a href="%ROOT%chat">Chat</a><a href="%ROOT%groups">Groups</a>' +
-      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%usage">Usage</a><a href="%ROOT%health">Health</a><a href="%ROOT%settings">Settings</a><a href="%ROOT%map">Map</a><div class="app" id="app">' +
+      '<a href="%ROOT%sessions">Sessions</a><a href="%ROOT%entire" class="r-entire">Entire</a>\n<a href="%ROOT%usage">Usage</a><a href="%ROOT%health">Health</a><a href="%ROOT%settings">Settings</a><a href="%ROOT%map">Map</a><div class="app" id="app">' +
       '<h1><!--heading--></h1><!--main--></div><!--script-->',
   );
   mkdirSync(join(dir, 'pages'), { recursive: true });
@@ -76,7 +76,7 @@ const assetsDir = pathToFileURL(assetsPath + '/');
 
 const signedIn = (): string => (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
 const start = async (client: DashboardClient = fake, o: Partial<DashboardOptions> = {}): Promise<Dashboard> =>
-  startDashboard(client, { port: await loopbackPort(), access, busToken: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir, lookup, ...o });
+  startDashboard(client, { port: await loopbackPort(), access, busToken: TOKEN, pollMs: 3_600_000, pingMs: 3_600_000, assetsDir, lookup, entire: { env: { PATH: '' }, dirs: [] }, ...o });
 let extra = '';
 const lookup = async (name: string): Promise<string[]> => (name === 'studio.lan' ? ['127.0.0.1'] : []);
 
@@ -979,7 +979,9 @@ describe('dashboard page', () => {
 
   // The real frame and pages, as shipped.
   it('builds every real page with one heading, one main, a title and no hash address', async () => {
-    const own = await start(fake, { assetsDir: new URL('../dashboard/', import.meta.url) });
+    const bin = mkdtempSync(join(tmpdir(), 'murmur-dash-bin-'));
+    fakeTool(bin, 'entire', '');
+    const own = await start(fake, { assetsDir: new URL('../dashboard/', import.meta.url), entire: { env: { PATH: bin }, dirs: [] } });
     for (const [path, rail] of [
       ['/overview', 'overview'],
       ['/usage', 'usage'],
@@ -991,6 +993,8 @@ describe('dashboard page', () => {
       ['/sessions', 'sessions'],
       ['/session/studio', 'sessions'],
       ['/settings', 'settings'],
+      ['/entire', 'entire'],
+      ['/entire/review/ada/harbor/7', 'entire'],
       ['/nope', null],
     ] as const) {
       const { text } = await call(own, 'GET', path);
@@ -1039,11 +1043,11 @@ describe('dashboard page', () => {
     expect(markup).not.toMatch(/<script>|<script(?![^>]*\bsrc=)[^>]*>|<style|\sstyle=|\son[a-z]+=/i);
     expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
     expect(js).toContain('createTextNode');
-    // The one address the page may build: the link to a commit, in this file, once.
-    const link = "'https://github.com/' + d.repo";
-    expect((files.get('commits.js') as string).split(link)).toHaveLength(2);
+    // The only addresses the page may build: the link to a commit, and those of a review on GitHub and Entire, each in its file, once.
+    const links: Record<string, string[]> = { 'commits.js': ["'https://github.com/' + d.repo"], 'entire-reviews.js': ["'https://entire.com/'", "'https://github.com/'"] };
+    for (const [file, built] of Object.entries(links)) for (const link of built) expect((files.get(file) as string).split(link), link).toHaveLength(2);
     for (const [name, text] of files) {
-      expect(name === 'commits.js' ? text.replace(link, '') : text).not.toMatch(/https?:\/\/(?!www\.w3\.org\/)/);
+      expect((links[name] ?? []).reduce((rest, link) => rest.replace(link, ''), text), name).not.toMatch(/https?:\/\/(?!www\.w3\.org\/)/);
       expect(text).not.toMatch(/[\u2013\u2014]/);
       expect(text).not.toMatch(/store-?stack|gestionale/i);
       // the page works under a folder too: only the API is asked for from the root
@@ -1668,6 +1672,25 @@ describe('the handoff routes', () => {
   it.each<[string, unknown]>([['no text', 7], ['empty', ''], ['too long', 'p'.repeat(12_001)]])('refuses a page that is %s', async (_what, page) => {
     expect((await post({ page })).status).toBe(400);
     expect(fake.request).not.toHaveBeenCalled();
+  });
+});
+
+describe('the rail entry for Entire', () => {
+  it('is there only while the command is, chosen anew for each request, and its address always answers', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'murmur-dash-bin-'));
+    const own = await start(fake, { assetsDir: new URL('../dashboard/', import.meta.url), entire: { env: { PATH: bin }, dirs: [] } });
+    const get = async (path: string): Promise<[number, boolean, number]> => {
+      const res = await call(own, 'GET', path);
+      return [res.status, res.text.includes('class="r-entire"'), res.text.match(/aria-current="page"/g)?.length ?? 0];
+    };
+    expect([await get('/entire'), await get('/entire/reviews'), await get('/overview'), await get('/nope')])
+      .toEqual([[200, false, 0], [200, false, 0], [200, false, 1], [404, false, 0]]);
+    fakeTool(bin, 'entire', '');
+    expect([await get('/entire'), await get('/entire/review/ada/harbor/7'), await get('/overview'), await get('/nope')])
+      .toEqual([[200, true, 1], [200, true, 1], [200, true, 1], [404, true, 0]]);
+    expect([(await get('/entire/review/ada/harbor/x'))[0], (await get('/entire/review/ada/.git/7'))[0], (await get('/entire/memories'))[0]]).toEqual([404, 404, 404]);
+    await own.close();
+    rmSync(bin, { recursive: true, force: true });
   });
 });
 

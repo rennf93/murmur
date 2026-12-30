@@ -49,7 +49,7 @@ interface Page { open: (host: El, args: string[]) => unknown; refresh: () => voi
 interface State { health: unknown; healthError: unknown; peers: unknown[]; peerMap: Map<string, unknown> }
 
 /** A fresh copy of the page's script, and the element it was opened in. `answer` is what a request gets, or says it by address. */
-async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session', answer: unknown, set: (state: State) => void = () => undefined,
+async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session' | 'entire', answer: unknown, set: (state: State) => void = () => undefined,
   search = '', args: string[] = []): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void }> {
   vi.resetModules();
   if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // a refresh the page still waits for must not outlive its test
@@ -64,7 +64,7 @@ async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session',
   const stored = { getItem: () => null, setItem: () => undefined };
   vi.stubGlobal('document', doc);
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
-  vi.stubGlobal('location', { href: 'http://localhost/' + name, pathname: '/' + name, search, hash: '' });
+  vi.stubGlobal('location', { href: 'http://localhost/' + name, pathname: ['', name, ...args].join('/'), search, hash: '' });
   vi.stubGlobal('history', { state: null, replaceState: (_s: unknown, _t: string, to: string) => { address = to; } });
   vi.stubGlobal('localStorage', stored);
   vi.stubGlobal('sessionStorage', stored);
@@ -2287,5 +2287,55 @@ describe('the Entire section in Settings', () => {
     await new Promise((r) => setImmediate(r));
     expect(got.toasts).toEqual(notices);
     expect(got.body.textContent).not.toContain('This will be written');
+  });
+});
+
+describe('the Entire page asks', () => {
+  it('when it opens, on Refresh and when told there is more, never because time passed', async () => {
+    let asking = false;
+    const got = await open('entire', () => ({ value: { rows: [], failed: [] }, at: 1, asking }));
+    const list = (): string[] => got.asked.filter((u) => u.includes('api/entire'));
+    const later = async (act: () => unknown): Promise<string[]> => {
+      const before = list().length;
+      await act();
+      await new Promise((r) => setImmediate(r));
+      return list().slice(before);
+    };
+    const { redraw } = await import(new URL('../dashboard/state.js', import.meta.url).href) as { redraw: (part: string, value: string) => void };
+    expect(list()).toEqual(['/api/entire/reviews']);
+    expect(await later(() => got.page.refresh())).toEqual([]);
+    expect(await later(() => got.host.find((n) => n.tag === 'button' && n.textContent === 'Refresh')[0]!.listeners.click!())).toEqual(['/api/entire/reviews?again=1']);
+    expect(await later(() => redraw('entire', 'review/ada/harbor/7'))).toEqual([]);
+    asking = true;
+    expect(await later(() => redraw('entire', 'reviews'))).toEqual(['/api/entire/reviews']);
+    // Its event may have been missed: an answer still awaited is read again.
+    expect(await later(() => got.page.refresh())).toEqual(['/api/entire/reviews']);
+  });
+});
+
+describe('a review that could not be asked for', () => {
+  it('says so in its own place and asks again when told', async () => {
+    const got = await open('entire', (url: string) => {
+      if (url.includes('api/entire/review?')) throw new Error('no such review');
+      return { value: { rows: [], failed: [] }, at: 1, asking: false };
+    }, () => undefined, '', ['review', 'ada', 'harbor', '0']);
+    const again = got.host.find((n) => n.tag === 'button' && n.textContent.includes('Try again'));
+    expect(again).toHaveLength(1);
+    expect(got.host.textContent).not.toContain('Not asked yet');
+    const before = got.asked.filter((u) => u.includes('entire/review?')).length;
+    again[0]!.listeners.click!();
+    await new Promise((r) => setImmediate(r));
+    expect(got.asked.filter((u) => u.includes('entire/review?')).length).toBe(before + 1);
+  });
+});
+
+describe('the Entire place', () => {
+  it('is offered to keys and search only while the rail has its entry', async () => {
+    await open('entire', { value: null, at: null, asking: false });
+    const { PLACES } = await import(new URL('../dashboard/jump.js', import.meta.url).href) as { PLACES: Array<{ label: string; here?: () => boolean }> };
+    const entire = PLACES.find((p) => p.label === 'Entire')!;
+    expect(entire.here!()).toBe(false);
+    document.querySelector = () => new El('a') as unknown as Element;
+    expect(entire.here!()).toBe(true);
   });
 });

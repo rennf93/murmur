@@ -461,11 +461,27 @@ When the broker is not running, the page says since when it noticed and shows th
 ![The Health page: the broker, who waits on whom, sessions close to a limit, machines and refused messages](assets/dashboard/health-light.webp#only-light)
 ![The Health page: the broker, who waits on whom, sessions close to a limit, machines and refused messages](assets/dashboard/health-dark.webp#only-dark)
 
+## See the reviews on Entire
+
+**Entire** (`g` then `e`; on a phone under **More**) is in the rail while the `entire` command is found on the computer that runs murmur. Installing it needs no restart, only a reload of the page. It shows the open reviews of your Entire projects and changes nothing there.
+
+**Needs you**, on top, lists a review, in progress or quiet, where an approval is all that is missing (**Waits for your approval**) or whose session's message waits for you (**… asks you**, which opens that message; the review says its first line). The number on **Reviews** counts these. Dependency updates never go there: their heading says how many wait for your approval, and those stand first in it. When only they wait, the page says **Nothing needs you, except …**, and pressing the words opens them.
+
+Every open review is looked at in the background, those in progress first, then quiet ones, then updates, at most 100. Until all were, **Nothing needs you** is not said; a line says how many are still being looked at or could not be.
+
+The others stand in **In progress** (active in the last 14 days), **Quiet for two weeks or more** and **Dependency updates** (a `dependabot/` or `renovate/` branch), the last two shut at first. The search field looks at titles, repositories and numbers of what is loaded, and opens a shut group that has a hit. A review's number is the pull request's; Entire's own is in the tooltip. A row has one label at most: what waits for you, else **Conflict**, else **Ready**.
+
+Choose a row to see the review: what stops the merge, the link to it on entire.com, the gates (only while it is open), the findings, the memories, the sessions that made it, the threads that name its commits and the checkpoints that wait for the next `git push`. From 1,280 px wide it opens beside the list, below that on its own with **All reviews** to go back.
+
+**Refresh** asks Entire again. When that fails, the last answer stays and a line says why. What is asked, and when, is in [Record sessions with Entire](entire.md#the-entire-page).
+
 ## Addresses, tabs and Back
 
 A message has its own address, `/chat/t12/m34`, and an open conversation `/chat/t12/c33`, by its first message. Reload, Back, a copied link and a search result open the same place.
 
-Every page has an ordinary address: Overview, Map, Search, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
+A review on the Entire page is `/entire/review/<owner>/<repository>/<number>`, with Entire's number.
+
+Every page has an ordinary address: Overview, Map, Search, Entire, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
 
 The address also holds how a page is shown, so a reload, Back and a copied link show the same:
 
@@ -529,7 +545,7 @@ Each signed-in browser is listed there with **Sign out**. Address, sharing and c
 
 ## Use it on a phone
 
-Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions** and **More** (**Map**, **Search**, **Usage**, **Health**, **Settings**) are in a bar at the bottom, and Chat shows the list or one thread at a time: **Back to threads** returns to the list, whose **People** tab shows people and groups. The **+** button is **New message**.
+Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions** and **More** (**Map**, **Search**, **Entire**, **Usage**, **Health**, **Settings**) are in a bar at the bottom, and Chat shows the list or one thread at a time: **Back to threads** returns to the list, whose **People** tab shows people and groups. The **+** button is **New message**.
 
 ![A group conversation on a phone](assets/dashboard/phone-chat-light.webp#only-light){ width="390" }
 ![A group conversation on a phone](assets/dashboard/phone-chat-dark.webp#only-dark){ width="390" }

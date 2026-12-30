@@ -21,7 +21,7 @@ const DOWN = '.page, .win-body, .dialog, .menu, .tv-pop';
 // Wider than a phone, and the details of a thread still open over it.
 const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
-const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'handoff-session', 'handoff-summary'];
+const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'entire-search', 'entire-review', 'entire-asks', 'entire-except', 'entire-nothing', 'entire-quiet', 'handoff-session', 'handoff-summary'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -34,6 +34,7 @@ const PAGES = [
   ['group/team-api/settings', 'group', '.set-sec'],
   ['sessions', 'sessions', '.tbl tbody tr, .card-grid > *'],
   ['session/load-tester', 'session', '.att'],
+  ['entire', 'entire', '.en-row'],
   ['usage', 'usage', '.tbl tbody tr'],
   ['health', 'health', '.mach'],
   ['settings', 'settings', '.set-row'],
@@ -823,6 +824,40 @@ const JOINED_OVERVIEW = `run:(async () => {
   const link = await a.until('the link', () => [...row.querySelectorAll('.ans-q a')].find((n) => n.textContent === 'Sent just before'));
   if (!link.pathname.endsWith('/chat/t180/m' + a.did.id)) throw new Error('it leads to ' + link.pathname);
 })()`;
+const SEARCH = `(() => {
+  const box = document.querySelector('.en-list input[type=search]');
+  box.value = 'theme';
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+})()`;
+// With Entire's answer held back the page stands: rail, tabs, head and skeleton, and nothing is claimed.
+const HELD = `(() => {
+  for (const [what, selector] of [['the rail entry', '.rail .r-entire'], ['the tab', '.en-head [role=tab]'], ['Refresh', '.en-head button'], ['the search', '.en-list input']]) {
+    if (!document.querySelector(selector)) throw new Error(what + ' is missing while the answer is held back');
+  }
+  if (document.querySelector('.en-list').textContent.includes('Nothing needs you')) throw new Error('it says that nothing needs you before it knows');
+})()`;
+const MANY = `(() => {
+  const n = document.querySelectorAll('.en-row').length;
+  if (n !== 63) throw new Error(n + ' rows, not 63');
+})()`;
+const BACK = `(async () => {
+  for (let i = 0; i < 200 && document.querySelector('.en-open'); i++) await new Promise((done) => setTimeout(done, 25));
+  if (document.querySelector('.en-open') || !document.querySelector('.en-list').checkVisibility()) throw new Error('Back does not give the list again');
+})()`;
+const UNLOOKED = `(() => {
+  const said = document.querySelector('.en-top').textContent;
+  if (said !== '3 could not be looked at.') throw new Error('it says: ' + said);
+})()`;
+const MERGED = `(async () => {
+  for (let i = 0; i < 200 && !document.querySelector('.en-review .en-stop'); i++) await new Promise((done) => setTimeout(done, 25));
+  const review = document.querySelector('.en-review');
+  if (!review.textContent.includes('This review is merged.')) throw new Error('it does not say that it is merged');
+  if (review.querySelector('[aria-label=Gates]')) throw new Error('a merged review shows gates');
+})()`;
+const EXCEPT = `(() => {
+  const said = document.querySelector('.en-except').textContent;
+  if (said !== 'Nothing needs you, except 2 dependency updates that wait for your approval') throw new Error('it says: ' + said);
+})()`;
 const STATES = [
   ['joins-card', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', ONE_CARD], '#tv-conv'],
   ['joins-card-small', 'chat/t180', '.msg', ['size:320', JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', ONE_CARD], '#tv-conv'],
@@ -999,6 +1034,21 @@ const STATES = [
   ['map-thread', 'map/@team-api', '.tr-thread', ['press:.tr > li > ul > li:first-child > .tr-node > .tr-tw', '.tr-conv']],
   ['entire-form', 'settings', '[data-k="entire-setup"]', ENTIRE],
   ['entire-plan', 'settings', '[data-k="entire-setup"]', [...ENTIRE, 'press:.en > .win-foot .btn-primary', '.en-lines', entireFits]],
+  // The demo picks its state from `?demo=`.
+  ['entire-asks', 'entire/review/ada/shop-api/86', '.en-row', ['.en-ask a']],
+  ['entire-merged', 'entire/review/ada/harbor/33', '.en-row', ['run:' + MERGED]],
+  ['entire-except', 'entire?demo=except', '.en-row', ['run:' + EXCEPT, 'press:.en-except button', '[data-k="g:updates"][aria-expanded="true"]']],
+  ['entire-search', 'entire', '.en-row', ['run:' + SEARCH, '[data-k="g:quiet"][aria-expanded="true"]']],
+  ['entire-review', 'entire/review/ada/harbor/83', '.en-review .en-stop', []],
+  ['entire-back', 'entire', '.en-row', ['press:.en-main', '.en-review .en-stop', 'run:history.back()', 'run:' + BACK]],
+  ['entire-nothing', 'entire/review/ada/web-app/84', '.en-review .en-stop', []],
+  ['entire-quiet', 'entire?demo=quiet', '.en-row', ['.en-top h2']],
+  ['entire-unlooked', 'entire?demo=unlooked', '.en-row', ['run:' + UNLOOKED]],
+  ['entire-signed-out', 'entire?demo=signed-out', '.en-row', ['.en-trouble']],
+  ['entire-missing', 'entire?demo=missing', '.en-trouble', []],
+  ['entire-held', 'entire?demo=held', '.en-list .sk-row', ['run:' + HELD]],
+  ['entire-many', 'entire?demo=many', '.en-row', ['press:[data-k="g:quiet"]', 'press:[data-k="g:updates"]', 'run:' + MANY]],
+  ['entire-failed', 'entire?demo=failed', '.en-row', ['.en-trouble']],
 ];
 // What opens a window or a menu. Every one on a page is opened.
 const OPENERS = '[aria-haspopup]:not([disabled]), #new-btn, #cmdk-btn, #foot-keys, #tv-info-btn, .ph-btns .btn-primary, .btn-danger-t';
@@ -1769,8 +1819,8 @@ const over = STATES.find(([name]) => name === 'thread-commits-all');
 const whole = STATES.find(([name]) => name === 'answers-whole');
 jobs.push([{ width: 320, height: 700 }, [whole[1], whole[1], whole[2]], whole]);
 jobs.push([BETWEEN, [over[1], 'chat', over[2]], over], ...PAGES.flatMap((p) => [[NARROW, p], [BIG, p]]));
-// The window of a handoff is pictured on the narrowest phones too.
-if (SHOTS) jobs.push(...STATES.filter(([name]) => name.startsWith('handoff')).map((s) => [NARROW, [s[1], 'session', s[2]], s]));
+// The window of a handoff and the Entire page are pictured on the narrowest phones too.
+if (SHOTS) jobs.push(...STATES.filter(([name]) => /^(handoff|entire-(quiet|review|unlooked|search))/.test(name)).map((s) => [NARROW, [s[1], s[1].split(/[/?]/)[0], s[2]], s]));
 await withChrome('murmur-ui-check-', async (bus) => {
   const done = [];
   let next = 0;
