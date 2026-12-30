@@ -893,6 +893,21 @@ const TWICE = act(`for (const what of ['approve', 'request_changes']) {
   (await button('approve')).click(); await until('the window', open); await later(450);
   const ok = document.querySelector('#confirm-ok'); tap(ok); tap(ok); await later(300);
   if (sent !== 1) throw new Error('the window sent ' + sent);`);
+// The head moves while the window is open: what is sent as seen is the one the window was opened on.
+const SEEN = act(`(await button('approve')).click(); await until('the window', open);
+  const fetched = window.fetch; const posted = [];
+  window.fetch = async (to, o) => {
+    if (String(to).includes('entire/act')) posted.push(JSON.parse(o.body));
+    const res = await fetched(to, o);
+    if (!String(to).includes('entire/review?')) return res;
+    const got = await res.json(); got.value.head = 'f'.repeat(40);
+    return { ok: res.ok, status: res.status, json: async () => got };
+  };
+  document.querySelector('.en-head button').click();
+  await until('the new head', () => document.querySelector('.en-review .en-line code')?.textContent === 'fffffff');
+  ${AGREE}
+  await until('the decision', () => posted.length);
+  if (!posted[0].seen.head.startsWith('ed5bebe')) throw new Error('sent as seen: ' + posted[0].seen.head);`);
 const OFF = act(`(await button('approve')).click(); ${AGREE}
   await later(300);
   if (document.querySelector('.en-review [data-k="do:approve"]:not([disabled])')) throw new Error('a button works with no answer yet');`);
@@ -913,6 +928,7 @@ const DECIDING = [
   ['entire-answer', AT('harbor/83'), '.en-acts', ['press:.en-review [data-k^="answer:"]', '.en-why input']],
   ['entire-twice', AT('harbor/83'), '.en-acts', [TWICE]],
   ['entire-only', AT('web-app/84'), '.en-acts', [ONLY]],
+  ['entire-seen', AT('harbor/83'), '.en-acts', [SEEN]],
 ];
 // The memories and agents of the Entire page. A row is named by the end of its memory's id.
 const MEM = (n) => `.en-mem[data-id$="${String(n).padStart(6, '0')}"]`;
