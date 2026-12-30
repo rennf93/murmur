@@ -14,6 +14,7 @@ import type { Dashboard, DashboardClient } from '../src/dashboard.js';
 import type { ProcInfo } from '../src/proc.js';
 import { dayOf } from '../src/protocol.js';
 import { Store } from '../src/store.js';
+import { fakeTool } from './fixtures/tools.js';
 
 // The demo in the docs is the real page files with docs/demo/fake.js in front.
 
@@ -113,6 +114,7 @@ beforeAll(async () => {
   // In the inboxes too: a group and a reference.
   await ask(owner, { type: 'groups', action: 'create', name: 'ops', members: ['loader', me] });
   await ask(lead, { type: 'send', threadId: null, to: ['@ops'], body: 'Check the queue', references: ['docs/queue.md'] });
+  await ask(lead, { type: 'send', threadId: null, to: ['@ops'], body: 'Drain the queue', kind: 'action', newThread: true, references: ['docs/queue.md'] });
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' });
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' }).catch(() => {});
   const long = await ask(lead, { type: 'send', threadId: null, to: ['checker'], body: 'Load run' });
@@ -149,7 +151,11 @@ beforeAll(async () => {
   const access = new Access(home);
   key = (access.signIn(access.typedCode().code, 'Browser') as { key: string }).key;
   const client: DashboardClient = { request: <T>(msg: object) => owner.request<T>(msg as never) };
-  dash = await startDashboard(client, { port: 0, access, busToken: readToken(paths), pollMs: 3_600_000, pingMs: 3_600_000, lookup: async () => [] });
+  // The demo's rail has the entry, so the server must find the command.
+  const bin = join(home, 'bin');
+  mkdirSync(bin);
+  fakeTool(bin, 'entire', '');
+  dash = await startDashboard(client, { port: 0, access, busToken: readToken(paths), pollMs: 3_600_000, pingMs: 3_600_000, lookup: async () => [], entire: { env: { PATH: bin }, dirs: [] } });
 });
 
 afterAll(async () => {
@@ -183,7 +189,7 @@ describe('the demo in the docs', () => {
   // A case answers only what it queued itself: hundreds of sends elsewhere each leave an answer waiting.
   beforeEach(() => { timers.length = 0; });
 
-  it.each(['overview', 'chat', 'chat/t3/m9', 'groups', 'group/crew/members', 'sessions/archived', 'session/lead', 'usage', 'health', 'settings', 'search', 'map', 'map/@crew', 'nope'])(
+  it.each(['overview', 'chat', 'chat/t3/m9', 'groups', 'group/crew/members', 'sessions/archived', 'session/lead', 'usage', 'health', 'settings', 'search', 'map', 'map/@crew', 'entire', 'entire/review/ada/harbor/83', 'nope'])(
     'puts the document of /%s together as the dashboard does', async (path) => {
       const at = sw.of.pageAt(path);
       const mine = sw.of.assemble(file('frame.html'), file('pages/' + at.page + '.html'), at, '/');
@@ -390,7 +396,7 @@ describe('the demo in the docs', () => {
   it('keeps the switches for commits in the demo, and searches further only where one is on', async () => {
     const lines = async (): Promise<number> => (await demo('/api/deeper', { query: 'limit' })).lines.length;
     expect(await lines()).toBe(1);
-    expect(await demo('/api/work', { online: true })).toMatchObject({ commits: true, brain: true, online: true, here: true, known: 4 });
+    expect(await demo('/api/work', { online: true })).toMatchObject({ commits: true, brain: true, online: true, here: true, known: 5 });
     expect(await lines()).toBe(2);
     await demo('/api/work', { commits: false, brain: false, online: false });
     expect([await lines(), (await demo('/api/commits?session=api-builder')).commits]).toEqual([0, []]);

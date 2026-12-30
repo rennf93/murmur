@@ -1,7 +1,7 @@
 // What the scripts that drive the dashboard in a browser share: the demo's server, headless Chrome and its DevTools
 // connection. Needs a build (npm run build) and Chrome or Chromium; CHROME names the binary when it is not in a usual place.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +25,10 @@ export async function withChrome(prefix, use, patience = 120) {
 
   // The real dashboard serves the pages; the demo's invented bus goes in front of each and answers for its API.
   const { startDashboard } = await import('../dist/dashboard.js');
-  const dashboard = await startDashboard({ request: async () => ({}) }, { port: 0, access: {}, busToken: '' });
+  const profile = mkdtempSync(join(tmpdir(), prefix));
+  // Its rail has Entire where the command is: a stand-in, so that it does not depend on this computer.
+  writeFileSync(join(profile, 'entire'), '', { mode: 0o755 });
+  const dashboard = await startDashboard({ request: async () => ({}) }, { port: 0, access: {}, busToken: '', entire: { env: { PATH: profile }, dirs: [] } });
   const server = createServer(async (req, res) => {
     if (req.url === '/fake.js') {
       res.writeHead(200, { 'content-type': 'text/javascript' }).end(readFileSync(join(root, 'docs/demo/fake.js')));
@@ -42,9 +45,9 @@ export async function withChrome(prefix, use, patience = 120) {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const base = `http://127.0.0.1:${String(server.address().port)}/`;
 
-  const profile = mkdtempSync(join(tmpdir(), prefix));
   // NativeNotifications off: a headless Chrome's notifications go to the Mac's own Notification Center.
-  const browser = spawn(chrome, ['--headless=new', '--disable-features=NativeNotifications', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--lang=en-US', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // Timers of a hidden tab get 1% of the processor: on a busy computer its inbox came a minute late, and with it the notification.
+  const browser = spawn(chrome, ['--headless=new', '--disable-features=NativeNotifications', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--disable-background-timer-throttling', '--lang=en-US', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const exited = new Promise((done) => browser.once('exit', done));
   const stop = () => browser.kill();
   process.once('SIGINT', () => { stop(); process.exit(130); });

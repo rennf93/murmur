@@ -399,7 +399,7 @@ A commit shows its hash, date, title, repository, number of files, tokens, sessi
 ![The Sessions page](assets/dashboard/sessions-light.webp#only-light)
 ![The Sessions page](assets/dashboard/sessions-dark.webp#only-dark)
 
-Click a session for its page: what waits for it, its details, groups and threads. **Session ID** is the CLI's own, with a button that copies it. **Compacted** says how often its context window was compacted, that is, the older part replaced by a summary, and **Context** how many tokens it held at its newest answer; each is left out where it is not known. **Direct channel**, where it has one, opens what only you and it wrote.
+Click a session for its page: what waits for it, its details, groups and threads. **Session ID** is the CLI's own, with a button that copies it. **Compacted** says how often its context window was compacted, that is, the older part replaced by a summary, and **Context** how many tokens it held at its newest answer; each is left out where it is not known, as **Context** is between a compaction and the next answer. **Direct channel**, where it has one, opens what only you and it wrote.
 
 - **Rename** gives it a new name. Its messages and groups move with it, and the new name stays. The name of an offline session merges the two, after a question.
 - **Change**, beside **Role**, says what it is for.
@@ -461,11 +461,60 @@ When the broker is not running, the page says since when it noticed and shows th
 ![The Health page: the broker, who waits on whom, sessions close to a limit, machines and refused messages](assets/dashboard/health-light.webp#only-light)
 ![The Health page: the broker, who waits on whom, sessions close to a limit, machines and refused messages](assets/dashboard/health-dark.webp#only-dark)
 
+## See the reviews on Entire
+
+**Entire** (`g` then `e`; on a phone under **More**) is in the rail while the `entire` command is found on the computer that runs murmur. Installing it needs no restart, only a reload of the page. Its tabs are **Reviews**, the open reviews of your Entire projects, which you can decide on there, [**Memories**](#memories) and [**Agents**](#agents).
+
+![The Reviews tab: the list with what needs you on top, and beside it one review with what stops its merge, Approve and Request changes, the gates, two findings, a memory, the session that made it and a thread](assets/dashboard/entire-reviews-light.webp#only-light)
+![The Reviews tab: the list with what needs you on top, and beside it one review with what stops its merge, Approve and Request changes, the gates, two findings, a memory, the session that made it and a thread](assets/dashboard/entire-reviews-dark.webp#only-dark)
+
+**Needs you**, on top, lists a review, in progress or quiet, where an approval is all that is missing (**Waits for your approval**) or whose session's message waits for you (**… asks you**, which opens that message; the review says its first line). The number on **Reviews** counts these. Dependency updates never go there: their heading says how many wait for your approval, and those stand first in it. When only they wait, the page says **Nothing needs you, except …**, and pressing the words opens them.
+
+Every open review is looked at in the background, those in progress first, then quiet ones, then updates, at most 100. Until all were, **Nothing needs you** is not said; a line says how many are still being looked at or could not be.
+
+The others stand in **In progress** (active in the last 14 days), **Quiet for two weeks or more** and **Dependency updates** (a `dependabot/` or `renovate/` branch), the last two shut at first. The search field looks at titles, repositories and numbers of what is loaded, and opens a shut group that has a hit. A review's number is the pull request's; Entire's own is in the tooltip. A row has one label at most: what waits for you, else **Conflict**, else **Ready**.
+
+Choose a row to see the review: what stops the merge, the link to it on entire.com, the gates (only while it is open), the findings, the memories, the sessions that made it, the threads that name its commits and its checkpoints that are not uploaded yet, which never hold a merge back. From 1,280 px wide it opens beside the list, below that on its own with **All reviews** to go back.
+
+The buttons under that first box are those Entire allows this account: **Approve**, **Withdraw approval**, **Request changes**, **Mark ready** and **Merge**. Each opens a window that says what it will do, with the pull request's number, the title and the commit, and, for **Merge**, the branch it lands on and every change merged with it. **Request changes** asks what has to change. A finding has **Answer**, with **Resolve** and **Dismiss** and an optional reason, and a closed one has **Reopen**.
+
+If the branch or anything else you saw changed in the meantime, nothing is decided and the page says so. When Entire does not answer, the page says that it may have done it, and asks again before a button works. What you typed under **Request changes** stays until it is sent. The session that made the change gets a message about a decision on a review, where murmur knows it. Where Entire merges a review by itself once its gates pass, approve and merge it on entire.com. Merging past a gate is only a link there.
+
+**Refresh** asks Entire again. When that fails, the last answer stays and a line says why. What is asked, and when, is in [Record sessions with Entire](entire.md#the-entire-page).
+
+### Memories
+
+**Memories** shows what Entire Brain has written down, in the checkouts on this computer that sessions worked in and online, for repositories that have memories there. It opens by repository, the one with the newest memory first: how many it has on this computer, its 3 newest, and **Show more** for its 50 newest. One field searches all repositories, asked when you press Enter; the address keeps the search, so Back and a reload bring it back, and an empty field brings the newest back. Filter by repository or kind, or add **Also replaced and retracted**, with or without a search. Later answers go to their repository, and an opened memory stays open and in view. A line says how far it was looked, what could not be asked, and that with `ENTIRE_BRAIN_NO_EGRESS` set only this computer is asked. A memory retracted or replaced online that this computer still uses says so (**Retracted online**, **Replaced online**). After a Retract or Replace that reached only one place, the opened memory offers the other half: **Retract on this computer** or **Retract the old one**.
+
+![The Memories tab: a search with replaced and retracted memories struck through, and one memory opened with its commit, session and review and the buttons Keep, Replace and Retract](assets/dashboard/entire-memories-light.webp#only-light)
+![The Memories tab: a search with replaced and retracted memories struck through, and one memory opened with its commit, session and review and the buttons Keep, Replace and Retract](assets/dashboard/entire-memories-dark.webp#only-dark)
+
+A row has the text, its kind and repository, whether it is here, online or both, and its date; one that was replaced or retracted is struck through and says so. Press it for its commit, session and review, for what replaced it and what it replaced, and for the buttons on an active one:
+
+- **Keep** marks an online memory as looked at. No window.
+- **Replace** takes a new text of at most 16 KB, and works once it differs. Online, this computer follows at Brain's next sync, which murmur never starts. A memory that is only here gets a new one and the old one is retracted, with no link between the two. Cancel keeps what you typed.
+- **Retract** takes it out of use in the places the window names. This cannot be undone; it stays readable.
+
+There are no buttons while a place it may be in could not be looked at. When one half of a decision fails, the row says which is done and offers the other alone. When Entire does not answer, the row says it may have done it, and asks for the memory again before a button works.
+
+A search on this computer counts in Brain as a use, as an agent's does.
+
+### Agents
+
+**Agents** says whether the agents record and remember. A table has each repository with commits of yours in the last 7 days: **Commits**, **With checkpoint**, **Waiting** (checkpoints the next `git push` sends, or `entire checkpoint push --all` where you upload by hand; **kept here** where uploading is off), **New memories** (with **since** a day while murmur has not counted for 7 days) and **Brain asked**. What cannot be said reads **not known**. A cell is marked, with a sentence below, when under 90% of the commits have a checkpoint (it says so where Entire is not set up in the project, and **Waiting** is then a `-`), more than 20 wait, or there are commits and no new memory in 7 days. Below are the sessions Entire has of the last 30 days, 20 at first.
+
+![The Agents tab: a table of four repositories, three of them marked with a sentence that says why, and below it the sessions of the last 30 days](assets/dashboard/entire-agents-light.webp#only-light)
+![The Agents tab: a table of four repositories, three of them marked with a sentence that says why, and below it the sessions of the last 30 days](assets/dashboard/entire-agents-dark.webp#only-dark)
+
+A commit's window and a session's page also name a review of their branch, with a link, once the Entire page has loaded the reviews in that browser tab. They ask Entire nothing.
+
 ## Addresses, tabs and Back
 
 A message has its own address, `/chat/t12/m34`, and an open conversation `/chat/t12/c33`, by its first message. Reload, Back, a copied link and a search result open the same place.
 
-Every page has an ordinary address: Overview, Map, Search, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
+A review on the Entire page is `/entire/review/<owner>/<repository>/<number>`, with Entire's number; its other tabs are `/entire/memories` and `/entire/agents`.
+
+Every page has an ordinary address: Overview, Map, Search, Entire, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
 
 The address also holds how a page is shown, so a reload, Back and a copied link show the same:
 
@@ -529,12 +578,14 @@ Each signed-in browser is listed there with **Sign out**. Address, sharing and c
 
 ## Use it on a phone
 
-Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions** and **More** (**Map**, **Search**, **Usage**, **Health**, **Settings**) are in a bar at the bottom, and Chat shows the list or one thread at a time: **Back to threads** returns to the list, whose **People** tab shows people and groups. The **+** button is **New message**.
+Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions** and **More** (**Map**, **Search**, **Entire**, **Usage**, **Health**, **Settings**) are in a bar at the bottom, and Chat shows the list or one thread at a time: **Back to threads** returns to the list, whose **People** tab shows people and groups. The **+** button is **New message**.
 
 ![A group conversation on a phone](assets/dashboard/phone-chat-light.webp#only-light){ width="390" }
 ![A group conversation on a phone](assets/dashboard/phone-chat-dark.webp#only-dark){ width="390" }
 ![Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom](assets/dashboard/phone-overview-light.webp#only-light){ width="390" }
 ![Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom](assets/dashboard/phone-overview-dark.webp#only-dark){ width="390" }
+![A review on a phone: what stops the merge with the buttons Approve and Request changes, the gates and the first finding](assets/dashboard/phone-entire-light.webp#only-light){ width="390" }
+![A review on a phone: what stops the merge with the buttons Approve and Request changes, the gates and the first finding](assets/dashboard/phone-entire-dark.webp#only-dark){ width="390" }
 
 ## Tooltips
 

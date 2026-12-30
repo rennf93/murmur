@@ -7,7 +7,7 @@ import { questionOf } from './handoff.js';
 import { clean, cleanLines } from './models.js';
 import { HANDOFF_ITEMS, HANDOFF_NOTES, HANDOFF_SAID, HANDOFF_SHORT, HANDOFF_TEXT } from './protocol.js';
 import type { HandoffList, HandoffLocal, HandoffResult, HandoffTree } from './protocol.js';
-import { ENTRIES_MAX, git, repoAt } from './work.js';
+import { ENTRIES_MAX, git, repoAt, pooled } from './work.js';
 import type { GitOptions, Repo } from './work.js';
 
 // Of all transcripts together.
@@ -40,7 +40,6 @@ const ADDED = /^(?:If you need specific details from before compaction|The messa
 const SAME_MS = 60_000;
 const REPO_MS = 2000;
 const RUN_MS = 5000;
-const AT_ONCE = 8;
 const COMMITS = 5;
 const DIRTY = 8;
 const NAMES = 10;
@@ -381,13 +380,6 @@ async function below(folder: string): Promise<string[]> {
     level = next;
   }
   return repos;
-}
-
-async function pooled<T>(items: T[], work: (item: T) => Promise<void>): Promise<void> {
-  let next = 0;
-  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-    while (next < items.length) await work(items[next++]!);
-  }));
 }
 
 // A signal that ends with the whole run or after the time of one repository.

@@ -92,6 +92,11 @@ export function runTool(
       return;
     }
     const child = spawn(file, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: 'pipe' });
+    // With too many files open there are no streams either.
+    if (child.pid === undefined) {
+      child.on('error', reject);
+      return;
+    }
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     const max = opts.maxBytes ?? ANSWER_MAX;
@@ -106,7 +111,7 @@ export function runTool(
     };
     const end = (why: string): void => settle(() => {
       try {
-        process.kill(-(child.pid as number), 'SIGKILL');
+        process.kill(-child.pid!, 'SIGKILL');
       } catch {
         // The group is gone already.
       }
@@ -127,7 +132,6 @@ export function runTool(
     child.stderr.on('data', take(err));
     // A tool may end before it has read its input. No stream may end the process: close says how it went.
     for (const stream of [child.stdin, child.stdout, child.stderr]) stream.on('error', () => {});
-    child.on('error', (error) => settle(() => reject(error)));
     child.on('close', (code) => settle(() => resolve({ code, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() })));
     child.stdin.end(opts.input ?? '');
   });

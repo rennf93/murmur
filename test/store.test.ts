@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Store, groupForStarter } from '../src/store.js';
 import { MurmurCore } from '../src/core.js';
+import type { MapResult } from '../src/protocol.js';
 import { usageRows } from './fixtures/usage.js';
 
 let dir: string;
@@ -1806,6 +1807,8 @@ describe('the conversation of a message', () => {
     const question = appendMessage(first, { sender: 'ann', kind: 'question' }).id;
     const other = appendMessage(own, { sender: 'ann', kind: 'question' }).id;
     store.close();
+    // Before the 20,000: each column that goes writes the whole table again.
+    asVersion5();
     const raw = new Database(dbPath);
     const insert = raw.prepare("INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, created_at) VALUES (?, ?, 'ann', 'b', 'b', 0, '[]', 'push', ?, ?, 1)");
     raw.transaction(() => {
@@ -1820,15 +1823,14 @@ describe('the conversation of a message', () => {
     for (const session of ['one', 'two']) {
       raw.prepare("INSERT INTO sessions (client, cli_session_id, handle, host_pid, host_start, started_at, updated_at) VALUES ('claude', ?, 'ann', 1, ?, 1, 1)").run(session, session);
     }
-    raw.close();
-    asVersion5();
-    const old = new Database(dbPath);
-    old.exec('INSERT INTO open_questions (session_id, thread_id, message_id, fresh, window) VALUES (1, ' +
+    raw.exec('INSERT INTO open_questions (session_id, thread_id, message_id, fresh, window) VALUES (1, ' +
       String(first) + ', ' + String(question) + ', 0, 0), (2, ' + String(own) + ', ' + String(other) + ', 1, 1)');
-    old.close();
-    const from = performance.now();
+    raw.close();
+    // Time of the processor: a busy machine makes everything take longer.
+    const from = process.cpuUsage();
     store = Store.open(dbPath);
-    expect(performance.now() - from).toBeLessThan(1000);
+    const { user, system } = process.cpuUsage(from);
+    expect((user + system) / 1000).toBeLessThan(1000);
     const after = [roots(), read('SELECT * FROM open_questions ORDER BY session_id')];
     expect(read('SELECT COUNT(*) AS n FROM messages m JOIN messages p ON p.id = m.in_reply_to WHERE m.root <> p.root')).toEqual([{ n: 0 }]);
     expect(read('SELECT COUNT(*) AS n FROM messages WHERE root IS NULL OR (in_reply_to IS NULL AND root <> id)')).toEqual([{ n: 0 }]);
@@ -2004,30 +2006,47 @@ describe('what the thread pages and the tree read', () => {
     }
   });
 
-  it('reads the tree of 1,200 threads and 10,000 messages in under 100 ms', () => {
+  it('gives an empty first text for a thread that has no message yet', () => {
+    const id = store.createThread('ann', 1);
+    expect(store.headings([id]).get(id)).toMatchObject({ general: null, first: '' });
+  });
+
+  it('reads the tree in step with its size, up to 1,200 threads and 10,000 messages', () => {
     store.close();
-    const raw = new Database(dbPath);
-    const thread = raw.prepare('INSERT INTO threads (created_at, created_by, general) VALUES (1, ?, ?)');
-    const message = raw.prepare("INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, kind, created_at, root) VALUES (?, ?, 'ann', 'hello', 'hello', 0, '[]', 'push', 0, ?, ?, ?)");
-    const delivery = raw.prepare("INSERT INTO deliveries (message_id, recipient, state) VALUES (?, 'ben', ?)");
-    raw.transaction(() => {
-      for (let t = 1; t <= 1200; t += 1) thread.run('ann', t % 2 === 0 ? 1 : null);
-      for (let n = 1; n <= 10_000; n += 1) {
-        message.run((n % 1200) + 1, Math.floor(n / 1200), n % 50 === 0 ? 'question' : null, n, n);
-        delivery.run(n, n % 50 === 0 ? 'queued' : 'acknowledged');
-      }
-    })();
-    raw.close();
-    store = Store.open(dbPath);
-    const core = new MurmurCore(store, { onAppend: () => undefined, onStateChange: () => undefined }, () => 20_000);
-    let found = core.map({ sinceMs: 0, tree: true });
-    // The quickest of five: what else the computer does at that moment is not the query's time.
-    const spent = Array.from({ length: 5 }, () => {
-      const from = performance.now();
-      found = core.map({ sinceMs: 0, tree: true });
-      return performance.now() - from;
-    });
-    expect(Math.min(...spent)).toBeLessThan(100);
+    // Every thread has as many messages in the sixteenth as in the whole.
+    const fill = (threads: number, messages: number, before = { threads: 0, messages: 0 }): void => {
+      const raw = new Database(dbPath);
+      const thread = raw.prepare('INSERT INTO threads (created_at, created_by, general) VALUES (1, ?, ?)');
+      const message = raw.prepare("INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, kind, created_at, root) VALUES (?, ?, 'ann', 'hello', 'hello', 0, '[]', 'push', 0, ?, ?, ?)");
+      const delivery = raw.prepare("INSERT INTO deliveries (message_id, recipient, state) VALUES (?, 'ben', ?)");
+      raw.transaction(() => {
+        for (let t = before.threads + 1; t <= threads; t += 1) thread.run('ann', t % 2 === 0 ? 1 : null);
+        for (let n = before.messages + 1; n <= messages; n += 1) {
+          const [nth, added] = [n - before.messages - 1, threads - before.threads];
+          message.run(before.threads + (nth % added) + 1, Math.floor(nth / added), n % 50 === 0 ? 'question' : null, n, n);
+          delivery.run(n, n % 50 === 0 ? 'queued' : 'acknowledged');
+        }
+      })();
+      raw.close();
+    };
+    // Time of the processor for five reads, the first one of a fresh database left out.
+    const read = (): { found: MapResult; spent: number } => {
+      store = Store.open(dbPath);
+      const core = new MurmurCore(store, { onAppend: () => undefined, onStateChange: () => undefined }, () => 20_000);
+      const found = core.map({ sinceMs: 0, tree: true });
+      const from = process.cpuUsage();
+      for (let i = 0; i < 5; i += 1) core.map({ sinceMs: 0, tree: true });
+      const { user, system } = process.cpuUsage(from);
+      return { found, spent: user + system };
+    };
+    fill(75, 625);
+    const part = read();
+    store.close();
+    fill(1200, 10_000, { threads: 75, messages: 625 });
+    const { found, spent } = read();
     expect([found.threads.length, found.threadsTotal]).toEqual([500, 1200]);
+    // The time for 16 times the messages, so that the speed of the computer does not count, and a loose half second a read for what makes every row dearer.
+    expect(spent / part.spent).toBeLessThan(24);
+    expect(spent / 5 / 1000).toBeLessThan(500);
   });
 });

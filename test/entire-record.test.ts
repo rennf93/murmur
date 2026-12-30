@@ -8,7 +8,7 @@ import { readState, record, sessionEnd } from '../src/entire-record.js';
 import { takeBack } from '../src/entire-setup.js';
 import type { ToolOptions } from '../src/models.js';
 import type { HookEvent } from '../src/protocol.js';
-import { commit, fakeTool, git, newRepo, runOut } from './fixtures/tools.js';
+import { commit, fakeTool, fromChild, git, newRepo, runOut } from './fixtures/tools.js';
 
 // Every process and every file the module reaches for.
 const seen = vi.hoisted(() => ({ processes: [] as string[], files: [] as string[], spawned: [] as string[][] }));
@@ -251,7 +251,7 @@ describe('a hook beside record', () => {
     const text = payload(one);
     await hook('session-end', text);
     expect(events()).toEqual([]);
-    await vi.waitFor(() => expect(behind()).toEqual([{ args: ['entire', 'upload'], input: text, cwd: one, home }]));
+    await fromChild(() => expect(behind()).toEqual([{ args: ['entire', 'upload'], input: text, cwd: one, home }]));
     await sessionEnd(behind()[0]!.input, { env: env(), cwd: one });
     expect(events()).toEqual([['hooks claude-code session-end', one]]);
     expect(uploads()).toBe(1);
@@ -261,7 +261,7 @@ describe('a hook beside record', () => {
     pickAs(place);
     await hook('stop');
     expect(uploads()).toBe(count);
-    if (count > 0) await vi.waitFor(() => expect(behind()).toMatchObject([{ args: ['entire', 'upload'], input: '' }]));
+    if (count > 0) await fromChild(() => expect(behind()).toMatchObject([{ args: ['entire', 'upload'], input: '' }]));
     await hook('prompt');
     expect(uploads()).toBe(count);
   });
@@ -345,7 +345,7 @@ describe('a hook beside record', () => {
     for (const event of ['prompt', 'stop', 'session-end', 'session-start'] as const) await hook(event, text);
     expect(events()).toEqual([]);
     expect(uploads()).toBe(1);
-    await vi.waitFor(() => expect(behind()).toMatchObject([{ input: text }]));
+    await fromChild(() => expect(behind()).toMatchObject([{ input: text }]));
     expect(readState(home).sessions).toEqual({ s1: { mb: 2, at: NOON } });
     // Another session goes on, also one whose transcript is not there.
     await hook('prompt', JSON.stringify({ session_id: 's2', cwd: one, transcript_path: join(root, 'gone') }));
@@ -363,7 +363,7 @@ describe('a hook beside record', () => {
     process.argv[1] = cli;
     await record('session-end', payload(one), { env: env(), cwd: one });
     process.argv[1] = was;
-    await vi.waitFor(() => expect(behind()).toHaveLength(1));
+    await fromChild(() => expect(behind()).toHaveLength(1));
   });
 
   it.each<[string, () => Promise<void>]>([

@@ -30,7 +30,7 @@ export function claudeAnswer(a: { id: string; at: string; input: number; write: 
 }
 
 // One token_count line of a Codex rollout; total is the file's running total.
-export function codexStep(s: { at: string; last: { total: number; cached: number }; total: number }): string {
+export function codexStep(s: { at: string; last: { total: number; cached: number; input?: number }; total: number }): string {
   return JSON.stringify({
     timestamp: s.at,
     type: 'event_msg',
@@ -38,7 +38,7 @@ export function codexStep(s: { at: string; last: { total: number; cached: number
       type: 'token_count',
       info: {
         total_token_usage: { total_tokens: s.total },
-        last_token_usage: { total_tokens: s.last.total, cached_input_tokens: s.last.cached },
+        last_token_usage: { total_tokens: s.last.total, cached_input_tokens: s.last.cached, input_tokens: s.last.input },
       },
     },
   });

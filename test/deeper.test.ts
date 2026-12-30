@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { goDeeper } from '../src/deeper.js';
 import type { Deeper } from '../src/protocol.js';
-import { fakeTool, newRepo, runOut, textOf } from './fixtures/tools.js';
+import { fakeTool, fromChild, newRepo, runOut, textOf } from './fixtures/tools.js';
 
 const root = mkdtempSync(join(tmpdir(), 'md-'));
 const folder = join(root, 'work');
@@ -166,7 +166,7 @@ describe('the deeper search', () => {
     await runOut(() => textOf(join(tool.bin, 'pid')) !== '' && textOf(join(tool.bin, 'up')) !== '', 6000);
     expect((await asked).notes).toEqual(['Brain: did not answer in 2 s', 'Entire: did not answer in 6 s']);
     const pid = Number(textOf(join(tool.bin, 'pid')));
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+    await fromChild(() => expect(() => process.kill(pid, 0)).toThrow());
   });
 
   it('names a missing entire', async () => {

@@ -1100,7 +1100,7 @@ async function cmdDashboard(args: string[], out: Sink, err: Sink, open: (url: st
   const { startDashboard } = await import('./dashboard.js');
   let dash: Awaited<ReturnType<typeof startDashboard>>;
   try {
-    dash = await startDashboard(client, { port, access, busToken: token, login: loginService() });
+    dash = await startDashboard(client, { port, access, busToken: token, login: loginService(), log: out });
   } catch (e) {
     client.close();
     if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') {

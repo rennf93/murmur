@@ -26,7 +26,8 @@ const input = fs.readFileSync(0, 'utf8');
 const say = (...lines) => process.stdout.write(lines.map((l) => typeof l === 'string' ? l : JSON.stringify(l)).join('\\n') + '\\n');
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), env: process.env, input }) + '\\n');
 ${body}`);
-  return { calls: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Call) : []) };
+  // A line without its end is still being written.
+  return { calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as Call) : []) };
 }
 
 // Real git, without the machine's own settings.
@@ -70,6 +71,9 @@ export function checkpointRef(dir: string, id: string, files: Record<string, str
 }
 
 export const textOf = (file: string): string => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+
+// Waits for what a process of its own does. How long that takes depends on the computer, so the minute only ends a wait for nothing.
+export const fromChild = <T>(check: () => T): Promise<T> => vi.waitFor(check, { interval: 5, timeout: 60_000 });
 
 // Lets a tool's time run out only once ready says so: how long it takes to start depends on the computer.
 // The caller faked the timers before it started the tool.

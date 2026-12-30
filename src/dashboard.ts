@@ -12,6 +12,8 @@ import { AssistantFile, BAD_KEY, likelyTokens, offSetup, validKey, validLimit, v
 import { WorkFile, offWork } from './commits.js';
 import type { Plan } from './entire-choose.js';
 import type { EntireFile } from './entire.js';
+import type { EntireOptions } from './entire-api.js';
+import type { EntirePage } from './entire-view.js';
 import type { AssistantSetup } from './assistant.js';
 import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } from './address.js';
 import type { Lookup } from './address.js';
@@ -19,7 +21,7 @@ import type { LoginService } from './at-login.js';
 import { isBrokerDown } from './client.js';
 import { isRemoteHome } from './config.js';
 import { thisMachine } from './machine.js';
-import { PROVIDERS, isLocal } from './models.js';
+import { PROVIDERS, findTool, isLocal } from './models.js';
 import { RULES as SUMMARY_RULES } from './handoff-summary.js';
 import { NO_GROUP, NtfyFile, TOKEN_RE, TOPIC_RE, newTopic, topicOf, validServer } from './ntfy.js';
 import type { NtfySetup } from './ntfy.js';
@@ -51,6 +53,10 @@ export interface DashboardOptions {
   assetsDir?: URL;
   pollMs?: number;
   pingMs?: number;
+  // Where the entire command is looked for, and how long it may take.
+  entire?: EntireOptions;
+  // Takes one line for each decision of the owner on the Entire page.
+  log?: (text: string) => void;
 }
 
 export interface Dashboard {
@@ -100,6 +106,7 @@ const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: Reg
   { at: /^\/group\/([^/]+)(?:\/(?:threads|conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
   { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },
   { at: /^\/session\/([^/]+)(?:\/rename)?$/, page: 'session', rail: 'sessions', name: HANDLE_RE },
+  { at: /^\/entire(?:\/reviews|\/memories|\/agents|\/review\/(?!\.)[\w.-]+\/(?!\.)[\w.-]+\/\d+)?$/, page: 'entire', rail: 'entire' },
   { at: /^\/usage$/, page: 'usage', rail: 'usage' },
   { at: /^\/health$/, page: 'health', rail: 'health' },
   { at: /^\/settings$/, page: 'settings', rail: 'settings' },
@@ -147,8 +154,8 @@ function asset(type: string, body: Buffer): Asset {
   return { type, body, etag: '"' + createHash('sha256').update(body).digest('base64url') + '"' };
 }
 
-// frame.html with each page's parts put in.
-function loadPages(dir: string): Map<string, Asset> {
+// frame.html with each page's parts put in; with or without the rail's entry for Entire.
+function loadPages(dir: string, entire: boolean): Map<string, Asset> {
   const read = (file: string): string => {
     try {
       return readFileSync(join(dir, file), 'utf8');
@@ -163,13 +170,14 @@ function loadPages(dir: string): Map<string, Asset> {
     }
     return html.replace(find, () => text);
   };
-  const frame = read('frame.html');
+  const whole = read('frame.html');
+  const frame = entire ? whole : whole.replace(/[ \t]*<a [^>]*class="r-entire"[\s\S]*?<\/a>\n?/, '');
   const pages = new Map<string, Asset>();
   for (const { page, rail } of [...ROUTES, MISSING]) {
     const file = 'pages/' + page + '.html';
     const piece = read(file);
     let html = frame;
-    if (rail !== '') {
+    if (rail !== '' && (entire || rail !== 'entire')) {
       const link = ' href="%ROOT%' + rail + '"';
       html = swap(html, link, link + ' aria-current="page"');
     }
@@ -314,7 +322,10 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   const login = opts.login ?? null;
   const dir = fileURLToPath(opts.assetsDir ?? new URL('../dashboard/', import.meta.url));
   // Pages first: their error names the file that is not there.
-  const pages = loadPages(dir);
+  const withEntire = loadPages(dir, true);
+  const without = loadPages(dir, false);
+  // Chosen for each request: installing Entire needs no restart.
+  const pagesNow = (): Map<string, Asset> => (findTool('entire', opts.entire) === null ? without : withEntire);
   const assets = loadAssets(dir);
   const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   const pollMs = opts.pollMs ?? 1000;
@@ -342,6 +353,14 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     return t.messages.reduce((max, m) => Math.max(max, m.id), 0);
   };
 
+  // To every open page.
+  const broadcast = (event: string, data: object): void => {
+    const frame = 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n';
+    for (const s of streams.keys()) {
+      s.write(frame);
+    }
+  };
+
   const poll = async (): Promise<void> => {
     if (polling) {
       return;
@@ -358,18 +377,12 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       lastChange = r.change ?? null;
       // Before anything goes out, so another machine gets no more of it.
       cutIfOff();
-      const send = (event: string, m: MessageFull): void => {
-        const frame = 'event: ' + event + '\ndata: ' + JSON.stringify(m) + '\n\n';
-        for (const s of streams.keys()) {
-          s.write(frame);
-        }
-      };
       for (const m of r.messages) {
         lastId = m.id;
-        send('message', m);
+        broadcast('message', m);
       }
       for (const m of r.changed ?? []) {
-        send('change', m);
+        broadcast('change', m);
       }
     } catch {
       // A broker hiccup or a broker that is away skips this tick.
@@ -1202,6 +1215,61 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
   };
 
+  // What Entire answered last, kept as long as the dashboard runs. Loaded on first use, like the rest of Entire.
+  let page: Promise<EntirePage> | null = null;
+  const entirePage = (): Promise<EntirePage> => (page ??= import('./entire-view.js').then(({ EntirePage: Page }) => new Page({
+    ...opts.entire, home: access.home, request: (msg) => client.request(msg), changed: (part) => {
+      cutIfOff();
+      broadcast('entire', { part });
+    },
+  })));
+
+  const lookEntire = async (path: string, q: URLSearchParams): Promise<unknown> => {
+    const again = flag(q, 'again');
+    const { FACT, OWNER_REPO } = await import('./entire-api.js');
+    if (path === '/api/entire/reviews') {
+      const page = await entirePage();
+      return { ...page.reviews(again), noEgress: page.noEgress };
+    }
+    if (path === '/api/entire/agents') {
+      return (await entirePage()).agents(again);
+    }
+    if (path === '/api/entire/memories') {
+      const words = q.get('q') ?? '';
+      if (words.length > 300) {
+        throw new MurmurError('bad_request', 'q must be at most 300 characters');
+      }
+      return (await entirePage()).memories({ q: words, repo: q.get('repo') ?? '', kind: q.get('kind') ?? '', all: flag(q, 'all') }, again);
+    }
+    if (path === '/api/entire/memory') {
+      const [id, at] = [q.get('id') ?? '', q.get('repo') ?? ''];
+      if (!FACT.test(id) || !OWNER_REPO.test(at)) {
+        throw new MurmurError('bad_request', 'a memory needs its id and its repository');
+      }
+      return (await entirePage()).memory(id, at, again);
+    }
+    const [owner, repo, number] = [q.get('owner') ?? '', q.get('repo') ?? '', int(q, 'number') ?? 0];
+    if (!OWNER_REPO.test(owner + '/' + repo) || number < 1) {
+      throw new MurmurError('bad_request', 'a review needs an owner, a repository and its number');
+    }
+    return (await entirePage()).review(owner, repo, number, again);
+  };
+
+  // From any signed-in browser, like a message. The line holds no text of anybody.
+  const decideEntire = async (body: unknown, me: string): Promise<unknown> => {
+    const [{ decide, decisionOf }, { decideMemory, isOnMemory, memoryDecisionOf }] = await Promise.all([import('./entire-act.js'), import('./entire-keep.js')]);
+    const d = isOnMemory(body) ? memoryDecisionOf(body) : decisionOf(body);
+    if (typeof d === 'string') {
+      throw new MurmurError('bad_request', d);
+    }
+    const who = access.browsers().find((b) => b.id === me)!.name;
+    const entire = await entirePage();
+    const [done, about] = 'id' in d ? [await decideMemory(entire, d), [d.repo, d.id, d.at.join(' and ')]] : [await decide(entire, d), [d.owner + '/' + d.repo, d.number, d.seen.head]];
+    opts.log?.([new Date().toISOString(), who, d.do, ...about, done.ok ? 'done' : done.why].join(' | ') + '\n');
+    // Only an answer from after this shows what the decision came to.
+    return { ...done, at: Date.now() };
+  };
+
   // The access routes need no broker. Undefined: not one of them.
   const accessRoute = async (method: string, path: string, q: URLSearchParams, req: IncomingMessage, me: string): Promise<unknown> => {
     const here = isOwnConnection(req.socket.remoteAddress, req.socket.localAddress);
@@ -1224,6 +1292,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     if (method === 'GET' && path === '/api/entire') {
       return entireView(here);
+    }
+    if (method === 'GET' && ['/api/entire/reviews', '/api/entire/review', '/api/entire/memories', '/api/entire/memory', '/api/entire/agents'].includes(path)) {
+      return lookEntire(path, q);
     }
     if (method === 'GET' && path === '/api/handoff') {
       const session = q.get('session') ?? '';
@@ -1261,6 +1332,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       case '/api/entire/off':
         onlyHere();
         return writeEntireRoute(path, await readJson(req));
+      case '/api/entire/act':
+        return decideEntire(await readJson(req), me);
       case '/api/commit/open': {
         onlyHere();
         const b = await readJson(req);
@@ -1319,13 +1392,13 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     const reads = method === 'GET' || method === 'HEAD';
     if (reads) {
       const page = pageAt(url.pathname);
-      const found = page === undefined ? assets.get(url.pathname) : pages.get(page);
+      const found = page === undefined ? assets.get(url.pathname) : pagesNow().get(page);
       if (found !== undefined) {
         sendAsset(req, res, 200, found);
         return;
       }
       if (!url.pathname.startsWith('/api/')) {
-        sendAsset(req, res, 404, pages.get(MISSING.page) as Asset);
+        sendAsset(req, res, 404, pagesNow().get(MISSING.page) as Asset);
         return;
       }
     }
@@ -1429,6 +1502,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       clearInterval(sweeper);
       stopTimers();
       endStreams();
+      (await page)?.stop();
       quietly(() => {
         access.removePage();
       });

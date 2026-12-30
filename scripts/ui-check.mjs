@@ -21,7 +21,7 @@ const DOWN = '.page, .win-body, .dialog, .menu, .tv-pop';
 // Wider than a phone, and the details of a thread still open over it.
 const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
-const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'handoff-session', 'handoff-summary'];
+const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'entire-search', 'entire-review', 'entire-asks', 'entire-except', 'entire-win-approve', 'entire-win-request', 'entire-win-merge', 'entire-win-ready', 'entire-win-withdraw', 'entire-answer', 'entire-approved', 'entire-mem-found', 'entire-mem-open', 'entire-mem-replace', 'entire-mem-half', 'entire-agents', 'entire-nothing', 'entire-quiet', 'handoff-session', 'handoff-summary'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -34,6 +34,7 @@ const PAGES = [
   ['group/team-api/settings', 'group', '.set-sec'],
   ['sessions', 'sessions', '.tbl tbody tr, .card-grid > *'],
   ['session/load-tester', 'session', '.att'],
+  ['entire', 'entire', '.en-row'],
   ['usage', 'usage', '.tbl tbody tr'],
   ['health', 'health', '.mach'],
   ['settings', 'settings', '.set-row'],
@@ -540,7 +541,8 @@ const WHOLE = `(async () => {
   ask('May I merge the rate limit headers into the release branch before the freeze on Friday?');
   ask('Which branch first?\\nCHOICE: ' + branch + 'a | ' + branch + 'b');
   await loadInbox();
-  const all = () => [...document.querySelectorAll('.ask-said:not([hidden]), .att-t b.whole, .ask .ans-b')];
+  // A row that leaves the list folds to nothing meanwhile.
+  const all = () => [...document.querySelectorAll('.ask-said:not([hidden]), .att-t b.whole, .ask .ans-b')].filter((n) => !n.closest('[inert]'));
   for (let i = 0; i < 200 && all().filter((n) => n.textContent.includes(branch) || n.textContent.includes('freeze')).length < 4; i++) {
     await new Promise((done) => setTimeout(done, 25));
   }
@@ -823,7 +825,306 @@ const JOINED_OVERVIEW = `run:(async () => {
   const link = await a.until('the link', () => [...row.querySelectorAll('.ans-q a')].find((n) => n.textContent === 'Sent just before'));
   if (!link.pathname.endsWith('/chat/t180/m' + a.did.id)) throw new Error('it leads to ' + link.pathname);
 })()`;
+const SEARCH = `(() => {
+  const box = document.querySelector('.en-list input[type=search]');
+  box.value = 'theme';
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+})()`;
+// With Entire's answer held back the page stands: rail, tabs, head and skeleton, and nothing is claimed.
+const HELD = `(() => {
+  for (const [what, selector] of [['the rail entry', '.rail .r-entire'], ['the tab', '.en-head [role=tab]'], ['Refresh', '.en-head button'], ['the search', '.en-list input']]) {
+    if (!document.querySelector(selector)) throw new Error(what + ' is missing while the answer is held back');
+  }
+  if (document.querySelector('.en-list').textContent.includes('Nothing needs you')) throw new Error('it says that nothing needs you before it knows');
+})()`;
+// Beside the list a wide screen says what to do; a narrow one shows the list alone.
+const NONE_PICKED = `(() => {
+  const shown = !!document.querySelector('.en-review .empty')?.checkVisibility();
+  if (shown !== (innerWidth >= 1280)) throw new Error('No review selected is ' + (shown ? 'there' : 'missing') + ' at ' + innerWidth);
+})()`;
+// Before the first search: the newest ones by repository, where a search would send its words, and a hint that is not cut.
+const FIRST_SEARCH = (want) => `(() => {
+  const said = document.querySelector('.en-mems .en-egress').textContent;
+  if (!said.startsWith('${want}')) throw new Error('it says: ' + said);
+  const times = [...document.querySelectorAll('.en-mems .en-group')].map((group) => [...group.querySelectorAll('.en-mem time')].map((n) => Date.parse(n.dateTime)));
+  if (times.length !== 4 || times.some((own, i) => own.length > 3 || own.some((t, k) => t > own[k - 1]) || own[0] > times[i - 1]?.[0])) {
+    throw new Error('not the newest of each repository first: ' + JSON.stringify(times));
+  }
+  const box = document.querySelector('.en-mems input[type=search]');
+  const css = getComputedStyle(box);
+  const pen = document.createElement('canvas').getContext('2d');
+  pen.font = css.font;
+  const [needs, has] = [pen.measureText(box.placeholder).width, box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)];
+  // The letters of another computer may be wider.
+  if (needs > has * 0.85) throw new Error('the hint is cut: ' + Math.round(needs) + ' px in ' + Math.round(has));
+})()`;
+const MEM = (n) => `.en-mem[data-id$="${String(n).padStart(6, '0')}"]`;
+// The way from a repository's heading to more of it.
+const MORE_OF = `go:Promise.resolve(document.querySelector('[data-k="more:ada/harbor"]').getAttribute('href').replace(/^\\//, ''))`;
+const ONE_REPO = `run:(async () => {
+  for (let i = 0; i < 200 && !document.querySelector('.en-mem'); i++) await new Promise((next) => setTimeout(next, 25));
+  const [rows, heads] = ['.en-mem', '.en-repo'].map((n) => document.querySelectorAll('.en-mems ' + n).length);
+  const chosen = document.querySelector('.en-mems .en-menu').textContent;
+  if (rows !== 5 || heads || chosen !== 'harbor') throw new Error('more of harbor: ' + [rows, heads, chosen].join());
+})()`;
+// Later answers bring ten newer ones: they go in above, and the opened row stays where it is read, also when it is no longer among them.
+const STAYS_PUT = (n) => `run:(async () => {
+  const { redraw } = await import('/state.js');
+  const row = () => document.querySelector('${MEM(n)}');
+  const top = row().getBoundingClientRect().top;
+  const real = window.fetch;
+  window.fetch = async (url, o) => {
+    const answer = await real(url, o);
+    if (!String(url).includes('api/entire/memories?')) return answer;
+    const got = await answer.json();
+    const newer = Array.from({ length: 10 }, (_, i) => ({ ...got.value.rows[0], id: 'fact:' + String(900 + i).padStart(24, '0'), at: Date.now() }));
+    got.value.rows = [...newer, ...got.value.rows.filter((r) => !r.id.endsWith('${String(n).padStart(6, '0')}'))];
+    return { ok: true, status: 200, json: async () => ({ ...got, at: Date.now() }) };
+  };
+  redraw('entire', 'memories');
+  for (let i = 0; i < 200 && !document.querySelector('${MEM(900)}'); i++) await new Promise((next) => setTimeout(next, 25));
+  if (!document.querySelector('${MEM(900)}')) throw new Error('the newer ones never came');
+  if (!row()?.querySelector('[aria-expanded="true"]')) throw new Error('the opened row is gone');
+  const moved = row().getBoundingClientRect().top - top;
+  if (Math.abs(moved) > 1) throw new Error('the opened row moved by ' + Math.round(moved) + ' px');
+})()`;
+// Every five seconds the page asks again. A row that says the same stays, or a press on it would be lost.
+const SAME_ROWS = `run:(async () => {
+  const { redraw, state } = await import('/state.js');
+  const row = document.querySelector('.mach');
+  for (const m of state.health.machines) m.heardAt += 50;
+  redraw('health');
+  if (!row.isConnected) throw new Error('the machines are drawn anew though they say the same');
+})()`;
+// A project that keeps its checkpoints here has many of them, and nothing is wrong with it.
+const KEPT_HERE = `(() => {
+  const own = [...document.querySelectorAll('.en-agents tbody')].find((t) => t.textContent.includes('docs-site')).textContent;
+  if (!own.includes('kept here') || own.includes('Needs a look')) throw new Error('docs-site says: ' + own);
+})()`;
+const NOT_SET_UP = `(() => {
+  const own = [...document.querySelectorAll('.en-agents tbody')].find((t) => t.textContent.includes('sandbox'));
+  const waits = own.querySelector('[data-l="Waiting"]').textContent;
+  if (waits !== '-' || !own.textContent.includes('Entire is not set up in this project.')) throw new Error('sandbox says: ' + own.textContent);
+})()`;
+const MANY = `(() => {
+  const n = document.querySelectorAll('.en-row').length;
+  if (n !== 63) throw new Error(n + ' rows, not 63');
+})()`;
+const BACK = `(async () => {
+  for (let i = 0; i < 200 && document.querySelector('.en-open'); i++) await new Promise((done) => setTimeout(done, 25));
+  if (document.querySelector('.en-open') || !document.querySelector('.en-list').checkVisibility()) throw new Error('Back does not give the list again');
+})()`;
+const UNLOOKED = `(() => {
+  const said = document.querySelector('.en-top').textContent;
+  if (said !== '3 could not be looked at.') throw new Error('it says: ' + said);
+})()`;
+const MERGED = `(async () => {
+  for (let i = 0; i < 200 && !document.querySelector('.en-review .en-stop'); i++) await new Promise((done) => setTimeout(done, 25));
+  const review = document.querySelector('.en-review');
+  if (!review.textContent.includes('This review is merged.')) throw new Error('it does not say that it is merged');
+  if (review.querySelector('[aria-label=Gates]')) throw new Error('a merged review shows gates');
+})()`;
+const EXCEPT = `(() => {
+  const said = document.querySelector('.en-except').textContent;
+  if (said !== 'Nothing needs you, except 2 dependency updates that wait for your approval') throw new Error('it says: ' + said);
+})()`;
+// Waits in the page; `post` counts what was sent to decide.
+const ACTS = `const until = async (what, find) => { for (let i = 0; i < 200; i++) { const got = find(); if (got) return got;
+    await new Promise((done) => setTimeout(done, 25)); } throw new Error('never: ' + what); };
+  const later = (ms) => new Promise((done) => setTimeout(done, ms));
+  const button = (what) => until(what, () => document.querySelector('.en-review [data-k="do:' + what + '"]:not([disabled])'));
+  const open = () => document.querySelector('#confirm-layer.open');
+  const tap = (node) => { node.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); node.click(); };
+  // The clock stands still between the two: on a busy computer 100 ms can become the 400 after which a second press counts.
+  const twice = async (first, second) => { const clock = Date.now; const now = clock(); Date.now = () => now; first(); await later(100); second(); Date.now = clock; };
+  let sent = 0;
+  const real = window.fetch;
+  window.fetch = (to, o) => { if (String(to).includes('entire/act')) sent++; return real(to, o); };`;
+const act = (body) => 'run:(async () => { ' + ACTS + body + ' })()';
+// The window's button after its first 400 ms.
+const AGREE = `await until('the window', open); await later(450); document.querySelector('#confirm-ok').click();`;
+const decides = (what, says) => act(`(await button('${what}')).click(); ${AGREE}
+  await until('the line', () => document.querySelector('.en-said')?.textContent.includes(${JSON.stringify('SAYS')}));`.replace('SAYS', says));
+// Everything the window says and both buttons are on screen without scrolling.
+const IN_VIEW = act(`await until('the window', open); await later(400);
+  for (const n of document.querySelectorAll('#confirm-title, .en-win > *, #confirm-cancel, #confirm-ok')) {
+    const r = n.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) throw new Error('off screen: ' + n.textContent);
+  }`);
+const TWICE = act(`for (const what of ['approve', 'request_changes']) {
+    const b = await button(what); await twice(() => tap(b), () => tap(b)); await later(450);
+    if (open()) { document.querySelector('#confirm-cancel').click(); await later(300); }
+  }
+  const answer = await until('Answer', () => document.querySelector('.en-review [data-k^="answer:"]'));
+  await twice(() => tap(answer), () => tap(document.querySelector('.en-review [data-k^="resolve:"]')));
+  await later(300);
+  if (sent) throw new Error('a double press sent ' + sent);
+  (await button('approve')).click(); await until('the window', open); await later(450);
+  const ok = document.querySelector('#confirm-ok'); tap(ok); tap(ok); await later(300);
+  if (sent !== 1) throw new Error('the window sent ' + sent);`);
+// The head moves while the window is open: what is sent as seen is the one the window was opened on.
+const SEEN = act(`(await button('approve')).click(); await until('the window', open);
+  const fetched = window.fetch; const posted = [];
+  window.fetch = async (to, o) => {
+    if (String(to).includes('entire/act')) posted.push(JSON.parse(o.body));
+    const res = await fetched(to, o);
+    if (!String(to).includes('entire/review?')) return res;
+    const got = await res.json(); got.value.head = 'f'.repeat(40);
+    return { ok: res.ok, status: res.status, json: async () => got };
+  };
+  document.querySelector('.en-head button').click();
+  await until('the new head', () => document.querySelector('.en-review .en-line code')?.textContent === 'fffffff');
+  ${AGREE}
+  await until('the decision', () => posted.length);
+  if (!posted[0].seen.head.startsWith('ed5bebe')) throw new Error('sent as seen: ' + posted[0].seen.head);`);
+const OFF = act(`(await button('approve')).click(); ${AGREE}
+  await later(300);
+  if (document.querySelector('.en-review [data-k="do:approve"]:not([disabled])')) throw new Error('a button works with no answer yet');`);
+const ONLY = act(`await button('merge');
+  const got = [...document.querySelectorAll('.en-review [data-k^="do:"]')].map((b) => b.dataset.k.slice(3)).join();
+  if (got !== 'request_changes,merge') throw new Error('the buttons are ' + got);`);
+const AT = (path) => 'entire/review/ada/' + path;
+const WINDOWS = [['approve', 'harbor/83', 'approve'], ['request', 'harbor/83', 'request_changes'], ['merge', 'harbor/61', 'merge'], ['ready', 'shop-api/40', 'ready']];
+const DECIDING = [
+  ...WINDOWS.map(([name, path, what]) => ['entire-win-' + name, AT(path), '.en-acts', ['press:[data-k="do:' + what + '"]', IN_VIEW]]),
+  ['entire-win-withdraw', AT('harbor/83'), '.en-acts', [decides('approve', 'Approved.'), act(`(await button('withdraw')).click();`), IN_VIEW]],
+  ['entire-approved', AT('harbor/83'), '.en-acts', [decides('approve', 'Approved. web-builder was told.')]],
+  ['entire-merged-now', AT('harbor/61'), '.en-acts', [decides('merge', 'Merged into release/2.4.'), act(`await until('it to leave the list',
+    () => !document.querySelector('[data-k="r:ada/harbor/61"]'));`)]],
+  ['entire-moved', AT('web-app/52'), '.en-acts', [decides('approve', 'The branch moved to 1a2b3c4 since you looked. Nothing was decided.')]],
+  ['entire-unsure', AT('web-app/71'), '.en-acts', [decides('approve', 'Entire has not answered. It may have done it.')]],
+  ['entire-off', AT('shop-api/90'), '.en-acts', [OFF]],
+  ['entire-answer', AT('harbor/83'), '.en-acts', ['press:.en-review [data-k^="answer:"]', '.en-why input']],
+  ['entire-twice', AT('harbor/83'), '.en-acts', [TWICE]],
+  ['entire-only', AT('web-app/84'), '.en-acts', [ONLY]],
+  ['entire-seen', AT('harbor/83'), '.en-acts', [SEEN]],
+];
+// The memories and agents of the Entire page. A row is named by the end of its memory's id.
+const openMem = (n) => [`press:${MEM(n)} .en-mem-text`, `${MEM(n)} .en-links, ${MEM(n)} .en-acts, ${MEM(n)} .en-chain`];
+const SAID = (n, text) => `run:(async () => {
+  const line = () => document.querySelector(${JSON.stringify(MEM(n) + ' .en-said')})?.textContent ?? '';
+  for (let i = 0; i < 200 && !line().startsWith(${JSON.stringify(text)}); i++) await new Promise((done) => setTimeout(done, 25));
+  if (!line().startsWith(${JSON.stringify(text)})) throw new Error('it says: ' + line());
+})()`;
+const ONE_KEEP = `run:(async () => {
+  const sent = [];
+  const fetched = window.fetch;
+  window.fetch = (url, o) => { if (String(url).includes('api/entire/act')) sent.push(o.body); return fetched(url, o); };
+  const keep = document.querySelector('.en-acts button');
+  keep.click();
+  keep.click();
+  await new Promise((done) => setTimeout(done, 200));
+  if (sent.length !== 1) throw new Error(sent.length + ' requests for a double press');
+})()`;
+const ALL = 'entire/memories?q=a&all=1';
+const FOCUSED = (selector) => `run:(() => {
+  if (!document.activeElement.matches(${JSON.stringify(selector)})) throw new Error('focus is on ' + document.activeElement.outerHTML.slice(0, 80));
+})()`;
+const BACK_SHUTS = `run:(async () => {
+  const sent = [];
+  const fetched = window.fetch;
+  window.fetch = (url, o) => { if (String(url).includes('api/entire/act')) sent.push(o.body); return fetched(url, o); };
+  dispatchEvent(new PopStateEvent('popstate'));
+  await new Promise((done) => setTimeout(done, 500));
+  if (document.getElementById('confirm-layer').classList.contains('open')) throw new Error('the window stayed');
+  if (sent.length) throw new Error('Back sent it');
+})()`;
+const TYPE = (text) => `run:(() => {
+  const field = document.getElementById('en-new');
+  field.value = ${JSON.stringify(text)};
+  field.dispatchEvent(new Event('input'));
+  document.getElementById('confirm-cancel').click();
+})()`;
+const KEPT_TEXT = (text) => `run:(() => {
+  const got = document.getElementById('en-new').value;
+  if (got !== ${JSON.stringify(text)}) throw new Error('the field holds: ' + got);
+  if (document.getElementById('confirm-ok').disabled) throw new Error('Replace is off for a changed text');
+})()`;
+const ELSEWHERE = `run:(() => {
+  document.querySelector('.en-acts button').click();
+  document.querySelector('.en-mems input[type=search]').focus();
+})()`;
+const HIGH = (selector) => `run:(() => {
+  const low = [...document.querySelectorAll(${JSON.stringify(selector)})].map((b) => [b.textContent, b.getBoundingClientRect().height])
+    .filter(([, height]) => height < 43.9);
+  if (!document.querySelector(${JSON.stringify(selector)}) || low.length) throw new Error('too low to tap: ' + JSON.stringify(low));
+})()`;
+// Every address the page asks, noted before the demo puts its own fetch in place.
+const NOTED = `window.__asked = [];
+  let real = window.fetch;
+  Object.defineProperty(window, 'fetch', { configurable: true, get: () => real,
+    set: (next) => { real = (url, o) => { window.__asked.push(String(url)); return next(url, o); }; } });`;
+const UNASKED = `run:(() => {
+  if (!window.__asked.length) throw new Error('nothing was noted');
+  const entire = window.__asked.filter((u) => u.includes('api/entire'));
+  if (entire.length) throw new Error('this page asks ' + entire.join(', '));
+})()`;
+const AGAIN_BACK = `run:(async () => {
+  const box = () => document.querySelector('.en-mems input[type=search]');
+  const until = async (what, done) => {
+    for (let i = 0; i < 200 && !done(); i++) await new Promise((next) => setTimeout(next, 25));
+    if (!done()) throw new Error(what);
+  };
+  const ask = (words) => { box().value = words; box().form.requestSubmit(); };
+  const found = () => [...document.querySelectorAll('.en-mem-text')].map((n) => n.textContent).join('|');
+  ask('tide');
+  await until('no tides', () => found().includes('Tide'));
+  ask('berths');
+  await until('no berths', () => found().startsWith('Berths'));
+  history.back();
+  await until('Back does not bring the search before it: ' + box().value + ' ' + found(), () => box().value === 'tide' && found().startsWith('Tide'));
+})()`;
+const MEMORY_STATES = [
+  ['entire-mem-back', 'entire/memories', '.en-mems input', [AGAIN_BACK]],
+  ['entire-mem-review', 'entire/review/ada/harbor/83', '.en-review .en-mem', ['press:.en-review .en-mem-text', '.en-review .en-mem .en-acts']],
+  // A decision on a memory and one on the review it stands in: each keeps its own line, and both survive a change of page.
+  ['entire-both', 'entire/review/ada/harbor/83', '.en-review .en-mem', ['press:.en-review .en-mem-text', `press:.en-review ${MEM(1)} [data-k^="retract:"]`,
+    '#confirm-layer.open .en-old', act(AGREE), SAID(1, 'Retracted'), decides('approve', 'Approved.'), SAID(1, 'Retracted'),
+    'go:Promise.resolve("entire/memories")', '.en-mems input', 'go:Promise.resolve("entire/review/ada/harbor/83")',
+    '.en-review [data-k="do:withdraw"]', 'press:.en-review .en-mem-text', '.en-review .en-mem .badge']],
+  ['entire-mem-commit', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} .en-links button`, '.layer.open .en-kept a']],
+  ['entire-mem-session', 'entire', '.en-row', ['init:' + NOTED, 'go:Promise.resolve("session/web-builder")', '.en-kept a', 'run:new Promise((done) => setTimeout(done, 600))', UNASKED], '.en-kept'],
+  ['entire-mem-start', 'entire/memories', '.en-mem', []],
+  ['entire-mem-more-of', 'entire/memories', '.en-mem', [MORE_OF, ONE_REPO]],
+  ['entire-mem-later', 'entire/memories?demo=asking', '.en-mem', [...openMem(3), STAYS_PUT(3)]],
+  ['entire-mem-empty', 'entire/memories?demo=none', '.en-mems .en-body p', []],
+  ['entire-mem-found', ALL, '.en-mem', []],
+  ['entire-mem-open', ALL, '.en-mem', openMem(1)],
+  ['entire-mem-chain', ALL, '.en-mem', openMem(4)],
+  ['entire-mem-keep', ALL, '.en-mem', [...openMem(1), ONE_KEEP, SAID(1, 'Kept.'), FOCUSED('.en-said')]],
+  ['entire-mem-elsewhere', ALL, '.en-mem', [...openMem(1), ELSEWHERE, SAID(1, 'Kept.'), FOCUSED('input[type=search]')]],
+  ['entire-mem-window-back', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', BACK_SHUTS]],
+  ['entire-mem-draft', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} [data-k^="replace:"]`, '#confirm-layer.open textarea', TYPE('Half a new text'),
+    `press:${MEM(1)} [data-k^="replace:"]`, '#confirm-layer.open textarea', KEPT_TEXT('Half a new text')]],
+  ['entire-mem-phone', ALL, '.en-mem', ['touch:', 'size:390', ...openMem(7), HIGH(`${MEM(7)} .en-acts .btn`),
+    `press:${MEM(7)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', act(AGREE), SAID(7, 'Retracted online.'), HIGH(`${MEM(7)} .en-acts .btn`)]],
+  ['entire-mem-replace', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} [data-k^="replace:"]`, '#confirm-layer.open textarea', IN_VIEW]],
+  ['entire-mem-retract', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', IN_VIEW]],
+  ['entire-mem-half', ALL, '.en-mem', [...openMem(7), `press:${MEM(7)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', act(AGREE), SAID(7, 'Retracted online.'),
+    `${MEM(7)} [data-k^="retractHere:"]:not(:disabled)`,
+    'go:Promise.resolve("entire/memories?q=a&all=1")', ...openMem(7), `press:${MEM(7)} [data-k^="retractHere:"]:not(:disabled)`, '#confirm-layer.open .en-old', IN_VIEW, act(AGREE), SAID(7, 'On this computer it failed'),
+    `${MEM(7)} [data-k^="retractHere:"]:not(:disabled)`]],
+  ['entire-mem-unsure', 'entire/memories?q=a&demo=unsure', '.en-mem', [`press:${MEM(1)} .en-mem-text`, `${MEM(1)} .note-l a`, `no:.en-acts`]],
+  ['entire-mem-noegress', 'entire/memories?q=a&demo=noegress', '.en-mem', [`press:${MEM(1)} .en-mem-text`, `${MEM(1)} .note-l a`, `no:.en-acts`]],
+  ['entire-mem-long', 'entire/memories?q=a&demo=long', '.en-mem', [`press:${MEM(90)} .en-mem-text`, `${MEM(90)} .en-acts`,
+    `press:${MEM(90)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', IN_VIEW]],
+  ['entire-mem-first', 'entire/memories', '.en-mem', ['size:320', 'run:' + FIRST_SEARCH('Search the memories of your repositories, on this computer and online. A search sends')]],
+  ['entire-mem-first-here', 'entire/memories?demo=noegress', '.en-mem', ['size:320', 'run:' + FIRST_SEARCH('Search the memories of your repositories. Asked on this computer only')]],
+  ['entire-mem-asking', 'entire/memories?q=a&demo=asking', '.en-mem', ['.en-found']],
+  ['entire-mem-held', 'entire/memories?q=a&demo=held', '.en-mems .sk-row', []],
+  ['entire-mem-failed', 'entire/memories?q=a&demo=failed', '.en-wrong', ['press:.en-wrong summary', '.en-wrong[open] p']],
+  ['entire-mem-nobrain', 'entire/memories?q=a&demo=nobrain', '.en-mem', ['.en-found']],
+  ['entire-mem-none', 'entire/memories?q=zzz', '.en-found', []],
+  ['entire-agents', 'entire/agents', '.en-agents .tbl', ['.en-ses', 'run:' + KEPT_HERE, 'press:[data-k="in:demo-session-1"]', '.en-spelt']],
+  ['entire-agents-unset', 'entire/agents?demo=unset', '.en-agents .tbl', ['run:' + NOT_SET_UP]],
+  ['entire-agents-none', 'entire/agents?demo=none', '.en-agents .en-h', []],
+  ['entire-agents-held', 'entire/agents?demo=held', '.en-agents .sk-row', []],
+  ['entire-agents-nosessions', 'entire/agents?demo=nosessions', '.en-agents .tbl', []],
+];
 const STATES = [
+  ...DECIDING,
+  ...MEMORY_STATES,
+  ['health-same-rows', 'health', '.mach', [SAME_ROWS]],
   ['joins-card', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', ONE_CARD], '#tv-conv'],
   ['joins-card-small', 'chat/t180', '.msg', ['size:320', JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', ONE_CARD], '#tv-conv'],
   ['joins-open', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', '#conv-col .msg-before[open]', ONE_CARD], '#tv-conv'],
@@ -999,6 +1300,22 @@ const STATES = [
   ['map-thread', 'map/@team-api', '.tr-thread', ['press:.tr > li > ul > li:first-child > .tr-node > .tr-tw', '.tr-conv']],
   ['entire-form', 'settings', '[data-k="entire-setup"]', ENTIRE],
   ['entire-plan', 'settings', '[data-k="entire-setup"]', [...ENTIRE, 'press:.en > .win-foot .btn-primary', '.en-lines', entireFits]],
+  // The demo picks its state from `?demo=`.
+  ['entire-asks', 'entire/review/ada/shop-api/86', '.en-row', ['.en-ask a']],
+  ['entire-merged', 'entire/review/ada/harbor/33', '.en-row', ['run:' + MERGED]],
+  ['entire-except', 'entire?demo=except', '.en-row', ['run:' + EXCEPT, 'press:.en-except button', '[data-k="g:updates"][aria-expanded="true"]']],
+  ['entire-none-picked', 'entire', '.en-row', ['run:' + NONE_PICKED]],
+  ['entire-search', 'entire', '.en-row', ['run:' + SEARCH, '[data-k="g:quiet"][aria-expanded="true"]']],
+  ['entire-review', 'entire/review/ada/harbor/83', '.en-review .en-stop', []],
+  ['entire-back', 'entire', '.en-row', ['press:.en-main', '.en-review .en-stop', 'run:history.back()', 'run:' + BACK]],
+  ['entire-nothing', 'entire/review/ada/web-app/84', '.en-review .en-stop', []],
+  ['entire-quiet', 'entire?demo=quiet', '.en-row', ['.en-top h2']],
+  ['entire-unlooked', 'entire?demo=unlooked', '.en-row', ['run:' + UNLOOKED]],
+  ['entire-signed-out', 'entire?demo=signed-out', '.en-row', ['.en-trouble']],
+  ['entire-missing', 'entire?demo=missing', '.en-trouble', []],
+  ['entire-held', 'entire?demo=held', '.en-list .sk-row', ['run:' + HELD]],
+  ['entire-many', 'entire?demo=many', '.en-row', ['press:[data-k="g:quiet"]', 'press:[data-k="g:updates"]', 'run:' + MANY]],
+  ['entire-failed', 'entire?demo=failed', '.en-row', ['.en-trouble']],
 ];
 // What opens a window or a menu. Every one on a page is opened.
 const OPENERS = '[aria-haspopup]:not([disabled]), #new-btn, #cmdk-btn, #foot-keys, #tv-info-btn, .ph-btns .btn-primary, .btn-danger-t';
@@ -1769,8 +2086,8 @@ const over = STATES.find(([name]) => name === 'thread-commits-all');
 const whole = STATES.find(([name]) => name === 'answers-whole');
 jobs.push([{ width: 320, height: 700 }, [whole[1], whole[1], whole[2]], whole]);
 jobs.push([BETWEEN, [over[1], 'chat', over[2]], over], ...PAGES.flatMap((p) => [[NARROW, p], [BIG, p]]));
-// The window of a handoff is pictured on the narrowest phones too.
-if (SHOTS) jobs.push(...STATES.filter(([name]) => name.startsWith('handoff')).map((s) => [NARROW, [s[1], 'session', s[2]], s]));
+// The window of a handoff and the Entire page are pictured on the narrowest phones too.
+if (SHOTS) jobs.push(...STATES.filter(([name]) => /^(handoff|entire-(quiet|review|unlooked|search))/.test(name)).map((s) => [NARROW, [s[1], s[1].split(/[/?]/)[0], s[2]], s]));
 await withChrome('murmur-ui-check-', async (bus) => {
   const done = [];
   let next = 0;

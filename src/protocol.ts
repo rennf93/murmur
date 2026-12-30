@@ -448,7 +448,7 @@ export interface PeerStatus {
   // Where the peer's newest live session was started, and on which machine (host label).
   cwd: string | null;
   machine: string | null;
-  // Only with detail: unread without fyi and status.
+  // Only with detail: what waits for its answer, by the rule of the waiting filter.
   unanswered?: number;
   // Only with detail: deliveries that count toward the inbox cap, whether it
   // is archived, when it was first seen, how many sessions held the name and
@@ -514,8 +514,8 @@ export interface GroupsResult {
   description?: string;
   note?: string;
   // The rest only with detail. The latest message and how many in the last 7
-  // days are of the group's own threads; unanswered counts the deliveries there
-  // and in threads that asked it that a member has not answered, without fyi and status.
+  // days are of the group's own threads; unanswered counts what waits there and
+  // in threads that asked it for the answer of a member.
   lastAt?: number | null;
   last?: { sender: string; firstLine: string } | null;
   week?: number;
@@ -824,7 +824,7 @@ export interface InboxMessage {
   id: number;
   type: 'inbox';
   unreadOnly: boolean;
-  // Another session's inbox, without fyi and status; for the owner's connection only.
+  // What waits for another session's answer; for the owner's connection only.
   handle?: string;
 }
 
@@ -1299,7 +1299,7 @@ export interface WorkResult {
   stored: number;
 }
 
-export const COMMITS_ACTIONS = ['list', 'one', 'open', 'work', 'reload', 'deeper'] as const;
+export const COMMITS_ACTIONS = ['list', 'one', 'open', 'work', 'reload', 'deeper', 'sessions'] as const;
 
 // The dashboard's own connection only.
 export interface CommitsMessage {
@@ -1307,15 +1307,18 @@ export interface CommitsMessage {
   id: number;
   type: 'commits';
   action: (typeof COMMITS_ACTIONS)[number];
-  // With list, one of the three.
+  // With list, one of the three, or repo and branch.
   thread?: number;
   session?: string;
   hash?: string;
-  // With one and open.
+  branch?: string;
+  // With one and open, and list with branch, where the case of its letters does not count.
   repo?: string;
   sha?: string;
   // With deeper.
   query?: string;
+  // With sessions: the ids their own CLIs gave them. The answer is { handles }, by id.
+  ids?: string[];
 }
 
 // What a session leaves for the one that goes on: `murmur handoff` writes one page of it.

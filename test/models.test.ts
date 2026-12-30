@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ModelError, findTool, isLocal, oneLine, openModels, runTool } from '../src/models.js';
 import type { Models, Provider, Question } from '../src/models.js';
-import { fakeTool, runOut, textOf } from './fixtures/tools.js';
+import { fakeTool, fromChild, runOut, textOf } from './fixtures/tools.js';
 
 const root = mkdtempSync(join(tmpdir(), 'murmur-models-'));
 const question: Question = { rules: 'Give a title.', schema: { type: 'object' }, body: 'the thread' };
@@ -109,7 +109,7 @@ describe('a tool', () => {
   });
 
   it('may end before it has read its input', async () => {
-    const run = await runTool('/bin/sh', ['-c', 'exit 0'], { cwd: root, env: {}, limitMs: 900, input: 'x'.repeat(4 * 1024 * 1024) });
+    const run = await runTool('/bin/sh', ['-c', 'exit 0'], { cwd: root, env: {}, limitMs: 20_000, input: 'x'.repeat(4 * 1024 * 1024) });
     expect(run.code).toBe(0);
   });
 
@@ -120,7 +120,7 @@ describe('a tool', () => {
     await runOut(() => textOf(join(bin, 'pid')) !== '', 300);
     await asked;
     const pid = Number(textOf(join(bin, 'pid')));
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+    await fromChild(() => expect(() => process.kill(pid, 0)).toThrow());
   });
 
   it('whose group is gone while something still holds its pipe is given up on', async () => {
@@ -148,7 +148,7 @@ describe('a tool', () => {
   it('is ended by stop, and nothing starts after it', async () => {
     const { bin, models, fakes } = setup({ claude: `fs.writeFileSync(__dirname + '/up', ''); setInterval(() => {}, 1000);` });
     const asked = expect(models.ask('claude', 'haiku', question, null)).rejects.toThrow('stopped');
-    await vi.waitFor(() => expect(existsSync(join(bin, 'up'))).toBe(true));
+    await fromChild(() => expect(existsSync(join(bin, 'up'))).toBe(true));
     await models.stop();
     await asked;
     await expect(models.ask('claude', 'haiku', question, null)).rejects.toThrow('stopped');

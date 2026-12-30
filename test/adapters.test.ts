@@ -345,8 +345,40 @@ describe('hummin usage report', () => {
     const report = seen('usage');
     fire('agent_end');
     const sent = await report;
-    expect(sent.report).toEqual({ record: 'h1', model: 'glm', context: 98, days: [{ day: '2026-12-22', fresh: 17, cached: 90, intro: expect.any(Number), compactions: 1 }] });
+    expect(sent.report).toEqual({ record: 'h1', model: 'glm', context: 0, days: [{ day: '2026-12-22', fresh: 17, cached: 90, intro: expect.any(Number), compactions: 1 }] });
     expect(sent.report.days[0].intro).toBeGreaterThanOrEqual(INSTRUCTIONS.length);
+  });
+
+  it('hummin reports what a resumed session already holds as soon as it joins', async () => {
+    entries.push(answer(at(22, 12, 0), { input: 5, cacheRead: 90 }), compaction(at(22, 12, 1), {}));
+    const [from, mine] = [requests.length, fire];
+    const resumed = await hummin();
+    fire = mine;
+    await resumed.run('murmur_status', {});
+    await resumed.close();
+    expect(requests.slice(from).find((f) => f.type === 'usage')?.report)
+      .toMatchObject({ record: 'h1', context: 0, days: [{ day: '2026-12-22', compactions: 1 }] });
+  });
+
+  const used = answer(at(22, 12, 0), { input: 5, cacheRead: 90, cacheWrite: 3 });
+  const compacted = compaction(at(22, 12, 1), { input: 1, output: 1 });
+  it.each<[string, Frame[], number | undefined]>([
+    ['no answer seen yet', [{ type: 'usage', timestamp: at(22, 12, 0), usage: { output: 4 } }], undefined],
+    ['the size of the last answer', [used, failed], 98],
+    ['0 after a compaction', [used, compacted, failed], 0],
+    ['the size of an answer after a compaction', [used, compacted, answer(at(22, 12, 3), { input: 7 })], 7],
+  ])('hummin reports as context: %s', async (_case, held, context) => {
+    entries.push(...held);
+    const report = seen('usage');
+    fire('agent_end');
+    expect((await report).report.context).toBe(context);
+  });
+
+  it('hummin reports again when a compaction is done', async () => {
+    entries.push(used, compacted);
+    const report = seen('usage');
+    fire('session_compact');
+    expect((await report).report).toMatchObject({ context: 0, days: [{ compactions: 1 }] });
   });
 
   it('hummin splits days in order, names the last model and sends nothing negative', async () => {

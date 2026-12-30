@@ -325,7 +325,7 @@ export default function murmur(pi: ExtensionAPI): void {
 	// Running totals since the session began: the broker keeps the highest per record and day.
 	function usageReport(manager: ExtensionContext["sessionManager"] | undefined): Json | undefined {
 		const days = new Map<string, { day: string; fresh: number; cached: number; intro: number; compactions?: number }>();
-		let context = 0;
+		let context: number | undefined;
 		let model: string | null = null;
 		// A fork keeps its parent's entries, already counted under the parent: they predate this header.
 		const began = Date.parse(manager?.getHeader()?.timestamp ?? "");
@@ -337,7 +337,8 @@ export default function murmur(pi: ExtensionAPI): void {
 			const compacted = e.type === "compaction";
 			if ((fresh === 0 && cached === 0 && !compacted) || Date.parse(e.timestamp) < began) continue;
 			const held = count(e.message?.usage?.input) + count(e.message?.usage?.cacheRead) + count(e.message?.usage?.cacheWrite);
-			context = held || context;
+			// A compaction voids the size until the next answer; 0 makes the broker drop the old one.
+			context = compacted ? 0 : held || context;
 			const key = new Date(e.timestamp).toLocaleDateString("sv-SE");
 			const day = days.get(key) ?? { day: key, fresh: 0, cached: 0, intro: 0 };
 			days.set(key, day);
@@ -348,7 +349,16 @@ export default function murmur(pi: ExtensionAPI): void {
 		const sorted = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
 		if (!sorted[0]) return;
 		sorted[0].intro = intro;
-		return { record: sessionId, model, days: sorted, ...(context === 0 ? {} : { context }) };
+		return { record: sessionId, model, days: sorted, ...(context === undefined ? {} : { context }) };
+	}
+
+	function sendUsage(c: Client, after: Promise<unknown>): void {
+		// Taken now: a one-shot run makes the context stale before the broker answers.
+		const manager = sessionCtx?.sessionManager;
+		quiet(after.then(() => {
+			const report = usageReport(manager);
+			return report && c.request({ type: "usage", report });
+		}));
 	}
 
 	function onEvent(f: Json): void {
@@ -389,7 +399,10 @@ export default function murmur(pi: ExtensionAPI): void {
 				scheduleReconnect();
 			});
 			client = c;
-			const r = (await c.request(sessionFrame("session-start"))) as { handle?: string; intro?: string } | null;
+			const started = c.request(sessionFrame("session-start"));
+			// A resumed session holds its history before its first turn.
+			sendUsage(c, started);
+			const r = (await started) as { handle?: string; intro?: string } | null;
 			if (r?.handle) handle = r.handle;
 			whoami = r?.intro ?? "";
 			if (busy) quiet(c.request(sessionFrame("prompt")));
@@ -461,14 +474,12 @@ export default function murmur(pi: ExtensionAPI): void {
 
 	pi.on("agent_end", () => {
 		busy = false;
-		const c = client;
-		if (!c) return;
-		// Taken now: a one-shot run makes the context stale before the broker answers.
-		const manager = sessionCtx?.sessionManager;
-		quiet(c.request(sessionFrame("stop")).then(() => {
-			const report = usageReport(manager);
-			return report && c.request({ type: "usage", report });
-		}));
+		if (client) sendUsage(client, client.request(sessionFrame("stop")));
+	});
+
+	// Hummin compacts after agent_end has reported; a version without this event never fires it.
+	pi.on("session_compact", () => {
+		if (client) sendUsage(client, Promise.resolve());
 	});
 
 	pi.on("session_shutdown", () => {

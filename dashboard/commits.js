@@ -4,6 +4,7 @@ import { h, icon } from './dom.js';
 import { api } from './api.js';
 import { SHORT, companyOf, fmtN, nameOf, plural, timeEl } from './format.js';
 import { session, settings, thread } from './links.js';
+import { entireLine } from './entire-line-view.js';
 import { win } from './new-group.js';
 import { muted } from './rows.js';
 import { state } from './state.js';
@@ -166,6 +167,7 @@ function detail(d, view) {
   const more = d.filesTotal - shown.length;
   return [
     text('p', d.title, 'cm-title'),
+    entireLine({ repo: d.repo, branch: d.branch }),
     h('dl', { class: 'kv' }, fact('Repository', text('span', d.repo)), d.branch ? fact('Branch', text('span', d.branch)) : null,
       fact('Commit', copied('full hash', d.sha)), fact('When', timeEl(d.at)), tokens(d) ? fact('Tokens', tokens(d)) : null,
       d.checkpoint ? fact('Checkpoint', copied('checkpoint', d.checkpoint)) : null,

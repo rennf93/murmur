@@ -7,7 +7,7 @@ import type { Server, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { Broker } from '../src/broker.js';
 import { MurmurClient } from '../src/client.js';
 import { getPaths, readToken } from '../src/config.js';
@@ -16,6 +16,7 @@ import { MurmurCore } from '../src/core.js';
 import { LineReader } from '../src/protocol.js';
 import type { ClientMessage, RegisterResult, SendResult } from '../src/protocol.js';
 import { Store } from '../src/store.js';
+import { fromChild } from './fixtures/tools.js';
 
 // Crash recovery: a real broker process (node dist/cli.js serve) is killed
 // with SIGKILL in the middle of a send burst whose pushes are slowed down by
@@ -171,7 +172,7 @@ describe('broker crash mid-fanout and WAL recovery', () => {
     const serve = spawnCli(['serve'], home);
     const alice = await connectWithRetry(paths, 15000);
     // The broker listens a moment before it prints its address.
-    await vi.waitFor(() => expect(serve.stdout.join('')).toContain(paths.socketPath));
+    await fromChild(() => expect(serve.stdout.join('')).toContain(paths.socketPath));
     await req<RegisterResult>(alice, { type: 'register', handle: 'alice', clientKind: 'cli' });
 
     // 2. bob: a native peer that answers slowly. carol: registered, offline.

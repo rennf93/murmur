@@ -12,6 +12,8 @@ import { ensureHome, getPaths, readToken } from '../src/config.js';
 import type { MurmurPaths } from '../src/config.js';
 import { MurmurCore } from '../src/core.js';
 import type { CoreEvents } from '../src/core.js';
+import { decide, decisionOf } from '../src/entire-act.js';
+import type { Decision } from '../src/entire-act.js';
 import type { NativeSendResult } from '../src/native.js';
 import type { ProcInfo } from '../src/proc.js';
 import {
@@ -71,6 +73,7 @@ import { Store } from '../src/store.js';
 import { fillThread } from './fixtures/full.js';
 import { FILE_MAX, FILE_PIECE, downloadFile, filePiece, shaOf, uploadFile } from '../src/files.js';
 import { usageRows } from './fixtures/usage.js';
+import { ID, detail, entirePage, fakeService, project, signedIn } from './fixtures/entire-service.js';
 
 // Broker tests boot a real Broker on a temp MURMUR_HOME with a real Store and
 // Core, then drive it with real MurmurClient connections.
@@ -4154,6 +4157,7 @@ describe('what the chat page asks for, over the wire', () => {
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectPeer(stack, { handle: 'bob' });
     const sent = await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'retry', kind: 'decision', references: ['a.ts'] });
+    await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'which one?', kind: 'question', newThread: true });
     const own = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'own note', kind: 'fyi', newThread: true });
     const threads = await req<ThreadListEntry[]>(alice.client, { type: 'threads', participant: 'bob', kinds: ['decision'], text: 'RETRY' });
     expect(threads.map((t) => t.threadId)).toEqual([sent.threadId]);
@@ -5130,16 +5134,17 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const groups = <T = GroupsResult[]>(msg: Record<string, unknown>): Promise<T> => req<T>(owner.client, { type: 'groups', ...msg });
     await groups({ action: 'create', name: 'crew', members: ['alpha', 'beta'] });
     const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['@crew'], body: 'use tabs', kind: 'decision' });
+    const asked = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta'], body: 'tabs?', kind: 'question' });
     await groups({ action: 'rename', name: 'crew', to: 'builders' });
     await groups({ action: 'conversation', name: 'builders', threadId: null });
     await groups({ action: 'conversation', name: 'builders', threadId: sent.threadId });
     const [detailed] = await groups({ action: 'list', detail: true });
-    expect(detailed).toMatchObject({ name: 'builders', threadId: sent.threadId, week: 2, archived: [] });
+    expect(detailed).toMatchObject({ name: 'builders', threadId: sent.threadId, week: 3, unanswered: 1, archived: [] });
     expect(Object.keys((await groups({ action: 'list' }))[0]!)).toEqual(['name', 'members', 'createdAt', 'threadId']);
     const found = await req<SearchResult>(owner.client, { type: 'search', query: '', kinds: ['decision'], group: 'builders' });
     expect(found.hits.map((h) => h.id)).toEqual([sent.messageId]);
     const theirs = await req<InboxResult>(owner.client, { type: 'inbox', unreadOnly: true, handle: 'beta' });
-    expect(theirs).toMatchObject({ handle: 'beta', unreadTotal: 1 });
+    expect(theirs).toMatchObject({ handle: 'beta', unreadTotal: 1, threads: [{ threadId: asked.threadId }] });
     expect(theirs).not.toHaveProperty('upTo');
     expect(theirs).not.toHaveProperty('waits');
     expect(await req<InboxResult>(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'alpha' })).toMatchObject({ handle: 'alpha' });
@@ -5891,7 +5896,7 @@ describe('the assistant over the wire', () => {
 
 describe('commits over the wire', () => {
   const SHA = '4f2a9c1'.padEnd(40, '0');
-  const commit = { repo: 'acme/rocket', sha: SHA, title: 'Add the limit', at: Date.now(), branch: null, files: [], filesTotal: 0, checkpoint: null, sessions: ['cli-51'], fresh: null, cached: null };
+  const commit = { repo: 'acme/rocket', sha: SHA, title: 'Add the limit', at: Date.now(), branch: 'feat/limit', files: [], filesTotal: 0, checkpoint: null, sessions: ['cli-51'], fresh: null, cached: null };
 
   async function setUp(): Promise<{ stack: Stack; page: Peer; command: Peer; agent: Peer; session: SessionResult; ask: <T>(msg: Record<string, unknown>) => Promise<T> }> {
     const stack = await buildStack();
@@ -5923,9 +5928,35 @@ describe('commits over the wire', () => {
     expect(await ask({ action: 'list', session: 'ann' })).toMatchObject({ on: true, commits: [{ sha: SHA, sessions: ['ann'] }] });
     expect(await ask({ action: 'list', thread: 1 })).toMatchObject({ commits: [{ sha: SHA }] });
     expect(await ask({ action: 'list', hash: '4f2a9c1' })).toMatchObject({ commits: [{ sha: SHA }] });
+    expect(await ask({ action: 'list', repo: 'Acme/Rocket', branch: 'feat/limit' })).toMatchObject({ commits: [{ sha: SHA, sessions: ['ann'] }] });
+    expect(await ask({ action: 'list', repo: 'acme/rocket', branch: 'main' })).toMatchObject({ commits: [] });
+    expect(await ask({ action: 'sessions', ids: ['cli-51', 'cli-none'] })).toEqual({ handles: { 'cli-51': 'ann' } });
     expect(await ask({ action: 'one', repo: 'acme/rocket', sha: SHA })).toMatchObject({ title: 'Add the limit' });
     expect(await ask({ action: 'open', repo: 'acme/rocket', sha: SHA })).toMatchObject({ ok: false });
     expect(await ask({ action: 'work' })).toMatchObject({ commits: true, known: 1 });
+  });
+
+  it.each([['approve', true, 'status'], ['request_changes', true, 'action'], ['approve', false, 'status']] as const)('brings the session what the owner decided on its commits: %s, named in a thread: %s', async (what, named, kind) => {
+    const { stack, page, agent, ask } = await setUp();
+    await turnOn(stack, ask);
+    const ben = await connectPeer(stack, { handle: 'ben' });
+    const about = await req<SendResult>(ben.client, { type: 'send', threadId: null, to: ['ann'], body: named ? 'see 4f2a9c1' : 'see it' });
+    await stopped(stack, agent);
+    await req(agent.client, { type: 'work', client: 'claude', cliSessionId: 'cli-51', commits: [commit], found: [] });
+    const change = '/api/v1/repos/' + ID(50) + '/changes/7';
+    const actions = { approve: { state: 'enabled', reason: null } };
+    fakeService(stack.home).answer({
+      'project list --json': { out: [project(1, 'acme')] }, 'auth status --json': signedIn, 'repo view gh/acme/rocket --json': { out: { repoId: ID(50) } },
+      '/api/v1/trails/gh/acme/rocket/7': { out: detail(7, { branch: 'feat/limit', head_sha: SHA }, actions) }, ['POST ' + change + '/approvals']: { out: { ok: true } },
+    });
+    const entire = entirePage(stack.home, stack.home, { request: <T>(msg: object) => page.client.request<T>(msg as Omit<ClientMessage, 'v' | 'id'>) });
+    const decision = decisionOf({ do: what, owner: 'acme', repo: 'rocket', number: 7, text: what === 'approve' ? '' : 'Name the limit', seen: { head: SHA, base: 'main', into: null, beneath: [] } });
+    expect(await decide(entire, decision as Decision)).toEqual({ ok: true, told: 'ann' });
+    entire.stop();
+    const { messages } = await req<TailResult>(page.client, { type: 'tail', afterId: about.messageId });
+    expect(messages).toMatchObject([{ kind, sender: expect.not.stringMatching(/^(?:ann|ben)$/) as string }]);
+    expect(messages[0]!.threadId === about.threadId).toBe(named);
+    expect(messages[0]!.body).toContain('acme/rocket pull request 107 at 4f2a9c1.' + (what === 'approve' ? '' : '\n\nName the limit'));
   });
 
   it.each(['list', 'work', 'deeper'])('refuses %s to an agent and to a command of the owner', async (action) => {

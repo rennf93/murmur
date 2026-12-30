@@ -107,7 +107,9 @@ export class UsageReader {
   readonly id: string;
   private model: string | null = null;
   private born: number | undefined; // Claude: answers older than this are left out
-  private context = 0; // the tokens in the newest answer of the main record
+  // The tokens in the newest answer of the main record: 0 from a compaction until the next one, null before the first.
+  private context: number | null = null;
+  private compactedAt = -Infinity;
   private reading: Promise<UsageReport> | null = null;
   private readonly files = new Map<string, FileState>();
   private readonly days = new Map<string, UsageDay>();
@@ -133,7 +135,7 @@ export class UsageReader {
     else await this.readFiles();
     const days = [...this.days.values()].sort((a, b) => a.day.localeCompare(b.day));
     // A child names the record of the session that started it, so the same tokens are stored once.
-    return { record: this.root ?? this.id, model: this.model, days: days.map((day) => ({ ...day })), ...(this.context === 0 ? {} : { context: this.context }) };
+    return { record: this.root ?? this.id, model: this.model, days: days.map((day) => ({ ...day })), ...(this.context === null ? {} : { context: this.context }) };
   }
 
   private async readFiles(): Promise<void> {
@@ -242,7 +244,7 @@ export class UsageReader {
     if (main && typeof message.model === 'string' && message.model !== '<synthetic>') this.model = message.model;
     const fresh = count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.output_tokens);
     const context = count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.cache_read_input_tokens);
-    if (main && context > 0 && !(timeOf(entry.timestamp) < this.born!)) this.context = context;
+    if (main && !(timeOf(entry.timestamp) < this.born!)) this.holds(entry.timestamp, context);
     // Older versions finished output_tokens on a later line: only the increase is added then.
     const counted = this.seen.get(message.id);
     if ((counted !== undefined && fresh <= counted) || (main && timeOf(entry.timestamp) < this.born!)) return;
@@ -269,13 +271,21 @@ export class UsageReader {
     if (!Number.isSafeInteger(total) || !last || total === file.total) return;
     const cached = count(last.cached_input_tokens);
     // Its input holds what came from the cache.
-    if (main && count(last.input_tokens) > 0) this.context = count(last.input_tokens);
+    if (main) this.holds(entry?.timestamp, count(last.input_tokens));
     if (this.add(file, entry?.timestamp, Math.max(0, count(last.total_tokens) - cached), cached)) file.total = total as number;
   }
 
   private compacted(timestamp: unknown): void {
     const day = this.dayAt(timestamp);
-    if (day !== null) day.compactions = (day.compactions ?? 0) + 1;
+    if (day === null) return;
+    day.compactions = (day.compactions ?? 0) + 1;
+    this.context = 0;
+    this.compactedAt = timeOf(timestamp);
+  }
+
+  // An answer from before the compaction says nothing of what the context holds now.
+  private holds(timestamp: unknown, context: number): void {
+    if (context > 0 && !(timeOf(timestamp) < this.compactedAt)) this.context = context;
   }
 
   // Null for a line without a time.

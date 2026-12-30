@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SHA, fakeService } from './fixtures/entire-service.js';
 import { fillInbox, fillThread } from './fixtures/full.js';
 import { list, message, result } from './fixtures/handoff-page.js';
 import { loopbackPort } from './fixtures/port.js';
@@ -1945,6 +1946,27 @@ describe('dashboard command', () => {
     expect((await status(url, keyFor(access))).status).toBe(503);
     handlers.get('SIGINT')?.();
     expect(await run).toBe(0);
+  });
+
+  it('prints a line for a decision of the owner on Entire', async () => {
+    const { dir, access } = await newHome();
+    fakeService(dir);
+    vi.stubEnv('PATH', dir + ':' + process.env.PATH!);
+    spawnState.real = true;
+    try {
+      const handlers = trapSignals();
+      const cap = capture();
+      const run = runCli(['dashboard', '--port', String(await loopbackPort()), '--no-open'], cap.io);
+      const url = await urlOf(cap, run);
+      const body = JSON.stringify({ do: 'approve', owner: 'ada', repo: 'harbor', number: 7, seen: { head: SHA(1), base: 'main', into: 'main', beneath: [] } });
+      await fetch('http://127.0.0.1:' + url.port + '/api/entire/act', { method: 'POST', body, headers: { authorization: 'Bearer ' + keyFor(access), 'content-type': 'application/json', connection: 'close' } });
+      handlers.get('SIGINT')?.();
+      expect(await run).toBe(0);
+      expect(cap.out.join('')).toMatch(/ \| x \| approve \| ada\/harbor \| 7 \| a+1 \| refused\n$/);
+    } finally {
+      spawnState.real = false;
+      vi.unstubAllEnvs();
+    }
   });
 
   it('stays up when the broker restarts, and the same key works', async () => {
