@@ -541,7 +541,8 @@ const WHOLE = `(async () => {
   ask('May I merge the rate limit headers into the release branch before the freeze on Friday?');
   ask('Which branch first?\\nCHOICE: ' + branch + 'a | ' + branch + 'b');
   await loadInbox();
-  const all = () => [...document.querySelectorAll('.ask-said:not([hidden]), .att-t b.whole, .ask .ans-b')];
+  // A row that leaves the list folds to nothing meanwhile.
+  const all = () => [...document.querySelectorAll('.ask-said:not([hidden]), .att-t b.whole, .ask .ans-b')].filter((n) => !n.closest('[inert]'));
   for (let i = 0; i < 200 && all().filter((n) => n.textContent.includes(branch) || n.textContent.includes('freeze')).length < 4; i++) {
     await new Promise((done) => setTimeout(done, 25));
   }

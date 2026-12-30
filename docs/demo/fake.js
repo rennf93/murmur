@@ -1532,13 +1532,15 @@ function afterDecisions(v) {
     says: d.approved ? 'Approved.' : 'One approval is still missing.', done: d.approved ? 1 : 0, by: d.approved ? [{ login: 'renn', you: true }] : [] } : g));
   const stop = d.approved && v.stop?.key === 'approvals' ? null : v.stop;
   const may = d.approved === undefined ? v.may : { ...v.may, approve: !d.approved, withdraw: d.approved, merge: d.approved && !stop };
-  return { ...v, gates, stop, may: d.ready ? { ...may, ready: false } : may, draft: v.draft && !d.ready, status: d.merged ? 'merged' : v.status,
+  const left = d.merged ? { memories: true } : d.ready ? { ...may, ready: false } : may;
+  return { ...v, gates, stop, may: left, draft: v.draft && !d.ready, status: d.merged ? 'merged' : v.status,
     findings: { list: v.findings.list.map((f) => ({ ...f, status: d[f.id] ?? f.status })) } };
 }
 /** 52 has moved since it was looked at, 71 does not answer, 90 is never answered at all. */
 function demoAct(_q, b) {
-  if (b.number === 52) return { ok: false, why: 'moved', head: '1a2b3c4' + '0'.repeat(33), text: 'the branch moved' };
-  if (b.number === 71) return { ok: false, why: 'slow', text: 'Entire did not answer in 30 s', unsure: true };
+  // `at` is older than every answer of this demo, so the next one frees the buttons.
+  if (b.number === 52) return { at: 0, ok: false, why: 'moved', head: '1a2b3c4' + '0'.repeat(33), text: 'the branch moved' };
+  if (b.number === 71) return { at: 0, ok: false, why: 'slow', text: 'Entire did not answer in 30 s', unsure: true };
   if (b.number === 90) return new Promise(() => {});
   const d = decided[b.number] ??= {};
   d.at = Date.now();
@@ -1547,7 +1549,7 @@ function demoAct(_q, b) {
   else if (b.do === 'ready') d.ready = true;
   else if (b.do === 'merge') d.merged = true;
   const told = b.finding ? {} : { told: 'web-builder' };
-  return { ok: true, ...(b.do === 'merge' ? { into: b.seen.into } : {}), ...told };
+  return { at: 0, ok: true, ...(b.do === 'merge' ? { into: b.seen.into } : {}), ...told };
 }
 // Number 83 has something in every part, 84 nothing anywhere.
 function demoDetail(r) {

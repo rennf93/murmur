@@ -1,9 +1,9 @@
 /* The buttons of a review and of its findings, and their windows. One press is one request, never a second try. What is sent
    as seen is the answer that was on screen when the button was pressed. */
-import { h } from './dom.js';
+import { el, h } from './dom.js';
 import { api } from './api.js';
 import { nameOf } from './format.js';
-import { confirmDialog, once, toast } from './windows.js';
+import { closeLayer, confirmDialog, once, toast } from './windows.js';
 import { UNSURE, buttonsOf, madeBy, mergeLabel, resultSays, seenOf, whyNone } from './entire-decisions.js';
 import { entireUrl, keyOf, nameOfReview, troubleSays } from './entire-reviews.js';
 
@@ -11,6 +11,8 @@ import { entireUrl, keyOf, nameOfReview, troubleSays } from './entire-reviews.js
 const pending = new Map();
 const said = new Map();
 const why = new Map();
+// What is typed for a changes request, by review, until it is sent.
+const drafts = new Map();
 let openField = null;
 let opened = 0;
 let page = null;
@@ -19,7 +21,11 @@ let page = null;
 export const wire = (hooks) => { page = hooks; };
 
 /** What happened stays until the next press or until another review is opened. */
-export function leave() { said.clear(); openField = null; }
+export function leave() {
+  said.clear();
+  openField = null;
+  closeLayer(el.confirmLayer);
+}
 
 /** What the redraw depends on. */
 export const decideSig = (key) => [isOff(key), said.get(key), openField];
@@ -41,6 +47,8 @@ async function send(v, what, more, seen) {
   page.paint();
   try {
     const done = await api('/api/entire/act', { method: 'POST', body: { do: what, owner: v.owner, repo: v.repo, number: v.number, ...more, seen } });
+    press.at = done.at;
+    if (done.ok) drafts.delete(key);
     said.set(key, resultSays(what, v, done, (d) => troubleSays(d, '').text, nameOf));
   } catch (e) {
     // Refused by murmur itself: nothing was sent.
@@ -50,10 +58,13 @@ async function send(v, what, more, seen) {
       page.paint();
       return;
     }
+    press.at = page.shown(key)?.at ?? press.at;
     said.set(key, UNSURE);
   }
   press.answered = true;
   page.paint();
+  // The button that had the focus is off now.
+  if (document.activeElement === document.body) document.querySelector('.en-said')?.focus();
   page.again({ owner: v.owner, repo: v.repo, number: v.number });
 }
 
@@ -81,6 +92,10 @@ const press = once(async (v, what) => {
   const body = h('div', { class: 'en-win' }, h('p', { class: 'muted', text: nameOfReview(v) + ' \u00b7 ' + v.head.slice(0, 7) }),
     h('p', { class: 'en-win-title', text: v.title }), more);
   const field = body.querySelector('textarea');
+  if (field) {
+    field.value = drafts.get(keyOf(v)) ?? '';
+    field.addEventListener('input', () => drafts.set(keyOf(v), field.value));
+  }
   if (await confirmDialog({ title, confirmLabel, body })) await send(v, what, field ? { text: field.value.trim() } : {}, seen);
 });
 
@@ -94,7 +109,7 @@ export function decisions(v) {
   const offered = buttonsOf(v);
   const none = whyNone(v);
   const past = v.past && !v.may.merge && v.status === 'open';
-  return [said.has(key) ? h('p', { class: 'en-said', role: 'status', text: said.get(key) }) : null,
+  return [said.has(key) ? h('p', { class: 'en-said', role: 'status', tabindex: '-1', 'data-k': 'said', text: said.get(key) }) : null,
     offered.length || past ? h('div', { class: 'en-acts' },
       offered.map((b) => button(b.label, b.main ? 'btn-primary' : 'btn-outline', 'Opens a window first', 'do:' + b.do, off, () => press(v, b.do))),
       past ? h('a', { class: 'lk', href: entireUrl(v), target: '_blank', rel: 'noopener noreferrer', tip: 'On entire.com, in a new tab',
@@ -116,6 +131,7 @@ export function findingActs(v, f) {
       openField = f.id;
       opened = Date.now();
       page.paint();
+      document.querySelector('[data-k="why:' + f.id + '"]')?.focus();
     }));
   }
   const input = h('input', { type: 'text', 'data-k': 'why:' + f.id, 'aria-label': 'Why (optional)', placeholder: 'Why (optional)', maxlength: '3500' });

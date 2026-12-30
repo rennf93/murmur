@@ -38,7 +38,9 @@ async function load(review, again) {
   const asks = review ? keyOf(review) : '';
   try {
     const got = await api('/api/entire/' + (review ? 'review' : 'reviews') + (query.size ? '?' + query : ''));
-    if (review) reviews.set(keyOf(review), got); else list = got;
+    // Two questions at once can be answered in the wrong order.
+    if ((review ? reviews.get(asks) : list)?.at > (got.at ?? Infinity)) return;
+    if (review) reviews.set(asks, got); else list = got;
     failed.delete(asks);
   } catch (e) {
     failed.set(asks, e);

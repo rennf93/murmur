@@ -127,7 +127,7 @@ export async function decide(page: EntirePage, d: Decision): Promise<Done> {
     const other = differs(d, before.value);
     if (other !== null) return other;
     if (before.value.core.auto && !HARMLESS.includes(d.do)) return failed('refused', 'it merges by itself once its gates pass, so this is decided on Entire');
-    if (!(d.do in STATUS) && !before.value.core.may[NEEDS[d.do as keyof typeof NEEDS]]) return failed('refused', 'Entire does not allow this now');
+    if (!(d.do in STATUS) && !before.value.core.may[NEEDS[d.do as keyof typeof NEEDS]]) return failed('refused', 'this is not possible now');
     const got = await send(d, before.value, page);
     if (got.ok) {
       const { mergedBase } = fieldsOf(got.value);

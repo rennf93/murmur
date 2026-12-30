@@ -50,20 +50,21 @@ interface State { health: unknown; healthError: unknown; peers: unknown[]; peerM
 
 /** A fresh copy of the page's script, and the element it was opened in. `answer` is what a request gets, or says it by address. */
 async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session' | 'entire', answer: unknown, set: (state: State) => void = () => undefined,
-  search = '', args: string[] = []): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void }> {
+  search = '', args: string[] = []): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void; fire: (type: string, e?: object) => void }> {
   vi.resetModules();
   if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // a refresh the page still waits for must not outlive its test
   const asked: string[] = [];
   let address = '/' + name + search;
   const got = (url: string, method?: string): unknown => (typeof answer === 'function' ? (answer as (u: string, m?: string) => unknown)(url, method) : answer);
   let page: Page | undefined;
-  const onKey: Array<(e: object) => void> = [];
+  const heard: Record<string, Array<(e: object) => void>> = {};
+  const hear = (type: string, fn: (e: object) => void): void => { (heard[type] ??= []).push(fn); };
   const doc = { title: '', documentElement: { dataset: {} }, activeElement: null, hidden: false, createElement: (tag: string) => new El(tag),
     createElementNS: (_ns: string, tag: string) => new El(tag), createTextNode: (text: string) => text, querySelector: () => null,
-    addEventListener: (type: string, fn: (e: object) => void) => { if (type === 'keydown') onKey.push(fn); } };
+    addEventListener: hear };
   const stored = { getItem: () => null, setItem: () => undefined };
   vi.stubGlobal('document', doc);
-  vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: hear });
   vi.stubGlobal('location', { href: 'http://localhost/' + name, pathname: ['', name, ...args].join('/'), search, hash: '' });
   vi.stubGlobal('history', { state: null, replaceState: (_s: unknown, _t: string, to: string) => { address = to; } });
   vi.stubGlobal('localStorage', stored);
@@ -85,7 +86,9 @@ async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session' 
   await load('pages/' + name + '.js');
   const host = new El('main');
   await (page as Page).open(host, args);
-  return { page: page as Page, host, asked, address: () => address, key: (key) => { for (const fn of onKey) fn({ key, defaultPrevented: false }); } };
+  return { page: page as Page, host, asked, address: () => address,
+    key: (key) => { for (const fn of heard.keydown ?? []) fn({ key, defaultPrevented: false }); },
+    fire: (type, e = {}) => { for (const fn of heard[type] ?? []) fn(e); } };
 }
 
 afterEach(() => {
@@ -2340,20 +2343,27 @@ describe('the Entire place', () => {
   });
 });
 
+/** The nodes of the confirm window, which the page stub has none of. `body` is what the window was given to show. */
+async function confirmWindow(): Promise<{ confirmLayer: El; confirmOk: El; confirmCancel: El; agree: () => unknown; body: El | null }> {
+  const { el } = await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: Record<string, El> };
+  const nodes = { confirmLayer: new El('div'), confirmTitle: new El('h2'), confirmText: new El('p'), confirmOk: new El('button'), confirmCancel: new El('button') };
+  const win = { ...nodes, body: null as El | null, agree: () => (nodes.confirmOk as unknown as { onclick: () => unknown }).onclick() };
+  Object.assign(nodes.confirmText, { after: (body: El) => { win.body = body; } });
+  Object.assign(el, nodes);
+  return win;
+}
+
 describe('a window with its own content', () => {
-  const shown = async (o: object): Promise<{ ok: El; press: () => Promise<unknown>; answer: () => boolean | null; type: (v: string) => void }> => {
+  type Shown = { ok: El; press: () => unknown; answer: () => boolean | null; type: (v: string) => void };
+  const shown = async (o: object, before: (ok: El, fire: (type: string, e: object) => void) => void = () => undefined): Promise<Shown> => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    await open('entire', { value: null, at: null, asking: false });
-    const { el } = await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: Record<string, El> };
-    const nodes = { confirmLayer: new El('div'), confirmTitle: new El('h2'), confirmText: Object.assign(new El('p'), { after: () => undefined }),
-      confirmOk: new El('button'), confirmCancel: new El('button') };
-    Object.assign(el, nodes);
+    const got = await open('entire', { value: null, at: null, asking: false });
+    const nodes = await confirmWindow();
+    before(nodes.confirmOk, got.fire);
     const windows = await import(new URL('../dashboard/windows.js', import.meta.url).href) as { confirmDialog: (o: object) => Promise<boolean> };
     let answer: boolean | null = null;
     void windows.confirmDialog(o).then((v) => { answer = v; });
-    const ok = nodes.confirmOk;
-    const press = async (): Promise<unknown> => (ok as unknown as { onclick: () => Promise<unknown> }).onclick();
-    return { ok, press, answer: () => answer, type: (v) => { field.value = v; field.listeners.input!(); } };
+    return { ok: nodes.confirmOk, press: nodes.agree, answer: () => answer, type: (v) => { field.value = v; field.listeners.input!(); } };
   };
   const field = Object.assign(new El('textarea'), { focus: () => undefined });
   const body = (required: boolean): object => Object.assign(new El('div'), { querySelector: () => (required ? field : null), remove: () => undefined });
@@ -2386,44 +2396,145 @@ describe('a window with its own content', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect([win.answer(), win.ok.classes.has('btn-danger')]).toEqual([true, true]);
   });
+
+  it.each<[string, number, number, string]>([
+    ['moves up when its button would lie under the finger', 150, 320, '0 -36px'],
+    ['stays where the finger is elsewhere', 10, 10, ''],
+  ])('%s', async (_, clientX, clientY, translate) => {
+    const dialog = { style: { translate: '' }, getBoundingClientRect: () => ({ top: 200 }) };
+    await shown({ title: 't', body: body(false) }, (ok, fire) => {
+      Object.assign(ok, { closest: () => dialog, getBoundingClientRect: () => ({ left: 100, right: 200, top: 300, bottom: 340 }) });
+      fire('pointerdown', { clientX, clientY, target: { closest: () => null } });
+    });
+    expect(dialog.style.translate).toBe(translate);
+  });
 });
 
 describe('a press on a review', () => {
-  it('sends one request with what was on screen, and stays off until a newer answer is', async () => {
-    let at = 1000;
-    let asking = false;
-    const sent: Array<{ do: string; seen: object; finding?: string }> = [];
+  const HEAD = 'c'.repeat(40);
+  const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+  /** The page with one review open. What Entire shows and what a press is answered with are in the test's hands. */
+  async function pressing(may: object = {}) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const now = { at: 1000, asking: false, head: HEAD, may, act: (): unknown => ({ ok: true, at: 1500 }) };
     const review = (): object => ({ value: { owner: 'ada', repo: 'harbor', number: 7, pr: 7, title: 't', branch: 'b', base: 'main', into: 'main', status: 'open',
-      head: 'c'.repeat(40), auto: false, past: false, stop: null, gates: [], beneath: [], may: {}, url: null, commits: 0, waiting: 0, threads: [],
+      head: now.head, auto: false, past: false, stop: null, gates: [], beneath: [], may: now.may, url: null, commits: 0, waiting: 0, threads: [],
       memories: { list: [] }, made: { list: [] },
-      findings: { list: [{ id: 'f1', review: 'r1', text: 'x', status: 'resolved' }] } }, at, asking });
+      findings: { list: [{ id: 'f1', review: 'r1', text: 'x', status: 'resolved' }, { id: 'f2', review: 'r1', text: 'y', status: 'open' }] } }, at: now.at, asking: now.asking });
     const got = await open('entire', (url: string) => {
-      if (url.includes('entire/act')) return { ok: true };
+      if (url.includes('entire/act')) return now.act();
       return url.includes('entire/review?') ? review() : { value: { rows: [], failed: [] }, at: 1, asking: false };
     }, () => undefined, '', ['review', 'ada', 'harbor', '7']);
+    const sent: Array<{ do: string; finding?: string; seen: { head: string } }> = [];
     const real = globalThis.fetch;
     vi.stubGlobal('fetch', (url: string, o?: { body?: string }) => {
       if (o?.body) sent.push(JSON.parse(o.body) as never);
       return real(url, o as never);
     });
-    const reopen = (): El => got.host.find((n) => n.tag === 'button' && n.textContent === 'Reopen')[0]!;
-    const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
-    const first = reopen();
-    first.listeners.click!();
-    first.listeners.click!();
-    await settle();
-    expect(sent).toEqual([{ do: 'reopen', owner: 'ada', repo: 'harbor', number: 7, review: 'r1', finding: 'f1', text: '',
-      seen: { head: 'c'.repeat(40), base: 'main', into: 'main', beneath: [] } }]);
-    expect(got.host.textContent).toContain('Reopened.');
-    expect(reopen().disabled).toBe(true);
-    [at, asking] = [2000, true];
-    got.page.refresh();
-    await settle();
-    expect(reopen().disabled).toBe(true);
-    asking = false;
+    const win = await confirmWindow();
     const { redraw } = await import(new URL('../dashboard/state.js', import.meta.url).href) as { redraw: (part: string, value: string) => void };
-    redraw('entire', 'review/ada/harbor/7');
+    const button = (label: string): El => got.host.find((n) => n.tag === 'button' && n.textContent === label)[0]!;
+    return { ...got, now, sent, win, button,
+      press: async (label: string): Promise<void> => { button(label)?.listeners.click!(); await settle(); },
+      told: async (): Promise<void> => { redraw('entire', 'review/ada/harbor/7'); await settle(); },
+      agree: async (): Promise<void> => { await vi.advanceTimersByTimeAsync(400); void win.agree(); await settle(); } };
+  }
+
+  it('sends one request with what was on screen', async () => {
+    const p = await pressing();
+    const reopen = p.button('Reopen');
+    reopen.listeners.click!();
+    reopen.listeners.click!();
     await settle();
-    expect(reopen().disabled).toBe(false);
+    expect(p.sent).toEqual([{ do: 'reopen', owner: 'ada', repo: 'harbor', number: 7, review: 'r1', finding: 'f1', text: '',
+      seen: { head: HEAD, base: 'main', into: 'main', beneath: [] } }]);
+    expect(p.host.textContent).toContain('Reopened.');
+    expect(p.button('Reopen').disabled).toBe(true);
+  });
+
+  it.each<[string, (end: { ok: (v: object) => void; lost: (e: Error) => void }) => void]>([
+    ['is answered', (end) => end.ok({ ok: true, at: 2500 })],
+    ['gets no answer', (end) => end.lost(new Error('gone'))],
+  ])('that %s stays off until an answer newer than that is there', async (_, finish) => {
+    const p = await pressing();
+    const end = {} as Parameters<typeof finish>[0];
+    p.now.act = () => new Promise((ok, lost) => Object.assign(end, { ok, lost }));
+    await p.press('Reopen');
+    const off: boolean[] = [];
+    const look = (): number => off.push(p.button('Reopen').disabled);
+    // Newer than the press, while the request is still out.
+    p.now.at = 2000;
+    await p.told();
+    look();
+    // Older than the decision itself.
+    finish(end);
+    await settle();
+    look();
+    [p.now.at, p.now.asking] = [3000, true];
+    await p.told();
+    look();
+    p.now.asking = false;
+    await p.told();
+    look();
+    expect(off).toEqual([true, true, true, false]);
+  });
+
+  it('is not undone by an older answer that arrives late', async () => {
+    const p = await pressing({ approve: true });
+    [p.now.at, p.now.may] = [2000, {}];
+    await p.told();
+    [p.now.at, p.now.may] = [1500, { approve: true }];
+    await p.told();
+    expect(p.button('Approve')).toBeUndefined();
+  });
+
+  it('opens one window, and sends what was on screen when the button was pressed', async () => {
+    const p = await pressing({ approve: true });
+    await p.press('Approve');
+    [p.now.at, p.now.head] = [2000, 'd'.repeat(40)];
+    await p.told();
+    await p.press('Approve');
+    await p.agree();
+    expect(p.sent.map((s) => s.seen.head)).toEqual([HEAD]);
+  });
+
+  it('leaves no window over the list after Back, and sends nothing', async () => {
+    const p = await pressing({ approve: true });
+    await p.press('Approve');
+    expect(p.win.confirmLayer.classes.has('open')).toBe(true);
+    location.pathname = '/entire';
+    p.fire('popstate');
+    await settle();
+    expect([p.win.confirmLayer.classes.has('open'), p.sent]).toEqual([false, []]);
+  });
+
+  it('keeps what was typed for Request changes until it is sent', async () => {
+    const p = await pressing({ request: true });
+    const field = (): El => p.win.body!.querySelector('textarea')!;
+    await p.press('Request changes');
+    field().value = 'the port';
+    field().listeners.input!();
+    (p.win.confirmCancel as unknown as { onclick: () => void }).onclick();
+    await settle();
+    await p.press('Request changes');
+    expect(field().value).toBe('the port');
+    p.now.at = 2000;
+    await p.agree();
+    await p.press('Request changes');
+    expect([p.sent.length, field().value]).toEqual([1, '']);
+  });
+
+  it('moves the focus to the result, and after Answer to the field, where a second tap sends nothing', async () => {
+    const p = await pressing();
+    Object.assign(document, { body: {}, querySelector: (s: string) => p.host.querySelector(s) });
+    Object.assign(document, { activeElement: document.body });
+    await p.press('Answer');
+    expect(El.focused!.attrs['data-k']).toBe('why:f2');
+    await vi.advanceTimersByTimeAsync(399);
+    await p.press('Resolve');
+    expect(p.sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await p.press('Resolve');
+    expect([p.sent.map((s) => s.finding), El.focused!.className]).toEqual([['f2'], 'en-said']);
   });
 });

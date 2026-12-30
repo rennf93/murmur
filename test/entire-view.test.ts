@@ -113,6 +113,14 @@ describe('the open reviews', () => {
       expect(wanted(await reviews())).toEqual({ 1: true, 2: true, 3: false, 4: true });
       expect(looks()).toHaveLength(before + 2);
     });
+
+    it('and once more where the decision came while it was being asked', async () => {
+      entire.answer({ 'repo view gh/ada/harbor --json': { out: { repoId: ID(50) } } });
+      page.review('ada', 'harbor', 7);
+      page.renew('ada', 'harbor', 7, false);
+      await review();
+      expect(entire.asked().filter((a) => a === REVIEW)).toHaveLength(2);
+    });
   });
 
   it('name who made a change that is not the owner\'s', async () => {

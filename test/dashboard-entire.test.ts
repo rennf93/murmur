@@ -118,7 +118,7 @@ describe('where a review leads', () => {
     expect(lib.pullUrl(odd)).toBe('https://github.com/a%2F..%2Fb/r%3Fx/pull/3');
     expect(lib.entireUrl(odd)).toBe('https://entire.com/gh/a%2F..%2Fb/-/trails');
     expect(lib.pullUrl({ ...odd, pr: null })).toBeNull();
-    expect([lib.nameOfReview({ repo: 'harbor', pr: 3 }), lib.nameOfReview({ repo: 'harbor', pr: null })]).toEqual(['harbor 3', 'harbor']);
+    expect([lib.nameOfReview({ repo: 'harbor', pr: 3 }), lib.nameOfReview({ repo: 'harbor', number: 5, pr: null })]).toEqual(['harbor 3', 'harbor, Entire 5']);
   });
 });
 

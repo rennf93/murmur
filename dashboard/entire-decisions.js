@@ -11,7 +11,8 @@ export const buttonsOf = (v) => (v.head === null ? [] : ON_REVIEW.filter(([may])
   .map(([, what, label]) => ({ do: what, label, main: what === 'approve' && approvalMissing(v) })));
 
 /** Why an open review has no button, or null. With `auto` the page says so in any case. */
-export const whyNone = (v) => (v.status !== 'open' || v.head === null || v.auto || v.past || buttonsOf(v).length ? null : 'This account can decide nothing here.');
+export const whyNone = (v) => (v.status !== 'open' || v.head === null || v.auto || v.past || buttonsOf(v).length ? null
+  : 'This account can decide nothing here.');
 
 /** What was on screen when the owner pressed: the server sends nothing if any of it has changed. */
 export const seenOf = (v) => ({ head: v.head, base: v.base, into: v.into, beneath: (v.beneath ?? []).map((c) => c.number) });
