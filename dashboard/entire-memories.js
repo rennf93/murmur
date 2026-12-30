@@ -50,7 +50,7 @@ export function buttonsOf(asked, may) {
 export const unsureSays = (unsure) => unsure.map((w) => (w === 'online' ? 'Could not look online.' : 'Could not look on this computer.'));
 
 /** The request of one press: what the answer on screen says about the memory, never more places than that. */
-export const decision = (what, m, at = placesOf(m), text) => ({ do: what, repo: m.repo, id: m.id, at, ...(what === 'replace' ? { text } : {}) });
+export const decision = (what, m, text) => ({ do: what, repo: m.repo, id: m.id, at: placesOf(m), ...(what === 'replace' ? { text } : {}) });
 
 const whereSays = (m) => (m.here && m.online ? 'It is on this computer and online.' : m.online ? 'It is online.' : 'It is on this computer.');
 export function windowOf(what, m) {

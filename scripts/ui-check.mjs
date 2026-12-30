@@ -1015,7 +1015,7 @@ const MEMORY_STATES = [
   ['entire-mem-retract', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', IN_VIEW]],
   ['entire-mem-half', ALL, '.en-mem', [...openMem(7), `press:${MEM(7)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', act(AGREE), SAID(7, 'Retracted online.'),
     `${MEM(7)} [data-k^="retractHere:"]:not(:disabled)`,
-    'go:Promise.resolve("entire/memories?q=a&all=1")', ...openMem(7), `press:${MEM(7)} [data-k^="retractHere:"]:not(:disabled)`, SAID(7, 'On this computer it failed'),
+    'go:Promise.resolve("entire/memories?q=a&all=1")', ...openMem(7), `press:${MEM(7)} [data-k^="retractHere:"]:not(:disabled)`, '#confirm-layer.open .en-old', IN_VIEW, act(AGREE), SAID(7, 'On this computer it failed'),
     `${MEM(7)} [data-k^="retractHere:"]:not(:disabled)`]],
   ['entire-mem-unsure', 'entire/memories?q=a&demo=unsure', '.en-mem', [`press:${MEM(1)} .en-mem-text`, `${MEM(1)} .note-l a`, `no:.en-acts`]],
   ['entire-mem-long', 'entire/memories?q=a&demo=long', '.en-mem', [`press:${MEM(90)} .en-mem-text`, `${MEM(90)} .en-acts`,

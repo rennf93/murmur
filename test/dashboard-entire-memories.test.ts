@@ -46,8 +46,8 @@ describe('a memory row', () => {
 describe('a decision on a memory', () => {
   it('sends the places of the memory on screen, or only the one of a second half', () => {
     expect(lib.decision('keep', memory())).toEqual({ do: 'keep', repo: 'ada/harbor', id: 'fact:1', at: ['online', 'here'] });
-    expect(lib.decision('replace', memory({ online: false }), undefined, 'New.')).toEqual({ do: 'replace', repo: 'ada/harbor', id: 'fact:1', at: ['here'], text: 'New.' });
-    expect(lib.decision('retract', memory(), ['here']).at).toEqual(['here']);
+    expect(lib.decision('replace', memory({ online: false }), 'New.')).toEqual({ do: 'replace', repo: 'ada/harbor', id: 'fact:1', at: ['here'], text: 'New.' });
+    expect(lib.decision('retract', memory({ online: false })).at).toEqual(['here']);
   });
 
   const forGood = ' This cannot be undone. It stays readable.';

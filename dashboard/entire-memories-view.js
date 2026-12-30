@@ -106,15 +106,16 @@ async function ask(what, m) {
   field?.focus();
   const yes = await agreed;
   windowOpen = false;
-  if (yes) await press(m, decision(what, m, undefined, field?.value.trim()));
+  if (yes) await press(m, decision(what, m, field?.value.trim()));
 }
 
 const BUTTON = {
   keep: ['Keep', 'Mark it as looked at and kept', (m) => press(m, decision('keep', m))],
   replace: ['Replace', 'Write a new text in its place', (m) => ask('replace', m)],
   retract: ['Retract', 'Take it out of use for good', (m) => ask('retract', m)],
-  retractHere: ['Retract on this computer', 'Do the other half', (m) => press(m, decision('retract', m, ['here']))],
-  retractOld: ['Retract the old one', 'Do the other half', (m) => press(m, decision('retract', m, ['here']))],
+  // The window names one place then, and that one is sent.
+  retractHere: ['Retract on this computer', 'Do the other half', (m) => ask('retract', { ...m, online: false })],
+  retractOld: ['Retract the old one', 'Do the other half', (m) => ask('retract', { ...m, online: false })],
 };
 
 /** Where an opened memory comes from, and what stands before and after it. */
