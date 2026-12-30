@@ -39,6 +39,8 @@ murmur sends none of your text anywhere until you turn something on. The assista
 | **Search the Entire Brain** | Nowhere | It reads the Brain on this computer |
 | **Search Entire online** | Entire | The words of a search, yours or a session's, and the names of repositories |
 | The **Entire** page of the dashboard, when somebody opens or refreshes it | Entire | Ids and names of repositories, branch names and review numbers |
+| **Memories** on that page: a search, or opening a memory | Entire, for repositories that have memories online | The words of the search, and the names and ids of repositories. The first 300 characters of an online memory you open; only the id of one that is here alone |
+| **Replace** on a memory that is online | Entire | The new text |
 | **Entire**, record, with a `private` or `code` repository | The Git repository you picked for its checkpoints | [Checkpoints](#recording-with-entire): whole conversations, file contents included |
 
 With **Search Entire online** on, a session's own `murmur_search` can send its words to Entire: when no message has every word, or when it asks with `deep`.

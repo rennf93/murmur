@@ -21,7 +21,7 @@ const DOWN = '.page, .win-body, .dialog, .menu, .tv-pop';
 // Wider than a phone, and the details of a thread still open over it.
 const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
-const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'entire-search', 'entire-review', 'entire-asks', 'entire-except', 'entire-nothing', 'entire-quiet', 'handoff-session', 'handoff-summary'];
+const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'entire-search', 'entire-review', 'entire-asks', 'entire-except', 'entire-nothing', 'entire-quiet', 'entire-mem-found', 'entire-mem-open', 'entire-mem-replace', 'entire-mem-half', 'entire-agents', 'handoff-session', 'handoff-summary'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -858,7 +858,125 @@ const EXCEPT = `(() => {
   const said = document.querySelector('.en-except').textContent;
   if (said !== 'Nothing needs you, except 2 dependency updates that wait for your approval') throw new Error('it says: ' + said);
 })()`;
+// The memories and agents of the Entire page. A row is named by the end of its memory's id.
+const MEM = (n) => `.en-mem[data-id$="${String(n).padStart(6, '0')}"]`;
+const openMem = (n) => [`press:${MEM(n)} .en-mem-text`, `${MEM(n)} .en-links, ${MEM(n)} .en-acts, ${MEM(n)} .en-chain`];
+// Both buttons of a window are on screen without scrolling.
+const BUTTONS = `run:(() => {
+  for (const id of ['confirm-ok', 'confirm-cancel']) {
+    const r = document.getElementById(id).getBoundingClientRect();
+    if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) throw new Error(id + ' is off the screen');
+  }
+})()`;
+const AGREE = 'run:new Promise((done) => setTimeout(done, 500)).then(() => document.getElementById("confirm-ok").click())';
+const SAID = (n, text) => `run:(async () => {
+  const line = () => document.querySelector(${JSON.stringify(MEM(n) + ' .en-said')})?.textContent ?? '';
+  for (let i = 0; i < 200 && !line().startsWith(${JSON.stringify(text)}); i++) await new Promise((done) => setTimeout(done, 25));
+  if (!line().startsWith(${JSON.stringify(text)})) throw new Error('it says: ' + line());
+})()`;
+const TWICE = `run:(async () => {
+  const sent = [];
+  const fetched = window.fetch;
+  window.fetch = (url, o) => { if (String(url).includes('api/entire/act')) sent.push(o.body); return fetched(url, o); };
+  const keep = document.querySelector('.en-acts button');
+  keep.click();
+  keep.click();
+  await new Promise((done) => setTimeout(done, 200));
+  if (sent.length !== 1) throw new Error(sent.length + ' requests for a double press');
+})()`;
+const ALL = 'entire/memories?q=a&all=1';
+const FOCUSED = (selector) => `run:(() => {
+  if (!document.activeElement.matches(${JSON.stringify(selector)})) throw new Error('focus is on ' + document.activeElement.outerHTML.slice(0, 80));
+})()`;
+const BACK_SHUTS = `run:(async () => {
+  const sent = [];
+  const fetched = window.fetch;
+  window.fetch = (url, o) => { if (String(url).includes('api/entire/act')) sent.push(o.body); return fetched(url, o); };
+  dispatchEvent(new PopStateEvent('popstate'));
+  await new Promise((done) => setTimeout(done, 500));
+  if (document.getElementById('confirm-layer').classList.contains('open')) throw new Error('the window stayed');
+  if (sent.length) throw new Error('Back sent it');
+})()`;
+const TYPE = (text) => `run:(() => {
+  const field = document.getElementById('en-new');
+  field.value = ${JSON.stringify(text)};
+  field.dispatchEvent(new Event('input'));
+  document.getElementById('confirm-cancel').click();
+})()`;
+const KEPT_TEXT = (text) => `run:(() => {
+  const got = document.getElementById('en-new').value;
+  if (got !== ${JSON.stringify(text)}) throw new Error('the field holds: ' + got);
+  if (document.getElementById('confirm-ok').disabled) throw new Error('Replace is off for a changed text');
+})()`;
+const ELSEWHERE = `run:(() => {
+  document.querySelector('.en-acts button').click();
+  document.querySelector('.en-mems input[type=search]').focus();
+})()`;
+const HIGH = (selector) => `run:(() => {
+  const low = [...document.querySelectorAll(${JSON.stringify(selector)})].map((b) => [b.textContent, b.getBoundingClientRect().height])
+    .filter(([, height]) => height < 43.9);
+  if (!document.querySelector(${JSON.stringify(selector)}) || low.length) throw new Error('too low to tap: ' + JSON.stringify(low));
+})()`;
+// Every address the page asks, noted before the demo puts its own fetch in place.
+const NOTED = `window.__asked = [];
+  let real = window.fetch;
+  Object.defineProperty(window, 'fetch', { configurable: true, get: () => real,
+    set: (next) => { real = (url, o) => { window.__asked.push(String(url)); return next(url, o); }; } });`;
+const UNASKED = `run:(() => {
+  if (!window.__asked.length) throw new Error('nothing was noted');
+  const entire = window.__asked.filter((u) => u.includes('api/entire'));
+  if (entire.length) throw new Error('this page asks ' + entire.join(', '));
+})()`;
+const AGAIN_BACK = `run:(async () => {
+  const box = () => document.querySelector('.en-mems input[type=search]');
+  const until = async (what, done) => {
+    for (let i = 0; i < 200 && !done(); i++) await new Promise((next) => setTimeout(next, 25));
+    if (!done()) throw new Error(what);
+  };
+  const ask = (words) => { box().value = words; box().form.requestSubmit(); };
+  const found = () => [...document.querySelectorAll('.en-mem-text')].map((n) => n.textContent).join('|');
+  ask('tide');
+  await until('no tides', () => found().includes('Tide'));
+  ask('berths');
+  await until('no berths', () => found().startsWith('Berths'));
+  history.back();
+  await until('Back does not bring the search before it: ' + box().value + ' ' + found(), () => box().value === 'tide' && found().startsWith('Tide'));
+})()`;
+const MEMORY_STATES = [
+  ['entire-mem-back', 'entire/memories', '.en-mems input', [AGAIN_BACK]],
+  ['entire-mem-review', 'entire/review/ada/harbor/83', '.en-review .en-mem', ['press:.en-review .en-mem-text', '.en-review .en-acts']],
+  ['entire-mem-commit', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} .en-links button`, '.layer.open .en-kept a']],
+  ['entire-mem-session', 'entire', '.en-row', ['init:' + NOTED, 'go:Promise.resolve("session/web-builder")', '.en-kept a', 'run:new Promise((done) => setTimeout(done, 600))', UNASKED], '.en-kept'],
+  ['entire-mem-start', 'entire/memories', '.en-mems input', ['.en-mems .en-body p']],
+  ['entire-mem-found', ALL, '.en-mem', []],
+  ['entire-mem-open', ALL, '.en-mem', openMem(1)],
+  ['entire-mem-chain', ALL, '.en-mem', openMem(4)],
+  ['entire-mem-keep', ALL, '.en-mem', [...openMem(1), TWICE, SAID(1, 'Kept.'), FOCUSED('.en-said')]],
+  ['entire-mem-elsewhere', ALL, '.en-mem', [...openMem(1), ELSEWHERE, SAID(1, 'Kept.'), FOCUSED('input[type=search]')]],
+  ['entire-mem-window-back', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', BACK_SHUTS]],
+  ['entire-mem-draft', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} [data-k^="replace:"]`, '#confirm-layer.open textarea', TYPE('Half a new text'),
+    `press:${MEM(1)} [data-k^="replace:"]`, '#confirm-layer.open textarea', KEPT_TEXT('Half a new text')]],
+  ['entire-mem-phone', ALL, '.en-mem', ['touch:', 'size:390', ...openMem(7), HIGH(`${MEM(7)} .en-acts .btn`),
+    `press:${MEM(7)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', AGREE, SAID(7, 'Retracted online.'), HIGH(`${MEM(7)} .en-said .btn`)]],
+  ['entire-mem-replace', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} [data-k^="replace:"]`, '#confirm-layer.open textarea', BUTTONS]],
+  ['entire-mem-retract', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', BUTTONS]],
+  ['entire-mem-half', ALL, '.en-mem', [...openMem(7), `press:${MEM(7)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', AGREE, SAID(7, 'Retracted online.'),
+    `${MEM(7)} [data-k^="rest:"]:not(:disabled)`]],
+  ['entire-mem-unsure', 'entire/memories?q=a&demo=unsure', '.en-mem', [`press:${MEM(1)} .en-mem-text`, `${MEM(1)} .note-l a`, `no:.en-acts`]],
+  ['entire-mem-long', 'entire/memories?q=a&demo=long', '.en-mem', [`press:${MEM(90)} .en-mem-text`, `${MEM(90)} .en-acts`,
+    `press:${MEM(90)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', BUTTONS]],
+  ['entire-mem-asking', 'entire/memories?q=a&demo=asking', '.en-mem', ['.en-found']],
+  ['entire-mem-held', 'entire/memories?q=a&demo=held', '.en-mems .sk-row', []],
+  ['entire-mem-failed', 'entire/memories?q=a&demo=failed', '.en-wrong', ['press:.en-wrong summary', '.en-wrong[open] p']],
+  ['entire-mem-nobrain', 'entire/memories?q=a&demo=nobrain', '.en-mem', ['.en-found']],
+  ['entire-mem-none', 'entire/memories?q=zzz', '.en-found', []],
+  ['entire-agents', 'entire/agents', '.en-agents .tbl', ['.en-ses', 'press:[data-k="in:demo-session-1"]', '.en-spelt']],
+  ['entire-agents-none', 'entire/agents?demo=none', '.en-agents .en-h', []],
+  ['entire-agents-held', 'entire/agents?demo=held', '.en-agents .sk-row', []],
+  ['entire-agents-nosessions', 'entire/agents?demo=nosessions', '.en-agents .tbl', []],
+];
 const STATES = [
+  ...MEMORY_STATES,
   ['joins-card', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', ONE_CARD], '#tv-conv'],
   ['joins-card-small', 'chat/t180', '.msg', ['size:320', JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', ONE_CARD], '#tv-conv'],
   ['joins-open', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', '#conv-col .msg-before[open]', ONE_CARD], '#tv-conv'],

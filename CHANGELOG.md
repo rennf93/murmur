@@ -7,6 +7,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 ### Added
 
 - **Entire** in the dashboard (`g` then `e`; on a phone under **More**), there while the `entire` command is found. **Reviews** lists the open reviews of your Entire projects, on top those that need you, and shows one with its gates, findings, memories, sessions, threads and waiting checkpoints. It only reads, and asks Entire only while you look.
+- **Memories** on that page searches Entire Brain, here and online, opens a memory with its commit, session, review and what it replaced, and lets you keep, replace or retract it. **Agents** shows per repository of the last week how many commits have a checkpoint, what waits for upload, new memories and when Brain was last asked, and the sessions of the last month. A commit's window and a session's page name the review of their branch.
 
 ## [0.20.0] - 2026-12-30
 

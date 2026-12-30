@@ -106,7 +106,7 @@ const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: Reg
   { at: /^\/group\/([^/]+)(?:\/(?:threads|conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
   { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },
   { at: /^\/session\/([^/]+)(?:\/rename)?$/, page: 'session', rail: 'sessions', name: HANDLE_RE },
-  { at: /^\/entire(?:\/reviews|\/review\/(?!\.)[\w.-]+\/(?!\.)[\w.-]+\/\d+)?$/, page: 'entire', rail: 'entire' },
+  { at: /^\/entire(?:\/reviews|\/memories|\/agents|\/review\/(?!\.)[\w.-]+\/(?!\.)[\w.-]+\/\d+)?$/, page: 'entire', rail: 'entire' },
   { at: /^\/usage$/, page: 'usage', rail: 'usage' },
   { at: /^\/health$/, page: 'health', rail: 'health' },
   { at: /^\/settings$/, page: 'settings', rail: 'settings' },
@@ -1265,7 +1265,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     const entire = await entirePage();
     const [done, about] = 'id' in d ? [await decideMemory(entire, d), [d.repo, d.id, d.at.join(' and ')]] : [await decide(entire, d), [d.owner + '/' + d.repo, d.number, d.seen.head]];
     opts.log?.([new Date().toISOString(), who, d.do, ...about, done.ok ? 'done' : done.why].join(' | ') + '\n');
-    return done;
+    // Only an answer from after this shows what the decision came to.
+    return { ...done, at: Date.now() };
   };
 
   // The access routes need no broker. Undefined: not one of them.

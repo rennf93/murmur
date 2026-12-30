@@ -1556,6 +1556,84 @@ function demoReview(q) {
   return asked(q, row ? demoDetail(row) : null);
 }
 
+/* The memories and agents of the Entire page: invented. `?demo=` as above, and nobrain, long or none. */
+const factId = (n) => 'fact:' + String(n).padStart(24, '0');
+// A commit of the review 109, so a memory leads to it and the session page names its review.
+commits.push({ repo: 'ada/harbor', sha: sha('7ad3c9e1b4'), title: 'Keep tide times in UTC', at: ago(50), branch: 'feat/tides', files: ['src/tides.ts'],
+  filesTotal: 1, checkpoint: 'a1b2c3d4e5f9', sessions: ['web-builder'], fresh: 8200, cached: 64000, earlier: 0, threads: [], verdicts: [] });
+// Apart from `entire`: the settings answer with all of that. What a decision changed goes from page to page with it.
+const brainDemo = {};
+// [n, repository, kind, minutes ago, text, more]
+brainDemo.memories ??= [
+  [1, 'harbor', 'invariant', 3 * IN_HOUR, 'Tide times are stored in UTC and shown in the harbor\'s own zone.', { here: true, online: true, commit: true }],
+  [2, 'harbor', 'gotcha', 2 * IN_DAY, 'The tide table is cached for an hour: a change of the source shows late unless the cache is dropped.', { here: true }],
+  [3, 'harbor', 'decision', 5 * IN_DAY, 'Berths are reserved by the night, never by the hour.', { online: true }],
+  [4, 'shop-api', 'decision', 6 * IN_DAY, 'A failed job is retried three times, then put aside for a person.', { here: true, online: true }],
+  [5, 'shop-api', 'decision', 20 * IN_DAY, 'A failed job is retried twice, then put aside.', { here: true, online: true, status: 'superseded', next: factId(4) }],
+  [6, 'shop-api', 'decision', 40 * IN_DAY, 'A failed job is retried once and then dropped.', { here: true, status: 'superseded', next: factId(5) }],
+  [7, 'shop-api', 'gotcha', 8 * IN_DAY, 'The quota headers are missing on answers that the cache gives.', { here: true, online: true, stuck: true }],
+  [8, 'web-app', 'preference', 9 * IN_DAY, 'Buttons say what they do in one word where one word is enough.', { online: true, kept: true }],
+  [9, 'web-app', 'convention', 12 * IN_DAY, 'Every screen has one primary button at most.', { here: true }],
+  [10, 'web-app', 'gotcha', 30 * IN_DAY, 'The dark theme reads the system setting only when the page loads.', { here: true, status: 'retracted' }],
+  [11, 'docs-site', 'convention', 14 * IN_DAY, 'A guide starts with what the reader wants to do, not with how the tool is built.', { here: true }],
+  [12, 'docs-site', 'invariant', 15 * IN_DAY, 'Every page of the docs builds without a warning.', { here: true, online: true }],
+].map(([n, repo, kind, minutes, text, more]) => ({ id: factId(n), repo: 'ada/' + repo, text, kind, at: ago(minutes), status: 'active', next: null,
+  kept: false, here: false, online: false, ...more, session: more.commit ? 'demo-session-0' : null, commit: more.commit ? sha('7ad3c9e1b4') : null }));
+const memoryNow = () => (DEMO === 'long' ? [{ ...brainDemo.memories[0], id: factId(90), text: 'A rule of the harbor, said at length. '.repeat(105) },
+  { ...brainDemo.memories[1], id: factId(91), text: 'w'.repeat(300) }, ...brainDemo.memories] : brainDemo.memories);
+const bare = ({ stuck: _stuck, ...m }) => m;
+function demoMemories(q) {
+  const words = (q.get('q') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return { value: null, at: null, asking: false };
+  const rows = DEMO === 'none' ? [] : memoryNow().filter((m) => words.some((w) => w === 'a' || m.text.toLowerCase().includes(w))
+    && (!q.get('repo') || m.repo === q.get('repo')) && (!q.get('kind') || m.kind === q.get('kind')) && (q.get('all') || m.status === 'active'));
+  const failed = DEMO === 'failed' ? ['ada/web-app', 'ada/docs-site', 'ada/juno'].map((repo) => ({ repo, where: 'online', text: 'Forbidden' })) : [];
+  const answer = asked(q.get('again') ? q : new URLSearchParams(), { q: q.get('q'), rows: rows.map(bare), failed, brain: DEMO !== 'nobrain',
+    asked: { here: DEMO === 'nobrain' ? 0 : 4, online: 3 }, noEgress: false, kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] });
+  return DEMO === 'asking' ? { ...answer, asking: true } : answer;
+}
+function demoMemory(q) {
+  const all = memoryNow();
+  const memory = all.find((m) => m.id === q.get('id'));
+  if (!memory) return { value: null, at: null, asking: false, trouble: { why: 'unknown', text: 'search for this memory again' } };
+  const newer = [];
+  for (let m = memory; m?.next; ) { m = all.find((o) => o.id === m.next); if (m) newer.push(bare(m)); }
+  const older = [];
+  for (let m = memory; m; ) { m = all.find((o) => o.next === m.id); if (m) older.push(bare(m)); }
+  return { value: { memory: bare(memory), newer, older, unsure: DEMO === 'unsure' ? ['online'] : [], title: memory.commit ? 'Keep tide times in UTC' : null,
+    handle: memory.commit ? 'web-builder' : null, review: memory.commit ? { owner: 'ada', repo: 'harbor', number: 83, pr: 109, title: OPEN[0][5] } : null },
+  at: q.get('again') ? Date.now() : ago(1), asking: false };
+}
+function demoDecide(b) {
+  const memory = brainDemo.memories.find((m) => m.id === b.id);
+  if (!memory) return { ok: false, why: 'unknown', text: 'search for this memory again' };
+  if (b.do === 'keep') memory.kept = true;
+  else if (b.do === 'replace') {
+    const next = { ...memory, id: factId(100 + brainDemo.memories.length), text: b.text, at: Date.now(), kept: false, stuck: false };
+    brainDemo.memories.splice(brainDemo.memories.indexOf(memory), 0, next);
+    Object.assign(memory, { status: b.at.includes('online') ? 'superseded' : 'retracted', next: b.at.includes('online') ? next.id : null });
+  } else {
+    memory.status = 'retracted';
+    if (memory.stuck && b.at.length > 1) {
+      memory.stuck = false;
+      return { ok: false, why: 'refused', text: 'Brain is busy with another run', half: 'online' };
+    }
+  }
+  return { ok: true };
+}
+// [repository, commits, recorded, waiting, new memories, since, Brain asked minutes ago, marks]
+const demoRepos = () => [['harbor', 40, 31, 0, 12, null, 8, ['checkpoints']], ['shop-api', 58, 57, 24, 6, null, 50, ['waiting']],
+  ['web-app', 9, 9, 0, 0, null, null, ['memories']], ['docs-site', 7, 7, null, 2, ago(3 * IN_DAY), 2 * IN_DAY, []]]
+  .map(([repo, made, recorded, waiting, added, since, minutes, marks]) => ({ repo: 'ada/' + repo, commits: made, recorded, waiting,
+    memories: { added, since: since === null ? null : new Date(since).toISOString().slice(0, 10) }, asked: minutes === null ? null : ago(minutes), marks }));
+const demoSessions = () => Array.from({ length: 25 }, (_, i) => ({ id: 'demo-session-' + i,
+  handle: ['web-builder', 'api-builder', 'reviewer'][i] ?? null,
+  name: ['Tides on the harbor page', 'Retry limit', 'Review before the merge', 'Sort the guides', 'A quieter dark theme'][i % 5],
+  agent: i % 3 ? 'Claude Code' : 'Codex', at: ago((i + 1) * 5 * IN_HOUR),
+  repos: i === 1 ? Array.from({ length: 10 }, (_, n) => 'ada/service-' + (n + 1)) : [['ada/harbor', 'ada/shop-api', 'ada/web-app'][i % 3]] }));
+const demoAgents = (q) => asked(q, { repos: DEMO === 'none' ? [] : demoRepos(), sessions: DEMO === 'nosessions' ? null : demoSessions(), brain: DEMO !== 'nobrain',
+  failed: DEMO === 'nosessions' ? [{ repo: '', text: 'Forbidden' }] : [] });
+
 /* ---------- the routes ---------- */
 
 const ROUTES = {
@@ -1590,10 +1668,11 @@ const ROUTES = {
   'GET /api/entire': entireView,
   'GET /api/entire/reviews': demoReviews,
   'GET /api/entire/review': demoReview,
-  'GET /api/entire/memories': () => ({ value: null, at: null, asking: false }),
-  'GET /api/entire/memory': () => ({ value: null, at: null, asking: false, trouble: { why: 'unknown', text: 'search for this memory again' } }),
-  'GET /api/entire/agents': () => ({ value: { repos: [], sessions: [], brain: true, failed: [] }, at: ago(1), asking: false }),
-  'POST /api/entire/act': () => ({ ok: true }),
+  'GET /api/entire/memories': demoMemories,
+  'GET /api/entire/memory': demoMemory,
+  'GET /api/entire/agents': demoAgents,
+  // A millisecond back: the read after a decision must count as newer than it.
+  'POST /api/entire/act': (_q, b) => ({ ...(b.id ? demoDecide(b) : { ok: true }), at: Date.now() - 1 }),
   'POST /api/entire/look': entireLook,
   'POST /api/entire/plan': (_q, b) => ({ writes: entireWrites(entireChecked(b)) }),
   'POST /api/entire': (_q, b) => entireWrite(b),
@@ -1770,7 +1849,7 @@ setInterval(tell, 7000);
 
 // Every page of the dashboard is a document of its own, so what happened is put away and read back by the next.
 function save() {
-  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers, assistant, work, entire, commits, points };
+  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers, assistant, work, entire, brainDemo, commits, points };
   try {
     tab.setItem('demo-state', JSON.stringify(state));
   } catch (_) { /* full: the next page starts over */ }
@@ -1790,6 +1869,7 @@ if (saved) {
   Object.assign(assistant, saved.assistant);
   Object.assign(work, saved.work);
   Object.assign(entire, saved.entire);
+  Object.assign(brainDemo, saved.brainDemo);
   commits.splice(0, commits.length, ...saved.commits);
   Object.assign(points, saved.points);
   ({ nextMessage, nextThread, answered, told, browsers, due } = saved);

@@ -475,11 +475,31 @@ Choose a row to see the review: what stops the merge, the link to it on entire.c
 
 **Refresh** asks Entire again. When that fails, the last answer stays and a line says why. What is asked, and when, is in [Record sessions with Entire](entire.md#the-entire-page).
 
+### Memories
+
+**Memories** searches what Entire Brain has written down, in the checkouts on this computer that sessions worked in and online, for repositories that have memories there. One field, asked when you press Enter; the address keeps the search, so Back and a reload bring it back. Filter by repository or kind, or add **Also replaced and retracted**. Later answers go below the ones you read. A line says how far it was looked, what could not be asked, and that with `ENTIRE_BRAIN_NO_EGRESS` set only this computer is asked.
+
+A row has the text, its kind and repository, whether it is here, online or both, and its date; one that was replaced or retracted is struck through and says so. Press it for its commit, session and review, for what replaced it and what it replaced, and for the buttons on an active one:
+
+- **Keep** marks an online memory as looked at. No window.
+- **Replace** takes a new text of at most 16 KB, and works once it differs. Online, this computer follows at Brain's next sync, which murmur never starts. A memory that is only here gets a new one and the old one is retracted, with no link between the two. Cancel keeps what you typed.
+- **Retract** takes it out of use in the places the window names. This cannot be undone; it stays readable.
+
+There are no buttons while a place it may be in could not be looked at. When one half of a decision fails, the row says which is done and offers the other alone. When Entire does not answer, the row says it may have done it, and asks for the memory again before a button works.
+
+A search on this computer counts in Brain as a use, as an agent's does.
+
+### Agents
+
+**Agents** says whether the agents record and remember. A table has each repository with commits of yours in the last 7 days: **Commits**, **With checkpoint**, **Waiting** (checkpoints the next `git push` sends), **New memories** (with **since** a day while murmur has not counted for 7 days) and **Brain asked**. What cannot be said reads **not known**. A cell is marked, with a sentence below, when under 90% of the commits have a checkpoint, more than 20 wait, or there are commits and no new memory in 7 days. Below are the sessions Entire has of the last 30 days, 20 at first.
+
+A commit's window and a session's page also name a review of their branch, with a link, once the Entire page has loaded the reviews in that browser tab. They ask Entire nothing.
+
 ## Addresses, tabs and Back
 
 A message has its own address, `/chat/t12/m34`, and an open conversation `/chat/t12/c33`, by its first message. Reload, Back, a copied link and a search result open the same place.
 
-A review on the Entire page is `/entire/review/<owner>/<repository>/<number>`, with Entire's number.
+A review on the Entire page is `/entire/review/<owner>/<repository>/<number>`, with Entire's number; its other tabs are `/entire/memories` and `/entire/agents`.
 
 Every page has an ordinary address: Overview, Map, Search, Entire, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with `#/` in it still leads to the right place.
 

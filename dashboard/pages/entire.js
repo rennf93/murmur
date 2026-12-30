@@ -5,14 +5,24 @@ import { onRedraw, state } from '../state.js';
 import { ago, nameOf, peerOf, plural, rel, timeEl } from '../format.js';
 import { api } from '../api.js';
 import { entire, review as reviewAt, session, thread, where } from '../links.js';
-import { STATE_WORD, draw, failure, restartNote } from '../rows.js';
+import { STATE_WORD, draw, failure } from '../rows.js';
 import { owed } from '../store.js';
 import { start } from '../frame.js';
 import { ENTIRE, entireUrl, gateName, gatesOf, keyOf,
-  nameOfReview, askOf, needing, needsHead, pullUrl, sections, stopSays, troubleSays, waitingUpdates } from '../entire-reviews.js';
+  nameOfReview, askOf, needing, needsHead, pullUrl, sections, stopSays, waitingUpdates } from '../entire-reviews.js';
+import { askedSays, banner, headOf, tabLinks } from '../entire-head.js';
+import { keepReviews } from '../entire-line.js';
+import { memoriesTab, reloadShown, reviewMemory } from '../entire-memories-view.js';
+import { agentsTab } from '../entire-agents-view.js';
 
-/* Memories and Agents are added here. */
-const TABS = [{ id: 'reviews', label: 'Reviews', to: () => entire(), count: () => top().length }];
+const TABS = [
+  // The count is taken at every paint, so the other places of murmur get each list this page has.
+  { id: 'reviews', label: 'Reviews', tip: 'The open reviews on Entire', to: () => entire(), count: () => (keepReviews(list), top().length) },
+  { id: 'memories', label: 'Memories', tip: 'What the agents wrote down', to: () => entire('memories'), tab: memoriesTab },
+  { id: 'agents', label: 'Agents', tip: 'Whether the agents record and remember', to: () => entire('agents'), tab: agentsTab },
+];
+/** The open tab when it is not Reviews. */
+let other = null;
 const WIDE = window.matchMedia('(min-width: 1280px)');
 
 /** The last answers: the list's, and one for each review looked at. */
@@ -107,14 +117,6 @@ function row({ row: r, approval, asks }, on) {
   return node;
 }
 
-/** Why the last try brought nothing new, above what was there before. */
-function banner(asked) {
-  if (!asked?.trouble) return null;
-  const says = troubleSays(asked.trouble, asked.value ? ago(asked.at) : '');
-  if (says.command) return h('div', { class: 'en-trouble' }, restartNote(says.text, says.command));
-  return h('p', { class: 'en-trouble note-l', role: 'status' }, says.text + ' ', says.link ? out(ENTIRE, says.link, 'Opens entire.com in a new tab') : null);
-}
-
 function waiting(of) {
   const n = waitingUpdates(of);
   return n ? h('span', { class: 'muted num', tip: 'Dependency updates where an approval is all that is missing',
@@ -194,7 +196,7 @@ const small = (...facts) => h('small', { class: 'muted', text: facts.filter(Bool
 const severity = (s) => (s ? h('span', { class: 'badge', tip: 'How serious the reviewer found it', text: s }) : null);
 const finding = (f) => h('li', null, h('p', null, severity(f.severity), ' ', f.text),
   small(f.file && f.file + (f.line ? ':' + f.line : ''), f.status, f.reason, f.by && 'by ' + f.by));
-const memory = (m) => h('li', null, h('p', { text: m.text }), small(m.kind, m.status !== 'active' && m.status, m.kept && 'kept'));
+const memory = (m) => h('li', null, reviewMemory(m, !!reviews.get(keyOf(current))?.value?.may.memories));
 const stranger = (name) => h('span', { class: 'clip', text: name || 'A session murmur does not know' });
 const maker = (m) => h('li', { class: 'en-maker' }, m.handle ? who(m.handle, 'by:') : stranger(m.name),
   h('span', { class: 'muted num', tip: 'Its share of this review', text: plural(m.commits, 'commit', 'commits') }));
@@ -244,20 +246,11 @@ function reviewBody() {
     !asked || asked.asking ? h('div', null, sk('60%', '1rem'), skRow(), skRow()) : null];
 }
 
-function headSays() {
-  const asked = current ? reviews.get(keyOf(current)) : list;
-  if (asked?.asking) return 'Asking Entire';
-  if (!asked?.at) return asked?.trouble || failed.has(current ? keyOf(current) : '') ? '' : 'Not asked yet';
-  const age = rel(asked.at, true);
-  return 'Asked ' + (age === '0s' ? 'just now' : age + ' ago');
-}
-
 function paint() {
-  if (!parts) return;
-  const count = TABS.map((t) => t.count());
-  draw(parts.tabs, JSON.stringify(count), () => TABS.map((t, i) => inner(t.to(), { role: 'tab', 'aria-selected': 'true', 'data-k': 'tab:' + t.id,
-    tip: 'The open reviews on Entire' }, t.label, count[i] ? h('span', { class: 'num', tip: 'Reviews that need you', text: ' ' + count[i] }) : null)));
-  parts.asked.textContent = headSays();
+  if (!parts) return other?.paint();
+  const count = TABS.map((t) => t.count?.());
+  draw(parts.tabs, JSON.stringify(count), () => tabLinks(TABS, 'reviews', count, go));
+  parts.asked.textContent = askedSays(current ? reviews.get(keyOf(current)) : list, failed.has(current ? keyOf(current) : ''));
   parts.host.classList.toggle('en-open', !!current);
   parts.bar.hidden = !!list?.trouble && !list.value;
   const peers = state.peers.map((p) => [p.handle, p.presence]);
@@ -277,16 +270,14 @@ function build(host) {
   const search = h('input', { type: 'search', 'aria-label': 'Search reviews by title, repository or number', placeholder: 'Title, repository or number',
     autocomplete: 'off', spellcheck: 'false' });
   search.addEventListener('input', () => { words = search.value; paint(); });
-  const again = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'Ask Entire again', onclick: () => loadAll(true) }, 'Refresh');
-  const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Entire' });
-  const asked = h('span', { class: 'muted num', role: 'status', tip: 'When Entire last answered' });
+  // An opened memory is asked again with the review it stands in.
+  const head = headOf(() => Promise.all([loadAll(true), reloadShown(true)]));
   const body = h('div', { class: 'en-body' });
   const review = h('section', { class: 'panel en-review', 'aria-label': 'Review' });
   const bar = h('div', { class: 'tbar' }, h('div', { class: 'side-search' }, h('span', { class: 'i-s' }, icon('search', 's')), search));
-  host.replaceChildren(h('div', { class: 'page-in' }, h('div', { class: 'en-head' }, tabs, h('span', { class: 'spacer' }), h('div',
-    { class: 'en-when' }, asked, again)),
+  host.replaceChildren(h('div', { class: 'page-in' }, head.node,
     h('div', { class: 'en-cols' }, h('section', { class: 'panel en-list', 'aria-label': 'Reviews' }, bar, body), review)));
-  parts = { host, tabs, asked, bar, body, review };
+  parts = { host, tabs: head.tabs, asked: head.asked, bar, body, review };
 }
 
 window.addEventListener('popstate', () => { if (parts) show(); });
@@ -302,6 +293,12 @@ start({
   every: 4000,
   asks: ['status', 'inbox'],
   open(host) {
+    const tab = TABS.find((t) => t.id === where().args[0])?.tab;
+    if (tab) {
+      // The reviews are loaded on every tab: the count on their tab is theirs.
+      other ??= tab(host, TABS);
+      return Promise.all([load(null), other.load()]);
+    }
     if (!parts) build(host);
     current = reviewOf(where().args);
     paint();
@@ -310,6 +307,7 @@ start({
   /* The frame's ten seconds only repaint. An answer still awaited is read again, in case its event was missed. */
   refresh() {
     if (list?.asking) load(null);
+    other?.refresh();
     if (current && reviews.get(keyOf(current))?.asking) load(current);
     paint();
   },

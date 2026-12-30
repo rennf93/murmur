@@ -1,6 +1,7 @@
 /* What lies over the page: layers, confirm windows, once, menus, popovers, tooltips, notices. */
 import { $, MOD, el, h, icon, px, reduced, signedOut } from './dom.js';
 import { GO, KEY } from './keymap.js';
+import { dress } from './confirm-body.js';
 
 /** Onto the clipboard, with a notice; the button pressed, if there is one, turns into a check for a moment. */
 export function copyText(text, label, btn) {
@@ -421,19 +422,20 @@ export function trapTab(e, layer) {
   if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 }
-/* confirm dialog (destructive actions) */
+/* confirm dialog: { title, text, confirmLabel, off, check }, red; `body` and `danger`: see confirm-body.js */
 export function confirmDialog(o) {
   return new Promise((resolve) => {
-    let ok = false;
-    let open = true;
+    let [ok, open] = [false, true];
+    const own = dress(o);
     const show = (x) => {
       el.confirmTitle.textContent = x.title;
-      el.confirmText.textContent = x.text;
+      el.confirmText.textContent = x.text || '';
       el.confirmOk.textContent = x.confirmLabel || 'Confirm';
-      el.confirmOk.disabled = !!x.off;
+      el.confirmOk.disabled = !!x.off || own.empty();
     };
     show(o);
     el.confirmOk.onclick = async () => {
+      if (own.tooSoon()) return;
       if (o.check) {
         el.confirmOk.disabled = true;
         let now;
@@ -445,7 +447,8 @@ export function confirmDialog(o) {
       ok = true; closeLayer(el.confirmLayer);
     };
     el.confirmCancel.onclick = () => closeLayer(el.confirmLayer);
-    openLayer(el.confirmLayer, el.confirmCancel, () => { open = false; resolve(ok); });
+    openLayer(el.confirmLayer, own.field || el.confirmCancel, () => { open = false; resolve(ok); });
+    own.place();
   });
 }
 /**

@@ -14,7 +14,7 @@ export const settings = () => ROOT + 'settings';
 export const overview = () => ROOT + 'overview';
 export const usage = () => ROOT + 'usage';
 export const health = () => ROOT + 'health';
-export const entire = () => ROOT + 'entire';
+export const entire = (tab) => ROOT + 'entire' + (tab ? '/' + tab : '');
 export const review = (owner, repo, number) => ROOT + 'entire/review/' + [owner, repo, number].map(encodeURIComponent).join('/');
 /** The map; `at` is what it opens on: a session's handle, `@group` or `t12`. */
 export const map = (at) => ROOT + 'map' + (at ? '/' + at : '');
