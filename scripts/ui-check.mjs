@@ -742,7 +742,14 @@ async function notices({ newPage, send }) {
   await send('Browser.grantPermissions', { browserContextId, origin: await run('location.origin'), permissions: ['notifications'] });
   await run(`localStorage.setItem('murmur-notify', '1')`);
   await (await newPage({ browserContextId })).page('Page.bringToFront');
-  const shown = async (want) => {
+  // Chrome forgets a notification that is being shown while somebody asks for them, so the page first has to say that it told of the message.
+  const told = async (id) => {
+    for (let left = 60; left > 0 && !await run(`Number((localStorage.getItem('murmur-told') || '').split(' ')[1]) >= ${id}`); left--) {
+      await new Promise((done) => setTimeout(done, 200));
+    }
+  };
+  const shown = async (want, id) => {
+    await told(id);
     let got;
     for (let left = 60; left > 0; left--) {
       got = await run(`navigator.serviceWorker.getRegistration('/notices/').then((r) => r ? r.getNotifications() : [])
@@ -753,15 +760,18 @@ async function notices({ newPage, send }) {
     failed.push(`notices: "${got}", not "${want}"`);
   };
   const ask = (text) => run(`import('/state.js').then(({ state }) => window.murmurDemo.post(180, 'api-lead', ${JSON.stringify(text)}, { [state.owner]: 'delivered' }, { kind: 'question' }).id)`);
+  // What waits when a browser looks for the first time is no news to it.
+  await told(0);
   const id = await ask('Which region first?\nThe second line.');
-  await shown('api-lead in @team-api | Which region first? | murmur-thread-180');
-  await run(`fetch('/api/reply', { method: 'POST', body: JSON.stringify({ messageId: ${id}, body: 'The north one.' }) }).then(() => 0)`);
-  await shown('');
-  await ask('And then?');
-  await shown('api-lead in @team-api | And then? | murmur-thread-180');
+  await shown('api-lead in @team-api | Which region first? | murmur-thread-180', id);
+  const reply = await run(`fetch('/api/reply', { method: 'POST', body: JSON.stringify({ messageId: ${id}, body: 'The north one.' }) })
+    .then((r) => r.json()).then((r) => r.messageId)`);
+  await shown('', reply);
+  const next = await ask('And then?');
+  await shown('api-lead in @team-api | And then? | murmur-thread-180', next);
   await goto('groups');
   await new Promise((done) => setTimeout(done, 1000));
-  await shown('api-lead in @team-api | And then? | murmur-thread-180');
+  await shown('api-lead in @team-api | And then? | murmur-thread-180', next);
 }
 async function check({ newPage, listeners, send }, size, [link, file, ready], state) {
   const where = `${state?.[0] ?? link} at ${String(size.width)}${size.text ? ` with ${String(size.text)} px text` : ''}`;

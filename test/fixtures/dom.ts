@@ -96,6 +96,7 @@ export class Fake {
   addEventListener(type: string, fn: Listener): void { (this.listeners[type] ??= []).push(fn); }
   removeEventListener(): void {}
   dispatch(type: string, e: FakeEvent = {}): void { for (const fn of this.listeners[type] ?? []) fn({ preventDefault() {}, stopPropagation() {}, ...e }); }
+  dispatchEvent(e: Event): void { this.dispatch(e.type); }
   click(): void { if (!this.disabled) this.dispatch('click'); }
   type(value: string): void { this.value = value; this.dispatch('input'); }
   focus(): void {

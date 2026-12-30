@@ -196,6 +196,14 @@ describe('what a group is for', () => {
     expect(document.activeElement).toBe(field);
   });
 
+  it.each([['The shop', '0 members \u00b7 The shop'], [undefined, 'Group \u00b7 0 members']])('stands after the number of members where recipients are chosen: %s', async (description, said) => {
+    await browser([group({ description })]);
+    const { makePicker } = await load<{ makePicker: (cfg: object) => { el: Fake; input: Fake } }>('picker.js');
+    const picker = makePicker({ groups: true, exclude: () => [], onError: () => undefined, onPick: () => undefined });
+    picker.input.type('@news');
+    expect(picker.el.querySelector('.opt-sub')!.textContent).toBe(said);
+  });
+
   it('is in the tip of its badge, also when it is written later', async () => {
     const b = await browser([group({ description: 'The shop' })]);
     const { groupBadge, groupItem } = await load<{ groupBadge: (name: string, says?: string) => Fake; groupItem: (name: string) => { tip: string } }>('people.js');
@@ -205,6 +213,31 @@ describe('what a group is for', () => {
     b.state.groups = [group()];
     badge.dispatch('pointerenter');
     expect(badge.dataset.tip).toBe('Sent to the whole group');
+  });
+});
+
+describe('a page of one group', () => {
+  it('brings its tab into view when it opens and never again, so a reader further down stays there', async () => {
+    await browser([group()]);
+    const brought = vi.spyOn(Fake.prototype, 'scrollIntoView');
+    interface Shown { open: (host: Fake, args: string[]) => Promise<void>; refresh: () => Promise<void> }
+    let shown: Shown | undefined;
+    vi.doMock('../dashboard/frame.js', () => ({ start: (it: Shown) => { shown = it; } }));
+    const { el } = await load<{ el: Record<string, Fake> }>('dom.js');
+    el.pageTitle = document.createElement('h1') as unknown as Fake;
+    document.title = 'Group - murmur';
+    await load('pages/group.js');
+    const host = document.createElement('main') as unknown as Fake;
+    document.body.append(host as unknown as Node);
+    await shown!.open(host, ['news', 'settings']);
+    await settle();
+    expect(brought.mock.contexts.map((n) => (n as Fake).dataset.k)).toEqual(['settings']);
+    await shown!.refresh();
+    await settle();
+    expect(brought).toHaveBeenCalledTimes(1);
+    await shown!.open(host, ['news', 'members']);
+    await settle();
+    expect(brought.mock.contexts.map((n) => (n as Fake).dataset.k)).toEqual(['settings', 'members']);
   });
 });
 

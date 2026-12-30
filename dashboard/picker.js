@@ -22,6 +22,8 @@ function find(cfg, typed) {
     .map((g) => ({ value: '@' + g.name, group: g })) : [];
   return ps.concat(gs);
 }
+// The number first: it says how many a message reaches, and the end is what gets cut.
+const groupLine = (g) => [g.description ? '' : 'Group', plural(g.members.length, 'member', 'members'), g.description].filter(Boolean).join(' \u00b7 ');
 export function makePicker(cfg) {
   const id = 'pk' + (++uid);
   const input = h('input', { id: id + '-in', type: 'text', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': id + '-list',
@@ -45,7 +47,7 @@ export function makePicker(cfg) {
         ? [avatar(it.peer.handle, 's', it.peer.presence), h('span', { class: 'opt-name', text: it.peer.display || it.peer.handle }),
           h('span', { class: 'opt-sub', text: it.peer.display ? it.peer.handle : PRES_WORD[it.peer.presence] })]
         : [groupAv('s'), h('span', { class: 'opt-name', text: it.group.name }),
-          h('span', { class: 'opt-sub', text: it.group.description || 'Group \u00b7 ' + plural(it.group.members.length, 'member', 'members') })])));
+          h('span', { class: 'opt-sub', text: groupLine(it.group) })])));
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     mark();

@@ -144,8 +144,9 @@ function paintGroup(error) {
   // Said again only when it changed, so that the link keeps the focus.
   draw(nodes.meta, said.map((x) => x.textContent ?? x).join(), () => said.flatMap((x, i) => (i ? [' \u00b7 ', x] : [x])));
   paintTabs(g);
-  const on = nodes.tabs.querySelector('[aria-selected="true"]');
-  if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const on = nodes.tabs.querySelector('[data-k="' + one.tab + '"]');
+  // Once for each tab: a refresh leaves a reader who scrolled down where they are.
+  if (on && !one.view) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (on && handed.tab) { handed.tab = false; on.focus(); }
   nodes.tabs.dispatchEvent(new Event('scroll'));
   host.classList.toggle('fill', one.tab === 'conversation');
