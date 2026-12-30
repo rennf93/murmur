@@ -50,7 +50,8 @@ function setPerson(handle) {
   redraw('people');
   if (handle && state.view === 'waiting') setView('all'); else refilter();
 }
-const overRow = (e) => showRowAct(e.currentTarget);
+// Not for a finger: iOS takes a tap that brings something up as pointing, and opens nothing.
+const overRow = (e) => { if (e.type === 'focus' ? e.currentTarget.matches(':focus-visible') : e.pointerType !== 'touch') showRowAct(e.currentTarget); };
 function rowEl(r, tabbable, idx) {
   const picked = state.picked.has(r.id);
   const sp = r.direct ? { text: channelName(r.direct) } : subjectParts(r.name, r.subject);
@@ -66,7 +67,7 @@ function rowEl(r, tabbable, idx) {
     role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked),
     'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
     onclick: (e) => { if (e.shiftKey) { e.preventDefault(); togglePick(r.id, true); } },
-    onmouseenter: overRow, onfocus: overRow, style: rowsEnter && idx < 10 ? { animationDelay: idx * 28 + 'ms' } : null },
+    onpointerenter: overRow, onfocus: overRow, style: rowsEnter && idx < 10 ? { animationDelay: idx * 28 + 'ms' } : null },
     h('span', { class: 'chk', 'aria-hidden': 'true', onclick: (e) => { e.preventDefault(); e.stopPropagation(); togglePick(r.id, e.shiftKey); } },
       icon('check', 'xs')),
     h('div', { class: 'row-top' },
@@ -98,7 +99,7 @@ function messageRow(r, tabbable) {
   const { message: m } = r;
   const where = r.direct ? channelName(r.direct) : subjectParts(r.name, r.subject).text;
   return h('a', { href: listAddress(thread(m.threadId, m.id)), draggable: 'false', class: 'row row-msg', role: 'option', 'aria-selected': 'false',
-    tabindex: tabbable ? '0' : '-1', 'data-pin': m.id, 'data-pin-thread': r.id, onmouseenter: overRow, onfocus: overRow },
+    tabindex: tabbable ? '0' : '-1', 'data-pin': m.id, 'data-pin-thread': r.id, onpointerenter: overRow, onfocus: overRow },
   h('div', { class: 'row-top' }, h('span', { class: 'row-subject', text: m.firstLine || '(no text)' }), timeEl(m.createdAt, 'row-time')),
   h('div', { class: 'row-mid' }, h('div', { class: 'row-prev', text: nameOf(m.sender) + ' in ' + where })));
 }

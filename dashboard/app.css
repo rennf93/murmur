@@ -289,13 +289,14 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 .row[aria-current="true"] { background: var(--surface-1); box-shadow: var(--shadow-1), 0 0 0 1px var(--line); --stack-bg: var(--surface-1); }
 .row[aria-current="true"]::before { content: ""; position: absolute; left: -0.5rem; top: 0.875rem; bottom: 0.875rem; width: 0.1875rem; border-radius: 0 0.1875rem 0.1875rem 0; background: var(--accent); }
 .row.picked, .row.picked:hover { background: var(--accent-soft); --stack-bg: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent-line); }
-.row:focus-visible, .picking .row { padding-left: 2.125rem; }
+.row:focus-visible, .row.has-act, .picking .row { padding-left: 2.125rem; }
 /* Not on touch: a tap hovers first, and the row would move from under the finger. */
 @media (hover: hover) { .row:hover { padding-left: 2.125rem; } }
 .chk { position: absolute; left: 0.4375rem; top: 0.5rem; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 0.5rem; color: transparent; opacity: 0; transform: scale(0.8); transition: opacity var(--fast), transform var(--fast) var(--ease-brand), color var(--fast); }
 .chk::before { content: ""; grid-area: 1 / 1; width: 1rem; height: 1rem; border-radius: 0.3125rem; box-shadow: inset 0 0 0 1.5px var(--line-strong); background: var(--surface-1); transition: background var(--fast), box-shadow var(--fast); }
 .chk svg { grid-area: 1 / 1; }
-.row:hover .chk, .row:focus-visible .chk, .picking .chk, .row.picked .chk { opacity: 1; transform: none; }
+.row.has-act .chk, .row:focus-visible .chk, .picking .chk, .row.picked .chk { opacity: 1; transform: none; }
+@media (hover: hover) { .row:hover .chk { opacity: 1; transform: none; } }
 .row.picked .chk { color: var(--primary-fg); }
 .row.picked .chk::before { background: var(--accent); box-shadow: none; }
 [data-theme="dark"] .row.picked .chk { color: oklch(0.18 0.01 265); }
@@ -316,8 +317,9 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 .pfx { display: inline-flex; align-items: center; flex: none; height: 1.125rem; padding: 0 0.375rem; border-radius: 0.3125rem; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); color: var(--fg-3); font: 600 0.75rem/1.125rem var(--font); letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 .row.has-act :is(.row-part, .row-time) { display: none; }
 .row.has-act .row-subject { margin-right: calc(var(--act, 0px) + 0.5rem); }
-.row-act { position: absolute; right: 1.25rem; z-index: 2; display: flex; height: 1.625rem; border-radius: 0.5rem; background: var(--surface-1); color: var(--fg-2); font-size: 0.78125rem; font-weight: 500; box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-1); animation: pop-in 120ms var(--ease-out-expo); }
-.row-act button { position: relative; display: inline-flex; align-items: center; gap: 0.375rem; padding: 0 0.4375rem; border-radius: 0.5rem; }
+.row-act { position: absolute; right: 1.25rem; z-index: 2; display: flex; gap: 0.375rem; height: 1.5rem; animation: pop-in 120ms var(--ease-out-expo); }
+/* Two buttons, each with a frame of its own. */
+.row-act button { position: relative; display: inline-flex; align-items: center; gap: 0.375rem; padding: 0 0.4375rem; border-radius: 0.5rem; background: var(--surface-1); color: var(--fg-2); font-size: 0.78125rem; font-weight: 500; box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-1); }
 .row-act button:hover { color: var(--fg); background: var(--surface-sunken); }
 #row-done { padding: 0 0.625rem 0 0.5rem; }
 /* Pressed: it is pinned. */
@@ -473,16 +475,8 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 .msg.waiting::before { content: ""; position: absolute; left: 0; top: 0.875rem; bottom: 0.875rem; width: 0.1875rem; border-radius: 0 0.1875rem 0.1875rem 0; background: var(--warning); }
 .msg-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.125rem; }
 /* What waits is answered from a line of its own: a press that makes a button wider moves none before it. */
-.msg.waiting .msg-main { container: waiting / inline-size; }
 .msg.waiting .msg-foot { row-gap: 0.5rem; }
 .msg.waiting .msg-end { flex: 1 1 100%; align-items: flex-end; }
-/* Narrow: the answers on a line of their own, then Answer and Mark done, then the small ones, in the same line where it has room. */
-@container waiting (max-width: 29rem) {
-  .msg.waiting .msg-end { gap: 0.1875rem 0.375rem; justify-content: flex-start; }
-  .msg.waiting .msg-acts { display: contents; }
-  .msg.waiting .msg-end:has(.ans-b)::before { content: ""; flex: 1 0 100%; order: 1; }
-  .msg.waiting :is(.msg-tools, .msg-acts > :not(.ans-b)) { order: 2; }
-}
 .msg.waiting .msg-acts { flex: 1; justify-content: flex-start; gap: 0.375rem; }
 .ans-b { position: relative; overflow: hidden; overflow-wrap: anywhere; max-width: 100%; height: auto; min-height: 1.75rem; padding-block: 0.1875rem; white-space: normal; }
 .ans-b.approve { color: var(--success); }
@@ -549,7 +543,7 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 /* The column: rows of starting messages, not cards ------------------------- */
 .tv-col, .conv-col { gap: 0.125rem; }
 .msg { display: flex; gap: 0.625rem; padding: 0.5rem 0.75rem; background: none; box-shadow: none; }
-.msg-main { flex: 1; min-width: 0; }
+.msg-main { position: relative; flex: 1; min-width: 0; container: card / inline-size; }
 .msg.waiting { background: color-mix(in oklch, var(--warning-soft) 55%, transparent); }
 .msg.waiting::before { top: 0.375rem; bottom: 0.375rem; }
 .msg-l1 { flex-wrap: wrap; row-gap: 0.125rem; }
@@ -560,6 +554,20 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 .msg-foot { margin: 0.25rem 0 0; padding: 0; border: 0; min-height: 1.75rem; row-gap: 0.125rem; font-size: 0.75rem; }
 .msg-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.125rem 0.25rem; margin-left: auto; }
 .msg-tools { display: flex; align-items: center; gap: 0.25rem; margin-left: auto; }
+/* Narrow: the id beside the name, the answers in even columns, then what else one can do and the small ones, on the text's two edges. */
+@container card (max-width: 30rem) {
+  .msg-head { padding-right: 4rem; }
+  .msg-tools > .idchip { position: absolute; top: 0; right: 0; min-width: 0; height: 1.25rem; padding: 0; line-height: 1.25rem; background: none; box-shadow: none; }
+  .msg-foot { margin-top: 0.375rem; row-gap: 0.5rem; }
+  .msg.waiting .msg-end { flex: 1 1 100%; justify-content: flex-start; gap: 0 0.5rem; }
+  .msg.waiting .msg-acts { display: contents; }
+  .msg.waiting .ans-b { flex: 1 1 calc(50% - 0.25rem); margin-bottom: 0.375rem; }
+  .msg.waiting .msg-end:has(.ans-b)::before { content: ""; flex: 1 0 100%; order: 1; }
+  .msg.waiting .msg-acts > :not(.ans-b) { order: 2; margin-left: -0.5rem; padding: 0 0.5rem; }
+  .msg.waiting .msg-acts > :not(.ans-b) ~ :not(.ans-b) { margin-left: 0; }
+  .msg.waiting .msg-tools { order: 3; gap: 0; margin-right: -0.5rem; }
+}
+@container card (max-width: 17rem) { .msg.waiting .msg-acts > :not(.ans-b) svg { display: none; } }
 .msg-foot > .msg-refs { margin: 0; min-width: 0; max-width: 100%; }
 .day { display: flex; align-items: center; gap: 0.75rem; margin: 0.5rem 0 0.125rem; color: var(--fg-3); font-size: 0.75rem; font-weight: 600; }
 .day::before, .day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -1217,8 +1225,8 @@ a.btn { text-decoration: none; }
 .meter { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--warning); font-weight: 600; }
 .meter i { display: block; width: 4rem; height: 0.375rem; border-radius: 6.1875rem; background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
 .meter i b { display: block; height: 100%; background: var(--warning); }
-.tabs { display: flex; flex: none; gap: 0.25rem; scroll-padding-inline: 2rem; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-.tabs a { align-content: center; padding: 0.5rem 0.75rem 0.625rem; margin-bottom: -1px; border-bottom: 0.125rem solid transparent; color: var(--fg-2); font-weight: 500; text-decoration: none; white-space: nowrap; }
+.tabs { display: flex; flex: none; gap: 0.25rem; scroll-padding-inline: 2rem; box-shadow: inset 0 -1px var(--line); overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+.tabs a { align-content: center; padding: 0.5rem 0.75rem 0.625rem; border-bottom: 0.125rem solid transparent; color: var(--fg-2); font-weight: 500; text-decoration: none; white-space: nowrap; }
 .tabs a:hover { color: var(--fg); }
 .tabs a[aria-selected="true"] { border-color: var(--accent); color: var(--fg); }
 .tabs a:focus-visible { outline-offset: -0.1875rem; }

@@ -328,20 +328,33 @@ const WALK_THREAD = `(async () => {
     await at(id);
   }
 })()`;
-// A card that waits: room between the names and the answers, every label of a line as high as the next, and on a phone the answers on a line of their own.
+// A card that waits: room between the names and the answers, every label as high as the next, and where it is narrow all of it on the text's two edges.
 const WAITING_CARD = `(async () => {
-  const card = document.querySelector('#tv-conv .msg.waiting:has(.ans-b)') || document.querySelector('.msg.waiting:has(.ans-b)');
+  const card = document.querySelector('#tv-conv .msg.waiting:has(.ans-b)');
   const box = (s) => card.querySelector(s).getBoundingClientRect();
   const gap = box('.msg-acts > *').top - box('.foot-to').bottom;
   if (gap < 7) throw new Error(gap + ' px between the names and the answers');
   const high = new Set([...card.querySelectorAll('.foot-to :is(.badge, .dchip)')].map((n) => n.getBoundingClientRect().height));
   if (high.size > 1) throw new Error('the labels are ' + [...high] + ' px high');
-  const tools = new Set([...card.querySelectorAll('.msg-tools > *')].map((n) => { const r = n.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2); }));
-  if (Math.max(...tools) - Math.min(...tools) > 1) throw new Error('pin, copy and id stand on several lines');
-  if (box('.msg-main').width > 29 * parseFloat(getComputedStyle(document.documentElement).fontSize)) return;
-  const [answer, words, done] = [box('.ans-b'), box('[data-k=reply]'), box('[data-k=done]')];
+  const [answer, words, done, pin] = [box('.ans-b'), box('[data-k=reply]'), box('[data-k=done]'), box('.msg-tools > :not([hidden])')];
+  if (Math.max(words.top, done.top, pin.top) >= Math.min(words.bottom, done.bottom, pin.bottom)) throw new Error('Answer, Mark done and Pin are not in one line');
+  if (box('.msg-main').width > 30 * parseFloat(getComputedStyle(document.documentElement).fontSize)) return;
   if (words.top < answer.bottom) throw new Error('Answer stands beside the answers');
-  if (Math.abs(words.top - done.top) > 1) throw new Error('Mark done stands on a line of its own');
+  if (box('.idchip').bottom > box('.msg-body').top) throw new Error('the id is not beside the name');
+  const same = (side, places) => {
+    const at = Object.entries(places).map(([what, r]) => [what, Math.round(r[side])]);
+    if (Math.max(...at.map(([, x]) => x)) - Math.min(...at.map(([, x]) => x)) > 1) throw new Error('not on one ' + side + ' edge: ' + at.map((a) => a.join(' ')).join(', '));
+  };
+  same('left', { answer, To: box('.foot-lbl'), text: box('.msg-body') });
+  same('right', { answer: [...card.querySelectorAll('.ans-b')].at(-1).getBoundingClientRect(), id: box('.idchip'), text: box('.msg-main') });
+})()`;
+// A finger opens a thread and comes back: the row has the focus, and no buttons over its time. The keyboard brings them.
+const NO_BAR = `(async () => {
+  history.back();
+  for (let i = 0; i < 200 && !location.pathname.endsWith('/chat'); i++) await new Promise((done) => setTimeout(done, 25));
+  await new Promise((done) => setTimeout(done, 300));
+  if (!document.activeElement.matches('#threadlist [role=option]')) throw new Error('the row lost the focus to ' + document.activeElement.tagName);
+  if (!document.querySelector('#row-act').hidden) throw new Error('the buttons of the row show after a tap');
 })()`;
 // A finger's handle: half of it outside its panel, both halves in reach of the pointer, and no control under either.
 const HANDLES = panels(`await new Promise((done) => setTimeout(done, 600));
@@ -857,7 +870,10 @@ const STATES = [
   ['waiting-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', ['run:' + WALK_THREAD], '#tv-conv'],
   ['waiting-card', 'chat', '#threadlist [role=option]', ['press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
   ['waiting-card-phone', 'chat', '#threadlist [role=option]', ['size:390', 'press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
+  ['waiting-card-360', 'chat', '#threadlist [role=option]', ['size:360', 'press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
   ['waiting-card-small', 'chat', '#threadlist [role=option]', ['size:320', 'press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
+  ['row-tapped', 'chat?list=threads', '#threadlist [role=option]', ['touch:', 'size:390', 'go:Promise.resolve("chat?list=threads")', '#threadlist [role=option]',
+    'tap:#threadlist [role=option]:nth-child(2)', '.msg', 'run:' + NO_BAR, 'key:ArrowDown', '#row-act:not([hidden])'], '#threadlist-wrap'],
   ['waiting-from-overview', 'overview', '.att', ['leave:#wait-pill', '#tv-conv .quote:not([hidden])', '#tv-conv .msg.waiting'], '#tv-conv'],
   ['width-dragged', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 64',
     panels(`await is('the dragged list', () => wide('#fold-list'), Math.min(Number(sessionStorage.getItem('list')) + 64, innerWidth * 0.36));
@@ -1242,6 +1258,7 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
   const edges = (scope, what) => timed('edges', async () => {
     for (const n of new Set(await run(`window.__c.outside(${JSON.stringify(scope)})`))) fail(`${what}over the edge of the screen: ${n}`);
     for (const n of new Set(await run(`window.__c.off(${JSON.stringify(scope)})`))) fail(`${what}letters out of the middle: ${n}`);
+    for (const n of await run(`[...document.querySelectorAll('.tabs')].filter((n) => n.scrollHeight > n.clientHeight).map((n) => window.__c.name(n))`)) fail(`${what}a finger drags it up and down: ${n}`);
   });
   const audit = (scope, what) => timed('words', async () => {
     await edges(scope, what);
@@ -1565,6 +1582,11 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
     await run(HELPERS);
   };
   // A handle out of sight, as on a phone, is left alone.
+  const tap = async (selector) => {
+    const at = await run(`(() => { const r = document.querySelector(${quoted(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await page('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    await page('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
   const drag = async (selector, by) => {
     const at = await run(`(() => { const n = document.querySelector(${quoted(selector)}); if (!n?.checkVisibility()) return null;
       const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
@@ -1607,6 +1629,8 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
       else if (step.startsWith('size:')) await page('Emulation.setDeviceMetricsOverride', { ...size, width: Number(step.slice(5)), deviceScaleFactor: 1, mobile: false });
       else if (step.startsWith('drag:')) await drag(...step.slice(5).split(' '));
       else if (step.startsWith('newtab:')) await newTab(step.slice(7));
+      else if (step.startsWith('tap:')) await tap(step.slice(4));
+      else if (step.startsWith('key:')) await key(step.slice(4), { ArrowDown: 40 }[step.slice(4)]);
       else if (step === 'touch:') await page('Emulation.setTouchEmulationEnabled', { enabled: true });
       else if (step.startsWith('no:')) {
         if (await run(`[...document.querySelectorAll(${quoted(step.slice(3))})].some((n) => window.__c.seen(n))`)) fail(`shows ${step.slice(3)}`);
