@@ -108,6 +108,8 @@ export interface Review {
   number: number;
   pr: number | null;
   title: string;
+  // Its own page on entire.com; null when Entire names none there.
+  url: string | null;
   branch: string;
   base: string;
   status: string;
@@ -216,11 +218,12 @@ export function changeOf(answer: unknown, me: string): { id: string; core: Core;
   const open = v.status === 'open' && head !== null;
   const shut = gates.filter((g) => g.blocking && (g.state === 'failed' || g.state === 'waiting'));
   const auto = fieldsOf(v.auto_merge).enabled === true;
+  const url = said(v.url);
   const giving = open && on('approve');
   return {
     id: v.id,
     core: {
-      number, pr: numberOf(v.gh_pr_id), title: said(v.title), branch: said(v.branch), base: said(v.base), status: said(v.status), head, draft, conflict, github, gates,
+      number, pr: numberOf(v.gh_pr_id), title: said(v.title), url: url.startsWith('https://entire.com/') ? url : null, branch: said(v.branch), base: said(v.base), status: said(v.status), head, draft, conflict, github, gates,
       stop: draft ? { why: 'draft' } : conflict === 'conflicting' ? { why: 'conflict' } : shut[0] !== undefined ? { why: 'gate', key: shut[0].key } : github !== null ? { why: 'github' } : null,
       may: {
         approve: giving && !auto, withdraw: open && on('withdraw_approval'), merge: open && on('merge') && !auto, ready: open && draft && !auto,

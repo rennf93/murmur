@@ -181,7 +181,7 @@ describe('the session that made it', () => {
       const m = msg as Record<string, unknown>;
       asked.push(m);
       if (answers[m.type as string] instanceof Error) throw answers[m.type as string];
-      return (answers[m.type as string] ?? { peers: [], commits: [], handles: {}, threads: [] }) as T;
+      return (answers[m.type as string] ?? (m.type === 'threads' ? [] : { peers: [], commits: [], handles: {} })) as T;
     } });
   };
   const messages = (): object[] => asked.filter((m) => m.type === 'send');
@@ -191,7 +191,7 @@ describe('the session that made it', () => {
     ['approve', 'status', 'Approved on Entire: ada/harbor pull request 107 at aaaaaaa.'], ['withdraw', 'status', 'Approval withdrawn on Entire: ada/harbor pull request 107 at aaaaaaa.'],
     ['merge', 'status', 'Merged on Entire: ada/harbor pull request 107 at aaaaaaa.'], ['request_changes', 'action', 'Changes requested on Entire: ada/harbor pull request 107 at aaaaaaa.\n\nName @helper'],
   ])('hears of %s where its commit is talked about', async (what, kind, body) => {
-    const by = telling({ commits: own, threads: { threads: [{ threadId: 8 }, { threadId: 3 }, { threadId: 9 }, { threadId: 4 }] } });
+    const by = telling({ commits: own, threads: [{ threadId: 8 }, { threadId: 3 }, { threadId: 9 }, { threadId: 4 }] });
     expect(await decide(by, press(what, what === 'request_changes' ? { text: 'Name @helper' } : {}))).toEqual({ ok: true, told: 'tide-writer' });
     expect(asked).toContainEqual({ type: 'threads', participant: 'tide-writer', filter: 'open', limit: 50 });
     expect(messages()).toEqual([{ type: 'send', threadId: 9, to: ['tide-writer'], kind, body, references: ['ada/harbor pull request 107', 'aaaaaaa'] }]);
@@ -199,7 +199,7 @@ describe('the session that made it', () => {
   });
 
   it.each<[string, Record<string, unknown>]>([
-    ['no thread names it', { commits: { commits: [made(2, ['tide-writer'], [], [3])] } }], ['the threads that name it are over', { commits: own, threads: { threads: [{ threadId: 3 }] } }],
+    ['no thread names it', { commits: { commits: [made(2, ['tide-writer'], [], [3])] } }], ['the threads that name it are over', { commits: own, threads: [{ threadId: 3 }] }],
     ['the threads cannot be asked', { commits: own, threads: new Error('older broker') }],
   ])('hears of it in its direct channel when %s', async (_, answers) => {
     const by = telling(answers);
@@ -219,7 +219,7 @@ describe('the session that made it', () => {
 
   it.each<[string, Decision['do'], Record<string, unknown>, object]>([
     ['nobody is known', 'approve', {}, { ok: true, told: null }], ['the broker is away', 'approve', { commits: own, send: new Error('the broker is not running') }, { ok: true, told: null }],
-    ['it is only a finding', 'resolve', { commits: own }, { ok: true }],
+    ['the broker answers in another way', 'approve', { commits: own, threads: { threads: [] } }, { ok: true, told: null }], ['it is only a finding', 'resolve', { commits: own }, { ok: true }],
   ])('is not told when %s', async (_, what, answers, done) => {
     const by = telling(answers);
     expect(await decide(by, press(what))).toEqual(done);

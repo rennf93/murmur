@@ -3,6 +3,7 @@
 import { COMMIT, OWNER_REPO, ULID, ask, failed, fieldsOf, numberOf, said } from './entire-api.js';
 import type { Answer, Failed } from './entire-api.js';
 import type { Core, Current, EntirePage, May } from './entire-view.js';
+import type { ThreadListEntry } from './protocol.js';
 
 // A merge can take GitHub a while, and ending the question early leaves open whether it was done.
 const WRITE_MS = 30_000;
@@ -101,10 +102,10 @@ async function tellMaker(page: EntirePage, d: Decision, { branch, pr }: Core): P
   const to = commits.flatMap((c) => c.sessions)[0] ?? (made !== undefined && 'list' in made ? made.list.find((m) => m.handle !== null)?.handle : null) ?? null;
   if (to === null) return null;
   const naming = new Set(commits.filter((c) => c.sessions.includes(to)).flatMap((c) => c.threads.filter((t) => t.named).map((t) => t.threadId)));
-  const open = naming.size === 0 ? null : await page.murmur<{ threads: Array<{ threadId: number }> }>({ type: 'threads', participant: to, filter: 'open', limit: 50 });
+  const open = naming.size === 0 ? null : await page.murmur<ThreadListEntry[]>({ type: 'threads', participant: to, filter: 'open', limit: 50 });
   const what = d.owner + '/' + d.repo + ' ' + (pr === null ? 'change ' + String(d.number) : 'pull request ' + String(pr));
   const sent = await page.murmur({
-    type: 'send', threadId: open?.threads.find((t) => naming.has(t.threadId))?.threadId ?? null, to: [to],
+    type: 'send', threadId: open?.find((t) => naming.has(t.threadId))?.threadId ?? null, to: [to],
     // A status wakes nobody. Changes are for somebody to make.
     kind: d.do === 'request_changes' ? 'action' : 'status', references: [what, d.seen.head.slice(0, 7)],
     body: SAID[d.do as keyof typeof SAID] + ' on Entire: ' + what + ' at ' + d.seen.head.slice(0, 7) + '.' + (d.text === '' ? '' : '\n\n' + d.text),
@@ -130,7 +131,8 @@ export async function decide(page: EntirePage, d: Decision): Promise<Done> {
     const got = await send(d, before.value, page);
     if (got.ok) {
       const { mergedBase } = fieldsOf(got.value);
-      return { ok: true, ...(typeof mergedBase === 'string' ? { into: said(mergedBase) } : {}), ...(d.do in STATUS ? {} : { told: await tellMaker(page, d, before.value.core) }) };
+      // Entire has decided: whatever goes wrong from here on is no failure of the decision.
+      return { ok: true, ...(typeof mergedBase === 'string' ? { into: said(mergedBase) } : {}), ...(d.do in STATUS ? {} : { told: await tellMaker(page, d, before.value.core).catch(() => null) }) };
     }
     if (got.code === 'merge_pending' || got.code === 'merge_in_progress') return { ...got, why: 'merging' };
     // approval_head_mismatch and merge_head_mismatch: Entire looks at the commit last, so it can have moved since the look above.

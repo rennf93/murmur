@@ -12,6 +12,8 @@ import { ensureHome, getPaths, readToken } from '../src/config.js';
 import type { MurmurPaths } from '../src/config.js';
 import { MurmurCore } from '../src/core.js';
 import type { CoreEvents } from '../src/core.js';
+import { decide, decisionOf } from '../src/entire-act.js';
+import type { Decision } from '../src/entire-act.js';
 import type { NativeSendResult } from '../src/native.js';
 import type { ProcInfo } from '../src/proc.js';
 import {
@@ -71,6 +73,7 @@ import { Store } from '../src/store.js';
 import { fillThread } from './fixtures/full.js';
 import { FILE_MAX, FILE_PIECE, downloadFile, filePiece, shaOf, uploadFile } from '../src/files.js';
 import { usageRows } from './fixtures/usage.js';
+import { ID, detail, entirePage, fakeService, project, signedIn } from './fixtures/entire-service.js';
 
 // Broker tests boot a real Broker on a temp MURMUR_HOME with a real Store and
 // Core, then drive it with real MurmurClient connections.
@@ -5929,6 +5932,29 @@ describe('commits over the wire', () => {
     expect(await ask({ action: 'one', repo: 'acme/rocket', sha: SHA })).toMatchObject({ title: 'Add the limit' });
     expect(await ask({ action: 'open', repo: 'acme/rocket', sha: SHA })).toMatchObject({ ok: false });
     expect(await ask({ action: 'work' })).toMatchObject({ commits: true, known: 1 });
+  });
+
+  it.each([['approve', true, 'status'], ['request_changes', true, 'action'], ['approve', false, 'status']] as const)('brings the session what the owner decided on its commits: %s, named in a thread: %s', async (what, named, kind) => {
+    const { stack, page, agent, ask } = await setUp();
+    await turnOn(stack, ask);
+    const ben = await connectPeer(stack, { handle: 'ben' });
+    const about = await req<SendResult>(ben.client, { type: 'send', threadId: null, to: ['ann'], body: named ? 'see 4f2a9c1' : 'see it' });
+    await stopped(stack, agent);
+    await req(agent.client, { type: 'work', client: 'claude', cliSessionId: 'cli-51', commits: [commit], found: [] });
+    const change = '/api/v1/repos/' + ID(50) + '/changes/7';
+    const actions = { approve: { state: 'enabled', reason: null } };
+    fakeService(stack.home).answer({
+      'project list --json': { out: [project(1, 'acme')] }, 'auth status --json': signedIn, 'repo view gh/acme/rocket --json': { out: { repoId: ID(50) } },
+      '/api/v1/trails/gh/acme/rocket/7': { out: detail(7, { branch: 'feat/limit', head_sha: SHA }, actions) }, ['POST ' + change + '/approvals']: { out: { ok: true } },
+    });
+    const entire = entirePage(stack.home, stack.home, { request: <T>(msg: object) => page.client.request<T>(msg as Omit<ClientMessage, 'v' | 'id'>) });
+    const decision = decisionOf({ do: what, owner: 'acme', repo: 'rocket', number: 7, text: what === 'approve' ? '' : 'Name the limit', seen: { head: SHA, base: 'main', into: null, beneath: [] } });
+    expect(await decide(entire, decision as Decision)).toEqual({ ok: true, told: 'ann' });
+    entire.stop();
+    const { messages } = await req<TailResult>(page.client, { type: 'tail', afterId: about.messageId });
+    expect(messages).toMatchObject([{ kind, sender: expect.not.stringMatching(/^(?:ann|ben)$/) as string }]);
+    expect(messages[0]!.threadId === about.threadId).toBe(named);
+    expect(messages[0]!.body).toContain('acme/rocket pull request 107 at 4f2a9c1.' + (what === 'approve' ? '' : '\n\nName the limit'));
   });
 
   it.each(['list', 'work', 'deeper'])('refuses %s to an agent and to a command of the owner', async (action) => {

@@ -360,6 +360,12 @@ describe('what a change says', () => {
     expect(core(7, { auto_merge }).auto).toBe(auto);
   });
 
+  it.each([
+    ['https://entire.com/gh/ada/-/trails/4/changes/harbor/7', true], ['http://entire.com/gh/ada', false], ['https://entire.com.example.org/', false], ['javascript:alert(1)', false], [null, false],
+  ])('leads to its own page only on entire.com: %s', (url, leads) => {
+    expect(core(7, { url }).url).toBe(leads ? url : null);
+  });
+
   it.each<[string, Record<string, unknown>]>([
     ['its number', { number: 0 }], ['its id', { id: 'x' }], ['an id', { id: 4 }], ['its commit', { head_sha: undefined }], ['a whole commit', { head_sha: 'ed5bebe' }],
   ])('is not taken without %s', (_, more) => {
