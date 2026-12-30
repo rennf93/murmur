@@ -161,12 +161,14 @@ The answers to press depend on the message:
 
 | The message | Buttons | The session gets |
 |---|---|---|
-| Ends with a line such as `CHOICE: Merge \| Wait \| Drop`: 2 to 6 options of at most 40 characters | One for each option | `CHOICE Merge` |
+| Ends with a line such as `CHOICE: Merge \| Wait \| Drop`: 2 to 6 options of at most 40 characters, without invisible or direction characters | One for each option | `CHOICE Merge` |
 | A question that a yes answers | **Yes**, **No** | `AGREE yes`, `DISAGREE no` |
-| Of another kind, or no question | **Approve**, **Reject** | `AGREE approved`, `DISAGREE rejected` |
-| A question with what, which, when, where, who, why, how or or in it, or options that do not fit on buttons | None, only **Answer** | What you write |
+| Of another kind, or of no kind and without a question | **Approve**, **Reject** | `AGREE approved`, `DISAGREE rejected` |
+| A question with what, which, when, where, who, why, how, or, objection, mind or reason in it, or followed by a sentence that starts with Or; a message of kind question without a question mark; or options that do not fit on buttons | None, only **Answer** | What you write |
 
-A press does not send at once: the button counts down from 5 seconds. **Undo** takes it back and nothing is sent, **Add words** opens the box with the answer filled in, and a second press sends it now. If you leave the page, it is sent. One answer counts down at a time: a press on another message sends the first. The same buttons stand under each message in **Needs attention** on Overview.
+A press does not send at once: the button counts down from 5 seconds. **Undo** takes it back and nothing is sent, **Add words** opens the box with the answer filled in, and a second press sends it now. If you leave the page, it is sent. One answer counts down at a time: a press on another message sends the first. Marking the message done, or answering it another way, stops the countdown and nothing more is sent. The same buttons stand under each message in **Needs attention** on Overview, where the sentence that **Yes** and **No** answer always shows whole: in the title, or on a line above the buttons. **Add words** puts the answer before what you had already begun.
+
+When a question is asked again, its buttons follow the new words and a countdown on it stops with nothing sent. The `Asked before:` lines at its end do not decide the buttons.
 
 To clear a message without answering, press **Mark done**. **Resolve** closes the whole thread; **Archive**, in the thread's menu, also takes it out of the list until a new message arrives. **Rename** and **Copy link** are in the same menu.
 

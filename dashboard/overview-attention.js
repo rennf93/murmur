@@ -2,15 +2,16 @@
    Rows are kept by key and never rebuilt, so an open answer box keeps its text and the focus. */
 import { h, icon, empty, reduced } from './dom.js';
 import { api, brokerAway } from './api.js';
-import { onRedraw, state } from './state.js';
+import { onRedraw, redraw, state } from './state.js';
 import { owed } from './store.js';
 import { ago, isArchived, nameOf, plural, subjectParts } from './format.js';
 import { chat, health, session, thread } from './links.js';
 import { toList } from './jump.js';
 import { cut } from './overview-rules.js';
 import { announce } from './windows.js';
-import { answeredElsewhere, answerTouched, focusAnswer, keepAnswer, makeAnswer, startWith } from './overview-answer.js';
+import { answeredElsewhere, answerTouched, focusAnswer, keepAnswer, loadQuestion, makeAnswer, startWith } from './overview-answer.js';
 import { answerButtons, drawButtons, takeBack } from './answer-press.js';
+import { yesNoSentence } from './answers.js';
 
 const MOST = 6;
 const PAIR_AFTER = 30 * 60 * 1000;
@@ -61,18 +62,29 @@ function wanted(now) {
 const list = { host: null, rows: new Map(), open: null,
   mine: h('a', { class: 'att att-more', tip: 'See the rest in Chat', onclick: () => toList({}) }),
   other: h('a', { class: 'att att-more', tip: 'See them on Health' }) };
-/** The inbox has first lines only, and the text says which answers fit: read once for a row. */
+/** The inbox has first lines only, and the text says which answers fit: read for a row, and again when the words change. */
 async function readText(row) {
   const { id, threadId } = row.item.ask;
-  // Without it the row has its Answer button.
-  const read = await api('/api/thread?threadId=' + threadId + '&messageId=' + id + '&full=1').catch(() => null);
-  row.text = read?.messages.find((m) => m.id === id)?.body ?? null;
+  // Without it the row has its Answer button; a later paint of the list tries again.
+  const read = row.reading = api('/api/thread?threadId=' + threadId + '&messageId=' + id + '&full=1').catch(() => null);
+  const res = await read;
+  // The words changed while these were on the way.
+  if (row.reading !== read) return;
+  row.reading = null;
+  row.text = res?.messages.find((m) => m.id === id)?.body ?? null;
   paintActs(row);
 }
 /** They stand in a line of their own, so that a press moves none of them. The open box has its own. */
 function paintActs(row) {
-  const { ask } = row.item;
-  drawButtons(row.acts, row.text === null || list.open === row ? [] : answerButtons({ id: ask.id, kind: ask.kind, body: row.text }, () => openBox(row), []));
+  const { ask, title } = row.item;
+  const m = row.text === null || list.open === row ? null : { id: ask.id, kind: ask.kind, body: row.text };
+  drawButtons(row.acts, m ? answerButtons(m, () => openBox(row), []) : []);
+  // A Yes answers one sentence: it is on screen whole, in the title or above the buttons.
+  const said = m && yesNoSentence(m);
+  const inTitle = !!said && title.includes(subjectParts(null, said).text);
+  row.title.classList.toggle('whole', inTitle);
+  row.said.hidden = !said || inTitle;
+  row.said.textContent = row.said.hidden ? '' : said;
 }
 function makeRow(item) {
   const title = h('b');
@@ -82,17 +94,18 @@ function makeRow(item) {
     'Answer')
     : h('a', { class: 'btn btn-outline btn-s', href: item.go, tip: 'Open where it happened' }, 'Open');
   const head = h('div', { class: 'att' }, h('span', { class: 'att-i ' + item.tone }, icon(item.icon, 's')), link, button);
-  const row = { item, title, sub, link, button, acts: h('div', { class: 'ask-acts' }), text: null, box: h('div', { class: 'collapse-in' }),
+  const row = { item, title, sub, link, button, said: h('p', { class: 'ask-said', hidden: true }), acts: h('div', { class: 'ask-acts' }),
+    text: null, reading: null, box: h('div', { class: 'collapse-in' }),
     fold: null, answer: null };
   row.fold = h('div', { class: 'collapse' }, row.box);
-  row.node = h('div', { class: 'ask' }, head, item.ask ? [row.acts, row.fold] : null);
+  row.node = h('div', { class: 'ask' }, head, item.ask ? [row.said, row.acts, row.fold] : null);
   if (item.ask) {
     button.addEventListener('click', () => (list.open === row ? closeBox() : openBox(row)));
-    readText(row);
   }
   return row;
 }
 function fill(row, item) {
+  const was = row.item.ask;
   row.item = item;
   row.left = false;
   row.title.textContent = item.title;
@@ -100,6 +113,8 @@ function fill(row, item) {
   row.link.href = item.go;
   if (!item.ask) row.button.setAttribute('href', item.go);
   row.button.setAttribute('aria-label', (item.ask ? 'Answer: ' : 'Open: ') + item.title);
+  // A page that was away hears of new words by the first line.
+  if (was && was.firstLine !== item.ask.firstLine) redraw('edited', was.id);
 }
 export function closeBox() {
   const row = list.open;
@@ -185,6 +200,7 @@ export function paintAttention(host) {
     const row = list.rows.get(item.key) || makeRow(item);
     list.rows.set(item.key, row);
     fill(row, item);
+    if (item.ask && row.text === null && !row.reading) readText(row);
     return row.node;
   });
   host.querySelector(':scope > .empty')?.remove();
@@ -194,3 +210,14 @@ export function paintAttention(host) {
   return shown.length + mine + other;
 }
 onRedraw('pressed', (id) => { const row = list.rows.get('m:' + id); if (row) paintActs(row); });
+// New words: no button stands until they are read.
+onRedraw('edited', (id) => {
+  const row = list.rows.get('m:' + id);
+  if (!row) return;
+  const had = row.acts.contains(document.activeElement);
+  row.text = null;
+  paintActs(row);
+  if (had) row.button.focus();
+  readText(row);
+  if (list.open === row) loadQuestion(row.answer);
+});

@@ -120,7 +120,7 @@ The pill in the top bar (`waiting.js`) is a link to the next waiting message, hi
 
 ## Answers with one press
 
-`answers.js` alone decides which buttons a message gets, from its kind and text, without DOM. `answer-press.js` draws them for Chat and Overview and holds the one answer that counts down. The pressed button stays where it was: the answers stand at the left of a line of their own, and only what comes after them moves. The countdown is said once; with reduced motion the number stands without the bar. An answer goes out the way every message does (`sendReply` in `box.js`), so a page that is left sends it and the next one makes sure.
+`answers.js` alone decides which buttons a message gets, from its kind and text, without DOM, and which sentence a Yes answers. New words on a message are said once, as `redraw('edited', id)`. `answer-press.js` draws them for Chat and Overview and holds the one answer that counts down. The pressed button stays where it was: the answers stand at the left of a line of their own, and only what comes after them moves. The countdown is said once; with reduced motion the number stands without the bar. An answer goes out the way every message does (`sendReply` in `box.js`), so a page that is left sends it and the next one makes sure.
 
 ## Tables and cards
 

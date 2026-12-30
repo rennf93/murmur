@@ -8,7 +8,7 @@ import { toast } from './windows.js';
 import { loadInbox, markDone, refreshSoon } from './store.js';
 import { bodyBlock } from './body.js';
 import { makeToolbar, sendButton } from './box-tools.js';
-import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent } from './box.js';
+import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent, withAnswer } from './box.js';
 import { nextUid } from './picker.js';
 
 /* One box at a time. Its parts share one object, an, made in makeAnswer: an.item is the inbox message. The draft is the
@@ -42,12 +42,13 @@ export function startWith(an, answer) {
   const { m, reply } = an;
   reply.verdict = answer.verdict;
   reply.canChoice ||= answer.verdict === 'choice';
-  if (BARE.test(m.body.value)) m.body.value = reply.prefill = answer.prefill;
+  m.body.value = withAnswer(m.body.value, reply.prefill, answer.prefill);
+  reply.prefill = answer.prefill;
   paintVerdicts(an);
   m.notify();
 }
 /** The whole question, and who a reply to it reaches. */
-async function loadQuestion(an) {
+export async function loadQuestion(an) {
   const { item } = an;
   try {
     const res = await api('/api/thread?threadId=' + item.threadId + '&messageId=' + item.id + '&full=1');

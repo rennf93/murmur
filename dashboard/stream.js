@@ -43,6 +43,7 @@ export function connectSSE() {
     let m;
     try { m = JSON.parse(ev.data); } catch (_) { return; }
     noteMessage(m);
+    redraw('edited', m.id);
     if (state.thread && m.threadId === state.thread.id) showEdit(m);
     streamRound();
   });

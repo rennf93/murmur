@@ -475,7 +475,7 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 /* What waits is answered from a line of its own: a press that makes a button wider moves none before it. */
 .msg.waiting .msg-end { flex: 1 1 100%; }
 .msg.waiting .msg-acts { flex: 1; justify-content: flex-start; gap: 0.375rem; }
-.ans-b { position: relative; overflow: hidden; max-width: 100%; height: auto; min-height: 1.75rem; padding-block: 0.1875rem; white-space: normal; }
+.ans-b { position: relative; overflow: hidden; overflow-wrap: anywhere; max-width: 100%; height: auto; min-height: 1.75rem; padding-block: 0.1875rem; white-space: normal; }
 .ans-b.approve { color: var(--success); }
 .ans-b[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 /* The pressed answer: a bar fills it until it goes out. */
@@ -1387,7 +1387,7 @@ a.btn { text-decoration: none; }
   .duo :is(.panel-rows, .set-card, .panel-b) { flex: 1; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
   .duo .panel-rows > .full-b { flex: none; }
   /* A row that holds more than its line (a field, a code, an open answer) keeps its own height: a cap would spill it. */
-  .duo :is(.panel-rows > .att, .panel-rows > .ask:not(:has(.collapse.open)), .set-card > .set-row:not(.full, :has(.set-more))) { flex: 1 1 auto; max-height: 6rem; }
+  .duo :is(.panel-rows > .att, .panel-rows > .ask:not(:has(.collapse.open, .ask-said:not([hidden]), b.whole)), .set-card > .set-row:not(.full, :has(.set-more))) { flex: 1 1 auto; max-height: 6rem; }
   .duo .panel-rows > .ask { display: flex; flex-direction: column; justify-content: center; }
   .duo .panel-rows > .ucard { flex: 1; }
   .duo :is(.talk-box, .talk-l) { flex: 1; display: flex; flex-direction: column; justify-content: center; }
@@ -1463,6 +1463,9 @@ button.att-more { width: 100%; border: 0; border-top: 1px solid var(--line); bac
 .ask .collapse-in { padding: 0; }
 .ask-acts { display: flex; flex-wrap: wrap; gap: 0.375rem; padding: 0 1.125rem 0.75rem 3.875rem; }
 .ask-acts:empty { display: none; }
+/* The sentence a Yes or a No answers, where the title does not show it. */
+.ask-said { margin: 0; padding: 0 1.125rem 0.5rem 3.875rem; overflow-wrap: anywhere; }
+.att-t b.whole { white-space: normal; overflow-wrap: anywhere; }
 .ans { display: flex; flex-direction: column; gap: 0.625rem; padding: 0 1.125rem 0.875rem 3.875rem; min-width: 0; }
 .ans-q { color: var(--fg-2); overflow-wrap: anywhere; }
 .ans .quote { flex-wrap: wrap; }

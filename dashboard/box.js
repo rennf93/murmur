@@ -14,6 +14,11 @@ import { makeTags } from './tag-box.js';
 /* a reply is written in the message box at the foot of the thread */
 export const KEYWORD = { agree: 'AGREE', disagree: 'DISAGREE', info: 'INFO', choice: 'CHOICE' };
 export const BARE = /^\s*(AGREE|DISAGREE|INFO|CHOICE)?\s*$/i;
+/** The box with a picked answer: it goes before what the owner had begun, in place of `was`, the one picked before. */
+export function withAnswer(text, was, add) {
+  const own = BARE.test(text) ? '' : was && text.startsWith(was) ? text.slice(was.length) : text;
+  return own.startsWith(add) ? own : add + own;
+}
 /* Drafts survive a reload and die with the tab. A thread's is kept under its id. A window's is kept under 'w:...' with
    `for` ('' is New message, else the recipients it was opened for) and `at`; the newest one for a place is shown first. */
 export const draftKey = (to) => 'to:' + to.map((x) => (isGroupName(x) ? '@' + x.replace(/^@/, '') : x)).sort().join();
@@ -273,7 +278,9 @@ async function send(bx) {
   bx.bodyErr.textContent = ''; bx.replErr.textContent = '';
   const r = replying(bx);
   const payload = payloadOf(bx, r);
-  if (!payload || (bx.tags.reach().everyone && !await bx.tags.ask())) return;
+  if (!payload) return;
+  if (r) redraw('settled', [r.id]);
+  if (bx.tags.reach().everyone && !await bx.tags.ask()) return;
   // The message leaves the box now; what the owner does next is a new one.
   const epoch = signOuts;
   const job = bx.cfg.take(save(bx));

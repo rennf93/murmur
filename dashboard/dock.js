@@ -15,7 +15,7 @@ import { replyTarget } from './roots.js';
 import { makeToolbar, sendButton } from './box-tools.js';
 import { asGroup } from './tags.js';
 import { answerNotes } from './tag-box.js';
-import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent } from './box.js';
+import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent, withAnswer } from './box.js';
 import { paintHead } from './thread-head.js';
 import { refreshDeliveries, renderCards, syncThread } from './cards.js';
 import { givenName } from './thread-name.js';
@@ -227,12 +227,14 @@ async function askWho(dk) {
 function setReply(dk, msg, o = {}) {
   const { m } = dk;
   // Text the owner typed stays; an empty box or an untouched prefilled word takes the new one.
-  const untouched = !m.body.value || (!!dk.reply && m.body.value === dk.reply.prefill);
+  const was = dk.reply?.prefill || '';
+  const untouched = !m.body.value || m.body.value === was;
+  const add = o.prefill || '';
+  if (add || untouched) m.body.value = withAnswer(m.body.value, was, add);
   const text = String(msg.body || '');
   dk.reply = { id: msg.id, sender: msg.sender, waiting: isWaiting(msg), chosen: !o.silent,
     canChoice: msg.kind === 'question' || /^\s*CHOICE\b/i.test(text) || /CHOICE\s*</.test(text), verdict: o.verdict || null,
-    prefill: untouched ? o.prefill || '' : '', to: null };
-  if (untouched) m.body.value = dk.reply.prefill;
+    prefill: add, to: null };
   setTo(dk, false); showReply(dk); m.paintMore(); m.notify();
   autogrow(m.body, Math.round(innerHeight * 0.4));
   askWho(dk);
@@ -255,7 +257,8 @@ function dropReply(dk, toMessage) {
   const { m } = dk;
   const was = dk.reply;
   if (!was) return;
-  if (m.body.value === was.prefill) m.body.value = '';
+  // What was put before the owner's words goes with the reply; the words stay.
+  if (was.prefill && m.body.value.startsWith(was.prefill)) m.body.value = m.body.value.slice(was.prefill.length);
   dk.reply = null;
   const next = replyTarget(listOf(dk), state.owner, isWaiting);
   if (next) setReply(dk, next, { silent: true });

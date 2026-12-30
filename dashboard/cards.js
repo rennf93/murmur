@@ -276,9 +276,14 @@ function paintBody(m, body) {
   if (m.body === body) return;
   setBody(m, body);
   for (const at of ['#m-', '#c-']) $(at + m.id + ' .msg-body', el.view)?.replaceChildren(renderBody(String(body)));
+  // A page that was away hears of the new words here and nowhere else.
+  redraw('edited', m.id);
+  for (const c of nodesOf(m.id)) drawButtons($('.msg-acts', c), actButtons(m));
 }
 /** A question asked again changes its message. */
-export function showEdit(m) {
+export async function showEdit(m) {
+  // Only a cut one waits: the others stand before this returns.
+  if (m.truncated) await readWhole(m);
   const t = state.thread;
   const known = [...t.messages, ...(t.conv?.messages || [])].filter((x) => x.id === m.id);
   for (const x of known) paintBody(x, m.body);
@@ -356,14 +361,16 @@ export function takeFresh(known, fresh, facts = {}) {
 }
 /** The stream carries what agents were sent; a cut message is read whole before it is shown. */
 export async function showLive(m) {
-  if (m.truncated) {
-    try {
-      const r = await api('/api/thread?threadId=' + m.threadId + '&full=1&around=' + m.seq + '&radius=0');
-      const whole = r.messages.find((x) => x.id === m.id);
-      if (whole) setBody(m, whole.body);
-    } catch (_) { /* what was sent is better than nothing */ }
-  }
+  await readWhole(m);
   await appendLive(m);
+}
+async function readWhole(m) {
+  if (!m.truncated) return;
+  try {
+    const r = await api('/api/thread?threadId=' + m.threadId + '&full=1&around=' + m.seq + '&radius=0');
+    const whole = r.messages.find((x) => x.id === m.id);
+    if (whole) setBody(m, whole.body);
+  } catch (_) { /* what was sent is better than nothing */ }
 }
 /** The broker's own words for who leaves a thread or is back in it: they reopen nothing. */
 const WHO_IS_IN = /^(Left this thread|Removed \S+ from this thread|Added \S+ back to this thread)\.$/;

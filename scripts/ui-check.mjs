@@ -432,7 +432,41 @@ const DELETE_LINE = `run:(() => {
   if (row > 3.5 * rem) throw new Error('Delete is ' + row / rem + ' rem high at ' + innerWidth);
   if (document.scrollingElement.scrollWidth > innerWidth) throw new Error('the page can be pushed sideways at ' + innerWidth);
 })()`;
+// The sentence a Yes answers and the words of an option are whole, down to 320 px.
+const WHOLE = `(async () => {
+  const { state } = await import('/state.js');
+  const { loadInbox } = await import('/store.js');
+  const ask = (body) => murmurDemo.post(180, 'api-lead', body, { [state.owner]: 'delivered' }, { kind: 'question', at: 1 });
+  const branch = 'release_2026_12_rate_limit_headers_';
+  const under = 'Shall I merge the rate limit headers into the release branch before the freeze on Friday?';
+  ask('The build is green\\n' + under);
+  ask('May I merge the rate limit headers into the release branch before the freeze on Friday?');
+  ask('Which branch first?\\nCHOICE: ' + branch + 'a | ' + branch + 'b');
+  await loadInbox();
+  const all = () => [...document.querySelectorAll('.ask-said:not([hidden]), .att-t b.whole, .ask .ans-b')];
+  for (let i = 0; i < 200 && all().filter((n) => n.textContent.includes(branch) || n.textContent.includes('freeze')).length < 4; i++) {
+    await new Promise((done) => setTimeout(done, 25));
+  }
+  const found = all();
+  if (!found.some((n) => n.textContent === under) || !found.some((n) => n.matches('b.whole'))) throw new Error('the sentence a yes answers is not shown');
+  for (const n of found) {
+    const row = n.closest('.ask').getBoundingClientRect();
+    const r = n.getBoundingClientRect();
+    if (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1 || r.right > row.right + 0.5 || r.bottom > row.bottom + 0.5) {
+      throw new Error('not whole: ' + n.textContent);
+    }
+  }
+})()`;
+const SPY = `(() => {
+  sessionStorage.removeItem('answers');
+  const real = window.fetch;
+  window.fetch = (p, o) => { if (/api.reply$/.test(p)) sessionStorage.setItem('answers', 'sent'); return real(p, o); };
+})()`;
 const STATES = [
+  ['answers-whole', 'overview', '.ans-b', ['run:' + WHOLE]],
+  ['answers-enter-held', 'overview', '.ans-b', ['run:' + SPY, 'hold:.ans-b', '.ans-b.going', `run:(() => {
+    if (sessionStorage.getItem('answers')) throw new Error('a key held down sent the answer');
+  })()`]],
   ['answers-overview', 'overview', '.ans-b', ['run:' + PRESSED]],
   ['answers-counting', 'overview', '.ans-b', ['press:.ans-b', '.ans-b.going'], '.ans-b.going'],
   ['answers-page-left', 'overview', '.ans-b', ['run:' + LEFT, 'go:Promise.resolve("usage")', `run:(() => {
@@ -1119,6 +1153,13 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
       n?.click(); return !!n; }`, 3000);
     if (!found) fail(`nothing to press: ${selector}`);
   };
+  // Enter goes down on it and repeats, as from a key that is held.
+  const hold = async (selector) => {
+    await run(`document.querySelector(${quoted(selector)}).focus()`);
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    for (const autoRepeat of [false, true, true, true]) await page('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r', autoRepeat });
+    await page('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+  };
   // A press that loads another document: it gets the same start as a page that is gone to.
   const leave = async (selector) => {
     const loaded = new Promise((done) => {
@@ -1167,6 +1208,7 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
       else if (step.startsWith('run:')) await run(step.slice(4));
       else if (step.startsWith('init:')) await page('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
       else if (step.startsWith('press:')) await press(step.slice(6));
+      else if (step.startsWith('hold:')) await hold(step.slice(5));
       else if (step.startsWith('leave:')) await leave(step.slice(6));
       else if (step.startsWith('size:')) await page('Emulation.setDeviceMetricsOverride', { ...size, width: Number(step.slice(5)), deviceScaleFactor: 1, mobile: false });
       else if (step.startsWith('drag:')) await drag(...step.slice(5).split(' '));
@@ -1276,6 +1318,8 @@ let opened = 0;
 const jobs = SIZES.flatMap((size) => [...(size.width === 1024 ? [] : PAGES.map((p) => [size, p])),
   ...STATES.map((s) => [size, [s[1], s[1].split(/[/?]/)[0], s[2]], s])]);
 const over = STATES.find(([name]) => name === 'thread-commits-all');
+const whole = STATES.find(([name]) => name === 'answers-whole');
+jobs.push([{ width: 320, height: 700 }, [whole[1], whole[1], whole[2]], whole]);
 jobs.push([BETWEEN, [over[1], 'chat', over[2]], over], ...PAGES.flatMap((p) => [[NARROW, p], [BIG, p]]));
 // The window of a handoff is pictured on the narrowest phones too.
 if (SHOTS) jobs.push(...STATES.filter(([name]) => name.startsWith('handoff')).map((s) => [NARROW, [s[1], 'session', s[2]], s]));

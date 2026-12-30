@@ -2,7 +2,7 @@
 // no layout, and a selector is one tag or class.
 import { vi } from 'vitest';
 
-export interface FakeEvent { type?: string; key?: string; metaKey?: boolean; relatedTarget?: Fake | null; button?: number; clientX?: number; detail?: number; pointerId?: number; shiftKey?: boolean; preventDefault?: () => void; stopPropagation?: () => void }
+export interface FakeEvent { type?: string; key?: string; repeat?: boolean; currentTarget?: Fake; metaKey?: boolean; relatedTarget?: Fake | null; button?: number; clientX?: number; detail?: number; pointerId?: number; shiftKey?: boolean; preventDefault?: () => void; stopPropagation?: () => void }
 type Listener = (e: FakeEvent) => unknown;
 
 export class Fake {
@@ -36,6 +36,7 @@ export class Fake {
   set textContent(text: string) { this.replaceChildren(); this.own = text; }
   get children(): Fake[] { return this.childNodes.filter((c) => c.tag !== '#text'); }
   get firstElementChild(): Fake | null { return this.children[0] ?? null; }
+  get firstChild(): Fake | null { return this.childNodes[0] ?? null; }
   get lastChild(): Fake | null { return this.childNodes.at(-1) ?? null; }
   get lastElementChild(): Fake | null { return this.children.at(-1) ?? null; }
   get childElementCount(): number { return this.children.length; }
@@ -83,10 +84,10 @@ export class Fake {
   }
   contains(other: Fake | null): boolean { return other !== null && (other === this || this.contains(other.parent)); }
   private matches(selector: string): boolean {
-    const found = /^(?::scope > )?(\w*)((?:\.[\w-]+)*)(?:\[data-k="(.*)"\])?$/.exec(selector);
+    const found = /^(?::scope > )?(\w*)(?:#([\w-]+))?((?:\.[\w-]+)*)(?:\[data-k="(.*)"\])?$/.exec(selector);
     if (!found) return false;
-    const [, tag, classes, key] = found as unknown as [string, string, string, string | undefined];
-    return (!tag || this.tag === tag) && (key === undefined || this.dataset.k === key) && classes.split('.').filter(Boolean).every((c) => this.classList.contains(c));
+    const [, tag, id, classes, key] = found as unknown as [string, string, string | undefined, string, string | undefined];
+    return (!id || this.attrs.id === id) && (!tag || this.tag === tag) && (key === undefined || this.dataset.k === key) && classes.split('.').filter(Boolean).every((c) => this.classList.contains(c));
   }
   querySelectorAll(selector: string): Fake[] {
     return this.children.flatMap((c) => [...(c.matches(selector) ? [c] : []), ...c.querySelectorAll(selector)]);
@@ -105,6 +106,7 @@ export class Fake {
     this.dispatch('focus');
   }
   scrollIntoView(): void {}
+  setSelectionRange(): void {}
   getBoundingClientRect(): { width: number } { return { width: this.width }; }
   setPointerCapture(): void {}
   getClientRects(): number[] { return this.isConnected ? [1] : []; }

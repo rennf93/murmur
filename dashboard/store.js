@@ -39,6 +39,7 @@ export function noteMessage(m) {
 export async function loadInbox() {
   state.inbox = await api('/api/inbox');
   state.inbox.threads.forEach((t) => (t.messages || []).forEach(noteMessage));
+  redraw('inbox');
   redraw('people');
   redraw('list');
   if (state.thread) redraw('head');
@@ -235,6 +236,7 @@ export function answered(id) {
 /** Ack message ids for the owner, patch what is on screen, refresh the queue. Returns how many were marked. */
 export async function markDone(ids, opts = {}) {
   if (!ids.length) return 0;
+  redraw('settled', ids);
   const res = await api('/api/ack', { method: 'POST', body: { ids } });
   const acked = res && res.acknowledged ? res.acknowledged : [];
   const n = acked.length;
