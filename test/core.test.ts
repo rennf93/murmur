@@ -1272,6 +1272,29 @@ describe('usagePart', () => {
   });
 });
 
+describe('where a file is', () => {
+  const start = (cliSessionId: string, pid: number, machine?: string): void => {
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId, host: { ...alive(pid), ...(machine === undefined ? {} : { machine }) }, handle: 'beta' });
+  };
+  const end = (cliSessionId: string, pid: number): void => {
+    core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId, host: alive(pid) });
+  };
+
+  it.each<[string, () => void, boolean]>([
+    ['on the broker\'s machine', () => start('c1', 5), true],
+    ['on another machine', () => start('c1', 5, '0a000000-0000-4000-8000-00000000000f'), false],
+    ['ended', () => { start('c1', 5); end('c1', 5); }, false],
+    ['never seen', () => undefined, false],
+  ])('shows the path only to a session known to be here: %s', (_case, run, path) => {
+    register('sender', 'beta');
+    run();
+    const id = store.addFile({ sha: 'a'.repeat(64), name: 'a.txt', type: 'text/plain', size: 1, by: 'sender' }, now);
+    core.send('sender', { threadId: null, to: ['beta'], body: 'see', files: [id] });
+    const [text] = core.pendingPush('beta', 10).texts!;
+    expect(text!.includes(': run murmur file f' + String(id) + ']')).toBe(!path);
+  });
+});
+
 describe('pendingCards', () => {
   it('returns queued notify messages as one-line cards, oldest first, and marks them delivered without waking the pusher path', () => {
     register('sender', 'beta');
@@ -1285,6 +1308,33 @@ describe('pendingCards', () => {
     ]);
     expect(core.pendingCards('beta', 10)).toEqual([]);
     expect(core.pendingPush('beta', 10).messages).toHaveLength(1);
+  });
+
+  const upload = (name: string, sha = 'a'.repeat(64)): number => store.addFile({ sha, name, type: 'text/plain', size: 1, by: 'sender' }, now);
+
+  it.each<[string, string[], string]>([['one file', ['a.txt'], '1 file; '], ['two files', ['a.txt', 'b.txt'], '2 files; ']])('says on a card that there is %s', (_case, names, said) => {
+    register('sender', 'beta');
+    core.send('sender', { threadId: null, to: ['beta'], body: 'see these', kind: 'status', files: names.map((n) => upload(n)) });
+    expect(core.pendingCards('beta', 10)[0]).toContain('] see these  (' + said + 'full: murmur_thread ');
+  });
+
+  it.each<[string, () => number[], boolean]>([
+    ['the same files, uploaded anew', () => [upload('a.txt')], true],
+    ['a file with other content', () => [upload('a.txt', 'b'.repeat(64))], false],
+    ['a file with another name', () => [upload('b.txt')], false],
+    ['no file', () => [], false],
+  ])('takes a send or a reply again as a repeat or not: %s', (_case, again, refused) => {
+    register('sender', 'beta');
+    const asked = core.send('beta', { threadId: null, to: ['sender'], body: 'q', newThread: true }).result;
+    const say = [
+      (files: number[]) => core.send('sender', { threadId: asked.threadId, to: ['beta'], body: 'sent', ...(files.length === 0 ? {} : { files }) }),
+      (files: number[]) => core.reply('sender', { messageId: asked.messageId, body: 'replied', ...(files.length === 0 ? {} : { files }) }),
+    ];
+    for (const way of say) {
+      way([upload('a.txt')]);
+      if (refused) expectCoreError(() => way(again()), 'duplicate');
+      else expect(() => way(again())).not.toThrowError();
+    }
   });
 
   it('leaves a notify message older than a day queued instead of carding it', () => {
@@ -3358,6 +3408,88 @@ describe('status folder and machine', () => {
   });
 });
 
+describe('the name, place and state of a session', () => {
+  const far = (pid: number): HostRef => ({ ...alive(pid), machine: 'boot-far', machineName: 'far-box' });
+  const event = (name: 'session-start' | 'prompt' | 'session-end', cliSessionId: string | null, host: HostRef, extra: Record<string, unknown> = {}) =>
+    core.sessionEvent({ event: name, client: 'claude', cliSessionId, host, cwd: '/w/proj', ...extra });
+  const display = (handle: string): string | null => store.getPeer(handle)!.display;
+  // A titled session that holds the folder's handle, its title's slug being taken, and has ended.
+  const titled = (): void => {
+    event('session-start', 'holder', alive(1), { handle: 'deploy-the-site' });
+    expect(event('session-start', 'old', alive(2), { title: 'Deploy the site' }).handle).toBe('claude-proj');
+    event('session-end', 'old', alive(2));
+  };
+
+  it.each<[string, (pid: number) => HostRef]>([['on this machine', alive], ['on another machine', far]])(
+    'gives a new untitled session %s no name of the one that had its handle', (_where, host) => {
+      titled();
+      const fresh = event('session-start', 'new', host(3));
+      expect([fresh.handle, display(fresh.handle)]).toEqual(['claude-proj', null]);
+    });
+
+  it.each<[string, () => void]>([
+    ['its hooks alone', () => undefined],
+    ['its MCP server connecting first', () => { core.sessionForHost(alive(3), { client: 'claude', cwd: '/w/proj' }); }],
+    ['an untitled session in between', () => { event('session-start', 'between', alive(4)); event('session-end', 'between', alive(4)); }],
+  ])('gives a resumed session its title back, with %s', (_how, first) => {
+    titled();
+    first();
+    const back = event('session-start', 'old', alive(3), { title: 'Deploy the site' });
+    expect(display(back.handle)).toBe('Deploy the site');
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['was given its handle', { handle: 'claude-proj' }, 'Deploy the site'],
+    ['takes its handle from its title', { title: 'Claude proj' }, 'Claude proj'],
+  ])('keeps a name on the handle of a new session that %s', (_how, extra, name) => {
+    titled();
+    const fresh = event('session-start', 'new', alive(3), extra);
+    expect([fresh.handle, display(fresh.handle)]).toEqual(['claude-proj', name]);
+  });
+
+  it('keeps the name of a session cleared in its own process', () => {
+    titled();
+    event('session-start', 'again', alive(2));
+    expect(display('claude-proj')).toBe('Deploy the site');
+  });
+
+  const window = (machine: 'this' | 'another', pid: number): HostRef => (machine === 'this' ? alive(pid) : far(pid));
+  const twice = (machine: 'this' | 'another') => {
+    core.hostConnected = (h) => h.hostMachine !== null && procs.has(h.hostPid);
+    event('session-start', 's', window(machine, 21));
+    const row = event('prompt', 's', window(machine, 22), { native: { socketPath: '/tmp/two.sock', token: 't' } });
+    return row;
+  };
+  const kept = (id: number, handle: string) =>
+    [store.sessionById(id)!.state, store.sessionById(id)!.hostPid, store.getNativeTransport(handle) !== null, store.getPeer(handle)!.archivedAt];
+
+  it.each(['this', 'another'] as const)('on %s machine lets the window that closes first change nothing, and the second end it', (machine) => {
+    const row = twice(machine);
+    expect(event('session-end', 's', window(machine, 21), { title: 'Not this one' }).handle).toBe(row.handle);
+    expect([...kept(row.id, row.handle), display(row.handle)]).toEqual(['busy', 22, true, null, null]);
+    event('session-end', 's', window(machine, 22));
+    expect(kept(row.id, row.handle)).toEqual(['ended', 22, false, null]);
+  });
+
+  it.each(['this', 'another'] as const)('on %s machine ends it on a goodbye once the recorded process is gone', (machine) => {
+    const row = twice(machine);
+    const host = window(machine, 21);
+    procs.delete(22);
+    event('session-end', 's', host);
+    expect(kept(row.id, row.handle)).toEqual(['ended', 21, false, null]);
+  });
+
+  it('gives the place of the connected process before that of an ended one', () => {
+    core.hostConnected = (h) => h.hostMachine !== null;
+    event('session-start', 'away', far(31), { handle: 'twin' });
+    event('session-end', 'away', far(31));
+    advance(10);
+    event('session-start', 'here', alive(32), { handle: 'twin' });
+    event('session-end', 'here', alive(32));
+    expect(core.status(() => ({ online: false })).peers.find((p) => p.handle === 'twin')!.machine).toBe('far-box');
+  });
+});
+
 describe('archived members of a group', () => {
   // me and alpha and beta are around, old is archived; all four are in @crew.
   function crew(): void {
@@ -4678,7 +4810,271 @@ describe('a session asking its user', () => {
     expect(['acknowledged', 'replied']).toContain(state(one));
   });
 
+  describe('after it wrote the owner in the same turn', () => {
+    const joinsOf = (messageId: number): number | undefined => store.joinsOf([messageId]).get(messageId);
+    const told = (body = 'fix it'): number => core.send('boss', { threadId: null, to: [asker()], body }).result.messageId;
+    const answer = (messageId: number, more: Partial<Parameters<MurmurCore['reply']>[1]> = {}): number =>
+      core.reply(asker(), { messageId, body: 'fixed the walrus', ...more }).result.messageId;
+    // The owner wrote, the session's turn began with it, and it answered.
+    const answered = (more: Partial<Parameters<MurmurCore['reply']>[1]> = {}): { start: number; said: number } => {
+      const start = told();
+      core.startTurn(id, start);
+      return { start, said: answer(start, more) };
+    };
+
+    it('takes the answer in: one item waits, and the answer is done', () => {
+      const { start, said } = answered();
+      core.askOwner(id, 'Ship it?');
+      const asked = open()!;
+      expect(joinsOf(asked)).toBe(said);
+      expect([state(said), state(asked)]).toEqual(['acknowledged', 'queued']);
+      expect(store.messageById(asked)!.inReplyTo).toBe(start);
+      expect(store.messageById(said)!.body).toBe('fixed the walrus');
+      expect(core.search({ query: 'walrus', current: true }).hits.map((h) => h.id)).toEqual([said]);
+    });
+
+    it.each<[string, () => number]>([
+      ['another message was sent after it', () => { const { said } = answered(); core.send(asker(), { threadId: null, to: ['beta'], body: 'fyi' }); return said; }],
+      ['it was sent in an earlier turn', () => { const { said } = answered(); core.startTurn(id, null); return said; }],
+      ['no turn was seen', () => answer(told())],
+      ['it went to another as well', () => answered({ to: ['beta'] }).said],
+      ['it went to one more, who is listed after the owner', () => { register('zed'); return answered({ to: ['zed'] }).said; }],
+      // Another session joins in under the owner's message, and the answer goes to it alone.
+      ['it went to another than the owner', () => {
+        const start = told();
+        core.startTurn(id, start);
+        const theirs = core.reply('beta', { messageId: start, body: 'me too' }).result.messageId;
+        return core.reply(asker(), { messageId: theirs, body: 'noted' }).result.messageId;
+      }],
+      ['it offers two answers', () => answered({ body: 'Which?\n\nCHOICE: a | b' }).said],
+      ['it offers answers above spaces and an empty line', () => answered({ body: 'CHOICE: a | b   \n\n  ' }).said],
+      ['it asks a question', () => answered({ kind: 'question' }).said],
+      ['it is a blocker', () => answered({ kind: 'blocker' }).said],
+      ['it asks for an action', () => answered({ kind: 'action' }).said],
+      ['something came after it in its conversation', () => { const { start, said } = answered(); core.reply('boss', { messageId: start, body: 'and' }); return said; }],
+      ['it stands in another conversation than the turn', () => {
+        const older = told('first');
+        core.startTurn(id, told('second'));
+        return answer(older);
+      }],
+      ['under nothing, it answered nothing', () => { core.startTurn(id, null); return core.send(asker(), { threadId: null, to: ['boss'], body: 'fixed' }).result.messageId; }],
+      ['under nothing, it stands outside the channel', () => {
+        const start = core.send('boss', { threadId: null, to: [asker(), 'beta'], body: 'both of you' }).result.messageId;
+        core.startTurn(id, null);
+        return answer(start);
+      }],
+    ])('leaves it as it is where %s', (_what, say) => {
+      const said = say();
+      const before = state(said);
+      core.askOwner(id, 'Ship it?');
+      expect(joinsOf(open()!)).toBeUndefined();
+      expect(state(said)).toBe(before);
+    });
+
+    it.each([
+      ['one option', 'CHOICE: a'],
+      ['too many to offer', 'CHOICE: a | b | c | d | e | f | g'],
+      ['a long one', 'CHOICE: a | ' + 'b'.repeat(41)],
+      ['options in the middle of the text', 'CHOICE: a | b\nThat was all.'],
+    ])('takes an answer in that has no buttons to lose: %s', (_what, body) => {
+      const { said } = answered({ body });
+      core.askOwner(id, 'Ship it?');
+      expect(joinsOf(open()!)).toBe(said);
+    });
+
+    it('takes nothing in while two live sessions share the handle, and again once one has ended', () => {
+      const other = core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'd', host: alive(10) }).id;
+      store.db.prepare('UPDATE sessions SET handle = ? WHERE id = ?').run(asker(), other);
+      const first = answered();
+      core.askOwner(id, 'Ship it?');
+      expect([joinsOf(open()!), state(first.said)]).toEqual([undefined, 'queued']);
+      core.settleAsk(id);
+      core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'd', host: alive(10) });
+      advance(60_001);
+      const { said } = answered({ body: 'fixed again' });
+      core.askOwner(id, 'Delete the logs?');
+      expect(joinsOf(open()!)).toBe(said);
+    });
+
+    it('keeps an earlier open question of the conversation', () => {
+      const start = told();
+      core.startTurn(id, start);
+      core.askOwner(id, 'Which port should the server use?');
+      const one = open()!;
+      core.startTurn(id, null);
+      const said = answer(start);
+      core.askOwner(id, 'Should I tag the release?');
+      const two = open()!;
+      expect(two).not.toBe(one);
+      expect({ port: state(one), said: state(said), tag: state(two), joins: joinsOf(two) }).toEqual({ port: 'queued', said: 'queued', tag: 'queued', joins: undefined });
+    });
+
+    it('leaves what the owner read as it is', () => {
+      const { said } = answered();
+      core.read('boss', [said]);
+      core.ack('boss', [said]);
+      core.askOwner(id, 'Ship it?');
+      expect(joinsOf(open()!)).toBeUndefined();
+    });
+
+    it('leaves it unread when the question is refused', () => {
+      const { said } = answered();
+      vi.spyOn(core as unknown as { checkLimits: () => void }, 'checkLimits').mockImplementationOnce(() => { throw new MurmurError('rate_limited', 'slow'); });
+      expectCoreError(() => core.askOwner(id, 'Ship it?'), 'rate_limited');
+      expect(state(said)).toBe('queued');
+    });
+
+    it('asks under what the session answered, when the turn began with no message, and is replaced as one under nothing', () => {
+      const start = told();
+      core.startTurn(id, null);
+      const said = answer(start);
+      core.askOwner(id, 'Ship it?', true);
+      const asked = open()!;
+      expect(store.messageById(asked)).toMatchObject({ inReplyTo: start, threadId: store.messageById(said)!.threadId, root: start });
+      expect(joinsOf(asked)).toBe(said);
+      core.askOwner(id, 'Delete the logs?', true);
+      expect(open()).toBe(asked);
+      expect(joinsOf(asked)).toBe(said);
+      core.startTurn(id, null);
+      core.askOwner(id, 'Tag a release?');
+      expect([state(asked), store.openQuestions(id).length]).toEqual(['acknowledged', 1]);
+    });
+
+    it('takes nothing in where another question waits, and still replaces the one under nothing', () => {
+      const start = told();
+      core.startTurn(id, start);
+      core.askOwner(id, 'Which port?');
+      const under = open()!;
+      core.startTurn(id, null);
+      core.askOwner(id, 'Delete the logs?');
+      const loose = open()!;
+      core.startTurn(id, null);
+      const said = answer(start);
+      core.askOwner(id, 'Tag a release?');
+      expect([state(under), state(loose), state(said)]).toEqual(['queued', 'acknowledged', 'queued']);
+      expect(store.openQuestions(id).map((q) => q.messageId)).toEqual([under, open()]);
+    });
+
+    it.each<[string, (questionId: number) => void]>([
+      ['was answered', (q) => { core.reply('boss', { messageId: q, body: 'yes' }); }],
+      ['was marked done', (q) => { core.read('boss', [q]); core.ack('boss', [q]); }],
+    ])('takes the answer in where the other question of the conversation %s', (_what, owner) => {
+      const start = told();
+      core.startTurn(id, start);
+      core.askOwner(id, 'Which port?');
+      owner(open()!);
+      core.startTurn(id, null);
+      const said = answer(start);
+      core.askOwner(id, 'Tag a release?');
+      expect(joinsOf(open()!)).toBe(said);
+      expect(store.openQuestions(id).map((q) => q.messageId)).toEqual([open()]);
+    });
+
+    it.each<[string, (start: number) => void]>([
+      ['the one it replaces stands there', (start) => { core.startTurn(id, null); answer(start, { body: 'earlier' }); core.askOwner(id, 'Which port?'); }],
+      ['the other one stands in another conversation', () => { core.startTurn(id, told('other')); core.askOwner(id, 'Which port?'); }],
+    ])('takes the answer in where %s', (_what, before) => {
+      const start = told();
+      before(start);
+      core.startTurn(id, null);
+      const said = answer(start);
+      core.askOwner(id, 'Tag a release?');
+      expect(joinsOf(open()!)).toBe(said);
+    });
+
+    const boot = (machine: string, pid: number): HostRef => ({ ...alive(pid), machine, machineName: 'studio', machineFingerprint: 'f1', machineUptime: 1 });
+    const start = (cli: string, host: HostRef): number => core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: cli, host }).id;
+    type Way = [turn: 'thread' | 'channel', way: string, open: () => void, close: () => void, window?: boolean];
+    const ways: Way[] = (['thread', 'channel'] as const).flatMap((turn) => [
+      [turn, 'a typed prompt or the end of its session', () => undefined, () => core.settleAsk(id)],
+      [turn, 'its question window answered', () => undefined, () => core.settleAsk(id, true), true],
+      [turn, 'a reboot', () => { id = start('old', boot('boot-1', 21)); }, () => { advance(60 * 60 * 1000); start('new', boot('boot-2', 22)); }],
+      [turn, 'a new question in its place', () => undefined, () => {
+        core.startTurn(id, turn === 'thread' ? store.messageById(store.messageById(open()!)!.inReplyTo!)!.id : null);
+        core.askOwner(id, 'Tag a release?');
+      }],
+    ] satisfies Way[]);
+    const owners = [
+      ['still waits', () => undefined, 'queued', false],
+      ['was answered', (q: number) => { core.reply('boss', { messageId: q, body: 'yes' }); }, 'acknowledged', true],
+      ['was marked done', (q: number) => { core.read('boss', [q]); core.ack('boss', [q]); }, 'acknowledged', true],
+      ['still waits while the owner answered what it holds', (_q: number, said: number) => { core.reply('boss', { messageId: said, body: 'good' }); }, 'replied', true],
+    ] as const;
+    const table = ways.flatMap(([turn, way, before, close, window = false]) => owners.map(([what, owner, after, holds]) => [turn, way, what, before, close, owner, after, holds, window] as const));
+
+    it.each(table)('under a %s, closed by %s, a question that %s', (turn, _way, _what, before, close, owner, after, holds, window) => {
+      before();
+      const first = told();
+      core.startTurn(id, turn === 'thread' ? first : null);
+      const said = answer(first);
+      core.askOwner(id, 'Ship it?', window);
+      const q = open()!;
+      expect(joinsOf(q)).toBe(said);
+      owner(q, said);
+      close();
+      expect([state(said), joinsOf(q)]).toEqual([after, holds ? said : undefined]);
+    });
+
+    it('gives back what a question took in as if never taken: unread after a restart, changed for the page, never what the phone asks about', () => {
+      const { said } = answered();
+      core.askOwner(id, 'Ship it?');
+      const q = open()!;
+      const from = store.lastChange();
+      core.settleAsk(id);
+      expect(store.db.prepare('SELECT delivered_at, acked_at FROM deliveries WHERE message_id = ?').get(said)).toEqual({ delivered_at: null, acked_at: null });
+      expect(core.tail(q, undefined, from, true).changed!.map((m) => m.id)).toEqual([said, q]);
+      expect(changes).toContainEqual(expect.objectContaining({ recipient: 'boss', from: 'acknowledged', to: 'queued' }));
+      // It asks nothing, so it starts no notification.
+      expect(store.waitingOwner('boss')).toEqual([]);
+      expect(core.inbox('boss', true).unreadTotal).toBe(1);
+      store.close();
+      store = Store.open(dbPath);
+      expect(state(said)).toBe('queued');
+    });
+
+    it('counts the turn of each session of a handle by itself', () => {
+      const other = core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'd', host: alive(10) }).id;
+      store.updateSession(other, { turnFrom: 0 });
+      store.db.prepare('UPDATE sessions SET handle = ? WHERE id = ?').run(asker(), other);
+      const { said } = answered();
+      core.startTurn(other, null);
+      core.askOwner(other, 'Ship it?');
+      expect(state(said)).toBe('queued');
+    });
+
+    it.each<[string, (start: number) => number | 'kept' | null]>([
+      ['a typed prompt', () => null],
+      ['a task notification', () => 'kept'],
+      ['a message sent to it', (start) => start],
+      ['a message that is not its', () => 999],
+    ])('keeps where the turn began after %s', (_what, start) => {
+      core.startTurn(id, start(told()));
+      expect(store.sessionById(id)!.turnFrom).toBe(store.lastMessageId());
+    });
+
+    it('says to the owner alone what a question took in', () => {
+      const { said } = answered();
+      const { threadId } = core.askOwner(id, 'Ship it?')!;
+      const view = core.threadView(threadId, null);
+      const taken = (rows: object[]): unknown[] => rows.flatMap((m) => ('joins' in m ? [m.joins] : []));
+      expect(taken(view.messages)).toEqual([]);
+      expect(taken(core.withPins(view, threadId).messages)).toEqual([said]);
+      expect(taken(core.tail(0).messages)).toEqual([]);
+      expect(taken(core.tail(0, undefined, undefined, true).messages)).toEqual([said]);
+    });
+  });
+
   describe('asked again in another thread while it still waits', () => {
+    it('stays the one that the next question under nothing replaces', () => {
+      core.startTurn(id, null);
+      core.askOwner(id, 'Ship the build?');
+      const one = open()!;
+      core.askOwner(id, 'Ship the build?\n\nIt is green.');
+      core.startTurn(id, null);
+      core.askOwner(id, 'Delete the logs?');
+      expect([state(one), store.openQuestions(id).length]).toEqual(['acknowledged', 1]);
+    });
+
     const SETUP = 'Have you run the setup on the Mac?';
 
     it.each<[string, string, string]>([
@@ -5318,7 +5714,14 @@ describe('a session asking its user in its channel', () => {
 describe('what a thread is for', () => {
   let send: ReturnType<typeof crew>;
   beforeEach(() => { send = crew(); });
-  const text = (messageId: number, to: string): string => core.rendered(store.messageById(messageId)!, to, [to]).text.split('\n')[0]!;
+  const drawn = (messageId: number, to: string): string => core.rendered(store.messageById(messageId)!, to, [to]).text.split('\n')[0]!;
+  // Drawn and gone to its session.
+  const text = (messageId: number, to: string): string => {
+    const line = drawn(messageId, to);
+    core.told(messageId, to);
+    return line;
+  };
+  const read = (handle: string, threadId: number): void => { core.readAbout(handle, core.threadView(threadId, null)); };
   const topic = (): number => send('ann', ['ben'], { topic: 'releases', purpose: 'what ships next' }).threadId;
   const note = (threadId: number, words: string | null): void => { advance(1000); core.updateThread('boss', { threadId, note: words }); advance(1000); };
 
@@ -5342,7 +5745,44 @@ describe('what a thread is for', () => {
     expect(send('ben', ['ann'], { threadId }).notes).toBeUndefined();
     expect(text(sent.messageId, 'ann')).toContain('[note from boss: ship on Fridays]');
     note(threadId, null);
-    expect(send('ben', ['ann'], { threadId }).notes).toEqual(['[thread: what ships next]']);
+    expect(send('ben', ['ann'], { threadId }).notes).toEqual(['[thread: what ships next] [note from boss: taken back]']);
+    expect(send('ben', ['ann'], { threadId }).notes).toBeUndefined();
+  });
+
+  it('counts a note as told once its message left, and says it again where that message is drawn again', () => {
+    const threadId = topic();
+    note(threadId, 'n');
+    const one = send('ann', ['ben'], { threadId }).messageId;
+    const two = send('ann', ['ben'], { threadId }).messageId;
+    expect([drawn(one, 'ben'), drawn(two, 'ben')]).toEqual([expect.stringContaining('[note from boss: n]'), expect.stringContaining('[note from boss: n]')]);
+    text(one, 'ben');
+    expect([drawn(one, 'ben'), drawn(two, 'ben')]).toEqual([expect.stringContaining('[note from boss: n]'), expect.not.stringContaining('[note from')]);
+  });
+
+  it('owes a note taken back to who was told it, through a read that cannot show it, and tells nobody else', () => {
+    const threadId = topic();
+    note(threadId, 'n');
+    read('ben', threadId);
+    note(threadId, null);
+    read('ben', threadId);
+    const sent = send('ann', ['ben', 'cleo'], { threadId }).messageId;
+    expect(text(sent, 'cleo')).not.toContain('taken back');
+    expect(text(sent, 'ben')).toContain('[note from boss: taken back]');
+    expect(drawn(sent, 'ben')).toContain('[note from boss: taken back]');
+    expect(text(send('ann', ['ben'], { threadId }).messageId, 'ben')).not.toContain('taken back');
+    expect(store.threadMeta(threadId)).not.toHaveProperty('note');
+  });
+
+  // NFKC would turn these into other words.
+  const KEPT = '① ﬁle x² Ⅳ';
+  it.each<[string, string, string]>([
+    ['square brackets and signs like them', '[a] \ufe47b\ufe48 \uff3bc\uff3d', '(a) (b) (c)'],
+    ['other signs, as written', KEPT + ' \uff08d\uff09', KEPT + ' \uff08d\uff09'],
+    ['a tab, as a space', 'a\tb\nc', 'a b c'],
+  ])('leaves a session %s', (_what, written, shown) => {
+    const threadId = topic();
+    note(threadId, written);
+    expect(text(send('ann', ['ben'], { threadId }).messageId, 'ben')).toContain('[note from boss: ' + shown + ']');
   });
 
   it('says nothing of a note that was taken off a thread without a purpose', () => {
@@ -5357,6 +5797,7 @@ describe('what a thread is for', () => {
     note(threadId, 'n');
     const card = send('ann', ['ben'], { threadId, kind: 'fyi' });
     expect(core.pendingCards('ben', 10, 10_000).join()).not.toContain('[thread:');
+    read('cleo', threadId);
     core.sawThread('cleo', threadId, card.seq);
     expect(send('cleo', ['ann'], { threadId }).notes).toBeUndefined();
   });

@@ -15,3 +15,9 @@ let storedInfo = null;
 try { storedList = localStorage.getItem('murmur-list-open'); storedInfo = localStorage.getItem('murmur-info-open'); } catch (_) { /* private mode */ }
 root.dataset.list = storedList === '0' ? 'shut' : 'open';
 root.dataset.info = storedInfo === '1' || (storedInfo !== '0' && window.matchMedia('(min-width: 1600px)').matches) ? 'open' : 'shut';
+// The panel widths the owner chose, in rem: app.css holds their limits, and edge.js keeps them.
+for (const name of ['list', 'info', 'conv', 'map']) {
+  let kept = null;
+  try { kept = localStorage.getItem('murmur-w-' + name); } catch (_) { /* private mode */ }
+  if (kept && Number.isFinite(Number(kept))) root.style.setProperty('--w-' + name, Number(kept) + 'rem');
+}

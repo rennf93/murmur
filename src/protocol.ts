@@ -32,7 +32,7 @@ export type ClientKind = 'mcp' | 'cli' | 'hook' | 'adapter';
 export type CliName = 'claude' | 'codex' | 'gemini' | 'zcode' | 'opencode' | 'hummin' | 'other';
 export const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'opencode', 'hummin', 'other'];
 export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'session-end' | 'ask' | 'answered';
-export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation' | 'starters';
+export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation' | 'starters' | 'about';
 export type WaitUntil = 'all_replied' | 'any_replied';
 export type MessageKind = 'decision' | 'pivot' | 'action' | 'question' | 'answer' | 'status' | 'blocker' | 'fyi';
 export const MESSAGE_KINDS: readonly MessageKind[] = ['decision', 'pivot', 'action', 'question', 'answer', 'status', 'blocker', 'fyi'];
@@ -122,6 +122,7 @@ export type ErrorCode =
   | 'unknown_group'
   | 'unknown_thread'
   | 'unknown_message'
+  | 'unknown_file'
   | 'duplicate'
   | 'rate_limited'
   | 'cap_inbox'
@@ -134,6 +135,10 @@ export type ErrorCode =
 export type OwnerBy = 'dashboard' | 'command';
 
 export interface MessageSummary {
+  // Only in the owner's thread answer.
+  pinned?: true;
+  // Only for the owner: the message this question took in, the one its session sent just before it in the same turn.
+  joins?: number;
   id: number;
   threadId: number;
   seq: number;
@@ -156,6 +161,15 @@ export interface MessageSummary {
   // The groups it was sent to (canonical names, no @); empty for a reply or an older message.
   groups: string[];
   createdAt: number;
+  // In the order they were given; left out without any.
+  files?: FileInfo[];
+}
+
+export interface FileInfo {
+  id: number;
+  name: string;
+  type: string;
+  size: number;
 }
 
 export interface MessageFull extends MessageSummary {
@@ -303,6 +317,8 @@ export interface ThreadResult extends ThreadInfo {
   writers?: string[];
   // Only when asked for: every reference in the thread, newest first, each once, at most 50.
   mentions?: string[];
+  // With mentions: every file on a message of the thread, newest message first.
+  attached?: Array<FileInfo & { messageId: number }>;
   // Only when asked for, on the owner's connection: the starting messages, newest first, and how many are older.
   roots?: RootRow[];
   moreRoots?: number;
@@ -494,6 +510,9 @@ export interface GroupsResult {
   threadId: number | null;
   // Set when only the owner starts threads in the group.
   starters?: 'owner';
+  // What the group is for, and the owner's note to its members.
+  description?: string;
+  note?: string;
   // The rest only with detail. The latest message and how many in the last 7
   // days are of the group's own threads; unanswered counts the deliveries there
   // and in threads that asked it that a member has not answered, without fyi and status.
@@ -588,6 +607,7 @@ export interface WaitReply {
   owner?: OwnerBy;
   verdict: Verdict | null;
   body: string;
+  files?: FileInfo[];
 }
 
 export interface WaitResult {
@@ -733,6 +753,8 @@ export interface SendMessage {
   topic?: string;
   // With a topic that is not there yet: one line on what belongs in it.
   purpose?: string;
+  // 1 to 5 files the sender uploaded with file-put.
+  files?: number[];
 }
 
 export interface ReplyMessage {
@@ -746,6 +768,41 @@ export interface ReplyMessage {
   kind?: MessageKind;
   // Handles, session names or groups to add to the ones waiting.
   to?: string[];
+  files?: number[];
+}
+
+// One piece of an upload. offset 0 starts one; the next offset is what has arrived.
+export interface FilePutMessage {
+  v: number;
+  id: number;
+  type: 'file-put';
+  name: string;
+  size: number;
+  offset: number;
+  // base64
+  data: string;
+}
+
+export interface FilePutResult {
+  got: number;
+  // With the last byte.
+  file?: FileInfo;
+}
+
+export interface FileGetMessage {
+  v: number;
+  id: number;
+  type: 'file-get';
+  fileId: number;
+  offset: number;
+}
+
+export interface FileGetResult {
+  file: FileInfo;
+  // Of the whole content: its name on disk, and what a fetch checks.
+  sha: string;
+  data: string;
+  end: boolean;
 }
 
 export interface AckMessage {
@@ -793,6 +850,8 @@ export interface ThreadMessage {
   roots?: boolean;
   before?: number;
   root?: number;
+  // Set by a CLI on another machine that reads without registering: file lines name the command, not a path.
+  away?: boolean;
 }
 
 export interface SearchMessage {
@@ -864,6 +923,31 @@ export interface ThreadUpdateMessage {
   note?: string | null;
 }
 
+// Owner only. With neither id: the pins. With one id and on: sets or takes off, then the pins.
+export interface PinMessage {
+  v: number;
+  id: number;
+  type: 'pin';
+  threadId?: number;
+  messageId?: number;
+  on?: boolean;
+}
+
+export interface Pin {
+  at: number;
+  // The newest part of the pinned chain, and its row as threads lists it.
+  threadId: number;
+  thread: ThreadListEntry;
+  // Every part of a pinned thread that has more than one, oldest first.
+  parts?: number[];
+  // Set for a pinned message; threadId is the part it stands in.
+  message?: { id: number; threadId: number; sender: string; createdAt: number; firstLine: string };
+}
+
+export interface PinsResult {
+  pins: Pin[];
+}
+
 export interface CollectMessage {
   v: number;
   id: number;
@@ -892,6 +976,9 @@ export interface GroupsMessage {
   threadId?: number | null;
   // starters: who starts threads in the group.
   starters?: 'all' | 'owner';
+  // about, the owner only: null clears, a field left out stays.
+  description?: string | null;
+  note?: string | null;
   // Each group also has lastAt, last, week, unanswered and archived.
   detail?: boolean;
 }
@@ -1343,6 +1430,9 @@ export type ClientMessage =
   | SendMessage
   | ReplyMessage
   | AckMessage
+  | PinMessage
+  | FilePutMessage
+  | FileGetMessage
   | ReadMessage
   | InboxMessage
   | ThreadMessage
@@ -1525,9 +1615,10 @@ export function bellText(messageId: number): string {
 // One line for a notify-mode message that rides along on the next prompt
 // instead of waking anyone.
 export function renderCard(m: MessageSummary): string {
+  const files = m.files === undefined ? '' : String(m.files.length) + (m.files.length === 1 ? ' file; ' : ' files; ');
   return (
     '[murmur m' + String(m.id) + ' t' + String(m.threadId) + ' ' + (m.kind === null ? 'FYI' : m.kind.toUpperCase()) +
-    ' from ' + m.sender + (m.owner === undefined ? '' : CARD_BY[m.owner]) + '] ' + m.firstLine + '  (full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
+    ' from ' + m.sender + (m.owner === undefined ? '' : CARD_BY[m.owner]) + '] ' + m.firstLine + '  (' + files + 'full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
   );
 }
 

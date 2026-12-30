@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import type { Server, Socket } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
@@ -57,6 +57,10 @@ import type {
   ThreadListEntry,
   ThreadResult,
   WaitResult,
+  PinsResult,
+  FileGetResult,
+  FilePutResult,
+  FileInfo,
 } from '../src/protocol.js';
 import { AssistantFile } from '../src/assistant.js';
 import { WorkFile } from '../src/commits.js';
@@ -65,6 +69,7 @@ import type { Models } from '../src/models.js';
 import { NtfyFile } from '../src/ntfy.js';
 import { Store } from '../src/store.js';
 import { fillThread } from './fixtures/full.js';
+import { FILE_MAX, FILE_PIECE, downloadFile, filePiece, shaOf, uploadFile } from '../src/files.js';
 import { usageRows } from './fixtures/usage.js';
 
 // Broker tests boot a real Broker on a temp MURMUR_HOME with a real Store and
@@ -1934,6 +1939,251 @@ describe('dead peer and queued delivery', () => {
   });
 });
 
+describe('pins', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('are the owner\'s list of threads and messages, newest first, and no session sees them', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await connectPeer(stack, { handle: 'bob' });
+    const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['bob'], body: 'ship it\nsecond line', newThread: true });
+    const other = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['bob'], body: 'another', newThread: true });
+    const pin = async (arg: Record<string, unknown> = {}): Promise<PinsResult['pins']> => (await req<PinsResult>(owner.client, { type: 'pin', ...arg })).pins;
+    const view = (who: Peer, extra: Record<string, unknown> = {}): Promise<ThreadResult> => req(who.client, { type: 'thread', threadId: sent.threadId, sinceSeq: -1, full: false, ...extra });
+
+    expect(await pin()).toEqual([]);
+    await pin({ messageId: sent.messageId, on: true });
+    vi.setSystemTime(1_000_100);
+    await pin({ threadId: other.threadId, on: true });
+    vi.setSystemTime(1_000_200);
+    // Twice on is one pin with its first time.
+    const listed = await pin({ messageId: sent.messageId, on: true });
+    expect(listed.map((p) => [p.threadId, p.at, p.message?.id])).toEqual([[other.threadId, 1_000_100, undefined], [sent.threadId, 1_000_000, sent.messageId]]);
+    expect(listed[1]!.message).toEqual({ id: sent.messageId, threadId: sent.threadId, sender: 'alpha', createdAt: 1_000_000, firstLine: 'ship it' });
+
+    // The chain goes on: the pin follows to the newest part, which shows the very row of the thread list.
+    const next = stack.store.createThread('alpha', Date.now(), { threadId: sent.threadId, name: '' });
+    stack.store.appendMessage({
+      threadId: next, sender: 'alpha', body: 'part two', deliveredBody: 'part two', truncated: false, refs: [], mode: 'push',
+      isReply: false, inReplyTo: null, verdict: null, via: null, kind: null, supersedes: null, createdAt: Date.now(),
+    });
+    await req(owner.client, { type: 'thread-update', threadId: next, state: 'resolved', archived: true });
+    const rows = await req<ThreadListEntry[]>(owner.client, { type: 'threads', limit: 30, pending: true });
+    const moved = (await pin())[1]!;
+    expect(moved.threadId).toBe(next);
+    expect(moved.thread).toEqual(rows.find((t) => t.threadId === next));
+    expect(moved.thread).toMatchObject({ state: 'resolved', archived: true });
+    expect(moved.message!.threadId).toBe(sent.threadId);
+
+    expect((await view(owner)).messages.map((m) => m.pinned)).toEqual([true]);
+    expect((await view(owner, { roots: true })).roots!.map((m) => m.pinned)).toEqual([true]);
+    expect((await view(owner, { threadId: next })).messages.every((m) => !('pinned' in m))).toBe(true);
+    expect(JSON.stringify(await view(alpha))).not.toContain('pinned');
+
+    // Taken off from any part, and off twice is no error.
+    await pin({ threadId: other.threadId, on: false });
+    await pin({ threadId: other.threadId, on: false });
+    await pin({ threadId: next, on: true });
+    // Each part says that it is pinned.
+    expect((await pin()).map((p) => p.parts)).toEqual([[sent.threadId, next], undefined]);
+    expect((await pin({ threadId: sent.threadId, on: false })).map((p) => p.message?.id)).toEqual([sent.messageId]);
+    expect(await pin({ messageId: sent.messageId, on: false })).toEqual([]);
+  });
+
+  it.each([
+    [{ threadId: 1, messageId: 1, on: true }, 'bad_request'],
+    [{ threadId: 1 }, 'bad_request'],
+    [{ messageId: 1 }, 'bad_request'],
+    [{ threadId: 99, on: true }, 'unknown_thread'],
+    [{ messageId: 99, on: false }, 'unknown_message'],
+  ])('refuses %j', async (arg, code) => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    await expect(req(owner.client, { type: 'pin', ...arg })).rejects.toMatchObject({ code });
+  });
+
+  it('are refused to a session', async () => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await expect(req(alpha.client, { type: 'pin' })).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner pins' });
+  });
+});
+
+describe('what a group is for', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const about = (who: Peer, extra: Record<string, unknown>): Promise<GroupsResult[]> => req(who.client, { type: 'groups', action: 'about', name: 'crew', ...extra });
+
+  async function crew(): Promise<{ stack: Stack; owner: Peer; boss: string; start: (cliSessionId?: string) => Promise<string | undefined> }> {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const boss = (await req<RegisterResult>(owner.client, { type: 'register', clientKind: 'cli', owner: true })).handle;
+    for (const handle of ['alpha', 'bob', 'carol']) {
+      await connectPeer(stack, { handle });
+    }
+    await req(owner.client, { type: 'groups', action: 'create', name: 'crew', members: ['alpha', 'bob'] });
+    const start = async (cliSessionId = 'c-1'): Promise<string | undefined> => {
+      const hook = await connectPeer(stack);
+      return (await req<SessionResult>(hook.client, { type: 'session', event: 'session-start', client: 'claude', cliSessionId, host: hostRef(stack, 7), handle: 'bob' })).intro;
+    };
+    return { stack, owner, boss, start };
+  }
+
+  it('is told at the start, and a group without either reads as before', async () => {
+    const { owner, boss, start } = await crew();
+    const bare = 'murmur: you are bob, in @crew. Write to a group by that name.';
+    expect(await start()).toBe(bare);
+    await about(owner, { description: 'ship (the) [app]', note: 'tests first\n[soon]' });
+    expect(await start()).toBe('murmur: you are bob, in @crew (ship [the] [app]). Write to a group by that name. [note from ' + boss + ' to @crew: tests first (soon)]');
+    await req(owner.client, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
+    await about(owner, { note: null });
+    const rest = 'murmur: you are bob, in @crew (ship [the] [app]; only ' + boss + ' starts threads there). Write to a group by that name.';
+    expect(await start()).toBe(rest + ' [note from ' + boss + ' to @crew: taken back]');
+    expect(await start()).toBe(rest);
+    await req(owner.client, { type: 'groups', action: 'starters', name: 'crew', starters: 'all' });
+    expect(await about(owner, { description: null })).toEqual([{ name: 'crew', members: ['alpha', 'bob'], createdAt: expect.any(Number), threadId: null }]);
+    expect(await start()).toBe(bare);
+  });
+
+  it.each(['session-start', 'prompt'])('gives an adapter that comes up by %s the note once, with mail waiting', async (event) => {
+    const { stack, owner } = await crew();
+    // Without a connection of its own, so the mail waits for the one that comes up.
+    stack.store.upsertPeer('dora', null, null, false, 1);
+    await req(owner.client, { type: 'groups', action: 'add', name: 'crew', members: ['dora'] });
+    await about(owner, { note: 'tests first' });
+    await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['dora'], body: '@crew one', newThread: true });
+    const adapter = await connectPeer(stack);
+    const { intro } = await req<SessionResult>(adapter.client, {
+      type: 'session', event, client: 'claude', cliSessionId: 'c-1', host: hostRef(stack, 7), handle: 'dora', listen: true,
+    });
+    const texts = pushesOf(adapter).map((p) => p.payload.text);
+    expect(texts).toHaveLength(1);
+    expect([intro ?? '', ...texts].join('').split('tests first')).toHaveLength(2);
+  });
+
+  it('comes once with the next pushed message of the group, to members alone', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    const { stack, owner, boss, start } = await crew();
+    // Drawn and gone to its session.
+    const text = (messageId: number, to: string): string => {
+      const drawn = stack.core.rendered(stack.store.messageById(messageId)!, to, stack.store.getDeliveries(messageId).map((d) => d.recipient)).text;
+      stack.core.told(messageId, to);
+      return drawn;
+    };
+    const send = async (body: string, mode = 'push', to = ['crew', 'carol']): Promise<number> => {
+      vi.setSystemTime(Date.now() + 1000);
+      return (await req<SendResult>(owner.client, { type: 'send', threadId: null, to, body, mode, newThread: true })).messageId;
+    };
+    const change = async (extra: Record<string, unknown>): Promise<void> => {
+      vi.setSystemTime(Date.now() + 1000);
+      await about(owner, extra);
+    };
+    const before = await send('before');
+    await change({ description: 'ship [it]', note: 'tests\nfirst' });
+    const head = ' [@crew, from ' + boss + ': ship (it)] [note from ' + boss + ' to @crew: tests first]';
+    expect(text(before, 'alpha')).not.toContain('[@crew');
+    expect(text(await send('card', 'notify'), 'alpha')).not.toContain('[@crew');
+    const first = await send('one');
+    expect(text(first, 'alpha')).toContain(head);
+    expect(text(first, 'alpha')).toContain(head);
+    expect(text(first, 'carol')).not.toContain('[@crew');
+    expect(text(first, boss)).not.toContain('[@crew');
+    expect(text(await send('elsewhere', 'push', ['alpha']), 'alpha')).not.toContain('[@crew');
+    expect(text(await send('two'), 'alpha')).not.toContain('[@crew');
+    // What the start told is not told again, until it changes.
+    await start();
+    expect(text(await send('three'), 'bob')).not.toContain('[note from');
+    await change({ note: 'new' });
+    expect(text(await send('four'), 'bob')).toContain('[note from ' + boss + ' to @crew: new]');
+    // The same value again is no change.
+    await change({ note: 'new' });
+    expect(text(await send('five'), 'bob')).not.toContain('[note from');
+    await change({ description: null });
+    expect(text(await send('six'), 'bob')).toContain(' [note from ' + boss + ' to @crew: new]');
+    await change({ description: 'only this', note: null });
+    expect(text(await send('seven'), 'bob')).toContain(' [@crew, from ' + boss + ': only this] [note from ' + boss + ' to @crew: taken back]');
+    // A description taken back is told to nobody, and who joins later hears what stands.
+    await change({ description: null, note: 'late' });
+    expect(text(await send('eight'), 'bob')).not.toContain('[@crew');
+    await req(owner.client, { type: 'groups', action: 'add', name: 'crew', members: ['carol'] });
+    expect(text(await send('nine'), 'carol')).toContain('[note from ' + boss + ' to @crew: late]');
+    // A message in one of the group's own threads is its message too, sent to it or not.
+    const own = await send('own thread', 'push', ['crew']);
+    await change({ description: 'again', note: null });
+    vi.setSystemTime(Date.now() + 1000);
+    const inside = await req<SendResult>(owner.client, { type: 'send', threadId: stack.store.messageById(own)!.threadId, to: ['alpha'], body: 'inside' });
+    expect(text(inside.messageId, 'alpha')).toContain(' [@crew, from ' + boss + ': again]');
+  });
+
+  it.each([
+    [{ description: '' }, 'description must be 1 to 160 characters without control characters'],
+    [{ description: 'a\nb' }, 'description must be 1 to 160 characters without control characters'],
+    [{ description: 'x'.repeat(161) }, 'description must be 1 to 160 characters without control characters'],
+    [{ note: 'x'.repeat(501) }, 'note must be 1 to 500 characters'],
+    [{ note: 3 }, 'note must be a string or null'],
+  ])('refuses %j', async (extra, message) => {
+    const { owner } = await crew();
+    await expect(about(owner, extra)).rejects.toMatchObject({ code: 'bad_request', message });
+  });
+
+  it.each(['description', 'note'])('keeps a group with a %s from being deleted by a session', async (field) => {
+    const { stack, owner } = await crew();
+    const dave = await connectPeer(stack, { handle: 'dave' });
+    const drop = (who: Peer): Promise<GroupsResult[]> => req(who.client, { type: 'groups', action: 'delete', name: '@crew' });
+    await about(owner, { [field]: 'x' });
+    await expect(drop(dave)).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner deletes a group that has a description or a note' });
+    await about(owner, { [field]: null });
+    await expect(drop(dave)).resolves.toEqual([]);
+  });
+
+  it('counts a note as told when the hook hands its message out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    const { stack, owner } = await crew();
+    await about(owner, { note: 'n' });
+    const hands = async (body: string): Promise<string[]> => {
+      vi.setSystemTime(Date.now() + 1000);
+      await req(owner.client, { type: 'send', threadId: null, to: ['crew'], body, newThread: true });
+      return stack.core.pendingPush('bob', 10).texts;
+    };
+    expect((await hands('one')).join()).toContain('to @crew: n]');
+    expect((await hands('two')).join()).not.toContain('to @crew: n]');
+  });
+
+  it('counts it as told when it goes out to a listening session', async () => {
+    const { stack, owner } = await crew();
+    const eve = await connectPeer(stack);
+    await req(eve.client, { type: 'register', handle: 'eve', clientKind: 'adapter', listen: true });
+    await req(owner.client, { type: 'groups', action: 'add', name: 'crew', members: ['eve'] });
+    await about(owner, { note: 'n' });
+    await req(owner.client, { type: 'send', threadId: null, to: ['crew'], body: 'one', newThread: true });
+    await vi.waitFor(() => expect(pushesOf(eve)).toHaveLength(1));
+    expect(pushesOf(eve)[0]!.payload.text).toContain('to @crew: n]');
+    expect(stack.store.knowsGroup('eve', 'crew')).toMatchObject({ note: 1 });
+  });
+
+  it.each<[string, number | undefined]>([['mcp', 1], ['cli', undefined]])('counts a read of the thread as told over %s', async (clientKind, note) => {
+    const { stack, owner } = await crew();
+    const { threadId } = await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['bob'], body: 'one', topic: 'ports' });
+    await req(owner.client, { type: 'thread-update', threadId, note: 'n' });
+    const reader = await connectPeer(stack);
+    await req(reader.client, { type: 'register', handle: 'eve', clientKind });
+    await req(reader.client, { type: 'thread', threadId, sinceSeq: null, full: true });
+    expect(stack.store.knowsAbout('eve', threadId)?.note).toBe(note);
+  });
+
+  it('is the owner\'s to set', async () => {
+    const { stack } = await crew();
+    const dave = await connectPeer(stack, { handle: 'dave' });
+    await expect(about(dave, { note: 'x' })).rejects.toMatchObject({ message: 'only the owner changes what a group is for' });
+  });
+});
+
 describe('groups and status over the wire', () => {
   it('lets only the owner set who starts threads, and tells a starting session', async () => {
     const stack = await buildStack();
@@ -2031,7 +2281,7 @@ describe('groups and status over the wire', () => {
     });
     await expect(req(alice.client, { type: 'groups', action: 'purge' })).rejects.toMatchObject({
       code: 'bad_request',
-      message: 'action must be one of: create, list, add, remove, delete, rename, conversation, starters',
+      message: 'action must be one of: create, list, add, remove, delete, rename, conversation, starters, about',
     });
     await expect(req(alice.client, { type: 'groups', action: 'list', name: 4 })).rejects.toMatchObject({
       code: 'bad_request',
@@ -2683,6 +2933,22 @@ describe('session handler', () => {
     await expect(req(conn.client, { ...base, event: 'session-end' })).resolves.toEqual({ handle: 'gemini-api' });
     expect(state()).toBe('ended');
     expect(stack.store.getNativeTransport('gemini-api')).toBeNull();
+  });
+
+  it('tells nobody a session left when the window that closes is not the one it runs in', async () => {
+    const stack = await buildStack();
+    stack.store.upsertPeer('boss', null, null, true, Date.now());
+    const hook = await connectPeer(stack);
+    const at = (pid: number, event: string, extra: Record<string, unknown> = {}): Promise<SessionResult> =>
+      announce(stack, hook, pid, { event, cliSessionId: 'two-windows', ...extra });
+    const { handle } = await at(5030, 'session-start');
+    await at(5031, 'stop', { ask: 'Ship it?' });
+    const left = vi.spyOn(stack.broker as unknown as { notifyPeerOffline: (handle: string) => void }, 'notifyPeerOffline');
+    const session = () => stack.store.sessionsForHandle(handle)[0]!;
+    await expect(at(5030, 'session-end')).resolves.toEqual({ handle });
+    expect([session().state, session().hostPid, stack.store.openQuestions(session().id).length, left.mock.calls.length]).toEqual(['idle', 5031, 1, 0]);
+    await at(5031, 'session-end');
+    expect([session().state, stack.store.openQuestions(session().id).length, left.mock.calls]).toEqual(['ended', 0, [[handle]]]);
   });
 
   it('validates session fields', async () => {
@@ -5267,6 +5533,18 @@ describe('the open question of a session', () => {
     }
   });
 
+  it('tells only the owner\'s connection, in the live stream, what a question took in', async () => {
+    const { stack, client, hook } = await asking();
+    const owner = await connectOwner(stack);
+    const { messageId } = await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['asker'], body: 'fix it' });
+    await hook('prompt', { start: messageId });
+    const said = await req<SendResult>(client, { type: 'reply', messageId, body: 'fixed' });
+    await hook('stop', { ask: 'Ship it?' });
+    const joins = async (of: MurmurClient): Promise<unknown[]> =>
+      (await req<TailResult>(of, { type: 'tail', afterId: 0 })).messages.flatMap((m) => ('joins' in m ? [m.joins] : []));
+    expect([await joins(owner.client), await joins(client)]).toEqual([[said.messageId], []]);
+  });
+
   it('pushes the question to a connected owner at once', async () => {
     const { stack, hook } = await asking();
     const owner = await connectPeer(stack);
@@ -5841,5 +6119,178 @@ describe('the handoff of a full thread, over the wire', () => {
       (await req<ThreadResult>(who.client, { type: 'thread', threadId: id, sinceSeq, full: false })).handoff;
     expect([await read(ann, null), await read(ann, -1), await read(owner, null)]).toEqual([undefined, 'Handoff of t1', 'Handoff of t1']);
     expect(stack.store.knowsHandoff('ann', id, 0)).toBe(true);
+  });
+});
+
+describe('files', () => {
+  const bytesOf = (length: number): Buffer => Buffer.from(Array.from({ length }, (_, i) => i % 251));
+  const PNG = Buffer.from('\x89PNG\r\n\x1a\ninvented', 'latin1');
+  const NOTE = Buffer.from('a short note');
+  const pathOf = (stack: Stack, bytes: Buffer, ending: string): string => join(stack.home, 'files', shaOf(bytes) + ending);
+  const put = (peer: Peer, msg: Record<string, unknown>): Promise<FilePutResult> =>
+    req<FilePutResult>(peer.client, { type: 'file-put', name: 'n.txt', size: 4, offset: 0, data: Buffer.from('abcd').toString('base64'), ...msg });
+  const get = (peer: Peer, fileId: number, offset = 0): Promise<FileGetResult> => req<FileGetResult>(peer.client, { type: 'file-get', fileId, offset });
+  const send = (peer: Peer, to: string[], files: number[] | undefined, body = 'see this'): Promise<SendResult> =>
+    req<SendResult>(peer.client, { type: 'send', threadId: null, to, body, newThread: true, ...(files === undefined ? {} : { files }) });
+  const attached = (stack: Stack): number => {
+    const raw = new Database(stack.paths.dbPath, { readonly: true });
+    const { n } = raw.prepare('SELECT count(*) AS n FROM message_files').get() as { n: number };
+    raw.close();
+    return n;
+  };
+  const bodyIn = async (peer: Peer, threadId: number): Promise<string> =>
+    (await req<ThreadResult>(peer.client, { type: 'thread', threadId, sinceSeq: -1, full: true })).messages[0]!.body as string;
+
+  it('lists the files of a thread, newest message first, only where mentions are asked for', async () => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await connectPeer(stack, { handle: 'bob' });
+    const plan = await uploadFile(alpha.client, 'plan.png', PNG);
+    const note = await uploadFile(alpha.client, 'note.txt', NOTE);
+    const last = await uploadFile(alpha.client, 'last.txt', NOTE);
+    const first = await send(alpha, ['bob'], [plan.id, note.id]);
+    const then = await req<ReplyResult>(alpha.client, { type: 'reply', messageId: first.messageId, body: 'more', files: [last.id] });
+    const open = { type: 'thread', threadId: first.threadId, sinceSeq: null, full: false };
+    expect((await req<ThreadResult>(alpha.client, { ...open, mentions: true })).attached).toEqual(
+      [{ messageId: then.messageId, ...last }, { messageId: first.messageId, ...plan }, { messageId: first.messageId, ...note }]);
+    expect(await req<ThreadResult>(alpha.client, open)).not.toHaveProperty('attached');
+  });
+
+  it.each<[string, number]>([['of three pieces', FILE_PIECE * 2 + 5], ['that ends with a full piece', FILE_PIECE * 2]])('takes a file %s and gives it back whole', async (_, length) => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const bytes = bytesOf(length);
+    const file = await uploadFile(alpha.client, '../up/a\nb.bin', bytes);
+    expect(file).toEqual({ id: 1, name: 'ab.bin', type: 'application/octet-stream', size: length });
+    await send(alpha, ['bob'], [file.id]);
+    const first = await get(bob, file.id);
+    expect(shaOf(await downloadFile(bob.client, first))).toBe(shaOf(bytes));
+    expect(await filePiece(bob.client, file.id, length)).toMatchObject({ data: '', end: true, sha: shaOf(bytes) });
+    expect([statSync(join(stack.home, 'files')).mode & 0o777, statSync(pathOf(stack, bytes, '')).mode & 0o777]).toEqual([0o700, 0o600]);
+    // The same content again is one file on disk and a second row.
+    expect((await uploadFile(alpha.client, 'again', bytes)).id).toBe(2);
+    expect(readdirSync(join(stack.home, 'files'))).toEqual([shaOf(bytes)]);
+  });
+
+  it('shows each session one line for a file, where it runs, and others the field alone', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectAdapter(stack, 'alpha', 5801);
+    const bob = await connectAdapter(stack, 'bob', 5802);
+    const far = await connectAdapter(stack, 'far', 5803, { host: { ...hostRef(stack, 5803), machine: '0a000000-0000-4000-8000-00000000000f' } });
+    const plan = await uploadFile(alpha.client, 'plan.png', PNG);
+    const note = await uploadFile(alpha.client, 'note.txt', NOTE);
+    const sent = await send(alpha, ['bob', 'far'], [plan.id, note.id]);
+    const here = 'see this\n[file f1 "plan.png", picture, 16 B: ' + pathOf(stack, PNG, '.png') + ']\n[file f2 "note.txt", text, 12 B: ' + pathOf(stack, NOTE, '.txt') + ']';
+    const away = 'see this\n[file f1 "plan.png", picture, 16 B: run murmur file f1]\n[file f2 "note.txt", text, 12 B: run murmur file f2]';
+    expect(pushesOf(bob)[0]!.payload.text).toContain(']\n' + here + '\n(answer only');
+    expect(pushesOf(far)[0]!.payload.text).toContain(']\n' + away + '\n(answer only');
+    expect(pushesOf(bob)[0]!.payload.message).toMatchObject({ body: 'see this', files: [plan, note] });
+    expect(await bodyIn(bob, sent.threadId)).toBe(here);
+    expect(await bodyIn(far, sent.threadId)).toBe(away);
+    expect(await bodyIn(owner, sent.threadId)).toBe('see this');
+    expect((await req<ReadResult>(bob.client, { type: 'read', ids: [sent.messageId] })).messages[0]).toMatchObject({ body: here, files: [plan, note] });
+    expect((await req<InboxResult>(far.client, { type: 'inbox', unreadOnly: false })).threads[0]!.messages[0]!.files).toEqual([plan, note]);
+    // A reply held for a wait, and a connection that reads without registering.
+    const wait = req<WaitResult>(alpha.client, { type: 'wait', threadId: sent.threadId, until: 'any_replied', timeoutMs: 5000 });
+    await yieldTurn();
+    const back = await uploadFile(bob.client, 'back.txt', NOTE);
+    await req<ReplyResult>(bob.client, { type: 'reply', messageId: sent.messageId, body: 'done', files: [back.id] });
+    const [reply] = (await wait).replies;
+    expect(reply).toMatchObject({ body: 'done\n[file f3 "back.txt", text, 12 B: ' + pathOf(stack, NOTE, '.txt') + ']', files: [back] });
+    // The owner reads on a page, which draws the files itself.
+    const ruled = await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['bob'], body: 'a ruling' });
+    const answered = req<WaitResult>(owner.client, { type: 'wait', threadId: ruled.threadId, until: 'any_replied', timeoutMs: 5000 });
+    await yieldTurn();
+    const theirs = await uploadFile(bob.client, 'b.txt', NOTE);
+    await req<ReplyResult>(bob.client, { type: 'reply', messageId: ruled.messageId, body: 'ok', files: [theirs.id] });
+    expect((await answered).replies[0]).toMatchObject({ body: 'ok', files: [theirs] });
+    const bare = await connectPeer(stack);
+    expect(await bodyIn(bare, sent.threadId)).toBe(here);
+    const remote = await req<ThreadResult>(bare.client, { type: 'thread', threadId: sent.threadId, sinceSeq: -1, full: true, away: true });
+    expect(remote.messages[0]!.body).toBe(away);
+    // Without files a message reads as it did, and has no field.
+    const plain = await send(alpha, ['bob'], undefined, 'no file');
+    const [shown] = (await req<ThreadResult>(bob.client, { type: 'thread', threadId: plain.threadId, sinceSeq: -1, full: true })).messages;
+    expect([shown!.body, 'files' in shown!]).toEqual(['no file', false]);
+  });
+
+  it.each<[Record<string, unknown>, string]>([
+    [{ size: 0 }, 'an empty file is refused'],
+    [{ size: FILE_MAX + 1 }, 'a file is at most 10 MB'],
+    [{ size: 4.5 }, 'size must be a whole number of bytes'],
+    [{ size: -1 }, 'size must be a whole number of bytes'],
+    [{ offset: 2 }, 'offset must be 0, what has arrived'],
+    [{ size: 3 }, 'more bytes than the size said'],
+  ])('refuses the upload %j', async (msg, message) => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await expect(put(alpha, msg)).rejects.toMatchObject({ code: 'bad_request', message });
+    expect(existsSync(join(stack.home, 'files'))).toBe(false);
+  });
+
+  it('keeps one unfinished upload for a connection, from the offset that has arrived', async () => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const other = await connectPeer(stack, { handle: 'bob' });
+    expect(await put(alpha, { size: 8 })).toEqual({ got: 4 });
+    await expect(put(alpha, { size: 8, offset: 6 })).rejects.toMatchObject({ message: 'offset must be 4, what has arrived' });
+    await expect(put(other, { size: 8, offset: 4 })).rejects.toMatchObject({ message: 'offset must be 0, what has arrived' });
+    expect(await put(alpha, { size: 8 })).toEqual({ got: 4 });
+    expect((await put(alpha, { size: 8, offset: 4 })).file).toMatchObject({ size: 8 });
+  });
+
+  it('takes no more than all files may take, each content counted once', async () => {
+    const stack = await buildStack(undefined, { fileTotalMax: 20 });
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await uploadFile(alpha.client, 'note.txt', NOTE);
+    await uploadFile(alpha.client, 'copy.txt', NOTE);
+    await expect(uploadFile(alpha.client, 'plan.png', PNG)).rejects.toMatchObject({ code: 'bad_request', message: 'the files are full: 20 B in all' });
+  });
+
+  it('gives an unsent file to who uploaded it alone, and sends all files of a message or none', async () => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const file = await uploadFile(alpha.client, 'note.txt', NOTE);
+    const mine = await uploadFile(bob.client, 'mine.txt', NOTE);
+    expect((await get(alpha, file.id)).file).toEqual(file);
+    await expect(get(bob, file.id)).rejects.toMatchObject({ code: 'unknown_file', message: 'unknown file: 1' });
+    await expect(get(bob, 99)).rejects.toMatchObject({ code: 'unknown_file', message: 'unknown file: 99' });
+    await expect(send(bob, ['alpha'], [mine.id, file.id])).rejects.toMatchObject({ code: 'unknown_file' });
+    await expect(send(bob, ['alpha'], [mine.id, 99])).rejects.toMatchObject({ code: 'unknown_file' });
+    for (const files of [[], [mine.id, mine.id], [1, 2, 3, 4, 5, 6]]) {
+      await expect(send(bob, ['alpha'], files)).rejects.toMatchObject({ code: 'bad_request', message: 'a message takes 1 to 5 files, each once' });
+    }
+    const ask = await send(alpha, ['bob'], undefined, 'ask');
+    await expect(req(bob.client, { type: 'reply', messageId: ask.messageId, body: 'x', files: [file.id] })).rejects.toMatchObject({ code: 'unknown_file' });
+    expect(attached(stack)).toBe(0);
+    await send(alpha, ['bob'], [file.id]);
+    await expect(get(bob, file.id, -1)).rejects.toMatchObject({ code: 'bad_request', message: 'offset must be 0 to 12' });
+    await expect(get(bob, file.id, 13)).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(get(bob, file.id, 0.5)).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
+  it('clears after a day only what was never sent, content with its last row, and a temporary file left behind', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await connectPeer(stack, { handle: 'bob' });
+    const kept = await uploadFile(alpha.client, 'kept.txt', NOTE);
+    await uploadFile(alpha.client, 'same.txt', NOTE);
+    const lost = await uploadFile(alpha.client, 'lost.png', PNG);
+    const gone = Buffer.from('gone from the disk already');
+    await uploadFile(alpha.client, 'gone.txt', gone);
+    rmSync(pathOf(stack, gone, '.txt'));
+    await send(alpha, ['bob'], [kept.id]);
+    const aside = pathOf(stack, PNG, '.png') + '.ab.tmp';
+    writeFileSync(aside, 'half');
+    utimesSync(aside, new Date(0), new Date(0));
+    vi.advanceTimersByTime(23 * 60 * 60_000);
+    expect(stack.store.fileById(lost.id)).not.toBeNull();
+    vi.advanceTimersByTime(2 * 60 * 60_000);
+    expect([kept.id, 2, lost.id, 4].map((id) => stack.store.fileById(id) !== null)).toEqual([true, false, false, false]);
+    expect(readdirSync(join(stack.home, 'files'))).toEqual([shaOf(NOTE) + '.txt']);
   });
 });

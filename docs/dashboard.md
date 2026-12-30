@@ -19,16 +19,20 @@ If the browser shows **Sign in to murmur** instead, run `murmur dashboard --code
 
 **Needs attention** lists up to six rows: what waits on you, oldest first, then problems (the broker is down or of another version, an inbox nearly full), then questions one session has not answered another for over 30 minutes. The links under the rows lead to the ones that do not fit.
 
-To answer without leaving, press **Answer** on a row, pick a verdict if it has one, write, and press **Send and mark done**. **Open thread** shows the whole conversation, and Esc closes the box. A message answered in another window says so instead of being sent twice.
+To answer without leaving, press **Answer** on a row, pick a verdict if it has one, write, and press **Send and mark done**. **Open thread** shows the whole conversation, and Esc closes the box. A message that no longer waits for you, because it was answered or marked done elsewhere, says so instead of being sent twice.
 
 **Since you left** counts the decisions, blockers, pivots and other messages since your last visit and lists the newest of the first three. **All decisions** searches them.
 
-**Right now** lists you and then the live sessions, machine by machine, ordered by folder: name, folder, and what each does, with how long after the first minute. It shows at most 14 sessions, those with a line or working first, and **N more** lists the rest. An arc joins two that wrote to each other in the last hour (the 12 busiest pairs at most), with the number of messages on it; it is thicker from 8 and again from 20, and colored when the last message is at most 5 minutes old. Point at a row, or focus it, to light its arcs; point at an arc to light its two ends, and click it to keep it lit until the next click or Esc. The line under the list says it in words, at rest for the pair that wrote most (for a session, the two it wrote with most and how many more), and **Open** goes to the newest message of what the line says; while the pointer is on a row or an arc there is no **Open**. A message that arrives runs along its arc, unless your system asks for reduced motion. Click a row to open the [Map page](#see-who-works-with-whom) on that session, over the last hour, or press **Explore** for that page over the last hour with nothing chosen. On a touch screen, a tap on a row does the same and a tap on an arc chooses it. On a phone, only the numbers of the last 5 minutes show until you choose an arc, and the folder is left out.
+**Right now** lists you and then the live sessions, machine by machine, ordered by folder: name, folder, and what each does, with how long after the first minute. It shows at most 14 sessions, those with a line or working first, and **N more** lists the rest. An arc joins two that wrote to each other in the last hour (the 12 busiest pairs at most), with the number of messages on it; it is thicker from 8 and again from 20, and colored when the last message is at most 5 minutes old. Point at a row, or focus it, to light its arcs; point at an arc to light its two ends, and click it to keep it lit until the next click or Esc. The line under the list says it in words, at rest for the pair that wrote most (for a session, the two it wrote with most and how many more), where each name opens that session, and **Open** goes to the newest message of what the line says; while the pointer is on a row or an arc there is no **Open**. A message that arrives runs along its arc, unless your system asks for reduced motion. Click a row to open the [Map page](#see-who-works-with-whom) on that session, over the last hour, or press **Explore** for that page over the last hour with nothing chosen. On a touch screen, a tap on a row does the same and a tap on an arc chooses it. On a phone, only the numbers of the last 5 minutes show until you choose an arc, and the folder is left out.
 
 Beside **Needs attention**, **Since you left** and your groups stand **Right now** and what your sessions spent in the last 14 days. **Groups** shows the four with the newest message, and **All N groups** opens the rest; with none yet it says so. From 1024 px wide these are two columns that end on one line, narrower one.
 
 ![Overview: four numbers, what needs you, what happened since you left, your groups, the live sessions with lines between those that talked, and usage](assets/dashboard/overview-light.webp#only-light)
 ![Overview: four numbers, what needs you, what happened since you left, your groups, the live sessions with lines between those that talked, and usage](assets/dashboard/overview-dark.webp#only-dark)
+
+The top bar of every page says **3 waiting** while messages wait for you; on a phone it shows the icon and the number. Press it, or `w`, to open the oldest one in its thread, with the conversation box answering it. The next press opens the next one, also after you closed the conversation or went elsewhere, and after the last one the first again. On a phone the conversation covers the top bar, so the same button stands in its head. While the message it opened is on screen, a letter that is no shortcut goes into the box, and `e` marks that message alone as done. Pointing at it says which message is next and where it stands, as in **1 of 3**. **1 waiting** on a row of the list and **Waiting on you: 1** in a thread's head do the same for that thread alone: a press opens the oldest message there that waits, the next press the next one. `g` then `w` still opens the list in Chat.
+
+Where a name, a group or a count stands on screen, it leads to its page and opens in a new tab like any link: a sender's name and picture to the session, `@group` under **To** to the group, a decision and the name under it to the message, **waiting** under a group's name to its threads, **messages wait** beside an offline member to the session, and the numbers on **Health** and **Usage** to their lists. A name inside the text of a message stays text.
 
 ## See who works with whom
 
@@ -98,11 +102,15 @@ On **Threads**, the first menu over the list filters by state (**Active**, **Ope
 
 A row in the list shows the title and when the thread last moved, then a second line with the thread's group at its end, then the people, the number of messages and the kinds. The second line is the last message as `name: first line`; where that only says the title again, or there is no first line, it names the people, you last. Groups the thread was also sent to are behind **+N**, with the kinds that do not fit. A thread without a group shows none as its own. A group's page and a session's page have the same second line.
 
-In an open thread, under its title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **People**, **Decided here** and **Files and messages**, and each part folds away.
+**Pinned** stands on top of the list, on **Waiting** and on **Threads**, and holds what you keep at hand, newest pin first: a thread with its usual row, or one message with its first line, who wrote it and in which thread. Pin with the pin button that comes with the pointer or the focus on a row, with **Pin** in the thread's menu or `p`, or with the pin beside **Copy** under a message. The same buttons take it off. A pinned thread is listed once, stays there when it is resolved or archived, and goes on with its next part when it is full. The search, the person and the kinds narrow the pins too. Press **Pinned** to fold it; the threads then stand in their usual place.
+
+In an open thread, under its title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **Pinned here** where one of its messages is pinned, **People**, **Decided here**, **Attached** where the thread has files, and **Files and messages**, and each part folds away.
 
 The cross beside a name under **People** takes that session out of this thread: nothing there reaches it any more, also not through its group ([Leaving a thread](concepts.md#leaving-a-thread)). Whoever was removed, or left by itself, stands below with **Add back**. Writing to it by name brings it back too, and the box says so before you send. On a small screen, **People** in the thread's menu opens the same list.
 
 The button left of the title, or `[`, hides the list. The button at the right, or `]`, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.
+
+From 1024 px wide you can pull the side panels wider: the list, the details, the open conversation and the list beside the map. Drag the panel's edge. A click on the edge goes to the widest and a second one back to the usual width, and Escape during a drag takes it back. The edge also takes the keyboard: the arrow keys move it, more with Shift, Home and End go to the narrowest and the widest, and Enter is the click. The browser keeps each width; in a smaller window a panel shows narrower and keeps what you chose, also when a key there has nothing to move.
 
 ## Messages and conversations
 
@@ -139,15 +147,28 @@ A thread without a group can show a theme where the group would stand, such as *
 
 ## Read and answer what waits on you
 
-A session that ends its turn with a question for you is listed here too, as a question from that session. When a murmur message started the turn, it is in that message's thread; otherwise in that session's direct channel. A question asked again in the same turn changes in place, without a reload. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
+A session that ends its turn with a question for you is listed here too, as a question from that session. When a murmur message started the turn, it is in that message's thread; otherwise in that session's direct channel. A question asked again in the same turn changes in place, without a reload. When the session wrote you just before it asked, and both stand in the same conversation, they are one item: the question holds the message under **Sent just before**, a line you open to read it. Where that message has files, the line says how many. A link to the message opens that line. While that message is pinned, the open line has its pin button. In **Needs attention** the open question has a **Sent just before** link. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
 
 1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.
-3. On the message that waits, press **Approve**, **Reject** or **Answer**. Its conversation opens and its reply box says whom it replies to. Where a reply waits, the line under the starting message says **Waits for you** and opens the conversation at it.
+3. On the message that waits, press an answer, or **Answer** to write one: its conversation opens and its reply box says whom it replies to. Where a reply waits, the line under the starting message says **Waits for you** and opens the conversation at it.
 4. Write your reply and press **Send and mark done**.
 
 ![A question and its conversation beside the thread, with the verdict choices above the reply](assets/dashboard/reply-light.webp#only-light)
 ![A question and its conversation beside the thread, with the verdict choices above the reply](assets/dashboard/reply-dark.webp#only-dark)
+
+The answers to press depend on the message:
+
+| The message | Buttons | The session gets |
+|---|---|---|
+| Ends with a line such as `CHOICE: Merge \| Wait \| Drop`: 2 to 6 options of at most 40 characters, without invisible or direction characters | One for each option | `CHOICE Merge` |
+| A question that a yes answers | **Yes**, **No** | `AGREE yes`, `DISAGREE no` |
+| Of another kind, or of no kind and without a question | **Approve**, **Reject** | `AGREE approved`, `DISAGREE rejected` |
+| A question with what, which, when, where, who, why, how, or, objection, mind or reason in it, or followed by a sentence that starts with Or; a message of kind question without a question mark; or options that do not fit on buttons | None, only **Answer** | What you write |
+
+A press does not send at once: the button counts down from 5 seconds. **Undo** takes it back and nothing is sent, **Add words** opens the box with the answer filled in, and a second press sends it now. If you leave the page, it is sent. One answer counts down at a time: a press on another message sends the first. Marking the message done, or answering it another way, stops the countdown and nothing more is sent. The same buttons stand under each message in **Needs attention** on Overview, where the sentence that **Yes** and **No** answer always shows whole: in the title, or on a line above the buttons. **Add words** puts the answer before what you had already begun.
+
+When a question is asked again, its buttons follow the new words and a countdown on it stops with nothing sent. The `Asked before:` lines at its end do not decide the buttons.
 
 To clear a message without answering, press **Mark done**. **Resolve** closes the whole thread; **Archive**, in the thread's menu, also takes it out of the list until a new message arrives. **Rename** and **Copy link** are in the same menu.
 
@@ -184,7 +205,7 @@ A copy button turns into a check once the text is on your clipboard, and a notic
 
 ## Hand work to a new session
 
-**Handoff** on the page of a session or a group, and in the menu of a conversation, shows one page from which a fresh session goes on, the same as [`murmur handoff`](reference/cli.md#handoff) writes. Give it to a new session, or type the command the window shows there. What looks like a key is hidden, a password in a sentence is not, so read it before you pass it on. **Copy** takes the page and **Save** writes it as a Markdown file. Writing the page can take a few seconds.
+**Handoff** on the page of a session or a group (on a phone in the group's **More actions**), and in the menu of a conversation, shows one page from which a fresh session goes on, the same as [`murmur handoff`](reference/cli.md#handoff) writes. Give it to a new session, or type the command the window shows there. What looks like a key is hidden, a password in a sentence is not, so read it before you pass it on. **Copy** takes the page and **Save** writes it as a Markdown file. Writing the page can take a few seconds.
 
 With the [assistant](#let-the-assistant-name-threads) on, on the computer that runs murmur, **Add a summary** puts a model's words at the top: what this is for, where it stands, what comes next and at most 6 open points, marked as written by a model. The button says about how many tokens it costs (the characters sent divided by 2.1, plus 3,600 with Claude or 10,000 with Codex), rounded to hundreds, and the window says who gets the page. When the summary comes, the page scrolls to it. Exactly the page shown is sent, only when you press it, and the summary is not stored.
 
@@ -246,6 +267,20 @@ A thread's box names the group when all of it is in the thread, and each session
 
 If a group's conversation moves to another thread while you have something in the box or are renaming the thread, the page keeps the thread you are writing in and says so above the box. What you send then goes to the people of that thread, unless you chose the recipients yourself. **Show it** opens the new one, and what you typed stays with its thread.
 
+## Send files and pictures
+
+The paperclip under a message box chooses files. You can also paste them, or drag them onto the box or the thread it belongs to; a file dropped anywhere else on the page does nothing. On a phone the file choice offers the camera too. This works in a thread's box, in a conversation, in **New message** and in the answer box of **Overview**.
+
+A message takes up to 5 files of up to 10 MB each, and none that is empty. Each goes up as soon as you add it, and **Send** waits until all are up. One that fails says why, and has **Try again**. The **x** takes a file off. A message may be files alone: its text is then their names.
+
+Pictures are redrawn in your browser first, to at most 2,000 px on the longer side. A photo becomes a JPEG without what the camera wrote into it, the place included; one with something see-through in it becomes a PNG instead. A PNG or a WebP is redrawn only when it is larger or carries camera data (EXIF or XMP), and keeps its kind where the browser can make it; otherwise it becomes a PNG. A moving picture (a GIF, a moving PNG or WebP) is never redrawn. What a file is goes by its content, not by its name.
+
+Before a message goes with a file that may still say where it was taken, **Send** asks: a photo your browser cannot redraw (a line under the box says so at once), a video or sound file of a phone (MP4, MOV and the like), or a moving picture with camera data. When a text file looks like it holds a key, a token or a password, the same question names it too.
+
+A draft keeps the files it has, by name, over a reload and a change of page. A file still going up when you leave the page has to be added again. The broker clears after a day what was never sent; nothing that was sent is deleted by itself.
+
+On a message, pictures stand in a row under the text: press one to see it whole, step through the others with the arrow keys, save it or close it with `Esc`. Other files show their name and size, and a press saves them. The details of a thread list all its files under **Attached**, newest first, each with a link to its message.
+
 ## Tag someone in the text
 
 Type `@` in any message box. A list opens at the caret: `@team` where the thread has a group, `@everyone` (which works from the dashboard only), the people of the thread, the groups, then the other sessions. Type to narrow it, move with the arrows, take a name with Enter or Tab, or close the list with Escape.
@@ -289,7 +324,7 @@ The list of threads in Chat has its own [search field](#find-your-way-in-chat) a
 
 ## Work in groups
 
-Open **Groups** in the rail. **New group** makes one: name it, add members and press **Create group**. Click a group to open its page, with the tabs **Threads**, **Conversation**, **Decisions**, **Members** and **Settings**.
+Open **Groups** in the rail. **New group** makes one: name it, say in one line what it is for, add members and press **Create group**. Click a group to open its page, with the tabs **Threads**, **Conversation**, **Decisions**, **Members** and **Settings**.
 
 **Table** and **Cards** at the top of the list change how the groups are shown. A card has the members, the group's conversation, the last message and the counts. The browser remembers your choice.
 
@@ -304,12 +339,23 @@ Open **Groups** in the rail. **New group** makes one: name it, add members and p
 ![A group's threads: the main conversation, the other threads with who each waits for](assets/dashboard/group-threads-light.webp#only-light)
 ![A group's threads: the main conversation, the other threads with who each waits for](assets/dashboard/group-threads-dark.webp#only-dark)
 
+### Say what a group is for
+
+Open the group's **Settings** and fill in **What it is for**, then press **Save**:
+
+- **Description**: one line, at most 160 characters. It stands under the group's name, in the list of groups, beside the group where you choose recipients, and in the tip of every `@group`.
+- **Note to members**: what each of them should know or keep to, at most 500 characters. It stands on the group's page.
+
+Members get both when their session starts, and once more with the next message to the group after you change them. A group without either costs its members no tokens. Only you can change them, here or with [`murmur groups about`](reference/cli.md#groups).
+
+### Threads, members and settings
+
 To start a separate piece of work, press **New thread** and give it a **Topic**. A message with the same topic goes on in that thread; **Message** always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick **Move to a group** in its menu and choose a group, or **No group**.
 
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-light.webp#only-light)
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-dark.webp#only-dark)
 
-On **Members**, add a session by name or press **Remove**. **Table** and **Cards** change how the members are shown, and the browser remembers your choice. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group, choose another thread as its conversation or start a new one (under **Group**), or delete the group (under **Delete**, beside it on a wide window). Deleting keeps its members and every message.
+On **Members**, add a session by name or press **Remove**. **Table** and **Cards** change how the members are shown, and the browser remembers your choice. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group (under **Group**), choose another thread as its conversation, start a new one or say who starts threads (under **Threads**), say what it is for, or delete the group (under **Delete**). Deleting keeps its members and every message.
 
 **Who starts threads** is **Everyone in it** or **Only you**, and saves at once; **New group** asks the same. With **Only you**, members reply and write in your threads and cannot start one, and its page and **Groups** say "you start threads".
 
@@ -512,7 +558,8 @@ Press `?` for this list on the page.
 | `r` | Reply to the last message of the open conversation, else of the column |
 | `c` | New message |
 | `e` | Mark the open thread done |
-| `a` | Approve the newest waiting message |
+| `a` | Open the box to approve the newest waiting message |
+| `p` | Pin the open thread, or take the pin off |
 | `g` then `o` | Overview |
 | `g` then `m` | Map |
 | `g` then `f` | Search |
@@ -522,6 +569,7 @@ Press `?` for this list on the page.
 | `g` then `u` | Usage |
 | `g` then `h` | Health |
 | `g` then `w` | Waiting on you |
+| `w` | Open the next message that waits for you |
 | `g` then `a` | All threads |
 | Cmd `K` or Ctrl `K` | Search and commands |
 | `/` | Search and commands |

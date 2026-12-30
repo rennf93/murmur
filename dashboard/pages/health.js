@@ -8,7 +8,7 @@ import { chat, session, sessions, withAsked } from '../links.js';
 import { healthSoon } from '../store.js';
 import { avatar, personItem, plusBtn } from '../people.js';
 import { archive, live, setRepaint } from '../session-actions.js';
-import { OLD, draw, landAt, none, restartNote, rowLink, tileLink } from '../rows.js';
+import { OLD, draw, landAt, none, restartNote, rowLink, tileLink, tileNum } from '../rows.js';
 import { why } from '../explain.js';
 import { queuedRow, refusedRow, waitRow } from '../health-rows.js';
 import { start } from '../frame.js';
@@ -49,10 +49,10 @@ const COUNTS = { waiting: 'Sessions that wait for a reply', near: 'Sessions clos
 /** `to` is the panel the tile leads to, `spot` the place in it when that is not its heading. */
 function number(key, to, spot = () => parts.panels[to].head) {
   const [label, ...lines] = ABOUT[key];
-  const value = h('b');
+  const value = tileNum('#hl-' + to, () => landAt(spot()));
   const line = h('span');
   const name = tileLink(label, '#hl-' + to, () => landAt(spot()));
-  return { node: h('div', { class: 'kpi' }, h('small', null, name, why(label, ...lines)), value, line), value, line };
+  return { node: h('div', { class: 'kpi' }, h('small', null, name, why(label, ...lines)), h('b', null, value), line), value, line };
 }
 function setNumber(k, key, value, line) {
   k.value.textContent = value;
@@ -245,7 +245,7 @@ start({
       parts.top, parts.wait, parts.all));
     setTimeout(() => {
       if (parts.all.hidden && !parts.wait.childElementCount && !state.healthError) {
-        parts.wait.replaceChildren(h('div', { class: 'panel' }, sk('100%', '64px'), skRow(), skRow()));
+        parts.wait.replaceChildren(h('div', { class: 'panel' }, sk('100%', '4rem'), skRow(), skRow()));
       }
     }, 150);
     paint();

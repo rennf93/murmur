@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fakeBrowser } from './fixtures/dom.js';
 
 // The page's addresses: built from the root of the document, and read back.
 interface Links {
@@ -87,5 +88,34 @@ describe('dashboard addresses', () => {
   it.each([[false, assign], [true, replace]])('visits, replacing: %s', async (replacing, used) => {
     (await links('/', 'http://x/chat')).visit('/settings', { replace: replacing });
     expect(used).toHaveBeenCalledExactlyOnceWith('/settings');
+  });
+});
+
+describe('a name that leads to its page', () => {
+  interface Node { tag: string; className: string; textContent: string; attrs: Record<string, string>; children: Node[] }
+  type Make = (handle: string, size?: string) => Node;
+
+  async function people(): Promise<{ nameLink: Make; faceLink: Make; groupBadge: (name: string) => Node }> {
+    vi.resetModules();
+    fakeBrowser();
+    vi.doMock('../dashboard/windows.js', () => ({}));
+    const load = async (name: string): Promise<unknown> => await import(new URL('../dashboard/' + name, import.meta.url).href);
+    const { state } = await load('state.js') as { state: { peerMap: Map<string, object> } };
+    state.peerMap = new Map([['alpha', { handle: 'alpha' }], ['sam', { handle: 'sam', isOwner: true }]]);
+    return await load('people.js') as { nameLink: Make; faceLink: Make; groupBadge: (name: string) => Node };
+  }
+
+  it.each([['alpha', 'a', '/session/alpha', 'alpha'], ['sam', 'span', undefined, 'You'], ['gone', 'span', undefined, 'gone']])(
+    'the name %s is a %s to %s, its picture too', async (handle, tag, href, said) => {
+      const { nameLink, faceLink } = await people();
+      const name = nameLink(handle);
+      expect([name.tag, name.attrs.href, name.textContent]).toEqual([tag, href, said]);
+      const face = faceLink(handle, 'm');
+      expect([face.attrs.href, face.attrs.tabindex]).toEqual([href, href && '-1']);
+    });
+
+  it('a group leads to its page', async () => {
+    const { groupBadge } = await people();
+    expect([groupBadge('crew').attrs.href, groupBadge('crew').textContent]).toEqual(['/group/crew', '@crew']);
   });
 });

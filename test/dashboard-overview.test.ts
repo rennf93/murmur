@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type Attention, attention, json, settle } from './fixtures/attention.js';
 import { Fake, type FakeEvent, fakeBrowser, page } from './fixtures/dom.js';
 
 interface Item { key: string; ask?: object }
@@ -50,74 +51,6 @@ describe('dashboard overview "Since you left"', () => {
   });
 });
 
-interface Message { id: number; threadId: number; sender: string; kind: string; firstLine: string; createdAt: number }
-interface Page {
-  paint: () => number;
-  host: Fake;
-  rows: () => Fake[];
-  button: (name: string, within?: Fake) => Fake;
-  box: () => Fake;
-  asked: string[];
-  inbox: (ids: number[]) => void;
-  reply: { answer: () => Promise<Response> };
-  drafts: () => Record<string, { body: string }>;
-  toasts: () => string;
-}
-const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
-const question = (id: number, threadId = 1): Message => ({ id, threadId, sender: 'alpha', kind: 'question', firstLine: 'Question ' + String(id), createdAt: id });
-
-/** "Needs attention" with real modules over a fake DOM: the broker is `fetch`. */
-async function attention(ids: number[], drafts: Record<string, unknown> = {}): Promise<Page> {
-  vi.useFakeTimers({ now: 1_000_000 });
-  vi.resetModules();
-  const body = fakeBrowser();
-  sessionStorage.setItem('murmur-drafts', JSON.stringify(drafts));
-  const listed = new Set(ids);
-  const asked: string[] = [];
-  const reply = { answer: async (): Promise<Response> => { listed.delete(ids[0]!); return json({ messageId: 99, deliveries: [] }); } };
-  const threads = (): unknown[] => [...listed].map((id) => ({ threadId: 1, messages: [question(id)] }));
-  vi.stubGlobal('fetch', async (url: string, o: { method: string; body?: string }) => {
-    const path = url.replace(/^.*?api\//, '').replace(/\?.*$/, '');
-    asked.push(o.method + ' ' + path);
-    if (path === 'reply') return reply.answer();
-    if (path === 'inbox') return json({ threads: threads(), unreadTotal: listed.size });
-    if (path === 'thread') return json({ messages: ids.map((id) => ({ id, body: 'Question ' + String(id) })), replyTo: ['alpha'] });
-    if (path === 'ack') return json({ acknowledged: [] });
-    return json({}, 500);
-  });
-  const { el } = await load<{ el: Record<string, Fake> }>('dom.js');
-  const panel = document.createElement('section') as unknown as Fake;
-  panel.className = 'panel';
-  const host = document.createElement('div') as unknown as Fake;
-  panel.append(document.createElement('h2') as unknown as Fake, host);
-  Object.assign(el, { signin: Object.assign(document.createElement('div'), { hidden: true }), toasts: document.createElement('div'), live: document.createElement('div'), view: document.createElement('div') });
-  body.append(panel, el.toasts!);
-  const { state } = await load<{ state: Record<string, unknown> }>('state.js');
-  const inbox = (now: number[]): void => {
-    listed.clear();
-    now.forEach((id) => listed.add(id));
-    Object.assign(state, { inbox: { threads: threads(), unreadTotal: now.length } });
-  };
-  // The frame hands these in: the connection pill and the sign-in screen.
-  (await load<{ onTrouble: (conn: () => void, lost: () => void) => void }>('api.js')).onTrouble(() => {}, () => {});
-  Object.assign(state, { owner: 'you', skew: 0 });
-  inbox(ids);
-  const { paintAttention } = await load<{ paintAttention: (h: Fake) => number }>('overview-attention.js');
-  const { onRedraw } = await load<{ onRedraw: (part: string, fn: () => void) => void }>('state.js');
-  const paint = (): number => paintAttention(host);
-  onRedraw('list', paint);
-  paint();
-  return {
-    paint, host, asked, inbox, reply,
-    rows: () => host.querySelectorAll('.ask'),
-    button: (name, within = host) => within.querySelectorAll('button').find((b) => b.textContent === name)!,
-    box: () => host.querySelector('textarea.dock-ta')!,
-    drafts: () => JSON.parse(sessionStorage.getItem('murmur-drafts') ?? '{}') as Record<string, { body: string }>,
-    toasts: () => el.toasts!.textContent,
-  };
-}
-const settle = async (ms = 0): Promise<void> => { await vi.advanceTimersByTimeAsync(ms); };
-
 describe('dashboard overview answer box', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -125,19 +58,27 @@ describe('dashboard overview answer box', () => {
     vi.resetModules();
   });
 
-  const open = async (p: Page, row = 0): Promise<Fake> => {
+  const open = async (p: Attention, row = 0): Promise<Fake> => {
     p.button('Answer', p.rows()[row]).click();
     await settle();
     return p.box();
   };
-  const send = async (p: Page): Promise<void> => { p.button('Send and mark done').click(); await settle(1_500); };
-  const posts = (p: Page): number => p.asked.filter((a) => a === 'POST reply').length;
+  const send = async (p: Attention): Promise<void> => { p.button('Send and mark done').click(); await settle(1_500); };
+  const posts = (p: Attention): number => p.asked.filter((a) => a === 'POST reply').length;
 
   it('sends the answer and drops the row', async () => {
     const p = await attention([5]);
     (await open(p)).type('Three.');
     await send(p);
     expect([posts(p), p.rows()]).toEqual([1, []]);
+  });
+
+  it('says that a message no longer waits, where it was dealt with while the box held words', async () => {
+    const p = await attention([5]);
+    (await open(p)).type('Three.');
+    p.inbox([]);
+    p.paint();
+    expect(p.host.textContent).toContain('This no longer waits for you.');
   });
 
   it('says a lost answer may have arrived, and looks before sending it again', async () => {
@@ -185,7 +126,7 @@ describe('dashboard overview answer box', () => {
 
   it('does not show a draft written for another question, and keeps it', async () => {
     const theirs = { body: 'Five, please', reply: { id: 4, sender: 'alpha' } };
-    const p = await attention([5], { 1: theirs });
+    const p = await attention([5], { drafts: { 1: theirs } });
     expect((await open(p)).value).toBe('');
     p.button('Answer', p.rows()[0]).click();
     expect(p.drafts()['1']).toEqual(theirs);
@@ -196,7 +137,7 @@ describe('dashboard overview answer box', () => {
   });
 
   it('shows a draft with no reply target', async () => {
-    const p = await attention([5], { 1: { body: 'begun in Chat' } });
+    const p = await attention([5], { drafts: { 1: { body: 'begun in Chat' } } });
     expect((await open(p)).value).toBe('begun in Chat');
   });
 
@@ -323,7 +264,7 @@ describe('dashboard overview "Right now"', () => {
     const m = await rightNow([peer('alpha'), peer('beta')]);
     m.paint(pairs);
     expect(m.caption()).toBe(said);
-    expect(m.host.querySelector('.talk-c')!.querySelector('a')?.getAttribute('href')).toBe(href);
+    expect(m.host.querySelector('.talk-c')!.querySelector('a.btn')?.getAttribute('href')).toBe(href);
   });
 
   it('lights the chosen session and whom it talked with, through a repaint, until the pointer leaves', async () => {
@@ -340,7 +281,20 @@ describe('dashboard overview "Right now"', () => {
   });
 
   const talked = { ...pair, at: 1_000_000, threadId: 4, messageId: 9, subject: 'Release' };
-  const open = (m: Map_): Fake => m.host.querySelector('.talk-c')!.querySelector('a')!;
+  const open = (m: Map_): Fake => m.host.querySelector('.talk-c')!.querySelector('a.btn')!;
+
+  it.each<[string, string | null, string[]]>([
+    ['of the busiest pair', null, ['alpha', 'beta']],
+    ['of a chosen session and its partners', 'beta', ['beta', 'alpha']],
+    ['of a session nobody talked with', 'gamma', ['gamma']],
+    ['but not the owner, who has no page', 'sam', []],
+  ])('links the names %s to their pages', async (_, chosen, names) => {
+    const m = await rightNow([peer('alpha'), peer('beta'), peer('gamma')]);
+    m.paint([pair]);
+    if (chosen) m.row(chosen).dispatch('focus');
+    const links = m.host.querySelector('.talk-c')!.querySelector('p')!.querySelectorAll('a');
+    expect(links.map((a) => a.textContent + ' ' + a.getAttribute('href'))).toEqual(names.map((n) => n + ' /session/' + n));
+  });
 
   it.each<[string, (m: Map_) => void, boolean]>([
     ['nothing is chosen', () => {}, true],

@@ -163,7 +163,7 @@ describe('the Usage page', () => {
     const tile = host.find((n) => n.className === 'kpi')[0]!;
     vi.stubGlobal('MouseEvent', class { constructor(readonly type: string, readonly init: { metaKey: boolean }) {} });
     const got: unknown[] = [];
-    (tile.listeners.click as (e: object) => void)({ metaKey: true, target: { closest: () => (hit ? {} : null) },
+    (tile.listeners.click as (e: object) => void)({ metaKey: true, target: { closest: (sel: string) => (hit && sel !== 'a' ? {} : null) },
       currentTarget: { querySelector: () => ({ dispatchEvent: (e: { type: string; init: { metaKey: boolean } }) => got.push([e.type, e.init.metaKey]) }) } });
     expect(got).toEqual(sent);
   });
@@ -225,9 +225,8 @@ describe('the floating Mark done of a list', () => {
     '%s', async (_n, describedBy, force, gone) => {
       await open('usage', usage('2026-12-16', '2026-12-17'));
       const load = (file: string): Promise<Record<string, unknown>> => import(new URL('../dashboard/' + file, import.meta.url).href);
-      const act = Object.assign(new El('button'), { matches: () => false });
-      act.setAttribute('aria-describedby', describedBy);
-      Object.assign((await load('dom.js') as { el: object }).el, { rowAct: act, list: { querySelectorAll: () => [] } });
+      const act = Object.assign(new El('div'), { matches: () => false, querySelector: () => describedBy || null });
+      Object.assign((await load('dom.js') as { el: object }).el, { rowAct: act, threadlistWrap: { querySelectorAll: () => [] } });
       (await load('picks.js') as { hideRowAct: (now: boolean, force: boolean) => void }).hideRowAct(true, force);
       vi.advanceTimersByTime(500);
       expect(act.hidden).toBe(gone);
@@ -248,7 +247,7 @@ describe('the tooltip', () => {
       createRange: () => ({ selectNodeContents: () => undefined, getBoundingClientRect: () => ({ left: 0, right: 50 }) }) });
     vi.stubGlobal('innerWidth', 1000);
     vi.stubGlobal('innerHeight', 800);
-    vi.stubGlobal('getComputedStyle', (n: { ellipsis?: boolean }) => ({ textOverflow: n.ellipsis ? 'ellipsis' : 'clip' }));
+    vi.stubGlobal('getComputedStyle', (n: { ellipsis?: boolean }) => ({ textOverflow: n.ellipsis ? 'ellipsis' : 'clip', fontSize: '16px' }));
     vi.stubGlobal('MutationObserver', class { constructor(private readonly fn: () => void) {}
       observe(): void { watch = this.fn; } disconnect(): void { watch = null; } });
     Object.assign((await load('dom.js')).el as object, { main: host, rail: { offsetWidth: 76, offsetHeight: 800 } });

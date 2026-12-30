@@ -19,7 +19,12 @@
             </div>
           </div>
           <div class="lists">
-            <div class="list-body" id="threadlist-wrap" tabindex="-1"><div id="list-state"></div><div id="threadlist" role="listbox" aria-label="Threads" aria-multiselectable="true"></div><button class="row-act" id="row-act" type="button" data-tip="Take it off your waiting list without an answer" hidden><span data-icon="check2" class="i-s"></span><span>Mark done</span></button><div id="list-more"></div></div>
+            <div class="list-body" id="threadlist-wrap" tabindex="-1">
+              <section class="pinned" id="pinned" aria-label="Pinned" hidden>
+                <h2><button type="button" id="pin-head" aria-expanded="true" aria-controls="pinlist" data-tip="Show or hide what you pinned"><span data-icon="pin" class="i-s"></span>Pinned<span class="num" id="pin-n"></span><span data-icon="right" class="i-xs"></span></button></h2>
+                <div id="pinlist" role="listbox" aria-label="Pinned" aria-multiselectable="true"></div>
+              </section>
+              <div id="list-state"></div><div id="threadlist" role="listbox" aria-label="Threads" aria-multiselectable="true"></div><div class="row-act" id="row-act" hidden><button id="row-done" type="button" data-tip="Take it off your waiting list without an answer"><span data-icon="check2" class="i-s"></span><span>Mark done</span></button><button id="row-pin" type="button"><span data-icon="pin" class="i-s"></span></button></div><div id="list-more"></div></div>
             <div class="list-body people off" id="people"></div>
             <div class="bulk" id="bulk" role="region" aria-label="Bulk actions" hidden></div>
           </div>
@@ -28,17 +33,22 @@
       </section>
       <section class="view-pane" id="view-pane" aria-label="Thread"><div class="tv-host" id="view"></div></section>
     </main>
+<link rel="modulepreload" href="%ROOT%answer-press.js">
+<link rel="modulepreload" href="%ROOT%answers.js">
 <link rel="modulepreload" href="%ROOT%api.js">
 <link rel="modulepreload" href="%ROOT%body.js">
 <link rel="modulepreload" href="%ROOT%box-tools.js">
 <link rel="modulepreload" href="%ROOT%box.js">
 <link rel="modulepreload" href="%ROOT%bulk.js">
 <link rel="modulepreload" href="%ROOT%cards.js">
+<link rel="modulepreload" href="%ROOT%fold.js">
 <link rel="modulepreload" href="%ROOT%channel.js">
 <link rel="modulepreload" href="%ROOT%compose.js">
 <link rel="modulepreload" href="%ROOT%conversation.js">
 <link rel="modulepreload" href="%ROOT%dock.js">
 <link rel="modulepreload" href="%ROOT%dom.js">
+<link rel="modulepreload" href="%ROOT%waiting.js">
+<link rel="modulepreload" href="%ROOT%edge.js">
 <link rel="modulepreload" href="%ROOT%download.js">
 <link rel="modulepreload" href="%ROOT%format.js">
 <link rel="modulepreload" href="%ROOT%tag-box.js">
@@ -57,6 +67,7 @@
 <link rel="modulepreload" href="%ROOT%pace.js">
 <link rel="modulepreload" href="%ROOT%palette.js">
 <link rel="modulepreload" href="%ROOT%people.js">
+<link rel="modulepreload" href="%ROOT%pins.js">
 <link rel="modulepreload" href="%ROOT%picker.js">
 <link rel="modulepreload" href="%ROOT%picks.js">
 <link rel="modulepreload" href="%ROOT%prefs.js">
@@ -83,4 +94,6 @@
 <link rel="modulepreload" href="%ROOT%export-files.js">
 <link rel="modulepreload" href="%ROOT%handoff-text.js">
 <link rel="modulepreload" href="%ROOT%unfold.js">
+<link rel="modulepreload" href="%ROOT%attached.js">
+<link rel="modulepreload" href="%ROOT%attach.js">
 <script type="module" blocking="render" src="%ROOT%pages/chat.js"></script>

@@ -60,6 +60,7 @@ const ICONS = {
   check: 'M20 6 9 17l-5-5',
   check2: 'M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16',
   reply: 'M9 17l-5-5 5-5M4 12h12a4 4 0 0 1 4 4v2',
+  pin: 'M12 17v5M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.7l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
   copy: 'M8 8h12v12H8zM16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3',
   inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z',
   message: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
@@ -70,6 +71,8 @@ const ICONS = {
   down2: 'M12 5v14M19 12l-7 7-7-7',
   trash: 'M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6',
   userplus: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM19 8v6M22 11h-6',
+  clip: 'M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5',
+  file: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6',
   send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
   broom: 'M19 3 11 11M14 8l2 2M3 21l4-9 5 5-9 4zM7 12l5 5',
   screen: 'M3 4h18v12H3zM8 21h8M12 16v5',
@@ -126,10 +129,12 @@ export function empty(ic, title, line, action) {
     line ? h('p', { class: 'empty-l', text: line }) : null,
     action ? h('button', { type: 'button', class: 'btn btn-outline btn-s', onclick: action.run, text: action.label, tip: action.tip }) : null);
 }
+/** What `n` px of a usual screen are on this one: sizes follow the root's font. */
+export const px = (n) => (n / 16) * parseFloat(getComputedStyle(document.documentElement).fontSize);
 export const sk = (w, hgt, extra) => h('div', { class: 'sk', style: Object.assign({ height: hgt, width: w }, extra || {}) });
-export const skRow = () => h('div', { class: 'sk-row' }, sk('70%', '14px'), sk('45%', '12px'));
-export const skPeer = () => h('div', { class: 'sk-peer' }, sk('28px', '28px', { borderRadius: '50%' }), sk('60%', '12px'));
-export const skCard = () => h('div', { class: 'sk-card' }, sk('30%', '14px'), sk('90%', '12px'), sk('75%', '12px'), sk('40%', '12px'));
+export const skRow = () => h('div', { class: 'sk-row' }, sk('70%', '0.875rem'), sk('45%', '0.75rem'));
+export const skPeer = () => h('div', { class: 'sk-peer' }, sk('1.75rem', '1.75rem', { borderRadius: '50%' }), sk('60%', '0.75rem'));
+export const skCard = () => h('div', { class: 'sk-card' }, sk('30%', '0.875rem'), sk('90%', '0.75rem'), sk('75%', '0.75rem'), sk('40%', '0.75rem'));
 export const nearBottom = (s) => s.scrollHeight - s.scrollTop - s.clientHeight < 140;
 export function radioGroup(options, value, onChange, label, cls) {
   const wrap = h('div', { class: 'pills' + (cls ? ' ' + cls : ''), role: 'radiogroup', 'aria-label': label });
@@ -155,7 +160,7 @@ export function radioGroup(options, value, onChange, label, cls) {
   return wrap;
 }
 /** Grow to fit, animating the height change (the CSS transition on .grow does the tween). */
-export function autogrow(ta, max = 320) {
+export function autogrow(ta, max = px(320)) {
   const prev = ta.offsetHeight;
   ta.style.transition = 'none';
   ta.style.height = 'auto';
@@ -166,3 +171,7 @@ export function autogrow(ta, max = 320) {
   ta.style.height = next + 'px';
   ta.style.overflowY = ta.scrollHeight + 2 > max ? 'auto' : 'hidden';
 }
+/** The list row that has the focus, or the bar over it. */
+export const focusedRow = () => document.activeElement?.closest?.('#threadlist-wrap [data-id], #threadlist-wrap [data-pin-thread]') ?? null;
+/** Its thread. A pinned message's row is no thread row: it carries its thread apart. */
+export const rowThread = (row) => Number(row.dataset.pinThread || row.dataset.id);

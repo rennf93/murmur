@@ -11,6 +11,9 @@ const SHOTS = process.env.SHOTS;
 const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }, ...(SHOTS ? [{ width: 1024, height: 768 }] : [])];
 // The narrowest phones: every page once, to see that nothing lies over an edge. A touch screen, where buttons are bigger.
 const NARROW = { width: 360, height: 780 };
+// A phone whose own text is set to 20 px instead of 16: every length grows with it, and nothing may lie over an edge.
+const BIG = { width: 390, height: 844, text: 20 };
+const onlyEdges = (size) => size === NARROW || size === BIG;
 // What can be pressed, or is read out by a name of its own; text is found by its words.
 const READ = 'a[href], button, input, select, textarea, summary, [tabindex="0"], [aria-label], [role=img]';
 // These scroll up and down: that they can be pushed sideways too is the fault, not an excuse.
@@ -18,7 +21,7 @@ const DOWN = '.page, .win-body, .dialog, .menu, .tv-pop';
 // Wider than a phone, and the details of a thread still open over it.
 const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
-const DARK = ['thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'handoff-session', 'handoff-summary'];
+const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'handoff-session', 'handoff-summary'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -45,6 +48,12 @@ const PAGES = [
 // what has to show after it. `into`: what the picture is scrolled to. A step that starts with "go:" answers the address to load.
 const ofCommit = (hash) => `go:fetch('/api/commits?hash=${hash}').then((r) => r.json()).then((r) => 'chat/t' + r.commits[0].threads[0].threadId)`;
 // Titles may have 90 characters: put in place of one thread's, before the page's modules ask for anything.
+// A group only the owner starts threads in, made before the page reads the bus.
+const MINE = `document.addEventListener('readystatechange', () => {
+  if (document.readyState !== 'interactive') return;
+  const post = (b) => fetch('/api/groups', { method: 'POST', body: JSON.stringify({ name: 'quarterly-capacity-plans', members: [], ...b }) });
+  post({ action: 'create', members: ['load-tester'] }).then(() => post({ action: 'starters', starters: 'owner' }));
+});`;
 const LONG = 'Daily report slowed by a missing customer index on the orders table of the warehouse copy A';
 const longTitle = `document.addEventListener('readystatechange', () => {
   if (document.readyState !== 'interactive') return;
@@ -211,7 +220,717 @@ const ANSWERS = `(async () => {
   const kept = $('#tv-conv .dock-ta').value;
   if (kept !== 'Later.') throw new Error('a reply that failed lost its text, the box holds "' + kept + '"');
 })()`;
+// Panels pulled wider. Under 1024 px there is no handle, and each look ends there.
+const panels = (body) => `run:(async () => {
+  const $ = (s) => document.querySelector(s);
+  const wide = (s) => $(s).getBoundingClientRect().width;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const is = async (what, got, want) => {
+    for (let i = 0; i < 100 && Math.abs(got() - want) > 1; i++) await new Promise((done) => setTimeout(done, 25));
+    if (Math.abs(got() - want) > 1) throw new Error(what + ' is ' + got() + ' px, not ' + want);
+  };
+  const key = (s, name, shiftKey) => $(s).dispatchEvent(new KeyboardEvent('keydown', { key: name, shiftKey, bubbles: true, cancelable: true }));
+  if (innerWidth < 1024) {
+    const seen = [...document.querySelectorAll('.edge')].filter((n) => n.checkVisibility());
+    if (seen.length) throw new Error('a handle on a narrow screen');
+    return;
+  }
+  ${body}
+})()`;
+const KEYED = panels(`const list = () => wide('#fold-list');
+  const usual = list();
+  key('.edge-list', 'ArrowRight');
+  await is('the list after one arrow', list, usual + rem);
+  key('.edge-list', 'ArrowLeft', true);
+  await is('the list after Shift and an arrow back', list, usual - 3 * rem);
+  key('.edge-list', 'Home');
+  await is('the narrowest list', list, 15 * rem);
+  key('.edge-list', 'Enter');
+  await is('the usual list again', list, usual);
+  key('.edge-list', 'Enter');
+  await is('the widest list', list, Math.min(40 * rem, innerWidth * 0.36));
+  // Said after the frame that drew it.
+  await is('what the handle says', () => $('.edge-list').getAttribute('aria-valuenow') * rem, Math.round(list() / rem) * rem);`);
+const usualIs = (s, name) => panels(`await is('${name}', () => wide('${s}'), Number(sessionStorage.getItem('${name}') ?? wide('${s}')));
+  sessionStorage.setItem('${name}', wide('${s}'));`);
+// The pill of the top bar: hidden at none, one and three, the walk through them by press and by w, and an answer that counts down.
+const WALK = `(async () => {
+  const $ = (s) => document.querySelector(s);
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const { state } = await import('/state.js');
+  const { loadInbox, owed } = await import('/store.js');
+  const pill = $('#wait-pill');
+  await until('the waiting of the demo', () => state.inbox && owed().length);
+  await fetch('/api/ack', { method: 'POST', body: JSON.stringify({ ids: owed().map((m) => m.id) }) });
+  await loadInbox();
+  if (pill.checkVisibility()) throw new Error('the pill shows with nothing waiting');
+  const ask = async (thread, text) => {
+    const { id } = window.murmurDemo.post(thread, 'api-lead', text, { [state.owner]: 'delivered' }, { kind: 'question' });
+    await loadInbox();
+    return id;
+  };
+  const says = (n) => until(n + ' waiting', () => $('#wait-n').textContent === String(n) && pill.checkVisibility());
+  const first = await ask(180, 'Which region first?');
+  await says(1);
+  if (!pill.dataset.tip.endsWith('Which region first? \u00b7 1 of 1')) throw new Error('its tooltip says ' + pill.dataset.tip);
+  const other = (await (await fetch('/api/threads?limit=200')).json()).find((t) => t.threadId !== 180 && t.state === 'open' && !t.archived).threadId;
+  const ids = [first, await ask(other, 'And then?'), await ask(180, 'May I go on?')];
+  await says(3);
+  const at = (id) => until('the box answering m' + id, () => location.pathname.endsWith('/m' + id)
+    && $('#tv-conv .quote:not([hidden]) .q-label')?.textContent.endsWith(', m' + id) && $('#c-' + id + '.waiting'));
+  const press = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', bubbles: true, cancelable: true }));
+  pill.click();
+  await at(ids[0]);
+  press();
+  await at(ids[1]);
+  pill.click();
+  await at(ids[2]);
+  press();
+  await at(ids[0]);
+  const box = $('#tv-conv .dock-ta');
+  box.value = 'The north one.';
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  [...document.querySelectorAll('#tv-conv .dock button')].at(-1).click();
+  await says(2);
+  press();
+  await at(ids[1]);
+  if (innerWidth < 768 && $('#wait-pill .btn-text').getBoundingClientRect().width > 1) throw new Error('the word is not left out on a phone');
+  if (innerWidth < 768 && !$('.conv-head .wait-pill').checkVisibility()) throw new Error('no pill in the head of the conversation that covers the bar');
+  document.activeElement?.blur();
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Y', bubbles: true, cancelable: true }));
+  if (document.activeElement !== $('#tv-conv .dock-ta')) throw new Error('a letter after w does not go to the box');
+})()`;
+// The count on a row and the one in the head walk through what waits in that thread, and only there.
+const WALK_THREAD = `(async () => {
+  const $ = (s) => document.querySelector(s);
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const { state } = await import('/state.js');
+  const { loadInbox, owed } = await import('/store.js');
+  await until('the waiting of the demo', () => state.inbox && owed().length);
+  await fetch('/api/ack', { method: 'POST', body: JSON.stringify({ ids: owed().map((m) => m.id) }) });
+  const ask = (thread, text) => window.murmurDemo.post(thread, 'api-lead', text, { [state.owner]: 'delivered' }, { kind: 'question' }).id;
+  const other = (await (await fetch('/api/threads?limit=200')).json()).find((t) => t.threadId !== 180 && t.state === 'open' && !t.archived).threadId;
+  const ids = [ask(180, 'Which region first?'), ask(other, 'And then?'), ask(180, 'May I go on?')];
+  await loadInbox();
+  const row = () => $('#row-180');
+  const count = await until('two on the row', () => { const n = $('#row-180 .badge.ink'); return n?.textContent.startsWith('2 ') && n; });
+  const own = row().getAttribute('href');
+  count.dispatchEvent(new PointerEvent('pointerenter'));
+  if (!row().href.split('?')[0].endsWith('/t180/m' + ids[0])) throw new Error('on the count the row leads to ' + row().href);
+  count.dispatchEvent(new PointerEvent('pointerleave'));
+  if (row().getAttribute('href') !== own) throw new Error('beside the count the row leads to ' + row().href);
+  const at = (id) => until('the box answering m' + id, () => location.pathname.endsWith('/t180/m' + id)
+    && $('#tv-conv .quote:not([hidden]) .q-label')?.textContent.endsWith(', m' + id) && $('#c-' + id + '.waiting'));
+  count.click();
+  await at(ids[0]);
+  for (const id of [ids[2], ids[0]]) {
+    (await until('the count in the head', () => $('#tv-wait a')?.textContent.endsWith(': 2') && $('#tv-wait a'))).click();
+    await at(id);
+  }
+})()`;
+// A card that waits: room between the names and the answers, every label as high as the next, and where it is narrow all of it on the text's two edges.
+const WAITING_CARD = `(async () => {
+  const card = document.querySelector('#tv-conv .msg.waiting:has(.ans-b)');
+  const box = (s) => card.querySelector(s).getBoundingClientRect();
+  const gap = box('.msg-acts > *').top - box('.foot-to').bottom;
+  if (gap < 7) throw new Error(gap + ' px between the names and the answers');
+  const high = new Set([...card.querySelectorAll('.foot-to :is(.badge, .dchip)')].map((n) => n.getBoundingClientRect().height));
+  if (high.size > 1) throw new Error('the labels are ' + [...high] + ' px high');
+  const [answer, words, done, pin] = [box('.ans-b'), box('[data-k=reply]'), box('[data-k=done]'), box('.msg-tools > :not([hidden])')];
+  if (Math.max(words.top, done.top, pin.top) >= Math.min(words.bottom, done.bottom, pin.bottom)) throw new Error('Answer, Mark done and Pin are not in one line');
+  if (box('.msg-main').width > 30 * parseFloat(getComputedStyle(document.documentElement).fontSize)) return;
+  if (words.top < answer.bottom) throw new Error('Answer stands beside the answers');
+  if (box('.idchip').bottom > box('.msg-body').top) throw new Error('the id is not beside the name');
+  const same = (side, places) => {
+    const at = Object.entries(places).map(([what, r]) => [what, Math.round(r[side])]);
+    if (Math.max(...at.map(([, x]) => x)) - Math.min(...at.map(([, x]) => x)) > 1) throw new Error('not on one ' + side + ' edge: ' + at.map((a) => a.join(' ')).join(', '));
+  };
+  same('left', { answer, To: box('.foot-lbl'), text: box('.msg-body') });
+  same('right', { answer: [...card.querySelectorAll('.ans-b')].at(-1).getBoundingClientRect(), id: box('.idchip'), text: box('.msg-main') });
+  // The longest id there will be for a long time, beside names that end short of it, at it and past the line.
+  const [chip, who] = [card.querySelector('.msg-tools > .idchip'), card.querySelector('.msg-name')];
+  const real = [chip.textContent, who.textContent];
+  chip.textContent = 'm1234567';
+  for (const name of ['schema-check', 'release-coordinator1', 'compatibility-reviewer-payments-api']) {
+    who.textContent = name;
+    const id = chip.getBoundingClientRect();
+    const under = [...card.querySelectorAll('.msg-main > .msg-l1 > *')].filter((n) => {
+      const r = n.getBoundingClientRect();
+      return r.right > id.left && r.left < id.right && r.bottom > id.top && r.top < id.bottom;
+    });
+    if (under.length) throw new Error('the id lies over ' + under.map((n) => n.textContent).join(', ') + ' beside ' + name);
+  }
+  [chip.textContent, who.textContent] = real;
+})()`;
+// A finger opens a thread and comes back: the row has the focus, and no buttons over its time. The keyboard brings them.
+const NO_BAR = `(async () => {
+  history.back();
+  for (let i = 0; i < 200 && !location.pathname.endsWith('/chat'); i++) await new Promise((done) => setTimeout(done, 25));
+  await new Promise((done) => setTimeout(done, 300));
+  if (!document.activeElement.matches('#threadlist [role=option]')) throw new Error('the row lost the focus to ' + document.activeElement.tagName);
+  if (!document.querySelector('#row-act').hidden) throw new Error('the buttons of the row show after a tap');
+})()`;
+// A finger's handle: half of it outside its panel, both halves in reach of the pointer, and no control under either.
+const HANDLES = panels(`await new Promise((done) => setTimeout(done, 600));
+  const seen = [...document.querySelectorAll('.edge')].filter((n) => n.checkVisibility());
+  if (!seen.length) throw new Error('no handle');
+  for (const edge of seen) {
+    const r = edge.getBoundingClientRect();
+    if (Math.abs(r.width - 1.5 * rem) > 1) throw new Error(edge.className + ' is ' + r.width + ' px to hit');
+    for (const x of [r.left + 2, r.right - 2]) {
+      const hit = document.elementFromPoint(x, r.top + r.height / 2);
+      if (hit !== edge) throw new Error(edge.className + ' is out of reach at ' + (x - r.left) + ' px, there is ' + window.__c.name(hit));
+    }
+    for (const n of document.querySelectorAll('a[href], button, input, textarea, select')) {
+      const b = n.getBoundingClientRect();
+      // What reaches across the whole handle runs on under a panel that lies over the thread.
+      if (b.left < r.left && b.right > r.right) continue;
+      // So does what only just ends under a conversation that lies over the thread.
+      const conv = document.querySelector('.tv-conv');
+      if (b.left < r.left && conv && getComputedStyle(conv).position === 'absolute' && !conv.contains(n) && edge.classList.contains('edge-conv')) continue;
+      if (window.__c.seen(n) && b.left < r.right - 0.5 && r.left < b.right - 0.5 && b.top < r.bottom && r.top < b.bottom) {
+        throw new Error(edge.className + ' lies over ' + window.__c.name(n));
+      }
+    }
+  }`);
+const NAMES = `run:(() => {
+  const names = [...document.querySelectorAll('.msg-l1 > .who-link')];
+  if (!names.length) throw new Error('no name over a text');
+  for (const a of names) {
+    const ends = a.getBoundingClientRect().bottom - parseFloat(getComputedStyle(a, '::after').bottom);
+    const over = ends - a.closest('.msg-main').querySelector('.msg-body').getBoundingClientRect().top;
+    if (over > 0.5) throw new Error('the touch area of a name reaches ' + over + ' px into the text');
+  }
+})()`;
+// An answer that is pressed stays where it is, Undo sends nothing, a press on another message sends the first, and a page that is left
+// sends what counts down. The countdown runs 50 times as fast, but for the first.
+const PRESSED = `(async () => {
+  const $ = (s, n = document) => n.querySelector(s);
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  sessionStorage.removeItem('answers');
+  const sent = () => (sessionStorage.getItem('answers') || '').split('|').filter(Boolean).join();
+  const real = window.fetch;
+  window.fetch = (p, o) => {
+    if (/api.reply$/.test(p)) sessionStorage.setItem('answers', (sessionStorage.getItem('answers') || '') + '|' + JSON.parse(o.body).body);
+    return real(p, o);
+  };
+  const every = window.setInterval;
+  const asks = (word) => until('a row with ' + word, () => [...document.querySelectorAll('.ask')].find((n) => $('.ans-b', n)?.textContent === word));
+  const [one, two] = [await asks('3'), await asks('Yes')];
+  const pill = () => Number($('#wait-pill').textContent.match(/[0-9]+/)?.[0] ?? 0);
+  const before = pill();
+  const button = (row, n = 0) => row.querySelectorAll('.ans-b')[n];
+  const at = button(one).getBoundingClientRect();
+  button(one).focus();
+  button(one).click();
+  const now = button(one).getBoundingClientRect();
+  if (Math.abs(now.left - at.left) > 0.5 || Math.abs(now.top - at.top) > 0.5) throw new Error('the pressed answer moved by ' + (now.left - at.left) + ' and ' + (now.top - at.top) + ' px');
+  if (document.activeElement !== button(one)) throw new Error('the pressed answer lost the focus');
+  await until('the next second', () => $('.ans-left', one)?.textContent === '4');
+  if (document.activeElement !== button(one)) throw new Error('the countdown took the focus');
+  $('[data-k="undo"]', one).click();
+  if ($('.going', one)) throw new Error('it still counts down after Undo');
+  await new Promise((done) => setTimeout(done, 300));
+  if (sent()) throw new Error('Undo sent ' + sent());
+  window.setInterval = (f, ms) => every(f, ms / 50);
+  button(one).click();
+  button(two).click();
+  await until('both answers', () => sent().split(',').length === 2);
+  if (sent() !== 'CHOICE 3,AGREE yes') throw new Error('sent ' + sent());
+  await until('two less in the top bar', () => pill() === before - 2);
+  window.setInterval = every;
+})()`;
+const LEFT = `(() => {
+  sessionStorage.removeItem('answers');
+  const real = window.fetch;
+  window.fetch = (p, o) => { if (/api.reply$/.test(p)) sessionStorage.setItem('answers', JSON.parse(o.body).body); return real(p, o); };
+  document.querySelector('.ans-b').click();
+  if (sessionStorage.getItem('answers')) throw new Error('it was sent before the page was left');
+})()`;
+// A thread by its key and by its menu, a message by its button: on top once, newest pin first, folded and back, and off again.
+const PINS = `(async () => {
+  const all = (s) => [...document.querySelectorAll(s)];
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { if (f()) return; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what + ', pinned are ' + pinned());
+  };
+  const pinned = () => all('#pinlist [role=option]').map((r) => (r.dataset.pin ? 'm' + r.dataset.pin : 't' + r.dataset.id)).join(' ');
+  const below = () => all('#threadlist [role=option]').map((r) => 't' + r.dataset.id);
+  const key = (name) => document.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  await until('the list', () => below().includes('t180'));
+  const before = below().join();
+  key('p');
+  await until('the pinned thread', () => pinned() === 't180' && !below().includes('t180'));
+  const button = all('.pin-b').at(-1);
+  const m = 'm' + button.dataset.pins;
+  button.click();
+  await until('the pinned message', () => pinned() === m + ' t180' && button.getAttribute('aria-pressed') === 'true');
+  if (all('#threadlist-wrap [role=option][tabindex="0"]').length !== 1) throw new Error('not one row for the Tab key');
+  const [message, thread] = all('#pinlist [role=option]');
+  if (!message.dataset.pinThread) throw new Error('the row of a pinned message does not say its thread');
+  if (thread.getAttribute('aria-current') !== 'true' || getComputedStyle(thread).boxShadow === 'none') throw new Error('the open pinned thread does not look selected');
+  // A phone showing a thread has its list out of sight, where nothing takes the focus.
+  if (message.checkVisibility()) {
+    const arrow = (name) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    message.focus();
+    arrow('ArrowDown');
+    if (document.activeElement !== thread) throw new Error('the arrow does not go down the pinned rows');
+    arrow('ArrowDown');
+    if (document.activeElement !== document.querySelector('#threadlist [role=option]')) throw new Error('the arrow does not go on into the list');
+    arrow('ArrowUp');
+    if (document.activeElement !== thread) throw new Error('the arrow does not come back to the pinned rows');
+  }
+  document.querySelector('#pin-head').click();
+  await until('the folded section', () => pinned() === '' && below().join() === before);
+  document.querySelector('#pin-head').click();
+  await until('the section again', () => pinned() === m + ' t180');
+  document.querySelector('#tv-more').click();
+  all('.menu [role=menuitem]').find((n) => n.textContent.startsWith('Unpin')).click();
+  await until('the thread in its place', () => pinned() === m && below().join() === before);
+})()`;
+// What a group is for: written, saved, under its name, in the list and its cards, taken away and offered again.
+const ABOUT = `(async () => {
+  const $ = (s) => document.querySelector(s);
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { if (f()) return; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const type = (s, text) => { $(s).value = text; $(s).dispatchEvent(new Event('input', { bubbles: true })); };
+  const save = () => $('.about-acts button').click();
+  if (!$('.about-acts button').disabled) throw new Error('Save is on with nothing changed');
+  type('#group-for', 'word '.repeat(31).trim());
+  type('#group-says', 'One line of the note that is long enough to need more room than a phone has.\\n'.repeat(5).trim());
+  save();
+  await until('the description under the name', () => $('.group-for').textContent.startsWith('word word') && $('.about-acts button').disabled);
+  if ($('.group-head .slip').getBoundingClientRect().top < $('.group-for').getBoundingClientRect().bottom - 1) throw new Error('the note does not stand under the description');
+  const more = $('.slip .toggle-more');
+  await until('Show all', () => more.checkVisibility());
+  more.click();
+  if ($('#group-note').scrollHeight > $('#group-note').clientHeight + 1) throw new Error('the open note is cut');
+  more.click();
+  type('#group-for', '');
+  save();
+  await until('the offer to add one', () => $('.group-for a')?.textContent === 'Add a description');
+  $('.group-for a').click();
+  if (document.activeElement !== $('#group-for')) throw new Error('the offer does not lead to the field');
+})()`;
+const DELETE_LINE = `run:(() => {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const row = document.querySelector('.set-row.slim').getBoundingClientRect().height;
+  if (row > 3.5 * rem) throw new Error('Delete is ' + row / rem + ' rem high at ' + innerWidth);
+  if (document.scrollingElement.scrollWidth > innerWidth) throw new Error('the page can be pushed sideways at ' + innerWidth);
+})()`;
+// The sentence a Yes answers and the words of an option are whole, down to 320 px.
+const WHOLE = `(async () => {
+  const { state } = await import('/state.js');
+  const { loadInbox } = await import('/store.js');
+  const ask = (body) => murmurDemo.post(180, 'api-lead', body, { [state.owner]: 'delivered' }, { kind: 'question', at: 1 });
+  const branch = 'release_2026_12_rate_limit_headers_';
+  const under = 'Shall I merge the rate limit headers into the release branch before the freeze on Friday?';
+  ask('The build is green\\n' + under);
+  ask('May I merge the rate limit headers into the release branch before the freeze on Friday?');
+  ask('Which branch first?\\nCHOICE: ' + branch + 'a | ' + branch + 'b');
+  await loadInbox();
+  const all = () => [...document.querySelectorAll('.ask-said:not([hidden]), .att-t b.whole, .ask .ans-b')];
+  for (let i = 0; i < 200 && all().filter((n) => n.textContent.includes(branch) || n.textContent.includes('freeze')).length < 4; i++) {
+    await new Promise((done) => setTimeout(done, 25));
+  }
+  const found = all();
+  if (!found.some((n) => n.textContent === under) || !found.some((n) => n.matches('b.whole'))) throw new Error('the sentence a yes answers is not shown');
+  for (const n of found) {
+    const row = n.closest('.ask').getBoundingClientRect();
+    const r = n.getBoundingClientRect();
+    if (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1 || r.right > row.right + 0.5 || r.bottom > row.bottom + 0.5) {
+      throw new Error('not whole: ' + n.textContent);
+    }
+  }
+})()`;
+const SPY = `(() => {
+  sessionStorage.removeItem('answers');
+  const real = window.fetch;
+  window.fetch = (p, o) => { if (/api.reply$/.test(p)) sessionStorage.setItem('answers', 'sent'); return real(p, o); };
+})()`;
+// Files made in the page, put into its boxes the three ways there are.
+const FILES_LONG = 'quarterly-capacity-report-of-the-warehouse-copy-with-all-its-appendices-final-second-review.txt';
+const FILES = `run:(() => {
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = await f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const picture = async (name, width, height, hue, type = 'image/png') => {
+    const c = Object.assign(document.createElement('canvas'), { width, height });
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'hsl(' + hue + ' 60% 55%)';
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = 'white';
+    ctx.fillRect(width / 8, height / 8, width / 3, height / 3);
+    return new File([await new Promise((done) => c.toBlob(done, type))], name, { type });
+  };
+  // The files of a phone: a JPEG with where it was taken in an EXIF block behind its first marker.
+  const photo = async () => {
+    const jpeg = new Uint8Array(await (await picture('x.jpg', 2400, 1600, 200, 'image/jpeg')).arrayBuffer());
+    const tiff = [77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 0x88, 0x25, 0, 4, 0, 0, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0,
+      0, 1, 0, 1, 0, 2, 0, 0, 0, 2, 78, 0, 0, 0, 0, 0, 0, 0];
+    const block = [69, 120, 105, 102, 0, 0, ...tiff];
+    return new File([jpeg.slice(0, 2), Uint8Array.from([0xff, 0xe1, 0, block.length + 2, ...block]), jpeg.slice(2)], 'photo.jpg', { type: 'image/jpeg' });
+  };
+  const text = (name, words = 'an invented note') => new File([words], name, { type: 'text/plain' });
+  const carrier = (files) => { const dt = new DataTransfer(); files.forEach((f) => dt.items.add(f)); return dt; };
+  const box = () => document.querySelector(window.__f.where);
+  const choose = (files) => { const input = box().querySelector('input[type=file]'); input.files = carrier(files).files;
+    input.dispatchEvent(new Event('change')); };
+  const paste = (files) => box().querySelector('textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: carrier(files), bubbles: true, cancelable: true }));
+  const drag = (type, on, files) => { const e = new DragEvent(type, { dataTransfer: carrier(files), bubbles: true, cancelable: true }); on.dispatchEvent(e); return e; };
+  const up = (n) => until(n + ' files up', () => document.querySelectorAll(window.__f.where + ' .tray-chip:not(.busy)').length === n);
+  const sent = async () => {
+    const send = box().querySelector('.send-btn');
+    await until('Send', () => !send.disabled);
+    send.click();
+    return until('the pictures of the message', () => {
+      document.querySelector('.tv .msg:last-of-type .files')?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const imgs = [...document.querySelectorAll('.tv .msg:last-of-type .pic img')];
+      return imgs.length && imgs.every((i) => i.complete && i.naturalWidth) && imgs;
+    });
+  };
+  const five = async () => { choose(await Promise.all([40, 100, 160, 220, 280].map((hue, i) => picture('chart-' + (i + 1) + '.png', 480, 320, hue)))); await up(5); };
+  window.__f = { where: '.tv .dock', until, picture, photo, text, choose, paste, drag, up, sent, five };
+})()`;
+const filesDo = (body) => [FILES, `run:(async () => { const f = window.__f; ${body} })()`];
+const FILES_IN = filesDo(`f.choose([f.text('${FILES_LONG}')]); await f.up(1);
+  f.paste([await f.picture('pasted.png', 300, 200, 30)]); await f.up(2);
+  const col = document.querySelector('.tv-col');
+  f.drag('dragover', col, [f.text('dropped.txt')]);
+  if (!document.querySelector('.tv.dropping')) throw new Error('no sign while a file is dragged over the thread');
+  const away = f.drag('dragover', document.querySelector('#rail'), [f.text('x.txt')]);
+  if (!away.defaultPrevented || document.querySelector('.dropping')) throw new Error('a drop beside the thread is not swallowed');
+  if (!f.drag('drop', document.querySelector('#rail'), [f.text('x.txt')]).defaultPrevented) throw new Error('the page would be left');
+  f.drag('drop', col, [f.text('dropped.txt')]); await f.up(3);
+  f.choose([new File([], 'empty.txt'), f.text('a.txt'), f.text('b.txt'), f.text('c.txt')]); await f.up(5);
+  const said = document.querySelector('.tray-said').textContent;
+  if (!said.includes('empty.txt is empty') || !said.includes('takes 5 files')) throw new Error('what was left out is not said: ' + said);`);
+const FILES_PHOTO = filesDo(`const real = window.fetch; let went = null;
+  window.fetch = (p, o) => { if (String(p).includes('api/files?')) went = o.body; return real(p, o); };
+  f.choose([await f.photo()]); await f.up(1);
+  const bytes = new TextDecoder('latin1').decode(await went.arrayBuffer());
+  if (bytes.includes('Exif')) throw new Error('the place went up with the photo');
+  const size = await createImageBitmap(went);
+  if (size.width !== 2000 || size.height !== 1333) throw new Error('it went up at ' + size.width + ' by ' + size.height);`);
+// What may still say where it was taken: every byte that goes up is looked at, and the message is asked about.
+const FILES_PLACE = filesDo(`const real = window.fetch; const up = []; let sends = 0;
+  window.fetch = (p, o) => { if (String(p).includes('api/files?')) up.push([decodeURIComponent(String(p).split('name=')[1]), o.body]); if (String(p).endsWith('api/send')) sends++; return real(p, o); };
+  const read = async (blob) => new TextDecoder('latin1').decode(await blob.arrayBuffer());
+  const bin = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+  const u32 = (n) => String.fromCharCode(n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24);
+  const made = async (type) => { const c = Object.assign(document.createElement('canvas'), { width: 40, height: 30 });
+    c.getContext('2d').fillRect(0, 0, 20, 30); return new Uint8Array(await (await new Promise((d) => c.toBlob(d, type))).arrayBuffer()); };
+  const jpeg = new Uint8Array(await (await f.photo()).arrayBuffer());
+  const webp = await made('image/webp');
+  const exif = bin('EXIF' + u32(6) + 'GPSGPS');
+  const marked = new Uint8Array([...webp, ...exif]);
+  new DataView(marked.buffer).setUint32(4, marked.length - 8, true);
+  const png = await made('image/png');
+  const ico = bin('\\0\\0\\x01\\0\\x01\\0\\x28\\x1e\\0\\0\\x01\\0\\x20\\0' + u32(png.length) + u32(22));
+  f.choose([new File([jpeg], 'IMG_1'), new File([marked], 'still.webp'), new File([ico, png], 'clear.ico', { type: 'image/x-icon' })]); await f.up(3);
+  const [a, b, c] = await Promise.all(['IMG_1.jpg', 'still.webp', 'clear.png'].map((n) => {
+    const got = up.find(([name]) => name === n);
+    if (!got) throw new Error(n + ' did not go up, but ' + up.map(([name]) => name).join(', '));
+    return read(got[1]);
+  }));
+  if (a.includes('Exif') || !a.startsWith('\\xff\\xd8')) throw new Error('a JPEG without an ending went up as it was');
+  if (b.includes('GPSGPS') || !b.startsWith('RIFF')) throw new Error('the place went up with the WebP');
+  if (c.slice(1, 4) !== 'PNG') throw new Error('a picture with something clear went up as a JPEG');
+  const heic = new File([bin('\\0\\0\\0\\x18ftypheic\\0\\0\\0\\0GPSGPS')], 'photo.heic');
+  const clip = new File([bin('\\0\\0\\0\\x18ftypqt  \\0\\0\\0\\0GPSGPS')], 'clip.mov', { type: 'video/quicktime' });
+  f.choose([heic, clip]); await f.up(5);
+  document.querySelector('.tv .dock .send-btn').click();
+  const asked = await f.until('the question', () => document.querySelector('[role=alertdialog], .layer.open .dialog'));
+  if (!asked.textContent.includes('photo.heic could not be redrawn') || !asked.textContent.includes('clip.mov keeps')) throw new Error('not asked: ' + asked.textContent);
+  if (sends) throw new Error('it was sent before the answer');`);
+const FILES_FAILED = filesDo(`const real = window.fetch;
+  window.fetch = (p, o) => (String(p).includes('api/files?') ? Promise.resolve(new Response(
+    JSON.stringify({ error: { code: 'bad_request', message: 'the files are full: 1 GB in all' } }), { status: 400 })) : real(p, o));
+  f.choose([f.text('a.txt')]);
+  await f.until('the reason', () => document.querySelector('.tray-chip.bad'));
+  if (!document.querySelector('.tv .dock .send-btn').disabled) throw new Error('Send is on with a failed file');`);
+const FILES_SENT = `await f.five(); f.choose([f.text('${FILES_LONG}')]);
+  const said = document.querySelector('.tray-said').textContent;
+  if (!said.includes('takes 5 files')) throw new Error('a sixth was taken');
+  await f.sent();`;
+const FILES_MESSAGE = filesDo(`${FILES_SENT}
+  f.choose([f.text('${FILES_LONG}'), await f.picture('one.png', 320, 240, 120)]); await f.up(2); await f.sent();`);
+const FILES_WHOLE = filesDo(`${FILES_SENT}
+  const first = document.querySelector('.tv .msg:last-of-type .pic');
+  const layer = () => document.querySelector('#picture-layer.open');
+  const key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+  const title = () => layer().querySelector('h2').textContent;
+  first.focus(); first.click();
+  await f.until('the picture whole', () => layer()?.querySelector('img').naturalWidth);
+  key('ArrowRight');
+  if (title() !== 'chart-2.png') throw new Error('the arrow did not step: ' + title());
+  key('Escape');
+  if (layer() || document.activeElement !== first) throw new Error('Escape did not close it and give the focus back');
+  await f.until('it gone', () => !document.querySelector('#picture-layer'));
+  first.click();
+  await f.until('the picture again', () => layer()?.querySelector('img').naturalWidth);`);
+// The other three boxes: New message, a conversation's, and the answer box under a question of Overview that has files itself.
+const threeWays = (on) => `await f.up(1); f.paste([await f.picture('pasted.png', 300, 200, 30)]); await f.up(2);
+  f.drag('drop', document.querySelector('${on}'), [f.text('dropped.txt')]); await f.up(3);`;
+const FILES_COMPOSE = ['press:#new-btn', '#sheet-body textarea', ...filesDo(`f.where = '.dialog.compose'; f.choose([f.text('a.txt')]); ${threeWays('.dialog.compose')}
+  // While a message leaves, the window is inert: what is dropped where its box is goes nowhere.
+  const parts = [...document.querySelector('#sheet-body').children];
+  parts.forEach((n) => { n.inert = true; });
+  const at = document.querySelector('#sheet-body textarea').getBoundingClientRect();
+  const hit = document.elementFromPoint(at.x + 5, at.y + 5);
+  f.drag('drop', hit, [f.text('late.txt')]);
+  parts.forEach((n) => { n.inert = false; });
+  if (!hit.closest('.dialog.compose') || document.querySelectorAll('.dialog.compose .tray-chip').length !== 3) throw new Error('an inert window took a file');`)];
+const FILES_TALK = ['.replies', 'press:.replies', '#conv-col .msg', ...filesDo(`f.where = '#tv-conv .dock'; f.choose([f.text('a.txt')]); ${threeWays('#tv-conv')}
+  if (document.querySelector('.tv .dock .tray-chip')) throw new Error('the thread took a file of the conversation');`)];
+const FILES_ANSWER = filesDo(`const file = async (given) => (await (await fetch('/api/files?name=' + given.name, { method: 'POST', body: given })).json()).file;
+  const files = [await file(await f.picture('before.png', 320, 240, 90)), await file(f.text('notes.txt'))];
+  const { loadInbox } = await import('/store.js');
+  // The oldest one: only so many questions stand on Overview.
+  murmurDemo.post(180, 'reviewer', 'Which of these?', { sam: 'delivered' }, { kind: 'question', at: 1 }).files = files;
+  await loadInbox();
+  const row = await f.until('the question', () => [...document.querySelectorAll('.ask')].find((n) => n.textContent.includes('Which of these?')));
+  row.querySelector('[aria-expanded]').click();
+  await f.until('its files', () => document.querySelector('.ans-q .pic img')?.naturalWidth && document.querySelector('.ans-q .file-chip'));
+  f.where = '.ans'; f.choose([f.text('a.txt')]); ${threeWays('.ans')}`);
+// The narrowest phone: nothing of the files can be pushed sideways.
+const FILES_NARROW = ['size:320', ...filesDo(`${FILES_SENT} f.choose([f.text('${FILES_LONG}'), await f.photo()]); await f.up(2);
+  for (const s of document.querySelectorAll('.tv-scroll, .dock, .msg, .tray, body')) {
+    if (s.scrollWidth > s.clientWidth) throw new Error(s.className + ' can be pushed ' + (s.scrollWidth - s.clientWidth) + ' px sideways');
+  }`)];
+// A question and what its session sent just before it: one card, in the demo's own pair and in one that arrives.
+const JOINED = (path) => `go:(async () => {
+  const { conversation, thread } = await import('/links.js');
+  // Only the small ones are read: some threads of the demo hold hundreds of messages.
+  for (const t of (await (await fetch('/api/threads?limit=200')).json()).filter((x) => x.messages < 10)) {
+    const { messages } = await (await fetch('/api/thread?full=1&threadId=' + t.threadId)).json();
+    const q = messages.find((m) => m.joins);
+    // An address to load has no slash in front.
+    if (q) return (${path})(q, messages.find((m) => !m.inReplyTo).id).slice(1);
+  }
+  throw new Error('the demo holds no question with a message in it');
+})()`;
+const JOINED_TALK = JOINED('(q, root) => conversation(q.threadId, root)');
+const ONE_CARD = `run:(() => {
+  const fold = document.querySelector('#conv-col details.msg-before');
+  if (document.querySelector('#conv-col article#' + fold.id)) throw new Error('what was sent before has a card too');
+  if (!fold.querySelector('summary').textContent.startsWith('Sent just before: Dropped.')) throw new Error('the line does not say it');
+  for (const s of document.querySelectorAll('.tv-scroll, .msg, body')) if (s.scrollWidth > s.clientWidth + 1) throw new Error(s.className + ' is pushed sideways');
+})()`;
+const ARRIVES = `(async () => {
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const { state } = await import('/state.js');
+  const { conversation } = await import('/links.js');
+  const root = murmurDemo.post(180, 'api-lead', 'Rate limits: the headers are ready.', { [state.owner]: 'acknowledged' });
+  const mine = murmurDemo.post(180, state.owner, 'Go on.', { 'api-lead': 'acknowledged' }, { inReplyTo: root.id });
+  const did = murmurDemo.post(180, 'api-lead', 'Merged.\\nThe build is green.', { [state.owner]: 'delivered' }, { inReplyTo: mine.id, kind: 'answer' });
+  const ask = (at) => {
+    did.deliveries[0].state = 'acknowledged';
+    // Overview shows its oldest questions.
+    return murmurDemo.post(180, 'api-lead', 'Shall I tag it?', { [state.owner]: 'delivered' }, { inReplyTo: mine.id, kind: 'question', joins: did.id, at });
+  };
+  return { until, root, did, ask, conversation };
+})()`;
+// The conversation is open and the box holds words when the question comes.
+const LIVE = `run:(async () => {
+  const a = await ${ARRIVES};
+  const { chatTo } = await import('/jump.js');
+  chatTo(a.conversation(180, a.root.id), { conv: true });
+  const card = await a.until('the card', () => document.querySelector('#conv-col article#c-' + a.did.id));
+  const box = await a.until('the box', () => document.querySelector('#tv-conv textarea'));
+  box.focus();
+  box.value = 'half a sentence';
+  a.ask();
+  await a.until('the fold', () => document.querySelector('#conv-col details#c-' + a.did.id));
+  if (card.isConnected) throw new Error('the card did not fold in');
+  if (document.activeElement !== box || box.value !== 'half a sentence') throw new Error('the box lost the focus or its words');
+})()`;
+// The question is closed unread: what it held gets its card back, and the box keeps the focus and the words.
+const GIVEN_BACK = (box_) => `run:(async () => {
+  const a = await ${ARRIVES};
+  const { chatTo } = await import('/jump.js');
+  const q = a.ask();
+  const later = Array.from({ length: 12 }, (_, n) => murmurDemo.post(180, 'api-lead', 'Step ' + n + ' is done.', {}, { inReplyTo: a.root.id }));
+  chatTo(a.conversation(180, a.root.id), { conv: true });
+  const fold = await a.until('the fold', () => document.querySelector('#conv-col details#c-' + a.did.id));
+  fold.open = true;
+  const box = await a.until('the box', () => document.querySelector('#tv-conv textarea'));
+  const whom = () => [...document.querySelectorAll('#tv-conv .dock *')].find((n) => !n.children.length && n.textContent.startsWith('Replying to'))?.textContent ?? '';
+  await a.until('the box on the question', () => whom().endsWith('m' + q.id));
+  ${box_ === 'chosen' ? "(await import('/state.js')).state.thread.conv.dock.reply(a.root);" : ''}
+  const before = whom();
+  box.focus();
+  box.value = '${box_ === 'typed' ? 'half a sentence' : ''}';
+  const read = await a.until('a later card', () => document.querySelector('#conv-col #c-' + later[3].id));
+  // Rows out of sight have a guessed height until they are drawn: scrolls there until they have theirs.
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  for (let i = 0; i < 8; i++) await frame(); // the conversation is still going to where it lands
+  for (let i = 0; i < 4; i++) { read.scrollIntoView(); await frame(); }
+  const scroll = read.closest('.conv-scroll');
+  scroll.style.overflowAnchor = 'none'; // as in a browser that does not hold the place itself
+  const top = read.getBoundingClientRect().top;
+  const was = scroll.scrollTop;
+  a.did.deliveries[0].state = 'delivered';
+  q.deliveries[0].state = 'acknowledged';
+  delete q.joins;
+  murmurDemo.change(q);
+  await a.until('its card', () => document.querySelector('#conv-col article#c-' + a.did.id + '.waiting'));
+  for (let i = 0; i < 8; i++) await frame(); // the new card gets its height
+  if (fold.isConnected) throw new Error('the fold stayed');
+  if (Math.abs(read.getBoundingClientRect().top - top) > 1) throw new Error('what was being read moved');
+  if (document.activeElement !== box || box.value !== '${box_ === 'typed' ? 'half a sentence' : ''}') throw new Error('the box lost the focus or its words');
+  if (${box_ === 'untouched' ? 'whom() === before' : 'whom() !== before'}) throw new Error('the box says ' + whom() + ' after ' + before);
+})()`;
+// Pinned, then taken in: the Pinned row opens the fold, and the pin comes off there.
+const PINNED_FOLD = `run:(async () => {
+  const a = await ${ARRIVES};
+  const { pinMessage } = await import('/pins.js');
+  await pinMessage(a.did.id);
+  a.ask();
+  const row = await a.until('the pinned row', () => document.querySelector('#pinlist [data-pin="' + a.did.id + '"]'));
+  row.click();
+  const fold = await a.until('the open fold', () => document.querySelector('#conv-col details#c-' + a.did.id + '[open]'));
+  const button = await a.until('its pin', () => fold.querySelector('.pin-b:not([hidden])'));
+  button.focus();
+  button.click();
+  await a.until('the pin off', () => button.hidden);
+  if (button.offsetParent) throw new Error('the button still shows');
+  if (document.activeElement !== fold.querySelector('summary')) throw new Error('the focus is on ' + document.activeElement.tagName);
+})()`;
+const JOINED_OVERVIEW = `run:(async () => {
+  const a = await ${ARRIVES};
+  a.ask(1);
+  const { loadInbox } = await import('/store.js');
+  await loadInbox();
+  const row = await a.until('the question', () => [...document.querySelectorAll('.ask')].find((n) => n.textContent.includes('Shall I tag it?')));
+  if ([...document.querySelectorAll('.ask')].some((n) => n.textContent.includes('Merged.'))) throw new Error('two rows stand');
+  row.querySelector('[aria-expanded]').click();
+  const link = await a.until('the link', () => [...row.querySelectorAll('.ans-q a')].find((n) => n.textContent === 'Sent just before'));
+  if (!link.pathname.endsWith('/chat/t180/m' + a.did.id)) throw new Error('it leads to ' + link.pathname);
+})()`;
 const STATES = [
+  ['joins-card', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', ONE_CARD], '#tv-conv'],
+  ['joins-card-small', 'chat/t180', '.msg', ['size:320', JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', ONE_CARD], '#tv-conv'],
+  ['joins-open', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', '#conv-col .msg-before[open]', ONE_CARD], '#tv-conv'],
+  ['joins-linked', 'chat/t180', '.msg', [JOINED('(q) => thread(q.threadId, q.joins)'), '#conv-col .msg-before[open]'], '#tv-conv'],
+  ['joins-arrives', 'chat/t180', '.msg', [LIVE], '#tv-conv'],
+  ['joins-given-back', 'chat/t180', '.msg', [GIVEN_BACK('typed')], '#tv-conv'],
+  ['joins-given-back-follows', 'chat/t180', '.msg', [GIVEN_BACK('untouched')], '#tv-conv'],
+  ['joins-given-back-chosen', 'chat/t180', '.msg', [GIVEN_BACK('chosen')], '#tv-conv'],
+  ['joins-pinned', 'chat/t180?list=threads', '.msg', [PINNED_FOLD], '#tv-conv'],
+  ['joins-overview', 'overview', '.att', [JOINED_OVERVIEW], '.ans'],
+  ['answers-whole', 'overview', '.ans-b', ['run:' + WHOLE]],
+  ['answers-enter-held', 'overview', '.ans-b', ['run:' + SPY, 'hold:.ans-b', '.ans-b.going', `run:(() => {
+    if (sessionStorage.getItem('answers')) throw new Error('a key held down sent the answer');
+  })()`]],
+  ['files-box', 'chat/t180', '.msg', FILES_IN, '.tv .dock'],
+  ['files-photo', 'chat/t180', '.msg', FILES_PHOTO, '.tv .dock'],
+  ['files-place', 'chat/t180', '.msg', FILES_PLACE],
+  ['files-failed', 'chat/t180', '.msg', FILES_FAILED, '.tv .dock'],
+  ['files-message', 'chat/t180', '.msg', FILES_MESSAGE, '.tv .msg:last-of-type'],
+  ['files-whole', 'chat/t180', '.msg', FILES_WHOLE],
+  ['files-details', 'chat/t180', '.msg', [...filesDo(`${FILES_SENT}
+    // The details are read again a moment after a message came.
+    const { state } = await import('/state.js');
+    await f.until('the details with the pictures', () => state.thread.info?.attached?.some((x) => x.name === 'chart-1.png'));`), '#tv-info-btn', '[data-sec="attached"] .ti', `run:[...document.querySelectorAll('[data-sec="attached"]')]
+    .find((n) => window.__c.seen(n)).scrollIntoView({ block: 'center', behavior: 'instant' })`, `run:(async () => {
+    const f = window.__f;
+    const part = () => [...document.querySelectorAll('[data-sec="attached"]')].find((n) => window.__c.seen(n));
+    [...part().querySelectorAll('.ti')].find((n) => n.textContent.includes('.png')).click();
+    await f.until('the picture from the details', () => document.querySelector('#picture-layer.open img')?.naturalWidth);
+    document.querySelector('#picture-layer [aria-label=Close]').click();
+    await f.until('it gone', () => !document.querySelector('#picture-layer'));
+    if (!part()) document.querySelector('#tv-info-btn').click();
+    const link = (await f.until('the details again', part)).querySelector('.lk');
+    link.click();
+    await f.until('its message', () => document.querySelector('#m-' + link.textContent.slice(1) + '.flash'));
+  })()`, '#tv-info-btn']],
+  ['files-narrow', 'chat/t180', '.msg', FILES_NARROW],
+  ['files-compose', 'chat/t180', '.msg', FILES_COMPOSE],
+  ['files-conversation', 'chat/t180', '.msg', FILES_TALK, '#tv-conv .dock'],
+  ['files-answer', 'overview', '.att', FILES_ANSWER, '.ans'],
+  ['answers-overview', 'overview', '.ans-b', ['run:' + PRESSED]],
+  ['answers-counting', 'overview', '.ans-b', ['press:.ans-b', '.ans-b.going'], '.ans-b.going'],
+  ['answers-page-left', 'overview', '.ans-b', ['run:' + LEFT, 'go:Promise.resolve("usage")', `run:(() => {
+    if (!sessionStorage.getItem('answers')) throw new Error('the answer was lost with the page');
+  })()`]],
+  ['answers-chat', 'chat', '#threadlist [role=option]', ['press:#wait-pill', '#tv-conv .ans-b', 'press:#tv-conv .ans-b', '#tv-conv .ans-b.going'], '#tv-conv'],
+  ['waiting-walk', 'chat', '#threadlist [role=option]', ['run:' + WALK], '#tv-conv'],
+  ['pins', 'chat/t180?list=threads', '.msg', ['run:' + PINS]],
+  ['pins-row', 'chat?list=threads', '#threadlist [role=option]', ['run:document.querySelector("#threadlist [role=option]:nth-child(2)").focus()', '#row-act:not([hidden]) #row-pin'], '#threadlist-wrap'],
+  ['group-badge-row', 'chat?list=threads', '#threadlist .badge.grp', [`run:(() => {
+    const badge = [...document.querySelectorAll('#threadlist .badge.grp')].find((n) => n.textContent === '@team-api');
+    badge.dispatchEvent(new PointerEvent('pointerenter'));
+    if (!badge.dataset.tip.includes('The shop API')) throw new Error('the badge of a row does not say the description: ' + badge.dataset.tip);
+  })()`], '#threadlist-wrap'],
+  ['group-about', 'group/team-api/settings', '#group-for', ['run:' + ABOUT], '.group-about'],
+  ['group-about-listed', 'groups', '.tbl', [`run:(() => {
+    if (!document.querySelector('.tbl').textContent.includes('The shop API')) throw new Error('the list does not say what a group is for');
+  })()`]],
+  // The widest line of the name column, on the narrowest table: cut with its sign.
+  ['groups-mine-cut', 'groups', '.tbl', ['size:768', `init:${MINE}`, 'go:Promise.resolve("groups")', 'a[href$="group/quarterly-capacity-plans"]', `run:(() => {
+    const line = [...document.querySelectorAll('.tbl small')].find((n) => n.textContent.includes('you start threads'));
+    if (getComputedStyle(line).textOverflow !== 'ellipsis' || line.scrollWidth <= line.clientWidth) throw new Error('the line is not cut');
+    if (line.getBoundingClientRect().right > line.closest('td').getBoundingClientRect().right) throw new Error('the line runs past its cell');
+  })()`]],
+  ['right-now-names', 'overview', '.talk-c p', [`run:(() => {
+    const bold = [...document.querySelectorAll('.talk-c p b')];
+    if (!bold.length || bold.some((b) => !b.querySelector('a.who-link[href*="/session/"]'))) throw new Error('a name in the caption leads nowhere');
+  })()`]],
+  ['group-settings-small', 'group/team-api/settings', '#group-for', ['size:320', `run:(() => {
+    const main = document.querySelector('.main');
+    if (main.scrollWidth > main.clientWidth) throw new Error('it can be pushed sideways at 320');
+  })()`], '.group-about'],
+  ['group-settings-wide', 'group/team-api/settings', '#group-for', ['size:1280', DELETE_LINE, 'size:2560', DELETE_LINE]],
+  ['waiting-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', ['run:' + WALK_THREAD], '#tv-conv'],
+  ['waiting-card', 'chat', '#threadlist [role=option]', ['press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
+  ['waiting-card-phone', 'chat', '#threadlist [role=option]', ['size:390', 'press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
+  ['waiting-card-360', 'chat', '#threadlist [role=option]', ['size:360', 'press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
+  ['waiting-card-small', 'chat', '#threadlist [role=option]', ['size:320', 'press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
+  ['row-tapped', 'chat?list=threads', '#threadlist [role=option]', ['touch:', 'size:390', 'go:Promise.resolve("chat?list=threads")', '#threadlist [role=option]',
+    'tap:#threadlist [role=option]:nth-child(2)', '.msg', 'run:' + NO_BAR, 'key:ArrowDown', '#row-act:not([hidden])'], '#threadlist-wrap'],
+  ['waiting-from-overview', 'overview', '.att', ['leave:#wait-pill', '#tv-conv .quote:not([hidden])', '#tv-conv .msg.waiting'], '#tv-conv'],
+  ['width-dragged', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 64',
+    panels(`await is('the dragged list', () => wide('#fold-list'), Math.min(Number(sessionStorage.getItem('list')) + 64, innerWidth * 0.36));
+      sessionStorage.setItem('list', wide('#fold-list'));`), 'go:Promise.resolve("chat/t180")', usualIs('#fold-list', 'list')]],
+  ['width-clicked', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 0',
+    panels(`await is('the clicked list', () => wide('#fold-list'), Math.min(40 * rem, innerWidth * 0.36));`), 'drag:.edge-list 0',
+    usualIs('#fold-list', 'list')]],
+  ['width-keyed', 'chat/t180', '.msg', [KEYED]],
+  ['width-of-a-big-screen', 'chat/t180', '.msg', ['size:2560', 'go:Promise.resolve("chat/t180")', panels(`key('.edge-list', 'End');
+    if ($('#tv-info').checkVisibility()) key('.edge-info', 'End');`), 'size:1280', 'go:Promise.resolve("chat/t180")',
+    panels(`await is('the list kept wide', () => wide('#fold-list'), Math.min(40 * rem, innerWidth * 0.36));
+      if (localStorage.getItem('murmur-w-list') !== '40') throw new Error('the width was lost: ' + localStorage.getItem('murmur-w-list'));
+      if ($('.tv-host').scrollWidth > $('.tv-host').clientWidth) throw new Error('the thread can be pushed sideways');
+      if (wide('.tv-host > .tv') < 24 * rem - 1) throw new Error('the messages have only ' + wide('.tv-host > .tv') + ' px');`)]],
+  ['width-conversation', 'chat?list=threads&show=all', '#threadlist [role=option]', [
+    `go:fetch('/api/map?tree=1').then((r) => r.json()).then((r) => 'chat/t' + r.threads.sort((a, b) => b.messages - b.conversations - a.messages + a.conversations)[0].threadId)`,
+    '.replies', 'press:.replies', '#conv-col .msg', panels(`const before = wide('#tv-conv');
+      key('.edge-conv', 'ArrowLeft');
+      await is('the wider conversation', () => wide('#tv-conv'), before + rem);`)], '#tv-conv'],
+  ['width-touch', 'chat/t180', '.msg', ['touch:', 'size:1024', 'go:Promise.resolve("chat/t180")', '.msg', HANDLES,
+    'press:#tv-info-btn', HANDLES, 'press:.replies', '#conv-col .msg', HANDLES, 'size:1440', HANDLES]],
+  ['width-touch-map', 'map?view=map', '.mp-svg .mp-name', ['touch:', 'size:1024', 'go:Promise.resolve("map?view=map")', '.mp-svg .mp-name', HANDLES]],
+  ['names-under-a-finger', 'chat/t180', '.msg', ['touch:', 'go:Promise.resolve("chat/t180")', '.msg', NAMES]],
+  ['map-new-tab', 'map?view=map', '.mp-svg .mp-name', ['newtab:.mp-svg a.mp-point']],
+  ['width-map', 'map?view=map', '.mp-svg .mp-name', [panels(`const before = wide('.mp-side');
+    key('.edge-map', 'ArrowLeft', true);
+    await is('the wider list beside the map', () => wide('.mp-side'), before + 4 * rem);`)]],
   ['handoff-session', 'session/api-builder', '.att, .panel', HANDOFF],
   // The summary comes into sight: its heading is at the top of the page and inside the window.
   ['handoff-summary', 'session/api-builder', '.att, .panel', [...HANDOFF, 'press:.ho-summary ~ .win-foot button:last-child',
@@ -292,7 +1011,7 @@ const PARTS = '.num, .dot, .mdot';
 const NO_TIP = [
   ['.pal-item', 'a search result or command: its row shows what it is, where it leads and its key'],
   ['.menu .mi, .menu .mi .mdot', 'a menu choice: its words and second line say what it does'],
-  ['#threadlist [role=option]', 'a thread row: it shows subject, last line, people and time, and a press opens it'],
+  ['#threadlist-wrap [role=option]', 'a row of the list: it shows subject or words, people and time, and a press opens it'],
   ['.tr-a', 'a row of the tree, as a thread row: title, purpose, count, time and who is waited for, and a press opens it'],
   ['.who-name', 'a name leads to its page; cut, or under a display name, it shows the whole name and the handle'],
   ['#confirm-cancel, #confirm-ok, .win-foot [data-close]', 'the two answers of a question and Cancel: the words say it all'],
@@ -346,16 +1065,37 @@ const HELPERS = `window.__c = {
     for (const n of (document.querySelector(scope) || document.body).querySelectorAll('[data-tip]')) {
       if (!this.seen(n) || n.disabled) continue;
       const inside = (r) => r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
-      if (!inside(n.getClientRects()[0])) n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-      const r = n.getClientRects()[0];
-      const x = r.left + r.width / 2, y = r.top + r.height / 2;
-      const hit = document.elementFromPoint(x, y)?.closest('a, button');
-      if (!hit || hit.contains(n) || n.contains(hit)) continue;
-      // Its own box is elsewhere: only what it stretches over the rest is here.
+      const show = () => n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const look = () => {
+        const r = n.getClientRects()[0];
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const hit = document.elementFromPoint(x, y)?.closest('a, button');
+        return { x, y, hit: hit && !hit.contains(n) && !n.contains(hit) ? hit : null };
+      };
+      if (!inside(n.getClientRects()[0])) show();
+      // Under a foot that stands still while its window scrolls: scrolled up, it is free.
+      if (look().hit) show();
+      const { x, y, hit } = look();
+      if (!hit) continue;
+      // Its own box is elsewhere: only what it stretches over the rest is here. A hit at its very edge is within a px of it.
       const own = hit.getBoundingClientRect();
-      if (x < own.left || x > own.right || y < own.top || y > own.bottom) found.push(this.name(n) + ' under ' + this.name(hit));
+      if (x < own.left - 1 || x > own.right + 1 || y < own.top - 1 || y > own.bottom + 1) found.push(this.name(n) + ' under ' + this.name(hit));
     }
     return found;
+  },
+  // Letters that do not stand in the middle of their round picture.
+  off(scope) {
+    const root = document.querySelector(scope) || document.body;
+    return [...root.querySelectorAll('.av')].filter((n) => this.seen(n)).flatMap((n) => {
+      const words = document.createRange();
+      const letters = [...n.childNodes].filter((c) => !c.matches?.('.pd, svg') && c.textContent.trim());
+      if (!letters.length) return [];
+      words.setStartBefore(letters[0]);
+      words.setEndAfter(letters.at(-1));
+      const [a, b] = [words.getBoundingClientRect(), n.getBoundingClientRect()];
+      const [x, y] = [a.left + a.right - b.left - b.right, a.top + a.bottom - b.top - b.bottom].map((d) => d / 2);
+      return Math.max(Math.abs(x), Math.abs(y)) > 1 ? [n.textContent + ' ' + x.toFixed(1) + ' and ' + y.toFixed(1) + ' px, in ' + this.name(n.parentElement)] : [];
+    });
   },
   // What lies over the left or right edge of the screen and is not in something that scrolls sideways.
   outside(scope) {
@@ -440,7 +1180,8 @@ const HELPERS = `window.__c = {
       if (!n.dataset || !this.tipped(n) || !this.seen(n) || n.disabled) continue;
       if (n.classList.contains('av') && n.parentElement.textContent.includes(n.dataset.tip)) continue;
       const r = n.getClientRects()[0];
-      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      // Whole pixels, as the pointer goes to them: a line is one wide.
+      const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
       // The foot of a day is where the tooltip of an empty one stands.
       if (n.matches('.bar') && r.bottom > innerHeight) continue;
       const at = document.elementFromPoint(x, y);
@@ -468,7 +1209,14 @@ async function notices({ newPage, send }) {
   await send('Browser.grantPermissions', { browserContextId, origin: await run('location.origin'), permissions: ['notifications'] });
   await run(`localStorage.setItem('murmur-notify', '1')`);
   await (await newPage({ browserContextId })).page('Page.bringToFront');
-  const shown = async (want) => {
+  // Chrome forgets a notification that is being shown while somebody asks for them, so the page first has to say that it told of the message.
+  const told = async (id) => {
+    for (let left = 60; left > 0 && !await run(`Number((localStorage.getItem('murmur-told') || '').split(' ')[1]) >= ${id}`); left--) {
+      await new Promise((done) => setTimeout(done, 200));
+    }
+  };
+  const shown = async (want, id) => {
+    await told(id);
     let got;
     for (let left = 60; left > 0; left--) {
       got = await run(`navigator.serviceWorker.getRegistration('/notices/').then((r) => r ? r.getNotifications() : [])
@@ -479,21 +1227,32 @@ async function notices({ newPage, send }) {
     failed.push(`notices: "${got}", not "${want}"`);
   };
   const ask = (text) => run(`import('/state.js').then(({ state }) => window.murmurDemo.post(180, 'api-lead', ${JSON.stringify(text)}, { [state.owner]: 'delivered' }, { kind: 'question' }).id)`);
+  // What waits when a browser looks for the first time is no news to it.
+  await told(0);
   const id = await ask('Which region first?\nThe second line.');
-  await shown('api-lead in @team-api | Which region first? | murmur-thread-180');
-  await run(`fetch('/api/reply', { method: 'POST', body: JSON.stringify({ messageId: ${id}, body: 'The north one.' }) }).then(() => 0)`);
-  await shown('');
-  await ask('And then?');
-  await shown('api-lead in @team-api | And then? | murmur-thread-180');
+  await shown('api-lead in @team-api | Which region first? | murmur-thread-180', id);
+  const reply = await run(`fetch('/api/reply', { method: 'POST', body: JSON.stringify({ messageId: ${id}, body: 'The north one.' }) })
+    .then((r) => r.json()).then((r) => r.messageId)`);
+  await shown('', reply);
+  const next = await ask('And then?');
+  await shown('api-lead in @team-api | And then? | murmur-thread-180', next);
+  // What a question took in is done: the notice is the question's, once.
+  const joined = await run(`(async () => { const { state } = await import('/state.js');
+    const m = window.murmurDemo.post(180, 'api-lead', 'Which of the two?', { [state.owner]: 'delivered' }, { kind: 'question', joins: ${next} });
+    await fetch('/api/ack', { method: 'POST', body: JSON.stringify({ ids: [${next}] }) });
+    return m.id; })()`);
+  await shown('api-lead in @team-api | Which of the two? | murmur-thread-180', joined);
   await goto('groups');
   await new Promise((done) => setTimeout(done, 1000));
-  await shown('api-lead in @team-api | And then? | murmur-thread-180');
+  await shown('api-lead in @team-api | Which of the two? | murmur-thread-180', joined);
 }
-async function check({ newPage, listeners }, size, [link, file, ready], state) {
-  const where = `${state?.[0] ?? link} at ${String(size.width)}`;
+async function check({ newPage, listeners, send }, size, [link, file, ready], state) {
+  const where = `${state?.[0] ?? link} at ${String(size.width)}${size.text ? ` with ${String(size.text)} px text` : ''}`;
   const wrong = [];
   const errors = [];
-  const { sessionId, page, goto, close } = await newPage({ newWindow: true });
+  // What a browser keeps is shared by its pages: a state that keeps widths has a browser of its own.
+  const own = state?.[0].startsWith('width-') ? await send('Target.createBrowserContext') : {};
+  const { sessionId, page, goto, close } = await newPage({ ...own, newWindow: true });
   const listen = (m) => {
     if (m.sessionId !== sessionId) return;
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
@@ -528,6 +1287,8 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
   };
   const edges = (scope, what) => timed('edges', async () => {
     for (const n of new Set(await run(`window.__c.outside(${JSON.stringify(scope)})`))) fail(`${what}over the edge of the screen: ${n}`);
+    for (const n of new Set(await run(`window.__c.off(${JSON.stringify(scope)})`))) fail(`${what}letters out of the middle: ${n}`);
+    for (const n of await run(`[...document.querySelectorAll('.tabs')].filter((n) => n.scrollHeight > n.clientHeight).map((n) => window.__c.name(n))`)) fail(`${what}a finger drags it up and down: ${n}`);
   });
   const audit = (scope, what) => timed('words', async () => {
     await edges(scope, what);
@@ -561,7 +1322,7 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
   const shown = async () => {
     const got = await until('() => window.__c.place() !== null', 1000);
     // A row slides aside under the pointer: its tooltip stands once the row does.
-    return got === null ? 'no tooltip' : await until('() => window.__c.place() === ""', 500) === null ? run('window.__c.place()') : '';
+    return got === null ? 'no tooltip' : await until('() => window.__c.place() === ""', 2000) === null ? run('window.__c.place()') : '';
   };
   // Pointer from one to the next, as a reader does: the first waits, the rest follow at once.
   const hover = (scope, what, most) => timed('pointer', async () => {
@@ -833,6 +1594,59 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
       n?.click(); return !!n; }`, 3000);
     if (!found) fail(`nothing to press: ${selector}`);
   };
+  // Enter goes down on it and repeats, as from a key that is held.
+  const hold = async (selector) => {
+    await run(`document.querySelector(${quoted(selector)}).focus()`);
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    for (const autoRepeat of [false, true, true, true]) await page('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r', autoRepeat });
+    await page('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+  };
+  // A press that loads another document: it gets the same start as a page that is gone to.
+  const leave = async (selector) => {
+    const loaded = new Promise((done) => {
+      const l = (m) => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') { listeners.delete(l); done(); } };
+      listeners.add(l);
+    });
+    await press(selector);
+    await loaded;
+    await run(HELPERS);
+  };
+  // A handle out of sight, as on a phone, is left alone.
+  const tap = async (selector) => {
+    const at = await run(`(() => { const r = document.querySelector(${quoted(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await page('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    await page('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  const drag = async (selector, by) => {
+    const at = await run(`(() => { const n = document.querySelector(${quoted(selector)}); if (!n?.checkVisibility()) return null;
+      const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    if (!at) return;
+    const held = { button: 'left', buttons: 1, clickCount: 1 };
+    await mouse(at.x, at.y);
+    await mouse(at.x, at.y, 'mousePressed', held);
+    for (let i = 1; i <= 4; i++) await mouse(at.x + Number(by) * i / 4, at.y, 'mouseMoved', held);
+    await mouse(at.x + Number(by), at.y, 'mouseReleased', held);
+  };
+  // A click with Cmd or Ctrl on a link of the drawing is the browser's own: the page stays, the link opens beside it.
+  const newTab = async (selector) => {
+    const found = await until(`() => { for (const a of document.querySelectorAll(${quoted(selector)})) {
+      const r = a.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (a.contains(document.elementFromPoint(x, y))) return { x, y, href: a.getAttribute('href'), here: location.pathname };
+    } return null; }`, 3000);
+    if (!found) return fail(`nothing to click: ${selector}`);
+    const held = { button: 'left', clickCount: 1, modifiers: process.platform === 'darwin' ? 4 : 2 };
+    await mouse(found.x, found.y);
+    await mouse(found.x, found.y, 'mousePressed', { ...held, buttons: 1 });
+    await mouse(found.x, found.y, 'mouseReleased', held);
+    let tab;
+    for (let left = 80; !tab && left > 0; left--) {
+      await wait(25);
+      tab = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'page' && t.url.endsWith(found.href));
+    }
+    if (tab) await send('Target.closeTarget', { targetId: tab.targetId }); else fail(`no new tab for ${found.href}`);
+    if (await run('location.pathname') !== found.here) fail(`the click with a key held left ${found.here}`);
+  };
   const reachState = async ([name, , , steps, into]) => {
     await load();
     for (const step of steps) {
@@ -840,6 +1654,14 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
       else if (step.startsWith('run:')) await run(step.slice(4));
       else if (step.startsWith('init:')) await page('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
       else if (step.startsWith('press:')) await press(step.slice(6));
+      else if (step.startsWith('hold:')) await hold(step.slice(5));
+      else if (step.startsWith('leave:')) await leave(step.slice(6));
+      else if (step.startsWith('size:')) await page('Emulation.setDeviceMetricsOverride', { ...size, width: Number(step.slice(5)), deviceScaleFactor: 1, mobile: false });
+      else if (step.startsWith('drag:')) await drag(...step.slice(5).split(' '));
+      else if (step.startsWith('newtab:')) await newTab(step.slice(7));
+      else if (step.startsWith('tap:')) await tap(step.slice(4));
+      else if (step.startsWith('key:')) await key(step.slice(4), { ArrowDown: 40 }[step.slice(4)]);
+      else if (step === 'touch:') await page('Emulation.setTouchEmulationEnabled', { enabled: true });
       else if (step.startsWith('no:')) {
         if (await run(`[...document.querySelectorAll(${quoted(step.slice(3))})].some((n) => window.__c.seen(n))`)) fail(`shows ${step.slice(3)}`);
       }
@@ -867,8 +1689,9 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
 
   try {
     await page('Log.enable');
-    await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: size === NARROW });
-    await page('Emulation.setTouchEmulationEnabled', { enabled: size === NARROW });
+    await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: onlyEdges(size) });
+    await page('Emulation.setTouchEmulationEnabled', { enabled: onlyEdges(size) });
+    if (size.text) await page('Page.setFontSizes', { fontSizes: { standard: size.text } });
     await page('Emulation.setFocusEmulationEnabled', { enabled: true });
     await page('Page.addScriptToEvaluateOnNewDocument', { source: quiet });
     if (state) {
@@ -878,7 +1701,9 @@ async function check({ newPage, listeners }, size, [link, file, ready], state) {
       return `${wrong.length ? 'FAIL' : 'ok  '} ${where}${wrong.map((w) => `\n       ${w}`).join('')}`;
     }
     await timed('load', load);
-    if (size === NARROW) {
+    if (onlyEdges(size)) {
+      const text = await run('parseFloat(getComputedStyle(document.documentElement).fontSize)');
+      if (text !== (size.text ?? 16)) fail(`the text is ${String(text)} px`);
       await settled();
       await edges('body', '');
       failed.push(...wrong.map((w) => `${where}: ${w}`));
@@ -941,7 +1766,9 @@ let opened = 0;
 const jobs = SIZES.flatMap((size) => [...(size.width === 1024 ? [] : PAGES.map((p) => [size, p])),
   ...STATES.map((s) => [size, [s[1], s[1].split(/[/?]/)[0], s[2]], s])]);
 const over = STATES.find(([name]) => name === 'thread-commits-all');
-jobs.push([BETWEEN, [over[1], 'chat', over[2]], over], ...PAGES.map((p) => [NARROW, p]));
+const whole = STATES.find(([name]) => name === 'answers-whole');
+jobs.push([{ width: 320, height: 700 }, [whole[1], whole[1], whole[2]], whole]);
+jobs.push([BETWEEN, [over[1], 'chat', over[2]], over], ...PAGES.flatMap((p) => [[NARROW, p], [BIG, p]]));
 // The window of a handoff is pictured on the narrowest phones too.
 if (SHOTS) jobs.push(...STATES.filter(([name]) => name.startsWith('handoff')).map((s) => [NARROW, [s[1], 'session', s[2]], s]));
 await withChrome('murmur-ui-check-', async (bus) => {

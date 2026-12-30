@@ -39,6 +39,7 @@ export function noteMessage(m) {
 export async function loadInbox() {
   state.inbox = await api('/api/inbox');
   state.inbox.threads.forEach((t) => (t.messages || []).forEach(noteMessage));
+  redraw('inbox');
   redraw('people');
   redraw('list');
   if (state.thread) redraw('head');
@@ -55,6 +56,11 @@ export async function loadGroups() {
   if (state.thread) redraw('thread-head');
   if (state.dock) state.dock.paint();
 }
+/** What the owner pinned, newest first. */
+const takePins = ({ pins }) => { state.pins = pins; redraw('pins'); };
+export async function loadPins() { takePins(await api('/api/pins')); }
+/** what: { threadId } or { messageId }. The answer holds every pin, so the page shows it at once. */
+export async function pinCall(what, on) { takePins(await api('/api/pin', { method: 'POST', body: { ...what, on } })); }
 export async function loadSettings() {
   state.settings = await api('/api/settings');
   return state.settings;
@@ -122,6 +128,9 @@ export async function reloadAll() {
   const threads = loadThreads();
   const inbox = loadInbox();
   const groups = loadGroups();
+  // Not one of those that say whether the broker is there: one from before pins refuses it.
+  // And after the thread the page opens with: a browser sends six at a time, and the seventh waits for a slow one.
+  if (asks.includes('pins')) setTimeout(() => loadPins().catch(() => {}));
   healthSoon();
   if (started === undefined) {
     started = Promise.all([status, groups]);
@@ -137,7 +146,7 @@ export async function reloadAll() {
     redraw('list'); redraw('people');
   }
 }
-const LOADERS = { status: loadStatus, threads: loadThreads, inbox: loadInbox, groups: loadGroups };
+const LOADERS = { status: loadStatus, threads: loadThreads, inbox: loadInbox, groups: loadGroups, pins: loadPins };
 function round(asks = Object.keys(LOADERS)) {
   Promise.allSettled(asks.map((a) => LOADERS[a]()));
   healthSoon();
@@ -200,6 +209,11 @@ export async function threadUpdate(id, patch, o = {}) {
   if (!o.quiet) { redraw('list'); redraw('thread-head'); }
   return r;
 }
+/** The owner's unanswered messages, oldest first. */
+export const owed = () => (state.inbox ? state.inbox.threads : [])
+  .flatMap((t) => t.messages.map((m) => Object.assign({ threadId: t.threadId }, m))).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+/** The first of `list` that comes after `at`, and after the last the first again; `at`: the one that is open, or null. */
+export const nextWaiting = (list, at) => list.find((m) => at && (m.createdAt - at.createdAt || m.id - at.id) > 0) ?? list[0] ?? null;
 /* Waiting on the owner: delivered to them and not yet acknowledged or replied to. 'unknown' is a live message
    whose states are still being read; the owner being a recipient means it is waiting. */
 const WAIT_STATES = new Set(['queued', 'sent', 'delivered', 'unknown']);
@@ -212,9 +226,18 @@ export function threadWaitingIds(t) {
   if (e) (e.messages || []).forEach((m) => ids.add(m.id));
   return [...ids];
 }
+/** What of the owner's was answered without a box waits no more, also before the next load says so. */
+export function answered(id) {
+  for (const m of state.thread ? loadedOf(state.thread) : []) {
+    if (m.id !== id) continue;
+    for (const d of m.deliveries || []) if (d.recipient === state.owner) d.state = 'replied';
+    redraw('foot', m);
+  }
+}
 /** Ack message ids for the owner, patch what is on screen, refresh the queue. Returns how many were marked. */
 export async function markDone(ids, opts = {}) {
   if (!ids.length) return 0;
+  redraw('settled', ids);
   const res = await api('/api/ack', { method: 'POST', body: { ids } });
   const acked = res && res.acknowledged ? res.acknowledged : [];
   const n = acked.length;

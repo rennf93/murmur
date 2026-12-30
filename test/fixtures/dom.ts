@@ -2,7 +2,7 @@
 // no layout, and a selector is one tag or class.
 import { vi } from 'vitest';
 
-export interface FakeEvent { type?: string; key?: string; metaKey?: boolean; relatedTarget?: Fake | null; preventDefault?: () => void; stopPropagation?: () => void }
+export interface FakeEvent { type?: string; key?: string; repeat?: boolean; currentTarget?: Fake; metaKey?: boolean; relatedTarget?: Fake | null; button?: number; clientX?: number; detail?: number; pointerId?: number; shiftKey?: boolean; preventDefault?: () => void; stopPropagation?: () => void }
 type Listener = (e: FakeEvent) => unknown;
 
 export class Fake {
@@ -18,6 +18,8 @@ export class Fake {
   disabled = false;
   inert = false;
   offsetHeight = 0;
+  /** How wide a test says it is drawn, in px. */
+  width = 0;
   scrollHeight = 0;
   private own = '';
 
@@ -34,6 +36,7 @@ export class Fake {
   set textContent(text: string) { this.replaceChildren(); this.own = text; }
   get children(): Fake[] { return this.childNodes.filter((c) => c.tag !== '#text'); }
   get firstElementChild(): Fake | null { return this.children[0] ?? null; }
+  get firstChild(): Fake | null { return this.childNodes[0] ?? null; }
   get lastChild(): Fake | null { return this.childNodes.at(-1) ?? null; }
   get lastElementChild(): Fake | null { return this.children.at(-1) ?? null; }
   get childElementCount(): number { return this.children.length; }
@@ -81,10 +84,11 @@ export class Fake {
   }
   contains(other: Fake | null): boolean { return other !== null && (other === this || this.contains(other.parent)); }
   private matches(selector: string): boolean {
-    const found = /^(?::scope > )?(\w*)((?:\.[\w-]+)*)(?:\[data-k="(.*)"\])?$/.exec(selector);
+    if (selector === '[inert]') return this.inert || 'inert' in this.attrs;
+    const found = /^(?::scope > )?(\w*)(?:#([\w-]+))?((?:\.[\w-]+)*)(?:\[data-k="(.*)"\])?$/.exec(selector);
     if (!found) return false;
-    const [, tag, classes, key] = found as unknown as [string, string, string, string | undefined];
-    return (!tag || this.tag === tag) && (key === undefined || this.dataset.k === key) && classes.split('.').filter(Boolean).every((c) => this.classList.contains(c));
+    const [, tag, id, classes, key] = found as unknown as [string, string, string | undefined, string, string | undefined];
+    return (!id || this.attrs.id === id) && (!tag || this.tag === tag) && (key === undefined || this.dataset.k === key) && classes.split('.').filter(Boolean).every((c) => this.classList.contains(c));
   }
   querySelectorAll(selector: string): Fake[] {
     return this.children.flatMap((c) => [...(c.matches(selector) ? [c] : []), ...c.querySelectorAll(selector)]);
@@ -94,6 +98,7 @@ export class Fake {
   addEventListener(type: string, fn: Listener): void { (this.listeners[type] ??= []).push(fn); }
   removeEventListener(): void {}
   dispatch(type: string, e: FakeEvent = {}): void { for (const fn of this.listeners[type] ?? []) fn({ preventDefault() {}, stopPropagation() {}, ...e }); }
+  dispatchEvent(e: Event): void { this.dispatch(e.type); }
   click(): void { if (!this.disabled) this.dispatch('click'); }
   type(value: string): void { this.value = value; this.dispatch('input'); }
   focus(): void {
@@ -102,8 +107,14 @@ export class Fake {
     this.dispatch('focus');
   }
   scrollIntoView(): void {}
+  setSelectionRange(): void {}
+  getBoundingClientRect(): { width: number } { return { width: this.width }; }
+  setPointerCapture(): void {}
   getClientRects(): number[] { return this.isConnected ? [1] : []; }
 }
+
+/** No layout here, so nothing ever changes size. */
+export class FakeResizeObserver { observe(): void {} disconnect(): void {} }
 
 function text(value: string): Fake {
   const node = new Fake('#text');
@@ -118,7 +129,7 @@ export function fakeBrowser(): Fake {
   page.body = new Fake('body');
   page.activeElement = page.body;
   const kept = new Map<string, string>();
-  const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } };
+  const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, String(v)); }, removeItem: (k: string) => { kept.delete(k); } };
   vi.stubGlobal('window', { matchMedia: () => ({ matches: true }), addEventListener: () => {}, removeEventListener: () => {} });
   vi.stubGlobal('document', {
     createElement: (tag: string) => new Fake(tag),
@@ -126,6 +137,7 @@ export function fakeBrowser(): Fake {
     createTextNode: text,
     documentElement: { dataset: {} },
     querySelector: () => null,
+    querySelectorAll: (selector: string) => page.body.querySelectorAll(selector),
     addEventListener: () => {},
     contains: (n: Fake) => n.isConnected,
     get activeElement() { return page.activeElement; },
@@ -138,5 +150,7 @@ export function fakeBrowser(): Fake {
   vi.stubGlobal('sessionStorage', storage);
   vi.stubGlobal('requestAnimationFrame', (fn: () => void) => { fn(); });
   vi.stubGlobal('innerHeight', 900);
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+  vi.stubGlobal('getComputedStyle', () => ({ fontSize: '16px' }));
   return page.body;
 }

@@ -2,14 +2,14 @@
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
 import {
-  COMPACTED_SAYS, CONTEXT_SAYS, GROUP_SAYS, SHORT, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl
+  COMPACTED_SAYS, CONTEXT_SAYS, SHORT, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl
 } from '../format.js';
 import { once, openMenu } from '../windows.js';
 import { ALL, downloadBtn } from '../download.js';
 import { asked, group, session, sessions as listAt, withAsked } from '../links.js';
 import { handed } from '../handover.js';
 import { prefs } from '../prefs.js';
-import { avatar } from '../people.js';
+import { avatar, groupTip } from '../people.js';
 import { openComposer } from '../compose.js';
 import { OLD, STATE_WORD, cut, draw, failure, layoutSwitch, load, loaded, meter, muted, none, rowLink } from '../rows.js';
 import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, sessions, setRepaint } from '../session-actions.js';
@@ -119,15 +119,16 @@ function filterMenu(anchor, label, key, values) {
 const pickBox = (p) => h('input', { type: 'checkbox', class: 'cb', 'data-k': 'c:' + p.handle, 'aria-label': 'Select ' + nameOf(p.handle),
   tip: 'Pick it for an action on several; Shift+Click takes a range',
   checked: view.picked.has(p.handle), onclick: (e) => pick(p.handle, e.shiftKey) });
+const underName = (p) => (p.display ? p.handle : clientName(p.client) || 'Unknown client');
 /** The face and the name. Following the link takes the face along to the session's page. */
-function whoBox(p) {
+function whoBox(p, folder) {
   const av = avatar(p.handle, '', p.presence);
   if (p.handle === opened) av.classList.add('hero');
   const travel = () => { for (const x of table.body.querySelectorAll('.hero')) x.classList.remove('hero'); av.classList.add('hero'); opened = p.handle; };
   const node = h('div', { class: 'who' }, av, h('div', null,
     h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, tip: nameTip(p.handle) },
       h('span', { class: 'clip', text: nameOf(p.handle) })),
-    h('small', { class: 'clip', text: p.display ? p.handle : clientName(p.client) || 'Unknown client' })));
+    h('small', { class: 'clip', text: underName(p) }), folder));
   return { node, travel };
 }
 const machineText = (p) => (p.machine ? cut(machineOf(p.machine)) : muted('Unknown'));
@@ -135,7 +136,7 @@ const folderText = (p) => (p.cwd ? cut(baseName(p.cwd), p.cwd) : muted('Unknown'
 function groupBadges(p) {
   const gs = groupsOf(p.handle).map((g) => g.name);
   if (!gs.length) return muted('None');
-  return [h('a', { class: 'badge', href: group(gs[0]), tip: GROUP_SAYS }, cut(gs[0])),
+  return [h('a', { class: 'badge', href: group(gs[0]), tip: groupTip(gs[0]) }, cut(gs[0])),
     gs.length > 1 ? h('button', { type: 'button', class: 'badge num', 'data-k': 'g:' + p.handle, 'aria-label': (gs.length - 1) + ' more, show all groups',
       tip: (gs.length - 1) + ' more, show all groups',
       text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', href: group(g) })),
@@ -158,12 +159,14 @@ const actButton = (p) => h('button', { type: 'button', class: 'icon-btn sm', 'da
 
 const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
 function sessionRow(p) {
-  const who = whoBox(p);
+  // Where the table has no room for the folder's column, it goes before what the line under the name says.
+  const who = whoBox(p, h('small', { class: 'clip fold-mid', tip: [p.machine && machineOf(p.machine), p.cwd, underName(p)].filter(Boolean).join(' \u00b7 '),
+    text: (p.cwd ? baseName(p.cwd) : 'Unknown folder') + ' \u00b7 ' + underName(p) }));
   const row = h('tr', { class: view.picked.has(p.handle) ? 'on' : null },
     h('td', { class: 'pick-cell' }, pickBox(p)),
     h('td', { class: 'who-cell' }, who.node, h('div', { class: 'cmp-mid' }, compactedBox(p))),
     cell('State', 's-cell', stateCell(p)),
-    cell('Machine', null, machineText(p)),
+    cell('Machine', 'machine-cell', machineText(p)),
     cell('Folder', 'xl', folderText(p)),
     cell('Groups', null, groupBadges(p)),
     cell('Unanswered', 'r', meter(p)),
@@ -197,7 +200,7 @@ const asCards = (list) => [h('label', { class: 'card-all' }, selectAll(list, 'cb
 function asTable(list) {
   const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
   return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th(selectAll(list, 'cb'), 'pick-cell'),
-    th('Session'), th('State'), th('Machine'), th('Folder', 'xl'), th('Groups'), th('Unanswered', 'r'),
+    th('Session'), th('State'), th('Machine', 'machine-cell'), th('Folder', 'xl'), th('Groups'), th('Unanswered', 'r'),
     h('th', { class: 'r cmp-cell', scope: 'col', 'aria-sort': view.sort ? 'descending' : null }, sortButton('th-sort')),
     th(h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, list.map(sessionRow)));
 }

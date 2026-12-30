@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, openSync, readFileSync, readSync, rmSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { Server, Socket, createConnection, createServer } from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 import { readToken } from './config.js';
@@ -9,13 +10,14 @@ import { nativeSend } from './native.js';
 import { Assistant, BAD_KEY, validKey } from './assistant.js';
 import { Commits } from './commits.js';
 import { handoff } from './handoff.js';
+import { FILES_TOTAL_MAX, FILE_MAX, FILE_PIECE, UNSENT_MS, cleanName, clearOld, diskName, keepFile, shaOf, sizeText, typeOf } from './files.js';
 import { RULES as SUMMARY_RULES, SCHEMA as SUMMARY_SCHEMA, summaryOf } from './handoff-summary.js';
 import { PROVIDERS } from './models.js';
 import type { Models, ToolOptions } from './models.js';
 import { Ntfy } from './ntfy.js';
 import type { NativeSendResult } from './native.js';
 import { ProofWatcher } from './proof.js';
-import type { MessageRow, SessionRow, Store } from './store.js';
+import type { MessageRow, SessionRow, Store, ThreadFilters } from './store.js';
 import { defaultWake } from './wake.js';
 import type { WakeFn } from './wake.js';
 import {
@@ -51,6 +53,8 @@ import type {
   DeliveryMode,
   ErrorCode,
   FetchPushResult,
+  FileGetResult,
+  FilePutResult,
   GroupAction,
   GroupsResult,
   HandoffResult,
@@ -65,6 +69,7 @@ import type {
   NotificationEvent,
   NotificationPayload,
   PeerResult,
+  PinsResult,
   PushEvent,
   PruneResult,
   PushPayload,
@@ -112,6 +117,8 @@ import type {
 // the broker drives it and owns the sockets.
 
 export interface BrokerOptions {
+  // The most the contents of all files may take; the tests set it low.
+  fileTotalMax?: number;
   paths: MurmurPaths;
   store: Store;
   core: MurmurCore;
@@ -141,11 +148,15 @@ interface ConnState {
   dashboard: boolean;
   // An export's connection, as its last register said: nothing it gets counts as served.
   export: boolean;
+  // The command line's, as its last register said.
+  cli: boolean;
   // Long-lived connections (mcp, adapter) count as presence; cli and hook
   // connections only carry an identity for their own requests.
   live: boolean;
   // An adapter that turns push events into user messages in its session.
   listening: boolean;
+  // A session start was answered and its pull is still to come: the length of the start text.
+  intro?: number;
   // It announced its session over this connection while listening: an adapter
   // that lives exactly as long as its session (hummin, opencode).
   ownsSession: boolean;
@@ -155,6 +166,8 @@ interface ConnState {
   // The host process this connection runs under, when it said so. An open
   // long-lived connection keeps that host's session alive (core.hostConnected).
   host: HostRef | null;
+  // The file being uploaded over this connection; it goes with it.
+  upload: { name: string; size: number; got: number; pieces: Buffer[] } | null;
   // Bytes of the not yet complete trailing line, for the 1 MiB line guard.
   pendingBytes: number;
   // Waiters registered by this connection, so close can clear their timers.
@@ -188,7 +201,7 @@ const SESSION_EVENTS: readonly HookEvent[] = [...HOOK_EVENTS, 'ask', 'answered']
 const DELIVERY_MODES: readonly DeliveryMode[] = ['push', 'notify', 'silent'];
 const THREAD_STATES: readonly ThreadState[] = ['open', 'resolved'];
 const VERDICTS: readonly Verdict[] = ['agree', 'disagree', 'info', 'choice'];
-const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters'];
+const GROUP_ACTIONS: readonly GroupAction[] = ['create', 'list', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters', 'about'];
 const WAIT_UNTILS: readonly WaitUntil[] = ['all_replied', 'any_replied'];
 
 // What each answer counts as; a request not listed counts nothing.
@@ -216,6 +229,7 @@ const COUNT_MAX = 1_000_000_000_000;
 
 // Wire guard: no single request line may exceed 1 MiB.
 const MAX_LINE_BYTES = 1024 * 1024;
+const SWEEP_FILES_MS = 60 * 60_000;
 
 function badRequest(message: string): MurmurError {
   return new MurmurError('bad_request', message);
@@ -437,6 +451,9 @@ export class Broker {
   private refusedTotal = 0;
   private readonly version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
   private stopped = false;
+  private readonly filesDir: string;
+  private readonly fileTotalMax: number;
+  private sweeping: NodeJS.Timeout | undefined;
   // Told of changes by whoever builds core's events.
   readonly ntfy: Ntfy;
   readonly assistant: Assistant;
@@ -454,6 +471,9 @@ export class Broker {
     this.nativeSendFn = opts.nativeSend ?? nativeSend;
     this.wakeFn = opts.wake ?? defaultWake;
     this.core.hasTools = (handle) => this.presence.has(handle);
+    this.filesDir = join(opts.paths.home, 'files');
+    this.fileTotalMax = opts.fileTotalMax ?? FILES_TOTAL_MAX;
+    this.core.filePath = (file) => join(this.filesDir, diskName(file.sha, file.type));
     this.core.hostConnected = (host) =>
       [...this.conns].some((c) => c.live && c.host !== null && this.atRow(c.host, host));
     this.proof = new ProofWatcher((messageId, recipient) => this.onProof(messageId, recipient), opts.proofPollMs);
@@ -502,6 +522,9 @@ export class Broker {
     broker.ntfy.start();
     broker.assistant.start();
     broker.commits.reload();
+    broker.sweepFiles();
+    broker.sweeping = setInterval(broker.sweepFiles.bind(broker), SWEEP_FILES_MS);
+    broker.sweeping.unref();
     return broker;
   }
 
@@ -516,6 +539,7 @@ export class Broker {
   private async stopInner(): Promise<void> {
     this.stopped = true;
     this.proof.stop();
+    clearInterval(this.sweeping);
     // Both take no new work from here on, but may wait long for a call under way: no session is served meanwhile.
     const ended = Promise.all([this.ntfy.stop(), this.assistant.stop(), this.commits.stop()]);
     for (const set of this.waiters.values()) {
@@ -554,11 +578,13 @@ export class Broker {
       via: null,
       dashboard: false,
       export: false,
+      cli: false,
       live: false,
       listening: false,
       ownsSession: false,
       pendingHost: null,
       host: null,
+      upload: null,
       pendingBytes: 0,
       waiters: new Set<Waiter>(),
       chain: Promise.resolve(),
@@ -773,6 +799,15 @@ export class Broker {
       case 'thread':
         this.answer(conn, id, type, this.handleThread(conn, rec));
         return;
+      case 'file-put':
+        this.replyOk(conn.socket, id, this.handleFilePut(conn, rec));
+        return;
+      case 'file-get':
+        this.replyOk(conn.socket, id, this.handleFileGet(conn, rec));
+        return;
+      case 'pin':
+        this.answer(conn, id, type, this.handlePin(conn, rec));
+        return;
       case 'thread-update': {
         const result = await this.handleThreadUpdate(conn, rec);
         this.ntfy.poke();
@@ -784,7 +819,7 @@ export class Broker {
         this.answer(conn, id, type, this.handleSearch(conn, rec));
         return;
       case 'tail':
-        this.replyOk(conn.socket, id, this.handleTail(rec));
+        this.replyOk(conn.socket, id, this.handleTail(conn, rec));
         return;
       case 'collect':
         this.answer(conn, id, type, this.handleCollect(conn, rec));
@@ -859,6 +894,7 @@ export class Broker {
     let resolved: string;
     conn.via = null;
     conn.export = optBool(rec, 'export') === true;
+    conn.cli = kind === 'cli';
     // A rename registers again without these, so only a given value changes them.
     const listen = optBool(rec, 'listen');
     if (host !== undefined) {
@@ -974,6 +1010,10 @@ export class Broker {
       ...(native !== undefined ? { native } : {}),
       compacted,
     });
+    // A goodbye that changed nothing: the session runs on in another process, and nobody is told it left.
+    if (event === 'session-end' && session.state !== 'ended') {
+      return { handle: session.handle };
+    }
     if (before !== null) {
       this.rebind(before.handle, session.handle, session);
     }
@@ -997,12 +1037,17 @@ export class Broker {
       return { handle: session.handle };
     }
     this.proof.recheck(session.handle);
+    // Before the pushes: what the start text says, no pushed message says again.
+    const said = event === 'session-start' ? this.groupsAtStart(session.handle) : {};
+    if (event === 'session-start') {
+      conn.intro = said.intro?.length ?? 0;
+    }
     if (event === 'session-start' || listen) {
       // A session that comes (back) up gets what waited for it.
       await this.pushQueued(session.handle);
     }
     const work = event === 'stop' ? this.commits.askAt(session) : undefined;
-    return { handle: session.handle, ...(event === 'session-start' ? this.groupsAtStart(session.handle) : {}), ...(work === undefined ? {} : { work }) };
+    return { handle: session.handle, ...said, ...(work === undefined ? {} : { work }) };
   }
 
   // The open question of a session in the owner's inbox. It must never fail a
@@ -1094,6 +1139,7 @@ export class Broker {
       newThread?: boolean;
       topic?: string;
       purpose?: string;
+      files?: number[];
       via: string | null;
       dashboard: boolean;
     } = {
@@ -1126,6 +1172,10 @@ export class Broker {
     if (purpose !== undefined) {
       arg.purpose = purpose;
     }
+    const files = optNumberArray(rec, 'files');
+    if (files !== undefined) {
+      arg.files = files;
+    }
     const { result, pushes } = this.core.send(sender, arg);
     // Pushes run before the reply so the sender sees the states they left.
     await this.executePushes(pushes);
@@ -1143,7 +1193,7 @@ export class Broker {
     const verdict = optEnum<Verdict>(rec, 'verdict', VERDICTS);
     const references = optStringArray(rec, 'references');
     const kind = optEnum<MessageKind>(rec, 'kind', MESSAGE_KINDS);
-    const arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via: string | null; to?: string[]; dashboard: boolean } = {
+    const arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via: string | null; to?: string[]; files?: number[]; dashboard: boolean } = {
       messageId,
       body,
       via: conn.via,
@@ -1161,6 +1211,10 @@ export class Broker {
     const to = optStringArray(rec, 'to');
     if (to !== undefined) {
       arg.to = to;
+    }
+    const files = optNumberArray(rec, 'files');
+    if (files !== undefined) {
+      arg.files = files;
     }
     const { result, pushes } = this.core.reply(sender, arg);
     // Notify-mode replies wait as cards for the next prompt, with no notice.
@@ -1203,7 +1257,7 @@ export class Broker {
     for (const message of messages) {
       this.checkWaiters(message.threadId);
     }
-    return { messages };
+    return { messages: this.withFileLines(conn, messages, false) };
   }
 
   private handleInbox(conn: ConnState, rec: Record<string, unknown>): InboxResult {
@@ -1263,11 +1317,16 @@ export class Broker {
     if (messageId === undefined && around === undefined && conn.handle !== null && !conn.export) {
       this.core.sawThread(conn.handle, threadId, view.latestSeq);
     }
+    // The command line prints no purpose and no note, so a read of it tells none.
+    if (conn.handle !== null && !conn.export && !conn.cli) {
+      this.core.readAbout(conn.handle, view);
+    }
     if (messageId !== undefined && optBool(rec, 'replyTo') === true) {
       view.replyTo = this.core.replyTo(messageId, this.requireBoundHandle(conn));
     }
     if (optBool(rec, 'mentions') === true) {
       view.mentions = this.core.mentions(threadId);
+      view.attached = this.core.attached(threadId);
     }
     const radius = optNumber(rec, 'radius') ?? 10;
     const first = (sinceSeq !== null && sinceSeq < 0) || (around !== undefined && around <= radius);
@@ -1278,7 +1337,98 @@ export class Broker {
       ...(messageId === undefined ? {} : { root: this.core.rootOf(messageId) }),
       ...(view.direct === undefined ? {} : { earlier: this.core.earlier(view.direct) }),
     };
-    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(shown, threadId) : shown;
+    shown.messages = this.withFileLines(conn, shown.messages, optBool(rec, 'away') === true);
+    const marked = this.isOwner(conn) ? this.core.withPins(shown, threadId) : shown;
+    return optBool(rec, 'deliveries') === true ? this.core.withDeliveries(marked, threadId) : marked;
+  }
+
+  // A session reads each file of a message under its text; the owner and an export take the files field.
+  // away: what a connection without a handle says of its own machine.
+  private withFileLines<T extends ThreadResult['messages'][number]>(conn: ConnState, messages: T[], away: boolean): T[] {
+    if (conn.export || this.isOwner(conn)) {
+      return messages;
+    }
+    const far = conn.handle === null ? away : !this.core.here(conn.handle);
+    return messages.map((m) => (m.files === undefined || !('body' in m) ? m : { ...m, body: String(m.body) + this.core.fileLines(m.id, far) }));
+  }
+
+  private handleFilePut(conn: ConnState, rec: Record<string, unknown>): FilePutResult {
+    const by = this.requireBoundHandle(conn);
+    const name = reqString(rec, 'name');
+    const size = reqNumber(rec, 'size');
+    const offset = reqNumber(rec, 'offset');
+    const data = reqString(rec, 'data');
+    if (offset === 0) {
+      conn.upload = null;
+      if (size === 0) {
+        throw badRequest('an empty file is refused');
+      }
+      if (size > FILE_MAX) {
+        throw badRequest('a file is at most ' + sizeText(FILE_MAX));
+      }
+      if (!Number.isInteger(size) || size < 0) {
+        throw badRequest('size must be a whole number of bytes');
+      }
+      conn.upload = { name: cleanName(name), size, got: 0, pieces: [] };
+    }
+    const upload = conn.upload;
+    if (upload === null || offset !== upload.got) {
+      throw badRequest('offset must be ' + String(upload?.got ?? 0) + ', what has arrived');
+    }
+    const piece = Buffer.from(data, 'base64');
+    if (upload.got + piece.length > upload.size) {
+      conn.upload = null;
+      throw badRequest('more bytes than the size said');
+    }
+    upload.pieces.push(piece);
+    upload.got += piece.length;
+    if (upload.got < upload.size) {
+      return { got: upload.got };
+    }
+    conn.upload = null;
+    const bytes = Buffer.concat(upload.pieces);
+    const sha = shaOf(bytes);
+    const type = typeOf(bytes);
+    if (!this.store.hasContent(sha) && this.store.contentBytes() + bytes.length > this.fileTotalMax) {
+      throw badRequest('the files are full: ' + sizeText(this.fileTotalMax) + ' in all');
+    }
+    keepFile(this.filesDir, diskName(sha, type), bytes);
+    const file = { name: upload.name, type, size: bytes.length };
+    const id = this.store.addFile({ sha, by, ...file }, Date.now());
+    return { got: bytes.length, file: { id, ...file } };
+  }
+
+  // Whoever may read a message may read its files, and every connection with the token reads every thread.
+  // Before it is sent, only who uploaded it.
+  private handleFileGet(conn: ConnState, rec: Record<string, unknown>): FileGetResult {
+    const fileId = reqNumber(rec, 'fileId');
+    const offset = reqNumber(rec, 'offset');
+    const found = this.store.fileById(fileId);
+    if (found === null || !(found.by === conn.handle || this.store.fileInMessage(fileId))) {
+      throw new MurmurError('unknown_file', 'unknown file: ' + String(fileId));
+    }
+    const { id, name, type, size, sha } = found;
+    if (!Number.isInteger(offset) || offset < 0 || offset > size) {
+      throw badRequest('offset must be 0 to ' + String(size));
+    }
+    const piece = Buffer.alloc(Math.min(FILE_PIECE, size - offset));
+    const fd = openSync(this.core.filePath(found), 'r');
+    try {
+      readSync(fd, piece, 0, piece.length, offset);
+    } finally {
+      closeSync(fd);
+    }
+    return { file: { id, name, type, size }, sha, data: piece.toString('base64'), end: offset + piece.length === size };
+  }
+
+  // Only what was never sent goes, a day after its upload; content goes with its last row.
+  private sweepFiles(): void {
+    const before = Date.now() - UNSENT_MS;
+    for (const gone of this.store.dropUnsentFiles(before)) {
+      // force: already gone is fine.
+      rmSync(this.core.filePath(gone), { force: true });
+    }
+    clearOld(this.filesDir, before, (name) => name.endsWith('.tmp'));
   }
 
   private async handleThreadUpdate(conn: ConnState, rec: Record<string, unknown>): Promise<ThreadInfo> {
@@ -1377,8 +1527,8 @@ export class Broker {
     return deeper === undefined ? found : { ...found, deeper };
   }
 
-  private handleTail(rec: Record<string, unknown>): TailResult {
-    return this.core.tail(reqNumber(rec, 'afterId'), optNumber(rec, 'limit'), optNumber(rec, 'changedAfter'));
+  private handleTail(conn: ConnState, rec: Record<string, unknown>): TailResult {
+    return this.core.tail(reqNumber(rec, 'afterId'), optNumber(rec, 'limit'), optNumber(rec, 'changedAfter'), this.isOwner(conn));
   }
 
   private handleThreads(conn: ConnState, rec: Record<string, unknown>): ThreadListEntry[] {
@@ -1401,9 +1551,7 @@ export class Broker {
     const kinds = optKinds(rec);
     const text = optString(rec, 'text');
     const words = wordsOf(optString(rec, 'words') ?? '');
-    const owner = this.isOwner(conn);
-    const listed = this.core.threadList(Math.min(limit, THREADS_MAX), before, pendingFor, {
-      ...(owner ? { titles: true as const } : {}),
+    return this.threadRows(conn, Math.min(limit, THREADS_MAX), before, pendingFor, {
       ...(group === undefined ? {} : { group }),
       ...(filter === undefined ? {} : { filter }),
       ...(participant === undefined ? {} : { participant }),
@@ -1411,7 +1559,28 @@ export class Broker {
       ...(text === undefined ? {} : { text }),
       ...(words.length === 0 ? {} : { words }),
     });
+  }
+
+  // The rows of a thread list; the owner's carry titles.
+  private threadRows(conn: ConnState, limit: number, before: { lastAt: number; threadId: number } | undefined, pendingFor: string | undefined, filters: ThreadFilters): ThreadListEntry[] {
+    const owner = this.isOwner(conn);
+    const listed = this.core.threadList(limit, before, pendingFor, { ...(owner ? { titles: true as const } : {}), ...filters });
     return owner ? listed.map((t) => ({ ...t, ...this.core.titled(t.threadId) })) : listed;
+  }
+
+  private handlePin(conn: ConnState, rec: Record<string, unknown>): PinsResult {
+    this.requireOwner(conn, 'pins');
+    const threadId = optNumber(rec, 'threadId');
+    const messageId = optNumber(rec, 'messageId');
+    const on = optBool(rec, 'on');
+    if (threadId !== undefined || messageId !== undefined) {
+      if (on === undefined || (threadId !== undefined && messageId !== undefined)) {
+        throw badRequest('a pin takes threadId or messageId, not both, and on');
+      }
+      this.core.pin(threadId, messageId, on);
+    }
+    // The rows carry pending and kinds, as the dashboard's thread list asks for them.
+    return { pins: this.core.pins((ids) => this.threadRows(conn, ids.length, undefined, conn.handle!, { ids })) };
   }
 
   private handleCollect(conn: ConnState, rec: Record<string, unknown>): CollectResult {
@@ -1427,11 +1596,27 @@ export class Broker {
     if (action === 'starters') {
       this.requireOwner(conn, 'sets who starts threads in a group');
     }
+    const about: { description?: string | null; note?: string | null } = {};
+    if (action === 'about') {
+      this.requireOwner(conn, 'changes what a group is for');
+      for (const field of ['description', 'note'] as const) {
+        const value = rec[field];
+        if (value !== undefined && value !== null && typeof value !== 'string') {
+          throw badRequest(field + ' must be a string or null');
+        }
+        if (value !== undefined) {
+          about[field] = value;
+        }
+      }
+    }
     const starters = action === 'starters' ? reqEnum(rec, 'starters', ['all', 'owner'] as const) : undefined;
     const name = optString(rec, 'name');
     // Deleted and made again, the group would have lost its setting.
     if (action === 'delete' && this.core.ownerStarts(name)) {
       this.requireOwner(conn, 'deletes a group in which only they start threads');
+    }
+    if (action === 'delete' && this.core.hasAbout(name)) {
+      this.requireOwner(conn, 'deletes a group that has a description or a note');
     }
     const members = optStringArray(rec, 'members');
     const to = optString(rec, 'to');
@@ -1441,6 +1626,7 @@ export class Broker {
       ...(rec.threadId === undefined ? {} : { threadId: reqNumberOrNull(rec, 'threadId') }),
       ...(detail === undefined ? {} : { detail }),
       ...(starters === undefined ? {} : { starters }),
+      ...about,
     });
     // The group's topic goes with its name, or with the group.
     const bare = (v: string): string => v.replace(/^@/, '');
@@ -1575,13 +1761,11 @@ export class Broker {
   }
 
   private groupsAtStart(handle: string): Pick<SessionResult, 'intro'> {
-    const groups = this.core.groupsOf(handle);
-    if (groups.length === 0) {
+    const { named, notes } = this.core.groupsAtStart(handle);
+    if (named.length === 0) {
       return {};
     }
-    const answerOnly = this.core.answerOnly(handle);
-    const named = groups.map((g) => '@' + g + (answerOnly.includes(g) ? ' (only ' + this.ownerHandle() + ' starts threads there)' : ''));
-    return { intro: 'murmur: you are ' + handle + ', in ' + named.join(', ') + '. Write to a group by that name.' };
+    return { intro: 'murmur: you are ' + handle + ', in ' + named.join(', ') + '. Write to a group by that name.' + notes };
   }
 
   private requireOwner(conn: ConnState, does: string): void {
@@ -1647,7 +1831,8 @@ export class Broker {
     const news = optBool(rec, 'news') === true;
     // Without cards it is the Stop hook: the bell starts the next turn, whose prompt hook brings the words.
     const stop = rec.cards === undefined;
-    const { room, ...result } = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle) || (stop && this.rung.get(rungKey(id, handle)) === false));
+    const { room, ...result } = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle) || (stop && this.rung.get(rungKey(id, handle)) === false), conn.intro);
+    delete conn.intro;
     if (cards > 0) {
       result.cards = this.core.pendingCards(handle, cards, room);
     }
@@ -1853,6 +2038,7 @@ export class Broker {
       return;
     }
     this.store.updateDelivery(messageId, recipient, { state: 'sent', sentAt: Date.now() });
+    this.core.told(messageId, recipient);
     this.core.countMessage(recipient, 'push', this.store.messageById(messageId) as MessageRow, text);
     this.checkWaiters(threadId);
   }
@@ -2040,7 +2226,12 @@ export class Broker {
         // A reply held for this wait never waited on a session that was down:
         // no queued_delivered notice, which would wake the replier for nothing.
         this.markDeliveredHop(row.id, delivery.recipient, held?.has(row.id) !== true);
-        const reply = { id: row.id, seq: row.seq, sender: row.sender, ...(row.ownerBy === null ? {} : { owner: row.ownerBy as OwnerBy }), verdict: row.verdict as Verdict | null, body: row.deliveredBody };
+        const files = this.store.filesOf(row.id).map(({ id, name, type, size }) => ({ id, name, type, size }));
+        const lines = this.store.getPeer(delivery.recipient)?.isOwner === true ? '' : this.core.fileLines(row.id, !this.core.here(delivery.recipient));
+        const reply = {
+          id: row.id, seq: row.seq, sender: row.sender, ...(row.ownerBy === null ? {} : { owner: row.ownerBy as OwnerBy }), verdict: row.verdict as Verdict | null,
+          body: row.deliveredBody + lines, ...(files.length === 0 ? {} : { files }),
+        };
         this.fullBodies.set(reply, row.body);
         replies.push(reply);
       }

@@ -45,7 +45,8 @@ export function makeToolbar(m, send, onClose) {
     refsBtn.setAttribute('aria-label', 'References' + (nrefs ? ': ' + nrefs : ''));
     refsBtn.dataset.tip = 'Add file paths or message ids it is about';
   };
-  return { el: h('div', { class: 'dock-bar' }, kindBtn, modeBtn, refsBtn, h('span', { class: 'spacer' }), hint, send), paint, modeBtn };
+  const { button, input } = m.attach;
+  return { el: h('div', { class: 'dock-bar' }, kindBtn, modeBtn, refsBtn, button, input, h('span', { class: 'spacer' }), hint, send), paint, modeBtn };
 }
 export function paintSendHints() {
   document.querySelectorAll('[data-sendkbd]').forEach((k) => { k.textContent = sendHint(); });

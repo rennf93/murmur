@@ -70,6 +70,22 @@ describe('what a thread is called in its head', () => {
   });
 });
 
+describe('a pinned thread', () => {
+  it.each<[string, object[] | null, string | undefined]>([
+    ['offers to pin it', [], 'Pin'],
+    ['offers to take the pin off', [{ threadId: 5 }], 'Unpin'],
+    ['offers nothing with an older broker', null, undefined],
+  ])('%s in the menu', async (_, pins, label) => {
+    const got = await head(thread(), () => ({ pins: [{ threadId: 5 }] }));
+    got.state.pins = pins;
+    got.view.querySelectorAll('button').find((b) => b.getAttribute('id') === 'tv-more')!.click();
+    const item = got.menu.find((m) => m?.label === 'Pin' || m?.label === 'Unpin');
+    expect(item?.label).toBe(label);
+    item?.run!();
+    await vi.waitFor(() => expect(got.sent.map((s) => s.body)).toEqual(label ? [{ threadId: 5, on: label === 'Pin' }] : []), { interval: 1 });
+  });
+});
+
 describe('taking back what the assistant did', () => {
   const titled = (): Record<string, unknown> => thread({ title: 'T', titleBy: 'assistant', undo: 9, group: 'api' });
   const answers = (url: string): unknown => (url.includes('api/thread?') ? { name: 'api', group: null } : { undone: true });
@@ -100,5 +116,30 @@ describe('taking back what the assistant did', () => {
     const got = await head(titled(), answer);
     got.view.querySelectorAll('button').find((b) => b.getAttribute('id') === 'tv-undo')!.click();
     await vi.waitFor(() => expect(got.said).toEqual([said]), { interval: 1 });
+  });
+});
+
+describe('what waits for you in a thread', () => {
+  const asked = (id: number): object => ({ id, sender: 'ann', firstLine: 'Which one?', createdAt: id, deliveries: [{ recipient: 'me', state: 'delivered' }] });
+
+  it('is a link to the oldest message that waits, and stays the same link until others wait', async () => {
+    const t = thread({ messages: [asked(9), asked(6)] });
+    const got = await head(t);
+    Object.assign(got.state, { owner: 'me', inbox: { threads: [] } });
+    const { paintHead } = await load<{ paintHead: () => void }>('thread-head.js');
+    const link = (): Fake | null => got.view.querySelector('#tv-wait')!.firstElementChild;
+    paintHead();
+    const first = link()!;
+    expect([first.tag, first.textContent, first.getAttribute('href')]).toEqual(['a', 'Waiting on you: 2', '/chat/t5/m6']);
+    paintHead();
+    expect(link()).toBe(first);
+    first.focus();
+    t.messages = [asked(9)];
+    paintHead();
+    expect([link()!.textContent, link()!.getAttribute('href')]).toEqual(['Waiting on you: 1', '/chat/t5/m9']);
+    expect(document.activeElement).toBe(link());
+    t.messages = [];
+    paintHead();
+    expect(link()).toBe(null);
   });
 });

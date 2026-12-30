@@ -5,6 +5,7 @@ import { withAsked } from './links.js';
 import { headGroups } from './group-facts.js';
 import { clearFilters, setFilter, setPeerQuery, setPeopleTab, setPersonFilter, setViewName, setWords, toggleKind } from './store.js';
 import { givenName } from './thread-name.js';
+import { prefs } from './prefs.js';
 
 const SHOWS = ['open', 'resolved', 'archived', 'all'];
 /** What the list shows, as an address says it. The default is left out. */
@@ -77,19 +78,37 @@ const passes = (r) => {
   const f = state.tfilter;
   return f === 'all' || (f === 'archived' ? r.archived : f === 'unarchived' ? !r.archived : !r.archived && r.tstate === f);
 };
-/** The typed words in the title, the people and the first lines of what waits: all the page knows of it. */
+/** The typed words in the title, the people and the first lines of what waits or is pinned: all the page knows of it. */
 function waitsWith(r) {
-  const text = ['t' + r.id, r.name, r.topic, r.subject, ...r.participants.map(nameOf), ...r.said].join('\n').toLowerCase();
+  const said = r.message ? [r.message.firstLine, nameOf(r.message.sender)] : r.said || [];
+  const text = ['t' + r.id, r.name, r.topic, r.subject, ...r.participants.map(nameOf), ...said].join('\n').toLowerCase();
   return state.words.toLowerCase().split(/\s+/).every((w) => text.includes(w));
 }
-const allRows = () => state.threads.map((t) => Object.assign({ id: t.threadId, subject: t.first, participants: t.participants, count: t.messages,
+const rowOf = (t) => Object.assign({ id: t.threadId, subject: t.first, participants: t.participants, count: t.messages,
   lastAt: t.lastAt, kinds: t.kinds, pending: t.pending, preview: lineUnder(givenName(t) || t.first, latestOf(t.threadId), t.participants), hit: t.hit,
-  group: t.group, groups: (t.groups && t.groups.length ? t.groups : state.tgroups.get(t.threadId)) || [] }, metaOf(t))).filter(passes);
+  group: t.group, groups: (t.groups && t.groups.length ? t.groups : state.tgroups.get(t.threadId)) || [] }, metaOf(t));
+const allRows = () => state.threads.map(rowOf).filter(passes);
 export function baseRows() {
   const rows = state.view === 'waiting' ? waitingRows().filter(waitsWith) : allRows();
   return state.person ? rows.filter((r) => r.participants.includes(state.person)) : rows;
 }
-export function currentRows() {
-  const rows = baseRows();
-  return state.kinds.size ? rows.filter((r) => r.kinds.some((k) => state.kinds.has(k))) : rows;
+const ofKind = (r) => !state.kinds.size || r.kinds.some((k) => state.kinds.has(k));
+export const currentRows = () => baseRows().filter(ofKind);
+
+export const PINNED = 'pinned';
+export const pinsOpen = () => !prefs.shut.has(PINNED);
+/** What is pinned, newest pin first: a row for a thread, or for one `message` of it. The words, the person and the kinds narrow them;
+    a resolved or archived one stays. */
+export function pinnedRows() {
+  const listed = new Map(baseRows().map((r) => [r.id, r]));
+  return (state.pins || []).map((p) => ({ ...(listed.get(p.threadId) || rowOf(p.thread)), message: p.message || null }))
+    .filter((r) => ofKind(r) && (!state.person || r.participants.includes(state.person)) && ((!r.message && listed.has(r.id)) || waitsWith(r)));
 }
+/** The rows on screen: { pins, rest }. No thread stands in both, and a folded section takes none out of the list. */
+export function shownRows() {
+  const pins = pinsOpen() ? pinnedRows() : [];
+  const up = new Set(pins.filter((r) => !r.message).map((r) => r.id));
+  return { pins, rest: currentRows().filter((r) => !up.has(r.id)) };
+}
+/** Their threads in the order they stand. */
+export const threadsShown = () => { const { pins, rest } = shownRows(); return [...pins.filter((r) => !r.message), ...rest]; };

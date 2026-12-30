@@ -3,6 +3,7 @@ import { $, el, signedOut } from './dom.js';
 import { lsGet, lsSet } from './prefs.js';
 import { KEY, api, key, setKey } from './api.js';
 import { closeLayer, closePop, hideTip, layers } from './windows.js';
+import { forgetFiles } from './attached.js';
 import { viewShown } from './jump.js';
 import { redraw } from './state.js';
 import { loadSettings, reloadAll, setStale } from './store.js';
@@ -42,6 +43,7 @@ function showSignin() {
   // Nothing of a thread may show here: no notice, no notification, no count in the tab. Kept notices come back with the sign-in.
   el.toasts.replaceChildren();
   clearNotices();
+  forgetFiles();
   setCount(0);
   el.signinTitle.textContent = 'Sign in to murmur on ' + location.hostname;
   el.signinCode.value = '';
@@ -88,7 +90,7 @@ export function signedIn(k) {
   if (!wrap) { el.main.focus(); return; }
   wrap.focus();
   loaded.then(() => {
-    const row = $('[role="option"][tabindex="0"]', el.list);
+    const row = $('[role="option"][tabindex="0"]', el.threadlistWrap);
     if (row && document.activeElement === wrap) row.focus();
   });
 }

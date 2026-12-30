@@ -398,7 +398,7 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(instructions).toContain('ONE murmur_send');
     expect(instructions).toContain('SendMessage');
     expect(instructions).toContain('plain text never reaches the sender');
-    expect(instructions).toContain('To offer options, ask for a CHOICE reply.');
+    expect(instructions).toContain('For options, end with a line CHOICE: a | b.');
     expect(instructions).toContain('set kind');
     expect(instructions).toContain('new work gets a topic and purpose; what goes to your user alone stays in one channel');
     expect(instructions).toContain('write to @<group> (@team in its threads), not a list of its members');
@@ -568,6 +568,9 @@ describe('SDK conformance over InMemoryTransport', () => {
     expect(await call<ThreadResult>(sdk, 'murmur_thread', { threadId: sent.threadId, name: '' })).toMatchObject({ name: null });
     await call<GroupsResult[]>(sdk, 'murmur_groups', { action: 'create', name: 'mcpcrew' });
     await call<GroupsResult[]>(sdk, 'murmur_groups', { action: 'add', name: 'mcpcrew', members: ['peerone', 'mcpagent'] });
+    stack.store.setGroupAbout('mcpcrew', { description: 'ship', note: 'soon' }, 1);
+    const crews = await call<GroupsResult[]>(sdk, 'murmur_groups', { action: 'list' });
+    expect(crews.map((g) => Object.keys(g))).toEqual([['name', 'members', 'createdAt', 'threadId']]);
     const first = await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'one' });
     expect((await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'two' })).threadId).toBe(first.threadId);
     const aside = await call<SendResult>(sdk, 'murmur_send', { to: ['@mcpcrew'], body: 'three', topic: 'limits page', purpose: 'what the page says' });
@@ -925,7 +928,8 @@ describe('runMcpServer', () => {
     vi.advanceTimersByTime(60_000);
     await counted(2022);
     await up.stop();
-    expect(vi.getTimerCount()).toBe(0);
+    // The one left is the broker's hourly clearing of files.
+    expect(vi.getTimerCount()).toBe(1);
   });
 
   it('does not wait for a reconnect attempt that hangs when told to stop', async () => {

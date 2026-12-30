@@ -83,7 +83,7 @@ export function choices(typed, { peers, groups, team, people }) {
     team ? { name: 'team', sub: 'The group @' + team } : null,
     { name: 'everyone', sub: 'Every session' },
     ...open.filter((p) => here.has(p.handle)).map(session),
-    ...groups.map((g) => ({ name: g.name, sub: 'Group', group: g })),
+    ...groups.map((g) => ({ name: g.name, sub: g.description || 'Group', group: g })),
     ...open.filter((p) => !here.has(p.handle)).map(session),
   ];
   // Only names a tag can hold, the one that is what was typed first: Enter takes the first.

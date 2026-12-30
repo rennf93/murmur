@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -110,6 +110,24 @@ async function queueFor(stack: Stack, to: string, body: string): Promise<SendRes
 }
 
 describe('session events', () => {
+  it.each<[HookEvent, boolean]>([['session-start', false], ['prompt', true]])('%s leaves an old fetched copy there: %s, also without a broker', async (event, there) => {
+    const home = freshHome();
+    mkdirSync(join(home, 'fetched'));
+    const [old, fresh] = ['old', 'new'].map((n) => join(home, 'fetched', n)) as [string, string];
+    for (const path of [old, fresh]) writeFileSync(path, 'x');
+    utimesSync(old, new Date(1000), new Date(1000));
+    await runHook(event, '{}', { MURMUR_HOME: home }, CLIENT_OPT('claude'));
+    expect([existsSync(old), existsSync(fresh)]).toEqual([there, true]);
+  });
+
+  it('a fetched copy that cannot be swept does not stop a session start', async () => {
+    const stack = await buildStack();
+    mkdirSync(join(stack.home, 'fetched', 'a-folder'), { recursive: true });
+    utimesSync(join(stack.home, 'fetched', 'a-folder'), new Date(1000), new Date(1000));
+    await runHook('session-start', '{}', envFor(stack), CLIENT_OPT('claude'));
+    expect(stack.store.sessionByHost(HOST.hostPid, HOST.hostStart)).toBeDefined();
+  });
+
   it('session-start records a session row from the stdin fields and allocates a handle from client and cwd', async () => {
     const stack = await buildStack();
     const outcome = await runHook(
@@ -149,6 +167,55 @@ describe('session events', () => {
     expect(JSON.parse(await start()).hookSpecificOutput.additionalContext).toBe(said);
     await queueFor(stack, 'bob', 'hello');
     expect(JSON.parse(await start()).hookSpecificOutput.additionalContext).toMatch(new RegExp('^' + said + '\n\nmurmur: 1 message'));
+  });
+
+  // bob in three groups with a full description and note each: about 2100 characters of start text.
+  async function inThreeGroups(): Promise<{ stack: Stack; said: (event: HookEvent) => Promise<string> }> {
+    const stack = await buildStack();
+    const said = async (event: HookEvent): Promise<string> => {
+      const { stdout } = await runHook(event, '{}', envFor(stack, { MURMUR_HANDLE: 'bob' }), CLIENT_OPT('claude'));
+      return stdout === '' ? '' : JSON.parse(stdout).hookSpecificOutput.additionalContext as string;
+    };
+    await said('session-start');
+    stack.store.upsertPeer('boss', null, null, true, 1);
+    for (const name of ['crew', 'macs', 'news']) {
+      stack.core.groups('create', name, ['bob']);
+      stack.core.groups('about', name, undefined, { description: 'd'.repeat(160), note: 'n'.repeat(500) });
+    }
+    return { stack, said };
+  }
+
+  // Body and handoff together: under PULL_CHARS alone, over it less the start text.
+  async function queueLong(stack: Stack): Promise<SendResult> {
+    const sent = await queueFor(stack, 'bob', 'x'.repeat(4000));
+    stack.store.setHandoff(sent.threadId, 'h'.repeat(3500));
+    return sent;
+  }
+
+  it('stays under what Claude Code shows whole', async () => {
+    const { stack, said } = await inThreeGroups();
+    for (const size of [4000, 4000, 100]) await queueFor(stack, 'bob', 'x'.repeat(size));
+    expect((await said('session-start')).length).toBeLessThanOrEqual(10_000);
+  });
+
+  it('keeps even a first message that does not fit after the start text for the next prompt', async () => {
+    const { stack, said } = await inThreeGroups();
+    const sent = await queueLong(stack);
+    const state = (): string => stack.store.getDeliveries(sent.messageId)[0]!.state;
+    const atStart = await said('session-start');
+    expect([atStart.includes('message(s)'), state()]).toEqual([false, 'queued']);
+    const atPrompt = await said('prompt');
+    expect(atPrompt).toContain('[end of the handoff, the message follows]');
+    expect([atPrompt.length < 10_000, state()]).toEqual([true, 'delivered']);
+  });
+
+  it('holds back only in the pull that follows the start, also on a connection that stays', async () => {
+    const { stack } = await inThreeGroups();
+    const bob = await connectPeer(stack, 'bob');
+    await req(bob, { type: 'session', event: 'session-start', client: 'claude', cliSessionId: 'long', host: HOST, handle: 'bob' });
+    await queueLong(stack);
+    const pull = async (): Promise<number> => (await req<FetchPushResult>(bob, { type: 'fetch-push', handle: 'bob', limit: 5 })).messages.length;
+    expect([await pull(), await pull()]).toEqual([0, 1]);
   });
 
   it('session-start says in which groups only the owner starts threads', async () => {
@@ -246,16 +313,16 @@ describe('session events', () => {
 describe('native registration', () => {
   const native = { CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/cc-socks/4242.sock', CLAUDE_CODE_MESSAGING_TOKEN: 'cc-secret' };
 
-  it('registers the native transport only for claude session-start with both vars', async () => {
+  it.each(['session-start', 'prompt'] as const)('registers the native transport of claude at %s with both vars', async (event) => {
     const stack = await buildStack();
-    await runHook('session-start', '{}', envFor(stack, { MURMUR_HANDLE: 'nat', ...native }), CLIENT_OPT('claude'));
+    await runHook(event, '{}', envFor(stack, { MURMUR_HANDLE: 'nat', ...native }), CLIENT_OPT('claude'));
     expect(stack.store.getNativeTransport('nat')).toEqual({ owner: 'nat', socketPath: '/tmp/cc-socks/4242.sock', token: 'cc-secret' });
   });
 
   it('skips it for other events, other clients, and a missing or empty var', async () => {
     const stack = await buildStack();
-    const cases: Array<[string, HookClient, 'prompt' | 'session-start', Record<string, string>]> = [
-      ['n-prompt', 'claude', 'prompt', native],
+    const cases: Array<[string, HookClient, 'stop' | 'session-start', Record<string, string>]> = [
+      ['n-stop', 'claude', 'stop', native],
       ['n-codex', 'codex', 'session-start', native],
       ['n-nosock', 'claude', 'session-start', { CLAUDE_CODE_MESSAGING_TOKEN: 't' }],
       ['n-notoken', 'claude', 'session-start', { CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/x.sock' }],

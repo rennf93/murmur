@@ -82,6 +82,10 @@ The hub has no process of a laptop session to look up, so it counts the session 
 
 In a remote hub home the MCP server also registers as a listener. The hub hands it each push and notice, and it passes them to its own session through the session's messaging socket (`CLAUDE_CODE_MESSAGING_SOCKET`), which the hub cannot reach across machines. An idle laptop session wakes on a message the same way a local one does, and a push it took counts as delivered.
 
+## Files
+
+The hub holds the files of messages. A laptop session reads `run murmur file f12` under such a message; the command fetches the file into `~/.murmur-hub/fetched` and prints its path ([file](reference/cli.md#file)).
+
 ## The dashboard on the second machine
 
 The dashboard is served by the machine you run it on and reads the broker it can reach, so on the laptop it shows the hub's sessions and messages:

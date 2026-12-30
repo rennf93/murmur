@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FakeResizeObserver } from './fixtures/dom.js';
 
 // Where each address of a thread lands beside its column, and how Back and Escape leave it. Drawing is the other modules'.
 class Node {
@@ -7,20 +8,27 @@ class Node {
   inert = false;
   classList = { add: (...names: string[]) => { this.marks.push(...names); } };
   marks: string[] = [];
+  open = false;
+  focused = 0;
   constructor(readonly attrs: Record<string, unknown> = {}) {}
   append(...kids: unknown[]): void { for (const k of kids.filter((x) => x instanceof Node) as Node[]) { k.parent = this; this.kids.push(k); } }
   replaceChildren(...kids: unknown[]): void { this.kids = []; this.append(...kids); }
   replaceWith(): void {}
-  insertBefore(k: Node): void { this.append(k); }
+  insertBefore(k: Node, at: Node | null = null): void {
+    this.append(k);
+    if (at) this.kids.splice(this.kids.indexOf(at), 0, this.kids.pop()!);
+  }
   remove(): void { this.parent!.kids = this.parent!.kids.filter((k) => k !== this); }
-  contains(): boolean { return false; }
+  contains(other: Node | null): boolean { return other !== null && (other === this || this.kids.some((k) => k.contains(other))); }
+  get children(): Node[] { return this.kids; }
+  getBoundingClientRect(): { top: number; bottom: number } { return { top: 0, bottom: 1 }; }
   addEventListener(): void {}
   scrollIntoView(): void {}
   scrollTo(): void {}
-  focus(): void {}
+  focus(): void { this.focused++; }
   getClientRects(): object[] { return [{}]; }
   find(sel: string): Node | null {
-    if (sel.startsWith('#') ? this.attrs.id === sel.slice(1) : String(this.attrs.class ?? '').split(' ').includes(sel.slice(1))) return this;
+    if (sel.startsWith('#') ? this.attrs.id === sel.slice(1) : String(this.attrs.class ?? '').split(' ').includes(sel.replace(/^\./, ''))) return this;
     for (const k of this.kids) { const found = k.find(sel); if (found) return found; }
     return null;
   }
@@ -33,6 +41,7 @@ const M = (id: number, threadId = 1, inReplyTo: number | null = null) => ({ id, 
 const CONVERSATIONS = [[M(10)], [M(20), M(21, 1, 20)], [M(5)], [M(3, 9), M(4, 9, 3)]];
 
 interface Keys { key: string; defaultPrevented: boolean; preventDefault: () => void }
+type Msg = ReturnType<typeof M> & { joins?: number };
 async function at(path: string, state: object | null = null, search = '') {
   const page = path.startsWith('/group') ? 'group' : 'chat';
   const location = { pathname: path, search, href: 'http://localhost' + path, hash: '' };
@@ -42,17 +51,23 @@ async function at(path: string, state: object | null = null, search = '') {
   vi.stubGlobal('location', location);
   vi.stubGlobal('history', history);
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
-  vi.stubGlobal('document', { activeElement: null, body: null, documentElement: { dataset: { root: '/' } }, querySelector: () => null, addEventListener: (_t: string, fn: (e: Keys) => void) => keys.push(fn) });
+  const page_ = { activeElement: null as Node | null };
+  vi.stubGlobal('document', { get activeElement() { return page_.activeElement; }, body: null, documentElement: { dataset: { root: '/' } }, querySelector: () => null, addEventListener: (_t: string, fn: (e: Keys) => void) => keys.push(fn) });
   vi.stubGlobal('requestAnimationFrame', (fn: () => void) => fn());
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   const view = new Node();
   const tv = new Node({ class: 'tv' });
   view.append(tv);
   for (const id of [10, 20]) tv.append(new Node({ id: 'm-' + id }));
-  const calls = { scrolled: [] as number[], chatTo: [] as unknown[], reread: 0, toasts: [] as string[] };
+  const calls = { scrolled: [] as number[], chatTo: [] as unknown[], reread: 0, toasts: [] as string[], aimed: [] as number[] };
   vi.doMock('../dashboard/dom.js', () => ({ el: { view }, $: (sel: string, root: Node) => root.find(sel), elsewhere: () => false, icon: () => null,
     h: (_tag: string, attrs: Record<string, unknown>, ...kids: unknown[]) => { const n = new Node(attrs ?? {}); n.append(...kids.flat()); return n; },
     nearBottom: () => true, reduced: true, skCard: () => null }));
   vi.doMock('../dashboard/api.js', () => ({ api: async (url: string) => {
+    // Message 70 stands in thread 2.
+    const asked = /messageId=(\d+)/.exec(url);
+    if (asked && asked[1] === '70') return { threadId: 2 };
+    if (asked) throw Object.assign(new Error('no'), { code: 'unknown_message' });
     const root = Number(/root=(\d+)/.exec(url)![1]);
     const found = CONVERSATIONS.find((list) => list.some((m) => m.id === root));
     if (!found) throw Object.assign(new Error('no'), { code: 'bad_request' });
@@ -60,16 +75,28 @@ async function at(path: string, state: object | null = null, search = '') {
   } }));
   // Chat shows what a new address asks for; another thread it loads anew.
   let asChat = async (): Promise<void> => undefined;
+  let talkOf: { add: (root: number, m: Msg) => void; sync: () => Promise<void> } | null = null;
+  // What a question took in stands in its card, which the real cards.js draws.
+  const folded = (list: Msg[]) => {
+    const before = new Map(list.flatMap((m) => (m.joins ? [[m.id, list.find((x) => x.id === m.joins)!]] : [])));
+    return { shown: list.filter((m) => ![...before.values()].includes(m)), before };
+  };
   vi.doMock('../dashboard/cards.js', () => ({ addressOf: (id: number, o: { c?: number; m?: number } = {}) => {
     const tail = o.c ? 'c' : o.m ? 'm' : '';
     if (page !== 'chat') return location.pathname + (tail && '?' + tail + '=' + (o.c ?? o.m));
     return '/chat/t' + id + (tail && '/' + tail + (o.c ?? o.m));
-  }, card: (m: { id: number }) => new Node({ id: 'c-' + m.id }), fit: () => undefined, linkTalk: () => undefined, sinceLine: () => undefined, takeFresh: () => undefined }));
-  vi.doMock('../dashboard/dock.js', () => ({ buildDock: () => ({ node: new Node({ class: 'dock' }), handle: { aim: () => undefined, reply: () => undefined } }) }));
+  }, card: (m: Msg, o: { before?: Msg }) => {
+    const n = new Node({ id: 'c-' + m.id });
+    if (o.before) n.append(new Node({ id: 'c-' + o.before.id, class: 'msg-before' }), new Node({ class: 'summary' }));
+    else n.append(new Node({ class: 'button' }));
+    return n;
+  }, fit: () => undefined, folded, linkTalk: (t: typeof talkOf) => { talkOf = t; }, sinceLine: () => undefined, takeFresh: () => undefined }));
+  vi.doMock('../dashboard/dock.js', () => ({ buildDock: () => ({ node: new Node({ class: 'dock' }), handle: { aim: (m: Msg) => calls.aimed.push(m.id), reply: () => undefined } }) }));
   vi.doMock('../dashboard/jump.js', () => ({ chatTo: (to: string, o: { replace?: boolean; conv?: boolean }) => { calls.chatTo.push([to, o]); go(o.replace ? history.state ?? {} : o.conv ? { conv: true } : {}, to); if (to.startsWith('/chat/t1')) queueMicrotask(() => void asChat()); },
     scrollToMsg: (id: number) => calls.scrolled.push(id) }));
   vi.doMock('../dashboard/nav.js', () => ({ paintFolds: () => undefined }));
   vi.doMock('../dashboard/windows.js', () => ({ layers: [], openedPop: null, toast: (text: string) => calls.toasts.push(text) }));
+  vi.doMock('../dashboard/waiting.js', () => ({ paintWaiting: () => undefined, phonePill: () => new Node({ id: 'conv-wait' }) }));
   vi.doMock('../dashboard/store.js', () => ({ isWaiting: () => false, setConversation: (t: { conv: unknown }, conv: unknown) => { t.conv = conv; } }));
   const load = <T>(file: string): Promise<T> => import(new URL('../dashboard/' + file, import.meta.url).href) as Promise<T>;
   const { state: app } = await load<{ state: { thread: unknown; owner: string } }>('state.js');
@@ -82,7 +109,7 @@ async function at(path: string, state: object | null = null, search = '') {
   const shown = () => (view.find('#tv-conv') ? thread.conv!.root : null);
   const settle = () => new Promise((done) => { setTimeout(done, 0); });
   const escape = () => { for (const fn of keys) fn({ key: 'Escape', defaultPrevented: false, preventDefault: () => undefined }); };
-  return { thread, talk, calls, shown, settle, escape, history, location, view };
+  return { thread, talk, calls, shown, settle, escape, history, location, view, add: (root: number, m: Msg) => talkOf!.add(root, m), sync: () => talkOf!.sync(), focus: page_ };
 }
 
 describe('where an address of a thread lands', () => {
@@ -120,6 +147,12 @@ describe('where an address of a thread lands', () => {
     await page.talk.route();
     expect(page.calls.chatTo).toEqual([['/chat/t9/m3', { replace: true }]]);
     expect(page.calls.reread).toBe(0);
+  });
+
+  it('goes on to the thread of a message that a reference link names', async () => {
+    const page = await at('/chat/t1/m70');
+    await page.talk.route();
+    expect([page.calls.chatTo, page.calls.toasts]).toEqual([[['/chat/t2/m70', { replace: true }]], []]);
   });
 
   it('says that a message is not in the thread', async () => {
@@ -165,5 +198,52 @@ describe('opening and leaving a conversation', () => {
     const page = await at('/chat/t1');
     page.escape();
     expect(page.history.back).not.toHaveBeenCalled();
+  });
+});
+
+describe('a question that comes in while its conversation is open', () => {
+  it.each<[string, boolean]>([['with the focus elsewhere', false], ['with the focus on what was sent before', true]])(
+    'takes the card of what was sent before it %s', async (_n, held) => {
+      const page = await at('/chat/t1/c20');
+      await page.talk.route();
+      await page.settle();
+      const col = page.view.find('#conv-col')!;
+      const card = col.find('#c-21')!;
+      page.focus.activeElement = held ? card : null;
+      page.add(20, { ...M(22, 1, 20), joins: 21 });
+      const question = col.find('#c-22')!;
+      expect([col.kids.includes(card), question.find('#c-21') !== null, question.find('.summary')!.focused]).toEqual([false, true, held ? 1 : 0]);
+    });
+
+  it('opens what is folded when a link names it', async () => {
+    const page = await at('/chat/t1/c20');
+    await page.talk.route();
+    await page.settle();
+    page.add(20, { ...M(22, 1, 20), joins: 21 });
+    page.location.pathname = '/chat/t1/m21';
+    await page.talk.route();
+    await page.settle();
+    expect(page.view.find('#c-22')!.find('#c-21')!.open).toBe(true);
+  });
+});
+
+describe('a question that gives back what it took in', () => {
+  it.each<[string, boolean]>([['with the focus elsewhere', false], ['with the focus in the fold', true]])('gets it a card of its own again %s', async (_n, held) => {
+    const page = await at('/chat/t1/c20');
+    await page.talk.route();
+    await page.settle();
+    page.add(20, { ...M(22, 1, 20), joins: 21 });
+    const col = page.view.find('#conv-col')!;
+    const fold = col.find('#c-22')!.find('#c-21')!;
+    page.focus.activeElement = held ? fold : null;
+    CONVERSATIONS[1]!.push(M(22, 1, 20));
+    page.calls.aimed.length = 0;
+    await page.sync();
+    // The box is told whom it answers now; it decides itself whether to follow.
+    expect(page.calls.aimed).toHaveLength(1);
+    CONVERSATIONS[1]!.pop();
+    const card = col.kids.find((n) => n.attrs.id === 'c-21')!;
+    expect([col.find('#c-22')!.find('#c-21'), card.find('.button')!.focused]).toEqual([null, held ? 1 : 0]);
+    expect(col.kids.indexOf(card)).toBeLessThan(col.kids.indexOf(col.find('#c-22')!));
   });
 });

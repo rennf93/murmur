@@ -1,17 +1,22 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // What a chat address says about the thread list, both ways.
-interface State { threads: object[]; index: Map<number, object>; view: string; people: boolean; tfilter: string; kinds: Set<string>; person: string | null; peerQ: string; words: string; inbox: object | null; peerMap: Map<string, object>; owner: string }
+interface State { threads: object[]; pins: object[] | null; index: Map<number, object>; view: string; people: boolean; tfilter: string; kinds: Set<string>; person: string | null; peerQ: string; words: string; inbox: object | null; peerMap: Map<string, object>; owner: string }
+interface Pinned { id: number; message: { id: number } | null; pending?: number }
 interface Rows {
   listAsk: () => Record<string, string | null>;
   listAddress: (path: string) => string;
   readList: (params: Record<string, string>) => void;
   baseRows: () => Array<{ id: number; preview: string; hit?: object; group?: string | null }>;
+  pinnedRows: () => Pinned[];
+  shownRows: () => { pins: Pinned[]; rest: Array<{ id: number }> };
+  threadsShown: () => Array<{ id: number }>;
   rowGroups: (group: string | null | undefined, sentTo: string[]) => { team: string | null; more: number; listed: Array<{ name: string; says: string }> };
 }
 let rows: Rows;
 let state: State;
 let filterQS: () => string;
+let foldSection: (id: string, shut: boolean) => void;
 
 beforeAll(async () => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
@@ -23,6 +28,7 @@ beforeAll(async () => {
   rows = await load('list-rows.js') as Rows;
   state = (await load('state.js') as { state: State }).state;
   filterQS = (await load('store.js') as { filterQS: () => string }).filterQS;
+  foldSection = (await load('prefs.js') as { foldSection: typeof foldSection }).foldSection;
 });
 afterAll(() => {
   vi.unstubAllGlobals();
@@ -90,6 +96,55 @@ describe('the words over the list', () => {
     rows.readList({ list: 'threads', words: 'port' });
     state.threads = [{ threadId: 7, first: 'Rate limits', name: null, messages: 2, participants: ['ann'], kinds: [], hit }];
     expect(rows.baseRows().map((r) => r.hit)).toEqual([hit]);
+  });
+});
+
+describe('what is pinned', () => {
+  const entry = (threadId: number, first: string, more: object = {}): object =>
+    ({ threadId, first, name: null, messages: 2, participants: ['ann'], kinds: ['fyi'], lastAt: 1, latest: { sender: 'ann', firstLine: 'Done.' }, ...more });
+  const archived = entry(5, 'Old limits', { archived: true, participants: ['bob'], kinds: ['question'] });
+  const message = { id: 70, threadId: 7, sender: 'bob', createdAt: 1, firstLine: 'Which port?' };
+  beforeEach(() => {
+    state.threads = [entry(9, 'Releases'), entry(7, 'Rate limits'), entry(6, 'Docs')];
+    state.index = new Map(state.threads.map((t) => [(t as { threadId: number }).threadId, t]));
+    state.pins = [{ at: 3, threadId: 7, thread: entry(7, 'Rate limits'), message }, { at: 2, threadId: 9, thread: entry(9, 'Releases') }, { at: 1, threadId: 5, thread: archived }];
+    rows.readList({ list: 'threads' });
+  });
+  afterEach(() => { state.pins = null; state.inbox = null; foldSection('pinned', false); });
+  const shown = (): unknown[] => { const { pins, rest } = rows.shownRows(); return [pins.map((r) => (r.message ? 'm' + r.message.id : 't' + r.id)), rest.map((r) => r.id)]; };
+
+  it('stands on top, newest pin first, an archived one too, and no thread stands twice', () => {
+    expect(shown()).toEqual([['m70', 't9', 't5'], [7, 6]]);
+    expect(rows.threadsShown().map((r) => r.id)).toEqual([9, 5, 7, 6]);
+  });
+
+  it('gives every thread its place back when the section is folded', () => {
+    foldSection('pinned', true);
+    expect(shown()).toEqual([[], [9, 7, 6]]);
+    expect(rows.pinnedRows()).toHaveLength(3);
+  });
+
+  it.each<[string, Record<string, string>, string[]]>([
+    ['a word of the message', { words: 'port' }, ['m70']],
+    ['a word of a title', { words: 'old' }, ['t5']],
+    ['the name of who wrote the message', { words: 'bob' }, ['m70', 't5']],
+    ['a person', { with: 'bob' }, ['t5']],
+    ['a kind', { kinds: 'question' }, ['t5']],
+  ])('is narrowed by %s', (_, params, pins) => {
+    // The broker found no thread for the words.
+    if (params.words) state.threads = [];
+    rows.readList({ list: 'threads', ...params });
+    expect(shown()).toEqual([pins, []]);
+  });
+
+  it('keeps a thread the broker found by the words of a message, and what waits in it', () => {
+    state.threads = [entry(9, 'Releases', { hit: { id: 90, sender: 'ann', snippet: 'a \u0002port\u0003' } })];
+    rows.readList({ list: 'threads', words: 'port' });
+    expect(shown()).toEqual([['m70', 't9'], []]);
+    state.inbox = { threads: [{ threadId: 9, unread: 2, messages: [{ id: 91, seq: 2, sender: 'ann', firstLine: 'Go?', createdAt: 1 }] }] };
+    rows.readList({});
+    expect(shown()).toEqual([['m70', 't9', 't5'], []]);
+    expect(rows.pinnedRows()[1]!.pending).toBe(2);
   });
 });
 

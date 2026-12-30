@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { connectBroker } from './client.js';
 import { getPaths, readToken } from './config.js';
+import { FETCHED_MS, clearOld } from './files.js';
 import { readUptime, thisMachineRef } from './machine.js';
 import type { MachineRef } from './machine.js';
 import { currentHost } from './proc.js';
@@ -75,6 +76,7 @@ export async function runHook(
     const input = parseInput(stdinText);
     const home = env.MURMUR_HOME;
     const paths = typeof home === 'string' ? getPaths(home) : getPaths();
+    if (event === 'session-start') sweepFetched(paths.home);
     const token = readToken(paths);
     const conn = await connectBroker({ socketPath: paths.socketPath, token });
     const watchdog = setTimeout(() => {
@@ -122,6 +124,15 @@ export async function runHook(
   }
 }
 
+// Copies `murmur file` fetched to this machine. Before the broker is asked, so they go also while it is down.
+function sweepFetched(home: string): void {
+  try {
+    clearOld(join(home, 'fetched'), Date.now() - FETCHED_MS, () => true);
+  } catch {
+    // A sweep that fails leaves the files; the session starts all the same.
+  }
+}
+
 function sessionMessage(
   event: HookEvent,
   client: HookClient,
@@ -166,7 +177,8 @@ function sessionMessage(
   // spawns; registering it lets the broker push straight into the session.
   const socketPath = env.CLAUDE_CODE_MESSAGING_SOCKET;
   const nativeToken = env.CLAUDE_CODE_MESSAGING_TOKEN;
-  if (client === 'claude' && event === 'session-start' && nonEmpty(socketPath) && nonEmpty(nativeToken)) {
+  // At each prompt too: the direct line follows the window in use, when the same session is open in two.
+  if (client === 'claude' && (event === 'session-start' || event === 'prompt') && nonEmpty(socketPath) && nonEmpty(nativeToken)) {
     msg.native = { socketPath, token: nativeToken };
   }
   return msg;

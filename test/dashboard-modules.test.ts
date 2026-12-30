@@ -35,7 +35,7 @@ function written(node: Node): Node | undefined {
 const GLOBALS = new Set([...Object.getOwnPropertyNames(globalThis), 'window', 'document', 'location', 'history', 'localStorage', 'sessionStorage',
   'addEventListener', 'removeEventListener', 'dispatchEvent', 'MouseEvent', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame',
   'innerWidth', 'innerHeight', 'getSelection', 'open', 'Node', 'Element', 'HTMLElement', 'DocumentFragment', 'EventSource', 'ResizeObserver',
-  'IntersectionObserver', 'MutationObserver', 'CSS', 'scrollTo', 'Image', 'XMLSerializer',
+  'IntersectionObserver', 'MutationObserver', 'CSS', 'scrollTo', 'Image', 'createImageBitmap', 'XMLSerializer',
   // theme.js, a plain script every page loads first.
   'root', 'mqDark',
   // A worker's own name for its window.
@@ -193,7 +193,7 @@ describe('dashboard rounds under traffic', () => {
     await vi.advanceTimersByTimeAsync(499);
     expect(asked).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(asked).toEqual(['status', 'threads', 'inbox', 'groups']);
+    expect(asked).toEqual(['status', 'threads', 'inbox', 'groups', 'pins']);
     expect(roundRanLately()).toBe(false);
   });
 });

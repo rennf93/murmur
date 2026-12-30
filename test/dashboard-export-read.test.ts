@@ -272,3 +272,14 @@ describe('what an export says of compactions', () => {
     expect(found.rows.map((r) => r.slice(at, at + 2))).toEqual([[3, 184000], [null, 9], [null, null]]);
   });
 });
+
+describe('the sheet of search hits', () => {
+  const hit = { id: 1, threadId: 1, createdAt: 1, sender: 'ann', kind: null, verdict: null, references: [] };
+  const names = (hits: object[]): string[] => tables.hitsSheet(ctx(), hits, () => 'x').columns.map((c: { name: string }) => c.name);
+
+  it('has a column for files only where a hit has one', () => {
+    const files = [{ id: 1, name: 'a.png', type: 'image/png', size: 1 }];
+    expect(names([hit])).not.toContain('Files');
+    expect(tables.hitsSheet(ctx(), [hit, { ...hit, id: 2, files }], () => 'x').rows.map((r: unknown[]) => r.at(-1))).toEqual([null, 'a.png (picture, 1 B)']);
+  });
+});

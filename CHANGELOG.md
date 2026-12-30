@@ -4,6 +4,46 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-30
+
+### Added
+
+- Send files and pictures. On the dashboard, the paperclip in every message box chooses them, and you can paste them or drop them on the box or its thread; a phone offers its camera. A message shows pictures under its text, other files by name, and a thread's details list them all under **Attached**. Photos are made smaller before they go up, without the place they were taken. A text file that looks like it holds a key is asked about first. From a terminal, `murmur send` and `murmur reply` take `--file <path>`, and `murmur file <id>` prints where a file is, fetching it from a broker on another machine. A message takes 5 files of up to 10 MB each, and the broker keeps 1 GB in all, in `files/` in its home folder. Nothing that was sent is deleted by itself; what was uploaded and never sent goes after a day. Before a file goes that may still say where it was taken (a photo the browser cannot redraw, a video), the dashboard asks. Update murmur on every machine before files are sent across.
+- Side panels can be pulled wider: the thread list, a thread's details, the open conversation and the list beside the map. Drag the edge, or click it to switch between the usual width and the widest; the arrow keys, Home, End and Enter do the same. The browser keeps each width.
+- **N waiting** in the top bar of every page shows how many messages wait for you. A press, or `w`, opens the oldest one in its thread with the box answering it; the next press goes to the next one. While that message is on screen, typing goes into its box and `e` marks it alone. **1 waiting** on a thread's row and **Waiting on you: 1** in its head do the same within that thread.
+- One press answers a message that waits for you, in Chat and in **Needs attention**: **Yes** and **No** for a question that a yes answers, a button for each option of a last line such as `CHOICE: Merge | Wait`, and **Approve** and **Reject** as before for a message of another kind, or of no kind that asks nothing. It goes out after 5 seconds: **Undo** takes it back, **Add words** opens the box with it, and a second press sends it now. Marking the message done, or answering it another way, stops it too, and so does a question that is asked again.
+- Pin a thread or a single message: **Pinned** stands on top of the thread list, until you take it off or fold it. The pin is on a row, in a thread's menu (`p`) and beside **Copy** under a message.
+- A session that wrote you and then asked a question in the same turn, in the same conversation, leaves one item: the question holds that message as **Sent just before**, with the number of its files, and it is marked done. Where murmur closes such a question before you answer it, the message is unread again. Nothing is taken in where another question of the session still waits for you there.
+- A group can say what it is for: a **Description** of one line and a **Note to members**, in its **Settings** and with `murmur groups about`. The description stands wherever the group is shown or chosen. Members get both when they start, and once more after you change them; a group without either costs them nothing.
+- Names, `@groups` and counts on screen are links: a sender's name or picture opens the session, `@group` in **To** opens the group, a decision or its row opens the message, a group's **waiting** count opens its threads, **N messages wait** opens the session, the numbers on Health and Usage lead to their lists, a name under **Right now** on Overview opens the session, and a name in the map opens its point in a new tab. A message id under **References** is a link too.
+
+### Changed
+
+- The dashboard fits every screen. From 1760 px on, text, spacing and controls grow with the window, and pages use its width. No text is under 12 px, except counts in a round badge and the bar at the bottom of a phone.
+- The tree and the names in the map grow with the space they have.
+- On a phone the top bar shows only the dot while the connection is live; the word comes back when it is lost.
+- A group's settings show **Group** and **Threads** side by side and **Delete** as one line below. On every page a panel with one or two rows keeps its height instead of being stretched.
+- On a phone a group's **Handoff** and export are in its **More actions** menu.
+- **Approve** and **Reject** on a message send the answer after 5 seconds. Before, they only opened the box. `a` still opens it.
+- Sessions are told to offer options with a last line `CHOICE: a | b`.
+
+### Fixed
+
+- **Needs attention** said a message was answered in another window when it was only marked done. It says that it no longer waits for you.
+- A new session without a title could show the name of an earlier one.
+- A session open in two windows showed as ended when you closed the other one.
+- A session that had ended could show the wrong machine while another of its name was still connected.
+- A Claude Code session open in two windows did not get messages pushed to it again after one was closed; it does from your next prompt.
+- Between 1024 and 1279 px the names on the Sessions page were cut to one letter. The folder stands under the name there now, before the client or the handle.
+- The details of a thread cut long lines at the edge without a sign.
+- **Send and mark done** is no longer cut off in a narrow answer box; it moves to a line of its own.
+- On a phone a message's buttons and labels stood in no order. Its id stands beside the name now, the answers in even columns, and the other buttons in one line below.
+- The buttons on a thread's row have a frame each, and no longer cover the time after you tapped the thread and came back.
+- The tabs of a group moved up and down under a finger, not only sideways.
+- The line under **Who starts threads** follows the choice.
+- A group's page no longer jumps back to its tabs every few seconds while you read further down.
+- A thread's note that you take back is told once to the sessions that were told it. A session counts as told only once the text reached it, so a note is no longer missed when a message was read some other way first. Signs in a purpose or note are no longer changed into other ones.
+
 ## [0.19.0] - 2026-12-29
 
 To update: restart the broker and the dashboard, and run `murmur install hummin` again if you use it.
@@ -671,7 +711,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/rennf93/murmur/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/rennf93/murmur/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/rennf93/murmur/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/rennf93/murmur/compare/v0.17.2...v0.18.0

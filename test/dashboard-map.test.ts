@@ -264,6 +264,12 @@ describe('dashboard map page', () => {
       expect(p.main.textContent).toContain(note);
     });
 
+  it.each([[16, '0 0 600 400'], [20, '0 0 480 320']])('draws names and points as big as the text of the page: %i px a rem', async (rem, box) => {
+    const seen = opened('/map');
+    vi.stubGlobal('getComputedStyle', () => ({ fontSize: String(rem) + 'px' }));
+    expect((await seen).one('.mp-svg').attrs.viewBox).toBe(box);
+  });
+
   it('gives a session that exists and sent nothing a point while it is chosen', async () => {
     expect((await opened('/map/old')).points()).toContain('old');
     expect((await opened('/map')).points()).not.toContain('old');
@@ -293,14 +299,24 @@ describe('dashboard map page', () => {
     expect([focused.tag, focused.textContent, focused.attrs.tabindex]).toEqual(['h2', 'bob', '-1']);
   });
 
-  it.each([[0, '/map/bob'], [2, '/map']])('takes a press of button %i on a point to %s, the focus not moved', async (button, path) => {
+  it.each([
+    ['button 0', { button: 0 }, '/map/bob', 1],
+    ['button 2', { button: 2 }, '/map', 0],
+    ['a key held', { button: 0, metaKey: true }, '/map', 0],
+  ])('takes a press with %s on a point to %s, the focus not moved; its link is followed only for a new tab', async (_, how, path, held) => {
     const p = await opened('/map');
     const root = p.one('.mp-svg');
     Object.assign(root, { getBoundingClientRect: () => ({ left: 0, top: 0 }) });
-    const e = { button, pointerId: 1, clientX: 1, clientY: 1, type: 'pointerup', target: p.one('.mp-point') };
+    const point = p.one('.mp-point');
+    expect([point.tag, point.attrs.href]).toEqual(['a', '/map/bob']);
+    let stopped = 0;
+    const e = { ...how, pointerId: 1, clientX: 1, clientY: 1, type: 'pointerup', target: point, preventDefault: () => { stopped += 1; } };
     root.dispatch('pointerdown', e as object);
     root.dispatch('pointerup', e as object);
-    expect(p.at.pathname).toBe(path);
+    root.dispatch('click', e as object);
+    expect([p.at.pathname, stopped]).toEqual([path, held]);
+    root.dispatch('dragstart', e as object);
+    expect(stopped).toBe(held + 1);
     expect(document.activeElement).toBe(document.body);
   });
 

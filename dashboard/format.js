@@ -127,7 +127,7 @@ export const KIND_SAYS = { decision: 'A choice that was made', pivot: 'A change 
 export const VERDICT_SAYS = { agree: 'The sender agrees', disagree: 'The sender does not agree', choice: 'The sender picked one of the options',
   info: 'Information, neither yes nor no' };
 export const STATE_SAYS = { resolved: 'Marked finished; a new message reopens it', archived: 'Hidden from the default list' };
-export const WAITING_SAYS = 'Messages here that wait for your answer';
+export const WAITING_SAYS = 'Open the next message here that waits for your answer';
 export const COUNT_SAYS = 'All messages of this thread';
 export const PART_SAYS = 'A full thread goes on in a new one: which part this is';
 export const MEASURED_SAYS = 'Counted from what each CLI reports';

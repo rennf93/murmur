@@ -23,6 +23,7 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const timers: Array<() => void> = [];
 const win: Json = createContext({
   URL,
+  atob,
   console,
   document: { hidden: false },
   setTimeout: (fn: () => void) => timers.push(fn),
@@ -129,6 +130,7 @@ beforeAll(async () => {
   await ask(lead, { type: 'usage', report: { record: 'r1', model: 'opus', days: [{ day: dayOf(clock), fresh: 10, cached: 20, intro: 5, compactions: 1 }], context: 900 } });
   core.countServed('lead', 'card', 60, 20, 100);
   await ask(owner, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
+  await ask(owner, { type: 'groups', action: 'about', name: 'crew', description: 'The limits', note: 'Tests first' });
   await ask(owner, { type: 'thread-update', threadId: first.threadId, purpose: 'Limits for every key', note: 'Ask before a change' });
   real = { thread: first.threadId, message: first.messageId, long: long.threadId };
   // As the assistant leaves a thread: a title, a theme and a line in its log, and what the call cost.
@@ -196,6 +198,20 @@ describe('the demo in the docs', () => {
     expect([...fake].sort()).toEqual([...server].sort());
   });
 
+  it('keeps files in the page, with one picture and one text on its messages', async () => {
+    const bytes = new TextEncoder().encode('an invented note');
+    const sent = await (await win.fetch('/api/files?name=a.txt', { method: 'POST', body: bytes })).json();
+    expect(sent.file).toMatchObject({ name: 'a.txt', type: 'text/plain', size: 16 });
+    const { messageId, threadId } = await demo('/api/send', { to: ['reviewer'], body: 'with a file', files: [sent.file.id] });
+    const view = await demo('/api/thread?threadId=' + String(threadId) + '&full=1');
+    expect(view.messages.find((m: Json) => m.id === messageId).files).toEqual([JSON.parse(JSON.stringify(sent.file))]);
+    for (const [id, type] of [[1, 'image/png'], [2, 'text/plain']]) {
+      const got = await win.fetch('/api/files/' + String(id));
+      expect([got.status, (await got.arrayBuffer()).byteLength > 0, type]).toEqual([200, true, type]);
+    }
+    expect((await win.fetch('/api/files/99')).status).toBe(404);
+  });
+
   it('answers a route it does not know like an older broker', async () => {
     expect(await demo('/api/nothing')).toEqual({ error: { code: 'bad_request', message: 'unknown message type: nothing' } });
     await expect(win.fetch('https://example.com/')).rejects.toThrow();
@@ -235,7 +251,9 @@ describe('the demo in the docs', () => {
     ['who', () => '/api/who?n=' + 'a'.repeat(32)],
   ])('answers %s in the shape the server answers', async (name, url) => {
     const want = await served(url(real, 'crew', name === 'inbox of a session' ? 'loader' : 'lead'));
-    const got = await demo(url(await demoIds(), 'team-api', 'load-tester'));
+    // Only the demo's messages carry files; the bus here has none.
+    const got = JSON.parse(JSON.stringify(await demo(url(await demoIds(), 'team-api', 'load-tester')),
+      (k, v: Json) => (k === 'files' && v?.[0]?.size !== undefined ? undefined : k === 'attached' ? [] : v)));
     // A paged search keys its threads by id, and the ids differ: compare what one holds.
     const flat = (v: Json): Json => (v.threads === undefined ? v : { ...v, threads: Object.values(v.threads) });
     // Which threads have a title differs from bus to bus; their fields have a case of their own.
@@ -519,7 +537,7 @@ describe('the demo in the docs', () => {
     const kept = new Map<string, string>();
     const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) };
     const page = (): Json => {
-      const ctx: Json = createContext({ URL, console, document: { hidden: false }, sessionStorage: storage, setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {} });
+      const ctx: Json = createContext({ URL, atob, console, document: { hidden: false }, sessionStorage: storage, setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {} });
       ctx.window = ctx;
       runInContext(source, ctx);
       ctx.murmurTags = win.murmurTags;
@@ -679,6 +697,44 @@ describe('the demo in the docs', () => {
     expect(await set()).toEqual(['team-docs', 'team-data']);
     await demo('/api/groups', { action: 'starters', name: 'team-docs', starters: 'all' });
     expect(await set()).toEqual(['team-data']);
+  });
+
+  it('keeps pins, newest first, in the shape the server answers, and marks the pinned message', async () => {
+    const mine = await demoIds();
+    const pin = async (body: Json): Promise<Json> => (await demo('/api/pin', body)).pins;
+    for (const id of [{ threadId: real.thread }, { messageId: real.message }]) await owner.request({ type: 'pin', ...id, on: true } as never);
+    await pin({ threadId: mine.thread, on: true });
+    await pin({ messageId: mine.message, on: true });
+    const got = await demo('/api/pins');
+    // Which threads have a title differs from bus to bus.
+    const kept = (v: Json): string[] => names(v).filter((n) => !/\.(title|titleBy|theme|undo)$/.test(n));
+    expect(kept(got)).toEqual(kept(await served('/api/pins')));
+    expect(got.pins.map((p: Json) => [p.threadId, p.message?.id])).toEqual([[mine.thread, mine.message], [mine.thread, undefined]]);
+    const view = await demo('/api/thread?full=1&threadId=' + String(mine.thread));
+    expect(view.messages.filter((m: Json) => m.pinned).map((m: Json) => m.id)).toEqual([mine.message]);
+    await pin({ messageId: mine.message, on: true }); // twice is once
+    await pin({ messageId: mine.message, on: false });
+    expect(await pin({ threadId: mine.thread, on: false })).toEqual([]);
+    for (const id of [{ threadId: real.thread }, { messageId: real.message }]) await owner.request({ type: 'pin', ...id, on: false } as never);
+  });
+
+  it.each<[Json, string]>([
+    [{ on: true, threadId: 1, messageId: 2 }, 'bad_request'], [{ threadId: 1 }, 'bad_request'],
+    [{ messageId: 1, on: true }, 'unknown_message'], [{ threadId: 1, on: true }, 'unknown_thread'],
+  ])('refuses the pin %j', async (body, code) => {
+    expect((await demo('/api/pin', body)).error.code).toBe(code);
+  });
+
+  it('changes what a group is for, and takes it away', async () => {
+    const of = async (body: Json): Promise<Json> => {
+      const res = await demo('/api/groups', { action: 'about', name: 'team-data', ...body });
+      const g = res.error ? res.error.code : res.find((x: Json) => x.name === 'team-data');
+      return res.error ? g : [g.description, g.note];
+    };
+    expect(await of({ description: 'The reports', note: 'Ask\nfirst' })).toEqual(['The reports', 'Ask\nfirst']);
+    expect(await of({ description: 'two\nlines' })).toBe('bad_request');
+    expect(await of({ note: 7 })).toBe('bad_request');
+    expect(await of({ description: null, note: null })).toEqual([undefined, undefined]);
   });
 
   it('shows what the visitor does everywhere', async () => {

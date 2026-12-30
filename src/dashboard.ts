@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { FILE_MAX, downloadFile, filePiece, keyInFile, uploadFile } from './files.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -23,7 +24,7 @@ import { RULES as SUMMARY_RULES } from './handoff-summary.js';
 import { NO_GROUP, NtfyFile, TOKEN_RE, TOPIC_RE, newTopic, topicOf, validServer } from './ntfy.js';
 import type { NtfySetup } from './ntfy.js';
 import { GROUP_NAME_RE, HANDLE_RE, HANDOFF_PAGE, MurmurError, THREAD_FILTERS, USAGE_PERIODS } from './protocol.js';
-import type { AssistantState, AssistantView, EntireDone, EntireLook, EntireView, HandoffLocal, HandoffResult, MessageFull, NtfyState, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult, WorkView } from './protocol.js';
+import type { AssistantState, AssistantView, EntireDone, EntireLook, EntireView, HandoffLocal, HandoffResult, FileGetResult, FileInfo, MessageFull, NtfyState, StatusResult, TailResult, ThreadFilter, ThreadListEntry, ThreadResult, WorkView } from './protocol.js';
 
 // The local web dashboard: a node:http server in front of one owner-registered
 // broker client. Every /api request but the sign-in presents the key of its
@@ -61,8 +62,10 @@ export interface Dashboard {
 }
 
 const BODY_LIMIT = 64 * 1024;
-const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/peer', '/api/prune', '/api/thread-update', '/api/settings', '/api/deeper']);
-const GROUP_WRITES = ['create', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters'];
+const POSTS = new Set(['/api/send', '/api/reply', '/api/ack', '/api/groups', '/api/peer', '/api/prune', '/api/thread-update', '/api/pin', '/api/files', '/api/settings', '/api/deeper']);
+// The types a browser may show; every other file is a download.
+const SHOWN = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const GROUP_WRITES = ['create', 'add', 'remove', 'delete', 'rename', 'conversation', 'starters', 'about'];
 const BACKFILL = 200;
 const THREAD_PAGE = 30;
 const SETTING_MAX = 60;
@@ -257,25 +260,30 @@ function list(q: URLSearchParams, name: string): string[] {
   return (q.get(name) ?? '').split(',').filter((v) => v.length > 0);
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
   let size = 0;
   let over = false;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
     // Keep draining so the 413 reaches a client that is still uploading.
-    if (size > BODY_LIMIT) {
+    if (size > limit) {
       over = true;
     } else {
       chunks.push(chunk as Buffer);
     }
   }
   if (over) {
-    throw new HttpError(413, 'too_large', 'body over ' + String(BODY_LIMIT) + ' bytes');
+    throw new HttpError(413, 'too_large', 'body over ' + String(limit) + ' bytes');
   }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const body = await readBytes(req, BODY_LIMIT);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    parsed = JSON.parse(body.toString('utf8'));
   } catch {
     throw new MurmurError('bad_request', 'body is not valid JSON');
   }
@@ -604,6 +612,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             ...(beforeAt === undefined ? {} : { before: { lastAt: beforeAt, threadId: beforeId } }),
           });
         }
+        case '/api/pins':
+          return client.request({ type: 'pin' });
         case '/api/inbox': {
           const handle = q.get('handle') ?? '';
           return client.request({ type: 'inbox', unreadOnly: true, ...(handle === '' ? {} : { handle }) });
@@ -651,6 +661,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         default:
           break;
       }
+    } else if (method === 'POST' && path === '/api/files') {
+      return putFile(q.get('name') ?? '', await readBytes(req, FILE_MAX));
     } else if (method === 'POST' && POSTS.has(path)) {
       // Field types are the broker's to check; these routes only shape the request.
       const b = await readJson(req);
@@ -658,7 +670,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         Object.fromEntries(names.filter((n) => b[n] !== undefined).map((n) => [n, b[n]]));
       switch (path) {
         case '/api/reply':
-          return client.request({ type: 'reply', messageId: b.messageId, body: str(b.body, 'body'), ...optional('verdict', 'kind', 'references', 'to') });
+          return client.request({ type: 'reply', messageId: b.messageId, body: str(b.body, 'body'), ...optional('verdict', 'kind', 'references', 'to', 'files') });
         case '/api/ack':
         {
           // Nothing pulls the owner's mail, so it waits queued and ack would skip it:
@@ -673,7 +685,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           if (!GROUP_WRITES.includes(b.action as string)) {
             throw new MurmurError('bad_request', 'action must be one of ' + GROUP_WRITES.join(', '));
           }
-          return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members', 'to', 'threadId', 'starters') });
+          return client.request({ type: 'groups', action: b.action, name: str(b.name, 'name'), ...optional('members', 'to', 'threadId', 'starters', 'description', 'note') });
         case '/api/peer':
           return client.request({ type: 'peer', ...optional('action', 'handle', 'handles', 'to', 'into', 'role') });
         case '/api/prune':
@@ -682,6 +694,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
           return askAssistant({ type: 'commits', action: 'deeper', query: b.query });
         case '/api/thread-update':
           return client.request({ type: 'thread-update', threadId: b.threadId, ...optional('name', 'state', 'archived', 'group', 'left', 'handle', 'purpose', 'note') });
+        case '/api/pin':
+          return client.request({ type: 'pin', ...optional('threadId', 'messageId', 'on') });
         case '/api/settings': {
           // The owner register path sets both; an empty role is stored as '' and reads as none.
           const display = b.display === undefined ? undefined : setting(b.display, 'display', 1);
@@ -706,7 +720,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
             threadId: typeof b.threadId === 'number' ? b.threadId : null,
             to: b.to,
             body: str(b.body, 'body'),
-            ...optional('kind', 'mode', 'references', 'supersedes', 'newThread', 'topic'),
+            ...optional('kind', 'mode', 'references', 'supersedes', 'newThread', 'topic', 'files'),
           });
       }
     }
@@ -920,6 +934,39 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     // Another device is told no address and none of a provider's words.
     const { address: _address, error: _error, reason: _reason, ...rest } = view;
     return rest;
+  };
+
+  // One upload at a time: the broker holds one unfinished upload for this connection.
+  let uploading: Promise<unknown> = Promise.resolve();
+  const putFile = (name: string, bytes: Buffer): Promise<{ file: FileInfo; secret?: true }> => {
+    const next = uploading.then(async () => {
+      // Said beside the file, so that the page can ask before it sends it.
+      const secret = keyInFile(bytes) === null ? {} : { secret: true as const };
+      return { file: await uploadFile(client, name, bytes), ...secret };
+    });
+    uploading = next.catch(() => {});
+    return next;
+  };
+
+  const sendFile = async (res: ServerResponse, fileId: number): Promise<void> => {
+    let first: FileGetResult;
+    try {
+      first = await filePiece(client, fileId, 0);
+    } catch (e) {
+      throw e instanceof MurmurError && e.code === 'unknown_file' ? new HttpError(404, e.code, e.message) : e;
+    }
+    const bytes = await downloadFile(client, first);
+    const { name, type } = first.file;
+    const shown = SHOWN.has(type);
+    res.writeHead(200, {
+      'content-type': shown ? type : 'application/octet-stream',
+      // Encoded, so that no name can end the header or add to it.
+      ...(shown ? {} : { 'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(name).replaceAll('*', '%2A') }),
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': CSP,
+    });
+    res.end(bytes);
   };
 
   // One page at a time: reading a transcript can take over 600 MB for a second.
@@ -1282,8 +1329,10 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         return;
       }
     }
-    if (method === 'POST' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
-      throw new HttpError(415, 'unsupported_type', 'POST needs content-type application/json');
+    // Neither type is one a page of another website can post without asking first.
+    const takes = url.pathname === '/api/files' ? 'application/octet-stream' : 'application/json';
+    if (method === 'POST' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== takes) {
+      throw new HttpError(415, 'unsupported_type', 'POST needs content-type ' + takes);
     }
     if (!url.pathname.startsWith('/api/')) {
       throw new HttpError(404, 'not_found', 'no such route');
@@ -1312,6 +1361,11 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
         throw new MurmurError('broker_down', 'the broker is not running');
       }
       openStream(res, { id: me, key: given as string });
+      return;
+    }
+    const file = method === 'GET' ? /^\/api\/files\/(\d+)$/.exec(url.pathname) : null;
+    if (file !== null) {
+      await sendFile(res, Number(file[1]));
       return;
     }
     const answer = await accessRoute(method, url.pathname, url.searchParams, req, me);

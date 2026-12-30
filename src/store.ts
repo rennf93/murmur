@@ -53,6 +53,8 @@ export interface SessionRow {
   renamedFrom: string | null;
   // The message that started the turn, or null.
   start: number | null;
+  // The newest message when the turn that runs began; null: none began since this is kept.
+  turnFrom: number | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -66,6 +68,15 @@ export interface DeliveryRow {
   ackedAt: number | null;
   repliedAt: number | null;
   latencyMs: number | null;
+}
+
+export interface StoredFile {
+  id: number;
+  sha: string;
+  name: string;
+  type: string;
+  size: number;
+  by: string;
 }
 
 export interface MessageRow {
@@ -124,6 +135,9 @@ interface GroupRecord {
   created_at: number;
   thread_id: number | null;
   starters: 'owner' | null;
+  description: string | null;
+  note: string | null;
+  about_at: number | null;
 }
 
 interface HandleRecord {
@@ -202,6 +216,7 @@ interface SessionRecord {
   displaced_from: string | null;
   renamed_from: string | null;
   start: number | null;
+  turn_from: number | null;
   started_at: number;
   updated_at: number;
 }
@@ -254,6 +269,8 @@ export interface SearchFilters {
 }
 
 export interface ThreadFilters {
+  // Only these threads.
+  ids?: number[];
   group?: string;
   filter?: ThreadFilter;
   participant?: string;
@@ -316,6 +333,37 @@ CREATE TABLE IF NOT EXISTS about_seen (
   at INTEGER NOT NULL,
   PRIMARY KEY (handle, thread_id)
 );
+-- Which version of a group's description and note a session was told at its start.
+CREATE TABLE IF NOT EXISTS group_seen (
+  group_name TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (group_name, handle)
+);
+-- What the owner pinned, under the first part of a chain. message_id 0: the thread itself.
+CREATE TABLE IF NOT EXISTS pins (
+  thread_id INTEGER NOT NULL,
+  message_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (thread_id, message_id)
+);
+-- One row for each upload; its content is in files/ under its sha.
+CREATE TABLE IF NOT EXISTS files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sha TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  by TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS message_files (
+  message_id INTEGER NOT NULL,
+  file_id INTEGER NOT NULL,
+  place INTEGER NOT NULL,
+  PRIMARY KEY (message_id, place)
+);
+CREATE INDEX IF NOT EXISTS idx_message_files_file ON message_files (file_id);
 -- The last notification the phone got for a conversation (a thread's first part). topic '': cleared since.
 CREATE TABLE IF NOT EXISTS ntfy_sent (
   conversation INTEGER PRIMARY KEY,
@@ -529,6 +577,18 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['threads', 'filed_by', 'TEXT'],
   // The first message of its conversation.
   ['messages', 'root', 'INTEGER'],
+  // Told of a purpose, description or note: with which message (null: by a start or a view), and of the note 0 nothing,
+  // 1 its words, 2 that it was taken back.
+  ['about_seen', 'message_id', 'INTEGER'],
+  ['about_seen', 'note', 'INTEGER NOT NULL DEFAULT 0'],
+  ['group_seen', 'message_id', 'INTEGER'],
+  ['group_seen', 'note', 'INTEGER NOT NULL DEFAULT 0'],
+  // The newest message when the turn began.
+  ['sessions', 'turn_from', 'INTEGER'],
+  // The message a question to the owner took in.
+  ['messages', 'joins', 'INTEGER'],
+  // 1: the question was asked under no message, which its parent no longer tells once it took one in.
+  ['open_questions', 'loose', 'INTEGER NOT NULL DEFAULT 0'],
   // The session whose one channel with the owner the thread is.
   ['threads', 'direct', 'TEXT'],
   // Opened without a topic.
@@ -539,6 +599,11 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['threads', 'about_at', 'INTEGER'],
   ['usage_spent', 'compactions', 'INTEGER NOT NULL DEFAULT 0'],
   ['threads', 'handoff', 'TEXT'],
+  // What the group is for and the owner's note to its members.
+  ['groups', 'description', 'TEXT'],
+  ['groups', 'note', 'TEXT'],
+  // When either last changed.
+  ['groups', 'about_at', 'INTEGER'],
 ];
 
 // Each rootless reply gets the root of what it answers, down every chain; the rest are their own.
@@ -787,6 +852,7 @@ function toSessionRow(r: SessionRecord): SessionRow {
     displacedFrom: r.displaced_from,
     renamedFrom: r.renamed_from,
     start: r.start,
+    turnFrom: r.turn_from,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
   };
@@ -817,6 +883,25 @@ function toMessageRow(r: MessageRecord): MessageRow {
   };
 }
 
+// Who had a pushed message of a thread since its purpose or note changed, under the first part of the chain.
+const FILL_ABOUT_SEEN_SQL =
+  'WITH RECURSIVE part(id, first) AS (SELECT id, id FROM threads WHERE continues IS NULL UNION ALL SELECT t.id, p.first FROM threads t JOIN part p ON t.continues = p.id) ' +
+  'INSERT INTO about_seen (handle, thread_id, at) SELECT d.recipient, p.first, MAX(t.about_at) FROM part p JOIN threads t ON t.id = p.id ' +
+  "JOIN messages m ON m.thread_id = t.id JOIN deliveries d ON d.message_id = m.id WHERE m.mode = 'push' AND m.created_at >= t.about_at AND d.state != 'queued' " +
+  'GROUP BY d.recipient, p.first ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at); ' +
+  'UPDATE about_seen SET note = 1 WHERE EXISTS (SELECT 1 FROM threads t WHERE t.id = about_seen.thread_id AND t.note IS NOT NULL)';
+
+// A note taken back is kept as '', so that who was told it can be told so. null: there never was one.
+const NEXT_NOTE_SQL = "CASE WHEN @value IS NULL AND note IS NOT NULL THEN '' ELSE @value END";
+
+// What a session was told of a purpose, description or note.
+export interface Told {
+  at: number;
+  message: number | null;
+  note: number;
+}
+export type ToldNote = 0 | 1 | 2;
+
 // The word index stores stems, so a half-typed word misses it ("deploym" finds no "deployment").
 // shortcut: reads every message (25 ms for 7,500), add a trigram index when that gets slow.
 const CONTAINS_SQL = (words: string[]): string =>
@@ -828,7 +913,7 @@ function about(r: ThreadRecord): ThreadAbout {
     ...(r.direct === null ? {} : { direct: r.direct }),
     ...(r.general === null ? {} : { general: true as const }),
     ...(r.purpose === null ? {} : { purpose: r.purpose }),
-    ...(r.note === null ? {} : { note: r.note }),
+    ...(r.note ? { note: r.note } : {}),
   };
 }
 
@@ -1061,7 +1146,7 @@ export class Store {
         db.exec('ALTER TABLE open_questions RENAME TO open_questions_old');
         db.exec(
           'CREATE TABLE open_questions (session_id INTEGER NOT NULL, thread_id INTEGER NOT NULL, root INTEGER NOT NULL DEFAULT 0, ' +
-          'message_id INTEGER NOT NULL, fresh INTEGER NOT NULL, window INTEGER NOT NULL, PRIMARY KEY (session_id, thread_id, root))',
+          'message_id INTEGER NOT NULL, fresh INTEGER NOT NULL, window INTEGER NOT NULL, loose INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session_id, thread_id, root))',
         );
         db.exec('INSERT INTO open_questions (session_id, thread_id, message_id, fresh, window) SELECT session_id, thread_id, message_id, fresh, window FROM open_questions_old');
         db.exec('DROP TABLE open_questions_old');
@@ -1106,8 +1191,8 @@ export class Store {
       }
       // An older version keeps the one open question of a session in its row. Each time, for it may run in between.
       db.exec(
-        'INSERT OR REPLACE INTO open_questions (session_id, thread_id, message_id, fresh, window) ' +
-        'SELECT s.id, m.thread_id, m.id, 0, 0 FROM sessions s JOIN messages m ON m.id = s.ask_id; ' +
+        'INSERT OR REPLACE INTO open_questions (session_id, thread_id, message_id, fresh, window, loose) ' +
+        'SELECT s.id, m.thread_id, m.id, 0, 0, m.in_reply_to IS NULL FROM sessions s JOIN messages m ON m.id = s.ask_id; ' +
         'UPDATE sessions SET ask_id = NULL WHERE ask_id IS NOT NULL',
       );
       if ((db.pragma('user_version', { simple: true }) as number) < 4) {
@@ -1128,9 +1213,12 @@ export class Store {
         );
         db.pragma('user_version = 5');
       }
-      // Step 6 is the roots, the channels and the purposes above.
-      if ((db.pragma('user_version', { simple: true }) as number) < 6) {
-        db.pragma('user_version = 6');
+      // Step 6 is the roots, the channels and the purposes above; 7 the pins, what groups are for and the files.
+      if ((db.pragma('user_version', { simple: true }) as number) < 7) {
+        // Told used to be read from the deliveries too: recorded once, so nobody is told twice.
+        db.exec(FILL_ABOUT_SEEN_SQL);
+        db.exec('UPDATE open_questions SET loose = 1 WHERE EXISTS (SELECT 1 FROM messages WHERE id = message_id AND in_reply_to IS NULL)');
+        db.pragma('user_version = 7');
       }
       // Replies an older version left at delivered count as read. Idempotent.
       db.exec(
@@ -1197,6 +1285,8 @@ export class Store {
       // Replaced: a pruned peer of that name may have left marks behind.
       this.stmt('UPDATE OR REPLACE told SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE OR REPLACE about_seen SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
+      this.stmt('UPDATE OR REPLACE group_seen SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
+      this.stmt('UPDATE files SET by = ? WHERE by = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE threads SET direct = ? WHERE direct = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE deliveries SET recipient = ? WHERE recipient = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(newHandle, oldHandle);
@@ -1232,10 +1322,16 @@ export class Store {
       ).run(into, from);
       this.stmt('DELETE FROM told WHERE handle = ?').run(from);
       this.stmt(
-        'INSERT INTO about_seen (handle, thread_id, at) SELECT ?, thread_id, at FROM about_seen WHERE handle = ? ' +
-        'ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at)',
+        'INSERT INTO about_seen (handle, thread_id, at, message_id, note) SELECT ?, thread_id, at, message_id, note FROM about_seen WHERE handle = ? ' +
+        'ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at), note = MAX(note, excluded.note)',
       ).run(into, from);
       this.stmt('DELETE FROM about_seen WHERE handle = ?').run(from);
+      this.stmt(
+        'INSERT INTO group_seen (group_name, handle, at, message_id, note) SELECT group_name, ?, at, message_id, note FROM group_seen WHERE handle = ? ' +
+        'ON CONFLICT (group_name, handle) DO UPDATE SET at = MAX(at, excluded.at), note = MAX(note, excluded.note)',
+      ).run(into, from);
+      this.stmt('DELETE FROM group_seen WHERE handle = ?').run(from);
+      this.stmt('UPDATE files SET by = ? WHERE by = ?').run(into, from);
       // Of two channels the target's stays. The other keeps counting by conversation, so nothing in it is answered by the change.
       this.stmt('UPDATE threads SET general = 1, direct = NULL WHERE direct = ? AND EXISTS (SELECT 1 FROM threads WHERE direct = ?)').run(from, into);
       this.stmt('UPDATE threads SET direct = ? WHERE direct = ?').run(into, from);
@@ -1483,6 +1579,7 @@ export class Store {
   deleteGroup(name: string): void {
     const drop = this.db.transaction(() => {
       this.stmt('DELETE FROM group_members WHERE group_name = ?').run(name);
+      this.stmt('DELETE FROM group_seen WHERE group_name = ?').run(name);
       // Cleared by hand, so never filed again. The mark is the owner's: who asks for a delete is not passed this far.
       this.stmt('UPDATE threads SET group_name = NULL, filed_by = coalesce(filed_by, (SELECT handle FROM peers WHERE is_owner = 1)) WHERE group_name = ?').run(name);
       this.moveLoggedGroup(name, null);
@@ -1499,15 +1596,35 @@ export class Store {
     this.stmt('DELETE FROM group_members WHERE group_name = ? AND handle = ?').run(group, handle);
   }
 
-  listGroups(): { name: string; createdAt: number; threadId: number | null; starters?: 'owner'; members: string[] }[] {
-    const groups = this.stmt('SELECT name, created_at, thread_id, starters FROM groups ORDER BY name ASC').all() as GroupRecord[];
+  listGroups(): { name: string; createdAt: number; threadId: number | null; starters?: 'owner'; description?: string; note?: string; aboutAt?: number; members: string[]; noteGone?: true }[] {
+    const groups = this.stmt('SELECT name, created_at, thread_id, starters, description, note, about_at FROM groups ORDER BY name ASC').all() as GroupRecord[];
     const membersStmt = this.stmt(
       'SELECT handle FROM group_members WHERE group_name = ? ORDER BY added_at ASC, handle ASC',
     );
     return groups.map((g) => {
       const members = membersStmt.all(g.name) as HandleRecord[];
-      return { name: g.name, createdAt: g.created_at, threadId: g.thread_id, ...(g.starters === null ? {} : { starters: g.starters }), members: members.map((m) => m.handle) };
+      return { name: g.name, createdAt: g.created_at, threadId: g.thread_id, ...(g.starters === null ? {} : { starters: g.starters }), ...(g.description === null ? {} : { description: g.description }), ...(g.note === null ? {} : g.note === '' ? { noteGone: true as const } : { note: g.note }), ...(g.about_at === null ? {} : { aboutAt: g.about_at }), members: members.map((m) => m.handle) };
     });
+  }
+
+  // null clears; a field left out stays. at: kept unless a value really changes.
+  setGroupAbout(name: string, patch: { description?: string | null; note?: string | null }, at: number): void {
+    for (const [field, value] of Object.entries(patch)) {
+      const [column, next] = field === 'note' ? ['note', NEXT_NOTE_SQL] : ['description', '@value'];
+      this.stmt('UPDATE groups SET ' + column + ' = ' + next + ', about_at = @at WHERE name = @name AND ' + column + ' IS NOT (' + next + ')').run({ value, at, name });
+    }
+  }
+
+  knowsGroup(handle: string, group: string): Told | undefined {
+    return this.stmt('SELECT at, message_id AS message, note FROM group_seen WHERE group_name = ? AND handle = ?').get(group, handle) as Told | undefined;
+  }
+
+  // note 0 says nothing of the note: what was told of it stays.
+  sawGroup(handle: string, group: string, at: number, message: number | null = null, note: ToldNote = 0): void {
+    this.stmt(
+      'INSERT INTO group_seen (group_name, handle, at, message_id, note) VALUES (?, ?, ?, ?, ?) ON CONFLICT (group_name, handle) DO UPDATE SET ' +
+      'at = excluded.at, message_id = excluded.message_id, note = CASE WHEN excluded.note = 0 THEN note ELSE excluded.note END',
+    ).run(group, handle, at, message, note);
   }
 
   setStarters(group: string, starters: 'owner' | null): void {
@@ -1528,6 +1645,7 @@ export class Store {
     const move = this.db.transaction(() => {
       this.stmt('UPDATE groups SET name = ? WHERE name = ?').run(to, from);
       this.stmt('UPDATE group_members SET group_name = ? WHERE group_name = ?').run(to, from);
+      this.stmt('UPDATE OR REPLACE group_seen SET group_name = ? WHERE group_name = ?').run(to, from);
       this.stmt('UPDATE threads SET group_name = ? WHERE group_name = ?').run(to, from);
       this.moveLoggedGroup(from, to);
       this.stmt(
@@ -1617,8 +1735,9 @@ export class Store {
 
   // Purpose and note of every part; null clears. at: when either last changed.
   setAbout(threadId: number, patch: { purpose?: string | null; note?: string | null }, at: number): void {
-    for (const [column, value] of Object.entries(patch)) {
-      this.stmt('UPDATE threads SET ' + (column === 'note' ? 'note' : 'purpose') + ' = ?, about_at = ? WHERE id IN ' + PARTS_SQL).run(value, at, threadId);
+    for (const [field, value] of Object.entries(patch)) {
+      const [column, next] = field === 'note' ? ['note', NEXT_NOTE_SQL] : ['purpose', '@value'];
+      this.stmt('UPDATE threads SET ' + column + ' = ' + next + ', about_at = @at WHERE id IN ' + PARTS_SQL).run(threadId, { value, at });
     }
   }
 
@@ -1626,22 +1745,89 @@ export class Store {
     return (this.stmt('SELECT about_at AS n FROM threads WHERE id = ?').get(threadId) as { n: number | null }).n;
   }
 
-  // Whether the session has the change of purpose or note of at: an answer or a view showed it, or a message delivered
-  // to it since, before beforeId, carried it.
-  // shortcut: a message read through a wait or the inbox counts as carrying it, though it shows none; keep a mark for
-  // each delivery if a session is seen to miss one.
-  knowsAbout(handle: string, threadId: number, at: number, beforeId: number): boolean {
-    const seen = this.stmt('SELECT at FROM about_seen WHERE handle = ? AND thread_id = ' + FIRST_PART_SQL).get(handle, threadId) as { at: number } | undefined;
-    return (seen !== undefined && seen.at >= at) || this.stmt(
-      'SELECT 1 FROM messages m JOIN deliveries d ON d.message_id = m.id AND d.recipient = ? ' +
-      "WHERE m.thread_id IN " + PARTS_SQL + " AND m.id < ? AND m.mode = 'push' AND m.created_at >= ? LIMIT 1",
-    ).get(handle, threadId, beforeId, at) !== undefined;
+  noteTakenBack(threadId: number): boolean {
+    return this.stmt("SELECT 1 FROM threads WHERE id = ? AND note = ''").get(threadId) !== undefined;
   }
 
-  sawAbout(handle: string, threadId: number, at: number): void {
+  knowsAbout(handle: string, threadId: number): Told | undefined {
+    return this.stmt('SELECT at, message_id AS message, note FROM about_seen WHERE handle = ? AND thread_id = ' + FIRST_PART_SQL).get(handle, threadId) as Told | undefined;
+  }
+
+  // As sawGroup.
+  sawAbout(handle: string, threadId: number, at: number, message: number | null = null, note: ToldNote = 0): void {
     this.stmt(
-      'INSERT INTO about_seen (handle, thread_id, at) VALUES (?, ' + FIRST_PART_SQL + ', ?) ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at)',
-    ).run(handle, threadId, at);
+      'INSERT INTO about_seen (handle, thread_id, at, message_id, note) VALUES (?, ' + FIRST_PART_SQL + ', ?, ?, ?) ON CONFLICT (handle, thread_id) DO UPDATE SET ' +
+      'at = MAX(at, excluded.at), message_id = excluded.message_id, note = CASE WHEN excluded.note = 0 THEN note ELSE excluded.note END',
+    ).run(handle, threadId, at, message, note);
+  }
+
+  addFile(file: Omit<StoredFile, 'id'>, at: number): number {
+    const { sha, name, type, size, by } = file;
+    return Number(this.stmt('INSERT INTO files (sha, name, type, size, by, at) VALUES (?, ?, ?, ?, ?, ?)').run(sha, name, type, size, by, at).lastInsertRowid);
+  }
+
+  fileById(id: number): StoredFile | null {
+    return (this.stmt('SELECT id, sha, name, type, size, by FROM files WHERE id = ?').get(id) as StoredFile | undefined) ?? null;
+  }
+
+  // In their order on the message.
+  filesOf(messageId: number): StoredFile[] {
+    return this.stmt('SELECT f.id, f.sha, f.name, f.type, f.size, f.by FROM message_files m JOIN files f ON f.id = m.file_id WHERE m.message_id = ? ORDER BY m.place')
+      .all(messageId) as StoredFile[];
+  }
+
+  // Every file on a message of the thread, newest message first.
+  threadFiles(threadId: number): Array<Omit<StoredFile, 'sha' | 'by'> & { messageId: number }> {
+    return this.stmt('SELECT m.message_id AS messageId, f.id, f.name, f.type, f.size FROM messages t JOIN message_files m ON m.message_id = t.id ' +
+      'JOIN files f ON f.id = m.file_id WHERE t.thread_id = ? ORDER BY t.seq DESC, m.place')
+      .all(threadId) as Array<Omit<StoredFile, 'sha' | 'by'> & { messageId: number }>;
+  }
+
+  attachFiles(messageId: number, fileIds: number[]): void {
+    fileIds.forEach((id, place) => this.stmt('INSERT INTO message_files (message_id, file_id, place) VALUES (?, ?, ?)').run(messageId, id, place));
+  }
+
+  // Whether it stands in a message that can still be read.
+  fileInMessage(fileId: number): boolean {
+    return this.stmt('SELECT 1 FROM message_files f JOIN messages m ON m.id = f.message_id WHERE f.file_id = ? LIMIT 1').get(fileId) !== undefined;
+  }
+
+  hasContent(sha: string): boolean {
+    return this.stmt('SELECT 1 FROM files WHERE sha = ? LIMIT 1').get(sha) !== undefined;
+  }
+
+  // What the contents take, each once.
+  contentBytes(): number {
+    return (this.stmt('SELECT coalesce(sum(size), 0) AS n FROM (SELECT max(size) AS size FROM files GROUP BY sha)').get() as CountRecord).n;
+  }
+
+  // Drops what was uploaded before `before` and never sent; returns the contents no row holds any more.
+  dropUnsentFiles(before: number): Array<{ sha: string; type: string }> {
+    const gone = this.stmt('DELETE FROM files WHERE at < ? AND NOT EXISTS (SELECT 1 FROM message_files m WHERE m.file_id = files.id) RETURNING sha, type')
+      .all(before) as Array<{ sha: string; type: string }>;
+    return gone.filter((f) => !this.hasContent(f.sha));
+  }
+
+  setPin(threadId: number, messageId: number, on: boolean, at: number): void {
+    if (on) {
+      this.stmt('INSERT OR IGNORE INTO pins (thread_id, message_id, at) VALUES (' + FIRST_PART_SQL + ', ?, ?)').run(threadId, messageId, at);
+    } else {
+      this.stmt('DELETE FROM pins WHERE thread_id = ' + FIRST_PART_SQL + ' AND message_id = ?').run(threadId, messageId);
+    }
+  }
+
+  // Newest pin first; parts: the threads of the chain, oldest first.
+  listPins(): Array<{ parts: number[]; messageId: number; at: number }> {
+    const rows = this.stmt(
+      'SELECT (WITH RECURSIVE c(id) AS (SELECT p.thread_id UNION SELECT t.id FROM threads t JOIN c ON t.continues = c.id) SELECT group_concat(id) FROM c) AS parts, ' +
+      'p.message_id AS messageId, p.at FROM pins p ORDER BY p.at DESC, p.rowid DESC',
+    ).all() as Array<{ parts: string; messageId: number; at: number }>;
+    return rows.map((r) => ({ ...r, parts: r.parts.split(',').map(Number).sort((a, b) => a - b) }));
+  }
+
+  pinnedMessages(threadId: number): Set<number> {
+    const rows = this.stmt('SELECT message_id AS n FROM pins WHERE thread_id = ' + FIRST_PART_SQL).all(threadId) as CountRecord[];
+    return new Set(rows.map((r) => r.n));
   }
 
   setHandoff(threadId: number, text: string): void {
@@ -2137,6 +2323,10 @@ export class Store {
       where.push(OWN_OR_ASKED_SQL('m.thread_id'));
       params.push(opts.group, opts.group);
     }
+    if (opts.ids !== undefined) {
+      where.push('m.thread_id IN (SELECT value FROM json_each(?))');
+      params.push(JSON.stringify(opts.ids));
+    }
     if (opts.filter !== undefined) {
       where.push(THREAD_FILTER_SQL[opts.filter]);
     }
@@ -2619,17 +2809,46 @@ export class Store {
   }
 
   // root: the conversation in a channel or a general thread, else 0.
-  openQuestions(sessionId: number): Array<{ threadId: number; root: number; messageId: number; fresh: boolean; window: boolean }> {
-    const recs = this.stmt('SELECT thread_id, root, message_id, fresh, window FROM open_questions WHERE session_id = ? ORDER BY message_id')
-      .all(sessionId) as Array<{ thread_id: number; root: number; message_id: number; fresh: number; window: number }>;
-    return recs.map((r) => ({ threadId: r.thread_id, root: r.root, messageId: r.message_id, fresh: r.fresh === 1, window: r.window === 1 }));
+  openQuestions(sessionId: number): Array<{ threadId: number; root: number; messageId: number; fresh: boolean; window: boolean; loose: boolean }> {
+    const recs = this.stmt('SELECT thread_id, root, message_id, fresh, window, loose FROM open_questions WHERE session_id = ? ORDER BY message_id')
+      .all(sessionId) as Array<{ thread_id: number; root: number; message_id: number; fresh: number; window: number; loose: number }>;
+    return recs.map((r) => ({ threadId: r.thread_id, root: r.root, messageId: r.message_id, fresh: r.fresh === 1, window: r.window === 1, loose: r.loose === 1 }));
   }
 
-  putOpenQuestion(sessionId: number, threadId: number, messageId: number, window: boolean): void {
+  putOpenQuestion(sessionId: number, threadId: number, messageId: number, window: boolean, loose: boolean): void {
     this.stmt(
-      'INSERT OR REPLACE INTO open_questions (session_id, thread_id, root, message_id, fresh, window) VALUES (?, ?, ' +
-      'coalesce((SELECT m.root FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ? AND ' + CONV_SQL + '), 0), ?, 1, ?)',
-    ).run(sessionId, threadId, messageId, messageId, window ? 1 : 0);
+      'INSERT OR REPLACE INTO open_questions (session_id, thread_id, root, message_id, fresh, window, loose) VALUES (?, ?, ' +
+      'coalesce((SELECT m.root FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ? AND ' + CONV_SQL + '), 0), ?, 1, ?, ?)',
+    ).run(sessionId, threadId, messageId, messageId, window ? 1 : 0, loose ? 1 : 0);
+  }
+
+  lastMessageId(): number {
+    return (this.stmt('SELECT MAX(id) AS n FROM messages').get() as { n: number | null }).n ?? 0;
+  }
+
+  // The last message the sender sent after that one.
+  lastSentSince(sender: string, after: number): MessageRow | null {
+    const rec = this.stmt('SELECT * FROM messages WHERE id > ? AND sender = ? ORDER BY id DESC LIMIT 1').get(after, sender) as MessageRecord | undefined;
+    return rec === undefined ? null : toMessageRow(rec);
+  }
+
+  // Both changed for a page that shows them.
+  unjoin(messageId: number, joins: number): void {
+    this.stmt('UPDATE messages SET joins = NULL WHERE id = ?').run(messageId);
+    for (const id of [joins, messageId]) {
+      this.stmt('UPDATE messages SET changed = (SELECT COALESCE(MAX(changed), 0) + 1 FROM messages WHERE changed IS NOT NULL) WHERE id = ?').run(id);
+    }
+  }
+
+  setJoins(messageId: number, joins: number): void {
+    this.stmt('UPDATE messages SET joins = ? WHERE id = ?').run(joins, messageId);
+  }
+
+  // What each of these messages took in, for those that did.
+  joinsOf(ids: number[]): Map<number, number> {
+    const rows = this.stmt('SELECT id, joins FROM messages WHERE joins IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(ids)) as Array<{ id: number; joins: number }>;
+    return new Map(rows.map((r) => [r.id, r.joins]));
   }
 
   dropOpenQuestion(sessionId: number, threadId: number, root = 0): void {
@@ -2777,6 +2996,12 @@ export class Store {
   markAcked(messageId: number, recipient: string, now: number): void {
     this.stmt("UPDATE deliveries SET state = 'acknowledged', acked_at = ? WHERE message_id = ? AND recipient = ?")
       .run(now, messageId, recipient);
+  }
+
+  // An acknowledged delivery goes back to queued; false where it is in another state.
+  unread(messageId: number, recipient: string): boolean {
+    return this.stmt("UPDATE deliveries SET state = 'queued', sent_at = NULL, delivered_at = NULL, acked_at = NULL " +
+      "WHERE message_id = ? AND recipient = ? AND state = 'acknowledged'").run(messageId, recipient).changes === 1;
   }
 
   markReplied(messageId: number, recipient: string, now: number, latencyMs: number): void {
@@ -3212,6 +3437,7 @@ export class Store {
       pinned?: 0 | 1;
       displacedFrom?: string | null;
       start?: number | null;
+      turnFrom?: number;
       updatedAt?: number;
     },
   ): void {
@@ -3230,6 +3456,7 @@ export class Store {
       ['pinned', 'pinned'],
       ['displacedFrom', 'displaced_from'],
       ['start', 'start'],
+      ['turnFrom', 'turn_from'],
       ['updatedAt', 'updated_at'],
     ];
     const sets: string[] = [];

@@ -63,11 +63,11 @@ describe('the HTML of an export', () => {
 
   it('says who wrote, when, what it answers and replaces, who got it and what it points to', () => {
     const html = page([talk([
-      message(1, 'a', { kind: 'decision' }),
+      message(1, 'a', { kind: 'decision', pinned: true }),
       message(2, 'b', { sender: 'bob', verdict: 'agree', inReplyTo: 1, supersedes: 99, references: ['r1', 'r2'],
         deliveries: [{ recipient: 'ann', state: 'replied' }] }),
     ], { replaced: { 1: 2, 2: 50 } })]);
-    expect(html).toContain('<b>Ann</b> <span>ann</span> <time>2026-12-25 10:30:00 +01:00</time> <span>m1</span><span class="badge">decision</span>');
+    expect(html).toContain('<b>Ann</b> <span>ann</span> <time>2026-12-25 10:30:00 +01:00</time> <span>m1</span><span class="badge">decision</span><span class="badge">pinned</span>');
     expect(html).toContain('<b>bob</b> <time>');
     expect(html).toContain('<div class="facts"><strong>Replaced by <a href="#m2">m2</a></strong></div>');
     expect(html).toContain('<div class="facts">Answers <a href="#m1">m1</a> \u00b7 Replaces m99 \u00b7 <strong>Replaced by m50</strong> \u00b7 '
@@ -163,5 +163,16 @@ describe('the charts in a dark HTML file', () => {
 
   it.each(names)('paint c-%s with a fill of their own', (name) => {
     expect(dark).toContain('.c-' + name + '{fill:#');
+  });
+});
+
+describe('the files of a message in an export', () => {
+  const files = [
+    { id: 1, name: '<b>.png', type: 'image/png', size: 2048 }, { id: 2, name: 'a.pdf', type: 'application/pdf', size: 12 },
+    { id: 3, name: 'n.txt', type: 'text/plain', size: 3 * 1024 * 1024 }, { id: 4, name: 'z', type: 'application/zip', size: 1 },
+  ];
+
+  it('are named with type and size', () => {
+    expect(page([talk([message(1, 'a', { files })])])).toContain('Files: &lt;b&gt;.png (picture, 2 KB), a.pdf (PDF, 12 B), n.txt (text, 3 MB), z (file, 1 B)');
   });
 });

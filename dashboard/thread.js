@@ -10,6 +10,7 @@ import { dropThread, noteMessage, openingThread, rootsState, setDock, setFocusBo
 import { buildHead, followChain, infoNodes, loadInfo, paintHead } from './thread-head.js';
 import { findWaits, renderCards } from './cards.js';
 import { buildDock } from './dock.js';
+import { edge } from './edge.js';
 import { linkReload, route } from './conversation.js';
 import { asked, where } from './links.js';
 import { wantedOf } from './roots.js';
@@ -41,7 +42,7 @@ export function returnThread() {
 function viewSkeleton() {
   setDock(null);
   el.view.replaceChildren(h('div', { class: 'tv' },
-    h('div', { class: 'tv-head' }, listButton(), h('div', { class: 'tv-head-main' }, sk('55%', '22px'), sk('35%', '14px', { marginTop: '12px' }))),
+    h('div', { class: 'tv-head' }, listButton(), h('div', { class: 'tv-head-main' }, sk('55%', '1.375rem'), sk('35%', '0.875rem', { marginTop: '0.75rem' }))),
     h('div', { class: 'tv-scroll' }, h('div', { class: 'tv-col' }, skCard(), skCard(), skCard()))));
   paintFolds();
 }
@@ -57,7 +58,7 @@ export function closeThread() {
   loadSeq++;
   dropThread();
   redraw('row', null);
-  const first = $('[role="option"]', el.list);
+  const first = $('[role="option"]', el.threadlistWrap);
   if (first) first.setAttribute('tabindex', '0');
   viewEmpty();
 }
@@ -130,8 +131,9 @@ function renderThread() {
     pill.hidden = true;
   } }, icon('down2', 's'), 'New messages');
   scroll.addEventListener('scroll', () => { if (nearBottom(scroll)) pill.hidden = true; }, { passive: true });
-  el.view.replaceChildren(h('div', { class: 'tv' }, buildHead(t), h('div', { class: 'tv-body' }, scroll, pill), buildDock(t).node),
-    h('aside', { class: 'tv-info', id: 'tv-info', 'aria-label': 'Thread details' }, h('div', { tabindex: '0' }, infoNodes(t))));
+  const side = h('aside', { class: 'tv-info', id: 'tv-info', 'aria-label': 'Thread details' }, h('div', { tabindex: '0' }, infoNodes(t)));
+  side.append(edge('info', side));
+  el.view.replaceChildren(h('div', { class: 'tv' }, buildHead(t), h('div', { class: 'tv-body' }, scroll, pill), buildDock(t).node), side);
   paintHead();
   paintFolds();
   renderCards();
