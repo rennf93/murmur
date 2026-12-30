@@ -15,6 +15,7 @@ import { followGroup, loadInfoSoon, paintHead, repaintHeadFull } from './thread-
 import { newDay, newRoot, saysTo, withReply } from './roots.js';
 import { topBlocks } from './channel.js';
 import { answerButtons, drawButtons, takeBack } from './answer-press.js';
+import { pinButton } from './pins.js';
 
 /** The conversation beside the column, handed in by its module: it draws with the messages of this one. */
 let talk = null;
@@ -162,7 +163,7 @@ function footLine(m) {
     refs(m),
     h('div', { class: 'msg-end' },
       h('div', { class: 'msg-acts' }, actButtons(m)),
-      copyBtn('message m' + m.id, () => m.body),
+      pinButton(m), copyBtn('message m' + m.id, () => m.body),
       h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id, onclick: () => copyText('m' + m.id) },
         'm' + m.id)));
 }

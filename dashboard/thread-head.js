@@ -26,6 +26,7 @@ import { commitsFold } from './commits.js';
 import { openHandoff } from './handoff-window.js';
 import { channelName } from './list-rows.js';
 import { aboutLines, editAbout } from './channel.js';
+import { canPin, pinThread, threadPinned } from './pins.js';
 
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
@@ -115,6 +116,7 @@ function actions(t) {
     t.direct ? null : { label: 'Rename', icon: 'pencil', run: startRename },
     t.purpose || t.note ? null : { label: 'Add a purpose', icon: 'pencil', run: () => editAbout(t) },
     t.undo ? { label: 'Undo the assistant', icon: 'undo', run: () => undoTitle(t) } : null,
+    canPin() ? { label: threadPinned(t) ? 'Unpin' : 'Pin', icon: 'pin', kbd: KEY.pin, tip: 'On top of the thread list', run: () => pinThread(t) } : null,
     { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
     { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
     t.direct ? null : { label: 'People', icon: 'userplus', run: () => showPeople(t) },
@@ -292,7 +294,8 @@ function showPeople(t) {
   foldSection('people', false);
   openPopover($('#tv-more', el.view), peopleSection(t), { label: 'People', cls: 'tv-pop', align: 'end' });
 }
-const decidedRow = (t) => (d) => h('a', { href: thread(t.id, d.id), class: 'ti two-l', 'data-k': 'd' + d.id, tip: 'Jump to this decision', onclick: (e) => {
+/** A row of the details that leads to one message; `k` tells two rows of the same message apart. */
+const jumpRow = (t, k, tip) => (d) => h('a', { href: thread(t.id, d.id), class: 'ti two-l', 'data-k': k + d.id, tip, onclick: (e) => {
   if (elsewhere(e)) return;
   e.preventDefault();
   closePop(false);
@@ -320,11 +323,13 @@ function commitSection(t, seen) {
 }
 export function infoNodes(t, seen = detailsSeen()) {
   const info = t.info || {};
+  const pinned = (state.pins || []).flatMap((p) => (p.message?.threadId === t.id ? [p.message] : []));
   return [
     section('about', 'About', null, about(t)),
+    pinned.length ? section('pinned-here', 'Pinned here', pinned.length, pinned.map(jumpRow(t, 'pin', 'Jump to this message'))) : null,
     t.direct ? null : peopleSection(t),
     info.decided ? section('decided', 'Decided here', info.decided.length,
-      info.decided.length ? info.decided.map(decidedRow(t)) : none('No decisions yet.')) : null,
+      info.decided.length ? info.decided.map(jumpRow(t, 'd', 'Jump to this decision')) : none('No decisions yet.')) : null,
     commitSection(t, seen),
     info.mentions && info.mentions.length ? section('files', 'Files and messages', info.mentions.length, files(t, info.mentions)) : null,
   ].filter(Boolean);
@@ -382,4 +387,5 @@ export function paintHead() {
 }
 onRedraw('head', () => { paintHead(); redraw('waits'); });
 onRedraw('details', paintInfo);
+onRedraw('pins', paintInfo);
 onRedraw('thread-head', repaintHeadFull);

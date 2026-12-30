@@ -55,6 +55,11 @@ export async function loadGroups() {
   if (state.thread) redraw('thread-head');
   if (state.dock) state.dock.paint();
 }
+/** What the owner pinned, newest first. */
+const takePins = ({ pins }) => { state.pins = pins; redraw('pins'); };
+export async function loadPins() { takePins(await api('/api/pins')); }
+/** what: { threadId } or { messageId }. The answer holds every pin, so the page shows it at once. */
+export async function pinCall(what, on) { takePins(await api('/api/pin', { method: 'POST', body: { ...what, on } })); }
 export async function loadSettings() {
   state.settings = await api('/api/settings');
   return state.settings;
@@ -122,6 +127,8 @@ export async function reloadAll() {
   const threads = loadThreads();
   const inbox = loadInbox();
   const groups = loadGroups();
+  // Not one of those that say whether the broker is there: one from before pins refuses it.
+  if (asks.includes('pins')) loadPins().catch(() => {});
   healthSoon();
   if (started === undefined) {
     started = Promise.all([status, groups]);
@@ -137,7 +144,7 @@ export async function reloadAll() {
     redraw('list'); redraw('people');
   }
 }
-const LOADERS = { status: loadStatus, threads: loadThreads, inbox: loadInbox, groups: loadGroups };
+const LOADERS = { status: loadStatus, threads: loadThreads, inbox: loadInbox, groups: loadGroups, pins: loadPins };
 function round(asks = Object.keys(LOADERS)) {
   Promise.allSettled(asks.map((a) => LOADERS[a]()));
   healthSoon();

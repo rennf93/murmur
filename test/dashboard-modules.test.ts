@@ -193,7 +193,7 @@ describe('dashboard rounds under traffic', () => {
     await vi.advanceTimersByTimeAsync(499);
     expect(asked).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(asked).toEqual(['status', 'threads', 'inbox', 'groups']);
+    expect(asked).toEqual(['status', 'threads', 'inbox', 'groups', 'pins']);
     expect(roundRanLately()).toBe(false);
   });
 });

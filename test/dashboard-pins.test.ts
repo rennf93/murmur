@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type Fake, fakeBrowser } from './fixtures/dom.js';
+
+// What is pinned, and the one button that changes it.
+interface Pins {
+  canPin: () => boolean; threadPinned: (t: object) => boolean; messagePinned: (id: number) => boolean; listed: (id: number) => object;
+  pinThread: (t: object) => Promise<void>; pinMessage: (id: number) => Promise<void>; pinButton: (m: { id: number }) => Fake;
+}
+interface State { pins: object[] | null; index: Map<number, object> }
+const THREAD = { at: 2, threadId: 9, thread: { threadId: 9 } };
+const MESSAGE = { at: 1, threadId: 7, thread: { threadId: 7 }, message: { id: 70, threadId: 7, sender: 'ann', createdAt: 1, firstLine: 'Which port?' } };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetModules();
+});
+
+async function pins(known: object[] | null, answer: () => object = () => ({ pins: [] })) {
+  const body = fakeBrowser();
+  const load = async <T>(name: string): Promise<T> => await import(new URL('../dashboard/' + name, import.meta.url).href) as T;
+  const { state } = await load<{ state: State }>('state.js');
+  const { el } = await load<{ el: Record<string, Fake> }>('dom.js');
+  for (const id of ['view', 'toasts', 'live']) body.append(el[id] = document.createElement('div') as unknown as Fake);
+  Object.assign(el, { signin: { hidden: true } });
+  state.pins = known;
+  const sent: object[] = [];
+  vi.stubGlobal('fetch', async (_: string, o: { body: string }) => {
+    sent.push(JSON.parse(o.body) as object);
+    const said = answer();
+    return { ok: !('error' in said), status: 'error' in said ? 400 : 200, json: async () => said };
+  });
+  return { ...await load<Pins>('pins.js'), state, body, sent, said: () => el.toasts!.children.map((t) => t.textContent) };
+}
+
+describe('what is pinned', () => {
+  it.each<[string, object, boolean]>([
+    ['the thread', { id: 9 }, true],
+    ['an earlier part of its chain', { id: 5, chainEnd: 9 }, true],
+    ['the part before it', { id: 8, continuedBy: 9 }, true],
+    ['a thread with a pinned message', { id: 7 }, false],
+  ])('%s', async (_, thread, on) => {
+    const p = await pins([THREAD, MESSAGE]);
+    expect(p.threadPinned(thread)).toBe(on);
+  });
+
+  it('knows a message by its id, and nothing at all from an older broker', async () => {
+    const p = await pins([THREAD, MESSAGE]);
+    expect([p.canPin(), p.messagePinned(70), p.messagePinned(9)]).toEqual([true, true, false]);
+    p.state.pins = null;
+    expect([p.canPin(), p.messagePinned(70), p.threadPinned({ id: 9 })]).toEqual([false, false, false]);
+    expect(p.pinButton({ id: 70 }).hidden).toBe(true);
+  });
+
+  it('takes a thread of the list by its number, known there or not', async () => {
+    const p = await pins([THREAD]);
+    p.state.index = new Map([[8, { threadId: 8, chainEnd: 9 }]]);
+    expect([p.listed(8), p.listed(3)]).toEqual([{ threadId: 8, chainEnd: 9, id: 8 }, { id: 3 }]);
+  });
+});
+
+describe('a press on a pin', () => {
+  it('pins a message, shows it on its button, and takes it off again', async () => {
+    let kept: object[] = [MESSAGE];
+    const p = await pins([], () => ({ pins: kept }));
+    const button = p.pinButton({ id: 70 });
+    p.body.append(button);
+    expect([button.attrs['aria-label'], button.attrs['aria-pressed'], button.dataset.tip]).toEqual(['Pin message m70', 'false', 'Keep it on top of the thread list']);
+    button.click();
+    await vi.waitFor(() => expect(button.attrs['aria-pressed']).toBe('true'), { interval: 1 });
+    expect(button.dataset.tip).toBe('Take it off the top of the thread list');
+    kept = [];
+    button.click();
+    await vi.waitFor(() => expect(button.attrs['aria-pressed']).toBe('false'), { interval: 1 });
+    expect(p.sent).toEqual([{ messageId: 70, on: true }, { messageId: 70, on: false }]);
+    expect(p.said()).toEqual(['Pinned on top of the thread list', 'No longer pinned']);
+  });
+
+  it('changes a thread the same way, and says what went wrong', async () => {
+    let answer: object = { pins: [THREAD] };
+    const p = await pins([], () => answer);
+    await p.pinThread({ id: 9 });
+    answer = { error: { code: 'bad_request', message: 'too many pins' } };
+    await p.pinThread({ id: 9 });
+    expect(p.sent).toEqual([{ threadId: 9, on: true }, { threadId: 9, on: false }]);
+    expect(p.said()).toEqual(['Pinned on top of the thread list', 'too many pins']);
+    expect(p.threadPinned({ id: 9 })).toBe(true);
+  });
+});

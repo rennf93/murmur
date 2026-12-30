@@ -374,6 +374,33 @@ const LEFT = `(() => {
   document.querySelector('.ans-b').click();
   if (sessionStorage.getItem('answers')) throw new Error('it was sent before the page was left');
 })()`;
+// A thread by its key and by its menu, a message by its button: on top once, newest pin first, folded and back, and off again.
+const PINS = `(async () => {
+  const all = (s) => [...document.querySelectorAll(s)];
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { if (f()) return; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what + ', pinned are ' + pinned());
+  };
+  const pinned = () => all('#pinlist [role=option]').map((r) => (r.dataset.pin ? 'm' + r.dataset.pin : 't' + r.dataset.id)).join(' ');
+  const below = () => all('#threadlist [role=option]').map((r) => 't' + r.dataset.id);
+  const key = (name) => document.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  await until('the list', () => below().includes('t180'));
+  const before = below().join();
+  key('p');
+  await until('the pinned thread', () => pinned() === 't180' && !below().includes('t180'));
+  const button = all('.pin-b').at(-1);
+  const m = 'm' + button.dataset.pins;
+  button.click();
+  await until('the pinned message', () => pinned() === m + ' t180' && button.getAttribute('aria-pressed') === 'true');
+  if (all('#threadlist-wrap [role=option][tabindex="0"]').length !== 1) throw new Error('not one row for the Tab key');
+  document.querySelector('#pin-head').click();
+  await until('the folded section', () => pinned() === '' && below().join() === before);
+  document.querySelector('#pin-head').click();
+  await until('the section again', () => pinned() === m + ' t180');
+  document.querySelector('#tv-more').click();
+  all('.menu [role=menuitem]').find((n) => n.textContent.startsWith('Unpin')).click();
+  await until('the thread in its place', () => pinned() === m && below().join() === before);
+})()`;
 const STATES = [
   ['answers-overview', 'overview', '.ans-b', ['run:' + PRESSED]],
   ['answers-counting', 'overview', '.ans-b', ['press:.ans-b', '.ans-b.going'], '.ans-b.going'],
@@ -382,6 +409,8 @@ const STATES = [
   })()`]],
   ['answers-chat', 'chat', '#threadlist [role=option]', ['press:#wait-pill', '#tv-conv .ans-b', 'press:#tv-conv .ans-b', '#tv-conv .ans-b.going'], '#tv-conv'],
   ['waiting-walk', 'chat', '#threadlist [role=option]', ['run:' + WALK], '#tv-conv'],
+  ['pins', 'chat/t180?list=threads', '.msg', ['run:' + PINS]],
+  ['pins-row', 'chat?list=threads', '#threadlist [role=option]', ['run:document.querySelector("#threadlist [role=option]:nth-child(2)").focus()', '#row-act:not([hidden]) #row-pin'], '#threadlist-wrap'],
   ['waiting-from-overview', 'overview', '.att', ['leave:#wait-pill', '#tv-conv .quote:not([hidden])', '#tv-conv .msg.waiting'], '#tv-conv'],
   ['width-dragged', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 64',
     panels(`await is('the dragged list', () => wide('#fold-list'), Math.min(Number(sessionStorage.getItem('list')) + 64, innerWidth * 0.36));
@@ -489,7 +518,7 @@ const PARTS = '.num, .dot, .mdot';
 const NO_TIP = [
   ['.pal-item', 'a search result or command: its row shows what it is, where it leads and its key'],
   ['.menu .mi, .menu .mi .mdot', 'a menu choice: its words and second line say what it does'],
-  ['#threadlist [role=option]', 'a thread row: it shows subject, last line, people and time, and a press opens it'],
+  ['#threadlist-wrap [role=option]', 'a row of the list: it shows subject or words, people and time, and a press opens it'],
   ['.tr-a', 'a row of the tree, as a thread row: title, purpose, count, time and who is waited for, and a press opens it'],
   ['.who-name', 'a name leads to its page; cut, or under a display name, it shows the whole name and the handle'],
   ['#confirm-cancel, #confirm-ok, .win-foot [data-close]', 'the two answers of a question and Cancel: the words say it all'],

@@ -10,7 +10,9 @@ import { refilter, selectThread, setPeerQuery, setShown, setWords } from '../sto
 import { hideRowAct } from '../picks.js';
 import { markDoneUi } from '../bulk.js';
 import { fitRows, listKeys, markOpenRow, renderList, sayList, setView, showAsked, showPeople } from '../threads.js';
-import { readList } from '../list-rows.js';
+import { PINNED, pinsOpen, readList } from '../list-rows.js';
+import { foldSection } from '../prefs.js';
+import { listed, pinMessage, pinThread } from '../pins.js';
 import { closeThread, loadThread, viewEmpty } from '../thread.js';
 import { route } from '../conversation.js';
 import { edge } from '../edge.js';
@@ -27,7 +29,7 @@ function openChat(args) {
     if (!mqNarrow.matches) { if (state.sel != null) closeThread(); return; }
     const back = state.pane === 'view';
     showPane('list');
-    const row = back && state.sel != null ? $('[data-id="' + state.sel + '"]', el.list) : null;
+    const row = back && state.sel != null ? $('[data-id="' + state.sel + '"]', el.threadlistWrap) : null;
     if (row) row.focus({ preventScroll: true });
     return;
   }
@@ -57,23 +59,32 @@ function wireList() {
   }
   // Before the link moves focus there: the list may be folded away, or behind People.
   el.skip.addEventListener('click', () => { showList(); if (state.people) setView(state.view); }, true);
-  el.list.addEventListener('keydown', listKeys);
+  el.threadlistWrap.addEventListener('keydown', listKeys);
+  el.pinHead.addEventListener('click', () => { foldSection(PINNED, pinsOpen()); renderList(); });
   new ResizeObserver(fitRows).observe(el.list);
 }
 function wireRowActions() {
-  el.rowAct.addEventListener('click', () => {
+  el.rowDone.addEventListener('click', () => {
     const id = Number(el.rowAct.dataset.id);
     const ent = state.inbox && state.inbox.threads.find((x) => x.threadId === id);
     if (ent) {
-      const row = $('[data-id="' + id + '"]', el.list);
+      const row = $('[data-id="' + id + '"]', el.threadlistWrap);
       markDoneUi((ent.messages || []).map((m) => m.id));
       if (row) row.focus({ preventScroll: true });
     }
   });
-  el.rowAct.addEventListener('mouseleave', () => hideRowAct());
-  el.rowAct.addEventListener('focusout', () => hideRowAct());
-  el.list.addEventListener('mouseleave', () => hideRowAct());
-  el.list.addEventListener('focusout', () => hideRowAct());
+  el.rowPin.addEventListener('click', () => {
+    const { id, pin } = el.rowAct.dataset;
+    // The bar goes when the rows move: the row keeps the focus, and where it left the list the first one takes it.
+    const row = $(pin ? '[data-pin="' + pin + '"]' : '[data-id="' + id + '"]', el.threadlistWrap);
+    row?.focus({ preventScroll: true });
+    (pin ? pinMessage(Number(pin)) : pinThread(listed(Number(id))))
+      .then(() => { if (document.activeElement === document.body) $('[role="option"]', el.threadlistWrap)?.focus({ preventScroll: true }); });
+  });
+  for (const part of [el.rowAct, el.pinlist, el.list]) {
+    part.addEventListener('mouseleave', () => hideRowAct());
+    part.addEventListener('focusout', () => hideRowAct());
+  }
 }
 /** A link to a chat address is followed inside this document. */
 function followChatLink(e) {

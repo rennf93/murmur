@@ -225,9 +225,8 @@ describe('the floating Mark done of a list', () => {
     '%s', async (_n, describedBy, force, gone) => {
       await open('usage', usage('2026-12-16', '2026-12-17'));
       const load = (file: string): Promise<Record<string, unknown>> => import(new URL('../dashboard/' + file, import.meta.url).href);
-      const act = Object.assign(new El('button'), { matches: () => false });
-      act.setAttribute('aria-describedby', describedBy);
-      Object.assign((await load('dom.js') as { el: object }).el, { rowAct: act, list: { querySelectorAll: () => [] } });
+      const act = Object.assign(new El('div'), { matches: () => false, querySelector: () => describedBy || null });
+      Object.assign((await load('dom.js') as { el: object }).el, { rowAct: act, threadlistWrap: { querySelectorAll: () => [] } });
       (await load('picks.js') as { hideRowAct: (now: boolean, force: boolean) => void }).hideRowAct(true, force);
       vi.advanceTimersByTime(500);
       expect(act.hidden).toBe(gone);

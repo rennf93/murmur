@@ -102,7 +102,9 @@ On **Threads**, the first menu over the list filters by state (**Active**, **Ope
 
 A row in the list shows the title and when the thread last moved, then a second line with the thread's group at its end, then the people, the number of messages and the kinds. The second line is the last message as `name: first line`; where that only says the title again, or there is no first line, it names the people, you last. Groups the thread was also sent to are behind **+N**, with the kinds that do not fit. A thread without a group shows none as its own. A group's page and a session's page have the same second line.
 
-In an open thread, under its title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **People**, **Decided here** and **Files and messages**, and each part folds away.
+**Pinned** stands on top of the list, on **Waiting** and on **Threads**, and holds what you keep at hand, newest pin first: a thread with its usual row, or one message with its first line, who wrote it and in which thread. Pin with the pin button that comes with the pointer or the focus on a row, with **Pin** in the thread's menu or `p`, or with the pin beside **Copy** under a message. The same buttons take it off. A pinned thread is listed once, stays there when it is resolved or archived, and goes on with its next part when it is full. The search, the person and the kinds narrow the pins too. Press **Pinned** to fold it; the threads then stand in their usual place.
+
+In an open thread, under its title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **Pinned here** where one of its messages is pinned, **People**, **Decided here** and **Files and messages**, and each part folds away.
 
 The cross beside a name under **People** takes that session out of this thread: nothing there reaches it any more, also not through its group ([Leaving a thread](concepts.md#leaving-a-thread)). Whoever was removed, or left by itself, stands below with **Add back**. Writing to it by name brings it back too, and the box says so before you send. On a small screen, **People** in the thread's menu opens the same list.
 
@@ -530,6 +532,7 @@ Press `?` for this list on the page.
 | `c` | New message |
 | `e` | Mark the open thread done |
 | `a` | Open the box to approve the newest waiting message |
+| `p` | Pin the open thread, or take the pin off |
 | `g` then `o` | Overview |
 | `g` then `m` | Map |
 | `g` then `f` | Search |

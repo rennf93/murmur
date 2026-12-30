@@ -58,7 +58,7 @@ export function closeThread() {
   loadSeq++;
   dropThread();
   redraw('row', null);
-  const first = $('[role="option"]', el.list);
+  const first = $('[role="option"]', el.threadlistWrap);
   if (first) first.setAttribute('tabindex', '0');
   viewEmpty();
 }

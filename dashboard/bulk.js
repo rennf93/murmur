@@ -42,7 +42,7 @@ export function targetThreads() {
   // Off Chat, or with the list not shown, the selection is out of sight: only the thread on screen.
   if (where().page !== 'chat' || !listSeen()) return state.thread ? [state.thread.id] : [];
   if (state.picked.size) return [...state.picked];
-  const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
+  const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist-wrap [data-id]');
   if (f) return [Number(f.dataset.id)];
   return state.thread ? [state.thread.id] : [];
 }

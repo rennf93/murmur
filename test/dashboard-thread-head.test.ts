@@ -70,6 +70,22 @@ describe('what a thread is called in its head', () => {
   });
 });
 
+describe('a pinned thread', () => {
+  it.each<[string, object[] | null, string | undefined]>([
+    ['offers to pin it', [], 'Pin'],
+    ['offers to take the pin off', [{ threadId: 5 }], 'Unpin'],
+    ['offers nothing with an older broker', null, undefined],
+  ])('%s in the menu', async (_, pins, label) => {
+    const got = await head(thread(), () => ({ pins: [{ threadId: 5 }] }));
+    got.state.pins = pins;
+    got.view.querySelectorAll('button').find((b) => b.getAttribute('id') === 'tv-more')!.click();
+    const item = got.menu.find((m) => m?.label === 'Pin' || m?.label === 'Unpin');
+    expect(item?.label).toBe(label);
+    item?.run!();
+    await vi.waitFor(() => expect(got.sent.map((s) => s.body)).toEqual(label ? [{ threadId: 5, on: label === 'Pin' }] : []), { interval: 1 });
+  });
+});
+
 describe('taking back what the assistant did', () => {
   const titled = (): Record<string, unknown> => thread({ title: 'T', titleBy: 'assistant', undo: 9, group: 'api' });
   const answers = (url: string): unknown => (url.includes('api/thread?') ? { name: 'api', group: null } : { undone: true });

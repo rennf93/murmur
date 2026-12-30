@@ -35,7 +35,8 @@ function grabElements() {
     'side-foot', 'wait-pill', 'wait-n', 'conn', 'conn-text', 'page-title',
     'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn', 'seg-waiting', 'seg-waiting-n', 'seg-all', 'seg-people', 'chips', 'threadlist-wrap', 'threadlist',
     'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list', 'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters',
-    'row-act', 'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok', 'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live',
+    'row-act', 'row-done', 'row-pin', 'pinned', 'pin-head', 'pin-n', 'pinlist',
+    'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok', 'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live',
     'signin', 'signin-form', 'signin-title', 'signin-code', 'signin-err', 'bulk']) {
     // What only Chat's markup has stands detached elsewhere, so shared code can write to it unseen.
     el[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id) || h('div', { id });

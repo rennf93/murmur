@@ -88,7 +88,7 @@ export function signedIn(k) {
   if (!wrap) { el.main.focus(); return; }
   wrap.focus();
   loaded.then(() => {
-    const row = $('[role="option"][tabindex="0"]', el.list);
+    const row = $('[role="option"][tabindex="0"]', el.threadlistWrap);
     if (row && document.activeElement === wrap) row.focus();
   });
 }

@@ -14,7 +14,9 @@ import {
   toggleKind,
   unpickThread
 } from './store.js';
-import { baseRows, currentRows, listAddress, listAsk, readList, rowGroups, channelName } from './list-rows.js';
+import {
+  baseRows, currentRows, listAddress, listAsk, pinnedRows, pinsOpen, readList, rowGroups, channelName, shownRows, threadsShown
+} from './list-rows.js';
 import { marked } from './search-query.js';
 import { clearPicks, hideRowAct, renderBulk, showRowAct, togglePick } from './picks.js';
 
@@ -47,6 +49,7 @@ function setPerson(handle) {
   redraw('people');
   if (handle && state.view === 'waiting') setView('all'); else refilter();
 }
+const overRow = (e) => showRowAct(e.currentTarget);
 function rowEl(r, tabbable, idx) {
   const picked = state.picked.has(r.id);
   const sp = r.direct ? { text: channelName(r.direct) } : subjectParts(r.name, r.subject);
@@ -61,7 +64,7 @@ function rowEl(r, tabbable, idx) {
     role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked),
     'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
     onclick: (e) => { if (e.shiftKey) { e.preventDefault(); togglePick(r.id, true); } },
-    onmouseenter: () => showRowAct(r.id), onfocus: () => showRowAct(r.id), style: rowsEnter && idx < 10 ? { animationDelay: idx * 28 + 'ms' } : null },
+    onmouseenter: overRow, onfocus: overRow, style: rowsEnter && idx < 10 ? { animationDelay: idx * 28 + 'ms' } : null },
     h('span', { class: 'chk', 'aria-hidden': 'true', onclick: (e) => { e.preventDefault(); e.stopPropagation(); togglePick(r.id, e.shiftKey); } },
       icon('check', 'xs')),
     h('div', { class: 'row-top' },
@@ -86,6 +89,15 @@ function rowEl(r, tabbable, idx) {
       Object.assign(plusBtn(hidden, 'Groups and kinds', labels, 'badge', true), { hidden: !hidden })));
   $('.plus.badge', node).dataset.n = String(hidden);
   return node;
+}
+/** A pinned message: its first line, who wrote it and in which thread. It opens there. */
+function messageRow(r, tabbable) {
+  const { message: m } = r;
+  const where = r.direct ? channelName(r.direct) : subjectParts(r.name, r.subject).text;
+  return h('a', { href: listAddress(thread(m.threadId, m.id)), draggable: 'false', class: 'row row-msg', role: 'option', 'aria-selected': 'false',
+    tabindex: tabbable ? '0' : '-1', 'data-pin': m.id, onmouseenter: overRow, onfocus: overRow },
+  h('div', { class: 'row-top' }, h('span', { class: 'row-subject', text: m.firstLine || '(no text)' }), timeEl(m.createdAt, 'row-time')),
+  h('div', { class: 'row-mid' }, h('div', { class: 'row-prev', text: nameOf(m.sender) + ' in ' + where })));
 }
 /* A badge is never cut. A line too narrow gives up the word behind the count, then moves kinds behind the "+N", then takes a line of its own. */
 function fitRow(row) {
@@ -115,7 +127,7 @@ function fitRow(row) {
   }
   row.classList.toggle('tags-below', over());
 }
-export const fitRows = () => el.list.querySelectorAll('[role="option"]').forEach(fitRow);
+export const fitRows = () => el.threadlistWrap.querySelectorAll('[role="option"][data-id]').forEach(fitRow);
 /** What the list shows is in the address, and the address is kept for the way back. */
 export function sayList() {
   if (where().page !== 'chat') return;
@@ -224,51 +236,69 @@ function sayNoRows(box) {
   else box.replaceChildren(empty('message', 'No threads here', filtered ? 'Nothing matches the current filters.' : 'Threads appear once agents start talking.',
     filtered ? { label: 'Clear filters', run: () => { clearFilters(); redraw('people'); refilter(); } } : null));
 }
-function showRows(host, rows, focused, listed) {
-  const tabId = rows.some((r) => r.id === state.sel) ? state.sel : rows[0].id;
+/** The section on top. Its rows go by the same keys as the ones below. */
+function showPinned(pins, tab) {
+  const n = pinnedRows().length;
+  el.pinned.hidden = !n;
+  el.pinN.textContent = fmtN(n);
+  el.pinHead.setAttribute('aria-expanded', String(pinsOpen()));
+  el.pinlist.hidden = !pins.length;
+  el.pinlist.replaceChildren(...pins.map((r) => (r.message ? messageRow(r, r === tab) : rowEl(r, r === tab, Infinity))));
+}
+function showRows(host, rows, tab) {
   // A thread that rose moves there: where each row was, then a transform from it.
   const was = new Map(rowsEnter || reduced ? [] : [...host.children].map((n) => [n.dataset.id, n.offsetTop]));
-  host.replaceChildren(...rows.map((r, i) => rowEl(r, r.id === tabId, i)));
+  host.replaceChildren(...rows.map((r, i) => rowEl(r, r === tab, i)));
   for (const n of was.size ? host.children : []) {
     const d = was.has(n.dataset.id) ? was.get(n.dataset.id) - n.offsetTop : 0;
     if (d) n.animate([{ transform: 'translateY(' + d + 'px)' }, { transform: 'none' }], { duration: 250, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
   }
   rowsEnter = false;
-  fitRows();
-  const f = focused && $(focused, host);
-  if (f) f.focus({ preventScroll: true });
-  const a = listed && $(listed, host);
-  if (a) openedPop.anchor = a;
+}
+function dropRows() {
+  for (const list of [el.pinlist, el.list]) list.replaceChildren();
+  el.pinned.hidden = el.list.hidden = true;
+}
+/** The row, or a "+N" in it, found again after the repaint: for the focus and for an open list. */
+function standing() {
+  const inRow = (n) => {
+    const row = n?.closest?.('#threadlist-wrap [role="option"]');
+    return row && (row.dataset.id ? '[data-id="' + row.dataset.id + '"]' : '[data-pin="' + row.dataset.pin + '"]')
+      + (n.classList.contains('plus') ? (n.classList.contains('badge') ? ' .plus.badge' : ' .plus.more') : '');
+  };
+  const focused = inRow(document.activeElement);
+  const listed = openedPop && inRow(openedPop.anchor);
+  return () => {
+    const f = focused && $(focused, el.threadlistWrap);
+    if (f) f.focus({ preventScroll: true });
+    const a = listed && $(listed, el.threadlistWrap);
+    if (a) openedPop.anchor = a;
+  };
 }
 export function renderList() {
   // A name nobody has, out of an old or mistyped address.
   if (state.person && state.peers.length && !state.peerMap.has(state.person)) { setPersonFilter(null); refilter(); return; }
   hideRowAct(true, true);
   renderSeg();
-  const host = el.list;
   const box = el.listState;
-  const ae = document.activeElement;
-  // The row, or a "+N" in it, found again after the repaint: for the focus and for an open list.
-  const inRow = (n) => (n && host.contains(n) ? '[data-id="' + n.closest('[data-id]').dataset.id + '"]'
-    + (n.classList.contains('plus') ? (n.classList.contains('badge') ? ' .plus.badge' : ' .plus.more') : '') : null);
-  const focused = inRow(ae);
-  const listed = openedPop && inRow(openedPop.anchor);
+  const findAgain = standing();
   el.listMore.replaceChildren();
   if (state.offline) {
-    host.replaceChildren(); host.hidden = true; el.chips.replaceChildren();
+    dropRows(); el.chips.replaceChildren();
     box.replaceChildren(empty('offline', 'The broker is offline', 'The dashboard is not answering. If murmur dashboard stopped, run it again.',
       { label: 'Try again', run: () => reloadAll() }));
     return;
   }
   const waits = state.view === 'all' && filterQS() !== listQS;
   if (state.loading.list || (state.view === 'waiting' && !state.inbox) || (waits && !state.listFailed && !currentRows().length)) {
-    host.replaceChildren(); host.hidden = true; el.chips.replaceChildren();
+    dropRows(); el.chips.replaceChildren();
     box.replaceChildren(skRow(), skRow(), skRow(), skRow(), skRow(), skRow());
     return;
   }
   renderChips();
   const rows = currentRows();
-  for (const id of [...state.picked]) if (!rows.some((r) => r.id === id)) unpickThread(id);
+  const { pins, rest } = shownRows();
+  for (const id of [...state.picked]) if (!threadsShown().some((r) => r.id === id)) unpickThread(id);
   // Rows that answer another question are not new ones.
   const asked = state.view === 'waiting' ? 'waiting ' + state.words : listQS;
   if (answered !== asked) {
@@ -279,14 +309,16 @@ export function renderList() {
   const prevSeen = seenRows.size > 0;
   freshRows = new Set(prevSeen ? rows.filter((r) => !seenRows.has(r.id)).map((r) => r.id) : []);
   rows.forEach((r) => seenRows.add(r.id));
-  if (!rows.length) {
-    host.replaceChildren(); host.hidden = true;
-    sayNoRows(box);
-  } else {
-    box.replaceChildren(); host.hidden = false;
-    showRows(host, rows, focused, listed);
-  }
-  host.classList.toggle('picking', state.picked.size > 0);
+  const all = [...pins, ...rest];
+  const tab = all.find((r) => !r.message && r.id === state.sel) || all[0];
+  showPinned(pins, tab);
+  el.list.hidden = !rest.length;
+  showRows(el.list, rest, tab);
+  // Words that only a pinned one has were found.
+  if (rows.length || (pins.length && state.words.trim())) box.replaceChildren(); else sayNoRows(box);
+  fitRows();
+  findAgain();
+  el.threadlistWrap.classList.toggle('picking', state.picked.size > 0);
   renderBulk();
   if (state.view === 'all' && state.hasMore && filterQS() === listQS) {
     el.listMore.append(h('button', { type: 'button', class: 'btn btn-outline btn-s more-btn', onclick: loadOlder, text: 'Load older threads',
@@ -333,13 +365,13 @@ export function showPeople() {
   announce('People');
 }
 function stepThread(dir) {
-  const rows = currentRows();
+  const rows = threadsShown();
   if (!rows.length) return;
   const i = rows.findIndex((r) => r.id === state.sel);
   const next = rows[Math.min(rows.length - 1, Math.max(0, i < 0 ? (dir > 0 ? 0 : rows.length - 1) : i + dir))];
   // Stepping replaces the entry, so Back leaves the thread and does not walk through every one stepped over.
   openThread(next.id, { replace: where().args.length > 0, msg: next.hit?.id });
-  const n = $('[data-id="' + next.id + '"]', el.list);
+  const n = $('[data-id="' + next.id + '"]', el.threadlistWrap);
   if (n) n.scrollIntoView({ block: 'nearest' });
 }
 export function listKeys(e) {
@@ -354,7 +386,7 @@ export function listKeys(e) {
     return;
   }
   if (at >= 0 && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); return; }
-  const opts = [...el.list.querySelectorAll('[role="option"]')];
+  const opts = [...el.threadlistWrap.querySelectorAll('[role="option"]')];
   const i = opts.indexOf(opt);
   let n = null;
   if (e.key === 'ArrowDown') n = opts[Math.min(opts.length - 1, i + 1)];
@@ -370,13 +402,14 @@ export function listKeys(e) {
   }
 }
 export function markOpenRow(id) {
-  el.list.querySelectorAll('[role="option"]').forEach((r) => {
+  el.threadlistWrap.querySelectorAll('[role="option"]').forEach((r) => {
     const on = Number(r.dataset.id) === id;
     if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current');
     r.setAttribute('tabindex', on ? '0' : '-1');
   });
 }
 onRedraw('list', renderList);
+onRedraw('pins', renderList);
 onRedraw('view', setView);
 onRedraw('step', stepThread);
 onRedraw('row', markOpenRow);

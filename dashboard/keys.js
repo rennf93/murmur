@@ -12,12 +12,13 @@ import { keysHeld } from './thread.js';
 import { openComposer } from './compose.js';
 import { openPalette } from './palette.js';
 import { openNext, walked } from './waiting.js';
+import { canPin, pinThread } from './pins.js';
 
 const ANYWHERE = [KEY.compose, KEY.waiting, KEY.go, KEY.help, KEY.search];
-const ON_A_THREAD = [KEY.reply, KEY.approve, KEY.done, KEY.resolve, KEY.archive, KEY.info];
+const ON_A_THREAD = [KEY.reply, KEY.approve, KEY.pin, KEY.done, KEY.resolve, KEY.archive, KEY.info];
 let gPending = false;
 let gTimer = null;
-const focusedRow = () => document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist [data-id]');
+const focusedRow = () => document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist-wrap [data-id]');
 function markOpenDone() {
   // The open thread is what the owner is reading; a focused row only counts when nothing is open.
   const f = focusedRow();
@@ -78,6 +79,7 @@ export function onKey(e) {
     case KEY.compose: e.preventDefault(); openComposer(); break;
     case KEY.done: markOpenDone(); break;
     case KEY.approve: e.preventDefault(); approveNewest(); break;
+    case KEY.pin: if (state.thread && canPin()) pinThread(state.thread); break;
     case KEY.pick: if (listSeen()) redraw('pick', e); break;
     case KEY.list: if (where().page === 'chat') toggleList(); break;
     case KEY.info: toggleInfo(); break;

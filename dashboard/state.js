@@ -9,7 +9,7 @@ export function redraw(part, ...args) { for (const fn of drawers[part] || []) fn
 export const state = {
   peers: [], peerMap: new Map(), owner: null, skew: 0, peerQ: '', offlineOpen: false,
   threads: [], hasMore: false, index: new Map(),
-  inbox: null, groups: [],
+  inbox: null, groups: [], pins: null,
   view: 'waiting', people: false, person: null, kinds: new Set(), words: '',
   sel: null, thread: null, pane: 'list',
   loading: { peers: true, list: true }, offline: false,
