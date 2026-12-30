@@ -59,8 +59,23 @@ function notices() {
   // Marked only once shown: a page that is left before that leaves it to the next.
   if (notifyOn()) say(toldUpTo() ?? upTo, upTo, waiting).then(() => mark(upTo), without);
 }
+/* A hidden page's timers can stand still for a minute on a busy computer, the stream does not: what may change what waits asks at once. */
+let asking = false;
+let again = false;
+async function askNow({ sender, recipients }) {
+  if (!document.hidden || !notifyOn() || ![sender, ...recipients].includes(state.owner)) return;
+  again = asking;
+  if (asking) return;
+  asking = true;
+  do {
+    again = false;
+    await loadInbox().catch(() => {});
+  } while (again);
+  asking = false;
+}
 export function watchNotices() {
   onRedraw('list', notices);
+  onRedraw('message', askNow);
   if (canNotify()) navigator.serviceWorker.addEventListener('message', (e) => openThread(e.data.threadId, { msg: e.data.id }));
   // An answer given elsewhere sends no message, and a hidden page asks for nothing by itself.
   setInterval(() => { if (document.hidden && some && notifyOn()) loadInbox().catch(() => {}); }, 30_000);
