@@ -2651,6 +2651,11 @@ export class Store {
     return this.stmt('SELECT ' + KEY_COLUMNS + " FROM commits c WHERE c.sha >= ? AND c.sha < ? || 'g' ORDER BY c.at DESC, c.sha").all(hash, hash) as CommitKey[];
   }
 
+  // Whatever the case of the repository's name: a copy of it can have been fetched under another.
+  commitsOfBranch(repo: string, branch: string): CommitKey[] {
+    return this.stmt('SELECT ' + KEY_COLUMNS + ' FROM commits c WHERE lower(c.repo) = lower(?) AND c.branch = ? ORDER BY c.at DESC, c.sha').all(repo, branch) as CommitKey[];
+  }
+
   // The newest first, one at a time: the caller stops when it has enough.
   commitsOfHandle(handle: string): IterableIterator<CommitKey> {
     return this.stmt(
@@ -2779,6 +2784,12 @@ export class Store {
       handles: [...new Set(rows.map((r) => r.handle))],
       folders: [...new Set(rows.flatMap((r) => (r.machine === null && r.cwd !== null ? [r.cwd] : [])))],
     };
+  }
+
+  // The handle each of these sessions had last, by the id its CLI gave it.
+  handlesOf(ids: string[]): Record<string, string> {
+    const rows = this.stmt('SELECT cli_session_id AS id, handle FROM sessions WHERE cli_session_id IN (SELECT value FROM json_each(?)) ORDER BY updated_at, id').all(JSON.stringify(ids)) as Array<{ id: string; handle: string }>;
+    return Object.fromEntries(rows.map((r) => [r.id, r.handle]));
   }
 
   commitCount(): number {

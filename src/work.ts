@@ -73,6 +73,15 @@ async function objects(dir: string, names: string[], opts: GitOptions): Promise<
   });
 }
 
+// So many processes at once.
+const AT_ONCE = 8;
+export async function pooled<T>(items: T[], work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+    while (next < items.length) await work(items[next++]!);
+  }));
+}
+
 export const plain = (text: string): string => text.replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').slice(0, WORK_TEXT_MAX);
 
 // owner/name from an https, ssh or git@host: address. Only the path is kept, so a login never travels.

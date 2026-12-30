@@ -23,6 +23,7 @@ import { shaOf, typeOf } from '../src/files.js';
 import type { Dashboard, DashboardClient, DashboardOptions } from '../src/dashboard.js';
 import { MurmurError } from '../src/protocol.js';
 import { loopbackPort } from './fixtures/port.js';
+import { detail, fakeService, listPath, project, signedIn as loggedIn, trail } from './fixtures/entire-service.js';
 import { commit, fakeEntire, fakeHosts, fakeTool, git, newRepo, textOf } from './fixtures/tools.js';
 
 // Real HTTP to 127.0.0.1 against a fake broker client. The poll timer
@@ -1667,6 +1668,45 @@ describe('the handoff routes', () => {
   it.each<[string, unknown]>([['no text', 7], ['empty', ''], ['too long', 'p'.repeat(12_001)]])('refuses a page that is %s', async (_what, page) => {
     expect((await post({ page })).status).toBe(400);
     expect(fake.request).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Entire page', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'me-page-')));
+  const entire = fakeService(root);
+  let d: Dashboard;
+  beforeAll(async () => {
+    d = await start(fake, { entire: { env: { PATH: root, HOME: root }, dirs: [], limitMs: 20_000 } });
+  });
+  afterAll(async () => {
+    await d.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each(['owner=ada&repo=harbor', 'owner=ada&repo=harbor&number=0', 'repo=harbor&number=7', 'owner=ada&number=7', 'owner=ada&repo=..%2Fx&number=7', 'owner=ada&repo=..&number=7', 'owner=.&repo=harbor&number=7'])('refuses a review named %s', async (q) => {
+    const res = await call(d, 'GET', '/api/entire/review?' + q);
+    expect([res.status, code(res)]).toEqual([400, 'bad_request']);
+    expect(entire.calls()).toEqual([]);
+  });
+
+  it('answers at once, and tells every open page when Entire has answered', async () => {
+    entire.answer({ 'project list --json': { out: [project(1, 'ada')] }, 'auth status --json': loggedIn, [listPath(1)]: { out: { items: [trail(7)] } }, '/api/v1/trails/gh/ada/harbor/7': { out: detail(7) } });
+    responder = () => ({ peers: [], commits: [], handles: {} });
+    access.set({ sharing: true });
+    const [ours, theirs] = [await stream(d), await stream(d, key, true)];
+    try {
+      expect((await call(d, 'GET', '/api/entire/reviews')).body).toEqual({ value: null, at: null, asking: true });
+      const told = 'event: entire\ndata: {"part":"reviews"}\n\n';
+      await Promise.all([ours.until(told), theirs.until(told)]);
+      expect((await call(d, 'GET', '/api/entire/reviews', { remote: true })).body).toMatchObject({ value: { rows: [{ owner: 'ada', repo: 'harbor', number: 7 }] } });
+      expect((await call(d, 'GET', '/api/entire/review?owner=ada&repo=harbor&number=7&again=1')).body).toMatchObject({ value: null, asking: true });
+      await ours.until('event: entire\ndata: {"part":"review/ada/harbor/7"}\n\n');
+      expect((await call(d, 'GET', '/api/entire/review?owner=ada&repo=harbor&number=7')).body).toMatchObject({ value: { title: 'Show the tides' } });
+    } finally {
+      ours.close();
+      theirs.close();
+      access.set({ sharing: false });
+    }
   });
 });
 

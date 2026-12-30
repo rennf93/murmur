@@ -12,6 +12,8 @@ import { AssistantFile, BAD_KEY, likelyTokens, offSetup, validKey, validLimit, v
 import { WorkFile, offWork } from './commits.js';
 import type { Plan } from './entire-choose.js';
 import type { EntireFile } from './entire.js';
+import type { EntireOptions } from './entire-api.js';
+import type { EntirePage } from './entire-view.js';
 import type { AssistantSetup } from './assistant.js';
 import { defaultHost, isOwnConnection, leadsHere, proof, unmapped, validHost } from './address.js';
 import type { Lookup } from './address.js';
@@ -51,6 +53,8 @@ export interface DashboardOptions {
   assetsDir?: URL;
   pollMs?: number;
   pingMs?: number;
+  // Where the entire command is looked for, and how long it may take.
+  entire?: EntireOptions;
 }
 
 export interface Dashboard {
@@ -342,6 +346,14 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     return t.messages.reduce((max, m) => Math.max(max, m.id), 0);
   };
 
+  // To every open page.
+  const broadcast = (event: string, data: object): void => {
+    const frame = 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n';
+    for (const s of streams.keys()) {
+      s.write(frame);
+    }
+  };
+
   const poll = async (): Promise<void> => {
     if (polling) {
       return;
@@ -358,18 +370,12 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       lastChange = r.change ?? null;
       // Before anything goes out, so another machine gets no more of it.
       cutIfOff();
-      const send = (event: string, m: MessageFull): void => {
-        const frame = 'event: ' + event + '\ndata: ' + JSON.stringify(m) + '\n\n';
-        for (const s of streams.keys()) {
-          s.write(frame);
-        }
-      };
       for (const m of r.messages) {
         lastId = m.id;
-        send('message', m);
+        broadcast('message', m);
       }
       for (const m of r.changed ?? []) {
-        send('change', m);
+        broadcast('change', m);
       }
     } catch {
       // A broker hiccup or a broker that is away skips this tick.
@@ -1202,6 +1208,28 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
   };
 
+  // What Entire answered last, kept as long as the dashboard runs. Loaded on first use, like the rest of Entire.
+  let page: Promise<EntirePage> | null = null;
+  const entirePage = (): Promise<EntirePage> => (page ??= import('./entire-view.js').then(({ EntirePage: Page }) => new Page({
+    ...opts.entire, request: (msg) => client.request(msg), changed: (part) => {
+      cutIfOff();
+      broadcast('entire', { part });
+    },
+  })));
+
+  const lookEntire = async (path: string, q: URLSearchParams): Promise<unknown> => {
+    const again = flag(q, 'again');
+    if (path === '/api/entire/reviews') {
+      return (await entirePage()).reviews(again);
+    }
+    const { OWNER_REPO } = await import('./entire-api.js');
+    const [owner, repo, number] = [q.get('owner') ?? '', q.get('repo') ?? '', int(q, 'number') ?? 0];
+    if (!OWNER_REPO.test(owner + '/' + repo) || number < 1) {
+      throw new MurmurError('bad_request', 'a review needs an owner, a repository and its number');
+    }
+    return (await entirePage()).review(owner, repo, number, again);
+  };
+
   // The access routes need no broker. Undefined: not one of them.
   const accessRoute = async (method: string, path: string, q: URLSearchParams, req: IncomingMessage, me: string): Promise<unknown> => {
     const here = isOwnConnection(req.socket.remoteAddress, req.socket.localAddress);
@@ -1224,6 +1252,9 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     }
     if (method === 'GET' && path === '/api/entire') {
       return entireView(here);
+    }
+    if (method === 'GET' && (path === '/api/entire/reviews' || path === '/api/entire/review')) {
+      return lookEntire(path, q);
     }
     if (method === 'GET' && path === '/api/handoff') {
       const session = q.get('session') ?? '';
@@ -1429,6 +1460,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       clearInterval(sweeper);
       stopTimers();
       endStreams();
+      (await page)?.stop();
       quietly(() => {
         access.removePage();
       });

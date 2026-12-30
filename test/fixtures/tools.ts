@@ -26,7 +26,8 @@ const input = fs.readFileSync(0, 'utf8');
 const say = (...lines) => process.stdout.write(lines.map((l) => typeof l === 'string' ? l : JSON.stringify(l)).join('\\n') + '\\n');
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), env: process.env, input }) + '\\n');
 ${body}`);
-  return { calls: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Call) : []) };
+  // A line without its end is still being written.
+  return { calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as Call) : []) };
 }
 
 // Real git, without the machine's own settings.

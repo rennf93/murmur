@@ -1299,7 +1299,7 @@ export interface WorkResult {
   stored: number;
 }
 
-export const COMMITS_ACTIONS = ['list', 'one', 'open', 'work', 'reload', 'deeper'] as const;
+export const COMMITS_ACTIONS = ['list', 'one', 'open', 'work', 'reload', 'deeper', 'sessions'] as const;
 
 // The dashboard's own connection only.
 export interface CommitsMessage {
@@ -1307,15 +1307,18 @@ export interface CommitsMessage {
   id: number;
   type: 'commits';
   action: (typeof COMMITS_ACTIONS)[number];
-  // With list, one of the three.
+  // With list, one of the three, or repo and branch.
   thread?: number;
   session?: string;
   hash?: string;
-  // With one and open.
+  branch?: string;
+  // With one and open, and list with branch, where the case of its letters does not count.
   repo?: string;
   sha?: string;
   // With deeper.
   query?: string;
+  // With sessions: the ids their own CLIs gave them. The answer is { handles }, by id.
+  ids?: string[];
 }
 
 // What a session leaves for the one that goes on: `murmur handoff` writes one page of it.

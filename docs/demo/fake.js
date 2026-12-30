@@ -1504,6 +1504,8 @@ const ROUTES = {
   'POST /api/handoff/summary': (_q, b) => handoffSummary(b),
   'POST /api/work': (_q, b) => workWrite(b),
   'GET /api/entire': entireView,
+  'GET /api/entire/reviews': () => ({ value: { rows: [], failed: [] }, at: ago(1), asking: false }),
+  'GET /api/entire/review': () => ({ value: null, at: null, asking: false, trouble: { why: 'refused', text: 'not found' } }),
   'POST /api/entire/look': entireLook,
   'POST /api/entire/plan': (_q, b) => ({ writes: entireWrites(entireChecked(b)) }),
   'POST /api/entire': (_q, b) => entireWrite(b),

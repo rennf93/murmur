@@ -230,12 +230,17 @@ export class Commits {
     return { commits, brain, online, known: this.store.commitCount(), ...this.why() };
   }
 
-  list(query: { thread?: number | undefined; session?: string | undefined; hash?: string | undefined }): CommitsResult {
+  sessions(ids: string[]): { handles: Record<string, string> } {
+    return { handles: this.store.handlesOf(ids) };
+  }
+
+  list(query: { thread?: number | undefined; session?: string | undefined; hash?: string | undefined; repo?: string | undefined; branch?: string | undefined }): CommitsResult {
     if (!this.setup.commits) return { on: false, commits: [], ...this.why() };
-    const { thread, session, hash } = query;
+    const { thread, session, hash, repo, branch } = query;
     const rows: Iterable<CommitKey> = thread !== undefined ? this.store.commitsOfThread(thread)
       : session !== undefined ? this.store.commitsOfHandle(session)
-        : hash !== undefined && /^[0-9a-f]{7,40}$/.test(hash) ? this.store.commitsByHash(hash) : [];
+        : repo !== undefined && branch !== undefined ? this.store.commitsOfBranch(repo, branch)
+          : hash !== undefined && /^[0-9a-f]{7,40}$/.test(hash) ? this.store.commitsByHash(hash) : [];
     // Cut to what is listed before any detail is read. The rows come newest first.
     const newest = new Map<string, CommitKey>();
     for (const row of rows) {

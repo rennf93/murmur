@@ -1678,7 +1678,7 @@ export class Broker {
     return { ...state, changes: state.changes.map((c) => ({ ...c, label: this.core.titled(c.threadId).label })) };
   }
 
-  private async handleCommits(conn: ConnState, rec: Record<string, unknown>): Promise<CommitsResult | CommitDetail | CommitOpenResult | DeeperResult | ReturnType<Commits['work']>> {
+  private async handleCommits(conn: ConnState, rec: Record<string, unknown>): Promise<CommitsResult | CommitDetail | CommitOpenResult | DeeperResult | ReturnType<Commits['work']> | ReturnType<Commits['sessions']>> {
     this.requireOwner(conn, 'reads the commits');
     const action = reqEnum(rec, 'action', COMMITS_ACTIONS);
     // An export reads what it writes to files, and asks nothing of anybody.
@@ -1686,7 +1686,10 @@ export class Broker {
       throw badRequest('only the dashboard reads the commits');
     }
     if (action === 'list') {
-      return this.commits.list({ thread: optNumber(rec, 'thread'), session: optString(rec, 'session'), hash: optString(rec, 'hash') });
+      return this.commits.list({ thread: optNumber(rec, 'thread'), session: optString(rec, 'session'), hash: optString(rec, 'hash'), repo: optString(rec, 'repo'), branch: optString(rec, 'branch') });
+    }
+    if (action === 'sessions') {
+      return this.commits.sessions(reqStringArray(rec, 'ids'));
     }
     if (action === 'one') {
       return this.commits.one(reqString(rec, 'repo'), reqString(rec, 'sha'), !conn.export);

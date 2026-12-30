@@ -5891,7 +5891,7 @@ describe('the assistant over the wire', () => {
 
 describe('commits over the wire', () => {
   const SHA = '4f2a9c1'.padEnd(40, '0');
-  const commit = { repo: 'acme/rocket', sha: SHA, title: 'Add the limit', at: Date.now(), branch: null, files: [], filesTotal: 0, checkpoint: null, sessions: ['cli-51'], fresh: null, cached: null };
+  const commit = { repo: 'acme/rocket', sha: SHA, title: 'Add the limit', at: Date.now(), branch: 'feat/limit', files: [], filesTotal: 0, checkpoint: null, sessions: ['cli-51'], fresh: null, cached: null };
 
   async function setUp(): Promise<{ stack: Stack; page: Peer; command: Peer; agent: Peer; session: SessionResult; ask: <T>(msg: Record<string, unknown>) => Promise<T> }> {
     const stack = await buildStack();
@@ -5923,6 +5923,9 @@ describe('commits over the wire', () => {
     expect(await ask({ action: 'list', session: 'ann' })).toMatchObject({ on: true, commits: [{ sha: SHA, sessions: ['ann'] }] });
     expect(await ask({ action: 'list', thread: 1 })).toMatchObject({ commits: [{ sha: SHA }] });
     expect(await ask({ action: 'list', hash: '4f2a9c1' })).toMatchObject({ commits: [{ sha: SHA }] });
+    expect(await ask({ action: 'list', repo: 'Acme/Rocket', branch: 'feat/limit' })).toMatchObject({ commits: [{ sha: SHA, sessions: ['ann'] }] });
+    expect(await ask({ action: 'list', repo: 'acme/rocket', branch: 'main' })).toMatchObject({ commits: [] });
+    expect(await ask({ action: 'sessions', ids: ['cli-51', 'cli-none'] })).toEqual({ handles: { 'cli-51': 'ann' } });
     expect(await ask({ action: 'one', repo: 'acme/rocket', sha: SHA })).toMatchObject({ title: 'Add the limit' });
     expect(await ask({ action: 'open', repo: 'acme/rocket', sha: SHA })).toMatchObject({ ok: false });
     expect(await ask({ action: 'work' })).toMatchObject({ commits: true, known: 1 });
