@@ -10,6 +10,8 @@ let whenCalm: (fn: () => unknown) => unknown;
 const load = async <T>(name: string): Promise<T> => await import(new URL('../dashboard/' + name, import.meta.url).href) as T;
 const fire = ([type, event = {}]: Event): void => { for (const fn of heard[type] ?? []) fn(event); };
 const bring = (what: string): void => { whenCalm(() => news.push(what)); };
+// The stream's news comes a moment after the answers.
+const MOMENT = 2;
 const after = async (ms: number): Promise<string[]> => { await vi.advanceTimersByTimeAsync(ms); return news; };
 
 beforeEach(async () => {
@@ -43,7 +45,7 @@ describe('news while something is pressed', () => {
     ends.forEach(fire);
     expect(news).toEqual([]);
     if (ms) expect(await after(ms - 1)).toEqual([]);
-    expect(await after(1)).toEqual(['one', 'two']);
+    expect(await after(MOMENT)).toEqual(['one', 'two']);
     bring('three');
     expect(news).toEqual(['one', 'two', 'three']);
   });
@@ -58,12 +60,30 @@ describe('news while something is pressed', () => {
     expect(news).toEqual(['one']);
   });
 
-  it('waits no longer than that for a key held down', async () => {
-    fire(['keydown', { key: ' ' }]);
+  it.each<[string, Event[]]>([
+    ['a key held down', [['keydown', { key: ' ', repeat: true }]]],
+    ['quick presses without an end', [['pointerup'], MOUSE]],
+  ])('waits no longer than five seconds for %s', async (_, again) => {
+    fire(again.at(-1)!);
     bring('one');
-    await after(3000);
-    fire(['keydown', { key: ' ', repeat: true }]);
-    expect(await after(2000)).toEqual(['one']);
+    for (let i = 0; i < 24; i++) { await after(200); again.forEach(fire); }
+    expect(news).toEqual([]);
+    expect(await after(200 + MOMENT)).toEqual(['one']);
+  });
+
+  it('keeps its order when more comes in, a press follows at once, or one of it fails', async () => {
+    fire(MOUSE);
+    whenCalm(() => { news.push('one'); bring('two'); });
+    whenCalm(() => { throw new Error('one page could not draw it'); });
+    bring('three');
+    fire(['click']);
+    vi.advanceTimersToNextTimer();
+    bring('four');
+    fire(MOUSE);
+    expect(await after(300)).toEqual([]);
+    fire(['click']);
+    expect(() => { vi.advanceTimersByTime(MOMENT); }).toThrow('could not draw it');
+    expect(news).toEqual(['one', 'three', 'four', 'two']);
   });
 
   it('goes on waiting when another key is let go, and for the second of two quick presses', async () => {
@@ -75,7 +95,7 @@ describe('news while something is pressed', () => {
     fire(MOUSE);
     expect(await after(400)).toEqual([]);
     fire(['click']);
-    expect(await after(0)).toEqual(['one']);
+    expect(await after(MOMENT)).toEqual(['one']);
   });
 });
 
@@ -96,6 +116,17 @@ describe('what brings the news', () => {
     expect(await after(0)).toEqual(['here', 'here']);
   });
 
+  it('lets an answer that came first be drawn before what the stream brought after it', async () => {
+    vi.stubGlobal('fetch', async () => ({ ok: true, status: 200, json: async () => ({}) }));
+    const { api } = await load<{ api: (path: string) => Promise<unknown> }>('api.js');
+    fire(MOUSE);
+    Promise.all([api('/api/thread'), api('/api/status')]).then(async (all) => await all[0]).then(() => news.push('the old words'), () => undefined);
+    await after(100);
+    bring('the new words');
+    fire(['click']);
+    expect(await after(MOMENT)).toEqual(['the old words', 'the new words']);
+  });
+
   it('holds a message of the stream until the press is over', async () => {
     const sent: Record<string, (ev: { data: string }) => void> = {};
     vi.stubGlobal('EventSource', class { addEventListener(type: string, fn: (ev: { data: string }) => void): void { sent[type] = fn; } });
@@ -108,6 +139,6 @@ describe('what brings the news', () => {
     sent.entire!({ data: '{"part":"reviews"}' });
     expect(await after(400)).toEqual([]);
     fire(['click']);
-    expect(await after(0)).toEqual(['reviews']);
+    expect(await after(MOMENT)).toEqual(['reviews']);
   });
 });

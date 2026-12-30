@@ -4,22 +4,36 @@ const CLICK = 300; // how long after the release a phone may still take to make 
 /** While something is pressed, what resolves right after it. */
 export let held = null;
 let end;
-let timer;
-/** Runs `fn` now, or right after the press that goes on; what waits keeps its order. */
-export const whenCalm = (fn) => (held ? held.then(fn) : fn());
-function endIn(ms) {
-  clearTimeout(timer);
-  timer = setTimeout(() => { held = null; end(); }, ms);
+let soon;
+let last;
+const news = [];
+/** Runs `fn` now, or after the press that goes on. What waits keeps its order, behind the answers that came meanwhile. */
+export function whenCalm(fn) { if (held || news.length) news.push(fn); else fn(); }
+function bring() {
+  if (held || !news.length) return;
+  try { news.shift()(); } finally { bring(); }
+}
+function over() {
+  clearTimeout(soon);
+  clearTimeout(last);
+  held = null;
+  end();
+  setTimeout(bring); // whoever asked has drawn the answer by then
 }
 function press() {
-  held ??= new Promise((done) => { end = done; });
-  endIn(LONGEST);
+  clearTimeout(soon);
+  if (held) return;
+  held = new Promise((done) => { end = done; });
+  last = setTimeout(over, LONGEST);
 }
-const release = (ms) => { if (held) endIn(ms); };
+function release(ms) {
+  clearTimeout(soon);
+  if (held) soon = setTimeout(over, ms);
+}
 export function watchPresses() {
   const listen = (type, fn) => document.addEventListener(type, fn, true);
   listen('pointerdown', (e) => { if (!e.button) press(); });
-  listen('keydown', (e) => { if (e.key === ' ' && !e.repeat) press(); });
+  listen('keydown', (e) => { if (e.key === ' ') press(); });
   listen('keyup', (e) => { if (e.key === ' ') release(CLICK); });
   for (const type of ['pointerup', 'pointercancel', 'contextmenu']) listen(type, () => release(CLICK));
   listen('click', () => release(0));
