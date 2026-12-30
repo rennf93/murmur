@@ -1591,7 +1591,7 @@ function demoReview(q) {
   return decided[row?.number]?.at ? { ...answer, at: decided[row.number].at } : answer;
 }
 
-/* The memories and agents of the Entire page: invented. `?demo=` as above, and nobrain, noegress, long or none. */
+/* The memories and agents of the Entire page: invented. `?demo=` as above, and nobrain, noegress, unset, long or none. */
 const factId = (n) => 'fact:' + String(n).padStart(24, '0');
 // A commit of the review 109, so a memory leads to it and the session page names its review.
 commits.push({ repo: 'ada/harbor', sha: sha('7ad3c9e1b4'), title: 'Keep tide times in UTC', at: ago(50), branch: 'feat/tides', files: ['src/tides.ts'],
@@ -1663,10 +1663,12 @@ function demoDecide(b) {
   }
   return { ok: true };
 }
-// [repository, commits, recorded, waiting, new memories, since, Brain asked minutes ago, marks]; the last keeps its checkpoints here.
+// [repository, commits, recorded, waiting, new memories, since, Brain asked minutes ago, marks]; docs-site keeps its checkpoints here.
 const demoRepos = () => [['harbor', 40, 31, 0, 12, null, 8, ['checkpoints']], ['shop-api', 58, 57, 24, 6, null, 50, ['waiting']],
-  ['web-app', 9, 9, 0, 0, null, null, ['memories']], ['docs-site', 7, 7, 43, 2, ago(3 * IN_DAY), 2 * IN_DAY, []]]
-  .map(([repo, made, recorded, waiting, added, since, minutes, marks]) => ({ repo: 'ada/' + repo, commits: made, recorded, waiting, upload: repo === 'docs-site' ? 'off' : 'automatic',
+  ['web-app', 9, 9, 0, 0, null, null, ['memories']], ['docs-site', 7, 7, 43, 2, ago(3 * IN_DAY), 2 * IN_DAY, []],
+  ...(DEMO === 'unset' ? [['sandbox', 6, 0, null, 1, null, 90, ['setup']]] : [])]
+  .map(([repo, made, recorded, waiting, added, since, minutes, marks]) => ({ repo: 'ada/' + repo, commits: made, recorded, waiting,
+    upload: waiting === null ? null : repo === 'docs-site' ? 'off' : 'automatic',
     memories: { added, since: since === null ? null : new Date(since).toISOString().slice(0, 10) }, asked: minutes === null ? null : ago(minutes), marks }));
 const demoSessions = () => Array.from({ length: 25 }, (_, i) => ({ id: 'demo-session-' + i,
   handle: ['web-builder', 'api-builder', 'reviewer'][i] ?? null,

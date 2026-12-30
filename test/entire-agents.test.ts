@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,9 +27,15 @@ function commits(dir: string, total: number, recorded: number, { email = 'ada@ex
   execFileSync('git', ['-C', dir, 'fast-import', '--quiet', '--force'], { input: stream });
 }
 
-function repo(name: string, total: number, recorded: number): void {
+function settings(folder: string, value: object = {}): void {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'settings.json'), JSON.stringify(value));
+}
+
+function repo(name: string, total: number, recorded: number, setUp = true): void {
   const dir = join(root, name);
   newRepo(dir);
+  if (setUp) settings(join(dir, '.entire'));
   git(dir, ['config', 'user.email', 'ada@example.com']);
   commits(dir, total, recorded);
 }
@@ -37,6 +43,8 @@ function repo(name: string, total: number, recorded: number): void {
 beforeAll(() => {
   repo('atline', 10, 9);
   repo('below', 9, 8);
+  repo('unset', 2, 1, false);
+  settings(join(root, 'everywhere', '.config', 'entire'), { global_enable: true });
   repo('idle', 0, 0);
   commits(join(root, 'idle'), 2, 2, { daysAgo: 8 });
   commits(join(root, 'idle'), 2, 2, { email: 'bob@example.com', ref: 'refs/heads/other' });
@@ -94,6 +102,19 @@ describe('how the agents use the three', () => {
     set(['atline']);
     s.entire.answer({ [OUTGOING]: { out: { ...(waiting(21) as { out: object }).out, ...more } } });
     expect((await agents()).value!.repos).toMatchObject([{ waiting: 21, upload, marks }]);
+  });
+
+  it.each<[string, { name?: string; main?: string; user?: string }, boolean]>([
+    ['nowhere', {}, false],
+    ['in the project', { name: 'below' }, true],
+    ['in the main checkout of a worktree', { main: 'below' }, true],
+    ['for all projects', { user: 'everywhere' }, true],
+  ])('says where Entire is not set up, and asks it nothing there: set up %s', async (_, { name = 'unset', main = name, user = '' }, setUp) => {
+    set();
+    s.page.set.env!.HOME = join(root, user);
+    vi.spyOn(s.page, 'repos').mockResolvedValue([{ dir: join(root, name), shared: join(root, main, '.git'), name: 'ada/x' }]);
+    expect((await agents()).value!.repos).toMatchObject([setUp ? { waiting: 20, upload: 'automatic', marks: ['checkpoints'] } : { waiting: null, upload: null, marks: ['setup'] }]);
+    expect(s.entire.asked().includes(OUTGOING)).toBe(setUp);
   });
 
   it.each<[string, Record<string, number>, { added: number; since: string | null }, boolean]>([

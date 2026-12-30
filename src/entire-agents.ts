@@ -1,6 +1,7 @@
 // Whether the agents record and remember: each repository of the last week, and the sessions Entire has of the last month.
 
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { ownOf } from './entire.js';
 import { ask, failed, fieldsOf, listOf, said, tell, timeOf } from './entire-api.js';
 import type { Answer, EntireOptions } from './entire-api.js';
 import { brainData } from './entire-memories.js';
@@ -14,7 +15,8 @@ const RECORDED = 0.9;
 const WAITING_MAX = 20;
 const FILE = 'entire-memories.json';
 
-export type Mark = 'checkpoints' | 'waiting' | 'memories';
+// setup in place of checkpoints and waiting: Entire is not set up there, so it says nothing about either.
+export type Mark = 'checkpoints' | 'setup' | 'waiting' | 'memories';
 
 export interface AgentRepo {
   repo: string;
@@ -119,13 +121,20 @@ async function ownCommits(dir: string, set: EntireOptions): Promise<{ commits: n
   return { commits: made.length, recorded: made.filter((c) => c.checkpoints.length > 0).length };
 }
 
+// Entire reads the settings of each worktree. Where only the main checkout has some, the project is set up all the same.
+const isSetUp = ({ dir, shared }: Repo, set: EntireOptions): boolean => [dir, dirname(shared)].some((folder) => {
+  const own = ownOf(folder, shared, set);
+  return own.settings !== null || own.everywhere;
+});
+
 async function localRows({ set, home, checkouts, outgoing }: AgentsSource, fail: (repo: string, text: string) => void): Promise<Pick<Agents, 'repos' | 'brain'>> {
   const { brain } = await brainData(checkouts, set);
   const each = [...new Map(checkouts.map((r) => [r.name.toLowerCase(), r])).values()];
   const counts = new Map<string, number>();
   const served = new Map<string, number | null>();
   const rows: AgentRepo[] = [];
-  await pooled(each, async ({ name, dir }) => {
+  await pooled(each, async (repo) => {
+    const { name, dir } = repo;
     const key = name.toLowerCase();
     if (brain) {
       const got = await tell(['brain', 'memories', 'status', '--json'], { ...set, cwd: dir });
@@ -144,8 +153,9 @@ async function localRows({ set, home, checkouts, outgoing }: AgentsSource, fail:
       return;
     }
     if (own.commits === 0) return;
-    const sent = await outgoing(name);
-    rows.push({ repo: name, ...own, waiting: sent?.ids.size ?? null, upload: sent?.upload ?? null, memories: null, asked: served.get(key) ?? null, marks: [] });
+    const marks: Mark[] = own.recorded >= own.commits * RECORDED ? [] : [isSetUp(repo, set) ? 'checkpoints' : 'setup'];
+    const sent = marks.includes('setup') ? null : await outgoing(name);
+    rows.push({ repo: name, ...own, waiting: sent?.ids.size ?? null, upload: sent?.upload ?? null, memories: null, asked: served.get(key) ?? null, marks });
   });
   let kept: Counts = {};
   try {
@@ -157,7 +167,6 @@ async function localRows({ set, home, checkouts, outgoing }: AgentsSource, fail:
     const key = row.repo.toLowerCase();
     const days = kept[key];
     if (days !== undefined && counts.has(key)) row.memories = added(days, counts.get(key)!);
-    if (row.recorded < row.commits * RECORDED) row.marks.push('checkpoints');
     if (row.upload !== 'off' && (row.waiting ?? 0) > WAITING_MAX) row.marks.push('waiting');
     if (row.memories !== null && row.memories.since === null && row.memories.added === 0) row.marks.push('memories');
   }

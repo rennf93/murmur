@@ -55,18 +55,19 @@ describe('the cells of the agents', () => {
   });
 
   it('has one sentence for each mark the server sets', () => {
-    expect(Object.keys(lib.MARKS)).toEqual(['checkpoints', 'waiting', 'memories']);
+    expect(Object.keys(lib.MARKS)).toEqual(['checkpoints', 'setup', 'waiting', 'memories']);
     expect(lib.marksSay(repo({ marks: ['checkpoints', 'memories'] }))).toBe('Some commits have no checkpoint. Is Entire on in every session\'s folder? '
       + 'Commits, but no new memory in 7 days. Tell the agents to record what lasts.');
   });
 
   it.each([
-    ['automatic', 24, '24', 'The checkpoints that wait go up with the next git push.'],
-    ['manual', 24, '24', 'The checkpoints that wait go up when you run entire checkpoint push --all, not with a git push.'],
-    ['off', 443, 'kept here', ''],
-    [null, null, 'not known', ''],
-  ])('says what sends the checkpoints that wait, uploading %s', (upload, waiting, cell, sentence) => {
-    const r = repo({ upload, waiting, marks: sentence ? ['waiting'] : [] });
+    ['automatic', 24, ['waiting'], '24', 'The checkpoints that wait go up with the next git push.'],
+    ['manual', 24, ['waiting'], '24', 'The checkpoints that wait go up when you run entire checkpoint push --all, not with a git push.'],
+    ['off', 443, [], 'kept here', ''],
+    [null, null, [], 'not known', ''],
+    [null, null, ['setup'], '-', 'Entire is not set up in this project.'],
+  ])('says what sends the checkpoints that wait, uploading %s, %s of them, marked %j', (upload, waiting, marks, cell, sentence) => {
+    const r = repo({ upload, waiting, marks });
     expect([lib.waitingSays(r), lib.marksSay(r)]).toEqual([cell, sentence]);
   });
 });

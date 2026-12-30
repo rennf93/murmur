@@ -20,7 +20,7 @@ function repoRows(r) {
       h('td', null, h('b', { class: 'clip', tip: r.repo, text: shortRepo(r.repo) }),
         r.marks.length ? h('span', { class: 'badge waiting', text: 'Needs a look', tip: 'The sentence below says why' }) : null),
       cell(1, null, String(r.commits)),
-      cell(2, 'checkpoints', h('span', { tip: r.recorded + ' of ' + r.commits, text: percent(r) })),
+      cell(2, r.marks.includes('setup') ? 'setup' : 'checkpoints', h('span', { tip: r.recorded + ' of ' + r.commits, text: percent(r) })),
       cell(3, 'waiting', h('span', { tip: r.upload === 'off' ? 'Uploading checkpoints is off for this project' : null, text: waitingSays(r) })),
       cell(4, 'memories', memoriesSays(r.memories)),
       cell(5, null, askedCell(r) ?? timeEl(r.asked))),

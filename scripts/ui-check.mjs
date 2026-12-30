@@ -858,6 +858,11 @@ const KEPT_HERE = `(() => {
   const own = [...document.querySelectorAll('.en-agents tbody')].find((t) => t.textContent.includes('docs-site')).textContent;
   if (!own.includes('kept here') || own.includes('Needs a look')) throw new Error('docs-site says: ' + own);
 })()`;
+const NOT_SET_UP = `(() => {
+  const own = [...document.querySelectorAll('.en-agents tbody')].find((t) => t.textContent.includes('sandbox'));
+  const waits = own.querySelector('[data-l="Waiting"]').textContent;
+  if (waits !== '-' || !own.textContent.includes('Entire is not set up in this project.')) throw new Error('sandbox says: ' + own.textContent);
+})()`;
 const MANY = `(() => {
   const n = document.querySelectorAll('.en-row').length;
   if (n !== 63) throw new Error(n + ' rows, not 63');
@@ -1066,6 +1071,7 @@ const MEMORY_STATES = [
   ['entire-mem-nobrain', 'entire/memories?q=a&demo=nobrain', '.en-mem', ['.en-found']],
   ['entire-mem-none', 'entire/memories?q=zzz', '.en-found', []],
   ['entire-agents', 'entire/agents', '.en-agents .tbl', ['.en-ses', 'run:' + KEPT_HERE, 'press:[data-k="in:demo-session-1"]', '.en-spelt']],
+  ['entire-agents-unset', 'entire/agents?demo=unset', '.en-agents .tbl', ['run:' + NOT_SET_UP]],
   ['entire-agents-none', 'entire/agents?demo=none', '.en-agents .en-h', []],
   ['entire-agents-held', 'entire/agents?demo=held', '.en-agents .sk-row', []],
   ['entire-agents-nosessions', 'entire/agents?demo=nosessions', '.en-agents .tbl', []],
