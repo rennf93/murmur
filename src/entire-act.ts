@@ -6,7 +6,7 @@ import type { Core, Current, EntirePage, May } from './entire-view.js';
 import type { ThreadListEntry } from './protocol.js';
 
 // A merge can take GitHub a while, and ending the question early leaves open whether it was done.
-const WRITE_MS = 30_000;
+export const WRITE_MS = 30_000;
 // The session gets it whole, in one message with the line above it.
 const TEXT_MAX = 3500;
 

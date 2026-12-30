@@ -23,6 +23,8 @@ beforeAll(() => {
   connect('harbor', 50);
   connect('kite', 51);
   connect('odd', 52, { repo_id: '../x' });
+  // Its memories online are switched off.
+  connect('silent', 54, { opted_out: true });
   mkdirSync(join(gh, 'ada', 'alone'));
   mkdirSync(join(gh, 'ada', 'broken'));
   writeFileSync(join(gh, 'ada', 'broken', 'hosted.json'), '[');
@@ -192,6 +194,19 @@ describe('a search of the memories', () => {
     expect(value!.rows).toHaveLength(47);
   });
 
+  it('asks nothing more online for a search that has ended', async () => {
+    set(['harbor']);
+    let go = (): void => {};
+    const held = new Promise<void>((release) => { go = release; });
+    const projects = vi.spyOn(s.page, 'projects').mockImplementation(async () => held.then(() => ({ ok: true, value: [] })));
+    s.page.memories({ q: 'tide', repo: 'ada/harbor' });
+    await until(() => projects.mock.calls.length === 1);
+    const second = ask({ repo: 'ada/kite' });
+    go();
+    await second;
+    expect([asked(probe(50)).length, asked(probe(51)).length]).toEqual([0, 1]);
+  });
+
   it('ends the search before it, and two pages do not end each other in turns', async () => {
     // One more than run at once: the ninth is not started for a search that has ended.
     set(MANY.slice(0, 9));
@@ -219,20 +234,19 @@ describe('a search of the memories', () => {
     await ask({ q: 'sea' });
     expect([asked(probe(50)).length, asked(probe(51)).length]).toEqual([1, 1]);
     await ask({}, true);
-    expect([asked(probe(50)).length, asked(probe(51)).length]).toEqual([1, 2]);
+    expect([asked(probe(50)).length, asked(probe(51)).length, asked(probe(54)).length]).toEqual([1, 2, 0]);
     // The region of the owner's project, not the one Brain noted.
     expect(s.entire.calls().find((c) => c.args.at(-1) === probe(50))!.args).toContain('us');
   });
 
   it.each<[string, Reply]>([['of no project', { out: [] }], ['while the projects cannot be asked', { code: 1, out: { status: 500, detail: 'x' } }]])(
-    'takes the region Brain noted for a repository %s, and the home region where it noted none', async (_, projects) => {
+    'takes the region Brain noted for a repository %s, and never the home region where it noted none', async (_, projects) => {
       connect('plain', 53, { base_url: undefined });
       set(['harbor']);
       s.entire.answer({ 'project list --json': projects, [probe(53)]: items() });
-      await ask();
-      const args = (id: number): string[] => s.entire.calls().find((c) => c.args.at(-1) === probe(id))!.args;
-      expect(args(50)).toContain('eu');
-      expect(args(53)).toContain('cell');
+      expect((await ask()).value!.failed).toEqual([{ repo: 'ada/plain', where: 'online', text: 'it is not known in which region of Entire its memories are' }]);
+      expect(s.entire.calls().find((c) => c.args.at(-1) === probe(50))!.args).toContain('eu');
+      expect(asked('/api/v1/brain/repos/' + ID(53))).toEqual([]);
       rmSync(join(gh, 'ada', 'plain'), { recursive: true });
     });
 

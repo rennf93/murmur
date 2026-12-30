@@ -514,6 +514,27 @@ export class EntirePage {
     }, again);
   }
 
+  // What a decision made of a memory, in every answer that shows it: this computer's copy follows only at Brain's next sync.
+  settle(repo: string, id: string, change: Partial<Memory>, next?: Memory): void {
+    this.brain.settle(repo, id, change, next);
+    const put = (list: Memory[]): Memory[] => list.flatMap((m) => {
+      if (m.id !== id || m.repo.toLowerCase() !== repo.toLowerCase()) return [m];
+      return [...(next === undefined || list.some((l) => l.id === next.id) ? [] : [next]), { ...m, ...change }];
+    });
+    for (const [name, kept] of this.kept) {
+      const [kind] = name.split(/[ /]/, 1);
+      if (kind !== 'memories' && kind !== 'memory' && kind !== 'review') continue;
+      // What is being asked was asked before it.
+      if (kept.asking) kept.dated = true;
+      if (kind === 'memory') kept.tried = -Infinity;
+      if (kept.value === null) continue;
+      if (kind === 'memories') kept.value = { ...(kept.value as Memories), rows: put((kept.value as Memories).rows) };
+      const { memories } = kept.value as Partial<Review>;
+      if (kind === 'review' && 'list' in memories!) kept.value = { ...(kept.value as Review), memories: { list: put(memories.list) } };
+      this.o.changed(kind === 'memories' ? kind : name);
+    }
+  }
+
   agents(again = false): Asked<Agents> {
     return this.look<Agents>('agents', async (put) => agentsOf({
       set: this.set, home: this.o.home ?? getPaths(this.set.env?.MURMUR_HOME).home, checkouts: await this.repos(again),
@@ -569,11 +590,13 @@ export class EntirePage {
         this.outgoing(full),
       ]);
       const along = takenAlong(stack, core.base);
+      const remembered = part(memories, (v) => onlineMemories(v, full));
+      if ('list' in remembered) this.brain.learn(remembered.list, { repo: full, id: repoId, region });
       const threads = new Map(commits.flatMap((c) => c.threads.filter((t) => t.named).map((t) => [t.threadId, t.label])));
       return { ok: true, value: {
         owner, repo, repoId, region, ...core, may: { ...core.may, merge: core.may.merge && along.into !== null }, ...along,
         findings: part(findings, (v) => listOf(fieldsOf(v).comments).flatMap(findingOf)),
-        memories: part(memories, (v) => onlineMemories(v, full)),
+        memories: remembered,
         made: await this.makers(sessions, commits),
         commits: commits.length,
         threads: [...threads].map(([threadId, label]) => ({ threadId, label })),

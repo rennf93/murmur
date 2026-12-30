@@ -12,7 +12,7 @@ export const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 export const FACT = /^fact:[0-9a-f]{24}$/;
 export const COMMIT = /^[0-9a-f]{40}$/;
 export const OWNER_REPO = /^(?!\.)[\w.-]+\/(?!\.)[\w.-]+$/;
-const REGION = /^[a-z]{2}$/;
+export const REGION = /^[a-z]{2}$/;
 
 export interface EntireOptions extends ToolOptions {
   limitMs?: number;
@@ -68,14 +68,16 @@ export async function tell(args: string[], set: EntireOptions & { cwd?: string; 
   if (got.code === 0) return value === undefined ? failed('unknown', 'the answer is not JSON', { unsure: true }) : { ok: true, value };
   const { status, code, detail, error } = fieldsOf(value);
   const words = [detail, error].find((v): v is string => typeof v === 'string' && v !== '');
+  // Brain on this computer needs no login, and what ends with an error there did nothing.
+  const local = args[0] === 'brain';
   // Without a login the command ends before it asks anything, so there is no 401 then.
-  if (status === 401 || words === undefined) {
+  if (!local && (status === 401 || words === undefined)) {
     const login = await run(['auth', 'status', '--json']).then((r) => fieldsOf(parse(r.out)), () => ({} as Fields));
     if (login.logged_in === false) return failed('signed-out', 'nobody is signed in to Entire on this computer');
   }
   return failed('refused', words ?? (got.err.trim().split('\n')[0] || 'ended with code ' + String(got.code)), {
     ...(typeof status === 'number' ? { status } : {}), ...(typeof code === 'string' ? { code: said(code) } : {}),
-    ...(words === undefined || (typeof status === 'number' && status >= 500) ? { unsure: true as const } : {}),
+    ...(!local && (words === undefined || (typeof status === 'number' && status >= 500)) ? { unsure: true as const } : {}),
   });
 }
 

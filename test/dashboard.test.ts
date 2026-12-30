@@ -23,7 +23,7 @@ import { shaOf, typeOf } from '../src/files.js';
 import type { Dashboard, DashboardClient, DashboardOptions } from '../src/dashboard.js';
 import { MurmurError } from '../src/protocol.js';
 import { loopbackPort } from './fixtures/port.js';
-import { ID, SHA, detail, fakeService, listPath, project, signedIn as loggedIn, trail } from './fixtures/entire-service.js';
+import { FACT_ID, ID, SHA, detail, fakeService, listPath, project, signedIn as loggedIn, trail } from './fixtures/entire-service.js';
 import { commit, fakeEntire, fakeHosts, fakeTool, git, newRepo, textOf } from './fixtures/tools.js';
 
 // Real HTTP to 127.0.0.1 against a fake broker client. The poll timer
@@ -1731,15 +1731,48 @@ describe('the Entire page', () => {
     expect(entire.asked().filter((a) => a === APPROVALS)).toHaveLength(1);
   });
 
+  it.each(['/memory?id=fact:1&repo=ada/harbor', '/memory?repo=ada/harbor', '/memory?id=' + FACT_ID(1), '/memory?id=' + FACT_ID(1) + '&repo=../x', '/memories?q=' + 'x'.repeat(301)])('asks nothing for %s', async (path) => {
+    expect(code(await call(d, 'GET', '/api/entire' + path))).toBe('bad_request');
+    expect(entire.asked().filter((a) => /^brain |fact:|memories\?q=/.test(a))).toEqual([]);
+  });
+
+  it('searches the memories, opens one, says what the agents record, and notes a decision on a memory without its words', async () => {
+    entire.answer({ '/api/v1/me/sessions?limit=200': { out: { sessions: [] } } });
+    responder = () => ({ peers: [], commits: [], handles: {} });
+    const ours = await stream(d);
+    const settled = async (path: string, part: string): Promise<Answer['body']> => {
+      await call(d, 'GET', path);
+      await ours.until('event: entire\ndata: {"part":"' + part + '"}\n\n');
+      for (;;) {
+        const { body } = await call(d, 'GET', path);
+        if (body.asking === false) return body;
+      }
+    };
+    try {
+      expect((await call(d, 'GET', '/api/entire/memories')).body).toEqual({ value: null, at: null, asking: false });
+      expect(await settled('/api/entire/memories?q=tide&repo=ada/harbor&kind=gotcha&all=1', 'memories')).toMatchObject({ value: { q: 'tide', rows: [], kinds: [] } });
+      expect(await settled('/api/entire/memory?id=' + FACT_ID(1) + '&repo=ada/harbor', 'memory/ada/harbor/' + FACT_ID(1))).toMatchObject({ value: null, trouble: { text: 'search for this memory again' } });
+      expect(await settled('/api/entire/agents', 'agents')).toMatchObject({ value: { repos: [], sessions: [] } });
+    } finally {
+      ours.close();
+    }
+    lines.length = 0;
+    const id = FACT_ID(1);
+    expect((await call(d, 'POST', '/api/entire/act', { body: { do: 'retract', repo: 'ada/harbor', id, at: ['here'], text: 'secret plan' } })).body).toMatchObject({ ok: false, why: 'refused' });
+    expect(lines).toEqual([expect.stringMatching(new RegExp(' \\| Browser \\| retract \\| ada/harbor \\| ' + id + ' \\| here \\| refused\\n$'))]);
+    expect(code(await call(d, 'POST', '/api/entire/act', { body: { do: 'keep', repo: 'ada/harbor', id, at: ['here'] } }))).toBe('bad_request');
+  });
+
   it.each<[string, number, string, object]>([
     ['nobody signed in', 401, 'auth_required', { key: 'x'.repeat(64), body: press }],
     ['a page that sends a form', 415, 'unsupported_type', { headers: { 'content-type': 'text/plain' }, body: press }],
     ['a decision without the commit', 400, 'bad_request', { body: { ...press, seen: {} } }],
   ])('takes no decision from %s', async (_, status, why, o) => {
-    const asked = entire.calls().length;
+    const sent = (): string[] => entire.asked().filter((a) => a.startsWith('POST '));
+    const before = sent();
     const res = await call(d, 'POST', '/api/entire/act', o);
     expect([res.status, code(res)]).toEqual([status, why]);
-    expect(entire.calls()).toHaveLength(asked);
+    expect(sent()).toEqual(before);
   });
 });
 

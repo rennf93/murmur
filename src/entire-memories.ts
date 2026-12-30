@@ -2,7 +2,7 @@
 
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { COMMIT, FACT, OWNER_REPO, ULID, ask, failed, fieldsOf, listOf, said, tell, timeOf } from './entire-api.js';
+import { COMMIT, FACT, OWNER_REPO, REGION, ULID, ask, failed, fieldsOf, listOf, said, tell, timeOf } from './entire-api.js';
 import type { Answer, EntireOptions, Failed, Fields } from './entire-api.js';
 import type { Project } from './entire-view.js';
 import { readObject } from './jsonfile.js';
@@ -10,6 +10,12 @@ import { findTool, runTool } from './models.js';
 import { pooled } from './work.js';
 import type { Repo } from './work.js';
 
+const AGAIN = 'search for this memory again';
+const NOWHERE = 'it is not known in which region of Entire its memories are';
+// So many of its own words find a memory, and so far down the replaced ones are looked for.
+const Q_MAX = 300;
+const WIDE = ['--k', '20', '--all'];
+const PATH = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+){2}$/;
 // Longer than any memory seen; the service takes 16 KB for a new text.
 const TEXT_MAX = 16 * 1024;
 
@@ -116,7 +122,8 @@ async function connectedIn(data: string): Promise<Connected[]> {
         // Not read, then not asked.
       }
       const id = hosted?.repo_id;
-      if (typeof id !== 'string' || !ULID.test(id) || !OWNER_REPO.test(owner + '/' + name)) continue;
+      // The owner switched its memories online off: no words of a search go there.
+      if (hosted?.opted_out === true || typeof id !== 'string' || !ULID.test(id) || !OWNER_REPO.test(owner + '/' + name)) continue;
       found.push({ repo: owner + '/' + name, id, region: /(?:\baws-|\/\/)(us|eu)[.-]/.exec(said(hosted?.base_url))?.[1] });
     }
   }
@@ -156,6 +163,8 @@ export interface Chain {
   newer: Memory[];
   // What it took the place of, the nearest first.
   older: Memory[];
+  // Where it could not be asked for, so that it may be there too.
+  unsure: Where[];
 }
 
 export interface BrainOptions {
@@ -177,8 +186,10 @@ export class Brain {
   // Whether a connected repository has memories online, by its id.
   private readonly probes = new Map<string, Promise<Answer<boolean>>>();
   private readonly seen = new Map<string, Memory>();
+  // What the owner decided: this computer's copy says so only after Brain's next sync.
+  private readonly decided = new Map<string, { at: number; change: Partial<Memory> }>();
   private readonly kinds = new Set<string>();
-  // The connected repositories a search has asked, by owner/name in small letters.
+  // The connected repositories a search or a review has met, by owner/name in small letters.
   private readonly places = new Map<string, Connected>();
   private found: Promise<BrainData> | null = null;
 
@@ -193,8 +204,8 @@ export class Brain {
     return this.running === null && this.ended.delete(name);
   }
 
-  private get env(): NodeJS.ProcessEnv {
-    return this.o.set.env ?? process.env;
+  private get noEgress(): boolean {
+    return ((this.o.set.env ?? process.env).ENTIRE_BRAIN_NO_EGRESS ?? '') !== '';
   }
 
   private data(repos: Repo[], again: boolean): Promise<BrainData> {
@@ -206,19 +217,56 @@ export class Brain {
     return this.found;
   }
 
-  private recall(q: string, flags: string[], repo: Repo, signal: AbortSignal): Promise<Answer<Memory[]>> {
+  // The memories another answer showed: they can be opened and decided on as those a search found.
+  learn(memories: Memory[], place: Connected): void {
+    this.places.set(place.repo.toLowerCase(), place);
+    for (const m of memories) if (!this.seen.has(keyOf(m.repo, m.id))) this.seen.set(keyOf(m.repo, m.id), m);
+  }
+
+  // What became of one after a decision.
+  settle(repo: string, id: string, change: Partial<Memory>, next?: Memory): void {
+    const have = this.seen.get(keyOf(repo, id));
+    if (have !== undefined) this.seen.set(keyOf(repo, id), { ...have, ...change });
+    this.decided.set(keyOf(repo, id), { at: Date.now(), change: { ...this.decided.get(keyOf(repo, id))?.change, ...change } });
+    if (next !== undefined) this.seen.set(keyOf(repo, next.id), next);
+  }
+
+  // How Brain files one on this computer: a new text goes where the old one is.
+  async filed(id: string, repo: Repo): Promise<Answer<{ paths: string[]; kind: string }>> {
+    const memory = this.seen.get(keyOf(repo.name, id));
+    if (memory === undefined) return failed('unknown', AGAIN);
+    const got = await this.facts(memory.text.slice(0, Q_MAX), WIDE, repo, this.o.set.signal);
+    if (!got.ok) return failed(got.why, got.text);
+    const found = got.value.find((f) => f.id === id);
+    const paths = Array.isArray(found?.paths) ? found.paths.filter((p): p is string => typeof p === 'string' && PATH.test(p)) : [];
+    if (found?.status !== 'active' || paths.length === 0) return failed('refused', 'Brain does not have it as an active memory on this computer any more');
+    return { ok: true, value: { paths, kind: said(found.kind) } };
+  }
+
+  private async recall(q: string, flags: string[], repo: Repo, signal: AbortSignal): Promise<Answer<Memory[]>> {
+    const got = await this.facts(q, flags, repo, signal);
+    if (!got.ok) return got;
+    return { ok: true, value: got.value.flatMap((f) => localMemory(f, repo.name).map((m) => {
+      const later = this.decided.get(keyOf(m.repo, m.id));
+      // Unless somebody wrote it down once more since.
+      return later === undefined || (timeOf(f.updated_at) ?? 0) > later.at ? m : { ...m, ...later.change };
+    })).filter((m) => flags.includes('--all') || m.status === 'active') };
+  }
+
+  private facts(q: string, flags: string[], repo: Repo, signal: AbortSignal): Promise<Answer<Fields[]>> {
     // After `--` a question that starts with a dash stays a question.
     return tell(['brain', 'recall', '--json', '--no-global', ...flags, '--', q], { ...this.o.set, signal, cwd: repo.dir, limitMs: this.o.limitMs })
       .then((got) => {
         if (!got.ok) return got;
         const { facts } = fieldsOf(got.value);
-        return Array.isArray(facts) ? { ok: true, value: listOf(facts).flatMap((f) => localMemory(f, repo.name)) } : failed('unknown', 'no list of memories');
+        return Array.isArray(facts) ? { ok: true, value: listOf(facts) } : failed('unknown', 'no list of memories');
       });
   }
 
   private async list(id: string, repo: string, query: Record<string, string>, region: string | undefined, signal: AbortSignal): Promise<Answer<Memory[]>> {
-    const got = await ask('/api/v1/brain/repos/' + id + '/memories?' + String(new URLSearchParams(query)), region === undefined ? {} : { region },
-      { ...this.o.set, signal });
+    // The owner's home region answers for its own repositories only, so it is no guess to make.
+    if (region === undefined) return failed('unknown', NOWHERE);
+    const got = await ask('/api/v1/brain/repos/' + id + '/memories?' + String(new URLSearchParams(query)), { region }, { ...this.o.set, signal });
     if (!got.ok) return got;
     return Array.isArray(fieldsOf(got.value).items) ? { ok: true, value: onlineMemories(got.value, repo) } : failed('unknown', 'no list of memories');
   }
@@ -243,7 +291,15 @@ export class Brain {
   // Where the owner's project of a repository lives, else what Brain noted.
   private async regions(): Promise<(c: Connected) => string | undefined> {
     const projects = await this.o.projects();
-    return (c) => (projects.ok ? projects.value.find((p) => p.owner.toLowerCase() === c.repo.split('/')[0]!.toLowerCase())?.region : undefined) || c.region;
+    return (c) => [projects.ok ? projects.value.find((p) => p.owner.toLowerCase() === c.repo.split('/')[0]!.toLowerCase())?.region : undefined, c.region]
+      .find((region) => region !== undefined && REGION.test(region));
+  }
+
+  // Where a decision on a memory of it goes.
+  async place(repo: string): Promise<Answer<{ id: string; region: string }>> {
+    const c = this.places.get(repo.toLowerCase());
+    const region = c === undefined ? undefined : (await this.regions())(c);
+    return region === undefined ? failed('unknown', NOWHERE) : { ok: true, value: { id: c!.id, region } };
   }
 
   async search(name: string, query: MemoryQuery, again: boolean, put: (value: Memories) => void): Promise<Answer<Memories>> {
@@ -267,7 +323,7 @@ export class Brain {
     const at = new Map<string, Memory>();
     const wrong: Memories['failed'] = [];
     const asked = { here: 0, online: 0 };
-    const noEgress = (this.env.ENTIRE_BRAIN_NO_EGRESS ?? '') !== '';
+    const { noEgress } = this;
     const wanted = (name: string): boolean => repo === undefined || name.toLowerCase() === repo.toLowerCase();
     let brain = true;
     let pending: Memory[] = [];
@@ -337,12 +393,12 @@ export class Brain {
       const query = { q, pageSize: '5', ...(kind === undefined ? {} : { kind }), ...(all === true ? {} : { status: 'active' }) };
       await pooled(connected.filter((c) => wanted(c.repo)), async (c) => {
         if (signal.aborted || shut) return;
+        this.places.set(c.repo.toLowerCase(), c);
         const some = await this.has(c, region(c), again);
         if (!some.ok) fail(c.repo, 'online', some);
         let got: Memory[] = [];
         if (some.ok && some.value && !signal.aborted) {
           asked.online += 1;
-          this.places.set(c.repo.toLowerCase(), c);
           const answer = await this.list(c.id, c.repo, query, region(c), signal);
           if (answer.ok) got = answer.value.filter((m) => all === true || m.status === 'active');
           else fail(c.repo, 'online', answer);
@@ -360,25 +416,41 @@ export class Brain {
   // A memory a search has shown, with what stands before and after it. Both places are asked with its own words, the replaced ones too.
   async chain(id: string, repo: string): Promise<Answer<Chain>> {
     const memory = this.seen.get(keyOf(repo, id));
-    if (memory === undefined) return failed('unknown', 'search for this memory again');
-    const q = memory.text.slice(0, 300);
+    if (memory === undefined) return failed('unknown', AGAIN);
+    const q = memory.text.slice(0, Q_MAX);
     const checkouts = await this.o.repos(false);
+    const { brain } = await this.data(checkouts, false);
+    const unsure: Where[] = [];
     const checkout = checkouts.find((r) => r.name.toLowerCase() === repo.toLowerCase());
     const here = async (): Promise<Memory[]> => {
-      const got = checkout === undefined ? null : await this.recall(q, ['--k', '20', '--all'], checkout, this.o.set.signal);
-      return got?.ok === true ? got.value : [];
+      if (checkout === undefined || !brain) return [];
+      const got = await this.recall(q, WIDE, checkout, this.o.set.signal);
+      if (!got.ok) unsure.push('here');
+      return got.ok ? got.value : [];
     };
     const online = async (): Promise<Memory[]> => {
-      // Words that are only here are not sent. One shown online was asked for there, so its place is known.
-      if (!memory.online) return [];
-      const c = this.places.get(repo.toLowerCase())!;
-      const got = await this.list(c.id, memory.repo, { q, pageSize: '20' }, (await this.regions())(c), this.o.set.signal);
-      return got.ok ? got.value : [];
+      const c = this.places.get(repo.toLowerCase());
+      if (c === undefined || (this.noEgress && !memory.online)) return [];
+      const region = (await this.regions())(c);
+      if (region === undefined) {
+        unsure.push('online');
+        return [];
+      }
+      if (memory.online) {
+        const got = await this.list(c.id, memory.repo, { q, pageSize: '20' }, region, this.o.set.signal);
+        return got.ok ? got.value : [];
+      }
+      // Words that are only here are not sent, its id is, and only where there are memories online.
+      const some = await this.has(c, region, false);
+      if (some.ok && !some.value) return [];
+      const got = await ask('/api/v1/brain/repos/' + c.id + '/memories/' + id, { region }, this.o.set);
+      if (!got.ok && got.status !== 404) unsure.push('online');
+      return got.ok ? onlineMemory(fieldsOf(got.value), memory.repo) : [];
     };
     const known = new Map([...this.seen].filter(([key]) => key.startsWith(repo.toLowerCase() + ' ')).map(([, m]) => [m.id, m]));
     for (const found of (await Promise.all([here(), online()])).flat()) {
       const have = known.get(found.id);
-      known.set(found.id, have === undefined ? found : joined(have, found));
+      known.set(found.id, have === undefined ? found : joined(found, have));
     }
     const self = known.get(id)!;
     // A chain that comes back to itself ends there.
@@ -395,6 +467,6 @@ export class Brain {
       older.push(...more);
       after = more.map((m) => m.id);
     }
-    return { ok: true, value: { memory: self, newer, older } };
+    return { ok: true, value: { memory: self, newer, older, unsure } };
   }
 }

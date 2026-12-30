@@ -1213,7 +1213,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
   // What Entire answered last, kept as long as the dashboard runs. Loaded on first use, like the rest of Entire.
   let page: Promise<EntirePage> | null = null;
   const entirePage = (): Promise<EntirePage> => (page ??= import('./entire-view.js').then(({ EntirePage: Page }) => new Page({
-    ...opts.entire, request: (msg) => client.request(msg), changed: (part) => {
+    ...opts.entire, home: access.home, request: (msg) => client.request(msg), changed: (part) => {
       cutIfOff();
       broadcast('entire', { part });
     },
@@ -1221,10 +1221,27 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
 
   const lookEntire = async (path: string, q: URLSearchParams): Promise<unknown> => {
     const again = flag(q, 'again');
+    const { FACT, OWNER_REPO } = await import('./entire-api.js');
     if (path === '/api/entire/reviews') {
       return (await entirePage()).reviews(again);
     }
-    const { OWNER_REPO } = await import('./entire-api.js');
+    if (path === '/api/entire/agents') {
+      return (await entirePage()).agents(again);
+    }
+    if (path === '/api/entire/memories') {
+      const words = q.get('q') ?? '';
+      if (words.length > 300) {
+        throw new MurmurError('bad_request', 'q must be at most 300 characters');
+      }
+      return (await entirePage()).memories({ q: words, repo: q.get('repo') ?? '', kind: q.get('kind') ?? '', all: flag(q, 'all') }, again);
+    }
+    if (path === '/api/entire/memory') {
+      const [id, at] = [q.get('id') ?? '', q.get('repo') ?? ''];
+      if (!FACT.test(id) || !OWNER_REPO.test(at)) {
+        throw new MurmurError('bad_request', 'a memory needs its id and its repository');
+      }
+      return (await entirePage()).memory(id, at, again);
+    }
     const [owner, repo, number] = [q.get('owner') ?? '', q.get('repo') ?? '', int(q, 'number') ?? 0];
     if (!OWNER_REPO.test(owner + '/' + repo) || number < 1) {
       throw new MurmurError('bad_request', 'a review needs an owner, a repository and its number');
@@ -1234,14 +1251,15 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
 
   // From any signed-in browser, like a message. The line holds no text of anybody.
   const decideEntire = async (body: unknown, me: string): Promise<unknown> => {
-    const { decide, decisionOf } = await import('./entire-act.js');
-    const d = decisionOf(body);
+    const [{ decide, decisionOf }, { decideMemory, isOnMemory, memoryDecisionOf }] = await Promise.all([import('./entire-act.js'), import('./entire-keep.js')]);
+    const d = isOnMemory(body) ? memoryDecisionOf(body) : decisionOf(body);
     if (typeof d === 'string') {
       throw new MurmurError('bad_request', d);
     }
     const who = access.browsers().find((b) => b.id === me)!.name;
-    const done = await decide(await entirePage(), d);
-    opts.log?.([new Date().toISOString(), who, d.do, d.owner + '/' + d.repo, d.number, d.seen.head, done.ok ? 'done' : done.why].join(' | ') + '\n');
+    const entire = await entirePage();
+    const [done, about] = 'id' in d ? [await decideMemory(entire, d), [d.repo, d.id, d.at.join(' and ')]] : [await decide(entire, d), [d.owner + '/' + d.repo, d.number, d.seen.head]];
+    opts.log?.([new Date().toISOString(), who, d.do, ...about, done.ok ? 'done' : done.why].join(' | ') + '\n');
     return done;
   };
 
@@ -1268,7 +1286,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     if (method === 'GET' && path === '/api/entire') {
       return entireView(here);
     }
-    if (method === 'GET' && (path === '/api/entire/reviews' || path === '/api/entire/review')) {
+    if (method === 'GET' && ['/api/entire/reviews', '/api/entire/review', '/api/entire/memories', '/api/entire/memory', '/api/entire/agents'].includes(path)) {
       return lookEntire(path, q);
     }
     if (method === 'GET' && path === '/api/handoff') {
