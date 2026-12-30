@@ -2030,6 +2030,15 @@ button.sr-old { cursor: pointer; }
 .en-back { align-self: flex-start; gap: 0.25rem; }
 .en-stop { padding: 0.75rem 0.875rem; border-radius: 0.625rem; background: var(--surface-sunken); font-weight: 600; }
 .en-stop.ok { background: var(--success-soft); }
+.en-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-weight: 400; }
+.en-why { flex: 1 1 12rem; }
+.en-said { font-weight: 400; margin-top: 0.25rem; }
+.en-win { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.75rem; min-width: 0; overflow-wrap: anywhere; }
+.en-win-title { font-weight: 600; }
+.en-beneath { max-height: 8rem; overflow-y: auto; padding-left: 1.25rem; list-style: decimal; }
+/* A ghost button's own padding, so its word starts where the text above it does. */
+.en-acts .btn-ghost { margin-left: -0.625rem; }
+@media (pointer: coarse) { .en-acts .btn, .en-said .btn, .dialog:has(.en-win) .btn { height: 2.75rem; } .en-why { flex-basis: 100%; } }
 .en-ask { margin-bottom: 0.25rem; overflow-wrap: anywhere; }
 .en-auto { margin-top: 0.25rem; font-weight: 400; font-size: 0.8125rem; }
 .en-part h3 { margin-bottom: 0.25rem; font-size: 0.84375rem; font-weight: 600; }
@@ -2048,7 +2057,8 @@ button.sr-old { cursor: pointer; }
 .en-mark.wait { color: var(--warning); }
 .en-maker { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; }
 @media (min-width: 1280px) {
-  .en-open .en-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+  /* As wide with no review open, so a label never stands a screen away from its title. */
+  .en-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
   .en-review { position: sticky; top: 1rem; max-height: calc(100dvh - 6rem); overflow-y: auto; }
   .en-back { display: none !important; }
 }
@@ -2069,15 +2079,15 @@ button.sr-old { cursor: pointer; }
 .en-mem-text { flex: 1; min-width: 0; padding: 0; text-align: left; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .en-mem-text.gone { color: var(--fg-3); text-decoration: line-through; }
 .en-mem-more { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.375rem; cursor: auto; }
-.en-links, .en-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.875rem; }
+.en-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.875rem; }
 .en-links > * { max-width: 100%; text-align: left; }
-.en-acts { gap: 0.5rem; }
-.en-said { font-weight: 500; cursor: auto; }
+/* A memory's buttons stand in its own column, which spaces them. */
+.en-mem .en-acts { margin-top: 0; }
+.en-mem .en-said { font-weight: 500; cursor: auto; }
 .en-chain-h { font-size: 0.75rem; font-weight: 600; color: var(--fg-3); }
 .en-chain .en-mem { padding-inline: 0.75rem 0; border-top: 0; border-left: 2px solid var(--line); }
 /* In a review the list's own line and padding are there already. */
-.en-part .en-mem { padding: 0; border: 0; }
-.en-win { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.75rem; min-width: 0; }
+.en-part li > .en-mem { padding: 0; border: 0; }
 .en-old { max-height: min(10rem, 24dvh); overflow-y: auto; padding: 0.5rem 0.75rem; border-radius: 0.625rem; background: var(--surface-sunken); white-space: pre-wrap; overflow-wrap: anywhere; }
 .en-win textarea { min-height: min(8rem, 20dvh); max-height: 30dvh; }
 .en-agents { display: flex; flex-direction: column; gap: var(--gap); }
@@ -2089,7 +2099,7 @@ button.sr-old { cursor: pointer; }
 .en-agents .tbl thead + tbody { border-top: 0; }
 .en-marked { color: var(--warning); font-weight: 500; }
 .en-marked svg { margin-right: 0.25rem; vertical-align: -0.125rem; }
-.en-agents .tbl .en-why td { height: auto; padding-top: 0; padding-bottom: 0.625rem; white-space: normal; font-size: 0.8125rem; color: var(--fg-2); }
+.en-agents .tbl .en-note-row td { height: auto; padding-top: 0; padding-bottom: 0.625rem; white-space: normal; font-size: 0.8125rem; color: var(--fg-2); }
 .en-agents ul { list-style: none; margin: 0; padding: 0; }
 .en-ses { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 0.75rem; padding: 0.5rem 1rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .en-ses > :first-child { min-width: 0; max-width: 100%; font-weight: 500; }
@@ -2098,8 +2108,8 @@ button.sr-old { cursor: pointer; }
 .en-kept { font-size: 0.8125rem; }
 .panel > .panel-b > .en-kept, .panel > .en-kept { margin: 0; }
 @media (max-width: 767.98px) {
-  .en-agents .tbl tbody tr.en-why { padding-top: 0; }
-  .en-agents .tbl .en-why td { padding: 0; }
+  .en-agents .tbl tbody tr.en-note-row { padding-top: 0; }
+  .en-agents .tbl .en-note-row td { padding: 0; }
   .en-agents .tbl td:first-child > b { max-width: 100%; }
 }
-@media (pointer: coarse) { .en-mem { padding-block: 0.875rem; } .en-acts .btn, .en-said .btn, .en-menu, .en-all, .en-more { min-height: 2.75rem; } .en-links > *, .en-ses .lk { min-height: 2.75rem; display: inline-flex; align-items: center; } }
+@media (pointer: coarse) { .en-mem { padding-block: 0.875rem; } .en-menu, .en-all, .en-more { min-height: 2.75rem; } .en-links > *, .en-ses .lk { min-height: 2.75rem; display: inline-flex; align-items: center; } }

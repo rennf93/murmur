@@ -24,7 +24,7 @@ export function needsHead(rows, need, asking) {
 
 export const keyOf = (r) => r.owner + '/' + r.repo + '/' + r.number;
 /** A review as people name it: the repository and the pull request's number. */
-export const nameOfReview = (r) => r.repo + (r.pr ? ' ' + r.pr : '');
+export const nameOfReview = (r) => r.repo + (r.pr ? ' ' + r.pr : ', Entire ' + r.number);
 
 /** Every word is in the title, the repository or one of the two numbers. */
 export function matches(row, words) {

@@ -1744,7 +1744,7 @@ describe('the Entire page', () => {
     const phone = signedIn();
     access.set({ sharing: true });
     try {
-      expect((await call(d, 'POST', '/api/entire/act', { body: press, key: phone, remote: true })).body).toEqual({ ok: true, told: null, at: expect.any(Number) });
+      expect((await call(d, 'POST', '/api/entire/act', { body: press, key: phone, remote: true })).body).toEqual({ ok: true, told: null, at: expect.any(Number) as number });
       expect((await call(d, 'POST', '/api/entire/act', { body: { ...press, seen: { ...press.seen, head: SHA(2) } } })).body).toMatchObject({ ok: false, why: 'moved', head: SHA(1) });
     } finally {
       access.set({ sharing: false });

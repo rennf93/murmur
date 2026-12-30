@@ -43,6 +43,8 @@ export function memoryDecisionOf(body: unknown): MemoryDecision | string {
   if (what === 'keep' && !at.includes('online')) return 'only a memory online can be kept';
   if (what === 'replace' && text === '') return 'say what it has to be instead';
   if (Buffer.byteLength(text) > TEXT_BYTES) return 'the text is too long';
+  // No command takes one as an argument.
+  if (text.includes('\0')) return 'the text holds a zero character';
   return { do: what, repo: b.repo, id: b.id, at, text };
 }
 

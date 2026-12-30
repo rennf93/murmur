@@ -24,7 +24,7 @@ function repoRows(r) {
       cell(3, 'waiting', r.waiting === null ? 'not known' : String(r.waiting)),
       cell(4, 'memories', memoriesSays(r.memories)),
       cell(5, null, askedCell(r) ?? timeEl(r.asked))),
-    r.marks.length ? h('tr', { class: 'en-why' }, h('td', { colspan: String(COLUMNS.length) },
+    r.marks.length ? h('tr', { class: 'en-note-row' }, h('td', { colspan: String(COLUMNS.length) },
       h('span', { text: r.marks.map((m) => MARKS[m]).join(' ') }))) : null);
 }
 

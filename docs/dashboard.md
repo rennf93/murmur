@@ -463,7 +463,7 @@ When the broker is not running, the page says since when it noticed and shows th
 
 ## See the reviews on Entire
 
-**Entire** (`g` then `e`; on a phone under **More**) is in the rail while the `entire` command is found on the computer that runs murmur. Installing it needs no restart, only a reload of the page. It shows the open reviews of your Entire projects and changes nothing there.
+**Entire** (`g` then `e`; on a phone under **More**) is in the rail while the `entire` command is found on the computer that runs murmur. Installing it needs no restart, only a reload of the page. Its tabs are **Reviews**, the open reviews of your Entire projects, which you can decide on there, [**Memories**](#memories) and [**Agents**](#agents).
 
 **Needs you**, on top, lists a review, in progress or quiet, where an approval is all that is missing (**Waits for your approval**) or whose session's message waits for you (**… asks you**, which opens that message; the review says its first line). The number on **Reviews** counts these. Dependency updates never go there: their heading says how many wait for your approval, and those stand first in it. When only they wait, the page says **Nothing needs you, except …**, and pressing the words opens them.
 
@@ -472,6 +472,10 @@ Every open review is looked at in the background, those in progress first, then 
 The others stand in **In progress** (active in the last 14 days), **Quiet for two weeks or more** and **Dependency updates** (a `dependabot/` or `renovate/` branch), the last two shut at first. The search field looks at titles, repositories and numbers of what is loaded, and opens a shut group that has a hit. A review's number is the pull request's; Entire's own is in the tooltip. A row has one label at most: what waits for you, else **Conflict**, else **Ready**.
 
 Choose a row to see the review: what stops the merge, the link to it on entire.com, the gates (only while it is open), the findings, the memories, the sessions that made it, the threads that name its commits and the checkpoints that wait for the next `git push`. From 1,280 px wide it opens beside the list, below that on its own with **All reviews** to go back.
+
+The buttons under that first box are those Entire allows this account: **Approve**, **Withdraw approval**, **Request changes**, **Mark ready** and **Merge**. Each opens a window that says what it will do, with the pull request's number, the title and the commit, and, for **Merge**, the branch it lands on and every change merged with it. **Request changes** asks what has to change. A finding has **Answer**, with **Resolve** and **Dismiss** and an optional reason, and a closed one has **Reopen**.
+
+If the branch or anything else you saw changed in the meantime, nothing is decided and the page says so. When Entire does not answer, the page says that it may have done it, and asks again before a button works. The session that made the change gets a message about a decision on a review, where murmur knows it. Where Entire merges a review by itself once its gates pass, approve and merge it on entire.com. Merging past a gate is only a link there.
 
 **Refresh** asks Entire again. When that fails, the last answer stays and a line says why. What is asked, and when, is in [Record sessions with Entire](entire.md#the-entire-page).
 

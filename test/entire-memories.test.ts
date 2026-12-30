@@ -315,6 +315,8 @@ describe('an opened memory', () => {
       title: 'Read the tides', handle: 'tide-writer', review: { owner: 'ada', repo: 'harbor', number: 7, pr: 107, title: 'Show the tides' },
     });
     expect(s.page.told).toContain('memory/ada/harbor/' + FACT_ID(2));
+    // Those before and after it can be opened in turn, though no search has shown them.
+    expect([(await open(3)).value!.memory.id, (await open(0)).value!.memory.id]).toEqual([FACT_ID(3), FACT_ID(0)]);
   });
 
   it('does without what nobody can tell, and sends no words that are only here', async () => {

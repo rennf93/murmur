@@ -113,6 +113,14 @@ describe('the open reviews', () => {
       expect(wanted(await reviews())).toEqual({ 1: true, 2: true, 3: false, 4: true });
       expect(looks()).toHaveLength(before + 2);
     });
+
+    it('and once more where the decision came while it was being asked', async () => {
+      entire.answer({ 'repo view gh/ada/harbor --json': { out: { repoId: ID(50) } } });
+      page.review('ada', 'harbor', 7);
+      page.renew('ada', 'harbor', 7, false);
+      await review();
+      expect(entire.asked().filter((a) => a === REVIEW)).toHaveLength(2);
+    });
   });
 
   it('name who made a change that is not the owner\'s', async () => {
@@ -133,16 +141,25 @@ describe('the open reviews', () => {
     expect((await reviews()).value!.rows[0]!.sessions).toEqual([]);
   });
 
-  it('name them for a quiet one too, and are complete only when the broker has answered', async () => {
+  it('name them for a quiet one too, are complete only when the broker has answered, and keep them until it answers again', async () => {
     entire.answer({ [listPath(1)]: { out: { items: [trail(7), trail(8, { branch: 'feat/boats', lastActivityAt: ago(15 * DAY) })] } }, '/api/v1/trails/gh/ada/harbor/8': { out: detail(8) } });
     let go = (): void => {};
-    const held = new Promise<void>((release) => { go = release; });
+    const hold = (): Promise<void> => new Promise((release) => { go = release; });
+    let held = hold();
     broker = (msg) => (msg.action === 'list' ? held.then(() => ({ commits: [madeBy(1, ['on ' + String(msg.branch)])] })) : { peers: [], commits: [], handles: {} });
     await vi.waitFor(() => expect(page.reviews().value?.rows.map((r) => r.approval)).toEqual([true, true]));
     await new Promise((next) => setImmediate(next));
     expect(page.reviews().asking).toBe(true);
     go();
-    expect((await reviews()).value!.rows.map((r) => r.sessions)).toEqual([['on feat/tides'], ['on feat/boats']]);
+    const both = [['on feat/tides'], ['on feat/boats']];
+    const { value } = await reviews();
+    expect(value!.rows.map((r) => r.sessions)).toEqual(both);
+    held = hold();
+    page.reviews(true);
+    await vi.waitFor(() => expect(page.reviews().value).not.toBe(value));
+    expect([page.reviews().asking, page.reviews().value!.rows.map((r) => r.sessions)]).toEqual([true, both]);
+    go();
+    await reviews();
   });
 
   it.each<[string, Parameters<typeof detail> | null, boolean | null]>([

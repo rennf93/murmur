@@ -62,9 +62,9 @@ Press **Turn off** under **Settings**, **Entire**, or run `murmur entire off`. m
 
 ## The Entire page
 
-The dashboard's **Entire** page ([Dashboard](dashboard.md#see-the-reviews-on-entire)) shows open reviews. It needs no mode to be turned on, only the `entire` command and `entire login`, and it only reads. It runs `entire` on the computer that runs murmur, with the login that is there.
+The dashboard's **Entire** page ([Dashboard](dashboard.md#see-the-reviews-on-entire)) shows the open reviews, searches Entire Brain's memories and says whether your agents record and remember. It needs no mode to be turned on, only the `entire` command and `entire login`. It runs `entire` on the computer that runs murmur, with the login that is there.
 
-It asks only while somebody opens the page, opens a review, or presses **Refresh**, never by a timer. An answer is used again for a minute, and the list of projects for an hour. It asks for:
+It asks only while somebody opens the page, opens a review, or presses **Refresh** or a button, never by a timer. It writes to Entire only when a button is pressed: one press, one request, never a second try. Before it sends a decision it asks once more, and sends nothing when the commit or anything else you saw has changed. Each decision is a line in the dashboard's output: when, who, what, on which review or memory and how it ended, never your words. An answer is used again for a minute, and the list of projects for an hour. It asks for:
 
 - your projects, and which account is signed in;
 - the open reviews of each project, and up to 100 of them one by one, in the background: those in progress first, then quiet ones, then dependency updates;

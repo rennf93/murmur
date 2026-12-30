@@ -11,7 +11,7 @@ import { nameOf, timeEl } from './format.js';
 import { asked as inAddress, askFor, entire, review, session, withAsked } from './links.js';
 import { draw, failure } from './rows.js';
 import { onRedraw } from './state.js';
-import { announce, closeLayer, confirmDialog, openMenu } from './windows.js';
+import { announce, confirmDialog, openMenu } from './windows.js';
 
 /** By memory: the last answer of it opened, the press on it, and the line that press left. */
 const answers = new Map();
@@ -22,8 +22,6 @@ const drafts = new Map();
 /** Open rows, by the way to them: a memory in the chain of another opens apart from its own row. */
 const opened = new Set();
 let windowOpen = false;
-// Back leaves what the window was about.
-window.addEventListener('popstate', () => { if (windowOpen) closeLayer(el.confirmLayer); });
 
 const nodesOf = (key) => [...document.querySelectorAll('.en-mem')].filter((n) => n.of.key === key);
 const repaint = (key) => nodesOf(key).forEach(fill);

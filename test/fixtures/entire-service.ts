@@ -10,6 +10,8 @@ export interface Reply {
   // JSON, or text as it is.
   out?: unknown;
   err?: string;
+  // As Brain on this computer says no.
+  brainErr?: string;
   code?: number;
   // Never answers.
   hang?: boolean;
@@ -38,6 +40,7 @@ const all = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, 'utf8'));
 const reply = all[require('path').basename(process.cwd()) + ': ' + key] ?? all[key] ?? { code: 1, out: { title: 'Not Found', status: 404, detail: 'not found' } };
 if (reply.then) fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify({ ...all, ...reply.then }));
 if (reply.err) process.stderr.write(reply.err);
+if (reply.brainErr) process.stderr.write(JSON.stringify({ code: 'command_failed', message: reply.brainErr }, null, 2) + '\\n');
 if (reply.out !== undefined) process.stdout.write(typeof reply.out === 'string' ? reply.out : JSON.stringify(reply.out));
 if (reply.hang) setInterval(() => {}, 1e6);
 else process.exitCode = reply.code ?? 0;`);
