@@ -3,12 +3,16 @@ import { Fake, fakeBrowser } from './fixtures/dom.js';
 
 // News redraws controls, and a control that changes between press and release gets no click.
 type Event = [type: string, event?: object];
+/** The target of a key: a button, a text area, or an input of that type. */
+const field = (type: string): object => ({
+  matches: (selector: string) => type !== 'button' && (type === 'textarea' ? selector.includes(type) : selector.includes('input') && !selector.includes('[type="' + type + '"]')),
+});
 const MOUSE: Event = ['pointerdown', { button: 0 }];
 let heard: Record<string, Array<(e: object) => void>>;
 let news: string[];
 let whenCalm: (fn: () => unknown) => unknown;
 const load = async <T>(name: string): Promise<T> => await import(new URL('../dashboard/' + name, import.meta.url).href) as T;
-const fire = ([type, event = {}]: Event): void => { for (const fn of heard[type] ?? []) fn(event); };
+const fire = ([type, event = {}]: Event): void => { for (const fn of heard[type] ?? []) fn({ target: field('button'), ...event }); };
 const bring = (what: string): void => { whenCalm(() => news.push(what)); };
 // The stream's news comes a moment after the answers.
 const MOMENT = 2;
@@ -34,6 +38,7 @@ describe('news while something is pressed', () => {
   it.each<[string, Event, Event[], number]>([
     ['the click of the mouse', MOUSE, [['pointerup'], ['click']], 0],
     ['the click of the space bar', ['keydown', { key: ' ' }], [['keyup', { key: ' ' }], ['click']], 0],
+    ['the click of the space bar on a checkbox', ['keydown', { key: ' ', target: field('checkbox') }], [['keyup', { key: ' ' }], ['click']], 0],
     ['a release that makes no click', MOUSE, [['pointerup']], 300],
     ['a press the browser takes over', MOUSE, [['pointercancel']], 300],
     ['a press that opens a menu of the system', MOUSE, [['contextmenu']], 300],
@@ -54,6 +59,8 @@ describe('news while something is pressed', () => {
     ['nothing is pressed', ['click']],
     ['another button of the mouse is pressed', ['pointerdown', { button: 2 }]],
     ['another key is pressed', ['keydown', { key: 'a' }]],
+    ['a space is typed in a text area', ['keydown', { key: ' ', target: field('textarea') }]],
+    ['a space is typed in a field', ['keydown', { key: ' ', target: field('search') }]],
   ])('comes at once when %s', (_, event) => {
     fire(event);
     bring('one');
