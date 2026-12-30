@@ -450,13 +450,13 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 .dock-ta:focus-visible { box-shadow: none; border: 0; }
 .grow { transition: height var(--base) var(--ease-brand); }
 .dock .err { padding: 0 0.875rem 0.375rem; }
-.dock-bar { display: flex; align-items: center; gap: 0.125rem; padding: 0.25rem 0.5rem 0.5rem; }
+.dock-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.125rem; padding: 0.25rem 0.5rem 0.5rem; }
 .tb { display: inline-flex; align-items: center; gap: 0.375rem; height: 1.75rem; padding: 0 0.5rem; border-radius: 0.5rem; color: var(--fg-3); font-size: 0.8125rem; font-weight: 500; transition: background var(--fast), color var(--fast), transform var(--fast) var(--ease-brand); }
 .tb:hover, .tb[aria-expanded="true"] { background: var(--surface-sunken); color: var(--fg); }
 .tb.on { color: var(--fg-2); }
 .tb-l { text-transform: capitalize; }
 .tb-n { min-width: 1rem; height: 1rem; padding: 0 0.25rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 600 0.6875rem/1rem var(--font); text-align: center; }
-.send-btn { display: inline-flex; align-items: center; gap: 0.375rem; height: 1.875rem; padding: 0 0.875rem 0 0.6875rem; border-radius: 999px; background: var(--primary); color: var(--primary-fg); font-size: 0.8125rem; font-weight: 500; box-shadow: var(--shadow-1), inset 0 1px 0 rgb(255 255 255 / 0.08); transition: background var(--fast), color var(--fast), transform var(--fast) var(--ease-brand), opacity var(--fast); }
+.send-btn { display: inline-flex; flex: none; margin-left: auto; white-space: nowrap; align-items: center; gap: 0.375rem; height: 1.875rem; padding: 0 0.875rem 0 0.6875rem; border-radius: 999px; background: var(--primary); color: var(--primary-fg); font-size: 0.8125rem; font-weight: 500; box-shadow: var(--shadow-1), inset 0 1px 0 rgb(255 255 255 / 0.08); transition: background var(--fast), color var(--fast), transform var(--fast) var(--ease-brand), opacity var(--fast); }
 .send-btn:hover:not(:disabled) { opacity: 0.9; }
 .send-btn:active:not(:disabled) { transform: scale(0.97); }
 .send-btn:disabled { background: var(--surface-sunken); color: var(--fg-3); box-shadow: none; }
@@ -1477,6 +1477,7 @@ button.att-more { width: 100%; border: 0; border-top: 1px solid var(--line); bac
 .ask-said { margin: 0; padding: 0 1.125rem 0.5rem 3.875rem; overflow-wrap: anywhere; }
 .att-t b.whole { white-space: normal; overflow-wrap: anywhere; }
 .ans { display: flex; flex-direction: column; gap: 0.625rem; padding: 0 1.125rem 0.875rem 3.875rem; min-width: 0; }
+.ans { container-type: inline-size; }
 .ans-q { color: var(--fg-2); overflow-wrap: anywhere; }
 .ans .quote { flex-wrap: wrap; }
 .ans-foot, .ans-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }

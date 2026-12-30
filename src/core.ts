@@ -481,9 +481,14 @@ export class MurmurCore {
     return this.withFiles(fullOf(row));
   }
 
-  // Whether a session runs on another machine than the broker.
-  away(handle: string): boolean {
-    return (this.store.sessionsForHandle(handle).find((s) => s.state !== 'ended')?.hostMachine ?? null) !== null;
+  // Whether a session is known to run on the broker's machine. Only such a one is shown a path of it.
+  here(handle: string): boolean {
+    return this.store.sessionsForHandle(handle).find((s) => s.state !== 'ended')?.hostMachine === null;
+  }
+
+  // A repeat is the same words with the same files. A command line uploads anew each time, so content and names count, not ids.
+  private saidWith(body: string, files: number[] = []): string {
+    return body + files.map((id) => { const f = this.store.fileById(id)!; return '\u0000' + f.sha + f.name; }).join('');
   }
 
   // The lines a session reads under a message's text, one for each file; '' without any. They count toward no limit.
@@ -961,7 +966,7 @@ export class MurmurCore {
     const announced = new Set(tags.everyone ? recipients : []);
     const fullInbox = this.leftOut(recipients, (h) => announced.has(h) || (match === null && direct.has(h)));
     const reached = recipients.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, reached.filter((h) => !announced.has(h)), some ? arg.to : recipients, 't' + String(arg.threadId) + (topic ?? '') + String(arg.files ?? ''), arg.quoted);
+    this.checkLimits(sender, this.saidWith(arg.body, arg.files), reached.filter((h) => !announced.has(h)), some ? arg.to : recipients, 't' + String(arg.threadId) + (topic ?? ''), arg.quoted);
     this.store.setArchived(reached, null);
     here.back.forEach((h) => this.store.setLeft(at as number, h, null));
     const ts = this.nowMs();
@@ -1301,7 +1306,7 @@ export class MurmurCore {
     const shell = !this.hasTools(recipient);
     const added = this.wasAdded(row, recipient);
     const { to, group } = this.addressed(row, message.groups, recipients);
-    const text = renderDelivery(message, row.deliveredBody + this.fileLines(row.id, this.away(recipient)), to, shell, added, group, recipients.length > 1, [...this.groupsOn(row, recipient), ...this.aboutOn(row, recipient)].map((said) => said.text).join('') + this.handoffOn(row, recipient));
+    const text = renderDelivery(message, row.deliveredBody + this.fileLines(row.id, !this.here(recipient)), to, shell, added, group, recipients.length > 1, [...this.groupsOn(row, recipient), ...this.aboutOn(row, recipient)].map((said) => said.text).join('') + this.handoffOn(row, recipient));
     return { message, footer: replyFooter(message, shell, added), text };
   }
 
@@ -1526,7 +1531,7 @@ export class MurmurCore {
     const announced = new Set(tags.everyone ? named : []);
     const fullInbox = this.leftOut(named, (h) => announced.has(h) || meant(h));
     const recipients = named.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, recipients.filter((h) => !announced.has(h)), asked, 'm' + String(parent.id) + String(arg.files ?? ''));
+    this.checkLimits(sender, this.saidWith(arg.body, arg.files), recipients.filter((h) => !announced.has(h)), asked, 'm' + String(parent.id));
     this.store.setArchived(recipients, null);
     here.back.forEach((h) => this.store.setLeft(parent.threadId, h, null));
     const mode: DeliveryMode = added.length > 0 || tags.everyone ? 'push' : (parent.mode as DeliveryMode);
@@ -3250,7 +3255,7 @@ export class MurmurCore {
     const ts = this.nowMs();
     const lines: string[] = [];
     for (const row of this.store.pendingNotifyFor(handle, limit, ts - CARD_MAX_AGE_MS)) {
-      const line = renderCard(summaryOf(row));
+      const line = renderCard(this.summary(row));
       room -= line.length;
       if (room < 0) {
         break;

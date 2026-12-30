@@ -1272,6 +1272,29 @@ describe('usagePart', () => {
   });
 });
 
+describe('where a file is', () => {
+  const start = (cliSessionId: string, pid: number, machine?: string): void => {
+    core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId, host: { ...alive(pid), ...(machine === undefined ? {} : { machine }) }, handle: 'beta' });
+  };
+  const end = (cliSessionId: string, pid: number): void => {
+    core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId, host: alive(pid) });
+  };
+
+  it.each<[string, () => void, boolean]>([
+    ['on the broker\'s machine', () => start('c1', 5), true],
+    ['on another machine', () => start('c1', 5, '0a000000-0000-4000-8000-00000000000f'), false],
+    ['ended', () => { start('c1', 5); end('c1', 5); }, false],
+    ['never seen', () => undefined, false],
+  ])('shows the path only to a session known to be here: %s', (_case, run, path) => {
+    register('sender', 'beta');
+    run();
+    const id = store.addFile({ sha: 'a'.repeat(64), name: 'a.txt', type: 'text/plain', size: 1, by: 'sender' }, now);
+    core.send('sender', { threadId: null, to: ['beta'], body: 'see', files: [id] });
+    const [text] = core.pendingPush('beta', 10).texts!;
+    expect(text!.includes(': run murmur file f' + String(id) + ']')).toBe(!path);
+  });
+});
+
 describe('pendingCards', () => {
   it('returns queued notify messages as one-line cards, oldest first, and marks them delivered without waking the pusher path', () => {
     register('sender', 'beta');
@@ -1285,6 +1308,33 @@ describe('pendingCards', () => {
     ]);
     expect(core.pendingCards('beta', 10)).toEqual([]);
     expect(core.pendingPush('beta', 10).messages).toHaveLength(1);
+  });
+
+  const upload = (name: string, sha = 'a'.repeat(64)): number => store.addFile({ sha, name, type: 'text/plain', size: 1, by: 'sender' }, now);
+
+  it.each<[string, string[], string]>([['one file', ['a.txt'], '1 file; '], ['two files', ['a.txt', 'b.txt'], '2 files; ']])('says on a card that there is %s', (_case, names, said) => {
+    register('sender', 'beta');
+    core.send('sender', { threadId: null, to: ['beta'], body: 'see these', kind: 'status', files: names.map((n) => upload(n)) });
+    expect(core.pendingCards('beta', 10)[0]).toContain('] see these  (' + said + 'full: murmur_thread ');
+  });
+
+  it.each<[string, () => number[], boolean]>([
+    ['the same files, uploaded anew', () => [upload('a.txt')], true],
+    ['a file with other content', () => [upload('a.txt', 'b'.repeat(64))], false],
+    ['a file with another name', () => [upload('b.txt')], false],
+    ['no file', () => [], false],
+  ])('takes a send or a reply again as a repeat or not: %s', (_case, again, refused) => {
+    register('sender', 'beta');
+    const asked = core.send('beta', { threadId: null, to: ['sender'], body: 'q', newThread: true }).result;
+    const say = [
+      (files: number[]) => core.send('sender', { threadId: asked.threadId, to: ['beta'], body: 'sent', ...(files.length === 0 ? {} : { files }) }),
+      (files: number[]) => core.reply('sender', { messageId: asked.messageId, body: 'replied', ...(files.length === 0 ? {} : { files }) }),
+    ];
+    for (const way of say) {
+      way([upload('a.txt')]);
+      if (refused) expectCoreError(() => way(again()), 'duplicate');
+      else expect(() => way(again())).not.toThrowError();
+    }
   });
 
   it('leaves a notify message older than a day queued instead of carding it', () => {

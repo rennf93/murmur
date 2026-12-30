@@ -1337,7 +1337,7 @@ export class Broker {
     if (conn.export || this.isOwner(conn)) {
       return messages;
     }
-    const far = conn.handle === null ? away : this.core.away(conn.handle);
+    const far = conn.handle === null ? away : !this.core.here(conn.handle);
     return messages.map((m) => (m.files === undefined || !('body' in m) ? m : { ...m, body: String(m.body) + this.core.fileLines(m.id, far) }));
   }
 
@@ -2215,7 +2215,7 @@ export class Broker {
         // no queued_delivered notice, which would wake the replier for nothing.
         this.markDeliveredHop(row.id, delivery.recipient, held?.has(row.id) !== true);
         const files = this.store.filesOf(row.id).map(({ id, name, type, size }) => ({ id, name, type, size }));
-        const lines = this.store.getPeer(delivery.recipient)?.isOwner === true ? '' : this.core.fileLines(row.id, this.core.away(delivery.recipient));
+        const lines = this.store.getPeer(delivery.recipient)?.isOwner === true ? '' : this.core.fileLines(row.id, !this.core.here(delivery.recipient));
         const reply = {
           id: row.id, seq: row.seq, sender: row.sender, ...(row.ownerBy === null ? {} : { owner: row.ownerBy as OwnerBy }), verdict: row.verdict as Verdict | null,
           body: row.deliveredBody + lines, ...(files.length === 0 ? {} : { files }),

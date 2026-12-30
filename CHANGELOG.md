@@ -29,6 +29,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 - Between 1024 and 1279 px the names on the Sessions page were cut to one letter. The folder stands under the name there now, before the client or the handle.
 - The details of a thread cut long lines at the edge without a sign.
+- **Send and mark done** is no longer cut off in a narrow answer box; it moves to a line of its own.
 - The line under **Who starts threads** follows the choice.
 - A group's page no longer jumps back to its tabs every few seconds while you read further down.
 - A thread's note that you take back is told once to the sessions that were told it. A session counts as told only once the text reached it, so a note is no longer missed when a message was read some other way first. Signs in a purpose or note are no longer changed into other ones.

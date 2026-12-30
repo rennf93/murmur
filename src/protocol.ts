@@ -1615,9 +1615,10 @@ export function bellText(messageId: number): string {
 // One line for a notify-mode message that rides along on the next prompt
 // instead of waking anyone.
 export function renderCard(m: MessageSummary): string {
+  const files = m.files === undefined ? '' : String(m.files.length) + (m.files.length === 1 ? ' file; ' : ' files; ');
   return (
     '[murmur m' + String(m.id) + ' t' + String(m.threadId) + ' ' + (m.kind === null ? 'FYI' : m.kind.toUpperCase()) +
-    ' from ' + m.sender + (m.owner === undefined ? '' : CARD_BY[m.owner]) + '] ' + m.firstLine + '  (full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
+    ' from ' + m.sender + (m.owner === undefined ? '' : CARD_BY[m.owner]) + '] ' + m.firstLine + '  (' + files + 'full: murmur_thread ' + String(m.threadId) + ' messageId ' + String(m.id) + ')'
   );
 }
 
