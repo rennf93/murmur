@@ -1,6 +1,6 @@
 // The memories of Entire Brain: on this computer through its command, online through Entire's service.
 
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { COMMIT, FACT, OWNER_REPO, REGION, ULID, ask, failed, fieldsOf, listOf, said, tell, timeOf } from './entire-api.js';
 import type { Answer, EntireOptions, Failed, Fields } from './entire-api.js';
@@ -17,6 +17,10 @@ const Q_MAX = 300;
 const WIDE = ['--k', '20', '--all'];
 // What `remember` takes; any other it works out from the text.
 export const KINDS = ['decision', 'invariant', 'gotcha', 'preference', 'convention'];
+// What Brain writes when it has none is 34 bytes; one memory is some hundred.
+const EMPTY_STORE = 64;
+// Beside the memories: how often they were asked for, their subjects, and where they go online.
+const BESIDE = ['vitality.ndjson', 'taxonomy.json', 'hosted-target.json'];
 // Without a search so many of the one repository asked for.
 const NEWEST = 50;
 // Brain's list names every memory of a repository: 46 MB in 1.6 s for 28,000.
@@ -138,9 +142,31 @@ interface Connected {
   region: string | undefined;
 }
 
+// Brain's folder of a repository has small letters and no dot in front, so two names can share one.
+const folderOf = (repo: string): string => repo.toLowerCase().replace('/.', '/');
+
+// Whether Brain's files say that there are no memories of it on this computer: by their sizes, since one can be 46 MB.
+// False also where they look different from what is known.
+async function noneIn(data: string, repo: string): Promise<boolean> {
+  const dir = join(data, folderOf(repo), 'facts');
+  const size = (...path: string[]): Promise<number> => stat(join(dir, ...path)).then((s) => s.size, () => Infinity);
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (error) {
+    return (error as { code?: unknown }).code === 'ENOENT';
+  }
+  if (names.includes('store.json')) return await size('store.json') <= EMPTY_STORE;
+  // Before that file each branch had a folder.
+  const sizes = await Promise.all(names.filter((name) => !BESIDE.includes(name)).map((name) => size(name, 'facts.ndjson')));
+  return sizes.every((bytes) => bytes === 0);
+}
+
 // Brain notes beside each connected repository what Entire knows it by.
-async function connectedIn(data: string): Promise<Connected[]> {
+async function connectedIn(data: string, checkouts: Repo[]): Promise<Connected[]> {
   const names = (dir: string): Promise<string[]> => readdir(dir).catch(() => []);
+  const here = new Set(checkouts.map((r) => r.name.toLowerCase()));
+  const dotted = new Map(checkouts.filter((r) => r.name.includes('/.') && !here.has(folderOf(r.name))).map((r) => [folderOf(r.name), r.name]));
   const found: Connected[] = [];
   for (const owner of await names(data)) {
     for (const name of await names(join(data, owner))) {
@@ -153,7 +179,8 @@ async function connectedIn(data: string): Promise<Connected[]> {
       const id = hosted?.repo_id;
       // The owner switched its memories online off: no words of a search go there.
       if (hosted?.opted_out === true || typeof id !== 'string' || !ULID.test(id) || !OWNER_REPO.test(owner + '/' + name)) continue;
-      found.push({ repo: owner + '/' + name, id, region: /(?:\baws-|\/\/)(us|eu)[.-]/.exec(said(hosted?.base_url))?.[1] });
+      const repo = owner + '/' + name;
+      found.push({ repo: dotted.get(repo.toLowerCase()) ?? repo, id, region: /(?:\baws-|\/\/)(us|eu)[.-]/.exec(said(hosted?.base_url))?.[1] });
     }
   }
   return found;
@@ -199,6 +226,8 @@ export interface Repositories {
     online: boolean;
     // When the newest commit of its branches here was made; null without one.
     at: number | null;
+    // Brain has no memories of it on this computer. False also where that is not known.
+    none: boolean;
   }>;
   // False: Brain is not on this computer.
   brain: boolean;
@@ -388,7 +417,7 @@ export class Brain {
 
   async repositories(again: boolean): Promise<Repositories> {
     const checkouts = await this.o.repos(again);
-    const newest = new Map(oneEach(checkouts).map(({ name }) => [name.toLowerCase(), { repo: name, at: null as number | null }]));
+    const newest = new Map(oneEach(checkouts).map(({ name, github = false }) => [name.toLowerCase(), { repo: name, github, at: null as number | null }]));
     const [{ brain, data, trouble }] = await Promise.all([this.data(checkouts, again), pooled(checkouts, async ({ dir, name }) => {
       const out = await git(dir, ['for-each-ref', '--sort=-committerdate', '--count=1', '--format=%(committerdate:unix)', 'refs/heads'], this.o.set).catch(() => '');
       const row = newest.get(name.toLowerCase())!;
@@ -399,13 +428,15 @@ export class Brain {
     const { noEgress } = this;
     const failed: Memories['failed'] = trouble === undefined ? [] : [{ repo: '', where: 'here', text: trouble }];
     if (!brain) return { rows: [], brain, noEgress, failed, kinds };
-    const connected = noEgress || data === null ? [] : await connectedIn(data);
+    const connected = noEgress || data === null ? [] : await connectedIn(data, checkouts);
     const online = new Set(connected.map((c) => c.repo.toLowerCase()));
     const here = new Set(dated.map((r) => r.repo.toLowerCase()));
-    const rows = [
-      ...dated.map(({ repo, at }) => ({ repo, here: true, online: online.has(repo.toLowerCase()), at })),
-      ...connected.filter((c) => !here.has(c.repo.toLowerCase())).map(({ repo }) => ({ repo, here: false, online: true, at: null })),
-    ].sort((a, b) => Number(b.here) - Number(a.here) || (b.at ?? 0) - (a.at ?? 0) || a.repo.localeCompare(b.repo));
+    // What is not from GitHub has its folder elsewhere, under another name.
+    const none = async (repo: string, github: boolean): Promise<boolean> => github && data !== null && noneIn(data, repo);
+    const rows = (await Promise.all([
+      ...dated.map(async ({ repo, at, github }) => ({ repo, here: true, online: online.has(repo.toLowerCase()), at, none: await none(repo, github) })),
+      ...connected.filter((c) => !here.has(c.repo.toLowerCase())).map(async ({ repo }) => ({ repo, here: false, online: true, at: null, none: await none(repo, true) })),
+    ])).sort((a, b) => Number(b.here) - Number(a.here) || (b.at ?? 0) - (a.at ?? 0) || a.repo.localeCompare(b.repo));
     return { rows, brain, noEgress, failed, kinds };
   }
 
@@ -501,7 +532,7 @@ export class Brain {
 
     const online = async (): Promise<void> => {
       if (noEgress || data === null) return;
-      const [connected, region] = await Promise.all([connectedIn(data), this.regions()]);
+      const [connected, region] = await Promise.all([connectedIn(data, checkouts), this.regions()]);
       const query = { ...(newest ? { pageSize: String(NEWEST) } : { q, pageSize: '5' }), ...(kind === undefined ? {} : { kind }), ...(all === true ? {} : { status: 'active' }) };
       await pooled(connected.filter((c) => wanted(c.repo)), async (c) => {
         if (signal.aborted || shut) return;

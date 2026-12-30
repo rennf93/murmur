@@ -2076,7 +2076,7 @@ button.sr-old { cursor: pointer; }
 .en-found > span:last-child { margin-left: auto; padding-bottom: 0.5rem; }
 .en-repo { display: flex; align-items: baseline; gap: 0.5rem; padding: 0.625rem 1rem; border-top: 1px solid var(--line); background: var(--surface-sunken); font-size: 0.8125rem; }
 .en-mems .en-group + .en-group { border-top: 0; }
-.en-mems .en-group.en-one, .en-mems .en-only { border-top: 1px solid var(--line); }
+.en-mems .en-group.en-one, .en-mems .en-group.en-rest, .en-mems .en-only { border-top: 1px solid var(--line); }
 .en-mems .en-name { min-width: 0; overflow-wrap: anywhere; }
 .en-one h3 time { font-weight: 400; color: var(--fg-2); }
 .en-one .en-more { margin: 0; }

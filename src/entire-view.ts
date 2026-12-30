@@ -400,8 +400,9 @@ export class EntirePage {
   // Whether an approval is all a review waits for, with the time the list had for it then.
   private readonly looked = new Map<string, Look>();
 
-  // `groups`: those somebody has open. Only what moves and these are looked at one by one.
-  reviews(again = false, groups: Array<ReviewRow['group']> = []): Asked<Reviews> {
+  // `groups`: those somebody has open. Only what moves and these are looked at one by one, and when the owner asks `again`
+  // what the page says waits for an approval. `decided`: it is only read again after a decision made here.
+  reviews(again = false, groups: Array<ReviewRow['group']> = [], decided = false): Asked<Reviews> {
     const list = this.look<Reviews>('reviews', async (put) => {
       const [projects, me] = await Promise.all([this.projects(again), this.account()]);
       if (!projects.ok) return projects;
@@ -431,7 +432,11 @@ export class EntirePage {
     }, again);
     if (list.value === null) return list;
     const { rows } = list.value;
-    for (const group of groups) void this.lookInto(rows.filter((r) => r.group === group), again);
+    for (const group of ['quiet', 'updates'] as const) {
+      const all = rows.filter((r) => r.group === group);
+      if (groups.includes(group)) void this.lookInto(all, again);
+      else if (again && !decided) void this.lookInto(all.filter((r) => this.looked.get(keyOf(r))?.approval === true), true);
+    }
     const now = Date.now();
     // What a shut group was found to be counts for an hour: nobody looks at it again.
     const looks = rows.map((row) => {
@@ -440,7 +445,7 @@ export class EntirePage {
       return { row, look, approval: counts ? look.approval : null };
     });
     return {
-      ...list, asking: list.asking || looks.some(({ row, look }) => groups.includes(row.group) && look?.asking === true),
+      ...list, asking: list.asking || looks.some(({ row, look }) => look?.asking === true && (groups.includes(row.group) || look.approval === true)),
       value: { ...list.value, rows: looks.map(({ row, approval }) => ({ ...row, approval })) },
     };
   }
@@ -513,7 +518,7 @@ export class EntirePage {
     again(['review', owner, repo, String(number)].join('/'), () => this.review(owner, repo, number, true));
     if (list) {
       this.looked.delete(keyOf({ owner, repo, number }));
-      again('reviews', () => this.reviews(true));
+      again('reviews', () => this.reviews(true, [], true));
     }
   }
 

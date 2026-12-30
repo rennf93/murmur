@@ -11,7 +11,8 @@ const ANSWER_BYTES = 8 * 1024 * 1024;
 export const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 export const FACT = /^fact:[0-9a-f]{24}$/;
 export const COMMIT = /^[0-9a-f]{40}$/;
-export const OWNER_REPO = /^(?!\.)[\w.-]+\/(?!\.)[\w.-]+$/;
+// A repository may begin with a dot, as .github does.
+export const OWNER_REPO = /^(?!\.)[\w.-]+\/(?!\.\.?$)[\w.-]+$/;
 export const REGION = /^[a-z]{2}$/;
 
 export interface EntireOptions extends ToolOptions {

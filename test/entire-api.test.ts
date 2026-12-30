@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ask, tell } from '../src/entire-api.js';
+import { OWNER_REPO, ask, tell } from '../src/entire-api.js';
 import type { Answer } from '../src/entire-api.js';
 import { fakeService, signedIn, signedOut } from './fixtures/entire-service.js';
 import type { Reply } from './fixtures/entire-service.js';
@@ -24,6 +24,13 @@ afterEach(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const PATH = '/api/v1/trails/gh/ada/harbor/7';
+
+describe('the name of a repository', () => {
+  it.each([['ada/harbor', true], ['ada/.github', true], ['ada/..', false], ['ada/.', false], ['../x', false], ['.ada/x', false], ['ada/x/y', false], ['ada/', false], ['ada/a b', false]])(
+    'is never a path: %s, %s', (name, ok) => {
+      expect(OWNER_REPO.test(name)).toBe(ok);
+    });
+});
 
 describe('a question to Entire', () => {
   it('goes to the region of the repository, without a shell and without an update', async () => {

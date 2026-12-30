@@ -23,7 +23,7 @@ export const egressSays = (told) => (!told ? '' : told.noEgress
 /** Before a search: what it goes over. */
 export const startSays = (told) => 'Search the memories of your repositories' + (told?.noEgress ? '.' : ', on this computer and online.');
 /** What the rows are, and what stands there without any: nothing where a line above says why. */
-export const titleSays = ({ q, repo }) => (q ? 'Found' : repo ? 'Newest' : 'By repository');
+export const titleSays = ({ q, repo }) => (q ? 'Found' : repo ? 'Newest' : 'By repository, last commit first');
 export const noneSays = ({ q, repo, kind }, { brain, failed }) => (q || repo || kind ? 'Nothing found.' : brain && !failed.length ? 'No memories yet.' : '');
 /** The rows of each repository together, in the order in which the repositories came. */
 export function byRepo(rows) {

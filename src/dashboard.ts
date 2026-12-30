@@ -106,7 +106,7 @@ const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: Reg
   { at: /^\/group\/([^/]+)(?:\/(?:threads|conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
   { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },
   { at: /^\/session\/([^/]+)(?:\/rename)?$/, page: 'session', rail: 'sessions', name: HANDLE_RE },
-  { at: /^\/entire(?:\/reviews|\/memories|\/agents|\/review\/(?!\.)[\w.-]+\/(?!\.)[\w.-]+\/\d+)?$/, page: 'entire', rail: 'entire' },
+  { at: /^\/entire(?:\/reviews|\/memories|\/agents|\/review\/(?!\.)[\w.-]+\/(?!\.\.?\/)[\w.-]+\/\d+)?$/, page: 'entire', rail: 'entire' },
   { at: /^\/usage$/, page: 'usage', rail: 'usage' },
   { at: /^\/health$/, page: 'health', rail: 'health' },
   { at: /^\/settings$/, page: 'settings', rail: 'settings' },

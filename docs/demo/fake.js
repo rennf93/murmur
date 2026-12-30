@@ -1628,13 +1628,15 @@ brainDemo.memories ??= [
 const memoryNow = () => (DEMO === 'long' ? [{ ...brainDemo.memories[0], id: factId(90), text: 'A rule of the harbor, said at length. '.repeat(105) },
   { ...brainDemo.memories[1], id: factId(91), text: 'w'.repeat(300) }, ...brainDemo.memories] : brainDemo.memories);
 const bare = ({ stuck: _stuck, ...m }) => m;
-// [repository, minutes since its newest commit here]; without a time it is only online. Entire is not asked for this list.
-const PROJECTS = [['harbor', 9], ['shop-api', 50], ['web-app', 2 * IN_DAY], ['docs-site', 5 * IN_DAY], ['sandbox', 40 * IN_DAY], ['juno', null], ['old-pier', null]];
+// [repository, minutes since its newest commit here, whether it has no memories here]; without a time it is only online.
+// Entire is not asked for this list.
+const PROJECTS = [['harbor', 9], ['shop-api', 50], ['web-app', 2 * IN_DAY], ['docs-site', 5 * IN_DAY], ['sandbox', 40 * IN_DAY], ['juno', null], ['old-pier', null],
+  ['sundial', 70 * IN_DAY, true], ['ropewalk', null, true]];
 function demoRepositories(q) {
   if (DEMO === 'held') return asked(q, null);
   const noEgress = DEMO === 'noegress';
-  const rows = PROJECTS.filter(([, minutes]) => DEMO !== 'nobrain' && (minutes !== null || !noEgress)).map(([repo, minutes]) =>
-    ({ repo: 'ada/' + repo, here: minutes !== null, online: !noEgress && repo !== 'sandbox', at: minutes === null ? null : ago(minutes) }));
+  const rows = PROJECTS.filter(([, minutes]) => DEMO !== 'nobrain' && (minutes !== null || !noEgress)).map(([repo, minutes, none = false]) =>
+    ({ repo: 'ada/' + repo, here: minutes !== null, online: !noEgress && repo !== 'sandbox', at: minutes === null ? null : ago(minutes), none }));
   return { value: { rows, brain: DEMO !== 'nobrain', noEgress, failed: [],
     kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] }, at: q.get('again') ? Date.now() : ago(1), asking: false };
 }

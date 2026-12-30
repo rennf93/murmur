@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changeOf, takenAlong } from '../src/entire-view.js';
 import type { Asked, Review, ReviewRow, Reviews } from '../src/entire-view.js';
-import { ACCOUNT, DAY, FACT_ID, ID, SHA, ago, approvals, detail, entirePage, fakeService, gate, listPath, onlineMemory, project, settled, signedIn, signedOut, trail } from './fixtures/entire-service.js';
+import { ACCOUNT, DAY, FACT_ID, ID, SHA, ago, approvals, detail, entirePage, fakeService, gate, listPath, onlineMemory, project, settled, signedIn, signedOut, trail, until } from './fixtures/entire-service.js';
 import type { Reply } from './fixtures/entire-service.js';
 import { fromChild, newRepo } from './fixtures/tools.js';
 
@@ -146,12 +146,43 @@ describe('the open reviews', () => {
       expect(wanted(after)).toEqual(Object.fromEntries([1, 2, 3, 4].map((i) => [i, !again.includes(i)])));
     });
 
-    it('and on the owner\'s word only what is open', async () => {
-      await reviews(...both);
-      const before = looks().length;
+    it('and on the owner\'s word what is open and what was said to wait for an approval, each once', async () => {
+      entire.answer({ [at + '3']: { out: detail(3, { ready_for_review: false }) } });
+      expect(wanted(await reviews(...both))).toEqual({ 1: true, 2: true, 3: false, 4: true });
+      entire.answer({ [at + '2']: { out: detail(2, { ready_for_review: false }) } });
       page.reviews(true, ['updates']);
-      await reviews('updates');
-      expect(looks()).toHaveLength(before + 2);
+      expect(wanted(await reviews('updates'))).toEqual({ 1: true, 2: false, 3: false, 4: true });
+      expect(looks()).toEqual([1, 1, 2, 2, 3, 4, 4]);
+      // It waits no longer, so it is not asked about again.
+      page.reviews(true);
+      await reviews();
+      expect(looks()).toEqual([1, 1, 1, 2, 2, 3, 4, 4, 4]);
+    });
+
+    it('and on the owner\'s word also while the list is still being asked for', async () => {
+      await reviews(...both);
+      entire.answer({ [at + '2']: { out: detail(2, { ready_for_review: false }) } });
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 });
+      const looked = page.told.length;
+      // The list comes only when the word was given and what it asks for is there.
+      vi.spyOn(page, 'account').mockImplementationOnce(async () => {
+        await until(() => page.told.length > looked + 1);
+        return ACCOUNT;
+      });
+      expect(page.reviews().asking).toBe(true);
+      page.reviews(true);
+      expect(wanted(await reviews())).toEqual({ 1: true, 2: false, 3: true, 4: true });
+      expect(looks()).toEqual([1, 1, 2, 2, 3, 3, 4, 4]);
+    });
+
+    it('and says that it is asking until those are there too', async () => {
+      await reviews(...both);
+      entire.answer({ [at + '2']: { hang: true } });
+      const told = page.told.length;
+      page.reviews(true);
+      // The list, the one in progress, the update, and the list with all it waits for.
+      await until(() => page.told.length === told + 4);
+      expect(page.reviews().asking).toBe(true);
     });
 
     it('and after a decision that one alone', async () => {

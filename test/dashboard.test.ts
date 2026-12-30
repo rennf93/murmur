@@ -1690,7 +1690,8 @@ describe('the rail entry for Entire', () => {
     fakeTool(bin, 'entire', '');
     expect([await get('/entire'), await get('/entire/review/ada/harbor/7'), await get('/overview'), await get('/nope')])
       .toEqual([[200, true, 1], [200, true, 1], [200, true, 1], [404, true, 0]]);
-    expect([(await get('/entire/review/ada/harbor/x'))[0], (await get('/entire/review/ada/.git/7'))[0], (await get('/entire/settings'))[0]]).toEqual([404, 404, 404]);
+    expect([(await get('/entire/review/ada/harbor/x'))[0], (await get('/entire/review/.ada/harbor/7'))[0], (await get('/entire/settings'))[0]]).toEqual([404, 404, 404]);
+    expect((await get('/entire/review/ada/.github/7'))[0]).toBe(200);
     await own.close();
     rmSync(bin, { recursive: true, force: true });
   });

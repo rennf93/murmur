@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Brain, brainData, localMemory } from '../src/entire-memories.js';
-import type { Memories, MemoryQuery } from '../src/entire-memories.js';
+import type { Memories, MemoryQuery, Repositories } from '../src/entire-memories.js';
+import type { Repo } from '../src/work.js';
 import type { Asked, EntirePageOptions } from '../src/entire-view.js';
 import { FACT_ID, ID, SHA, onlineMemory, project, signedIn, signedOut, stand, until } from './fixtures/entire-service.js';
 import type { Reply, Stand } from './fixtures/entire-service.js';
@@ -47,6 +48,8 @@ const local = (n: number, more: object = {}): object => ({
 const facts = (...items: object[]): Reply => ({ out: { facts: items } });
 const items = (...list: object[]): Reply => ({ out: { items: list } });
 const recall = (q: string, flags = '--k 5'): string => 'brain recall --json --no-global ' + flags + ' -- ' + q;
+const tree = (flags = ''): string => 'brain memories tree --json' + flags;
+const newest = (id: number, more = '&status=active'): string => '/api/v1/brain/repos/' + ID(id) + '/memories?pageSize=50' + more;
 const probe = (id: number): string => '/api/v1/brain/repos/' + ID(id) + '/memories?pageSize=1';
 const search = (id: number, q: string, more = '&status=active'): string => '/api/v1/brain/repos/' + ID(id) + '/memories?q=' + q + '&pageSize=5' + more;
 
@@ -296,8 +299,6 @@ describe('a search of the memories', () => {
 });
 
 describe('the memories without a search', () => {
-  const tree = (flags = ''): string => 'brain memories tree --json' + flags;
-  const newest = (id: number, more = '&status=active'): string => '/api/v1/brain/repos/' + ID(id) + '/memories?pageSize=50' + more;
   const on = (day: number): object => ({ created_at: '2026-12-' + String(day).padStart(2, '0') + 'T10:00:00Z' });
   const none = { out: { label: 'memories', count: 0 } };
   const first = (query: Partial<MemoryQuery> = {}): Promise<Asked<Memories>> => ask({ q: ' ', ...query });
@@ -427,8 +428,8 @@ describe('the repositories whose memories can be opened', () => {
   });
   afterAll(() => rmSync(join(gh, 'ada', 'tide'), { recursive: true }));
 
-  const here = (name: string, day: number | null, online = false): object => ({ repo: 'ada/' + name, here: true, online, at: day === null ? null : Date.parse(at(day)) });
-  const away = (name: string): object => ({ repo: 'ada/' + name, here: false, online: true, at: null });
+  const here = (name: string, day: number | null, online = false): object => ({ repo: 'ada/' + name, here: true, online, at: day === null ? null : Date.parse(at(day)), none: false });
+  const away = (name: string): object => ({ repo: 'ada/' + name, here: false, online: true, at: null, none: true });
   const rest = [here('cove', null), here('dune', null)];
   const none = { code: 1, err: "the entire-brain plugin is not installed; run 'entire plugin install brain' and retry" };
   it.each<[string, NodeJS.ProcessEnv, Reply | null, object]>([
@@ -452,6 +453,62 @@ describe('the repositories whose memories can be opened', () => {
     await ask();
     const { value } = await s.settled(() => s.page.repositories());
     expect([value!.rows[0], value!.kinds]).toEqual([here('tide', 5, true), ['convention', 'decision', 'gotcha', 'invariant', 'preference', 'rejected']]);
+  });
+
+  // The files of Brain's `facts` folder with their sizes; null: no such folder; a string: that is not a folder.
+  const branch = (bytes: number, name = 'main-1'): Record<string, number> => ({ [name + '/facts.ndjson']: bytes, [name + '/hosted-target.json']: 90 });
+  const layouts: Array<[string, Record<string, number> | null | string, boolean]> = [
+    ['no-facts', null, true], ['empty-store', { 'store.json': 34, 'vitality.ndjson': 900 }, true], ['one-memory', { 'store.json': 400 }, false],
+    ['lost-store', { 'store.json': -1 }, false], ['empty-branches', { ...branch(0), ...branch(0, 'x-2'), 'hosted-target.json': 90, 'taxonomy.json': 1600 }, true],
+    ['one-full-branch', { ...branch(0), ...branch(300, 'x-2') }, false], ['branch-without-file', { 'main-1/hosted-target.json': 90 }, false],
+    ['only-asked', { 'vitality.ndjson': 900 }, true], ['other-file', { ...branch(0), 'facts.db': 0 }, false], ['no-folder', 'x', false],
+  ];
+  const lay = (name: string, files: Record<string, number> | null | string): void => {
+    const dir = join(gh, 'ada', name);
+    mkdirSync(dir, { recursive: true });
+    if (typeof files === 'string') writeFileSync(join(dir, 'facts'), files);
+    for (const [file, bytes] of Object.entries(typeof files === 'string' ? {} : files ?? {})) {
+      mkdirSync(dirname(join(dir, 'facts', file)), { recursive: true });
+      if (bytes < 0) symlinkSync(join(dir, 'gone'), join(dir, 'facts', file));
+      else writeFileSync(join(dir, 'facts', file), 'x'.repeat(bytes));
+    }
+  };
+  const fromGithub = (name: string): Repo => ({ ...checkout(name), github: true });
+  const listed = async (repos: Repo[], again = false): Promise<Repositories['rows']> => {
+    // Brain is asked in a checkout that is there.
+    vi.mocked(s.page.repos).mockResolvedValue([fromGithub('harbor'), ...repos]);
+    if (again) s.page.repositories(true);
+    return (await s.settled(() => s.page.repositories())).value!.rows;
+  };
+
+  it('say of each whether Brain has none of it here, by the sizes of its files, and not where that is not known', async () => {
+    layouts.forEach(([name, files]) => lay(name, files));
+    set();
+    const rows = await listed([...layouts.map(([name]) => fromGithub(name.toUpperCase())), fromGithub('never-seen'), checkout('not-from-github')]);
+    const own = Object.fromEntries(rows.filter((r) => r.here && r.repo !== 'ada/harbor').map((r) => [r.repo.slice(4).toLowerCase(), r.none]));
+    expect(own).toEqual({ ...Object.fromEntries(layouts.map(([name, , none]) => [name, none])), 'never-seen': true, 'not-from-github': false });
+    layouts.forEach(([name]) => rmSync(join(gh, 'ada', name), { recursive: true }));
+  });
+
+  it('know none of it where Brain cannot say where its files are', async () => {
+    set();
+    s.entire.answer({ 'brain path': { code: 1, err: 'broken' } });
+    expect((await listed([fromGithub('never-seen')])).map((r) => r.none)).toEqual([false, false]);
+  });
+
+  it('are one where the name begins with a dot, which Brain leaves out as it does capitals, and it opens with those online', async () => {
+    mkdirSync(join(root, '.github'));
+    connect('github', 56);
+    lay('github', { 'store.json': 400 });
+    set();
+    s.entire.answer({ [tree()]: { out: { label: 'memories', count: 0 } }, [probe(56)]: items(onlineMemory(4)), [newest(56)]: items(onlineMemory(4)) });
+    const rows = await listed([fromGithub('.GitHub')]);
+    expect(rows.filter((r) => r.repo.toLowerCase().endsWith('github'))).toEqual([{ repo: 'ada/.GitHub', here: true, online: true, at: null, none: false }]);
+    expect((await ask({ q: '', repo: 'ada/.GitHub' })).value!.rows).toMatchObject([{ repo: 'ada/.GitHub', id: FACT_ID(4), online: true }]);
+    // Where both are here, those online are the one's whose name the folder has.
+    const both = await listed([fromGithub('.GitHub'), fromGithub('github')], true);
+    expect(both.filter((r) => r.repo.toLowerCase().endsWith('github')).map((r) => [r.repo, r.online])).toEqual([['ada/.GitHub', false], ['ada/github', true]]);
+    rmSync(join(gh, 'ada', 'github'), { recursive: true });
   });
 });
 

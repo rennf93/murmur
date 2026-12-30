@@ -126,8 +126,8 @@ describe('a search for memories', () => {
   });
 
   it.each([
-    [{}, true, [], 'By repository', 'No memories yet.'], [{}, true, [{}], 'By repository', ''], [{}, false, [], 'By repository', ''],
-    [{ repo: 'ada/harbor' }, true, [], 'Newest', 'Nothing found.'], [{ kind: 'gotcha' }, true, [], 'By repository', 'Nothing found.'], [{ q: 'tide' }, true, [{}], 'Found', 'Nothing found.'],
+    [{}, true, [], 'By repository, last commit first', 'No memories yet.'], [{}, true, [{}], 'By repository, last commit first', ''], [{}, false, [], 'By repository, last commit first', ''],
+    [{ repo: 'ada/harbor' }, true, [], 'Newest', 'Nothing found.'], [{ kind: 'gotcha' }, true, [], 'By repository, last commit first', 'Nothing found.'], [{ q: 'tide' }, true, [{}], 'Found', 'Nothing found.'],
   ])('names the list of %j, Brain there: %s, failed: %j', (query, brain, failed, title, none) => {
     expect([lib.titleSays(query), lib.noneSays(query, { brain, failed })]).toEqual([title, none]);
   });

@@ -877,6 +877,17 @@ const LIST_ALONE = `run:(() => {
   const entire = window.__asked.filter((u) => u.includes('api/entire/')).map((u) => u.split('/').pop());
   if (entire.join() !== 'repositories') throw new Error('this page asks ' + entire.join(', '));
 })()`;
+// The group of those without memories here: closed, or open with one that is here and one that is only online. The count on top is without it.
+const NONE_HERE = (open) => `run:(async () => {
+  const group = () => document.querySelector('.en-rest');
+  const names = () => [...(group()?.querySelectorAll('.en-only, .en-name') ?? [])].map((n) => n.textContent).join();
+  const want = ${open ? "'sundial,Only online,ropewalk'" : "''"};
+  for (let i = 0; i < 200 && !(group() && names() === want); i++) await new Promise((next) => setTimeout(next, 25));
+  const says = [group()?.querySelector('h2').textContent, group()?.querySelector('h2 button').ariaExpanded, names(), document.querySelector('.en-found .num').textContent];
+  if (says.join(' | ') !== ['No memories on this computer 2', '${String(open)}', want, '7 repositories'].join(' | ')) throw new Error('the group says: ' + says.join(' | '));
+  if (group().scrollWidth > group().clientWidth) throw new Error('the group can be pushed sideways at ' + innerWidth);
+  group().scrollIntoView({ block: 'end' });
+})()`;
 // The way from an opened repository to more of it.
 const MORE_OF = `go:Promise.resolve(document.querySelector('[data-k="more:ada/harbor"]').getAttribute('href').replace(/^\\//, ''))`;
 const ONE_REPO = `run:(async () => {
@@ -1127,6 +1138,12 @@ const MEMORY_STATES = [
     OPEN_REPOS('ada/harbor 3,ada/web-app 2')]],
   ['entire-mem-not-opened-small', 'entire/memories?demo=failed', '.en-one', ['size:320', ...OPEN_REPO('web-app', '.en-wrong'), 'press:.en-wrong summary', '.en-wrong[open] p',
     OPEN_REPOS('ada/web-app 2')]],
+  ['entire-mem-without', 'entire/memories', '.en-one', [NONE_HERE(false)]],
+  ['entire-mem-without-small', 'entire/memories', '.en-one', ['size:320', NONE_HERE(false)]],
+  ['entire-mem-without-open', 'entire/memories', '.en-one', ['init:' + NOTED, 'go:Promise.resolve("entire/memories")', '.en-rest', 'press:[data-k="none"]', NONE_HERE(true), LIST_ALONE,
+    ...OPEN_REPO('sundial', '.en-note'), 'reload:', NONE_HERE(true), OPEN_REPOS('ada/sundial 0'), 'press:[data-k="none"]', NONE_HERE(false), OPEN_REPOS(''),
+    'press:[data-k="none"]', NONE_HERE(true)]],
+  ['entire-mem-without-open-small', 'entire/memories', '.en-one', ['size:320', 'press:[data-k="none"]', NONE_HERE(true)]],
   // Back and a reload find open what was open.
   ['entire-mem-more-of', 'entire/memories', '.en-one', [...OPEN_REPO('harbor'), MORE_OF, ONE_REPO, 'run:history.back()', OPEN_REPOS('ada/harbor 3'),
     'reload:', OPEN_REPOS('ada/harbor 3')]],

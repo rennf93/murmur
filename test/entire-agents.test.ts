@@ -201,6 +201,17 @@ describe('how the agents use the three', () => {
     expect(value.repos).toMatchObject([{ repo: 'ada/atline', asking: false, waiting: 20, memories: { added: 0 } }, { repo: 'ada/below', ...unanswered }]);
   });
 
+  it('keeps the rows it has filled while it asks again', async () => {
+    set(['atline']);
+    const { value } = await agents();
+    s.entire.answer({ [STATUS]: hang });
+    const told = s.page.told.length;
+    s.page.agents(true);
+    await until(() => s.entire.asked().filter((a) => a === STATUS).length === 2);
+    expect(s.page.agents()).toMatchObject({ asking: true, value });
+    expect(s.page.told).toHaveLength(told);
+  });
+
   // git that answers only once `open` is there.
   const heldGit = (open: string): void => {
     const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
