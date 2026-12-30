@@ -4896,6 +4896,19 @@ describe('a session asking its user', () => {
       expect(joinsOf(open()!)).toBe(said);
     });
 
+    it('keeps an earlier open question of the conversation', () => {
+      const start = told();
+      core.startTurn(id, start);
+      core.askOwner(id, 'Which port should the server use?');
+      const one = open()!;
+      core.startTurn(id, null);
+      const said = answer(start);
+      core.askOwner(id, 'Should I tag the release?');
+      const two = open()!;
+      expect(two).not.toBe(one);
+      expect({ port: state(one), said: state(said), tag: state(two), joins: joinsOf(two) }).toEqual({ port: 'queued', said: 'queued', tag: 'queued', joins: undefined });
+    });
+
     it('leaves what the owner read as it is', () => {
       const { said } = answered();
       core.read('boss', [said]);
@@ -4927,7 +4940,7 @@ describe('a session asking its user', () => {
       expect([state(asked), store.openQuestions(id).length]).toEqual(['acknowledged', 1]);
     });
 
-    it('marks both open questions done that come to stand in one conversation', () => {
+    it('takes nothing in where another question waits, and still replaces the one under nothing', () => {
       const start = told();
       core.startTurn(id, start);
       core.askOwner(id, 'Which port?');
@@ -4936,10 +4949,37 @@ describe('a session asking its user', () => {
       core.askOwner(id, 'Delete the logs?');
       const loose = open()!;
       core.startTurn(id, null);
-      answer(start);
+      const said = answer(start);
       core.askOwner(id, 'Tag a release?');
-      expect([state(under), state(loose)]).toEqual(['acknowledged', 'acknowledged']);
+      expect([state(under), state(loose), state(said)]).toEqual(['queued', 'acknowledged', 'queued']);
+      expect(store.openQuestions(id).map((q) => q.messageId)).toEqual([under, open()]);
+    });
+
+    it.each<[string, (questionId: number) => void]>([
+      ['was answered', (q) => { core.reply('boss', { messageId: q, body: 'yes' }); }],
+      ['was marked done', (q) => { core.read('boss', [q]); core.ack('boss', [q]); }],
+    ])('takes the answer in where the other question of the conversation %s', (_what, owner) => {
+      const start = told();
+      core.startTurn(id, start);
+      core.askOwner(id, 'Which port?');
+      owner(open()!);
+      core.startTurn(id, null);
+      const said = answer(start);
+      core.askOwner(id, 'Tag a release?');
+      expect(joinsOf(open()!)).toBe(said);
       expect(store.openQuestions(id).map((q) => q.messageId)).toEqual([open()]);
+    });
+
+    it.each<[string, (start: number) => void]>([
+      ['the one it replaces stands there', (start) => { core.startTurn(id, null); answer(start, { body: 'earlier' }); core.askOwner(id, 'Which port?'); }],
+      ['the other one stands in another conversation', () => { core.startTurn(id, told('other')); core.askOwner(id, 'Which port?'); }],
+    ])('takes the answer in where %s', (_what, before) => {
+      const start = told();
+      before(start);
+      core.startTurn(id, null);
+      const said = answer(start);
+      core.askOwner(id, 'Tag a release?');
+      expect(joinsOf(open()!)).toBe(said);
     });
 
     const boot = (machine: string, pid: number): HostRef => ({ ...alive(pid), machine, machineName: 'studio', machineFingerprint: 'f1', machineUptime: 1 });

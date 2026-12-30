@@ -421,12 +421,16 @@ async function readFiles(flag: string | undefined, out: Sink, err: Sink): Promis
   return files;
 }
 
-function olderThanFiles(e: unknown): never {
-  if (e instanceof MurmurError && e.message.startsWith('unknown message type')) {
-    throw new MurmurError(e.code, 'This broker is older than files. Restart the broker.');
+// What an older broker refuses, said so that the owner knows what to do.
+const olderThan = (what: string, refusal: string) => (e: unknown): never => {
+  if (e instanceof MurmurError && e.message.startsWith(refusal)) {
+    throw new MurmurError(e.code, 'This broker is older than ' + what + '. Restart the broker.');
   }
   throw e;
-}
+};
+const olderThanFiles = olderThan('files', 'unknown message type');
+const OLD_ACTIONS = 'action must be one of';
+const olderThanAbout = olderThan('group descriptions', OLD_ACTIONS);
 
 // The files field of a send or reply, or nothing.
 async function uploadAll(client: MurmurClient, files: Upload[]): Promise<{ files?: number[] }> {
@@ -1455,7 +1459,13 @@ async function cmdGroupsAbout(args: string[], out: Sink, err: Sink): Promise<num
     return 1;
   }
   const changes = flags.length > 0;
-  const groups = await groupsRequest(changes ? 'about' : 'list', changes ? name : undefined, undefined, patch);
+  if (!changes) {
+    // An older broker lists no description, as for a group without one. Asked about no group, it alone refuses the action; the refusal of a newer one says nothing.
+    await groupsRequest('about').catch((e: unknown) => {
+      if (String(e).includes(OLD_ACTIONS)) olderThanAbout(e);
+    });
+  }
+  const groups = await groupsRequest(changes ? 'about' : 'list', changes ? name : undefined, undefined, patch).catch(olderThanAbout);
   const found = groups.find((g) => g.name === name.replace(/^@/, ''));
   if (found === undefined) {
     err('murmur groups about: unknown group: ' + name + '\n');

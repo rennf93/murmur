@@ -2051,6 +2051,22 @@ describe('what a group is for', () => {
     expect(await start()).toBe(bare);
   });
 
+  it.each(['session-start', 'prompt'])('gives an adapter that comes up by %s the note once, with mail waiting', async (event) => {
+    const { stack, owner } = await crew();
+    // Without a connection of its own, so the mail waits for the one that comes up.
+    stack.store.upsertPeer('dora', null, null, false, 1);
+    await req(owner.client, { type: 'groups', action: 'add', name: 'crew', members: ['dora'] });
+    await about(owner, { note: 'tests first' });
+    await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['dora'], body: '@crew one', newThread: true });
+    const adapter = await connectPeer(stack);
+    const { intro } = await req<SessionResult>(adapter.client, {
+      type: 'session', event, client: 'claude', cliSessionId: 'c-1', host: hostRef(stack, 7), handle: 'dora', listen: true,
+    });
+    const texts = pushesOf(adapter).map((p) => p.payload.text);
+    expect(texts).toHaveLength(1);
+    expect([intro ?? '', ...texts].join('').split('tests first')).toHaveLength(2);
+  });
+
   it('comes once with the next pushed message of the group, to members alone', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
     const { stack, owner, boss, start } = await crew();

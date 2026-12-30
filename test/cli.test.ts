@@ -806,6 +806,22 @@ describe('groups', () => {
   });
 
   it.each([
+    ['writes', ['--note', 'n'], 'action must be one of: create, list, add', 'This broker is older than group descriptions. Restart the broker.'],
+    ['reads', [], 'action must be one of: create, list, add', 'This broker is older than group descriptions. Restart the broker.'],
+    ['writes and is refused otherwise', ['--note', 'n'], 'unknown group: news', 'unknown group: news'],
+  ])('says what a broker refuses when about %s', async (_what, flags, refusal, said) => {
+    vi.spyOn(MurmurClient.prototype, 'request').mockImplementation(async (msg) => {
+      const action = (msg as { action?: string }).action;
+      if (action === 'about') throw new MurmurError('bad_request', refusal);
+      return (action === 'list' ? [{ name: 'news', members: [] }] : {}) as never;
+    });
+    const c = capture();
+    expect(await runCli(['groups', 'about', 'news', ...flags], c.io)).toBe(1);
+    expect([c.out.join(''), c.err.join('')]).toEqual(['', expect.stringContaining(said)]);
+    vi.restoreAllMocks();
+  });
+
+  it.each([
     [['news', '--note'], 'expected --description <text> or --note <text>'],
     [['news', '--colour', 'red'], 'expected --description <text> or --note <text>'],
     [[], 'missing group name'],

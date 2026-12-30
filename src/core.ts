@@ -1655,19 +1655,17 @@ export class MurmurCore {
     const said = this.lastSaid(row, owner);
     const joined = said !== null && (under !== null
       ? said.threadId === under.threadId && said.root === under.root
-      : said.inReplyTo !== null && this.store.threadMeta(said.threadId)!.direct === row.handle) ? said : null;
+      // Not where another question waits: the one item would stand in that one's conversation.
+      : said.inReplyTo !== null && this.store.threadMeta(said.threadId)!.direct === row.handle &&
+        !open.some((q) => q !== held && q.threadId === said.threadId && q.root === said.root && this.waitsOn(q.messageId, owner))) ? said : null;
     const parent = under ?? (joined === null ? null : this.store.messageById(joined.inReplyTo!)!);
     // Every other question under nothing goes to the channel.
     const { result, pushes } = parent !== null
       ? this.askUnder(row.handle, owner, parent, body)
       : this.send(row.handle, { threadId: null, to: [owner], body, kind: 'question', quoted: true });
-    // Only now: a refused question leaves the open one and what was said. It may land where another one is open,
-    // which its row would overwrite.
-    const there = joined === null ? undefined : open.find((q) => q.threadId === joined.threadId && q.root === joined.root);
-    for (const q of new Set([held, there])) {
-      if (q !== undefined) {
-        this.done(sessionId, q);
-      }
+    // Only now: a refused question leaves the open one and what was said.
+    if (held !== undefined) {
+      this.done(sessionId, held);
     }
     if (joined !== null) {
       this.store.setJoins(result.messageId, joined.id);
@@ -3251,15 +3249,16 @@ export class MurmurCore {
   // The hook injection pull: queued push-mode messages, newest first,
   // marked delivered as they are handed out, each with its rendered text.
   // room is what they leave of PULL_CHARS; what does not fit stays queued, but one always goes.
-  pendingPush(handle: string, limit: number, skip: (messageId: number) => boolean = () => false): FetchPushResult & { texts: string[]; room: number } {
+  // After a session start, intro is the length of its start text: that comes out of the room, and nothing goes over it.
+  pendingPush(handle: string, limit: number, skip: (messageId: number) => boolean = () => false, intro?: number): FetchPushResult & { texts: string[]; room: number } {
     const ts = this.nowMs();
     const messages: MessageFull[] = [];
     const texts: string[] = [];
-    let room = PULL_CHARS;
+    let room = PULL_CHARS - (intro ?? 0);
     // No SQL limit (-1): skipped ones must not use it up.
     for (const { message: row } of this.store.pendingPushFor(handle, -1).filter((r) => !skip(r.message.id)).slice(0, limit)) {
       const { message, text } = this.rendered(row, handle, this.store.getDeliveries(row.id).map((d) => d.recipient));
-      if (texts.length > 0 && text.length > room) {
+      if ((intro !== undefined || texts.length > 0) && text.length > room) {
         break;
       }
       room -= text.length;

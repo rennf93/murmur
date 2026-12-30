@@ -155,6 +155,8 @@ interface ConnState {
   live: boolean;
   // An adapter that turns push events into user messages in its session.
   listening: boolean;
+  // A session start was answered and its pull is still to come: the length of the start text.
+  intro?: number;
   // It announced its session over this connection while listening: an adapter
   // that lives exactly as long as its session (hummin, opencode).
   ownsSession: boolean;
@@ -1035,12 +1037,17 @@ export class Broker {
       return { handle: session.handle };
     }
     this.proof.recheck(session.handle);
+    // Before the pushes: what the start text says, no pushed message says again.
+    const said = event === 'session-start' ? this.groupsAtStart(session.handle) : {};
+    if (event === 'session-start') {
+      conn.intro = said.intro?.length ?? 0;
+    }
     if (event === 'session-start' || listen) {
       // A session that comes (back) up gets what waited for it.
       await this.pushQueued(session.handle);
     }
     const work = event === 'stop' ? this.commits.askAt(session) : undefined;
-    return { handle: session.handle, ...(event === 'session-start' ? this.groupsAtStart(session.handle) : {}), ...(work === undefined ? {} : { work }) };
+    return { handle: session.handle, ...said, ...(work === undefined ? {} : { work }) };
   }
 
   // The open question of a session in the owner's inbox. It must never fail a
@@ -1824,7 +1831,8 @@ export class Broker {
     const news = optBool(rec, 'news') === true;
     // Without cards it is the Stop hook: the bell starts the next turn, whose prompt hook brings the words.
     const stop = rec.cards === undefined;
-    const { room, ...result } = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle) || (stop && this.rung.get(rungKey(id, handle)) === false));
+    const { room, ...result } = this.core.pendingPush(handle, limit, (id) => this.isInFlight(id, handle) || (stop && this.rung.get(rungKey(id, handle)) === false), conn.intro);
+    delete conn.intro;
     if (cards > 0) {
       result.cards = this.core.pendingCards(handle, cards, room);
     }

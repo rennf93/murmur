@@ -169,6 +169,55 @@ describe('session events', () => {
     expect(JSON.parse(await start()).hookSpecificOutput.additionalContext).toMatch(new RegExp('^' + said + '\n\nmurmur: 1 message'));
   });
 
+  // bob in three groups with a full description and note each: about 2100 characters of start text.
+  async function inThreeGroups(): Promise<{ stack: Stack; said: (event: HookEvent) => Promise<string> }> {
+    const stack = await buildStack();
+    const said = async (event: HookEvent): Promise<string> => {
+      const { stdout } = await runHook(event, '{}', envFor(stack, { MURMUR_HANDLE: 'bob' }), CLIENT_OPT('claude'));
+      return stdout === '' ? '' : JSON.parse(stdout).hookSpecificOutput.additionalContext as string;
+    };
+    await said('session-start');
+    stack.store.upsertPeer('boss', null, null, true, 1);
+    for (const name of ['crew', 'macs', 'news']) {
+      stack.core.groups('create', name, ['bob']);
+      stack.core.groups('about', name, undefined, { description: 'd'.repeat(160), note: 'n'.repeat(500) });
+    }
+    return { stack, said };
+  }
+
+  // Body and handoff together: under PULL_CHARS alone, over it less the start text.
+  async function queueLong(stack: Stack): Promise<SendResult> {
+    const sent = await queueFor(stack, 'bob', 'x'.repeat(4000));
+    stack.store.setHandoff(sent.threadId, 'h'.repeat(3500));
+    return sent;
+  }
+
+  it('stays under what Claude Code shows whole', async () => {
+    const { stack, said } = await inThreeGroups();
+    for (const size of [4000, 4000, 100]) await queueFor(stack, 'bob', 'x'.repeat(size));
+    expect((await said('session-start')).length).toBeLessThanOrEqual(10_000);
+  });
+
+  it('keeps even a first message that does not fit after the start text for the next prompt', async () => {
+    const { stack, said } = await inThreeGroups();
+    const sent = await queueLong(stack);
+    const state = (): string => stack.store.getDeliveries(sent.messageId)[0]!.state;
+    const atStart = await said('session-start');
+    expect([atStart.includes('message(s)'), state()]).toEqual([false, 'queued']);
+    const atPrompt = await said('prompt');
+    expect(atPrompt).toContain('[end of the handoff, the message follows]');
+    expect([atPrompt.length < 10_000, state()]).toEqual([true, 'delivered']);
+  });
+
+  it('holds back only in the pull that follows the start, also on a connection that stays', async () => {
+    const { stack } = await inThreeGroups();
+    const bob = await connectPeer(stack, 'bob');
+    await req(bob, { type: 'session', event: 'session-start', client: 'claude', cliSessionId: 'long', host: HOST, handle: 'bob' });
+    await queueLong(stack);
+    const pull = async (): Promise<number> => (await req<FetchPushResult>(bob, { type: 'fetch-push', handle: 'bob', limit: 5 })).messages.length;
+    expect([await pull(), await pull()]).toEqual([0, 1]);
+  });
+
   it('session-start says in which groups only the owner starts threads', async () => {
     const stack = await buildStack();
     stack.core.register({ handle: 'bob' });
