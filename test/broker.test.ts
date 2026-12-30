@@ -5501,6 +5501,18 @@ describe('the open question of a session', () => {
     }
   });
 
+  it('tells only the owner\'s connection, in the live stream, what a question took in', async () => {
+    const { stack, client, hook } = await asking();
+    const owner = await connectOwner(stack);
+    const { messageId } = await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['asker'], body: 'fix it' });
+    await hook('prompt', { start: messageId });
+    const said = await req<SendResult>(client, { type: 'reply', messageId, body: 'fixed' });
+    await hook('stop', { ask: 'Ship it?' });
+    const joins = async (of: MurmurClient): Promise<unknown[]> =>
+      (await req<TailResult>(of, { type: 'tail', afterId: 0 })).messages.flatMap((m) => ('joins' in m ? [m.joins] : []));
+    expect([await joins(owner.client), await joins(client)]).toEqual([[said.messageId], []]);
+  });
+
   it('pushes the question to a connected owner at once', async () => {
     const { stack, hook } = await asking();
     const owner = await connectPeer(stack);

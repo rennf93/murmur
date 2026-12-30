@@ -4678,6 +4678,135 @@ describe('a session asking its user', () => {
     expect(['acknowledged', 'replied']).toContain(state(one));
   });
 
+  describe('after it wrote the owner in the same turn', () => {
+    const joinsOf = (messageId: number): number | undefined => store.joinsOf([messageId]).get(messageId);
+    const told = (body = 'fix it'): number => core.send('boss', { threadId: null, to: [asker()], body }).result.messageId;
+    const answer = (messageId: number, more: Partial<Parameters<MurmurCore['reply']>[1]> = {}): number =>
+      core.reply(asker(), { messageId, body: 'fixed the walrus', ...more }).result.messageId;
+    // The owner wrote, the session's turn began with it, and it answered.
+    const answered = (more: Partial<Parameters<MurmurCore['reply']>[1]> = {}): { start: number; said: number } => {
+      const start = told();
+      core.startTurn(id, start);
+      return { start, said: answer(start, more) };
+    };
+
+    it('takes the answer in: one item waits, and the answer is done', () => {
+      const { start, said } = answered();
+      core.askOwner(id, 'Ship it?');
+      const asked = open()!;
+      expect(joinsOf(asked)).toBe(said);
+      expect([state(said), state(asked)]).toEqual(['acknowledged', 'queued']);
+      expect(store.messageById(asked)!.inReplyTo).toBe(start);
+      expect(store.messageById(said)!.body).toBe('fixed the walrus');
+      expect(core.search({ query: 'walrus', current: true }).hits.map((h) => h.id)).toEqual([said]);
+    });
+
+    it.each<[string, () => number]>([
+      ['another message was sent after it', () => { const { said } = answered(); core.send(asker(), { threadId: null, to: ['beta'], body: 'fyi' }); return said; }],
+      ['it was sent in an earlier turn', () => { const { said } = answered(); core.startTurn(id, null); return said; }],
+      ['no turn was seen', () => answer(told())],
+      ['it went to another as well', () => answered({ to: ['beta'] }).said],
+      ['it asks a question', () => answered({ kind: 'question' }).said],
+      ['it is a blocker', () => answered({ kind: 'blocker' }).said],
+      ['it asks for an action', () => answered({ kind: 'action' }).said],
+      ['something came after it in its conversation', () => { const { start, said } = answered(); core.reply('boss', { messageId: start, body: 'and' }); return said; }],
+      ['it stands in another conversation than the turn', () => {
+        const older = told('first');
+        core.startTurn(id, told('second'));
+        return answer(older);
+      }],
+      ['under nothing, it answered nothing', () => { core.startTurn(id, null); return core.send(asker(), { threadId: null, to: ['boss'], body: 'fixed' }).result.messageId; }],
+      ['under nothing, it stands outside the channel', () => {
+        const start = core.send('boss', { threadId: null, to: [asker(), 'beta'], body: 'both of you' }).result.messageId;
+        core.startTurn(id, null);
+        return answer(start);
+      }],
+    ])('leaves it as it is where %s', (_what, say) => {
+      const said = say();
+      const before = state(said);
+      core.askOwner(id, 'Ship it?');
+      expect(joinsOf(open()!)).toBeUndefined();
+      expect(state(said)).toBe(before);
+    });
+
+    it('leaves what the owner read as it is', () => {
+      const { said } = answered();
+      core.read('boss', [said]);
+      core.ack('boss', [said]);
+      core.askOwner(id, 'Ship it?');
+      expect(joinsOf(open()!)).toBeUndefined();
+    });
+
+    it('leaves it unread when the question is refused', () => {
+      const { said } = answered();
+      vi.spyOn(core as unknown as { checkLimits: () => void }, 'checkLimits').mockImplementationOnce(() => { throw new MurmurError('rate_limited', 'slow'); });
+      expectCoreError(() => core.askOwner(id, 'Ship it?'), 'rate_limited');
+      expect(state(said)).toBe('queued');
+    });
+
+    it('asks under what the session answered, when the turn began with no message, and is replaced as one under nothing', () => {
+      const start = told();
+      core.startTurn(id, null);
+      const said = answer(start);
+      core.askOwner(id, 'Ship it?', true);
+      const asked = open()!;
+      expect(store.messageById(asked)).toMatchObject({ inReplyTo: start, threadId: store.messageById(said)!.threadId, root: start });
+      expect(joinsOf(asked)).toBe(said);
+      core.askOwner(id, 'Delete the logs?', true);
+      expect(open()).toBe(asked);
+      expect(joinsOf(asked)).toBe(said);
+      core.startTurn(id, null);
+      core.askOwner(id, 'Tag a release?');
+      expect([state(asked), store.openQuestions(id).length]).toEqual(['acknowledged', 1]);
+    });
+
+    it('marks both open questions done that come to stand in one conversation', () => {
+      const start = told();
+      core.startTurn(id, start);
+      core.askOwner(id, 'Which port?');
+      const under = open()!;
+      core.startTurn(id, null);
+      core.askOwner(id, 'Delete the logs?');
+      const loose = open()!;
+      core.startTurn(id, null);
+      answer(start);
+      core.askOwner(id, 'Tag a release?');
+      expect([state(under), state(loose)]).toEqual(['acknowledged', 'acknowledged']);
+      expect(store.openQuestions(id).map((q) => q.messageId)).toEqual([open()]);
+    });
+
+    it('counts the turn of each session of a handle by itself', () => {
+      const other = core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'd', host: alive(10) }).id;
+      store.updateSession(other, { turnFrom: 0 });
+      store.db.prepare('UPDATE sessions SET handle = ? WHERE id = ?').run(asker(), other);
+      const { said } = answered();
+      core.startTurn(other, null);
+      core.askOwner(other, 'Ship it?');
+      expect(state(said)).toBe('queued');
+    });
+
+    it.each<[string, (start: number) => number | 'kept' | null]>([
+      ['a typed prompt', () => null],
+      ['a task notification', () => 'kept'],
+      ['a message sent to it', (start) => start],
+      ['a message that is not its', () => 999],
+    ])('keeps where the turn began after %s', (_what, start) => {
+      core.startTurn(id, start(told()));
+      expect(store.sessionById(id)!.turnFrom).toBe(store.lastMessageId());
+    });
+
+    it('says to the owner alone what a question took in', () => {
+      const { said } = answered();
+      const { threadId } = core.askOwner(id, 'Ship it?')!;
+      const view = core.threadView(threadId, null);
+      const taken = (rows: object[]): unknown[] => rows.flatMap((m) => ('joins' in m ? [m.joins] : []));
+      expect(taken(view.messages)).toEqual([]);
+      expect(taken(core.withPins(view, threadId).messages)).toEqual([said]);
+      expect(taken(core.tail(0).messages)).toEqual([]);
+      expect(taken(core.tail(0, undefined, undefined, true).messages)).toEqual([said]);
+    });
+  });
+
   describe('asked again in another thread while it still waits', () => {
     const SETUP = 'Have you run the setup on the Mac?';
 

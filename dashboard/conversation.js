@@ -10,7 +10,7 @@ import { chatTo, scrollToMsg } from './jump.js';
 import { paintFolds } from './nav.js';
 import { setConversation, isWaiting } from './store.js';
 import { handed } from './handover.js';
-import { addressOf, card, fit, linkTalk, sinceLine, takeFresh } from './cards.js';
+import { addressOf, card, fit, folded, linkTalk, sinceLine, takeFresh } from './cards.js';
 import { buildDock } from './dock.js';
 import { edge } from './edge.js';
 import { paintWaiting, phonePill } from './waiting.js';
@@ -84,12 +84,13 @@ function frame(t) {
   return panel;
 }
 const countLine = (n) => h('div', { class: 'day', id: 'conv-count', role: 'separator' }, h('span', { text: plural(n, 'reply', 'replies') }));
-const talkCard = (list, i) => card(list[i], { inTalk: true, to: saysTo(list, i) });
+const talkCard = ({ shown, before }, i) => card(shown[i], { inTalk: true, to: saysTo(shown, i), before: before.get(shown[i].id) });
 function draw(t) {
   const col = $('#conv-col', el.view);
   const list = t.conv.messages;
-  col.replaceChildren(talkCard(list, 0), countLine(list.length - 1), ...list.slice(1).map((_, i) => talkCard(list, i + 1)));
-  sinceLine(col, list.slice(1), 'c-');
+  const talk = folded(list);
+  col.replaceChildren(talkCard(talk, 0), countLine(list.length - 1), ...talk.shown.slice(1).map((_, i) => talkCard(talk, i + 1)));
+  sinceLine(col, talk.shown.slice(1), 'c-');
   fit(col);
 }
 /** Its box answers somebody from the start, and follows what arrives while nothing was chosen or typed. */
@@ -113,7 +114,10 @@ function land(t, at) {
     if (!node) scroll.scrollTop = scroll.scrollHeight;
     else node.scrollIntoView({ block: id === list[0].id ? 'start' : 'center' });
   });
-  if (at) node.classList.add('hit', 'flash');
+  if (!at) return;
+  // What is folded inside a question opens.
+  node.open = true;
+  node.classList.add('hit', 'flash');
 }
 async function show(t, root, at) {
   const asks = pending && (pending.root === root) ? pending : null;
@@ -230,11 +234,23 @@ function add(root, m) {
   const stick = nearBottom(scroll);
   const list = [...t.conv.messages, m].sort((a, b) => a.id - b.id);
   setConversation(t, { ...t.conv, messages: list });
-  const node = talkCard(list, list.indexOf(m));
+  const talk = folded(list);
+  const at = talk.shown.indexOf(m);
+  const node = talkCard(talk, at);
   node.classList.add('flash');
-  const next = list[list.indexOf(m) + 1];
-  $('#conv-col', el.view).insertBefore(node, next ? $('#c-' + next.id, el.view) : null);
+  const col = $('#conv-col', el.view);
+  // A question takes the card of what was sent before it: what is on screen stays where it was, and so does the focus.
+  const gone = talk.before.has(m.id) ? $('#c-' + m.joins, el.view) : null;
+  const held = gone?.contains(document.activeElement);
+  const seen = (n) => n !== gone && n.id !== 'conv-count' && n.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top;
+  const anchor = gone && !stick ? [...col.children].find(seen) : null;
+  const top = anchor?.getBoundingClientRect().top;
+  gone?.remove();
+  const next = talk.shown[at + 1];
+  col.insertBefore(node, next ? $('#c-' + next.id, el.view) : null);
   $('#conv-count', el.view).replaceWith(countLine(list.length - 1));
+  if (anchor) scroll.scrollTop += anchor.getBoundingClientRect().top - top;
+  if (held) $('summary', node).focus({ preventScroll: true });
   fit(node);
   aim(t);
   if (stick) scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });

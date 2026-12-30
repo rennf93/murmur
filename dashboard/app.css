@@ -590,6 +590,14 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 0.1875rem color-
 .earlier-threads a { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.625rem; min-height: 1.75rem; padding: 0.125rem 0.75rem; border-radius: 0.5rem; }
 .earlier-threads a span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .earlier-threads small { color: var(--fg-3); }
+.msg-before { margin: 0.125rem 0 0; font-size: 0.8125rem; color: var(--fg-2); }
+.msg-before summary { min-height: 1.75rem; line-height: 1.75rem; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-before > div { padding-left: 0.75rem; border-left: 2px solid var(--line-strong); }
+.msg-before .msg-l1 { flex-wrap: wrap; }
+.msg-before .before-body { margin: 0.25rem 0; color: var(--fg); font-size: 0.875rem; overflow-wrap: anywhere; }
+.msg-before .msg-refs { margin-left: 0; }
+.msg-before.hit { border-radius: 0.5rem; box-shadow: 0 0 0 1px var(--accent-line), 0 0 0 0.25rem color-mix(in oklch, var(--accent) 14%, transparent); }
+.msg-before.flash { animation: wash 1.2s var(--ease-brand); }
 .carried { margin-bottom: 0.375rem; padding: 0.625rem 0.875rem; border-radius: 0.625rem; border: 1px dashed var(--line-strong); font-size: 0.8125rem; color: var(--fg-2); }
 .carried-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; min-height: 1.5rem; }
 .carried-head a { display: inline-flex; align-items: center; min-height: 1.5rem; color: var(--accent); }

@@ -46,8 +46,8 @@ export function sinceLine(host, list, prefix) {
 function placeSince() {
   const t = state.thread;
   if (!t) return;
-  sinceLine($('#tv-col', el.view), t.messages, 'm-');
-  if (t.conv) sinceLine($('#conv-col', el.view), t.conv.messages.slice(1), 'c-');
+  sinceLine($('#tv-col', el.view), folded(t.messages).shown, 'm-');
+  if (t.conv) sinceLine($('#conv-col', el.view), folded(t.conv.messages).shown.slice(1), 'c-');
   for (const m of t.messages) paintReplies(m);
 }
 
@@ -138,7 +138,9 @@ function paintFoot(m) {
       next.querySelectorAll('[data-r]').forEach((n) => { if (was.has(n.dataset.r) && was.get(n.dataset.r) !== n.className) n.classList.add('turn'); });
       dv.replaceWith(next);
     }
-    drawButtons($('.msg-acts', c), actButtons(m));
+    // What is folded inside a question has no actions of its own.
+    const acts = $('.msg-acts', c);
+    if (acts) drawButtons(acts, actButtons(m));
   }
   if (m.replies !== undefined) paintReplies(m);
   paintHead();
@@ -164,10 +166,10 @@ function footLine(m) {
     refs(m),
     h('div', { class: 'msg-end' },
       h('div', { class: 'msg-acts' }, actButtons(m)),
-      pinButton(m), copyBtn('message m' + m.id, () => m.body),
-      h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id, onclick: () => copyText('m' + m.id) },
-        'm' + m.id)));
+      pinButton(m), copyBtn('message m' + m.id, () => m.body), idChip(m)));
 }
+const idChip = (m) => h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id,
+  onclick: () => copyText('m' + m.id) }, 'm' + m.id);
 const badges = (m) => [
   m.kind ? h('span', { class: 'badge k-' + m.kind, tip: KIND_SAYS[m.kind], text: m.kind }) : null,
   m.verdict ? h('span', { class: 'badge v-' + m.verdict, tip: VERDICT_SAYS[m.verdict], text: m.verdict }) : null,
@@ -206,8 +208,23 @@ export function fit(host) {
     });
   });
 }
+/** A list with what its questions took in: `shown` have a card of their own, `before` is what stands in one, by its question's id. */
+export function folded(list) {
+  const known = new Map(list.map((m) => [m.id, m]));
+  // The first message of a conversation keeps its card: it is the head of it.
+  const before = new Map(list.flatMap((m) => (known.get(m.joins)?.inReplyTo ? [[m.id, known.get(m.joins)]] : [])));
+  const inside = new Set([...before.values()].map((m) => m.id));
+  return { shown: list.filter((m) => !inside.has(m.id)), before };
+}
+/** What the session sent just before a question. It has the id its own card would have, so every link lands on it. */
+const beforeFold = (m, inTalk) => h('details', { class: 'msg-before', id: (inTalk ? 'c-' : 'm-') + m.id, 'data-id': m.id,
+  ontoggle: (e) => fit(e.currentTarget) },
+  h('summary', { tip: 'Show or hide what was sent just before this question', text: 'Sent just before: ' + String(m.body || m.firstLine).split('\n')[0] }),
+  // Not the class of a card's own text: a question asked again is written into that one.
+  h('div', null, h('div', { class: 'msg-l1' }, timeEl(m.createdAt, 'msg-time'), badges(m)),
+    h('div', { class: 'before-body' }, renderBody(String(m.body ?? ''))), m.files ? fileRow(m.files) : null, refs(m), idChip(m)));
 /** One message. In the column (a row of roots) or in the conversation: `to` is the reply it answers, said when not right above. */
-export function card(m, { inTalk = false, to = null } = {}) {
+export function card(m, { inTalk = false, to = null, before = null } = {}) {
   const you = m.sender === state.owner;
   return h('article', { class: 'msg' + (isWaiting(m) ? ' waiting' : ''), id: (inTalk ? 'c-' : 'm-') + m.id, 'data-id': m.id, 'data-seq': m.seq,
     'aria-label': 'Message m' + m.id + ' from ' + nameOf(m.sender) },
@@ -217,6 +234,7 @@ export function card(m, { inTalk = false, to = null } = {}) {
         timeEl(m.createdAt, 'msg-time'), badges(m),
         to ? h('a', { href: addressOf(m.threadId, { m: to }), class: 'msg-reply', tip: 'Jump to the message this replies to',
           onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openMessage(to); } }, icon('reply', 'xs'), 'to m' + to) : null),
+      before ? beforeFold(before, inTalk) : null,
       bodyOf(m, !inTalk),
       m.files ? fileRow(m.files) : null,
       m.truncated ? h('p', { class: 'note', text: 'Agents were sent the first 4,000 characters.' }) : null,
@@ -237,9 +255,10 @@ export function renderCards() {
   // They belong to the top of the thread: not above a page that has earlier rows.
   if (!t.moreRoots) kids.push(...topBlocks(t));
   if (t.moreRoots) kids.push(h('button', { type: 'button', class: 'btn btn-outline btn-s earlier', onclick: showEarlier }, icon('down', 's'), 'Show earlier'));
-  t.messages.forEach((m, i) => {
-    if (newDay(t.messages[i - 1], m)) kids.push(dayLine(m));
-    kids.push(card(m));
+  const { shown, before } = folded(t.messages);
+  shown.forEach((m, i) => {
+    if (newDay(shown[i - 1], m)) kids.push(dayLine(m));
+    kids.push(card(m, { before: before.get(m.id) }));
   });
   col.replaceChildren(...kids);
   placeSince();

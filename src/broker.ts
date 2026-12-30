@@ -817,7 +817,7 @@ export class Broker {
         this.answer(conn, id, type, this.handleSearch(conn, rec));
         return;
       case 'tail':
-        this.replyOk(conn.socket, id, this.handleTail(rec));
+        this.replyOk(conn.socket, id, this.handleTail(conn, rec));
         return;
       case 'collect':
         this.answer(conn, id, type, this.handleCollect(conn, rec));
@@ -1516,8 +1516,8 @@ export class Broker {
     return deeper === undefined ? found : { ...found, deeper };
   }
 
-  private handleTail(rec: Record<string, unknown>): TailResult {
-    return this.core.tail(reqNumber(rec, 'afterId'), optNumber(rec, 'limit'), optNumber(rec, 'changedAfter'));
+  private handleTail(conn: ConnState, rec: Record<string, unknown>): TailResult {
+    return this.core.tail(reqNumber(rec, 'afterId'), optNumber(rec, 'limit'), optNumber(rec, 'changedAfter'), this.isOwner(conn));
   }
 
   private handleThreads(conn: ConnState, rec: Record<string, unknown>): ThreadListEntry[] {

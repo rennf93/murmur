@@ -247,6 +247,17 @@ describe('a press on an answer', () => {
     expect([p.host.querySelector('.ans-q')!.textContent, p.toasts()]).toEqual(['Shall I drop it?', '']);
   });
 
+  it.each<[string, number | undefined, string[]]>([
+    ['', 3, ['Sent just before /chat/t1/m3']],
+    ['no ', undefined, []],
+  ])('has %sway to what a question took in, above its box', async (_n, joins, links) => {
+    const p = await attention([5], { joins });
+    p.button('Answer').click();
+    await settle();
+    const found = p.host.querySelector('.ans-q')?.querySelectorAll('a') ?? [];
+    expect(found.map((a) => a.textContent + ' ' + a.getAttribute('href'))).toEqual(links);
+  });
+
   it('keeps the newest words when an older read answers last', async () => {
     const p = await attention([5], { says: null });
     await settle();
@@ -387,10 +398,10 @@ describe('the answers in Chat', () => {
     vi.unstubAllGlobals();
     vi.resetModules();
   });
-  interface Message { id: number; threadId: number; seq: number; sender: string; kind: string; body: string; createdAt: number; truncated?: boolean; deliveries: object[] }
+  interface Message { id: number; threadId: number; seq: number; sender: string; kind: string; body: string; createdAt: number; truncated?: boolean; joins?: number; inReplyTo?: number; deliveries: object[] }
   const message = (body: string, state = 'delivered'): Message => ({ id: 5, threadId: 1, seq: 1, sender: 'alpha', kind: 'question', body, createdAt: 5, deliveries: [{ recipient: 'you', state }] });
 
-  async function chat(m: Message) {
+  async function chat(m: Message, earlier?: Message) {
     vi.useFakeTimers({ now: 1_000_000 });
     vi.resetModules();
     const body = fakeBrowser();
@@ -412,15 +423,16 @@ describe('the answers in Chat', () => {
     Object.assign(el, { view, toasts, signin: { hidden: true }, live: document.createElement('div'), conn: document.createElement('div'), connText: document.createElement('span') });
     body.append(view, toasts);
     const { state } = await load<{ state: Record<string, unknown> }>('state.js');
-    Object.assign(state, { owner: 'you', skew: 0, thread: { id: 1, messages: [m], waits: new Map() } });
-    const cards = await load<{ card: (m: Message) => Fake; linkTalk: (talk: object) => void }>('cards.js');
+    Object.assign(state, { owner: 'you', skew: 0, thread: { id: 1, messages: [m, ...(earlier ? [earlier] : [])], waits: new Map() } });
+    const cards = await load<{ card: (m: Message, o?: object) => Fake; folded: (list: Message[]) => { shown: Message[]; before: Map<number, Message> }; linkTalk: (talk: object) => void }>('cards.js');
     const replies: unknown[] = [];
     cards.linkTalk({ reply: (_: Message, o: unknown) => replies.push(o) });
-    view.append(cards.card(m));
+    const { shown, before } = cards.folded(earlier ? [earlier, m] : [m]);
+    view.append(...shown.map((x) => cards.card(x, { before: before.get(x.id) })));
     (await load<{ connectSSE: () => void }>('stream.js')).connectSSE();
     const acts = (): Fake => view.querySelector('.msg-acts')!;
     return {
-      sent, asked, replies, toasts: () => toasts.textContent,
+      view, sent, asked, replies, toasts: () => toasts.textContent,
       labels: () => acts().querySelectorAll('button').map((b) => b.textContent),
       press: async (name: string) => {
         const b = acts().querySelectorAll('button').find((x) => x.textContent.startsWith(name))!;
@@ -441,6 +453,23 @@ describe('the answers in Chat', () => {
     expect(p.replies).toEqual([undefined, expect.objectContaining({ prefill: 'AGREE ' })]);
     await p.press('Mark done');
     expect([p.sent, p.labels()]).toEqual([[{ ids: [5] }], ['Reply']]);
+  });
+
+  it('holds what was sent just before a question in one fold, with no actions of its own', async () => {
+    const did: Message = { ...message('Dropped.\nIt took 4 s.', 'acknowledged'), id: 4, inReplyTo: 2 };
+    const ask: Message = { ...message('And the other one?'), joins: 4 };
+    const p = await chat(ask, did);
+    const fold = p.view.querySelector('#m-4')!;
+    expect([fold.tag, fold.dataset.id, fold.querySelector('summary')!.textContent]).toEqual(['details', '4', 'Sent just before: Dropped.']);
+    expect([fold.querySelector('.msg-acts'), p.view.querySelectorAll('article').length]).toEqual([null, 1]);
+    // What became of it arrives: the fold takes it, and the question's own text stays as it is.
+    await p.change(did);
+    expect(p.view.querySelector('.msg-body')!.textContent).toContain('And the other one?');
+  });
+
+  it('keeps the card of a conversation\'s first message, which a question under it took in', async () => {
+    const p = await chat({ ...message('Go on?'), joins: 4 }, { ...message('Start.'), id: 4 });
+    expect(p.view.querySelectorAll('article').length).toBe(2);
   });
 
   it('is one Reply button under a settled message', async () => {

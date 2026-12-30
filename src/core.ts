@@ -1620,7 +1620,8 @@ export class MurmurCore {
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
     const start = row.start === null ? null : this.store.messageById(row.start);
     const under = start !== null && !this.store.leftThread(start.threadId).has(row.handle) ? start : null;
-    const again = this.askedAgain(row, owner, body, window);
+    const loose = under === null;
+    const again = this.askedAgain(row, owner, body, window, loose);
     if (again !== undefined) {
       return again;
     }
@@ -1632,32 +1633,58 @@ export class MurmurCore {
       const root = direct === undefined && general === undefined ? 0 : under.root;
       held = open.find((q) => q.threadId === under.threadId && q.root === root);
     } else {
-      held = open.filter((q) => this.store.messageById(q.messageId)!.inReplyTo === null).at(-1);
+      held = open.filter((q) => q.loose).at(-1);
     }
     const before = held === undefined ? null : this.store.messageById(held.messageId);
     if (before !== null && this.continuable(before.threadId) && this.waitsOn(before.id, owner)) {
       // Asked again in the same turn and the same way, with nothing after it: the copy takes the new words.
       if (held!.fresh && held!.window === window && this.store.latestSeqOf(before) === before.seq) {
         this.rewrite(row.handle, owner, before, body);
-        this.store.putOpenQuestion(sessionId, before.threadId, before.id, window);
+        this.store.putOpenQuestion(sessionId, before.threadId, before.id, window, loose);
         return { threadId: before.threadId, pushes: [] };
       }
     }
-    // Every question under nothing goes to the channel.
-    const { result, pushes } = under !== null
-      ? this.askUnder(row.handle, owner, under, body)
+    // One item for the owner: under a message, what was said in its conversation; under nothing, an answer in the
+    // channel, and the question goes under what that answered.
+    const said = this.lastSaid(row, owner);
+    const joined = said !== null && (under !== null
+      ? said.threadId === under.threadId && said.root === under.root
+      : said.inReplyTo !== null && this.store.threadMeta(said.threadId)!.direct === row.handle) ? said : null;
+    const parent = under ?? (joined === null ? null : this.store.messageById(joined.inReplyTo!)!);
+    // Every other question under nothing goes to the channel.
+    const { result, pushes } = parent !== null
+      ? this.askUnder(row.handle, owner, parent, body)
       : this.send(row.handle, { threadId: null, to: [owner], body, kind: 'question', quoted: true });
-    // Only now: a refused question leaves the open one.
-    if (held !== undefined) {
-      this.done(sessionId, held);
+    // Only now: a refused question leaves the open one and what was said. It may land where another one is open,
+    // which its row would overwrite.
+    const there = joined === null ? undefined : open.find((q) => q.threadId === joined.threadId && q.root === joined.root);
+    for (const q of new Set([held, there])) {
+      if (q !== undefined) {
+        this.done(sessionId, q);
+      }
     }
-    this.store.putOpenQuestion(sessionId, result.threadId, result.messageId, window);
+    if (joined !== null) {
+      this.store.setJoins(result.messageId, joined.id);
+      this.markDone(owner, joined.id);
+    }
+    this.store.putOpenQuestion(sessionId, result.threadId, result.messageId, window, loose);
     return { threadId: result.threadId, pushes };
+  }
+
+  // The last message the session sent in the turn that runs, where it went to the owner alone, is still unread,
+  // asks nothing and has nothing after it.
+  private lastSaid(row: SessionRow, owner: string): MessageRow | null {
+    const last = row.turnFrom === null ? null : this.store.lastSentSince(row.handle, row.turnFrom);
+    if (last === null || last.kind === 'question' || last.kind === 'blocker' || last.kind === 'action') {
+      return null;
+    }
+    const to = this.store.getDeliveries(last.id);
+    return to.length === 1 && to[0]!.recipient === owner && this.waitsOn(last.id, owner) && this.store.latestSeqOf(last) === last.seq ? last : null;
   }
 
   // The same question in any thread of this session, still waiting: its copy takes the new words, and no second one is made.
   // Words cannot tell a repeat from a similar question for certain, so an earlier line that the new one does not hold is kept.
-  private askedAgain(row: SessionRow, owner: string, body: string, window: boolean): { threadId: number; pushes: PushTarget[] } | null | undefined {
+  private askedAgain(row: SessionRow, owner: string, body: string, window: boolean, loose: boolean): { threadId: number; pushes: PushTarget[] } | null | undefined {
     const line = firstLine(body);
     const held = this.store.openQuestions(row.id).find((q) => q.window === window && this.continuable(q.threadId) && this.waitsOn(q.messageId, owner) &&
       sameQuestion(firstLine(this.store.messageById(q.messageId)!.body), line));
@@ -1672,7 +1699,7 @@ export class MurmurCore {
       return null;
     }
     this.rewrite(row.handle, owner, open, next);
-    this.store.putOpenQuestion(row.id, open.threadId, open.id, window);
+    this.store.putOpenQuestion(row.id, open.threadId, open.id, window, loose);
     return { threadId: open.threadId, pushes: [] };
   }
 
@@ -1725,6 +1752,7 @@ export class MurmurCore {
   // A prompt, or what the Stop hook hands out, begins a turn. A message counts as its start only if it came to this session.
   startTurn(sessionId: number, start: number | 'kept' | null): void {
     this.store.turnOver(sessionId);
+    this.store.updateSession(sessionId, { turnFrom: this.store.lastMessageId() });
     if (start === 'kept') {
       return;
     }
@@ -1745,10 +1773,14 @@ export class MurmurCore {
   // Marks the owner's copy done, as their ack would.
   private done(sessionId: number, open: { threadId: number; root: number; messageId: number }): void {
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
-    // Nothing pulls the owner's mail, so it may still be queued, which ack passes over.
-    this.read(owner, [open.messageId]);
-    this.ack(owner, [open.messageId]);
+    this.markDone(owner, open.messageId);
     this.store.dropOpenQuestion(sessionId, open.threadId, open.root);
+  }
+
+  private markDone(owner: string, messageId: number): void {
+    // Nothing pulls the owner's mail, so it may still be queued, which ack passes over.
+    this.read(owner, [messageId]);
+    this.ack(owner, [messageId]);
   }
 
   // Full bodies for the requested messages the handle was addressed in,
@@ -1882,10 +1914,16 @@ export class MurmurCore {
     });
   }
 
+  private withJoins<T extends { id: number }>(m: T, joins: Map<number, number>): T {
+    const taken = joins.get(m.id);
+    return taken === undefined ? m : { ...m, joins: taken };
+  }
+
   // For the owner's answers alone.
   withPins(view: ThreadResult, threadId: number): ThreadResult {
     const pinned = this.store.pinnedMessages(threadId);
-    const mark = <T extends { id: number }>(m: T): T => (pinned.has(m.id) ? { ...m, pinned: true as const } : m);
+    const joins = this.store.joinsOf([...view.messages, ...(view.roots ?? [])].map((m) => m.id));
+    const mark = <T extends { id: number }>(m: T): T => this.withJoins(pinned.has(m.id) ? { ...m, pinned: true as const } : m, joins);
     return { ...view, messages: view.messages.map(mark), ...(view.roots === undefined ? {} : { roots: view.roots.map(mark) }) };
   }
 
@@ -2082,14 +2120,17 @@ export class MurmurCore {
 
   // The dashboard feed: every message above afterId, oldest first, with who it went to.
   // With changedAfter, also the messages rewritten since that change; change is the one to ask from next.
-  tail(afterId: number, limit = TAIL_MAX, changedAfter?: number): TailResult {
+  tail(afterId: number, limit = TAIL_MAX, changedAfter?: number, owner = false): TailResult {
     const most = Math.min(Math.max(Math.trunc(limit), 1), TAIL_MAX);
     const shown = ({ message, recipients }: { message: MessageRow; recipients: string[] }) => ({ ...this.full(message), body: message.deliveredBody, recipients });
     const changed = changedAfter === undefined ? [] : this.store.changedAfter(changedAfter, most);
+    const added = this.store.messagesAfter(afterId, most);
+    const joins = owner ? this.store.joinsOf([...added, ...changed].map((c) => c.message.id)) : new Map<number, number>();
+    const seen = (rows: typeof added) => rows.map((row) => this.withJoins(shown(row), joins));
     return {
-      messages: this.store.messagesAfter(afterId, most).map(shown),
+      messages: seen(added),
       change: changed.at(-1)?.change ?? this.store.lastChange(),
-      ...(changed.length === 0 ? {} : { changed: changed.map(shown) }),
+      ...(changed.length === 0 ? {} : { changed: seen(changed) }),
     };
   }
 

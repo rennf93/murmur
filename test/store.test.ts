@@ -559,7 +559,7 @@ describe('Store', () => {
     });
     expect(store.sessionById(a)).toEqual({
       id: a, client: 'claude', cliSessionId: 'c1', handle: 'h', hostPid: 10, hostStart: 'T', hostMachine: null, hostLabel: null, hostFingerprint: null,
-      transcriptPath: '/t', cwd: '/w', state: null, stateAt: null, pinned: false, displacedFrom: null, renamedFrom: null, start: null, startedAt: 5, updatedAt: 5,
+      transcriptPath: '/t', cwd: '/w', state: null, stateAt: null, pinned: false, displacedFrom: null, renamedFrom: null, start: null, turnFrom: null, startedAt: 5, updatedAt: 5,
     });
     expect(store.sessionById(999)).toBeNull();
     expect(store.sessionByCliId('claude', 'c1')?.id).toBe(a);
@@ -583,7 +583,7 @@ describe('Store', () => {
     });
     expect(store.sessionById(a)).toEqual({
       id: a, client: 'gemini', cliSessionId: 'c2', handle: 'h', hostPid: 11, hostStart: 'U', hostMachine: 'mac#1', hostLabel: 'mac', hostFingerprint: 'f'.repeat(32),
-      transcriptPath: null, cwd: null, state: 'busy', stateAt: 20, pinned: true, displacedFrom: 'old', renamedFrom: null, start: null, startedAt: 5, updatedAt: 30,
+      transcriptPath: null, cwd: null, state: 'busy', stateAt: 20, pinned: true, displacedFrom: 'old', renamedFrom: null, start: null, turnFrom: null, startedAt: 5, updatedAt: 30,
     });
   });
 
@@ -1363,6 +1363,25 @@ describe('what a group is for', () => {
     ]);
   });
 
+  it('upgrades a session and an open question of an older one: no turn seen, and loose where it answers nothing', () => {
+    store.upsertPeer('ann', null, null, false, 1);
+    const threadId = store.createThread('ann', 1);
+    const parent = appendMessage(threadId, { sender: 'ann' }).id;
+    const bare = appendMessage(threadId, { sender: 'ann', kind: 'question' }).id;
+    const under = appendMessage(store.createThread('ann', 2), { sender: 'ann', kind: 'question' }).id;
+    store.close();
+    const old = new Database(dbPath);
+    old.exec('UPDATE messages SET in_reply_to = ' + String(parent) + ' WHERE id = ' + String(under) + '; ALTER TABLE sessions DROP COLUMN turn_from; ' +
+      'ALTER TABLE messages DROP COLUMN joins; ALTER TABLE open_questions DROP COLUMN loose; ' +
+      "INSERT INTO sessions (client, handle, host_pid, host_start, started_at, updated_at) VALUES ('claude', 'ann', 1, 'x', 1, 1); " +
+      'INSERT INTO open_questions (session_id, thread_id, message_id, fresh, window) SELECT 1, thread_id, id, 0, 0 FROM messages WHERE id IN (' +
+      String(bare) + ', ' + String(under) + '); PRAGMA user_version = 6');
+    old.close();
+    store = Store.open(dbPath);
+    expect(store.sessionById(1)!.turnFrom).toBeNull();
+    expect(store.openQuestions(1).map((q) => [q.messageId, q.loose])).toEqual([[bare, true], [under, false]]);
+  });
+
   it('keeps all of it over a rename of the group and drops all of it with the group', () => {
     setUp();
     store.renameGroup('crew', 'team');
@@ -1504,7 +1523,7 @@ describe('a database from before questions stayed in their thread', () => {
     for (let opened = 0; opened < 2; opened += 1) {
       store = Store.open(dbPath);
       const [session] = store.sessionsForHandle('ann');
-      expect(store.openQuestions(session!.id)).toEqual([{ threadId, root: 0, messageId: id, fresh: false, window: false }]);
+      expect(store.openQuestions(session!.id)).toEqual([{ threadId, root: 0, messageId: id, fresh: false, window: false, loose: true }]);
       // What was stored counts as seen; the owner has no marks.
       expect([store.toldSeq('ann', threadId), store.toldSeq('boss', threadId)]).toEqual([0, null]);
       store.close();
@@ -1814,8 +1833,8 @@ describe('the conversation of a message', () => {
     expect(read('SELECT COUNT(*) AS n FROM messages m JOIN messages p ON p.id = m.in_reply_to WHERE m.root <> p.root')).toEqual([{ n: 0 }]);
     expect(read('SELECT COUNT(*) AS n FROM messages WHERE root IS NULL OR (in_reply_to IS NULL AND root <> id)')).toEqual([{ n: 0 }]);
     expect(after[1]).toEqual([
-      { session_id: 1, thread_id: first, root: 0, message_id: question, fresh: 0, window: 0 },
-      { session_id: 2, thread_id: own, root: 0, message_id: other, fresh: 1, window: 1 },
+      { session_id: 1, thread_id: first, root: 0, message_id: question, fresh: 0, window: 0, loose: 1 },
+      { session_id: 2, thread_id: own, root: 0, message_id: other, fresh: 1, window: 1, loose: 1 },
     ]);
     store.close();
     store = Store.open(dbPath);
@@ -1932,7 +1951,7 @@ describe('what has happened since in a channel or a general thread', () => {
 
   it('keeps one open question a session and conversation', () => {
     const { threadId, asks } = two("direct = 'ann'");
-    for (const id of asks) store.putOpenQuestion(1, threadId, id, false);
+    for (const id of asks) store.putOpenQuestion(1, threadId, id, false, true);
     expect(store.openQuestions(1).map((q) => [q.root, q.messageId])).toEqual(asks.map((id) => [id, id]));
     store.dropOpenQuestion(1, threadId, asks[0]);
     expect(store.openQuestions(1).map((q) => q.messageId)).toEqual([asks[1]]);

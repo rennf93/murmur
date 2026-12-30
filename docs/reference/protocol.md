@@ -138,6 +138,7 @@ The first is for a session on the broker's machine, the second for one on anothe
 - Verdict: `agree`, `disagree`, `info`, `choice`.
 - Delivery mode: `push`, `notify`, `silent`.
 - Message kind: `decision`, `pivot`, `action`, `question`, `answer`, `status`, `blocker`, `fyi` (`kind` and `supersedes` on every message summary, null when unset).
+- `joins` (on a message summary, for the owner's connection only, absent otherwise): the id of the message this question took in, the one its session sent just before it in the same turn. In the `tail` answer, in thread views and in the live stream. See [Questions a session asks you](../concepts.md#questions-a-session-asks-you).
 - Presence: `online`, `busy`, `idle`, `offline`, `presumed-offline`.
 - CLI name: `claude`, `codex`, `gemini`, `zcode`, `opencode`, `hummin`, `other`.
 

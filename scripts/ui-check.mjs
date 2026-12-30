@@ -631,7 +631,74 @@ const FILES_NARROW = ['size:320', ...filesDo(`${FILES_SENT} f.choose([f.text('${
   for (const s of document.querySelectorAll('.tv-scroll, .dock, .msg, .tray, body')) {
     if (s.scrollWidth > s.clientWidth) throw new Error(s.className + ' can be pushed ' + (s.scrollWidth - s.clientWidth) + ' px sideways');
   }`)];
+// A question and what its session sent just before it: one card, in the demo's own pair and in one that arrives.
+const JOINED = (path) => `go:(async () => {
+  const { conversation, thread } = await import('/links.js');
+  // Only the small ones are read: some threads of the demo hold hundreds of messages.
+  for (const t of (await (await fetch('/api/threads?limit=200')).json()).filter((x) => x.messages < 10)) {
+    const { messages } = await (await fetch('/api/thread?full=1&threadId=' + t.threadId)).json();
+    const q = messages.find((m) => m.joins);
+    // An address to load has no slash in front.
+    if (q) return (${path})(q, messages.find((m) => !m.inReplyTo).id).slice(1);
+  }
+  throw new Error('the demo holds no question with a message in it');
+})()`;
+const JOINED_TALK = JOINED('(q, root) => conversation(q.threadId, root)');
+const ONE_CARD = `run:(() => {
+  const fold = document.querySelector('#conv-col details.msg-before');
+  if (document.querySelector('#conv-col article#' + fold.id)) throw new Error('what was sent before has a card too');
+  if (!fold.querySelector('summary').textContent.startsWith('Sent just before: Dropped.')) throw new Error('the line does not say it');
+  for (const s of document.querySelectorAll('.tv-scroll, .msg, body')) if (s.scrollWidth > s.clientWidth + 1) throw new Error(s.className + ' is pushed sideways');
+})()`;
+const ARRIVES = `(async () => {
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const { state } = await import('/state.js');
+  const { conversation } = await import('/links.js');
+  const root = murmurDemo.post(180, 'api-lead', 'Rate limits: the headers are ready.', { [state.owner]: 'acknowledged' });
+  const mine = murmurDemo.post(180, state.owner, 'Go on.', { 'api-lead': 'acknowledged' }, { inReplyTo: root.id });
+  const did = murmurDemo.post(180, 'api-lead', 'Merged.\\nThe build is green.', { [state.owner]: 'delivered' }, { inReplyTo: mine.id, kind: 'answer' });
+  const ask = (at) => {
+    did.deliveries[0].state = 'acknowledged';
+    // Overview shows its oldest questions.
+    murmurDemo.post(180, 'api-lead', 'Shall I tag it?', { [state.owner]: 'delivered' }, { inReplyTo: mine.id, kind: 'question', joins: did.id, at });
+  };
+  return { until, root, did, ask, conversation };
+})()`;
+// The conversation is open and the box holds words when the question comes.
+const LIVE = `run:(async () => {
+  const a = await ${ARRIVES};
+  const { chatTo } = await import('/jump.js');
+  chatTo(a.conversation(180, a.root.id), { conv: true });
+  const card = await a.until('the card', () => document.querySelector('#conv-col article#c-' + a.did.id));
+  const box = await a.until('the box', () => document.querySelector('#tv-conv textarea'));
+  box.focus();
+  box.value = 'half a sentence';
+  a.ask();
+  await a.until('the fold', () => document.querySelector('#conv-col details#c-' + a.did.id));
+  if (card.isConnected) throw new Error('the card did not fold in');
+  if (document.activeElement !== box || box.value !== 'half a sentence') throw new Error('the box lost the focus or its words');
+})()`;
+const JOINED_OVERVIEW = `run:(async () => {
+  const a = await ${ARRIVES};
+  a.ask(1);
+  const { loadInbox } = await import('/store.js');
+  await loadInbox();
+  const row = await a.until('the question', () => [...document.querySelectorAll('.ask')].find((n) => n.textContent.includes('Shall I tag it?')));
+  if ([...document.querySelectorAll('.ask')].some((n) => n.textContent.includes('Merged.'))) throw new Error('two rows stand');
+  row.querySelector('[aria-expanded]').click();
+  const link = await a.until('the link', () => [...row.querySelectorAll('.ans-q a')].find((n) => n.textContent === 'Sent just before'));
+  if (!link.pathname.endsWith('/chat/t180/m' + a.did.id)) throw new Error('it leads to ' + link.pathname);
+})()`;
 const STATES = [
+  ['joins-card', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', ONE_CARD], '#tv-conv'],
+  ['joins-card-small', 'chat/t180', '.msg', ['size:320', JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', ONE_CARD], '#tv-conv'],
+  ['joins-open', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', '#conv-col .msg-before[open]', ONE_CARD], '#tv-conv'],
+  ['joins-linked', 'chat/t180', '.msg', [JOINED('(q) => thread(q.threadId, q.joins)'), '#conv-col .msg-before[open]'], '#tv-conv'],
+  ['joins-arrives', 'chat/t180', '.msg', [LIVE], '#tv-conv'],
+  ['joins-overview', 'overview', '.att', [JOINED_OVERVIEW], '.ans'],
   ['answers-whole', 'overview', '.ans-b', ['run:' + WHOLE]],
   ['answers-enter-held', 'overview', '.ans-b', ['run:' + SPY, 'hold:.ans-b', '.ans-b.going', `run:(() => {
     if (sessionStorage.getItem('answers')) throw new Error('a key held down sent the answer');
@@ -1003,9 +1070,15 @@ async function notices({ newPage, send }) {
   await shown('', reply);
   const next = await ask('And then?');
   await shown('api-lead in @team-api | And then? | murmur-thread-180', next);
+  // What a question took in is done: the notice is the question's, once.
+  const joined = await run(`(async () => { const { state } = await import('/state.js');
+    const m = window.murmurDemo.post(180, 'api-lead', 'Which of the two?', { [state.owner]: 'delivered' }, { kind: 'question', joins: ${next} });
+    await fetch('/api/ack', { method: 'POST', body: JSON.stringify({ ids: [${next}] }) });
+    return m.id; })()`);
+  await shown('api-lead in @team-api | Which of the two? | murmur-thread-180', joined);
   await goto('groups');
   await new Promise((done) => setTimeout(done, 1000));
-  await shown('api-lead in @team-api | And then? | murmur-thread-180', next);
+  await shown('api-lead in @team-api | Which of the two? | murmur-thread-180', joined);
 }
 async function check({ newPage, listeners, send }, size, [link, file, ready], state) {
   const where = `${state?.[0] ?? link} at ${String(size.width)}${size.text ? ` with ${String(size.text)} px text` : ''}`;

@@ -88,6 +88,8 @@ const nodeOf = (id) => $('#c-' + id, el.view) || $('#m-' + id, el.view);
 export function scrollToMsg(id, flash, at) {
   const c = nodeOf(id);
   if (!c) { toast('m' + id + ' is not in this window of the thread.', 'info'); return; }
+  // What is folded inside a question opens.
+  c.open = true;
   c.scrollIntoView({ block: 'center', behavior: at || (reduced ? 'auto' : 'smooth') });
   if (flash) { c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1300); }
 }

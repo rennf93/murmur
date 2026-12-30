@@ -29,7 +29,7 @@ export const json = (body: unknown, status = 200): Response => new Response(JSON
 const question = (id: number, threadId = 1): Message => ({ id, threadId, sender: 'alpha', kind: 'question', firstLine: 'Question ' + String(id), createdAt: id });
 
 /** says: the text of every message, null where the broker does not give it. line: the first line, where it is not the usual one. */
-export async function attention(ids: number[], { drafts = {}, says, line }: { drafts?: Record<string, unknown>; says?: string | null; line?: string } = {}): Promise<Attention> {
+export async function attention(ids: number[], { drafts = {}, says, line, joins }: { drafts?: Record<string, unknown>; says?: string | null; line?: string; joins?: number } = {}): Promise<Attention> {
   vi.useFakeTimers({ now: 1_000_000 });
   vi.resetModules();
   const body = fakeBrowser();
@@ -47,7 +47,7 @@ export async function attention(ids: number[], { drafts = {}, says, line }: { dr
     asked.push(o.method + ' ' + path);
     if (path === 'reply') { sent.push(JSON.parse(o.body!)); return reply.answer(); }
     if (path === 'inbox') return json({ threads: threads(), unreadTotal: listed.size });
-    if (path === 'thread' && broker.says !== null) return json({ messages: ids.map((id) => ({ id, body: broker.says ?? 'Question ' + String(id) })), replyTo: ['alpha'] });
+    if (path === 'thread' && broker.says !== null) return json({ messages: ids.map((id) => ({ id, body: broker.says ?? 'Question ' + String(id), joins })), replyTo: ['alpha'] });
     if (path === 'ack') return json({ acknowledged: [] });
     return json({}, 500);
   });

@@ -53,6 +53,8 @@ export interface SessionRow {
   renamedFrom: string | null;
   // The message that started the turn, or null.
   start: number | null;
+  // The newest message when the turn that runs began; null: none began since this is kept.
+  turnFrom: number | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -214,6 +216,7 @@ interface SessionRecord {
   displaced_from: string | null;
   renamed_from: string | null;
   start: number | null;
+  turn_from: number | null;
   started_at: number;
   updated_at: number;
 }
@@ -580,6 +583,12 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['about_seen', 'note', 'INTEGER NOT NULL DEFAULT 0'],
   ['group_seen', 'message_id', 'INTEGER'],
   ['group_seen', 'note', 'INTEGER NOT NULL DEFAULT 0'],
+  // The newest message when the turn began.
+  ['sessions', 'turn_from', 'INTEGER'],
+  // The message a question to the owner took in.
+  ['messages', 'joins', 'INTEGER'],
+  // 1: the question was asked under no message, which its parent no longer tells once it took one in.
+  ['open_questions', 'loose', 'INTEGER NOT NULL DEFAULT 0'],
   // The session whose one channel with the owner the thread is.
   ['threads', 'direct', 'TEXT'],
   // Opened without a topic.
@@ -843,6 +852,7 @@ function toSessionRow(r: SessionRecord): SessionRow {
     displacedFrom: r.displaced_from,
     renamedFrom: r.renamed_from,
     start: r.start,
+    turnFrom: r.turn_from,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
   };
@@ -1136,7 +1146,7 @@ export class Store {
         db.exec('ALTER TABLE open_questions RENAME TO open_questions_old');
         db.exec(
           'CREATE TABLE open_questions (session_id INTEGER NOT NULL, thread_id INTEGER NOT NULL, root INTEGER NOT NULL DEFAULT 0, ' +
-          'message_id INTEGER NOT NULL, fresh INTEGER NOT NULL, window INTEGER NOT NULL, PRIMARY KEY (session_id, thread_id, root))',
+          'message_id INTEGER NOT NULL, fresh INTEGER NOT NULL, window INTEGER NOT NULL, loose INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session_id, thread_id, root))',
         );
         db.exec('INSERT INTO open_questions (session_id, thread_id, message_id, fresh, window) SELECT session_id, thread_id, message_id, fresh, window FROM open_questions_old');
         db.exec('DROP TABLE open_questions_old');
@@ -1181,8 +1191,8 @@ export class Store {
       }
       // An older version keeps the one open question of a session in its row. Each time, for it may run in between.
       db.exec(
-        'INSERT OR REPLACE INTO open_questions (session_id, thread_id, message_id, fresh, window) ' +
-        'SELECT s.id, m.thread_id, m.id, 0, 0 FROM sessions s JOIN messages m ON m.id = s.ask_id; ' +
+        'INSERT OR REPLACE INTO open_questions (session_id, thread_id, message_id, fresh, window, loose) ' +
+        'SELECT s.id, m.thread_id, m.id, 0, 0, m.in_reply_to IS NULL FROM sessions s JOIN messages m ON m.id = s.ask_id; ' +
         'UPDATE sessions SET ask_id = NULL WHERE ask_id IS NOT NULL',
       );
       if ((db.pragma('user_version', { simple: true }) as number) < 4) {
@@ -1207,6 +1217,7 @@ export class Store {
       if ((db.pragma('user_version', { simple: true }) as number) < 7) {
         // Told used to be read from the deliveries too: recorded once, so nobody is told twice.
         db.exec(FILL_ABOUT_SEEN_SQL);
+        db.exec('UPDATE open_questions SET loose = 1 WHERE EXISTS (SELECT 1 FROM messages WHERE id = message_id AND in_reply_to IS NULL)');
         db.pragma('user_version = 7');
       }
       // Replies an older version left at delivered count as read. Idempotent.
@@ -2798,17 +2809,38 @@ export class Store {
   }
 
   // root: the conversation in a channel or a general thread, else 0.
-  openQuestions(sessionId: number): Array<{ threadId: number; root: number; messageId: number; fresh: boolean; window: boolean }> {
-    const recs = this.stmt('SELECT thread_id, root, message_id, fresh, window FROM open_questions WHERE session_id = ? ORDER BY message_id')
-      .all(sessionId) as Array<{ thread_id: number; root: number; message_id: number; fresh: number; window: number }>;
-    return recs.map((r) => ({ threadId: r.thread_id, root: r.root, messageId: r.message_id, fresh: r.fresh === 1, window: r.window === 1 }));
+  openQuestions(sessionId: number): Array<{ threadId: number; root: number; messageId: number; fresh: boolean; window: boolean; loose: boolean }> {
+    const recs = this.stmt('SELECT thread_id, root, message_id, fresh, window, loose FROM open_questions WHERE session_id = ? ORDER BY message_id')
+      .all(sessionId) as Array<{ thread_id: number; root: number; message_id: number; fresh: number; window: number; loose: number }>;
+    return recs.map((r) => ({ threadId: r.thread_id, root: r.root, messageId: r.message_id, fresh: r.fresh === 1, window: r.window === 1, loose: r.loose === 1 }));
   }
 
-  putOpenQuestion(sessionId: number, threadId: number, messageId: number, window: boolean): void {
+  putOpenQuestion(sessionId: number, threadId: number, messageId: number, window: boolean, loose: boolean): void {
     this.stmt(
-      'INSERT OR REPLACE INTO open_questions (session_id, thread_id, root, message_id, fresh, window) VALUES (?, ?, ' +
-      'coalesce((SELECT m.root FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ? AND ' + CONV_SQL + '), 0), ?, 1, ?)',
-    ).run(sessionId, threadId, messageId, messageId, window ? 1 : 0);
+      'INSERT OR REPLACE INTO open_questions (session_id, thread_id, root, message_id, fresh, window, loose) VALUES (?, ?, ' +
+      'coalesce((SELECT m.root FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ? AND ' + CONV_SQL + '), 0), ?, 1, ?, ?)',
+    ).run(sessionId, threadId, messageId, messageId, window ? 1 : 0, loose ? 1 : 0);
+  }
+
+  lastMessageId(): number {
+    return (this.stmt('SELECT MAX(id) AS n FROM messages').get() as { n: number | null }).n ?? 0;
+  }
+
+  // The last message the sender sent after that one.
+  lastSentSince(sender: string, after: number): MessageRow | null {
+    const rec = this.stmt('SELECT * FROM messages WHERE id > ? AND sender = ? ORDER BY id DESC LIMIT 1').get(after, sender) as MessageRecord | undefined;
+    return rec === undefined ? null : toMessageRow(rec);
+  }
+
+  setJoins(messageId: number, joins: number): void {
+    this.stmt('UPDATE messages SET joins = ? WHERE id = ?').run(joins, messageId);
+  }
+
+  // What each of these messages took in, for those that did.
+  joinsOf(ids: number[]): Map<number, number> {
+    const rows = this.stmt('SELECT id, joins FROM messages WHERE joins IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(ids)) as Array<{ id: number; joins: number }>;
+    return new Map(rows.map((r) => [r.id, r.joins]));
   }
 
   dropOpenQuestion(sessionId: number, threadId: number, root = 0): void {
@@ -3391,6 +3423,7 @@ export class Store {
       pinned?: 0 | 1;
       displacedFrom?: string | null;
       start?: number | null;
+      turnFrom?: number;
       updatedAt?: number;
     },
   ): void {
@@ -3409,6 +3442,7 @@ export class Store {
       ['pinned', 'pinned'],
       ['displacedFrom', 'displaced_from'],
       ['start', 'start'],
+      ['turnFrom', 'turn_from'],
       ['updatedAt', 'updated_at'],
     ];
     const sets: string[] = [];

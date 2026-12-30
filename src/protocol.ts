@@ -137,6 +137,8 @@ export type OwnerBy = 'dashboard' | 'command';
 export interface MessageSummary {
   // Only in the owner's thread answer.
   pinned?: true;
+  // Only for the owner: the message this question took in, the one its session sent just before it in the same turn.
+  joins?: number;
   id: number;
   threadId: number;
   seq: number;

@@ -57,8 +57,11 @@ export async function loadQuestion(an) {
     // The row says the subject already.
     const [first, ...rest] = text.split('\n');
     const more = first.trim() === item.firstLine.trim() ? rest.join('\n').trim() : text;
-    an.question.replaceChildren(...(more ? [bodyBlock(more)] : []), ...(msg.files ? [fileRow(msg.files)] : []));
-    an.question.hidden = !more && !msg.files;
+    // What the question took in is done, so it has no row here: this is the way to it.
+    const before = msg.joins ? h('p', null, h('a', { class: 'lk', href: thread(item.threadId, msg.joins), tip: 'Read what was sent just before this question',
+      text: 'Sent just before' })) : null;
+    an.question.replaceChildren(...(before ? [before] : []), ...(more ? [bodyBlock(more)] : []), ...(msg.files ? [fileRow(msg.files)] : []));
+    an.question.hidden = !before && !more && !msg.files;
     an.reply.to = res.replyTo || null;
     an.reply.canChoice = an.reply.canChoice || /^\s*CHOICE\b/i.test(text) || /CHOICE\s*</.test(text);
     paintWho(an);

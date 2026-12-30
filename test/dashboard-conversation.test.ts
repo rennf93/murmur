@@ -8,20 +8,24 @@ class Node {
   inert = false;
   classList = { add: (...names: string[]) => { this.marks.push(...names); } };
   marks: string[] = [];
+  open = false;
+  focused = 0;
   constructor(readonly attrs: Record<string, unknown> = {}) {}
   append(...kids: unknown[]): void { for (const k of kids.filter((x) => x instanceof Node) as Node[]) { k.parent = this; this.kids.push(k); } }
   replaceChildren(...kids: unknown[]): void { this.kids = []; this.append(...kids); }
   replaceWith(): void {}
   insertBefore(k: Node): void { this.append(k); }
   remove(): void { this.parent!.kids = this.parent!.kids.filter((k) => k !== this); }
-  contains(): boolean { return false; }
+  contains(other: Node | null): boolean { return other !== null && (other === this || this.kids.some((k) => k.contains(other))); }
+  get children(): Node[] { return this.kids; }
+  getBoundingClientRect(): { top: number; bottom: number } { return { top: 0, bottom: 1 }; }
   addEventListener(): void {}
   scrollIntoView(): void {}
   scrollTo(): void {}
-  focus(): void {}
+  focus(): void { this.focused++; }
   getClientRects(): object[] { return [{}]; }
   find(sel: string): Node | null {
-    if (sel.startsWith('#') ? this.attrs.id === sel.slice(1) : String(this.attrs.class ?? '').split(' ').includes(sel.slice(1))) return this;
+    if (sel.startsWith('#') ? this.attrs.id === sel.slice(1) : String(this.attrs.class ?? '').split(' ').includes(sel.replace(/^\./, ''))) return this;
     for (const k of this.kids) { const found = k.find(sel); if (found) return found; }
     return null;
   }
@@ -34,6 +38,7 @@ const M = (id: number, threadId = 1, inReplyTo: number | null = null) => ({ id, 
 const CONVERSATIONS = [[M(10)], [M(20), M(21, 1, 20)], [M(5)], [M(3, 9), M(4, 9, 3)]];
 
 interface Keys { key: string; defaultPrevented: boolean; preventDefault: () => void }
+type Msg = ReturnType<typeof M> & { joins?: number };
 async function at(path: string, state: object | null = null, search = '') {
   const page = path.startsWith('/group') ? 'group' : 'chat';
   const location = { pathname: path, search, href: 'http://localhost' + path, hash: '' };
@@ -43,7 +48,8 @@ async function at(path: string, state: object | null = null, search = '') {
   vi.stubGlobal('location', location);
   vi.stubGlobal('history', history);
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
-  vi.stubGlobal('document', { activeElement: null, body: null, documentElement: { dataset: { root: '/' } }, querySelector: () => null, addEventListener: (_t: string, fn: (e: Keys) => void) => keys.push(fn) });
+  const page_ = { activeElement: null as Node | null };
+  vi.stubGlobal('document', { get activeElement() { return page_.activeElement; }, body: null, documentElement: { dataset: { root: '/' } }, querySelector: () => null, addEventListener: (_t: string, fn: (e: Keys) => void) => keys.push(fn) });
   vi.stubGlobal('requestAnimationFrame', (fn: () => void) => fn());
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   const view = new Node();
@@ -66,11 +72,21 @@ async function at(path: string, state: object | null = null, search = '') {
   } }));
   // Chat shows what a new address asks for; another thread it loads anew.
   let asChat = async (): Promise<void> => undefined;
+  let talkOf: { add: (root: number, m: Msg) => void } | null = null;
+  // What a question took in stands in its card, which the real cards.js draws.
+  const folded = (list: Msg[]) => {
+    const before = new Map(list.flatMap((m) => (m.joins ? [[m.id, list.find((x) => x.id === m.joins)!]] : [])));
+    return { shown: list.filter((m) => ![...before.values()].includes(m)), before };
+  };
   vi.doMock('../dashboard/cards.js', () => ({ addressOf: (id: number, o: { c?: number; m?: number } = {}) => {
     const tail = o.c ? 'c' : o.m ? 'm' : '';
     if (page !== 'chat') return location.pathname + (tail && '?' + tail + '=' + (o.c ?? o.m));
     return '/chat/t' + id + (tail && '/' + tail + (o.c ?? o.m));
-  }, card: (m: { id: number }) => new Node({ id: 'c-' + m.id }), fit: () => undefined, linkTalk: () => undefined, sinceLine: () => undefined, takeFresh: () => undefined }));
+  }, card: (m: Msg, o: { before?: Msg }) => {
+    const n = new Node({ id: 'c-' + m.id });
+    if (o.before) n.append(new Node({ id: 'c-' + o.before.id, class: 'msg-before' }), new Node({ class: 'summary' }));
+    return n;
+  }, fit: () => undefined, folded, linkTalk: (t: typeof talkOf) => { talkOf = t; }, sinceLine: () => undefined, takeFresh: () => undefined }));
   vi.doMock('../dashboard/dock.js', () => ({ buildDock: () => ({ node: new Node({ class: 'dock' }), handle: { aim: () => undefined, reply: () => undefined } }) }));
   vi.doMock('../dashboard/jump.js', () => ({ chatTo: (to: string, o: { replace?: boolean; conv?: boolean }) => { calls.chatTo.push([to, o]); go(o.replace ? history.state ?? {} : o.conv ? { conv: true } : {}, to); if (to.startsWith('/chat/t1')) queueMicrotask(() => void asChat()); },
     scrollToMsg: (id: number) => calls.scrolled.push(id) }));
@@ -89,7 +105,7 @@ async function at(path: string, state: object | null = null, search = '') {
   const shown = () => (view.find('#tv-conv') ? thread.conv!.root : null);
   const settle = () => new Promise((done) => { setTimeout(done, 0); });
   const escape = () => { for (const fn of keys) fn({ key: 'Escape', defaultPrevented: false, preventDefault: () => undefined }); };
-  return { thread, talk, calls, shown, settle, escape, history, location, view };
+  return { thread, talk, calls, shown, settle, escape, history, location, view, add: (root: number, m: Msg) => talkOf!.add(root, m), focus: page_ };
 }
 
 describe('where an address of a thread lands', () => {
@@ -178,5 +194,31 @@ describe('opening and leaving a conversation', () => {
     const page = await at('/chat/t1');
     page.escape();
     expect(page.history.back).not.toHaveBeenCalled();
+  });
+});
+
+describe('a question that comes in while its conversation is open', () => {
+  it.each<[string, boolean]>([['with the focus elsewhere', false], ['with the focus on what was sent before', true]])(
+    'takes the card of what was sent before it %s', async (_n, held) => {
+      const page = await at('/chat/t1/c20');
+      await page.talk.route();
+      await page.settle();
+      const col = page.view.find('#conv-col')!;
+      const card = col.find('#c-21')!;
+      page.focus.activeElement = held ? card : null;
+      page.add(20, { ...M(22, 1, 20), joins: 21 });
+      const question = col.find('#c-22')!;
+      expect([col.kids.includes(card), question.find('#c-21') !== null, question.find('.summary')!.focused]).toEqual([false, true, held ? 1 : 0]);
+    });
+
+  it('opens what is folded when a link names it', async () => {
+    const page = await at('/chat/t1/c20');
+    await page.talk.route();
+    await page.settle();
+    page.add(20, { ...M(22, 1, 20), joins: 21 });
+    page.location.pathname = '/chat/t1/m21';
+    await page.talk.route();
+    await page.settle();
+    expect(page.view.find('#c-22')!.find('#c-21')!.open).toBe(true);
   });
 });

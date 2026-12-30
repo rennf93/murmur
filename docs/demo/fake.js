@@ -72,6 +72,7 @@ function post(threadId, sender, body, to, o = {}) {
     id: nextMessage++, threadId, seq: inThread(threadId).length, sender, body,
     references: o.references || [], inReplyTo: o.inReplyTo || null, verdict: o.verdict || null,
     kind: o.kind || null, supersedes: o.supersedes || null, groups: o.groups || [], ...(o.everyone ? { everyone: true } : {}), notice: o.quiet === true,
+    ...(o.joins ? { joins: o.joins } : {}),
     mode: o.mode || (o.kind === 'fyi' || o.kind === 'status' ? 'notify' : 'push'),
     createdAt: o.at || Date.now(),
     deliveries: Object.entries(to).map(([recipient, state]) => ({ recipient, state })),
@@ -481,13 +482,20 @@ function deeper(b) {
   };
 }
 
+// What a session sent just before it asked stands inside the question.
+const dropped = threadStarting('May I drop the unused index');
+const yes = inThread(dropped).at(-1);
+const did = post(dropped, 'schema-check', 'Dropped. The region report went from 9 s to 40 ms.', { [OWNER]: 'acknowledged' }, { inReplyTo: yes.id, kind: 'answer', at: ago(5170) });
+const too = post(dropped, 'schema-check', 'Shall I drop the one on orders.status too?', { [OWNER]: 'replied' }, { inReplyTo: yes.id, kind: 'question', joins: did.id, at: ago(5169) });
+post(dropped, OWNER, 'No, keep it.', { 'schema-check': 'acknowledged' }, { inReplyTo: too.id, kind: 'answer', at: ago(5160) });
+
 /* ---------- what one message or thread looks like ---------- */
 
 const summary = (m) => ({
   id: m.id, threadId: m.threadId, seq: m.seq, sender: m.sender, firstLine: firstLine(m.body), truncated: false,
   references: m.references, isReply: m.inReplyTo !== null, inReplyTo: m.inReplyTo, verdict: m.verdict, via: null,
   kind: m.kind, supersedes: m.supersedes, groups: m.groups, createdAt: m.createdAt, ...(m.sender === OWNER && !m.notice ? { owner: 'dashboard' } : {}),
-  ...(m.everyone ? { everyone: true } : {}), ...(m.files ? { files: m.files } : {}),
+  ...(m.everyone ? { everyone: true } : {}), ...(m.files ? { files: m.files } : {}), ...(m.joins ? { joins: m.joins } : {}),
 });
 const full = (m) => ({ ...summary(m), body: m.body });
 const info = (threadId) => ({ threadId, ...threads.get(threadId), ...shown(threadId) });
