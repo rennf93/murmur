@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- In the dashboard a press counts when what you press changes at that moment, on every page and with the mouse, a finger or the space bar. Before, nothing happened, for example on **Health** when a session went from idle to working. News now waits until you let go, five seconds at most.
+
 ## [0.21.0] - 2026-12-30
 
 ### Added

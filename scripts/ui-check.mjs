@@ -896,6 +896,14 @@ const SAME_ROWS = `run:(async () => {
   redraw('health');
   if (!row.isConnected) throw new Error('the machines are drawn anew though they say the same');
 })()`;
+// The server answers that a session went from working to idle or back, and the page draws it.
+const changes = (part) => `void import('/api.js').then(async ({ api }) => {
+  const { redraw, state } = await import('/state.js');
+  await api('/api/status');
+  const p = state.peers.find((x) => ['busy', 'idle'].includes(x.presence));
+  p.presence = p.presence === 'busy' ? 'idle' : 'busy';
+  redraw('${part}', state.thread?.messages.find((m) => window.__pressed.closest('#m-' + m.id + ', #c-' + m.id)));
+})`;
 // A project that keeps its checkpoints here has many of them, and nothing is wrong with it.
 const KEPT_HERE = `(() => {
   const own = [...document.querySelectorAll('.en-agents tbody')].find((t) => t.textContent.includes('docs-site')).textContent;
@@ -1125,6 +1133,11 @@ const STATES = [
   ...DECIDING,
   ...MEMORY_STATES,
   ['health-same-rows', 'health', '.mach', [SAME_ROWS]],
+  ['press-health', 'health', '.mach .plus', ['changing:health .mach .plus']],
+  ['press-people', 'chat?list=people', '.peer-more', ['changing:people .peer-more']],
+  ['press-list', 'chat?list=threads', '#kind-btn', ['changing:list #kind-btn']],
+  ['press-head', 'chat/t180', '#tv-more', ['changing:thread-head #tv-more']],
+  ['press-message', 'chat/t180', '.msg', ['changing:foot .msg-acts [data-k="reply"]']],
   ['joins-card', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', ONE_CARD], '#tv-conv'],
   ['joins-card-small', 'chat/t180', '.msg', ['size:320', JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', ONE_CARD], '#tv-conv'],
   ['joins-open', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', '#conv-col .msg-before[open]', ONE_CARD], '#tv-conv'],
@@ -1928,6 +1941,30 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
     await loaded;
     await run(HELPERS);
   };
+  // What is pressed changes before the release: the press counts all the same, and the change is drawn right after it.
+  const changing = async (part, selector) => {
+    const left = { button: 'left', clickCount: 1 };
+    const space = (type) => page('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32, ...(type === 'keyDown' ? { text: ' ' } : {}) });
+    const finger = (type, points) => page('Input.dispatchTouchEvent', { type, touchPoints: points });
+    const ways = { 'the mouse': [(at) => mouse(at.x, at.y, 'mousePressed', left), (at) => mouse(at.x, at.y, 'mouseReleased', left)],
+      'the space bar': [() => space('keyDown'), () => space('keyUp')],
+      'a finger': [(at) => finger('touchStart', [at]), () => finger('touchEnd', [])] };
+    for (const [way, [down, up]] of Object.entries(ways)) {
+      const at = await run(`(() => { const n = [...document.querySelectorAll(${quoted(selector)})].find((x) => window.__c.seen(x)); if (!n) return null;
+        window.__pressed = n; window.__clicks = 0; n.addEventListener('click', () => window.__clicks++);
+        n.scrollIntoView({ block: 'center', behavior: 'instant' }); n.focus();
+        const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      if (!at) return fail(`nothing to press: ${selector}`);
+      await down(at);
+      await run(changes(part));
+      await wait(300);
+      await up(at);
+      if (!await until('() => window.__clicks === 1', 600)) fail(`a press with ${way} on ${selector} is lost when it changes`);
+      if (!await until('() => !window.__pressed.isConnected', 600)) fail(`the change is not drawn after a press with ${way} on ${selector}`);
+      if (await run(`!!document.querySelector('.menu:not(.out)')`)) await key('Escape', 27);
+      await wait(300);
+    }
+  };
   // A handle out of sight, as on a phone, is left alone.
   const tap = async (selector) => {
     const at = await run(`(() => { const r = document.querySelector(${quoted(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
@@ -1977,6 +2014,7 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
       else if (step.startsWith('drag:')) await drag(...step.slice(5).split(' '));
       else if (step.startsWith('newtab:')) await newTab(step.slice(7));
       else if (step.startsWith('tap:')) await tap(step.slice(4));
+      else if (step.startsWith('changing:')) await changing(...step.slice(9).split(/ (.*)/, 2));
       else if (step.startsWith('key:')) await key(step.slice(4), { ArrowDown: 40 }[step.slice(4)]);
       else if (step === 'touch:') await page('Emulation.setTouchEmulationEnabled', { enabled: true });
       else if (step.startsWith('no:')) {
