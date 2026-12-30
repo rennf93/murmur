@@ -129,7 +129,8 @@ export async function reloadAll() {
   const inbox = loadInbox();
   const groups = loadGroups();
   // Not one of those that say whether the broker is there: one from before pins refuses it.
-  if (asks.includes('pins')) loadPins().catch(() => {});
+  // And after the thread the page opens with: a browser sends six at a time, and the seventh waits for a slow one.
+  if (asks.includes('pins')) setTimeout(() => loadPins().catch(() => {}));
   healthSoon();
   if (started === undefined) {
     started = Promise.all([status, groups]);

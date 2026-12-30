@@ -58,6 +58,26 @@ describe('what is pinned', () => {
   });
 });
 
+describe('the first load', () => {
+  it('asks for the pins after the thread the page opens with', async () => {
+    vi.useFakeTimers();
+    try {
+      await pins(null);
+      const asked: string[] = [];
+      vi.stubGlobal('fetch', async (url: string) => { asked.push(url.replace(/^.*api\//, '').split('?')[0]!); return await new Promise(() => {}); });
+      const load = async <T>(name: string): Promise<T> => await import(new URL('../dashboard/' + name, import.meta.url).href) as T;
+      const { reloadAll } = await load<{ reloadAll: () => Promise<void> }>('store.js');
+      const { api } = await load<{ api: (path: string) => Promise<object> }>('api.js');
+      void reloadAll();
+      // As the thread view does: a step later, not in the same breath.
+      await Promise.resolve();
+      void api('/api/thread?threadId=7');
+      vi.advanceTimersByTime(0);
+      expect(asked.slice(0, 6)).toEqual(['status', 'threads', 'inbox', 'groups', 'thread', 'pins']);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
 describe('a press on a pin', () => {
   it('pins a message, shows it on its button, and takes it off again', async () => {
     let kept: object[] = [MESSAGE];

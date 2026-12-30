@@ -7,6 +7,7 @@ import { thread } from './links.js';
 import { toast } from './windows.js';
 import { loadInbox, markDone, refreshSoon } from './store.js';
 import { bodyBlock } from './body.js';
+import { filesSaid } from './fold.js';
 import { fileRow } from './attached.js';
 import { makeToolbar, sendButton } from './box-tools.js';
 import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent, verdictChoices, withAnswer } from './box.js';
@@ -58,8 +59,11 @@ export async function loadQuestion(an) {
     const [first, ...rest] = text.split('\n');
     const more = first.trim() === item.firstLine.trim() ? rest.join('\n').trim() : text;
     // What the question took in is done, so it has no row here: this is the way to it.
+    // Its files are counted on the link; where it cannot be read, the link stands without them.
+    const held = msg.joins ? (await api('/api/thread?threadId=' + item.threadId + '&messageId=' + msg.joins).catch(() => null))
+      ?.messages.find((x) => x.id === msg.joins) : null;
     const before = msg.joins ? h('p', null, h('a', { class: 'lk', href: thread(item.threadId, msg.joins), tip: 'Read what was sent just before this question',
-      text: 'Sent just before' })) : null;
+      text: 'Sent just before' + filesSaid(held) })) : null;
     an.question.replaceChildren(...(before ? [before] : []), ...(more ? [bodyBlock(more)] : []), ...(msg.files ? [fileRow(msg.files)] : []));
     an.question.hidden = !before && !more && !msg.files;
     an.reply.to = res.replyTo || null;

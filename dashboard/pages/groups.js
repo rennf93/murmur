@@ -31,7 +31,7 @@ function groupRow(g, stale) {
   const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
   const row = h('tr', null,
     h('td', null, h('div', { class: 'who' }, groupAv(), h('div', null, nameLink(g), g.description ? h('small', { class: 'clip', text: g.description }) : null,
-      h('small', { text: liveLine(g) })))),
+      h('small', { class: 'clip', text: liveLine(g) })))),
     cell('Members', 'm-cell', faces(g)),
     cell('Conversation', 'conv-cell', conversation(g)),
     cell('Threads', 'r', count(g.threads)),

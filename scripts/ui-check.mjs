@@ -48,6 +48,12 @@ const PAGES = [
 // what has to show after it. `into`: what the picture is scrolled to. A step that starts with "go:" answers the address to load.
 const ofCommit = (hash) => `go:fetch('/api/commits?hash=${hash}').then((r) => r.json()).then((r) => 'chat/t' + r.commits[0].threads[0].threadId)`;
 // Titles may have 90 characters: put in place of one thread's, before the page's modules ask for anything.
+// A group only the owner starts threads in, made before the page reads the bus.
+const MINE = `document.addEventListener('readystatechange', () => {
+  if (document.readyState !== 'interactive') return;
+  const post = (b) => fetch('/api/groups', { method: 'POST', body: JSON.stringify({ name: 'quarterly-capacity-plans', members: [], ...b }) });
+  post({ action: 'create', members: ['load-tester'] }).then(() => post({ action: 'starters', starters: 'owner' }));
+});`;
 const LONG = 'Daily report slowed by a missing customer index on the orders table of the warehouse copy A';
 const longTitle = `document.addEventListener('readystatechange', () => {
   if (document.readyState !== 'interactive') return;
@@ -861,6 +867,16 @@ const STATES = [
   ['group-about', 'group/team-api/settings', '#group-for', ['run:' + ABOUT], '.group-about'],
   ['group-about-listed', 'groups', '.tbl', [`run:(() => {
     if (!document.querySelector('.tbl').textContent.includes('The shop API')) throw new Error('the list does not say what a group is for');
+  })()`]],
+  // The widest line of the name column, on the narrowest table: cut with its sign.
+  ['groups-mine-cut', 'groups', '.tbl', ['size:768', `init:${MINE}`, 'go:Promise.resolve("groups")', 'a[href$="group/quarterly-capacity-plans"]', `run:(() => {
+    const line = [...document.querySelectorAll('.tbl small')].find((n) => n.textContent.includes('you start threads'));
+    if (getComputedStyle(line).textOverflow !== 'ellipsis' || line.scrollWidth <= line.clientWidth) throw new Error('the line is not cut');
+    if (line.getBoundingClientRect().right > line.closest('td').getBoundingClientRect().right) throw new Error('the line runs past its cell');
+  })()`]],
+  ['right-now-names', 'overview', '.talk-c p', [`run:(() => {
+    const bold = [...document.querySelectorAll('.talk-c p b')];
+    if (!bold.length || bold.some((b) => !b.querySelector('a.who-link[href*="/session/"]'))) throw new Error('a name in the caption leads nowhere');
   })()`]],
   ['group-settings-small', 'group/team-api/settings', '#group-for', ['size:320', `run:(() => {
     const main = document.querySelector('.main');

@@ -247,11 +247,14 @@ describe('a press on an answer', () => {
     expect([p.host.querySelector('.ans-q')!.textContent, p.toasts()]).toEqual(['Shall I drop it?', '']);
   });
 
-  it.each<[string, number | undefined, string[]]>([
-    ['', 3, ['Sent just before /chat/t1/m3']],
-    ['no ', undefined, []],
-  ])('has %sway to what a question took in, above its box', async (_n, joins, links) => {
-    const p = await attention([5], { joins });
+  it.each<[string, number | undefined, number, string[]]>([
+    ['a way', 3, 0, ['Sent just before /chat/t1/m3']],
+    ['a way that counts one file', 3, 1, ['Sent just before (1 file) /chat/t1/m3']],
+    ['a way that counts two files', 3, 2, ['Sent just before (2 files) /chat/t1/m3']],
+    ['a way though its files cannot be read', 3, -1, ['Sent just before /chat/t1/m3']],
+    ['no way', undefined, 0, []],
+  ])('has %s to what a question took in, above its box', async (_n, joins, files, links) => {
+    const p = await attention([5], { joins, files });
     p.button('Answer').click();
     await settle();
     const found = p.host.querySelector('.ans-q')?.querySelectorAll('a') ?? [];
@@ -456,12 +459,15 @@ describe('the answers in Chat', () => {
     expect([p.sent, p.labels()]).toEqual([[{ ids: [5] }], ['Reply']]);
   });
 
-  it('holds what was sent just before a question in one fold, with no actions of its own', async () => {
-    const did: Message = { ...message('Dropped.\nIt took 4 s.', 'acknowledged'), id: 4, inReplyTo: 2 };
+  it.each<[string, object[] | undefined, string]>([
+    ['', undefined, ''],
+    [', and says it carries a file', [{ id: 1, name: 'a.txt', type: 'text/plain', size: 1 }], ' (1 file)'],
+  ])('holds what was sent just before a question in one fold, with no actions of its own%s', async (_, files, said) => {
+    const did: Message = { ...message('Dropped.\nIt took 4 s.', 'acknowledged'), id: 4, inReplyTo: 2, ...(files ? { files } : {}) };
     const ask: Message = { ...message('And the other one?'), joins: 4 };
     const p = await chat(ask, did);
     const fold = p.view.querySelector('#m-4')!;
-    expect([fold.tag, fold.dataset.id, fold.querySelector('summary')!.textContent]).toEqual(['details', '4', 'Sent just before: Dropped.']);
+    expect([fold.tag, fold.dataset.id, fold.querySelector('summary')!.textContent]).toEqual(['details', '4', 'Sent just before' + said + ': Dropped.']);
     expect([fold.querySelector('.msg-acts'), p.view.querySelectorAll('article').length]).toEqual([null, 1]);
     // What became of it arrives: the fold takes it, and the question's own text stays as it is.
     await p.change(did);

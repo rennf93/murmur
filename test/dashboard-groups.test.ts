@@ -308,6 +308,9 @@ describe('the Groups page', () => {
     expect(host.textContent.split('you start threads')).toHaveLength(2);
     expect(host.textContent.indexOf('you start threads')).toBeLessThan(host.textContent.indexOf('lab'));
     expect(host.textContent).toContain('newsThe shop');
+    // Cut with its sign where the column is narrow; a cut line says all of itself when pointed at.
+    const lines = host.querySelectorAll('small').filter((s) => s.textContent.includes('you start'));
+    expect(lines.map((s) => s.className)).toEqual(layout === 'table' ? ['clip'] : []);
   });
 });
 

@@ -264,7 +264,7 @@ describe('dashboard overview "Right now"', () => {
     const m = await rightNow([peer('alpha'), peer('beta')]);
     m.paint(pairs);
     expect(m.caption()).toBe(said);
-    expect(m.host.querySelector('.talk-c')!.querySelector('a')?.getAttribute('href')).toBe(href);
+    expect(m.host.querySelector('.talk-c')!.querySelector('a.btn')?.getAttribute('href')).toBe(href);
   });
 
   it('lights the chosen session and whom it talked with, through a repaint, until the pointer leaves', async () => {
@@ -281,7 +281,20 @@ describe('dashboard overview "Right now"', () => {
   });
 
   const talked = { ...pair, at: 1_000_000, threadId: 4, messageId: 9, subject: 'Release' };
-  const open = (m: Map_): Fake => m.host.querySelector('.talk-c')!.querySelector('a')!;
+  const open = (m: Map_): Fake => m.host.querySelector('.talk-c')!.querySelector('a.btn')!;
+
+  it.each<[string, string | null, string[]]>([
+    ['of the busiest pair', null, ['alpha', 'beta']],
+    ['of a chosen session and its partners', 'beta', ['beta', 'alpha']],
+    ['of a session nobody talked with', 'gamma', ['gamma']],
+    ['but not the owner, who has no page', 'sam', []],
+  ])('links the names %s to their pages', async (_, chosen, names) => {
+    const m = await rightNow([peer('alpha'), peer('beta'), peer('gamma')]);
+    m.paint([pair]);
+    if (chosen) m.row(chosen).dispatch('focus');
+    const links = m.host.querySelector('.talk-c')!.querySelector('p')!.querySelectorAll('a');
+    expect(links.map((a) => a.textContent + ' ' + a.getAttribute('href'))).toEqual(names.map((n) => n + ' /session/' + n));
+  });
 
   it.each<[string, (m: Map_) => void, boolean]>([
     ['nothing is chosen', () => {}, true],

@@ -28,8 +28,9 @@ const load = async <T>(name: string): Promise<T> => await import(new URL('../../
 export const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
 const question = (id: number, threadId = 1): Message => ({ id, threadId, sender: 'alpha', kind: 'question', firstLine: 'Question ' + String(id), createdAt: id });
 
-/** says: the text of every message, null where the broker does not give it. line: the first line, where it is not the usual one. */
-export async function attention(ids: number[], { drafts = {}, says, line, joins }: { drafts?: Record<string, unknown>; says?: string | null; line?: string; joins?: number } = {}): Promise<Attention> {
+/** says: the text of every message, null where the broker does not give it. line: the first line, where it is not the usual one.
+    joins: what the question took in, which carries `files` files, or cannot be read (-1). */
+export async function attention(ids: number[], { drafts = {}, says, line, joins, files = 0 }: { drafts?: Record<string, unknown>; says?: string | null; line?: string; joins?: number; files?: number } = {}): Promise<Attention> {
   vi.useFakeTimers({ now: 1_000_000 });
   vi.resetModules();
   const body = fakeBrowser();
@@ -47,7 +48,11 @@ export async function attention(ids: number[], { drafts = {}, says, line, joins 
     asked.push(o.method + ' ' + path);
     if (path === 'reply') { sent.push(JSON.parse(o.body!)); return reply.answer(); }
     if (path === 'inbox') return json({ threads: threads(), unreadTotal: listed.size });
-    if (path === 'thread' && broker.says !== null) return json({ messages: ids.map((id) => ({ id, body: broker.says ?? 'Question ' + String(id), joins })), replyTo: ['alpha'] });
+    if (path === 'thread' && broker.says !== null) {
+      if (files < 0 && url.includes('messageId=' + String(joins))) return json({}, 500);
+      const held = files > 0 ? [{ id: joins, body: 'Done.', files: Array.from({ length: files }, (_, i) => ({ id: i })) }] : [];
+      return json({ messages: [...ids.map((id) => ({ id, body: broker.says ?? 'Question ' + String(id), joins })), ...held], replyTo: ['alpha'] });
+    }
     if (path === 'ack') return json({ acknowledged: [] });
     return json({}, 500);
   });

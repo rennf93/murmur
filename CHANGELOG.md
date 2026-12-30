@@ -11,9 +11,9 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - **N waiting** in the top bar of every page shows how many messages wait for you. A press, or `w`, opens the oldest one in its thread with the box answering it; the next press goes to the next one. While that message is on screen, typing goes into its box and `e` marks it alone. **1 waiting** on a thread's row and **Waiting on you: 1** in its head do the same within that thread.
 - One press answers a message that waits for you, in Chat and in **Needs attention**: **Yes** and **No** for a question that a yes answers, a button for each option of a last line such as `CHOICE: Merge | Wait`, and **Approve** and **Reject** as before for a message of another kind, or of no kind that asks nothing. It goes out after 5 seconds: **Undo** takes it back, **Add words** opens the box with it, and a second press sends it now. Marking the message done, or answering it another way, stops it too, and so does a question that is asked again.
 - Pin a thread or a single message: **Pinned** stands on top of the thread list, until you take it off or fold it. The pin is on a row, in a thread's menu (`p`) and beside **Copy** under a message.
-- A session that wrote you and then asked a question in the same turn leaves one item: the question holds that message as **Sent just before**, and it is marked done. Where murmur closes such a question before you answer it, the message is unread again. Nothing is taken in where another question of the session still waits for you.
+- A session that wrote you and then asked a question in the same turn, in the same conversation, leaves one item: the question holds that message as **Sent just before**, with the number of its files, and it is marked done. Where murmur closes such a question before you answer it, the message is unread again. Nothing is taken in where another question of the session still waits for you there.
 - A group can say what it is for: a **Description** of one line and a **Note to members**, in its **Settings** and with `murmur groups about`. The description stands wherever the group is shown or chosen. Members get both when they start, and once more after you change them; a group without either costs them nothing.
-- Names, `@groups` and counts on screen are links: a sender's name or picture opens the session, `@group` in **To** opens the group, a decision or its row opens the message, a group's **waiting** count opens its threads, **N messages wait** opens the session, the numbers on Health and Usage lead to their lists, and a name in the map opens its point in a new tab. A message id under **References** is a link too.
+- Names, `@groups` and counts on screen are links: a sender's name or picture opens the session, `@group` in **To** opens the group, a decision or its row opens the message, a group's **waiting** count opens its threads, **N messages wait** opens the session, the numbers on Health and Usage lead to their lists, a name under **Right now** on Overview opens the session, and a name in the map opens its point in a new tab. A message id under **References** is a link too.
 
 ### Changed
 
@@ -27,7 +27,6 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ### Fixed
 
-- At a session start, the line about your groups and the messages together could pass 10,000 characters. Claude Code then showed only a preview, and murmur counted the messages as delivered. A message that does not fit there now waits for the next prompt.
 - **Needs attention** said a message was answered in another window when it was only marked done. It says that it no longer waits for you.
 - A new session without a title could show the name of an earlier one.
 - A session open in two windows showed as ended when you closed the other one.
