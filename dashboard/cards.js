@@ -168,7 +168,7 @@ function footLine(m) {
     refs(m),
     h('div', { class: 'msg-end' },
       h('div', { class: 'msg-acts' }, actButtons(m)),
-      pinButton(m), copyBtn('message m' + m.id, () => m.body), idChip(m)));
+      h('div', { class: 'msg-tools' }, pinButton(m), copyBtn('message m' + m.id, () => m.body), idChip(m))));
 }
 const idChip = (m) => h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id,
   onclick: () => copyText('m' + m.id) }, 'm' + m.id);

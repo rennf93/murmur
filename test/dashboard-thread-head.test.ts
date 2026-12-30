@@ -118,3 +118,28 @@ describe('taking back what the assistant did', () => {
     await vi.waitFor(() => expect(got.said).toEqual([said]), { interval: 1 });
   });
 });
+
+describe('what waits for you in a thread', () => {
+  const asked = (id: number): object => ({ id, sender: 'ann', firstLine: 'Which one?', createdAt: id, deliveries: [{ recipient: 'me', state: 'delivered' }] });
+
+  it('is a link to the oldest message that waits, and stays the same link until others wait', async () => {
+    const t = thread({ messages: [asked(9), asked(6)] });
+    const got = await head(t);
+    Object.assign(got.state, { owner: 'me', inbox: { threads: [] } });
+    const { paintHead } = await load<{ paintHead: () => void }>('thread-head.js');
+    const link = (): Fake | null => got.view.querySelector('#tv-wait')!.firstElementChild;
+    paintHead();
+    const first = link()!;
+    expect([first.tag, first.textContent, first.getAttribute('href')]).toEqual(['a', 'Waiting on you: 2', '/chat/t5/m6']);
+    paintHead();
+    expect(link()).toBe(first);
+    first.focus();
+    t.messages = [asked(9)];
+    paintHead();
+    expect([link()!.textContent, link()!.getAttribute('href')]).toEqual(['Waiting on you: 1', '/chat/t5/m9']);
+    expect(document.activeElement).toBe(link());
+    t.messages = [];
+    paintHead();
+    expect(link()).toBe(null);
+  });
+});

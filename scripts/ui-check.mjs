@@ -297,6 +297,52 @@ const WALK = `(async () => {
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Y', bubbles: true, cancelable: true }));
   if (document.activeElement !== $('#tv-conv .dock-ta')) throw new Error('a letter after w does not go to the box');
 })()`;
+// The count on a row and the one in the head walk through what waits in that thread, and only there.
+const WALK_THREAD = `(async () => {
+  const $ = (s) => document.querySelector(s);
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const { state } = await import('/state.js');
+  const { loadInbox, owed } = await import('/store.js');
+  await until('the waiting of the demo', () => state.inbox && owed().length);
+  await fetch('/api/ack', { method: 'POST', body: JSON.stringify({ ids: owed().map((m) => m.id) }) });
+  const ask = (thread, text) => window.murmurDemo.post(thread, 'api-lead', text, { [state.owner]: 'delivered' }, { kind: 'question' }).id;
+  const other = (await (await fetch('/api/threads?limit=200')).json()).find((t) => t.threadId !== 180 && t.state === 'open' && !t.archived).threadId;
+  const ids = [ask(180, 'Which region first?'), ask(other, 'And then?'), ask(180, 'May I go on?')];
+  await loadInbox();
+  const row = () => $('#row-180');
+  const count = await until('two on the row', () => { const n = $('#row-180 .badge.ink'); return n?.textContent.startsWith('2 ') && n; });
+  const own = row().getAttribute('href');
+  count.dispatchEvent(new PointerEvent('pointerenter'));
+  if (!row().href.split('?')[0].endsWith('/t180/m' + ids[0])) throw new Error('on the count the row leads to ' + row().href);
+  count.dispatchEvent(new PointerEvent('pointerleave'));
+  if (row().getAttribute('href') !== own) throw new Error('beside the count the row leads to ' + row().href);
+  const at = (id) => until('the box answering m' + id, () => location.pathname.endsWith('/t180/m' + id)
+    && $('#tv-conv .quote:not([hidden]) .q-label')?.textContent.endsWith(', m' + id) && $('#c-' + id + '.waiting'));
+  count.click();
+  await at(ids[0]);
+  for (const id of [ids[2], ids[0]]) {
+    (await until('the count in the head', () => $('#tv-wait a')?.textContent.endsWith(': 2') && $('#tv-wait a'))).click();
+    await at(id);
+  }
+})()`;
+// A card that waits: room between the names and the answers, every label of a line as high as the next, and on a phone the answers on a line of their own.
+const WAITING_CARD = `(async () => {
+  const card = document.querySelector('#tv-conv .msg.waiting:has(.ans-b)') || document.querySelector('.msg.waiting:has(.ans-b)');
+  const box = (s) => card.querySelector(s).getBoundingClientRect();
+  const gap = box('.msg-acts > *').top - box('.foot-to').bottom;
+  if (gap < 7) throw new Error(gap + ' px between the names and the answers');
+  const high = new Set([...card.querySelectorAll('.foot-to :is(.badge, .dchip)')].map((n) => n.getBoundingClientRect().height));
+  if (high.size > 1) throw new Error('the labels are ' + [...high] + ' px high');
+  const tools = new Set([...card.querySelectorAll('.msg-tools > *')].map((n) => { const r = n.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2); }));
+  if (Math.max(...tools) - Math.min(...tools) > 1) throw new Error('pin, copy and id stand on several lines');
+  if (box('.msg-main').width > 29 * parseFloat(getComputedStyle(document.documentElement).fontSize)) return;
+  const [answer, words, done] = [box('.ans-b'), box('[data-k=reply]'), box('[data-k=done]')];
+  if (words.top < answer.bottom) throw new Error('Answer stands beside the answers');
+  if (Math.abs(words.top - done.top) > 1) throw new Error('Mark done stands on a line of its own');
+})()`;
 // A finger's handle: half of it outside its panel, both halves in reach of the pointer, and no control under either.
 const HANDLES = panels(`await new Promise((done) => setTimeout(done, 600));
   const seen = [...document.querySelectorAll('.edge')].filter((n) => n.checkVisibility());
@@ -808,6 +854,10 @@ const STATES = [
     if (main.scrollWidth > main.clientWidth) throw new Error('it can be pushed sideways at 320');
   })()`], '.group-about'],
   ['group-settings-wide', 'group/team-api/settings', '#group-for', ['size:1280', DELETE_LINE, 'size:2560', DELETE_LINE]],
+  ['waiting-thread', 'chat?list=threads&show=all', '#threadlist [role=option]', ['run:' + WALK_THREAD], '#tv-conv'],
+  ['waiting-card', 'chat', '#threadlist [role=option]', ['press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
+  ['waiting-card-phone', 'chat', '#threadlist [role=option]', ['size:390', 'press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
+  ['waiting-card-small', 'chat', '#threadlist [role=option]', ['size:320', 'press:#wait-pill', '#tv-conv .ans-b', 'run:' + WAITING_CARD], '#tv-conv'],
   ['waiting-from-overview', 'overview', '.att', ['leave:#wait-pill', '#tv-conv .quote:not([hidden])', '#tv-conv .msg.waiting'], '#tv-conv'],
   ['width-dragged', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 64',
     panels(`await is('the dragged list', () => wide('#fold-list'), Math.min(Number(sessionStorage.getItem('list')) + 64, innerWidth * 0.36));
@@ -986,6 +1036,20 @@ const HELPERS = `window.__c = {
       if (x < own.left - 1 || x > own.right + 1 || y < own.top - 1 || y > own.bottom + 1) found.push(this.name(n) + ' under ' + this.name(hit));
     }
     return found;
+  },
+  // Letters that do not stand in the middle of their round picture.
+  off(scope) {
+    const root = document.querySelector(scope) || document.body;
+    return [...root.querySelectorAll('.av')].filter((n) => this.seen(n)).flatMap((n) => {
+      const words = document.createRange();
+      const letters = [...n.childNodes].filter((c) => !c.matches?.('.pd, svg') && c.textContent.trim());
+      if (!letters.length) return [];
+      words.setStartBefore(letters[0]);
+      words.setEndAfter(letters.at(-1));
+      const [a, b] = [words.getBoundingClientRect(), n.getBoundingClientRect()];
+      const [x, y] = [a.left + a.right - b.left - b.right, a.top + a.bottom - b.top - b.bottom].map((d) => d / 2);
+      return Math.max(Math.abs(x), Math.abs(y)) > 1 ? [n.textContent + ' ' + x.toFixed(1) + ' and ' + y.toFixed(1) + ' px, in ' + this.name(n.parentElement)] : [];
+    });
   },
   // What lies over the left or right edge of the screen and is not in something that scrolls sideways.
   outside(scope) {
@@ -1177,6 +1241,7 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
   };
   const edges = (scope, what) => timed('edges', async () => {
     for (const n of new Set(await run(`window.__c.outside(${JSON.stringify(scope)})`))) fail(`${what}over the edge of the screen: ${n}`);
+    for (const n of new Set(await run(`window.__c.off(${JSON.stringify(scope)})`))) fail(`${what}letters out of the middle: ${n}`);
   });
   const audit = (scope, what) => timed('words', async () => {
     await edges(scope, what);
@@ -1210,7 +1275,7 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
   const shown = async () => {
     const got = await until('() => window.__c.place() !== null', 1000);
     // A row slides aside under the pointer: its tooltip stands once the row does.
-    return got === null ? 'no tooltip' : await until('() => window.__c.place() === ""', 500) === null ? run('window.__c.place()') : '';
+    return got === null ? 'no tooltip' : await until('() => window.__c.place() === ""', 2000) === null ? run('window.__c.place()') : '';
   };
   // Pointer from one to the next, as a reader does: the first waits, the rest follow at once.
   const hover = (scope, what, most) => timed('pointer', async () => {

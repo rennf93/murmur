@@ -19,6 +19,8 @@ export function walked() {
   return at && location.pathname === thread(at.threadId, at.id) ? at : null;
 }
 const short = (text) => (text.length > 50 ? text.slice(0, 49) + '\u2026' : text);
+/** The next one, of one thread only where `threadId` says so. */
+const nextOf = (threadId) => nextWaiting(owed().filter((m) => !threadId || m.threadId === threadId), opened());
 export function paintWaiting() {
   const list = owed();
   const m = nextWaiting(list, opened());
@@ -35,13 +37,22 @@ export function paintWaiting() {
 }
 /* A link to the next one, so a new tab works; a plain press takes the walk on. With a mouse the next press is a click too, so the
    letters are for the box; with a finger the keyboard would cover the message. */
-function press(e) {
+function press(e, threadId) {
   if (elsewhere(e)) return;
   e.preventDefault();
-  openNext(e.detail > 0 && !window.matchMedia('(pointer: coarse)').matches);
+  openNext(e.detail > 0 && !window.matchMedia('(pointer: coarse)').matches, threadId);
+}
+/** What makes the count of one thread lead to the next of its messages. In a row of the list, a link itself, the row leads there while the
+    pointer is on the count, so a new tab opens the message too. One the inbox does not list leaves the link as it is. */
+export function toWaiting(threadId) {
+  const aim = (e) => {
+    const m = nextOf(threadId);
+    if (m) e.currentTarget.closest('a').setAttribute('href', thread(threadId, m.id));
+  };
+  return { onpointerenter: aim, onfocus: aim, onclick: (e) => { if (nextOf(threadId)) press(e, threadId); } };
 }
 export function wirePill(pill) {
-  pill.addEventListener('click', press);
+  pill.addEventListener('click', (e) => press(e));
   // The address may have changed since it was painted: its tooltip says where the press goes now.
   for (const type of ['pointerenter', 'focus']) pill.addEventListener(type, paintWaiting);
 }
@@ -52,9 +63,10 @@ export function phonePill() {
   wirePill(pill);
   return pill;
 }
-/** To the next one, in its thread, with the box answering it. `typing`: the box takes the keys, as after a click with a mouse. */
-export function openNext(typing = false) {
-  const m = nextWaiting(owed(), opened());
+/** To the next one, in its thread, with the box answering it. `typing`: the box takes the keys, as after a click with a mouse.
+    `threadId`: only what waits in that thread. */
+export function openNext(typing = false, threadId = null) {
+  const m = nextOf(threadId);
   if (!m) { toast('Nothing waiting on you.', 'info'); return; }
   try { sessionStorage.setItem(WALK, JSON.stringify({ id: m.id, createdAt: m.createdAt, threadId: m.threadId })); } catch (_) { /* private mode */ }
   // Who draws the conversation is told: this document, or the one that comes.

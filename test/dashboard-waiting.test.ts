@@ -29,7 +29,7 @@ describe('the walk through what waits', () => {
   });
 });
 
-async function browser(page: string, messages: Array<{ id: number; sender: string; createdAt: number; firstLine?: string }>) {
+async function browser(page: string, messages: Array<{ id: number; sender: string; createdAt: number; firstLine?: string; threadId?: number }>) {
   vi.resetModules();
   fakeBrowser();
   const went: string[] = [];
@@ -49,10 +49,11 @@ async function browser(page: string, messages: Array<{ id: number; sender: strin
   const answered: number[] = [];
   onRedraw('answer', (id) => answered.push(id));
   const inbox = (more = 0): void => {
-    state.inbox = { unreadTotal: messages.length + more, threads: messages.map((m) => ({ threadId: 7, messages: [m] })) };
+    state.inbox = { unreadTotal: messages.length + more, threads: messages.map((m) => ({ threadId: m.threadId ?? 7, messages: [m] })) };
   };
   inbox();
-  const pill = await load<{ paintWaiting: () => void; openNext: () => void; walked: () => Asked | null; phonePill: () => Fake }>('waiting.js');
+  const pill = await load<{ paintWaiting: () => void; openNext: (typing?: boolean, threadId?: number) => void; walked: () => Asked | null;
+    phonePill: () => Fake; toWaiting: (threadId: number) => Record<string, (e: object) => void> }>('waiting.js');
   return { ...pill, el, went, handed, toasts, answered, inbox, state };
 }
 const first = { id: 3, sender: 'api-lead', createdAt: 1, firstLine: 'Which region first?' };
@@ -115,6 +116,34 @@ describe('the pill', () => {
     pill.dispatch('click', { metaKey: true } as never);
     pill.dispatch('click', { detail, preventDefault: () => { taken += 1; } } as never);
     expect([taken, b.handed]).toEqual([1, [{ answer: { id: 3, typing } }]]);
+  });
+
+  it('goes through one thread where its count is pressed, and round again there', async () => {
+    const b = await browser('health', [first, { ...second, id: 4, threadId: 8 }, second]);
+    const link = new Fake('a');
+    const count = new Fake('span');
+    link.append(count);
+    const on = b.toWaiting(7);
+    const at = (): string | undefined => { on.onpointerenter!({ currentTarget: count }); return link.attrs.href; };
+    let taken = 0;
+    const press = (more = {}): void => on.onclick!({ detail: 0, preventDefault: () => { taken += 1; }, ...more });
+    expect(at()).toBe('/chat/t7/m3');
+    press({ metaKey: true });
+    expect([taken, b.went]).toEqual([0, []]);
+    press();
+    expect(at()).toBe('/chat/t7/m5');
+    press();
+    press();
+    expect([taken, b.went]).toEqual([3, ['/chat/t7/m3', '/chat/t7/m5', '/chat/t7/m3']]);
+  });
+
+  it('leaves the link as it is where the inbox does not list the one that waits', async () => {
+    const b = await browser('health', [first]);
+    const link = new Fake('a');
+    const on = b.toWaiting(9);
+    on.onpointerenter!({ currentTarget: link });
+    on.onclick!({ detail: 1, preventDefault: () => { throw new Error('the link does not open'); } });
+    expect([link.attrs.href, b.went, b.toasts]).toEqual([undefined, [], []]);
   });
 
   it('walks on where the browser keeps nothing', async () => {

@@ -28,6 +28,7 @@ import { channelName } from './list-rows.js';
 import { aboutLines, editAbout } from './channel.js';
 import { canPin, pinThread, threadPinned } from './pins.js';
 import { SHOWN, saveFile, showPicture } from './attached.js';
+import { toWaiting } from './waiting.js';
 import { sizeText } from './export-files.js';
 
 /** A thread's facts and its first message. */
@@ -391,9 +392,15 @@ export function paintHead() {
   const actSlot = $('#tv-done', el.view);
   if (!t || !pillSlot || !actSlot) return;
   const ids = threadWaitingIds(t);
-  pillSlot.replaceChildren(ids.length ? h('span', { class: 'badge waiting num', tip: WAITING_SAYS,
-    text: 'Waiting on you: ' + fmtN(ids.length) }) : '');
-  const had = actSlot.contains(document.activeElement);
+  const onPill = pillSlot.contains(document.activeElement);
+  const had = onPill || actSlot.contains(document.activeElement);
+  // Only when others wait: the pointer or the focus may be on it.
+  if (pillSlot.dataset.ids !== ids.join()) {
+    pillSlot.dataset.ids = ids.join();
+    pillSlot.replaceChildren(ids.length ? h('a', { class: 'badge waiting num', tip: WAITING_SAYS, href: thread(t.id, Math.min(...ids)),
+      text: 'Waiting on you: ' + fmtN(ids.length), ...toWaiting(t.id) }) : '');
+    if (onPill) pillSlot.firstElementChild?.focus({ preventScroll: true });
+  }
   actSlot.dataset.n = String(ids.length);
   actSlot.replaceChildren(ids.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-done-btn',
     tip: 'Take them all off your waiting list without an answer', onclick: () => markDone(threadWaitingIds(t)) }, icon('check2', 's'), h('span',

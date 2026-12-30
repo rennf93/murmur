@@ -19,6 +19,7 @@ import {
 } from './list-rows.js';
 import { marked } from './search-query.js';
 import { clearPicks, hideRowAct, renderBulk, showRowAct, togglePick } from './picks.js';
+import { toWaiting } from './waiting.js';
 
 /* What the list showed last: which rows are new, and which kinds to offer. */
 let rowsEnter = true;
@@ -59,7 +60,8 @@ function rowEl(r, tabbable, idx) {
   const labels = () => listed.map((g) => ({ ...groupItem(g.name), sub: g.says }))
     .concat(r.kinds.map((k) => ({ dot: k, label: k })));
   const fresh = freshRows.has(r.id);
-  const node = h('a', { href: listAddress(thread(r.id, r.hit?.id)), draggable: 'false',
+  const address = listAddress(thread(r.id, r.hit?.id));
+  const node = h('a', { href: address, draggable: 'false',
     class: 'row' + (r.pending ? ' pend' : '') + (picked ? ' picked' : '') + (fresh ? ' ins' : '') + (rowsEnter && idx < 10 ? ' row-in' : ''),
     role: 'option', id: 'row-' + r.id, tabindex: tabbable ? '0' : '-1', 'aria-selected': String(picked),
     'aria-current': r.id === state.sel ? 'true' : null, 'data-id': r.id,
@@ -82,8 +84,8 @@ function rowEl(r, tabbable, idx) {
       h('span', { class: 'num count-l', tip: COUNT_SAYS }, icon('message', 'xs'), fmtN(r.count),
         h('span', { class: 'count-w', text: r.count === 1 ? ' message' : ' messages' })),
       h('span', { class: 'tags' },
-        r.pending ? rolls(h('span', { class: 'badge ink num', tip: WAITING_SAYS,
-          text: fmtN(r.pending) + ' waiting' }), 'row:' + r.id) : null,
+        r.pending ? rolls(h('span', { class: 'badge ink num', tip: WAITING_SAYS, text: fmtN(r.pending) + ' waiting', ...toWaiting(r.id),
+          onpointerleave: () => node.setAttribute('href', address) }), 'row:' + r.id) : null,
         r.tstate === 'resolved' ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved }, icon('check', 'xs'), 'Resolved') : null,
         r.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null,
         shown.map((k) => h('span', { class: 'badge k-' + k, tip: KIND_SAYS[k], text: k }))),
