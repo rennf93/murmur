@@ -7,6 +7,7 @@ import { api } from '../api.js';
 import { entire, review as reviewAt, session, thread, where } from '../links.js';
 import { STATE_WORD, draw, failure, restartNote } from '../rows.js';
 import { owed } from '../store.js';
+import { decideSig, decisions, findingActs, leave, wire } from '../entire-decide.js';
 import { start } from '../frame.js';
 import { ENTIRE, entireUrl, gateName, gatesOf, keyOf,
   nameOfReview, askOf, needing, needsHead, pullUrl, sections, stopSays, troubleSays, waitingUpdates } from '../entire-reviews.js';
@@ -37,7 +38,9 @@ async function load(review, again) {
   const asks = review ? keyOf(review) : '';
   try {
     const got = await api('/api/entire/' + (review ? 'review' : 'reviews') + (query.size ? '?' + query : ''));
-    if (review) reviews.set(keyOf(review), got); else list = got;
+    // Two questions at once can be answered in the wrong order.
+    if ((review ? reviews.get(asks) : list)?.at > (got.at ?? Infinity)) return;
+    if (review) reviews.set(asks, got); else list = got;
     failed.delete(asks);
   } catch (e) {
     failed.set(asks, e);
@@ -57,6 +60,7 @@ function go(e, address) {
 function show() {
   const was = current;
   current = reviewOf(where().args);
+  if (was && (!current || keyOf(current) !== keyOf(was))) leave();
   if (current) load(current);
   paint();
   if (WIDE.matches || (!was && !current)) return;
@@ -167,17 +171,17 @@ function listBody() {
 const GATE = { passed: ['check', 'ok'], failed: ['x', 'bad'], waiting: ['clock', 'wait'], skipped: ['arrow', ''] };
 const approvers = (g) => (g.by?.length ? ', by ' + g.by.map((r) => (r.you ? 'you' : r.login)).join(' and ') : '');
 const count = (g) => (g.of === undefined ? '' : ', ' + g.done + ' of ' + g.of + approvers(g));
-function gate(g) {
+function gate(g, named) {
   const [mark, cls] = GATE[g.state];
   return h('li', { class: 'en-gate', tip: g.says }, h('span', { class: 'en-mark ' + cls }, icon(mark, 's')), h('b', { text: gateName(g.key) }),
     h('span', { class: 'muted', text: g.state + count(g) + (g.blocking ? '' : ', not blocking') }),
-    g.says && !/^(passed|skipped)$/.test(g.state) ? h('small', { text: g.says }) : null);
+    g.says && g.key !== named && !/^(passed|skipped)$/.test(g.state) ? h('small', { text: g.says }) : null);
 }
 
 /** Entire goes on reporting gates after a merge, so only an open review has them. */
 function gates(v) {
   const list = gatesOf(v);
-  return list && section('Gates', null, list.length ? h('ul', null, list.map(gate)) : quiet('None.'));
+  return list && section('Gates', null, list.length ? h('ul', null, list.map((g) => gate(g, v.stop?.key))) : quiet('None.'));
 }
 
 const section = (title, count, ...body) => h('section', { class: 'en-part', 'aria-label': title },
@@ -192,8 +196,8 @@ function piece(title, part, one) {
 }
 const small = (...facts) => h('small', { class: 'muted', text: facts.filter(Boolean).join(' \u00b7 ') });
 const severity = (s) => (s ? h('span', { class: 'badge', tip: 'How serious the reviewer found it', text: s }) : null);
-const finding = (f) => h('li', null, h('p', null, severity(f.severity), ' ', f.text),
-  small(f.file && f.file + (f.line ? ':' + f.line : ''), f.status, f.reason, f.by && 'by ' + f.by));
+const finding = (v) => (f) => h('li', null, h('p', null, severity(f.severity), ' ', f.text),
+  small(f.file && f.file + (f.line ? ':' + f.line : ''), f.status, f.reason, f.by && 'by ' + f.by), findingActs(v, f));
 const memory = (m) => h('li', null, h('p', { text: m.text }), small(m.kind, m.status !== 'active' && m.status, m.kept && 'kept'));
 const stranger = (name) => h('span', { class: 'clip', text: name || 'A session murmur does not know' });
 const maker = (m) => h('li', { class: 'en-maker' }, m.handle ? who(m.handle, 'by:') : stranger(m.name),
@@ -224,10 +228,10 @@ function detail(v) {
   const ready = !v.stop && v.status === 'open' && !!v.head;
   return [h('h2', { tabindex: '-1', text: v.title || 'No title' }), headLine(v),
     h('div', { class: 'en-stop' + (ready ? ' ok' : '') }, asked(v), h('p', { text: stopSays(v) }),
-      v.auto && v.status === 'open' ? h('p', { class: 'en-auto' }, 'Entire merges it by itself once its gates pass. Approve and merge it there.') : null
-      /* The buttons that decide go here. */),
+      v.auto && v.status === 'open' ? h('p', { class: 'en-auto' }, 'Entire merges it by itself once its gates pass. Approve and merge it there.') : null,
+      decisions(v)),
     gates(v),
-    piece('Findings', v.findings, finding), piece('Memories', v.memories, memory),
+    piece('Findings', v.findings, finding(v)), piece('Memories', v.memories, memory),
     h('div', { class: 'en-by' }, piece('Made by', v.made, maker), waits(v.waiting)),
     piece('Threads', { list: v.threads }, talk)];
 }
@@ -269,7 +273,7 @@ function paint() {
     return;
   }
   draw(parts.body, JSON.stringify([list, words, [...opened], key, peers, asks]), listBody);
-  const shown = [key, key && reviews.get(key), key && failed.get(key)?.message, list, peers, asks];
+  const shown = [key, key && reviews.get(key), key && failed.get(key)?.message, key && decideSig(key), list, peers, asks];
   draw(parts.review, JSON.stringify(shown), reviewBody);
 }
 
@@ -289,6 +293,7 @@ function build(host) {
   parts = { host, tabs, asked, bar, body, review };
 }
 
+wire({ shown: (key) => reviews.get(key), again: (review) => Promise.all([load(null), load(review)]), paint });
 window.addEventListener('popstate', () => { if (parts) show(); });
 onRedraw('entire', (part) => {
   if (part === 'reviews') load(null);

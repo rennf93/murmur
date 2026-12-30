@@ -6,7 +6,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ### Added
 
-- **Entire** in the dashboard (`g` then `e`; on a phone under **More**), there while the `entire` command is found. **Reviews** lists the open reviews of your Entire projects, on top those that need you, and shows one with its gates, findings, memories, sessions, threads and waiting checkpoints. It only reads, and asks Entire only while you look.
+- **Entire** in the dashboard (`g` then `e`; on a phone under **More**), there while the `entire` command is found. **Reviews** lists the open reviews of your Entire projects, on top those that need you, and shows one with its gates, findings, memories, sessions, threads and waiting checkpoints. You can approve, withdraw your approval, request changes, mark ready and merge there, and resolve, dismiss or reopen a finding; the session that made it is told. Every signed-in browser can do this in your name. It asks Entire only while you look.
 
 ## [0.20.0] - 2026-12-30
 

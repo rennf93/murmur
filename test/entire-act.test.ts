@@ -78,7 +78,7 @@ describe('a decision', () => {
     ['one more would be merged with it', 'merge', { [STACK]: { out: { stack: { base: 'main', position: 2, pull_requests: [{ trail_number: 6, status: 'open' }, {}] } } } }, { why: 'changed' }],
     ['it would land somewhere else', 'merge', { [STACK]: stack(6) }, { why: 'changed' }, [6]],
     ['what goes with it is not known', 'merge', { [STACK]: { out: { stack: null, unavailable: true } } }, { why: 'changed' }],
-    ['Entire no longer allows it', 'merge', { [REVIEW]: { out: detail(7) } }, { why: 'refused', text: 'Entire does not allow this now' }],
+    ['Entire no longer allows it', 'merge', { [REVIEW]: { out: detail(7) } }, { why: 'refused', text: 'this is not possible now' }],
     ['it is no draft', 'ready', {}, { why: 'refused' }],
     ['the review cannot be read', 'approve', { [REVIEW]: { code: 1, err: 'dial tcp: no such host' } }, { why: 'refused', text: 'dial tcp: no such host' }],
     ['nobody is signed in', 'approve', { [REVIEW]: { code: 1, err: 'not logged in' }, 'auth status --json': signedOut }, { why: 'signed-out' }],

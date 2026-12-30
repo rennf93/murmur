@@ -21,7 +21,7 @@ const DOWN = '.page, .win-body, .dialog, .menu, .tv-pop';
 // Wider than a phone, and the details of a thread still open over it.
 const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
-const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'entire-search', 'entire-review', 'entire-asks', 'entire-except', 'entire-nothing', 'entire-quiet', 'handoff-session', 'handoff-summary'];
+const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'entire-search', 'entire-review', 'entire-asks', 'entire-except', 'entire-win-approve', 'entire-win-request', 'entire-win-merge', 'entire-win-ready', 'entire-win-withdraw', 'entire-answer', 'entire-approved', 'entire-nothing', 'entire-quiet', 'handoff-session', 'handoff-summary'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -541,7 +541,8 @@ const WHOLE = `(async () => {
   ask('May I merge the rate limit headers into the release branch before the freeze on Friday?');
   ask('Which branch first?\\nCHOICE: ' + branch + 'a | ' + branch + 'b');
   await loadInbox();
-  const all = () => [...document.querySelectorAll('.ask-said:not([hidden]), .att-t b.whole, .ask .ans-b')];
+  // A row that leaves the list folds to nothing meanwhile.
+  const all = () => [...document.querySelectorAll('.ask-said:not([hidden]), .att-t b.whole, .ask .ans-b')].filter((n) => !n.closest('[inert]'));
   for (let i = 0; i < 200 && all().filter((n) => n.textContent.includes(branch) || n.textContent.includes('freeze')).length < 4; i++) {
     await new Promise((done) => setTimeout(done, 25));
   }
@@ -858,7 +859,62 @@ const EXCEPT = `(() => {
   const said = document.querySelector('.en-except').textContent;
   if (said !== 'Nothing needs you, except 2 dependency updates that wait for your approval') throw new Error('it says: ' + said);
 })()`;
+// Waits in the page; `post` counts what was sent to decide.
+const ACTS = `const until = async (what, find) => { for (let i = 0; i < 200; i++) { const got = find(); if (got) return got;
+    await new Promise((done) => setTimeout(done, 25)); } throw new Error('never: ' + what); };
+  const later = (ms) => new Promise((done) => setTimeout(done, ms));
+  const button = (what) => until(what, () => document.querySelector('.en-review [data-k="do:' + what + '"]:not([disabled])'));
+  const open = () => document.querySelector('#confirm-layer.open');
+  const tap = (node) => { node.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); node.click(); };
+  let sent = 0;
+  const real = window.fetch;
+  window.fetch = (to, o) => { if (String(to).includes('entire/act')) sent++; return real(to, o); };`;
+const act = (body) => 'run:(async () => { ' + ACTS + body + ' })()';
+// The window's button after its first 400 ms.
+const AGREE = `await until('the window', open); await later(450); document.querySelector('#confirm-ok').click();`;
+const decides = (what, says) => act(`(await button('${what}')).click(); ${AGREE}
+  await until('the line', () => document.querySelector('.en-said')?.textContent.includes(${JSON.stringify('SAYS')}));`.replace('SAYS', says));
+// Everything the window says and both buttons are on screen without scrolling.
+const IN_VIEW = act(`await until('the window', open); await later(400);
+  for (const n of document.querySelectorAll('#confirm-title, .en-win > *, #confirm-cancel, #confirm-ok')) {
+    const r = n.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) throw new Error('off screen: ' + n.textContent);
+  }`);
+const TWICE = act(`for (const what of ['approve', 'request_changes']) {
+    const b = await button(what); tap(b); await later(100); tap(b); await later(450);
+    if (open()) { document.querySelector('#confirm-cancel').click(); await later(300); }
+  }
+  const answer = await until('Answer', () => document.querySelector('.en-review [data-k^="answer:"]'));
+  tap(answer); await later(100);
+  const there = document.querySelector('.en-review [data-k^="resolve:"]'); if (there) tap(there);
+  await later(300);
+  if (sent) throw new Error('a double press sent ' + sent);
+  (await button('approve')).click(); await until('the window', open); await later(450);
+  const ok = document.querySelector('#confirm-ok'); tap(ok); tap(ok); await later(300);
+  if (sent !== 1) throw new Error('the window sent ' + sent);`);
+const OFF = act(`(await button('approve')).click(); ${AGREE}
+  await later(300);
+  if (document.querySelector('.en-review [data-k="do:approve"]:not([disabled])')) throw new Error('a button works with no answer yet');`);
+const ONLY = act(`await button('merge');
+  const got = [...document.querySelectorAll('.en-review [data-k^="do:"]')].map((b) => b.dataset.k.slice(3)).join();
+  if (got !== 'request_changes,merge') throw new Error('the buttons are ' + got);`);
+const AT = (path) => 'entire/review/ada/' + path;
+const WINDOWS = [['approve', 'harbor/83', 'approve'], ['request', 'harbor/83', 'request_changes'], ['merge', 'harbor/61', 'merge'], ['ready', 'shop-api/40', 'ready']];
+const DECIDING = [
+  ...WINDOWS.map(([name, path, what]) => ['entire-win-' + name, AT(path), '.en-acts', ['press:[data-k="do:' + what + '"]', IN_VIEW]]),
+  ['entire-win-withdraw', AT('harbor/83'), '.en-acts', [decides('approve', 'Approved.'), act(`(await button('withdraw')).click();`), IN_VIEW]],
+  ['entire-approved', AT('harbor/83'), '.en-acts', [decides('approve', 'Approved. web-builder was told.')]],
+  ['entire-merged-now', AT('harbor/61'), '.en-acts', [decides('merge', 'Merged into release/2.4.'), act(`await until('it to leave the list',
+    () => !document.querySelector('[data-k="r:ada/harbor/61"]'));`)]],
+  ['entire-moved', AT('web-app/52'), '.en-acts', [decides('approve', 'The branch moved to 1a2b3c4 since you looked. Nothing was decided.')]],
+  ['entire-unsure', AT('web-app/71'), '.en-acts', [decides('approve', 'Entire has not answered. It may have done it.')]],
+  ['entire-off', AT('shop-api/90'), '.en-acts', [OFF]],
+  ['entire-answer', AT('harbor/83'), '.en-acts', ['press:.en-review [data-k^="answer:"]', '.en-why input']],
+  ['entire-twice', AT('harbor/83'), '.en-acts', [TWICE]],
+  ['entire-only', AT('web-app/84'), '.en-acts', [ONLY]],
+];
 const STATES = [
+  ...DECIDING,
   ['joins-card', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', ONE_CARD], '#tv-conv'],
   ['joins-card-small', 'chat/t180', '.msg', ['size:320', JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', ONE_CARD], '#tv-conv'],
   ['joins-open', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', '#conv-col .msg-before[open]', ONE_CARD], '#tv-conv'],

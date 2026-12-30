@@ -1265,7 +1265,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     const entire = await entirePage();
     const [done, about] = 'id' in d ? [await decideMemory(entire, d), [d.repo, d.id, d.at.join(' and ')]] : [await decide(entire, d), [d.owner + '/' + d.repo, d.number, d.seen.head]];
     opts.log?.([new Date().toISOString(), who, d.do, ...about, done.ok ? 'done' : done.why].join(' | ') + '\n');
-    return done;
+    // Only an answer from after this shows what the decision came to.
+    return { ...done, at: Date.now() };
   };
 
   // The access routes need no broker. Undefined: not one of them.
