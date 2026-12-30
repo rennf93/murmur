@@ -177,7 +177,8 @@ function sessionMessage(
   // spawns; registering it lets the broker push straight into the session.
   const socketPath = env.CLAUDE_CODE_MESSAGING_SOCKET;
   const nativeToken = env.CLAUDE_CODE_MESSAGING_TOKEN;
-  if (client === 'claude' && event === 'session-start' && nonEmpty(socketPath) && nonEmpty(nativeToken)) {
+  // At each prompt too: the direct line follows the window in use, when the same session is open in two.
+  if (client === 'claude' && (event === 'session-start' || event === 'prompt') && nonEmpty(socketPath) && nonEmpty(nativeToken)) {
     msg.native = { socketPath, token: nativeToken };
   }
   return msg;

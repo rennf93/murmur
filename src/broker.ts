@@ -1008,6 +1008,10 @@ export class Broker {
       ...(native !== undefined ? { native } : {}),
       compacted,
     });
+    // A goodbye that changed nothing: the session runs on in another process, and nobody is told it left.
+    if (event === 'session-end' && session.state !== 'ended') {
+      return { handle: session.handle };
+    }
     if (before !== null) {
       this.rebind(before.handle, session.handle, session);
     }

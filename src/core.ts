@@ -2229,7 +2229,7 @@ export class MurmurCore {
       const hookAt = override !== undefined ? override.at : peer.lastHookActivityAt;
       const sessions = byHandle.get(peer.handle) ?? [];
       const session = sessions.find((row) => row.state !== 'ended' && this.alive(table, row));
-      const shown = sessions.find((row) => row.state !== 'ended') ?? sessions[0];
+      const shown = sessions.find((row) => row.state !== 'ended') ?? sessions.find((row) => this.hostConnected(row)) ?? sessions[0];
       if (shown !== undefined) {
         shownRows?.set(peer.handle, shown);
       }
@@ -2773,17 +2773,21 @@ export class MurmurCore {
     const ts = this.nowMs();
     let row = arg.cliSessionId === null ? null : this.store.sessionByCliId(arg.client, arg.cliSessionId);
     row ??= this.rowAt(arg.host, arg.cliSessionId, arg.cwd);
+    if (arg.event === 'session-end' && row !== null && this.runsElsewhere(row, arg.host)) {
+      return row;
+    }
     // Before a new row takes a handle, so it can have the handle of a session that a reboot ended.
     this.endRebootedSessions(row?.id ?? -1, arg.host, ts);
     if (row === null) {
       const explicit = arg.handle !== undefined && this.claimable(arg.handle, null);
       const slug = arg.title === undefined ? '' : slugify(arg.title);
-      const handle = explicit
-        ? (arg.handle as string)
-        : this.claimable(slug, null)
-          ? slug
-          : this.allocateHandle(arg.client, arg.cwd);
+      const named = explicit ? (arg.handle as string) : this.claimable(slug, null) ? slug : null;
+      const handle = named ?? this.allocateHandle(arg.client, arg.cwd);
       this.ensurePeer(handle);
+      // A free handle can have been another session's: its name does not come with it.
+      if (named === null) {
+        this.store.clearDisplay(handle);
+      }
       const id = this.store.insertSession({
         client: arg.client,
         cliSessionId: arg.cliSessionId,
@@ -2857,6 +2861,12 @@ export class MurmurCore {
       }
     }
     return fresh;
+  }
+
+  // The session is open in another process than this one, and that process still runs: a goodbye of this one is not its own.
+  private runsElsewhere(row: SessionRow, host: HostRef): boolean {
+    const same = row.hostPid === host.hostPid && row.hostStart === host.hostStart && (host.machine === undefined || this.machineKey(host) === row.hostMachine);
+    return !same && (row.hostMachine === null ? this.alive(this.safeProcTable([row.hostPid]), row) : this.hostConnected(row));
   }
 
   // The session shows its CLI title as its display name, and takes the title's

@@ -3408,6 +3408,79 @@ describe('status folder and machine', () => {
   });
 });
 
+describe('the name, place and state of a session', () => {
+  const far = (pid: number): HostRef => ({ ...alive(pid), machine: 'boot-far', machineName: 'far-box' });
+  const event = (name: 'session-start' | 'prompt' | 'session-end', cliSessionId: string | null, host: HostRef, extra: Record<string, unknown> = {}) =>
+    core.sessionEvent({ event: name, client: 'claude', cliSessionId, host, cwd: '/w/proj', ...extra });
+  const display = (handle: string): string | null => store.getPeer(handle)!.display;
+  // A titled session that holds the folder's handle, its title's slug being taken, and has ended.
+  const titled = (): void => {
+    event('session-start', 'holder', alive(1), { handle: 'deploy-the-site' });
+    expect(event('session-start', 'old', alive(2), { title: 'Deploy the site' }).handle).toBe('claude-proj');
+    event('session-end', 'old', alive(2));
+  };
+
+  it.each<[string, (pid: number) => HostRef]>([['on this machine', alive], ['on another machine', far]])(
+    'gives a new untitled session %s no name of the one that had its handle', (_where, host) => {
+      titled();
+      const fresh = event('session-start', 'new', host(3));
+      expect([fresh.handle, display(fresh.handle)]).toEqual(['claude-proj', null]);
+    });
+
+  it.each<[string, () => void]>([
+    ['its hooks alone', () => undefined],
+    ['its MCP server connecting first', () => { core.sessionForHost(alive(3), { client: 'claude', cwd: '/w/proj' }); }],
+    ['an untitled session in between', () => { event('session-start', 'between', alive(4)); event('session-end', 'between', alive(4)); }],
+  ])('gives a resumed session its title back, with %s', (_how, first) => {
+    titled();
+    first();
+    const back = event('session-start', 'old', alive(3), { title: 'Deploy the site' });
+    expect(display(back.handle)).toBe('Deploy the site');
+  });
+
+  it('keeps the name of a session cleared in its own process', () => {
+    titled();
+    event('session-start', 'again', alive(2));
+    expect(display('claude-proj')).toBe('Deploy the site');
+  });
+
+  const window = (machine: 'this' | 'another', pid: number): HostRef => (machine === 'this' ? alive(pid) : far(pid));
+  const twice = (machine: 'this' | 'another') => {
+    core.hostConnected = (h) => h.hostMachine !== null && procs.has(h.hostPid);
+    event('session-start', 's', window(machine, 21));
+    const row = event('prompt', 's', window(machine, 22), { native: { socketPath: '/tmp/two.sock', token: 't' } });
+    return row;
+  };
+  const kept = (id: number, handle: string) =>
+    [store.sessionById(id)!.state, store.sessionById(id)!.hostPid, store.getNativeTransport(handle) !== null, store.getPeer(handle)!.archivedAt];
+
+  it.each(['this', 'another'] as const)('on %s machine lets the window that closes first change nothing, and the second end it', (machine) => {
+    const row = twice(machine);
+    expect(event('session-end', 's', window(machine, 21), { title: 'Not this one' }).handle).toBe(row.handle);
+    expect([...kept(row.id, row.handle), display(row.handle)]).toEqual(['busy', 22, true, null, null]);
+    event('session-end', 's', window(machine, 22));
+    expect(kept(row.id, row.handle)).toEqual(['ended', 22, false, null]);
+  });
+
+  it.each(['this', 'another'] as const)('on %s machine ends it on a goodbye once the recorded process is gone', (machine) => {
+    const row = twice(machine);
+    const host = window(machine, 21);
+    procs.delete(22);
+    event('session-end', 's', host);
+    expect(kept(row.id, row.handle)).toEqual(['ended', 21, false, null]);
+  });
+
+  it('gives the place of the connected process before that of an ended one', () => {
+    core.hostConnected = (h) => h.hostMachine !== null;
+    event('session-start', 'away', far(31), { handle: 'twin' });
+    event('session-end', 'away', far(31));
+    advance(10);
+    event('session-start', 'here', alive(32), { handle: 'twin' });
+    event('session-end', 'here', alive(32));
+    expect(core.status(() => ({ online: false })).peers.find((p) => p.handle === 'twin')!.machine).toBe('far-box');
+  });
+});
+
 describe('archived members of a group', () => {
   // me and alpha and beta are around, old is archived; all four are in @crew.
   function crew(): void {

@@ -264,16 +264,16 @@ describe('session events', () => {
 describe('native registration', () => {
   const native = { CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/cc-socks/4242.sock', CLAUDE_CODE_MESSAGING_TOKEN: 'cc-secret' };
 
-  it('registers the native transport only for claude session-start with both vars', async () => {
+  it.each(['session-start', 'prompt'] as const)('registers the native transport of claude at %s with both vars', async (event) => {
     const stack = await buildStack();
-    await runHook('session-start', '{}', envFor(stack, { MURMUR_HANDLE: 'nat', ...native }), CLIENT_OPT('claude'));
+    await runHook(event, '{}', envFor(stack, { MURMUR_HANDLE: 'nat', ...native }), CLIENT_OPT('claude'));
     expect(stack.store.getNativeTransport('nat')).toEqual({ owner: 'nat', socketPath: '/tmp/cc-socks/4242.sock', token: 'cc-secret' });
   });
 
   it('skips it for other events, other clients, and a missing or empty var', async () => {
     const stack = await buildStack();
-    const cases: Array<[string, HookClient, 'prompt' | 'session-start', Record<string, string>]> = [
-      ['n-prompt', 'claude', 'prompt', native],
+    const cases: Array<[string, HookClient, 'stop' | 'session-start', Record<string, string>]> = [
+      ['n-stop', 'claude', 'stop', native],
       ['n-codex', 'codex', 'session-start', native],
       ['n-nosock', 'claude', 'session-start', { CLAUDE_CODE_MESSAGING_TOKEN: 't' }],
       ['n-notoken', 'claude', 'session-start', { CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/x.sock' }],

@@ -2919,6 +2919,22 @@ describe('session handler', () => {
     expect(stack.store.getNativeTransport('gemini-api')).toBeNull();
   });
 
+  it('tells nobody a session left when the window that closes is not the one it runs in', async () => {
+    const stack = await buildStack();
+    stack.store.upsertPeer('boss', null, null, true, Date.now());
+    const hook = await connectPeer(stack);
+    const at = (pid: number, event: string, extra: Record<string, unknown> = {}): Promise<SessionResult> =>
+      announce(stack, hook, pid, { event, cliSessionId: 'two-windows', ...extra });
+    const { handle } = await at(5030, 'session-start');
+    await at(5031, 'stop', { ask: 'Ship it?' });
+    const left = vi.spyOn(stack.broker as unknown as { notifyPeerOffline: (handle: string) => void }, 'notifyPeerOffline');
+    const session = () => stack.store.sessionsForHandle(handle)[0]!;
+    await expect(at(5030, 'session-end')).resolves.toEqual({ handle });
+    expect([session().state, session().hostPid, stack.store.openQuestions(session().id).length, left.mock.calls.length]).toEqual(['idle', 5031, 1, 0]);
+    await at(5031, 'session-end');
+    expect([session().state, stack.store.openQuestions(session().id).length, left.mock.calls]).toEqual(['ended', 0, [[handle]]]);
+  });
+
   it('validates session fields', async () => {
     const stack = await buildStack();
     const conn = await connectPeer(stack);
