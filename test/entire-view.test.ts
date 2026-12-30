@@ -2,18 +2,17 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EntirePage, changeOf } from '../src/entire-view.js';
+import { changeOf, takenAlong } from '../src/entire-view.js';
 import type { Asked, Review, Reviews } from '../src/entire-view.js';
-import { ACCOUNT, DAY, FACT_ID, ID, SHA, ago, approvals, detail, fakeService, gate, listPath, onlineMemory, project, signedIn, signedOut, trail } from './fixtures/entire-service.js';
+import { ACCOUNT, DAY, FACT_ID, ID, SHA, ago, approvals, detail, entirePage, fakeService, gate, listPath, onlineMemory, project, settled, signedIn, signedOut, trail } from './fixtures/entire-service.js';
+import type { Reply } from './fixtures/entire-service.js';
 import { newRepo } from './fixtures/tools.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'mev-')));
 const checkout = join(root, 'harbor');
 let n = 0;
 let entire: ReturnType<typeof fakeService>;
-let page: EntirePage;
-let changed: string[] = [];
-let said: Array<() => void> = [];
+let page: ReturnType<typeof entirePage>;
 let broker: (msg: Record<string, unknown>) => unknown;
 
 const NONE = { why: 'refused', text: 'not found' };
@@ -33,17 +32,8 @@ beforeEach(() => {
   mkdirSync(bin);
   entire = fakeService(bin);
   entire.answer({ 'project list --json': { out: [project(1, 'ada')] }, 'auth status --json': signedIn, [listPath(1)]: { out: { items: [trail(7)] } }, [REVIEW]: { out: detail(7) } });
-  changed = [];
-  said = [];
   broker = (msg) => (msg.type === 'status' ? { peers: [{ cwd: checkout, machine: hostname(), lastActivityAgeMs: 1 }] } : { commits: [], handles: {} });
-  page = new EntirePage({
-    env: { PATH: bin + ':' + process.env.PATH!, HOME: root, GIT_CONFIG_GLOBAL: '/dev/null' }, dirs: [], limitMs: 20_000,
-    request: async <T>(msg: object) => broker(msg as Record<string, unknown>) as T,
-    changed: (part) => {
-      changed.push(part);
-      said.splice(0).forEach((go) => go());
-    },
-  });
+  page = entirePage(bin, root, { request: async <T>(msg: object) => broker(msg as Record<string, unknown>) as T });
 });
 afterEach(() => {
   page.stop();
@@ -51,15 +41,8 @@ afterEach(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-// What a page has in the end: it looks again whenever it is told.
-async function settled<T>(look: () => Asked<T>): Promise<Asked<T>> {
-  for (let got = look(); ; got = look()) {
-    if (!got.asking) return got;
-    await new Promise<void>((go) => said.push(go));
-  }
-}
-const reviews = (): Promise<Asked<Reviews>> => settled(() => page.reviews());
-const review = (): Promise<Asked<Review>> => settled(() => page.review('ada', 'harbor', 7));
+const reviews = (): Promise<Asked<Reviews>> => settled(page, () => page.reviews());
+const review = (): Promise<Asked<Review>> => settled(page, () => page.review('ada', 'harbor', 7));
 
 describe('the open reviews', () => {
   it('come after an empty first answer, sorted into what moves, what is quiet and what only updates', async () => {
@@ -78,12 +61,24 @@ describe('the open reviews', () => {
     });
     expect(value!.rows[3]).toMatchObject({ pr: null, readiness: 'unknown', conflict: 'unknown', code: false });
     // Once with the list, once with what the reviews themselves add.
-    expect(changed).toEqual(['reviews', 'reviews']);
+    expect(page.told).toEqual(['reviews', 'reviews']);
   });
 
   it('are read page by page, and end where a page repeats without end', async () => {
     entire.answer({ [listPath(1)]: { out: { items: [trail(7)], nextPageToken: 'b' } }, [listPath(1, '&pageToken=b')]: { out: { items: [trail(8, { lastActivityAt: ago(20 * DAY) })], nextPageToken: 'b' } } });
     expect((await reviews()).value!.rows).toHaveLength(10);
+  });
+
+  it('are not known to need nobody before each was looked at, and past the newest 24', async () => {
+    const some = Array.from({ length: 25 }, (_, i) => i + 1);
+    entire.answer({ [listPath(1)]: { out: { items: [trail(90, { lastActivityAt: ago(20 * DAY) }), ...some.map((i) => trail(i, { lastActivityAt: ago(i * 60_000) }))] } } });
+    entire.answer(Object.fromEntries(some.map((i) => ['/api/v1/trails/gh/ada/harbor/' + String(i), { out: detail(i, {}, { approve: { state: 'unavailable' } }) }])));
+    page.reviews();
+    await new Promise<void>((go) => page.next.push(go));
+    const wanted = (r: Asked<Reviews>): Array<boolean | null> => r.value!.rows.map((row) => row.approval);
+    const before = page.reviews();
+    expect([before.asking, wanted(before)]).toEqual([true, [...some.map(() => null), false]]);
+    expect(wanted(await reviews())).toEqual([...some.slice(1).map(() => false), null, false]);
   });
 
   it('name who made a change that is not the owner\'s', async () => {
@@ -104,7 +99,7 @@ describe('the open reviews', () => {
     expect((await reviews()).value!.rows[0]!.sessions).toEqual([]);
   });
 
-  it.each<[string, Parameters<typeof detail> | null, boolean]>([
+  it.each<[string, Parameters<typeof detail> | null, boolean | null]>([
     ['nothing but an approval is missing', [7], true],
     ['a gate that does not block fails too', [7, {}, {}, { gates: [approvals('pending', 0), gate('tests', 'failed', { blocking: false })] }], true],
     ['a check still runs', [7, {}, {}, { gates: [approvals('pending', 0), gate('checks', 'pending')] }], false],
@@ -112,9 +107,9 @@ describe('the open reviews', () => {
     ['it is a draft', [7, { ready_for_review: false }], false],
     ['it has a conflict', [7, {}, {}, { conflict_status: 'conflicting' }], false],
     ['this account may not approve', [7, {}, { approve: { state: 'unavailable', reason: 'no_push' } }], false],
-    ['the review cannot be read', null, false],
-    ['the review has no commit named', [7, { head_sha: undefined }], false],
-  ])('want an approval, or not, when %s', async (_, args, wanted) => {
+    ['the review cannot be read', null, null],
+    ['the review has no commit named', [7, { head_sha: undefined }], null],
+  ])('want an approval, or not, or it is not known, when %s', async (_, args, wanted) => {
     entire.answer({ [REVIEW]: args === null ? { code: 1, out: { status: 500, detail: 'x' } } : { out: detail(...args) } });
     expect((await reviews()).value!.rows[0]!.approval).toBe(wanted);
   });
@@ -201,7 +196,7 @@ describe('an answer', () => {
 
 describe('one review', () => {
   const whole = {
-    [STACK]: { out: { stack: { position: 2, size: 3, pull_requests: [{ trail_number: 6, pr_number: 106, title: 'Read the tides' }, { trail_number: 7, pr_number: 107, title: 'x' }, { trail_number: 8 }] } } },
+    [STACK]: { out: { stack: { base: 'release', position: 2, size: 3, pull_requests: [{ trail_number: 6, pr_number: 106, title: 'Read the tides', status: 'open' }, { trail_number: 7, pr_number: 107, title: 'x' }, { trail_number: 8 }] } } },
     [FINDINGS]: { out: { comments: [
       { id: ID(71), review_id: ID(70), body: 'This\u202e is off by one', severity: 'high', status: 'open', status_reason: null, actor_display_name: 'Reviewer', location: { file_path: 'src/tide.ts', start_line: 12 } },
       { id: ID(72), review_id: ID(70), body: null, severity: null, status: 'dismissed', status_reason: 'not so', actor_display_name: null, location: { file_path: null, start_line: null } },
@@ -220,7 +215,7 @@ describe('one review', () => {
     await reviews();
     const { value } = await review();
     expect(value).toMatchObject({
-      owner: 'ada', repo: 'harbor', repoId: ID(50), region: 'us', number: 7, pr: 107, title: 'Show the tides', branch: 'feat/tides', base: 'main', status: 'open', head: SHA(1), draft: false,
+      owner: 'ada', repo: 'harbor', repoId: ID(50), region: 'us', number: 7, pr: 107, title: 'Show the tides', branch: 'feat/tides', base: 'main', into: 'release', auto: false, status: 'open', head: SHA(1), draft: false,
       stop: { why: 'gate', key: 'approvals' }, beneath: [{ number: 6, pr: 106, title: 'Read the tides' }], commits: 3, threads: [{ threadId: 4, label: 'Tides' }], waiting: 2,
     });
     expect(value!.findings).toEqual({ list: [
@@ -244,7 +239,7 @@ describe('one review', () => {
     entire.answer({ 'repo view gh/ada/harbor --json': { out: { repoId: ID(50) } } });
     const { value } = await review();
     const trouble = { trouble: 'not found' };
-    expect(value).toMatchObject({ findings: trouble, memories: trouble, made: trouble, beneath: null, commits: 0, threads: [], waiting: null });
+    expect(value).toMatchObject({ findings: trouble, memories: trouble, made: trouble, beneath: null, into: null, commits: 0, threads: [], waiting: null });
     broker = (msg) => (msg.action === 'list' ? { commits: [madeBy(1, ['tide-writer'])] } : { peers: [] });
     page.review('ada', 'harbor', 7, true);
     expect((await review()).value).toMatchObject({ made: { list: [{ handle: 'tide-writer', commits: 1 }] } });
@@ -263,31 +258,51 @@ describe('one review', () => {
     expect(await review()).toMatchObject({ value: null, trouble });
   });
 
-  it.each<[string, unknown, unknown, boolean]>([
-    ['stands alone', { stack: null }, [], true],
-    ['is the lowest', { stack: { position: 1, pull_requests: [{}] } }, [], true],
-    ['has one beneath it that has no number', { stack: { position: 2, pull_requests: [{ title: null }, {}] } }, [{ number: null, pr: null, title: '' }], true],
-    ['is in a stack that could not be looked up', { stack: null, unavailable: true }, null, false],
-    ['has an answer without a stack', {}, null, false],
-    ['has a place outside its stack', { stack: { position: 3, pull_requests: [{}, {}] } }, null, false],
-    ['has no place in its stack', { stack: { pull_requests: [{}] } }, null, false],
-    ['has a stack without members', { stack: { position: 1 } }, null, false],
-  ])('can be merged only when what goes with it is known: it %s', async (_, out, beneath, merge) => {
-    entire.answer({ [STACK]: { out }, [REVIEW]: { out: detail(7, {}, { merge: { state: 'enabled', reason: null } }) } });
-    await reviews();
-    const { value } = await review();
-    expect([value!.beneath, value!.may.merge]).toEqual([beneath, merge]);
-  });
+  it.each<[string, Reply]>([['is in a stack that could not be looked up', { out: { stack: null, unavailable: true } }], ['has no answer about its stack', { code: 1, out: { status: 503, detail: 'x' } }]])(
+    'has no Merge when it %s', async (_, stack) => {
+      entire.answer({ [STACK]: stack, [REVIEW]: { out: detail(7, {}, { merge: { state: 'enabled', reason: null } }) } });
+      await reviews();
+      expect((await review()).value).toMatchObject({ beneath: null, into: null, may: { merge: false, approve: true } });
+    });
 
   it.each<[string, () => void]>([
     ['the checkout cannot say', () => entire.answer({ [OUTGOING]: { code: 1, err: 'needs the git-refs backend' } })],
     ['there is no checkout here', () => { broker = () => ({ peers: [], commits: [], handles: {} }); }],
     ['the broker is away', () => { broker = () => { throw new Error('the broker is not running'); }; }],
   ])('has no number of waiting checkpoints when %s', async (_, set) => {
-    entire.answer({ [SESSIONS]: { out: { sessions: [{ sessionId: 's1', displayName: 'Tides' }] } }, 'auth status --json': { out: 7 } });
+    entire.answer({ [SESSIONS]: { out: { sessions: [{ sessionId: 's1', displayName: 'Tides' }] } }, 'auth status --json': { code: 1, err: 'no keychain' } });
     set();
     await reviews();
     expect((await review()).value).toMatchObject({ waiting: null, made: { list: [{ handle: null, name: 'Tides' }] } });
+  });
+});
+
+describe('what a merge takes along, and where it lands', () => {
+  const low = { trail_number: 5, pr_number: 105, title: 'Low', status: 'open' };
+  const mid = { trail_number: 6, pr_number: null, title: null, status: 'Open' };
+  const me = { trail_number: 7, status: 'open' };
+  const merged = { trail_number: 4, status: 'merged' };
+  const stack = (base: string, ...all: object[]): object => ({ stack: { base, position: all.length, pull_requests: all } });
+  const LOW = { number: 5, pr: 105, title: 'Low' };
+  const MID = { number: 6, pr: null, title: '' };
+  it.each<[string, unknown, object[], string]>([
+    ['it stands alone', { stack: null }, [], 'feat/base'],
+    ['it is the lowest', stack('main', me), [], 'feat/base'],
+    ['two are beneath it, the lowest first', stack('main', low, mid, me), [LOW, MID], 'main'],
+    ['one beneath it is merged already', stack('main', merged, mid, me), [MID], 'main'],
+    ['all beneath it are merged and it goes to the same branch', stack('feat/base', merged, me), [], 'feat/base'],
+  ])('is known when %s', (_, value, beneath, into) => {
+    expect(takenAlong({ ok: true, value }, 'feat/base')).toEqual({ beneath, into });
+  });
+
+  it.each<[string, unknown]>([
+    ['the stack could not be looked up', { stack: null, unavailable: true }], ['the answer has no stack', {}], ['its place is outside the stack', { stack: { base: 'main', position: 3, pull_requests: [low, me] } }],
+    ['it has no place', { stack: { base: 'main', pull_requests: [me] } }], ['the stack has no members', { stack: { base: 'main', position: 1 } }],
+    ['the branch of the stack is not known', stack('', low, me)], ['one beneath it has no number', stack('main', { ...low, trail_number: null }, me)],
+    ['one beneath it is closed', stack('main', { ...low, status: 'closed' }, me)], ['one beneath it does not say', stack('main', { ...low, status: null }, me)],
+    ['all beneath it are merged and it goes to another branch', stack('main', merged, me)],
+  ])('is not known when %s', (_, value) => {
+    expect(takenAlong({ ok: true, value }, 'feat/base')).toEqual({ beneath: null, into: null });
   });
 });
 
@@ -333,9 +348,14 @@ describe('what a change says', () => {
     ['ready for a draft', [7, { ready_for_review: false }, { approve: off, edit_memories: off }], ['ready']],
     ['no decision on a closed one', [7, { status: 'merged', ready_for_review: false }, { withdraw_approval: on, merge: on }], ['memories']],
     ['no decision without a commit', [7, { head_sha: null }, { merge: on }], ['memories']],
+    ['nothing more when it merges by itself', [7, { auto_merge: { enabled: true } }], ['approve', 'request', 'memories']],
     ['nothing when it names no actions', [7, { actions: null }], []],
   ])('may be done: %s', (_, args, may) => {
     expect(Object.entries(core(...args).may).filter(([, yes]) => yes).map(([name]) => name).sort()).toEqual(may.sort());
+  });
+
+  it.each([[{ enabled: true }, true], [{ enabled: false }, false], [null, false]])('merges by itself or not: %j', (auto_merge, auto) => {
+    expect(core(7, { auto_merge }).auto).toBe(auto);
   });
 
   it.each<[string, Record<string, unknown>]>([

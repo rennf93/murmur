@@ -23,7 +23,7 @@ import { shaOf, typeOf } from '../src/files.js';
 import type { Dashboard, DashboardClient, DashboardOptions } from '../src/dashboard.js';
 import { MurmurError } from '../src/protocol.js';
 import { loopbackPort } from './fixtures/port.js';
-import { detail, fakeService, listPath, project, signedIn as loggedIn, trail } from './fixtures/entire-service.js';
+import { ID, SHA, detail, fakeService, listPath, project, signedIn as loggedIn, trail } from './fixtures/entire-service.js';
 import { commit, fakeEntire, fakeHosts, fakeTool, git, newRepo, textOf } from './fixtures/tools.js';
 
 // Real HTTP to 127.0.0.1 against a fake broker client. The poll timer
@@ -1674,9 +1674,10 @@ describe('the handoff routes', () => {
 describe('the Entire page', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'me-page-')));
   const entire = fakeService(root);
+  const lines: string[] = [];
   let d: Dashboard;
   beforeAll(async () => {
-    d = await start(fake, { entire: { env: { PATH: root, HOME: root }, dirs: [], limitMs: 20_000 } });
+    d = await start(fake, { entire: { env: { PATH: root, HOME: root }, dirs: [], limitMs: 20_000 }, log: (line) => lines.push(line) });
   });
   afterAll(async () => {
     await d.close();
@@ -1707,6 +1708,38 @@ describe('the Entire page', () => {
       theirs.close();
       access.set({ sharing: false });
     }
+  });
+
+  const press = { do: 'request_changes', owner: 'ada', repo: 'harbor', number: 7, text: 'Name the limit', seen: { head: SHA(1), base: 'main', into: 'main', auto: false, beneath: [] } };
+  const APPROVALS = 'POST /api/v1/repos/' + ID(50) + '/changes/7/approvals';
+
+  it('takes a decision from any signed-in browser, and notes it without its text', async () => {
+    entire.answer({ 'project list --json': { out: [project(1, 'ada')] }, 'auth status --json': loggedIn, 'repo view gh/ada/harbor --json': { out: { repoId: ID(50) } }, '/api/v1/trails/gh/ada/harbor/7': { out: detail(7) }, [APPROVALS]: { out: { ok: true } } });
+    responder = () => ({ peers: [], commits: [], handles: {} });
+    const phone = signedIn();
+    access.set({ sharing: true });
+    try {
+      expect((await call(d, 'POST', '/api/entire/act', { body: press, key: phone, remote: true })).body).toEqual({ ok: true });
+      expect((await call(d, 'POST', '/api/entire/act', { body: { ...press, seen: { ...press.seen, head: SHA(2) } } })).body).toMatchObject({ ok: false, why: 'moved', head: SHA(1) });
+    } finally {
+      access.set({ sharing: false });
+      access.signOut(idOf(phone));
+    }
+    expect(lines).toEqual([
+      expect.stringMatching(/^2\d{3}-\S+Z \| Browser \| request_changes \| ada\/harbor \| 7 \| a+1 \| done\n$/), expect.stringMatching(/ \| request_changes \| ada\/harbor \| 7 \| a+2 \| moved\n$/),
+    ]);
+    expect(entire.asked().filter((a) => a === APPROVALS)).toHaveLength(1);
+  });
+
+  it.each<[string, number, string, object]>([
+    ['nobody signed in', 401, 'auth_required', { key: 'x'.repeat(64), body: press }],
+    ['a page that sends a form', 415, 'unsupported_type', { headers: { 'content-type': 'text/plain' }, body: press }],
+    ['a decision without the commit', 400, 'bad_request', { body: { ...press, seen: {} } }],
+  ])('takes no decision from %s', async (_, status, why, o) => {
+    const asked = entire.calls().length;
+    const res = await call(d, 'POST', '/api/entire/act', o);
+    expect([res.status, code(res)]).toEqual([status, why]);
+    expect(entire.calls()).toHaveLength(asked);
   });
 });
 

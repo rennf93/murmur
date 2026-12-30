@@ -55,6 +55,8 @@ export interface DashboardOptions {
   pingMs?: number;
   // Where the entire command is looked for, and how long it may take.
   entire?: EntireOptions;
+  // Takes one line for each decision of the owner on the Entire page.
+  log?: (text: string) => void;
 }
 
 export interface Dashboard {
@@ -1230,6 +1232,19 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     return (await entirePage()).review(owner, repo, number, again);
   };
 
+  // From any signed-in browser, like a message. The line holds no text of anybody.
+  const decideEntire = async (body: unknown, me: string): Promise<unknown> => {
+    const { decide, decisionOf } = await import('./entire-act.js');
+    const d = decisionOf(body);
+    if (typeof d === 'string') {
+      throw new MurmurError('bad_request', d);
+    }
+    const who = access.browsers().find((b) => b.id === me)!.name;
+    const done = await decide(await entirePage(), d);
+    opts.log?.([new Date().toISOString(), who, d.do, d.owner + '/' + d.repo, d.number, d.seen.head, done.ok ? 'done' : done.why].join(' | ') + '\n');
+    return done;
+  };
+
   // The access routes need no broker. Undefined: not one of them.
   const accessRoute = async (method: string, path: string, q: URLSearchParams, req: IncomingMessage, me: string): Promise<unknown> => {
     const here = isOwnConnection(req.socket.remoteAddress, req.socket.localAddress);
@@ -1292,6 +1307,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
       case '/api/entire/off':
         onlyHere();
         return writeEntireRoute(path, await readJson(req));
+      case '/api/entire/act':
+        return decideEntire(await readJson(req), me);
       case '/api/commit/open': {
         onlyHere();
         const b = await readJson(req);

@@ -1,6 +1,8 @@
 // A stand-in for the entire command that answers by its words, and invented answers in the shapes Entire's service gives.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { EntirePage } from '../../src/entire-view.js';
+import type { Asked, EntirePageOptions } from '../../src/entire-view.js';
 import { fakeTool } from './tools.js';
 import type { Call } from './tools.js';
 
@@ -11,6 +13,8 @@ export interface Reply {
   code?: number;
   // Never answers.
   hang?: boolean;
+  // What is answered from then on.
+  then?: Record<string, Reply>;
 }
 
 export const ID = (n: number): string => '01HZ' + String(n).padStart(22, '0');
@@ -29,7 +33,9 @@ export function fakeService(bin: string): { answer: (replies: Record<string, Rep
   };
   answer({});
   const { calls } = fakeTool(bin, 'entire', `const key = ${String(keyOf)}(args);
-const reply = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, 'utf8'))[key] ?? { code: 1, out: { title: 'Not Found', status: 404, detail: 'not found' } };
+const all = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, 'utf8'));
+const reply = all[key] ?? { code: 1, out: { title: 'Not Found', status: 404, detail: 'not found' } };
+if (reply.then) fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify({ ...all, ...reply.then }));
 if (reply.err) process.stderr.write(reply.err);
 if (reply.out !== undefined) process.stdout.write(typeof reply.out === 'string' ? reply.out : JSON.stringify(reply.out));
 if (reply.hang) setInterval(() => {}, 1e6);
@@ -85,3 +91,27 @@ export const onlineMemory = (n: number, more: Record<string, unknown> = {}): obj
   factId: FACT_ID(n), text: 'The harbor opens at six', kind: 'gotcha', status: 'active', supersededBy: '', accepted: false, recordCreatedAt: '2026-12-01T10:00:00.000Z',
   provenance: [{ sessionId: '', commit: '' }, { sessionId: 'session-1', commit: SHA(1) }], ...more,
 });
+
+// The page's half in the dashboard, on a stand-in for entire in `bin` and a broker that knows nothing.
+export function entirePage(bin: string, home: string, more: Partial<EntirePageOptions> = {}): EntirePage & { told: string[]; next: Array<() => void> } {
+  const told: string[] = [];
+  const next: Array<() => void> = [];
+  const page = new EntirePage({
+    env: { PATH: bin + ':' + process.env.PATH!, HOME: home, GIT_CONFIG_GLOBAL: '/dev/null' }, dirs: [], limitMs: 20_000,
+    request: async <T>() => ({ peers: [], commits: [], handles: {} }) as T,
+    changed: (part) => {
+      told.push(part);
+      next.splice(0).forEach((go) => go());
+    },
+    ...more,
+  });
+  return Object.assign(page, { told, next });
+}
+
+// What a page has in the end: it looks again whenever it is told.
+export async function settled<T>(page: { next: Array<() => void> }, look: () => Asked<T>): Promise<Asked<T>> {
+  for (let got = look(); ; got = look()) {
+    if (!got.asking) return got;
+    await new Promise<void>((go) => page.next.push(go));
+  }
+}

@@ -43,8 +43,8 @@ export interface ReviewRow {
   // Only when it is not the owner of this dashboard.
   author: string | null;
   group: 'progress' | 'quiet' | 'updates';
-  // Nothing but an approval is missing.
-  approval: boolean;
+  // Nothing but an approval is missing. Null for one in progress of which that is not known.
+  approval: boolean | null;
   // Of murmur, that made its commits; only for those in progress.
   sessions: string[];
 }
@@ -89,6 +89,16 @@ export interface Maker {
 // One part of a review: what it holds, or why it could not be asked.
 export type Part<T> = { list: T[] } | { trouble: string };
 
+// What this account may do with it now, in Entire's word.
+export interface May {
+  approve: boolean;
+  withdraw: boolean;
+  request: boolean;
+  ready: boolean;
+  merge: boolean;
+  memories: boolean;
+}
+
 export interface Review {
   owner: string;
   repo: string;
@@ -110,11 +120,15 @@ export interface Review {
   // GitHub's own reason to refuse the merge.
   github: string | null;
   gates: Gate[];
-  may: { approve: boolean; withdraw: boolean; request: boolean; ready: boolean; merge: boolean; memories: boolean };
+  may: May;
+  // It merges by itself once its gates pass, so an approval can be a merge.
+  auto: boolean;
   // Merging past a gate is only linked.
   past: boolean;
-  // Merged with it, the lowest first. Null when Entire did not say.
-  beneath: Array<{ number: number | null; pr: number | null; title: string }> | null;
+  // Where a merge lands: with others beneath it not on its own base. Null when Entire did not say.
+  into: string | null;
+  // Merged with it, the lowest first. Null when Entire did not say, or one of them cannot be merged.
+  beneath: Array<{ number: number; pr: number | null; title: string }> | null;
   findings: Part<Finding>;
   memories: Part<Memory>;
   made: Part<Maker>;
@@ -142,6 +156,8 @@ interface Kept {
   at: number | null;
   tried: number;
   asking: boolean;
+  // What is being asked is out of date before it comes.
+  dated?: boolean;
   trouble?: Pick<Failed, 'why' | 'text'>;
 }
 
@@ -169,9 +185,19 @@ function gateOf(gate: Fields, me: string): Gate {
   return base;
 }
 
-type Core = Omit<Review, 'owner' | 'repo' | 'repoId' | 'region' | 'beneath' | 'findings' | 'memories' | 'made' | 'commits' | 'threads' | 'waiting'>;
+type Core = Omit<Review, 'owner' | 'repo' | 'repoId' | 'region' | 'beneath' | 'into' | 'findings' | 'memories' | 'made' | 'commits' | 'threads' | 'waiting'>;
 
 // The change itself, with its gates. Null when a field is missing without which nothing can be decided.
+// A change with where it lives.
+export interface Current {
+  repoId: string;
+  region: string;
+  id: string;
+  core: Core;
+  beneath: Review['beneath'];
+  into: string | null;
+}
+
 export function changeOf(answer: unknown, me: string): { id: string; core: Core } | null {
   const v = fieldsOf(answer);
   const number = numberOf(v.number);
@@ -197,7 +223,7 @@ export function changeOf(answer: unknown, me: string): { id: string; core: Core 
         approve: open && on('approve'), withdraw: open && on('withdraw_approval'), merge: open && on('merge'), ready: open && draft,
         request: open && (on('approve') || (action('approve').state === 'blocked' && action('approve').reason === 'already_approved')), memories: on('edit_memories'),
       },
-      past: on('merge_with_bypass'),
+      past: on('merge_with_bypass'), auto: fieldsOf(v.auto_merge).enabled === true,
     },
   };
 }
@@ -224,7 +250,9 @@ export class EntirePage {
   // By owner/name in small letters.
   private readonly where = new Map<string, { id: string; region: string }>();
   private readonly stopper = new AbortController();
-  private readonly set: EntireOptions;
+  readonly set: EntireOptions;
+  // The reviews a decision is under way on.
+  readonly deciding = new Set<string>();
 
   constructor(private readonly o: EntirePageOptions) {
     const { request: _request, changed: _changed, ...set } = o;
@@ -251,14 +279,19 @@ export class EntirePage {
         Object.assign(kept, { value, at: Date.now() });
         this.o.changed(name);
       };
+      const run = (): void => void load(put).then(done, (error: unknown) => done(failed('unknown', (error as Error).message)));
       const done = (answer: Answer<T>): void => {
+        if (kept.dated) {
+          delete kept.dated;
+          return run();
+        }
         kept.asking = false;
         if (answer.ok) delete kept.trouble;
         else kept.trouble = troubleOf(answer);
         if (answer.ok) put(answer.value);
         else this.o.changed(name);
       };
-      load(put).then(done, (error: unknown) => done(failed('unknown', (error as Error).message)));
+      run();
     }
     return { value: kept.value as T | null, at: kept.at, asking: kept.asking, ...(kept.trouble === undefined ? {} : { trouble: kept.trouble }) };
   }
@@ -337,7 +370,7 @@ export class EntirePage {
         const region = projects.value.find((p) => p.owner === row.owner)!.region;
         const [change, commits] = await Promise.all([this.change(row.owner, row.repo, row.number, region), this.commits(row.owner, row.repo, row.branch)]);
         const read = change.ok ? changeOf(change.value, me) : null;
-        row.approval = read !== null && wantsApproval(read.core);
+        row.approval = read === null ? null : wantsApproval(read.core);
         row.sessions = [...new Set(commits.flatMap((c) => c.sessions))];
       });
       return { ok: true, value: answer };
@@ -369,12 +402,24 @@ export class EntirePage {
       const branch = said(c.branch);
       const at = timeOf(c.lastActivityAt) ?? timeOf(c.updatedAt) ?? 0;
       const author = said(fieldsOf(trail.author).login);
+      const group = UPDATES.test(branch) ? 'updates' : Date.now() - at < QUIET_MS ? 'progress' : 'quiet';
       return [{
         owner, repo, number, pr: numberOf(c.ghPrId), title: said(c.title), branch, code: c.hasCodeChanges === true, readiness: readinessOf(c.readiness),
         conflict: conflictOf(fieldsOf(c.mergeability).conflict_status), at, author: author === '' || trail.authorAccountId === me ? null : author,
-        group: UPDATES.test(branch) ? 'updates' : Date.now() - at < QUIET_MS ? 'progress' : 'quiet', approval: false, sessions: [],
+        group, approval: group === 'progress' ? null : false, sessions: [],
       }];
     });
+  }
+
+  // After a decision: what was asked before it no longer counts.
+  renew(owner: string, repo: string, number: number): void {
+    const names = ['reviews', ['review', owner, repo, String(number)].join('/')];
+    for (const name of names) {
+      const kept = this.kept.get(name);
+      if (kept?.asking) kept.dated = true;
+    }
+    this.review(owner, repo, number, true);
+    if (this.kept.has('reviews')) this.reviews(true);
   }
 
   private change(owner: string, repo: string, number: number, region: string): Promise<Answer<unknown>> {
@@ -397,31 +442,41 @@ export class EntirePage {
     return { ok: true, value: found };
   }
 
+  // The change alone, as Entire has it at this moment, and with `stack` those a merge takes along.
+  async current(owner: string, repo: string, number: number, stack: boolean): Promise<Answer<Current>> {
+    const [where, me] = await Promise.all([this.hosted(owner, repo), this.account()]);
+    if (!where.ok) return where;
+    const { id: repoId, region } = where.value;
+    const [got, answer] = await Promise.all([this.change(owner, repo, number, region), stack ? this.stack(repoId, region, number) : null]);
+    if (!got.ok) return got;
+    const change = changeOf(got.value, me);
+    return change === null ? failed('unknown', 'a review without its number, id or commit') : { ok: true, value: { repoId, region, ...change, ...takenAlong(answer, change.core.base) } };
+  }
+
+  private stack(repoId: string, region: string, number: number): Promise<Answer<unknown>> {
+    return ask('/api/v1/repos/' + repoId + '/changes/' + String(number) + '/stack', { region }, this.set);
+  }
+
   review(owner: string, repo: string, number: number, again = false): Asked<Review> {
     return this.look<Review>(['review', owner, repo, String(number)].join('/'), async () => {
-      const [where, me] = await Promise.all([this.hosted(owner, repo), this.account()]);
-      if (!where.ok) return where;
-      const { id: repoId, region } = where.value;
-      const got = await this.change(owner, repo, number, region);
-      if (!got.ok) return got;
-      const change = changeOf(got.value, me);
-      if (change === null) return failed('unknown', 'a review without its number, id or commit');
-      const { id, core } = change;
+      const now = await this.current(owner, repo, number, false);
+      if (!now.ok) return now;
+      const { id, core, repoId, region } = now.value;
       const full = owner + '/' + repo;
       const at = '/api/v1/repos/' + repoId;
       const query = (path: string): Promise<Answer<unknown>> => ask(path, { region }, this.set);
       const [stack, findings, memories, sessions, commits, waiting] = await Promise.all([
-        query(at + '/changes/' + String(number) + '/stack'),
+        this.stack(repoId, region, number),
         query(at + '/changes/' + String(number) + '/reviews/comments?include_dismissed=true'),
         query('/api/v1/brain/repos/' + repoId + '/memories?trail=' + id),
         query(at + '/sessions?' + String(new URLSearchParams({ branch: core.branch, limit: '20' }))),
         this.commits(owner, repo, core.branch),
         this.outgoing(full),
       ]);
-      const beneath = beneathOf(stack);
+      const along = takenAlong(stack, core.base);
       const threads = new Map(commits.flatMap((c) => c.threads.filter((t) => t.named).map((t) => [t.threadId, t.label])));
       return { ok: true, value: {
-        owner, repo, repoId, region, ...core, may: { ...core.may, merge: core.may.merge && beneath !== null }, beneath,
+        owner, repo, repoId, region, ...core, may: { ...core.may, merge: core.may.merge && along.into !== null }, ...along,
         findings: part(findings, (v) => listOf(fieldsOf(v).comments).flatMap(findingOf)),
         memories: part(memories, (v) => onlineMemories(v, full)),
         made: await this.makers(sessions, commits),
@@ -462,14 +517,27 @@ export class EntirePage {
   }
 }
 
-// Those a merge takes along. Null when it is not known, so that no window leaves one out.
-function beneathOf(answer: Answer<unknown>): Review['beneath'] {
-  if (!answer.ok) return null;
+// What a merge takes along and where it lands. Not known: no Merge, so that no window leaves something out.
+export function takenAlong(answer: Answer<unknown> | null, base: string): Pick<Review, 'beneath' | 'into'> {
+  const unknown = { beneath: null, into: null };
+  if (answer === null || !answer.ok) return unknown;
   const { stack, unavailable } = fieldsOf(answer.value);
-  if (unavailable === true || stack === undefined) return null;
-  if (stack === null) return [];
-  const { position, pull_requests: all } = fieldsOf(stack);
+  if (unavailable === true || stack === undefined) return unknown;
+  if (stack === null) return { beneath: [], into: base };
+  const { position, pull_requests: all, base: bottom } = fieldsOf(stack);
   const at = numberOf(position);
-  if (at === null || !Array.isArray(all) || at > all.length) return null;
-  return listOf(all).slice(0, at - 1).map((p) => ({ number: numberOf(p.trail_number), pr: numberOf(p.pr_number), title: said(p.title) }));
+  if (at === null || !Array.isArray(all) || at > all.length) return unknown;
+  if (at === 1) return { beneath: [], into: base };
+  const beneath: NonNullable<Review['beneath']> = [];
+  for (const p of listOf(all).slice(0, at - 1)) {
+    const number = numberOf(p.trail_number);
+    const status = said(p.status).toLowerCase();
+    if (status === 'merged') continue;
+    // Entire merges it only when each one beneath is open.
+    if (number === null || status !== 'open') return unknown;
+    beneath.push({ number, pr: numberOf(p.pr_number), title: said(p.title) });
+  }
+  const into = said(bottom);
+  // With all beneath merged already, it is only sure where both name the same branch.
+  return into === '' || (beneath.length === 0 && into !== base) ? unknown : { beneath, into };
 }
