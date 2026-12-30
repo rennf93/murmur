@@ -1774,7 +1774,7 @@ describe('the Entire page', () => {
       }
     };
     try {
-      expect((await call(d, 'GET', '/api/entire/memories')).body).toEqual({ value: null, at: null, asking: false });
+      expect(await settled('/api/entire/memories', 'memories')).toMatchObject({ value: { q: '', rows: [], counts: {} } });
       expect(await settled('/api/entire/memories?q=tide&repo=ada/harbor&kind=gotcha&all=1', 'memories')).toMatchObject({ value: { q: 'tide', rows: [], kinds: [] } });
       expect(await settled('/api/entire/memory?id=' + FACT_ID(1) + '&repo=ada/harbor', 'memory/ada/harbor/' + FACT_ID(1))).toMatchObject({ value: null, trouble: { text: 'search for this memory again' } });
       expect(await settled('/api/entire/agents', 'agents')).toMatchObject({ value: { repos: [], sessions: [] } });

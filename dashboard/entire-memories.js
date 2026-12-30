@@ -19,9 +19,22 @@ export const queryOf = ({ q, repo, kind, all }) => ({ q: (q ?? '').trim().slice(
 /** Where the words go. Nothing until murmur has said whether they do. */
 export const egressSays = (told) => (!told ? '' : told.noEgress
   ? 'Asked on this computer only: ENTIRE_BRAIN_NO_EGRESS is set.'
-  : 'Your words go to Entire, for repositories that have memories online.');
-/** Before the first search. */
+  : 'A search sends its words to Entire, for repositories that have memories online.');
+/** Before a search: what it goes over. */
 export const startSays = (told) => 'Search the memories of your repositories' + (told?.noEgress ? '.' : ', on this computer and online.');
+/** What the rows are, and what stands there without any: nothing where a line above says why. */
+export const titleSays = ({ q, repo }) => (q ? 'Found' : repo ? 'Newest' : 'By repository');
+export const noneSays = ({ q, repo, kind }, { brain, failed }) => (q || repo || kind ? 'Nothing found.' : brain && !failed.length ? 'No memories yet.' : '');
+/** The rows of each repository together, in the order in which the repositories came. */
+export function byRepo(rows) {
+  const groups = new Map();
+  for (const m of rows) {
+    const key = m.repo.toLowerCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(m);
+  }
+  return [...groups.values()];
+}
 
 const repositories = (n) => n + (n === 1 ? ' repository' : ' repositories');
 /** Right of the count: how far it was looked, or that more is coming. */

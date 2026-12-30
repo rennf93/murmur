@@ -14,6 +14,8 @@ import type { Repo } from './work.js';
 
 const FRESH_MS = 60_000;
 const HOUR_MS = 3_600_000;
+// The newest memories cost Brain more than a search.
+const NEWEST_MS = 600_000;
 const QUIET_MS = 14 * 86_400_000;
 const KEPT = 40;
 const PAGES = 10;
@@ -294,8 +296,8 @@ export class EntirePage {
     this.stopper.abort();
   }
 
-  // The last answer at once. It is asked for again when it is a minute old, or now with `again`; one try at a time.
-  private look<T>(name: string, load: Load<T>, again: boolean): Asked<T> {
+  // The last answer at once. It is asked for again when it is as old as `fresh`, or now with `again`; one try at a time.
+  private look<T>(name: string, load: Load<T>, again: boolean, fresh = FRESH_MS): Asked<T> {
     const kept = this.kept.get(name) ?? { value: null, at: null, tried: -Infinity, asking: false };
     // Last looked at, last to go.
     this.kept.delete(name);
@@ -304,7 +306,7 @@ export class EntirePage {
     const now = Date.now();
     // Every search has a name of its own, and one part.
     const part = name.startsWith('memories ') ? 'memories' : name;
-    if (!kept.asking && (again || now - kept.tried >= FRESH_MS)) {
+    if (!kept.asking && (again || now - kept.tried >= fresh)) {
       kept.asking = true;
       kept.tried = now;
       const put = (value: T): void => {
@@ -493,15 +495,16 @@ export class EntirePage {
     return this.brain.noEgress;
   }
 
-  // Null value for an empty question, which asks nothing.
+  // The newest ones for an empty question.
   memories(query: MemoryQuery, again = false): Asked<Memories> {
     const q = query.q.trim();
-    if (q === '') return { value: null, at: null, asking: false };
     const { repo, all = false } = query;
     const kind = /^[a-z]+(?:[_-][a-z]+)*$/.test(query.kind ?? '') ? query.kind : undefined;
     const asked: MemoryQuery = { q, all, ...(repo === undefined || repo === '' ? {} : { repo }), ...(kind === undefined ? {} : { kind }) };
     const name = 'memories ' + JSON.stringify([q, asked.repo, kind, all]);
-    return this.look<Memories>(name, (put) => this.brain.search(name, asked, again, put), this.brain.resume(name) || again);
+    // Half a list of the newest is for a page that has none.
+    const half = (put: (value: Memories) => void) => (value: Memories): void => { if (q !== '' || this.kept.get(name)?.value == null) put(value); };
+    return this.look<Memories>(name, (put) => this.brain.search(name, asked, again, half(put)), this.brain.resume(name) || again, q === '' ? NEWEST_MS : FRESH_MS);
   }
 
   memory(id: string, repo: string, again = false): Asked<Opened> {

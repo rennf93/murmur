@@ -13,6 +13,8 @@ const thread = (more: object = {}): Record<string, unknown> => ({
 /** A fresh head on a fake page. `answer` is what a request gets, by address. */
 async function head(t: Record<string, unknown>, answer: (url: string) => unknown = () => ({})) {
   vi.resetModules();
+  // What a press asks again later must not outlive the page of its test.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const body = fakeBrowser();
   const sent: Array<{ url: string; body?: unknown }> = [];
   const said: string[] = [];
@@ -39,7 +41,7 @@ async function head(t: Record<string, unknown>, answer: (url: string) => unknown
   return { view, sent, said, menu, state };
 }
 
-afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.resetModules(); });
 
 describe('what a thread is called in its head', () => {
   it.each<[string, object, string, string | null]>([

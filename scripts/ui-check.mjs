@@ -842,16 +842,59 @@ const NONE_PICKED = `(() => {
   const shown = !!document.querySelector('.en-review .empty')?.checkVisibility();
   if (shown !== (innerWidth >= 1280)) throw new Error('No review selected is ' + (shown ? 'there' : 'missing') + ' at ' + innerWidth);
 })()`;
-// Before the first search: what to do stands above the fine print, and the field's hint is not cut.
+// Before the first search: the newest ones by repository, where a search would send its words, and a hint that is not cut.
 const FIRST_SEARCH = (want) => `(() => {
-  const said = [...document.querySelectorAll('.en-mems .en-note')].filter((n) => n.checkVisibility()).map((n) => n.textContent.split(' ')[0]).join();
-  if (said !== '${want}') throw new Error('it says: ' + said);
+  const said = document.querySelector('.en-mems .en-egress').textContent;
+  if (!said.startsWith('${want}')) throw new Error('it says: ' + said);
+  const times = [...document.querySelectorAll('.en-mems .en-group')].map((group) => [...group.querySelectorAll('.en-mem time')].map((n) => Date.parse(n.dateTime)));
+  if (times.length !== 4 || times.some((own, i) => own.length > 3 || own.some((t, k) => t > own[k - 1]) || own[0] > times[i - 1]?.[0])) {
+    throw new Error('not the newest of each repository first: ' + JSON.stringify(times));
+  }
   const box = document.querySelector('.en-mems input[type=search]');
   const css = getComputedStyle(box);
   const pen = document.createElement('canvas').getContext('2d');
   pen.font = css.font;
   const [needs, has] = [pen.measureText(box.placeholder).width, box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)];
-  if (needs > has) throw new Error('the hint is cut: ' + Math.round(needs) + ' px in ' + Math.round(has));
+  // The letters of another computer may be wider.
+  if (needs > has * 0.85) throw new Error('the hint is cut: ' + Math.round(needs) + ' px in ' + Math.round(has));
+})()`;
+const MEM = (n) => `.en-mem[data-id$="${String(n).padStart(6, '0')}"]`;
+// The way from a repository's heading to more of it.
+const MORE_OF = `go:Promise.resolve(document.querySelector('[data-k="more:ada/harbor"]').getAttribute('href').replace(/^\\//, ''))`;
+const ONE_REPO = `run:(async () => {
+  for (let i = 0; i < 200 && !document.querySelector('.en-mem'); i++) await new Promise((next) => setTimeout(next, 25));
+  const [rows, heads] = ['.en-mem', '.en-repo'].map((n) => document.querySelectorAll('.en-mems ' + n).length);
+  const chosen = document.querySelector('.en-mems .en-menu').textContent;
+  if (rows !== 5 || heads || chosen !== 'harbor') throw new Error('more of harbor: ' + [rows, heads, chosen].join());
+})()`;
+// Later answers bring ten newer ones: they go in above, and the opened row stays where it is read, also when it is no longer among them.
+const STAYS_PUT = (n) => `run:(async () => {
+  const { redraw } = await import('/state.js');
+  const row = () => document.querySelector('${MEM(n)}');
+  const top = row().getBoundingClientRect().top;
+  const real = window.fetch;
+  window.fetch = async (url, o) => {
+    const answer = await real(url, o);
+    if (!String(url).includes('api/entire/memories?')) return answer;
+    const got = await answer.json();
+    const newer = Array.from({ length: 10 }, (_, i) => ({ ...got.value.rows[0], id: 'fact:' + String(900 + i).padStart(24, '0'), at: Date.now() }));
+    got.value.rows = [...newer, ...got.value.rows.filter((r) => !r.id.endsWith('${String(n).padStart(6, '0')}'))];
+    return { ok: true, status: 200, json: async () => ({ ...got, at: Date.now() }) };
+  };
+  redraw('entire', 'memories');
+  for (let i = 0; i < 200 && !document.querySelector('${MEM(900)}'); i++) await new Promise((next) => setTimeout(next, 25));
+  if (!document.querySelector('${MEM(900)}')) throw new Error('the newer ones never came');
+  if (!row()?.querySelector('[aria-expanded="true"]')) throw new Error('the opened row is gone');
+  const moved = row().getBoundingClientRect().top - top;
+  if (Math.abs(moved) > 1) throw new Error('the opened row moved by ' + Math.round(moved) + ' px');
+})()`;
+// Every five seconds the page asks again. A row that says the same stays, or a press on it would be lost.
+const SAME_ROWS = `run:(async () => {
+  const { redraw, state } = await import('/state.js');
+  const row = document.querySelector('.mach');
+  for (const m of state.health.machines) m.heardAt += 50;
+  redraw('health');
+  if (!row.isConnected) throw new Error('the machines are drawn anew though they say the same');
 })()`;
 // A project that keeps its checkpoints here has many of them, and nothing is wrong with it.
 const KEPT_HERE = `(() => {
@@ -957,7 +1000,6 @@ const DECIDING = [
   ['entire-seen', AT('harbor/83'), '.en-acts', [SEEN]],
 ];
 // The memories and agents of the Entire page. A row is named by the end of its memory's id.
-const MEM = (n) => `.en-mem[data-id$="${String(n).padStart(6, '0')}"]`;
 const openMem = (n) => [`press:${MEM(n)} .en-mem-text`, `${MEM(n)} .en-links, ${MEM(n)} .en-acts, ${MEM(n)} .en-chain`];
 const SAID = (n, text) => `run:(async () => {
   const line = () => document.querySelector(${JSON.stringify(MEM(n) + ' .en-said')})?.textContent ?? '';
@@ -1042,7 +1084,10 @@ const MEMORY_STATES = [
     '.en-review [data-k="do:withdraw"]', 'press:.en-review .en-mem-text', '.en-review .en-mem .badge']],
   ['entire-mem-commit', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} .en-links button`, '.layer.open .en-kept a']],
   ['entire-mem-session', 'entire', '.en-row', ['init:' + NOTED, 'go:Promise.resolve("session/web-builder")', '.en-kept a', 'run:new Promise((done) => setTimeout(done, 600))', UNASKED], '.en-kept'],
-  ['entire-mem-start', 'entire/memories', '.en-mems input', ['.en-mems .en-body p']],
+  ['entire-mem-start', 'entire/memories', '.en-mem', []],
+  ['entire-mem-more-of', 'entire/memories', '.en-mem', [MORE_OF, ONE_REPO]],
+  ['entire-mem-later', 'entire/memories?demo=asking', '.en-mem', [...openMem(3), STAYS_PUT(3)]],
+  ['entire-mem-empty', 'entire/memories?demo=none', '.en-mems .en-body p', []],
   ['entire-mem-found', ALL, '.en-mem', []],
   ['entire-mem-open', ALL, '.en-mem', openMem(1)],
   ['entire-mem-chain', ALL, '.en-mem', openMem(4)],
@@ -1063,8 +1108,8 @@ const MEMORY_STATES = [
   ['entire-mem-noegress', 'entire/memories?q=a&demo=noegress', '.en-mem', [`press:${MEM(1)} .en-mem-text`, `${MEM(1)} .note-l a`, `no:.en-acts`]],
   ['entire-mem-long', 'entire/memories?q=a&demo=long', '.en-mem', [`press:${MEM(90)} .en-mem-text`, `${MEM(90)} .en-acts`,
     `press:${MEM(90)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', IN_VIEW]],
-  ['entire-mem-first', 'entire/memories', '.en-mems .en-body .muted', ['size:320', 'run:' + FIRST_SEARCH('Search,Your')]],
-  ['entire-mem-first-here', 'entire/memories?demo=noegress', '.en-mems .en-body .muted', ['size:320', 'run:' + FIRST_SEARCH('Search,Asked')]],
+  ['entire-mem-first', 'entire/memories', '.en-mem', ['size:320', 'run:' + FIRST_SEARCH('Search the memories of your repositories, on this computer and online. A search sends')]],
+  ['entire-mem-first-here', 'entire/memories?demo=noegress', '.en-mem', ['size:320', 'run:' + FIRST_SEARCH('Search the memories of your repositories. Asked on this computer only')]],
   ['entire-mem-asking', 'entire/memories?q=a&demo=asking', '.en-mem', ['.en-found']],
   ['entire-mem-held', 'entire/memories?q=a&demo=held', '.en-mems .sk-row', []],
   ['entire-mem-failed', 'entire/memories?q=a&demo=failed', '.en-wrong', ['press:.en-wrong summary', '.en-wrong[open] p']],
@@ -1079,6 +1124,7 @@ const MEMORY_STATES = [
 const STATES = [
   ...DECIDING,
   ...MEMORY_STATES,
+  ['health-same-rows', 'health', '.mach', [SAME_ROWS]],
   ['joins-card', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', ONE_CARD], '#tv-conv'],
   ['joins-card-small', 'chat/t180', '.msg', ['size:320', JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', ONE_CARD], '#tv-conv'],
   ['joins-open', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', '#conv-col .msg-before[open]', ONE_CARD], '#tv-conv'],

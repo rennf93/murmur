@@ -1612,6 +1612,8 @@ brainDemo.memories ??= [
   [10, 'web-app', 'gotcha', 30 * IN_DAY, 'The dark theme reads the system setting only when the page loads.', { here: true, status: 'retracted' }],
   [11, 'docs-site', 'convention', 14 * IN_DAY, 'A guide starts with what the reader wants to do, not with how the tool is built.', { here: true }],
   [12, 'docs-site', 'invariant', 15 * IN_DAY, 'Every page of the docs builds without a warning.', { here: true, online: true }],
+  [13, 'harbor', 'convention', 11 * IN_DAY, 'Boats longer than 20 metres call ahead.', { here: true }],
+  [14, 'harbor', 'preference', 16 * IN_DAY, 'Prices are shown with tax.', { here: true, online: true }],
 ].map(([n, repo, kind, minutes, text, more]) => ({ id: factId(n), repo: 'ada/' + repo, text, kind, at: ago(minutes), status: 'active', next: null,
   kept: false, here: false, online: false, stillHere: false, rewritten: false, ...more, session: more.commit ? 'demo-session-0' : null, commit: more.commit ? sha('7ad3c9e1b4') : null }));
 const memoryNow = () => (DEMO === 'long' ? [{ ...brainDemo.memories[0], id: factId(90), text: 'A rule of the harbor, said at length. '.repeat(105) },
@@ -1619,11 +1621,16 @@ const memoryNow = () => (DEMO === 'long' ? [{ ...brainDemo.memories[0], id: fact
 const bare = ({ stuck: _stuck, ...m }) => m;
 function demoMemories(q) {
   const words = (q.get('q') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return { value: null, at: null, asking: false };
-  const rows = DEMO === 'none' ? [] : memoryNow().filter((m) => words.some((w) => w === 'a' || m.text.toLowerCase().includes(w))
+  const newest = !words.length;
+  const rows = DEMO === 'none' ? [] : memoryNow().filter((m) => (newest || words.some((w) => w === 'a' || m.text.toLowerCase().includes(w)))
     && (!q.get('repo') || m.repo === q.get('repo')) && (!q.get('kind') || m.kind === q.get('kind')) && (q.get('all') || m.status === 'active' || m.stillHere));
+  // As murmur does it: without words the 3 newest of each repository, or the 50 of the one that is chosen.
+  if (newest) rows.sort((a, b) => b.at - a.at);
+  const names = [...new Set(rows.map((m) => m.repo))];
+  const given = !newest || q.get('repo') ? rows : names.flatMap((repo) => rows.filter((m) => m.repo === repo).slice(0, 3));
+  const counts = newest ? Object.fromEntries(names.map((repo) => [repo, rows.filter((m) => m.repo === repo && m.here).length])) : {};
   const failed = DEMO === 'failed' ? ['ada/web-app', 'ada/docs-site', 'ada/juno'].map((repo) => ({ repo, where: 'online', text: 'Forbidden' })) : [];
-  const answer = asked(q.get('again') ? q : new URLSearchParams(), { q: q.get('q'), rows: rows.map(bare), failed, brain: DEMO !== 'nobrain',
+  const answer = asked(q.get('again') ? q : new URLSearchParams(), { q: q.get('q') ?? '', rows: given.map(bare), counts, failed, brain: DEMO !== 'nobrain',
     asked: { here: DEMO === 'nobrain' ? 0 : 4, online: 3 }, noEgress: DEMO === 'noegress', kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] });
   return DEMO === 'asking' ? { ...answer, asking: true } : answer;
 }

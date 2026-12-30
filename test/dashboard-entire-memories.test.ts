@@ -125,8 +125,20 @@ describe('a search for memories', () => {
     expect(lib.queryOf({})).toEqual({ q: '', repo: '', kind: '', all: '' });
   });
 
+  it.each([
+    [{}, true, [], 'By repository', 'No memories yet.'], [{}, true, [{}], 'By repository', ''], [{}, false, [], 'By repository', ''],
+    [{ repo: 'ada/harbor' }, true, [], 'Newest', 'Nothing found.'], [{ kind: 'gotcha' }, true, [], 'By repository', 'Nothing found.'], [{ q: 'tide' }, true, [{}], 'Found', 'Nothing found.'],
+  ])('names the list of %j, Brain there: %s, failed: %j', (query, brain, failed, title, none) => {
+    expect([lib.titleSays(query), lib.noneSays(query, { brain, failed })]).toEqual([title, none]);
+  });
+
+  it('puts the rows of a repository together, however its name is written', () => {
+    const rows = ['ada/harbor', 'ada/kite', 'Ada/Harbor'].map((repo, i) => ({ repo, id: i }));
+    expect(lib.byRepo(rows).map((group: Array<{ id: number }>) => group.map((m) => m.id))).toEqual([[0, 2], [1]]);
+  });
+
   it('says where the words go, and how far it looked', () => {
-    expect([null, { noEgress: false }].map(lib.egressSays)).toEqual(['', 'Your words go to Entire, for repositories that have memories online.']);
+    expect([null, { noEgress: false }].map(lib.egressSays)).toEqual(['', 'A search sends its words to Entire, for repositories that have memories online.']);
     const both = 'Search the memories of your repositories, on this computer and online.';
     expect([null, { noEgress: false }, { noEgress: true }].map(lib.startSays)).toEqual([both, both, 'Search the memories of your repositories.']);
     expect(lib.egressSays({ noEgress: true })).toBe('Asked on this computer only: ENTIRE_BRAIN_NO_EGRESS is set.');

@@ -76,8 +76,8 @@ type Counts = Record<string, Record<string, number>>;
 
 const dayOf = (time: number): string => new Date(time).toISOString().slice(0, 10);
 
-// Brain dates no memory, so one count per repository and day is kept here: the last 7 days and, as the base, the newest one
-// from 7 or more days ago. Returns what is kept.
+// Brain's count has no dates and its list can be 46 MB, so one count per repository and day is kept here: the last 7 days
+// and, as the base, the newest one from 7 or more days ago. Returns what is kept.
 function keep(home: string, counts: Map<string, number>): Counts {
   const today = dayOf(Date.now());
   const oldest = dayOf(Date.now() - WEEK * DAY_MS);

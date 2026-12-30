@@ -2343,7 +2343,7 @@ describe('a memory on the Entire page', () => {
     const got = await open('entire', (url: string) => {
       if (url.includes('entire/act')) return now.act();
       if (url.includes('entire/reviews')) return { value: { rows: [], failed: [] }, at: 1, asking: false };
-      if (url.includes('entire/memories')) return { value: { rows: [memory(now.text)], failed: [], kinds: [], asked: { here: 1, online: 1 } }, at: now.at, asking: false };
+      if (url.includes('entire/memories')) return { value: { rows: [memory(now.text)], counts: {}, failed: [], kinds: [], asked: { here: 1, online: 1 } }, at: now.at, asking: false };
       return { value: { memory: memory(now.text), unsure: [], newer: [], older: [] }, at: now.at, asking: false };
     }, () => undefined, '?q=a', ['memories']);
     const { el } = await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: object };

@@ -15,6 +15,12 @@ const NOWHERE = 'it is not known in which region of Entire its memories are';
 // So many of its own words find a memory, and so far down the replaced ones are looked for.
 const Q_MAX = 300;
 const WIDE = ['--k', '20', '--all'];
+// Without a search so many of each repository, and so many of the one that is chosen.
+const NEWEST_EACH = 3;
+const NEWEST = 50;
+// Brain's list names every memory of a repository: 46 MB in 1.6 s for 28,000.
+const LIST_BYTES = 256 * 1024 * 1024;
+const LIST_TIMES = 4;
 const PATH = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+){2}$/;
 // Longer than any memory seen; the service takes 16 KB for a new text.
 const TEXT_MAX = 16 * 1024;
@@ -74,6 +80,19 @@ function joined(online: Memory, here: Memory): Memory {
     ...online, here: true, text: online.text || here.text, at: online.at ?? here.at,
     next: online.next ?? here.next, commit: online.commit ?? here.commit, session: online.session ?? here.session,
   };
+}
+
+// Every memory in Brain's list, which files them under their paths.
+const inList = (node: Fields): Fields[] => [...listOf(node.facts), ...listOf(node.children).flatMap(inList)];
+
+// One after the other, in the order in which they first come.
+function byRepo(rows: Memory[]): Memory[][] {
+  const groups = new Map<string, Memory[]>();
+  for (const row of rows) {
+    const key = row.repo.toLowerCase();
+    groups.set(key, [...groups.get(key) ?? [], row]);
+  }
+  return [...groups.values()];
 }
 
 const keyOf = (repo: string, id: string): string => repo.toLowerCase() + ' ' + id;
@@ -137,6 +156,7 @@ async function connectedIn(data: string): Promise<Connected[]> {
 }
 
 export interface MemoryQuery {
+  // Empty: the newest ones.
   q: string;
   // owner/name; all of them without it.
   repo?: string;
@@ -149,7 +169,7 @@ export type Where = 'here' | 'online';
 
 export interface Memories {
   q: string;
-  // What came first stands first: later answers go below.
+  // What came first stands first: later answers go below. Without a search the newest first, one repository after the other.
   rows: Memory[];
   // repo is '' for what is not about one repository.
   failed: Array<{ repo: string; where: Where; text: string }>;
@@ -157,6 +177,8 @@ export interface Memories {
   brain: boolean;
   // Repositories asked so far.
   asked: { here: number; online: number };
+  // Without a search: how many a repository, in small letters, has on this computer.
+  counts: Record<string, number>;
   // ENTIRE_BRAIN_NO_EGRESS: nothing is asked online.
   noEgress: boolean;
   // Seen in any search since the dashboard runs.
@@ -276,6 +298,19 @@ export class Brain {
     return { ok: true, value: got.value.flatMap((f) => localMemory(f, repo.name)).filter((m) => flags.includes('--all') || m.status === 'active') };
   }
 
+  // Unlike a search, this counts in Brain as no use of them.
+  // shortcut: reading the largest list holds the dashboard for a quarter of a second, until Brain can give the newest alone.
+  private async newest(flags: string[], repo: Repo, counts: Memories['counts'], signal: AbortSignal): Promise<Answer<Memory[]>> {
+    const got = await tell(['brain', 'memories', 'tree', '--json', ...flags], { ...this.o.set, signal, cwd: repo.dir, limitMs: LIST_TIMES * this.o.limitMs, maxBytes: LIST_BYTES });
+    if (!got.ok) return got;
+    const list = fieldsOf(got.value);
+    if (typeof list.count !== 'number') return failed('unknown', 'no list of memories');
+    // One with two paths is in it twice.
+    const dated = [...new Map(inList(list).map((f) => [f.id, f])).values()].map((f) => ({ f, at: timeOf(f.created_at) ?? 0 }));
+    if (dated.length > 0) counts[repo.name.toLowerCase()] = dated.length;
+    return { ok: true, value: dated.sort((a, b) => b.at - a.at).slice(0, NEWEST).flatMap(({ f }) => localMemory(f, repo.name)) };
+  }
+
   private facts(q: string, flags: string[], repo: Repo, signal: AbortSignal): Promise<Answer<Fields[]>> {
     // After `--` a question that starts with a dash stays a question.
     return tell(['brain', 'recall', '--json', '--no-global', ...flags, '--', q], { ...this.o.set, signal, cwd: repo.dir, limitMs: this.o.limitMs })
@@ -304,7 +339,8 @@ export class Brain {
     // Every search waits for the same answer, so no search's end stops it.
     const asking = this.list(id, repo, { pageSize: '1' }, region, this.o.set.signal).then((got): Answer<boolean> => {
       if (got.ok) return { ok: true, value: got.value.length > 0 };
-      return got.status === 403 || got.status === 404 ? { ok: true, value: false } : got;
+      // This route refuses with the word alone, without a number.
+      return got.status === 403 || got.status === 404 || got.text === 'Forbidden' ? { ok: true, value: false } : got;
     });
     this.probes.set(id, asking);
     void asking.then((got) => { if (!got.ok) this.probes.delete(id); });
@@ -347,14 +383,22 @@ export class Brain {
     const wrong: Memories['failed'] = [];
     const asked = { here: 0, online: 0 };
     const { noEgress } = this;
+    const newest = q === '';
+    const counts: Memories['counts'] = {};
+    const shown = (): Memory[] => {
+      if (!newest) return rows;
+      const sorted = [...rows].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+      if (repo !== undefined) return sorted.slice(0, NEWEST);
+      return byRepo(sorted).flatMap((group) => group.slice(0, NEWEST_EACH));
+    };
     const wanted = (name: string): boolean => repo === undefined || name.toLowerCase() === repo.toLowerCase();
     let brain = true;
     let pending: Memory[] = [];
     let timer: Promise<void> | null = null;
     let over = false;
-    const snapshot = (): Memories => ({ q, rows: rows.map((r) => ({ ...r })), failed: [...wrong], brain, asked: { ...asked }, noEgress, kinds: [...this.kinds].sort() });
+    const snapshot = (): Memories => ({ q, rows: shown().map((r) => ({ ...r })), failed: [...wrong], brain, asked: { ...asked }, counts: { ...counts }, noEgress, kinds: [...this.kinds].sort() });
     const flush = (): void => {
-      const fresh = new Map<string, Memory[]>();
+      const fresh: Memory[] = [];
       for (const memory of pending) {
         const key = this.file(memory);
         const now = this.get(memory.repo, memory.id)!;
@@ -362,23 +406,21 @@ export class Brain {
         const row = have === undefined ? now : Object.assign(have, now);
         if (have === undefined) {
           at.set(key, row);
-          const group = fresh.get(memory.repo.toLowerCase());
-          if (group === undefined) fresh.set(memory.repo.toLowerCase(), [row]);
-          else group.push(row);
+          fresh.push(row);
         }
         if (row.kind !== '') this.kinds.add(row.kind);
       }
       pending = [];
       const newest = (group: Memory[]): number => Math.max(...group.map((m) => m.at ?? 0));
-      rows.push(...[...fresh.values()].sort((a, b) => newest(b) - newest(a)).flat());
+      rows.push(...byRepo(fresh).sort((a, b) => newest(b) - newest(a)).flat());
     };
     const arrive = (memories: Memory[]): void => {
       pending.push(...memories);
       timer ??= new Promise((done) => setTimeout(() => {
         timer = null;
         flush();
-        // The last batch goes with the whole answer.
-        if (!over && !signal.aborted) put(snapshot());
+        // The last batch goes with the whole answer. The newest would change places with each, so they wait.
+        if (!newest && !over && !signal.aborted) put(snapshot());
         done();
       }, this.o.batchMs));
     };
@@ -400,20 +442,23 @@ export class Brain {
       if (!brain) return;
       // One checkout stands for a repository, however many there are.
       const each = new Map(checkouts.filter((r) => wanted(r.name)).map((r) => [r.name.toLowerCase(), r]));
-      const flags = ['--k', '5', ...(all === true ? ['--all'] : []), ...(kind === undefined ? [] : ['--kind=' + kind])];
+      const flags = [...(all === true ? ['--all'] : []), ...(kind === undefined ? [] : ['--kind=' + kind])];
       await pooled([...each.values()], async (checkout) => {
         if (signal.aborted) return;
         asked.here += 1;
-        const got = await this.recall(q, flags, checkout, signal);
+        const got = await (newest ? this.newest(flags, checkout, counts, signal) : this.recall(q, ['--k', '5', ...flags], checkout, signal));
         if (!got.ok) fail(checkout.name, 'here', got);
         arrive(got.ok ? got.value : []);
       });
+      if (!newest || signal.aborted) return;
+      flush();
+      put(snapshot());
     };
 
     const online = async (): Promise<void> => {
       if (noEgress || data === null) return;
       const [connected, region] = await Promise.all([connectedIn(data), this.regions()]);
-      const query = { q, pageSize: '5', ...(kind === undefined ? {} : { kind }), ...(all === true ? {} : { status: 'active' }) };
+      const query = { ...(newest ? { pageSize: String(NEWEST) } : { q, pageSize: '5' }), ...(kind === undefined ? {} : { kind }), ...(all === true ? {} : { status: 'active' }) };
       await pooled(connected.filter((c) => wanted(c.repo)), async (c) => {
         if (signal.aborted || shut) return;
         this.places.set(c.repo.toLowerCase(), c);

@@ -2073,7 +2073,10 @@ button.sr-old { cursor: pointer; }
 .en-egress { padding-block: 0.5rem; }
 .en-found { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; padding-right: 1rem; border-top: 1px solid var(--line); font-size: 0.8125rem; }
 .en-found > .muted { padding-left: 1rem; }
-.en-found > span:last-child { margin-left: auto; }
+.en-found > span:last-child { margin-left: auto; padding-bottom: 0.5rem; }
+.en-repo { display: flex; align-items: baseline; gap: 0.5rem; padding: 0.625rem 1rem; border-top: 1px solid var(--line); background: var(--surface-sunken); font-size: 0.8125rem; }
+.en-mems .en-group + .en-group { border-top: 0; }
+.en-repo h3 { min-width: 0; font-size: 0.84375rem; font-weight: 600; overflow-wrap: anywhere; }
 .en-wrong summary { cursor: pointer; }
 .en-wrong p { margin-top: 0.25rem; overflow-wrap: anywhere; }
 .en-mem { display: flex; flex-direction: column; gap: 0.125rem; padding: 0.625rem 1rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; cursor: pointer; }
@@ -2114,4 +2117,4 @@ button.sr-old { cursor: pointer; }
   .en-agents .tbl .en-note-row td { padding: 0; }
   .en-agents .tbl td:first-child > b { max-width: 100%; }
 }
-@media (pointer: coarse) { .en-mem { padding-block: 0.875rem; } .en-menu, .en-all, .en-more { min-height: 2.75rem; } .en-links > *, .en-ses .lk { min-height: 2.75rem; display: inline-flex; align-items: center; } }
+@media (pointer: coarse) { .en-mem { padding-block: 0.875rem; } .en-menu, .en-all, .en-more { min-height: 2.75rem; } .en-links > *, .en-ses .lk, .en-repo .lk { min-height: 2.75rem; display: inline-flex; align-items: center; } }

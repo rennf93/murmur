@@ -10,12 +10,13 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 - **Entire** in the dashboard (`g` then `e`; on a phone under **More**): your reviews, your agents' memories and what they record, without leaving murmur. It is there while the `entire` command is on the computer that runs murmur. It asks Entire only while you look, and changes something there only when you press a button. Every browser signed in to the dashboard can press them, in your name.
 - **Reviews** on that page lists the open reviews of your Entire projects, those that need you on top. A review shows what stops its merge, its gates, findings, memories, sessions and threads, and whether its checkpoints are uploaded. You can approve it, withdraw your approval, request changes, mark it ready and merge it, and resolve, dismiss or reopen a finding. The session that made the change gets a message about a decision on the review, where murmur knows it.
-- **Memories** searches what your agents wrote down with Entire Brain, on this computer and online. An opened memory shows its commit, session and review, what it replaced and what replaced it. You can keep, replace or retract it.
+- **Memories** shows what your agents wrote down with Entire Brain, on this computer and online: the 3 newest of each repository, the 50 newest of one, or a search over all. An opened memory shows its commit, session and review, what it replaced and what replaced it. You can keep, replace or retract it.
 - **Agents** shows for each repository with commits of yours in the last week how many of them have a checkpoint, how many checkpoints still wait for upload, the new memories and when Brain was last asked, and marks what needs a look. Below are the sessions of the last 30 days.
 - A commit's window and a session's page link to the open review of their branch, once the Entire page has loaded the reviews in that browser tab.
 
 ### Fixed
 
+- On **Health** a press on a machine or on the **+N** in its row is no longer lost when the page asks again at that moment and the machines say the same as before.
 - **Unanswered** counts only what waits for a session: a question, an action or a blocker it has not read, in an open thread where it has written nothing since. It counted every message a session had not marked as read, also plain answers and questions it had answered in the thread, so a session that owed nothing could show hundreds. The number beside a session in the sidebar, on **Sessions** and among a group's members, and the list on the session's page now follow the rule of **Who is waiting on whom**.
 - A Hummin session shows **Compacted** and **Context** as soon as it joins, also when it was resumed. They came only with the end of its next answer. Run `murmur install hummin` again to get this.
 - After a compaction a session shows no **Context** until its next answer, in Claude Code, Codex and Hummin. It showed the size from before.

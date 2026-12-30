@@ -177,10 +177,8 @@ describe('a search of the memories', () => {
     expect(asked(probe(50))).toEqual([]);
   });
 
-  it('asks nothing for an empty question, and leaves out a kind that is none', async () => {
+  it('leaves out a kind that is none', async () => {
     set(['harbor']);
-    expect(s.page.memories({ q: '  ' })).toEqual({ value: null, at: null, asking: false });
-    expect(s.entire.calls()).toEqual([]);
     await ask({ kind: '--all', repo: '' });
     expect(asked('brain recall')).toEqual([recall('tide')]);
   });
@@ -231,10 +229,10 @@ describe('a search of the memories', () => {
     expect(asked(recall('tide'))).toHaveLength(9);
   });
 
-  it('asks once which repositories have memories online, the empty and forbidden ones again only when the owner asks', async () => {
+  it.each<[object]>([[{ status: 403, detail: 'Forbidden' }], [{ error: 'Forbidden' }]])('asks once which repositories have memories online, the empty and the forbidden (%j) again only when the owner asks', async (out) => {
     set(['harbor']);
-    s.entire.answer({ 'brain path': { out: join(gh, 'ada', 'harbor') }, [probe(50)]: items(onlineMemory(1)), [probe(51)]: { code: 1, out: { status: 403, detail: 'Forbidden' } }, [search(50, 'tide')]: items(), [search(50, 'sea')]: items(), [recall('sea')]: facts() });
-    await ask();
+    s.entire.answer({ 'brain path': { out: join(gh, 'ada', 'harbor') }, [probe(50)]: items(onlineMemory(1)), [probe(51)]: { code: 1, out }, [search(50, 'tide')]: items(), [search(50, 'sea')]: items(), [recall('sea')]: facts() });
+    expect((await ask()).value!.failed).toEqual([]);
     await ask({ q: 'sea' });
     expect([asked(probe(50)).length, asked(probe(51)).length]).toEqual([1, 1]);
     await ask({}, true);
@@ -293,6 +291,101 @@ describe('a search of the memories', () => {
     s.entire.answer({ 'brain path': { code: 1, err: "the entire-brain plugin is not installed; run 'entire plugin install brain' and retry" } });
     expect((await ask()).value).toMatchObject({ brain: false, rows: [], failed: [], asked: { here: 0, online: 0 } });
     expect(asked('brain recall')).toEqual([]);
+  });
+});
+
+describe('the memories without a search', () => {
+  const tree = (flags = ''): string => 'brain memories tree --json' + flags;
+  const newest = (id: number, more = '&status=active'): string => '/api/v1/brain/repos/' + ID(id) + '/memories?pageSize=50' + more;
+  const on = (day: number): object => ({ created_at: '2026-12-' + String(day).padStart(2, '0') + 'T10:00:00Z' });
+  const none = { out: { label: 'memories', count: 0 } };
+  const first = (query: Partial<MemoryQuery> = {}): Promise<Asked<Memories>> => ask({ q: ' ', ...query });
+
+  it('are the 3 newest of each repository, the one with the newest first, each once, with how many it has here', async () => {
+    set(['harbor', 'kite']);
+    s.entire.answer({
+      // Brain names a memory under each of its paths.
+      ['harbor: ' + tree()]: { out: { count: 4, children: [{ facts: [local(1, on(3)), local(2, on(9))] }, { children: [{ facts: [local(2, on(9)), local(3, { created_at: null }), local(5, on(1))] }] }] } },
+      ['kite: ' + tree()]: { out: { count: 60, facts: Array.from({ length: 60 }, (_, i) => local(100 + i, { created_at: new Date(Date.UTC(2026, 11, 8, 0, i)).toISOString() })) } },
+      [probe(50)]: items(onlineMemory(4)), [newest(50)]: items(onlineMemory(4, { recordCreatedAt: '2026-12-07T10:00:00Z' }), onlineMemory(2, { recordCreatedAt: '2026-12-09T10:00:00Z' })),
+    });
+    const { value } = await first();
+    expect(value!.rows.map((r) => [r.repo, r.id, r.here, r.online])).toEqual([
+      ['ada/harbor', FACT_ID(2), true, true], ['ada/harbor', FACT_ID(4), false, true], ['ada/harbor', FACT_ID(1), true, false],
+      ['ada/kite', FACT_ID(159), true, false], ['ada/kite', FACT_ID(158), true, false], ['ada/kite', FACT_ID(157), true, false]]);
+    expect(value).toMatchObject({ q: '', failed: [], asked: { here: 2, online: 1 }, counts: { 'ada/harbor': 4, 'ada/kite': 60 }, kinds: ['gotcha'] });
+    expect(asked('brain recall')).toEqual([]);
+    const one = (await first({ repo: 'ada/kite' })).value!;
+    expect([one.rows.length, one.rows[0]!.id, one.rows[49]!.id]).toEqual([50, FACT_ID(159), FACT_ID(110)]);
+  });
+
+  it('hand on the filters, and show one without a date last', async () => {
+    set();
+    s.entire.answer({
+      [tree(' --all --kind=gotcha')]: { out: { count: 2, facts: [local(1, { created_at: null }), local(2, { status: 'retracted' })] } }, [probe(51)]: items(onlineMemory(3)),
+      [newest(51, '&kind=gotcha')]: items(onlineMemory(3, { status: 'superseded', recordCreatedAt: null, createdAt: null })),
+    });
+    const { value } = await first({ repo: 'ada/kite', kind: 'gotcha', all: true });
+    expect(value!.rows.map((r) => r.id).slice(0, 1)).toEqual([FACT_ID(2)]);
+    expect(value!.rows.map((r) => r.status).sort()).toEqual(['active', 'retracted', 'superseded']);
+  });
+
+  it('are shown once this computer has answered, and not in pieces before', async () => {
+    set(['harbor', 'kite']);
+    s.entire.answer({ ['harbor: ' + tree()]: { out: { count: 1, facts: [local(1)] } }, ['kite: ' + tree()]: { out: { count: 1, facts: [local(2)] } }, [probe(50)]: items(onlineMemory(3)), [newest(50)]: items(onlineMemory(3)) });
+    let release = (): void => {};
+    const held = new Promise<void>((go) => { release = go; });
+    vi.spyOn(s.page, 'projects').mockImplementation(async () => { await held; return { ok: true, value: [] }; });
+    const look = (): Asked<Memories> => s.page.memories({ q: '' });
+    look();
+    await until(() => s.page.told.length > 0);
+    expect([look().asking, look().value!.rows.length]).toEqual([true, 2]);
+    release();
+    expect((await s.settled(look)).value!.rows).toHaveLength(3);
+    expect(s.page.told).toHaveLength(2);
+    // Asked again, the whole list stays until the next whole one: half of it would take the online ones away for a moment.
+    expect((await s.settled(() => s.page.memories({ q: '' }, s.page.told.length === 2))).value!.rows).toHaveLength(3);
+    expect(s.page.told).toHaveLength(3);
+  });
+
+  it('are kept for ten minutes, and asked anew on the owner\'s word', async () => {
+    set(['harbor']);
+    s.entire.answer({ [tree()]: none });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    expect((await first()).value!.rows).toEqual([]);
+    vi.setSystemTime(Date.now() + 599_000);
+    await first();
+    expect(asked(tree())).toHaveLength(1);
+    vi.setSystemTime(Date.now() + 1000);
+    await first();
+    expect(asked(tree())).toHaveLength(2);
+    await ask({ q: '' }, true);
+    expect(asked(tree())).toHaveLength(3);
+  });
+
+  it.each<[string, Reply, string]>([
+    ['gives no list', { out: [] }, 'no list of memories'], ['refuses', { code: 1, brainErr: 'the store is locked' }, 'the store is locked'],
+  ])('name the repository where Brain %s', async (_, reply, text) => {
+    set(['harbor', 'kite']);
+    s.entire.answer({ ['harbor: ' + tree()]: reply, ['kite: ' + tree()]: { out: { count: 1, facts: [local(1)] } } });
+    const { value } = await first();
+    expect(value!.failed).toEqual([{ repo: 'ada/harbor', where: 'here', text }]);
+    expect(value!.rows).toHaveLength(1);
+  });
+
+  it('take a list longer than any other answer of Entire', async () => {
+    set(['harbor']);
+    s.entire.answer({ [tree()]: { out: { count: 1, facts: [local(1)], filler: 'x'.repeat(9 * 1024 * 1024) } } });
+    expect((await first()).value).toMatchObject({ failed: [], rows: [{ id: FACT_ID(1) }] });
+  });
+
+  it('give way to a search, which shows nothing of them', async () => {
+    set(['harbor']);
+    s.entire.answer({ [tree()]: { hang: true }, [recall('tide')]: facts(local(1)) });
+    s.page.memories({ q: '' });
+    await until(() => asked(tree()).length === 1);
+    expect((await ask()).value!.rows).toHaveLength(1);
+    expect((await s.settled(() => (s.entire.answer({ [tree()]: none }), s.page.memories({ q: '' })))).value!.rows).toEqual([]);
   });
 });
 

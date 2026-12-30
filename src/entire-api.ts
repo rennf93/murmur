@@ -50,11 +50,11 @@ function parse(json: string): unknown {
 }
 
 // Any command of Entire that answers in JSON.
-export async function tell(args: string[], set: EntireOptions & { cwd?: string; input?: string; blankDone?: boolean } = {}): Promise<Answer<unknown>> {
+export async function tell(args: string[], set: EntireOptions & { cwd?: string; input?: string; blankDone?: boolean; maxBytes?: number } = {}): Promise<Answer<unknown>> {
   const tool = findTool('entire', set);
   if (tool === null) return failed('missing', 'entire was not found on this computer');
   const run = (argv: string[], input?: string): Promise<Run> => runTool(tool.file, argv, {
-    cwd: set.cwd ?? homedir(), env: { ...tool.env, ENTIRE_NO_AUTO_UPDATE: '1' }, limitMs: set.limitMs ?? LIMIT_MS, maxBytes: ANSWER_BYTES,
+    cwd: set.cwd ?? homedir(), env: { ...tool.env, ENTIRE_NO_AUTO_UPDATE: '1' }, limitMs: set.limitMs ?? LIMIT_MS, maxBytes: set.maxBytes ?? ANSWER_BYTES,
     ...(input === undefined ? {} : { input }), ...(set.signal === undefined ? {} : { signal: set.signal }),
   });
   let got: Run;
